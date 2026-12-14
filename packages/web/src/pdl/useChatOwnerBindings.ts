@@ -131,7 +131,15 @@ export function useChatOwnerBindings(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             title: block.title,
-            bodyMarkdown: [block.bodyMarkdown, value.issue.userDescription].filter(Boolean).join('\n\n'),
+            // The card's first screen only carries the hint; the collected
+            // diagnostics live in meta and still belong in the public report.
+            bodyMarkdown: [
+              block.bodyMarkdown,
+              typeof block.meta?.detailsMarkdown === 'string' ? block.meta.detailsMarkdown : '',
+              value.issue.userDescription,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
           }),
           signal,
         }).catch(() => undefined);

@@ -308,8 +308,10 @@ export async function evaluate(
       timestamp: Date.now(),
       source: {
         connector: 'frustration-auto-issue',
-        label: '问题检测',
-        icon: '🔍',
+        // The card itself carries the status icon and headline; the author row
+        // only keeps a quiet provenance label (no emoji, no alarm colour).
+        label: '自动诊断',
+        icon: 'search',
         // NOT system_notice — that path (SystemNoticeBar) only renders content text,
         // completely dropping extra.rich blocks. Use connector presentation so
         // ChatMessage renders rich blocks via RichBlocks component. (P1-1 fix)

@@ -27,17 +27,51 @@ function chatOwnerMessageVM(x) {
         : r && r.offer
           ? { mid: x.mid, offerId: r.offer.offerId, sourceMessageRevision: r.sourceMessageRevision }
           : { mid: x.mid };
+    const meta = (frustration && ownerBlock.meta) || {},
+      contextCount = frustration ? Math.max(0, Number(meta.contextCount) || 0) : 0,
+      details = frustration && typeof meta.detailsMarkdown === 'string' ? meta.detailsMarkdown : '',
+      userReport = frustration && meta.signalType === 'user_report',
+      first = frustration ? frustration.bodyMarkdown : '';
     const card = {
       ownerKind: kind,
+      // The card owns its status icon/colour; the generic proposal card template
+      // only draws them when the owner provides them.
+      ownerFrustration: !!frustration,
+      titleIcon: frustration ? (userReport ? 'megaphone' : 'alert') : '',
+      titleTone: frustration ? (userReport ? 'info' : 'warn') : '',
+      tone: !frustration
+        ? ''
+        : userReport
+          ? 'info'
+          : ownerBlock.tone === 'warning'
+            ? 'warn'
+            : ownerBlock.tone === 'danger'
+              ? 'danger'
+              : '',
       title: frustration ? frustration.title : message.content,
       offer: r && r.offer,
-      first: frustration ? frustration.bodyMarkdown : '',
+      first,
+      // New cards show the hint directly and fold only the diagnostics. A card
+      // persisted before this change has no diagnostics meta: keep its previous
+      // folded rendering instead of blowing the old body open on the first screen.
+      directHint: !!frustration && !!details,
       firstKey: x.mid + ':owner',
+      // Diagnostics stay out of the first screen; the template folds them behind
+      // a single lightweight "view context" row.
+      contextCount,
+      details,
+      detailsKey: x.mid + ':owner:ctx',
+      detailsTitle: !details
+        ? ''
+        : contextCount > 0
+          ? tc('chatCards.frustrationContext', String(contextCount))
+          : tc('chatCards.frustrationDetails'),
       decisions: pending
-        ? (frustration ? ['confirm', 'false-positive', 'skip'] : ['accept', 'refuse']).map(function (v) {
+        ? (frustration ? ['skip', 'false-positive', 'confirm'] : ['accept', 'refuse']).map(function (v) {
             return Object.assign({}, coordinates, { v: v, id: v === 'confirm' ? 'frustration-' + x.mid : '' });
           })
         : [],
+      canConfirm: !!frustration && pending,
       noticeText: (pending && data.proposalErrors[x.mid]) || (read && read.error) || '',
       // A confirmed failure continues as a public report in the same card: the GitHub plugin's issue draft card
       // (review, edit, create, publish, backlink) starts from the report the host cleaned.

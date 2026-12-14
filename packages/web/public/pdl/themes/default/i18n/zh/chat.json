@@ -1312,6 +1312,9 @@
     },
     "edit": "修改",
     "skip": "跳过",
+    "frustrationSkip": "忽略",
+    "frustrationContext": "查看上下文（{0} 条）",
+    "frustrationDetails": "查看诊断详情",
     "proposal": {
       "toNewer": "看新提议",
       "requestChange": "请成员改",
@@ -1383,7 +1386,7 @@
     "timeout": "时限（秒）",
     "audit": "变更记录",
     "hideSimilar": "隐藏同类",
-    "frustrationConfirm": "确认提交",
+    "frustrationConfirm": "记录问题",
     "falsePositive": "误报",
     "messageBundle": "消息包",
     "sources": "市场来源",

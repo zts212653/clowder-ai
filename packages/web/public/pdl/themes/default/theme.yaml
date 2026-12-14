@@ -8788,15 +8788,20 @@ pdl:
     CARD_TITLE:
       type: text
       variant: title
-      text:
-        t: chat.cardTitle
-        args:
-          - of: "@kind"
-            map:
-              cbauth: cbauth
-              cloudRecovery: cloudRecovery
-              _: "@card.titleType"
-          - "@card.title"
+      parts:
+        - icon: "@card.titleIcon"
+          size: s
+          tone: "@card.titleTone"
+          when: "@card.titleIcon"
+        - text:
+            t: chat.cardTitle
+            args:
+              - of: "@kind"
+                map:
+                  cbauth: cbauth
+                  cloudRecovery: cloudRecovery
+                  _: "@card.titleType"
+              - "@card.title"
       help: "@card.help"
       label:
         text:
@@ -8856,7 +8861,9 @@ pdl:
           shape: bottom
           key: "@card.firstKey"
           height: s
-          when: "@card.first"
+          when:
+            - "@card.first"
+            - "!@card.directHint"
           blocks:
             - type: label
               text:
@@ -8868,6 +8875,25 @@ pdl:
               html:
                 of: "@card.first"
                 fmt: markdown
+        # Frustration cards show the hint on the first screen and fold only the
+        # diagnostics (reason code / logs / recent messages) into one quiet row.
+        - type: box
+          when: "@card.directHint"
+          blocks:
+            - type: content
+              html:
+                of: "@card.first"
+                fmt: markdown
+              when: "@card.first"
+            - type: disclosure
+              key: "@card.detailsKey"
+              title: "@card.detailsTitle"
+              when: "@card.details"
+              blocks:
+                - type: content
+                  html:
+                    of: "@card.details"
+                    fmt: markdown
         - type: disclosure
           key: "@card.firstKey"
           title: t:chatCards.originalQuotes
@@ -9099,7 +9125,6 @@ pdl:
         when: "!@card.result"
         items:
           - $frag: CARD_STATUS
-          - type: grow
           - type: each
             from: "@card.decisions"
             control:
@@ -9109,7 +9134,7 @@ pdl:
                 map:
                   confirm: t:placement.frustrationConfirm
                   false-positive: t:placement.falsePositive
-                  skip: t:chatCards.skip
+                  skip: t:chatCards.frustrationSkip
                   accept: t:common.accept
                   refuse: t:common.reject
                   _: "@v"
@@ -9124,40 +9149,17 @@ pdl:
                 map:
                   confirm: false
                   _: true
-          - type: each
-            from: "@card.decisions"
-            control:
-              type: input
-              add: true
-              id: "@id"
-              label:
-                of: "@v"
-                map:
-                  confirm: t:placement.frustrationConfirm
-                  false-positive: t:placement.falsePositive
-                  skip: t:chatCards.skip
-                  accept: t:common.accept
-                  refuse: t:common.reject
-                  _: "@v"
-              placeholder: t:hub.importProject.description
-              go: proposalOwnerDecide
-              args:
-                mid: "@mid"
-                op: "@v"
-              goLabel:
-                of: "@v"
-                map:
-                  confirm: t:placement.frustrationConfirm
-                  false-positive: t:placement.falsePositive
-                  skip: t:chatCards.skip
-                  accept: t:common.accept
-                  refuse: t:common.reject
-                  _: "@v"
-              when:
-                of: "@v"
-                map:
-                  confirm: true
-                  _: false
+          - type: grow
+          # The primary action is a plain button. The old `input add:true` slot
+          # rendered its label as an icon-only "+" and silently opened an input.
+          - type: button
+            primary: true
+            label: t:placement.frustrationConfirm
+            act: proposalOwnerDecide
+            args:
+              mid: "@mid"
+              op: confirm
+            when: "@card.canConfirm"
           - type: button
             label: t:common.reject
             act: cardDecide
@@ -37028,6 +37030,7 @@ pdl:
       body:
         - type: box
           variant: card
+          tone: "@card.tone"
           faint: "@card.newer"
           load: "@card.load"
           error: t:runtime.readError

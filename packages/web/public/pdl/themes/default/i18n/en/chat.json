@@ -912,6 +912,9 @@
     },
     "edit": "Modified",
     "skip": "Skip",
+    "frustrationSkip": "Ignore",
+    "frustrationContext": "View context ({0})",
+    "frustrationDetails": "View diagnostics",
     "proposal": {
       "toNewer": "View newer proposal",
       "requestChange": "Request member revision",
@@ -969,7 +972,7 @@
     "timeout": "Timeout (seconds)",
     "audit": "Change log",
     "hideSimilar": "Hide similar",
-    "frustrationConfirm": "Confirm submission",
+    "frustrationConfirm": "Record issue",
     "falsePositive": "False positive",
     "messageBundle": "Message bundle",
     "sources": "Marketplace sources",
