@@ -1,7 +1,7 @@
 import { createCatId, type TaskItem } from '@cat-cafe/shared';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { FileData, useWorkspace } from '@/hooks/useWorkspace';
+import type { FileData, useWorkspace, WorktreeEntry } from '@/hooks/useWorkspace';
 import { useChatStore } from '@/stores/chatStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
@@ -157,17 +157,58 @@ async function ready() {
   await waitFor(() => expect(hook.result.current.project().git.gitLoading).toBe(false));
   return hook;
 }
-it('resolves a relative chat file before the first workbench visit', async () => {
-  useChatStore.setState({ workspaceWorktreeId: null });
-  const lazy = {
+function entry(id: string): WorktreeEntry {
+  return { id, root: '/project', branch: 'main', head: 'abc' };
+}
+/** A workspace owner whose inventory changes only through discovery, like the real hook. */
+function discoveryWorkspace({
+  worktreeId = null,
+  listed = [],
+  fetched = null,
+}: {
+  worktreeId?: string | null;
+  listed?: WorktreeEntry[];
+  fetched?: WorktreeEntry[] | null;
+} = {}) {
+  const current = [...listed];
+  const owner = {
     ...workspace,
-    worktreeId: null,
-    worktrees: [],
+    worktreeId,
+    worktrees: listed,
+    resolveWorktreeId: (id: string | null | undefined) =>
+      id ? (current.find((candidate) => candidate.id === id)?.id ?? null) : null,
     fetchWorktrees: vi.fn(async () => {
-      useChatStore.getState().setWorkspaceWorktreeId('project');
+      if (!fetched) return false;
+      current.splice(0, current.length, ...fetched);
+      useChatStore.getState().setWorkspaceWorktreeId(fetched[0]?.id ?? null);
       return true;
     }),
   };
+  return owner as unknown as ReturnType<typeof useWorkspace> & { fetchWorktrees: typeof owner.fetchWorktrees };
+}
+async function openRelativeAndWait(
+  owner: ReturnType<typeof discoveryWorkspace>,
+  expected: string,
+  args: Record<string, string> = { p: 'note.md' },
+) {
+  const hook = renderHook(() =>
+    useWorkbenchBindings(fixtureData(), owner, {
+      git: false,
+      native: false,
+      execution: false,
+      recall: false,
+      file: true,
+    }),
+  );
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpen', args)).toEqual({ w: expected });
+  });
+  await waitFor(() => expect(hook.result.current.data.opened?.worktreeId).toBe(expected));
+  return hook;
+}
+it('resolves a relative chat file before the first workbench visit', async () => {
+  useChatStore.setState({ workspaceWorktreeId: null });
+  const lazy = discoveryWorkspace({ fetched: [entry('project')] });
   const hook = renderHook(() =>
     useWorkbenchBindings(fixtureData(), lazy, { git: false, native: false, execution: false, recall: false, file: true }),
   );
@@ -179,11 +220,70 @@ it('resolves a relative chat file before the first workbench visit', async () =>
 });
 
 it('does not open a stale worktree after the conversation changes during discovery', async () => {
-  const lazy = { ...workspace, worktreeId: null, worktrees: [], fetchWorktrees: vi.fn().mockResolvedValue(false) };
+  const lazy = discoveryWorkspace();
   const hook = renderHook(() => useWorkbenchBindings(fixtureData(), lazy));
   await expect(hook.result.current.action('fileOpen', { p: 'note.md' })).rejects.toThrow('请先选择工作区');
   expect(lazy.fetchWorktrees).toHaveBeenCalledOnce();
   expect(hook.result.current.data.opened).toBeNull();
+});
+
+it('replaces a stale non-empty worktree id with the conversation inventory', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'stale-thread' });
+  const owner = discoveryWorkspace({
+    worktreeId: 'stale-thread',
+    listed: [entry('current')],
+    fetched: [entry('current')],
+  });
+  await openRelativeAndWait(owner, 'current');
+  expect(owner.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('current');
+  const fileReads = vi
+    .mocked(apiFetch)
+    .mock.calls.map(([url]) => String(url))
+    .filter((url) => url.startsWith('/api/workspace/file?'));
+  expect(fileReads.length).toBeGreaterThan(0);
+  expect(fileReads.every((url) => url.includes('worktreeId=current'))).toBe(true);
+  expect(fileReads.some((url) => url.includes('stale-thread'))).toBe(false);
+});
+
+it('fetches the conversation inventory before trusting a non-empty id with no loaded list', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'valid' });
+  const owner = discoveryWorkspace({ worktreeId: 'valid', fetched: [entry('valid')] });
+  await openRelativeAndWait(owner, 'valid');
+  expect(owner.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('valid');
+});
+
+it('fails closed without a file read when the conversation inventory cannot be fetched', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'stale-thread' });
+  const owner = discoveryWorkspace({ worktreeId: 'stale-thread' });
+  const hook = renderHook(() =>
+    useWorkbenchBindings(fixtureData(), owner, {
+      git: false,
+      native: false,
+      execution: false,
+      recall: false,
+      file: true,
+    }),
+  );
+  vi.mocked(apiFetch).mockClear();
+  await expect(hook.result.current.action('fileOpen', { p: 'note.md' })).rejects.toThrow('请先选择工作区');
+  expect(owner.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('preserves an explicit owner worktree id without consulting the conversation inventory', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'stale-thread' });
+  const owner = discoveryWorkspace({ worktreeId: 'stale-thread', listed: [entry('current')] });
+  await openRelativeAndWait(owner, 'owner-detail', { p: 'note.md', w: 'owner-detail' });
+  expect(owner.fetchWorktrees).not.toHaveBeenCalled();
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('stale-thread');
+  expect(
+    vi
+      .mocked(apiFetch)
+      .mock.calls.map(([url]) => String(url))
+      .some((url) => url.startsWith('/api/workspace/file?') && url.includes('worktreeId=owner-detail')),
+  ).toBe(true);
 });
 
 it('pulls an opened file only when projected and holds its full base while a reappearance pull is pending', async () => {

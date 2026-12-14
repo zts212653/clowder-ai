@@ -20,6 +20,7 @@ import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
 import { refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import type { FetchSourceResult } from '@/utils/signals-api';
+import { resolveListedWorktreeId } from '@/utils/worktree-id-alias';
 import type { ChatData } from './chat-models';
 import { readQuickStartRoleModels } from './member-actions';
 import { request, write } from './owner-api';
@@ -439,6 +440,12 @@ export function useWorkbenchBindings(
       current = false;
     };
   }, [needed.file, fileScope, opened?.file.sha256]);
+  // A relative file belongs to this conversation's authorized worktrees; an id left in the global store by
+  // another thread is not sufficient. Owners supply the fresh-list resolver; older projections fall back to
+  // the list they passed.
+  const resolveUsableWorktreeId =
+    workspace.resolveWorktreeId ??
+    ((id: string | null | undefined) => resolveListedWorktreeId(workspace.worktrees, id));
   const action = async (name: string, args: Record<string, string>) => {
     if (name === 'qsRuntimeModels') return readQuickStartRoleModels(args.value);
     if (name === 'qsCreateThread') {
@@ -615,10 +622,25 @@ export function useWorkbenchBindings(
       case 'fileOpen': {
         const path = args.p;
         if (!path) throw new Error('缺少文件路径');
-        let worktreeId = args.w || workspace.worktreeId;
-        // Chat links can be the first interaction that needs the conversation's workspace.
-        if (!worktreeId && (await workspace.fetchWorktrees())) worktreeId = useChatStore.getState().workspaceWorktreeId;
-        if (!worktreeId) throw new Error('请先选择工作区');
+        // An explicit id is the caller's owner coordinate and is preserved as given.
+        let worktreeId: string | null = args.w || null;
+        if (!worktreeId) {
+          // A relative file belongs to this conversation's usable worktrees. Never trust a non-empty global id
+          // merely because another thread left it there: it must be found in, or discovered with, this thread.
+          worktreeId = resolveUsableWorktreeId(workspace.worktreeId);
+          if (!worktreeId) {
+            // Chat links can be the first interaction that needs the conversation's workspace.
+            let discovered = false;
+            try {
+              discovered = await workspace.fetchWorktrees();
+            } catch {
+              discovered = false;
+            }
+            if (!discovered) throw new Error('请先选择工作区');
+            worktreeId = resolveUsableWorktreeId(useChatStore.getState().workspaceWorktreeId);
+            if (!worktreeId) throw new Error('请先选择工作区');
+          }
+        }
         // A file location outside the registered workspaces (opened by full path) does not change the conversation's workspace.
         if (worktreeId !== workspace.worktreeId && workspace.worktrees.some((w) => w.id === worktreeId)) {
           useChatStore.getState().setWorkspaceWorktreeId(worktreeId);

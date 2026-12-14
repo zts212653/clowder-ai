@@ -87,7 +87,11 @@ function reconcileDiscoveredWorktree(
 
   const normalizedProjectPath = projectPath.replace(/[\\/]+$/, '');
   const projectWorktree = entries.find((entry) => entry.root.replace(/[\\/]+$/, '') === normalizedProjectPath);
-  const discoveredId = projectWorktree?.id ?? entries[0]?.id ?? null;
+  // "default" names the host's default project, not a directory. No listed root can match it, and picking
+  // entries[0] would silently hand the conversation another project's worktree. Fail closed until a
+  // precise identity (an already listed id or an explicit selection) names the workspace.
+  const discoveredId =
+    projectWorktree?.id ?? (projectPath === '' || projectPath === 'default' ? null : (entries[0]?.id ?? null));
   if (discoveredId !== currentId) {
     // Initial discovery supplies the root for a just-clicked link; it is not a user root switch.
     if (currentId === null && hasPendingWorkspaceFileLink(state)) normalizeWorktreeId(discoveredId);
@@ -139,6 +143,13 @@ export function useWorkspace({
     () => currentWorktrees.filter((entry) => entry.sourceKind !== 'project'),
     [currentWorktrees],
   );
+  // The latest authorized inventory, including a just-fetched list before React has re-rendered this hook's caller.
+  const usableWorktreesRef = useRef<WorktreeEntry[]>(EMPTY_WORKTREES);
+  usableWorktreesRef.current = usableWorktrees;
+  const resolveWorktreeId = useCallback(
+    (id: string | null | undefined) => resolveListedWorktreeId(usableWorktreesRef.current, id),
+    [],
+  );
 
   // A historical project suggestion becomes usable only after the usual repoRoot registration.
   const fetchWorktrees = useCallback(
@@ -177,6 +188,7 @@ export function useWorkspace({
           : undefined;
         const merged = [...new Map([...registered, ...base].map((entry) => [entry.id, entry])).values()];
         const usable = merged.filter((entry) => entry.sourceKind !== 'project');
+        usableWorktreesRef.current = usable;
         const knownRoots = new Set(usable.map((entry) => coordinate(entry.resolvedRoot ?? entry.root)));
         setWorktrees(
           merged.filter((entry) => entry.sourceKind !== 'project' || !knownRoots.has(coordinate(entry.root))),
@@ -321,6 +333,7 @@ export function useWorkspace({
     error,
     pendingExternalSha,
     fetchWorktrees,
+    resolveWorktreeId,
     fetchTree,
     fetchSubtree,
     fetchFile,
