@@ -1028,3 +1028,7 @@ if (-not $NoManifest) {
 } else {
     Write-Ok "Build manifest skipped (-NoManifest)"
 }
+
+# Native tools above can leave a non-zero $LASTEXITCODE even after a successful build;
+# every failing path already exits non-zero explicitly, so a completed build is success.
+exit 0
