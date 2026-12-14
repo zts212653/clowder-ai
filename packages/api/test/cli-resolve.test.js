@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
 const {
@@ -11,6 +11,8 @@ const {
   formatCliNotFoundError,
   getCliResolutionDiagnostics,
   invalidateCliCommand,
+  parseWindowsRegistryPathQuery,
+  readWindowsRegistryPath,
   selectWindowsPathEntry,
 } = await import('../dist/utils/cli-resolve.js');
 
@@ -651,3 +653,119 @@ test(
     }
   },
 );
+
+test(
+  'Windows PATH skips extensionless bare files and prefers .exe > .cmd > .bat within a directory',
+  { skip: process.platform !== 'win32' && 'Windows-only (where.exe precedence)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-win-precedence-'));
+    const binDir = join(tempRoot, 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const cmdName = `fake-win-precedence-${process.pid}-${Date.now()}`;
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = binDir;
+      writeFileSync(join(binDir, cmdName), 'bare', 'utf8');
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), null, 'extensionless bare file alone is not runnable');
+      writeFileSync(join(binDir, `${cmdName}.bat`), '@echo off\r\n');
+      writeFileSync(join(binDir, `${cmdName}.cmd`), '@echo off\r\n');
+      writeFileSync(join(binDir, `${cmdName}.exe`), 'MZ');
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.exe`));
+      rmSync(join(binDir, `${cmdName}.exe`));
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.cmd`));
+      rmSync(join(binDir, `${cmdName}.cmd`));
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.bat`));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand(cmdName);
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'Windows PATH directory order wins over a later directory with a higher-priority extension',
+  { skip: process.platform !== 'win32' && 'Windows-only (PATH directory order)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-win-dir-order-'));
+    const firstDir = join(tempRoot, 'first');
+    const secondDir = join(tempRoot, 'second');
+    mkdirSync(firstDir, { recursive: true });
+    mkdirSync(secondDir, { recursive: true });
+    const cmdName = `fake-win-dir-order-${process.pid}-${Date.now()}`;
+    writeFileSync(join(firstDir, `${cmdName}.bat`), '@echo off\r\n');
+    writeFileSync(join(secondDir, `${cmdName}.exe`), 'MZ');
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = `${firstDir}${delimiter}${secondDir}`;
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(firstDir, `${cmdName}.bat`));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand(cmdName);
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'Windows registry PATH fallback resolves codeagent only after the process PATH misses',
+  { skip: process.platform !== 'win32' && 'Windows-only (registry PATH fallback)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-registry-'));
+    const emptyPath = join(tempRoot, 'empty-path');
+    const registryDir = join(tempRoot, 'registry-bin');
+    mkdirSync(emptyPath, { recursive: true });
+    mkdirSync(registryDir, { recursive: true });
+    writeFileSync(join(registryDir, 'codeagent.bat'), '@echo off\r\n');
+    const otherDir = join(tempRoot, 'other-registry');
+    mkdirSync(otherDir, { recursive: true });
+    writeFileSync(join(otherDir, 'unrelated-tool.bat'), '@echo off\r\n');
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = emptyPath;
+      invalidateCliCommand('codeagent');
+      assert.equal(
+        resolveCliCommand('codeagent', { readRegistryPath: () => [registryDir] }),
+        join(registryDir, 'codeagent.bat'),
+      );
+      // The registry fallback is command-specific; unrelated tools are never widened.
+      const other = `unrelated-tool-${process.pid}-${Date.now()}`;
+      writeFileSync(join(otherDir, `${other}.bat`), '@echo off\r\n');
+      invalidateCliCommand(other);
+      assert.equal(resolveCliCommand(other, { readRegistryPath: () => [otherDir] }), null);
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand('codeagent');
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test('registry PATH parsing expands only supplied env values and preserves user-before-machine order', () => {
+  const parsed = parseWindowsRegistryPathQuery(
+    'HKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\bin;"C:\\Tools";%MISSING%\r\n',
+  );
+  assert.equal(parsed, '%USERPROFILE%\\bin;"C:\\Tools";%MISSING%');
+  const env = { USERPROFILE: 'C:\\Users\\me', CODEAGENT_DISABLE_REGISTRY_PATH: '', CAT_CAFE_DISABLE_REGISTRY_PATH: '' };
+  const future = Date.now() + 120_000;
+  const dirs = readWindowsRegistryPath(env, {
+    now: future,
+    readValue: (key) =>
+      key.startsWith('HKCU')
+        ? '%USERPROFILE%\\bin;"C:\\Tools"'
+        : 'C:\\Windows\\System32;C:\\Tools',
+  });
+  assert.deepEqual(dirs, ['C:\\Users\\me\\bin', 'C:\\Tools', 'C:\\Windows\\System32']);
+  assert.deepEqual(
+    readWindowsRegistryPath({ ...env, CODEAGENT_DISABLE_REGISTRY_PATH: '1' }, { now: future + 1, readValue: () => 'C:\\x' }),
+    [],
+  );
+});

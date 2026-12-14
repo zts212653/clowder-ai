@@ -160,7 +160,9 @@ async function probeWindowsPath(command: string): Promise<PathProbeResult> {
     const lines = stdout
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .filter((line) => line.length > 0);
+      // CreateProcess appends `.exe`; a bare extensionless file on a Windows
+      // PATH is an installer artifact, not a launchable command.
+      .filter((line) => line.length > 0 && /\.[^\\/]+$/.test(line));
     if (lines.length > 0) {
       const preferred = selectWindowsPathEntry(lines);
       const ordered = preferred ? [preferred, ...lines.filter((line) => line !== preferred)] : lines;

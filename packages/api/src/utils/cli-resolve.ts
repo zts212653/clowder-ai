@@ -4,10 +4,102 @@
  * when the command is not in the Node.js process's PATH.
  */
 
+import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readdirSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, resolve, win32 } from 'node:path';
 
 const IS_WINDOWS = process.platform === 'win32';
+
+const REGISTRY_PATH_KEYS = [
+  'HKCU\\Environment',
+  'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment',
+];
+const REGISTRY_PATH_TTL_MS = 60_000;
+const registryPathCache: { at: number; value: string[] } = { at: 0, value: [] };
+
+/** Extract the `Path` value from one read-only `reg.exe query` receipt. */
+export function parseWindowsRegistryPathQuery(output: string): string {
+  for (const line of String(output ?? '').split(/\r?\n/)) {
+    const match = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/i.exec(line);
+    if (match) return match[1];
+  }
+  return '';
+}
+
+function expandEnvironmentReferences(text: string, env: NodeJS.ProcessEnv, depth = 0): string {
+  const value = String(text ?? '');
+  if (depth > 4) return value;
+  const names = Object.keys(env);
+  const next = value.replace(/%([A-Za-z_][A-Za-z0-9_()]*)%/g, (match, name) => {
+    const key = names.find((candidate) => candidate.toUpperCase() === name.toUpperCase());
+    return key ? String(env[key]) : match;
+  });
+  return next === value ? value : expandEnvironmentReferences(next, env, depth + 1);
+}
+
+function queryRegistryPathValue(key: string, env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? env.windir ?? process.env.SystemRoot;
+    const regExe = systemRoot ? resolve(systemRoot, 'System32', 'reg.exe') : 'reg.exe';
+    const output = execFileSync(regExe, ['query', key, '/v', 'Path'], {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return parseWindowsRegistryPathQuery(output);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Read Windows user/machine PATH from the registry (read-only `reg.exe query`).
+ * A process keeps the PATH it started with, so an installer that updated PATH
+ * afterwards is invisible until restart. Never writes the registry; short
+ * in-memory cache (including empty results) keeps detect polls cheap.
+ */
+export function readWindowsRegistryPath(
+  env: NodeJS.ProcessEnv = process.env,
+  { now = Date.now(), readValue }: { now?: number; readValue?: (key: string) => string } = {},
+): string[] {
+  if (/^(?:1|true)$/i.test(String(env.CODEAGENT_DISABLE_REGISTRY_PATH ?? env.CAT_CAFE_DISABLE_REGISTRY_PATH ?? '').trim()))
+    return [];
+  if (now - registryPathCache.at < REGISTRY_PATH_TTL_MS) return registryPathCache.value;
+  const dirs: string[] = [];
+  const readEntry = readValue ?? ((key: string) => queryRegistryPathValue(key, env));
+  for (const key of REGISTRY_PATH_KEYS) {
+    const value = expandEnvironmentReferences(String(readEntry(key) ?? ''), env);
+    for (const entry of value.split(';')) {
+      const dir = entry.trim().replace(/^"|"$/g, '');
+      if (dir) dirs.push(dir);
+    }
+  }
+  registryPathCache.at = now;
+  registryPathCache.value = [...new Set(dirs)];
+  return registryPathCache.value;
+}
+
+function windowsExtensionsFor(command: string): string[] {
+  return /\.[^\\/]+$/.test(command) ? [''] : ['.exe', '.cmd', '.bat'];
+}
+
+function findWindowsCandidate(
+  directories: readonly string[],
+  command: string,
+  attempted: string[],
+): string | null {
+  const extensions = windowsExtensionsFor(command);
+  for (const directory of directories) {
+    const dir = directory.replace(/^"|"$/g, '');
+    for (const ext of extensions) {
+      const candidate = resolve(dir, `${command}${ext}`);
+      attempted.push(candidate);
+      if (isExecutableFile(candidate)) return candidate;
+    }
+  }
+  return null;
+}
 
 /**
  * Common install directories for CLI tools (non-Windows, relative to $HOME).
@@ -84,19 +176,23 @@ function normalizeWindowsDir(path: string): string {
  *
  * `where <command>` can return multiple entries from the same directory
  * (for example `codex` and `codex.exe` from the Windows Store alias dir).
- * We only apply `.cmd` / `.exe` preference within the first directory bucket;
- * later directories must not override an earlier PATH wrapper/version pin.
+ * Windows-native precedence is `.exe > .cmd > .bat > .ps1` within the first
+ * directory bucket; extensionless bare files are skipped (CreateProcess appends
+ * `.exe`; a bare file is usually an installer artifact). Later directories
+ * must not override an earlier PATH wrapper/version pin.
  */
 export function selectWindowsPathEntry(lines: readonly string[]): string | null {
   if (lines.length === 0) return null;
   const firstDir = normalizeWindowsDir(lines[0]);
-  const firstDirHits = lines.filter((line) => normalizeWindowsDir(line) === firstDir);
+  const firstDirHits = lines.filter(
+    (line) => normalizeWindowsDir(line) === firstDir && /\.[^\\/]+$/.test(line),
+  );
   return (
-    firstDirHits.find((line) => /\.cmd$/i.test(line)) ||
     firstDirHits.find((line) => /\.exe$/i.test(line)) ||
+    firstDirHits.find((line) => /\.cmd$/i.test(line)) ||
     firstDirHits.find((line) => /\.bat$/i.test(line)) ||
     firstDirHits.find((line) => /\.ps1$/i.test(line)) ||
-    firstDirHits[0]
+    null
   );
 }
 
@@ -133,7 +229,10 @@ export function invalidateCliCommand(commandOrPath: string): void {
  * fall through to re-probe instead of handing callers a stale path that would
  * spawn ENOENT in a loop until process restart.
  */
-export function resolveCliCommand(command: string, opts?: { skipPathProbe?: boolean }): string | null {
+export function resolveCliCommand(
+  command: string,
+  opts?: { skipPathProbe?: boolean; readRegistryPath?: () => readonly string[] },
+): string | null {
   const attempted: string[] = [];
   const cached = resolvedCache.get(command);
   if (cached !== undefined) {
@@ -169,6 +268,33 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
       resolvedCache.set(command, pathHit);
       return finishResolution(command, pathHit, attempted);
     }
+    // Windows services keep the PATH they were launched with. After a process
+    // PATH miss, probe the current registry PATH read-only before giving up.
+    // Like the plugin resolver, this only widens CodeAgent-family discovery so
+    // a stale registry PATH can never pick an unrelated tool.
+    if (IS_WINDOWS && /^(?:codeagent|codeagentcli|cac)$/i.test(command)) {
+      const processPath = (process.env.PATH ?? process.env.Path ?? '')
+        .split(delimiter)
+        .filter(Boolean)
+        .map((dir) => dir.replace(/^"|"$/g, '').toLowerCase());
+      const known = new Set(processPath);
+      const readRegistryPath = opts?.readRegistryPath;
+      const extra = (readRegistryPath ? readRegistryPath() : readWindowsRegistryPath(process.env))
+        .map((dir) => dir.replace(/^"|"$/g, ''))
+        .filter((dir) => {
+          if (!dir || known.has(dir.toLowerCase())) return false;
+          known.add(dir.toLowerCase());
+          return true;
+        });
+      if (extra.length) {
+        attempted.push(`REGISTRY:${command}`);
+        const registryHit = findWindowsCandidate(extra, command, attempted);
+        if (registryHit) {
+          resolvedCache.set(command, registryHit);
+          return finishResolution(command, registryHit, attempted);
+        }
+      }
+    }
   }
 
   // Search common install directories
@@ -195,16 +321,10 @@ export function resolveCliCommand(command: string, opts?: { skipPathProbe?: bool
       if (programFilesX86) winDirs.push(resolve(programFilesX86, 'CodeAgentCLI'));
       if (localAppData) winDirs.push(resolve(localAppData, 'Programs', 'CodeAgentCLI'));
     }
-    for (const dir of winDirs) {
-      // Prefer .cmd shim (more reliable for resolveWindowsShimSpawn)
-      for (const ext of ['.cmd', '.exe', '.bat']) {
-        const candidate = resolve(dir, `${command}${ext}`);
-        attempted.push(candidate);
-        if (existsSync(candidate)) {
-          resolvedCache.set(command, candidate);
-          return finishResolution(command, candidate, attempted);
-        }
-      }
+    const fallbackHit = findWindowsCandidate(winDirs, command, attempted);
+    if (fallbackHit) {
+      resolvedCache.set(command, fallbackHit);
+      return finishResolution(command, fallbackHit, attempted);
     }
   } else {
     const home = process.env.HOME ?? '';
@@ -250,19 +370,22 @@ export function resolveCliPathEntry(command: string, { absoluteOnly = false, npm
   const directories = hasPath ? [''] : searchPath.split(delimiter);
   const extensions =
     IS_WINDOWS && !/\.[^\\/]+$/.test(command)
-      ? [
-          ...new Set([
-            '',
-            ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';'),
-            ...(npmShim ? ['.cmd', '.exe', '.bat', '.ps1'] : []),
-          ]),
-        ]
+      ? [...(npmShim ? ['.exe', '.cmd', '.bat', '.ps1'] : ['.exe', '.cmd', '.bat'])]
       : [''];
   for (const directory of directories) {
     const path = directory.replace(/^"|"$/g, '');
     if (absoluteOnly && !isAbsolute(path)) continue;
     const hits = extensions.map((extension) => resolve(path, `${command}${extension}`)).filter(isExecutableFile);
-    if (hits.length) return IS_WINDOWS ? selectWindowsPathEntry(hits) : hits[0];
+    if (hits.length) {
+      if (!IS_WINDOWS) return hits[0];
+      return (
+        hits.find((hit) => /\.exe$/i.test(hit)) ||
+        hits.find((hit) => /\.cmd$/i.test(hit)) ||
+        hits.find((hit) => /\.bat$/i.test(hit)) ||
+        hits.find((hit) => /\.ps1$/i.test(hit)) ||
+        null
+      );
+    }
   }
   return null;
 }
