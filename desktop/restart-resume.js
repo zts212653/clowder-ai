@@ -174,11 +174,25 @@ function readRoute(value) {
  * Returns null for anything that is not a complete v1 snapshot.
  */
 function validateSnapshot(value, now) {
-  if (!hasOnly(value, ['version', 'savedAt', 'threadId', 'route', 'reading', 'draft', 'workbench', 'queue'])) {
+  if (
+    !hasOnly(value, [
+      'version',
+      'savedAt',
+      'threadId',
+      'ownerUserId',
+      'route',
+      'reading',
+      'draft',
+      'workbench',
+      'queue',
+    ])
+  ) {
     return null;
   }
   if (value.version !== RESTART_RESUME_VERSION) return null;
   if (!isBoundedString(value.threadId, MAX_ID_LENGTH)) return null;
+  // Optional owner scope: old snapshots omit it, but a declared value must be a non-empty bounded string.
+  if (value.ownerUserId !== undefined && !isBoundedString(value.ownerUserId, MAX_ID_LENGTH)) return null;
   if (!isIntegerInRange(value.savedAt, 1, Number.MAX_SAFE_INTEGER)) return null;
   if (value.savedAt - now > MAX_FUTURE_SKEW_MS || now - value.savedAt > RESTART_RESUME_TTL_MS) return null;
   const route = readRoute(value.route);
@@ -195,6 +209,7 @@ function validateSnapshot(value, now) {
     version: RESTART_RESUME_VERSION,
     savedAt: value.savedAt,
     threadId: value.threadId,
+    ...(value.ownerUserId !== undefined ? { ownerUserId: value.ownerUserId } : {}),
     ...(route !== null ? { route } : {}),
     ...(reading !== null ? { reading } : {}),
     ...(draft !== null ? { draft } : {}),

@@ -198,3 +198,39 @@ test('requires a user data root and a clock function', () => {
   assert.throws(() => createRestartResume({}), /userDataRoot/);
   assert.throws(() => createRestartResume({ userDataRoot: directory, now: 3 }), /now must be a function/);
 });
+
+test('persists the optional ownerUserId and delivers it exactly once', () => {
+  const withOwner = snapshot({ ownerUserId: 'user-42' });
+  assert.equal(store.save(withOwner), true);
+  assert.equal(JSON.parse(fs.readFileSync(filePath(), 'utf8')).ownerUserId, 'user-42');
+
+  assert.deepEqual(store.consume(), withOwner);
+  assert.equal(store.consume(), null);
+  assert.equal(fs.existsSync(filePath()), false);
+});
+
+test('keeps snapshots written before ownerUserId existed compatible', () => {
+  writeRaw(snapshot());
+  const resumed = store.consume();
+  assert.deepEqual(resumed, snapshot());
+  assert.equal(Object.hasOwn(resumed, 'ownerUserId'), false);
+});
+
+test('rejects blank, non-string and oversized ownerUserId values', () => {
+  const invalidOwners = ['', 42, null, {}, 'x'.repeat(257)];
+  for (const ownerUserId of invalidOwners) {
+    assert.equal(store.save(snapshot({ ownerUserId })), false, JSON.stringify(ownerUserId));
+    assert.equal(fs.existsSync(filePath()), false, JSON.stringify(ownerUserId));
+
+    writeRaw(snapshot({ ownerUserId }));
+    assert.equal(store.consume(), null, JSON.stringify(ownerUserId));
+    assert.equal(fs.existsSync(filePath()), false, JSON.stringify(ownerUserId));
+  }
+});
+
+test('preserves a valid ownerUserId verbatim at the length ceiling', () => {
+  const ownerUserId = ` ${'x'.repeat(254)} `;
+  assert.equal(ownerUserId.length, 256);
+  assert.equal(store.save(snapshot({ ownerUserId })), true);
+  assert.equal(store.consume().ownerUserId, ownerUserId);
+});

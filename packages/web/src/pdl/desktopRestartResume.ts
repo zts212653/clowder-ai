@@ -13,6 +13,7 @@ import {
   threadReplyDrafts,
 } from '@/components/thread-drafts';
 import { useChatStore } from '@/stores/chatStore';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 
 /** The one-shot file the host writes before restarting; this is the page half of the same shape. */
 export interface DesktopRestartDraftReply {
@@ -45,6 +46,12 @@ export interface DesktopRestartSnapshot {
   version: 1;
   savedAt: number;
   threadId: string;
+  /**
+   * The observed session owner at capture time. Draft storage is scoped by owner and re-hydrates
+   * when the owner first appears, so the restore must wait for (and match) this identity.
+   * Optional for snapshots written before owner scoping.
+   */
+  ownerUserId?: string;
   route?: DesktopRestartRoute;
   reading?: { messageId: string; block?: string } | null;
   draft?: DesktopRestartDraft | null;
@@ -199,6 +206,7 @@ export function captureDesktopRestartSnapshot(input: {
   document?: Document;
   draft?: DesktopRestartDraft | null;
   queue?: DesktopRestartQueue | null;
+  ownerUserId?: string | null;
   now?: number;
 }): DesktopRestartSnapshot {
   const location = input.location ?? (typeof window === 'undefined' ? undefined : window.location);
@@ -208,10 +216,12 @@ export function captureDesktopRestartSnapshot(input: {
   const workbench = captureWorkbench(doc);
   const queue = normalizedQueue(input.queue);
   const route = captureRoute(location);
+  const ownerUserId = boundedString(input.ownerUserId, MAX_ID) ? input.ownerUserId : undefined;
   return {
     version: DESKTOP_RESTART_SNAPSHOT_VERSION,
     savedAt: input.now ?? Date.now(),
     threadId: boundedString(input.threadId, MAX_ID) ? input.threadId : 'default',
+    ...(ownerUserId ? { ownerUserId } : {}),
     ...(route ? { route } : {}),
     ...(reading ? { reading } : {}),
     ...(draft ? { draft } : {}),
@@ -236,6 +246,7 @@ const snapshotSchema = z
     version: z.literal(DESKTOP_RESTART_SNAPSHOT_VERSION),
     savedAt: z.number().int().positive(),
     threadId: id,
+    ownerUserId: id.optional(),
     route: z
       .object({
         pathname: z.string().refine(isLocalPathname),
@@ -332,12 +343,21 @@ function addSnapshotReading(win: Window, reading: NonNullable<DesktopRestartSnap
  * thread-drafts store so the composer picks it up normally. A newer draft already in that store is
  * never overwritten, and the queue is never re-sent. It is safe to run after the console mounted:
  * the browser route event makes the console follow the restored conversation.
+ *
+ * An owner-bound snapshot is fail-closed: it is discarded unless the caller supplies (or the live
+ * store already observed) that exact owner. Callers must not invoke this before the owner is known;
+ * `useDesktopRestartResume` waits for the identity first.
  */
 export function restoreDesktopRestartSnapshot(
   snapshot: DesktopRestartSnapshot,
-  options: { window?: Window } = {},
+  options: { window?: Window; ownerUserId?: string | null } = {},
 ): DesktopRestartRestoreResult {
   const win = options.window ?? (typeof window === 'undefined' ? undefined : window);
+  const ownerUserId =
+    options.ownerUserId === undefined ? apiSessionIdentity.getSnapshot().ownerUserId : options.ownerUserId;
+  if (snapshot.ownerUserId && snapshot.ownerUserId !== ownerUserId) {
+    return { threadId: snapshot.threadId, navigated: false, draftRestored: false, queueNotice: '' };
+  }
   const currentThreadId = win ? getThreadIdFromPathname(win.location.pathname) : 'default';
   let navigated = false;
   let draftRestored = false;
@@ -414,6 +434,7 @@ export function captureCurrentDesktopRestartSnapshot(threadId?: string): Desktop
     threadId: currentThreadId,
     document,
     location: window.location,
+    ownerUserId: apiSessionIdentity.getSnapshot().ownerUserId,
     draft: {
       text: getThreadDraft(currentThreadId),
       contexts: [...getContextAttachmentDraft(currentThreadId)],

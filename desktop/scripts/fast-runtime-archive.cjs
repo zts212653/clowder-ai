@@ -90,19 +90,26 @@ function isAllowedRuntimePath(relativePath) {
   return relativePath.startsWith('packages/') && RUNTIME_PACKAGES.includes(relativePath.split('/')[1]);
 }
 
+// One open per file: the hash and the size come from the same read pass, so a
+// separate stat() would only add a second path lookup and could disagree with
+// the bytes that were actually hashed.
 function fileSha256Sync(file, buffer) {
   const hash = crypto.createHash('sha256');
   const fd = fs.openSync(file, 'r');
   try {
     let read;
+    let bytes = 0;
     do {
       read = fs.readSync(fd, buffer, 0, buffer.length, null);
-      if (read > 0) hash.update(buffer.subarray(0, read));
+      if (read > 0) {
+        hash.update(buffer.subarray(0, read));
+        bytes += read;
+      }
     } while (read > 0);
+    return { sha256: hash.digest('hex'), bytes };
   } finally {
     fs.closeSync(fd);
   }
-  return hash.digest('hex');
 }
 
 function fileSha256(file) {
@@ -186,8 +193,8 @@ function walkTree(root) {
         dirs.push(relative);
         pending.push({ absolute, relative });
       } else if (entry.isFile()) {
-        const stat = fs.statSync(absolute);
-        files.push({ path: relative, size: stat.size, sha256: fileSha256Sync(absolute, buffer) });
+        const { sha256, bytes } = fileSha256Sync(absolute, buffer);
+        files.push({ path: relative, size: bytes, sha256 });
       } else {
         throw fail('UNSAFE_RUNTIME_TREE', `Runtime tree contains an unsupported entry: ${relative}`);
       }

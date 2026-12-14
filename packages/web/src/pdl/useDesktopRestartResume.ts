@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getThreadIdFromPathname } from '@/components/ThreadSidebar/thread-navigation';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 import {
   type DesktopRestartSnapshot,
   readDesktopRestartSnapshot,
@@ -21,11 +22,22 @@ interface RestartResumeState {
   upgradeResult: DesktopUpgradeResult | null;
 }
 
-type ResumeRead = Omit<RestartResumeState, 'ready'>;
+/** The one-shot host read, before the owner gate decides whether it may be applied. */
+interface ResumeRead {
+  snapshot: DesktopRestartSnapshot | null;
+  upgradeResult: DesktopUpgradeResult | null;
+}
+
+const EMPTY_READ: ResumeRead = { snapshot: null, upgradeResult: null };
 
 const MAX_VERSION = 64;
 const MAX_STATUS = 64;
 const MAX_MESSAGE = 500;
+
+const subscribeOwner = (listener: () => void) => apiSessionIdentity.subscribe(listener);
+const getOwnerUserId = () => apiSessionIdentity.getSnapshot().ownerUserId;
+/** No session is observable during server rendering; the client snapshot takes over after hydration. */
+const getServerOwnerUserId = () => null;
 
 function readUpgradeResult(value: unknown): DesktopUpgradeResult | null {
   if (!value || typeof value !== 'object') return null;
@@ -54,6 +66,13 @@ function upgradeNotice(result: DesktopUpgradeResult | null, restored: boolean): 
  * finishes its startup, so waiting for this read before mounting would deadlock a fast-runtime
  * trial. React StrictMode replays the effect, so the read is shared by every replay and the restore
  * lives inside it rather than in the effect cleanup.
+ *
+ * Draft storage is scoped by the observed session owner and re-hydrates when that owner first
+ * appears. Restoring before then would write into a scope that is immediately discarded, which is
+ * the "update lost my draft" bug. An owner-bound snapshot therefore waits for the identity and is
+ * merged with `useSyncExternalStore` so a late identity re-runs the gate; it is dropped, never
+ * re-scoped, when the observed owner is someone else. Snapshots written before owner scoping keep
+ * their old immediate behaviour.
  */
 export function useDesktopRestartResume({
   engineReady = false,
@@ -66,18 +85,22 @@ export function useDesktopRestartResume({
 } = {}) {
   const bridge = typeof window === 'undefined' ? undefined : (window.desktopBridge as DesktopBridge | undefined);
   const resumesAcrossRestart = !!bridge?.consumeRestartResume;
+  const ownerUserId = useSyncExternalStore(subscribeOwner, getOwnerUserId, getServerOwnerUserId);
+  const [read, setRead] = useState<ResumeRead | null>(resumesAcrossRestart ? null : EMPTY_READ);
   const [state, setState] = useState<RestartResumeState>({
     ready: !resumesAcrossRestart,
     snapshot: null,
     notice: null,
     upgradeResult: null,
   });
-  const read = useRef<Promise<ResumeRead> | null>(null);
+  const readOnce = useRef<Promise<ResumeRead> | null>(null);
+  const restored = useRef(false);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
     if (!resumesAcrossRestart) return;
     const desktop = window.desktopBridge as DesktopBridge | undefined;
-    read.current ??= Promise.all([
+    readOnce.current ??= Promise.all([
       desktop?.consumeRestartResume
         ? Promise.resolve()
             .then(() => desktop.consumeRestartResume!())
@@ -90,36 +113,51 @@ export function useDesktopRestartResume({
         : Promise.resolve(null),
     ]).then(([rawSnapshot, rawUpgrade]): ResumeRead => {
       const snapshot = rawSnapshot ? readDesktopRestartSnapshot(rawSnapshot) : null;
-      const upgradeResult = readUpgradeResult(rawUpgrade);
-      const restored = snapshot && restoreDesktopRestartSnapshot(snapshot);
-      const resumed =
-        snapshot && getThreadIdFromPathname(window.location.pathname) === snapshot.threadId ? snapshot : null;
-      const notice = [upgradeNotice(upgradeResult, Boolean(resumed)), resumed && restored?.queueNotice]
-        .filter(Boolean)
-        .join(' · ');
-      return { snapshot: resumed, notice: notice || null, upgradeResult };
+      return { snapshot, upgradeResult: readUpgradeResult(rawUpgrade) };
     });
     let active = true;
-    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-    void read.current.then(
+    void readOnce.current.then(
       (result) => {
-        if (!active) return;
-        setState({ ready: true, ...result });
-        if (result.notice) {
-          noticeTimer = setTimeout(() => {
-            if (active) setState((previous) => ({ ...previous, notice: null }));
-          }, noticeMs);
-        }
+        if (active) setRead(result);
       },
       () => {
-        if (active) setState((previous) => ({ ...previous, ready: true }));
+        if (active) setRead(EMPTY_READ);
       },
     );
     return () => {
       active = false;
-      if (noticeTimer) clearTimeout(noticeTimer);
     };
-  }, [noticeMs, resumesAcrossRestart]);
+  }, [resumesAcrossRestart]);
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!resumesAcrossRestart || !read || restored.current) return;
+    // Read the identity live at consumption: a render may have raced a session change.
+    const owner = apiSessionIdentity.getSnapshot().ownerUserId;
+    if (read.snapshot?.ownerUserId && !owner) return; // wait for the session owner to become known
+    restored.current = true;
+
+    const candidate = read.snapshot;
+    const snapshot = candidate && (!candidate.ownerUserId || candidate.ownerUserId === owner) ? candidate : null;
+    const result = snapshot ? restoreDesktopRestartSnapshot(snapshot, { ownerUserId: owner }) : null;
+    const resumed =
+      snapshot && getThreadIdFromPathname(window.location.pathname) === snapshot.threadId ? snapshot : null;
+    const notice = [upgradeNotice(read.upgradeResult, Boolean(resumed)), resumed && result?.queueNotice]
+      .filter(Boolean)
+      .join(' · ');
+    setState({ ready: true, snapshot: resumed, notice: notice || null, upgradeResult: read.upgradeResult });
+    if (notice) {
+      noticeTimer.current = setTimeout(() => {
+        setState((previous) => ({ ...previous, notice: null }));
+      }, noticeMs);
+    }
+  }, [noticeMs, ownerUserId, read, resumesAcrossRestart]);
 
   const applied = useRef(false);
   useEffect(() => {

@@ -11,6 +11,7 @@ import {
   threadReplyDrafts,
 } from '@/components/thread-drafts';
 import { type QueueEntry, useChatStore } from '@/stores/chatStore';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import {
   captureCurrentDesktopRestartSnapshot,
   captureDesktopRestartSnapshot,
@@ -70,6 +71,7 @@ function clearDrafts() {
 }
 
 beforeEach(() => {
+  observeApiSessionOwner(null);
   window.history.replaceState({}, '', '/');
   document.body.innerHTML = '';
   clearDrafts();
@@ -79,6 +81,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   Reflect.deleteProperty(window, 'clowderChat');
   document.body.innerHTML = '';
+  observeApiSessionOwner(null);
   clearDrafts();
   useChatStore.getState().setQueue(THREAD, []);
   window.history.replaceState({}, '', '/');
@@ -208,6 +211,9 @@ it('rejects malformed snapshots from the host instead of trusting them', () => {
   ).toBeNull();
   expect(readDesktopRestartSnapshot({ ...snapshot(), queue: { pending: -1, running: 0 } })).toBeNull();
   expect(readDesktopRestartSnapshot({ ...snapshot(), draft: { text: 'x'.repeat(20_001) } })).toBeNull();
+  expect(readDesktopRestartSnapshot({ ...snapshot(), ownerUserId: '' })).toBeNull();
+  expect(readDesktopRestartSnapshot({ ...snapshot(), ownerUserId: 'o'.repeat(257) })).toBeNull();
+  expect(readDesktopRestartSnapshot({ ...snapshot(), ownerUserId: 'owner-a' })?.ownerUserId).toBe('owner-a');
 });
 
 it('opens the saved thread at its reading anchor before the console mounts', () => {
@@ -244,6 +250,51 @@ it('fills a genuinely missing draft through the existing thread-drafts store', (
   expect(getContextAttachmentDraft(THREAD)).toEqual([context]);
   expect(threadReplyDrafts.get(THREAD)).toMatchObject({ id: 'm-1', content: '被引用的消息', senderCatId: 'cat-1' });
   expect(hasPendingThreadDraft(THREAD)).toBe(true);
+});
+
+it('binds the observed session owner into a real capture and stays compatible without one', () => {
+  observeApiSessionOwner('owner-a');
+  const captured = captureCurrentDesktopRestartSnapshot(THREAD);
+  expect(captured?.ownerUserId).toBe('owner-a');
+  expect(readDesktopRestartSnapshot(captured)).toEqual(captured);
+
+  observeApiSessionOwner(null);
+  expect(captureCurrentDesktopRestartSnapshot(THREAD)?.ownerUserId).toBeUndefined();
+  // Snapshots written before owner scoping stay valid and behave as before.
+  expect(readDesktopRestartSnapshot(snapshot())?.ownerUserId).toBeUndefined();
+});
+
+it('restores an owner-bound draft only for the identical observed owner', () => {
+  observeApiSessionOwner('owner-a');
+  const restored = restoreDesktopRestartSnapshot(snapshot({ ownerUserId: 'owner-a' }), { window });
+  expect(restored.draftRestored).toBe(true);
+  expect(getThreadDraft(THREAD)).toBe('更新前没发出的草稿');
+});
+
+it('discards an owner-bound snapshot instead of leaking it to a different owner', () => {
+  observeApiSessionOwner('owner-b');
+  const restored = restoreDesktopRestartSnapshot(snapshot({ ownerUserId: 'owner-a' }), { window });
+  expect(restored).toMatchObject({ threadId: THREAD, draftRestored: false, navigated: false, queueNotice: '' });
+  // Not even the route of another user's draft is applied.
+  expect(window.location.pathname).toBe('/');
+  expect(getThreadDraft(THREAD)).toBe('');
+  expect(hasPendingThreadDraft(THREAD)).toBe(false);
+});
+
+it('fails closed on an owner-bound snapshot while the owner is still unknown', () => {
+  observeApiSessionOwner(null);
+  const restored = restoreDesktopRestartSnapshot(snapshot({ ownerUserId: 'owner-a' }), { window });
+  expect(restored.draftRestored).toBe(false);
+  expect(window.location.pathname).toBe('/');
+  expect(hasPendingThreadDraft(THREAD)).toBe(false);
+});
+
+it('never overwrites a draft already persisted in the same owner scope', () => {
+  observeApiSessionOwner('owner-a');
+  syncDraftToStorage(THREAD, '已落盘的新草稿');
+  const restored = restoreDesktopRestartSnapshot(snapshot({ ownerUserId: 'owner-a' }), { window });
+  expect(restored.draftRestored).toBe(false);
+  expect(getThreadDraft(THREAD)).toBe('已落盘的新草稿');
 });
 
 it('never overwrites a newer draft or re-sends the queue, and reports the queue as kept', () => {

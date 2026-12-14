@@ -237,7 +237,7 @@ function createRuntimeSlots({
     // Probe again after the first screen, never confirm from an earlier /health
     // response from a process that may already have exited.
     const ready = async () => {
-      const rendered = await Promise.resolve(rendererReady).catch(() => false);
+      const rendered = await rendererReady;
       if (!rendered) return 'trial_renderer_failed';
       phase = 'trial_health_failed';
       while (waiting) {
@@ -249,7 +249,8 @@ function createRuntimeSlots({
       }
       return phase;
     };
-    const reason = await Promise.race([ready(), timeout]);
+    // The combined startup promise also rejects when a service fails before first paint.
+    const reason = await Promise.race([ready(), timeout]).catch(() => 'startup_failed');
     waiting = false;
     clearTimeout(timer);
     if (reason) return { confirmed: false, ...rollback(reason) };

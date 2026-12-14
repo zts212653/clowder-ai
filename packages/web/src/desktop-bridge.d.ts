@@ -67,6 +67,8 @@ interface DesktopRestartResumeSnapshot {
   version: 1;
   savedAt: number;
   threadId: string;
+  /** Optional: absent in snapshots written before owner scoping; otherwise a non-empty bounded string. */
+  ownerUserId?: string;
   route?: { pathname: string; search: string; hash: string };
   reading?: { messageId: string; block?: string } | null;
   draft?: {

@@ -328,6 +328,30 @@ test('pending trial confirms only after live health and first paint, then consum
   }
 });
 
+test('a failed API launch is recorded as startup failure, not a failed first render', async () => {
+  const context = setupInstall();
+  try {
+    await activateFastRuntime(context, '1.1.1');
+    const trial = createRuntimeTrial({
+      app: appFor(context.installRoot),
+      installRoot: context.installRoot,
+      userDataRoot: context.userDataRoot,
+      getServices: () => assert.fail('should not probe an API that failed to start'),
+      onUnexpectedExit: noop,
+      dbg: noop,
+    });
+    const started = await trial.launch(async () => {
+      throw new Error('Missing runtime asset');
+    });
+    assert.equal(started, false);
+    const { activeSlot, lastRollback } = trial.bindings.slots.read();
+    assert.equal(activeSlot, 'a');
+    assert.equal(lastRollback.reason, 'startup_failed');
+  } finally {
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
 test('an unexpected service exit rolls back the trial and leaves the one-shot snapshot unconsumed', async () => {
   const context = setupInstall();
   const health = await startHealthServer(200);

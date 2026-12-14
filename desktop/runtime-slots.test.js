@@ -10,7 +10,7 @@ const { createRequire } = require('node:module');
 const { test } = require('node:test');
 
 const { createRuntimeSlots } = require('./runtime-slots');
-const { createFastRuntimeArchive } = require('./scripts/fast-runtime-archive.cjs');
+const { createFastRuntimeArchive, hashInventory, walkTree } = require('./scripts/fast-runtime-archive.cjs');
 
 const npmCli = path.join(
   path.dirname(process.execPath),
@@ -523,6 +523,81 @@ test('corrupt or path-injecting pointers fall back to the baseline without loadi
     );
   } finally {
     cleanup(context.root);
+  }
+});
+
+test('walkTree hashes empty and read-buffer-boundary files against the full digest', () => {
+  const root = tempRoot();
+  const MiB = 1024 * 1024;
+  const payload = crypto.randomBytes(3 * MiB + 7);
+  const expectedFiles = [
+    { path: 'empty.js', contents: Buffer.alloc(0) },
+    { path: 'boundary/block-minus-one.bin', contents: payload.subarray(0, MiB - 1) },
+    { path: 'boundary/block.bin', contents: payload.subarray(0, MiB) },
+    { path: 'boundary/block-plus-one.bin', contents: payload.subarray(0, MiB + 1) },
+    { path: 'boundary/multi-block.bin', contents: payload },
+    { path: 'latin-name-\u00e9.js', contents: Buffer.from('unicode path') },
+  ];
+  try {
+    for (const file of expectedFiles) {
+      const absolute = path.join(root, ...file.path.split('/'));
+      fs.mkdirSync(path.dirname(absolute), { recursive: true });
+      fs.writeFileSync(absolute, file.contents);
+    }
+    const tree = walkTree(root);
+    const expected = expectedFiles
+      .map((file) => ({
+        path: file.path,
+        size: file.contents.length,
+        sha256: crypto.createHash('sha256').update(file.contents).digest('hex'),
+      }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+    assert.deepEqual(tree.files, expected);
+    assert.equal(tree.files.find((file) => file.path === 'empty.js').size, 0);
+    assert.equal(
+      tree.files.find((file) => file.path === 'empty.js').sha256,
+      crypto.createHash('sha256').update('').digest('hex'),
+    );
+    assert.equal(tree.bytes, expected.reduce((total, file) => total + file.size, 0));
+    assert.deepEqual(tree.dirs, ['boundary']);
+    const canonical = JSON.stringify({
+      files: expected.map(({ path: file, size, sha256 }) => ({ path: file, size, sha256 })),
+      dirs: ['boundary'],
+    });
+    assert.equal(hashInventory(tree), crypto.createHash('sha256').update(canonical).digest('hex'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('walkTree full digest catches same-size edits and rejects links', () => {
+  const root = tempRoot();
+  try {
+    const file = path.join(root, 'chunk.js');
+    fs.writeFileSync(file, 'export const value = 1;\n');
+    fs.mkdirSync(path.join(root, 'nested'));
+    const before = walkTree(root);
+    const beforeDigest = hashInventory(before);
+
+    // Same length, one byte different: only the content hash can notice.
+    fs.writeFileSync(file, 'export const value = 2;\n');
+    const after = walkTree(root);
+    assert.equal(after.files[0].size, before.files[0].size);
+    assert.notEqual(after.files[0].sha256, before.files[0].sha256);
+    assert.notEqual(hashInventory(after), beforeDigest);
+
+    let linked = true;
+    try {
+      fs.symlinkSync(path.join(root, 'nested'), path.join(root, 'nested-link'), 'junction');
+    } catch (error) {
+      if (!['EPERM', 'EACCES', 'EINVAL'].includes(error.code)) throw error;
+      linked = false;
+    }
+    if (linked) {
+      assert.throws(() => walkTree(root), (error) => error.code === 'UNSAFE_RUNTIME_TREE' && /link/.test(error.message));
+    }
+  } finally {
+    cleanup(root);
   }
 });
 

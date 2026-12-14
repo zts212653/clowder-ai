@@ -8,6 +8,7 @@ import {
   syncDraftToStorage,
   syncReplyDraftToStorage,
 } from '@/components/thread-drafts';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import type { DesktopRestartSnapshot } from '../desktopRestartResume';
 import { useDesktopRestartResume } from '../useDesktopRestartResume';
 import { useDesktopRestartStatus } from '../useDesktopRestartStatus';
@@ -104,6 +105,8 @@ function clearDrafts() {
 }
 
 beforeEach(() => {
+  observeApiSessionOwner(null);
+  window.localStorage.clear();
   window.history.replaceState({}, '', '/');
   clearDrafts();
   latest.current = null;
@@ -117,6 +120,8 @@ afterEach(async () => {
   }
   container?.remove();
   container = null;
+  window.localStorage.clear();
+  observeApiSessionOwner(null);
   clearDrafts();
   window.history.replaceState({}, '', '/');
   Reflect.deleteProperty(window, 'desktopBridge');
@@ -194,4 +199,73 @@ it('respects an explicit different conversation without claiming it was restored
   expect(window.location.pathname).toBe('/thread/explicit');
   expect(host.textContent).toBe('已更新至 v1.0.1');
   expect(latest.current?.snapshot).toBeNull();
+});
+
+it('waits for the observed owner, persists the restored draft after 300ms, and refuses another owner', async () => {
+  const consumeRestartResume = vi.fn(async () => ({ ...snapshot(), ownerUserId: 'owner-a' }));
+  stubBridge({
+    consumeRestartResume,
+    getLastUpgradeResult: async () => null,
+    clientUpdateAction: vi.fn(async () => {}),
+  });
+  const routeChange = vi.fn();
+  window.addEventListener(CHAT_THREAD_ROUTE_EVENT, routeChange);
+
+  renderStrict();
+  await flush();
+
+  // The host read finished against an unknown session, so the draft must not touch any scope yet.
+  expect(consumeRestartResume).toHaveBeenCalledOnce();
+  expect(window.location.pathname).toBe('/');
+  expect(getThreadDraft(THREAD)).toBe('');
+  expect(latest.current?.ready).toBe(false);
+  expect(window.localStorage.getItem('cat-cafe:thread-drafts:owner-a')).toBeNull();
+
+  await act(async () => {
+    observeApiSessionOwner('owner-a');
+  });
+  await flush();
+
+  expect(latest.current?.ready).toBe(true);
+  expect(window.location.pathname).toBe(`/thread/${THREAD}`);
+  expect(getThreadDraft(THREAD)).toBe('更新前的草稿');
+  expect(routeChange).toHaveBeenCalledOnce();
+  // The draft store deliberately debounces text persistence by 300ms.
+  expect(window.localStorage.getItem('cat-cafe:thread-drafts:owner-a')).toBeNull();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+  expect(JSON.parse(window.localStorage.getItem('cat-cafe:thread-drafts:owner-a') ?? '[]')).toEqual([
+    [THREAD, '更新前的草稿'],
+  ]);
+
+  await act(async () => {
+    observeApiSessionOwner('owner-b');
+  });
+  await flush();
+
+  // The restored draft stays in owner-a's scope and never follows the new session.
+  expect(getThreadDraft(THREAD)).toBe('');
+  expect(window.localStorage.getItem('cat-cafe:thread-drafts:owner-b')).toBeNull();
+  expect(window.localStorage.getItem('cat-cafe:thread-drafts:owner-a')).toContain('更新前的草稿');
+  window.removeEventListener(CHAT_THREAD_ROUTE_EVENT, routeChange);
+});
+
+it('drops an owner-bound snapshot captured for another account', async () => {
+  observeApiSessionOwner('owner-b');
+  stubBridge({
+    consumeRestartResume: async () => ({ ...snapshot(), ownerUserId: 'owner-a' }),
+    getLastUpgradeResult: async () => ({ status: 'success', version: '1.2.3' }),
+    clientUpdateAction: vi.fn(async () => {}),
+  });
+
+  const host = renderStrict();
+  await flush();
+
+  expect(window.location.pathname).toBe('/');
+  expect(getThreadDraft(THREAD)).toBe('');
+  expect(latest.current?.snapshot).toBeNull();
+  expect(latest.current?.ready).toBe(true);
+  expect(host.textContent).toBe('已更新至 v1.2.3');
+  expect(window.localStorage.getItem('cat-cafe:thread-drafts:owner-b')).toBeNull();
 });
