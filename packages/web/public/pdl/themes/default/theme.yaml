@@ -26314,7 +26314,12 @@ pdl:
                     op: $.actions.openAction
                     worktreeId: $.worktreeId
                     path: $.filePath
-                  when: $.actions.canOpen
+                  # Once a document preview frame exists the file is already rendered in the
+                  # panel; keep the default-application action in the ⋯ menu instead of showing
+                  # a fallback-looking button beside the live preview.
+                  when:
+                    - $.actions.canOpen
+                    - "!$.documentFrame"
                 - type: more
                   items:
                     - label: t:entryLayout.rowSlot.quoteInChat
@@ -26331,6 +26336,15 @@ pdl:
                         map:
                           "true": t:workbench.file.outsideWorkspace
                           _: ""
+                    - label: $.actions.openLabel
+                      act: fileAction
+                      args:
+                        op: $.actions.openAction
+                        worktreeId: $.worktreeId
+                        path: $.filePath
+                      when:
+                        - $.actions.canOpen
+                        - $.documentFrame
                     - label: $.actions.revealLabel
                       act: fileAction
                       args:
