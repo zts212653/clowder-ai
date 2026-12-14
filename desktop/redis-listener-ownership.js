@@ -81,19 +81,27 @@ function compareRedisDirectory(reported, expected) {
   }
 }
 
-async function probeRedisListener(
+async function probeRedisOnce(
   port,
   expected,
-  protectedDirectory = protectedRedisDirectory,
+  protectedDirectory,
   startupId,
   bundledExecutable,
+  signal,
 ) {
   const result = await new Promise((resolve) => {
     const socket = net.createConnection({ port, host: '127.0.0.1' });
+    let settled = false;
     const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener?.('abort', onAbort);
       socket.destroy();
       resolve(value);
     };
+    const onAbort = () => finish({ kind: 'unknown', aborted: true });
+    if (signal?.aborted) return finish({ kind: 'unknown', aborted: true });
+    signal?.addEventListener?.('abort', onAbort, { once: true });
     let reply = Buffer.alloc(0),
       field;
     socket.setTimeout(1200);
@@ -103,6 +111,9 @@ async function probeRedisListener(
       reply = Buffer.concat([reply, chunk]);
       const text = reply.toString('utf8');
       if (!text.includes('\r\n')) return;
+      // Redis answers -LOADING while an AOF/RDB is still being loaded. It is a transient
+      // state, not evidence that this listener belongs to an external program.
+      if (/^-LOADING\b/.test(text)) return finish({ kind: 'loading' });
       if (!field && /^\+PONG\r\n/.test(text)) {
         field = 'dir';
         reply = Buffer.alloc(0);
@@ -127,7 +138,7 @@ async function probeRedisListener(
     });
     socket.once('error', () => finish({ kind: 'unknown' }));
     socket.once('timeout', () => finish({ kind: 'unknown' }));
-    socket.once('close', () => resolve({ kind: 'unknown' }));
+    socket.once('close', () => finish({ kind: 'unknown' }));
   });
   if (result.kind === 'protected') {
     const disposition = compareRedisDirectory(await protectedDirectory(port, bundledExecutable), expected);
@@ -136,4 +147,118 @@ async function probeRedisListener(
   return result.kind;
 }
 
-module.exports = { probeRedisListener, windowsRedisListenerPid };
+const delay = (ms, signal) =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      signal?.removeEventListener?.('abort', done);
+      resolve();
+    }
+    signal?.addEventListener?.('abort', done, { once: true });
+  });
+
+/**
+ * Probe an already-listening Redis listener. A transient -LOADING reply is retried briefly
+ * before it is reported, so a cold-loading instance is never mistaken for an external owner.
+ */
+async function probeRedisListener(
+  port,
+  expected,
+  protectedDirectory = protectedRedisDirectory,
+  startupId,
+  bundledExecutable,
+  options = {},
+) {
+  const {
+    signal,
+    loadingAttempts = 3,
+    loadingRetryDelayMs = 150,
+  } = options || {};
+  for (let attempt = 0; attempt < Math.max(1, loadingAttempts); attempt += 1) {
+    if (signal?.aborted) return 'unknown';
+    const kind = await probeRedisOnce(port, expected, protectedDirectory, startupId, bundledExecutable, signal);
+    if (kind !== 'loading') return kind;
+    if (attempt + 1 < loadingAttempts) await delay(loadingRetryDelayMs, signal);
+  }
+  return 'loading';
+}
+
+/**
+ * Wait until a Redis child we just spawned can serve +PONG. Only valid for our own child:
+ * timeout/ECONNRESET/ECONNREFUSED are retried while the child is alive, and fail fast once it
+ * exits. -LOADING is retried until the deadline; a definitive protocol/auth refusal stops early
+ * so the caller can run the existing fail-closed ownership check.
+ */
+async function waitForRedisReady(port, options = {}) {
+  const {
+    deadlineMs = 30_000,
+    attemptTimeoutMs = 1_500,
+    retryDelayMs = 150,
+    signal,
+    isChildExited,
+    onLoading,
+  } = options;
+  const startedAt = Date.now();
+  let attempts = 0;
+  let loadingSeen = false;
+  const deadline = startedAt + deadlineMs;
+
+  const probeAttempt = () =>
+    new Promise((resolve) => {
+      const socket = net.createConnection({ port, host: '127.0.0.1' });
+      let settled = false;
+      let reply = Buffer.alloc(0);
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener?.('abort', onAbort);
+        socket.destroy();
+        resolve(value);
+      };
+      const onAbort = () => finish({ state: 'aborted' });
+      if (signal?.aborted) return finish({ state: 'aborted' });
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+      socket.setTimeout(attemptTimeoutMs);
+      socket.once('connect', () => socket.write('PING\r\n'));
+      socket.on('data', (chunk) => {
+        if (reply.length + chunk.length > 8192) return finish({ state: 'protocol' });
+        reply = Buffer.concat([reply, chunk]);
+        const text = reply.toString('utf8');
+        if (!text.includes('\r\n')) return;
+        if (/^\+PONG\r\n/.test(text)) return finish({ state: 'ready' });
+        if (/^-LOADING\b/.test(text)) return finish({ state: 'loading' });
+        if (/^-(?:NOAUTH|NOPERM|DENIED)\b/.test(text)) return finish({ state: 'protected' });
+        if (/^HTTP\/1\.[01] \d{3}\b/.test(text)) return finish({ state: 'other' });
+        finish({ state: 'protocol' });
+      });
+      socket.once('error', () => finish({ state: 'unreachable' }));
+      socket.once('timeout', () => finish({ state: 'timeout' }));
+      socket.once('close', () => finish({ state: 'unreachable' }));
+    });
+  while (Date.now() < deadline) {
+    if (signal?.aborted) return { ready: false, reason: 'aborted', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    if (isChildExited?.()) return { ready: false, reason: 'child_exited', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    attempts += 1;
+    const result = await probeAttempt();
+    if (result.state === 'ready')
+      return { ready: true, reason: 'ready', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    if (result.state === 'loading') {
+      loadingSeen = true;
+      onLoading?.();
+    } else if (result.state === 'protected' || result.state === 'other' || result.state === 'protocol') {
+      return { ready: false, reason: result.state, attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    } else if (result.state === 'aborted') {
+      return { ready: false, reason: 'aborted', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    } else if (result.state === 'unreachable' || result.state === 'timeout') {
+      if (isChildExited?.())
+        return { ready: false, reason: 'child_exited', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await delay(Math.min(retryDelayMs, remaining), signal);
+  }
+  return { ready: false, reason: 'timeout', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+}
+
+module.exports = { probeRedisListener, waitForRedisReady, windowsRedisListenerPid };

@@ -89,6 +89,11 @@ export function dshSetupError(reason: unknown) {
     dsh_setup_model_unavailable: '所选路线或模型已不可用。请刷新模型设置并重新选择；当前草稿已保留。',
     dsh_setup_busy: '正在读取其他 Desktop 配置。请稍后重试，当前草稿已保留。',
     dsh_setup_local_only: localOnlyMessage,
+    dsh_setup_unavailable: 'Desktop 配置准备失败。请重试；若仍失败，请查看详情或把错误码 dsh_setup_unavailable 反馈给维护者，当前草稿已保留。',
+    dsh_setup_invalid_request: 'Desktop 配置请求不完整或格式不正确。请刷新后重试，当前草稿已保留。',
   };
-  return messages[code] ?? '无法准备 Desktop 配置。请检查 DSH Desktop 的模型和认证设置后重试，当前配置已保留。';
+  if (messages[code]) return messages[code];
+  if (code.startsWith('dsh_'))
+    return `Desktop 配置准备失败（${code}）。请查看详情或重试，当前配置已保留。`;
+  return '无法准备 Desktop 配置。请检查 DSH Desktop 的模型和认证设置后重试，当前配置已保留。';
 }

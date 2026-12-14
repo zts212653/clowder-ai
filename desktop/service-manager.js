@@ -10,7 +10,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { createDesktopLogger, resolveDesktopRuntime } = require('./runtime-config');
 const { createDesktopLogRetentionPreference, createDesktopLogWriter } = require('./desktop-log-writer');
-const { probeRedisListener } = require('./redis-listener-ownership');
+const { probeRedisListener, waitForRedisReady } = require('./redis-listener-ownership');
 const { requestOwnedServiceStop } = require('./owned-service-shutdown');
 const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
@@ -179,6 +179,7 @@ class ServiceManager {
     this.startupDiagnostics = startupDiagnostics;
     this.previousRedisPort = previousRedisPort;
     this._probeRedisListener = probeRedisListener;
+    this._waitForRedisReady = waitForRedisReady;
     this.recoveredPorts = recoveredPorts;
     this.running = false;
     this.procs = {};
@@ -670,7 +671,9 @@ class ServiceManager {
   async _checkRedisListener(port, dataDir, previousPort = false) {
     const id = port === this.redisPort && startupIds.get(this.procs.redis);
     const bundled = path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe');
-    const disposition = await this._probeRedisListener(port, dataDir, this._protectedRedisDirectory, id, bundled);
+    const disposition = await this._probeRedisListener(port, dataDir, this._protectedRedisDirectory, id, bundled, {
+      signal: this.startupAbort?.signal,
+    });
     if (disposition === 'owned') return;
     // A legacy, unbound profile may have kept its history in a Redis using a different directory.
     const runtime = disposition === 'external' ? resolveDesktopRuntime() : undefined;
@@ -778,7 +781,27 @@ class ServiceManager {
       fs.writeFileSync(pending, String(this.redisPort));
       fs.renameSync(pending, lastEndpoint);
     }
-    const redisReady = await this._waitForPortWithFallback(this.redisPort, 'Redis', 'redis');
+    let redisReady = await this._waitForPortWithFallback(this.redisPort, 'Redis', 'redis');
+    if (redisReady && this.procs.redis) {
+      // Covers both cold-load paths: a -LOADING reply and a large AOF blocking the socket
+      // beyond the probe timeout. The listener is open before loading finishes; only our own
+      // child is waited here, and the ownership check below still fails closed afterwards.
+      const readiness = await this._waitForRedisReady(this.redisPort, {
+        deadlineMs: 30_000,
+        attemptTimeoutMs: 1_500,
+        retryDelayMs: 150,
+        signal: this.startupAbort?.signal,
+        isChildExited: () => {
+          const child = this.procs.redis;
+          return !child || child.exitCode !== null || child.signalCode !== null;
+        },
+        onLoading: () => this.onStatus('正在加载本地历史数据（Redis）...'),
+      });
+      log(
+        `Redis readiness: ${readiness.ready ? 'ready' : readiness.reason} after ${readiness.elapsedMs}ms (attempts=${readiness.attempts}, loadingSeen=${readiness.loadingSeen})`,
+      );
+      redisReady = readiness.ready;
+    }
     if (!redisReady) {
       log('Redis failed to start');
       if (this.procs.redis && !this.procs.redis.killed) {

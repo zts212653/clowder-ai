@@ -12,6 +12,7 @@ test('extracts gateway code, HTTP status and trace id from an upstream error', (
     ),
     {
       providerErrorCode: 'InferHub.invalid_argument.400',
+      upstreamCode: 'invalid_argument',
       httpStatus: 400,
       traceId: '9571ff63-b9c1-47ae-b890-c90878ac1d3b',
     },

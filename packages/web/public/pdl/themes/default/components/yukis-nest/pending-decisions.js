@@ -1228,7 +1228,7 @@ VM.ynBrowsePop = function () {
   VM.ynTools = function () {
     return { tools: Object.keys(PANEL_VIEWS).filter(function (k) { return PANEL_VIEWS[k][3] && available(k); }).map(function (k) {
       const d = PANEL_VIEWS[k];
-      return { key: k, title: title(k), icon: d[1], desc: d[4] };
+      return { key: k, title: title(k), icon: d[1], desc: rtToolSub(k) || d[4] };
     }) };
   };
   const originalRecent = rtHomeRecent;
@@ -1238,7 +1238,8 @@ VM.ynBrowsePop = function () {
     const group = function (label, keys) {
       const shown = keys.filter(available);
       return shown.length ? '<div class="yn-empty-sec"><div class="yn-empty-label">' + h(label) + '</div><div class="yn-empty-list">' + shown.map(function (k) {
-        return '<button type="button" class="yn-empty-item" data-act="open"' + argAttrs(visitArgs(k)) + ' aria-label="' + h(title(k)) + '" aria-description="' + h(PANEL_VIEWS[k][4]) + '"><span class="yn-empty-ic">' + icon(PANEL_VIEWS[k][1], 15) + '</span><span class="yn-empty-main"><span class="yn-empty-title">' + h(title(k)) + '</span><span class="yn-empty-desc">' + h(PANEL_VIEWS[k][4]) + '</span></span></button>';
+        const desc = rtToolSub(k) || PANEL_VIEWS[k][4] || '';
+        return '<button type="button" class="yn-empty-item" data-act="open"' + argAttrs(visitArgs(k)) + ' aria-label="' + h(title(k)) + '" aria-description="' + h(desc) + '"><span class="yn-empty-ic">' + icon(PANEL_VIEWS[k][1], 15) + '</span><span class="yn-empty-main"><span class="yn-empty-title">' + h(title(k)) + '</span><span class="yn-empty-desc">' + h(desc) + '</span></span></button>';
       }).join('') + '</div></div>' : '';
     };
     const extra = Object.keys(PANEL_VIEWS).filter(function (k) { return PANEL_VIEWS[k][3] && threadTools.indexOf(k) < 0 && codeTools.indexOf(k) < 0 && k !== 'board'; });

@@ -1685,6 +1685,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           ? String((out as { content?: unknown }).content)
           : '';
     const parsed = parseProviderUpstreamError(raw, out.errorCode);
+    const metadata = (out as { metadata?: Record<string, unknown> }).metadata;
+    const providerModel = typeof metadata?.model === 'string' ? metadata.model : undefined;
     log.warn(
       {
         event: 'provider_upstream_error',
@@ -1693,6 +1695,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         catId,
         userId,
         ...parsed,
+        ...(providerModel ? { providerModel } : {}),
+        errorDisposition: 'terminal',
         elapsedMs: Date.now() - startTime,
         ...(firstProviderMessageAt !== undefined ? { firstResponseMs: firstProviderMessageAt - startTime } : {}),
         error: raw.slice(0, 500),

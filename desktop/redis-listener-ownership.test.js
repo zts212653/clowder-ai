@@ -5,7 +5,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { test, after } = require('node:test');
-const { windowsRedisListenerPid } = require('./redis-listener-ownership');
+const {
+  probeRedisListener,
+  waitForRedisReady,
+  windowsRedisListenerPid,
+} = require('./redis-listener-ownership');
 const { recoverPortArguments, withRecoveryPorts } = require('./startup-port-recovery');
 const { createNativeStartupRecovery } = require('./startup-state');
 
@@ -126,3 +130,150 @@ for (const [kind, dir, expected, explicitRoot] of [
     assert.ok(commands.every((command) => command === 'PING' || command === 'CONFIG GET dir'));
   });
 }
+
+function redisStub(handler) {
+  let hits = 0;
+  const server = net.createServer((socket) => {
+    hits += 1;
+    socket.on('data', () => handler(socket, hits));
+  });
+  return {
+    server,
+    async listen() {
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      return server.address().port;
+    },
+    close: () => server.close(),
+  };
+}
+
+test('waitForRedisReady retries a delayed -LOADING reply until +PONG', async (t) => {
+  let loadingPings = 0;
+  const stub = redisStub((socket, hit) => {
+    if (hit <= 2) {
+      loadingPings += 1;
+      socket.write('-LOADING Redis is loading the dataset in memory\r\n');
+    } else socket.write('+PONG\r\n');
+  });
+  t.after(() => stub.close());
+  const port = await stub.listen();
+  const result = await waitForRedisReady(port, {
+    deadlineMs: 3_000,
+    attemptTimeoutMs: 300,
+    retryDelayMs: 20,
+    onLoading: () => {},
+  });
+  assert.equal(result.ready, true);
+  assert.equal(result.loadingSeen, true);
+  assert.equal(loadingPings, 2);
+});
+
+test('waitForRedisReady retries a silent timeout while the child is alive (path B)', async (t) => {
+  const sockets = [];
+  const stub = redisStub((socket, hit) => {
+    if (hit === 1) sockets.push(socket);
+    else socket.write('+PONG\r\n');
+  });
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    stub.close();
+  });
+  const port = await stub.listen();
+  const result = await waitForRedisReady(port, {
+    deadlineMs: 3_000,
+    attemptTimeoutMs: 150,
+    retryDelayMs: 20,
+    isChildExited: () => false,
+  });
+  assert.equal(result.ready, true);
+  assert.ok(result.attempts >= 2);
+});
+
+test('waitForRedisReady fails closed at the deadline while -LOADING persists', async (t) => {
+  const stub = redisStub((socket) => socket.write('-LOADING still loading\r\n'));
+  t.after(() => stub.close());
+  const port = await stub.listen();
+  const result = await waitForRedisReady(port, {
+    deadlineMs: 250,
+    attemptTimeoutMs: 80,
+    retryDelayMs: 20,
+  });
+  assert.equal(result.ready, false);
+  assert.equal(result.reason, 'timeout');
+  assert.equal(result.loadingSeen, true);
+});
+
+test('waitForRedisReady fails fast once the spawned child has exited', async (t) => {
+  const stub = redisStub((socket) => socket.destroy());
+  t.after(() => stub.close());
+  const port = await stub.listen();
+  const startedAt = Date.now();
+  const result = await waitForRedisReady(port, {
+    deadlineMs: 5_000,
+    attemptTimeoutMs: 100,
+    retryDelayMs: 20,
+    isChildExited: () => true,
+  });
+  assert.equal(result.ready, false);
+  assert.equal(result.reason, 'child_exited');
+  assert.ok(Date.now() - startedAt < 1_000);
+});
+
+test('waitForRedisReady stops immediately on -NOAUTH / HTTP protocol refusals', async (t) => {
+  const auth = redisStub((socket) => socket.write('-NOAUTH Authentication required.\r\n'));
+  const http = redisStub((socket) => socket.write('HTTP/1.1 400 Bad Request\r\n\r\n'));
+  t.after(() => {
+    auth.close();
+    http.close();
+  });
+  const authResult = await waitForRedisReady(await auth.listen(), {
+    deadlineMs: 2_000,
+    attemptTimeoutMs: 200,
+    retryDelayMs: 20,
+  });
+  assert.equal(authResult.ready, false);
+  assert.equal(authResult.reason, 'protected');
+  assert.equal(authResult.attempts, 1);
+  const httpResult = await waitForRedisReady(await http.listen(), {
+    deadlineMs: 2_000,
+    attemptTimeoutMs: 200,
+    retryDelayMs: 20,
+  });
+  assert.equal(httpResult.ready, false);
+  assert.equal(httpResult.reason, 'other');
+  assert.equal(httpResult.attempts, 1);
+});
+
+test('waitForRedisReady honors AbortSignal during a silent cold load', async (t) => {
+  const sockets = [];
+  const stub = redisStub((socket) => sockets.push(socket));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    stub.close();
+  });
+  const port = await stub.listen();
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 80);
+  const startedAt = Date.now();
+  const result = await waitForRedisReady(port, {
+    deadlineMs: 5_000,
+    attemptTimeoutMs: 1_000,
+    retryDelayMs: 20,
+    signal: controller.signal,
+  });
+  assert.equal(result.ready, false);
+  assert.equal(result.reason, 'aborted');
+  assert.ok(Date.now() - startedAt < 1_000);
+});
+
+test('probeRedisListener retries -LOADING briefly and reports loading when it persists', async (t) => {
+  const stub = redisStub((socket) => socket.write('-LOADING loading\r\n'));
+  t.after(() => stub.close());
+  const port = await stub.listen();
+  const kind = await probeRedisListener(port, own, undefined, 'id', undefined, {
+    loadingAttempts: 2,
+    loadingRetryDelayMs: 20,
+  });
+  assert.equal(kind, 'loading');
+});

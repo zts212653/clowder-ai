@@ -125,7 +125,13 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       const owner = requirePrivilegedRouteOwner(request, reply, { surface: 'DSH setup' });
       if (!owner.ok) return owner.response;
       const parsed = schema.safeParse(request.body);
-      if (!parsed.success) return reply.code(400).send({ error: 'dsh_setup_invalid_request' });
+      if (!parsed.success) {
+        request.log.warn(
+          { event: 'dsh_setup_failed', action, code: 'dsh_setup_invalid_request', operator: owner.userId },
+          '[F118] DSH setup request rejected',
+        );
+        return reply.code(400).send({ error: 'dsh_setup_invalid_request' });
+      }
       if (busy) return reply.code(409).send({ error: 'dsh_setup_busy' });
       busy = true;
       const lifetime = requestLifetime(request, reply);
@@ -143,6 +149,17 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       } catch (error) {
         const code =
           error instanceof Error && /^dsh_[a-z_]+$/.test(error.message) ? error.message : 'dsh_setup_unavailable';
+        request.log.warn(
+          {
+            event: 'dsh_setup_failed',
+            action,
+            code,
+            runtimeId: (parsed.data as { runtimeId?: unknown }).runtimeId,
+            operator: owner.userId,
+            httpStatus: code === 'dsh_setup_changed' ? 409 : 422,
+          },
+          '[F118] DSH setup failed',
+        );
         // Raw DSH errors, dumps, URLs and credential names never leave this boundary.
         return reply.code(code === 'dsh_setup_changed' ? 409 : 422).send({ error: code });
       } finally {
