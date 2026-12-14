@@ -17,7 +17,7 @@ import { readCapabilitiesConfigState } from '../config/capabilities/capability-o
 import { resolveDeclaredCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
 import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { readCapabilitySnapshot } from '../domains/capabilities/capability-read-service.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import {
   type AgentKeyAuthRegistry,
@@ -50,7 +50,7 @@ type AuthenticatedRequest = FastifyRequest & { callbackPrincipal?: { catId?: str
 function resolveScope(request: AuthenticatedRequest, reply: FastifyReply): CapabilityReadScope | undefined {
   const catId = request.callbackPrincipal?.catId;
   if (catId) return { kind: 'member', catId };
-  if (isDirectLoopbackRequest(request)) {
+  if (isTrustedLocalConsoleRequest(request)) {
     const named = (request.query as { catId?: string }).catId;
     return named ? { kind: 'member', catId: named } : { kind: 'console' };
   }

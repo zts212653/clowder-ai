@@ -14,7 +14,7 @@ import type {
   MemoryProviderState,
 } from '../../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { memoryProviderUnavailableBody } from '../../domains/plugin/host-surface/memory/memory-plugin-host.js';
-import { isDirectLoopbackRequest, isTrustedLocalApiRequest } from '../../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../../utils/loopback-request.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../../utils/request-identity.js';
 
 type KnowledgeDispatch = z.infer<typeof knowledgeDispatchSchema>;
@@ -36,7 +36,7 @@ export function libraryReadProvider(
     request: FastifyRequest,
     reply: FastifyReply,
   ) => {
-    const localRequest = isDirectLoopbackRequest(request) && isTrustedLocalApiRequest(request);
+    const localRequest = isTrustedLocalConsoleRequest(request);
     const local = localRequest ? resolveDirectLocalAuthorizationUserId(request) : null;
     const session = resolveSessionUserId(request);
     const userId = local ?? session;

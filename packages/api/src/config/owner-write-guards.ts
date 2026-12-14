@@ -1,5 +1,5 @@
 import type { FastifyRequest } from 'fastify';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { isHostSecret } from './host-secrets-allowlist.js';
 
@@ -38,7 +38,7 @@ export function requireOwnerWrite(userId: string): OwnerWriteRouteError | null {
  * the owner gate provides identity-based access control.
  */
 export function requireOwnerWriteNetworkGuard(request: FastifyRequest): OwnerWriteRouteError | null {
-  if (isDirectLoopbackRequest(request)) return null;
+  if (isTrustedLocalConsoleRequest(request)) return null;
   if (process.env.DEFAULT_OWNER_USER_ID?.trim()) return null;
   return {
     status: 403,
