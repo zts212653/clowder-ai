@@ -1041,7 +1041,7 @@ export class AcpClient {
       const entry = this.pending.get(promptReqId);
       if (entry) {
         this.pending.delete(promptReqId);
-        entry.reject(new Error(`Session ${sessionId} cancelled — prompt request settled`));
+        entry.reject(new AcpSessionCancelledError(sessionId));
       }
       this.sessionPromptPendingIds.delete(sessionId);
     }
@@ -1332,10 +1332,14 @@ export class AcpClient {
         },
         reject: (err) => {
           if (timer) clearTimeout(timer);
-          log.error(
-            { method, id, durationMs: Date.now() - sentAt, error: this.wireRedactor.text(err.message) },
-            'ACP sendRequest: rejected',
-          );
+          if (err instanceof AcpSessionCancelledError) {
+            log.info({ method, id, durationMs: Date.now() - sentAt, code: err.code }, 'ACP sendRequest: cancelled');
+          } else {
+            log.error(
+              { method, id, durationMs: Date.now() - sentAt, error: this.wireRedactor.text(err.message) },
+              'ACP sendRequest: rejected',
+            );
+          }
           reject(err);
         },
         refreshTimeout: armTimeout,

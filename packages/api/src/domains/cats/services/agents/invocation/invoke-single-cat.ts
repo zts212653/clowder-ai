@@ -541,6 +541,10 @@ function buildSessionWorkspaceFingerprint(workingDirectory: string): string {
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }
 
+function isExpectedUserCancelSignal(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true && (signal.reason === 'user_cancel' || signal.reason === 'cancel_all');
+}
+
 function getStoredSessionWorkspaceFingerprint(session: SessionRecord | null | undefined): string | undefined {
   if (!session) return undefined;
   return (
@@ -1792,6 +1796,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
   // F118 AC-C5: Flags for finally block fallback audit (must be before any early return)
   let hadError = false;
+  let hadFailureBeforeAbort = false;
   let hadProviderCancellation = false;
   let didWriteAudit = false;
   let didComplete = false;
@@ -1951,9 +1956,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             : null;
         };
         const userStopped = (child: TurnExecutionRecord) =>
-          child.userStopRequestedAt !== undefined ||
-          callerSignal?.reason === 'user_cancel' ||
-          callerSignal?.reason === 'cancel_all';
+          child.userStopRequestedAt !== undefined || isExpectedUserCancelSignal(callerSignal);
         const persist = async <T>(
           step: string,
           write: (child: TurnExecutionRecord) => Promise<T>,
@@ -2022,7 +2025,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       content: '停止尚未确认，执行绑定仍被占用',
       timestamp: Date.now(),
     };
-    if (callerSignal?.reason === 'user_cancel' || callerSignal?.reason === 'cancel_all') {
+    if (isExpectedUserCancelSignal(callerSignal)) {
       const settlement = settleLateAcpCarrier();
       if (settlement) {
         pendingProviderStop ??= {
@@ -5367,7 +5370,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           hadError = true;
           const cancelled = out.errorCode === 'INVOCATION_CANCELLED';
           hadProviderCancellation ||= cancelled;
-          if (!cancelled) await noteProviderFailure(out);
+          if (!cancelled) {
+            if (!callerSignal?.aborted) hadFailureBeforeAbort = true;
+            await noteProviderFailure(out);
+          }
           terminalTaskProgressStatus = 'interrupted';
           terminalInterruptReason = cancelled ? 'aborted' : 'error';
         }
@@ -5376,7 +5382,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             hadProviderCancellation = true;
             terminalTaskProgressStatus = 'interrupted';
             terminalInterruptReason = 'aborted';
-          } else await noteProviderFailure(out);
+          } else {
+            if (!callerSignal?.aborted) hadFailureBeforeAbort = true;
+            await noteProviderFailure(out);
+          }
         }
         await maybePersistTaskProgress(out);
         if (out.type === 'done' && terminalTaskProgressStatus === null) {
@@ -6759,64 +6768,88 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       return;
     }
     // F117 KD-22: a member stopped by its output timeout failed; any other stop cancelled it.
+    // Never downgrade an already-recorded provider failure to cancelled on a late stop signal.
     await terminateCurrentRequestGeneration(
-      signal.aborted && signal.reason !== MEMBER_TIMEOUT_REASON ? 'cancelled' : 'error',
+      !hadFailureBeforeAbort && signal.aborted && signal.reason !== MEMBER_TIMEOUT_REASON ? 'cancelled' : 'error',
       err instanceof Error ? err.message : String(err),
     );
-    // F152: Record error on invocation span + OTel log
-    invocationSpan.setStatus({ code: SpanStatusCode.ERROR, message: err instanceof Error ? err.message : String(err) });
-    emitOtelLog('ERROR', 'invocation_error', { [AGENT_ID]: catId, [STATUS]: 'error' }, invocationSpan);
-
-    // === CAT_ERROR 审计 (fire-and-forget, 缅因猫 review P2-3) ===
-    const durationMs = Date.now() - startTime;
-    auditLog
-      .append({
-        type: AuditEventTypes.CAT_ERROR,
-        threadId,
-        data: {
-          catId,
-          userId,
-          invocationId,
-          durationMs,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      })
-      .catch((auditErr) => {
-        log.warn({ threadId, invocationId, err: auditErr }, 'CAT_ERROR audit write failed');
+    const isExpectedUserCancelInCatch = isExpectedUserCancelSignal(callerSignal) && !hadFailureBeforeAbort;
+    // F152 / #1672: Expected user cancel is not an error — skip CAT_ERROR audit,
+    // leave hadError false, and end with done instead of an error event.
+    if (isExpectedUserCancelInCatch) {
+      invocationSpan.setStatus({ code: SpanStatusCode.UNSET, message: String(callerSignal?.reason) });
+      emitOtelLog('INFO', 'invocation_canceled', { [AGENT_ID]: catId, [STATUS]: 'canceled' }, invocationSpan);
+      didWriteAudit = true; // Handled as expected user cancel; skip fallback CAT_ERROR in finally
+      await finalizeTaskProgress();
+      const sc = invocationSpan.spanContext();
+      const parentSid = params.routeSpan?.spanContext().spanId;
+      yield {
+        type: 'done' as const,
+        catId,
+        isFinal: isLastCat,
+        timestamp: Date.now(),
+        tracing: { traceId: sc.traceId, spanId: sc.spanId, ...(parentSid ? { parentSpanId: parentSid } : {}) },
+      };
+    } else {
+      invocationSpan.setStatus({
+        code: SpanStatusCode.ERROR,
+        message: err instanceof Error ? err.message : String(err),
       });
+      emitOtelLog('ERROR', 'invocation_error', { [AGENT_ID]: catId, [STATUS]: 'error' }, invocationSpan);
 
-    hadError = true;
-    turnExecutionFailureReason ??= 'invocation_exception';
-    // F337: an exception once the runtime's stop began (or after a cut seen earlier) is that cut; the
-    // reply and the receipt carry it. A user stop or timeout stays what it is.
-    const cut = signal.aborted ? undefined : await cutAtStop();
-    didWriteAudit = true; // F118 AC-C5: Catch block wrote audit, don't double-write in finally
-    if (err instanceof SessionRolloverCommitError) {
-      for (const lifecycleMessage of err.lifecycleMessages) {
-        yield lifecycleMessage;
+      // === CAT_ERROR 审计 (fire-and-forget, 缅因猫 review P2-3) ===
+      const durationMs = Date.now() - startTime;
+      auditLog
+        .append({
+          type: AuditEventTypes.CAT_ERROR,
+          threadId,
+          data: {
+            catId,
+            userId,
+            invocationId,
+            durationMs,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        })
+        .catch((auditErr) => {
+          log.warn({ threadId, invocationId, err: auditErr }, 'CAT_ERROR audit write failed');
+        });
+
+      hadError = true;
+      if (!callerSignal?.aborted) hadFailureBeforeAbort = true;
+      turnExecutionFailureReason ??= 'invocation_exception';
+      // F337: an exception once the runtime's stop began (or after a cut seen earlier) is that cut; the
+      // reply and the receipt carry it. A user stop or timeout stays what it is.
+      const cut = signal.aborted ? undefined : await cutAtStop();
+      didWriteAudit = true; // F118 AC-C5: Catch block wrote audit, don't double-write in finally
+      if (err instanceof SessionRolloverCommitError) {
+        for (const lifecycleMessage of err.lifecycleMessages) {
+          yield lifecycleMessage;
+        }
       }
+      yield {
+        type: 'error' as const,
+        catId,
+        error: `${err instanceof Error ? err.message : String(err)}${cut ? (hostCutRepeat ? cut.repeatNote : cut.note) : ''}`,
+        timestamp: Date.now(),
+      };
+      await finalizeTaskProgress();
+      const sc = invocationSpan.spanContext();
+      const parentSid = params.routeSpan?.spanContext().spanId;
+      yield {
+        type: 'done' as const,
+        catId,
+        isFinal: isLastCat,
+        timestamp: Date.now(),
+        ...(cut ? { errorCode: hostCutRepeat ? cut.repeatErrorCode : cut.errorCode } : {}),
+        tracing: { traceId: sc.traceId, spanId: sc.spanId, ...(parentSid ? { parentSpanId: parentSid } : {}) },
+      };
     }
-    yield {
-      type: 'error' as const,
-      catId,
-      error: `${err instanceof Error ? err.message : String(err)}${cut ? (hostCutRepeat ? cut.repeatNote : cut.note) : ''}`,
-      timestamp: Date.now(),
-    };
-    await finalizeTaskProgress();
-    const sc = invocationSpan.spanContext();
-    const parentSid = params.routeSpan?.spanContext().spanId;
-    yield {
-      type: 'done' as const,
-      catId,
-      isFinal: isLastCat,
-      timestamp: Date.now(),
-      ...(cut ? { errorCode: hostCutRepeat ? cut.repeatErrorCode : cut.errorCode } : {}),
-      tracing: { traceId: sc.traceId, spanId: sc.spanId, ...(parentSid ? { parentSpanId: parentSid } : {}) },
-    };
   } finally {
     memberTimeout?.close();
     // F117 KD-22: a member stopped by its output timeout failed; any other stop cancelled it.
     const timedOut = callerSignal?.aborted === true && callerSignal.reason === MEMBER_TIMEOUT_REASON;
+    const hasFailureBeforeAbort = timedOut || hadFailureBeforeAbort;
     let teardownFailure: unknown;
     await closeActiveServiceIterator().catch((error: unknown) => {
       teardownFailure = error;
@@ -6827,11 +6860,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ? 'unknown'
         : turnExecutionCompletedSuccessfully
           ? 'accepted'
-          : (callerSignal?.aborted || hadProviderCancellation) && !timedOut
-            ? 'cancelled'
-            : timedOut || hadError || turnExecutionFailureReason !== undefined
-              ? 'error'
-              : 'unknown',
+          : hasFailureBeforeAbort
+            ? 'error'
+            : (callerSignal?.aborted || hadProviderCancellation) && !timedOut
+              ? 'cancelled'
+              : timedOut || hadError || turnExecutionFailureReason !== undefined
+                ? 'error'
+                : 'unknown',
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
     if (providerTeardownUnconfirmed) void settleLateAcpCarrier();
@@ -6841,6 +6876,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         terminal = { status: 'succeeded', endedAt: Date.now() };
       } else if (timedOut) {
         terminal = { status: 'failed', endedAt: Date.now(), terminalReason: MEMBER_TIMEOUT_REASON };
+      } else if (hasFailureBeforeAbort) {
+        terminal = {
+          status: 'failed',
+          endedAt: Date.now(),
+          terminalReason: turnExecutionFailureReason ?? 'provider_execution_failed',
+        };
       } else if (callerSignal?.aborted || hadProviderCancellation) {
         terminal = { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
       } else {
@@ -7041,10 +7082,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     toolSpanTracker.endAllOrphans('aborted');
     if (!providerTeardownUnconfirmed) await releaseStoppedProviderResources();
 
+    const isExpectedUserCancel = isExpectedUserCancelSignal(callerSignal);
+    // Use the resolved terminal decision so a late user_cancel cannot mask an already-emitted
+    // provider failure or a completed turn.
+    const wasCanceledByUser =
+      !turnExecutionCompletedSuccessfully &&
+      !hasFailureBeforeAbort &&
+      (isExpectedUserCancel || hadProviderCancellation);
+
     // F118 AC-C5: Fallback audit for generator .return() path (#99)
-    // If generator was force-returned (e.g. AbortController, client disconnect)
+    // If generator was force-returned unexpectedly (not an explicit user/owner cancel)
     // and the catch block didn't fire, write a fallback CAT_ERROR audit entry.
-    if (!didWriteAudit && !hadError && !didComplete) {
+    if (!didWriteAudit && !hadError && !didComplete && !wasCanceledByUser) {
       const durationMs = Date.now() - startTime;
       auditLog
         .append({
@@ -7074,11 +7123,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           ownerUserId: userId,
           catId,
           threadId,
-          status: hadError
-            ? 'failed'
-            : !didComplete || signal.aborted || hadProviderCancellation
-              ? 'cancelled'
-              : 'completed',
+          status: wasCanceledByUser
+            ? 'cancelled'
+            : hasFailureBeforeAbort || hadError
+              ? 'failed'
+              : !didComplete || signal.aborted || hadProviderCancellation
+                ? 'cancelled'
+                : 'completed',
           userMessageRef: lifecycleTriggerId,
           ...(turnExecutionCompletedSuccessfully && lifecycleAssistantMessageRef
             ? { assistantMessageRef: lifecycleAssistantMessageRef }
@@ -7089,8 +7140,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         observedSessionFragments,
       );
     }
-    const wasAbortedWithoutError = !didWriteAudit && !hadError && !didComplete;
-    const otelStatus = hadError || wasAbortedWithoutError ? 'error' : 'ok';
+    const wasAbortedWithoutError = !didWriteAudit && !hadError && !didComplete && !wasCanceledByUser;
+    const otelStatus = wasCanceledByUser
+      ? 'canceled'
+      : hasFailureBeforeAbort || hadError || wasAbortedWithoutError
+        ? 'error'
+        : 'ok';
     const otelAttrs = { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke', [STATUS]: otelStatus };
     invocationDuration.record(finalDurationMs / 1000, otelAttrs);
     activeInvocations.add(-1, { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke' });
@@ -7104,7 +7159,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     // F089: Mark agent pane status when invocation completes
     if (deps.agentPaneRegistry?.getByInvocation(invocationId)) {
-      if (hadError || wasAbortedWithoutError) {
+      if (!wasCanceledByUser && (hasFailureBeforeAbort || hadError || wasAbortedWithoutError)) {
         deps.agentPaneRegistry.markCrashed(invocationId, null);
       } else {
         deps.agentPaneRegistry.markDone(invocationId, 0);
@@ -7114,8 +7169,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     deps.agentPaneRegistry?.markBgCarrierDone(invocationId);
 
     // F152: End invocation span + emit completion/error log through OTel
-    // Three paths: (1) catch already handled, (2) yielded-error, (3) abort, (4) ok
-    if (hadError && !didWriteAudit) {
+    // Four paths: (1) user cancel, (2) yielded-error, (3) unexpected abort, (4) ok
+    if (wasCanceledByUser && !didWriteAudit) {
+      invocationSpan.setStatus({
+        code: SpanStatusCode.UNSET,
+        message: String(callerSignal?.reason ?? 'user_cancel'),
+      });
+      emitOtelLog('INFO', 'invocation_canceled', { [AGENT_ID]: catId, [STATUS]: 'canceled' }, invocationSpan);
+    } else if ((hasFailureBeforeAbort || hadError) && !didWriteAudit) {
       // Yielded-error path — catch didn't fire, so emit error here
       invocationSpan.setStatus({ code: SpanStatusCode.ERROR, message: 'invocation completed with error' });
       emitOtelLog('ERROR', 'invocation_error', { [AGENT_ID]: catId, [STATUS]: 'error' }, invocationSpan);
