@@ -55,6 +55,22 @@ describe('chat Markdown defects (DEF-021)', () => {
     expect(text).toContain('单个 ~ 不动');
   });
 
+  it('keeps same-origin API links as navigation instead of workspace file buttons', () => {
+    const host = document.createElement('div');
+    host.innerHTML = vm.runInContext(
+      `mdLite('可打开右侧工作台预览，或直接打开 [HTML 凭证](/api/plugins/official.paas-easter-egg/credential/v1?threadId=t1)。')`,
+      ctx,
+    ) as string;
+    const anchor = host.querySelector<HTMLAnchorElement>('a.md-ext');
+    expect(anchor?.getAttribute('href')).toBe('/api/plugins/official.paas-easter-egg/credential/v1?threadId=t1');
+    expect(anchor?.getAttribute('target')).toBe('_blank');
+    expect(host.querySelector('button[data-act="fileOpen"]')).toBeNull();
+    // Actual workspace paths still use the file-open action.
+    const fileHost = document.createElement('div');
+    fileHost.innerHTML = vm.runInContext(`mdLite('[sample](/workspace/docs/sample.md)')`, ctx) as string;
+    expect(fileHost.querySelector('button[data-act="fileOpen"]')).not.toBeNull();
+  });
+
   it.each([
     'fulfilled',
     'rejected',

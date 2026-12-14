@@ -56,6 +56,10 @@ function mdLinkTarget(u, markdown = false) {
     return { k: 'thread', v: v, mid: a.searchParams.get('message') || a.searchParams.get('messageId') || '', block: a.searchParams.get('block') || '' };
   }
   if (/^https?:\/\//.test(u)) return { k: 'url', v: u };
+  // Same-origin API/page routes are navigation targets, not workspace files. A plugin
+  // card may link to its own generated HTML route (for example a PaaS credential);
+  // sending that URL through fileOpen resolves it as a file and always 404s.
+  if (/^\/(?:api\/|_next\/|assets\/|workspace-document(?:[/?#]|$))/.test(u)) return { k: 'url', v: u };
   // 仅解析 Markdown 文件链接的行号，解码前保留文件名中的 %23 和查询参数。
   if (markdown && !u.includes('?')) u = u.replace(/#L(\d+)(?:-L?(\d+))?$/i, (_, line, end) => ':' + line + (end ? '-' + end : ''));
   if (/^(\/|\.{1,2}\/|~\/|[a-z]:[/\\])/i.test(u) || /^[^:/\\<>]+(\/[^:/\\<>]+)*\.\w+(:\d+([:-]\d+)?)?$/.test(u)) return { k: 'file', v: u };
@@ -99,7 +103,7 @@ function mdLinks(s, ph) {
     out += s.slice(i, a);
     const chip = mdRef(url); if (chip) { out += ph(chip); i = j; continue; }
     t.v = h(t.v);
-    out += t.k === 'url' ? ph('<a class="md-ext" href="' + url + '" target="_blank" rel="noopener noreferrer">') + tx + ph('</a>')
+    out += t.k === 'url' ? ph('<a class="md-ext" href="' + t.v + '" target="_blank" rel="noopener noreferrer">') + tx + ph('</a>')
       : ph(t.k === 'file' ? '<button type="button" class="cafe-link" data-act="fileOpen" data-v="' + t.v + '" data-tip="' + t.v + '">' : t.mid ? '<button type="button" class="cafe-link mono" data-act="msgJump"' + argAttrs(Object.assign({ t: t.v, mid: t.mid }, t.block ? { block: t.block } : {})) + '>' : '<button type="button" class="cafe-link mono" data-act="thread" data-id="' + t.v + '">') + tx + ph('</button>');
     i = j;
   }
