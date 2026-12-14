@@ -25,6 +25,14 @@ export async function consoleThemePackageRoutes(
   app.addHook('onRequest', async (request, reply) => {
     const userId = resolveStrictUserId(request);
     if (!userId) return reply.code(401).send({ error: 'Owner identity required' });
+    // A remote/unpaired session is not the local owner even though it is an
+    // authenticated session; theme installation and asset reads are an owner surface.
+    if (request.sessionUserId && request.sessionIsLocalOwner !== true) {
+      const configuredOwnerId = process.env.DEFAULT_OWNER_USER_ID?.trim();
+      if (!configuredOwnerId || configuredOwnerId === 'default-user' || configuredOwnerId !== request.sessionUserId) {
+        return reply.code(403).send({ error: 'Owner session required', code: 'OWNER_SESSION_REQUIRED' });
+      }
+    }
     const denied = resolveOwnerGate(userId);
     if (denied) return reply.code(denied.status).send({ error: 'Owner identity required' });
   });
