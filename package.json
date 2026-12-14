@@ -97,6 +97,7 @@
     "check:fix": "pnpm biome check --write .",
     "test": "pnpm -r --workspace-concurrency=1 --if-present run test",
     "test:api:redis": "pnpm --filter @cat-cafe/api run test:redis",
+    "test:packaged-layout-smoke": "pnpm --filter @cat-cafe/api run test:packaged-layout-smoke",
     "test:api:redis:repeat": "pnpm --filter @cat-cafe/api run test:redis:repeat",
     "check:dir-size": "node --test scripts/check-dir-size.test.mjs && node scripts/check-dir-size.mjs",
     "check:deps": "depcruise packages/api/src packages/shared/src --config .dependency-cruiser.cjs",

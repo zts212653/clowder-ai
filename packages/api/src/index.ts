@@ -358,6 +358,7 @@ import { configSecretsRoutes } from './routes/config-secrets.js';
 import { dispatchProposalRoutes } from './routes/dispatch-proposal-routes.js';
 import { entityMemoryOwnerRoutes } from './routes/entity-memory-owner.js';
 import { createEntityProposalReader } from './routes/entity-memory-proposals.js';
+import { registerHealthRoutes } from './routes/health.js';
 import { registerHumanDispositionFeedbackRoutes } from './routes/human-disposition-feedback-routes.js';
 import {
   accountsRoutes,
@@ -623,30 +624,12 @@ async function initializeApi(
     backend: 'initializing' | 'redis' | 'memory';
     durability: 'initializing' | 'durable' | 'degraded_memory';
   } = { backend: 'initializing', durability: 'initializing' };
-  const desktopStartupId = process.env.CAT_CAFE_DESKTOP_STARTUP_ID;
-  const healthHandler = async (request: FastifyRequest, reply: FastifyReply) => {
-    if (desktopStartupId && request.headers['x-clowder-desktop-probe'] === '1') {
-      reply.header('x-clowder-desktop-startup-id', desktopStartupId);
-    }
-    return {
-      status: 'ok' as const,
-      timestamp: Date.now(),
-      deploymentRevision: runtimeDeploymentRevision,
-      ...(runtimeDeploymentContext
-        ? {
-            deploymentSubjectRef: runtimeDeploymentSubjectRef(
-              runtimeDeploymentContext.installationId,
-              runtimeDeploymentContext.deploymentId,
-            ),
-            deploymentBootId: runtimeDeploymentContext.bootId,
-            deploymentBootSequence: runtimeDeploymentContext.bootSequence,
-          }
-        : {}),
-      callbackAuth: callbackAuthCapability,
-    };
-  };
-  app.get('/health', healthHandler);
-  app.get('/api/health', healthHandler);
+  registerHealthRoutes(app, {
+    ...(process.env.CAT_CAFE_DESKTOP_STARTUP_ID ? { desktopStartupId: process.env.CAT_CAFE_DESKTOP_STARTUP_ID } : {}),
+    readDeploymentRevision: () => runtimeDeploymentRevision,
+    readRuntimeDeploymentContext: () => runtimeDeploymentContext,
+    readCallbackAuthCapability: () => callbackAuthCapability,
+  });
 
   // F152: Readiness check — verifies dependencies are reachable.
   const { callMemoryOwner, MEMORY_PACKAGE_NAME, MEMORY_PLUGIN_ID, MemoryPluginHost } = await import(
