@@ -127,14 +127,20 @@ it('renders Native fields and its original model validation in English', async (
     transport.dispatchEvent(new Event('change', { bubbles: true }));
   });
   expectEnglish();
-  expect(
-    container.querySelector('textarea[aria-label="Approved workspaces"]')?.closest('label')?.textContent,
-  ).toContain('Approved workspaces');
+  expect(container.querySelector('textarea[aria-label="Approved workspaces"]')).toBeNull();
+  expect(container.textContent).toContain('current session workspace');
   expect(container.textContent).toContain('denied outright');
+  const homeRoot = container.querySelector<HTMLInputElement>('input[aria-label="Profile root directory"]');
+  await act(async () => {
+    if (!homeRoot) throw Error('Profile root directory missing');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(homeRoot, 'relative/path');
+    homeRoot.dispatchEvent(new Event('input', { bubbles: true }));
+    homeRoot.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   const save = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Save');
   await act(async () => save?.click());
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    'AGY Native needs at least one approved workspace.',
+    'The Profile root directory must use an absolute path.',
   );
   expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
 });

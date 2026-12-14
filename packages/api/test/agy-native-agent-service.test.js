@@ -69,6 +69,158 @@ async function collect(iterable) {
 }
 
 describe('F325 one-turn native AGY carrier', () => {
+  test('local login uses the CLI home while keeping run configuration and app data separate', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined });
+    const base = realpathSync(f.base);
+    const toolHome = join(base, 'home');
+    mkdirSync(toolHome);
+    const environment = { HOME: toolHome, USERPROFILE: toolHome, CAT_CAFE_DATA_DIR: join(base, 'state') };
+    for (const [key, value] of Object.entries(environment)) {
+      const previous = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      });
+    }
+    t.after(f.cleanup);
+    mkdirSync(join(f.workspace, '.cat-cafe'));
+    writeFileSync(
+      join(f.workspace, '.cat-cafe/capabilities.json'),
+      JSON.stringify({
+        version: 2,
+        capabilities: [
+          {
+            id: 'project-fixture',
+            type: 'mcp',
+            source: 'external',
+            enabled: true,
+            mcpServer: {
+              command: '/usr/bin/true',
+              args: [],
+              env: { MCP_HOME: '${HOME}', MCP_EXECUTION: '${CAT_CAFE_EXECUTION_ID}' },
+            },
+          },
+        ],
+      }),
+    );
+    const seen = await collect(
+      f.service.invoke('Reply.', {
+        workingDirectory: f.workspace,
+        auditContext: { invocationId: 'local-inv', threadId: 'local-thread', catId: 'gemini38', userId: 'owner' },
+        callbackEnv: {
+          CAT_CAFE_API_URL: 'http://127.0.0.1:3012',
+          CAT_CAFE_INVOCATION_ID: 'local-inv',
+          CAT_CAFE_CALLBACK_TOKEN: 'fixture-token',
+        },
+        spawnCliOverride: async function* (launch) {
+          assert.equal(launch.env.HOME, toolHome);
+          assert.equal(launch.env.GEMINI_HOME, join(toolHome, '.gemini'));
+          assert.equal(launch.env.GOOGLE_API_KEY, null);
+          assert.equal(launch.env.CAT_CAFE_EXECUTION_ID, 'local-inv');
+          assert.equal(launch.bindExecutionOwner, true);
+          assert.ok(geminiDir(launch).startsWith(join(toolHome, '.cat-cafe', 'agy-local-login-by-instance')));
+          assert.ok(existsSync(join(geminiDir(launch), 'config/hooks.json')));
+          const mcp = JSON.parse(readFileSync(join(geminiDir(launch), 'config/mcp_config.json'), 'utf8'));
+          assert.deepEqual(mcp.mcpServers['project-fixture']?.env, {
+            MCP_HOME: toolHome,
+            MCP_EXECUTION: 'local-inv',
+          });
+          yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-session', 'Done.');
+        },
+      }),
+    );
+    assert.equal(seen.at(-1)?.errorCode, undefined, JSON.stringify(seen));
+    assert.equal(seen.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.agyLoginMode, 'local');
+  });
+
+  test('local login stores profiles outside a checkout-local data directory and resumes there', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined });
+    const toolHome = join(realpathSync(f.base), 'home');
+    const dataDir = join(f.workspace, '.cat-cafe');
+    mkdirSync(toolHome);
+    mkdirSync(dataDir);
+    for (const [key, value] of Object.entries({ HOME: toolHome, USERPROFILE: toolHome, CAT_CAFE_DATA_DIR: dataDir })) {
+      const previous = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      });
+    }
+    t.after(f.cleanup);
+    let configDir;
+    const spawnCliOverride = async function* (launch) {
+      assert.equal(launch.env.HOME, toolHome);
+      configDir = geminiDir(launch);
+      assert.ok(configDir.startsWith(toolHome));
+      yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-worktree', 'Done.');
+    };
+    const first = await collect(f.service.invoke('Reply.', { workingDirectory: f.workspace, spawnCliOverride }));
+    const binding = first.find((message) => message.nativeSessionBinding)?.nativeSessionBinding;
+    assert.ok(binding, 'the first turn should start and bind its session');
+    assert.ok(binding.profileHome.startsWith(toolHome));
+    assert.ok(!existsSync(join(dataDir, 'agy-local-login')));
+    const firstConfigDir = configDir;
+    const second = await collect(
+      f.service.invoke('Continue.', {
+        workingDirectory: f.workspace,
+        spawnCliOverride,
+        sessionId: 'local-worktree',
+        nativeSessionBinding: binding,
+      }),
+    );
+    assert.equal(
+      second.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.profileHome,
+      binding.profileHome,
+    );
+    assert.notEqual(configDir, firstConfigDir, 'each turn gets a separate configuration under the same profile');
+    const nested = await collect(
+      f.service.invoke('Fresh turn.', { workingDirectory: join(f.workspace, 'src'), spawnCliOverride }),
+    );
+    assert.equal(
+      nested.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.profileHome,
+      binding.profileHome,
+    );
+  });
+
+  test('resumes a safe legacy local profile and requires a new session if the workspace would cover it', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const workspace = realpathSync(f.workspace);
+    const subdirectory = join(workspace, 'src');
+    const dataRoot = join(workspace, '.cat-cafe');
+    const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+    process.env.CAT_CAFE_DATA_DIR = dataRoot;
+    t.after(() => {
+      if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
+      f.cleanup();
+    });
+
+    let started = 0;
+    const options = {
+      workingDirectory: subdirectory,
+      spawnCliOverride: async function* (launch) {
+        started++;
+        yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'legacy-local', 'Done.');
+      },
+    };
+    const first = await collect(f.service.invoke('Read.', options));
+    const binding = first.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.ok(binding, JSON.stringify(first));
+    const profileHome = join(dataRoot, 'agy-local-login', 'gemini38');
+    mkdirSync(profileHome, { recursive: true });
+    const resume = { sessionId: binding.cliSessionId, nativeSessionBinding: { ...binding, profileHome } };
+    const safe = await collect(f.service.invoke('Continue.', { ...options, ...resume }));
+    assert.equal(safe.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.profileHome, profileHome);
+    const startsBeforeOverlap = started;
+    const overlap = await collect(
+      f.service.invoke('Continue.', { ...options, ...resume, workingDirectory: workspace }),
+    );
+    assert.equal(started, startsBeforeOverlap, 'refuse to start the provider in an overlapping workspace');
+    assert.equal(overlap.at(-1).errorCode, 'AGY_NATIVE_RESUME_MISMATCH', JSON.stringify(overlap));
+  });
+
   test('normal MCP discovery uses project capabilities, identity env and per-turn credentials', async () => {
     const f = fixture();
     mkdirSync(join(f.workspace, '.cat-cafe'));
@@ -488,12 +640,12 @@ describe('F325 one-turn native AGY carrier', () => {
     }
   });
 
-  test('refuses a workspace outside the operator trusted list before AGY starts', async () => {
+  test('allows restricted AGY Native in the validated session workspace without a member trustedWorkspaces list', async () => {
     const f = fixture();
     try {
       const other = join(f.base, 'other');
       mkdirSync(other);
-      for (const trustedWorkspaces of [[], [other]]) {
+      for (const trustedWorkspaces of [undefined, [], [other]]) {
         const service = new AgyNativeAgentService({
           catId: 'gemini38',
           profile: {
@@ -501,26 +653,37 @@ describe('F325 one-turn native AGY carrier', () => {
             profileId: 'gemini38',
             homeRoot: join(f.base, 'profiles'),
             model: 'gemini-3.8-flash-high',
-            trustedWorkspaces,
+            autoApprove: false,
+            ...(trustedWorkspaces !== undefined ? { trustedWorkspaces } : {}),
           },
           command: '/usr/bin/true',
           l0CompilerFn: async () => '# Identity\nF325.\n',
         });
         for (const toolExecutionPolicy of [undefined, { mode: 'read_only' }]) {
-          let spawned = false;
+          let seenArgs;
           const events = await collect(
             service.invoke('Read.', {
               workingDirectory: f.workspace,
               systemPrompt: '# Identity\nF325.\n',
               ...(toolExecutionPolicy ? { toolExecutionPolicy } : {}),
-              spawnCliOverride: async function* () {
-                spawned = true;
-                yield* [];
+              spawnCliOverride: async function* (launch) {
+                seenArgs = launch.args;
+                yield* fakeEvents(
+                  launch.args[launch.args.indexOf('--agent') + 1],
+                  launch.cwd,
+                  'conv-restricted-no-allowlist',
+                  'ok',
+                );
               },
             }),
           );
-          assert.equal(spawned, false);
-          assert.match(events[0].error, /trusted workspace/i);
+          assert.ok(seenArgs?.includes('--sandbox'), 'restricted mode must still enforce --sandbox');
+          assert.equal(seenArgs?.includes('--dangerously-skip-permissions'), false);
+          assert.equal(
+            events.some((event) => event.type === 'error'),
+            false,
+            JSON.stringify(events),
+          );
         }
       }
     } finally {

@@ -63,8 +63,6 @@ export async function prepareAgyAcpSession(input: {
   if (!preflight.ok) throw new Error(`AGY ACP workspace customization refused: ${preflight.path}`);
   const readOnly = options?.toolExecutionPolicy?.mode === 'read_only';
   if (options?.toolExecutionPolicy && !readOnly) throw new Error('AGY ACP cannot enforce this tool execution policy');
-  if (!profile.autoApprove && !profile.trustedWorkspaces?.some((path) => realpathSync(path) === workspaceRoot))
-    throw new Error('AGY ACP workspace requires operator admission');
   const body = await l0CompilerFn({
     catId: input.catId,
     userId: options?.callbackEnv?.CAT_CAFE_USER_ID ?? options?.auditContext?.userId,

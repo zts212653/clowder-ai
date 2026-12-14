@@ -26,7 +26,6 @@ const profile = {
   homeRoot: '/isolated/profiles',
   model: 'gemini-3.8-flash-high',
   autoApprove: false,
-  trustedWorkspaces: ['/approved/workspace'],
 };
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let unmount: (() => void) | undefined;
@@ -141,7 +140,8 @@ describe('AGY Native member settings', () => {
       ),
     );
     expect(container.textContent).toContain('隔离 Profile');
-    expect(container.textContent).toContain('批准工作区');
+    expect(container.textContent).not.toContain('批准工作区');
+    expect(container.querySelector('textarea')).toBeNull();
     await act(async () =>
       root.render(
         <AccountSection
@@ -192,21 +192,22 @@ describe('AGY Native member settings', () => {
     expect(initialState(legacy).agyAutoApprove).toBe(false);
   });
 
-  it('preserves explicit automatic approval without requiring a workspace allowlist', () => {
-    const automatic = { ...profile, autoApprove: true, trustedWorkspaces: [] };
+  it('preserves explicit automatic approval and restricted mode without requiring a workspace allowlist', () => {
+    const automatic = { ...profile, autoApprove: true };
     const nativeCat = { ...cat, agyProfile: automatic };
     const form = initialState(nativeCat);
     expect(form.agyAutoApprove).toBe(true);
     expect(buildCatPatchPayload(form, nativeCat, { accountAuthType: 'oauth' }).agyProfile).toEqual(automatic);
-    expect(() => buildCatPatchPayload({ ...form, agyAutoApprove: false }, nativeCat)).toThrow(/工作区/);
+    expect(
+      buildCatPatchPayload({ ...form, agyAutoApprove: false }, nativeCat, { accountAuthType: 'oauth' }).agyProfile,
+    ).toEqual(profile);
   });
 
   it('round trips Native configuration and uses the physical model ID', () => {
-    const nativeCat = { ...cat, agyProfile: profile };
+    const nativeCat = { ...cat, agyProfile: { ...profile, trustedWorkspaces: ['/legacy/workspace'] } };
     const form = initialState(nativeCat);
     expect(form.agyNativeEnabled).toBe(true);
     expect(form.defaultModel).toBe(profile.model);
-    expect(form.agyTrustedWorkspaces).toBe('/approved/workspace');
     const payload = buildCatPatchPayload(form, nativeCat, { accountAuthType: 'oauth' });
     expect(payload.agyProfile).toEqual(profile);
     expect(payload.defaultModel).toBe(profile.model);
@@ -224,7 +225,6 @@ describe('AGY Native member settings', () => {
       agyProfileId: 'gemini38',
       defaultModel: profile.model,
       agyHomeRoot: '',
-      agyTrustedWorkspaces: '/approved/workspace',
       cliConfigArgs: ['--unsafe-option'],
     };
     const payload = buildCatPatchPayload(
@@ -234,8 +234,8 @@ describe('AGY Native member settings', () => {
     );
     expect(payload.cliConfigArgs).toEqual([]);
     expect(payload.agyProfile).not.toHaveProperty('nativeCodingGrant');
-    expect(() => buildCatPatchPayload({ ...legacy, agyTrustedWorkspaces: '' }, cat)).toThrow(/工作区/);
-    expect(() => buildCatPatchPayload({ ...legacy, agyTrustedWorkspaces: 'relative/path' }, cat)).toThrow(/绝对路径/);
+    expect(payload.agyProfile).not.toHaveProperty('trustedWorkspaces');
+    expect(() => buildCatPatchPayload({ ...legacy, agyHomeRoot: 'relative/path' }, cat)).toThrow(/绝对路径/);
     expect(() => buildCatPatchPayload({ ...legacy, defaultModel: cat.defaultModel }, cat)).toThrow(/模型/);
     expect(() => buildCatPatchPayload(legacy, cat, { accountAuthType: 'api_key' })).toThrow(/OAuth/);
   });

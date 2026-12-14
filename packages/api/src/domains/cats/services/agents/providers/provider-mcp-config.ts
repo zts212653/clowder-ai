@@ -97,6 +97,8 @@ export async function resolveProviderMcpConfigResolution(input: {
   // Verify availability over the exact environment the caller will pass to spawn,
   // and refuse before spawn.
   const interpolationEnv = input.childEnv;
+  // AGY stores expanded values in the turn's private configuration.
+  const agyReferenceEnv = input.provider === 'google' ? interpolationEnv : undefined;
 
   const mcpServers: Record<string, Record<string, unknown>> = {};
   const managedMcpServerNames = new Set<string>();
@@ -149,7 +151,7 @@ export async function resolveProviderMcpConfigResolution(input: {
             command: resolveMcpCommand(s.command, workingDir, configSourceRoot),
             args: resolveMcpArgs(s.args, workingDir, configSourceRoot),
           };
-          const environment = pluginMcpEnvironment(s, input.callbackEnv);
+          const environment = pluginMcpEnvironment(s, input.callbackEnv, agyReferenceEnv);
           if (environment && Object.keys(environment).length > 0) entry.env = environment;
           if (workingDir) entry.cwd = workingDir;
           mcpServers[s.name] = entry;

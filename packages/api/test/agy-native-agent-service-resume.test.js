@@ -147,4 +147,75 @@ describe('F325 native AGY session binding', () => {
       f.cleanup();
     }
   });
+
+  test('restricted AGY Native runs first turn and resume in project A without trustedWorkspaces, and switches to project B despite a legacy allowlist', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'f325-agy-resume-ab-'));
+    const projectA = join(base, 'project-a');
+    const projectB = join(base, 'project-b');
+    mkdirSync(projectA);
+    mkdirSync(projectB);
+    try {
+      const noListService = new AgyNativeAgentService({
+        catId: 'gemini38',
+        profile: {
+          enabled: true,
+          profileId: 'gemini38',
+          homeRoot: join(base, 'profiles'),
+          model: 'gemini-3.8-flash-high',
+          autoApprove: false,
+        },
+        command: '/usr/bin/true',
+        l0CompilerFn: async () => '# Identity\nL0-v1\n',
+      });
+      const launches = [];
+      const firstA = await collect(
+        noListService.invoke('first in A', {
+          workingDirectory: projectA,
+          systemPrompt: '# Identity\nL0-v1\n',
+          spawnCliOverride: fakeSpawn(launches, 'session-a'),
+        }),
+      );
+      assert.equal(firstA.at(-1).errorCode, undefined, JSON.stringify(firstA));
+      const initA = firstA.find((event) => event.type === 'session_init');
+      assert.equal(initA?.sessionId, 'session-a');
+
+      const secondA = await collect(
+        noListService.invoke('second in A', {
+          workingDirectory: projectA,
+          sessionId: 'session-a',
+          nativeSessionBinding: initA.nativeSessionBinding,
+          spawnCliOverride: fakeSpawn(launches, 'session-a'),
+        }),
+      );
+      assert.equal(secondA.at(-1).errorCode, undefined, JSON.stringify(secondA));
+      assert.deepEqual(launches[1].args.slice(-2), ['--conversation', 'session-a']);
+
+      // A legacy member config that still lists only projectA must not block switching to valid projectB.
+      const legacyListService = new AgyNativeAgentService({
+        catId: 'gemini38',
+        profile: {
+          enabled: true,
+          profileId: 'gemini38',
+          homeRoot: join(base, 'profiles'),
+          model: 'gemini-3.8-flash-high',
+          autoApprove: false,
+          trustedWorkspaces: [projectA],
+        },
+        command: '/usr/bin/true',
+        l0CompilerFn: async () => '# Identity\nL0-v1\n',
+      });
+      const firstB = await collect(
+        legacyListService.invoke('switch to B', {
+          workingDirectory: projectB,
+          systemPrompt: '# Identity\nL0-v1\n',
+          spawnCliOverride: fakeSpawn(launches, 'session-b'),
+        }),
+      );
+      assert.equal(firstB.at(-1).errorCode, undefined, JSON.stringify(firstB));
+      assert.equal(launches[2].args.includes('--sandbox'), true);
+      assert.equal(launches[2].args.includes('--dangerously-skip-permissions'), false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

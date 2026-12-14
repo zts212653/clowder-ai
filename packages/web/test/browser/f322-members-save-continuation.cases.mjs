@@ -16,11 +16,22 @@ const accounts = [
     models: [],
   },
 ];
-const openMember = (page) => page.getByRole('button', { name: /烁烁.*gemini38/ }).click();
+const openMember = (page) => page.locator('tr[data-cat-id="gemini38"] button.member-name').click();
+const backToList = async (page) => {
+  await page.getByRole('button', { name: /^← (成员|Members)/ }).click();
+  await page.getByTestId('member-list-page').waitFor();
+};
 const saveButton = (page, language) =>
-  page.getByRole('button', { name: language === 'en' ? 'Save' : '保存', exact: true });
+  page.getByTestId('member-save-bar').getByRole('button', { name: language === 'en' ? 'Save' : '保存', exact: true });
 const languageOn = (page, language) =>
   page.evaluate((value) => window.f322MemberFixture.writeLanguage(value), language);
+
+async function setCustomModel(page, value, en) {
+  await page.getByRole('combobox', { name: en ? 'Model' : '模型', exact: true }).click();
+  await page.getByRole('button', { name: en ? 'Specify model…' : '手动指定模型…', exact: true }).click();
+  await page.getByRole('textbox', { name: en ? 'Custom model' : '自定义模型', exact: true }).fill(value);
+  await page.getByRole('button', { name: en ? 'Use' : '使用', exact: true }).click();
+}
 
 // The older Native path covers pixels and Profile fields; this covers a normal account,
 // the end of the long form, native Tab/Enter navigation, and the original file producer.
@@ -29,6 +40,7 @@ for (const [language, width] of [
   ['en', 390],
 ])
   test(`normal account keeps long-form keyboard Save and real reopened configuration (${language}/${width})`, async () => {
+    const en = language === 'en';
     // F325 retired Google CLI. Exercise the supported ordinary account path with Claude.
     const producer = await nativeMemberProducer(undefined, {
       cliCommand: 'claude',
@@ -44,10 +56,14 @@ for (const [language, width] of [
       await page.setViewportSize({ width, height: 621 });
       await languageOn(page, language);
       await openMember(page);
-      assert.equal(await page.locator('select[aria-label="Client"]').inputValue(), 'anthropic');
-      await page.locator('input[aria-label="Model"]').fill('claude-normal-account');
-      const editor = page.getByTestId('member-detail-page');
-      const lastField = editor.locator('input:not([disabled]),select:not([disabled]),textarea:not([disabled])').last();
+      assert.ok((await page.getByTestId('member-identity-summary').innerText()).includes('Claude Code'));
+      await setCustomModel(page, 'claude-normal-account', en);
+      const editor = page.getByTestId('member-settings-page');
+      const lastField = editor
+        .locator(
+          '#member-field-panel input:not([disabled]),#member-field-panel select:not([disabled]),#member-field-panel textarea:not([disabled]),#member-field-panel summary',
+        )
+        .last();
       await lastField.scrollIntoViewIfNeeded();
       await lastField.focus();
       const save = saveButton(page, language);
@@ -71,8 +87,8 @@ for (const [language, width] of [
         await page.screenshot({ path: path.join(screenshots, `normal-${language}-${width}-keyboard.png`) });
       await page.keyboard.press('Enter');
       await page
-        .locator('.member-save-bar [role="status"]')
-        .filter({ hasText: language === 'en' ? 'Saved' : '已保存' })
+        .getByRole('status')
+        .filter({ hasText: /已保存/ })
         .waitFor();
       assert.equal(state.writes.length, 1);
       assert.equal(state.writes[0].body.defaultModel, 'claude-normal-account');
@@ -80,11 +96,17 @@ for (const [language, width] of [
       assert.equal(producer.persisted().agyProfile, undefined);
       assert.equal(producer.persisted().accountRef, 'claude');
       assert.equal(producer.persisted().cli.command, 'claude');
+      await backToList(page);
       await page.reload();
       await languageOn(page, language);
       await openMember(page);
-      assert.equal(await page.locator('input[aria-label="Model"]').inputValue(), 'claude-normal-account');
-      assert.equal(await page.locator('select[aria-label="Client"]').inputValue(), 'anthropic');
+      await page.getByRole('button', { name: en ? 'Model & tool' : '模型与工具', exact: true }).click();
+      assert.ok(
+        (await page.getByRole('combobox', { name: en ? 'Model' : '模型', exact: true }).innerText()).includes(
+          'claude-normal-account',
+        ),
+      );
+      assert.ok((await page.getByTestId('member-identity-summary').innerText()).includes('Claude Code'));
       assert.equal(await save.isVisible(), true);
       assert.equal(await save.isEnabled(), true, 'Reopened configuration keeps the same primary Save action');
       if (screenshots)
@@ -100,14 +122,15 @@ for (const [language, width] of [
     }
   });
 
-test('Native explicit automatic mode persists, and returning to restricted mode validates without a write', async () => {
+test('Native explicit automatic mode persists, and returning to restricted mode saves cleanly without a workspace list', async () => {
   const producer = await nativeMemberProducer();
   const { context, page, state } = await scene(1024, false, false, false, { catsProducer: producer, accounts });
   try {
     await languageOn(page, 'en');
     await openMember(page);
-    await page.locator('select[aria-label="Transport"]').selectOption('agy-native');
-    await page.locator('input[aria-label="Model"]').fill('gemini-3.8-flash-high');
+    await setCustomModel(page, 'gemini-3.8-flash-high', true);
+    await page.getByRole('button', { name: 'Advanced connection', exact: true }).click();
+    await page.getByLabel('Adapter', { exact: true }).selectOption('agy-native');
     await page
       .getByRole('textbox', { name: 'Profile root directory', exact: true })
       .fill(path.join(producer.root, 'profiles'));
@@ -115,25 +138,30 @@ test('Native explicit automatic mode persists, and returning to restricted mode 
     await permission.selectOption('auto');
     assert.equal(await page.getByRole('textbox', { name: 'Approved workspaces', exact: true }).count(), 0);
     await saveButton(page, 'en').click();
-    await page.locator('.member-save-bar [role="status"]').filter({ hasText: 'Saved' }).waitFor();
+    await page
+      .getByRole('status')
+      .filter({ hasText: /已保存/ })
+      .waitFor();
     assert.equal(producer.persisted().agyProfile.autoApprove, true);
-    assert.deepEqual(producer.persisted().agyProfile.trustedWorkspaces, []);
+    assert.equal(producer.persisted().agyProfile.trustedWorkspaces, undefined);
     assert.equal(producer.persisted().agyProfile.nativeCodingGrant, undefined);
+    await backToList(page);
     await page.reload();
     await languageOn(page, 'en');
     await openMember(page);
+    await page.getByRole('button', { name: 'Advanced connection', exact: true }).click();
     assert.equal(await permission.inputValue(), 'auto');
     await permission.selectOption('restricted');
+    assert.equal(await page.getByRole('textbox', { name: 'Approved workspaces', exact: true }).count(), 0);
     await saveButton(page, 'en').click();
-    await page.getByRole('alert').filter({ hasText: 'AGY Native needs at least one approved workspace.' }).waitFor();
-    assert.equal(state.writes.length, 1, 'Restricted empty workspace validation performs no new write');
-    assert.equal(
-      producer.persisted().agyProfile.autoApprove,
-      true,
-      'Failed validation retains the saved configuration',
-    );
-    if (screenshots)
-      await page.screenshot({ path: path.join(screenshots, 'native-permission-restricted-validation.png') });
+    await page
+      .getByRole('status')
+      .filter({ hasText: /已保存/ })
+      .waitFor();
+    assert.equal(state.writes.length, 2, 'Restricted mode saves directly without an approved workspace list');
+    assert.equal(producer.persisted().agyProfile.autoApprove, false);
+    assert.equal(producer.persisted().agyProfile.trustedWorkspaces, undefined);
+    if (screenshots) await page.screenshot({ path: path.join(screenshots, 'native-permission-restricted-saved.png') });
   } finally {
     await context.close();
     await producer.close();

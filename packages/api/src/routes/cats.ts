@@ -684,10 +684,10 @@ async function validateAccountBindingOrThrow(
   accountRef?: string | null,
   defaultModel?: string | null,
   providerName?: string | null,
-  options?: { legacyCompat?: boolean; nativeTool?: boolean },
+  options?: { legacyCompat?: boolean; nativeTool?: boolean; agyLocalLogin?: boolean },
 ): Promise<void> {
   if (options?.nativeTool) {
-    if (!catClientSupportsNativeTool(client))
+    if (!catClientSupportsNativeTool(client) && !(client === 'google' && options.agyLocalLogin))
       throw new Error('此客户端暂不支持本机工具模式，请使用指定服务账号或受支持的 ACP 适配器');
     if (providerName === 'openai-chatgpt-pro') throw new Error('云端成员不能使用本机工具模式');
     if (!accountRef?.trim()) return;
@@ -1161,7 +1161,13 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         accountRef,
         body.defaultModel,
         providerNameForValidation,
-        { nativeTool: body.configurationSource === 'native_tool' },
+        {
+          nativeTool: body.configurationSource === 'native_tool',
+          agyLocalLogin:
+            requestedCarrier === 'cli' &&
+            body.agyProfile?.carrier === 'native' &&
+            body.agyProfile.loginMode === 'local',
+        },
       );
       validateServiceTierMutationOrThrow(
         projectRoot,
@@ -1246,6 +1252,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           acp: body.acp,
           model: body.defaultModel,
           accountRef: accountRef ?? undefined,
+          configurationSource: body.configurationSource,
           cliConfigArgs: body.cliConfigArgs,
         });
         // Caller signals cloud-only via provider="openai-chatgpt-pro" (future: more cloud markers).
@@ -1547,6 +1554,12 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         }
       }
     }
+    const nextAgyProfile = body.agyProfile === undefined ? currentCat.agyProfile : body.agyProfile;
+    const agyLocalLogin =
+      effectiveClient === 'google' &&
+      effectiveCarrier === 'cli' &&
+      nextAgyProfile?.carrier === 'native' &&
+      nextAgyProfile.loginMode === 'local';
     const providerConfigTouched =
       body.agentProvider !== undefined ||
       body.configurationSource !== undefined ||
@@ -1554,7 +1567,8 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
       body.defaultModel !== undefined ||
       targetAccountRef !== undefined ||
       body.accountBindingMode !== undefined ||
-      body.provider !== undefined;
+      body.provider !== undefined ||
+      (currentCat.agyProfile?.loginMode === 'local' && !agyLocalLogin);
 
     if (providerConfigTouched && !restoringBuiltinCloudIdentity) {
       try {
@@ -1581,7 +1595,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           effectiveAccountRef,
           effectiveDefaultModel,
           effectiveProviderName,
-          { legacyCompat, nativeTool },
+          { legacyCompat, nativeTool, agyLocalLogin },
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -1643,6 +1657,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         model: effectiveDefaultModel,
         accountRef: effectiveAccountRef,
         previousAccountRef: currentEffectiveAccountRef,
+        configurationSource: effectiveSource,
         cliConfigArgs: body.cliConfigArgs ?? currentCat.cliConfigArgs,
       });
       const hasCommandArgsPatch = body.commandArgs !== undefined;

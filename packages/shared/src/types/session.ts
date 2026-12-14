@@ -48,6 +48,7 @@ export interface NativeSessionBinding {
   readonly l0Hash: string;
   readonly workspaceRoot: string;
   readonly profileHome: string;
+  readonly agyLoginMode?: 'local';
   readonly model: string;
   readonly permissionMode: 'request-review' | 'always-proceed';
   readonly agentName: string;
