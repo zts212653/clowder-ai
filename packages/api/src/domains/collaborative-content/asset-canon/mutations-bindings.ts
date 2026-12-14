@@ -5,7 +5,7 @@ import type {
   CharacterAssetBinding,
   CharacterAssetSlot,
 } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { WorkPrincipal } from '../works/types.js';
 import { canonJson, characterBindingRef } from './identity.js';
 import { assertCanonRevision, currentCanon, requireCanonAsset } from './mutations.js';

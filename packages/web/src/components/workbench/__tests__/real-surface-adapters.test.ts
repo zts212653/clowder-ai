@@ -6,7 +6,6 @@ import {
   createArtifactSurface,
   createBrowserSurface,
   createContentEditorSurface,
-  createEvolutionProgramSurface,
   createFileSurface,
   createTeamWorkspaceSurface,
   createTerminalSurface,
@@ -16,7 +15,6 @@ import {
   resolveBrowserTarget,
   resolveChangesTarget,
   resolveContentEditorTarget,
-  resolveEvolutionProgramId,
   resolveFilesTarget,
   resolveFileTarget,
   resolveTeamWorkspaceTarget,
@@ -96,34 +94,6 @@ describe('F307 real surface adapters', () => {
         objectRef: { kind: 'content-editor-session', id: 'editor-session:short' },
       }),
     ).toBeNull();
-  });
-
-  it('restores a durable F311 Program without a domain-specific attention capability', () => {
-    const programId = `evolution-program:${'a'.repeat(32)}`;
-    const surface = createEvolutionProgramSurface(programId);
-
-    expect(surface).toMatchObject({
-      id: `evolution-program:${programId}`,
-      type: 'evolution-program',
-      renderer: 'evolution-program',
-      objectRef: { kind: 'evolution-program', id: programId },
-      ownerStateRef: { owner: 'f311-capability-evolution-control', key: programId },
-      resultTargetRef: { owner: 'f311-capability-evolution-control', key: programId },
-    });
-    expect(surface.capabilities).not.toHaveProperty('mainAreaAttention');
-    expect(surface).not.toHaveProperty('program');
-    expect(resolveEvolutionProgramId(surface)).toBe(programId);
-    expect(restoreWorkbenchState(createInitialWorkbenchState([surface])).surfaces).toEqual([surface]);
-
-    const legacyOptIn = {
-      ...surface,
-      capabilities: { ...surface.capabilities, mainAreaAttention: true as const },
-    };
-    expect(restoreWorkbenchState(createInitialWorkbenchState([legacyOptIn])).surfaces).toEqual([legacyOptIn]);
-  });
-
-  it('rejects an owner-consistent descriptor whose Program id is not canonical', () => {
-    expect(resolveEvolutionProgramId(createEvolutionProgramSurface('evolution-program:abc'))).toBeNull();
   });
   it('projects one F063 owner surface per worktree while refreshing the exact file target', () => {
     const first = createFileSurface({ worktreeId: 'worktree-main', path: 'README.md' });

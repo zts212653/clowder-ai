@@ -85,7 +85,6 @@ after(async () => {
 });
 
 async function open({
-  shell = 'v2',
   width = 720,
   base = 'light',
   variant = 'default',
@@ -105,7 +104,6 @@ async function open({
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
   });
-  await page.addInitScript((value) => localStorage.setItem('cat-cafe:shell-presentation', value), shell);
   if (deferred) {
     await page.addInitScript(() => {
       window.IntersectionObserver = class {
@@ -354,7 +352,7 @@ async function measure(page, id) {
 }
 
 test('v2: the cat is a 26px nameplate over unframed text, aligned with the avatar', async () => {
-  const { page, errors, unexpected } = await open({ shell: 'v2', width: 720 });
+  const { page, errors, unexpected } = await open({ width: 720 });
   const m = await measure(page, 'm-opus');
 
   assert.equal(m.hasPlate, true);
@@ -417,7 +415,7 @@ test('v2: the cat is a 26px nameplate over unframed text, aligned with the avata
 });
 
 test('v2: deferred placeholders keep their 240px flow while the face may paint 6px outside the row', async () => {
-  const { page, errors, unexpected } = await open({ shell: 'v2', width: 720, deferred: true });
+  const { page, errors, unexpected } = await open({ width: 720, deferred: true });
   const geometry = await page.locator('[data-testid="deferred-placeholder-stack"]').evaluate((stack) => {
     const rows = [...stack.querySelectorAll('[data-message-viewport-boundary]')];
     const first = rows[0].getBoundingClientRect();
@@ -443,21 +441,6 @@ test('v2: deferred placeholders keep their 240px flow while the face may paint 6
   await page.close();
 });
 
-test('classic: the old bubble is exactly what it was', async () => {
-  const { page, errors } = await open({ shell: 'classic', width: 720 });
-  const m = await measure(page, 'm-opus');
-
-  assert.equal(m.hasPlate, false);
-  assert.notEqual(m.bubble.backgroundColor, 'rgba(0, 0, 0, 0)', 'the bubble keeps its cat surface fill');
-  assert.equal(m.bubble.paddingLeft, '16px');
-  assert.equal(await page.locator('[data-message-id="m-opus"] img').count(), 1, 'one avatar, in its own column');
-  assert.equal((await page.locator('[data-message-id="m-opus"] img').first().boundingBox()).width, 32);
-  if (evidenceDir)
-    await page.locator('[data-testid="column"]').screenshot({ path: path.join(evidenceDir, 'classic-light-720.png') });
-  assert.deepEqual(errors, []);
-  await page.close();
-});
-
 for (const [base, variant] of [
   ['light', 'default'],
   ['dark', 'default'],
@@ -465,7 +448,7 @@ for (const [base, variant] of [
   ['dark', 'tuned'],
 ]) {
   test(`name legibility ≥ 4.5:1 on what is really behind it — ${base} / ${variant}`, async () => {
-    const { page } = await open({ shell: 'v2', width: 720, base, variant });
+    const { page } = await open({ width: 720, base, variant });
     for (const id of ['m-opus', 'm-codex', 'm-gemini', 'm-streaming']) {
       const m = await measure(page, id);
       measurements.push({ theme: `${base}/${variant}`, message: id, name: m.name.text, contrast: m.contrast });
@@ -483,7 +466,7 @@ for (const [base, variant] of [
 }
 
 test('the Studio chat bar (400px): nothing leaves the column, a long name truncates, code stays inside', async () => {
-  const { page, errors } = await open({ shell: 'v2', width: 400 });
+  const { page, errors } = await open({ width: 400 });
   for (const id of ['m-opus', 'm-codex', 'm-gemini', 'm-streaming']) {
     const m = await measure(page, id);
     assert.ok(m.message.r <= m.column.r + 0.5, `${id} stays inside the column`);
@@ -504,7 +487,7 @@ test('the Studio chat bar (400px): nothing leaves the column, a long name trunca
 });
 
 test('a clickable avatar shows the accent ring on hover, also while it is streaming and glowing', async () => {
-  const { page } = await open({ shell: 'v2', width: 720 });
+  const { page } = await open({ width: 720 });
   // The computed box-shadow, not the class: an inline glow can replace the whole stack and a class assertion would not see it.
   const shadowBeforeAndAfterHover = async (id) => {
     const face = page.locator(`[data-message-id="${id}"] [data-testid="cat-nameplate"] button`);
@@ -530,7 +513,7 @@ test('a clickable avatar shows the accent ring on hover, also while it is stream
 });
 
 test('the human message and the streaming state are unchanged by the plate', async () => {
-  const { page } = await open({ shell: 'v2', width: 720 });
+  const { page } = await open({ width: 720 });
   const user = await measure(page, 'm-user');
   assert.equal(user.hasPlate, false, 'the co-creator message has no cat plate');
   // The cat that is still speaking keeps the streaming ring on its (32px) face.
@@ -545,7 +528,7 @@ test('the human message and the streaming state are unchanged by the plate', asy
 // judgement made by looking, so the probe captures the dark plates at 4x for the evidence folder and for a human to look at.
 for (const variant of ['default', 'tuned']) {
   test(`evidence: the dark plates at 4x (${variant}), where a blending avatar would show`, async () => {
-    const { page } = await open({ shell: 'v2', width: 720, base: 'dark', variant, scale: 4 });
+    const { page } = await open({ width: 720, base: 'dark', variant, scale: 4 });
     const clip = await page.evaluate(() => {
       const plates = ['m-opus', 'm-codex', 'm-gemini', 'm-streaming'].map((id) =>
         document.querySelector(`[data-message-id="${id}"] [data-testid="cat-nameplate"]`).getBoundingClientRect(),
@@ -568,7 +551,7 @@ for (const variant of ['default', 'tuned']) {
 const SAVED_NEAR_TONE = { base: 'light', surfaceL: 0.78, surfaceCmul: 0.99, nameH: 144, nameL: 0.78, nameC: 0.025 };
 
 test('a saved custom theme with the name role at the plate lightness: restored intact, names still ≥ 4.5:1', async () => {
-  const { page } = await open({ shell: 'v2', width: 720, saved: SAVED_NEAR_TONE });
+  const { page } = await open({ width: 720, saved: SAVED_NEAR_TONE });
 
   // NAMEPLATE_EVIDENCE_TAG lets the same capture be taken with and without the fix ("-before").
   if (evidenceDir)
@@ -634,8 +617,8 @@ test('a saved custom theme with the name role at the plate lightness: restored i
 // the search aims for. Sol6.1's counterexample for #4985: plate step L .85 / Cmul 0, name H 0 / C 0 / L .39.
 const SAVED_ALREADY_READS = { base: 'light', surfaceL: 0.85, surfaceCmul: 0, nameH: 0, nameL: 0.39, nameC: 0 };
 
-test('a saved name that already reads is drawn as saved, on the nameplate and in the classic header', async () => {
-  const v2 = await open({ shell: 'v2', width: 720, saved: SAVED_ALREADY_READS });
+test('a saved name that already reads is drawn as saved on the nameplate', async () => {
+  const v2 = await open({ width: 720, saved: SAVED_ALREADY_READS });
   const drawn = await v2.page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue('--cat-name-l').trim(),
   );
@@ -651,20 +634,6 @@ test('a saved name that already reads is drawn as saved, on the nameplate and in
     assert.ok(m.contrast.min >= 4.5, `already-reads ${id}: ${m.contrast.min} < 4.5`);
   }
   await v2.page.close();
-
-  const classic = await open({ shell: 'classic', width: 720, saved: SAVED_ALREADY_READS });
-  assert.equal(
-    await classic.page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue('--cat-name-l').trim(),
-    ),
-    '0.39',
-  );
-  for (const id of ['m-opus', 'm-codex', 'm-gemini']) {
-    const m = await classic.page.evaluate(measureClassicNameInPage(), id);
-    measurements.push({ theme: 'classic custom/already-reads (saved)', message: id, name: m.text, classicHeader: m });
-    assert.ok(m.ratio >= 4.5, `classic already-reads ${id}: ${m.ratio} < 4.5`);
-  }
-  await classic.page.close();
 });
 
 // The same promise across the range, not just at the one repro: whatever lightness the name role is saved at, in a light or
@@ -679,7 +648,6 @@ for (const config of [
 ]) {
   test(`saved ${config.base} custom theme, plate L ${config.surfaceL} / Cmul ${config.surfaceCmul}, name L ${config.nameL}: names read`, async () => {
     const { page } = await open({
-      shell: 'v2',
       width: 720,
       saved: { ...config, nameH: 144, nameC: 0.025 },
     });
@@ -738,7 +706,7 @@ for (const config of [
 ]) {
   test(`saved ${config.base} plate L ${config.surfaceL} / Cmul .99, name L ${config.nameL}: plate ${config.plate}, name ${config.nameStays ? 'stays' : 'moves'}, names read, storage is untouched`, async () => {
     const saved = { ...config, surfaceCmul: 0.99, nameH: 144, nameC: 0.025 };
-    const { page } = await open({ shell: 'v2', width: 720, saved });
+    const { page } = await open({ width: 720, saved });
     const state = await readThemeState(page, config.base);
     assert.deepEqual(
       state.saved,
@@ -788,7 +756,7 @@ for (const config of [
 // they change: publishing a different human colour through the real co-creator cache (the seam the Hub editor writes) changes
 // what the ring is drawn at, with no reload and no Tuner involved.
 test('the ring follows the configured human colour: a new config resolves the theme again', async () => {
-  const { page } = await open({ shell: 'v2', width: 720, base: 'light' });
+  const { page } = await open({ width: 720, base: 'light' });
   const ringFor = async (color) => {
     await page.evaluate((c) => window.__nameplate.setConfig(c), color);
     // The injector has written (or removed) the colour; give the theme two frames to be resolved against it.
@@ -830,7 +798,7 @@ async function readHint(page) {
 const numberAfter = (text, label) => Number(new RegExp(`${label} L (\\d\\.\\d+)`).exec(text ?? '')?.[1]);
 
 test('the Tuner: a default theme has nothing to say about the cat name', async () => {
-  const { page } = await open({ shell: 'v2', width: 720, base: 'light', tuner: true });
+  const { page } = await open({ width: 720, base: 'light', tuner: true });
   await page.waitForSelector('[data-testid="tuner-cat-name"]');
   const hint = await readHint(page);
   assert.equal(hint.present, false, `no hint when the saved name is what is drawn (got ${JSON.stringify(hint)})`);
@@ -838,7 +806,7 @@ test('the Tuner: a default theme has nothing to say about the cat name', async (
 });
 
 test('the Tuner: a saved name that does not read says it was adjusted, saved and drawn side by side, and the page draws what it says', async () => {
-  const { page } = await open({ shell: 'v2', width: 720, saved: SAVED_NEAR_TONE, tuner: true });
+  const { page } = await open({ width: 720, saved: SAVED_NEAR_TONE, tuner: true });
   await page.waitForSelector('[data-testid="tuner-cat-name"]');
   const hint = await readHint(page);
   assert.equal(hint.state, 'adjusted');
@@ -855,7 +823,7 @@ test('the Tuner: a saved name that does not read says it was adjusted, saved and
 
 test('the Tuner: when the plate gives way, the plate line shows the saved and the drawn plate lightness the page draws', async () => {
   const saved = { base: 'light', surfaceL: 0.5, surfaceCmul: 0.99, nameL: 0.15, nameH: 144, nameC: 0.025 };
-  const { page } = await open({ shell: 'v2', width: 720, saved, tuner: true });
+  const { page } = await open({ width: 720, saved, tuner: true });
   await page.waitForSelector('[data-testid="tuner-cat-name"]');
   const hint = await readHint(page);
   assert.equal(hint.state, 'adjusted');
@@ -880,7 +848,7 @@ test('the Tuner: a page base on which no name can read says so, with the best fi
     nameC: 0.025,
     elev: { sunken: 0.1, base: 0.95, elevated: 0.95, canvas: 0.95 },
   };
-  const { page } = await open({ shell: 'v2', width: 720, saved, tuner: true });
+  const { page } = await open({ width: 720, saved, tuner: true });
   await page.waitForSelector('[data-testid="tuner-cat-name"]');
   const hint = await readHint(page);
   assert.equal(hint.state, 'unreadable', JSON.stringify(hint));
@@ -902,7 +870,7 @@ test('the Tuner: every field the page moved is shown with the number the page dr
   // number the page draws. A not-reached state with a moved plate needs colours more extreme than any this catalogue has; that
   // one is pinned in the resolver's unit tests with the six edge colours a hex can have.
   const saved = { base: 'light', surfaceL: 0.1, surfaceCmul: 2, nameL: 0.05, nameH: 144, nameC: 0.3 };
-  const { page } = await open({ shell: 'v2', width: 720, saved, tuner: true });
+  const { page } = await open({ width: 720, saved, tuner: true });
   await page.waitForSelector('[data-testid="tuner-cat-name"]');
   const hint = await readHint(page);
   measurements.push({ theme: 'tuner/saturated plate and name', hint });
@@ -938,85 +906,3 @@ test('the Tuner: every field the page moved is shown with the number the page dr
   }
   await page.close();
 });
-
-/** The classic header name as drawn: its colour at its own opacity, over the page behind it (`body` = --bg-app). */
-function measureClassicNameInPage() {
-  return (id) => {
-    const message = document.querySelector(`[data-message-id="${id}"]`);
-    const name = message?.querySelector('span.font-semibold');
-    if (!name) return { missing: true };
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 1;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const rgba = (color) => {
-      ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = '#000';
-      ctx.fillStyle = color;
-      ctx.fillRect(0, 0, 1, 1);
-      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-      return [r, g, b, a / 255];
-    };
-    const lum = ([r, g, b]) => {
-      const c = [r, g, b].map((v) => {
-        const s = v / 255;
-        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    };
-    const style = getComputedStyle(name);
-    const fg = rgba(style.color);
-    // What really sits behind the name: the nearest ancestor with a painted background, as the page paints it.
-    const backdrop = () => {
-      for (let up = name.parentElement; up; up = up.parentElement) {
-        const color = rgba(getComputedStyle(up).backgroundColor);
-        if (color[3] > 0.99) return color;
-      }
-      return rgba('#fff');
-    };
-    const bg = backdrop();
-    const opacity = Number(style.opacity);
-    const drawn = [0, 1, 2].map((k) => fg[k] * opacity + bg[k] * (1 - opacity));
-    const [hi, lo] = [lum(drawn), lum(bg)].sort((x, y) => y - x);
-    return { text: name.textContent, opacity, ratio: Number(((hi + 0.05) / (lo + 0.05)).toFixed(2)) };
-  };
-}
-
-const CLASSIC_CELLS = [
-  ['light/default', { base: 'light', variant: 'default' }],
-  ['dark/default', { base: 'dark', variant: 'default' }],
-  ['custom/light near-tone (saved)', { saved: SAVED_NEAR_TONE }],
-  ...[
-    { base: 'light', surfaceL: 0.7, surfaceCmul: 0.99, nameL: 0.5 },
-    { base: 'light', surfaceL: 0.9, surfaceCmul: 0.6, nameL: 1 },
-    { base: 'dark', surfaceL: 0.3, surfaceCmul: 0.99, nameL: 0.3 },
-    { base: 'dark', surfaceL: 0.4, surfaceCmul: 0.6, nameL: 0.5 },
-    { base: 'dark', surfaceL: 0.3, surfaceCmul: 0.25, nameL: 0 },
-  ].map((config) => [
-    `custom/${config.base} plate ${config.surfaceL}/${config.surfaceCmul} name ${config.nameL} (saved)`,
-    { saved: { ...config, nameH: 144, nameC: 0.025 } },
-  ]),
-];
-
-for (const [label, options] of CLASSIC_CELLS) {
-  test(`classic: the cat name in the old header, at its own opacity over the page, reads — ${label}`, async () => {
-    const { page } = await open({ shell: 'classic', width: 720, ...options });
-    const seen = {};
-    for (const id of ['m-opus', 'm-codex', 'm-gemini']) {
-      const m = await page.evaluate(measureClassicNameInPage(), id);
-      seen[id] = m.ratio;
-      measurements.push({ theme: `classic ${label}`, message: id, name: m.text, classicHeader: m });
-    }
-    if (evidenceDir && label.includes('near-tone'))
-      await page.locator('[data-testid="column"]').screenshot({
-        path: path.join(
-          evidenceDir,
-          `classic-light-saved-near-tone-720${process.env.NAMEPLATE_EVIDENCE_TAG ?? ''}.png`,
-        ),
-      });
-    assert.ok(
-      Object.values(seen).every((ratio) => ratio >= 4.5),
-      `classic header name contrast: ${JSON.stringify(seen)}`,
-    );
-    await page.close();
-  });
-}

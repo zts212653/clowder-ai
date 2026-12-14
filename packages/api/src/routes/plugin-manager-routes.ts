@@ -15,6 +15,7 @@ import {
   type PluginManagerService,
 } from '../domains/plugin/index.js';
 import { PluginAddressError } from '../domains/plugin/manager/addressing/plugin-addressed-targets.js';
+import type { createInitialPluginSetup } from '../domains/plugin/manager/initial-plugin-setup.js';
 import type { PluginManagerBindings } from '../domains/plugin/manager/plugin-manager-bindings.js';
 import { MAX_PLUGIN_PACKAGE_BYTES } from '../domains/plugin/official-package-archive.js';
 import { PluginSharedExtensionError } from '../domains/plugin/shared-extension/plugin-shared-extension.js';
@@ -61,6 +62,7 @@ type PluginManagerRouteService = Pick<
 
 export interface PluginManagerRouteOptions {
   readonly addressedTargets?: import('../domains/plugin/manager/addressing/plugin-addressed-targets.js').PluginAddressedTargets;
+  readonly initialSetup?: Pick<ReturnType<typeof createInitialPluginSetup>, 'snapshot' | 'retry'>;
   readonly manager: PluginManagerRouteService &
     Partial<Pick<PluginManagerService, 'configureBootstrapRoot' | 'repair'>>;
   readonly contributions?: Pick<PluginRuntimeCarrierRouter, 'listPluginTools' | 'callPluginTool'>;
@@ -89,6 +91,20 @@ export function registerPluginManagerRoutes(app: FastifyInstance, options: Plugi
   const accessOptions = { allowVerifiedCallbackPrincipal: true } as const;
 
   registerPluginManagerReadRoutes(app, options);
+
+  const { initialSetup } = options;
+  if (initialSetup) {
+    app.get('/api/plugin-manager/initial-setup', async (request, reply) => {
+      const access = requirePluginReadAccess(request);
+      if ('error' in access) return pluginAccessError(reply, access);
+      return initialSetup.snapshot();
+    });
+    app.post('/api/plugin-manager/initial-setup/retry', async (request, reply) => {
+      const access = requirePluginWriteAccess(request);
+      if ('error' in access) return pluginAccessError(reply, access);
+      return initialSetup.retry();
+    });
+  }
 
   app.get('/api/plugin-manager/addressed-targets', async (request, reply) => {
     const access = requirePluginReadAccess(request, accessOptions);

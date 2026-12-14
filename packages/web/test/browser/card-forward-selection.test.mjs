@@ -50,7 +50,7 @@ test(
     let browser;
     const network = [];
     try {
-      const url = `${origin}/dev/f294-card-selection?test=card-forward&shell=v2`;
+      const url = `${origin}/dev/f294-card-selection?test=card-forward`;
       const deadline = Date.now() + 90_000;
       while (true) {
         if (server.exitCode !== null || Date.now() > deadline) throw new Error(serverOutput.join(''));
@@ -76,7 +76,6 @@ test(
       });
       await page.addInitScript(() => {
         localStorage.setItem('cat-cafe:shell-language', 'zh');
-        localStorage.setItem('cat-cafe:shell-presentation', 'v2');
       });
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.locator('[data-rich-block-id="quota-card"]').waitFor();

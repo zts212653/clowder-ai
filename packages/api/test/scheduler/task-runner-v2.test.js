@@ -9,10 +9,12 @@ describe('TaskRunnerV2', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { TaskRunnerV2 } = await import('../../dist/infrastructure/scheduler/TaskRunnerV2.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     runner = new TaskRunnerV2({ logger: silentLogger, ledger });
   });
@@ -610,9 +612,11 @@ describe('TaskRunnerV2 — dynamic task first-tick deferral', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
   });
 
@@ -696,9 +700,11 @@ describe('TaskRunnerV2 — cron sleep/wake misfire metadata', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     originalDateNow = Date.now;
   });
@@ -860,10 +866,12 @@ describe('TaskRunnerV2 — self-echo suppression (AC-D2)', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { EmissionStore } = await import('../../dist/infrastructure/scheduler/EmissionStore.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     emissionStore = new EmissionStore(db);
   });
@@ -1097,10 +1105,12 @@ describe('TaskRunnerV2 — governance controls (AC-D1)', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { GlobalControlStore } = await import('../../dist/infrastructure/scheduler/GlobalControlStore.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     globalControlStore = new GlobalControlStore(db);
   });
@@ -1274,9 +1284,11 @@ describe('TaskRunnerV2 — cron setTimeout overflow (#605)', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     logMessages.length = 0;
   });
@@ -1379,10 +1391,12 @@ describe('TaskRunnerV2 — once trigger (#415)', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { DynamicTaskStore } = await import('../../dist/infrastructure/scheduler/DynamicTaskStore.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     dynamicTaskStore = new DynamicTaskStore(db);
   });
@@ -2031,10 +2045,12 @@ describe('TaskRunnerV2 — timer hold offline recovery (F323)', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { DynamicTaskStore } = await import('../../dist/infrastructure/scheduler/DynamicTaskStore.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     dynamicTaskStore = new DynamicTaskStore(db);
   });

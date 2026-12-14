@@ -14,8 +14,6 @@ const KEY_PATTERNS = [
   'handoff-proposal:*',
   'handoff-proposals:*',
   'handoff-proposal-dedup:*',
-  'profile-update:*',
-  'dedup:profile-update:*',
 ];
 
 describe('Redis approval publication contract', { skip: redisIsolationSkipReason(REDIS_URL) }, () => {
@@ -25,11 +23,10 @@ describe('Redis approval publication contract', { skip: redisIsolationSkipReason
 
   before(async () => {
     assertRedisIsolationOrThrow(REDIS_URL, 'Redis approval publication contract');
-    const [{ createRedisClient }, f128, f225, f231] = await Promise.all([
+    const [{ createRedisClient }, f128, f225] = await Promise.all([
       import('@cat-cafe/shared/utils'),
       import('../../dist/domains/cats/services/stores/redis/RedisProposalStore.js'),
       import('../../dist/domains/cats/services/stores/redis/RedisSessionHandoffProposalStore.js'),
-      import('../../dist/domains/cats/services/stores/redis/RedisProfileUpdateProposalStore.js'),
     ]);
     redis = createRedisClient({ url: REDIS_URL });
     try {
@@ -69,30 +66,6 @@ describe('Redis approval publication contract', { skip: redisIsolationSkipReason
             sourceCatId: 'codex-sol',
             userId: 'user-1',
             note: { done: 'done', nextSteps: 'continue' },
-          }),
-        ownerUserId: 'user-1',
-      },
-      {
-        producerId: 'F231',
-        makeStore: () => new f231.RedisProfileUpdateProposalStore(redis),
-        create: (store, proposalId) =>
-          store.create({
-            proposalId,
-            sourceThreadId: 'thread-1',
-            sourceInvocationId: 'invocation-1',
-            sourceCatId: 'codex-sol',
-            targetLayer: 'primer',
-            targetPath: 'relationship/sol-primer.md',
-            beforeContent: 'before',
-            baseContentHash: 'hash',
-            afterContent: 'after',
-            rationale: 'operator instruction',
-            signalProvenance: {
-              kind: 'cvo-instructed',
-              sourceThreadId: 'thread-1',
-              sourceMessageId: 'origin-1',
-            },
-            createdBy: 'user-1',
           }),
         ownerUserId: 'user-1',
       },

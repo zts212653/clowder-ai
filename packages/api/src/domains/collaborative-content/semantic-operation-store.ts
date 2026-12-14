@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ContentActorV1 } from '../video-studio/content-owner/types.js';
+import type { ContentActorV1 } from '../content-owner/types.js';
 import type { CollaborativeContentOperationV1 } from './patch-service.js';
 
 export class SemanticOperationReuseError extends Error {}

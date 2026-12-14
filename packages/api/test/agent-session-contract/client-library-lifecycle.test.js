@@ -249,7 +249,7 @@ test('owner catalog stays available while disabled and never starts a client; an
   await h.runtime.refreshAgentSessionProviders(h.admission);
   const refreshed = (await app.inject({ url: '/api/agent-providers', headers })).json().libraries[0];
   assert.deepEqual(refreshed.clients, [
-    { id: 'third', name: 'Fresh config', ref: `plugin:${h.ref.pluginId}/third`, available: true },
+    { id: 'third', name: 'Fresh config', ref: `plugin:${h.ref.pluginId}/third`, protocolVersion: 1, available: true },
   ]);
   await h.runtime.deactivate(h.admission.instance.pluginInstanceId);
   const stopped = (await app.inject({ url: '/api/agent-providers', headers })).json().libraries[0];

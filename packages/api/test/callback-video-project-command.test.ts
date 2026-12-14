@@ -7,7 +7,7 @@ import { InvocationRegistry } from '../src/domains/cats/services/agents/invocati
 import { ContentTextModificationService } from '../src/domains/collaborative-content/modification/text/text-service.js';
 import { ProjectMessageCatGrants } from '../src/domains/collaborative-content/workspace-review/project-message/cat-grants.js';
 import { VideoProjectReviewService } from '../src/domains/collaborative-content/workspace-review/video-project-review-service.js';
-import { PublishedMediaAccess } from '../src/domains/video-studio/content-owner/published-media-access.js';
+import { PublishedMediaAccess } from '../src/domains/content-owner/published-media-access.js';
 import { VideoProjectSelfReviewService } from '../src/domains/video-studio/project/self-review.js';
 import { VideoProjectService } from '../src/domains/video-studio/project/service.js';
 import { registerCallbackContentModificationRoutes } from '../src/routes/callback-content-modification-routes.js';

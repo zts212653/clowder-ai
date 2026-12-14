@@ -7,6 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { FilesystemVerifiedPluginPackageLocator } from '../dist/domains/plugin/external-runtime/filesystem-package-locator.js';
+import { isAdmittedMemoryPackage } from '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
 import {
   ExternalPluginLifecycleService,
   FilePluginPackageQuarantineStore,
@@ -148,6 +149,7 @@ test('admits a local npm-style archive into immutable Host inventory without exe
   await assert.rejects(access(sideEffect), { code: 'ENOENT' });
   const snapshot = await store.snapshot();
   assert.equal(snapshot.packages[0].packageState, 'installed');
+  assert.equal(isAdmittedMemoryPackage(snapshot.packages[0]), false);
   assert.deepEqual(snapshot.packages[0].provenance, {
     kind: 'local-archive',
     packageName: '@clowder-ai/official-test-source',
@@ -555,6 +557,66 @@ test('directory replacement suspends and resumes the same enabled instance throu
     ['start', first.pluginInstanceId, result.packageDigest],
   ]);
   assert.equal((await h.store.snapshot()).instances[0].activationState, 'enabled');
+});
+
+async function memoryRelease(h, version, bytes) {
+  const archive = bytes
+    ? { bytes, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` }
+    : await packageArchive({
+        packageManifest: manifest({ pluginId: 'official.memory', version }),
+        extraFiles: {
+          'package.json': JSON.stringify({ name: '@clowder-ai/memory-plugin', version, type: 'module' }),
+        },
+      });
+  const entry = catalogEntry(archive.integrity, {
+    catalogId: 'official.memory',
+    pluginId: 'official.memory',
+    packageName: '@clowder-ai/memory-plugin',
+    version,
+    archiveUrl: `https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-${version}.tgz`,
+  });
+  const installer = new OfficialPluginPackageInstaller({
+    inventory: h.inventory,
+    packagesRoot: h.packagesRoot,
+    catalog: [entry],
+    fetchArchive: async () => archive.bytes,
+  });
+  return { installer, fence: { version, packageDigest: archive.integrity }, bytes: archive.bytes };
+}
+
+test('requires catalog authority to install or replace official Memory', async () => {
+  const h = await harness();
+  const admission = new LocalPluginPackageAdmission({
+    inventory: h.inventory,
+    packagesRoot: h.packagesRoot,
+  });
+  const current = await memoryRelease(h, '0.1.0-candidate.44');
+  await current.installer.install('official.memory', current.fence);
+  const prior = await memoryRelease(h, '0.1.0-candidate.43');
+  const root = await tempRoot('cat-cafe-memory-unverified-');
+  const archivePath = join(root, 'unknown.tgz');
+  await writeFile(archivePath, prior.bytes);
+  const directory = join(root, 'directory');
+  await writeLocalPackage(directory, manifest({ pluginId: 'official.memory', version: prior.fence.version }));
+  await writeFile(
+    join(directory, 'package.json'),
+    JSON.stringify({
+      name: '@clowder-ai/memory-plugin',
+      version: prior.fence.version,
+    }),
+  );
+  const before = await h.store.snapshot();
+
+  for (const source of [
+    { kind: 'local-archive', path: archivePath },
+    { kind: 'local-directory', path: directory },
+  ]) {
+    await assert.rejects(admission.install(source), { code: 'INVENTORY_REJECTED' });
+    assert.deepEqual(await h.store.snapshot(), before);
+  }
+  await assert.rejects(access(join(h.packagesRoot, packageDirectoryName(prior.fence.packageDigest))), {
+    code: 'ENOENT',
+  });
 });
 
 for (const origin of ['catalog', 'local']) {

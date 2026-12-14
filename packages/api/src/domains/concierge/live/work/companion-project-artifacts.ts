@@ -1,6 +1,6 @@
 import type { GlobalArtifactDTO } from '@cat-cafe/shared';
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
-import type { GlobalArtifactWorkLineageResolverPort } from '../../../video-studio/content-owner/global-artifact-work-lineage.js';
+import type { GlobalArtifactWorkLineageResolverPort } from '../../../content-owner/global-artifact-work-lineage.js';
 import { readCompanionArtifactLineage } from './companion-work-lineage.js';
 import { companionMessagePublications } from './companion-work-publications.js';
 

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PublishedMediaAccess } from '../src/domains/video-studio/content-owner/published-media-access.js';
-import { PublishedMediaService } from '../src/domains/video-studio/content-owner/published-media-service.js';
-import { PublishedMediaSource } from '../src/domains/video-studio/content-owner/published-media-source.js';
-import { resolveWorkspaceSnapshot } from '../src/domains/video-studio/content-owner/published-workspace-media.js';
+import { resolveWorkspaceSnapshot } from '../src/domains/content-owner/published-media/published-workspace-media.js';
+import { PublishedMediaAccess } from '../src/domains/content-owner/published-media-access.js';
+import { PublishedMediaService } from '../src/domains/content-owner/published-media-service.js';
+import { PublishedMediaSource } from '../src/domains/content-owner/published-media-source.js';
 import { screeningFixture } from './helpers/video-project-screening.js';
 
 test('legacy publication reads and open reject the separate project media scope before source/task consumers', async (t) => {

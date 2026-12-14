@@ -17,9 +17,17 @@ export function hasRecentWorkPublication(message: StoredMessage): boolean {
   );
 }
 
+export interface RecentWorkHistoryBatch {
+  messages: readonly StoredMessage[];
+  oldestTime: number;
+  endsTimelineGroup: boolean;
+}
+
 export interface RecentGlobalWorkScanResult {
   artifacts: GlobalArtifactDTO[];
   messages: readonly StoredMessage[];
+  unprojectedSourceIds: string[];
+  projectedSourceUrls: Map<string, string[]>;
   complete: boolean;
   scannedMessages: number;
 }
@@ -31,23 +39,49 @@ async function projectPage(
   readLinked?: WorkspaceLinkArtifactReader,
 ) {
   let artifacts: GlobalArtifactDTO[] = [];
+  const unprojectedSourceIds: string[] = [];
+  const projectedSourceUrls = new Map<string, string[]>();
+  const linkedByMessage = new Map<
+    StoredMessage,
+    ReturnType<WorkspaceLinkArtifactReader> extends Promise<infer R> ? R : never
+  >();
+  if (readLinked) {
+    const eligible = messages.filter((message) => threadTitles.has(message.threadId));
+    for (let index = 0; index < eligible.length; index += 12) {
+      const batch = eligible.slice(index, index + 12);
+      const resolved = await Promise.all(batch.map((message) => readLinked(message)));
+      batch.forEach((message, batchIndex) => {
+        linkedByMessage.set(message, resolved[batchIndex]!);
+      });
+    }
+  }
   let total = 0;
   for (const message of messages) {
     const threadTitle = threadTitles.get(message.threadId);
     if (!threadTitle) continue;
     const page = projectRecentMessageArtifactPage(message, limit);
-    const linked = readLinked ? await readLinked(message) : [];
+    const linked = linkedByMessage.get(message) ?? [];
+    const published = [...page.artifacts, ...linked];
+    // Keep per-message evidence before the global projection can hide sibling works.
+    const urls = published.flatMap(({ url }) => (url ? [url] : []));
+    if (
+      message.extra?.systemKind !== 'content_modification_receipt' &&
+      page.total === page.artifacts.length &&
+      urls.length === published.length
+    ) {
+      if (urls.length) projectedSourceUrls.set(message.id, urls);
+      else unprojectedSourceIds.push(message.id);
+    }
     total += page.total + linked.length;
-    artifacts = projectRecentWorks(
-      [
-        ...artifacts,
-        ...[...page.artifacts, ...linked].map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle })),
-      ],
-      'unavailable',
-      limit,
-    );
+    if (published.length) {
+      artifacts = projectRecentWorks(
+        [...artifacts, ...published.map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle }))],
+        'unavailable',
+        limit,
+      );
+    }
   }
-  return { artifacts, complete: total <= limit };
+  return { artifacts, unprojectedSourceIds, projectedSourceUrls, complete: total <= limit };
 }
 
 function canonicalMessagesAtBoundary(
@@ -89,6 +123,8 @@ async function finishScan(input: {
   const projection = await projectPage(canonicalMessages, input.threadTitles, input.artifactLimit, input.readLinked);
   return {
     artifacts: projection.artifacts,
+    unprojectedSourceIds: projection.unprojectedSourceIds,
+    projectedSourceUrls: projection.projectedSourceUrls,
     messages: canonicalMessages,
     complete: input.messageComplete && projection.complete,
     scannedMessages: input.scannedMessages,
@@ -164,26 +200,37 @@ export async function collectRecentGlobalWorkCandidates(input: {
 }
 
 /** Reauthorize remembered candidate messages against the current thread and viewer snapshots. */
-export function mergeRecentWorkHistory(input: {
+export async function mergeRecentWorkHistory(input: {
   recent: RecentGlobalWorkScanResult;
   history: { messages: readonly StoredMessage[]; complete: boolean };
   userId: string;
   threadTitles: ReadonlyMap<string, string>;
   readLinked?: WorkspaceLinkArtifactReader;
 }) {
-  const { recent, history, userId, threadTitles } = input;
-  const visible = history.messages.filter(
-    (message) => threadTitles.has(message.threadId) && isThreadMessageVisibleToViewer(message, userId),
-  );
-  return finishScan({
-    messages: [...new Map([...recent.messages, ...visible].map((message) => [message.id, message])).values()],
-    boundaryPage: undefined,
-    threadTitles,
-    readLinked: input.readLinked,
-    artifactLimit: SCAN_ARTIFACT_LIMIT,
-    messageComplete: history.complete,
-    scannedMessages: recent.scannedMessages,
+  const { recent, history, userId, threadTitles, readLinked } = input;
+  const known = new Set(recent.messages.map((message) => message.id));
+  const visible = history.messages.filter((message) => {
+    if (
+      known.has(message.id) ||
+      !threadTitles.has(message.threadId) ||
+      !isThreadMessageVisibleToViewer(message, userId)
+    )
+      return false;
+    known.add(message.id);
+    return true;
   });
+  const projection = await projectPage(visible, threadTitles, SCAN_ARTIFACT_LIMIT, readLinked);
+  return {
+    artifacts: projectRecentWorks([...recent.artifacts, ...projection.artifacts], 'unavailable', SCAN_ARTIFACT_LIMIT),
+    messages: [...recent.messages, ...visible],
+    unprojectedSourceIds: [...recent.unprojectedSourceIds, ...projection.unprojectedSourceIds],
+    projectedSourceUrls: new Map([...recent.projectedSourceUrls, ...projection.projectedSourceUrls]),
+    complete:
+      history.complete &&
+      projection.complete &&
+      recent.artifacts.length + projection.artifacts.length <= SCAN_ARTIFACT_LIMIT,
+    scannedMessages: recent.scannedMessages,
+  };
 }
 
 /** Share the raw-message budget across the most active authorized project threads. */
@@ -194,26 +241,35 @@ export async function collectRecentProjectWorkCandidates(input: {
   readLinked?: WorkspaceLinkArtifactReader;
 }): Promise<RecentGlobalWorkScanResult> {
   const threadIds = [...input.threadTitles.keys()].slice(0, PROJECT_THREAD_LIMIT);
-  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / threadIds.length);
+  const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / Math.max(1, threadIds.length));
   const messages: StoredMessage[] = [];
   const cutTimestamps = new Set<number>();
   let scannedMessages = 0;
   let messageComplete = threadIds.length === input.threadTitles.size;
 
-  for (const threadId of threadIds) {
-    const page = await input.store.getByThreadBeforeBounded(
-      threadId,
-      Number.MAX_SAFE_INTEGER,
-      perThreadLimit,
-      undefined,
-      input.userId,
-      perThreadLimit,
-      { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
+  // Read only the selected project's indexes; batch independent thread windows without flooding Redis.
+  for (let index = 0; index < threadIds.length; index += 4) {
+    const pages = await Promise.all(
+      threadIds
+        .slice(index, index + 4)
+        .map((threadId) =>
+          input.store.getByThreadBeforeBounded(
+            threadId,
+            Number.MAX_SAFE_INTEGER,
+            perThreadLimit,
+            undefined,
+            input.userId,
+            perThreadLimit,
+            { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
+          ),
+        ),
     );
-    messages.push(...page.messages);
-    scannedMessages += page.scannedCount;
-    messageComplete &&= page.exhausted;
-    if (!page.exhausted && page.nextCursor) cutTimestamps.add(page.nextCursor.timestamp);
+    for (const page of pages) {
+      messages.push(...page.messages);
+      scannedMessages += page.scannedCount;
+      messageComplete &&= page.exhausted;
+      if (!page.exhausted && page.nextCursor) cutTimestamps.add(page.nextCursor.timestamp);
+    }
   }
 
   // Preserve the owner-global visibility boundary and withhold any timestamp group cut by a thread budget.

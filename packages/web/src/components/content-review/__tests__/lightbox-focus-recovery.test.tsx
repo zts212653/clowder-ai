@@ -2,14 +2,12 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Lightbox } from '@/components/Lightbox';
-import { writeShellPresentation } from '@/components/shell/shell-presentation';
 
 let host: HTMLDivElement, root: Root;
 const close = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList);
-  writeShellPresentation('classic');
   close.mockReset();
   host = document.createElement('div');
   document.body.append(host);
@@ -36,7 +34,7 @@ function control(selector: string) {
   return node;
 }
 async function expectNoCloseActivation() {
-  expect(document.activeElement).not.toBe(control('button[title="Close"]'));
+  expect(document.activeElement).not.toBe(control('button[title="关闭"]'));
   await act(async () => (document.activeElement as HTMLElement)?.click());
   expect(close).not.toHaveBeenCalled();
 }

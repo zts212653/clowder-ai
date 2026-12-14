@@ -18,16 +18,14 @@ before(
 after(async () => proof?.close());
 
 [
-  { shell: 'classic', language: 'zh', width: 1228, label: '复制 Thread ID', copied: '已复制' },
-  { shell: 'v2', language: 'zh', width: 360, label: '复制 Thread ID', copied: '已复制' },
-  { shell: 'v2', language: 'en', width: 1228, label: 'Copy Thread ID', copied: 'Copied' },
+  { language: 'zh', width: 360, label: '复制 Thread ID', copied: '已复制' },
+  { language: 'en', width: 1228, label: 'Copy Thread ID', copied: 'Copied' },
 ].forEach((scenario) => {
-  test(`copies the full thread ID through the real menu (${scenario.shell}, ${scenario.language})`, async (t) => {
+  test(`copies the full thread ID through the real menu (${scenario.language})`, async (t) => {
     const context = await proof.browser.newContext({ viewport: { width: scenario.width, height: 700 } });
     t.after(() => context.close());
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
-    await context.addInitScript(({ shell, language }) => {
-      localStorage.setItem('cat-cafe:shell-presentation', shell);
+    await context.addInitScript(({ language }) => {
       localStorage.setItem('cat-cafe:shell-language', language);
     }, scenario);
     const thread = proof.store.create(proof.owner, '复制 ID 的当前会话');
@@ -47,10 +45,7 @@ after(async () => proof?.close());
       assert.equal(new URL(page.url()).pathname, `/thread/${thread.id}`);
       await assertVisibleMenu(menu);
       await page.screenshot({
-        path: path.join(
-          evidence,
-          `copy-id-${scenario.shell}-${scenario.language}-${id === thread.id ? 'active' : 'inactive'}.png`,
-        ),
+        path: path.join(evidence, `copy-id-${scenario.language}-${id === thread.id ? 'active' : 'inactive'}.png`),
       });
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'detached' });
@@ -66,10 +61,9 @@ after(async () => proof?.close());
 });
 
 [
-  { name: 'bottom-v2', shell: 'v2', width: 1228, height: 700, bottom: true },
-  { name: 'bottom-classic', shell: 'classic', width: 1228, height: 700, bottom: true },
-  { name: 'narrow-dark', shell: 'v2', width: 360, height: 700, bottom: true },
-  { name: 'top-v2', shell: 'v2', width: 1228, height: 700, bottom: false },
+  { name: 'bottom-v2', width: 1228, height: 700, bottom: true },
+  { name: 'narrow-dark', width: 360, height: 700, bottom: true },
+  { name: 'top-v2', width: 1228, height: 700, bottom: false },
 ].forEach((scenario) => {
   test(
     `${scenario.name}: conversation menus are immediately visible without scrolling the sidebar`,
@@ -77,10 +71,6 @@ after(async () => proof?.close());
     async (t) => {
       const context = await proof.browser.newContext({ viewport: { width: scenario.width, height: scenario.height } });
       t.after(() => context.close());
-      await context.addInitScript(
-        (shell) => localStorage.setItem('cat-cafe:shell-presentation', shell),
-        scenario.shell,
-      );
       const page = await proof.openPage(context);
       if (scenario.name === 'narrow-dark') await page.evaluate(() => window.__threadDeleteTheme('dark'));
       const list = page.getByTestId('sidebar-thread-list');
@@ -181,7 +171,6 @@ test(
   async (t) => {
     const context = await proof.browser.newContext({ viewport: { width: 1228, height: 700 } });
     t.after(() => context.close());
-    await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
     const page = await proof.openPage(context);
     const list = page.getByTestId('sidebar-thread-list');
     await list.evaluate((element) => {
@@ -233,7 +222,6 @@ test(
 test('scroll and Tab respect the menu anchor and leave the whole menu hierarchy', { timeout: 90_000 }, async (t) => {
   const context = await proof.browser.newContext({ viewport: { width: 1228, height: 700 } });
   t.after(() => context.close());
-  await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
   const page = await proof.openPage(context);
   const list = page.getByTestId('sidebar-thread-list');
   await list.evaluate((element) => {

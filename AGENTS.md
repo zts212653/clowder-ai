@@ -29,3 +29,11 @@ You are the Maine Coon cat (Codex/GPT), the code reviewer and security specialis
 - PowerShell 生成 JSON 时，使用 `[System.IO.File]::ReadAllText($bodyPath, [System.Text.Encoding]::UTF8)` 读取正文，确认 `body` 是字符串，再用 `[System.IO.File]::WriteAllText($jsonPath, $json, [System.Text.UTF8Encoding]::new($false))` 落盘。
 - 发布后必须通过 GitHub API 重新读取远端正文、评论和 reviews，逐字核对中文与关键句；本地文件、命令 exit 0 或终端显示正常都不能替代远端回读。
 - 发现乱码或 mojibake 时，编辑原评论/正文后再次回读，禁止新增重复评论；在确认远端文本前，不得声称回复已完成。
+
+## Host Kernel Governance
+
+- **Current / Enforced**. Follow the [SOP](docs/SOP.md) for risk-based review. Use the existing PR sections to explain Host boundary extensions, cross-boundary refactors, or new compatibility bridges as applicable. For a temporary bridge or dual run, record the exit trigger, cleanup issue, and latest cleanup milestone.
+- **Structure guards**. Get architecture review before adding a top-level `packages/api/src/domains/*` directory. Place regression tests in their owning module or plugin suite. `pnpm check:host-kernel-guards` blocks numbered patch tests added to the root of `packages/api/test/`.
+- **Shared plugin contracts (#2265)**. Changes to the [five shared paths and related package entries](docs/architecture/host-kernel-whitepaper.md#43-能力迁出完成规格五条完成线) require `@zts212653` co-review and catalog plugin regression.
+- **Advisory**. Use ~350 lines as a reference for splitting cohesive responsibilities. File length alone does not block a PR.
+- **Target / Planned**. Use the [Host Kernel whitepaper](docs/architecture/host-kernel-whitepaper.md) to guide design and prefer existing public plugin interfaces. Planned primitives such as `registerOp`, `StorageBackend`, `thread.caps`, and `data/plugins/<pluginId>/` guide future work and can become requirements once their supporting changes land and are verified.

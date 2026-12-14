@@ -15,7 +15,10 @@ import {
 } from '../dist/domains/plugin/desktop-window-runtime/admission.js';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../dist/routes/concierge.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 const require = createRequire(import.meta.url);
 const { createManagedWindow } = require('../../../desktop/plugin-window/window.cjs');
@@ -39,6 +42,7 @@ test('the exact new public pair exposes the original independent owner setting w
   await app.register(sessionRoute, { ownerUserId: owner });
   companion.register(app);
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: store,
     companionSettings: companion.read,
     conciergeThreadService: new ConciergeThreadService({
@@ -56,8 +60,16 @@ test('the exact new public pair exposes the original independent owner setting w
     openConversation: async () => true,
     appAssist: port,
   };
-  const current = new CompanionHostBridge({ ...options, companionContract: '0.1.0-beta.29' });
-  const older = new CompanionHostBridge({ ...options, companionContract: '0.1.0-beta.28' });
+  const current = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
+    ...options,
+    companionContract: '0.1.0-beta.29',
+  });
+  const older = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
+    ...options,
+    companionContract: '0.1.0-beta.28',
+  });
   const read = await current.request({ kind: 'settings.read' });
   assert.equal(read.kind, 'settings');
   assert.equal(read.values.appAssistEnabled, false);

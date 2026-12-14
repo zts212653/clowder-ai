@@ -1,7 +1,7 @@
 import type { ContentModificationCandidate, ContentWritebackReceipt } from '@cat-cafe/shared';
 import { z } from 'zod';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { isWorkspaceTextEditable } from '../../workspace/workspace-text-policy.js';
 import { WorkspaceWritebackError } from '../../workspace/writeback/journal.js';
 import type { WorkspaceWritebackService, WorkspaceWritebackView } from '../../workspace/writeback/service.js';

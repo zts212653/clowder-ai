@@ -1,5 +1,5 @@
 import type { GlobalArtifactDTO } from '@cat-cafe/shared';
-import type { GlobalArtifactWorkLineageResolverPort } from '../../../video-studio/content-owner/global-artifact-work-lineage.js';
+import type { GlobalArtifactWorkLineageResolverPort } from '../../../content-owner/global-artifact-work-lineage.js';
 import { companionArtifactsSource } from './companion-work-source.js';
 
 /** Bounded input, not constant owner cost: F309 still scans its canonical manifest catalogue. */

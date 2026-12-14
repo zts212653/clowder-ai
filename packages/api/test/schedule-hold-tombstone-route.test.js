@@ -16,7 +16,9 @@ describe('GET /api/schedule/tasks — hold-ball tombstones', () => {
   let store;
 
   beforeEach(async () => {
-    const { applyMigrations } = await import('../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { TaskStore } = await import('../dist/domains/cats/services/stores/ports/TaskStore.js');
     const { DynamicTaskStore } = await import('../dist/infrastructure/scheduler/DynamicTaskStore.js');
     const { RunLedger } = await import('../dist/infrastructure/scheduler/RunLedger.js');
@@ -28,7 +30,7 @@ describe('GET /api/schedule/tasks — hold-ball tombstones', () => {
     const { scheduleRoutes } = await import('../dist/routes/schedule.js');
 
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     runner = new TaskRunnerV2({
       logger: { info() {}, error() {} },

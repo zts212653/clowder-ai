@@ -7,7 +7,6 @@ import {
   messageMediaItemKey,
 } from '@cat-cafe/shared';
 import { useEffect, useRef, useState } from 'react';
-import { useShellPresentation } from '@/components/shell/shell-presentation';
 import type { FileData } from '@/hooks/useWorkspace';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
@@ -33,7 +32,6 @@ export function workspaceArtworkEntry(raw: string): WorkspaceArtworkEntry | null
 }
 
 export function useChatArtworkEntry(publication?: PublishedMessageCoordinate) {
-  const isV2 = useShellPresentation() === 'v2';
   const published = usePublishedContent();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +132,6 @@ export function useChatArtworkEntry(publication?: PublishedMessageCoordinate) {
     }
   };
   return {
-    isV2,
     busy: busy || published.busy,
     error: error ?? published.error,
     source,

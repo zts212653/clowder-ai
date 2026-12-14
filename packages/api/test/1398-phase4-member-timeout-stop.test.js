@@ -5,6 +5,7 @@
 // response, its turn execution and the Queue's aggregate say so; nobody cancelled it.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { setupBundledA2AMember } from './helpers/bundled-a2a-member-fixture.js';
 
 // Cold invocation preparation can exceed 1s under concurrent build/test load.
 // Leave startup headroom without changing the production timer contract.
@@ -14,8 +15,8 @@ process.env.CLI_TIMEOUT_MS = String(MEMBER_TIMEOUT_MS);
 const { routeParallel } = await import('../dist/domains/cats/services/agents/routing/route-parallel.js');
 const { routeSerial } = await import('../dist/domains/cats/services/agents/routing/route-serial.js');
 const { InvocationTracker } = await import('../dist/domains/cats/services/agents/invocation/InvocationTracker.js');
-const { A2AAgentService } = await import('../dist/domains/cats/services/agents/providers/A2AAgentService.js');
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
 const { InMemoryTurnExecutionStore } = await import(
   '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js'
 );
@@ -89,6 +90,10 @@ function routeDeps(services, turnStore) {
         return stored;
       },
       getById: async (id) => storedById.get(id) ?? null,
+      getByIdempotencyKey: async (userId, threadId, key) =>
+        [...storedById.values()].find(
+          (message) => message.userId === userId && message.threadId === threadId && message.idempotencyKey === key,
+        ) ?? null,
       getRecent: () => [],
       getMentionsFor: () => [],
       getRecentMentionsFor: () => [],
@@ -110,6 +115,9 @@ async function dispatch(route, targets, services, { canonical = false, onTracker
   const turnStore = new InMemoryTurnExecutionStore();
   const events = [];
   const deps = routeDeps(services, turnStore);
+  if (Object.values(services).some((service) => service.implementationKey)) {
+    deps.invocationDeps.sessionChainStore = new SessionChainStore();
+  }
   const store = canonical ? new MessageStore() : undefined;
   if (store) deps.messageStore = store;
   const responses = new Map();
@@ -203,11 +211,10 @@ function assertFinishedMember(result, catId) {
 }
 
 describe('F117 J4: a timed-out member is stopped like Stop, alone', () => {
-  it('G1: the unified timeout aborts only the A2A member fetch, while its producing sibling finishes', async () => {
+  it('G1: the unified timeout aborts only the A2A member fetch, while its producing sibling finishes', async (t) => {
     let remoteWaitAborted = false;
-    const remoteService = new A2AAgentService({
+    const { service: remoteService } = await setupBundledA2AMember(t, {
       catId: 'opus',
-      config: { url: 'http://mock.local', timeoutMs: 10 },
       fetchFn: async (_url, options) =>
         new Promise((_resolve, reject) => {
           const onAbort = () => {
@@ -250,22 +257,18 @@ describe('F117 J4: a timed-out member is stopped like Stop, alone', () => {
 });
 
 describe('G1: remote cancellation survives route settlement and canonical readback', () => {
-  it('normal remote completion carries no cancellation notice or diagnostics', async () => {
-    const service = new A2AAgentService({
+  it('normal remote completion carries no cancellation notice or diagnostics', async (t) => {
+    const { service } = await setupBundledA2AMember(t, {
       catId: 'opus',
-      config: { url: 'http://mock.local' },
-      fetchFn: async () => ({
-        ok: true,
-        json: async () => ({
+      fetchFn: async (_url, options) =>
+        Response.json({
           jsonrpc: '2.0',
-          id: 'remote',
+          id: JSON.parse(options.body).id,
           result: {
-            id: 'remote',
             status: 'completed',
             artifacts: [{ parts: [{ type: 'text', text: 'remote answer' }] }],
           },
         }),
-      }),
     });
     const result = await dispatch(
       routeParallel,
@@ -285,6 +288,47 @@ describe('G1: remote cancellation survives route settlement and canonical readba
     ['parallel', routeParallel],
     ['serial', routeSerial],
   ]) {
+    for (const stopByUser of [false, true]) {
+      const scenario = stopByUser ? 'user Stop' : 'provider cancellation';
+      it(`${routeName}: a transient error with no output retains the ${scenario} terminal`, async () => {
+        let stop;
+        const service = {
+          async *invoke() {
+            yield {
+              type: 'error',
+              catId: 'opus',
+              errorCode: 'retrying',
+              error: 'Transient provider error',
+              errorDisposition: 'transient',
+              timestamp: Date.now(),
+            };
+            if (stopByUser) stop();
+            yield {
+              type: 'done',
+              catId: 'opus',
+              providerOutcome: 'cancelled',
+              errorCode: 'role_replaced',
+              timestamp: Date.now(),
+            };
+          },
+        };
+        const result = await dispatch(
+          route,
+          ['opus'],
+          { opus: service },
+          {
+            canonical: true,
+            onTrackerReady(tracker) {
+              stop = () => tracker.cancel('t1', 'opus', 'user1', 'user_cancel');
+            },
+          },
+        );
+        const reply = result.store.getById(result.responses.get('opus'));
+        assert.equal(reply.lifecycle.status, stopByUser ? 'canceled' : 'interrupted');
+        assert.equal(reply.lifecycle.reason, stopByUser ? 'user_cancel' : 'role_replaced');
+      });
+    }
+
     it(`${routeName}: a failed done without a preceding error fails the original response`, async () => {
       const service = {
         async *invoke() {
@@ -312,7 +356,7 @@ describe('G1: remote cancellation survives route settlement and canonical readba
     });
     for (const kind of ['a2a_task', 'remote_partial']) {
       for (const reason of ['timeout', 'user_cancel']) {
-        it(`${routeName} ${kind} ${reason}: same response retains uncertainty, no second error bubble`, async () => {
+        it(`${routeName} ${kind} ${reason}: same response retains uncertainty, no second error bubble`, async (t) => {
           let observedSignal;
           let manualStop;
           const waitForAbort = (signal) =>
@@ -324,11 +368,10 @@ describe('G1: remote cancellation survives route settlement and canonical readba
             });
           let service;
           if (kind === 'a2a_task') {
-            service = new A2AAgentService({
+            ({ service } = await setupBundledA2AMember(t, {
               catId: 'opus',
-              config: { url: 'http://mock.local' },
               fetchFn: (_url, options) => waitForAbort(options.signal),
-            });
+            }));
           } else {
             // Exercise the current generic remote-dispatch capability, independent
             // of any retired carrier implementation. The route owns cancellation.
@@ -457,6 +500,19 @@ describe('F117 J4: how a stopped member ends', () => {
     assert.deepEqual(resolveResponseTerminal({ aborted: false, abortReason: undefined, failed: false }), {
       status: 'completed',
     });
+  });
+
+  it('keeps the caller timeout, Stop, and output commit rejection ahead of provider cancellation', () => {
+    const cancelled = { aborted: true, failed: false, providerOutcome: 'cancelled', errorCode: 'provider_cancelled' };
+    assert.deepEqual(resolveResponseTerminal({ ...cancelled, abortReason: 'timeout' }), {
+      status: 'failed',
+      reason: 'timeout',
+    });
+    assert.equal(resolveResponseTerminal({ ...cancelled, abortReason: 'user_cancel' }).status, 'canceled');
+    assert.deepEqual(
+      resolveResponseTerminal({ ...cancelled, abortReason: 'user_cancel', outputCommitRejected: true }),
+      { status: 'interrupted', reason: 'output_commit_rejected' },
+    );
   });
 
   it('routing keeps a member timeout local to its failed response', () => {

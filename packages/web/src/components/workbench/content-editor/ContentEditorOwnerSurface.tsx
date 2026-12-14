@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { subscribeHostTheme } from '@/components/workbench/host-theme-tokens';
 import { API_URL } from '@/utils/api-client';
 import type { ContentEditorTarget } from '../real-surface-adapters';
 import { attachEditorBridgePort } from './bridge-client';
@@ -148,6 +149,24 @@ export function ContentEditorOwnerSurface({
     window.addEventListener('message', receiveReady);
     return () => window.removeEventListener('message', receiveReady);
   }, [admission, apiBase, fetchImpl]);
+
+  useEffect(() => {
+    if (!admission || state !== 'connected') return;
+    return subscribeHostTheme((snapshot) => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || revokedRef.current) return;
+      frameWindow.postMessage(
+        {
+          v: 1,
+          kind: 'cat-cafe-content-editor-theme',
+          handshakeNonce: admission.handshakeNonce,
+          mode: snapshot.mode,
+          tokens: snapshot.tokens,
+        },
+        admission.rendererOrigin,
+      );
+    });
+  }, [admission, state]);
 
   const handleLoad = useCallback(() => {
     loadCountRef.current += 1;

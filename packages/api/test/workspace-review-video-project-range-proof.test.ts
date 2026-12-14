@@ -7,7 +7,7 @@ import type { VideoProjectDocumentV1, VideoProjectReviewTarget } from '@cat-cafe
 import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { assertProjectTargetChanged } from '../src/domains/collaborative-content/workspace-review/result-proof/target.js';
 import { VideoProjectReviewService } from '../src/domains/collaborative-content/workspace-review/video-project-review-service.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { VideoProjectAssetIndex } from '../src/domains/video-studio/project/asset-index.js';
 import { VideoProjectService } from '../src/domains/video-studio/project/service.js';
 import { projectHumanFixture as principal, projectDocumentFixture } from './helpers/video-project-fixture.js';

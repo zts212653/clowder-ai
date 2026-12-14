@@ -1,4 +1,4 @@
-import { inspectAcpBootstrapDirectory } from '../packages/api/src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
+import { inspectAcpBootstrapDirectory } from '../packages/api/src/config/acp-bootstrap/acp-bootstrap-inspect.js';
 
 const args = process.argv.slice(2).filter((arg) => arg !== '--');
 if (args.length !== 0 && (args.length !== 2 || args[0] !== '--root')) {

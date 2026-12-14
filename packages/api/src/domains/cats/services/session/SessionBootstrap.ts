@@ -11,11 +11,8 @@
  */
 
 import type { CatId } from '@cat-cafe/shared';
-import { deploymentDefaults } from '@cat-cafe/shared';
 import { estimateTokens } from '../../../../utils/token-counter.js';
 import { sliceUnicodeSafe } from '../../../../utils/unicode-safe-slice.js';
-import type { PushRecallPresentation } from '../../../memory/f200-types.js';
-import { formatRecallPointer } from '../agents/routing/context-transport.js';
 import { formatPromptTime } from '../format-time.js';
 import type { ISessionChainStore } from '../stores/ports/SessionChainStore.js';
 import type { ITaskStore } from '../stores/ports/TaskStore.js';
@@ -95,8 +92,8 @@ export interface BootstrapContext {
   hasTaskSnapshot: boolean;
   /** F065 Phase B: Whether thread memory was injected */
   hasThreadMemory: boolean;
-  /** F263: only presentations whose rendered section survived the token cap. */
-  pushRecallPresentations?: PushRecallPresentation[];
+  /** Remaining low-priority space for an optional continuation fragment. */
+  optionalContextTokenBudget?: number;
   /** F296 B3b-4: actual mapper-selected bootstrap sections, summarized content-free. */
   presentationCounts?: PresentationCounts;
 }
@@ -154,7 +151,8 @@ export async function buildSessionBootstrap(
 
   // Only the home chain determines the human-facing ordinal and count.
   const active = await sessionChainStore.getActive(catId, threadId, opts.ownerUserId);
-  const currentSeq = active ? active.seq : chain.length;
+  const currentSeq =
+    active?.seq ?? fullChain.filter((session) => session.sessionPurpose === prevSession.sessionPurpose).length;
   const activeHome = chain.find((session) => session.id === active?.id);
   const { ordinal: displaySeq, count: homeCount } = getHomeSessionPosition(fullChain, activeHome?.id);
   const { ordinal: previousDisplaySeq } = getHomeSessionPosition(fullChain, prevSession.id);
@@ -252,62 +250,6 @@ export async function buildSessionBootstrap(
     }
   }
 
-  // F102: Auto-recall project knowledge based on thread title
-  // Uses local HTTP API (same as MCP tools) to avoid threading evidenceStore through deps
-  let recallSection = '';
-  let recallPresentation: PushRecallPresentation | undefined;
-  if (opts.threadStore) {
-    try {
-      const thread = await opts.threadStore.get(threadId);
-      const query = thread?.title ?? '';
-      if (query && query.length > 2) {
-        const apiUrl =
-          process.env.CAT_CAFE_API_URL ??
-          `http://localhost:${process.env.API_SERVER_PORT ?? String(deploymentDefaults.apiPort)}`;
-        const params = new URLSearchParams({ q: query, limit: '5' });
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 500);
-        const res = await fetch(`${apiUrl}/api/evidence/search?${params.toString()}`, {
-          signal: controller.signal,
-          headers: { 'x-cat-cafe-thread-id': threadId },
-        });
-        clearTimeout(timeout);
-        if (res.ok) {
-          const data = (await res.json()) as {
-            results: Array<{
-              title: string;
-              anchor: string;
-              snippet: string;
-              sourceType: string;
-              sourcePath?: string;
-            }>;
-          };
-          if (data.results?.length > 0) {
-            // F296 AC-A1: title-based auto recall is heuristic. The model gets a
-            // content-free pointer; titles and snippets never enter the prompt.
-            const candidateCount = data.results.slice(0, 5).length;
-            recallSection = `\n${formatRecallPointer({ label: 'Project Knowledge Recall', candidateCount })}`;
-            recallPresentation = {
-              surface: 'session_bootstrap',
-              presentationKind: 'pointer',
-              query,
-              scope: 'docs',
-              timestamp: Date.now(),
-              candidates: data.results.slice(0, 5).map((result, rank) => ({
-                anchor: result.anchor,
-                rank,
-                ...(result.sourcePath ? { sourcePath: result.sourcePath } : {}),
-                docKind: result.sourceType,
-              })),
-            };
-          }
-        }
-      }
-    } catch {
-      // best-effort — recall failure doesn't block session
-    }
-  }
-
   let digestSection = '';
   // 2. Previous Session Digest — legacy generative selects an existing historical file.
   let hasDigest = false;
@@ -391,43 +333,29 @@ export async function buildSessionBootstrap(
   const remainingBudget = MAX_SESSION_BOOTSTRAP_TOKENS - baseTokens;
 
   const tmTokens = hasThreadMemory ? estimateTokens(threadMemorySection) : 0;
-  const recallTokens = recallSection ? estimateTokens(recallSection) : 0;
   const digestTokens = hasDigest ? estimateTokens(digestSection) : 0;
   const taskTokens = hasTaskSnapshot ? estimateTokens(taskSection) : 0;
 
-  // Drop order (lowest priority first): recall → task → digest → threadMemory
-  let totalVariable = tmTokens + recallTokens + digestTokens + taskTokens;
+  let totalVariable = tmTokens + digestTokens + taskTokens;
+  const optionalContextTokenBudget = Math.max(0, remainingBudget - totalVariable);
   if (totalVariable > remainingBudget) {
-    // Drop recall first (auto-generated, lowest priority)
-    recallSection = '';
-    totalVariable -= recallTokens;
+    taskSection = '';
+    hasTaskSnapshot = false;
+    totalVariable -= taskTokens;
 
     if (totalVariable > remainingBudget) {
-      taskSection = '';
-      hasTaskSnapshot = false;
-      totalVariable -= taskTokens;
+      digestSection = '';
+      hasDigest = false;
+      totalVariable -= digestTokens;
 
       if (totalVariable > remainingBudget) {
-        digestSection = '';
-        hasDigest = false;
-        totalVariable -= digestTokens;
-
-        if (totalVariable > remainingBudget) {
-          threadMemorySection = '';
-          hasThreadMemory = false;
-        }
+        threadMemorySection = '';
+        hasThreadMemory = false;
       }
     }
   }
 
-  const text =
-    identitySection +
-    handoffNoteSection +
-    threadMemorySection +
-    recallSection +
-    digestSection +
-    taskSection +
-    toolsSection;
+  const text = identitySection + handoffNoteSection + threadMemorySection + digestSection + taskSection + toolsSection;
 
   return {
     text,
@@ -435,7 +363,7 @@ export async function buildSessionBootstrap(
     hasDigest,
     hasTaskSnapshot,
     hasThreadMemory,
-    ...(recallSection && recallPresentation ? { pushRecallPresentations: [recallPresentation] } : {}),
+    optionalContextTokenBudget,
   };
 }
 

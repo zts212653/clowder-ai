@@ -2,7 +2,7 @@ import {
   type CollectiveModificationRecord,
   collectiveArtifactModificationRequestCommandSchema,
 } from '@cat-cafe/shared';
-import { collectiveContentScopeRef } from '../../video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../../content-owner/collective-scope.js';
 import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';
 import { WorkspaceContentReviewError } from '../workspace-review/errors.js';
 import type { AdmittedCollectiveMarkdown } from './markdown-authority.js';

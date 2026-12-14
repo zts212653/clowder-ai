@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { createCollectiveMessageAttachmentOwner } from '../src/domains/collaborative-content/collective-artifact/message-attachment-owner.ts';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.ts';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.ts';
 
 test('real original custody reaches native model pixels and the same named cat can publish an immutable catalogue sticker', async (t) => {
   assert.ok(process.env.F290_PLUGIN_ROOT, 'Use the exact Plugin worktree under test');

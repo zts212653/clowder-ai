@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createCollectiveMessageAttachmentOwner } from '../src/domains/collaborative-content/collective-artifact/message-attachment-owner.js';
 import type { CollectiveArtifactOwnerPort } from '../src/domains/collaborative-content/collective-artifact/owner-port.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { createCollectiveArtifactOwnerProxy } from '../src/domains/plugin/host-surface/collective-artifact-owner.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
 
 test('ordinary attachments use immutable content custody, without a Work or private Thread', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'collective-message-content-'));

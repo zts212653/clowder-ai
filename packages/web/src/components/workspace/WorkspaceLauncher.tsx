@@ -2,7 +2,6 @@
 
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { ChatVoiceFeatureControls } from '@/components/ChatVoiceFeatureControls';
-import { useShellPresentation } from '@/components/shell/shell-presentation';
 import { openTheaterReplay } from '@/components/ThreadSidebar/theater-navigation';
 import { WORKSPACE_MODE_META, type WorkspaceMode } from '@/lib/workspace-modes';
 import type { WorkspaceSurface } from '@/stores/chat-types';
@@ -31,13 +30,6 @@ export type WorkspaceLauncherDestination =
       kind: 'host';
       // `now` is retained only for already-persisted destination descriptors.
       id: 'status' | 'now' | 'voice' | 'films';
-      label: string;
-      description: string;
-      searchTerms: string;
-    }
-  | {
-      kind: 'workspace';
-      id: 'capability-evolution';
       label: string;
       description: string;
       searchTerms: string;
@@ -80,13 +72,6 @@ const WORK_DESTINATIONS: WorkspaceLauncherDestination[] = [
     searchTerms: 'terminal shell cli 终端 命令行',
   },
   {
-    kind: 'workspace',
-    id: 'capability-evolution',
-    label: '能力进化',
-    description: '让猫猫与系统持续变得更好',
-    searchTerms: 'capability evolution program 能力 进化 成长',
-  },
-  {
     kind: 'surface',
     id: 'browser',
     label: '页面预览',
@@ -112,7 +97,7 @@ const THREAD_DESTINATIONS: WorkspaceLauncherDestination[] = [
   },
 ];
 
-// Canonical v3 destination; classic retains its established card list.
+// Canonical v3 destinations.
 const V3_DESTINATIONS: WorkspaceLauncherDestination[] = [
   {
     kind: 'host',
@@ -271,10 +256,8 @@ export function WorkspaceLauncher({
   const showCompanions =
     !normalizedQuery ||
     '陪伴 语音陪伴 会议伴随 朗读 录音 转写 voice companion meeting transcript'.includes(normalizedQuery);
-
-  const presentation = useShellPresentation();
   const selectDestination = (destination: WorkspaceLauncherDestination) => {
-    if (presentation === 'v2' && destination.kind === 'action' && onSelectDestination) {
+    if (destination.kind === 'action' && onSelectDestination) {
       onSelectDestination(destination);
       return;
     }

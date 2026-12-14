@@ -1,6 +1,6 @@
 ---
 name: cross-thread-sync
-tips_exempt: "2026-09-23：`targetCats` / `@` 调用示例改为占位符并指向 get_thread_cats 查 catId；未新增用户可直接发起的操作。"
+tips_exempt: "本次移除跨线程协同文档中的退役评估工具引用，现行协同步骤仍由已有入口提供。"
 description: "跨 thread 协同：通知、归属核验、争用与责任处置。Use when: 平行 session 通知或共享文件争用。Not for: 跨猫交接或新建 thread。Output: routed cross-post + disposition。GOTCHA: ACTION/BLOCKING 不转移球权。"
 triggers:
   - "通知另一个 session"
@@ -53,7 +53,7 @@ triggers:
 
 ### 爪感差特殊路由（F245 single-source guard）
 
-爪感差不是普通“抄送一份 FYI”：有 `cat_cafe_capture_paw_feel` 时报告猫先登记当前 invocation；无 invocation/agent-key 能力时跳过工具但仍在原 turn **单独一行**留 `[爪感差: …]`。消息落盘后 F278 只以 `sourceMessageId` 采集；有 invocation proof 为 typed/confirmed，否则仅作有界 ambiguous 兼容。需要立即行动时才跨 thread，并遵守：
+爪感差报告在原 turn **单独一行**留 `[爪感差: …]`。只有需要立即行动才跨 thread，并遵守：
 
 1. 用精确 feature id 的 `feat_index` 找候选，再以 feature doc、thread 上下文或 standing custody 查证它真是工具/feature owner 的**准确 thread**；模糊命中不算。
 2. cross-post 只带 `sourceMessageId` + 影响 + 建议方向，**禁止复制 literal marker**。
@@ -188,7 +188,7 @@ Action Needed 必须标注级别。**这些标签只描述期望/紧急度，不
 | 在自己 thread 里说"另一个 session 注意" | 对方看不到！用 `cross_post_message` |
 | `post_message` 发到对方 thread | 用 `cross_post_message`（带 crossPost 元数据） |
 | 不写 `@句柄` 也不传 `targetCats` | 消息到达但**零触发**——必须至少用一种方式（推荐双保险：targetCats + content 末尾 @句柄） |
-| 把 `[爪感差: …]` 复制到 F245/F278 或近似 thread | 先登记 capture intent，marker 只在原 turn 单独一行出现；查证准确 owner 后只投 `sourceMessageId`，查不到走 F128 |
+| 把 `[爪感差: …]` 复制到 F245/F278 或近似 thread | marker 只在原 turn 单独一行出现；查证准确 owner 后只投 `sourceMessageId`，查不到走 F128 |
 | 收到跨线程 ACTION 就直接实现 | 先过“入站门禁”：thread/feat owner 不匹配就 cross-post 退回，不开 worktree |
 | `coordinate` 正文写“请修 bug” | 正文不能偷派活；新增责任走 `assign_work`，提醒已有 owner 则带证据由接收方独立核验 |
 | 一看 `coordinate` 就只 ACK，忽略自己已有 lease/fix-forward 责任 | effect-class 不剥夺已有 standing；`verified` 后从自己的责任路径行动 |

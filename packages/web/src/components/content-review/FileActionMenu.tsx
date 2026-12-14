@@ -39,6 +39,7 @@ export function FileActionMenu({
   copyLocation,
   copyPixels,
   fileAction,
+  busy,
   toggleSize,
   download,
   workMode,
@@ -66,6 +67,8 @@ export function FileActionMenu({
   copyLocation: () => void;
   copyPixels: () => void;
   fileAction: (action: LocalFileAction) => void;
+  /** A local open / open-with request is still waiting; Windows can take a long time to answer the chooser. */
+  busy: boolean;
   toggleSize?: () => void;
   download: () => void;
   workMode?: { run: () => void; busy: boolean } | null;
@@ -126,7 +129,7 @@ export function FileActionMenu({
               </button>
             )}
             {info.canOpen !== false && !info.noDefaultApplication && (
-              <button role="menuitem" type="button" onClick={() => fileAction('open')}>
+              <button role="menuitem" type="button" disabled={busy} onClick={() => fileAction('open')}>
                 <ReviewToolbarIcon name="external" />
                 {t.open}
                 <small>
@@ -140,7 +143,7 @@ export function FileActionMenu({
             )}
             {info.noDefaultApplication && <p role="status">{t.noDefaultApplication}</p>}
             {info.canOpenWith && (
-              <button role="menuitem" type="button" onClick={() => fileAction('open-with')}>
+              <button role="menuitem" type="button" disabled={busy} onClick={() => fileAction('open-with')}>
                 <ReviewToolbarIcon name="external" />
                 {t.openWith}
               </button>

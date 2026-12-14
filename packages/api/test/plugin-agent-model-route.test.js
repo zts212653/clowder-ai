@@ -82,6 +82,7 @@ test('plugin model discovery resolves only verified enabled owner packages and i
   assert.equal(ready.json().defaultModel, 'model-a');
   assert.equal(ready.json().contextDelivery, 'prompt_compatibility');
   assert.equal(calls[0].command, 'codeagent');
+
   await request();
   assert.equal(calls.length, 1, 'same admitted source uses bounded cached discovery');
   config = JSON.stringify({ command: process.execPath, startupArgs: ['--different'] });

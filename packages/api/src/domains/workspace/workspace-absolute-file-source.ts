@@ -3,16 +3,16 @@ import { basename, dirname, resolve, sep } from 'node:path';
 import { readLinkedRootState } from './roots/workspace-linked-root-store.js';
 import { removedWorkspaceAncestor } from './roots/workspace-root-history.js';
 import { readAuthorizedWorkspaceFileLocations } from './workspace-file-locations.js';
-import { assertWorkspacePathAllowed, WorkspaceSecurityError } from './workspace-security.js';
+import { assertWorkspacePathAllowed, createWorkspaceRootRead, WorkspaceSecurityError } from './workspace-security.js';
 import { resolveSelectedWorkspaceFile, WorkspaceLocationInventoryUnavailable } from './workspace-selected-file.js';
 
 const contains = (root: string, path: string) =>
   path === root || path.startsWith(`${root}${root.endsWith(sep) ? '' : sep}`);
 
 /** Only suggests the current containing directory. Existing owners keep their original resolution path. */
-export async function prepareAbsoluteFileDirectory(userId: string, path: string) {
+export async function prepareAbsoluteFileDirectory(userId: string, path: string, roots = createWorkspaceRootRead()) {
   const absolute = resolve(path);
-  const inventory = await readAuthorizedWorkspaceFileLocations();
+  const inventory = await readAuthorizedWorkspaceFileLocations(roots);
   if (inventory.locations.some((entry) => contains(entry.root, absolute))) return null;
   const physical = await realpath(absolute).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
@@ -31,10 +31,14 @@ export async function prepareAbsoluteFileDirectory(userId: string, path: string)
     throw new WorkspaceLocationInventoryUnavailable(
       inventory.locations.filter((entry) => entry.status === 'unavailable'),
     );
-  const selected = await resolveSelectedWorkspaceFile(userId, root, basename(physical), 0, {
-    kind: 'absolute-file',
-    path: physical,
-  });
+  const selected = await resolveSelectedWorkspaceFile(
+    userId,
+    root,
+    basename(physical),
+    0,
+    { kind: 'absolute-file', path: physical },
+    roots,
+  );
   return selected.kind === 'connection-required'
     ? { ...selected, admission: 'absolute-file-directory' as const }
     : selected;

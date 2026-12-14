@@ -8,8 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import { createRefreshingAcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
+import { createDeclaredAcpMember } from '../../dist/domains/cats/services/agents/session-contract/configured-acp-member.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
@@ -76,7 +75,7 @@ test(
       const ref = { pluginId, contributionId };
       const makeHost = () => {
         const registry = new SessionImplementationRegistry();
-        const pools = new Map();
+        const members = new Map();
         const services = new Map(
           ['codex', 'opus'].map((catId) => [catId, new RegisteredSessionAgentService({ catId, ref, registry })]),
         );
@@ -91,28 +90,23 @@ test(
               services,
               settings: { mode: 'plugin', bindings: new Map() },
               createProvider: (declaration, { catId }) =>
-                createRefreshingAcpSessionProvider({
-                  catId,
-                  scope: {},
-                  revision: () => 1,
-                  createService: () =>
-                    createAcpServiceForConfig({
-                      projectRoot,
-                      profileId: catId,
-                      config: {
-                        id: catId,
-                        clientId: 'acp',
-                        configurationSource: 'native_tool',
-                        defaultModel: '',
-                        mcpSupport: false,
-                      },
-                      effectiveModel: '',
-                      acpConfig: declaration.acp,
-                      bootstrapRoot: declaration.acp.bootstrapRoot,
-                      poolRegistry: pools,
-                      log: { info() {}, warn() {} },
-                    }),
-                }),
+                createDeclaredAcpMember(
+                  () => ({
+                    projectRoot,
+                    config: {
+                      id: catId,
+                      clientId: 'acp',
+                      configurationSource: 'native_tool',
+                      defaultModel: '',
+                      mcpSupport: false,
+                    },
+                    model: '',
+                    acpConfig: declaration.acp,
+                  }),
+                  (member) => {
+                    members.set(catId, member);
+                  },
+                ),
             }),
         });
         const { manager } = createPluginManagerRuntimeComposition({
@@ -120,7 +114,7 @@ test(
           catalogManifests: [],
           catalogProvider: { snapshot: async () => ({ entries: [], status: 'fresh', checkedAt: Date.now() }) },
         });
-        return { runtime, manager, registry, services, pools };
+        return { runtime, manager, registry, services, members };
       };
       host = makeHost();
       await host.manager.install({ source: { kind: 'local-archive', path: archive } });
@@ -140,7 +134,7 @@ test(
       });
       await host.manager.setEnabled(pluginId, { enabled: true, expectedRevision: (await current()).lifecycleRevision });
       assert.ok(host.registry.has(ref));
-      assert.equal(host.pools.size, 2, 'one plugin prepares separate member pools');
+      assert.equal(host.members.size, 2, 'one plugin prepares separate member pools');
       const invoke = (catId, text) =>
         collect(host.services.get(catId).invoke(text, options({ hostSessionId: `host-${catId}` })));
       const first = await invoke('codex', 'first-member');
@@ -231,7 +225,7 @@ test(
       );
     } finally {
       await host?.runtime.shutdown('test_complete');
-      await Promise.all([...(host?.pools.values() ?? [])].map((pool) => pool.closeAll()));
+      await Promise.all([...(host?.members.values() ?? [])].map((member) => member.stop()));
       if (originalMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
       else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = originalMode;
       await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

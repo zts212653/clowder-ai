@@ -2,15 +2,49 @@ import { execFile } from 'node:child_process';
 import { lstat, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { runModuleWorker } from '../../utils/run-module-worker.js';
 
 const execFileAsync = promisify(execFile);
+const WORKTREE_GIT_WORKER_TIMEOUT_MS = 10_000;
 
 type GitResult = { ok: true; stdout: string } | { ok: false; err: unknown };
 
-async function execGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<GitResult> {
+async function execGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeout?: number): Promise<GitResult> {
   try {
-    const { stdout } = await execFileAsync('git', args, { cwd, ...(env ? { env } : {}) });
+    const { stdout } = await execFileAsync('git', args, { cwd, env, timeout });
     return { ok: true, stdout };
+  } catch (err) {
+    return { ok: false, err };
+  }
+}
+
+type WorktreeGitInput = { cwd: string; args: string[]; env: NodeJS.ProcessEnv };
+type WorktreeGitResult = { ok: true; stdout: string } | { ok: false; err: unknown; details: object };
+
+export async function execWorktreeGitInWorker({
+  cwd,
+  args,
+  env,
+  deadline,
+}: WorktreeGitInput & { deadline: number }): Promise<WorktreeGitResult> {
+  // The shared timeout includes queue time. Leave time for Git to stop before worker termination.
+  const timeout = Math.min(8_000, deadline - Date.now() - 1_000);
+  if (timeout <= 0) return { ok: false, err: new Error('No time left to start worktree Git'), details: {} };
+  const result = await execGit(cwd, args, env, timeout);
+  // Error cloning omits the exit code and stderr needed to classify the repository.
+  return result.ok ? result : { ...result, details: result.err instanceof Error ? { ...result.err } : {} };
+}
+
+export async function execWorktreeGitOffLoop(input: WorktreeGitInput): Promise<GitResult> {
+  try {
+    const result = await runModuleWorker<WorktreeGitResult>({
+      moduleUrl: new URL(import.meta.url),
+      exportName: 'execWorktreeGitInWorker',
+      input: { ...input, deadline: Date.now() + WORKTREE_GIT_WORKER_TIMEOUT_MS },
+      timeoutMs: WORKTREE_GIT_WORKER_TIMEOUT_MS,
+    });
+    if (!result.ok && result.err instanceof Error) Object.assign(result.err, result.details);
+    return result;
   } catch (err) {
     return { ok: false, err };
   }
@@ -50,7 +84,11 @@ async function hasGitMarkerInParents(cwd: string, mode: MarkerMode = 'discovery'
   }
 }
 
-async function hasBareGitRepositoryMarkers(cwd: string, mode: MarkerMode = 'discovery'): Promise<boolean> {
+async function hasBareGitRepositoryMarkers(
+  cwd: string,
+  mode: MarkerMode = 'discovery',
+  runGit = execGit,
+): Promise<boolean> {
   const root = resolve(cwd);
   const inspect = mode === 'strict' ? lstat : stat;
   let inaccessible = false;
@@ -74,7 +112,7 @@ async function hasBareGitRepositoryMarkers(cwd: string, mode: MarkerMode = 'disc
 
   // A partial bare layout is recognizable from its repository-local config.
   // Ask Git to parse it; ordinary HEAD/objects names alone prove nothing.
-  const config = await execGit(
+  const config = await runGit(
     root,
     ['config', '--includes', '--file', join(root, 'config'), '--type=bool', '--get', 'core.bare'],
     {
@@ -85,24 +123,6 @@ async function hasBareGitRepositoryMarkers(cwd: string, mode: MarkerMode = 'disc
   return config.ok && config.stdout.trim() === 'true';
 }
 
-async function isInsideGitWorkTree(cwd: string): Promise<boolean> {
-  const result = await execGit(cwd, ['rev-parse', '--is-inside-work-tree']);
-  if (result.ok) return result.stdout.trim() === 'true';
-  if (isGitExecutableUnavailableError(result.err)) return false;
-  if (isGitExit128(result.err) && !(await hasGitMarkerInParents(cwd))) return false;
-  throw result.err;
-}
-
-async function isBareGitRepository(cwd: string): Promise<boolean> {
-  const result = await execGit(cwd, ['rev-parse', '--is-bare-repository']);
-  if (result.ok) return result.stdout.trim() === 'true';
-  const hasCheckoutMarker = await hasGitMarkerInParents(cwd);
-  const hasBareMarkers = await hasBareGitRepositoryMarkers(cwd);
-  if (isGitExecutableUnavailableError(result.err)) return false;
-  if (isGitExit128(result.err) && !hasCheckoutMarker && !hasBareMarkers) return false;
-  throw result.err;
-}
-
 export type GitRepositoryProbe = 'git' | 'not-git' | 'unavailable';
 
 function isConfirmedNonRepositoryError(err: unknown): boolean {
@@ -110,15 +130,16 @@ function isConfirmedNonRepositoryError(err: unknown): boolean {
   return (
     isGitExit128(err) &&
     typeof stderr === 'string' &&
-    /(?:^|\n)fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point [^\r\n]+)\)(?:: \.git)?(?:\r?\n|$)/.test(
+    (/(?:^|\n)fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point [^\r\n]+)\)(?:: \.git)?(?:\r?\n|$)/.test(
       stderr,
-    )
+    ) ||
+      /(?:^|\n)致命错误：不是 git 仓库（或者任何父目录）：\.git(?:\r?\n|$)/.test(stderr))
   );
 }
 
 /**
  * A valid repository context includes bare repositories, whose log still works.
- * Exit 128 also covers config/permission failures. Only Git's confirmed C-locale
+ * Exit 128 also covers config/permission failures. Only Git's confirmed
  * non-repository diagnostic can establish the normal empty state; filesystem
  * markers merely prevent damaged repositories from being called non-Git.
  */
@@ -158,11 +179,72 @@ export async function isGitWorkTree(cwd: string): Promise<boolean> {
   return inside.stdout.trim() === 'true';
 }
 
-export async function readGitWorktreeList(cwd: string): Promise<string | null> {
-  if (!(await isInsideGitWorkTree(cwd)) && !(await isBareGitRepository(cwd))) return null;
+const WORKTREE_CACHE_TTL_MS = 4_000;
+const WORKTREE_CACHE_MAX_ROOTS = 128;
+type WorktreeListing = { kind: 'listed'; stdout: string } | { kind: 'not-git' | 'unavailable' };
+const worktreeLists = new Map<string, { expiresAt: number; value: Promise<WorktreeListing> }>();
+let worktreeProbeCount = 0;
 
-  const result = await execGit(cwd, ['worktree', 'list', '--porcelain']);
-  if (result.ok) return result.stdout;
-  if (isGitExecutableUnavailableError(result.err)) return null;
+export function invalidateGitWorktreeCache(cwd?: string) {
+  if (cwd === undefined) worktreeLists.clear();
+  else worktreeLists.delete(resolve(cwd));
+}
+
+/** Process count sampled by slow-route diagnostics. */
+export function gitWorktreeProbeCount() {
+  return worktreeProbeCount;
+}
+
+async function loadGitWorktreeListing(cwd: string): Promise<WorktreeListing> {
+  const env = { ...process.env, LC_ALL: 'C' };
+  const runGit: typeof execGit = (root, args) => {
+    worktreeProbeCount += 1;
+    // Async execFile still creates the Windows process on the calling thread.
+    return process.platform === 'win32' ? execWorktreeGitOffLoop({ cwd: root, args, env }) : execGit(root, args, env);
+  };
+  const result = await runGit(cwd, ['worktree', 'list', '--porcelain']);
+  if (result.ok) return { kind: 'listed', stdout: result.stdout };
+  if (isGitExecutableUnavailableError(result.err)) return { kind: 'unavailable' };
+  if (!isGitExit128(result.err) || (await hasGitMarkerInParents(cwd, 'strict'))) throw result.err;
+
+  const nonRepository = isConfirmedNonRepositoryError(result.err);
+  const bare = await hasBareGitRepositoryMarkers(cwd, 'strict', runGit);
+  if (nonRepository && !bare) return { kind: 'not-git' };
+  if (!nonRepository && bare) {
+    // An ambiguous list failure can hide the bare repository's own configuration diagnostic.
+    const diagnostic = await runGit(cwd, ['rev-parse', '--is-bare-repository']);
+    if (!diagnostic.ok && !isGitExecutableUnavailableError(diagnostic.err)) throw diagnostic.err;
+  }
   throw result.err;
+}
+
+export async function readGitWorktreeListing(cwd: string): Promise<WorktreeListing> {
+  const key = resolve(cwd);
+  const cached = worktreeLists.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  if (!cached && worktreeLists.size >= WORKTREE_CACHE_MAX_ROOTS) {
+    const oldest = worktreeLists.keys().next();
+    if (!oldest.done) worktreeLists.delete(oldest.value);
+  }
+  const newEntry = {
+    expiresAt: Infinity,
+    value: loadGitWorktreeListing(key).then(
+      (listing) => {
+        newEntry.expiresAt = Date.now() + WORKTREE_CACHE_TTL_MS;
+        return listing;
+      },
+      (error: unknown) => {
+        if (worktreeLists.get(key) === newEntry) worktreeLists.delete(key);
+        throw error;
+      },
+    ),
+  };
+  worktreeLists.set(key, newEntry);
+  return newEntry.value;
+}
+
+export async function readGitWorktreeList(cwd: string): Promise<string | null> {
+  const listing = await readGitWorktreeListing(cwd);
+  return listing.kind === 'listed' ? listing.stdout : null;
 }

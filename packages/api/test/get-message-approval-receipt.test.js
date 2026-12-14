@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { isEligibleReplyParent } from '../dist/domains/cats/services/stores/visibility.js';
 import { createReceiptReadFixture, OWNER } from './helpers/approval-exact-read-fixture.js';
 
-for (const producer of ['F128', 'F139', 'F266']) {
+for (const producer of ['F128', 'F139']) {
   for (const resolution of ['accepted', 'rejected']) {
     test(`${producer} ${resolution}: genuine publisher receipt is readable in preview/full over authenticated HTTP`, async (t) => {
       const f = await createReceiptReadFixture(t);

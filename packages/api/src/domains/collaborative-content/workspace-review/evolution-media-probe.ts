@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { type ImmutableMedia, immutableMediaSchema, reviewedMediaTypeSchema } from '@cat-cafe/shared';
 import { z } from 'zod';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import { probeImmutableMedia } from '../../video-studio/content-owner/published-media-probe.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import { probeImmutableMedia } from '../../content-owner/published-media-probe.js';
 
 export async function probeEvolutionMedia(bytes: Buffer, mime: string): Promise<ImmutableMedia> {
   const admitted = reviewedMediaTypeSchema.safeParse(mime);

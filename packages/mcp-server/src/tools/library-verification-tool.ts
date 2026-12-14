@@ -53,7 +53,7 @@ const boundary = {
       principal: 'local-operator',
       credentialSource: 'local-process',
       scope: { kind: 'local-runtime' },
-      enforcementRef: 'file:packages/api/src/routes/f163-audit-routes.ts',
+      enforcementRef: 'file:packages/api/src/routes/memory/f163-governance-routes.ts',
     },
   ],
 } as const;

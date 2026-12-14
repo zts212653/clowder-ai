@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { ContentActorV1 } from '../video-studio/content-owner/types.js';
+import type { ContentActorV1 } from '../content-owner/types.js';
 
 export type StoredEditorSessionState = 'issued' | 'active' | 'revoked' | 'closed';
 

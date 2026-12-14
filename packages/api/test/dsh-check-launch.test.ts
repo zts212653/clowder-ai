@@ -8,7 +8,7 @@ import { parse, stringify } from 'yaml';
 import { createDshCheckLaunch, readDshCheckBinding } from '../src/routes/dsh-check-launch.js';
 import { DSH_DESKTOP_RUNTIME } from '../src/routes/dsh-desktop-runtime.js';
 
-test('checks isolate HOME/cwd and require the tool guard before ACP becomes ready', async (t) => {
+test('checks copy the admitted launch into an isolated HOME and cwd', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-check-launch-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const runtime = join(root, 'credentials.mjs');
@@ -44,7 +44,7 @@ test('checks isolate HOME/cwd and require the tool guard before ACP becomes read
     provider: 'custom',
     model: 'chosen',
   });
-  assert.ok(copied.find((row: { id?: string }) => row.id === 'acp').inject.includes('clowderConnectionCheckReady'));
+  assert.deepEqual(copied, parse(contents));
   check.close();
   assert.equal(existsSync(check.launch.cwd), false);
   assert.equal(readFileSync(patch, 'utf8'), contents);

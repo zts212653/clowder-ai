@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createCodexSocketDirectory } from '../dist/domains/cats/services/agents/providers/CodexUnixWebSocketSession.js';
 import { reapStaleCliProcessOwners } from '../dist/utils/cli-process-owner-reaper.js';
 import { isProcessAlive } from './helpers/process-liveness.js';
 
@@ -39,7 +38,7 @@ test(
   { skip: process.platform === 'win32' && 'Unix supervisor is not used on Windows' },
   async () => {
     const dataDir = await mkdtemp(join(realpathSync(tmpdir()), 'cat-cafe-owner-reaper-data-'));
-    const socketDirectory = createCodexSocketDirectory();
+    const socketDirectory = await mkdtemp(join(realpathSync('/tmp'), 'cat-cafe-codex-host-'));
     const readyPath = join(dataDir, 'ready.json');
     const descendantReadyPath = join(dataDir, 'descendant-ready');
     const supervisorPath = fileURLToPath(new URL('../dist/utils/cli-supervisor.js', import.meta.url));
@@ -203,23 +202,27 @@ test(
   },
 );
 
-test('startup reaper quarantines malformed manifests without signalling by guess', async () => {
-  const dataDir = await mkdtemp(join(realpathSync(tmpdir()), 'cat-cafe-owner-invalid-'));
-  const ownerDir = join(dataDir, 'cli-process-owners');
-  const invalidPath = join(ownerDir, 'not-an-owner.json');
-  try {
-    await mkdir(ownerDir, { recursive: true });
-    await writeFile(invalidPath, '{"v":1,"ownerId":"../../unsafe"}\n');
+test(
+  'startup reaper quarantines malformed manifests without signalling by guess',
+  { skip: process.platform === 'win32' && 'Unix supervisor is not used on Windows' },
+  async () => {
+    const dataDir = await mkdtemp(join(realpathSync(tmpdir()), 'cat-cafe-owner-invalid-'));
+    const ownerDir = join(dataDir, 'cli-process-owners');
+    const invalidPath = join(ownerDir, 'not-an-owner.json');
+    try {
+      await mkdir(ownerDir, { recursive: true });
+      await writeFile(invalidPath, '{"v":1,"ownerId":"../../unsafe"}\n');
 
-    const result = await reapStaleCliProcessOwners({ dataDir, killGraceMs: 1, log: silentLog });
+      const result = await reapStaleCliProcessOwners({ dataDir, killGraceMs: 1, log: silentLog });
 
-    assert.equal(result.foundOwners, 0);
-    assert.equal(result.invalidManifests, 1);
-    assert.equal(existsSync(invalidPath), false);
-    assert.equal((await readdir(join(dataDir, 'cli-process-owner-quarantine'))).length, 1);
-    assert.equal(result.termSignals, 0);
-    assert.equal(result.killSignals, 0);
-  } finally {
-    await rm(dataDir, { recursive: true, force: true });
-  }
-});
+      assert.equal(result.foundOwners, 0);
+      assert.equal(result.invalidManifests, 1);
+      assert.equal(existsSync(invalidPath), false);
+      assert.equal((await readdir(join(dataDir, 'cli-process-owner-quarantine'))).length, 1);
+      assert.equal(result.termSignals, 0);
+      assert.equal(result.killSignals, 0);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import Fastify from 'fastify';
 
 describe('GET/PUT /api/config/conversation-view (F322)', () => {
@@ -124,6 +126,38 @@ describe('GET/PUT /api/config/conversation-view (F322)', () => {
       detail: 'keep-me',
     });
     assert.deepEqual(persisted.conversationViews.threads['thread-owned'], { mode: 'cat', catId: 'opus55' });
+  });
+
+  it('reads the current preference without synchronously opening the owner file', async () => {
+    const preferences = join(projectRoot, '.cat-cafe', 'user-preferences.json');
+    await mkdir(join(projectRoot, '.cat-cafe'), { recursive: true });
+    await writeFile(
+      preferences,
+      JSON.stringify({ conversationViews: { threads: { 'thread-owned': { mode: 'cat', catId: 'opus55' } } } }),
+      'utf-8',
+    );
+    const readFileSync = fs.readFileSync;
+    const syncRead = mock.method(fs, 'readFileSync', (path, ...args) => {
+      assert.notEqual(path, preferences, 'conversation view GET must not synchronously open the preference file');
+      return readFileSync(path, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const result = await app.inject({
+        method: 'GET',
+        url: '/api/config/conversation-view?threadId=thread-owned',
+        headers: ownerHeaders,
+      });
+      assert.equal(result.statusCode, 200);
+      assert.deepEqual(result.json(), {
+        stored: { mode: 'cat', catId: 'opus55' },
+        effective: { mode: 'cat', catId: 'opus55' },
+        source: 'thread',
+      });
+    } finally {
+      syncRead.mock.restore();
+      syncBuiltinESMExports();
+    }
   });
 
   it('stores an explicit group choice and falls back to group without overwriting a missing participant preference', async () => {

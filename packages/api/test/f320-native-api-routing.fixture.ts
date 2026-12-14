@@ -1,164 +1,97 @@
-import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
-import { CodexAppServerHostPool } from '../src/domains/cats/services/agents/providers/CodexAppServerHostPool.js';
-import type { CodexAppServerHostLaunch } from '../src/domains/cats/services/agents/providers/CodexUnixWebSocketSession.js';
-import { buildChildEnv } from '../src/utils/cli-spawn.js';
-import { F320AccountWire } from './helpers/f320-account-wire.js';
-import { assertSelectedApiProvider, installAmbientCodexAccount } from './helpers/f320-auth-environment.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
+import { delimiter, join } from 'node:path';
+import type { TestContext } from 'node:test';
+import { createCatId } from '@cat-cafe/shared';
+import { resolveByAccountRef } from '../src/config/account-resolver.js';
+import { writeCatalogAccount } from '../src/config/catalog-accounts.js';
+import { captureCodexCliAccount } from '../src/config/codex-account-environment.js';
+import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../src/config/codex-account-launch.js';
+import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-account.js';
+import { writeCredential } from '../src/config/credentials.js';
+import { invalidateCliCommand, resolveCliCommand } from '../src/utils/cli-resolve.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
+import { installAmbientCodexAccount } from './helpers/f320-auth-environment.js';
 
-// Optional pinned-CLI fixture. All credentials are false values; only a loopback server is contacted.
-for (const selectedRouting of [{}, { OPENAI_ORGANIZATION: 'org-b', OPENAI_PROJECT: 'project-b' }])
-  test(
-    `native API provider signs with selected B and selected headers (${Object.keys(selectedRouting).length})`,
-    { timeout: 20_000 },
-    async (t) => {
-      installAmbientCodexAccount(t);
-      const root = await realpath(await mkdtemp(join(tmpdir(), 'f320-native-api-')));
-      t.after(() => rm(root, { recursive: true, force: true }));
-      let launch: CodexAppServerHostLaunch | undefined;
-      const pool = new CodexAppServerHostPool(
-        { idleTtlMs: 0, maxWarmHosts: 0 },
-        {
-          createSocketDirectory: () => join(root, 'socket'),
-          removeSocketDirectory: async () => {},
-          spawnHost: async (options) => {
-            launch = options;
-            return {
-              alive: true,
-              get isAlive() {
-                return this.alive;
-              },
-              socketPath: options.socketPath,
-              async close() {
-                this.alive = false;
-              },
-            };
-          },
-          connectHost: async () => new F320AccountWire({}),
-        },
-      );
-      t.after(() => pool.closeAll());
-      const service = new CodexAgentService({
-        carrierMode: 'app_server',
-        appServerHostPool: pool,
-        l0CompilerFn: fakeL0Compiler,
-      });
-      const source = await service.requestNativeCapabilitySource({
-        invocationId: 'native-api-fixture',
-        cwd: root,
-        timeoutMs: 1000,
-        account: {
-          id: 'selected-b',
-          authType: 'api_key',
-          apiKey: 'selected-key-b-fixture',
-          envVars: { HOME: root, ...selectedRouting },
-        },
-      });
-      assert.equal(source.availability, 'live');
-      assert.ok(launch);
-      assertSelectedApiProvider(launch, 'https://api.openai.com/v1');
-      assert.notEqual(launch.env?.CODEX_HOME, join(root, '.codex'));
-      const requests: Array<{ authorization?: string; organization?: string; project?: string }> = [];
-      // The CLI retries authentication for a long time; one authenticated attempt is the observation.
-      let observed = () => {};
-      const server = createServer((request, response) => {
-        requests.push({
-          authorization: request.headers.authorization,
-          organization:
-            typeof request.headers['openai-organization'] === 'string'
-              ? request.headers['openai-organization']
-              : undefined,
-          project:
-            typeof request.headers['openai-project'] === 'string' ? request.headers['openai-project'] : undefined,
-        });
-        observed();
-        request.resume();
-        response.writeHead(401, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ error: { message: 'fixture stops after observing authentication' } }));
-      });
-      // The builtin provider authenticates its WebSocket handshake first; record it like a request.
-      server.on('upgrade', (request, socket) => {
-        socket.on('error', () => {}); // stopping the CLI resets the handshake socket
-        requests.push({
-          authorization: request.headers.authorization,
-          organization:
-            typeof request.headers['openai-organization'] === 'string'
-              ? request.headers['openai-organization']
-              : undefined,
-          project:
-            typeof request.headers['openai-project'] === 'string' ? request.headers['openai-project'] : undefined,
-        });
-        observed();
-        socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
-      });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      t.after(
-        () =>
-          new Promise<void>((resolve) => {
-            server.closeAllConnections();
-            server.close(() => resolve());
-          }),
-      );
-      const address = server.address();
-      assert.ok(address && typeof address !== 'string');
-      // Substitute only the transport endpoint. Keep the actual producer's provider/key/header configuration.
-      // F320 KD-3: the official endpoint is the builtin provider's pinned openai_base_url (no custom table).
-      const configArgs = launch.args.flatMap((arg, index) =>
-        arg === '--config' || arg === '-c' ? [arg, launch.args[index + 1]] : [],
-      );
-      const args = [
-        'exec',
-        '--json',
-        '--skip-git-repo-check',
-        ...configArgs,
-        '--config',
-        `openai_base_url="http://127.0.0.1:${address.port}/v1"`,
-        '--config',
-        'features.apps=false',
-        '--config',
-        'features.hooks=false',
-        '--config',
-        'hooks={}',
-        '--config',
-        'mcp_servers={}',
-        '-',
-      ];
-      const env = buildChildEnv(launch.env, { inheritParentEnv: launch.inheritParentEnv });
-      for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'])
-        delete env[key];
-      env.NO_PROXY = '127.0.0.1,localhost';
-      env.no_proxy = '127.0.0.1,localhost';
-      const child = spawn('codex', args, { cwd: root, env, stdio: ['pipe', 'ignore', 'pipe'] });
-      const timeout = setTimeout(() => child.kill('SIGKILL'), 12_000);
-      t.after(() => {
-        clearTimeout(timeout);
-        child.kill();
-      });
-      let stderr = '';
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-      observed = () => child.kill();
-      child.stdin.end('fixture');
-      const code = await new Promise<number | null>((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', resolve);
-      });
-      clearTimeout(timeout);
-      assert.notEqual(code, 0, stderr);
-      assert.ok(requests.length > 0, stderr);
-      for (const request of requests) {
-        assert.equal(request.authorization, 'Bearer selected-key-b-fixture');
-        assert.equal(request.organization, selectedRouting.OPENAI_ORGANIZATION);
-        assert.equal(request.project, selectedRouting.OPENAI_PROJECT);
-      }
-    },
+const model = 'gpt-5.3-codex';
+const instructions = 'F320 fixture role';
+const prompt = 'Fixture prompt';
+
+export async function fixtureCodexCliAccount(t: TestContext) {
+  installAmbientCodexAccount(t);
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f320-native-api-routing-')));
+  const cwd = join(root, 'work');
+  const bin = join(root, 'bin');
+  for (const dir of [cwd, bin]) await mkdir(dir);
+  const previous = process.env.PATH;
+  process.env.PATH = bin + delimiter + (previous ?? '');
+  t.after(async () => {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+    invalidateCliCommand('codex');
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 });
+  });
+  const script = join(bin, 'fixture.js');
+  const receipt = join(root, 'launch.json');
+  const command = join(bin, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+  await writeFile(
+    script,
+    `
+    const selected = [
+      'OPENAI_API_KEY','CODEX_API_KEY','CODEX_ACCESS_TOKEN','OPENAI_ORGANIZATION','OPENAI_PROJECT',
+      'OPENAI_ORG_ID','OPENAI_BASE_URL','F320_MCP_TOKEN','CODEX_HOME','CODEX_SQLITE_HOME'
+    ];
+    const env = Object.fromEntries(selected.map(key => [key, process.env[key]]));
+    process.stdin.resume();
+    process.stdin.once('end', () => {
+      require('node:fs').writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ env, argv: process.argv.slice(2), cwd: process.cwd() }));
+      console.log(JSON.stringify({ chosen: Boolean(env.OPENAI_API_KEY) }));
+    });
+  `,
   );
+  await writeFile(
+    command,
+    process.platform === 'win32'
+      ? '@node "%~dp0\\fixture.js" %*\r\n'
+      : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  invalidateCliCommand('codex');
+  assert.equal(await realpath(resolveCliCommand('codex')!), await realpath(command));
+
+  const exec = await declaredCodexExecFixture(t);
+  return {
+    async run(accountRef: string, apiKey: string, baseUrl: string) {
+      writeCatalogAccount(root, accountRef, { authType: 'api_key', clientId: 'openai', baseUrl });
+      writeCredential(accountRef, { apiKey }, root);
+      const profile = resolveByAccountRef(root, accountRef);
+      assert.ok(profile);
+      const descriptor = resolveCodexAccountLaunch(profile, { cwd });
+      const executionAccount = codexExecutionAccountSnapshot(profile, descriptor);
+      const home = resolveCodexApiExecutionHome(descriptor, baseUrl, cwd, {});
+      const session = { sessionId: 'fixture-session-' + accountRef, prompt };
+      const nativeAccountHome = captureCodexCliAccount({
+        descriptor,
+        account: profile,
+        cwd,
+        projectRoot: root,
+        model,
+        accountEnv: { OPENAI_API_KEY: apiKey },
+      });
+      const context = {
+        cwd,
+        model,
+        instructions,
+        nativeAccountHome,
+        roleId: createCatId('codex'),
+        executionAccount,
+        profileProjectRoot: root,
+        toolExecutionPolicy: { mode: 'read_only' },
+      };
+      await exec.open(session, context);
+      const frames = await exec.turn(session, context);
+      return { home, frames, receipt: JSON.parse(await readFile(receipt, 'utf8')) };
+    },
+  };
+}

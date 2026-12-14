@@ -55,81 +55,116 @@ function prepared() {
   });
 }
 
-it('records the exact cold-start capsule only after the provider observes that native request', async () => {
-  const deliveries = [];
-  const { recorder } = fixture({
-    profileRepository: { readCapsule: () => ({ content: '先讲结果。', revision: 'sha256:fixture-capsule' }) },
-    onProfileOpeningObserved: async (delivery) => deliveries.push(delivery),
-    snapshot: () => ({
-      continuity: { mode: 'cold', contextEpoch: 1, transition: 'fresh', capability: 'exact', compactionRefs: [] },
-      messageSourceRefs: [],
-      nativeInstructionSourceRefs: [],
-      presentations: [],
-    }),
-  });
-  const commit = await recorder.recordPrepared(
-    {
-      ...prepared(),
-      nativeInstructions: [{ body: '身份\n## 主人画像\n\n先讲结果。', injectionDecision: 'native_l0_compiled' }],
-    },
-    { attempt: 1 },
-  );
-  assert.equal(deliveries.length, 0, 'assembly is not delivery');
-  await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
-  assert.equal(deliveries.length, 1);
-  assert.equal(deliveries[0].sourceRevision, 'sha256:fixture-capsule');
-  assert.equal(deliveries[0].scope.ownerUserId, 'user-1');
-  assert.equal(deliveries[0].scope.invocationId, 'inv-1');
-  await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
-  assert.equal(deliveries.length, 1);
+const nativeDecisions = [
+  'native_l0_compiled',
+  'native_l0_compiled_with_signature_boundary',
+  'native_agent_file_compiled',
+];
+const capsuleText = '## 主人画像\n\n先讲结果。';
+const coldSession = () => ({
+  continuity: { mode: 'cold', contextEpoch: 1, transition: 'fresh', capability: 'exact', compactionRefs: [] },
+  messageSourceRefs: [],
+  nativeInstructionSourceRefs: [],
+  presentations: [],
 });
 
-it('does not invent opening delivery for a warm turn, unmatched profile bytes, or an unproven native channel', async () => {
-  for (const injectionDecision of [
-    'native_l0_compiled',
-    'native_l0_compiled_with_signature_boundary',
-    'native_agent_file_compiled',
-  ]) {
-    for (const scenario of ['warm', 'changed-profile', 'unknown-channel', 'near-match']) {
-      const deliveries = [];
-      const { recorder } = fixture({
-        profileRepository: {
-          readCapsule: () => ({
-            content: scenario === 'changed-profile' ? '新版内容。' : '先讲结果。',
-            revision: 'sha256:fixture-capsule',
-          }),
-        },
-        onProfileOpeningObserved: async (delivery) => deliveries.push(delivery),
-        snapshot: () => ({
-          continuity: {
-            mode: scenario === 'warm' ? 'hot' : 'cold',
-            contextEpoch: 1,
-            capability: 'exact',
-            compactionRefs: [],
-          },
-          messageSourceRefs: [],
-          nativeInstructionSourceRefs: [],
-          presentations: [],
-        }),
-      });
-      const commit = await recorder.recordPrepared(
-        {
-          ...prepared(),
-          nativeInstructions: [
-            {
-              body: '## 主人画像\n\n先讲结果。',
-              ...(scenario === 'unknown-channel'
-                ? {}
-                : { injectionDecision: scenario === 'near-match' ? `${injectionDecision}_extra` : injectionDecision }),
-            },
-          ],
-        },
-        { attempt: 1 },
-      );
-      await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
-      assert.equal(deliveries.length, 0, `${injectionDecision}: ${scenario}`);
-    }
+function admitted(text, options = {}) {
+  return {
+    id: 'profile-capsule',
+    fingerprint: 'sha256:fixture-capsule',
+    section: 'identity_context',
+    text,
+    complete: true,
+    lifetime: new AbortController().signal,
+    ...options,
+  };
+}
+
+it('reports an exact admitted fragment only after durable provider observation of a cold native generation', async () => {
+  for (const injectionDecision of nativeDecisions) {
+    const observed = [];
+    const fragment = admitted(capsuleText);
+    const { appended, recorder } = fixture({
+      sessionFragments: [fragment],
+      onSessionFragmentsObserved: (receipts) => {
+        assert.ok(appended.some(({ event }) => event.type === 'request_generation_observed'));
+        observed.push(...receipts);
+      },
+      snapshot: coldSession,
+    });
+    const commit = await recorder.recordPrepared(
+      {
+        ...prepared(),
+        nativeInstructions: [{ body: `身份\n${capsuleText}`, injectionDecision }],
+      },
+      { attempt: 1 },
+    );
+    assert.deepEqual(observed, []);
+    await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
+    await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
+    assert.deepEqual(observed, [
+      {
+        id: fragment.id,
+        fingerprint: fragment.fingerprint,
+        requestGenerationId: commit.requestGenerationId,
+        observedAt: 123,
+        lifetime: fragment.lifetime,
+      },
+    ]);
   }
+});
+
+it('omits observations for warm, altered, truncated, unproven, user-only and revoked fragments', async () => {
+  for (const scenario of ['warm', 'altered', 'truncated', 'unproven', 'user-only', 'revoked']) {
+    const observed = [];
+    const activation = new AbortController();
+    const { recorder } = fixture({
+      sessionFragments: [admitted(capsuleText, { complete: scenario !== 'truncated', lifetime: activation.signal })],
+      onSessionFragmentsObserved: (receipts) => observed.push(...receipts),
+      snapshot: () => {
+        const snapshot = coldSession();
+        return scenario === 'warm' ? { ...snapshot, continuity: { ...snapshot.continuity, mode: 'hot' } } : snapshot;
+      },
+    });
+    const commit = await recorder.recordPrepared(
+      {
+        ...prepared(),
+        message: { body: capsuleText, injectionDecision: 'agy_native_dynamic_l0' },
+        nativeInstructions: [
+          {
+            body: scenario === 'user-only' ? 'agent rules' : capsuleText + (scenario === 'altered' ? '-changed' : ''),
+            injectionDecision: scenario === 'unproven' ? 'unspecified' : 'native_agent_file_compiled',
+          },
+        ],
+        runtime: { provider: 'google', carrier: 'antigravity_cli' },
+      },
+      { attempt: 1 },
+    );
+    if (scenario === 'revoked') activation.abort();
+    await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
+    assert.deepEqual(observed, [], scenario);
+  }
+});
+
+it('withholds the fragment when the observation fails to reach durable storage', async () => {
+  const observed = [];
+  const { recorder } = fixture({
+    sessionFragments: [admitted(capsuleText)],
+    onSessionFragmentsObserved: (receipts) => observed.push(...receipts),
+    snapshot: coldSession,
+    transcriptWriter: {
+      keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
+      appendDurableEvent: async (_session, event) => {
+        if (event.type === 'request_generation_observed') throw new Error('disk full');
+      },
+    },
+  });
+  const commit = await recorder.recordPrepared(
+    { ...prepared(), nativeInstructions: [{ body: capsuleText, injectionDecision: 'native_l0_compiled' }] },
+    { attempt: 1 },
+  );
+  await assert.rejects(recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' }), /disk full/);
+  assert.deepEqual(observed, []);
 });
 
 describe('F299 request-generation recorder', () => {
@@ -162,11 +197,7 @@ describe('F299 request-generation recorder', () => {
           appended.push({ session, event, invocationId });
         },
       },
-      profileRepository: {
-        readCapsule: () => ({ content: 'private capsule', path: '/private/capsule' }),
-        scope: (userId, catId) => ({ userId, catId, relationshipKey: 'codex-sol' }),
-        readPrimer: () => null,
-      },
+      sessionFragments: [admitted('## 主人画像\n\nprivate capsule')],
     });
     const request = prepared();
     await recorder.recordPrepared(
@@ -195,11 +226,7 @@ describe('F299 request-generation recorder', () => {
 
   it('does not bind a newer profile revision to already-compiled native bytes', async () => {
     const { appended, recorder } = fixture({
-      profileRepository: {
-        readCapsule: () => ({ content: 'new capsule', path: '/private/capsule' }),
-        scope: (userId, catId) => ({ userId, catId, relationshipKey: 'codex-sol' }),
-        readPrimer: () => null,
-      },
+      sessionFragments: [admitted('## 主人画像\n\nnew capsule')],
     });
     const request = prepared();
     await recorder.recordPrepared(

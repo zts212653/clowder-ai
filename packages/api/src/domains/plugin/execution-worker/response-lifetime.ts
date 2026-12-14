@@ -1,5 +1,30 @@
 import { Readable } from 'node:stream';
 
+/** Shutdown owns the locally exported producers of transferred Readables. */
+export function destroyResponseReadables(readables: ReadonlyMap<Readable, boolean>) {
+  return [...readables].flatMap(([stream, owned]) => {
+    const previousError = stream.errored;
+    const closed =
+      owned && !stream.closed
+        ? new Promise<void>((resolve, reject) => {
+            let cleanupError: Error | undefined;
+            const onError = (error: Error) => {
+              if (error !== previousError) cleanupError = error;
+            };
+            stream.on('error', onError);
+            stream.once('close', () => {
+              stream.off('error', onError);
+              const error = cleanupError ?? stream.errored;
+              if (error && error !== previousError) reject(error);
+              else resolve();
+            });
+          })
+        : undefined;
+    stream.destroy();
+    return closed ? [closed] : [];
+  });
+}
+
 /** Retire only after the iterator actually transmitted by the codec is finished. */
 export function retainResponseIterator(
   iterator: AsyncIterator<unknown>,
@@ -37,6 +62,36 @@ export function retainResponseIterator(
       }
     },
   };
+}
+
+/** The exporting scope owns a pull stream until the iterator or the scope ends. */
+export function ownResponseIterator(
+  source: AsyncIterator<unknown>,
+  lifetime: ResponseLifetime | undefined,
+  cleanups: Set<() => void>,
+  pendingReturns: Set<Promise<unknown>>,
+) {
+  const owned = retainResponseIterator(source, () => cleanups.delete(dispose));
+  const iterator = lifetime ? lifetime.iterator(owned) : owned;
+  let returning: Promise<{ done: true }> | undefined;
+  const end = () => {
+    if (returning) return returning;
+    cleanups.delete(dispose);
+    const pending = Promise.resolve().then(async () => {
+      await iterator.return?.();
+      return { done: true } as const;
+    });
+    returning = pending;
+    pendingReturns.add(pending);
+    const retire = () => pendingReturns.delete(pending);
+    void pending.then(retire, retire);
+    return pending;
+  };
+  const dispose = () => {
+    void end();
+  };
+  cleanups.add(dispose);
+  return { iterator, end };
 }
 
 /** Both codec directions own exactly the resources visited during response construction. */

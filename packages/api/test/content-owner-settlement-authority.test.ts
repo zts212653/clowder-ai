@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 
 for (const deniedAt of [1, 2]) {
   test(`ordinary settlement denied at authority fence ${deniedAt} leaves the original manifest and receipt intact`, async (t) => {

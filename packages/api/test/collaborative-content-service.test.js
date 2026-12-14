@@ -13,7 +13,7 @@ import {
   OfficeProviderBindingStore,
 } from '../dist/domains/collaborative-content/provider-binding-store.js';
 import { SemanticOperationStore } from '../dist/domains/collaborative-content/semantic-operation-store.js';
-import { ProjectContentOwnerService } from '../dist/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../dist/domains/content-owner/service.js';
 
 const roots = new Set();
 const mediaType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';

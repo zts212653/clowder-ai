@@ -1,16 +1,5 @@
 /* Application VM projections moved from React owners. Receipts stay in the held snapshot. */
 (() => {
-  // pure:packages/shared/src/types/capability-evolution-refs.ts
-  var isAssetRef = (ref) => typeof ref.assetKind === 'string' && typeof ref.assetId === 'string';
-  var refIdentity = (ref) =>
-    JSON.stringify(
-      isAssetRef(ref)
-        ? ['asset', ref.ownerFeatureId, ref.ownerStateRef, ref.version ?? null, ref.assetKind, ref.assetId]
-        : ['owner', ref.ownerFeatureId, ref.ownerStateRef, ref.version ?? null],
-    );
-
-  globalThis.projectRefIdentity = refIdentity;
-
   // pure:packages/shared/src/types/routing-signal-closures.ts
   function compare(left, right) {
     return left.observedAt - right.observedAt || left.eventId.localeCompare(right.eventId);
@@ -350,135 +339,6 @@
     );
   }
 
-  // pure:packages/web/src/components/capability-evolution/exploration/exploration-history.ts
-  function isHistoricalStep(node) {
-    return node?.kind === 'public_archive' && node.history !== void 0;
-  }
-
-  // pure:packages/web/src/components/capability-evolution/exploration/exploration-decision-model.ts
-  function suggestedExperiment(catalog, experiments) {
-    const recorded = experiments.filter((run) => run.status === 'recorded' && run.recordCount > 0);
-    return recorded.findLast((run) => suggestedComparison(catalog, run)) ?? recorded.at(-1) ?? experiments.at(-1);
-  }
-  function suggestedComparison(catalog, experiment) {
-    if (experiment.status !== 'recorded' || !experiment.recordCount) return;
-    const parents =
-      catalog.nodes.find((node) => refIdentity(node.nodeRef) === refIdentity(experiment.nodeRef))?.parentEdges ?? [];
-    const candidates = catalog.experiments.filter((candidate) => {
-      if (
-        candidate.status !== 'recorded' ||
-        !candidate.recordCount ||
-        !parents.some((edge) => refIdentity(edge.parentNodeRef) === refIdentity(candidate.nodeRef))
-      )
-        return false;
-      const a = candidate.conditions,
-        b = experiment.conditions;
-      return (
-        ['environment', 'sampleSet', 'measurement', 'groundTruth', 'window'].every(
-          (key) => refIdentity(a[key].sourceRef) === refIdentity(b[key].sourceRef),
-        ) &&
-        a.groundTruth.status === b.groundTruth.status &&
-        a.exposure === b.exposure &&
-        a.comparison.design === b.comparison.design &&
-        a.comparison.design !== 'undeclared' &&
-        a.comparison.planRef &&
-        b.comparison.planRef &&
-        refIdentity(a.comparison.planRef) === refIdentity(b.comparison.planRef)
-      );
-    });
-    return candidates.length === 1 ? candidates[0] : void 0;
-  }
-
-  // pure:packages/web/src/components/capability-evolution/exploration/use-exploration-workspace.ts
-  function resolveNode(catalog, selectedNodeRef, exactSource) {
-    if (selectedNodeRef)
-      return catalog?.nodes.find((node) => refIdentity(node.nodeRef) === refIdentity(selectedNodeRef));
-    if (exactSource)
-      return catalog?.nodes.find(
-        (node) => node.kind === 'owner_version' && refIdentity(node.versionRef) === refIdentity(exactSource),
-      );
-    return (
-      catalog?.nodes.find(isHistoricalStep) ??
-      catalog?.nodes.filter((entry) => entry.kind === 'owner_version').at(-1) ??
-      catalog?.nodes.at(-1)
-    );
-  }
-  function selectExperiment(catalog, experiments, selectedRef) {
-    if (selectedRef) return experiments.find((run) => refIdentity(run.experimentRef) === refIdentity(selectedRef));
-    return catalog ? suggestedExperiment(catalog, experiments) : void 0;
-  }
-
-  // pure:packages/web/src/components/capability-evolution/exploration/exploration-comparison.ts
-  function comparisonScopeKey(left, right) {
-    return JSON.stringify(
-      [
-        left.experimentRef,
-        right.experimentRef,
-        left.conditions.sampleSet.sourceRef,
-        right.conditions.sampleSet.sourceRef,
-      ].map(refIdentity),
-    );
-  }
-  function completeSide(side) {
-    const { experiment, records } = side;
-    return (
-      records.length === experiment.recordCount &&
-      records.every(
-        (record) =>
-          refIdentity(record.experimentRef) === refIdentity(experiment.experimentRef) &&
-          refIdentity(record.nodeRef) === refIdentity(experiment.nodeRef) &&
-          refIdentity(record.windowRef) === refIdentity(experiment.conditions.window.sourceRef) &&
-          refIdentity(record.measurementRef) === refIdentity(experiment.conditions.measurement.sourceRef),
-      )
-    );
-  }
-  function compareExplorationRecords(left, right, scope, acceptedScopeKey) {
-    const result = { status: 'unavailable', reasons: [], pairs: [], leftOnly: [], rightOnly: [] };
-    const a = left.experiment.conditions;
-    const b = right.experiment.conditions;
-    if (refIdentity(left.experiment.experimentRef) === refIdentity(right.experiment.experimentRef))
-      return { ...result, reasons: ['sameExperiment'] };
-
-    for (const key of ['environment', 'window', 'measurement', 'groundTruth'])
-      if (refIdentity(a[key].sourceRef) !== refIdentity(b[key].sourceRef)) result.reasons.push('conditionsDiffer');
-    if (a.exposure !== b.exposure || a.groundTruth.status !== b.groundTruth.status)
-      result.reasons.push('conditionsDiffer');
-    if (
-      a.comparison.design === 'undeclared' ||
-      a.comparison.design !== b.comparison.design ||
-      !a.comparison.planRef ||
-      !b.comparison.planRef ||
-      refIdentity(a.comparison.planRef) !== refIdentity(b.comparison.planRef)
-    )
-      result.reasons.push('conditionsDiffer');
-    if (!completeSide(left) || !completeSide(right)) result.reasons.push('incompleteRecords');
-    if (!left.records.length || !right.records.length) result.reasons.push('incompleteRecords');
-    if (result.reasons.length) return result;
-    if (a.comparison.design === 'unpaired') return { ...result, status: 'unpaired' };
-    const leftInputs = new Map(left.records.map((record) => [refIdentity(record.inputRef), record]));
-    const rightInputs = new Map(right.records.map((record) => [refIdentity(record.inputRef), record]));
-    if (leftInputs.size !== left.records.length || rightInputs.size !== right.records.length)
-      return { ...result, reasons: ['differentSamples'] };
-    for (const record of left.records) {
-      const paired = rightInputs.get(refIdentity(record.inputRef));
-      if (paired) result.pairs.push({ left: record, right: paired });
-      else result.leftOnly.push(record);
-    }
-    result.rightOnly = right.records.filter((record) => !leftInputs.has(refIdentity(record.inputRef)));
-    if (!result.pairs.length) return { ...result, reasons: ['differentSamples'] };
-    const partial = result.leftOnly.length > 0 || result.rightOnly.length > 0;
-    const accepted =
-      scope === 'paired_subset' && acceptedScopeKey === comparisonScopeKey(left.experiment, right.experiment);
-    return { ...result, status: partial && !accepted ? 'scope_required' : 'paired' };
-  }
-
-  // pure:packages/web/src/components/capability-evolution/exploration/exploration-reading.ts
-  var DEFAULT_EXPLORATION = {
-    comparisonScope: 'full',
-    viewport: { x: 0, y: 0, zoom: 1, collapsed: [] },
-    draft: { text: '', intent: 'explore' },
-  };
-
   // pure:packages/web/src/components/routing-context/team-member-projection.ts
   var FIT_KINDS = /* @__PURE__ */ new Set(['strength', 'underused_strength', 'summon_signal']);
   var WATCH_KINDS = /* @__PURE__ */ new Set(['anti_signal', 'hard_limit']);
@@ -505,6 +365,16 @@
   function identityKey(value) {
     return value.toLocaleLowerCase().replace(/[\s._-]+/g, '');
   }
+  function projectMemberModelLabel(model) {
+    if (typeof model !== 'string' || !model.trimStart().startsWith('[')) return model;
+    try {
+      const values = JSON.parse(model);
+      return Array.isArray(values) && values.every((value) => typeof value === 'string') ? values.join(', ') : model;
+    } catch {
+      return model;
+    }
+  }
+  globalThis.projectMemberModelLabel = projectMemberModelLabel;
   function dedupeSecondaryParts(parts, primary) {
     const kept = [];
     const seen = /* @__PURE__ */ new Set([identityKey(primary)]);
@@ -519,9 +389,13 @@
   }
   function buildTeamMemberIdentity(catId, cat) {
     if (!cat) return { catId, displayName: catId, secondaryLabel: null };
-    const displayName = cat.nickname?.trim() || cat.displayName;
-    const breedLabel = cat.breedDisplayName ?? cat.displayName;
-    const secondary = dedupeSecondaryParts([breedLabel, cat.variantLabel, cat.defaultModel], displayName).join(' · ');
+    const displayName = cat.nickname?.trim() || cat.displayName,
+      breedLabel = cat.breedDisplayName ?? cat.displayName,
+      model = cat.defaultModel;
+    const secondary = dedupeSecondaryParts(
+      [breedLabel, cat.variantLabel, projectMemberModelLabel(model)],
+      displayName,
+    ).join(' · ');
     return { catId, displayName, secondaryLabel: secondary || null };
   }
   function toTeamMemberRow(candidate, cat) {
@@ -621,230 +495,6 @@
 
   // pure:packages/web/src/utils/api-client.ts
 
-  // pure:packages/web/src/components/capability-evolution/exploration/exploration-request-text.ts
-
-  // pure:packages/web/src/components/capability-evolution/journey/evolution-progress-request.ts
-  function progressRequestKey({ program }) {
-    return `${program.workspaceId}:${program.programId}:${program.sequence}`;
-  }
-
-  // pure:packages/web/src/components/capability-evolution/evolution-version-view.ts
-  function projectAssetVersions(projection, review) {
-    const exactRefs = projection.program.currentAssetVersionRefs.filter(
-      (ref) => isAssetRef(ref) && ref.version !== undefined,
-    );
-    const versions = /* @__PURE__ */ new Map();
-    const sourceCurrent = new Set(review?.currentVersionRefs.map(refIdentity) ?? []);
-    const adopted = new Set(exactRefs.map(refIdentity));
-    const add = (ref) => {
-      const key = refIdentity(ref);
-      let version = versions.get(key);
-      if (!version) {
-        version = { ref, sourceCurrent: sourceCurrent.has(key), adopted: adopted.has(key), parents: [] };
-        versions.set(key, version);
-      }
-      return version;
-    };
-    for (const cycle of projection.lineage?.cycles ?? []) {
-      for (const change of cycle.changes) {
-        add(change.targetVersionRef);
-        if (!change.assetVersionRef || !change.interventionReceiptRef) continue;
-        add(change.assetVersionRef);
-      }
-      if (cycle.decisionAssetVersionRef && cycle.executionReceiptRef) add(cycle.decisionAssetVersionRef);
-    }
-    for (const ref of exactRefs) add(ref);
-    for (const version of review?.versions ?? []) {
-      const entry = add(version.versionRef);
-      entry.parents = version.parentEdges.map((edge) => edge.parentVersionRef);
-      for (const parent of entry.parents) add(parent);
-    }
-    return [...versions.values()];
-  }
-  function currentVersionDiff(selected, catalog) {
-    const diff = selected?.diff;
-    return diff?.status === 'available' &&
-      catalog?.currentVersionRefs.some((ref) => refIdentity(ref) === refIdentity(diff.comparedToVersionRef))
-      ? diff
-      : void 0;
-  }
-
-  // pure:packages/web/src/components/capability-evolution/evolution-change-commands.ts
-  function canDecideChange(projection, current) {
-    return (
-      projection.program.lifecycle === 'active' &&
-      projection.program.stage === 'deciding' &&
-      current?.status === 'outcome' &&
-      current.interventionReceiptRef !== void 0 &&
-      current.assetVersionRef !== void 0 &&
-      current.outcomeReceiptRef !== void 0 &&
-      (current.interventionKind === 'no_change' || current.loadedRuntimeRef !== void 0) &&
-      current.freshnessProofRef !== void 0
-    );
-  }
-
-  // pure:packages/web/src/pdl/useEvolutionBindings.ts
-  function explorationCase(owner, record, metrics) {
-    const media = (record.mediaStatus ? [] : record.media).map((m, i) => {
-      const q = new URLSearchParams({
-        experimentRef: JSON.stringify(record.experimentRef),
-        recordRef: JSON.stringify(record.recordRef),
-      });
-      return {
-        id: 'evo-' + encodeURIComponent(refIdentity(record.recordRef)) + '-' + i,
-        kind: m.kind,
-        label: m.label,
-        src: api.file(
-          '/api/capability-evolution/programs/' +
-            encodeURIComponent(owner.program.programId) +
-            '/exploration-media/' +
-            encodeURIComponent(m.mediaRef.version) +
-            '?' +
-            q,
-        ),
-        timeSpans: m.timeRange,
-        duration: m.durationSeconds,
-        sourceRef: m.sourceRecordRef,
-      };
-    });
-    return {
-      caseId: record.caseId,
-      title: record.label,
-      sub: record.result.label !== record.label ? record.result.label : '',
-      result: record.result.status,
-      expected: record.input,
-      actual: record.output,
-      source: record.sources,
-      body: record.bodyMarkdown,
-      fields: record.input
-        .concat(record.output)
-        .filter((f) => f.value !== record.label && f.value !== record.result.label)
-        .map((f) => Object.assign({ field: 'content' }, f))
-        .concat(
-          metrics.map((m) => ({
-            field: 'metric',
-            label: m.label,
-            value: record.values[m.key],
-            unit: m.unit,
-            measured: record.values[m.key] != null,
-          })),
-        ),
-      media: media,
-      trace: record.trace
-        ? {
-            key: 'evo-trace-' + encodeURIComponent(refIdentity(record.recordRef)),
-            title: record.trace.label,
-            xLabel: record.trace.xLabel,
-            yLabel: record.trace.yLabel,
-            unit: record.trace.unit,
-            points: record.trace.points.map((p) => ({
-              x: p.x,
-              y: p.y,
-              seekable: !!media.length && media[0].kind === 'video',
-              mediaId: media.length ? media[0].id : '',
-              seconds: p.seconds,
-            })),
-          }
-        : null,
-      sources: record.sources.map((s) => ({ title: s.label, linkKind: s.href ? 'url' : '', url: s.href, ref: s.ref })),
-    };
-  }
-  function explorationModel(owner, workspace) {
-    const { catalog, node, experiment, detail, reading, compareExperiment, compareDetail, comparison, resource } =
-        workspace,
-      publication = catalog?.publication,
-      compared = comparison?.status === 'paired' || comparison?.status === 'unpaired',
-      binding = reading.draft.binding;
-    return {
-      error:
-        resource.error || workspace.publicationError || (detail && detail.status !== 'resolved' ? detail.reason : ''),
-      catalog: catalog?.nodes.map((n) => ({ v: JSON.stringify(n.nodeRef), label: n.title })) ?? [],
-      node: node ? JSON.stringify(node.nodeRef) : '',
-      experiments: workspace.experiments.map((e) => ({ v: JSON.stringify(e.experimentRef), label: e.title })),
-      experiment: experiment ? JSON.stringify(experiment.experimentRef) : '',
-      comparison: reading.comparisonExperimentRef ? JSON.stringify(reading.comparisonExperimentRef) : '',
-      comparisonOptions: [
-        ...(catalog?.experiments.map((e) => ({ v: JSON.stringify(e.experimentRef), label: e.title })) ?? []),
-      ],
-      body: node && (node.bodyMarkdown || node.summary) !== node.title ? node.bodyMarkdown || node.summary : '',
-      cases:
-        detail?.status === 'resolved' && experiment
-          ? detail.records.map((record) => explorationCase(owner, record, experiment.metrics))
-          : [],
-      selectedExperiment: experiment,
-      unavailable: !!resource.error,
-      publication: publication
-        ? { changed: refIdentity(publication.selected.ref) !== refIdentity(publication.current.ref) }
-        : null,
-      compare: {
-        subset:
-          comparison?.status === 'scope_required' && compareExperiment && experiment
-            ? {
-                k: comparisonScopeKey(compareExperiment, experiment),
-                count: comparison.pairs.length,
-              }
-            : null,
-        hasError: !!reading.comparisonExperimentRef && !compared,
-        errors:
-          reading.comparisonExperimentRef && !compared
-            ? comparison?.status === 'scope_required'
-              ? ['differentSamples']
-              : comparison?.reasons || ['comparisonUnavailable']
-            : [],
-        metrics:
-          comparison?.status === 'paired' && experiment && compareExperiment
-            ? comparison.pairs.map(({ left, right }) => ({
-                title: left.label,
-                fields: compareExperiment.metrics
-                  .filter((a) =>
-                    experiment.metrics.some(
-                      (b) =>
-                        a.key === b.key && a.unit === b.unit && refIdentity(a.sourceRef) === refIdentity(b.sourceRef),
-                    ),
-                  )
-                  .map((m) => ({
-                    field: 'comparison',
-                    label: m.label,
-                    left: left.values[m.key],
-                    right: right.values[m.key],
-                    leftMeasured: left.values[m.key] != null,
-                    rightMeasured: right.values[m.key] != null,
-                    unit: m.unit,
-                  })),
-              }))
-            : [],
-        left: {
-          title: compareExperiment?.title,
-          cases:
-            compareDetail?.status === 'resolved' && compareExperiment
-              ? (comparison?.status === 'paired' ? comparison.pairs.map((p) => p.left) : compareDetail.records).map(
-                  (r) => explorationCase(owner, r, comparison?.status === 'paired' ? [] : compareExperiment.metrics),
-                )
-              : [],
-        },
-        right: {
-          title: experiment?.title,
-          cases:
-            detail?.status === 'resolved' && experiment
-              ? (comparison?.status === 'paired' ? comparison.pairs.map((p) => p.right) : detail.records).map((r) =>
-                  explorationCase(owner, r, comparison?.status === 'paired' ? [] : experiment.metrics),
-                )
-              : [],
-        },
-      },
-      request: {
-        canRequest: owner.program.lifecycle === 'active' && !!owner.origin?.createdByCatId && !!node,
-        intent: reading.draft.intent,
-        draft: reading.draft.text,
-        target: binding && node && refIdentity(binding.nodeRef) !== refIdentity(node.nodeRef) ? binding.title : '',
-        intents: ((binding?.kind ?? node?.kind) === 'owner_version'
-          ? ['explore', 'retest', 'adopt']
-          : ['explore', 'retest']
-        ).map((v) => ({ v })),
-      },
-    };
-  }
-
   // pure:packages/web/src/config/command-registry.ts
   var COMMAND_CATEGORIES = ['general', 'memory', 'knowledge', 'task', 'vote', 'connector'];
   var COMMANDS = CORE_COMMANDS;
@@ -941,112 +591,6 @@
     return value;
   }
 
-  // pure:packages/web/src/components/paw-feel/paw-feel.shell-copy.ts
-
-  // pure:packages/web/src/components/eval-workspace/eval-workspace.shell-copy.ts
-
-  // pure:packages/web/src/components/eval-workspace/eval-detail.shell-copy.ts
-
-  // pure:packages/web/src/components/eval-lifecycle-display.ts
-
-  function currentEvalDueAt(item) {
-    return item.lifecycle.availability === 'available' ? item.lifecycle.reevalDueAt : item.reeval.nextEvalAt;
-  }
-
-  // pure:packages/web/src/components/eval-workspace/evalWorkspaceEvents.ts
-  function deriveEvalWorkspaceEvents(summary) {
-    const domains = new Map(summary.domains.map((domain) => [domain.domainId, domain]));
-    const activeVerdictIds = new Set(
-      summary.domains.flatMap((domain) => (domain.latestVerdictId ? [domain.latestVerdictId] : [])),
-    );
-    return summary.items
-      .filter((item) => activeVerdictIds.has(item.id))
-      .map((item) => toWorkspaceEvent(item, requireDomainSummary(item, domains)))
-      .sort(compareEvents);
-  }
-  function requireDomainSummary(item, domains) {
-    const domain = domains.get(item.domainId);
-    if (!domain) throw new Error(`Eval Hub item ${item.id} references unknown domain ${item.domainId}`);
-    return domain;
-  }
-  function toWorkspaceEvent(item, domain) {
-    const kind = deriveEventKind(item);
-
-    const nextEvalAt = currentEvalDueAt(item);
-    return {
-      id: item.id,
-      domainId: item.domainId,
-      domainDisplayName: domain.displayName,
-      kind,
-      severity: severityFor(kind),
-      verdict: item.verdict,
-      title: item.operatorNarrative.headline,
-      summary: item.operatorNarrative.summary,
-      action: item.operatorNarrative.action,
-      nextCheck: item.operatorNarrative.nextCheck,
-      ...(nextEvalAt ? { nextEvalAt } : {}),
-      ...(domain.metricGlossary ? { metricGlossary: domain.metricGlossary } : {}),
-      lifecycle: item.lifecycle,
-      stale: item.lifecycle.stale,
-      source: item.source,
-      systemThreadId: domain.systemThreadId,
-    };
-  }
-  function deriveEventKind(item) {
-    const status = item.lifecycle.closureStatus;
-    if (
-      status !== 'escalated' &&
-      status !== 'resolved' &&
-      status !== 'suppressed_with_reason' &&
-      (item.lifecycle.stale || item.lifecycle.reevalStatus === 'pending' || item.reeval.status === 'pending_reeval')
-    ) {
-      return 'awaiting_reeval';
-    }
-    switch (status) {
-      case 'escalated':
-        return 'escalated';
-      case 'resolved':
-      case 'suppressed_with_reason':
-        return 'resolved';
-      case 'reeval_pending':
-      case 'live_active':
-        return 'awaiting_reeval';
-      case 'monitoring':
-        return item.lifecycle.reevalDebtStatus === 'due' || item.lifecycle.reevalDebtStatus === 'in_progress'
-          ? 'awaiting_reeval'
-          : 'watching';
-      case 'open':
-      case 'acknowledged':
-      case 'action_planned':
-      case 'fix_landed':
-      case 'main_landed':
-        return item.verdict === 'delete_sunset' ? 'needs_decision' : 'needs_action';
-      case 'observing':
-      case 'unavailable':
-        if (item.verdict === 'delete_sunset') return 'needs_decision';
-        if (item.verdict === 'fix' || item.verdict === 'build') return 'needs_action';
-        return 'watching';
-    }
-  }
-  function severityFor(kind) {
-    if (kind === 'escalated') return 'critical';
-    if (kind === 'needs_decision') return 'critical';
-    if (kind === 'needs_action') return 'attention';
-    if (kind === 'awaiting_reeval') return 'attention';
-    return 'info';
-  }
-  function compareEvents(a, b) {
-    const rank = {
-      escalated: 0,
-      needs_decision: 1,
-      needs_action: 2,
-      awaiting_reeval: 3,
-      resolved: 4,
-      watching: 5,
-    };
-    return rank[a.kind] - rank[b.kind] || a.domainDisplayName.localeCompare(b.domainDisplayName);
-  }
-
   // pure:packages/web/src/components/workspace/trajectory/invocation-evidence-ref.ts
   function invocationIdFromEvidenceRef(value) {
     const match = /^inv:([^:\s]+)$/.exec(value.trim());
@@ -1054,8 +598,6 @@
   }
 
   // pure:packages/web/src/components/workspace-home/format.ts
-
-  // pure:packages/web/src/pdl/useEvaluationBindings.ts
 
   // pure:packages/web/src/components/settings/service-ui-adapter.ts
 
@@ -1407,57 +949,6 @@
   }
 
   // owner-projections.ts
-  function ownerExplorationWorkspace(resource, owner) {
-    const saved = CS.evolutionReading.current[owner.program.programId] || {},
-      reading = saved.exploration || DEFAULT_EXPLORATION;
-    const catalog = resource.catalog,
-      node = resolveNode(catalog, reading.selectedNodeRef, saved.selectedVersionRef);
-    const experiments = node
-      ? (catalog?.experiments.filter((run) => refIdentity(run.nodeRef) === refIdentity(node.nodeRef)) || []).sort(
-          (a, b) => (isHistoricalStep(node) ? a.conditions.window.label.localeCompare(b.conditions.window.label) : 0),
-        )
-      : [];
-    const experiment =
-      !reading.selectedExperimentRef && isHistoricalStep(node)
-        ? experiments[0]
-        : selectExperiment(catalog, experiments, reading.selectedExperimentRef);
-    const detail = resource.review?.details.find(
-      (entry) => refIdentity(entry.experimentRef) === (experiment && refIdentity(experiment.experimentRef)),
-    );
-    const records = detail?.status === 'resolved' ? detail.records : [];
-    const compareExperiment = reading.comparisonExperimentRef
-      ? catalog?.experiments.find(
-          (run) => refIdentity(run.experimentRef) === refIdentity(reading.comparisonExperimentRef),
-        )
-      : void 0;
-    const compareDetail = compareExperiment
-      ? resource.review?.details.find(
-          (entry) => refIdentity(entry.experimentRef) === refIdentity(compareExperiment.experimentRef),
-        )
-      : void 0;
-    const comparison =
-      experiment && compareExperiment && compareDetail?.status === 'resolved'
-        ? compareExplorationRecords(
-            { experiment: compareExperiment, records: compareDetail.records },
-            { experiment, records },
-            reading.comparisonScope,
-            reading.comparisonScopeKey,
-          )
-        : void 0;
-    return {
-      resource,
-      reading,
-      catalog,
-      node,
-      experiments,
-      experiment,
-      detail,
-      compareExperiment,
-      compareDetail,
-      comparison,
-      publicationError: resource.publicationError,
-    };
-  }
   function projectTeam(raw = chatDataSnapshot.project.team) {
     const data = chatDataSnapshot.chat,
       ui = S.ws,
@@ -1480,7 +971,7 @@
         name: c ? c.nickname || c.displayName : id,
         handle: c ? c.mentionPatterns[0] : '',
         breed: c && c.breedDisplayName,
-        model: c && c.defaultModel,
+        model: c && projectMemberModelLabel(c.defaultModel),
       };
     };
     const row = (r) => ({
@@ -1820,21 +1311,25 @@
             today: read.stats?.todayCount,
             unread: read.stats?.unreadCount,
             week: read.stats?.weekCount,
-            items: read.articles.map((a) => ({
-              ...a,
-              id: a.id,
-              checked: !!ui.sigSel[a.id],
-              selected: !!ui.sigSel[a.id],
-              sourceName: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
-              starred: a.status === 'starred',
-              sum: a.summary,
-              st: a.status,
-              study: a.studyCount,
-              source: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
-              time: a.publishedAt,
-              year: new Date(a.publishedAt).getFullYear(),
-              state: a.status,
-            })),
+            items: read.articles.map((a) => {
+              const source =
+                String(read.sources.find((s) => s.id === a.source)?.name ?? '').trim() || String(a.source ?? '').trim();
+              return {
+                ...a,
+                id: a.id,
+                checked: !!ui.sigSel[a.id],
+                selected: !!ui.sigSel[a.id],
+                sourceName: source,
+                starred: a.status === 'starred',
+                sum: a.summary,
+                st: a.status,
+                study: a.studyCount,
+                source,
+                time: a.publishedAt,
+                year: new Date(a.publishedAt).getFullYear(),
+                state: a.status,
+              };
+            }),
           },
         },
       };
@@ -1844,80 +1339,16 @@
     };
   }
   globalThis.projectSignals = projectSignals;
-  function projectEvolution(raw = chatDataSnapshot.project.evolution) {
-    const { query, requests, explorationRequests } = raw;
-    const ui = S.ws;
-    const exact = raw.exact.id === ui.evoId ? raw.exact : { projection: null, loading: false, error: null };
-    const assets = raw.assets.programId === ui.evoId ? raw.assets : { loading: false, error: null };
-    const API_URL2 = api.file('/').slice(0, -1);
-    const projection = () =>
-      exact.projection?.program.programId === ui.evoId
-        ? exact.projection
-        : query.programs.find((p) => p.program.programId === ui.evoId) || null;
-    const workspace =
-      raw.exploration?.programId === ui.evoId && ownerExplorationWorkspace(raw.exploration, projection());
-    const rows = query.programs.map((p) => ({
-      id: p.program.programId,
-      title: p.program.displayName,
-      who: p.origin?.createdByCatId,
-      lead: p.origin?.createdByCatId ? { who: p.origin.createdByCatId, form: 'avatar', size: 'm' } : null,
-      stage: p.program.stage,
-      lifecycle: p.program.lifecycle,
-      origin: p.origin?.title,
-      act: 'wsSub',
-      args: { k: 'evolution', v: p.program.programId },
-    }));
-    const owner = projection();
-    const request = owner ? requests.records[progressRequestKey(owner)] : null;
-    const selected = assets.review?.status === 'resolved' ? assets.review.selected : void 0;
-    const title = (ref) => assets.catalog?.versions.find((v) => refIdentity(v.versionRef) === refIdentity(ref))?.title;
-    return {
-      evolutionOwner: owner,
-      evolutionExploration: owner && workspace ? explorationModel(owner, workspace) : null,
-      evolutionAssets: {
-        load: assets.error ? 'error' : assets.loading ? 'loading' : '',
-        catalog: assets.catalog,
-        error: assets.error,
-        selected,
-        selectedTitle: selected ? title(selected.versionRef) : void 0,
-        versions: owner
-          ? projectAssetVersions(owner, assets.catalog).map((v) => ({
-              ...v,
-              title: title(v.ref),
-            }))
-          : [],
-        diff: currentVersionDiff(selected, assets.catalog),
-      },
-      evolutionCanDecide: owner ? canDecideChange(owner, owner.lineage?.current) : false,
-      evolutionProgress: {
-        state: request?.receipt?.status || '',
-        error: owner
-          ? requests.errors[progressRequestKey(owner)] ||
-            Object.values(explorationRequests.records)
-              .filter((record) => record.context.programId === owner.program.programId)
-              .map((record) => explorationRequests.errors[record.clientMessageId])
-              .find(Boolean)
-          : null,
-      },
-      cafeWsEvo: {
-        load: ui.evoId
-          ? exact.error || assets.error
-            ? 'error'
-            : exact.loading || assets.loading
-              ? 'loading'
-              : ''
-          : query.error || query.rejected
-            ? 'error'
-            : query.loading
-              ? 'loading'
-              : '',
-        activeCount: rows.filter((p) => p.lifecycle !== 'terminal').length,
-        active: rows.filter((p) => p.lifecycle !== 'terminal'),
-        done: rows.filter((p) => p.lifecycle === 'terminal'),
-      },
-    };
+  function fillDays(rows, count, empty) {
+    const days = new Map(rows.map((row) => [row.date, row]));
+    const latest = [...days.keys()].sort().at(-1);
+    const end = latest ? Date.parse(latest + 'T00:00:00Z') : Date.now();
+    if (!Number.isFinite(end)) return rows.slice().sort((a, b) => a.date.localeCompare(b.date));
+    return Array.from({ length: count }, (_, index) => {
+      const date = new Date(end - (count - index - 1) * 86400000).toISOString().slice(0, 10);
+      return days.get(date) || empty(date);
+    });
   }
-  globalThis.projectEvolution = projectEvolution;
   function projectOps(raw = chatDataSnapshot.project.ops) {
     if (S.ws.opsView === 'memory') {
       const memory = projectMemoryExplore(chatDataSnapshot.project.memory.explore, { ...CS.m, view: 'status' });
@@ -1927,7 +1358,17 @@
       data = { ...chatDataSnapshot.chat, threads: sidebarSnapshot.threads },
       ui = S.ws,
       { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
-      key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, data.threadId, rtView, rtTab, rtPage]),
+      key = JSON.stringify([
+        opsView,
+        obsV,
+        toolCat,
+        toolType,
+        toolRange,
+        opsView === 'quota' ? data.threadId : '',
+        rtView,
+        rtTab,
+        rtPage,
+      ]),
       source = read.key === key ? read.value : undefined,
       common = { cur: opsView, sections: sections, load: read.key === key ? read.load : 'loading' };
     if (!source) return { cafeWsOps: common };
@@ -2111,15 +1552,17 @@
           },
         },
       };
-    if (source.quota && source.profiles && source.usage && source.tools && source.thread) {
+    if (source.quota && source.profiles && source.usage && source.tools) {
       const { quota, usage, tools, thread } = source,
         total = tools.summary.totalCalls,
         pct = (n) => Math.round((n / (total || 1)) * 100),
         max = Math.max(1, ...Object.values(tools.byCat).map((x) => x.native + x.mcp + x.skill)),
-        review = !!thread.routingPolicy?.scopes?.review?.avoidCats?.includes('opus'),
-        archive = !!thread.routingPolicy?.scopes?.architecture?.preferCats?.includes('opus');
-      ui.rpReview = review;
-      ui.rpArch = archive;
+        review = !!thread?.routingPolicy?.scopes?.review?.avoidCats?.includes('opus'),
+        archive = !!thread?.routingPolicy?.scopes?.architecture?.preferCats?.includes('opus');
+      if (thread) {
+        ui.rpReview = review;
+        ui.rpArch = archive;
+      }
       return {
         cafeWsOps: {
           ...common,
@@ -2137,6 +1580,7 @@
           quota: {
             readState: common.load,
             writing: raw.writing,
+            routingReady: !!thread,
             pools: source.profiles.map((profile) => ({
               id: profile.id,
               title: profile.displayName,
@@ -2156,20 +1600,17 @@
             review,
             archive,
             constrained: review || archive,
-            days: usage.daily
-              .slice()
-              .reverse()
-              .map((d) => ({
-                date: d.date,
-                invocations: d.total.invocations,
-                items: Object.entries(d.cats).map(([who, c]) => ({
-                  who,
-                  currentModel: data.cats.find((cat) => cat.id === who)?.defaultModel,
-                  input: c.inputTokens,
-                  output: c.outputTokens,
-                  count: c.participations,
-                })),
+            days: fillDays(usage.daily, 7, (date) => ({ date, total: { invocations: 0 }, cats: {} })).map((d) => ({
+              date: d.date,
+              invocations: d.total.invocations,
+              items: Object.entries(d.cats).map(([who, c]) => ({
+                who,
+                currentModel: data.cats.find((cat) => cat.id === who)?.defaultModel,
+                input: c.inputTokens,
+                output: c.outputTokens,
+                count: c.participations,
               })),
+            })),
             cats: data.cats.map((c) => member(c.id)),
             hasToolcat: !!toolCat,
             hasTooltype: !!toolType,
@@ -2186,7 +1627,9 @@
               mcpShare: pct(tools.summary.byCategory.mcp),
               skillShare: pct(tools.summary.byCategory.skill),
             },
-            bars: tools.daily.map((d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp })),
+            bars: fillDays(tools.daily, Number(toolRange) || 7, (date) => ({ date, native: 0, mcp: 0, skill: 0 })).map(
+              (d) => ({ ...d, value: d.native + d.mcp + d.skill, part: d.mcp }),
+            ),
             tools: tools.topTools.map((t, i, list) => ({
               ...t,
               rank: list.slice(0, i + 1).filter((p) => p.category === t.category).length,
@@ -2257,141 +1700,6 @@
     return { cafeWsOps: common };
   }
   globalThis.projectOps = projectOps;
-  function projectEvaluation(raw = chatDataSnapshot.project.evaluation) {
-    const source = raw.value,
-      ui = S.ws,
-      data = chatDataSnapshot.chat;
-    if (!source) return { eval: { load: raw.load } };
-    const member = (id) => {
-        const c = data.cats.find((c) => c.id === id),
-          r = source.cats.find((c) => c.catId === id);
-        return { id, name: c ? c.nickname || c.displayName : id, handle: r?.handle ?? c?.mentionPatterns[0] };
-      },
-      events = deriveEvalWorkspaceEvents(source.summary),
-      active = events.filter((e) => e.kind !== 'watching' && e.kind !== 'resolved'),
-      settled = events.filter((e) => e.kind === 'watching' || e.kind === 'resolved'),
-      path = (p) =>
-        p.startsWith('/') ? p : source.summary.repoProjectPath ? source.summary.repoProjectPath + '/' + p : undefined,
-      event = (e) => ({
-        key: e.id,
-        severity: e.severity,
-        title: e.title,
-        domain: e.domainDisplayName,
-        verdict: e.verdict,
-        stale: e.stale,
-        owner: e.lifecycle.targetOwnerCatId,
-        kind: e.kind,
-        actions: { thread: e.systemThreadId },
-        summary: e.summary,
-        gloss: e.metricGlossary,
-        action: e.action,
-        nextCheck: e.nextCheck,
-        nextAt: e.nextEvalAt,
-        escalation: e.lifecycle.escalation,
-        closure: e.lifecycle.closureStatus,
-        ownerStatus: e.lifecycle.ownerResponseStatus,
-        reeval: e.lifecycle.reevalStatus,
-        taskId: e.lifecycle.taskId,
-        trace: e.lifecycle.actionRefs
-          ?.filter((r) => r.availability === 'available')
-          .map((r) => invocationIdFromEvidenceRef(r.value))
-          .find(Boolean),
-        files: {
-          verdict: path(e.source.verdictPath),
-          snapshot: path(e.source.bundleDir + '/snapshot.json'),
-          attribution: path(e.source.bundleDir + '/attribution.json'),
-        },
-      }),
-      overdue = (b) => b.issue.resolution === 'open' && b.issue.ageMs >= 72 * 36e5,
-      page = ui.pawSource?.page,
-      sourceError = page && (page.error || page.unavailableReason),
-      all = page ? (sourceError ? [] : page.bundles) : source.paw.bundles,
-      bundles = all.filter(
-        (b) =>
-          ui.pawF === 'all' ||
-          (ui.pawF === 'disposed'
-            ? b.issue.resolution === 'resolved'
-            : ui.pawF === 'overdue'
-              ? overdue(b)
-              : b.issue.resolution === 'open'),
-      ),
-      primary = CS.evalDuty.current.primary ?? source.duty?.primaryCatId,
-      backup = CS.evalDuty.current.backup ?? source.duty?.backupCatId;
-    return {
-      eval: {
-        load: raw.load,
-        view: ui.evalView,
-        counts: { act: active.length, settled: settled.length, stale: source.summary.counts.stale },
-        ledger:
-          ui.evalView === 'overview'
-            ? {
-                cats: source.cats.map((c) => member(c.catId)),
-                domainCount: source.summary.domains.length,
-                duty: { primary: member(primary), backup: member(backup), hasPrimary: !!primary, hasBackup: !!backup },
-                domains: source.summary.domains.map((d) => ({
-                  key: d.domainId,
-                  id: d.domainId,
-                  name: d.displayName,
-                  frequency: d.frequency,
-                  automaticStatus: d.automaticStatus,
-                  next: d.nextCronFireAt,
-                  hasNext: !!d.nextCronFireAt,
-                  cat: d.evalCatId,
-                  catName: member(d.evalCatId).name,
-                  catHandle: member(d.evalCatId).handle,
-                  selId: 'op-dom-' + d.domainId,
-                  verdict: d.latestVerdict,
-                  stale: events.some((e) => e.domainId === d.domainId && e.stale),
-                  enabled: d.enabled,
-                  metrics: d.metricGlossary,
-                })),
-              }
-            : null,
-        paw: {
-          source: ui.pawSource?.messageId,
-          error: sourceError || '',
-          filter: ui.pawF,
-          counts: {
-            active: all.filter((b) => b.issue.resolution === 'open').length,
-            all: page ? all.length : source.paw.bundleCounts.total,
-            overdue: all.filter(overdue).length,
-            disposed: all.filter((b) => b.issue.resolution === 'resolved').length,
-          },
-          items: bundles.map((b) => ({
-            key: b.bundleKey,
-            resolution: b.issue.resolution,
-            overdue: overdue(b),
-            previews: b.members.map((m) => ({
-              available: m.source.availability === 'available',
-              text: m.source.availability === 'available' ? m.source.preview : m.source.reason,
-            })),
-            continuation: b.issue.continuation.kind,
-            validExit: b.responsibility.validExit,
-            responsibility: b.responsibility.state,
-            count: b.rawSignalCount,
-            basis: b.basis,
-            actions: { thread: b.sourceThreadId },
-            reportCount: b.rawSignalCount,
-            basisLine: b.basis,
-            reports: b.members.map((m) => ({
-              cat: m.disposition.sourceCatId,
-              at: m.sourceOccurredAt,
-              msg: m.disposition.sourceMessageId,
-              age: m.issue.ageMs / 1000,
-              validExit: b.responsibility.validExit,
-            })),
-          })),
-        },
-        act: active.map(event),
-        actCount: active.length,
-        settled: settled.map(event),
-        settledCount: settled.length,
-        settledResolved: settled.some((e) => e.kind === 'resolved'),
-        settledWatching: !!settled.length && !settled.some((e) => e.kind === 'resolved'),
-      },
-    };
-  }
-  globalThis.projectEvaluation = projectEvaluation;
   function projectVoice(raw = chatDataSnapshot.project.voice) {
     const { session, settings, services, serviceLogs, capture, saved, call, transcript, share, error } = raw;
     const vad = { vadState: raw.vadState };
@@ -2588,8 +1896,7 @@
   globalThis.memorySelectionMatches = memorySelectionMatches;
   function projectMemory(raw = chatDataSnapshot.project.memory, browsing = false, selected) {
     const m = CS.m,
-      // 会议 has no reader yet (the theme shows it as not connected): it reads as an empty category, not a failure.
-      cat = !browsing && raw.detail ? raw.detail.family : m.cat,
+      cat = !browsing && raw.detail ? raw.detail.family : Object.hasOwn(raw.reads, m.cat) ? m.cat : 'person',
       read = raw.reads[cat] ?? {},
       page = read.data,
       entries = page?.entries ?? page?.events ?? [],
@@ -2753,15 +2060,19 @@
     );
     const browse = {
       cat: cat,
+      tasteUnpublished: cat === 'taste' && page?.publicationStatus === 'not_published' && entries.length === 0,
       skyExpanded: m.skyExpanded !== false,
       sort: m.sort,
       load:
-        selected && !matches ? (raw.error ? 'error' : 'loading') : read.loading ? 'loading' : read.error ? 'error' : '',
-      cats: Object.keys(paths).map((v) => ({
-        v,
-        active: cat === v,
-        count: (raw.reads[v]?.data?.entries ?? raw.reads[v]?.data?.events ?? []).length,
-      })),
+        selected && !matches ? (raw.error ? 'error' : 'loading') : read.error ? 'error' : read.loading ? 'loading' : '',
+      cats: Object.keys(paths).map((v) => {
+        const part = raw.reads[v];
+        return {
+          v,
+          active: cat === v,
+          count: part?.error || part?.loading ? undefined : (part?.data?.entries ?? part?.data?.events ?? []).length,
+        };
+      }),
       items: (selected && !matches ? [] : entries)
         .filter((r) => !m.q || JSON.stringify(r).toLowerCase().includes(m.q.toLowerCase()))
         .sort((a, b) =>
@@ -2849,6 +2160,16 @@
       collections = catalog.data?.collections ?? [],
       pending = feed.data?.pending ?? [],
       events = recall.events;
+    const healthUnavailable = !!(healthReport.error || index.error || maintenance.error);
+    const maintenanceCounts = (report) => {
+      const checks = Object.fromEntries((maintenance.data?.checks ?? []).map(({ key, count }) => [key, count]));
+      return {
+        contradictions: checks.contradictions ?? report?.contradictions.unresolved ?? 0,
+        stale: checks.overdue ?? report?.staleReview.overdue ?? 0,
+        unverified: checks.unverified ?? report?.unverified ?? 0,
+        staleAnchors: report?.staleAnchors?.count ?? checks.stale ?? 0,
+      };
+    };
     const failed =
       (ui.view === 'recall' && (recall.error || recall.moreError || ledger.error || axes.error)) ||
       (ui.view === 'library' && (rebuildError || [catalog, feed, index, maintenance].some((r) => r.error))) ||
@@ -2856,15 +2177,19 @@
         (rebuildError || [index, maintenance, flags, services, healthReport, toolUsage].some((r) => r.error))) ||
       (ui.view === 'graph' && graphError);
     const result = {
-      load: failed
-        ? 'error'
-        : (ui.view === 'library' && [catalog, feed, index, maintenance].some((r) => r.loading)) ||
-            (ui.view === 'status' &&
-              [index, maintenance, curation, flags, services, healthReport, toolUsage].some((r) => r.loading)) ||
-            (ui.view === 'recall' && (recall.loading || ledger.loading || axes.loading)) ||
-            (ui.view === 'graph' && graphLoading)
-          ? 'loading'
-          : '',
+      // Keep the health section and its scoped retry visible when an owner read fails.
+      load:
+        ui.view === 'status' && healthUnavailable
+          ? ''
+          : failed
+            ? 'error'
+            : (ui.view === 'library' && [catalog, feed, index, maintenance].some((r) => r.loading)) ||
+                (ui.view === 'status' &&
+                  [index, maintenance, curation, flags, services, healthReport, toolUsage].some((r) => r.loading)) ||
+                (ui.view === 'recall' && (recall.loading || ledger.loading || axes.loading)) ||
+                (ui.view === 'graph' && graphLoading)
+              ? 'loading'
+              : '',
       memoryCollections: collections,
       memoryServices: services.data?.services.filter((s) => s.features.includes('memory-semantic-search')) ?? [],
       memoryLibraryForm: {
@@ -2997,7 +2322,7 @@
         candidateCount: pending.length,
         collectionCount: collections.length,
         evidence: index.data ?? {},
-        maintenance: maintenance.data?.health ?? maintenance.data ?? {},
+        maintenance: maintenanceCounts(),
         error: libraryError,
         cands: pending.map((c) => {
           const id =
@@ -3125,10 +2450,34 @@
       if (projectionNeeded) projectionNeeded.add('envConfig');
       const stats = index.data?.healthy ? parseIndexStatus(index.data) : null,
         report = healthReport.data,
-        health = maintenance.data?.health ?? maintenance.data,
-        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0);
+        health = maintenanceCounts(report),
+        hasHealthCounts = !!(maintenance.data?.checks?.length || report || maintenance.data?.health),
+        searchQuality = report?.searchQuality,
+        contentSearches = searchQuality
+          ? searchQuality.observedSearches - searchQuality.identifierProbeZeroHitCount
+          : 0,
+        drift = report?.replayDrift,
+        recallStats = toolUsage.data?.recallEventStats,
+        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0),
+        unavailable = '—';
+      const percent = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
+      const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : unavailable);
       result.status = {
         healthReport: report,
+        healthUnavailable,
+        counts: {
+          backend: index.data?.backend ?? '—',
+          documents: countText(index.data?.docs_count),
+          threads: countText(index.data?.threads_count),
+          passages: countText(index.data?.passages_count),
+          vectors: countText(index.data?.vectors_count),
+          relations: countText(index.data?.edges_count),
+          contradictions: countText(hasHealthCounts ? health.contradictions : undefined),
+          stale: countText(hasHealthCounts ? health.stale : undefined),
+          unverified: countText(hasHealthCounts ? health.unverified : undefined),
+        },
+        readyRate: contentSearches > 0,
+        readyUsage: recallStats != null,
         toolUsage: toolUsage.data,
         rebuild: rebuild,
         curation: {
@@ -3167,19 +2516,23 @@
         passages: stats?.passageVectorsCount,
         vectors: stats?.vectorsCount,
         evidence: index.data,
+        totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
         distribution: collections
           .filter((c) => c.status !== 'archived')
           .map((c) => ({ type: c.kind, pct: total ? ((c.docCount ?? 0) / total) * 100 : 0 })),
-        staleAnchors: report?.staleAnchors?.count,
+        staleAnchors: health.staleAnchors,
         collectionCount: collections.length,
         archivedCount: collections.filter((c) => c.status === 'archived').length,
-        hitRate: health?.searchHitRate,
-        windowDays: health?.windowDays,
-        replayDrift: report?.replayDrift,
-        searches: health?.searches,
-        reflections: health?.reflections,
+        hitRate:
+          contentSearches > 0 ? percent((contentSearches - searchQuality.zeroHitCount) / contentSearches) : unavailable,
+        // recall.tool_usage counts recall events over a rolling 24 hours.
+        windowDays: recallStats ? 1 : null,
+        recallCount: recallStats?.total.toLocaleString() ?? unavailable,
+        replayDrift: drift?.available && drift.avgSimilarity != null ? percent(drift.avgSimilarity) : unavailable,
+        searches: searchQuality?.totalSearches.toLocaleString() ?? unavailable,
+        reflections: unavailable,
         flags: flags.data
           ? [
               {

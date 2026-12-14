@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ContentTextProposal } from '@cat-cafe/shared';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
-import type { ContentSettlementReceiptV1 } from '../../video-studio/content-owner/types.js';
+import type { ContentSettlementReceiptV1 } from '../../content-owner/types.js';
 import { CollectiveModificationJournal } from './journal/collective-journal.js';
 import { ContentModificationJournalError } from './journal-errors.js';
 

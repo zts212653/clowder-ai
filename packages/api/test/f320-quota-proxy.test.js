@@ -6,10 +6,12 @@ import Fastify from 'fastify';
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
 import { registerCodexQuotaRoutes } from '../dist/routes/accounts-codex-quota.js';
 import { fetchCodexQuota } from '../dist/routes/codex-quota-fetch.js';
-import { refreshOfficialQuotaViaOAuth } from '../dist/routes/quota.js';
+import { quotaRoutes } from '../dist/routes/quota.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 import { quotaProxyFixture } from './helpers/quota-proxy-fixture.js';
 
-test('default account quota route uses configured HTTPS proxy and keeps each account bearer', async () => {
+test('bundled Codex account quota uses configured HTTPS proxy and keeps each account bearer', async (t) => {
+  const { runtime, setEnabled } = await setupBundledOfficialAgentRuntime(t, ['official.agent-codex']);
   const saved = { ...process.env };
   const f = await quotaProxyFixture();
   const app = Fastify();
@@ -33,7 +35,8 @@ test('default account quota route uses configured HTTPS proxy and keeps each acc
     );
     writeCatalogAccount(f.root, ref, { clientId: 'openai', authType: 'oauth', envVars: { CODEX_HOME: home } });
   }
-  registerCodexQuotaRoutes(app);
+  registerCodexQuotaRoutes(app, undefined, undefined, runtime.agentAdaptersV2);
+  await app.register(quotaRoutes, { codexQuotaAccess: () => runtime.agentAdaptersV2 });
   try {
     for (const ref of ['codex-a', 'codex-b']) {
       const r = await app.inject({
@@ -70,17 +73,40 @@ test('default account quota route uses configured HTTPS proxy and keeps each acc
 
     f.state.status = 200;
     f.state.body = JSON.stringify({ rate_limit: { primary_window: { used_percent: 31 } } });
-    const aggregate = await refreshOfficialQuotaViaOAuth({
-      claudeCredentials: null,
-      codexCredentials: {
+    process.env.QUOTA_OFFICIAL_REFRESH_ENABLED = '1';
+    process.env.CODEX_HOME = join(f.root, 'codex-a');
+    const explicit = join(f.root, 'selected-aggregate-auth.json');
+    process.env.CODEX_CREDENTIALS_PATH = explicit;
+    writeFileSync(
+      explicit,
+      JSON.stringify({
         accessToken: 'fixture-aggregate',
         refreshToken: 'never-use',
         accountId: 'workspace-aggregate',
-      },
-    });
-    assert.equal(aggregate.codex.items, 1, JSON.stringify(aggregate));
+      }),
+    );
+    const refresh = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/quota/refresh/official',
+        payload: { providers: ['codex'] },
+      });
+    const aggregate = await refresh();
+    assert.equal(aggregate.statusCode, 200, aggregate.body);
+    assert.equal(aggregate.json().codexItems, 1);
     assert.equal(f.requests.at(-1).headers.authorization, 'Bearer fixture-aggregate');
     assert.equal(f.requests.at(-1).headers['chatgpt-account-id'], 'workspace-aggregate');
+
+    const prior = f.requests.length;
+    process.env.CODEX_CREDENTIALS_PATH = join(f.root, 'does-not-exist');
+    assert.equal((await refresh()).statusCode, 400, 'explicit missing credentials must never use the native home');
+    assert.equal(f.requests.length, prior);
+    process.env.CODEX_CREDENTIALS_PATH = explicit;
+    await setEnabled('official.agent-codex', false);
+    const disabled = await refresh();
+    assert.equal(disabled.statusCode, 502);
+    assert.match(disabled.json().error, /codex_quota_adapter_unavailable/);
+    assert.equal(f.requests.length, prior, 'disabled official Worker cannot trigger a legacy HTTP read');
   } finally {
     await app.close();
     await f.close();

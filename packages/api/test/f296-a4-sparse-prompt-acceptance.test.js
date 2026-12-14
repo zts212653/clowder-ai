@@ -69,27 +69,6 @@ function mockThreadStore() {
   };
 }
 
-function mockEvidenceStore() {
-  return {
-    search: async () => [
-      {
-        anchor: 'F091',
-        kind: 'feature',
-        status: 'active',
-        title: CANDIDATE_TITLE,
-        summary: CANDIDATE_SNIPPET,
-        sourcePath: 'docs/features/F091.md',
-        keywords: [],
-      },
-    ],
-    upsert: async () => {},
-    deleteByAnchor: async () => {},
-    getByAnchor: async () => null,
-    health: async () => true,
-    initialize: async () => {},
-  };
-}
-
 /** Fake provider that records exactly what it was asked to run on. */
 function createCapturingService(catId, captured, capability = CODEX_EXEC) {
   return {
@@ -191,7 +170,6 @@ function createRouteDeps(catIds, captured, capability = CODEX_EXEC, messageCount
     },
     messageStore,
     deliveryCursorStore: new DeliveryCursorStore(),
-    evidenceStore: mockEvidenceStore(),
   };
 }
 
@@ -381,46 +359,50 @@ describe('F296 AC-A4: sparse output is accepted at every entry point', () => {
     });
   }
 
-  test('SessionBootstrap: bootstrap text is sparse', async () => {
+  test('SessionBootstrap: an epoch-owned cold opening is sparse', async (t) => {
     const sessions = [
       { id: 'sess-0', catId: 'opus', threadId: 'thread-a4', status: 'sealed', seq: 0 },
       { id: 'sess-1', catId: 'opus', threadId: 'thread-a4', status: 'active', seq: 1 },
     ];
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = async () => ({
-      ok: true,
-      json: async () => ({
-        results: [
-          {
-            title: CANDIDATE_TITLE,
-            anchor: 'F091',
-            sourcePath: 'docs/features/F091.md',
-            snippet: CANDIDATE_SNIPPET,
-            sourceType: 'feature',
-          },
-        ],
-      }),
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+      throw new Error('Unexpected eager recall during bootstrap');
     });
-    try {
-      const result = await buildSessionBootstrap(
-        {
-          sessionChainStore: {
-            getActive: (catId, threadId) =>
-              sessions.find((s) => s.catId === catId && s.threadId === threadId && s.status === 'active') ?? null,
-            getChain: (catId, threadId) => sessions.filter((s) => s.catId === catId && s.threadId === threadId),
-          },
-          transcriptReader: { readDigest: async () => null },
-          threadStore: mockThreadStore(),
+    const readDigest = t.mock.fn(async () => null);
+    const threadStore = mockThreadStore();
+    const readThreadMemory = t.mock.method(threadStore, 'getThreadMemory');
+    const result = await buildSessionBootstrap(
+      {
+        sessionChainStore: {
+          getActive: (catId, threadId) =>
+            sessions.find((s) => s.catId === catId && s.threadId === threadId && s.status === 'active') ?? null,
+          getChain: (catId, threadId) => sessions.filter((s) => s.catId === catId && s.threadId === threadId),
         },
-        'opus',
-        'thread-a4',
-      );
-      assert.ok(result, 'bootstrap is produced');
-      assertPhaseASparse(result.text, 'SessionBootstrap');
-      assert.match(result.text, /pointer only/, 'bootstrap keeps a content-free retrieval pointer');
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+        transcriptReader: { readDigest },
+        threadStore,
+        contextProjection: {
+          coordinate: {
+            providerCarrier: { provider: 'codex', carrier: 'exec_json' },
+            invocationOrigin: 'interactive',
+            routeTopology: 'serial',
+          },
+          contextEpoch: 1,
+          contextMode: 'cold',
+          transition: 'scope_first_seen',
+          reason: 'no_prior_session',
+        },
+      },
+      'opus',
+      'thread-a4',
+    );
+    assert.ok(result, 'bootstrap is produced');
+    assertPhaseASparse(result.text, 'SessionBootstrap');
+    assert.match(result.text, /^\[Session Recall Pointer\]\n/);
+    assert.match(result.text, /cat_cafe_search_evidence.*cat_cafe_read_session_events/);
+    assert.doesNotMatch(result.text, /\[Thread Memory|Previous Session Summary/);
+    assert.deepEqual(result.presentationCounts, { T0: 0, T1: 0, T2: 1, invalid: 0 });
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal(readDigest.mock.callCount(), 0);
+    assert.equal(readThreadMemory.mock.callCount(), 0);
   });
 
   test('briefing card: the human-facing card is sparse in the same way', () => {

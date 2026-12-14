@@ -24,7 +24,7 @@ import {
 import { desktopWindowManifest, windowHtml } from '../f317-window.fixture.js';
 import { approval } from '../growing/unified-attention-fixtures.js';
 import { staticEditorFixture } from '../plugin-static-editor.fixture.js';
-import { COMPANION_DEFAULTS } from './companion-configuration-fixture.js';
+import { COMPANION_DEFAULTS, fixtureSupportsLiveCarrier } from './companion-configuration-fixture.js';
 
 export async function modernCompanionInstallFixture(
   t: TestContext,
@@ -139,6 +139,7 @@ export async function modernCompanionInstallFixture(
     createCompanionBridge: (context) => {
       bridgeContract = context.companionContract;
       return new CompanionHostBridge({
+        supportsLiveCarrier: fixtureSupportsLiveCarrier,
         ...context,
         app,
         ownerUserId: owner,

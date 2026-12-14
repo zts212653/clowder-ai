@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -153,7 +154,21 @@ export function readCodexLaunchProjection(
   cwd: string,
   args: readonly string[] = [],
   options: { nativeHome?: string } = {},
-): { config: Record<string, unknown>; layers: CodexLaunchConfigLayer[]; requirements: Record<string, unknown> } {
+): {
+  config: Record<string, unknown>;
+  layers: CodexLaunchConfigLayer[];
+  requirements: Record<string, unknown>;
+  hasConfiguredMcp: boolean;
+  nativeMcpDefinitionDigest: string;
+  nativeMcpServerNames: readonly string[];
+  nativeMcpDefinitions: readonly {
+    name: string;
+    digest: string;
+    commandAndArgsOnly: boolean;
+    verifiedDesktopNodeRepl?: boolean;
+  }[];
+  shellEnvironmentExclusions: readonly string[];
+} {
   const nativeHome = options.nativeHome ?? process.env.HOME ?? homedir();
   let nativeProfile: string | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -186,7 +201,16 @@ export function readCodexLaunchProjection(
   );
   const legacyProfile = typeof selection.profile === 'string' ? selection.profile : undefined;
   const layers: CodexLaunchConfigLayer[] = [];
+  let hasConfiguredMcp = false;
+  let nativeMcpConfig: Record<string, unknown> = {};
+  let shellEnvironmentExclusions: string[] = [];
   const add = (kind: CodexLaunchConfigLayer['kind'], source: string, baseDir: string, raw: Record<string, unknown>) => {
+    const mcp = codexConfigRecord(raw.mcp_servers);
+    hasConfiguredMcp ||= Object.keys(mcp).length > 0;
+    nativeMcpConfig = merge(nativeMcpConfig, mcp);
+    const exclude = codexConfigRecord(raw.shell_environment_policy).exclude;
+    if (Array.isArray(exclude) && exclude.every((name) => typeof name === 'string'))
+      shellEnvironmentExclusions = exclude;
     const selected = codexSensitiveProjection(raw);
     layers.push({ kind, source, baseDir, config: normalizeSqliteLayer(selected, baseDir, nativeHome) });
   };
@@ -222,9 +246,9 @@ export function readCodexLaunchProjection(
   for (const baseDir of codexProjectConfigDirectories(cwd, selection)) {
     if (resolve(baseDir) === resolve(home)) continue;
     const source = join(baseDir, 'config.toml');
-    const projected = codexSensitiveProjection(readConfig(source));
-    for (const key of denied) delete projected[key];
-    add('project', source, baseDir, projected);
+    const project = readConfig(source);
+    for (const key of denied) delete project[key];
+    add('project', source, baseDir, project);
   }
   if (legacyProfile)
     add(
@@ -243,6 +267,7 @@ export function readCodexLaunchProjection(
       codexConfigRecord(codexConfigRecord(managed.profiles)[legacyProfile]),
     );
   const rawRequirements = readConfig(requirementsPath);
+  const effectiveNativeMcp = merge(nativeMcpConfig, codexConfigRecord(rawRequirements.mcp_servers));
   const requirements = normalizeSqliteLayer(
     codexSensitiveProjection(rawRequirements),
     dirname(requirementsPath),
@@ -257,7 +282,52 @@ export function readCodexLaunchProjection(
     baseDir: dirname(requirementsPath),
     config: requirements,
   });
-  return { config, layers, requirements };
+  return {
+    config,
+    layers,
+    requirements,
+    hasConfiguredMcp: hasConfiguredMcp || Object.keys(codexConfigRecord(rawRequirements.mcp_servers)).length > 0,
+    nativeMcpDefinitionDigest: createHash('sha256').update(JSON.stringify(effectiveNativeMcp)).digest('hex'),
+    nativeMcpServerNames: Object.keys(effectiveNativeMcp),
+    nativeMcpDefinitions: Object.entries(effectiveNativeMcp).map(([name, value]) => {
+      const server = codexConfigRecord(value);
+      const argsList = Array.isArray(server.args) ? server.args : undefined;
+      const command = typeof server.command === 'string' ? server.command : '';
+      const serverEnv =
+        typeof server.env === 'object' && server.env !== null && !Array.isArray(server.env)
+          ? (server.env as Record<string, unknown>)
+          : undefined;
+      const allowedNodeReplKeys = new Set([
+        'command',
+        'args',
+        'env',
+        'env_vars',
+        'startup_timeout_sec',
+        'tool_timeout_sec',
+        'enabled',
+      ]);
+      const verifiedDesktopNodeRepl =
+        name === 'node_repl' &&
+        /^[A-Z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[A-Za-z0-9._-]+\\app\\resources\\cua_node\\bin\\node_repl\.exe$/i.test(
+          command,
+        ) &&
+        Boolean(argsList && argsList.length === 0) &&
+        Object.keys(server).every((key) => allowedNodeReplKeys.has(key)) &&
+        (server.env === undefined ||
+          (Boolean(serverEnv) && Object.values(serverEnv!).every((val) => typeof val === 'string')));
+      return {
+        name,
+        digest: createHash('sha256').update(JSON.stringify(value)).digest('hex'),
+        commandAndArgsOnly:
+          typeof server.command === 'string' &&
+          Array.isArray(argsList) &&
+          argsList.every((arg) => typeof arg === 'string') &&
+          Object.keys(server).every((key) => key === 'command' || key === 'args'),
+        ...(verifiedDesktopNodeRepl ? { verifiedDesktopNodeRepl: true } : {}),
+      };
+    }),
+    shellEnvironmentExclusions,
+  };
 }
 export function readCodexLaunchConfig(
   home: string,

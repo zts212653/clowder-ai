@@ -47,7 +47,7 @@ test(
       await page.screenshot({ path: join(process.env.F317_PLATFORM_EVIDENCE_DIR, name), fullPage: true });
     };
     try {
-      await page.goto(`${preview.url}/settings?s=accounts&shell=v2`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${preview.url}/settings?s=accounts`, { waitUntil: 'domcontentloaded' });
       const native = page.locator('[data-account-id="codex"]');
       await native.getByText('正在用', { exact: true }).waitFor();
       await page.getByRole('button', { name: '+ 添加账号', exact: true }).click();

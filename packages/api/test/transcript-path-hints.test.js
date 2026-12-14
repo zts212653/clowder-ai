@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const { readActiveTranscriptMeta, buildTranscriptPathHints, appendTranscriptPathHints } = await import(
-  '../dist/domains/cats/services/agents/providers/transcript-path-hints.js'
+  '../dist/domains/cats/services/agents/invocation/native-session/transcript-path-hints.js'
 );
 
 test('readActiveTranscriptMeta returns null when no meta.json', () => {

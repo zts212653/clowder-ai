@@ -1,4 +1,5 @@
 import { type MessageSearchAnswerBinding, messageSearchAnswerBindingSchema, type RichBlock } from '@cat-cafe/shared';
+import type { PluginRichAttachmentBinding } from './message-content/message-rich-attachment.js';
 import type { StoredMessage } from './ports/MessageStore.js';
 
 export interface MessageSearchAnswerAttachment {
@@ -40,6 +41,20 @@ export function matchesMessageSearchAnswer(message: StoredMessage, binding: Mess
     )
   );
 }
+/** Project a previously persisted answer binding onto the current read-only attachment contract. */
+export function legacyMessageSearchAnswerAttachment(message: StoredMessage): PluginRichAttachmentBinding | undefined {
+  const parsed = messageSearchAnswerBindingSchema.safeParse(message.extra?.messageSearchAnswer);
+  if (!parsed.success || !matchesMessageSearchAnswer(message, parsed.data)) return undefined;
+  const { blockId, publicationRef, responseDigest, forwardedFromMessageId } = parsed.data;
+  return {
+    pluginId: 'official.memory',
+    blockId,
+    reference: publicationRef,
+    referenceRevision: responseDigest,
+    ...(forwardedFromMessageId && { sourceMessageId: forwardedFromMessageId }),
+  };
+}
+
 /** Ordinary extra/rich writers preserve this existing Host-owned ref, never mint it. */
 export function preserveMessageSearchAnswerBlock(
   extra: StoredMessage['extra'],
@@ -75,6 +90,7 @@ export function attachMessageSearchAnswerExtra(
     message.from.catId !== input.catId
   )
     return null;
+  if (message.extra?.richAttachments?.some((entry) => entry.blockId === parsed.data.blockId)) return null;
   if (message.extra?.messageSearchAnswer && !sameAnswerBinding(message.extra.messageSearchAnswer, parsed.data))
     return null;
   return {
@@ -101,6 +117,7 @@ local extraRaw=redis.call('HGET',KEYS[1],'extra')
 local extra={}
 if extraRaw and extraRaw ~= '' then extra=cjson.decode(extraRaw) end
 local binding=cjson.decode(ARGV[4])
+for _,entry in ipairs(extra.richAttachments or {}) do if entry.blockId == binding.blockId then return 0 end end
 local current=extra.messageSearchAnswer
 if current and (current.publicationRef ~= binding.publicationRef or current.blockId ~= binding.blockId or current.responseDigest ~= binding.responseDigest or current.forwardedFromMessageId ~= binding.forwardedFromMessageId) then return 0 end
 local blocks={}

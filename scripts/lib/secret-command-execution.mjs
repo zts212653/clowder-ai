@@ -18,7 +18,12 @@ async function notify(notice) {
 
 /** Buffer bounded output so a credential cannot be streamed past the redactor. */
 export async function executeSecretSafeCommand(command, args, env, credentials = []) {
-  const result = spawnSync(command, args, { env, stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync(command, args, {
+    env,
+    stdio: ['inherit', 'pipe', 'pipe'],
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   const safe = await protectSecretToolResult(
     {
       content: [

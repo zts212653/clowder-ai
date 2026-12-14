@@ -3,12 +3,19 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { createRedisClient } from '@cat-cafe/shared/utils';
+import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import { getRoster } from '../dist/config/cat-config-loader.js';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { RedisQueueLedgerStore } from '../dist/domains/cats/services/agents/invocation/queue-ledger/RedisQueueLedgerStore.js';
+import { MESSAGE_ADMISSION_PENDING } from '../dist/domains/cats/services/stores/message-admission.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
+import {
+  createMessageAdmissionDelivery,
+  createMessageAdmissionJournal,
+} from '../dist/domains/plugin/declared/lifecycle/message-admission-delivery.js';
 import { messagesRoutes } from '../dist/routes/messages.js';
 import { ownedRedisFixture } from './helpers/owned-redis-fixture.js';
 import { assertRedisIsolationOrThrow } from './helpers/redis-test-helpers.js';
@@ -26,6 +33,83 @@ async function fixture(t) {
   const ledger = new RedisQueueLedgerStore(redis);
   return { ...successorFixture(t, {}, ledger), redis };
 }
+
+test('Redis message acknowledgement durably records a coordinate before the consumer starts', async (t) => {
+  const h = await fixture(t);
+  const messages = new RedisMessageStore(h.redis, { ttlSeconds: 0 });
+  const request = {
+    method: 'POST',
+    url: '/api/messages',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: {
+      threadId: h.threadId,
+      content: '@opus-5 星星罐子',
+      confirmedTargetCats: ['opus-5'],
+      idempotencyKey: randomUUID(),
+    },
+  };
+  let messageId;
+  for (const attempt of ['first', 'replay']) {
+    const queue = new InvocationQueue(new RedisQueueLedgerStore(h.redis), {
+      resolveTargets: (...args) => h.router.resolveSendTargets(...args),
+      resolvePreResolvedTargets: (...args) => h.router.resolveAdmissionTargets(...args),
+    });
+    const app = Fastify();
+    try {
+      await app.register(messagesRoutes, {
+        registry: new InvocationRegistry(),
+        router: h.router,
+        messageStore: messages,
+        threadStore: h.threads,
+        invocationQueue: queue,
+        inputAdmissions: { active: () => true, committed() {} },
+        socketManager: { broadcastAgentMessage() {}, broadcastToRoom() {}, emitToUser() {} },
+      });
+      const response = await app.inject(request);
+      assert.equal(response.statusCode, 202, `${attempt}: ${response.body}`);
+      messageId ??= response.json().userMessageId;
+      assert.equal(response.json().userMessageId, messageId);
+      const pending = await h.redis.zrange(MESSAGE_ADMISSION_PENDING, 0, -1);
+      assert.equal(pending.length, 1);
+      assert.deepEqual(JSON.parse(pending[0]), {
+        ownerUserId: 'owner',
+        threadId: h.threadId,
+        messageId,
+        catId: 'opus-5',
+        timestamp: (await messages.getById(messageId)).timestamp,
+      });
+    } finally {
+      await app.close();
+    }
+  }
+  const db = new Database(':memory:');
+  const deliveries = [];
+  const errors = [];
+  const registry = new LifecycleHookRegistry();
+  registry.register(
+    { pluginId: 'listener', pluginInstanceId: 'instance' },
+    [{ type: 'lifecycle-hook', id: 'input', hook: 'message.admitted', method: 'observeInput' }],
+    async (_instance, _method, value) => deliveries.push(value),
+    new AbortController().signal,
+  );
+  const delivery = createMessageAdmissionDelivery({
+    registry,
+    messages,
+    journal: createMessageAdmissionJournal(db, h.redis),
+    onError: (error) => errors.push(error),
+  });
+  try {
+    await delivery.flush();
+    assert.deepEqual(errors, []);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].messageId, messageId);
+    assert.equal(deliveries[0].content, request.payload.content);
+    assert.equal(await h.redis.zcard(MESSAGE_ADMISSION_PENDING), 0);
+  } finally {
+    await delivery.close();
+    db.close();
+  }
+});
 
 test('Redis private receipt survives partial and full retirement, changed config and reopen', async (t) => {
   const h = await fixture(t);

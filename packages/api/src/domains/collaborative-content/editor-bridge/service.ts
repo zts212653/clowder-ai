@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
-import type { ContentSettlementReceiptV1, LoadedProjectContentV1 } from '../../video-studio/content-owner/types.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
+import type { ContentSettlementReceiptV1, LoadedProjectContentV1 } from '../../content-owner/types.js';
 import type {
   EditorSessionRecordV1,
   EditorSessionService,

@@ -228,21 +228,21 @@ describe('the classic author-state contract uses the same shared identity plate'
   });
 });
 
-describe('the host said nothing: the room is the classic layout', () => {
-  it('defaults to classic with no parameter, and for anything that is not v2', () => {
-    expect(defaultPresentation('')).toBe('classic');
-    expect(defaultPresentation('?viewer=x')).toBe('classic');
-    expect(defaultPresentation('?presentation=')).toBe('classic');
-    expect(defaultPresentation('?presentation=V3')).toBe('classic');
-    expect(defaultPresentation('?presentation=classic')).toBe('classic');
-  });
-
-  it('is the new presentation only when the link or acceptance entry asks for it', () => {
+describe('the host said nothing: the room is the v2 layout, like the Café', () => {
+  it('defaults to v2 with no parameter, and for anything that is not classic', () => {
+    expect(defaultPresentation('')).toBe('v2');
+    expect(defaultPresentation('?viewer=x')).toBe('v2');
+    expect(defaultPresentation('?presentation=')).toBe('v2');
+    expect(defaultPresentation('?presentation=V3')).toBe('v2');
     expect(defaultPresentation('?presentation=v2')).toBe('v2');
-    expect(defaultPresentation('?viewer=x&presentation=v2')).toBe('v2');
   });
 
-  it('draws your own message, another person and a topic message the way they always were, with no presentation given', () => {
+  it('is the classic layout only when the link or acceptance entry asks for it', () => {
+    expect(defaultPresentation('?presentation=classic')).toBe('classic');
+    expect(defaultPresentation('?viewer=x&presentation=classic')).toBe('classic');
+  });
+
+  it('draws your own message, another person and a topic message in the v2 layout, with no presentation given', () => {
     const channel = (root: CollectiveEventEnvelope) =>
       renderToStaticMarkup(
         <ChannelMessage
@@ -254,16 +254,9 @@ describe('the host said nothing: the room is the classic layout', () => {
         />,
       );
 
-    for (const markup of [
-      channel(mine),
-      channel(theirs),
-      renderToStaticMarkup(<TopicMessage event={mine} currentHumanId={ME} />),
-    ]) {
-      expect(markup).not.toContain('data-author');
-      expect(markup).toContain('human-nameplate');
-      expect(markup).not.toContain('message-bubble');
-    }
-    expect(channel(mine)).toContain('avatar-button');
+    expect(channel(mine)).toContain('data-author="self"');
+    expect(channel(theirs)).toContain('data-author="other-human"');
+    expect(renderToStaticMarkup(<TopicMessage event={mine} currentHumanId={ME} />)).toContain('data-author="self"');
   });
 });
 

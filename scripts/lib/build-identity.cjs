@@ -33,6 +33,7 @@ const INPUTS = Object.freeze([
 ]);
 const FULL_COMMIT = /^[0-9a-f]{40}$/;
 const observedNamespaces = new WeakMap();
+const isWindows = process.platform === 'win32';
 
 function mixedNamespace(directory) {
   return /^packages\/[^/]+$/.test(directory) || directory === 'packages/web/public';
@@ -59,6 +60,7 @@ function captureBuildState(root) {
       execFileSync('git', ['-C', root, ...args], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
       }).trim();
     const revision = git(['rev-parse', '--verify', 'HEAD^{commit}']);
     const dirty = () => git(['status', '--porcelain', '--untracked-files=all', '--', ...INPUTS]);
@@ -257,12 +259,16 @@ async function stopCompilerGroup(pid, signal) {
 }
 
 function spawnOwnedCompiler(root, revision, command, args) {
+  if (isWindows) {
+    const { spawnWindowsCompiler } = require('./windows-build-compiler.cjs');
+    return spawnWindowsCompiler(root, revision, command, args, () => invalidateBuildIdentity(root));
+  }
   const child = spawn(command, args, {
     cwd: root,
     stdio: 'inherit',
-    // POSIX start-dev.sh: detached establishes ownership, not background work.
-    // No unref; this foreground owner joins the entire group before returning.
+    // POSIX uses a private process group for the compiler tree.
     detached: true,
+    windowsHide: true,
     env: { ...process.env, CAT_CAFE_WEB_BUILD_REVISION: revision ?? '' },
   });
   const exited = new Promise((resolve, reject) => {
@@ -273,6 +279,11 @@ function spawnOwnedCompiler(root, revision, command, args) {
   let discarded = false;
   let stopping;
   let stopError;
+  const settleCompiler = async () => {
+    if (!child.pid || !compilerGroupAlive(child.pid)) return;
+    discarded = true;
+    await stopCompilerGroup(child.pid, 'SIGTERM');
+  };
   const forward = (signal) => {
     interrupted ??= signal;
     invalidateBuildIdentity(root);
@@ -298,19 +309,16 @@ function spawnOwnedCompiler(root, revision, command, args) {
       await stopping;
       if (stopError) throw stopError;
       // Shell completion is not tree completion, even when its exit was zero.
-      if (child.pid && compilerGroupAlive(child.pid)) {
-        discarded = true;
-        await stopCompilerGroup(child.pid, 'SIGTERM');
-      }
+      await settleCompiler();
       return status;
     },
     async close() {
       try {
         await stopping;
-        if (child.pid && compilerGroupAlive(child.pid)) {
-          discarded = true;
-          await stopCompilerGroup(child.pid, 'SIGTERM');
-        }
+        await settleCompiler();
+      } catch (error) {
+        discarded = true;
+        throw error;
       } finally {
         if (interrupted || discarded || stopError) invalidateBuildIdentity(root);
         process.removeListener('SIGINT', onInt);
@@ -328,10 +336,15 @@ async function runBuildIdentity(root, packages, command, args) {
   let compiler;
   let status;
   try {
-    for (const directory of Object.keys(context.namespaces ?? {})) {
-      const observer = watch(path.resolve(root, directory), (_event, filename) => {
+    const namespaces = context.namespaces ?? {};
+    for (const directory of Object.keys(namespaces)) {
+      const observer = watch(path.resolve(root, directory), (event, filename) => {
         seenNamespaces.add(directory);
-        if (!filename || !generatedSibling(directory, String(filename))) sourceChanged = true;
+        const name = filename && String(filename);
+        // Windows also reports a child directory's metadata change to its parent watcher.
+        const observedChildChange =
+          isWindows && event === 'change' && name && Object.hasOwn(namespaces, `${directory}/${name}`);
+        if (!name || (!generatedSibling(directory, name) && !observedChildChange)) sourceChanged = true;
       });
       observer.on('error', () => {
         sourceChanged = true;

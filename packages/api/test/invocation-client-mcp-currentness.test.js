@@ -1,28 +1,31 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
+import { captureProviderMcpConfig } from '../dist/config/capabilities/agent-mcp/native-mcp-plan.js';
+import { kimiNativeMemberPreparation } from '../dist/config/native-accounts/kimi-member-preparation.js';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
-import { ClaudeAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js';
-import { KimiAgentService } from '../dist/domains/cats/services/agents/providers/KimiAgentService.js';
-import { OpenCodeAgentService } from '../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js';
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
+import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { kimiAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
+import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
+import { freezeKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 
-['claude', 'kimi', 'opencode'].forEach((client) => ensureFakeCliOnPath(client));
-const cases = ['acp', 'claude', 'kimi', 'opencode']
+['claude', 'kimi'].forEach((client) => ensureFakeCliOnPath(client));
+const cases = ['acp', 'claude', 'kimi']
   .flatMap((client) => ['changed', 'appeared'].map((change) => ({ client, change })))
   .concat([{ client: 'kimi', change: 'native-home' }]);
 
 for (const { client, change } of cases) {
   test(`${client} ${change} MCP source is checked after the final admission wait`, async (t) => {
     t.after(isolateAccountAuthEnvironment());
-    const parent = resolve('artifacts/role-agent-refactor/client-mcp-currentness');
+    const parent = join(tmpdir(), 'client-mcp-currentness');
     mkdirSync(parent, { recursive: true });
     const root = mkdtempSync(join(parent, 'fixture-'));
     const host = join(root, 'host'),
@@ -54,12 +57,10 @@ for (const { client, change } of cases) {
       ...all[client === 'claude' ? 'opus' : client === 'kimi' ? 'kimi' : 'codex'],
       id: catId,
       clientId: client === 'claude' ? 'anthropic' : client,
-      carrier: client === 'acp' ? 'acp' : 'cli',
+      carrier: client === 'acp' ? 'acp' : client === 'claude' ? 'sdk' : 'cli',
       mcpSupport: true,
-      accountRef: client === 'opencode' ? 'owned-opencode' : undefined,
-      configurationSource: client === 'opencode' ? 'managed_account' : 'native_tool',
-      provider: client === 'opencode' ? 'fixture-provider' : undefined,
-      defaultModel: client === 'opencode' ? 'fixture-provider/fixture-model' : '',
+      configurationSource: 'native_tool',
+      defaultModel: '',
       cli: { effort: '' },
     });
     t.after(() => {
@@ -70,45 +71,56 @@ for (const { client, change } of cases) {
       catRegistry.reset();
       Object.entries(all).forEach(([id, member]) => catRegistry.register(id, member));
     });
-    if (client === 'opencode') writeCatalogAccount(host, 'owned-opencode', { clientId: 'opencode', authType: 'oauth' });
-    const sourcePath =
-      change === 'native-home'
-        ? join(nativeHome, 'mcp.json')
-        : join(project, client === 'opencode' ? 'opencode.json' : '.mcp.json');
+    const sourcePath = change === 'native-home' ? join(nativeHome, 'mcp.json') : join(project, '.mcp.json');
     const write = (marker) =>
       writeFileSync(
         sourcePath,
-        JSON.stringify(
-          client === 'opencode'
-            ? { mcp: { userSource: { type: 'local', command: [process.execPath, `--${marker}`] } } }
-            : {
-                mcpServers: {
-                  [change === 'native-home' ? `native_${marker}` : 'userSource']: {
-                    command: process.execPath,
-                    args: [`--${marker}`],
-                  },
-                },
-              },
-        ),
+        JSON.stringify({
+          mcpServers: {
+            [change === 'native-home' ? `native_${marker}` : 'userSource']: {
+              command: process.execPath,
+              args: [`--${marker}`],
+            },
+          },
+        }),
       );
     if (change !== 'appeared') write('before');
-    const options = { catId, mcpServerPath };
-    const service =
-      client === 'claude'
-        ? new ClaudeAgentService(options)
-        : client === 'kimi'
-          ? new KimiAgentService(options)
-          : client === 'opencode'
-            ? new OpenCodeAgentService(options)
-            : new AcpAgentService({
-                catId,
-                clientId: 'acp',
-                projectRoot: host,
-                mcpSupport: true,
-                mcpWhitelist: [],
-                pool: {},
-                poolKey: { projectPath: host, providerProfile: catId },
-              });
+    const registry = new SessionImplementationRegistry();
+    const claudeRef = { pluginId: 'official.agent-claude-code', contributionId: 'claude-sdk' };
+    const ref = client === 'claude' ? claudeRef : client === 'kimi' ? kimiAdapter : undefined;
+    if (ref) {
+      registry.register(ref, () => ({
+        ...(client === 'claude' && {
+          injectsL0Natively: () => true,
+          async captureInvocationOptions(input) {
+            return {
+              frozenNativeMcpConfig: await captureProviderMcpConfig({
+                workingDirectory: input.workingDirectory,
+                callbackEnv: { CAT_CAFE_CAT_ID: catId },
+                provider: 'claude',
+                mcpServerPath,
+              }),
+            };
+          },
+        }),
+        ...(client === 'kimi' && { captureInvocationOptions: freezeKimiMcpFixture(catId, mcpServerPath) }),
+        openSession() {
+          assert.fail('invocation admission must not launch the synthetic provider');
+        },
+      }));
+    }
+    const service = ref
+      ? new RegisteredSessionAgentService({
+          catId,
+          ref,
+          registry,
+          ...(client === 'kimi' ? kimiNativeMemberPreparation(catId) : {}),
+        })
+      : configuredAcpMemberForAdmission(t, {
+          projectRoot: host,
+          config: { ...catRegistry.getAllConfigs()[catId], configurationSource: 'native_tool' },
+          model: '',
+        }).service;
     let reads = 0;
     const deps = {
       apiUrl: 'http://127.0.0.1:13004',
@@ -127,9 +139,8 @@ for (const { client, change } of cases) {
       assert.deepEqual(next.providerOptions.frozenAcpMcpServers.find((s) => s.name === 'userSource').args, ['--after']);
     else if (client === 'claude')
       assert.deepEqual(next.providerOptions.frozenNativeMcpConfig.servers.userSource.args, ['--after']);
-    else if (client === 'opencode') assert.equal(next.openCodeMcpConfig.mcp.userSource.command.at(-1), '--after');
     else {
-      const servers = next.providerOptions.frozenKimiMcpConfig.mcpConfig.servers;
+      const servers = next.providerOptions.frozenNativeMcpConfig.servers;
       if (change === 'native-home') assert.equal(servers.native_after.enabled, false);
       else assert.deepEqual(servers.userSource.args, ['--after']);
     }

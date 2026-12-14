@@ -5,11 +5,8 @@ import {
   collectiveArtifactPublicationReceiptSchema,
   collectiveArtifactPublicationRecordSchema,
 } from '@cat-cafe/shared';
-import {
-  collectiveContentScopeRef,
-  collectiveContentScopeSchema,
-} from '../../video-studio/content-owner/collective-scope.js';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
+import { collectiveContentScopeRef, collectiveContentScopeSchema } from '../../content-owner/collective-scope.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
 import type { CollectiveArtifactOwnerPort } from './owner-port.js';
 
 /** A selected upload becomes canonical bytes only at the existing owner's fresh-authorized commit boundary. */
