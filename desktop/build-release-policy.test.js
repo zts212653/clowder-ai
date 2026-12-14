@@ -15,7 +15,12 @@ function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const directory of ['desktop/scripts', 'desktop/node_modules/electron', 'dist'])
     fs.mkdirSync(path.join(root, directory), { recursive: true });
-  for (const helper of ['release-version-policy.mjs', 'build-middleware-gate.ps1', 'runtime-middleware-guard.mjs'])
+  for (const helper of [
+    'release-version-policy.mjs',
+    'build-middleware-gate.ps1',
+    'runtime-middleware-guard.mjs',
+    'offline-cache.ps1',
+  ])
     fs.copyFileSync(path.join(__dirname, 'scripts', helper), path.join(root, 'desktop/scripts', helper));
   fs.copyFileSync(path.join(__dirname, 'runtime-middleware.json'), path.join(root, 'desktop/runtime-middleware.json'));
   fs.writeFileSync(path.join(root, 'desktop/package.json'), JSON.stringify({ version: '1.14.0' }));
@@ -86,6 +91,7 @@ test('every Electron build runs npm ci even when the installed Electron version 
     root,
     `$ErrorActionPreference = 'Stop'
 $ProjectRoot = ${quote(root)}
+$env:ELECTRON_BUILDER_CACHE = ${quote(path.join(root, 'builder-cache'))}
 ${mocks}
 function npm { $global:LASTEXITCODE = 0; Set-Content -LiteralPath ${quote(path.join(root, 'npm-args.txt'))} -Value ($args -join ' ') }
 function node { $global:LASTEXITCODE = 0; Set-Content -LiteralPath ${quote(path.join(root, 'node-args.txt'))} -Value ($args -join ' ') }

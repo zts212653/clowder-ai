@@ -326,6 +326,40 @@ test('ensurePrewarmedWinCodeSign is idempotent after a verified prewarm', async 
   assert.equal(readFileSync(join(second.target, PREWARM_MARKER), 'utf8').includes(RELEASE), true);
 });
 
+test('ensurePrewarmedWinCodeSign copies verified offline tools without 7za or network', async (t) => {
+  const root = tempRoot(t);
+  const offlineCacheDir = join(root, 'offline');
+  const source = join(offlineCacheDir, RELEASE);
+  mkdirSync(join(source, 'windows-10', 'x64'), { recursive: true });
+  writeFileSync(join(source, 'rcedit-x64.exe'), 'offline-rcedit');
+  writeFileSync(join(source, 'windows-10', 'x64', 'signtool.exe'), 'offline-signtool');
+  writeFileSync(
+    join(source, PREWARM_MARKER),
+    `${JSON.stringify({ release: RELEASE, sha512: WIN_CODE_SIGN_SHA512 })}\n`,
+  );
+  const cacheRoot = join(root, 'builder-cache');
+  const result = await ensurePrewarmedWinCodeSign({
+    cacheRoot,
+    offlineCacheDir,
+    sevenZipPath: join(root, 'missing-7za.exe'),
+    fetchImpl: async () => assert.fail('offline prewarm must not download'),
+    extract: async () => assert.fail('verified offline tools must not be extracted again'),
+    platform: 'win32',
+    log: () => {},
+  });
+
+  assert.equal(result.skipped, false);
+  assert.equal(result.reusedOfflineDirectory, true);
+  assert.equal(result.target, expectedWinCodeSignDir(cacheRoot));
+  assert.equal(isPrewarmed(result.target), true);
+  assert.equal(readFileSync(join(result.target, 'rcedit-x64.exe'), 'utf8'), 'offline-rcedit');
+  assert.equal(isPrewarmed(source), true, 'the reusable offline source is left intact');
+  assert.deepEqual(
+    readdirSync(join(cacheRoot, 'winCodeSign')).filter((name) => name.startsWith('.extract-')),
+    [],
+  );
+});
+
 test('does not delete a builder-owned valid target without a prewarm marker', async (t) => {
   const root = tempRoot(t);
   const target = expectedWinCodeSignDir(root);

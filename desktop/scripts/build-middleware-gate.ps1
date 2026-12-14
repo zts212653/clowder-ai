@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)] [string]$ProjectRoot,
     [string]$MiddlewareCacheDir,
+    [string]$OfflineCacheDir,
     [string]$RedisDir,
     [string]$NodeDir,
     [string]$OutputPath,
@@ -21,6 +22,12 @@ if (-not (Test-Path -LiteralPath $guard)) { throw "Middleware guard is missing: 
 
 if (-not $MiddlewareCacheDir) {
     $MiddlewareCacheDir = $env:CLOWDER_MIDDLEWARE_CACHE
+}
+if (-not $OfflineCacheDir) {
+    $OfflineCacheDir = $env:CLOWDER_OFFLINE_CACHE
+}
+if (-not $MiddlewareCacheDir -and $OfflineCacheDir) {
+    $MiddlewareCacheDir = $OfflineCacheDir
 }
 if ($MiddlewareCacheDir) {
     $MiddlewareCacheDir = [IO.Path]::GetFullPath($MiddlewareCacheDir).TrimEnd('\')

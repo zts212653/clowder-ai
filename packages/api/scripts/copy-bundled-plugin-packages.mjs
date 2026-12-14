@@ -33,6 +33,8 @@ const { preflightPluginArchive } = await import(
 const featureInputName = 'bundled-feature-archive-inputs.json';
 const sourcePluginRoot = new URL('../src/domains/plugin/', import.meta.url);
 const distPluginRoot = new URL('../dist/domains/plugin/', import.meta.url);
+// Keep formatter discovery independent of the caller's working directory.
+const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 async function readJson(url) {
   try {
     return JSON.parse(await readFile(url, 'utf8'));
@@ -141,6 +143,7 @@ const formatWithBiome = (source, stdinFilePath) => {
     return execFileSync(process.execPath, [biomeBin, 'format', `--stdin-file-path=${stdinFilePath}`], {
       input: source,
       encoding: 'utf8',
+      cwd: repositoryRoot,
     });
   } catch (err) {
     // Sandboxed Windows desktops (0xC0000142 STATUS_DLL_INIT_FAILED) cannot launch the native biome.exe binary.

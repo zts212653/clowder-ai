@@ -48,6 +48,16 @@
   from the mutable latest-release endpoint; the lock file pins the tag, archive
   and SHA-256.
 
+.PARAMETER OfflineCacheDir
+  Optional flat offline cache containing the locked Redis/Electron archives,
+  winCodeSign-2.6.0 (or its .7z archive) and pnpm-<locked>.tgz. Also falls
+  back to $env:CLOWDER_OFFLINE_CACHE and to the legacy middleware cache paths.
+  Work files are kept under <OfflineCacheDir>\_work when it is writable.
+
+.PARAMETER PreflightOnly
+  Run only the offline/environment checks, print PASS/FAIL for each check and
+  exit without starting a build.
+
 .EXAMPLE
   .\desktop\scripts\build-desktop.ps1
 
@@ -65,10 +75,20 @@ param(
     [switch]$AllowDirtyInputs,
     [ValidateSet('public', 'intern')]
     [string]$FeedbackVariant = 'public',
-    [string]$MiddlewareCacheDir
+    [string]$MiddlewareCacheDir,
+    [string]$OfflineCacheDir,
+    [switch]$PreflightOnly
 )
 
 $ErrorActionPreference = "Stop"
+
+$offlineCacheHelper = Join-Path $PSScriptRoot 'offline-cache.ps1'
+if (-not (Test-Path -LiteralPath $offlineCacheHelper -PathType Leaf)) {
+    throw "Offline cache helper is missing: $offlineCacheHelper"
+}
+. $offlineCacheHelper
+$OfflineCacheDir = Resolve-ClowderOfflineCacheDir -OfflineCacheDir $OfflineCacheDir -MiddlewareCacheDir $MiddlewareCacheDir
+$MiddlewareCacheDir = Resolve-ClowderMiddlewareCacheDir -OfflineCacheDir $OfflineCacheDir -MiddlewareCacheDir $MiddlewareCacheDir
 
 $FeedbackVariant = $FeedbackVariant.ToLowerInvariant()
 
@@ -95,6 +115,12 @@ if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path
 if (-not (Test-Path -LiteralPath $versionPolicyTool)) { throw "Version policy helper is missing: $versionPolicyTool" }
 if (-not (Test-Path -LiteralPath $middlewareGate)) { throw "Middleware gate is missing: $middlewareGate" }
 if (-not (Test-Path -LiteralPath $middlewareGuardTool)) { throw "Middleware guard is missing: $middlewareGuardTool" }
+if ($PreflightOnly) {
+    $preflight = Invoke-ClowderOfflinePreflight -ProjectRoot $ProjectRoot -OfflineCacheDir $OfflineCacheDir
+    Write-ClowderPreflightReport -Preflight $preflight
+    if ($preflight.AllPassed) { exit 0 }
+    exit 1
+}
 function Initialize-ReleaseVersion {
     if ($script:ReleaseVersion) { return }
     $resolved = (& node $versionPolicyTool resolve --desktop-package (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') 2>&1 | Out-String).Trim()
@@ -192,6 +218,11 @@ function Assert-ApiDesktopBundle {
 }
 
 # Step 1: Build web app
+$explicitBuilderCache = -not [string]::IsNullOrWhiteSpace($env:ELECTRON_BUILDER_CACHE)
+$offlineBuild = Initialize-ClowderOfflineEnvironment -ProjectRoot $ProjectRoot -OfflineCacheDir $OfflineCacheDir
+Write-Host "  Node: $($offlineBuild.NodeVersion); pnpm: $($offlineBuild.Pnpm.Version); system CA injected: $($offlineBuild.CaInjected)" -ForegroundColor Cyan
+if ($offlineBuild.BuilderCache) { Write-Host "  electron-builder cache: $($offlineBuild.BuilderCache)" -ForegroundColor Cyan }
+if ($offlineBuild.ElectronCacheRoot) { Write-Host "  Electron cache: $($offlineBuild.ElectronCacheRoot)" -ForegroundColor Cyan }
 Write-Step "Step 1/9 - Build web application"
 # The selected feedback package must drive the API build that bakes the dist
 # selection and the frozen deployment that reuses it. Restore the caller's
@@ -303,7 +334,7 @@ Write-Ok "Deployed feedback selection verified (${FeedbackVariant}: 8 Agent + 7 
 # Step 3: Bundle Redis portable + Node.js runtime
 Write-Step "Step 3/9 - Bundle Redis portable + Node.js"
 
-# Node.js portable — without this, clean Windows installs with no system Node
+# Node.js portable - without this, clean Windows installs with no system Node
 # cannot spawn the API/Web processes. CRITICAL: the bundled Node major version
 # must match the build-machine Node major version, otherwise native modules
 # (better-sqlite3) compiled during `pnpm install` fail with an ABI mismatch
@@ -434,9 +465,9 @@ publishes a redistributable native binary contract.
 Write-Ok "agy-install-instructions.txt written"
 
 # CLI tarballs (npm pack @anthropic-ai/claude-code, @openai/codex) were
-# removed — the installer/portable zip no longer provisions CLI tools.
+# removed - the installer/portable zip no longer provisions CLI tools.
 # Users install CLIs separately; see README "AI CLI Tools" section.
-Write-Ok "CLI tool provisioning removed — users install CLIs separately"
+Write-Ok "CLI tool provisioning removed - users install CLIs separately"
 
 # Step 5: Build Electron app
 Write-Step "Step 5/9 - Build Electron shell"
@@ -481,9 +512,39 @@ if (-not $SkipElectronBuild) {
     # winCodeSign archive, which contains darwin symlinks and cannot be extracted
     # by a non-elevated Windows user. Pre-extract only the Windows tools into the
     # normal cache; rcedit then runs from a Medium-integrity cache and preserves
-    # the executable's icon/version resources.
-    & node (Join-Path $ProjectRoot "desktop/scripts/prewarm-win-codesign.mjs")
+    # the executable's icon/version resources. A verified offline directory can
+    # be copied directly instead of extracting darwin/linux symlinks again.
+    $prewarmArgs = @((Join-Path $ProjectRoot "desktop/scripts/prewarm-win-codesign.mjs"))
+    if ($OfflineCacheDir) { $prewarmArgs += @('--offline-cache-dir', $OfflineCacheDir) }
+    & node @prewarmArgs
     if ($LASTEXITCODE -ne 0) { Write-Err "winCodeSign prewarm failed"; exit 1 }
+    $builderCacheRoot = $env:ELECTRON_BUILDER_CACHE
+    if ([string]::IsNullOrWhiteSpace($builderCacheRoot)) {
+        $builderCacheRoot = Join-Path (Join-Path $env:LOCALAPPDATA 'electron-builder') 'Cache'
+    }
+    $rceditTool = Join-Path (Join-Path (Join-Path $builderCacheRoot 'winCodeSign') 'winCodeSign-2.6.0') 'rcedit-x64.exe'
+    if ((Test-Path -LiteralPath $rceditTool -PathType Leaf) -and -not (Test-ClowderRceditCanCommit -RceditPath $rceditTool)) {
+        if ($explicitBuilderCache) {
+            Write-Err "rcedit from ELECTRON_BUILDER_CACHE cannot commit executable resources: $rceditTool"
+            exit 1
+        }
+        $fallbackBase = $env:LOCALAPPDATA
+        if ([string]::IsNullOrWhiteSpace($fallbackBase)) { $fallbackBase = [IO.Path]::GetTempPath() }
+        $fallbackCache = Join-Path $fallbackBase 'clowder-build-tools\electron-builder'
+        if (-not (Test-ClowderDirectoryWritable $fallbackCache)) {
+            Write-Err "Fallback electron-builder cache is not writable: $fallbackCache"
+            exit 1
+        }
+        $env:ELECTRON_BUILDER_CACHE = $fallbackCache
+        Write-Warn "rcedit could not commit from $rceditTool; using writable fallback builder cache: $fallbackCache"
+        & node @prewarmArgs
+        if ($LASTEXITCODE -ne 0) { Write-Err "winCodeSign fallback prewarm failed"; exit 1 }
+        $rceditTool = Join-Path (Join-Path (Join-Path $fallbackCache 'winCodeSign') 'winCodeSign-2.6.0') 'rcedit-x64.exe'
+        if (-not (Test-ClowderRceditCanCommit -RceditPath $rceditTool)) {
+            Write-Err "rcedit still cannot commit executable resources from $rceditTool"
+            exit 1
+        }
+    }
     npx electron-builder --win --dir --config windows-builder.cjs
     if ($LASTEXITCODE -ne 0) { Write-Err "electron-builder failed"; exit 1 }
     Pop-Location
@@ -495,16 +556,16 @@ if (-not $SkipElectronBuild) {
     Write-Ok "Electron app built -> desktop-dist/win-unpacked/"
 
     # Sanity check: Windows build output must not carry darwin-only resources
-    # (extraResources is split — mac node/redis live under mac.extraResources).
+    # (extraResources is split - mac node/redis live under mac.extraResources).
     # Failing fast here surfaces config drift instead of producing an installer
     # that crashes at first launch on user machines.
     #
     # Regex covers two leak shapes (separator-agnostic, works on Windows paths):
     #   1. source folder names: bundled/node-darwin-x64, bundled/redis-darwin-arm64
-    #      → matches via 'node-darwin' / 'redis-darwin'
+    #      -> matches via 'node-darwin' / 'redis-darwin'
     #   2. packaged destination paths: resources\.cat-cafe\redis\darwin-x64\...
-    #      → matches via 'darwin-[a-z0-9]+' (e.g. darwin-arm64, darwin-x64)
-    # Substring match avoids slash-direction issues — Windows FullName uses '\',
+    #      -> matches via 'darwin-[a-z0-9]+' (e.g. darwin-arm64, darwin-x64)
+    # Substring match avoids slash-direction issues - Windows FullName uses '\',
     # the patterns above contain no separators so they hit either way.
     $winResources = Join-Path (Join-Path $desktopDist "win-unpacked") "resources"
     if (Test-Path (Join-Path $winResources "packages")) { throw "Windows shell duplicated runtime packages" }
@@ -529,7 +590,7 @@ if (-not $SkipElectronBuild) {
 
 # Step 6: Archive bulky directories for fast Inno Setup extraction
 # Inno Setup per-file extraction of 30K+ node_modules files triggers per-file
-# NTFS metadata creation + Windows Defender real-time scan → 10+ min install.
+# NTFS metadata creation + Windows Defender real-time scan -> 10+ min install.
 # Shipping tar.gz archives and extracting post-install with Windows' built-in
 # tar.exe reduces Inno Setup [Files] count from ~30K to ~100.
 Write-Step "Step 6/9 - Archive for fast installer extraction"
@@ -574,7 +635,7 @@ Write-Host "  Archive tool: $archiveTar"
 
 foreach ($t in $archiveTargets) {
     if (-not (Test-Path $t.Src)) {
-        Write-Warn "$($t.Src) not found — skipping $($t.Name).tar.gz"
+        Write-Warn "$($t.Src) not found - skipping $($t.Name).tar.gz"
         continue
     }
     $archivePath = Join-Path $archiveDir "$($t.Name).tar.gz"
@@ -759,21 +820,21 @@ if (-not $SkipPortableZip) {
     # Bundled Node.js
     Copy-ToStaging (Join-Path $ProjectRoot "bundled\node") "node"
 
-    # Runtime scripts — blacklist approach: copy all from root scripts/, then
+    # Runtime scripts - blacklist approach: copy all from root scripts/, then
     # remove platform-irrelevant and dev artifacts. New files are automatically
     # included (prevents the "missing file" class of bugs).
     # IMPORTANT: this must run BEFORE desktop scripts are added, because
     # Copy-ToStaging uses Copy-Item which, when the destination directory
     # already exists, nests the source as a subdirectory (scripts/scripts/).
     Copy-ToStaging (Join-Path $ProjectRoot "scripts") "scripts"
-    # Exclude: *.sh (bash — Linux/Mac only), *.test.* (test files), __pycache__
+    # Exclude: *.sh (bash - Linux/Mac only), *.test.* (test files), __pycache__
     Get-ChildItem (Join-Path $staging "scripts") -Recurse -File `
         | Where-Object { $_.Name -match '\.(sh)$' -or $_.Name -match '\.test\.' } `
         | Remove-Item -Force
     $pycache = Join-Path (Join-Path $staging "scripts") "__pycache__"
     if (Test-Path $pycache) { Remove-Item $pycache -Recurse -Force }
 
-    # Desktop scripts (post-install, desktop-config, hook sync) — added on top
+    # Desktop scripts (post-install, desktop-config, hook sync) - added on top
     # of the root scripts directory that was just copied above.
     $scriptsDir = Join-Path $staging "scripts"
     foreach ($s in @("post-install-offline.ps1", "generate-desktop-config.ps1", "sync-agent-hooks-offline.mjs")) {
@@ -784,7 +845,7 @@ if (-not $SkipPortableZip) {
     # Assets (system prompt templates, etc.)
     Copy-ToStaging (Join-Path $ProjectRoot "assets") "assets"
 
-    # Guide registry + flow definitions — bootcamp/guide features
+    # Guide registry + flow definitions - bootcamp/guide features
     Copy-ToStaging (Join-Path $ProjectRoot "guides") "guides"
 
     # Agent CLI hook templates
@@ -793,14 +854,14 @@ if (-not $SkipPortableZip) {
         Copy-ToStaging $hooksSource ".claude\hooks\user-level"
     }
 
-    # #1542: canonical Node compaction carrier (packaged only — spawn-time
+    # Canonical Node compaction carrier (packaged only - spawn-time
     # --settings injection reads it; never installed into project settings).
     $carrierSource = Join-Path $ProjectRoot ".claude\hooks\f24-compaction.mjs"
     if (Test-Path $carrierSource) {
         Copy-ToStaging $carrierSource ".claude\hooks\f24-compaction.mjs"
     }
 
-    # Electron app (win-unpacked contents → desktop-dist/)
+    # Electron app (win-unpacked contents -> desktop-dist/)
     $winUnpacked = Join-Path (Join-Path $ProjectRoot "desktop-dist") "win-unpacked"
     Copy-ToStaging $winUnpacked "desktop-dist"
 
@@ -825,18 +886,18 @@ if (-not $SkipPortableZip) {
     # CLI tool tarballs
     Copy-ToStaging (Join-Path $ProjectRoot "bundled\cli-tools") "bundled\cli-tools"
 
-    # Portable Redis → .cat-cafe/redis/windows/
+    # Portable Redis -> .cat-cafe/redis/windows/
     $bundledRedisDir = Join-Path $ProjectRoot "bundled\redis"
     if (Test-Path $bundledRedisDir) {
         Copy-ToStaging $bundledRedisDir ".cat-cafe\redis\windows"
     }
 
-    # start.bat — portable entry point
+    # start.bat - portable entry point
     $startBat = Join-Path (Join-Path (Join-Path $ProjectRoot "desktop") "scripts") "start-portable.bat"
     if (Test-Path $startBat) {
         Copy-Item $startBat (Join-Path $staging "start.bat")
     } else {
-        Write-Warn "start-portable.bat not found — portable zip will lack start.bat"
+        Write-Warn "start-portable.bat not found - portable zip will lack start.bat"
     }
 
     # Compress

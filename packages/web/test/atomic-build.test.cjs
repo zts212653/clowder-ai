@@ -193,4 +193,10 @@ describe('atomic Web build', () => {
     assert.match(pkg.scripts.build, /scripts\/build-atomic\.mjs/);
     assert.equal(pkg.scripts.postbuild.includes('write-build-stamp.cjs'), true);
   });
+
+  it('the tracked tsconfig already includes live and staging Next type outputs', () => {
+    const tsconfig = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../tsconfig.json'), 'utf8'));
+    assert.ok(tsconfig.include.includes(`${DIST_DIR}/types/**/*.ts`));
+    assert.ok(tsconfig.include.includes(`${STAGING_DIR}/types/**/*.ts`));
+  });
 });
