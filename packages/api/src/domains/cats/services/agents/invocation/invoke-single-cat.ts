@@ -541,9 +541,7 @@ function buildSessionWorkspaceFingerprint(workingDirectory: string): string {
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }
 
-function getStoredSessionWorkspaceFingerprint(
-  session: Pick<SessionRecord, 'workingDirectory' | 'workspaceFingerprint'> | null | undefined,
-): string | undefined {
+function getStoredSessionWorkspaceFingerprint(session: SessionRecord | null | undefined): string | undefined {
   if (!session) return undefined;
   return (
     session.workspaceFingerprint ??
@@ -2874,12 +2872,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const hasSessionWorkspaceBinding = 'workspaceFingerprint' in sessionWorkspaceBinding;
     if (requiresWorkspaceMatchForResume && sessionId && (workingDirectory || usesRegisteredOpenCode)) {
       const requestedSessionId = sessionId;
-      const resumeWorkspaceSource = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume)
-        ? activeSessionRecordForResume
-        : initialResumeBinding?.sessionId === requestedSessionId
-          ? initialResumeBinding
-          : activeSessionRecordForResume;
-      const storedWorkspaceFingerprint = getStoredSessionWorkspaceFingerprint(resumeWorkspaceSource);
+      const recordFingerprint = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume);
+      const matchingBinding = initialResumeBinding?.sessionId === requestedSessionId ? initialResumeBinding : undefined;
+      const resumeWorkspaceSource = recordFingerprint ? activeSessionRecordForResume : matchingBinding;
+      const storedWorkspaceFingerprint =
+        recordFingerprint ??
+        matchingBinding?.workspaceFingerprint ??
+        (matchingBinding?.workingDirectory
+          ? buildSessionWorkspaceFingerprint(matchingBinding.workingDirectory)
+          : undefined);
       const currentWorkspaceFingerprint = workingDirectory
         ? buildSessionWorkspaceFingerprint(workingDirectory)
         : undefined;
