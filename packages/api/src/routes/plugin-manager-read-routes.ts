@@ -354,7 +354,9 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
     if (!parsedId.success) return invalidRequest(reply);
     try {
       await options.initialSetup?.waitForPlugin?.(parsedId.data);
-      const detail = await options.manager.get(parsedId.data);
+      // Installed plugins resolve from the local projection; only a locally unknown plugin
+      // falls back to the online catalog, so offline discovery cannot turn a detail read into 500.
+      const detail = await options.manager.getInstalled(parsedId.data);
       if (options.bindings && detail.plugin.artifact === 'installed') {
         const owner = request.callbackPrincipal?.userId ?? access.operator;
         detail.plugin = { ...detail.plugin, bindings: await options.bindings.list(parsedId.data, owner) };

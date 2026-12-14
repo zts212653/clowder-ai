@@ -481,7 +481,12 @@ export class PluginManagerService {
     };
   }
 
-  private async getInstalled(pluginId: string): Promise<PluginManagerDetailResponse> {
+  /**
+   * Read/mutate path for one plugin: installed packages resolve from the local projection, so a
+   * slow or unreachable online directory cannot delay or fail them. Only a plugin the local
+   * projection does not know falls back to the online-catalog projection (catalog-only candidates).
+   */
+  async getInstalled(pluginId: string): Promise<PluginManagerDetailResponse> {
     try {
       return await this.getLocal(pluginId);
     } catch (error) {

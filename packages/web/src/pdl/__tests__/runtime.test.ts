@@ -484,7 +484,8 @@ async function boot(
           ...port.data,
           project: { ...project, settings: { ...project.settings, plugins } },
         };
-        return true;
+        // The settings binding returns the rows for an inventory-only read, exactly as the host does.
+        return plugins.plugins;
       }
       if (args[0] === 'settingsPluginDetailRead') {
         const id = args[1].id,
@@ -3218,6 +3219,71 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('registers the rail entry and rich-card template of an installed plugin whose inventory arrives during boot', async () => {
+    // The _local projection can report `consolePdl: unknown` before a package console is readable, and the
+    // host publishes the inventory through the coalesced startup snapshot. The PDL phase must still register
+    // the fragment: the sidebar entry comes from its inserts and the card from its chat.rich template.
+    const plugin = {
+      pluginId: 'official.feedback-intern',
+      displayName: 'CodeHub feedback',
+      packageDigest: 'feedback-intern-bundled',
+      artifact: 'installed',
+      intent: 'enabled',
+      consolePdl: 'unknown',
+      actions: {},
+      source: { kind: 'local-archive' },
+    };
+    const fragment = {
+      id: plugin.pluginId,
+      inserts: [
+        {
+          id: 'feedback-intern',
+          anchor: 'inbox',
+          at: 'before',
+          node: { title: '代码仓库反馈', icon: 'box', open: { node: 'feedbackIntern.panel' } },
+        },
+      ],
+      templates: [
+        {
+          slot: 'chat.rich',
+          id: 'paas-voucher',
+          keys: ['card.paas_voucher'],
+          node: { blocks: [{ type: 'text', text: 'PaaS 彩蛋凭证' }] },
+        },
+      ],
+      views: {
+        'feedbackIntern.panel': { type: 'frame', route: 'plug-feedback-intern', src: 'https://plugin.test/feedback' },
+      },
+    };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) =>
+        path === '/api/plugin-manager/plugins'
+          ? { plugins: [plugin] }
+          : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+            ? { fragment }
+            : original(path, params);
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(
+          w.document.querySelector('[data-entry="plugin:official.feedback-intern/feedback-intern"]'),
+        ).not.toBeNull(),
+      );
+      // The built-in entries still render next to the plugin one (the insert sits before the inbox entry).
+      expect(w.document.querySelector('[data-entry="inbox"]')).not.toBeNull();
+      const pluginEntries = Array.from(w.document.querySelectorAll('[data-entry^="plugin:"]')).map(
+        (element: Element) => element.getAttribute('data-entry'),
+      );
+      expect(pluginEntries).toContain('plugin:official.feedback-intern/feedback-intern');
+      expect(w.eval("!!pdlTyped('chat.rich','card.paas_voucher')")).toBe(true);
+      expect(w.eval("!!pdlTyped('chat.rich','card.unknown_card')")).toBe(false);
+      expect(w.eval('PDL_INSERT_SKIPS')).toEqual({});
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it.each([
     'messages',
     'queue',

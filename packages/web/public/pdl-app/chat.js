@@ -1979,6 +1979,13 @@ window.clowderChat = {
     bindSetup();
     bindChatOwners();
     bindPlacement();
+    // Startup snapshots are coalesced until the boot flush, but plugin fragments register in the PDL phase and
+    // resolve their row from the held projection. Receive the newest snapshot at the phase boundary so the
+    // inventory this boot already read is present when those fragments register; the boot flush stays for later
+    // pushes, and the plugin bind keeps the inventory it read directly for a row that is still in flight.
+    onStart('early', function () {
+      flushBootData();
+    });
     onStart('pdl', pdlNodeSlots);
     onStart('boot', async function () {
       flushBootData();

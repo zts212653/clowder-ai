@@ -14,6 +14,10 @@ function bindPluginSpaces() {
     inventoryRetryTimer;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
+  // Installed rows from the inventory this bind reads directly. placementData() carries the host projection,
+  // which the host publishes on its own schedule (startup snapshots are coalesced until the boot flush); a
+  // fragment must not be dropped just because its row has not reached that snapshot yet.
+  let inventoryRows = new Map();
   let companion = { load: 'loading' };
   // The export view has no project data: no plugin identities to resolve.
   const normalizePluginRows = function (value) {
@@ -443,6 +447,7 @@ function bindPluginSpaces() {
     const installed = new Map(
       rows.filter((plugin) => plugin.artifact === 'installed').map((plugin) => [plugin.pluginId, plugin]),
     );
+    inventoryRows = installed;
     for (const [id, entry] of indexes) {
       const plugin = installed.get(id);
       if (
@@ -535,6 +540,12 @@ function bindPluginSpaces() {
       );
     return lines.length ? lines : null;
   }
+  function pluginRow(id) {
+    const pushed = pluginRows().find(function (item) {
+      return item.pluginId === id;
+    });
+    return pushed || inventoryRows.get(id);
+  }
   function register() {
     let changed = false;
     // Resolve anchors against the complete set of changes in this inventory pass.
@@ -548,9 +559,7 @@ function bindPluginSpaces() {
       changed = true;
     });
     Object.keys(fragments).forEach(function (id) {
-      const plugin = pluginRows().find(function (item) {
-        return item.pluginId === id;
-      });
+      const plugin = pluginRow(id);
       if (registered[id] || !plugin || !plugOn(id)) return;
       const fragment = JSON.stringify(fragments[id]);
       pdlRegister(JSON.parse(fragment), id, plugin, invalidateLayout); // registration tags what it reads: keep the read fragment as read
@@ -561,6 +570,11 @@ function bindPluginSpaces() {
       if (layoutChanged) pdlTreeChanged();
       navStale();
       const order = new Map(pluginRows().map((plugin, i) => [plugin.pluginId, i]));
+      // A row the pushed projection has not caught up with still ranks after the rows it did publish.
+      let next = order.size;
+      inventoryRows.forEach(function (plugin) {
+        if (!order.has(plugin.pluginId)) order.set(plugin.pluginId, next++);
+      });
       const rank = (id) => order.get(id) ?? -1;
       PDL_PLUGINS.sort((a, b) => rank(a) - rank(b));
       Object.values(PDL_REPLACES).forEach((items) => items.sort((a, b) => rank(a.pk) - rank(b.pk)));

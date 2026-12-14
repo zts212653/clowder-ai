@@ -53,6 +53,7 @@ type PluginManagerRouteService = Pick<
   | 'searchLocal'
   | 'get'
   | 'getLocal'
+  | 'getInstalled'
   | 'install'
   | 'update'
   | 'configure'
