@@ -6,9 +6,9 @@
  * every same-origin /api request, indistinguishable from a real API bug.
  */
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { inspectProxyTarget, proxyTargetError } = require('./web-proxy-target.cjs');
@@ -25,11 +25,17 @@ if (result.reason === 'no-explicit-runtime-target') {
   );
 }
 
-const child = spawn(process.execPath, [join(webRoot, 'node_modules', 'next', 'dist', 'bin', 'next'), 'start'], {
-  cwd: webRoot,
-  stdio: 'inherit',
-  env: process.env,
-});
+// Forward explicit CLI flags (`-- -p 3103`, `--hostname`) so the guard never changes how the
+// caller picks the listening port; PORT from the environment keeps working as before.
+const child = spawn(
+  process.execPath,
+  [join(webRoot, 'node_modules', 'next', 'dist', 'bin', 'next'), 'start', ...process.argv.slice(2)],
+  {
+    cwd: webRoot,
+    stdio: 'inherit',
+    env: process.env,
+  },
+);
 child.on('error', (error) => {
   console.error(`[web] Unable to start next start: ${error.message}`);
   process.exit(1);

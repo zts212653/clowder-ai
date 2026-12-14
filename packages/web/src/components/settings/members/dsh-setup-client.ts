@@ -64,6 +64,10 @@ export async function dshSetupRequest<T>(
 }
 export function dshSetupError(reason: unknown) {
   const code = reason instanceof Error ? reason.message : '';
+  const localOnlyMessage = 'Desktop 配置只允许在本机直接打开的控制台操作。请用本机地址访问后重试，当前配置已保留。';
+  // The guarded route still answers its long non-localhost sentence when no non-default owner is
+  // configured; map that shape too so the browser never blames model/credential settings.
+  if (code.startsWith('DSH setup from non-localhost')) return localOnlyMessage;
   const messages: Record<string, string> = {
     dsh_config_complex_patch:
       '无法安全读取 Desktop 配置补丁。请在 DSH Desktop 中检查补丁目标和结构后重试，当前配置已保留。',
@@ -84,7 +88,7 @@ export function dshSetupError(reason: unknown) {
     dsh_setup_bootstrap_startup_changed: 'DSH 已审计的启动条件发生变化，连接检查已中止。',
     dsh_setup_model_unavailable: '所选路线或模型已不可用。请刷新模型设置并重新选择；当前草稿已保留。',
     dsh_setup_busy: '正在读取其他 Desktop 配置。请稍后重试，当前草稿已保留。',
-    dsh_setup_local_only: 'Desktop 配置只允许在本机直接打开的控制台操作。请用本机地址访问后重试，当前配置已保留。',
+    dsh_setup_local_only: localOnlyMessage,
   };
   return messages[code] ?? '无法准备 Desktop 配置。请检查 DSH Desktop 的模型和认证设置后重试，当前配置已保留。';
 }

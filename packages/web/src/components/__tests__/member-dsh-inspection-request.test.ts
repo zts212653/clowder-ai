@@ -27,6 +27,14 @@ it('explains a loopback-only refusal as an access topology issue, not a model or
   expect(message).not.toContain('模型和认证设置');
 });
 
+it('maps the guarded non-localhost sentence to the same access hint instead of the fallback copy', () => {
+  const message = dshSetupError(
+    new Error('DSH setup from non-localhost requires DEFAULT_OWNER_USER_ID to be configured to a non-default owner'),
+  );
+  expect(message).toMatch(/本机/);
+  expect(message).not.toContain('模型和认证设置');
+});
+
 it('shares an unfinished metadata read between the panel and save without a busy rejection', async () => {
   const reading = Promise.withResolvers<Response>();
   const fetch = vi
