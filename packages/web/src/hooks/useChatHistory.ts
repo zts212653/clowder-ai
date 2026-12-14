@@ -9,7 +9,6 @@ import {
 } from '@cat-cafe/shared';
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { readShellPresentation } from '@/components/shell/shell-presentation';
 import { useThreadChatHistoryAdmission } from '@/components/thread-chat/ThreadChatRuntimeProvider';
 import { recordDebugEvent } from '@/debug/invocationEventDebug';
 import { selectThreadMessagesRaw } from '@/hooks/useThreadScopedSelectors';
@@ -1461,7 +1460,6 @@ export function useChatHistory(
       const generation = restoreGenerationRef.current;
       const scheduledForThread = threadIdRef.current;
       let framesRemaining = MAX_RESTORE_FRAMES;
-      const highlightOnArrival = readShellPresentation() === 'v2';
       const finishNavigation = (position?: SavedScrollState) => {
         restoreFrameKindRef.current = null;
         restoreFrameRef.current = null;
@@ -1482,7 +1480,7 @@ export function useChatHistory(
         // paused intermediate frame of native smooth scrolling.
         const located = blockId ? sourceMessageElement(el, messageId, blockId) : undefined;
         if (located) located.scrollIntoView({ behavior: 'instant', block: 'center' });
-        if (blockId ? located : scrollToMessage(messageId, el, preserve ? 'instant' : behavior, !highlightOnArrival)) {
+        if (blockId ? located : scrollToMessage(messageId, el, preserve ? 'instant' : behavior, false)) {
           const settleState: NavigationSettleState = {
             expiresAt: performance.now() + MAX_NAVIGATION_SETTLE_MS,
             stableFrames: 0,
@@ -1509,7 +1507,7 @@ export function useChatHistory(
                 finishNavigation();
                 return;
               }
-              if (highlightOnArrival && !result.sample.fullyOffscreen && scrollContainerRef.current) {
+              if (!result.sample.fullyOffscreen && scrollContainerRef.current) {
                 navigationHighlightRef.current = highlightMessage(messageId, scrollContainerRef.current);
               }
               const position: SavedScrollState = {
@@ -1558,7 +1556,7 @@ export function useChatHistory(
       // V2 keys can span hundreds of deferred rows. Move directly to the
       // loaded target instead of animating through/mounting the whole history.
       // Settlement, hints and memory still belong to this reading owner.
-      const behavior = readShellPresentation() === 'v2' ? 'instant' : 'smooth';
+      const behavior = 'instant';
       if (useChatStore.getState().currentThreadId === threadId) {
         scheduleScrollToMessage(messageId, false, behavior);
         return true;

@@ -14,7 +14,7 @@ import {
   type StoredMessage,
 } from '../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../cats/services/stores/ports/TaskStore.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
 import {
   WorkspaceContentSourceError,
   type WorkspaceContentSourceService,

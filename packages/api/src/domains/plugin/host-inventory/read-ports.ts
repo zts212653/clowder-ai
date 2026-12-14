@@ -60,5 +60,13 @@ export function selectInventorySnapshot(
         : row.lifecycleState === 'installed',
   );
   const digests = new Set([...instances.map((row) => row.packageDigest), ...(selection.packageDigests ?? [])]);
-  return { ...snapshot, instances, packages: snapshot.packages.filter((row) => digests.has(row.packageDigest)) };
+  return {
+    ...snapshot,
+    instances,
+    packages: snapshot.packages.filter(
+      (row) =>
+        digests.has(row.packageDigest) ||
+        (selection.includeRetainedPackages && selection.pluginId === row.pluginId && row.packageState === 'installed'),
+    ),
+  };
 }

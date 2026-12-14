@@ -20,6 +20,7 @@ import {
   type PluginInventorySnapshot,
   type PluginPackageRecord,
 } from '../host-inventory/types.js';
+import { MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
 import { MAX_PLUGIN_PACKAGE_BYTES, publishPluginPackageArchive } from '../official-package-archive.js';
 import { readPackageCapabilityRejection } from '../read-package-capabilities.js';
 import { confirmArchiveReplacement } from './local-archive-replacement.js';
@@ -102,6 +103,14 @@ function sourceError(message: string, cause?: unknown): LocalPluginPackageAdmiss
   return new LocalPluginPackageAdmissionError('INVALID_LOCAL_SOURCE', message, cause === undefined ? {} : { cause });
 }
 
+function chargeCopyBudget(budget: CopyBudget, bytes: number) {
+  budget.files += 1;
+  budget.bytes += bytes;
+  if (budget.files > MAX_LOCAL_PACKAGE_FILES || budget.bytes > MAX_PLUGIN_PACKAGE_BYTES) {
+    throw new LocalPluginPackageAdmissionError('PACKAGE_TOO_LARGE', 'local plugin package exceeds Host limit');
+  }
+}
+
 async function readRegularFile(
   path: string,
   budget?: CopyBudget,
@@ -118,13 +127,7 @@ async function readRegularFile(
     if (before.size > MAX_PLUGIN_PACKAGE_BYTES) {
       throw new LocalPluginPackageAdmissionError('PACKAGE_TOO_LARGE', 'local plugin package exceeds Host limit');
     }
-    if (budget) {
-      budget.files += 1;
-      budget.bytes += before.size;
-      if (budget.files > MAX_LOCAL_PACKAGE_FILES || budget.bytes > MAX_PLUGIN_PACKAGE_BYTES) {
-        throw new LocalPluginPackageAdmissionError('PACKAGE_TOO_LARGE', 'local plugin package exceeds Host limit');
-      }
-    }
+    if (budget) chargeCopyBudget(budget, before.size);
     const buffer = Buffer.alloc(before.size + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -370,7 +373,10 @@ async function readPackageMetadata(
     });
     dependencyClosure = nodeModules?.isDirectory() && !nodeModules.isSymbolicLink() ? 'shipped' : 'materialized';
   }
-  return { packageName: record.name as string, ...(dependencyClosure ? { dependencyClosure } : {}) };
+  return {
+    packageName: record.name as string,
+    ...(dependencyClosure ? { dependencyClosure } : {}),
+  };
 }
 
 export class LocalPluginPackageAdmission {
@@ -424,6 +430,12 @@ export class LocalPluginPackageAdmission {
       throw failure;
     }
     try {
+      if (located.manifest.pluginId === MEMORY_PLUGIN_ID) {
+        throw new LocalPluginPackageAdmissionError(
+          'INVENTORY_REJECTED',
+          'The Memory plugin requires the official catalog',
+        );
+      }
       const rejection = await readPackageCapabilityRejection(located.manifest, located.rootDir);
       if (rejection) throw new LocalPluginPackageAdmissionError('UNSUPPORTED_TRANSPORT', rejection);
       const signalSchemas = await readSignalSchemas(located.rootDir, located.manifest);
@@ -446,15 +458,15 @@ export class LocalPluginPackageAdmission {
         agentClientMetadata: await readAgentClientMetadata(located),
         provenance: admittedProvenance,
       };
-      const confirmedReplacement = confirmArchiveReplacement(
+      const replacement = confirmArchiveReplacement(
         source.kind,
         inventoryAtRequest,
         candidate,
         fence.replacement,
         this.options.inventory.options.contract,
       );
-      await publishPluginPackageArchive(this.packagesRoot, digest, bytes);
-      const installed = await this.admitCandidate(source, inventoryAtRequest, candidate, confirmedReplacement);
+      await publishPluginPackageArchive(this.packagesRoot, candidate.computedPackageDigest, bytes);
+      const installed = await this.admitCandidate(source, inventoryAtRequest, candidate, replacement);
       return { pluginId: located.manifest.pluginId, ...installed };
     } catch (error) {
       const failure = error instanceof PluginInventoryError ? inventoryAdmissionError(error) : error;

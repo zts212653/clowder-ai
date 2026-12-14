@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { type CommitWork, MAX_HTML_WORK_BYTES, type WorkHtmlSource, type WorkReference } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
 import type { OpenWorkSource } from './service.js';
 
 export function isHtmlWorkSource(source: CommitWork['source']): source is WorkHtmlSource {

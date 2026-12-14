@@ -227,21 +227,6 @@ export const APPROVAL_PRODUCER_CATALOG = {
     decisionReceipt: { mode: 'shared-origin-thread' },
     humanDispositionReasonCodes: null,
   },
-  F266: {
-    lifecycleVersion: 1,
-    label: '修复',
-    badgeLabel: 'Eval Repair',
-    colorToken: 'var(--semantic-warning, #f59e0b)',
-    decisionEndpointBase: '/api/eval-repair-proposals',
-    decisionSurface: 'approval_hub',
-    sourcePolicy: 'message-required',
-    // callback-propose-eval-repair accepts only an opaque caseActionRef and
-    // derives user/cat/thread/message identity from its InvocationRecord.
-    systemOriginExemption: 'server_attested',
-    history: true,
-    decisionReceipt: { mode: 'shared-origin-thread' },
-    humanDispositionReasonCodes: null,
-  },
 } as const satisfies Record<ApprovalProducerId, ApprovalProducerCatalogEntry>;
 
 /** Stable display/fan-out order; preserves the existing Hub order during registry migration. */
@@ -252,7 +237,6 @@ export const APPROVAL_PRODUCER_IDS = Object.freeze([
   'F193',
   'F231',
   'F260',
-  'F266',
   'F221',
   'F321',
   'F276',

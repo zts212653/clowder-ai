@@ -45,7 +45,7 @@ describe('video project in the ordinary workbench', () => {
     );
     expect(restored.surfaces).toEqual([surface]);
     expect(isArtifactWorkSurface(surface)).toBe(true);
-    expect(isWorkspaceFullWindowSurface(surface, 'v2')).toBe(true);
+    expect(isWorkspaceFullWindowSurface(surface)).toBe(true);
   });
 
   it('refuses a forged project owner coordinate instead of restoring an unrelated object', () => {

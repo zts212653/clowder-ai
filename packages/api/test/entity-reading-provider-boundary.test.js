@@ -1,97 +1,153 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RECALL_RESOLVER_FAMILIES } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
+import { HostTurnLifecycleHooks } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
+import { authorizeConversationLifecycle } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-trigger.js';
 import { routeParallel } from '../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
 import {
   InMemoryPresentationLedgerStore,
   PresentationLedger,
 } from '../dist/domains/cats/services/session/context/PresentationLedger.js';
-import { MemoryCueInvocationPromptService } from '../dist/domains/memory/cue/MemoryCueInvocationPromptService.js';
-import { MemoryCuePlaneService } from '../dist/domains/memory/cue/MemoryCuePlaneService.js';
-import { MemoryCueResolverRegistry } from '../dist/domains/memory/cue/MemoryCueResolverRegistry.js';
-import { PersonEntityCueResolver } from '../dist/domains/memory/cue/resolvers/PersonEntityCueResolver.js';
-import { EntityNudgeService } from '../dist/domains/memory/EntityNudgeService.js';
-import { EntityRegistryStore } from '../dist/domains/memory/EntityRegistry.js';
-import { _resetSharedNudgeState } from '../dist/domains/memory/entity-nudge-state.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
+import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 
-function entity(id, withReading = false) {
-  return {
-    entityId: id,
-    type: id.split(':')[0],
-    canonicalName: id,
-    aliases: [id.split(':')[1]],
-    provenance: [
+const fragment = 'A currently authorized plugin pointer';
+
+test('second owner gets exact ordinary turn authority without installation-only opening authority', async () => {
+  const threadStore = new ThreadStore();
+  const thread = threadStore.create('second-owner', 'Owned thread');
+  const message = {
+    id: 'ordinary',
+    threadId: thread.id,
+    userId: thread.createdBy,
+    from: { kind: 'user', userId: thread.createdBy },
+    catId: null,
+    content: 'Human input',
+  };
+  const whisper = { ...message, id: 'revealed', visibility: 'whisper', whisperTo: ['opus'], revealedAt: 100 };
+  const messages = new Map([
+    [message.id, message],
+    [whisper.id, whisper],
+  ]);
+  const authorize = authorizeConversationLifecycle(
+    {
+      threadStore,
+      messageStore: { getById: (id) => messages.get(id) },
+    },
+    'installation-owner',
+  );
+  const owner = { ownerUserId: thread.createdBy, catId: 'opus', threadId: thread.id };
+  assert.equal(await authorize(owner, { hook: 'session.init' }), false);
+  const turn = { ...owner, triggerMessage: { id: message.id, origin: 'human' } };
+  assert.equal(await authorize(turn, { hook: 'turn.init' }), true);
+  assert.equal(await authorize({ ...turn, ownerUserId: 'other' }, { hook: 'turn.init' }), false);
+  assert.equal(
+    await authorize({ ...turn, triggerMessage: { id: whisper.id, origin: 'human' } }, { hook: 'turn.init' }),
+    false,
+  );
+  assert.equal(
+    await authorize({ ...turn, triggerMessage: { id: message.id, origin: 'system' } }, { hook: 'turn.init' }),
+    false,
+  );
+  assert.equal(await authorize({ ...owner, userMessageRef: message.id }, { hook: 'turn.ended' }), true);
+});
+
+function fixture(t, beforeValidation) {
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  const attempted = [];
+  const accepted = [];
+  const events = [];
+  const settled = [];
+  const registry = new LifecycleHookRegistry();
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  let validationCalls = 0;
+  registry.register(
+    { pluginId: 'fixture', pluginInstanceId: 'fixture-instance' },
+    [{ type: 'lifecycle-hook', id: 'offer', hook: 'turn.init', method: 'offer', providerPresentation: true }],
+    async (_id, _method, payload) => {
+      if (payload.phase === 'settle_presentation') {
+        settled.push(...payload.deliveredRefs);
+        return { settledRefs: payload.deliveredRefs };
+      }
+      const validation = payload.turnSignals?.lifecycleValidation;
+      if (validation) {
+        await beforeValidation?.();
+        validationCalls++;
+        const [{ id, presentationKey, opaqueRefs }] = validation.fragments;
+        assert.deepEqual([id, presentationKey, ...opaqueRefs], ['pointer', 'pointer', 'pointer']);
+        return { fragments: beforeValidation ? [] : [{ id: 'pointer', text: '', tier: 'context' }] };
+      }
+      const { ownerUserId, threadId, invocationId, presentation } = payload;
+      const scope = { kind: 'invocation', ownerUserId, threadId, invocationId };
+      const asOf = { kind: 'version', value: 'current' };
+      const expiresAt = Date.now() + 60_000;
+      return {
+        fragments: [],
+        presentationPlan: {
+          attemptRef: presentation.attemptRef,
+          offers: [
+            {
+              opaqueRef: 'pointer',
+              validFrom: Date.now(),
+              expiresAt,
+              revalidate: true,
+              envelope: {
+                candidate: {
+                  subjectKey: 'pointer',
+                  asOf,
+                  sourceTier: 'T2',
+                  requested: 'pointer',
+                  epistemicCeiling: 'pointer',
+                },
+                segments: { pointer: fragment },
+                admission: {
+                  opportunityId: 'pointer',
+                  opportunityKind: 'recall',
+                  producerOwner: 'fixture',
+                  consumerScope: scope,
+                  entryVersion: '1',
+                  subjectKey: 'pointer',
+                  asOf,
+                  sourceRefs: ['fixture-source'],
+                  eligibleSurfaces: ['dynamic_context'],
+                  presentationPolicyRef: 'fixture-recall',
+                  tokenBudget: 40,
+                  dedupeKey: 'pointer',
+                  expiresAt,
+                  invalidators: [{ owner: 'fixture', ref: 'source_corrected' }],
+                  epistemicCeiling: 'pointer',
+                },
+              },
+            },
+          ],
+          omitted: [],
+        },
+      };
+    },
+    lifetime.signal,
+  );
+  let sequence = 0;
+  const threadStore = new ThreadStore();
+  const thread = threadStore.create('owner', 'Entity reading');
+  const messages = new Map([
+    [
+      'current-message',
       {
-        source: 'thread-message',
-        threadId: 'source-thread',
-        messageId: `source-${id}`,
-        ...(withReading ? { sourcePath: `docs/stories/${id.split(':')[1]}.md`, note: `阅读用途：${id}` } : {}),
+        id: 'current-message',
+        userId: 'owner',
+        from: { kind: 'user', userId: 'owner' },
+        threadId: thread.id,
+        catId: null,
+        content: 'read this',
+        mentions: [],
+        timestamp: Date.now(),
       },
     ],
-    status: 'active',
-    visibilityScope: 'workspace',
-    updatedAt: '2026-11-15T00:00:00Z',
-  };
-}
-
-function fixture(t, entries, privateIds = new Set(), validateCurrent) {
-  _resetSharedNudgeState();
-  const db = new Database(':memory:');
-  applyMigrations(db);
-  const registry = new EntityRegistryStore(db);
-  registry.upsert(entries);
-  t.after(() => {
-    _resetSharedNudgeState();
-    db.close();
-  });
-  const sourceCalls = [];
-  const personResolver = new PersonEntityCueResolver(
-    {
-      async resolve({ entityId }) {
-        sourceCalls.push(entityId);
-        return privateIds.has(entityId)
-          ? {
-              title: entityId,
-              summary: 'Owner-approved person memory is available.',
-              anchor: `person-memory:${entityId}`,
-              revision: 'sha256:private-v1',
-              asOf: 1_785_600_000_000,
-              visibility: 'owner_private',
-              drillFamily: 'person_memory',
-            }
-          : null;
-      },
-    },
-    registry,
-  );
-  const memoryCuePromptService = new MemoryCueInvocationPromptService({
-    plane: new MemoryCuePlaneService(
-      new MemoryCueResolverRegistry(
-        RECALL_RESOLVER_FAMILIES.map((family) =>
-          family === 'person_entity' ? personResolver : { family, resolverVersion: 1, resolve: async () => [] },
-        ),
-      ),
-    ),
-    createDrillHandle: ({ anchor }) => `handle:${anchor}`,
-  });
-  const resolutions = [];
-  const resolve = memoryCuePromptService.resolve.bind(memoryCuePromptService);
-  memoryCuePromptService.resolve = async (input) => {
-    const result = await resolve(input);
-    if (validateCurrent)
-      result.presentationEnvelopes = result.presentationEnvelopes.map((envelope) => ({ ...envelope, validateCurrent }));
-    resolutions.push({ seeds: input.seeds, envelopes: result.presentationEnvelopes.length });
-    return result;
-  };
-  let sequence = 0;
-  const messages = new Map();
-  const accepted = [],
-    attempted = [],
-    events = [];
+  ]);
   const deps = {
     services: {},
     invocationDeps: {
@@ -104,13 +160,7 @@ function fixture(t, entries, privateIds = new Set(), validateCurrent) {
         getOrCreate: async () => ({}),
         resolveWorkingDirectory: () => '/tmp',
       },
-      threadStore: {
-        get: async () => null,
-        getParticipantsWithActivity: async () => [],
-        updateParticipantActivity: async () => {},
-        consumeMentionRoutingFeedback: async () => null,
-      },
-      memoryCuePromptService,
+      threadStore,
       apiUrl: 'http://127.0.0.1:3102',
       contextEpochOwner: {
         async resolve({ disposition }) {
@@ -147,14 +197,17 @@ function fixture(t, entries, privateIds = new Set(), validateCurrent) {
     socketManager: { broadcastToRoom() {} },
     evidenceStore: { getDb: () => db },
   };
-  return {
-    db,
+  deps.invocationDeps.messageStore = deps.messageStore;
+  deps.invocationDeps.turnLifecycleHooks = new HostTurnLifecycleHooks(
     registry,
+    authorizeConversationLifecycle({ threadStore, messageStore: deps.messageStore }, 'installation-owner'),
+  );
+  return {
     accepted,
     attempted,
-    sourceCalls,
     events,
-    resolutions,
+    settled,
+    validationCalls: () => validationCalls,
     async run(strategy, beforeBoundary = (prompt) => prompt) {
       deps.services.opus = {
         contextCapability: () => ({
@@ -184,21 +237,12 @@ function fixture(t, entries, privateIds = new Set(), validateCurrent) {
           yield { type: 'done', catId: 'opus', timestamp: Date.now() };
         },
       };
-      for await (const event of strategy(
-        deps,
-        ['opus'],
-        entries.map((row) => row.aliases[0]).join(' '),
-        'owner',
-        'reading-thread',
-        { currentUserMessageId: 'current-message', frustrationAutoIssueEligible: true },
-      ))
+      for await (const event of strategy(deps, ['opus'], 'read this', 'owner', thread.id, {
+        currentUserMessageId: 'current-message',
+        ownerAuthProvenance: 'strict',
+      }))
         events.push(event);
     },
-    delivered: () =>
-      db
-        .prepare("SELECT entity_id FROM entity_nudge_events WHERE outcome = 'delivered'")
-        .all()
-        .map((row) => row.entity_id),
   };
 }
 
@@ -206,123 +250,27 @@ for (const [name, strategy] of [
   ['serial', routeSerial],
   ['parallel', routeParallel],
 ]) {
-  test(`${name}: an entity change during asynchronous revalidation rebuilds and preserves the main reply`, async (t) => {
-    const row = entity('person:concurrentreader', true);
-    let validations = 0;
-    const f = fixture(t, [row], new Set([row.entityId]), async () => {
-      if (++validations === 2)
-        await new Promise((resolve) =>
-          setImmediate(() => {
-            f.registry.upsert([{ ...row, status: 'retired' }], {
-              source: 'owner-action',
-              actorId: 'owner',
-              reason: 'concurrent retirement',
-              conflictPolicy: 'allow-update',
-            });
-            resolve();
-          }),
-        );
-      return true;
-    });
+  test(name + ' withdraws a pointer revoked at provider preparation and preserves the main reply', async (t) => {
+    const f = fixture(t, () => new Promise((resolve) => setImmediate(resolve)));
     await f.run(strategy);
-    assert.ok(validations >= 2, 'mutation must occur during provider-boundary revalidation');
+    assert.equal(f.validationCalls(), 1);
     assert.equal(f.attempted.length, 2);
+    assert.ok(f.attempted[0].includes(fragment));
     assert.equal(f.accepted.length, 1);
-    assert.equal(f.accepted[0].includes('<recall-opportunity-pointer'), false);
-    assert.equal(f.accepted[0].includes('docs/stories/concurrentreader.md'), false);
+    assert.ok(!f.accepted[0].includes(fragment));
+    assert.ok(f.events.some((event) => event.content === 'main reply continues'));
     assert.deepEqual(
       f.events.filter((event) => event.type === 'error'),
       [],
     );
-    assert.deepEqual(f.delivered(), []);
+    assert.deepEqual(f.settled, []);
   });
 
-  test(`${name}: private cues and shared reading metadata consume one three-entity allowance`, async (t) => {
-    const entries = ['combinedfirst', 'combinedsecond', 'combinedthird', 'combinedfourth'].map((id) =>
-      entity(`person:${id}`, true),
-    );
-    const f = fixture(t, entries, new Set(entries.map((row) => row.entityId)));
-    const detected = new EntityNudgeService(f.db).detectCandidates({
-      text: entries.map((row) => row.aliases[0]).join(' '),
-      threadId: 'reading-thread',
-      ownerUserId: 'owner',
-    });
-    await f.run(strategy);
-    assert.equal(f.accepted.length, 1);
-    assert.equal((f.accepted[0].match(/<recall-opportunity-pointer/g) ?? []).length, 3);
-    assert.deepEqual(
-      f.delivered(),
-      detected.nudges.slice(0, 3).map((row) => row.entityId),
-    );
-    assert.ok(!f.accepted[0].includes(`handle:person-memory:${detected.nudges[3].entityId}`));
-  });
-
-  test(`${name}: entity retirement retracts its reading pointer and resolved private cue together`, async (t) => {
-    const row = entity('person:retiredreader', true);
-    const f = fixture(t, [row], new Set([row.entityId]));
-    await f.run(strategy, (prompt, attempt) => {
-      if (attempt === 1)
-        f.registry.upsert([{ ...row, status: 'retired' }], {
-          source: 'owner-action',
-          actorId: 'owner',
-          reason: 'retire entity before sending',
-          conflictPolicy: 'allow-update',
-        });
-      return prompt;
-    });
-    assert.ok(
-      f.attempted[0].includes('<recall-opportunity-pointer'),
-      JSON.stringify({ sources: f.sourceCalls, resolutions: f.resolutions }),
-    );
-    assert.ok(f.attempted[0].includes('docs/stories/retiredreader.md'));
-    assert.equal(f.accepted.length, 1, 'main reply survives source refresh');
-    assert.equal(
-      f.accepted[0].includes('<recall-opportunity-pointer'),
-      false,
-      'retired entity must not leave its typed cue',
-    );
-    assert.doesNotMatch(f.accepted[0], /docs\/stories\/retiredreader.md/);
-    assert.deepEqual(f.delivered(), []);
-  });
-
-  test(`${name}: typed-only entity cue removed from the prepared body never earns delivery or cooldown`, async (t) => {
-    const row = entity('person:typedreader');
-    const f = fixture(t, [row], new Set([row.entityId]));
-    await f.run(strategy, () => 'prepared body replaced without the person cue');
-    assert.ok(f.attempted[0].includes('<recall-opportunity-pointer'), 'fixture must actually resolve a private cue');
-    assert.deepEqual(f.delivered(), []);
-    assert.equal(f.accepted.length, 0, 'an arbitrary replacement must fail the exact-body fence');
-    await f.run(strategy);
-    assert.equal(f.accepted.length, 1);
-    assert.match(f.accepted[0], /<recall-opportunity-pointer/);
-    assert.deepEqual(f.delivered(), [row.entityId]);
-  });
-
-  test(`${name}: unprojectable people do not displace usable reading pointers from the shared cap`, async (t) => {
-    const empty = ['emptyfirst', 'emptysecond', 'emptythird'].map((id) => entity(`person:${id}`));
-    const readable = ['readfirst', 'readsecond', 'readthird', 'readfourth'].map((id) => entity(`cat:${id}`, true));
-    const entries = [...empty, ...readable];
-    const f = fixture(t, entries);
-    const detected = new EntityNudgeService(f.db).detectCandidates({
-      text: entries.map((row) => row.aliases[0]).join(' '),
-      threadId: 'reading-thread',
-      ownerUserId: 'owner',
-    });
-    assert.deepEqual(
-      new Set(detected.nudges.slice(0, 3).map((nudge) => nudge.entityId)),
-      new Set(empty.map((row) => row.entityId)),
-    );
-    const orderedReadable = detected.nudges.filter((nudge) => nudge.entityId.startsWith('cat:'));
-    await f.run(strategy);
-    assert.equal(f.accepted.length, 1);
-    for (const row of orderedReadable.slice(0, 3)) assert.ok(f.accepted[0].includes(row.provenance[0].sourcePath));
-    assert.ok(
-      !f.accepted[0].includes(orderedReadable[3].provenance[0].sourcePath),
-      'one shared three-entity cap still holds',
-    );
-    assert.deepEqual(
-      f.delivered(),
-      orderedReadable.slice(0, 3).map((row) => row.entityId),
-    );
+  test(name + ' never settles a pointer missing from the prepared provider request', async (t) => {
+    const f = fixture(t);
+    await f.run(strategy, (prompt) => prompt.replace(fragment, ''));
+    assert.ok(f.attempted[0].includes(fragment));
+    assert.deepEqual(f.accepted, []);
+    assert.deepEqual(f.settled, []);
   });
 }

@@ -153,8 +153,9 @@ export function formatSessionSealRequested(
   const catId = typeof parsed.catId === 'string' ? parsed.catId : 'unknown';
   const sessionSeq = typeof parsed.sessionSeq === 'number' ? parsed.sessionSeq : '?';
   if (parsed.reason === 'native_binding_changed') {
+    const change = parsed.identityChanged === true ? '角色身份' : '原生配置';
     return {
-      content: `${resolveCatName(catId)} 的原生配置已更新，会话 #${sessionSeq} 已封存；正在带上历史继续`,
+      content: `${resolveCatName(catId)} 的${change}已更新，会话 #${sessionSeq} 已封存；正在带上历史继续`,
       variant: 'info',
     };
   }

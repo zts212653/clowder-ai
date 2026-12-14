@@ -43,3 +43,7 @@ pnpm --filter @cat-cafe/api run test:public   # result
 <!-- Copy Acceptance Criteria from the Feature Doc and check off completed items. -->
 <!-- - [x] AC 1: description (evidence: test / screenshot) -->
 <!-- - [ ] AC 2: description (Phase 2 scope) -->
+
+<!-- Optional for Host boundary extensions, cross-boundary refactors, or new compatibility bridges:
+In the sections above, describe the affected boundary, why existing public contracts are insufficient, and the verification relevant to the change. For a compatibility bridge, include the exit trigger, tracking issue, and latest cleanup milestone. See docs/architecture/host-kernel-whitepaper.md (§4.1–§4.2).
+-->

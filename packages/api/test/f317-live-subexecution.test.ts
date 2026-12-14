@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { createCatId, resolveProviderSemanticMessage } from '@cat-cafe/shared';
-import type { CodexSubexecutionEvent } from '../src/domains/cats/services/agents/providers/CodexSubexecutionIdentity.js';
+import { createCatId, type ProviderSubexecutionSemanticEvent, resolveProviderSemanticMessage } from '@cat-cafe/shared';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
 
@@ -37,36 +36,34 @@ async function fixture(start = true) {
   });
   await call.observe({ method: 'turn/started', params: { threadId: 'root', turn: { id: 'turn-root' } } });
   if (start) await call.start('offer');
-  const receiver = call as LiveCompanionCall & { observeSubexecution?(event: CodexSubexecutionEvent): Promise<void> };
   return {
     call,
     store,
     revoke: () => {
       current = false;
     },
-    observe: async (event: CodexSubexecutionEvent) => {
-      if (receiver.observeSubexecution) await receiver.observeSubexecution(event);
-      else await call.observe(event);
-    },
+    observe: call.observeSubexecution.bind(call),
   };
 }
 
-function child(stage: CodexSubexecutionEvent['stage'], time: number): CodexSubexecutionEvent {
+function child(stage: ProviderSubexecutionSemanticEvent['stage'], time: number): ProviderSubexecutionSemanticEvent {
   return {
-    type: 'app_server.subexecution',
-    event_id: `child-${stage}`,
-    occurred_at: time,
+    v: 1,
+    kind: 'subexecution',
+    id: `child-${stage}`,
+    occurredAt: time,
     stage,
-    subexecution_id: 'child',
-    root_execution_id: 'root',
-    parent_execution_id: 'root',
-    root_turn_id: 'turn-root',
-    parent_turn_id: 'turn-root',
-    agent_path: '/root/reader',
+    subexecutionId: 'child',
+    rootExecutionId: 'root',
+    parentExecutionId: 'root',
+    rootTurnId: 'turn-root',
+    parentTurnId: 'turn-root',
+    agentPath: '/root/reader',
     depth: 1,
-    ...(stage !== 'started' ? { turn_id: 'turn-child' } : {}),
+    provenance: { provider: 'codex', carrier: 'app_server', nativeType: 'subAgentActivity' },
+    ...(stage !== 'started' ? { turnId: 'turn-child' } : {}),
     ...(stage === 'message'
-      ? { content: '仅根据父给出的两份材料，发现它们不是同一事项。', message_phase: 'final_answer' as const }
+      ? { content: '仅根据父给出的两份材料，发现它们不是同一事项。', messagePhase: 'final_answer' as const }
       : {}),
   };
 }
@@ -104,7 +101,7 @@ test('Live durably records trusted child identity, native request, unknown time 
 
 test('foreign roots, missing start, revocation and post-stop child events cannot create Live records', async () => {
   const f = await fixture();
-  await f.observe({ ...child('started', 1000), root_execution_id: 'foreign' });
+  await f.observe({ ...child('started', 1000), rootExecutionId: 'foreign' });
   await f.observe(child('completed', 1500));
   assert.equal((await f.store.getByThread('home')).length, 0);
   f.revoke();
@@ -121,9 +118,9 @@ test('child records point to the acknowledged durable owner request and each res
     const receipt = await f.call.sendText('Compare the two supplied reports', 'request-one');
     await f.observe(child('started', 1000));
     await f.observe(child('failed', 1500));
-    await f.observe({ ...child('started', 2000), event_id: 'resume-two', turn_id: 'turn-child-2' });
-    await f.observe({ ...child('message', 2250), event_id: 'result-two', turn_id: 'turn-child-2' });
-    await f.observe({ ...child('interrupted', 2500), event_id: 'end-two', turn_id: 'turn-child-2' });
+    await f.observe({ ...child('started', 2000), id: 'resume-two', turnId: 'turn-child-2' });
+    await f.observe({ ...child('message', 2250), id: 'result-two', turnId: 'turn-child-2' });
+    await f.observe({ ...child('interrupted', 2500), id: 'end-two', turnId: 'turn-child-2' });
     const messages = (await f.store.getByThread('home')).filter(
       (m) => m.metadata?.subexecutionEvents?.[0]?.kind === 'subexecution',
     );
@@ -144,7 +141,7 @@ test('concurrent replay commits and publishes one child fact', async () => {
   try {
     await Promise.all([f.observe(child('started', 1000)), f.observe(child('started', 1000))]);
     assert.equal((await f.store.getByThread('home')).length, 1);
-    await f.observe({ ...child('started', 2000), event_id: 'root-alias', subexecution_id: 'root' });
+    await f.observe({ ...child('started', 2000), id: 'root-alias', subexecutionId: 'root' });
     assert.equal((await f.store.getByThread('home')).length, 1);
   } finally {
     await f.call.stop();

@@ -469,6 +469,44 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     assert.deepEqual(remaining.targets, ['codex']);
   });
 
+  it('only the original strict owner admission carries the owner input fact through Queue', async () => {
+    for (const [options, delivery, expected] of [
+      [{ ownerOpening: true }, 'fresh', true],
+      [{ ownerOpening: true }, 'restart', false],
+      [{ ownerOpening: true }, 'duplicate', false],
+      [{}, 'fresh', false],
+      [{ ownerOpening: true, ownerAuthProvenance: 'compatibility_fallback' }, 'fresh', false],
+      [{ ownerOpening: true, sourceCategory: 'scheduled' }, 'fresh', false],
+    ]) {
+      const records = new InvocationRecordStore();
+      if (delivery === 'duplicate') {
+        const create = records.create.bind(records);
+        records.create = async (request) => {
+          assert.equal((await create(request)).outcome, 'created');
+          const existing = await create(request);
+          assert.equal(existing.outcome, 'duplicate');
+          return existing;
+        };
+      }
+      const harness = createHarness({ invocationRecordStore: records });
+      const { entry, message } = await admitMessage(harness, options);
+      if (delivery === 'restart') {
+        Object.defineProperty(harness.queue, 'ownerOpeningGeneration', {
+          value: new InvocationQueue().ownerOpeningGeneration,
+        });
+      }
+      const { started } = await harness.processor.processNext('thread-1', 'user-1');
+      assert.equal(started, true);
+      await waitFor(() => harness.routeCalls.length > 0);
+      const [, , , triggerMessageId, , , call] = harness.routeCalls[0];
+      assert.equal(call.humanDispositionInvocationOrigin, 'queue_replay');
+      assert.equal(call.ownerInput, expected ? 'queued' : undefined, JSON.stringify({ options, delivery }));
+      assert.equal(triggerMessageId, message.id);
+      assert.equal(entry.execution.ownerAuthProvenance, options.ownerAuthProvenance ?? 'strict');
+      assert.equal(call.ownerAuthProvenance, entry.execution.ownerAuthProvenance);
+    }
+  });
+
   it('claims and removes admitted work from Queue without leaving a terminal tombstone', async () => {
     const harness = createHarness();
     const admitted = await admitMessage(harness);

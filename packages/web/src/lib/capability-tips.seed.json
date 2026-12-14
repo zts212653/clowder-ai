@@ -743,7 +743,7 @@
       "anchor": "rich-messaging"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
       "anchor": "rich-messaging"
     },
     "bodySource": {
@@ -767,7 +767,7 @@
       "anchor": "browser-preview"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
+      "path": "cat-cafe-skills/browser-preview/SKILL.md",
       "anchor": "browser-preview"
     },
     "bodySource": {
@@ -791,8 +791,8 @@
       "anchor": "Codex 原生能力校准"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "image-generation"
+      "path": "cat-cafe-skills/image-generation/SKILL.md",
+      "anchor": "Codex 原生能力校准"
     },
     "bodySource": {
       "path": "cat-cafe-skills/image-generation/SKILL.md",
@@ -816,7 +816,7 @@
       "anchor": "workspace-navigator"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
+      "path": "cat-cafe-skills/workspace-navigator/SKILL.md",
       "anchor": "workspace-navigator"
     },
     "bodySource": {
@@ -840,7 +840,7 @@
       "anchor": "pencil-design"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
       "anchor": "pencil-design"
     },
     "bodySource": {
@@ -864,7 +864,7 @@
       "anchor": "guide-interaction"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
       "anchor": "guide-interaction"
     },
     "bodySource": {
@@ -888,8 +888,8 @@
       "anchor": "`collaborative-thinking` — 探索与多视角判断"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "expert-panel"
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
+      "anchor": "`collaborative-thinking` — 探索与多视角判断"
     },
     "bodySource": {
       "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
@@ -912,8 +912,8 @@
       "anchor": "cat_cafe_propose_thread"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "propose-thread"
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
+      "anchor": "cat_cafe_propose_thread"
     },
     "bodySource": {
       "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
@@ -936,8 +936,8 @@
       "anchor": "外部 runtime session"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "external-runtime-sessions"
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
+      "anchor": "外部 runtime session"
     },
     "bodySource": {
       "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
@@ -960,8 +960,8 @@
       "anchor": "F212 CLI 错误诊断"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "cli-diagnostics"
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
+      "anchor": "F212 CLI 错误诊断"
     },
     "bodySource": {
       "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
@@ -1036,8 +1036,8 @@
       "anchor": "cat_cafe_update_workflow"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "update-workflow"
+      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
+      "anchor": "cat_cafe_update_workflow"
     },
     "bodySource": {
       "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
@@ -1084,8 +1084,8 @@
       "anchor": "search_evidence"
     },
     "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "memory-drilldown"
+      "path": "cat-cafe-skills/refs/memory-routing-partial.md",
+      "anchor": "search_evidence"
     },
     "bodySource": {
       "path": "cat-cafe-skills/refs/memory-routing-partial.md",
@@ -2363,34 +2363,6 @@
     "owner": "opus-48"
   },
   {
-    "id": "collab-exact-review-consumption",
-    "kind": "workflow",
-    "sourceRef": {
-      "path": "cat-cafe-skills/request-review/SKILL.md",
-      "anchor": "Request-Review-Consumption-Handle"
-    },
-    "structureSource": {
-      "path": "packages/mcp-server/src/tools/skill-consumption-tools.ts",
-      "anchor": "cat_cafe_prepare_request_review_consumption"
-    },
-    "bodySource": {
-      "path": "cat-cafe-skills/request-review/SKILL.md",
-      "anchor": "author 先"
-    },
-    "contexts": ["review", "feature_dev"],
-    "audience": ["developer", "maintainer"],
-    "body": "发本地 review 前先预约精确 skill 版本、HEAD 与 accepted source；回执才能证明这次审阅实际沿用了它。",
-    "action": {
-      "type": "open_source",
-      "label": "查看 review 消费契约",
-      "sourceRef": {
-        "path": "cat-cafe-skills/request-review/SKILL.md",
-        "anchor": "Request-Review-Consumption-Handle"
-      }
-    },
-    "owner": "codex-sol"
-  },
-  {
     "id": "collab-cats-ask-for-help",
     "kind": "workflow",
     "sourceRef": {
@@ -3215,81 +3187,6 @@
     "owner": "codex-sol"
   },
   {
-    "id": "capability-evolution-intent",
-    "kind": "capability",
-    "sourceRef": {
-      "path": "cat-cafe-skills/capability-evolution/SKILL.md",
-      "anchor": "Capability Evolution — 从一句话进入受治理的进化"
-    },
-    "structureSource": {
-      "path": "packages/api/src/infrastructure/harness-eval/capability-wakeup/capability-wakeup-rules.ts",
-      "anchor": "capability-evolution"
-    },
-    "bodySource": {
-      "path": "cat-cafe-skills/capability-evolution/SKILL.md",
-      "anchor": "先分意图，再决定是否写入"
-    },
-    "contexts": ["thinking", "feature_dev", "concierge_idle", "concierge_open"],
-    "audience": ["all"],
-    "body": "想知道咱们能进化什么，直接问猫猫；给出要改善的 Agent 或业务能力目标时，可以创建可追踪的 Evolution Program。既往方法总结留在原任务或对应文档；家里已有答案却让你重说的事记共享错题本。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "了解可进化对象",
-      "draftPrompt": "你们能进化什么？"
-    },
-    "owner": "codex-sol"
-  },
-  {
-    "id": "feature-f311-evolution-program",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F311-capability-evolution-workspace.md",
-      "anchor": "Phase 1: 建制与可见（Start & See）"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/capability-evolution/EvolutionProgramSurface.tsx",
-      "anchor": "EvolutionProgramSurface"
-    },
-    "bodySource": {
-      "path": "cat-cafe-skills/capability-evolution/SKILL.md",
-      "anchor": "继续现有项目：把准备推进到实际动作"
-    },
-    "contexts": ["thinking", "feature_dev", "concierge_idle", "concierge_open"],
-    "audience": ["cvo", "developer"],
-    "body": "能力项目卡在准备阶段时，可以点“请猫猫推进评估”，在发起对话中接续已有工作，并查看送达回执与回复。四个阶段可点击阅读，阅读和催办都不会跳过审批或改变当前采用。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "请猫猫推进项目",
-      "draftPrompt": "请读取我当前的能力项目，按真实缺口继续推进评估，并回报这次完成的动作。不要重复创建项目。"
-    },
-    "owner": "codex-sol"
-  },
-  {
-    "id": "feature-f311-exploration-results",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F311-capability-evolution-workspace.md",
-      "anchor": "Exploration Focus"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/capability-evolution/exploration/EvolutionExplorationWorkspace.tsx",
-      "anchor": "EvolutionExplorationWorkspace"
-    },
-    "bodySource": {
-      "path": "docs/features/F311-capability-evolution-workspace.md",
-      "anchor": "Exploration Focus"
-    },
-    "contexts": ["thinking", "feature_dev", "concierge_open"],
-    "audience": ["cvo", "developer"],
-    "body": "在能力项目的“探索进化”中，先选版本和实验，再点失败案例查看原始回放或实际输入输出。两轮样本不同时，先确认配对范围；阅读选择不会改变当前沿用，未写完的想法会保留发起时版本。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "阅读当前项目的实验",
-      "draftPrompt": "请打开我当前能力项目的探索进化，读取所选版本的实验、失败案例与证据范围。不要新建项目或发起训练。"
-    },
-    "owner": "codex-astra"
-  },
-  {
     "id": "feature-f138-content-owner-contract",
     "kind": "feature",
     "sourceRef": {
@@ -3297,7 +3194,7 @@
       "anchor": "## User Journey"
     },
     "structureSource": {
-      "path": "packages/api/src/domains/video-studio/content-owner/service.ts",
+      "path": "packages/api/src/domains/content-owner/service.ts",
       "anchor": "ProjectContentOwnerService"
     },
     "bodySource": {
@@ -3728,56 +3625,6 @@
       "draftPrompt": "请带我在桌面工作区的产物入口查找这条对话已经生成的内容，说明怎样按类型或名字片段筛选并回到原消息。"
     },
     "owner": "codex61-sol"
-  },
-  {
-    "id": "feature-f314-mistake-lineage",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F314-development-episode-alignment-experiment.md",
-      "anchor": "F314"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/capability-evolution/exploration/ExplorationHistory.tsx",
-      "anchor": "ExplorationHistory"
-    },
-    "bodySource": {
-      "path": "packages/web/src/components/capability-evolution/exploration/ExplorationHistory.tsx",
-      "anchor": "一路走来踩过的坑、当时怎么改、后来怎样了。"
-    },
-    "contexts": ["thinking", "feature_dev", "concierge_open"],
-    "audience": ["cvo", "developer"],
-    "body": "在开发交付进化项目里打开“探索进化”，可以从最早一步沿谱系阅读错题：踩了什么坑、当时怎么应对、后来怎样。点“下一步”继续，或点“看原案例”在 Workspace 读原文。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "阅读错题谱系",
-      "draftPrompt": "请打开现有开发交付进化项目的探索进化，带我读已有错题的应对与后续结果；沿用已有项目。"
-    },
-    "owner": "codex-astra"
-  },
-  {
-    "id": "feature-f314-history-update",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F314-development-episode-alignment-experiment.md",
-      "anchor": "F314"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/capability-evolution/exploration/ExplorationHistoryPublication.tsx",
-      "anchor": "ExplorationHistoryPublicationNotice"
-    },
-    "bodySource": {
-      "path": "packages/web/src/components/capability-evolution/exploration/ExplorationHistoryPublication.tsx",
-      "anchor": "历史内容已有更新，当前阅读内容保留。"
-    },
-    "contexts": ["thinking", "feature_dev", "concierge_open"],
-    "audience": ["cvo", "developer"],
-    "body": "谱系有新版时，可以先读完眼前这一步，再点“查看新版”。猫发布历史内容不会改变项目阶段或正式采用；发布失败时继续保留上一份完整稿。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "查看历史更新",
-      "draftPrompt": "请在现有开发交付进化项目里查看错题谱系的最新内容；保留我当前阅读位置，需要换稿时提示我。"
-    },
-    "owner": "codex-astra"
   },
   {
     "id": "feature-f326-video-work-delivery",

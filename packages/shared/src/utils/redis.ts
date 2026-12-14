@@ -4,6 +4,7 @@
  */
 
 import { Redis } from 'ioredis';
+import type { SessionResumeBinding } from '../types/session.js';
 
 export type RedisClient = Redis;
 
@@ -208,13 +209,7 @@ return 1
 
 const SESSION_RESUME_BINDING_VERSION = 1;
 
-export interface StoredSessionResumeBinding {
-  sessionId: string;
-  workingDirectory?: string;
-  workspaceFingerprint?: string;
-}
-
-export function serializeSessionResumeBinding(binding: StoredSessionResumeBinding): string {
+export function serializeSessionResumeBinding(binding: SessionResumeBinding): string {
   if (!binding.workingDirectory && !binding.workspaceFingerprint) {
     return binding.sessionId;
   }
@@ -230,14 +225,14 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-export function parseSessionResumeBinding(raw: string | null | undefined): StoredSessionResumeBinding | null {
+export function parseSessionResumeBinding(raw: string | null | undefined): SessionResumeBinding | null {
   const value = nonEmptyString(raw);
   if (!value) return null;
   if (!value.startsWith('{')) return { sessionId: value };
   try {
     const parsed = JSON.parse(value) as Record<string, unknown>;
     const sessionId = parsed?.v === SESSION_RESUME_BINDING_VERSION ? nonEmptyString(parsed.sessionId) : undefined;
-    if (!sessionId) return { sessionId: value };
+    if (!sessionId) return null;
     const workingDirectory = nonEmptyString(parsed.workingDirectory);
     const workspaceFingerprint = nonEmptyString(parsed.workspaceFingerprint);
     return {
@@ -246,7 +241,7 @@ export function parseSessionResumeBinding(raw: string | null | undefined): Store
       ...(workspaceFingerprint ? { workspaceFingerprint } : {}),
     };
   } catch {
-    return { sessionId: value };
+    return null;
   }
 }
 
@@ -262,7 +257,7 @@ export class SessionStore {
     catId: string,
     threadId: string,
     purpose?: 'watcher',
-  ): Promise<StoredSessionResumeBinding | null> {
+  ): Promise<SessionResumeBinding | null> {
     const raw = await this.redis.get(this.sessionKey(userId, catId, threadId, purpose));
     return parseSessionResumeBinding(raw);
   }
@@ -276,7 +271,7 @@ export class SessionStore {
     userId: string,
     catId: string,
     threadId: string,
-    binding: StoredSessionResumeBinding,
+    binding: SessionResumeBinding,
     ttlSeconds = 86400,
     purpose?: 'watcher',
   ): Promise<void> {

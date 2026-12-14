@@ -19,19 +19,25 @@ test('only a desktop receipt declaring the DLL selects packaged interop for adop
     writeFileSync(join(dist, 'desktop-bundle.json'), JSON.stringify(receipt));
     const native = join(dist, 'utils/windows-job-native.mjs');
     copyFileSync(new URL('../dist/utils/windows-job-native.js', import.meta.url), native);
-    const { jobOwnerScript, jobQueryScript } = await import(pathToFileURL(native).href);
+    const { jobOwnerScript, jobQueryScript, WINDOWS_VOLUME_INTEROP } = await import(pathToFileURL(native).href);
     for (const script of [
       jobQueryScript([jobName]),
       jobOwnerScript({ jobName, targetPid: 1, expectedScript: 'host.js', ownerRecordPath: 'owner.json' }),
+      WINDOWS_VOLUME_INTEROP,
     ]) {
       if (hasInterop) {
-        assert.match(script, /Add-Type -LiteralPath '.*ClowderJobInterop\.dll'/);
+        assert.match(script, /\[Reflection\.Assembly\]::Load/);
+        assert.match(script, /ClowderJobInterop\.dll/);
         assert.match(script, /JOB_FAILED_INTEROP_LOAD/);
         assert.doesNotMatch(script, /Add-Type -TypeDefinition/);
       } else {
         assert.match(script, /Add-Type -TypeDefinition/);
         assert.doesNotMatch(script, /Add-Type -LiteralPath/);
       }
+    }
+    if (!hasInterop) {
+      assert.doesNotMatch(jobQueryScript([jobName]), /class ClowderVolumeIdentity/);
+      assert.doesNotMatch(WINDOWS_VOLUME_INTEROP, /class ClowderJobInterop/);
     }
   }
 });

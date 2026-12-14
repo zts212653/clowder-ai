@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ContextAttachment } from '@cat-cafe/shared';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import {
   getContextAttachmentDraft,
   parseContextAttachmentDrafts,
@@ -9,7 +10,8 @@ import {
 } from '../thread-drafts';
 
 const thread = 'comment-retention';
-const key = 'cat-cafe:thread-context-attachment-drafts';
+const owner = 'comment-retention-owner';
+const key = `cat-cafe:thread-context-attachment-drafts:${encodeURIComponent(owner)}`;
 function comments(count: number, text = 'quoted text'): ContextAttachment[] {
   return Array.from({ length: count }, (_, index) => ({
     v: 1,
@@ -20,9 +22,13 @@ function comments(count: number, text = 'quoted text'): ContextAttachment[] {
     source: { kind: 'message', threadId: 'source', messageId: `message-${index}` },
   }));
 }
+beforeEach(() => {
+  observeApiSessionOwner(owner);
+});
 afterEach(() => {
   threadContextAttachmentDrafts.clear();
   localStorage.clear();
+  observeApiSessionOwner(null);
 });
 
 it('retains all fifteen comments through a browser-storage round trip', () => {
@@ -43,6 +49,7 @@ it('does not reinterpret invalid input as an explicit draft deletion', () => {
   const saved = comments(1);
   syncContextAttachmentDraftToStorage(thread, saved);
   const before = localStorage.getItem(key);
+  expect(before).not.toBeNull();
   syncContextAttachmentDraftToStorage(thread, [{ ...saved[0], v: 2 }] as unknown as ContextAttachment[]);
   expect(getContextAttachmentDraft(thread)).toEqual(saved);
   expect(localStorage.getItem(key)).toBe(before);

@@ -1,6 +1,68 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import {
+  CallToolRequestSchema,
+  InitializeRequestSchema,
+  ListToolsRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
+import { guardPluginToolsListTransport } from '../dist/routes/plugin-shared-mcp.js';
 import { sharedPluginFixture } from './helpers/shared-plugin-mcp-fixture.js';
+
+test('a dynamic shared factory relays discovery and calls to a loopback MCP upstream', async (t) => {
+  const methods = [];
+  const tool = { name: 'upstream_tool', inputSchema: { type: 'object' } };
+  const upstream = createServer(async (req, res) => {
+    assert.equal(req.url, '/mcp');
+    assert.equal(req.method, 'POST');
+    const { id, method, params } = JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString('utf8'));
+    methods.push(method);
+    const results = {
+      initialize: {
+        protocolVersion: params?.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'fixture', version: '1' },
+      },
+      'tools/list': { tools: [tool] },
+      'tools/call': { content: [{ type: 'text', text: params?.arguments?.text }] },
+    };
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ jsonrpc: '2.0', id, result: results[method] }));
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => upstream.close(resolve)));
+  const dynamic = (client) => {
+    const server = new Server({ name: 'fixture', version: '1' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(InitializeRequestSchema, (req) => client.invoke(req.method, req.params));
+    server.setRequestHandler(ListToolsRequestSchema, (req) => client.invoke(req.method, req.params));
+    server.setRequestHandler(CallToolRequestSchema, (req) => client.invoke(req.method, req.params));
+    return server;
+  };
+  const f = await sharedPluginFixture('fixture', { ordinary: dynamic }, async (method, _context, _projects, params) => {
+    const response = await fetch(`http://127.0.0.1:${upstream.address().port}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    return (await response.json()).result;
+  });
+  t.after(() => f.close());
+  const target = await f.path();
+  const initialized = await f.rpc('a', target, 'initialize', {
+    protocolVersion: '2025-11-25',
+    capabilities: {},
+    clientInfo: { name: 'fixture', version: '1' },
+  });
+  assert.equal(initialized.body.result.protocolVersion, '2025-11-25');
+  assert.deepEqual((await f.rpc('a', target)).body.result.tools, [tool]);
+  assert.deepEqual(
+    (await f.rpc('a', target, 'tools/call', { name: tool.name, arguments: { text: 'roundtrip' } })).body.result.content,
+    [{ type: 'text', text: 'roundtrip' }],
+  );
+  assert.deepEqual(methods, ['initialize', 'tools/list', 'tools/call']);
+});
 
 test('a Collective installation without a binding projection keeps shared HTTP access until deactivation', async (t) => {
   const f = await sharedPluginFixture('official.collective-connector');
@@ -13,6 +75,63 @@ test('a Collective installation without a binding projection keeps shared HTTP a
   f.actions.deactivate('instance');
   assert.notEqual((await f.rpc('a', path, 'tools/call', { name: 'ordinary', arguments: {} })).status, 200);
   assert.equal(f.calls.length, 1);
+});
+
+test('dynamic tools/list rejects malformed input and output schemas with reused IDs', async (t) => {
+  const dynamic = (client) => {
+    const tools = new Server({ name: 'dynamic-fixture', version: '1' }, { capabilities: { tools: {} } });
+    tools.setRequestHandler(ListToolsRequestSchema, async () => client.invoke('fixture.tools.list', {}));
+    return tools;
+  };
+  const schema = { $id: 'urn:fixture:tool-schema', type: 'object' };
+  const valid = { name: 'fixture_tool', inputSchema: schema };
+  let tool = valid;
+  const f = await sharedPluginFixture('fixture', { ordinary: dynamic }, async () => ({ tools: [tool] }));
+  t.after(() => f.close());
+  const path = await f.path();
+  assert.deepEqual((await f.rpc('a', path, 'tools/list')).body.result.tools, [valid]);
+  const malformed = { ...schema, properties: { value: { type: 'string', pattern: '[' } } };
+  for (const field of ['inputSchema', 'outputSchema']) {
+    tool = { ...valid, [field]: malformed };
+    const response = await f.rpc('a', path, 'tools/list');
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.error, { code: -32603, message: 'Plugin MCP tool schema invalid' });
+    assert.equal(response.body.result, undefined);
+  }
+});
+
+test('the dynamic tools/list guard preserves same-ID response tracking and resets it on close', async () => {
+  const outgoing = [];
+  const transport = guardPluginToolsListTransport({
+    start: async () => {},
+    send: async (message) => outgoing.push(message),
+    close: async () => {},
+  });
+  transport.onmessage = () => {};
+  transport.onmessage({ jsonrpc: '2.0', id: 'same-id', method: 'tools/list' });
+  await transport.send({ jsonrpc: '2.0', id: 'same-id', method: 'sampling/createMessage' });
+  await transport.send({
+    jsonrpc: '2.0',
+    id: 'same-id',
+    result: {
+      tools: [
+        {
+          name: 'invalid',
+          inputSchema: { type: 'object', properties: { value: { type: 'string', pattern: '[' } } },
+        },
+      ],
+    },
+  });
+  assert.equal(outgoing[0].method, 'sampling/createMessage');
+  assert.equal(outgoing[1].error.code, -32603);
+
+  transport.onmessage({ jsonrpc: '2.0', id: 'pending-list', method: 'tools/list' });
+  await transport.close();
+  await transport.start();
+  transport.onmessage({ jsonrpc: '2.0', id: 'pending-list', method: 'tools/call' });
+  const callResponse = { jsonrpc: '2.0', id: 'pending-list', result: { content: [] } };
+  await transport.send(callResponse);
+  assert.equal(outgoing[2], callResponse);
 });
 
 test('HTTP uses canonical member grants, independent callers/projects, and contribution-owned tools', async () => {

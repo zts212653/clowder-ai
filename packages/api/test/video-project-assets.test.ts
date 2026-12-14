@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { VideoProjectAssetIndex } from '../src/domains/video-studio/project/asset-index.js';
 import { VideoProjectService } from '../src/domains/video-studio/project/service.js';
 import { projectHumanFixture as human, projectDocumentFixture } from './helpers/video-project-fixture.js';

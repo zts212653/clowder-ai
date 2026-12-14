@@ -19,6 +19,34 @@ function ctx(overrides = {}) {
   };
 }
 
+test('portable terminal usage keeps diagnostic facts and estimates cost for a non-Codex model', () => {
+  const context = ctx({ provider: 'kimi', model: 'kimi-k3' });
+  const turn = { scope: 'turn', sessionId: HOST_SESSION_ID, turn: TURN };
+  const diagnostics = {
+    requiredToolsUnavailable: { code: 'required_tools_unavailable', missingTools: ['read_memory'] },
+  };
+  assert.deepEqual(projectSessionEvent({ ...turn, seq: 1, type: 'diagnostics', diagnostics }, context), []);
+  const [thinking] = projectSessionEvent({ ...turn, seq: 2, type: 'thinking', text: 'reasoning' }, context);
+  assert.equal(thinking.type, 'system_info');
+  assert.deepEqual(JSON.parse(thinking.content), { type: 'thinking', text: 'reasoning' });
+  const [done] = projectSessionEvent(
+    {
+      ...turn,
+      seq: 3,
+      type: 'done',
+      outcome: 'failed',
+      messageUsage: { inputTokens: 1200, outputTokens: 400, durationMs: 570, durationApiMs: 300, numTurns: 2 },
+    },
+    context,
+  );
+  assert.deepEqual(done.metadata.requiredToolsUnavailable, diagnostics.requiredToolsUnavailable);
+  assert.equal(done.metadata.usage.durationMs, 570);
+  assert.equal(done.metadata.usage.durationApiMs, 300);
+  assert.equal(done.metadata.usage.numTurns, 2);
+  assert.ok(done.metadata.usage.costUsd > 0);
+  assert.equal(done.metadata.usage.costEstimated, true);
+});
+
 test('[6] native_bound projects to session_init with the native id, and sets metadata.sessionId', () => {
   const context = ctx();
   const messages = projectSessionEvent(

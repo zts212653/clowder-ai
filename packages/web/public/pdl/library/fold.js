@@ -21,9 +21,10 @@ const FOLD_LINES = { s: 3, m: 5, l: 8 };   /* 折叠档位 = 收起时完整显�
 /* 折叠开关（组件库，唯一一个）：折叠块、排队“还有 N 条”都用它；label 可带文字 */
 /* 图标（同一族无杆尖角）：bottom 收着 ⌄、展开 ⌃；middle 收着 ⌃⌄（上下都能展开）、展开 ⌄⌃（向里收） */
 /* 折叠开关：字形按展开方向定义——往下展开的（bottom）收着是 ⌄、开着是 ⌃；往上展开的（up：输入框上沿的队列）收着是 ⌃、开着是 ⌄；中间折叠是一对 */
-function foldTg(open, act, data, label, tip, shape) {
+function foldTg(open, act, data, labelHtml, tip, shape) {
+  const accessibleLabel = h(tip || tc(open ? 'common.collapse' : 'common.expand'));
   const ic = shape === 'middle' ? (open ? 'chevin' : 'chevboth') : shape === 'up' ? (open ? 'down' : 'chevup') : (open ? 'chevup' : 'down');
-  return '<button type="button" class="fold-tg" data-act="' + act + '"' + (data || '') + ' aria-expanded="' + open + '" aria-label="' + h(tip || label || tc(open ? 'common.collapse' : 'common.expand')) + '" data-tip="' + h(tip || tc(open ? 'common.collapse' : 'common.expand')) + '">' + icon(ic, 14) + (label ? '<span>' + label + '</span>' : '') + '</button>';
+  return '<button type="button" class="fold-tg" data-act="' + act + '"' + (data || '') + ' aria-expanded="' + open + '" aria-label="' + accessibleLabel + '" data-tip="' + accessibleLabel + '">' + icon(ic, 14) + (labelHtml ? '<span>' + labelHtml + '</span>' : '') + '</button>';
 }
 /* 查看更多（折叠的 more）：数据说后面还有（全文还没读、还有下一批……）时，开关一直在，写“查看更多”；展开时执行声明的读取。读到了数据就不再说有更多，回到普通的折叠 */
 const FOLD_MORE = {};
@@ -32,12 +33,25 @@ function foldBox(style, key, html, o) {
   const open = !!S.folds[key], k = h(key), more = o.more && !open ? o.more : null;
   if (o.more) FOLD_MORE[key] = o.more; else delete FOLD_MORE[key];
   const tg = more ? foldTg(false, 'fold', ' data-k="' + k + '"', tc('fold.viewMore'), tc('fold.viewMore'), style) : foldTg(open, 'fold', ' data-k="' + k + '"', '', style === 'middle' ? tc(open ? 'fold.collapseMiddle' : 'fold.expandMiddle') : '', style);
-  if (style === 'middle') return '<div class="fold" data-fold="middle" data-fold-key="' + k + '" data-open="' + open + '"><div class="msg-body fold-head">' + html + '</div>' +
-    '<div class="msg-body fold-tail" aria-hidden="true" inert><div class="fold-tail-in">' + html + '</div></div>' + tg + '</div>';   /* 尾巴一直画着，展开时样式藏起来：开关只改属性 */
+  if (style === 'middle') return '<div class="fold" data-own="fold" data-fold="middle" data-fold-key="' + k + '" data-open="' + open + '"><div class="msg-body fold-head">' + html + '</div>' +
+    '<div class="msg-body fold-tail" aria-hidden="true" inert><div class="fold-tail-in"></div></div>' + tg + '</div>';   /* 尾巴只镜像已画好的正文，不再持有源文本或独立组件。 */
   /* 单位跟着里面的内容走：包着一个列表（o.items = 项数）时单位是项——一项换行了还是一项，折不折由项数直接决定（多于 k+1 项），不测量；正文的单位是行（line-clamp k+1，最后一行渐隐，截断后溢出才折） */
   const n = FOLD_LINES[o.height] || FOLD_LINES.l, items = o.items != null;
   return '<div class="fold" data-fold="bottom" data-fold-key="' + k + '" data-open="' + open + '" data-lines="' + n + '"' + (more ? ' data-more' : '') + (items ? ' data-unit="item" data-foldable="' + (o.items > n + 1 ? 1 : 0) + '"' : '') + '><div class="fold-in' + (o.cls ? ' ' + o.cls : '') + '">' + html + '</div>' + tg + '</div>';
 }
+/* 镜像属于渲染，不属于尺寸测量；不可交互的副本没有组件身份和重复 id。 */
+function foldMirror(head) {
+  if (!head) return;
+  const tail = head.parentElement.querySelector(':scope > .fold-tail > .fold-tail-in'), copy = head.cloneNode(true);
+  copy.querySelectorAll('[id], [data-own]').forEach(function (el) { el.removeAttribute('id'); el.removeAttribute('data-own'); });
+  tail.replaceChildren.apply(tail, Array.from(copy.childNodes));
+}
+OWN.fold = function (live, next) { patchKids(live, next); foldMirror(live.querySelector(':scope > .fold-head')); foldMeasure(live); };
+treeIn(function (nodes) {
+  nodes.forEach(function (node) {
+    (node.matches('[data-fold="middle"]') ? [node] : Array.from(node.querySelectorAll('[data-fold="middle"]'))).forEach(function (fold) { foldMirror(fold.querySelector(':scope > .fold-head')); });
+  });
+});
 /* 一段内容按真实排版分成行：每行的中线（文字矩形的中点），行框 = 中线 ± 行高 / 2 */
 function foldLines(el) {
   const r = document.createRange(); r.selectNodeContents(el);

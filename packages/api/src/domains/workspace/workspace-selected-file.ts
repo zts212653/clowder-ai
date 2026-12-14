@@ -5,7 +5,12 @@ import { canonicalLinkedRootId, readLinkedRootState } from './roots/workspace-li
 import { issueRootConnectionProof } from './roots/workspace-root-proof.js';
 import { createWorkspaceContentSource } from './workspace-content-source-factory.js';
 import { readAuthorizedWorkspaceFileLocations } from './workspace-file-locations.js';
-import { getWorktreeRoot, resolveWorkspaceFilesystemPath, WorkspaceSecurityError } from './workspace-security.js';
+import {
+  createWorkspaceRootRead,
+  getWorktreeRoot,
+  resolveWorkspaceFilesystemPath,
+  WorkspaceSecurityError,
+} from './workspace-security.js';
 
 const contains = (root: string, path: string) =>
   path === root || path.startsWith(`${root}${root.endsWith(sep) ? '' : sep}`);
@@ -29,12 +34,13 @@ export async function resolveSelectedWorkspaceFile(
   path: string,
   selectionEpoch?: number,
   connectionSource: RootConnectionSource = { kind: 'directory-selection' },
+  roots = createWorkspaceRootRead(),
 ) {
   if (!isAbsolute(selectedRoot)) throw new WorkspaceSecurityError('Expected an absolute selected root', 'DENIED');
   const root = await realpath(selectedRoot).catch(missingSelectedPath);
   if (resolve(selectedRoot) !== root)
     throw new WorkspaceSecurityError('The selected location changed; choose it again', 'DENIED');
-  const inventory = await readAuthorizedWorkspaceFileLocations();
+  const inventory = await readAuthorizedWorkspaceFileLocations(roots);
   const ancestor = inventory.locations
     .filter((entry) => entry.status === 'available' && contains(entry.root, root))
     .sort((left, right) => right.root.length - left.root.length)[0];
@@ -63,9 +69,12 @@ export async function resolveSelectedWorkspaceFile(
     };
   }
   const locator = { worktreeId: canonicalLinkedRootId(ancestor.root), path: relative(ancestor.root, file) };
-  const nativeRoot = await getWorktreeRoot(locator.worktreeId);
+  const nativeRoot = await getWorktreeRoot(locator.worktreeId, undefined, roots);
   if ((await realpath(resolve(nativeRoot, locator.path))) !== file)
     throw new WorkspaceSecurityError('File owner changed', 'DENIED');
-  const verified = await createWorkspaceContentSource(userId).resolveFileLocator({ principal: { userId }, locator });
+  const verified = await createWorkspaceContentSource(userId, roots).resolveFileLocator({
+    principal: { userId },
+    locator,
+  });
   return { ...verified, kind: 'file' as const, absolutePath: await realpath(file) };
 }

@@ -35,6 +35,7 @@ export async function composeClaudeTokenSettingsDocument(
   settings?: string,
   cwd = process.cwd(),
   sources = ['user', 'project', 'local'],
+  userSettingsPath?: string,
 ): Promise<string> {
   let doc: Record<string, unknown> = {};
   if (settings) {
@@ -48,7 +49,9 @@ export async function composeClaudeTokenSettingsDocument(
   }
   if (sources.includes('user'))
     assertNoTokenOverride(
-      await readSettings(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'settings.json')),
+      await readSettings(
+        userSettingsPath ?? join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'settings.json'),
+      ),
     );
   const projectRoot = resolve(cwd);
   if (sources.includes('project'))

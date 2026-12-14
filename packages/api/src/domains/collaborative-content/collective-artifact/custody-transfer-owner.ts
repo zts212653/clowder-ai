@@ -6,8 +6,8 @@ import {
   type CollectiveCustodyPrepared,
   collectiveCustodyPageSchema,
 } from '@cat-cafe/shared';
-import { collectiveContentScopeRef } from '../../video-studio/content-owner/collective-scope.js';
-import { digestBytes } from '../../video-studio/content-owner/store.js';
+import { collectiveContentScopeRef } from '../../content-owner/collective-scope.js';
+import { digestBytes } from '../../content-owner/store.js';
 import { validateCollectiveArtifactCustodyBundle } from './custody-bundle.js';
 import { CollectiveArtifactTransferJournal } from './custody-journal.js';
 import {

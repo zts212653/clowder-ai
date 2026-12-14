@@ -19,15 +19,11 @@ import {
   toolSurfaceTelemetryEventSchema,
 } from '@cat-cafe/shared';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
-import type { NativeProfileOpeningDelivery } from '../../../../memory/profile/native-profile-opening.js';
 import type { TranscriptSessionInfo, TranscriptWriter } from '../../session/TranscriptWriter.js';
 import type { ISessionChainStore } from '../../stores/ports/SessionChainStore.js';
 import type { PreparedProviderRequestV1, ProviderRequestGenerationCommitV1 } from '../../types.js';
-import {
-  type CapsuleSourceRepository,
-  nativeOpeningCapsuleRevision,
-  requestGenerationCapsuleSourceRefs,
-} from './request-generation-capsule-source.js';
+import type { NativeSessionFragment, ObservedSessionFragment } from './lifecycle/turn-lifecycle-hooks.js';
+import { requestGenerationCapsuleSourceRefs } from './request-generation-capsule-source.js';
 import {
   buildDeclaredToolSurfaceTelemetry,
   buildProviderSentToolSurfaceTelemetry,
@@ -87,7 +83,7 @@ interface GenerationState {
   terminal: boolean;
   /** Latest provider-reported usage; absent means unobserved, never invented. */
   usage?: ToolSurfaceUsageV1;
-  openingCapsuleRevision?: string;
+  readonly sessionFragments?: readonly Pick<NativeSessionFragment, 'id' | 'fingerprint' | 'lifetime'>[];
 }
 
 function transcriptSession(record: {
@@ -223,8 +219,8 @@ export function createRequestGenerationRecorder(input: {
   readonly sessionChainStore: Pick<ISessionChainStore, 'getActive'>;
   /** Scoped one-shot nodes have an explicit owner and never enter the home active index. */
   readonly resolveSession?: () => SessionRecord | null | Promise<SessionRecord | null>;
-  readonly profileRepository?: CapsuleSourceRepository;
-  readonly onProfileOpeningObserved?: (delivery: NativeProfileOpeningDelivery) => Promise<void>;
+  readonly sessionFragments?: readonly NativeSessionFragment[];
+  readonly onSessionFragmentsObserved?: (fragments: readonly ObservedSessionFragment[]) => void;
   readonly snapshot: () => RequestGenerationRecorderSnapshot;
   readonly now?: () => number;
   readonly createId?: () => string;
@@ -325,8 +321,7 @@ export function createRequestGenerationRecorder(input: {
   const profileSourceRefs = (body: string) =>
     requestGenerationCapsuleSourceRefs({
       body,
-      userId: input.userId,
-      profileRepository: input.profileRepository,
+      sessionFragments: input.sessionFragments,
       digest: input.transcriptWriter.keyedContentDigest.bind(input.transcriptWriter),
     });
 
@@ -349,7 +344,7 @@ export function createRequestGenerationRecorder(input: {
       })),
     );
 
-  /** Assemble the durable request-generation envelope and the opening-capsule fence. */
+  /** Assemble the durable request-generation envelope. */
   const assembleEnvelope = async (
     prepared: PreparedProviderRequestV1,
     boundary: RequestGenerationRecordBoundary,
@@ -358,7 +353,7 @@ export function createRequestGenerationRecorder(input: {
       readonly generationOrdinal: number;
       readonly requestGenerationId: string;
     },
-  ): Promise<{ envelope: RequestGenerationEnvelopeV1; openingCapsuleRevision?: string }> => {
+  ): Promise<RequestGenerationEnvelopeV1> => {
     const snapshot = input.snapshot();
     const digest = input.transcriptWriter.keyedContentDigest.bind(input.transcriptWriter);
     const { channel: messageChannel, messageDigest } = await persistedMessageChannel({
@@ -374,11 +369,8 @@ export function createRequestGenerationRecorder(input: {
       digest,
     });
     const nativeChannels = await persistedNativeChannels(prepared, snapshot);
-    const openingCapsuleRevision = input.onProfileOpeningObserved
-      ? nativeOpeningCapsuleRevision(prepared, snapshot.continuity, input.userId, input.profileRepository)
-      : undefined;
     const tools = await persistedToolSurface(prepared.tools, digest);
-    const envelope = requestGenerationEnvelopeV1Schema.parse({
+    return requestGenerationEnvelopeV1Schema.parse({
       v: 1,
       invocationId: input.invocationId,
       sessionId: frame.sessionId,
@@ -404,7 +396,6 @@ export function createRequestGenerationRecorder(input: {
       tools,
       retryBoundary: persistedRetryBoundary(frame.generationOrdinal, boundary),
     });
-    return { envelope, ...(openingCapsuleRevision ? { openingCapsuleRevision } : {}) };
   };
 
   return {
@@ -415,7 +406,7 @@ export function createRequestGenerationRecorder(input: {
       if (!active) throw new Error('request_generation_active_session_unavailable');
       generationOrdinal += 1;
       const requestGenerationId = (input.createId ?? randomUUID)();
-      const { envelope, openingCapsuleRevision } = await assembleEnvelope(prepared, boundary, {
+      const envelope = await assembleEnvelope(prepared, boundary, {
         sessionId: active.id,
         generationOrdinal,
         requestGenerationId,
@@ -437,6 +428,22 @@ export function createRequestGenerationRecorder(input: {
           telemetry: declared,
         });
       }
+      const sessionFragments =
+        envelope.continuity.mode === 'cold'
+          ? input.sessionFragments?.flatMap(({ id, fingerprint, lifetime, complete, text }) =>
+              complete &&
+              !lifetime.aborted &&
+              prepared.nativeInstructions.some(
+                ({ body, injectionDecision }) =>
+                  (injectionDecision === 'native_l0_compiled' ||
+                    injectionDecision === 'native_l0_compiled_with_signature_boundary' ||
+                    injectionDecision === 'native_agent_file_compiled') &&
+                  `\n${body}\n`.includes(`\n${text}\n`),
+              )
+                ? [{ id, fingerprint, lifetime }]
+                : [],
+            )
+          : undefined;
       generations.set(requestGenerationId, {
         session,
         runtime: prepared.runtime,
@@ -444,7 +451,7 @@ export function createRequestGenerationRecorder(input: {
         ...(providerSent ? { providerSentTelemetry: providerSent } : {}),
         observed: false,
         terminal: false,
-        ...(openingCapsuleRevision ? { openingCapsuleRevision } : {}),
+        ...(sessionFragments?.length && { sessionFragments }),
       });
       return { requestGenerationId, generationOrdinal, sessionId: active.id };
     },
@@ -467,14 +474,16 @@ export function createRequestGenerationRecorder(input: {
           telemetry: state.providerSentTelemetry,
         });
       }
-      if (state.openingCapsuleRevision && input.onProfileOpeningObserved) {
-        await input.onProfileOpeningObserved({
-          scope: { ownerUserId: input.userId, threadId: input.threadId, invocationId: input.invocationId },
-          consumerCatId: input.catId,
-          sourceRevision: state.openingCapsuleRevision,
-          requestGenerationId: commit.requestGenerationId,
-          observedAt: event.observedAt,
-        });
+      if (state.sessionFragments) {
+        input.onSessionFragmentsObserved?.(
+          state.sessionFragments
+            .filter(({ lifetime }) => !lifetime.aborted)
+            .map((fragment) => ({
+              ...fragment,
+              requestGenerationId: commit.requestGenerationId,
+              observedAt: event.observedAt,
+            })),
+        );
       }
       state.observed = true;
     },

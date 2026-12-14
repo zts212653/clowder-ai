@@ -8,24 +8,15 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { test } from 'node:test';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 
 const { buildCliNotFoundDiagnostic } = await import('../dist/utils/cli-diagnostics.js');
 const { shouldTrigger, TRIGGERING_REASON_CODES } = await import(
   '../dist/domains/cats/services/frustration/FrustrationDetector.js'
 );
-const { AgyNativeStartupError } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-errors.js'
-);
-const { missingAgyNativeCliError } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-launch.js'
-);
-const { KimiAgentService } = await import('../dist/domains/cats/services/agents/providers/KimiAgentService.js');
-const { CodexAgentService } = await import('../dist/domains/cats/services/agents/providers/CodexAgentService.js');
-const { catRegistry } = await import('@cat-cafe/shared');
 const { invalidateCliCommand, resolveCliCommand } = await import('../dist/utils/cli-resolve.js');
 
 function assertNoProcessEvidence(diagnostic) {
@@ -95,118 +86,31 @@ test('cli_not_found never auto-files an issue, while spawn_failed still does', (
   assert.equal(shouldTrigger(spawned), true);
 });
 
-test('AGY missing binary uses AgyNativeStartupError with the same diagnostic', () => {
-  assert.equal(typeof missingAgyNativeCliError, 'function', 'AGY missing-CLI factory is missing');
-  const error = missingAgyNativeCliError();
-
-  assert.ok(error instanceof AgyNativeStartupError);
-  assert.match(error.message, /agy CLI 未找到/);
-  assert.equal(error.cliDiagnostics?.reasonCode, 'cli_not_found');
-  assert.match(error.cliDiagnostics?.publicHint ?? '', /antigravity\.google\/cli\/install/);
-  assertNoProcessEvidence(error.cliDiagnostics);
-});
-
-test('Kimi missing CLI yields cliDiagnostics without spawning', async (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'issue1463-kimi-'));
-  // with-test-home only owns its own HOME; this fixture lives outside it and must be
-  // removed by the exact path, never by scanning the shared temp root.
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const originalPath = process.env.PATH;
-  const originalWinPath = process.env.Path;
-  const originalAppData = process.env.APPDATA;
-  const originalLocalAppData = process.env.LOCALAPPDATA;
-  const originalKimiHome = process.env.KIMI_CODE_HOME;
-
-  try {
-    process.env.APPDATA = join(home, 'AppData', 'Roaming');
-    process.env.LOCALAPPDATA = join(home, 'AppData', 'Local');
-    process.env.KIMI_CODE_HOME = join(home, '.kimi-code');
-    process.env.PATH = '';
-    process.env.Path = '';
-    invalidateCliCommand('kimi');
-    invalidateCliCommand('kimi-cli');
-    assert.equal(resolveCliCommand('kimi'), null, 'fixture must have no Kimi CLI');
-    assert.equal(resolveCliCommand('kimi-cli'), null, 'fixture must have no legacy Kimi CLI');
-
-    catRegistry.register('issue1463-kimi', {
-      id: 'issue1463-kimi',
-      name: 'issue1463-kimi',
-      displayName: 'Issue 1463 fixture',
-      clientId: 'kimi',
-      carrier: 'cli',
-      configurationSource: 'native_tool',
-      defaultModel: '',
-      cli: { command: 'kimi', outputFormat: 'stream-json' },
-    });
-
-    let spawned = false;
-    const service = new KimiAgentService({
-      catId: 'issue1463-kimi',
-      model: '',
-      spawnFn: () => {
-        spawned = true;
-        throw new Error('missing-CLI path must not spawn');
-      },
-    });
-    const events = await Array.fromAsync(service.invoke('fixture prompt', { workingDirectory: home }));
-    const error = events.find((event) => event.type === 'error');
-
-    assert.equal(spawned, false, 'missing-CLI preflight must short-circuit before spawn');
-    assert.ok(error, 'expected an error event');
-    assert.match(error.error, /kimi CLI 未找到/);
-    assert.equal(error.metadata?.cliDiagnostics?.reasonCode, 'cli_not_found');
-    assert.equal(error.metadata?.cliDiagnostics?.debugRef?.command, 'kimi');
-    assertNoProcessEvidence(error.metadata.cliDiagnostics);
-  } finally {
-    if (originalPath === undefined) delete process.env.PATH;
-    else process.env.PATH = originalPath;
-    if (originalWinPath === undefined) delete process.env.Path;
-    else process.env.Path = originalWinPath;
-    if (originalAppData === undefined) delete process.env.APPDATA;
-    else process.env.APPDATA = originalAppData;
-    if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA;
-    else process.env.LOCALAPPDATA = originalLocalAppData;
-    if (originalKimiHome === undefined) delete process.env.KIMI_CODE_HOME;
-    else process.env.KIMI_CODE_HOME = originalKimiHome;
-  }
-});
-
-test('Codex custom CLI path is redacted from the public diagnostic', async (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'issue1463-codex-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const raw = join(home, 'private-team', 'private-install', 'codex');
-  catRegistry.register('issue1463-codex', {
-    id: 'issue1463-codex',
-    name: 'issue1463-codex',
-    displayName: 'Issue 1463 Codex fixture',
-    clientId: 'openai',
-    carrier: 'cli',
-    configurationSource: 'native_tool',
-    defaultModel: 'gpt-5.3-codex',
-    cli: { command: raw, outputFormat: 'json' },
+test('the official Codex grant stops when the executable is missing', async (t) => {
+  const exec = await declaredCodexExecFixture(t);
+  const home = await createAgentLaunchHome();
+  const previous = Object.fromEntries(
+    ['HOME', 'USERPROFILE', 'PATH', 'APPDATA', 'LOCALAPPDATA'].map((key) => [key, process.env[key]]),
+  );
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    invalidateCliCommand('codex');
+    await rm(home, { recursive: true, force: true });
   });
-
-  let spawned = false;
-  const service = new CodexAgentService({
-    catId: 'issue1463-codex',
-    model: 'gpt-5.3-codex',
-    cliCommand: raw,
-    l0CompilerFn: async () => '# Identity\nFixture cat.',
-    spawnFn: () => {
-      spawned = true;
-      throw new Error('missing-CLI path must not spawn');
-    },
-  });
-  const events = await Array.fromAsync(service.invoke('fixture prompt', { workingDirectory: home }));
-  const error = events.find((event) => event.type === 'error');
-
-  assert.equal(spawned, false, 'missing-CLI preflight must short-circuit before spawn');
-  assert.ok(error, 'expected an error event');
-  assert.match(error.error, /Codex CLI 未找到/);
-  assert.equal(error.metadata?.cliDiagnostics?.reasonCode, 'cli_not_found');
-  assert.equal(error.metadata?.cliDiagnostics?.debugRef?.command, 'Codex CLI');
-  assertNoProcessEvidence(error.metadata.cliDiagnostics);
-  const serialized = JSON.stringify(error);
-  assert.equal(serialized.includes(raw), false, 'raw configured path must not be public');
-  assert.equal(serialized.includes('private-install'), false, 'private path segment must not be public');
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, PATH: home, APPDATA: home, LOCALAPPDATA: home });
+  invalidateCliCommand('codex');
+  assert.equal(resolveCliCommand('codex'), null);
+  const session = { sessionId: 'issue1463-codex', prompt: 'Fixture request' };
+  const context = {
+    cwd: home,
+    roleId: 'codex',
+    instructions: 'Fixture identity',
+    nativeAccountHome: { path: home },
+    recordPreparedWorkerTurn: () => assert.fail('a missing binary cannot reach request recording'),
+  };
+  await exec.open(session, context);
+  await assert.rejects(exec.turn(session, context), /Agent helper native executable is unavailable/);
 });

@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { staticEditorContributions } from '../plugin/content-editor-runtime/admission.js';
-import type { ContentEditorPluginRuntime } from '../plugin/content-editor-runtime/runtime.js';
-import type { PluginInventoryStore } from '../plugin/host-inventory/ports.js';
 import {
   ContentOwnerConflictError,
   ContentOwnerNotFoundError,
   type ProjectContentOwnerService,
-} from '../video-studio/content-owner/service.js';
+} from '../content-owner/service.js';
+import { staticEditorContributions } from '../plugin/content-editor-runtime/admission.js';
+import type { ContentEditorPluginRuntime } from '../plugin/content-editor-runtime/runtime.js';
+import type { PluginInventoryStore } from '../plugin/host-inventory/ports.js';
 import { DOCX_MEDIA_TYPE } from './editor-bridge/service.js';
 import type { EditorSessionService, HostAuthenticatedPrincipalV1 } from './editor-session-service.js';
 import { OfficeProviderBindingConflictError, type OfficeProviderBindingStore } from './provider-binding-store.js';

@@ -13,7 +13,7 @@ import {
   type EditorSurfaceLocatorPort,
   surfaceAdmissionMatchesSession,
 } from '../domains/collaborative-content/editor-surface-admission.js';
-import { ContentOwnerConflictError, ContentOwnerNotFoundError } from '../domains/video-studio/content-owner/service.js';
+import { ContentOwnerConflictError, ContentOwnerNotFoundError } from '../domains/content-owner/service.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 const EDITOR_BRIDGE_JSON_ENVELOPE_BYTES = 16 * 1024;
@@ -145,6 +145,14 @@ async function handleEditorBridgeRequest(
       error: { code: result.reason.toLowerCase(), message: 'Editor session unavailable' },
     });
   } catch (error: unknown) {
+    if (
+      parsed.data.operation === 'content.settle' &&
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'EBUSY' || (process.platform === 'win32' && error.code === 'EPERM'))
+    ) {
+      return reply.status(409).send({ ok: false, error: { code: 'file_in_use', message: 'The file is in use' } });
+    }
     return sendBridgeError(reply, error);
   }
 }

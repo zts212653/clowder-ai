@@ -17,6 +17,7 @@ import {
 import {
   LiveCompanionSelectionError,
   resolveLiveCompanionSelection,
+  type SupportsLiveCarrier,
   sameLiveExecutionSelection,
 } from '../domains/concierge/live/live-companion-selection.js';
 import { readLiveConversationContext } from '../domains/concierge/live/live-conversation-context.js';
@@ -28,6 +29,7 @@ import { requirePluginOwnerLocalAccess } from './plugin-access-guards.js';
 interface Options {
   ownerUserId: string;
   companionSettings: ReadCompanionSettings;
+  supportsLiveCarrier: SupportsLiveCarrier;
   sessions: LiveCompanionSessions;
   threadService: Pick<ConciergeThreadService, 'getOrCreate' | 'isCurrent'>;
   sessionChainStore: Pick<ISessionChainStore, 'getActive'>;
@@ -92,7 +94,7 @@ export const conciergeLiveRoutes: FastifyPluginAsync<Options> = async (app, opti
     const cats = Object.values(catRegistry.getAllConfigs()).filter(
       (cat) => !expectedDutyCatProfileId || isCatAvailable(cat.id),
     );
-    return resolveLiveCompanionSelection(config, cats);
+    return resolveLiveCompanionSelection(config, cats, options.supportsLiveCarrier);
   };
   app.addHook('preHandler', async (request, reply) => {
     const access = requirePluginOwnerLocalAccess(request, request.method === 'GET' ? 'read' : 'write');

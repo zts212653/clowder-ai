@@ -5,8 +5,7 @@
  *   live/restored, missing marker, dual-track tool counts, width derivation,
  *   and the descriptive-only contract (no normative fields synthesized).
  * - Source-level: counter wiring (instruments + dispatch-span),
- *   recordAgentLoop wiring (span-helpers + invoke-single-cat), Claude parser
- *   emits agent_loop on message_stop, AgentMessageType extension.
+ *   recordAgentLoop wiring (span-helpers + invoke-single-cat) and Worker event projection.
  */
 
 if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
@@ -44,16 +43,15 @@ test('F153 Phase I: span-helpers.ts exports recordAgentLoop, sets agent_loop.cou
   assert.ok(src.includes('agentLoopCounts'), 'Should use WeakMap counter (same pattern as toolCallCounts)');
 });
 
-test('F153 Phase I: Claude parser emits agent_loop AgentMessage at message_stop', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/providers/claude-ndjson-parser.ts'),
-    'utf8',
+test('F153 Phase I: the V2 Worker loop marker projects to telemetry-only AgentMessage', async () => {
+  const { agentAdapterV2EventSchema } = await import('@clowder-ai/agent-contract');
+  const { projectSessionEvent } = await import(
+    '../../dist/domains/cats/services/agents/session-contract/event-projection.js'
   );
-  assert.ok(src.includes("s.type === 'message_stop'"), 'Should detect message_stop event');
-  assert.ok(
-    src.includes("type: 'agent_loop' as const"),
-    'Should return { type: agent_loop } AgentMessage (not null) at message_stop',
-  );
+  const marker = agentAdapterV2EventSchema.parse({ type: 'agent_loop' });
+  const [message] = projectSessionEvent(marker, { catId: 'opus', metadata: {} });
+  assert.equal(message.type, 'agent_loop');
+  assert.equal(message.content, undefined);
 });
 
 test('F153 Phase I: AgentMessageType union extends with agent_loop', () => {

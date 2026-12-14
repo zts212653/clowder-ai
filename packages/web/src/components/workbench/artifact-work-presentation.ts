@@ -256,12 +256,6 @@ export function isWorkspaceArtworkFile(surface: WorkSurfaceCoordinate | null | u
   return target !== null && isWorkspaceArtworkPath(target.path);
 }
 
-export function isWorkspaceFullWindowSurface(
-  surface: WorkSurfaceCoordinate | null | undefined,
-  presentation: 'classic' | 'v2' = 'classic',
-): boolean {
-  return (
-    isArtifactWorkSurface(surface) ||
-    (presentation === 'v2' && (surface?.type === 'browser' || isWorkspaceArtworkFile(surface)))
-  );
+export function isWorkspaceFullWindowSurface(surface: WorkSurfaceCoordinate | null | undefined): boolean {
+  return isArtifactWorkSurface(surface) || surface?.type === 'browser' || isWorkspaceArtworkFile(surface);
 }

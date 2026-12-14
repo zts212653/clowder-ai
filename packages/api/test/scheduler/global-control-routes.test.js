@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 let db, app, globalControlStore, taskRunner;
 
@@ -26,7 +26,7 @@ function createMockRunner(ledger, store) {
 describe('Global Control Routes (AC-D1)', () => {
   beforeEach(async () => {
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
 
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { GlobalControlStore } = await import('../../dist/infrastructure/scheduler/GlobalControlStore.js');

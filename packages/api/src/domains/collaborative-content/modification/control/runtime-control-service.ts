@@ -3,7 +3,7 @@ import { contentRuntimeControlTargetSchema } from '@cat-cafe/shared';
 import type { InvocationQueue } from '../../../cats/services/agents/invocation/InvocationQueue.js';
 import type { NativeControlCommand } from '../../../cats/services/agents/invocation/NativeControlReceipt.js';
 import type { TurnExecutionSourceReadPort } from '../../../cats/services/stores/ports/TurnExecutionStore.js';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
 import type { ContentModificationJournal } from '../journal.js';
 import { ContentModificationJournalError } from '../journal-errors.js';
 import type { ContentModificationService } from '../service.js';

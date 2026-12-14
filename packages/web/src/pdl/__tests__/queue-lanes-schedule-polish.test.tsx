@@ -67,7 +67,7 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
     approvalResultRead.clear();
   });
 
-  it('constrains share-based lanes with minmax(0, Nfr) in both default and v2 themes', async () => {
+  it('constrains share-based lanes with minmax(0, Nfr) in the default theme', async () => {
     const { dom, evaluate } = await bootPdlEngine();
     try {
       const lanesExpr = `PDL_BLOCKS.lanes({
@@ -80,37 +80,6 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
       const defaultHtml = evaluate(lanesExpr) as string;
       expect(defaultHtml).toContain('--lanes:minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)');
       expect(defaultHtml).not.toContain('max-content');
-
-      // Load v2 component override and assert the same constraint on v2's PDL_BLOCKS.lanes
-      for (const file of ['v2.js', 'v2b.js', 'v2c.js']) {
-        evaluate(readFileSync(path.join('public/pdl/themes/v2/components/v2', file), 'utf8'));
-      }
-      const v2Html = evaluate(`PDL_BLOCKS.lanes({
-        lanes: [
-          { share: 2, name: 'run', attach: 'straddle', items: [] },
-          { share: 3, name: 'notice', align: 'center', items: [{ use: 'v2Notice', props: { text: { lit: 'A very long v2 notice title' } } }] },
-          { share: 2, name: 'queue', align: 'end', attach: 'straddle', items: [{ use: 'v2Action', props: { label: { lit: 'Queued' } } }] },
-        ],
-      }, {}, {})`) as string;
-      expect(v2Html).toContain('--lanes:minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)');
-      expect(v2Html).not.toContain('max-content');
-
-      // v2ThreadRow renders the pin glyph on BOTH pinned (visible) and unpinned (hover-revealed) rows
-      const v2RowExpr = (pinned: boolean) => `PDL_COMPONENTS.v2ThreadRow({
-        data: { lit: { id: 't1', title: 'Test thread', pinned: ${pinned}, time: 'now', cur: false } },
-        open: { act: 'thread', args: { id: 't1' } },
-        pin: { act: 'setStatus', args: { entity: 'pin', id: 't1' }, label: '${pinned ? 'Unpin' : 'Pin'}' },
-        more: [],
-        signals: [],
-      }, {}, {})`;
-      const unpinnedHtml = evaluate(v2RowExpr(false)) as string;
-      expect(unpinnedHtml).toContain('opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100');
-      expect(unpinnedHtml).toContain('data-act="setStatus"');
-      expect(unpinnedHtml).toContain('<svg');
-      const pinnedHtml = evaluate(v2RowExpr(true)) as string;
-      expect(pinnedHtml).not.toContain('opacity-0');
-      expect(pinnedHtml).toContain('var(--shell-primary)');
-      expect(pinnedHtml).toContain('<svg');
     } finally {
       dom.window.close();
     }
@@ -299,7 +268,7 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
     }
   });
 
-  it.each(['default', 'v2'])('shows the blocked Task owner and offers check and withdrawal in %s', async (theme) => {
+  it.each(['default'])('shows the blocked Task owner and offers check and withdrawal in %s', async (theme) => {
     const data = fixtureData();
     data.queue = [
       {
@@ -324,7 +293,7 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
     expect(props).toBeDefined();
     const { dom, w, evaluate } = await bootPdlEngine();
     try {
-      const translations = theme === 'default' ? 'library.json' : 'v2.json';
+      const translations = 'library.json';
       const labels = readFileSync('public/pdl/themes/' + theme + '/i18n/zh/' + translations, 'utf8');
       evaluate('defineI18n("zh", ' + labels + ')');
       w.document.body.innerHTML = evaluate(

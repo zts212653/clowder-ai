@@ -21,7 +21,7 @@ import { createDormantPluginRuntimeComposition } from '../../src/domains/plugin/
 import { sessionAuthPlugin, sessionRoute } from '../../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../../src/routes/concierge.js';
 import { desktopWindowFixture } from '../f317-window.fixture.js';
-import { companionConfigurationFixture } from './companion-configuration-fixture.js';
+import { companionConfigurationFixture, fixtureSupportsLiveCarrier } from './companion-configuration-fixture.js';
 
 /** Real admitted archive, Broker, private stage, bridge and owner authentication;
  * only the native window and realtime provider are synthetic. No media or Redis. */
@@ -51,6 +51,7 @@ export async function integrityPollFixture(t: TestContext, large = false) {
   const configStore = new MemoryConciergeConfigStore();
   await configStore.put('integrity-poll-owner', CONCIERGE_CONFIG_DEFAULTS);
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: configStore,
     companionSettings: companion.read,
     conciergeThreadService: new ConciergeThreadService({
@@ -89,6 +90,7 @@ export async function integrityPollFixture(t: TestContext, large = false) {
     now: () => 2000,
     createCompanionBridge: (options) =>
       new CompanionHostBridge({
+        supportsLiveCarrier: fixtureSupportsLiveCarrier,
         ...options,
         app,
         ownerUserId: 'integrity-poll-owner',

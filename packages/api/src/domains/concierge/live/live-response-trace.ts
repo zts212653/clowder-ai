@@ -1,6 +1,6 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import { type Attributes, type Span, trace } from '@opentelemetry/api';
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 import type {
   HostTextSubmission,
   HostVoiceObservation,
@@ -91,7 +91,7 @@ export class LiveResponseTrace {
     );
     observation.end(new Date(observedAt));
   }
-  protocol(envelope: CodexAppServerJsonObject, realtimeSessionId?: string): void {
+  protocol(envelope: JsonRecord, realtimeSessionId?: string): void {
     const params = record(envelope.params);
     if (envelope.method === 'thread/realtime/started') this.mark('provider_ready');
     const deep = envelope.method === 'item/agentMessage/delta';

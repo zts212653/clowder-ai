@@ -2,7 +2,6 @@
 
 import { Script } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { programFixture } from '@/components/capability-evolution/__tests__/evolution-fixtures';
 import { rosterModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { fixtureData } from './chat-fixture';
 import { createOwnerConsole, ownerConsole, ownerFunctions } from './owner-console';
@@ -107,26 +106,6 @@ function signals() {
   };
   return { before, after, rows: 'read.articles', id: 'a', expected: 'after' };
 }
-function evolution() {
-  const a = programFixture(),
-    b = programFixture();
-  a.program.displayName = 'before';
-  b.program.programId = 'b';
-  const before = { ...ownerData().evolution, query: { programs: [a, b], loading: false, error: null, rejected: null } };
-  let after = { ...before };
-  after = {
-    ...after,
-    query: {
-      ...after.query,
-      programs: after.query.programs.map((entry, index) =>
-        index === 0
-          ? { ...after.query.programs[0], program: { ...after.query.programs[0].program, displayName: 'after' } }
-          : entry,
-      ),
-    },
-  };
-  return { before, after, rows: 'query.programs', id: a.program.programId, expected: 'after' };
-}
 function ops() {
   const key = JSON.stringify(['daemon', 'overview', '', '', 7, data.threadId, undefined, 'chat', 1]);
   const before = {
@@ -156,38 +135,6 @@ function ops() {
     },
   };
   return { before, after, rows: 'read.value.daemon', id: 'a', expected: 'after' };
-}
-function evaluation() {
-  const domain = (domainId: string, displayName: string) => ({
-    domainId,
-    displayName,
-    evalCatId: 'codex',
-    enabled: true,
-    frequency: 'daily',
-  });
-  const before = {
-    load: '',
-    value: {
-      summary: { counts: { stale: 0 }, domains: [domain('a', 'before'), domain('b', 'keep')], items: [] },
-      cats: [],
-      duty: null,
-      paw: { bundles: [], bundleCounts: { total: 0 } },
-    },
-  };
-  let after = { ...before };
-  after = {
-    ...after,
-    value: {
-      ...after.value,
-      summary: {
-        ...after.value.summary,
-        domains: after.value.summary.domains.map((entry, index) =>
-          index === 0 ? { ...after.value.summary.domains[0], displayName: 'after' } : entry,
-        ),
-      },
-    },
-  };
-  return { before, after, rows: 'value.summary.domains', id: 'a', expected: 'after' };
 }
 function voice() {
   const service = (id: string, name: string) => ({
@@ -359,9 +306,7 @@ function trash() {
 const owners = {
   team,
   signals,
-  evolution,
   ops,
-  evaluation,
   voice,
   desktop,
   sources,
@@ -416,36 +361,6 @@ describe.each(Object.entries(owners))('%s held owner receipt', (name, receipt) =
     expect(JSON.stringify(read())).toContain(expected);
     expect(context.chatPort.models).not.toHaveBeenCalled();
   });
-});
-it('switches evolution list and details directly from held programs and never reuses another program receipt', () => {
-  const state = { ...ui, evoId: null as string | null },
-    context = ownerConsole(state, data);
-  const a = programFixture(),
-    b = programFixture();
-  b.program.programId = 'program-b';
-  b.program.displayName = 'Program B';
-  const raw = {
-    ...ownerData().evolution,
-    query: { programs: [a, b], loading: false, error: null, rejected: null },
-    exact: { id: a.program.programId, projection: a, loading: false, error: null },
-    assets: { programId: a.program.programId, loading: false, error: null },
-  };
-  context.chatPort = {
-    models: vi.fn(() => {
-      throw new Error('No owner pull');
-    }),
-  };
-  context.pushProjectData({ evolution: raw });
-  state.evoId = a.program.programId;
-  expect(context.projectEvolution().evolutionOwner.program.programId).toBe(a.program.programId);
-  state.evoId = null;
-  expect(context.projectEvolution().cafeWsEvo.active.map((p: { id: string }) => p.id)).toContain(a.program.programId);
-  state.evoId = b.program.programId;
-  expect(context.projectEvolution().evolutionOwner.program.displayName).toBe('Program B');
-  expect(context.projectEvolution().evolutionAssets.catalog).toBeUndefined();
-  expect(context.projectEvolution().evolutionExploration).toBeNull();
-  expect(context.projectEvolution().cafeWsEvo.load).toBe('');
-  expect(context.chatPort.models).not.toHaveBeenCalled();
 });
 it.each([
   'general',
@@ -504,61 +419,6 @@ it('holds chat placement records by message id in the same receiver as the W3 ow
   expect(context.chatDataSnapshot.project.chatOwners.proposals.second).toBe(previous.chatOwners.proposals.second);
   expect(context.chatDataSnapshot.project.evaluation).toBe(previous.evaluation);
   expect(context.render).toHaveBeenCalledTimes(1);
-});
-
-it('keeps the source disposition filter and error in the held evaluation projection and can restore all bundles', () => {
-  const state = { ...ui, evalView: 'events', pawSource: null as object | null },
-    context = ownerConsole(state);
-  const bundle = (id: string) => ({
-    bundleKey: id,
-    basis: 'message',
-    sourceThreadId: 'pdl-test',
-    rawSignalCount: 1,
-    issue: { resolution: 'open', ageMs: 100, continuation: { kind: 'review_required' } },
-    responsibility: { state: 'unreviewed', validExit: false },
-    members: [
-      {
-        disposition: { sourceCatId: 'codex', sourceMessageId: id, discoveredAt: '2026-01-01' },
-        source: { availability: 'available', preview: id },
-        issue: { ageMs: 100 },
-      },
-    ],
-  });
-  const a = bundle('first'),
-    b = bundle('second');
-  context.chatPort = {
-    models: vi.fn(() => {
-      throw new Error('No owner pull');
-    }),
-  };
-  context.pushProjectData({
-    evaluation: {
-      load: '',
-      value: {
-        summary: { counts: { stale: 0 }, domains: [], items: [] },
-        cats: [],
-        duty: null,
-        paw: { bundles: [a, b], bundleCounts: { total: 2 } },
-      },
-    },
-  });
-  state.pawSource = { messageId: 'second', page: { bundles: [b] } };
-  expect(context.projectEvaluation().eval.paw).toMatchObject({
-    source: 'second',
-    counts: { all: 1 },
-    items: [{ key: 'second' }],
-  });
-  state.pawSource = { messageId: 'second', page: { error: 'Source unavailable' } };
-  expect(context.projectEvaluation().eval.paw).toMatchObject({
-    source: 'second',
-    error: 'Source unavailable',
-    items: [],
-    counts: { all: 0 },
-  });
-  state.pawSource = null;
-  expect(context.projectEvaluation().eval.paw.counts.all).toBe(2);
-  expect(context.projectEvaluation().eval.paw.items).toHaveLength(2);
-  expect(context.chatPort.models).not.toHaveBeenCalled();
 });
 
 it('retains candidate ids and undo capability in the held library projection alongside offset pages', () => {

@@ -103,7 +103,7 @@ it('opens the exact live child across threads and can refresh it after the live 
       ]),
     },
   });
-  expect(calls).toContain('/api/threads/foreign-thread/invocations?limit=500');
+  expect(calls).toContain('/api/threads/foreign-thread/invocations?limit=20');
   expect(calls).toContain('/api/sessions/foreign-session/invocations/child-owner');
   expect(data.threadId).toBe('pdl-test');
   data.executions = [];
@@ -122,4 +122,76 @@ it.each([
     await expect(result.current.action('execOpen', { v: 'child-owner' })).rejects.toThrow('运行来源不一致');
   });
   expect(result.current.project('')).not.toHaveProperty('run');
+});
+
+it('reads only the first twenty runs until explicitly asked to load earlier entries', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/threads/pdl-test/invocations?limit=20')
+      return response({ invocations: [summary()], total: 2, nextCursor: 'older' });
+    if (path === '/api/threads/pdl-test/invocations?limit=20&cursor=older')
+      return response({ invocations: [{ ...summary(), invocationId: 'older-run' }], total: 2 });
+    return response({ sessions: [] });
+  });
+  const data = fixtureData();
+  const { result } = renderHook(() => useExecutionBindings(data, { tjMode: 'timeline' }, true));
+  await waitFor(() => expect(result.current.data.read.nextCursor).toBe('older'));
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path).includes('cursor='))).toBe(false);
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => String(path) === '/api/accounts')).toBe(false);
+  await act(() => result.current.action('execMore', {}));
+  expect(result.current.data.read.runs.map((run) => run.invocationId)).toEqual(['child-owner', 'older-run']);
+  expect(result.current.data.read.nextCursor).toBeUndefined();
+});
+
+it('shows sessions while the first invocation page is still pending', async () => {
+  const page = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (String(path).includes('/invocations?')) return page.promise;
+    if (String(path).startsWith('/api/external-runtime-sessions')) return response({ sessions: [] });
+    return response({
+      sessions: [{ id: 'session-now', catId: 'opus', seq: 1, status: 'active', messageCount: 0, createdAt: 1 }],
+    });
+  });
+  const data = fixtureData();
+  const hook = renderHook(() => useExecutionBindings(data, { tjMode: 'timeline' }, true));
+  await waitFor(() =>
+    expect(hook.result.current.data.read).toMatchObject({
+      load: '',
+      sessions: [expect.objectContaining({ id: 'session-now' })],
+      runs: [],
+    }),
+  );
+  await act(async () => page.resolve(response({ invocations: [summary()] })));
+  await waitFor(() => expect(hook.result.current.data.read.runs).toHaveLength(1));
+});
+
+it('merges pinned unfinished runs ahead of page 1 and deduplicates older pages', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/threads/pdl-test/invocations?limit=20')
+      return response({
+        pinned: [{ ...summary(), invocationId: 'running-old', status: 'running' }],
+        invocations: [summary()],
+        total: 2,
+        nextCursor: 'older',
+      });
+    if (path === '/api/threads/pdl-test/invocations?limit=20&cursor=older')
+      return response({
+        invocations: [
+          { ...summary(), invocationId: 'running-old', status: 'running' },
+          { ...summary(), invocationId: 'older-run' },
+        ],
+        total: 2,
+      });
+    return response({ sessions: [] });
+  });
+  const data = fixtureData();
+  const { result } = renderHook(() => useExecutionBindings(data, { tjMode: 'timeline' }, true));
+  await waitFor(() =>
+    expect(result.current.data.read.runs.map((run) => run.invocationId)).toEqual(['running-old', 'child-owner']),
+  );
+  await act(() => result.current.action('execMore', {}));
+  expect(result.current.data.read.runs.map((run) => run.invocationId)).toEqual([
+    'running-old',
+    'child-owner',
+    'older-run',
+  ]);
 });

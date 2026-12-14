@@ -1,5 +1,5 @@
 import type { SubmitWork, WorkReference } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../../content-owner/media-errors.js';
 import type { WorkPrincipal } from '../types.js';
 import type { WorkCoverService } from './cover-service.js';
 import { coverSourceReadable, resolveCoverPick } from './cover-sources.js';

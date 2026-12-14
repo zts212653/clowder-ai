@@ -1,0 +1,60 @@
+name: Agent adapter protocols (macOS)
+
+on:
+  pull_request:
+    branches: [main, next, develop]
+    paths:
+      - 'packages/agent-contract/**'
+      - 'packages/api/src/domains/plugin/**'
+      - 'packages/api/src/domains/cats/services/agents/**'
+      - 'packages/api/src/config/native-accounts/**'
+      - 'packages/api/test/**'
+      - '.github/workflows/agent-adapter-protocols-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native-adapter-regression:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build API and bundled adapter archives
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm --filter @cat-cafe/api build
+      - name: Verify POSIX native process, paired archives and exact ACP sessions
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --import ./test/helpers/setup-cat-registry.js
+          --test --test-concurrency=1 --test-timeout=60000
+          test/agent-session-contract/agent-adapter-cross-platform.test.js
+          test/agent-adapter-unix-scope.test.ts
+          test/domains/plugin/isolated-text.test.js test/domains/plugin/isolated-text-account.test.js
+          test/domains/plugin/isolated-text-retirement.test.js
+          test/domains/plugin/agent-runtime-composition-boundary.test.js
+          test/domains/plugin/agent-native-read-workspace.test.js
+          test/domains/plugin/plugin-detached-member-runs.test.js
+          test/domains/plugin/detached-codex-background-provider.test.js
+          test/issue-1654-native-codex-launch.test.ts
+          test/plugin-agent-adapter-foundation.test.js
+          test/acp/agy-acp-client.test.js
+          test/domains/plugin/agy-native-accounting-and-outcomes.test.js
+          test/domains/plugin/native-mcp-freeze.test.js
+          test/f320-agy-accounts.test.ts
+          test/opencode-default-workspace.test.js
+          test/acp/agent-adapter-agy-saved-acp.test.ts
+          test/domains/plugin/plugin-agent-adapter-agy-exact-resume.test.js
+          test/plugin-agent-dsh-exact-resume.test.js
+          test/plugin-member-root.test.ts
+          test/acp/standard-agent-adapter-permission.test.js

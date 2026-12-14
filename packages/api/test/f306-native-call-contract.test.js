@@ -8,8 +8,9 @@ import { decideNativeHookPayload } from '../../../scripts/native-effect-target-g
 import { assertGuardedOrUnproved } from './helpers/native-effect-policy-assertions.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'f306-call-contract-')));
-const main = join(root, 'cat-cafe');
-const runtime = join(root, 'cat-cafe-runtime');
+// These fixture paths are embedded in Bash source even on Windows.
+const main = join(root, 'cat-cafe').replaceAll('\\', '/');
+const runtime = join(root, 'cat-cafe-runtime').replaceAll('\\', '/');
 mkdirSync(main);
 mkdirSync(runtime);
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -24,8 +25,11 @@ function parity(command, expected, cwd = main) {
 
 // Census source874, PATH-is-data probe. This is classification, never protected execution.
 test('PATH search coordinates remain execution configuration, not a write target', () => {
-  const systemPath = `${dirname(process.execPath)}:/usr/bin:/bin`;
-  for (const prefix of [`PATH=${runtime}/scripts/guarded-bin:${systemPath}`, `env PATH=${runtime}/bin:${systemPath}`]) {
+  const systemPath = `${dirname(process.execPath).replaceAll('\\', '/')}:/usr/bin:/bin`;
+  for (const prefix of [
+    `PATH="${runtime}/scripts/guarded-bin:${systemPath}"`,
+    `env PATH="${runtime}/bin:${systemPath}"`,
+  ]) {
     parity(`${prefix} node -e 'console.log(1)'`, 'allow');
     parity(`${prefix} node -e 'console.log("${runtime}")' > /tmp/f306-output`, 'allow');
     parity(`${prefix} printf '%s' 'runtime:restart' > /tmp/f306-output`, 'allow');

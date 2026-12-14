@@ -39,7 +39,7 @@ export async function captureChatPathDesign({ page, base, fixture, language, evi
   const sizes = [];
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1100 });
-    if (width === 1440) await page.goto(`${base}/thread/${source.thread.id}?shell=v2`);
+    if (width === 1440) await page.goto(`${base}/thread/${source.thread.id}`);
     else {
       // Continue from the real file opened below; a reload would race restored Workspace foreground.
       const viewer = page.locator('[data-testid="workspace-file-viewer"]:visible');

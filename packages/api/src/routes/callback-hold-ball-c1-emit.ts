@@ -23,10 +23,6 @@
  */
 
 import { trace } from '@opentelemetry/api';
-import {
-  C1_HOLD_REPLACEMENT_EVENT_NAME,
-  C1_HOLD_ZOMBIE_EVENT_NAME,
-} from '../infrastructure/harness-eval/c1-hold-sample-evidence.js';
 import { AGENT_ID, THREAD_SYSTEM_KIND, TRIGGER } from '../infrastructure/telemetry/genai-semconv.js';
 import { hmacId } from '../infrastructure/telemetry/hmac.js';
 import { c1HoldReplacementCount, c1HoldZombieCount } from '../infrastructure/telemetry/instruments.js';
@@ -70,7 +66,7 @@ export function emitC1HoldCancellation(params: EmitC1HoldCancellationParams): Em
   const sampleSpanName = isTrueZombie
     ? 'cat_cafe.a2a.c1.hold_zombie_sample'
     : 'cat_cafe.a2a.c1.hold_replacement_sample';
-  const sampleEventName = isTrueZombie ? C1_HOLD_ZOMBIE_EVENT_NAME : C1_HOLD_REPLACEMENT_EVENT_NAME;
+  const sampleEventName = isTrueZombie ? 'c1.hold_zombie_fired' : 'c1.hold_replacement_fired';
   try {
     const sampleSpan = trace.getTracer('cat-cafe-api', '0.1.0').startSpan(sampleSpanName);
     sampleSpan.addEvent(sampleEventName, {

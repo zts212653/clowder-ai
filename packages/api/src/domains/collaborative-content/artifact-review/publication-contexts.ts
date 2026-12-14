@@ -1,8 +1,8 @@
 import { catRegistry, type PublicationReviewContext } from '@cat-cafe/shared';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { WorkspaceContentReviewError } from '../workspace-review/errors.js';
 import type { PublicationReviewTarget } from '../workspace-review/publication-review-source.js';
 import type { WorkspaceReviewPrincipal } from '../workspace-review/service.js';

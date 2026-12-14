@@ -26,20 +26,13 @@ afterEach(async () => {
   Object.assign(process.env, originalEnv);
 });
 
-async function createHarness({ failEnqueueAttempts = 0, measurementRoutes = false } = {}) {
+async function createHarness({ failEnqueueAttempts = 0, skillConsumptionRoutes = false } = {}) {
   const { InvocationRegistry } = await import('../dist/domains/cats/services/agents/invocation/InvocationRegistry.js');
   const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
   const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
   const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
   const { callbacksRoutes } = await import('../dist/routes/callbacks.js');
   const { handlePostMessage } = await import('../../mcp-server/dist/tools/callback-tools.js');
-  const { MemoryRequestReviewOwnerLedger } = await import(
-    '../dist/infrastructure/capability-evolution/adapters/request-review/request-review-owner-ledger.js'
-  );
-  const { RequestReviewUseReceiptService } = await import(
-    '../dist/infrastructure/capability-evolution/adapters/request-review/request-review-use-receipt.js'
-  );
-
   const registry = new InvocationRegistry();
   const drainNotifications = [];
   const invocationQueue = new InvocationQueue(undefined, {
@@ -57,13 +50,6 @@ async function createHarness({ failEnqueueAttempts = 0, measurementRoutes = fals
     return originalEnqueue(...args);
   };
   const messageStore = new MessageStore();
-  const useLedger = new MemoryRequestReviewOwnerLedger();
-  const useReceipts = new RequestReviewUseReceiptService({
-    ledger: useLedger,
-    messageStore,
-    invocationRegistry: registry,
-    versionAttestor: { deliver: async () => ({ status: 'unconfirmed' }) },
-  });
   const threadStore = new ThreadStore();
   const thread = await threadStore.create('user-1', 'Local review durable fact');
   const auth = await registry.create('user-1', 'opus', thread.id);
@@ -101,7 +87,7 @@ async function createHarness({ failEnqueueAttempts = 0, measurementRoutes = fals
         throw new Error('local review must not enter ActionSuccessor admission');
       },
     },
-    ...(measurementRoutes ? { skillConsumptionDeps: { receipts: {}, requestReviewReceipts: useReceipts } } : {}),
+    ...(skillConsumptionRoutes ? { skillConsumptionDeps: { receipts: {} } } : {}),
   });
 
   const apiUrl = await app.listen({ host: '127.0.0.1', port: 0 });
@@ -120,7 +106,6 @@ async function createHarness({ failEnqueueAttempts = 0, measurementRoutes = fals
     messageStore,
     registry,
     thread,
-    useLedger,
   };
 }
 
@@ -136,7 +121,7 @@ const REVIEW_ANCHOR = {
 };
 
 test('ordinary request, one typed reply, and author HTTP reads need no F100 measurement handle', async () => {
-  const harness = await createHarness({ measurementRoutes: true });
+  const harness = await createHarness({ skillConsumptionRoutes: true });
   const author = await harness.registry.create('user-1', 'codex', harness.thread.id);
   const authorHeaders = {
     'x-invocation-id': author.invocationId,
@@ -169,9 +154,7 @@ test('ordinary request, one typed reply, and author HTTP reads need no F100 meas
     headers: { ...authorHeaders, 'content-type': 'application/json' },
     body: JSON.stringify({ handle: 'stale-or-missing-handle', reviewMessageId: verdict.messageId }),
   });
-  assert.equal(staleReceipt.status, 409);
-  assert.equal((await staleReceipt.json()).error, 'reservation_not_found');
-  assert.deepEqual(await harness.useLedger.read(), []);
+  assert.equal(staleReceipt.status, 404);
   const replay = toolJson(
     await harness.handlePostMessage({
       content: '@codex\n\nApproved after checking the accepted source and final HEAD.',

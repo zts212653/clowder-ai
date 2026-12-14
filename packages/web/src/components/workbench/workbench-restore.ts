@@ -3,7 +3,6 @@ import { artifactListViewSchema } from '@/components/artifacts/artifact-list-sta
 import { artifactFileEntranceSchema } from './artifact-file-source';
 import { resolveArtifactReviewTarget } from './artifact-review-surface';
 import { resolveCommitChangesTarget } from './commit-changes-surface';
-import { resolveEvolutionMediaTarget } from './evolution-media-surface';
 import { parseFileNavigationOrigin } from './file-navigation-origin';
 import { resolveMessagePublicationSource } from './message-publication-surface';
 import { htmlWorkSourceThreadIdSchema, resolvePublicationTarget } from './publication-surface';
@@ -51,7 +50,6 @@ const RENDERER_BY_TYPE: Record<WorkbenchSurfaceType, WorkbenchRenderer> = {
   browser: 'browser-preview',
   code: 'code-editor',
   'content-editor': 'content-editor',
-  'evolution-program': 'evolution-program',
   file: 'file-preview',
   review: 'review-summary',
   terminal: 'terminal-session',
@@ -68,7 +66,6 @@ const OBJECT_KIND_BY_TYPE: Record<WorkbenchSurfaceType, WorkspaceSurfaceDescript
   browser: 'preview-session',
   code: 'file',
   'content-editor': 'content-editor-session',
-  'evolution-program': 'evolution-program',
   file: 'file',
   review: 'review',
   terminal: 'terminal-session',
@@ -215,8 +212,7 @@ function parseSurface(value: unknown, legacySchema: boolean): WorkspaceSurfaceDe
     resolveCommitChangesTarget(parsed) === null &&
     resolveArtifactReviewTarget(parsed) === null &&
     resolvePublicationTarget(parsed) === null &&
-    resolveMessagePublicationSource(parsed) === null &&
-    resolveEvolutionMediaTarget(parsed) === null
+    resolveMessagePublicationSource(parsed) === null
   )
     return null;
   if (
@@ -245,7 +241,7 @@ function parseSurface(value: unknown, legacySchema: boolean): WorkspaceSurfaceDe
   )
     return null;
   if (ownerStateRef.owner === 'f138-message-source' && resolveMessagePublicationSource(parsed) === null) return null;
-  if (ownerStateRef.owner === 'f311-media' && resolveEvolutionMediaTarget(parsed) === null) return null;
+  if (ownerStateRef.owner === 'f311-media') return null;
   if (
     returnTargetRef &&
     type !== 'artifact' &&

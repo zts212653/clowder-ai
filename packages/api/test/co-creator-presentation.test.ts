@@ -12,10 +12,6 @@ import {
 import { getSenderName } from '../src/domains/cats/services/context/ContextAssembler.js';
 import { parseIntent } from '../src/domains/cats/services/context/IntentParser.js';
 import { formatPromptTime } from '../src/domains/cats/services/format-time.js';
-import {
-  synthesizeEvalHubNextCheck,
-  synthesizeEvalHubOperatorNarrative,
-} from '../src/infrastructure/harness-eval/hub/eval-hub-operator-narrative.js';
 
 afterEach(() => _resetCachedConfig());
 
@@ -34,24 +30,6 @@ test('reported development instructions use configured names and aliases literal
     assert.deepEqual(parseIntent(`${name}说过，开始开发 F330`, 1).promptTags, []);
   }
   assert.deepEqual(parseIntent('开始开发 F330', 1).promptTags, ['skill:custody-recognition']);
-});
-
-test('Eval Hub sunset copy follows the configured person, including changes in the same process', () => {
-  const config = loadCatConfig(new URL('../../../cat-template.json', import.meta.url).pathname);
-  for (const name of ['Mina', '小明']) {
-    getCoCreatorConfig({ ...config, version: 2, coCreator: { name, aliases: [], mentionPatterns: ['@mina'] } });
-    const result = synthesizeEvalHubOperatorNarrative({
-      verdict: 'delete_sunset',
-      domainDescription: '能力检查',
-      featureId: 'F001',
-      snapshot: { window: { durationHours: 24 }, components: [] },
-      attribution: { findings: [] },
-      stale: false,
-    });
-    assert.equal(result.action, `需要 ${name} 决定是否停用这项评估。`);
-    assert.equal(result.nextCheck, `${name} 拍板后，再决定停用或继续保留。`);
-    assert.equal(synthesizeEvalHubNextCheck('delete_sunset', false, 'usable'), result.nextCheck);
-  }
 });
 
 test('configured familiar address reaches history labels and timestamps without changing message identity', () => {

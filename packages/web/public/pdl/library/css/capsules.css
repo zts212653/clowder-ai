@@ -30,6 +30,6 @@
 .cap-ic { display: grid; place-items: center; width: var(--ic-m); height: var(--ic-m); border-radius: 50%; color: var(--fg-muted); }
 /* 同一个位置的数据和操作互斥（data-swap 的容器里，.swap-d 是数据）：停 --reveal-delay 后操作出现、数据淡出，操作停 --reveal-hold 淡出后数据才回来；不会同时画出来 */
 .swap-d { transition: opacity var(--dur-fast) ease calc(var(--reveal-hold) + var(--reveal-fade)); }
-[data-swap]:hover .swap-d, [data-swap]:focus-within .swap-d, [data-swap].tap-on .swap-d { opacity: 0; transition-delay: var(--reveal-delay); }
+.lr-head:is(:hover, :focus-visible, :has(> .lr-aside > .lr-aside-swap > .lr-acts:focus-within)) > .lr-aside > .lr-aside-swap > .swap-d, .lr.tap-on > .lr-head > .lr-aside > .lr-aside-swap > .swap-d { opacity: 0; transition-delay: var(--reveal-delay); }
 .cap-who .cap-x { font-size: var(--fs-m); padding-right: 0; }
 .cap-who:hover .cap-x, .cap-who > .cap-pill[data-hot] .cap-x, .cap-who:focus-within .cap-x { padding: 0 var(--sp-s) 0 var(--sp-xs); }

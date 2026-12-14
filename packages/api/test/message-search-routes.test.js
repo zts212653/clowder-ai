@@ -10,54 +10,54 @@ describe('HTTP/callback common message search contract', () => {
   let calls;
   const response = { searchId: 'immutable-query', query: 'piano', results: [], meta: { freshness: 'unknown' } };
   const headers = { 'x-invocation-id': 'invocation', 'x-callback-token': 'token' };
-  const store = { search: async () => [], getByAnchor: async () => null };
 
   beforeEach(async () => {
     calls = [];
     app = Fastify();
-    registerCallbackAuthHook(
-      app,
-      {
-        verify: async (id, token) =>
-          id === 'invocation' && token === 'token'
+    const registry = {
+      verify: async (id, token) =>
+        id === 'invocation' && token === 'token'
+          ? {
+              ok: true,
+              record: {
+                invocationId: id,
+                callbackToken: token,
+                userId: 'owner',
+                catId: 'codex61-sol',
+                threadId: 'foreground',
+                ownerAuthProvenance: 'strict',
+                originTriggerMessageId: 'exact-question',
+              },
+            }
+          : { ok: false, reason: 'unknown_invocation' },
+    };
+    registerCallbackAuthHook(app, registry, {
+      agentKeyRegistry: {
+        verify: async (secret) =>
+          secret === 'verified-agent-key'
             ? {
                 ok: true,
                 record: {
-                  invocationId: id,
-                  callbackToken: token,
+                  agentKeyId: 'test-agent-key',
                   userId: 'owner',
                   catId: 'codex61-sol',
-                  threadId: 'foreground',
-                  originTriggerMessageId: 'exact-question',
+                  scope: 'user-bound',
                 },
               }
-            : { ok: false, reason: 'unknown_invocation' },
+            : { ok: false, reason: 'unknown_key' },
       },
-      {
-        agentKeyRegistry: {
-          verify: async (secret) =>
-            secret === 'verified-agent-key'
-              ? {
-                  ok: true,
-                  record: {
-                    agentKeyId: 'test-agent-key',
-                    userId: 'owner',
-                    catId: 'codex61-sol',
-                    scope: 'user-bound',
-                  },
-                }
-              : { ok: false, reason: 'unknown_key' },
-        },
-      },
-    );
+    });
     const messageSearchService = {
       search: async (input, principal) => {
-        calls.push({ input, principal });
+        const { authority, ...identity } = principal;
+        await authority.assertCurrent();
+        const { assertCurrent: _assertCurrent, ...binding } = authority;
+        calls.push({ input, principal: { ...identity, authority: binding } });
         return response;
       },
     };
-    await app.register(evidenceRoutes, { evidenceStore: store, messageSearchService });
-    await registerCallbackMemoryRoutes(app, { evidenceStore: store, messageSearchService });
+    await app.register(evidenceRoutes, { messageSearchService });
+    await registerCallbackMemoryRoutes(app, { registry, messageSearchService });
     await app.ready();
   });
 
@@ -101,11 +101,16 @@ describe('HTTP/callback common message search contract', () => {
         { query: 'piano', threadId: 'visible', sort: 'relevance', mode: 'hybrid', limit: 3 },
       ],
     );
-    assert.deepEqual(calls[0].principal, { userId: 'owner', viewer: { type: 'user' } });
+    assert.deepEqual(calls[0].principal, {
+      userId: 'owner',
+      viewer: { type: 'user' },
+      authority: { ownerAuthProvenance: 'strict' },
+    });
     assert.deepEqual(calls[1].principal, {
       userId: 'owner',
       viewer: { type: 'cat', catId: 'codex61-sol' },
       source: { threadId: 'foreground', messageId: 'exact-question' },
+      authority: { threadId: 'foreground', invocationId: 'invocation', ownerAuthProvenance: 'strict' },
     });
   });
 
@@ -157,7 +162,11 @@ describe('HTTP/callback common message search contract', () => {
       assert.equal(res.statusCode, 200, mode);
       const call = calls.at(-1);
       assert.equal(call.input.mode, mode);
-      assert.deepEqual(call.principal, { userId: 'owner', viewer: { type: 'cat', catId: 'codex61-sol' } });
+      assert.deepEqual(call.principal, {
+        userId: 'owner',
+        viewer: { type: 'cat', catId: 'codex61-sol' },
+        authority: { invocationId: 'test-agent-key' },
+      });
     }
     const count = calls.length;
     assert.equal(

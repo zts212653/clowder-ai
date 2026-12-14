@@ -18,7 +18,6 @@ export type ApprovalProducerId =
   | 'F225'
   | 'F231'
   | 'F260'
-  | 'F266'
   | 'F276'
   | 'F306'
   | 'F321';

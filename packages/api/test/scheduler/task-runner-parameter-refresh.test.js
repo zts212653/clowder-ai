@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../dist/infrastructure/scheduler/TaskRunnerV2.js';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -22,7 +22,7 @@ describe('dynamic parameter refresh', () => {
   let db, runner, ledger;
   beforeEach(() => {
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     runner = new TaskRunnerV2({ logger: { info() {}, error() {} }, ledger });
   });

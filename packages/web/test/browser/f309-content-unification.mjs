@@ -55,7 +55,6 @@ try {
     permissions: ['clipboard-read', 'clipboard-write'],
   });
   await context.addInitScript(() => {
-    localStorage.setItem('cat-cafe:shell-presentation', 'v2');
     localStorage.setItem('cat-cafe:shell-language', 'zh-CN');
   });
   const session = await (await context.request.get(api + '/api/session')).json();
@@ -155,7 +154,7 @@ try {
       result.requests.push({ method: r.request().method(), path: u.pathname, status: r.status() });
   });
   await stage('actual-chat-entry', async () => {
-    await page.goto(web + '/thread/' + t + '?shell=v2', { waitUntil: 'domcontentloaded', timeout: 90000 });
+    await page.goto(web + '/thread/' + t + '', { waitUntil: 'domcontentloaded', timeout: 90000 });
     const card = page.getByTestId('workspace-home-artifact-card').filter({ hasText: filename });
     await card.waitFor({ state: 'visible', timeout: 60000 });
     result.browserUrl = page.url();

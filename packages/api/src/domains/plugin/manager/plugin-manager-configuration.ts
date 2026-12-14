@@ -1,5 +1,5 @@
 import { type PluginManagerConfigField, type PluginManagerConfigureRequest } from '@cat-cafe/shared';
-import type { inspectAcpBootstrapDirectory } from '../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
+import type { inspectAcpBootstrapDirectory } from '../../../config/acp-bootstrap/acp-bootstrap-inspect.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import { type ExternalPluginLifecycleService, PluginLifecycleError } from '../external-plugin-lifecycle.js';
 import type { VerifiedPluginPackageLocator } from '../external-runtime/types.js';

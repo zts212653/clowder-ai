@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -18,6 +18,7 @@ export interface Win32DirectoryAclSnapshot {
 }
 
 let cachedCurrentUserSid: string | undefined;
+const cachedLocalGroupSids = new Map<string, string>();
 
 /**
  * Escape a PowerShell single-quoted string literal across all five Windows PowerShell 5.1
@@ -89,6 +90,36 @@ function getCurrentWin32UserSid(): string | null {
     }
   }
   return null;
+}
+
+/** Resolve a machine-local group SID once so ACL checks can compare SIDs, not names. */
+export async function getWin32LocalGroupSid(name: string, signal?: AbortSignal): Promise<string | null> {
+  signal?.throwIfAborted();
+  if (!/^[\w.-](?:[\w. -]{0,126}[\w.-])?$/.test(name)) return null;
+  const cacheKey = name.toLowerCase();
+  const cached = cachedLocalGroupSids.get(cacheKey);
+  if (cached) return cached;
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+    "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.LocalAccounts\\Microsoft.PowerShell.LocalAccounts.psd1')",
+    `$group = Microsoft.PowerShell.LocalAccounts\Get-LocalGroup -Name ${escapePowerShellSingleQuotedLiteral(name)}`,
+    '[Console]::Out.Write($group.SID.Value)',
+  ].join('\n');
+  const sid = await new Promise<string | null>((resolve) => {
+    execFile(
+      windowsPowerShellPath(),
+      powershellArgs(script),
+      { encoding: 'utf8', timeout: SECURITY_TOOL_TIMEOUT_MS, windowsHide: true, env: windowsPowerShellEnv(), signal },
+      (error, stdout) => resolve(error ? null : stdout.trim()),
+    );
+  });
+  signal?.throwIfAborted();
+  // LocalAccounts queries the local SAM, which also contains built-in groups.
+  if (!sid || !/^S-1-5-21-(?:\d+-){3}\d+$/.test(sid)) return null;
+  cachedLocalGroupSids.set(cacheKey, sid);
+  return sid;
 }
 
 /**
@@ -196,6 +227,29 @@ export function hardenWin32PrivateDirectoryAcl(dir: string): void {
     },
   );
   if (result.error || result.status !== 0) throw new Error('agy_account_directory_unsafe');
+}
+
+/** Create a new private directory without inheriting the temp parent's default DACL. */
+export function createWin32PrivateDirectory(dir: string): void {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$target = ${escapePowerShellSingleQuotedLiteral(dir)}`,
+    '$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+    '$security = [System.Security.AccessControl.DirectorySecurity]::new()',
+    '$security.SetOwner($user)',
+    '$security.SetAccessRuleProtection($true, $false)',
+    "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')",
+    '$security.AddAccessRule($rule)',
+    '[void][System.IO.Directory]::CreateDirectory($target, $security)',
+  ].join('\n');
+  const result = spawnSync(windowsPowerShellPath(), powershellArgs(script), {
+    encoding: 'utf8',
+    timeout: SECURITY_TOOL_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 64 * 1024,
+    env: windowsPowerShellEnv(),
+  });
+  if (result.error || result.status !== 0) throw new Error('Private Windows directory creation failed');
 }
 
 /**

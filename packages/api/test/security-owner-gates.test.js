@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 
-const { f163AdminRoutes } = await import('../dist/routes/f163-admin.js');
+const { f163GovernanceRoutes } = await import('../dist/routes/memory/f163-governance-routes.js');
 const { promptCaptureRoutes } = await import('../dist/routes/prompt-captures.js');
 
 const ORIGINAL_OWNER_ID = process.env.DEFAULT_OWNER_USER_ID;
@@ -25,57 +25,20 @@ function installTestSessionHook(app) {
   });
 }
 
-function createEvidenceStore() {
-  const docs = new Map([
-    [
-      'summary-anchor',
-      {
-        anchor: 'summary-anchor',
-        authority: 'validated',
-        title: 'Sensitive summary',
-        summary: 'Summary that expands into source prompt evidence',
-      },
-    ],
-    [
-      'source-a',
-      {
-        anchor: 'source-a',
-        authority: 'observed',
-        title: 'Source A',
-        summary: 'Sensitive source payload',
-      },
-    ],
-    ['promote-anchor', { anchor: 'promote-anchor', authority: 'observed' }],
-  ]);
-
-  const db = {
-    prepare(sql) {
-      return {
-        all() {
-          if (sql.includes('SELECT source_ids, summary_of_anchor')) {
-            return [{ source_ids: JSON.stringify(['source-a']), summary_of_anchor: 'summary-anchor' }];
-          }
-          return [];
-        },
-        run() {
-          return { changes: 1 };
-        },
-      };
-    },
-  };
-
-  return {
-    getByAnchor: async (anchor) => docs.get(anchor) ?? null,
-    getDb: () => db,
-    runExclusive: async (fn) => fn(),
-    createSummary: async () => 'summary-new',
-  };
-}
-
 async function buildF163App() {
   const app = Fastify({ logger: false });
   installTestSessionHook(app);
-  await app.register(f163AdminRoutes, { evidenceStore: createEvidenceStore() });
+  const ownerUserId = process.env.DEFAULT_OWNER_USER_ID ?? 'default-user';
+  await app.register(f163GovernanceRoutes, {
+    ownerUserId,
+    registry: { verify: async () => ({ ok: false }) },
+    async dispatch(request, caller) {
+      assert.deepEqual(request, { operation: 'f163.expand', input: { anchor: 'summary-anchor' } });
+      assert.equal(caller.userId, ownerUserId);
+      await caller.assertCurrent();
+      return { summary: { anchor: 'summary-anchor' }, sources: [] };
+    },
+  });
   await app.ready();
   return app;
 }

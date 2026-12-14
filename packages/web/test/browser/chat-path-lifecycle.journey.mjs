@@ -3,7 +3,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export async function verifyPathLifecycle({ page, base, source, evidence }) {
-  await page.goto(`${base}/thread/${source.lifecycleThread.id}?shell=v2`);
+  await page.goto(`${base}/thread/${source.lifecycleThread.id}`);
   const message = page.locator(`[data-message-id="${source.lifecycle.id}"]`).first();
   await message.scrollIntoViewIfNeeded();
   const parent = message.locator('[data-chat-reference-kind=file]').filter({ hasText: 'index.md' });

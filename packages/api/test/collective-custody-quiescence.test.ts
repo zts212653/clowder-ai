@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
 import {
   custodyAuthority,
   custodyModification,

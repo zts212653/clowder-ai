@@ -5,6 +5,7 @@ import type { PortDiscoveryService } from '../domains/preview/port-discovery.js'
 import type { AgentPaneRegistry } from '../domains/terminal/agent-pane-registry.js';
 import { readAgentSessions } from '../domains/terminal/agent-sessions-reader.js';
 import { TerminalSessionStore } from '../domains/terminal/session-store.js';
+import { resolveTerminalShell } from '../domains/terminal/shell.js';
 import type { TmuxGateway } from '../domains/terminal/tmux-gateway.js';
 import { getWorktreeRoot } from '../domains/workspace/workspace-security.js';
 import { resolveUserId } from '../utils/request-identity.js';
@@ -18,18 +19,68 @@ interface PtyBinding {
   pty: pty.IPty;
 }
 
+interface TerminalSocketBinding {
+  close: () => void;
+}
+
+const DIRECT_PTY_IDLE_TTL_MS = 30 * 60 * 1000;
+const MAX_INPUT_BYTES = 64 * 1024;
+
+function validDimensions(input: { cols?: unknown; rows?: unknown }): input is { cols: number; rows: number } {
+  return (
+    typeof input.cols === 'number' &&
+    Number.isInteger(input.cols) &&
+    input.cols >= 10 &&
+    input.cols <= 500 &&
+    typeof input.rows === 'number' &&
+    Number.isInteger(input.rows) &&
+    input.rows >= 4 &&
+    input.rows <= 200
+  );
+}
+
 export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app, opts) => {
   const { tmuxGateway, agentPaneRegistry, portDiscovery } = opts;
   const store = new TerminalSessionStore();
   const ptys = new Map<string, PtyBinding>();
+  const sockets = new Map<string, TerminalSocketBinding>();
+  const idleTimers = new Map<string, NodeJS.Timeout>();
   const corsOrigins = resolveFrontendCorsOrigins(process.env, console);
+  const expireWhenIdle = (sessionId: string) => {
+    clearTimeout(idleTimers.get(sessionId));
+    const timer = setTimeout(() => {
+      if (!sockets.has(sessionId) && store.get(sessionId)?.mode === 'direct-pty') disposeDirectSession(sessionId);
+    }, DIRECT_PTY_IDLE_TTL_MS);
+    timer.unref();
+    idleTimers.set(sessionId, timer);
+  };
+  const disposeDirectSession = (sessionId: string, kill = true) => {
+    clearTimeout(idleTimers.get(sessionId));
+    idleTimers.delete(sessionId);
+    const binding = ptys.get(sessionId);
+    const socket = sockets.get(sessionId);
+    ptys.delete(sessionId);
+    sockets.delete(sessionId);
+    store.remove(sessionId);
+    socket?.close();
+    if (kill) binding?.pty.kill();
+  };
+  app.addHook('preClose', () => {
+    for (const timer of idleTimers.values()) clearTimeout(timer);
+    idleTimers.clear();
+    store.clear();
+    for (const socket of sockets.values()) socket.close();
+    sockets.clear();
+    const bindings = [...ptys.values()];
+    ptys.clear();
+    for (const binding of bindings) binding.pty.kill();
+  });
 
   // F156 Phase B-1: Origin guard for WebSocket upgrades.
   // @fastify/websocket routes bypass Socket.IO's allowRequest entirely.
   // Without this, evil.example can open ws://127.0.0.1:3004/api/terminal/sessions/x/ws
   // and get a read-write PTY shell.
   app.addHook('onRequest', async (req, reply) => {
-    if (req.headers.upgrade?.toLowerCase() !== 'websocket') return;
     const origin = req.headers.origin as string | undefined;
     if (!origin) return; // Non-browser client (curl, MCP) — OK in single-user mode
     if (isOriginAllowed(origin, corsOrigins)) return;
@@ -50,19 +101,23 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
 
   // GET /api/terminal/status — availability check for frontend
   app.get('/api/terminal/status', async () => {
-    return { available: !!tmuxGateway };
+    return {
+      available: true,
+      mode: tmuxGateway ? 'tmux' : 'direct-pty',
+      agentPanesAvailable: !!(agentPaneRegistry && tmuxGateway),
+    };
   });
 
   // POST /api/terminal/sessions — create or reconnect
   app.post<{
     Body: { worktreeId: string; cols?: number; rows?: number };
   }>('/api/terminal/sessions', async (req, reply) => {
-    if (!tmuxGateway)
-      return reply.status(503).send({ error: 'Terminal not available (CAT_CAFE_TMUX_AGENT not enabled)' });
     const { worktreeId, cols = 80, rows = 24 } = req.body;
     const userId = resolveUserId(req) as string; // preHandler guarantees non-null
 
     if (!worktreeId) return reply.status(400).send({ error: 'worktreeId is required' });
+    if (!validDimensions({ cols, rows }))
+      return reply.status(400).send({ error: 'cols must be 10..500 and rows must be 4..200 integers' });
 
     let cwd: string;
     try {
@@ -74,11 +129,41 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
     const ptyEnv = { ...process.env } as Record<string, string>;
     const ptyOpts = { name: 'xterm-256color' as const, cols, rows, cwd, env: ptyEnv };
 
+    if (!tmuxGateway) {
+      const existing = store.findReconnectable(worktreeId, userId);
+      if (existing) {
+        clearTimeout(idleTimers.get(existing.id));
+        idleTimers.delete(existing.id);
+        if (ptys.has(existing.id)) {
+          store.markConnected(existing.id);
+          expireWhenIdle(existing.id);
+          return { sessionId: existing.id, reconnected: true };
+        }
+        store.remove(existing.id);
+      }
+
+      try {
+        const shell = resolveTerminalShell(process.platform, process.env);
+        const ptyProcess = pty.spawn(shell.file, shell.args, {
+          ...ptyOpts,
+          ...(process.platform === 'win32' ? { useConpty: true } : {}),
+        });
+        const session = store.create({ worktreeId, mode: 'direct-pty', userId });
+        ptys.set(session.id, { pty: ptyProcess });
+        ptyProcess.onExit(() => disposeDirectSession(session.id, false));
+        expireWhenIdle(session.id);
+        return { sessionId: session.id, reconnected: false };
+      } catch (error) {
+        req.log.warn({ err: error }, '[terminal] direct PTY spawn failed');
+        return reply.status(503).send({ error: 'Terminal shell could not be started' });
+      }
+    }
+
     // Reconnect to existing disconnected session if available
     const existing = store.findReconnectable(worktreeId, userId);
     if (existing) {
       const panes = await tmuxGateway.listPanes(worktreeId);
-      if (!panes.some((p) => p.paneId === existing.paneId)) {
+      if (!existing.paneId || !panes.some((p) => p.paneId === existing.paneId)) {
         store.remove(existing.id); // Stale — fall through to create new
       } else {
         const sock = tmuxGateway.socketName(worktreeId);
@@ -124,6 +209,12 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
     }
 
     const { pty: ptyProcess } = binding;
+    sockets.get(sessionId)?.close();
+    clearTimeout(idleTimers.get(sessionId));
+    idleTimers.delete(sessionId);
+    const socketBinding = { close: () => socket.close(4000, 'Terminal session reconnected') };
+    sockets.set(sessionId, socketBinding);
+    store.markConnected(sessionId);
 
     // PTY output → WebSocket
     const dataHandler = ptyProcess.onData((data) => {
@@ -141,6 +232,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
     // WebSocket input → PTY
     socket.on('message', (raw: Buffer | ArrayBuffer | Buffer[]) => {
       const msg = Buffer.isBuffer(raw) ? raw.toString() : String(raw);
+      if (Buffer.byteLength(msg) > MAX_INPUT_BYTES) return;
       try {
         const parsed = JSON.parse(msg) as {
           type: string;
@@ -148,9 +240,13 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
           cols?: number;
           rows?: number;
         };
-        if (parsed.type === 'resize' && parsed.cols && parsed.rows) {
+        if (parsed.type === 'resize' && validDimensions(parsed)) {
           ptyProcess.resize(parsed.cols, parsed.rows);
-        } else if (parsed.type === 'input' && typeof parsed.data === 'string') {
+        } else if (
+          parsed.type === 'input' &&
+          typeof parsed.data === 'string' &&
+          Buffer.byteLength(parsed.data) <= MAX_INPUT_BYTES
+        ) {
           ptyProcess.write(parsed.data);
         }
       } catch {
@@ -162,17 +258,26 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
     // WS disconnect → mark disconnected but keep pane alive
     socket.on('close', () => {
       dataHandler.dispose();
-      ptyProcess.kill(); // Kill PTY bridge, not tmux pane
-      ptys.delete(sessionId);
-      store.markDisconnected(sessionId);
+      if (sockets.get(sessionId) !== socketBinding || !store.get(sessionId)) return;
+      sockets.delete(sessionId);
+      if (session.mode === 'direct-pty') {
+        store.markDisconnected(sessionId);
+        expireWhenIdle(sessionId);
+      } else {
+        ptyProcess.kill(); // Kill PTY bridge, not tmux pane
+        ptys.delete(sessionId);
+        store.markDisconnected(sessionId);
+      }
     });
 
     // PTY exit (tmux pane died) → mark disconnected
-    ptyProcess.onExit(() => {
-      socket.close(1000, 'PTY exited');
-      ptys.delete(sessionId);
-      store.markDisconnected(sessionId);
-    });
+    if (session.mode === 'tmux') {
+      ptyProcess.onExit(() => {
+        socket.close(1000, 'PTY exited');
+        ptys.delete(sessionId);
+        store.markDisconnected(sessionId);
+      });
+    }
   });
 
   // DELETE /api/terminal/sessions/:sessionId
@@ -183,9 +288,14 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
     const userId = resolveUserId(req) as string;
     const session = store.get(sessionId);
 
-    if (!tmuxGateway) return reply.code(503).send({ error: 'Terminal not available' });
     if (!session) return reply.code(404).send({ error: 'Session not found' });
     if (session.userId !== userId) return reply.code(403).send({ error: 'Not your session' });
+
+    if (session.mode === 'direct-pty') {
+      disposeDirectSession(sessionId);
+      return { ok: true };
+    }
+    if (!tmuxGateway || !session.paneId) return reply.code(503).send({ error: 'Terminal not available' });
 
     // Kill PTY if still running, then kill tmux pane
     const binding = ptys.get(sessionId);
@@ -285,6 +395,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRouteOpts> = async (app,
 
     socket.on('message', (raw: Buffer | ArrayBuffer | Buffer[]) => {
       const msg = Buffer.isBuffer(raw) ? raw.toString() : String(raw);
+      if (Buffer.byteLength(msg) > MAX_INPUT_BYTES) return;
       try {
         const parsed = JSON.parse(msg) as { type: string; cols?: number; rows?: number };
         if (parsed.type === 'resize' && parsed.cols && parsed.rows) {

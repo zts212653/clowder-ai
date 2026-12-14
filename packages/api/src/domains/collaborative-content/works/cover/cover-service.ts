@@ -10,7 +10,7 @@ import {
   type WorkReference,
   workReferenceSchema,
 } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../../content-owner/media-errors.js';
 import type { WorkPrincipal } from '../types.js';
 import { coverSourceReadable, resolveCoverPick, type WorkCoverSourcePorts } from './cover-sources.js';
 import type { WorkCoverStore } from './cover-store.js';

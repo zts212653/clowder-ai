@@ -15,15 +15,16 @@ import {
   requiresLiveConfigStop,
 } from '../src/domains/concierge/live/live-config-transition.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 
 test('permission writes through the existing route await physical media revocation and call closure; unconfirmed revocation writes nothing', async () => {
   const app = Fastify();
   const config = new MemoryConciergeConfigStore();
   await config.put('owner', { ...CONCIERGE_CONFIG_DEFAULTS, householdReadsAllowed: true });
-  const put = config.put.bind(config);
+  const patch = config.patch.bind(config);
   let loseWriteReply = false;
-  config.put = async (userId, value) => {
-    await put(userId, value);
+  config.patch = async (userId, value) => {
+    await patch(userId, value);
     if (loseWriteReply) throw new Error('save acknowledgement lost');
   };
   const sessions = new LiveCompanionSessions();
@@ -48,6 +49,7 @@ test('permission writes through the existing route await physical media revocati
   });
   let reject = false;
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: config,
     conciergeThreadService: new ConciergeThreadService({ threadStore: new ThreadStore() }),
     conciergeRelayStore: new MemoryConciergeRelayStore(),
@@ -153,9 +155,9 @@ test('a timed-out write returns reconciliation truth while retaining the transit
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const put = store.put.bind(store);
-  store.put = async (userId, config) => {
-    await put(userId, config);
+  const patch = store.patch.bind(store);
+  store.patch = async (userId, config) => {
+    await patch(userId, config);
     await held;
   };
   t.after(async () => {
@@ -173,6 +175,7 @@ test('a timed-out write returns reconciliation truth while retaining the transit
   };
   const call = await sessions.prepare(options);
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: store,
     conciergeThreadService: new ConciergeThreadService({ threadStore: new ThreadStore() }),
     conciergeRelayStore: new MemoryConciergeRelayStore(),

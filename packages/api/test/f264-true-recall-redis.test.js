@@ -114,10 +114,7 @@ describe('F264 Gap F true recall contract (Redis store)', { skip: redisIsolation
           messageStore: store,
           threadStore: { get: async () => ({ title: 'Fixture' }) },
           socketManager: {},
-          indexBuilder: {
-            suppressMessagePassage: async () => ({ leaseId: 'recall-test' }),
-            releaseMessagePassageSuppression: async () => true,
-          },
+          recallIndex: async () => true,
         },
         () => userId,
       ),

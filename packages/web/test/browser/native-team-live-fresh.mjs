@@ -14,14 +14,10 @@ export async function completeFirstRun(journey) {
   });
   await log('zero-roles-and-messages-confirmed');
   if (journey.nativeRenderer) {
+    // A fresh installation opens the v2 shell (the only one).
     await page.waitForFunction(() => document.documentElement.dataset.shell === 'v2');
-    assert.equal(
-      await page.evaluate(() => localStorage.getItem('cat-cafe:shell-presentation')),
-      'v2',
-      'A fresh installation must open the new shell itself',
-    );
   } else {
-    await page.goto(new URL('/?shell=v2&lang=zh', web).href);
+    await page.goto(new URL('/?lang=zh', web).href);
   }
   const demo = page.getByRole('dialog').filter({ has: page.getByTestId('demo-transcript') });
   await demo.waitFor();

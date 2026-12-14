@@ -31,6 +31,18 @@ test('complete natural help pipelines remain observations at the native secret b
   }
 });
 
+test('the native secret boundary distinguishes explicit Windows executables from managed senders', () => {
+  for (const command of [
+    'curl.exe --head https://example.invalid',
+    String.raw`'C:\\Fixture\\curl.exe' --head https://example.invalid`,
+    'gh.exe label create --name fixture',
+  ]) {
+    assert.equal(secretShellDenial(command, root), 'secret_send_requires_managed_command');
+  }
+  assert.equal(secretShellDenial('gh.exe pr view 1', root), null);
+  assert.equal(secretShellDenial('curl --head https://example.invalid', root), null);
+});
+
 test('managed argument inspection preserves real help and label query arguments', async () => {
   for (const args of [
     ['run', 'rerun', '--help'],

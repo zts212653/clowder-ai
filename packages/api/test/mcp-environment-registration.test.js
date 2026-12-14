@@ -3,19 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { resolveServersForCat } from '../dist/config/capabilities/capability-orchestrator.js';
-import { readInvocationMcpConfig } from '../dist/config/capabilities/invoke-mcp-config.js';
-import { resolveAcpMcpServers } from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import {
   captureSessionMcpServers,
   materializeSessionMcpServers,
-} from '../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
-import { resolveKimiMcpSurface } from '../dist/domains/cats/services/agents/providers/kimi-mcp-surface.js';
-import { buildOpenCodeMcpSync } from '../dist/domains/cats/services/agents/providers/opencode-mcp-injection.js';
-import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+} from '../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
+import { resolveAcpMcpServers } from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
+import { resolveServersForCat } from '../dist/config/capabilities/capability-orchestrator.js';
+import { readInvocationMcpConfig } from '../dist/config/capabilities/invoke-mcp-config.js';
 import { probeMcpCapability } from '../dist/routes/mcp-probe.js';
 import { resolveEnvReferences } from '../dist/utils/env-references.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
+import { resolveKimiMcpFixture } from './helpers/kimi-native-fixture.js';
+import { resolveProviderMcpConfig } from './helpers/native-mcp-resolution.js';
 
 function root(t) {
   const p = mkdtempSync(join(tmpdir(), 'mcp-env-registration-'));
@@ -154,7 +153,7 @@ test('client config adapters expand env references before ACP session callback m
   assert.equal(sharedContract.launchEnv.CUSTOM, 'prefix:current-value');
   assert.equal(sharedContract.upstream.command, entry.mcpServer.command);
   assert.deepEqual(sharedContract.upstream.args, entry.mcpServer.args);
-  const kimi = await resolveKimiMcpSurface({
+  const kimi = await resolveKimiMcpFixture({
     workingDirectory: project,
     mcpServerPath,
     callbackEnv,
@@ -165,12 +164,8 @@ test('client config adapters expand env references before ACP session callback m
   assert.equal(kimiContract.launchEnv.CUSTOM, 'prefix:current-value');
   assert.equal(kimiContract.upstream.command, entry.mcpServer.command);
   assert.deepEqual(kimiContract.upstream.args, entry.mcpServer.args);
-  const openCode = buildOpenCodeMcpSync(mcpServerPath, 'codex', host, project);
-  // This builder returns the upstream descriptor; the runtime config writer decorates it later.
-  assert.equal(openCode.fixture.environment.CUSTOM, 'prefix:current-value');
-  assert.deepEqual(openCode.fixture.command, [entry.mcpServer.command, ...entry.mcpServer.args]);
   const config = readInvocationMcpConfig(host, project).config;
-  const acp = await resolveAcpMcpServers(host, ['fixture'], undefined, {
+  const acp = await resolveAcpMcpServers(host, ['fixture'], {
     capabilitiesConfig: config,
     configSourceRoot: project,
   });

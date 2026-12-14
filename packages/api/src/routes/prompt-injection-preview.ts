@@ -12,11 +12,15 @@ import { type CatId, resolveMemberIdentity } from '@cat-cafe/shared';
 import { loadDossierProfiles } from '@cat-cafe/shared/dossier';
 import type { FastifyPluginAsync } from 'fastify';
 import { loadCatConfig, toAllCatConfigs } from '../config/cat-config-loader.js';
-import { resolveDefaultClaudeMcpServerPath } from '../domains/cats/services/agents/providers/ClaudeAgentService.js';
-import { isKimiNativeL0ChannelAvailable } from '../domains/cats/services/agents/providers/kimi-l0-agent-file.js';
 import { compileL0ViaSubprocess } from '../domains/cats/services/agents/providers/l0-compiler.js';
+import {
+  captureInvocationL0Input,
+  type OpeningIdentityReader,
+} from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import { getTemplateRawContent, stripComments } from '../domains/cats/services/context/prompt-template-loader.js';
 import { buildStaticIdentity } from '../domains/cats/services/context/SystemPromptBuilder.js';
+import { resolveDefaultMcpServerPath } from '../mcp/mcp-server-path.js';
+import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 
@@ -30,11 +34,14 @@ const NATIVE_L0_CLIENT_IDS = new Set(['anthropic', 'openai', 'opencode']);
  */
 function isNativeL0Client(clientId: string): boolean {
   if (NATIVE_L0_CLIENT_IDS.has(clientId)) return true;
-  if (clientId === 'kimi') return isKimiNativeL0ChannelAvailable();
+  if (clientId === 'kimi') return resolveCliCommand('kimi') !== null;
   return false;
 }
 
-export const promptInjectionPreviewRoutes: FastifyPluginAsync = async (app) => {
+export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningIdentity?: OpeningIdentityReader }> = async (
+  app,
+  opts,
+) => {
   app.get<{ Querystring: { catId?: string } }>('/api/prompt-injection/compiled-preview', async (request, reply) => {
     const userId = resolveUserId(request);
     if (!userId) {
@@ -50,7 +57,7 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync = async (app) => {
     try {
       const allCats = toAllCatConfigs(loadCatConfig());
       const catConfig = allCats[catId];
-      const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
+      const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultMcpServerPath();
       const mcpAvailable = (catConfig?.mcpSupport ?? false) && !!mcpServerPath;
 
       const compiled = buildStaticIdentity(catId as CatId, { mcpAvailable, annotateSegments: true });
@@ -64,9 +71,11 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync = async (app) => {
       // For native-L0: show actual compiled L0 (includes L1-L7, identity, governance, etc.)
       // For non-native: show S-segment view from buildStaticIdentity
       let systemPromptContent = compiled;
-      if (isNativeL0) {
+      if (isNativeL0 && catConfig) {
         try {
-          systemPromptContent = await compileL0ViaSubprocess({ catId, userId });
+          const openingIdentity = await opts.readOpeningIdentity?.(userId, catId);
+          const frozenInput = captureInvocationL0Input({ catId, catConfig, userId, openingIdentity });
+          systemPromptContent = await compileL0ViaSubprocess({ catId, userId, frozenInput });
         } catch (e) {
           const nativeL0CompileError = e instanceof Error ? e.message : String(e);
           reply.status(500);

@@ -334,13 +334,7 @@ export async function writeKimiMcpConfig(filePath: string, servers: McpServerDes
   await writeFile(filePath, `${JSON.stringify(existing, null, 2)}\n`, 'utf-8');
 }
 
-/**
- * Convert a server descriptor to OpenCode's MCP entry format.
- *
- * Exported for invoke-time use (opencode-config-template.ts `buildOpenCodeMcpSync`
- * and `writeOpenCodeRuntimeConfig` pencil entry) — same format conversion as the
- * writer, but without file I/O.
- */
+/** Convert a server descriptor to OpenCode's MCP entry format. */
 export function toOpenCodeMcpEntry(s: { command: string; args?: readonly string[]; env?: Record<string, string> }): {
   type: string;
   command: string[];

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { VideoProjectReviewService } from '../src//domains/collaborative-content/workspace-review/video-project-review-service.js';
-import { ProjectContentOwnerService } from '../src//domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { VideoProjectAssetIndex } from '../src//domains/video-studio/project/asset-index.js';
 import { VideoProjectService } from '../src//domains/video-studio/project/service.js';
 import { projectHumanFixture as principal, projectDocumentFixture } from './helpers/video-project-fixture.js';

@@ -6,14 +6,12 @@ import {
   createAgentRunSurface,
   createArtifactSurface,
   createBrowserSurface,
-  createEvolutionProgramSurface,
   createFileSurface,
   createProductScheduleReturnSurface,
   createTerminalSurface,
   createWorkspaceModeSurface,
 } from '../real-surface-adapters';
 
-const PROGRAM_SURFACE = createEvolutionProgramSurface(`evolution-program:${'b'.repeat(32)}`);
 const FILE_SURFACE = createFileSurface({ worktreeId: 'worktree-main', path: 'README.md' });
 const BROWSER_SURFACE = createBrowserSurface({ ownerKey: 'preview-main', port: 4173, path: '/docs' });
 const TERMINAL_SURFACE = createTerminalSurface({ worktreeId: 'worktree-main' });
@@ -31,7 +29,7 @@ const ARTIFACT_SURFACE: WorkspaceSurfaceDescriptor = {
   objectRef: { kind: 'artifact', id: 'result' },
 };
 
-function enterProgramAttention(layout: WorkbenchLayoutState): void {
+function enterTerminalAttention(layout: WorkbenchLayoutState): void {
   useF307ExperienceWorkbenchStore.setState({
     layout,
     hydrated: true,
@@ -40,23 +38,23 @@ function enterProgramAttention(layout: WorkbenchLayoutState): void {
   const store = useF307ExperienceWorkbenchStore.getState();
   store.dispatch({
     type: 'activate-surface',
-    surfaceId: PROGRAM_SURFACE.id,
+    surfaceId: TERMINAL_SURFACE.id,
     entitlement: { kind: 'user', reason: 'surface-tab' },
   });
-  store.enterMainAreaAttention(PROGRAM_SURFACE.id);
+  store.enterMainAreaAttention(TERMINAL_SURFACE.id);
 }
 
 describe('F307 temporary main-area attention contract', () => {
   beforeEach(() => {
     useF307ExperienceWorkbenchStore.setState({
-      layout: createInitialWorkbenchState([FILE_SURFACE, PROGRAM_SURFACE]),
+      layout: createInitialWorkbenchState([FILE_SURFACE, TERMINAL_SURFACE]),
       hydrated: true,
       mainAreaAttentionSurfaceId: null,
     });
   });
 
   it('admits every active mounted Workspace tab without a domain-specific opt-in', () => {
-    for (const surface of [FILE_SURFACE, BROWSER_SURFACE, TERMINAL_SURFACE, AGENT_RUN_SURFACE, PROGRAM_SURFACE]) {
+    for (const surface of [FILE_SURFACE, BROWSER_SURFACE, TERMINAL_SURFACE, AGENT_RUN_SURFACE]) {
       useF307ExperienceWorkbenchStore.setState({
         layout: createInitialWorkbenchState([surface]),
         hydrated: true,
@@ -70,11 +68,11 @@ describe('F307 temporary main-area attention contract', () => {
     }
 
     useF307ExperienceWorkbenchStore.setState({
-      layout: createInitialWorkbenchState([FILE_SURFACE, PROGRAM_SURFACE]),
+      layout: createInitialWorkbenchState([FILE_SURFACE, TERMINAL_SURFACE]),
       hydrated: true,
       mainAreaAttentionSurfaceId: null,
     });
-    useF307ExperienceWorkbenchStore.getState().enterMainAreaAttention(PROGRAM_SURFACE.id);
+    useF307ExperienceWorkbenchStore.getState().enterMainAreaAttention(TERMINAL_SURFACE.id);
     expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionSurfaceId).toBeNull();
   });
 
@@ -82,10 +80,10 @@ describe('F307 temporary main-area attention contract', () => {
     const store = useF307ExperienceWorkbenchStore.getState();
     store.dispatch({
       type: 'activate-surface',
-      surfaceId: PROGRAM_SURFACE.id,
+      surfaceId: TERMINAL_SURFACE.id,
       entitlement: { kind: 'user', reason: 'surface-tab' },
     });
-    store.enterMainAreaAttention(PROGRAM_SURFACE.id);
+    store.enterMainAreaAttention(TERMINAL_SURFACE.id);
 
     store.dispatch({
       type: 'activate-surface',
@@ -96,20 +94,20 @@ describe('F307 temporary main-area attention contract', () => {
 
     useF307ExperienceWorkbenchStore.getState().dispatch({
       type: 'activate-surface',
-      surfaceId: PROGRAM_SURFACE.id,
+      surfaceId: TERMINAL_SURFACE.id,
       entitlement: { kind: 'user', reason: 'surface-tab' },
     });
-    useF307ExperienceWorkbenchStore.getState().enterMainAreaAttention(PROGRAM_SURFACE.id);
+    useF307ExperienceWorkbenchStore.getState().enterMainAreaAttention(TERMINAL_SURFACE.id);
     useF307ExperienceWorkbenchStore.getState().dispatch({
       type: 'close-surface',
-      surfaceId: PROGRAM_SURFACE.id,
+      surfaceId: TERMINAL_SURFACE.id,
       entitlement: { kind: 'user', reason: 'close-button' },
     });
     expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionSurfaceId).toBeNull();
   });
 
   it('returns when another surface is detached from the working set', () => {
-    enterProgramAttention(createInitialWorkbenchState([FILE_SURFACE, PROGRAM_SURFACE]));
+    enterTerminalAttention(createInitialWorkbenchState([FILE_SURFACE, TERMINAL_SURFACE]));
 
     useF307ExperienceWorkbenchStore.getState().dispatch({
       type: 'close-surface',
@@ -120,12 +118,12 @@ describe('F307 temporary main-area attention contract', () => {
     expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionSurfaceId).toBeNull();
   });
 
-  it('returns when bulk close detaches other surfaces while preserving the Program', () => {
-    enterProgramAttention(createInitialWorkbenchState([FILE_SURFACE, PROGRAM_SURFACE]));
+  it('returns when bulk close detaches other surfaces while preserving the terminal', () => {
+    enterTerminalAttention(createInitialWorkbenchState([FILE_SURFACE, TERMINAL_SURFACE]));
 
     useF307ExperienceWorkbenchStore.getState().dispatch({
       type: 'close-other-surfaces',
-      preserveSurfaceId: PROGRAM_SURFACE.id,
+      preserveSurfaceId: TERMINAL_SURFACE.id,
       entitlement: { kind: 'user', reason: 'bulk-close' },
     });
 
@@ -133,7 +131,7 @@ describe('F307 temporary main-area attention contract', () => {
   });
 
   it('returns when the artifact closes back to its origin', () => {
-    enterProgramAttention(createInitialWorkbenchState([ARTIFACT_SURFACE, PROGRAM_SURFACE]));
+    enterTerminalAttention(createInitialWorkbenchState([ARTIFACT_SURFACE, TERMINAL_SURFACE]));
     useF307ExperienceWorkbenchStore.getState().dispatch({
       type: 'close-artifact-to-return',
       artifactSurfaceId: ARTIFACT_SURFACE.id,
@@ -231,26 +229,4 @@ it('admits a wide Schedule only in its captured host and clears it on a differen
   expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionPresentation).toEqual({ kind: 'overlay' });
   store.setMainAreaAttentionChatBasis(50);
   expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionPresentation).toEqual({ kind: 'overlay' });
-});
-
-it('admits an evolution Program into the same Chat-preserving wide host', () => {
-  const presentation = { kind: 'chat-workspace' as const, threadId: 'thread-a', chatBasis: 34 };
-  useF307ExperienceWorkbenchStore.setState({ layout: createInitialWorkbenchState([PROGRAM_SURFACE]) });
-
-  useF307ExperienceWorkbenchStore.getState().enterMainAreaAttention(PROGRAM_SURFACE.id, presentation);
-
-  expect(useF307ExperienceWorkbenchStore.getState()).toMatchObject({
-    mainAreaAttentionSurfaceId: PROGRAM_SURFACE.id,
-    mainAreaAttentionPresentation: presentation,
-  });
-  useF307ExperienceWorkbenchStore.getState().enterMainAreaFullWindow(PROGRAM_SURFACE.id);
-  expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionPresentation).toEqual({
-    ...presentation,
-    mode: 'full-window',
-  });
-  useF307ExperienceWorkbenchStore.getState().returnFromMainAreaFullWindow();
-  expect(useF307ExperienceWorkbenchStore.getState()).toMatchObject({
-    mainAreaAttentionSurfaceId: PROGRAM_SURFACE.id,
-    mainAreaAttentionPresentation: presentation,
-  });
 });
