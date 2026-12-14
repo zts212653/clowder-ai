@@ -614,6 +614,32 @@ describe('chat contract projections', () => {
     expect(item.meta?.elapsedSeconds).toBeGreaterThanOrEqual(41);
   });
 
+  it('uses the active run start when stream activity refreshes the message timestamp', () => {
+    const data = fixtureData();
+    const runStartedAt = Date.now() - 42_000;
+    data.messages[1] = {
+      ...data.messages[1],
+      content: '',
+      // A stream chunk advances the timeline timestamp to "now"; the reply clock must not reset.
+      timestamp: Date.now(),
+      lifecycle: {
+        kind: 'response',
+        invocationId: 'inv-1',
+        targetId: 'codex',
+        inputEntryIds: [],
+        inputMessageIds: [],
+        status: 'processing',
+        startedAt: 1,
+      } as never,
+      toolEvents: [{ id: 'call', type: 'tool_use', toolName: 'Bash', label: 'Bash', timestamp: 5 }],
+    };
+    data.activeRuns = [{ responseMessageId: 'reply-1', invocationId: 'inv-1', startedAt: runStartedAt } as never];
+    const item = chatModels(data, fixtureUi()).chatStream.items[1];
+    expect(item.meta?.elapsedSeconds).toBeGreaterThanOrEqual(41);
+    expect(item.meta?.roll?.startedAt).toBe(runStartedAt);
+    expect(Number.parseInt(String(item.meta?.roll?.s), 10)).toBeGreaterThanOrEqual(41);
+  });
+
   it('keeps CLI stdout/thinking in the execution log instead of duplicating it into the body', () => {
     const data = fixtureData();
     data.messages[1] = {

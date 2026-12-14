@@ -120,15 +120,18 @@ function replySlot(
   subagents: number,
   bodyless: boolean,
   now: number,
+  startedAt: number = message.timestamp,
 ) {
   const events = message.toolEvents ?? [];
   // Elapsed time is data for the running line: a 70s turn with no body otherwise looks frozen.
-  const elapsedSeconds = Math.max(0, Math.floor((now - message.timestamp) / 1000));
+  // `message.timestamp` advances with stream chunks (timeline activity), so the reply clock must
+  // use the run's stable start time instead of the latest activity time.
+  const elapsedSeconds = Math.max(0, Math.floor((now - startedAt) / 1000));
   if (status === 'alive_but_silent' || status === 'suspected_stall')
     return {
       quiet: true,
       elapsedSeconds,
-      minutes: Math.floor((now - Math.max(message.timestamp, ...events.map((e) => e.timestamp))) / 60_000),
+      minutes: Math.floor((now - Math.max(startedAt, ...events.map((e) => e.timestamp))) / 60_000),
     };
   const act = events.findLast((e) => e.type === 'tool_use');
   if (act)
@@ -139,7 +142,7 @@ function replySlot(
         tools: toolCount,
         subs: subagents,
         at: act.timestamp,
-        startedAt: message.timestamp,
+        startedAt,
         s: `${elapsedSeconds}s`,
       },
     };
@@ -147,7 +150,7 @@ function replySlot(
   const tip = selectCapabilityTip(replyTips, {
     contexts: ['thinking', 'long_running'],
     audience: 'cvo',
-    rotationKey: Math.floor((now - message.timestamp) / 30_000),
+    rotationKey: Math.floor((now - startedAt) / 30_000),
   });
   return tip
     ? { tip: { tipId: tip.id, context: 'thinking', surface: 'pending_bubble' }, tipText: tip.body, elapsedSeconds }
@@ -776,6 +779,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         message.type === 'assistant' && !message.isStreaming && !frame ? message.metadata?.usage : undefined;
       const execution = executionVM(message, output, stdout, data.threadId);
       const toolCount = execution?.groups[2].items.filter((row) => row.kind === 'tool').length ?? 0;
+      const replyStartedAt =
+        data.activeRuns?.find((run) => run.responseMessageId === message.id)?.startedAt ?? message.timestamp;
       const slot = replying(message)
         ? replySlot(
             message,
@@ -784,6 +789,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             execution?.groups[1].items.length ?? 0,
             !body,
             Date.now(),
+            replyStartedAt,
           )
         : null;
       // A reply is the author row plus either the tip or the message card: with nothing yet but a tip, only the tip.

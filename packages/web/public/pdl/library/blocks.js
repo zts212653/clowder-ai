@@ -305,7 +305,8 @@ function pvPart(p, sc, root) {
   const t0 = pvText(p.text, sc, root);
   if (p.mark) return t0 ? '<mark>' + t0 + '</mark>' : '';
   if (p.strong) return '<b class="vw-strong">' + t0 + '</b>';
-  const tone = pv(p.tone, sc, root), tip = pv(p.tip, sc, root), cls = (p.variant ? PART_ROLE[p.variant] || '' : '') + (tone ? ' vw-t-' + tone : '');
+  const tone = pv(p.tone, sc, root), tip = pv(p.tip, sc, root),
+    cls = [p.class || '', p.variant ? PART_ROLE[p.variant] || '' : '', tone ? 'vw-t-' + tone : ''].filter(Boolean).join(' ');
   const t = cls.trim() || tip ? '<span' + (cls.trim() ? ' class="' + cls.trim() + '"' : '') + (tip ? ' data-tip="' + h(tip) + '"' : '') + '>' + t0 + '</span>' : t0;
   return pv(p.mono, sc, root) ? '<span class="mono">' + t + '</span>'  : p.num ? '<span class="num">' + t + '</span>' : t;
 }
@@ -385,7 +386,8 @@ function pvControl(c, sc, root) {
       const xs = [], draw = function (x, t) {
         const state = t ? pvParts(t.state, x, root) : x.state, showClock = t ? pv(t.clockWhen, x, root) : !!x.clock;
         const ticking = t ? pv(t.ticking, x, root) : !!x.tick, time = t ? clockText(pv(t.seconds, x, root)) : x.clock;
-        const st = state + (showClock ? ' · <span class="num"' + (ticking ? ' data-tick="run"' : '') + '>' + h(time) + '</span>' : ''), id = t ? pv(t.who, x, root) : x.who;
+        const since = x && x.startedAt != null ? ' data-since="' + h(String(x.startedAt)) + '"' : '';
+        const st = state + (showClock ? ' · <span class="num"' + (ticking ? ' data-tick="run"' + since : '') + '>' + h(time) + '</span>' : ''), id = t ? pv(t.who, x, root) : x.who;
         const cap = capWho({ who: id }, st, (t ? pv(t.cur, x, root) : x.cur) ? 'cur' : '', true, 'm');
         const opens = t ? t.open : x.open ? [x.open] : [], open = opens.find(function (o) { return pvOk(o.when, x, root); }) || {};
         /* 一位成员有几条在跑（回复 + 后台命令）：展开时胶囊往上长高——底下一行是头像 + 名字，上面一条一行（同一个状态模板、各自的去向、各自的 @ / 停止）；只有一条照旧横着展开 */
@@ -393,7 +395,8 @@ function pvControl(c, sc, root) {
         const multi = rows.length > 1;
         if (multi) {
           const line = function (e) { const o = (t.open || []).find(function (q) { return pvOk(q.when, e, root); }) || {}, sp = pvParts(t.state, e, root), clk = pv(t.clockWhen, e, root);
-            return '<span class="cap-line"><button type="button" class="cap-row" data-act="' + h(o.act || c.act || '') + '"' + argAttrs(Object.assign({ id: id }, pvArgsObj(o.args, e, root))) + '>' + sp + (clk ? ' · <span class="num"' + (pv(t.ticking, e, root) ? ' data-tick="run"' : '') + '>' + h(clockText(pv(t.seconds, e, root))) + '</span>' : '') + '</button>' + acts(e) + '</span>'; };
+            const since = e && e.startedAt != null ? ' data-since="' + h(String(e.startedAt)) + '"' : '';
+            return '<span class="cap-line"><button type="button" class="cap-row" data-act="' + h(o.act || c.act || '') + '"' + argAttrs(Object.assign({ id: id }, pvArgsObj(o.args, e, root))) + '>' + sp + (clk ? ' · <span class="num"' + (pv(t.ticking, e, root) ? ' data-tick="run"' + since : '') + '>' + h(clockText(pv(t.seconds, e, root))) + '</span>' : '') + '</button>' + acts(e) + '</span>'; };
           const w = whoInfo(id);
           cap.body = '<span class="cap-rows">' + rows.map(line).join('') + '<span class="cap-row-who"><b>' + h(w.name) + '</b>' + (w.handle ? ' <span class="faint">' + h(w.handle) + '</span>' : '') + '</span></span>'; cap.cls = (cap.cls ? cap.cls + ' ' : '') + 'cap-multi';
         }

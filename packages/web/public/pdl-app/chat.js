@@ -601,7 +601,8 @@ RUN_TICK.push(function () {
 /* While a run is active the running line counts seconds. Only a live run pays for the 1s redraw. */
 RUN_TICK.push(function () {
   const runs = chatDataSnapshot.chat.activeRuns;
-  if (!runs || !runs.length) {
+  const executions = chatDataSnapshot.chat.executions;
+  if ((!runs || !runs.length) && (!executions || !executions.length)) {
     CS.liveSecond = undefined;
     return;
   }
@@ -610,6 +611,15 @@ RUN_TICK.push(function () {
   CS.liveSecond = second;
   chatDataRender();
 });
+/* Ticking clock text: the frame diff intentionally treats [data-tick] content as volatile, so the
+   per-second update must be local (data-since carries the run's stable start time). */
+if (typeof TICK_TEXT === 'object' && TICK_TEXT) {
+  TICK_TEXT.run = function (el) {
+    const since = Number(el && el.dataset && el.dataset.since) || 0;
+    const sec = since > 0 ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : 0;
+    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  };
+}
 function chatLive(id, turn, threadId) {
   const source = chatDataSnapshot.chat.live && chatDataSnapshot.chat.live[threadId];
   if (!source || (turn != null && !chatReplying(turn))) return '';

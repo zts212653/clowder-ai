@@ -1034,8 +1034,13 @@ function dialogSubmit() {
    会走的字是一种通用节点：画的时候标 data-tick="名字"，字由 TICK_TEXT[名字]() 给（应用登记）；tickSync() 只改这些节点的字。
    层的版本（frame.js layerVer）不算这些字——它们每拍都变，不是界面状态 */
 const RUN_TICK = [], TICK_TEXT = {};
-function tickSync() { document.querySelectorAll('[data-tick]').forEach(function (n) { const f = TICK_TEXT[n.dataset.tick]; if (f) n.textContent = f(); }); }
-onStart('boot', function () { setInterval(function () { RUN_TICK.forEach(function (f) { f(); }); }, ms('--beat')); });
+function tickSync() { document.querySelectorAll('[data-tick]').forEach(function (n) { const f = TICK_TEXT[n.dataset.tick]; if (f) n.textContent = f(n); }); }
+onStart('boot', function () {
+  setInterval(function () {
+    RUN_TICK.forEach(function (f) { f(); });
+    tickSync();
+  }, ms('--beat'));
+});
 
 
 /* 重画后提示的目标不在了，提示跟着消失 */
