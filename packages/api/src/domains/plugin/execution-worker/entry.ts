@@ -3,6 +3,7 @@ import { type MessagePort, parentPort } from 'node:worker_threads';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { moduleActivation } from './module-values.js';
+import { executionProcessPort } from './process-port.js';
 import { TeardownRemoteValue } from './protocol.js';
 import { ExecutionRpcPeer } from './rpc-peer.js';
 
@@ -20,9 +21,7 @@ function definition(value: unknown): Definition {
   return value as Definition;
 }
 
-parentPort?.on('message', (message: { kind: 'open'; port: MessagePort; synchronousState: SharedArrayBuffer }) => {
-  if (message.kind !== 'open') return;
-  const peer = new ExecutionRpcPeer(message.port, { synchronousState: message.synchronousState });
+function exposeModuleExecution(peer: ExecutionRpcPeer) {
   peer.expose('definition', async (path, manifest) => {
     const entrypoint = String(path);
     const namespace = await import(pathToFileURL(entrypoint).href);
@@ -81,4 +80,16 @@ parentPort?.on('message', (message: { kind: 'open'; port: MessagePort; synchrono
     if (typeof namespace[String(exportName)] !== 'function')
       throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'MCP factory export unavailable');
   });
-});
+}
+
+if (parentPort) {
+  parentPort.on('message', (message: { kind: 'open'; port: MessagePort; synchronousState: SharedArrayBuffer }) => {
+    if (message.kind === 'open') {
+      exposeModuleExecution(new ExecutionRpcPeer(message.port, { synchronousState: message.synchronousState }));
+    }
+  });
+} else if (process.send) {
+  // The plugin must not outlive a Host that disappears without running its disposer.
+  process.once('disconnect', () => process.exit(0));
+  exposeModuleExecution(new ExecutionRpcPeer(executionProcessPort(process), { host: false }));
+}

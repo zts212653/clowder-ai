@@ -1,42 +1,62 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import './helpers/setup-cat-registry.js';
+import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { HostTurnLifecycleHooks } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
 import { routeParallel } from '../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
-import { fixture, human } from './helpers/message-search-answer-fixture.js';
+import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 
 for (const [name, route] of [
   ['serial', routeSerial],
   ['parallel', routeParallel],
 ]) {
   for (const outcome of ['completed', 'failed', 'no-text']) {
-    test(`${name} ${outcome}: original final R owns its one answer card and failed output cannot publish it`, async () => {
-      const f = fixture();
-      try {
-        const producer = { kind: 'invocation', id: `answer-${name}-${outcome}`, catId: 'opus' };
-        let prepared;
-        const services = {
-          opus: {
-            supportsToolExecutionPolicy: () => true,
-            async *invoke() {
-              prepared = await f.service.prepare({ ...f.request, producer });
-              if (outcome === 'failed')
-                yield { type: 'error', catId: 'opus', error: 'isolated provider failure', timestamp: Date.now() };
-              else if (outcome !== 'no-text')
-                yield { type: 'text', catId: 'opus', content: 'A real final answer.', timestamp: Date.now() };
-              yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+    test(
+      name + ' ' + outcome + ' hands the exact final response coordinates to turn.ended',
+      { timeout: 5000 },
+      async () => {
+        const messages = new MessageStore();
+        const owner = 'owner';
+        const threadId = 'origin';
+        const catId = 'opus';
+        const source = messages.append({
+          from: { kind: 'user', userId: owner },
+          userId: owner,
+          threadId,
+          content: 'Explain the decision.',
+          mentions: [],
+          timestamp: Date.now(),
+        });
+        const registry = new LifecycleHookRegistry();
+        const ended = Promise.withResolvers();
+        registry.register(
+          { pluginId: 'fixture.answer-owner', pluginInstanceId: 'answer-owner-instance' },
+          [{ type: 'lifecycle-hook', id: 'ended', hook: 'turn.ended', method: 'ended' }],
+          async (_id, _method, payload) => {
+            ended.resolve(payload);
+          },
+          new AbortController().signal,
+        );
+        let invocationId;
+        let responseId;
+        const dependencies = {
+          services: {
+            [catId]: {
+              supportsToolExecutionPolicy: () => true,
+              async *invoke() {
+                if (outcome === 'failed')
+                  yield { type: 'error', catId, error: 'isolated provider failure', timestamp: Date.now() };
+                else if (outcome !== 'no-text')
+                  yield { type: 'text', catId, content: 'Exact final answer.', timestamp: Date.now() };
+                yield { type: 'done', catId, timestamp: Date.now() };
+              },
             },
           },
-        };
-        const deps = {
-          services,
-          messageStore: f.messages,
-          messageSearchAnswerService: f.service,
+          messageStore: messages,
           invocationDeps: {
-            registry: {
-              create: () => ({ invocationId: producer.id, callbackToken: String(Date.now()) }),
-              verify: () => ({ ok: false, reason: 'unknown_invocation' }),
-            },
+            registry: new InvocationRegistry(),
             sessionManager: {
               get: async () => null,
               getOrCreate: async () => ({}),
@@ -44,56 +64,56 @@ for (const [name, route] of [
             },
             threadStore: null,
             apiUrl: 'http://127.0.0.1:49153',
+            messageStore: messages,
+            turnLifecycleHooks: new HostTurnLifecycleHooks(registry, () => true),
           },
           socketManager: { broadcastToRoom() {} },
         };
-        const events = [];
-        for await (const event of route(deps, ['opus'], 'Explain the decision.', 'owner', 'origin', {
-          onLifecycleInvocationStarted: async (input) => {
-            const message = await f.messages.append({
-              from: { kind: 'agent', catId: input.catId },
-              userId: input.userId,
-              threadId: input.threadId,
-              content: '',
-              mentions: [],
-              origin: 'stream',
-              timestamp: input.startedAt,
-              idempotencyKey: `message-lifecycle-response:${input.invocationId}`,
-              lifecycle: {
-                kind: 'response',
-                orderKey: `${input.startedAt}:${input.invocationId}`,
-                invocationId: input.invocationId,
-                targetId: input.catId,
-                inputEntryIds: ['entry'],
-                inputMessageIds: [],
-                status: 'processing',
-                startedAt: input.startedAt,
-              },
-            });
-            return { responseMessageId: message.id, priorFrontierMessageId: null };
-          },
-        }))
-          events.push(event);
-        assert.equal(f.searches(), 0, JSON.stringify(events.filter((event) => event.type === 'error')));
-        assert.equal(f.calls(), 0);
-        const messages = (await f.messages.getByThread('origin')).filter((message) => message.from?.kind === 'agent');
-        const bound = messages.filter((message) => message.extra?.messageSearchAnswer);
-        assert.equal(bound.length, outcome === 'failed' ? 0 : 1, JSON.stringify(messages));
-        if (bound.length) {
-          const message = bound[0];
-          assert.equal(message.extra.messageSearchAnswer.publicationRef, prepared.publicationRef);
-          assert.equal(message.lifecycle.status, 'completed');
-          assert.equal(
-            (await f.service.read(message.id, message.extra.messageSearchAnswer.blockId, human)).status,
-            'available',
-          );
-          assert.ok(events.some((event) => event.type === 'done'));
-          await f.service.recoverPreparedResponses();
-          assert.equal(f.messages.getById(message.id).extra.rich.blocks.length, 1);
-        }
-      } finally {
-        f.db.close();
-      }
-    });
+        const events = await Array.fromAsync(
+          route(dependencies, [catId], source.content, owner, threadId, {
+            currentUserMessageId: source.id,
+            ownerAuthProvenance: 'strict',
+            humanDispositionInvocationOrigin: 'direct_owner',
+            async onLifecycleInvocationStarted(input) {
+              invocationId = input.invocationId;
+              const reply = messages.append({
+                from: { kind: 'agent', catId: input.catId },
+                userId: owner,
+                threadId: input.threadId,
+                content: '',
+                mentions: [],
+                origin: 'stream',
+                timestamp: input.startedAt,
+                idempotencyKey: 'message-lifecycle-response:' + input.invocationId,
+                lifecycle: {
+                  kind: 'response',
+                  orderKey: input.startedAt + ':' + input.invocationId,
+                  invocationId: input.invocationId,
+                  targetId: input.catId,
+                  inputEntryIds: ['entry'],
+                  inputMessageIds: [source.id],
+                  status: 'processing',
+                  startedAt: input.startedAt,
+                },
+              });
+              responseId = reply.id;
+              return { responseMessageId: responseId, priorFrontierMessageId: null };
+            },
+          }),
+        );
+        const payload = await ended.promise;
+        assert.equal(payload.ownerUserId, owner);
+        assert.equal(payload.userMessageRef, source.id);
+        assert.equal(payload.invocationId, invocationId);
+        assert.equal(payload.threadId, threadId);
+        assert.equal(payload.catId, catId);
+        assert.equal(payload.status, outcome === 'failed' ? 'failed' : 'completed');
+        assert.equal(payload.assistantMessageRef, outcome === 'failed' ? undefined : responseId);
+        assert.equal(
+          events.some(({ type }) => type === 'text'),
+          outcome === 'completed',
+        );
+      },
+    );
   }
 }

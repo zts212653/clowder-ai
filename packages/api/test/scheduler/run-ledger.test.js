@@ -8,9 +8,11 @@ describe('RunLedger', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
   });
 

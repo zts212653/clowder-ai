@@ -15,6 +15,7 @@ import type {
   PluginPdlResponse,
 } from '@cat-cafe/shared';
 import { type PluginPdlSubtree, pluginDescriptionVariants, pluginPdlSplit } from '@cat-cafe/shared';
+import { AGENT_ACCESS_PLUGIN_ID } from '@clowder-ai/agent-contract';
 import {
   isPluginDeliveryReceipt,
   type PluginDeliveryReceipt,
@@ -23,6 +24,8 @@ import {
 import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
+import { MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
+import type { OfficialPluginReleaseFence } from '../official-package-installer.js';
 import type { PluginAddressedTargets } from './addressing/plugin-addressed-targets.js';
 import { connectorPermissionsProjection } from './connector-settings.js';
 import {
@@ -65,6 +68,7 @@ export interface PluginManagerMutationResult {
 }
 
 export interface PluginManagerInstallPort {
+  retainedRelease?(pluginId: string): Promise<OfficialPluginReleaseFence | undefined>;
   install(input: {
     readonly request: PluginManagerInstallRequest;
     readonly candidate?: PluginManagerCatalogCandidate;
@@ -102,6 +106,7 @@ export interface PluginManagerServiceOptions {
     pluginId: string,
     stage?: RequestStageTracker,
   ) => Promise<{ pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>>;
+  readonly consolePdl?: (digest: string) => Promise<NonNullable<PluginManagerListItem['consolePdl']>>;
   readonly delivery?: { deliver(instanceId: string, input: PluginMessageDelivery): Promise<PluginDeliveryReceipt> };
   readonly catalog: PluginManagerCatalogPort;
   readonly inventory: Pick<PluginInventoryStore, 'snapshot'>;
@@ -173,6 +178,9 @@ function searchableText(plugin: PluginManagerListItem): string {
     plugin.displayName,
     ...(plugin.description === undefined ? [] : pluginDescriptionVariants(plugin.description)),
     plugin.publisher,
+    plugin.summaryZh,
+    ...(plugin.keywords ?? []),
+    ...(plugin.capabilityTags ?? []),
     plugin.source.packageName,
     ...plugin.capabilitySummary.flatMap((capability) => [capability.id, capability.name]),
   ]
@@ -309,7 +317,20 @@ export class PluginManagerService {
   }
 
   async list(): Promise<PluginManagerListResponse> {
-    return (await this.project()).response;
+    return this.withConsolePdl((await this.project()).response);
+  }
+
+  private async withConsolePdl(response: PluginManagerListResponse): Promise<PluginManagerListResponse> {
+    const read = this.options.consolePdl;
+    if (!read) return response;
+    const plugins = await Promise.all(
+      response.plugins.map(async (plugin) =>
+        plugin.artifact === 'installed' && plugin.packageDigest
+          ? { ...plugin, consolePdl: await read(plugin.packageDigest) }
+          : plugin,
+      ),
+    );
+    return { ...response, plugins };
   }
 
   /** Legacy aggregate for clients that request all indexes in one response. */
@@ -372,7 +393,7 @@ export class PluginManagerService {
   }
 
   async listLocal(): Promise<PluginManagerListResponse> {
-    return (await this.project(undefined, await this.readLocalCatalog())).response;
+    return this.withConsolePdl((await this.project(undefined, await this.readLocalCatalog())).response);
   }
 
   async search(query: string): Promise<PluginManagerListResponse> {
@@ -413,12 +434,17 @@ export class PluginManagerService {
         revision: target.addressRevision,
         ...(target.icon ? { icon: target.icon } : {}),
       };
+    const retainedRollback =
+      detail.artifact === 'installed' && detail.source.kind === 'catalog'
+        ? await this.options.installer?.retainedRelease?.(pluginId)
+        : undefined;
     const configurationFields = await this.options.configuration?.fields(pluginId);
     return {
-      plugin:
-        configurationFields === undefined
-          ? detail
-          : { ...detail, configFields: configurationFields.map((field) => structuredClone(field)) },
+      plugin: {
+        ...detail,
+        ...(retainedRollback && { retainedRollback }),
+        ...(configurationFields && { configFields: configurationFields.map((field) => structuredClone(field)) }),
+      },
       catalog: result.response.catalog,
     };
   }
@@ -475,6 +501,14 @@ export class PluginManagerService {
         // The installer has committed a new package. Open consoles must reread its fragment.
         this.options.operationChanged?.(installed.pluginId);
       }
+    }
+
+    if (request.rollback) {
+      if (request.source.catalogId !== MEMORY_PLUGIN_ID) {
+        throw new PluginManagerServiceError('ACTION_NOT_ALLOWED', 'This catalog plugin has no retained rollback path');
+      }
+      const installer = this.options.installer;
+      return this.running(MEMORY_PLUGIN_ID, 'install', () => installer.install({ request }));
     }
 
     const catalog = await this.readCatalog();
@@ -574,6 +608,8 @@ export class PluginManagerService {
     current: PluginManagerDetail,
   ): Promise<PluginManagerMutationResult> {
     const instance = this.requireCurrentInstance(current, request.expectedRevision);
+    if (request.enabled && current.pluginId === AGENT_ACCESS_PLUGIN_ID)
+      throw new PluginManagerServiceError('ACTION_NOT_ALLOWED', 'Legacy Agent Access runtime is retired');
     if (current.diagnostic?.code === 'PACKAGE_INCOMPATIBLE')
       throw new PluginManagerServiceError(
         'ACTION_NOT_ALLOWED',
@@ -589,6 +625,7 @@ export class PluginManagerService {
       throw new PluginManagerServiceError('LIFECYCLE_UNAVAILABLE', 'Plugin lifecycle control is unavailable');
     }
     await this.options.lifecycle.setEnabled(instance.pluginInstanceId, request.enabled, request.expectedRevision);
+    this.options.operationChanged?.(pluginId);
     return { pluginId, pluginInstanceId: instance.pluginInstanceId };
   }
 

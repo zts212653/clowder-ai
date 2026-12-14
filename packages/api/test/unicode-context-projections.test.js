@@ -1,13 +1,11 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CodexCapacityRecoveryCheckpoint } from '../dist/domains/cats/services/agents/providers/CodexCapacityRecoveryCheckpoint.js';
 import { formatAnchors } from '../dist/domains/cats/services/agents/routing/context-transport.js';
 import { extractDecisionSignals } from '../dist/domains/cats/services/session/extractDecisionSignals.js';
 import { projectInvocationTrajectories } from '../dist/domains/cats/services/session/InvocationTrajectoryProjector.js';
 import { formatEventsHandoff } from '../dist/domains/cats/services/session/TranscriptFormatter.js';
 import { compactTranscriptEvent } from '../dist/domains/cats/services/session/transcript-index/transcript-invocation-compact-event.js';
-import { projectThreadMessageSummary } from '../dist/domains/memory/thread-summary-projection.js';
 
 function assertValidText(text) {
   assert.ok(text.isWellFormed(), 'bounded prompt text must not contain lone UTF-16 surrogates');
@@ -29,16 +27,6 @@ test('transcript handoff key messages preserve Unicode at unit 80', () => {
   assert.equal(summary.keyMessages[0], 'a'.repeat(79));
 });
 
-test('thread summaries stay well formed at their 3000-unit cap', () => {
-  const summary = projectThreadMessageSummary(
-    [{ id: 'm', content: `${'a'.repeat(2997 - '[user] '.length - 1)}😼tail` }],
-    new Set(),
-  );
-  assertValidText(summary);
-  assert.ok(summary.length <= 3000);
-  assert.ok(summary.endsWith('...'));
-});
-
 test('decision signals do not persist half an emoji into thread memory', () => {
   const result = extractDecisionSignals({
     transcriptText: `决定${'a'.repeat(97)}😼tail`,
@@ -48,16 +36,6 @@ test('decision signals do not persist half an emoji into thread memory', () => {
   assert.equal(result.decisions.length, 1);
   assertValidText(result.decisions[0]);
   assert.ok(result.decisions[0].length <= 100);
-});
-
-test('Codex recovery checkpoints preserve Unicode in clipped plan steps', () => {
-  const checkpoint = new CodexCapacityRecoveryCheckpoint();
-  checkpoint.observe({
-    type: 'turn.plan.updated',
-    plan: [{ step: `${'a'.repeat(319)}😼tail`, status: 'inProgress' }],
-  });
-  assertValidText(checkpoint.nextIncompleteStep().step);
-  assert.equal(checkpoint.nextIncompleteStep().step.length, 319);
 });
 
 const trajectorySession = { id: 's', threadId: 't', catId: 'codex61-sol', seq: 0, status: 'active' };

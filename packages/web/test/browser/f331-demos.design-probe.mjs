@@ -15,7 +15,7 @@ test('F331 real waiting entry, continuous playback, closing and explicit draft',
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
     page.setDefaultTimeout(10000);
-    await page.goto('http://localhost:5142/dev/f331-demo-preview?shell=v2');
+    await page.goto('http://localhost:5142/dev/f331-demo-preview');
     const sessionResponse = await page.request.get('http://localhost:5142/api/session');
     const { csrfToken } = await sessionResponse.json();
     const headers = { 'x-csrf-token': csrfToken };

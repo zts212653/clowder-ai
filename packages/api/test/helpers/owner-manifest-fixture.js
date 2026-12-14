@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, sep } from 'node:path';
-import { ProjectContentOwnerService } from '../../dist/domains/video-studio/content-owner/service.js';
-import { ProjectContentOwnerStore } from '../../dist/domains/video-studio/content-owner/store.js';
+import { ProjectContentOwnerService } from '../../dist/domains/content-owner/service.js';
+import { ProjectContentOwnerStore } from '../../dist/domains/content-owner/store.js';
 
 export const collect = async (iterator) => {
   const values = [];

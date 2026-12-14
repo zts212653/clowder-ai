@@ -2,7 +2,7 @@ import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 for (const nextSource of ['native_tool', 'managed_account']) {
   test(`ACP applies admitted preferences after its lease waits, despite a later ${nextSource} edit`, async (t) => {
@@ -70,18 +70,18 @@ for (const nextSource of ['native_tool', 'managed_account']) {
       offCapacity() {},
       clearRecentCapacitySignal() {},
     };
-    const service = new AcpAgentService({
-      catId: id,
-      projectRoot: process.cwd(),
-      poolKey: { projectPath: process.cwd(), providerProfile: id },
-      pool: {
-        async acquire() {
+    const service = scriptedAcpMember({
+      config: { ...member, mcpSupport: false },
+      client: {
+        ...client,
+        async initialize() {
           enter();
           await gate;
-          return { client, release() {} };
         },
       },
+      projectRoot: process.cwd(),
     });
+    t.after(() => service.stop());
     const pending = Array.fromAsync(service.invoke('isolated task', { executionPreferences }));
     await entered;
     catRegistry.reset();

@@ -9,11 +9,11 @@ import Fastify from 'fastify';
 import { resolveConfiguredMemberMcpFamilies } from '../dist/config/capabilities/member-mcp-families.js';
 import { getAcpConfig } from '../dist/config/cat-config-loader.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
 import { registerMemberMcpRoutes } from '../dist/routes/member-mcp.js';
 import { resolveActiveProjectRoot } from '../dist/utils/active-project-root.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 import { currentMemberId, memberFamilies, memberOwnerFixture } from './helpers/shared-mcp-member-owner.js';
 
 test('a real invocation admits all families from the current runtime member, independent of the workspace catalog', async (t) => {
@@ -187,27 +187,20 @@ test('actual ACP newSession and shared family bounds use the runtime whitelist w
     async setSessionConfigOption() {},
     async *promptStream(sessionId) {
       yield { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
     recentCapacitySignal: null,
   };
-  const service = new AcpAgentService({
-    catId: currentMemberId,
+  const service = scriptedAcpMember({
+    config: { id: currentMemberId, clientId: 'kimi', defaultModel: '', mcpSupport: true },
+    client,
     projectRoot: f.runtime,
-    providerName: 'kimi',
-    modelName: 'fixture',
-    mcpSupport: true,
-    mcpWhitelist: current.mcpWhitelist,
-    poolKey: { projectPath: f.workspace, providerProfile: 'fixture' },
-    pool: {
-      async acquire(poolKey) {
-        return { client, poolKey, release() {} };
-      },
-      rememberSession() {},
-    },
+    acpConfig: { mcpWhitelist: current.mcpWhitelist },
   });
+  t.after(() => service.stop());
   for await (const _event of service.invoke('fixture', { workingDirectory: f.workspace })) {
     /* real service resolves injected servers */
   }

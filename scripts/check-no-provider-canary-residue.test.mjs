@@ -23,12 +23,13 @@ import { makeIsolatedFixture, REAL_REPO_ROOT } from './check-no-codex-provider-e
 const PROVIDERS_DIR = 'packages/api/src/domains/cats/services/agents/providers';
 const GUARD_SCRIPT = join(REAL_REPO_ROOT, 'scripts', 'check-no-provider-canary-residue.mjs');
 
-/** Run Ver B guard against an injected root; return `{ exitCode, stderr }`. */
+/** Run Ver B guard against an injected root. */
 function runVerBGuard(repoRoot) {
   let exitCode = 0;
+  let stdout = '';
   let stderr = '';
   try {
-    execFileSync('node', [GUARD_SCRIPT, '--repo-root', repoRoot], {
+    stdout = execFileSync(process.execPath, [GUARD_SCRIPT, '--repo-root', repoRoot], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -36,7 +37,7 @@ function runVerBGuard(repoRoot) {
     exitCode = err.status ?? -1;
     stderr = err.stderr?.toString() ?? '';
   }
-  return { exitCode, stderr };
+  return { exitCode, stdout, stderr };
 }
 
 describe('check-no-provider-canary-residue: Ver B independent guard', () => {
@@ -44,8 +45,10 @@ describe('check-no-provider-canary-residue: Ver B independent guard', () => {
     assert.ok(existsSync(GUARD_SCRIPT), `Ver B guard script must exist at ${GUARD_SCRIPT}`);
     const fx = makeIsolatedFixture();
     try {
-      const { exitCode } = runVerBGuard(fx.repoRoot);
+      mkdirSync(join(fx.repoRoot, PROVIDERS_DIR), { recursive: true });
+      const { exitCode, stdout } = runVerBGuard(fx.repoRoot);
       assert.equal(exitCode, 0, 'clean fixture must exit 0');
+      assert.match(stdout, /clean .* no canary residue in providers\//);
     } finally {
       fx.cleanup();
     }
@@ -54,6 +57,7 @@ describe('check-no-provider-canary-residue: Ver B independent guard', () => {
   it('exits 1 when a canary residue is present in providers/ (isolated fixture)', () => {
     const fx = makeIsolatedFixture();
     try {
+      mkdirSync(join(fx.repoRoot, PROVIDERS_DIR), { recursive: true });
       writeFileSync(
         join(fx.repoRoot, PROVIDERS_DIR, 'canary-verb-residue-test.ts'),
         '// Ver B residue test — must be caught.\n',
@@ -107,6 +111,7 @@ describe('check-no-provider-canary-residue: Ver B independent guard', () => {
   it('Sol R1 P1-C #3: canary with UNKNOWN carrier prefix (Qwen) → Ver B fires (carrier-agnostic invariant)', () => {
     const fx = makeIsolatedFixture();
     try {
+      mkdirSync(join(fx.repoRoot, PROVIDERS_DIR), { recursive: true });
       writeFileSync(
         join(fx.repoRoot, PROVIDERS_DIR, 'Qwen-canary-leak.ts'),
         '// carrier not in Codex/Gemini/OpenCode enumerated set — but /canary/i still fires\n',

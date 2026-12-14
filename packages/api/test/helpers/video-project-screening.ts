@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { ProjectContentOwnerService } from '../../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../../src/domains/content-owner/service.js';
 import { VideoProjectAssetIndex } from '../../src/domains/video-studio/project/asset-index.js';
 import { VideoProjectScreeningService } from '../../src/domains/video-studio/project/screening-service.js';
 import { VideoProjectService } from '../../src/domains/video-studio/project/service.js';

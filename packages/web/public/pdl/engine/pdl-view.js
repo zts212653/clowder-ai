@@ -53,10 +53,11 @@ const PDL_SCHEMA = {
 /* 视图描述是静态数据，从不改写。文案键（'t:包.键'，或不带参数的 { t }）在取用时换成当前语言的字：引擎的入口（pvBlocks / pvControl / pvRow / pvParts）
    拿到一段描述就换一次，按描述对象记住结果（换语言时作废）；换出来的对象再进入口时直接用。带参数的 { t, args } 留到取值时（参数是绑定）。
    插件后来登记的描述也一样，不用另存原始描述 */
-const PV_LOC = { lang: null, memo: new WeakMap(), done: new WeakSet() };
+const PV_LOC = { lang: null, rev: -1, memo: new WeakMap(), done: new WeakSet() };
 function pdlLoc(v) {
   if (!v || typeof v !== 'object') return v;
-  if (PV_LOC.lang !== S.lang) { PV_LOC.lang = S.lang; PV_LOC.memo = new WeakMap(); PV_LOC.done = new WeakSet(); }
+  const rev = typeof I18N_REV === 'number' ? I18N_REV : 0;
+  if (PV_LOC.lang !== S.lang || PV_LOC.rev !== rev) { PV_LOC.lang = S.lang; PV_LOC.rev = rev; PV_LOC.memo = new WeakMap(); PV_LOC.done = new WeakSet(); }
   if (PV_LOC.done.has(v)) return v;
   let x = PV_LOC.memo.get(v); if (!x) { x = pdlLocalizeNode(v); PV_LOC.memo.set(v, x); } return x;
 }
@@ -66,6 +67,7 @@ function pdlLocalizeNode(v) {
   if (Array.isArray(v)) out = v.map(pdlLocalizeNode);
   else if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
     if (typeof v.t === 'string' && Object.keys(v).length === 1) return tc(v.t);
+    if (typeof v.$t === 'string') { const args = Array.isArray(v.args) ? pdlLocalizeNode(v.args) : v.args == null ? [] : [pdlLocalizeNode(v.args)]; return tc.apply(null, [v.$t].concat(args)); }
     out = {}; Object.keys(v).forEach(function (k) { out[k] = pdlLocalizeNode(v[k]); });
   }
   if (out && typeof out === 'object') PV_LOC.done.add(out);
@@ -93,6 +95,7 @@ function pv(v, sc, root) {
   if (v && typeof v === 'object' && v.map && 'of' in v) { const k = pvOf(v, sc, root); return pv(k != null && k in v.map ? v.map[k] : v.map._, sc, root); }   /* 按值取：{ of: '@state', map: { error: 'danger', … , _: 默认 } }；键可以先经过下面的写法（比如 gte）；取到的值照常解析（'t:…'、{ t, args }、'@…'） */
   if (v && typeof v === 'object' && 'of' in v) return pvOf(v, sc, root);
   if (v && typeof v === 'object' && typeof v.t === 'string') return tc.apply(null, [v.t].concat((v.args || []).map(function (a) { return pv(a, sc, root); })));   /* 文案键带参数 */
+  if (v && typeof v === 'object' && typeof v.$t === 'string') return tc.apply(null, [v.$t].concat((Array.isArray(v.args) ? v.args : v.args == null ? [] : [v.args]).map(function (a) { return pv(a, sc, root); })));
   if (typeof v !== 'string') return v;
   if (v[0] === 't' && v[1] === ':') return tc(v.slice(2));   /* 't:包.键'：文案包里的字（当前语言） */
   if (v === '@') return sc;
@@ -171,16 +174,27 @@ function pdlSourceOf(node, input) {
   if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return { load: 'loading' };
   return VM.plugin(pk, node.sources, input);
 }
-function pdlFrameOf(b, sc, root) {
-  const owner = PDL_VIEWS[PV.viewId] || {}, pk = pv(b.plugin, sc, root) || owner.plugin, node = owner.plugin ? PV.viewId : root.node;
-  if (!pk || !node) return b;
-  pdlPluginNeed(pk);
-  if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return Object.assign({}, b, { src: null, html: null, load: 'loading' });
-  const decl = PDL_VIEWS[node], frame = decl.type === 'frame' ? decl : b, data = node === PV.viewId ? root : pdlSourceOf(decl, sc), value = frame.html || frame.src;
-  const content = value && value.request ? VM.pluginFrame(pk, value, sc, node) : { src: pv(frame.src, data, data), html: pv(frame.html, data, data) };
-  if (content.src) content.src = ioFile(content.src) || content.src;
-  return Object.assign({}, b, content, { key: node, load: content.load || data.load || b.load, on: { message: 'pluginFrameMessage' } });
-}
+const pdlFrameOf = (function () {
+  const granted = new WeakSet();
+  ENGINE_PARTS.pluginFramePopupGranted = function (frame) { return granted.has(frame); };
+  return function (b, sc, root) {
+    const owner = PDL_VIEWS[PV.viewId] || {}, pk = pv(b.plugin, sc, root) || owner.plugin, node = owner.plugin ? PV.viewId : root.node;
+    if (!pk || !node) return b;
+    pdlPluginNeed(pk);
+    if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return Object.assign({}, b, { src: null, html: null, load: 'loading' });
+    const decl = PDL_VIEWS[node], frame = decl.type === 'frame' ? decl : b, data = node === PV.viewId ? root : pdlSourceOf(decl, sc), value = frame.html || frame.src;
+    const content = value && value.request ? Object.assign({ src: null, html: null }, VM.pluginFrame(pk, value, sc, node)) : { src: pv(frame.src, data, data), html: pv(frame.html, data, data) };
+    if (content.src) content.src = ioFile(content.src) || content.src;
+    const resolved = Object.assign({}, b, content, { key: node, load: content.load || data.load || b.load, on: { message: 'pluginFrameMessage' } });
+    if (content.src && value?.request && decl === frame && decl.bridge?.loginPopup === true && plugOn(pk) && URL.canParse(content.src, location.href)) {
+      const url = new URL(content.src, location.href);
+      const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if ((url.protocol === 'https:' || loopback) && url.origin !== location.origin && !url.username && !url.password)
+        granted.add(resolved);
+    }
+    return resolved;
+  };
+})();
 function pdlViewOf(id, root) {
   const v = pdlLoc(PDL_VIEWS[id]); if (!v || !root) return '';
   root = pdlSourceOf(v, root);
@@ -211,7 +225,8 @@ function pvSaidInHead(strong, text) { const msg = pvSay(pvSay(strong) + (text ||
 function pdlView(id) {
   const v = pdlLoc(PDL_VIEWS[id]); if (!v) return '';
   if (v.plugin) { pdlPluginNeed(v.plugin); if (!v.blocks && v.type !== 'frame') return ''; }   /* 插件的视图：第一次画时取回它的子树（延迟加载）；还没取回时只有节点声明，先画空 */
-  const root = v.sources ? pdlSourceOf(v, NAV_CTX ? NAV_CTX.a : {}) : v.plugin && !v.vm ? {} : vmRead(v.vm);   /* 插件视图：数据来自它登记的请求（应用的通用 VM.plugin 去读） */
+  const popupInput = v.plugin && v.popup && S.popOn[v.popup], input = typeof popupInput === 'object' ? popupInput : NAV_CTX?.l.a || {};
+  const root = v.sources ? pdlSourceOf(v, input) : v.plugin && !v.vm ? (v.type === 'frame' ? input : {}) : vmRead(v.vm);   /* 插件视图：数据来自它登记的请求（应用的通用 VM.plugin 去读） */
   if (v.vm && vmFailed(v.vm)) return PV_DRAW.state('error', { text: tc('common.viewError') });   /* 视图模型自己抛错：在这个视图的位置说 */
   if (!root) return v.empty ? PV_DRAW.state('empty', { text: pvText(v.empty, {}, {}) }) : '';
   if (v.type === 'frame') { const prev = PV.viewId; PV.viewId = id; try { return pvBlocks([Object.assign({}, v, { sources: null })], root, root); } finally { PV.viewId = prev; } }

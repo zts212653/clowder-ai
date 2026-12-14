@@ -6,10 +6,10 @@ import type {
   WorkspaceContentReviewView,
   WorkspaceContentSource,
 } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
-import { ContentOwnerNotFoundError } from '../../video-studio/content-owner/service.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
+import { ContentOwnerNotFoundError } from '../../content-owner/service.js';
 import { WorkspaceContentReviewError } from './errors.js';
 import type { WorkspaceReviewPrincipal } from './service.js';
 import {

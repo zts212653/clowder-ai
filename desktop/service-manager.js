@@ -968,6 +968,7 @@ class ServiceManager {
           'DSH_HOME',
           'KIMI_CODE_HOME',
           'PI_CODING_AGENT_DIR',
+          'CAT_CAFE_OPENCODE_DATA_HOME',
           'npm_config_cache',
         ]) {
           delete env[key];

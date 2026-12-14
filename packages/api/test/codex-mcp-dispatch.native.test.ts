@@ -2,17 +2,20 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 // @ts-expect-error The installed-CLI fixture is an untyped local .mjs helper.
-import { probeCodexNativePolicy } from './fixtures/codex-native-policy-probe.mjs';
+import { codexProbeCommand, probeCodexNativePolicy } from './fixtures/codex-native-policy-probe.mjs';
 
-const available = spawnSync('codex', ['--version'], { timeout: 5_000 }).status === 0;
+const available =
+  codexProbeCommand !== null &&
+  spawnSync(codexProbeCommand, ['--version'], { timeout: 5_000, windowsHide: true }).status === 0;
 
 for (const qualified of [false, true]) {
   test(
     `Codex MCP ${qualified ? 'dispatches the registered namespace' : 'rejects a bare short name'} with file credentials`,
     { skip: !available, timeout: 55_000 },
-    async () => {
+    async (t) => {
       const result = await probeCodexNativePolicy({
         carrier: 'app_server',
+        signal: t.signal,
         credentialFile: true,
         requestedCall: ({ ordinal }: { ordinal: number }) =>
           ordinal === 1
@@ -44,9 +47,10 @@ for (const qualified of [false, true]) {
 test(
   'Codex code mode discovers and calls the registered MCP key with file credentials',
   { skip: !available, timeout: 55_000 },
-  async () => {
+  async (t) => {
     const result = await probeCodexNativePolicy({
       carrier: 'app_server',
+      signal: t.signal,
       credentialFile: true,
       codeMode: true,
       requestedCall: ({ ordinal }: { ordinal: number }) =>
@@ -74,7 +78,7 @@ test(
 test(
   'parallel Codex carriers preserve namespace dispatch and callback identity',
   { skip: !available, timeout: 55_000 },
-  async () => {
+  async (t) => {
     const identities = ['a', 'b'].map((suffix) => ({
       invocationId: `parallel-invocation-${suffix}`,
       callbackToken: `parallel-token-${suffix}`,
@@ -84,6 +88,7 @@ test(
       identities.map((identity) =>
         probeCodexNativePolicy({
           carrier: 'app_server',
+          signal: t.signal,
           credentialFile: true,
           identity,
           requestedCall: ({ ordinal }: { ordinal: number }) =>

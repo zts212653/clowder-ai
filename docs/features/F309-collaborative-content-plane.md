@@ -564,7 +564,7 @@ AC-A4 推进，但不开放 Phase B 其余范围。实施作者为 `@codex61-sol
 
 **复用的现有端口。** 本切片不是新建共享文档平台：
 
-- `packages/api/src/domains/video-studio/content-owner/service.ts#ProjectContentOwnerService` 已有 generic bytes、
+- `packages/api/src/domains/content-owner/service.ts#ProjectContentOwnerService` 已有 generic bytes、
   opaque owner revision、`importContent/load/settle`、`expectedOwnerRevision` CAS 与 immutable settlement
   receipt；它已经接受 `text/markdown`，无需新 bytes engine。新增的是不可变 Collective Artifact scope、
   action authority context 与对外 adapter；原始 `load/settle` 继续是内部 port，不能直接成为浏览器 API。

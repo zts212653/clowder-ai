@@ -104,7 +104,8 @@ export async function runPublicTestShardPlannerCli(argv = process.argv.slice(2))
   await atomicPublicTestJsonWrite(options.output, plan);
   const sharedSerialFiles = plan.sharedSerialLane.files.length;
   const distributableFiles = plan.distributableShards.reduce((total, shard) => total + shard.files.length, 0);
+  const serialInLaneFiles = Object.values(plan.assignments).filter((assignment) => assignment.serialInLane).length;
   process.stdout.write(
-    `public-test shard plan: selected=${plan.selectedFiles.length} serial_shared=${sharedSerialFiles} distributable=${distributableFiles} distributable_shards=${plan.distributableShards.length} fingerprint=${plan.planFingerprint}\n`,
+    `public-test shard plan: selected=${plan.selectedFiles.length} serial_shared=${sharedSerialFiles} distributable=${distributableFiles} serial_in_lane=${serialInLaneFiles} distributable_shards=${plan.distributableShards.length} fingerprint=${plan.planFingerprint}\n`,
   );
 }

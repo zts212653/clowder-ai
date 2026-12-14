@@ -11,12 +11,13 @@
  *   node scripts/build-site-css.mjs          # build
  *   node scripts/build-site-css.mjs --check  # verify committed CSS is up-to-date
  */
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(new URL('.', import.meta.url).pathname, '..');
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const OUT = resolve(ROOT, 'site/tailwind.css');
 const CHECK = process.argv.includes('--check');
 
@@ -38,14 +39,18 @@ try {
   writeFileSync(join(tmp, 'tailwind.config.js'), configSrc);
 
   // Build
-  const twBin = join(tmp, 'node_modules/.bin/tailwindcss');
+  const twBin = join(tmp, 'node_modules/tailwindcss/lib/cli.js');
   const inputCss = resolve(ROOT, 'site/input.css');
   const tmpOut = join(tmp, 'tailwind.css');
-  execSync(`"${twBin}" -i "${inputCss}" -o "${tmpOut}" --minify --config "${join(tmp, 'tailwind.config.js')}"`, {
-    cwd: ROOT,
-    stdio: 'pipe',
-    env: { ...process.env, NODE_PATH: join(tmp, 'node_modules'), SITE_ROOT: ROOT },
-  });
+  execFileSync(
+    process.execPath,
+    [twBin, '-i', inputCss, '-o', tmpOut, '--minify', '--config', join(tmp, 'tailwind.config.js')],
+    {
+      cwd: ROOT,
+      stdio: 'pipe',
+      env: { ...process.env, NODE_PATH: join(tmp, 'node_modules'), SITE_ROOT: ROOT },
+    },
+  );
 
   const built = readFileSync(tmpOut);
 

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildHumanDispositionLedgerEntry } from '@cat-cafe/shared';
 import { HumanDispositionFeedbackContextService } from '../dist/domains/human-disposition/HumanDispositionFeedbackContextService.js';
-import { PersonMemoryDispositionSubjectProofResolver } from '../dist/domains/memory/people/PersonMemoryDispositionSubjectProofResolver.js';
 
 function entry({ subjectRef, sourceRef, supersessionKey, decidedAt, feedback = { reasonCode: 'bad_evidence' } }) {
   return buildHumanDispositionLedgerEntry(feedback === null ? undefined : feedback, {
@@ -207,98 +206,5 @@ describe('F281 HumanDispositionFeedbackContextService', () => {
     const { service } = fakeService({ proofs, entries });
     const context = await service.prepare({ ownerUserId: 'owner-a', text: names.join(' '), now: 500 });
     assert.equal(context.match(/scope=exact_subject/g)?.length, 3);
-  });
-});
-
-describe('F276 PersonMemoryDispositionSubjectProofResolver', () => {
-  it('returns only an opaque proof for the exact current F276 binding', async () => {
-    const candidate = {
-      candidateId: 'person_candidate_private',
-      dispositionLineageBindingKey: 'person-memory:private-binding',
-    };
-    const resolver = new PersonMemoryDispositionSubjectProofResolver(
-      {
-        resolve: async () => ({
-          kind: 'dormant_candidate',
-          producerId: 'F276',
-          proposalId: candidate.candidateId,
-        }),
-      },
-      { getCandidateForOwner: async () => candidate },
-      {
-        resolveClosure: async () => ({
-          status: 'eligible',
-          ownerUserId: 'owner-a',
-          closurePersonId: 'person_private',
-          root: candidate,
-          current: candidate,
-          chain: [candidate],
-          bindingKey: candidate.dispositionLineageBindingKey,
-        }),
-        loadBinding: async () => ({
-          version: 1,
-          ownerUserId: 'owner-a',
-          closurePersonId: 'person_private',
-          rootCandidateId: candidate.candidateId,
-          currentCandidateId: candidate.candidateId,
-          opaqueLineageHandle: ZHOU_PROOF.subjectRef,
-          currentOpaqueProposalHandle: 'f281_proposal_private',
-          currentOpaqueSupersessionHandle: ZHOU_PROOF.currentSupersessionKey,
-        }),
-      },
-    );
-    assert.deepEqual(await resolver.resolve({ ownerUserId: 'owner-a', phrase: '周玉晶' }), ZHOU_PROOF);
-  });
-
-  it('fails closed before exposing proof for non-F276 or cross-wired registry/binding truth', async () => {
-    const cases = [
-      {
-        registry: { kind: 'unknown' },
-        candidate: null,
-      },
-      {
-        registry: { kind: 'dormant_candidate', producerId: 'F260', proposalId: 'foreign' },
-        candidate: null,
-      },
-      {
-        registry: { kind: 'dormant_candidate', producerId: 'F276', proposalId: 'missing' },
-        candidate: null,
-      },
-      {
-        registry: { kind: 'dormant_candidate', producerId: 'F276', proposalId: 'candidate' },
-        candidate: { candidateId: 'candidate', dispositionLineageBindingKey: 'binding-a' },
-        bindingCandidateId: 'other',
-      },
-    ];
-    for (const current of cases) {
-      const resolver = new PersonMemoryDispositionSubjectProofResolver(
-        { resolve: async () => current.registry },
-        { getCandidateForOwner: async () => current.candidate },
-        {
-          resolveClosure: async (_owner, candidate) => ({
-            status: 'eligible',
-            ownerUserId: 'owner-a',
-            closurePersonId: 'person_private',
-            root: candidate,
-            current: candidate,
-            chain: [candidate],
-            bindingKey: 'binding-a',
-          }),
-          loadBinding: async () => ({
-            version: 1,
-            ownerUserId: 'owner-a',
-            closurePersonId: 'person_private',
-            rootCandidateId: 'candidate',
-            currentCandidateId: current.bindingCandidateId ?? 'candidate',
-            opaqueLineageHandle: ZHOU_PROOF.subjectRef,
-            currentOpaqueProposalHandle: 'f281_proposal_private',
-            currentOpaqueSupersessionHandle: ZHOU_PROOF.currentSupersessionKey,
-          }),
-        },
-      );
-      assert.deepEqual(await resolver.resolve({ ownerUserId: 'owner-a', phrase: '周玉晶' }), {
-        status: 'unknown',
-      });
-    }
   });
 });

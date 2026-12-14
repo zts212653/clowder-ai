@@ -97,7 +97,6 @@ test(
       const cat = await context.request.get(`${api}/api/threads/${library.threadId}/artifacts?view=works`);
       const catalogue = await cat.json();
       assert.equal(catalogue.artifacts.length, 8);
-      await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
       await page.goto(`${web}/thread/${library.threadId}`, { waitUntil: 'domcontentloaded' });
       await ensureWorkspaceOpen(page, { readinessTimeoutMs: 90000 });
       await wait(async () => (await readAuthorDraft(page, library.threadId)).length === 0);

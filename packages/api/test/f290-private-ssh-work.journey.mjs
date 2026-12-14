@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.ts';
 import { CollectiveMarkdownOwner } from '../src/domains/collaborative-content/collective-artifact/markdown-owner.ts';
 import { WorkspaceContentReviewStore } from '../src/domains/collaborative-content/workspace-review/store.ts';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.ts';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.ts';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.ts';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.ts';
 
 test(
   'shared Work stays at its original Café through read, proposal and adoption; owner offline does not break ordinary attachments',

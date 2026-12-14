@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { AutoDreamStore } from '../dist/domains/auto-dream/AutoDreamStore.js';
 import { DiaryEvidenceProjector } from '../dist/domains/auto-dream/DiaryEvidenceProjector.js';
-import { SqliteEvidenceStore } from '../dist/domains/memory/SqliteEvidenceStore.js';
 
 const OWNER = 'owner-a';
 const CAT = 'codex-sol';
@@ -10,18 +9,25 @@ const THREAD = 'thread-present-loop';
 
 describe('DiaryEvidenceProjector', () => {
   let productStore;
-  let evidenceStore;
+  let projected, port;
 
   beforeEach(async () => {
     productStore = new AutoDreamStore(':memory:');
-    evidenceStore = new SqliteEvidenceStore(':memory:');
+    projected = new Map();
+    port = {
+      async project(ownerUserId, diary) {
+        assert.equal(ownerUserId, OWNER);
+        assert.equal(diary.ownerUserId, OWNER);
+        if (diary.status === 'archived' || diary.sealedAt !== undefined) projected.delete(diary.diaryId);
+        else projected.set(diary.diaryId, diary);
+        return true;
+      },
+    };
     await productStore.initialize();
-    await evidenceStore.initialize();
   });
 
   afterEach(() => {
     productStore.close();
-    evidenceStore.close();
   });
 
   async function writeDiary(bodyMarkdown = '我在窗边看见一只荧光海豚游过去，暗号 PHOSPHOR_DOLPHIN。') {
@@ -63,65 +69,50 @@ describe('DiaryEvidenceProjector', () => {
     );
   }
 
-  test('projects a published diary as historical private evidence with raw body and drill-down', async () => {
+  test('passes raw diary content and coordinates only with its owner and acknowledges the revision', async () => {
     const settled = await writeDiary();
-    const projector = new DiaryEvidenceProjector(productStore, evidenceStore, OWNER);
+    const projector = new DiaryEvidenceProjector(productStore, port, OWNER);
     const result = await projector.reconcile(OWNER);
     assert.deepEqual(result, { projected: 1, removed: 0, failed: 0 });
-
-    const anchor = `diary:${settled.diary.diaryId}`;
-    const item = await evidenceStore.getByAnchor(anchor);
-    assert.equal(item?.kind, 'diary');
-    assert.equal(item?.status, 'historical');
-    assert.match(item?.summary ?? '', /现场记录未清洗/);
-
-    const bodyHit = await evidenceStore.search('PHOSPHOR_DOLPHIN', { mode: 'lexical', depth: 'raw' });
-    assert.equal(bodyHit[0]?.anchor, anchor);
-    assert.match(bodyHit[0]?.passages?.[0]?.content ?? '', /荧光海豚/);
-    assert.deepEqual(bodyHit[0]?.drillDown, {
-      tool: 'cat_cafe_read_diary',
-      params: { diaryId: settled.diary.diaryId },
-      hint: '读取这篇第一人称日记原文与 provenance',
-    });
+    const candidate = projected.get(settled.diary.diaryId);
+    assert.equal(candidate.revision, settled.diary.revision);
+    assert.match(candidate.bodyMarkdown, /PHOSPHOR_DOLPHIN/);
+    assert.equal(candidate.provenance[0].messageId, 'message-source');
     assert.equal((await productStore.listProjectionCandidates(OWNER)).length, 0);
   });
 
   test('keeps the product diary canonical across an index crash and repairs it on retry', async () => {
     const settled = await writeDiary('只有产品表先写成功。');
-    const failingEvidenceStore = {
-      upsert: async () => {
+    const failingPort = {
+      async project() {
         throw new Error('synthetic index crash');
       },
-      deleteByAnchor: evidenceStore.deleteByAnchor.bind(evidenceStore),
-      getDb: evidenceStore.getDb.bind(evidenceStore),
-      runExclusive: evidenceStore.runExclusive.bind(evidenceStore),
-      refreshEntityMentions: evidenceStore.refreshEntityMentions.bind(evidenceStore),
     };
 
-    const failed = await new DiaryEvidenceProjector(productStore, failingEvidenceStore, OWNER).reconcile(OWNER);
+    const failed = await new DiaryEvidenceProjector(productStore, failingPort, OWNER).reconcile(OWNER);
     assert.deepEqual(failed, { projected: 0, removed: 0, failed: 1 });
     assert.equal((await productStore.getDiary(OWNER, settled.diary.diaryId))?.status, 'published');
     assert.equal((await productStore.listProjectionCandidates(OWNER)).length, 1);
 
-    const repaired = await new DiaryEvidenceProjector(productStore, evidenceStore, OWNER).reconcile(OWNER);
+    const repaired = await new DiaryEvidenceProjector(productStore, port, OWNER).reconcile(OWNER);
     assert.deepEqual(repaired, { projected: 1, removed: 0, failed: 0 });
     assert.equal((await productStore.listProjectionCandidates(OWNER)).length, 0);
   });
 
   test('removes an archived diary projection without deleting the product artifact', async () => {
     const settled = await writeDiary();
-    const projector = new DiaryEvidenceProjector(productStore, evidenceStore, OWNER);
+    const projector = new DiaryEvidenceProjector(productStore, port, OWNER);
     await projector.reconcile(OWNER);
     await productStore.archiveDiary(OWNER, settled.diary.diaryId);
 
     const result = await projector.reconcile(OWNER);
     assert.deepEqual(result, { projected: 0, removed: 1, failed: 0 });
-    assert.equal(await evidenceStore.getByAnchor(`diary:${settled.diary.diaryId}`), null);
+    assert.equal(projected.has(settled.diary.diaryId), false);
     assert.equal((await productStore.getDiary(OWNER, settled.diary.diaryId))?.status, 'archived');
   });
 
   test('fails closed before projecting a different owner into the configured private collection', async () => {
-    const projector = new DiaryEvidenceProjector(productStore, evidenceStore, OWNER);
+    const projector = new DiaryEvidenceProjector(productStore, port, OWNER);
     await assert.rejects(() => projector.reconcile('owner-b'), /configured private owner/);
   });
 });

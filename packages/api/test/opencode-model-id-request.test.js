@@ -5,11 +5,6 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import {
-  generateOpenCodeRuntimeConfig,
-  OC_API_KEY_ENV,
-  OC_BASE_URL_ENV,
-} from '../dist/domains/cats/services/agents/providers/opencode-config-template.js';
 
 const requiredOpenCodeVersion = '1.18.9';
 const requireOpenCode = process.env.REQUIRE_OPENCODE_MODEL_ID_TEST === '1';
@@ -274,14 +269,16 @@ test(
       const address = await listen(server);
       assert.equal(typeof address, 'object');
       const baseUrl = `http://127.0.0.1:${address.port}/v1`;
-      const config = generateOpenCodeRuntimeConfig({
-        providerName: 'kitcoding',
-        models: ['kitcoding/kimi-code/k3'],
-        defaultModel: 'kitcoding/kimi-code/k3',
-        apiType: 'openai',
-        hasBaseUrl: true,
-        modelAliases: { 'kimi-code/k3': 'kimi-k3' },
-      });
+      const config = {
+        model: 'kitcoding/kimi-code/k3',
+        provider: {
+          kitcoding: {
+            npm: '@ai-sdk/openai-compatible',
+            options: { apiKey: '{env:CLOWDER_OPENCODE_API_KEY}', baseURL: '{env:CLOWDER_OPENCODE_ENDPOINT}' },
+            models: { 'kimi-code/k3': { name: 'kimi-code/k3', id: 'kimi-k3' } },
+          },
+        },
+      };
       const configPath = join(tempRoot, 'opencode.json');
       writeFileSync(configPath, JSON.stringify(config), 'utf8');
 
@@ -307,8 +304,8 @@ test(
             XDG_STATE_HOME: join(tempRoot, 'state'),
             XDG_CACHE_HOME: join(tempRoot, 'cache'),
             OPENCODE_CONFIG: configPath,
-            [OC_API_KEY_ENV]: 'test-key',
-            [OC_BASE_URL_ENV]: baseUrl,
+            CLOWDER_OPENCODE_API_KEY: 'test-key',
+            CLOWDER_OPENCODE_ENDPOINT: baseUrl,
           },
         },
       );

@@ -15,8 +15,8 @@ import { WorkReviewResponseService } from '../src/domains/collaborative-content/
 import { createWorkResponseAuthority } from '../src/domains/collaborative-content/works/review-response-authority.js';
 import { LivingWorkService } from '../src/domains/collaborative-content/works/service.js';
 import { createWorkWorkspaceSource } from '../src/domains/collaborative-content/works/workspace-source.js';
+import { withContentTask } from '../src/domains/content-owner/published-media-access.js';
 import { reviewReturnMessageProjection } from '../src/domains/growing/ArtifactReviewReturnDispatcher.js';
-import { withContentTask } from '../src/domains/video-studio/content-owner/published-media-access.js';
 import { registerLivingWorkRoutes } from '../src/routes/living-work-routes.js';
 import { createReviewFixture, reviewHuman } from './helpers/artifact-review-fixture.js';
 import { screeningFixture } from './helpers/video-project-screening.js';

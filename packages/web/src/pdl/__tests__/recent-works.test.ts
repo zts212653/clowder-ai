@@ -1,15 +1,74 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/utils/api-client';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { useRecentWorks } from '../useRecentWorks';
 import { fixtureData } from './chat-fixture';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
 import { useOwnerProjection } from './owner-console';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  observeApiSessionOwner('recent-works-owner');
+  vi.clearAllMocks();
+});
 afterEach(async () => {
   await cleanup();
+  observeApiSessionOwner(null);
   vi.useRealTimers();
+});
+it.each([0, 61_000])('keeps its scoped snapshot on remount after %d ms and revalidates', async (age) => {
+  vi.useFakeTimers();
+  const data = fixtureData();
+  data.threadId = 'default';
+  data.newProjectId = '/cached-project';
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(
+      Response.json({
+        artifacts: [
+          {
+            type: 'image',
+            name: 'cached.png',
+            ref: 'content:cached',
+            catId: 'codex',
+            createdAt: 1,
+            threadId: 'source',
+            sourceMessageId: 'source-message',
+            threadTitle: 'Source',
+          },
+        ],
+        workLineage: 'resolved',
+        complete: true,
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        artifacts: [
+          {
+            type: 'image',
+            name: 'fresh.png',
+            ref: 'content:fresh',
+            catId: 'codex',
+            createdAt: 2,
+            threadId: 'source',
+            sourceMessageId: 'fresh-message',
+            threadTitle: 'Source',
+          },
+        ],
+        workLineage: 'resolved',
+        complete: true,
+      }),
+    );
+  const first = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(data, true), { data }));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  await waitFor(() => expect(first.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('cached.png'));
+  await cleanup();
+  await act(async () => vi.advanceTimersByTimeAsync(age));
+
+  const second = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(data, true), { data }));
+  expect(second.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('cached.png');
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  await waitFor(() => expect(second.result.current.project().recentWorks.rw.works.items[0]?.name).toBe('fresh.png'));
+  expect(apiFetch).toHaveBeenCalledTimes(2);
 });
 it('loads global works in the lobby and keeps explicit project results scoped', async () => {
   const data = fixtureData();

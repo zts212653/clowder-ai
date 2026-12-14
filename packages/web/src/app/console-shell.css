@@ -308,25 +308,35 @@
   cursor: pointer;
 }
 
-/* ── Chat container scrollbar — visible thin scrollbar for position context ── */
-[data-chat-container] {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--cafe-text-muted) 72%, transparent) transparent;
+/* Thin chat scrollbar, revealed while the scroll area is active. */
+@supports not selector(::-webkit-scrollbar) {
+  [data-chat-container] {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--cafe-text-muted) 28%, transparent) transparent;
+  }
 }
 [data-chat-container]::-webkit-scrollbar {
-  width: 10px;
+  width: 6px;
+  height: 6px;
 }
 [data-chat-container]::-webkit-scrollbar-track {
   background: transparent;
 }
+[data-chat-container]::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
 [data-chat-container]::-webkit-scrollbar-thumb {
-  background-color: color-mix(in srgb, var(--cafe-text-muted) 72%, transparent);
-  background-clip: content-box;
-  border: 3px solid transparent;
+  background: transparent;
   border-radius: 999px;
+  transition: background 0.15s ease;
+}
+[data-chat-container]:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--cafe-text-muted) 28%, transparent);
 }
 [data-chat-container]::-webkit-scrollbar-thumb:hover {
-  background-color: var(--cafe-text-muted);
+  background: color-mix(in srgb, var(--cafe-text-muted) 48%, transparent);
 }
 
 /* The measured, operable piano is this viewport's position indicator. */

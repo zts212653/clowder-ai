@@ -119,6 +119,7 @@ export interface MemoryMatter {
   description: string;
   /** Absent on historical records; never infer it from an original message's speaker. */
   descriptionAuthor?: MessageFrom;
+  descriptionAuthorRole?: 'watcher';
   revision: number;
   status: 'active' | 'retired';
   createdAt: number;

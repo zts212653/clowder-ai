@@ -11,7 +11,6 @@ import {
   resolveForClient,
   validateRuntimeProviderBinding,
 } from '../dist/config/account-resolver.js';
-import { resolveApiCredentials } from '../dist/domains/cats/services/agents/providers/catagent/catagent-credentials.js';
 
 let root;
 let saved;
@@ -63,37 +62,26 @@ for (const authType of ['api_key', 'oauth', 'subscription']) {
       assert.match(validateRuntimeProviderBinding(clientId, profile, 'fixture-model'), /identity.*incompatible/i);
     });
   }
-  test(`${authType} CatAgent credentials cannot send an OpenAI key to Anthropic`, () => {
+  test(`${authType} Anthropic execution rejects an explicitly bound OpenAI account`, () => {
     seed('fixture', { authType, clientId: 'openai' });
-    assert.throws(
-      () => resolveApiCredentials(root, 'opus', { accountRef: 'fixture' }),
-      /identity|family|incompatible/i,
-    );
-    assert.equal(calls.length, 0);
     assert.throws(() => resolveAnthropicRuntimeProfile(root, 'fixture'), /identity|family|incompatible/i);
+    assert.equal(calls.length, 0);
   });
   test(`${authType} ACP carrier rejects a foreign account before creating a process pool`, async () => {
-    const { createAcpServiceForConfig } = await import(
-      '../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js'
+    const { createConfiguredAcpMember } = await import(
+      '../dist/domains/cats/services/agents/session-contract/configured-acp-member.js'
     );
     seed('fixture', { authType, clientId: 'openai' });
-    const poolRegistry = new Map();
-    try {
-      const service = await createAcpServiceForConfig({
-        projectRoot: root,
-        bootstrapRoot: join(root, 'bootstrap'),
-        profileId: 'identity-acp',
-        effectiveModel: 'fixture-model',
-        config: { ...configs.opus, id: 'identity-acp', clientId: 'anthropic', accountRef: 'fixture' },
-        acpConfig: { command: 'mock-acp', startupArgs: ['--acp'] },
-        poolRegistry,
-        log: { info() {}, warn() {} },
-      });
-      assert.equal(service, null);
-      assert.equal(poolRegistry.size, 0);
-    } finally {
-      await Promise.all([...poolRegistry.values()].map((pool) => pool.closeAll()));
-    }
+    assert.throws(
+      () =>
+        createConfiguredAcpMember({
+          projectRoot: root,
+          model: 'fixture-model',
+          config: { ...configs.opus, id: 'identity-acp', clientId: 'anthropic', accountRef: 'fixture' },
+          acpConfig: { command: 'mock-acp', startupArgs: ['--acp'] },
+        }),
+      /identity|family|incompatible/i,
+    );
   });
 }
 

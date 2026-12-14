@@ -7,7 +7,10 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 // Register gemini35 for tests so the default member can be found
 // even when this file runs with an isolated minimal registry.
@@ -207,7 +210,7 @@ describe('ConciergeThreadService', () => {
     const { liveSelectable } = await import('../dist/domains/concierge/live/live-companion-selection.js');
     const cats = Object.values(catRegistry.getAllConfigs());
     assert.ok(
-      liveSelectable(settings.dutyCatProfileId, cats),
+      liveSelectable(settings.dutyCatProfileId, cats, fixtureSupportsLiveCarrier),
       'an unchosen member falls back to one live selection accepts',
     );
     assert.equal(settings.skin, 'xianxian-codex', 'default skin should be 宪宪');

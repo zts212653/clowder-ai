@@ -4,7 +4,6 @@ import { expect, it, vi } from 'vitest';
 import { useArtworkGalleryNavigation } from '@/components/content-review/ArtworkGalleryNavigation';
 import { Lightbox } from '@/components/Lightbox';
 import { writeShellLanguage } from '@/components/shell/shell-language';
-import { writeShellPresentation } from '@/components/shell/shell-presentation';
 
 const items = Array.from({ length: 3 }, (_, index) => ({
   url: `/original-${index + 1}.png`,
@@ -70,7 +69,6 @@ it('shows the opened position and bounded arrows, without consuming text-input o
       ),
     );
   try {
-    writeShellPresentation('v2');
     writeShellLanguage('zh');
     await render(1);
     const dialog = document.body.querySelector('[role="dialog"]')!;
@@ -104,7 +102,6 @@ it('shows the opened position and bounded arrows, without consuming text-input o
   } finally {
     await act(async () => root.unmount());
     container.remove();
-    writeShellPresentation('classic');
     writeShellLanguage('zh');
   }
 });

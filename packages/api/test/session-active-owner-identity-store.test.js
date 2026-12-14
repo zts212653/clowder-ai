@@ -10,6 +10,16 @@ import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers
 // The provider-entry identity fence relies on this read-only check being a single atomic decision.
 const input = { catId: 'codex', threadId: 'identity-thread', userId: 'identity-owner' };
 const redisUrl = process.env.REDIS_URL;
+const boundary = {
+  v: 1,
+  clientId: 'fixture-client',
+  carrier: 'acp',
+  implementationKey: 'fixture:fork-capable',
+  implementationGeneration: '1',
+  accountRef: null,
+  workspaceRoot: '/fixture/workspace',
+  projectRoot: '/fixture/workspace',
+};
 
 for (const backend of ['memory', 'redis']) {
   const options = backend === 'redis' ? { skip: redisIsolationSkipReason(redisUrl) } : {};
@@ -41,6 +51,34 @@ for (const backend of ['memory', 'redis']) {
     const record = await store.create({ ...input, cliSessionId: 'native-sealed' });
     await store.update(record.id, { status: 'sealed', sealReason: 'manual', sealedAt: Date.now() });
     assert.equal(await store.isActiveOwnerSession(record.id, 'native-sealed'), false);
+  });
+
+  test(`${backend}: first owned runtime ID and its Host boundary bind together`, options, async (t) => {
+    const { store } = create(t);
+    const claimed = await store.create({ ...input, threadId: 'other-thread', cliSessionId: 'claimed-runtime' });
+    const displaced = await store.create(input);
+    const active = await store.create(input);
+    assert.equal(await store.bindCliSessionIdIfUnbound(displaced.id, 'displaced-runtime', boundary), null);
+    assert.equal(await store.bindCliSessionIdIfUnbound(active.id, 'claimed-runtime', boundary), null);
+    assert.equal((await store.get(displaced.id)).hostExecutionBoundary, undefined);
+    assert.equal((await store.get(active.id)).hostExecutionBoundary, undefined);
+    assert.equal((await store.getByCliSessionId('claimed-runtime')).id, claimed.id);
+
+    const bound = await store.bindCliSessionIdIfUnbound(active.id, 'new-runtime', boundary);
+    assert.deepEqual(bound?.hostExecutionBoundary, boundary);
+    assert.equal((await store.getByCliSessionId('new-runtime')).id, active.id);
+    assert.deepEqual((await store.bindCliSessionId(active.id, 'new-runtime'))?.hostExecutionBoundary, boundary);
+    assert.equal((await store.bindCliSessionId(active.id, 'replacement-runtime'))?.hostExecutionBoundary, undefined);
+    assert.equal(await store.bindCliSessionIdIfUnbound(active.id, 'replacement-runtime', boundary), null);
+
+    const imported = await store.create({ ...input, threadId: 'import-thread' });
+    assert.ok(await store.bindHostExecutionBoundary(imported.id, undefined, boundary));
+    assert.equal(await store.bindCliSessionIdIfUnbound(imported.id, 'unproven-runtime', boundary), null);
+    assert.deepEqual((await store.bindCliSessionId(imported.id, 'import-runtime'))?.hostExecutionBoundary, boundary);
+    assert.equal(
+      (await store.update(imported.id, { cliSessionId: 'other-runtime' }))?.hostExecutionBoundary,
+      undefined,
+    );
   });
 
   test(`${backend}: a cleared owner pointer does not reclaim the displaced previous record`, options, async (t) => {

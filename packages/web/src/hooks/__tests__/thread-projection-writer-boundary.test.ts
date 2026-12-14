@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -54,7 +54,7 @@ function collectSourceFiles(relativeRoot: string): string[] {
       if (stat.isDirectory()) {
         visit(absolutePath);
       } else if (/\.(ts|tsx)$/.test(entry)) {
-        files.push(relative(process.cwd(), absolutePath));
+        files.push(relative(process.cwd(), absolutePath).replaceAll(sep, '/'));
       }
     }
   }

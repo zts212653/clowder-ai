@@ -24,7 +24,7 @@ export function registerProposalV2Cases(getFixture, evidenceDir) {
           responses.push({ url: response.url(), status: response.status() });
       });
       page.on('pageerror', (error) => errors.push(error.message));
-      const url = `${webUrl}/dev/f277-attention-preview/proposals?proof=F329-F330&shell=v2`;
+      const url = `${webUrl}/dev/f277-attention-preview/proposals?proof=F329-F330`;
       try {
         await page.goto(url);
         const original = page.getByTestId(`approval-item-${sample.proposalId}`);

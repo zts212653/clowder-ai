@@ -33,7 +33,6 @@ test(
     t.after(async () => context.close());
     await context.addInitScript(
       ({ origin, owner }) => {
-        localStorage.setItem('cat-cafe:shell-presentation', 'v2');
         localStorage.setItem(
           `clowder:thread-delete-confirm:v1:${encodeURIComponent(origin)}:${encodeURIComponent(owner)}`,
           'off',
@@ -186,7 +185,6 @@ test(
     const target = store.create(owner, `身份边界 ${scenario}`);
     const context = await browser.newContext({ viewport: { width: 1228, height: 900 } });
     t.after(async () => context.close());
-    await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
     const page = await openPage(context, `/thread/${target.id}`);
     const row = page.locator(`[data-thread-id="${target.id}"]`);
     await requestDelete(row);

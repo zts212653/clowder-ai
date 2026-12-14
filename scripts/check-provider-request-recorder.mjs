@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -19,12 +19,8 @@ function matchCount(source, pattern) {
   return (source.match(new RegExp(pattern.source, 'g')) ?? []).length;
 }
 
-function directLaunchSiteCount(source, name) {
-  const rawCount = DIRECT_LAUNCH_PATTERNS.reduce((count, pattern) => count + matchCount(source, pattern), 0);
-  const nonRequestControlLaunches = name.endsWith('ClaudeBgCarrierService.ts')
-    ? matchCount(source, /this\.spawnFn\(this\.claudeCommand,\s*\['stop'/)
-    : 0;
-  return rawCount - nonRequestControlLaunches;
+function directLaunchSiteCount(source) {
+  return DIRECT_LAUNCH_PATTERNS.reduce((count, pattern) => count + matchCount(source, pattern), 0);
 }
 
 function walkTypeScriptFiles(directory) {
@@ -39,30 +35,26 @@ function walkTypeScriptFiles(directory) {
 
 export function scanProviderRequestRecorderCoverage(repoRoot = DEFAULT_REPO_ROOT) {
   const providerRoot = join(repoRoot, 'packages/api/src/domains/cats/services/agents/providers');
-  const files = walkTypeScriptFiles(providerRoot);
+  const sessionRoot = join(dirname(providerRoot), 'session-contract');
+  const files = [
+    ...walkTypeScriptFiles(providerRoot).map((file) => ({ file, session: false })),
+    ...(existsSync(sessionRoot) ? walkTypeScriptFiles(sessionRoot).map((file) => ({ file, session: true })) : []),
+  ];
   const implementers = [];
   const issues = [];
 
-  for (const file of files) {
+  for (const { file, session } of files) {
     const source = readFileSync(file, 'utf8');
-    if (!IMPLEMENTER_PATTERN.test(source)) continue;
+    const launchSites = directLaunchSiteCount(source);
+    if (!(session ? launchSites > 0 : IMPLEMENTER_PATTERN.test(source))) continue;
     const name = relative(repoRoot, file);
     implementers.push(name);
-    const launchSites = directLaunchSiteCount(source, name);
     const awaitedFences = matchCount(source, AWAITED_RECORDER_PATTERN);
     if (launchSites > awaitedFences) {
       issues.push(
         `${name}: ${launchSites} direct provider launch sites but only ${awaitedFences} awaited beforeProviderLaunch fences`,
       );
     }
-  }
-
-  const appServerPath = join(providerRoot, 'CodexAppServerClient.ts');
-  const appServerSource = readFileSync(appServerPath, 'utf8');
-  const appServerLaunches = matchCount(appServerSource, /this\.request\(\s*['"]turn\/start['"]/);
-  const appServerFences = matchCount(appServerSource, AWAITED_RECORDER_PATTERN);
-  if (appServerLaunches > appServerFences) {
-    issues.push(`${relative(repoRoot, appServerPath)}: turn/start has no awaited beforeProviderLaunch fence`);
   }
 
   if (implementers.length === 0) issues.push('no AgentService implementers discovered');

@@ -5,9 +5,9 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runCodexAppServerInitializedRpc } from '../dist/domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
-import { createDirectAgentCarrierSession } from '../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
-import { CODEX_LIVE_POLICY_ARGS } from '../src/domains/cats/services/agents/providers/codex-live-policy.js';
+import { createDirectJsonRpcSession } from '../dist/infrastructure/managed-runner/direct-json-rpc-session.js';
+import { loadCodexLiveFixtureArgs } from './fixtures/codex-native-policy-probe.mjs';
+import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
 
 test(
   'installed native accepts idle application context and rejects empty input on an active turn',
@@ -67,13 +67,13 @@ test(
     const terminal = (id: string) =>
       completed.has(id) ? Promise.resolve() : new Promise<void>((resolve) => waiters.set(id, resolve));
     try {
-      const wire = await createDirectAgentCarrierSession({
+      const wire = await createDirectJsonRpcSession({
         command: 'codex',
         cwd: root,
         invocationId: 'f317-local-native-fixture',
         args: [
           'app-server',
-          ...CODEX_LIVE_POLICY_ARGS,
+          ...(await loadCodexLiveFixtureArgs(t.signal)),
           '--config',
           'model_provider="fixture"',
           '--config',

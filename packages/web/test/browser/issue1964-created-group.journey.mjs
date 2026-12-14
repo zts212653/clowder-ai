@@ -33,7 +33,6 @@ export async function verifyCreatedGroupGeometry(browser, fixture, evidence, err
         }),
       );
       await page.addInitScript(() => {
-        localStorage.setItem('cat-cafe:shell-presentation', 'v2');
         localStorage.setItem('cat-cafe:shell-language', 'zh');
         localStorage.setItem('cat-cafe:sidebar:active-tab', 'recent');
       });

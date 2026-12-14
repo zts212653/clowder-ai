@@ -8,15 +8,18 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { catRegistry } from '@cat-cafe/shared';
 import { InvocationTracker } from '../../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
 import { invokeSingleCat } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { QueueProcessor } from '../../dist/domains/cats/services/agents/invocation/QueueProcessor.js';
 import { lifecycleResponseIdempotencyKey } from '../../dist/domains/cats/services/agents/invocation/response-draft-settlement.js';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { AcpProcessPool } from '../../dist/domains/cats/services/agents/providers/acp/AcpProcessPool.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
-import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
+import { createAcpStdioLeases } from '../../dist/domains/cats/services/agents/session-contract/acp-stdio-leases.js';
+import { createAcpStdioSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-stdio-session-provider.js';
+import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { SessionChainStore } from '../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { queueRoutes } from '../../dist/routes/queue.js';
 import { taskNativeCallbackFixture } from '../helpers/task-native-callback-fixture.js';
 
@@ -32,6 +35,14 @@ async function until(predicate, description) {
 
 async function exerciseLateExit(t, bridged, failedWrite) {
   const f = await taskNativeCallbackFixture(t);
+  const cats = catRegistry.getAllConfigs();
+  catRegistry.reset();
+  for (const [id, config] of Object.entries(cats))
+    catRegistry.register(id, id === 'codex' ? { ...config, mcpSupport: false } : config);
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, config] of Object.entries(cats)) catRegistry.register(id, config);
+  });
   const stateDir = await mkdtemp(join(tmpdir(), 'clowder-acp-late-stop-'));
   const tracker = new InvocationTracker();
   let oldAuth;
@@ -41,17 +52,18 @@ async function exerciseLateExit(t, bridged, failedWrite) {
     if (args[1] === 'codex') oldAuth = auth;
     return auth;
   };
-  let client, child;
+  let child;
   let carrierStarts = 0;
   let signalChild;
   let childExit;
   const signals = [];
-  const poolKey = { projectPath: process.cwd(), providerProfile: 'late-stop' };
-  const pool = new AcpProcessPool(
-    { idleTtlMs: 1000 },
-    { supportsMultiplexing: false },
-    () =>
-      (client = new AcpClient({
+  const pool = createAcpStdioLeases({
+    lifetime: t.signal,
+    idleTtlMs: 1000,
+    maxProcesses: 1,
+    multiplex: false,
+    createClient: () =>
+      new AcpClient({
         command: process.execPath,
         args: [providerFixture, '--state-dir', stateDir],
         cwd: stateDir,
@@ -71,33 +83,41 @@ async function exerciseLateExit(t, bridged, failedWrite) {
           };
           return child;
         },
-      })),
-  );
+      }),
+  });
   t.after(async () => {
     try {
       if (child && child.exitCode === null && child.signalCode === null) signalChild();
       await childExit;
-      await pool.closeAll();
+      await pool.stop();
     } finally {
       await rm(stateDir, { recursive: true, force: true });
     }
   });
-  const native = new AcpAgentService({
-    catId: 'codex',
-    pool,
-    poolKey,
+  const native = createAcpStdioSessionProvider({
+    config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: false },
     projectRoot: process.cwd(),
-    providerName: 'fixture',
-    modelName: 'fixture',
+    model: '',
+    acpConfig: () => ({ command: process.execPath, startupArgs: [] }),
+    lifetime: t.signal,
+    leases: pool,
+    assertCurrent() {},
   });
+  const registry = new SessionImplementationRegistry();
+  const ref = { pluginId: 'local.acp-late-stop-fixture', contributionId: 'agent' };
+  registry.register(ref, () => native);
   const oldService = bridged
-    ? new AgentSessionBridgeService({
+    ? new RegisteredSessionAgentService({ catId: 'codex', ref, registry })
+    : new AgentSessionBridgeService({
         catId: 'codex',
-        provider: new AcpSessionProvider({ catId: 'codex', service: native }),
+        provider: native,
         passHostOptions: true,
-        resolveHostSession: () => ({ sessionId: 'old-host-session' }),
-      })
-    : native;
+        resolveHostSession: (options) => ({
+          sessionId: options.hostSessionId,
+          resumeNativeSessionId: options.sessionId,
+        }),
+      });
+  const sessionChainStore = new SessionChainStore();
   const starts = [];
   const errors = [];
   const emitted = [];
@@ -125,6 +145,7 @@ async function exerciseLateExit(t, bridged, failedWrite) {
           registry: f.registry,
           messageStore: f.messages,
           turnExecutionStore: f.turns,
+          sessionChainStore,
           ordinaryTaskHandoffs: f.handoffs,
           apiUrl: 'http://fixture.invalid',
           sessionManager: {
@@ -280,7 +301,7 @@ async function exerciseLateExit(t, bridged, failedWrite) {
   await processor.requestDrain(f.home.id);
   assert.equal(starts.length, 2);
 
-  const replacement = await pool.acquire(poolKey);
+  const replacement = await pool.acquire(undefined, t.signal);
   assert.notEqual(replacement.client.pid, child.pid);
   await replacement.release();
 }

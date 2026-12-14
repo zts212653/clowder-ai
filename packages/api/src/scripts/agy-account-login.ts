@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { assertAgyCredentialHome } from '../config/agy-account.js';
-import { isolatedOAuthEnv } from '../domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-env.js';
+import { isolatedOAuthEnv } from '../config/native-accounts/agy-login-environment.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
 
 /** Same OAuth environment as Native: preserve host proxies, remove alternate billing/auth. */

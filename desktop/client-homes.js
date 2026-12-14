@@ -9,6 +9,7 @@ const clientKeys = {
   kimi: 'KIMI_CODE_HOME',
   pi: 'PI_CODING_AGENT_DIR',
   gemini: 'GEMINI_CLI_HOME',
+  opencode: 'CAT_CAFE_OPENCODE_DATA_HOME',
   npmCache: 'npm_config_cache',
 };
 
@@ -55,6 +56,11 @@ function resolveExistingDirectory(directory) {
 
 function resolveDefaultClientHomes(env = process.env, homeDir = os.homedir()) {
   const profile = envOrPath(env, 'USERPROFILE', homeDir);
+  const openCodeDataHome = envOrPath(
+    env,
+    'CAT_CAFE_OPENCODE_DATA_HOME',
+    env.XDG_DATA_HOME ?? path.join(profile, '.local', 'share'),
+  );
   const candidates = {
     claude: envOrPath(env, 'CLAUDE_CONFIG_DIR', path.join(profile, '.claude')),
     codex: envOrPath(env, 'CODEX_HOME', path.join(profile, '.codex')),
@@ -62,6 +68,10 @@ function resolveDefaultClientHomes(env = process.env, homeDir = os.homedir()) {
     kimi: envOrPath(env, 'KIMI_CODE_HOME', path.join(profile, '.kimi-code')),
     pi: envOrPath(env, 'PI_CODING_AGENT_DIR', path.join(profile, '.pi', 'agent')),
     gemini: envOrPath(env, 'GEMINI_CLI_HOME', profile),
+    // The OpenCode-only binding must not redirect the platform's XDG data root.
+    ...(process.platform === 'win32' && resolveExistingDirectory(path.join(openCodeDataHome, 'opencode'))
+      ? { opencode: openCodeDataHome }
+      : {}),
     npmCache: envOrPath(env, 'npm_config_cache', path.join(env.LOCALAPPDATA || '', 'npm-cache')),
   };
   const resolved = {};

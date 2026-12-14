@@ -1,5 +1,5 @@
 import { FEATURE_DEMOS } from '@cat-cafe/shared';
-import type { CapabilityTipsUsageRow } from '../infrastructure/harness-eval/capability-tips/capability-tips-usage-adapter.js';
+import type { CapabilityTipsUsageRow } from './capability-tips-usage-adapter.js';
 
 const ratio = (numerator: number, denominator: number) => (denominator === 0 ? null : numerator / denominator);
 

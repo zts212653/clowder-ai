@@ -1,7 +1,5 @@
 import {
   type ActiveExecutionProjection,
-  type EvolutionProgramOriginV1,
-  evolutionProgramTitle,
   type GlobalArtifactDTO,
   projectFileContent,
   type ThreadArtifactDTO,
@@ -24,7 +22,6 @@ export {
 } from './artifact-object-key';
 
 import { resolveArtifactReviewTarget } from './artifact-review-surface';
-import { resolveEvolutionMediaTarget } from './evolution-media-surface';
 import { fileObjectIdentity, matchesFileObjectIdentity } from './file-object-identity';
 import { resolveMessagePublicationSource } from './message-publication-surface';
 import { createPublicationSurface, parsePublicationTarget, resolvePublicationTarget } from './publication-surface';
@@ -42,7 +39,6 @@ export const REAL_SURFACE_OWNERS = {
   browser: 'f120-browser-preview',
   changes: PULL_REQUEST_CHANGES_OWNER,
   contentEditor: 'f309-collaborative-content',
-  evolutionProgram: 'f311-capability-evolution-control',
   file: 'f063-workspace-file',
   files: 'f063-workspace-tree',
   productSchedule: 'f310-product-schedule-navigation',
@@ -80,12 +76,7 @@ export function isRealSurfaceOwnerAvailable(surface: WorkspaceSurfaceDescriptor)
   if (resolveCollectiveDocumentTarget(surface)) return true;
   if (surface.type === 'video-project') return resolveVideoProjectTarget(surface) !== null;
   if (surface.type === 'thread-replay') return resolveThreadReplayThreadId(surface) !== null;
-  if (
-    resolvePublicationTarget(surface) ||
-    resolveEvolutionMediaTarget(surface) ||
-    resolveMessagePublicationSource(surface)
-  )
-    return true;
+  if (resolvePublicationTarget(surface) || resolveMessagePublicationSource(surface)) return true;
   if (resolveArtifactReviewTarget(surface)) return true;
   return REAL_OWNER_IDS.has(surface.ownerStateRef.owner) || LEGACY_OWNER_IDS.has(surface.ownerStateRef.owner);
 }
@@ -216,40 +207,6 @@ export function createTerminalSurface(input: { worktreeId: string }): WorkspaceS
   };
 }
 
-export function createEvolutionProgramSurface(
-  programId: string,
-  displayName?: string,
-  origin?: EvolutionProgramOriginV1,
-): WorkspaceSurfaceDescriptor {
-  return {
-    id: `evolution-program:${programId}`,
-    type: 'evolution-program',
-    renderer: 'evolution-program',
-    title: evolutionProgramTitle({ programId, displayName }, origin),
-    context: '能力进化 · 项目判断与更改历史',
-    objectRef: { kind: 'evolution-program', id: programId },
-    ownerStateRef: { owner: REAL_SURFACE_OWNERS.evolutionProgram, key: programId },
-    resultTargetRef: { owner: REAL_SURFACE_OWNERS.evolutionProgram, key: programId },
-    capabilities: SURFACE_CAPABILITIES,
-  };
-}
-
-export function resolveEvolutionProgramId(surface: WorkspaceSurfaceDescriptor): string | null {
-  if (
-    surface.type !== 'evolution-program' ||
-    surface.renderer !== 'evolution-program' ||
-    surface.objectRef.kind !== 'evolution-program' ||
-    surface.ownerStateRef.owner !== REAL_SURFACE_OWNERS.evolutionProgram ||
-    surface.resultTargetRef?.owner !== REAL_SURFACE_OWNERS.evolutionProgram ||
-    surface.objectRef.id !== surface.ownerStateRef.key ||
-    surface.objectRef.id !== surface.resultTargetRef.key ||
-    !/^evolution-program:[0-9a-f]{32}$/.test(surface.objectRef.id)
-  ) {
-    return null;
-  }
-  return surface.objectRef.id;
-}
-
 function independentWorkTarget(artifact: ThreadArtifactDTO | GlobalArtifactDTO) {
   return artifact.work?.contentRef.startsWith('work:') ? parsePublicationTarget(artifact.work) : null;
 }
@@ -356,7 +313,7 @@ export function createWorkspaceDestinationSurface(
   threadId?: string,
   worktreeId?: string | null,
 ): WorkspaceSurfaceDescriptor | null {
-  if (destination.kind === 'action' || destination.kind === 'workspace') return null;
+  if (destination.kind === 'action') return null;
   if (destination.kind === 'mode' && destination.id === 'team') {
     return createTeamWorkspaceSurface({ threadId });
   }

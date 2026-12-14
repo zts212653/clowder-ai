@@ -3,9 +3,9 @@ import type { CatData } from '@/hooks/useCatData';
 import { useMemberModelCatalogs } from '@/lib/member-model-display';
 import { serializeCommandArgs } from '../../hub-cat-editor.acp';
 import { type HubCatEditorFormState, initialState, splitCommandArgs } from '../../hub-cat-editor.model';
+import { readAgentAccessDetection } from './agent-access-discovery';
 import { type DshInspection, dshSetupError, dshSetupRequest, type PreparedDshConnection } from './dsh-setup-client';
 import type { RuntimeChoice } from './member-runtime-draft';
-import { readMemberRuntimes } from './read-member-runtimes';
 
 /** Desktop intent is explicit; an installed Desktop must not adopt another DSH launcher. */
 export function usesDshDesktopSetup(
@@ -17,14 +17,14 @@ export function usesDshDesktopSetup(
     form.configurationSource === 'native_tool' &&
     !form.accountRef &&
     form.carrier === 'acp' &&
+    isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs)) &&
     (form.acpAgentProvider
       ? form.acpAgentProvider === 'plugin:official.agent-dsh/dsh'
-      : isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs)) &&
-        (/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(form.acpCommand.replaceAll('\\', '/')) ||
-          runtimes.some(
-            (runtime) => runtime.dshDesktop && !runtime.acp?.agentProvider && runtime.acp?.command === form.acpCommand,
-          ) ||
-          (!editing && form.acpCommand === 'dsh' && form.acpStartupArgs === '--profile acp')))
+      : /\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(form.acpCommand.replaceAll('\\', '/')) ||
+        runtimes.some(
+          (runtime) => runtime.dshDesktop && !runtime.acp?.agentProvider && runtime.acp?.command === form.acpCommand,
+        ) ||
+        (!editing && form.acpCommand === 'dsh' && form.acpStartupArgs === '--profile acp'))
   );
 }
 
@@ -48,7 +48,8 @@ export async function prepareNativeMember(
   return (async () => {
     const runtimeRevision = useMemberModelCatalogs.getState().runtimeRevision + 1;
     useMemberModelCatalogs.setState({ runtimeRevision });
-    const runtimes = await readMemberRuntimes();
+    const { readiness, candidates: runtimes } = await readAgentAccessDetection(false, !form.acpAgentProvider);
+    if (readiness.state !== 'ready') throw Error('dsh_setup_custom_startup');
     useMemberModelCatalogs.setState((state) =>
       state.runtimeConfirmedRevision <= runtimeRevision
         ? { runtimes, runtimeConfirmedRevision: runtimeRevision }

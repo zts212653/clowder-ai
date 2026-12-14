@@ -9,6 +9,8 @@ export interface ProfileItem {
   agy?: { storage: 'cli_file'; credentialHome: string };
   agyLoginStatus?: 'ready' | 'refreshable' | 'not_logged_in' | 'unreadable';
   agyLoginCommand?: string;
+  kimiManagedOAuth?: true;
+  kimiLoginCommand?: string;
   id: string;
   quota?: AccountQuotaObservation;
   claudeQuota?: ClaudeQuotaView;

@@ -6,8 +6,8 @@ import type { CollectiveArtifactConstraint, CollectiveArtifactRelayOperation } f
 import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { CollectiveMarkdownOwner } from '../src/domains/collaborative-content/collective-artifact/markdown-owner.js';
 import { WorkspaceContentReviewStore } from '../src/domains/collaborative-content/workspace-review/store.js';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 
 export const text = '# Guide\n\nA unique shared quote.\n';
 export const digest = `sha256:${createHash('sha256').update(text).digest('hex')}` as const;

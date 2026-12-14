@@ -5,21 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
 import {
   ExecutionAdmissionConflict,
   StaleServiceSourceConflict,
 } from '../../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
+import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 
 async function fixture(t, memberEnvironment) {
   const root = mkdtempSync(join(tmpdir(), 'acp-effective-configuration-'));
-  const pools = new Map();
-  const services = [];
   const profileId = 'effective-configuration';
   const input = {
     projectRoot: root,
-    bootstrapRoot: join(root, 'bootstrap'),
-    profileId,
     config: {
       ...catRegistry.getAllConfigs().codex,
       id: profileId,
@@ -29,28 +25,15 @@ async function fixture(t, memberEnvironment) {
       mcpSupport: false,
       ...(memberEnvironment ? { env: memberEnvironment } : {}),
     },
-    effectiveModel: 'fixture-model',
-    acpConfig: { command: process.execPath, startupArgs: [] },
-    poolRegistry: pools,
-    log: { info() {}, warn() {} },
+    model: 'fixture-model',
+    acpConfig: { command: process.execPath, startupArgs: [], bootstrapRoot: join(root, 'bootstrap') },
   };
-  t.after(async () => {
-    await Promise.allSettled(services.map((service) => service.disposeHostService()));
-    await Promise.allSettled([...pools.values()].map((pool) => pool.closeAll()));
-    rmSync(root, { recursive: true, force: true });
-  });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   return {
     input,
     root,
-    pools,
-    profileId,
     options: { workingDirectory: root, mcpSupport: false },
-    async create() {
-      const service = await createAcpServiceForConfig(input);
-      assert.ok(service);
-      services.push(service);
-      return service;
-    },
+    create: () => configuredAcpMemberForAdmission(t, input),
   };
 }
 
@@ -67,15 +50,11 @@ test('unrelated Host environment changes neither admission nor compatible ACP po
   const key = 'ROLE_CONFIGURATION_UNUSED';
   environment(t, key, 'first');
   const f = await fixture(t);
-  const service = await f.create();
-  await service.captureInvocationOptions(f.options);
-  const pool = f.pools.get(f.profileId);
+  const first = f.create();
+  await first.service.captureInvocationOptions(f.options);
   process.env[key] = 'second';
-  await service.captureInvocationOptions(f.options);
-  const next = await f.create();
-  await next.captureInvocationOptions(f.options);
-  assert.equal(f.pools.get(f.profileId), pool, 'an unrelated Host key must not retire a compatible pool');
-  assert.equal(pool.clientFactory().config.preparedEnv[key], 'first', 'the admitted spawn snapshot stays frozen');
+  assert.equal(first.matches(f.input), true);
+  await first.service.captureInvocationOptions(f.options);
 });
 
 test(
@@ -84,12 +63,10 @@ test(
   async (t) => {
     environment(t, 'ROLE_SHELL_STARTUP', '/tmp/provider-shell-before');
     const f = await fixture(t, { ZDOTDIR: '${ROLE_SHELL_STARTUP}' });
-    const service = await f.create();
-    const env = f.pools.get(f.profileId).clientFactory().config.preparedEnv;
-    assert.equal(env.CAT_CAFE_ORIGINAL_ZDOTDIR, '/tmp/provider-shell-before');
-    assert.notEqual(env.ZDOTDIR, env.CAT_CAFE_ORIGINAL_ZDOTDIR, 'the guard rewrites the public shell directory');
+    const first = f.create();
+    assert.equal(first.matches(f.input), true);
     process.env.ROLE_SHELL_STARTUP = '/tmp/provider-shell-after';
-    await assert.rejects(service.captureInvocationOptions(f.options), StaleServiceSourceConflict);
+    await assert.rejects(first.service.captureInvocationOptions(f.options), StaleServiceSourceConflict);
   },
 );
 
@@ -116,32 +93,20 @@ test('display-only account edits keep the pool; effective credentials refresh an
     configurationSource: 'managed_account',
     accountRef: 'fixture',
   });
-  f.input.effectiveModel = 'gpt-test';
-  const first = await f.create();
-  const pool = f.pools.get(f.profileId);
-  assert.equal(pool.clientFactory().config.preparedEnv.VENDOR_SECRET, 'synthetic-first');
+  f.input.model = 'gpt-test';
+  const first = f.create();
   account.displayName = 'after';
   saveAccount();
-  await first.captureInvocationOptions({ ...f.options, accountRef: 'fixture' });
-  await f.create();
-  assert.equal(f.pools.get(f.profileId), pool);
-  let retired = 0;
-  const retire = pool.retireWhenIdle.bind(pool);
-  pool.retireWhenIdle = () => {
-    retired++;
-    return retire();
-  };
+  await first.service.captureInvocationOptions({ ...f.options, accountRef: 'fixture' });
+  assert.equal(first.matches(f.input), true);
   saveKey('synthetic-second');
   await assert.rejects(
-    first.captureInvocationOptions({ ...f.options, accountRef: 'fixture' }),
-    StaleServiceSourceConflict,
+    first.service.captureInvocationOptions({ ...f.options, accountRef: 'fixture' }),
+    (error) => error instanceof StaleServiceSourceConflict && !/synthetic-(first|second)/.test(error.message),
   );
-  await f.create();
-  assert.notEqual(f.pools.get(f.profileId), pool);
-  assert.equal(retired, 1);
-  assert.equal(pool.clientFactory().config.preparedEnv.VENDOR_SECRET, 'synthetic-first');
-  assert.equal(f.pools.get(f.profileId).clientFactory().config.preparedEnv.VENDOR_SECRET, 'synthetic-second');
-  assert.ok(!f.pools.get(f.profileId).spawnSignature.includes('synthetic-second'));
+  assert.equal(first.matches(f.input), false);
+  await first.retire();
+  assert.equal(f.create().matches(f.input), true);
 });
 
 test('MCP whitelist changes are captured at the session boundary without replacing a compatible process', async (t) => {
@@ -163,11 +128,11 @@ test('MCP whitelist changes are captured at the session boundary without replaci
   );
   f.input.config.mcpSupport = true;
   f.input.acpConfig.mcpWhitelist = ['a'];
-  f.input.resolveCurrentAcpConfig = () => f.input.acpConfig;
-  const service = await f.create();
+  f.input.readCurrentAcpConfig = () => f.input.acpConfig;
+  const member = f.create();
+  const service = member.service;
   const options = { ...f.options, mcpSupport: true };
   const first = await service.captureInvocationOptions(options);
-  const pool = f.pools.get(f.profileId);
   f.input.acpConfig = { ...f.input.acpConfig, mcpWhitelist: ['b'] };
   const next = await service.captureInvocationOptions(options);
   assert.deepEqual(
@@ -202,32 +167,25 @@ test('MCP whitelist changes are captured at the session boundary without replaci
   const disabled = service.captureInvocationOptions({ ...options, mcpSupport: false });
   f.input.acpConfig = { ...f.input.acpConfig, mcpWhitelist: ['a'] };
   assert.deepEqual((await disabled).frozenAcpMcpServers, [], 'disabled MCP does not depend on a whitelist');
-  await f.create();
-  assert.equal(f.pools.get(f.profileId), pool);
+  assert.equal(member.matches(f.input), true);
 });
 
 test('a member environment reference is resolved, frozen and refreshed only when its effective value changes', async (t) => {
   const source = 'ROLE_CONFIGURATION_SOURCE';
   environment(t, source, 'first-value');
   const f = await fixture(t, { MEMBER_SERVICE_ENDPOINT: '${ROLE_CONFIGURATION_SOURCE}' });
-  const service = await f.create();
-  const firstPool = f.pools.get(f.profileId);
-  assert.equal(firstPool.clientFactory().config.preparedEnv.MEMBER_SERVICE_ENDPOINT, 'first-value');
-  await service.captureInvocationOptions(f.options);
+  const first = f.create();
+  assert.equal(first.matches(f.input), true);
+  await first.service.captureInvocationOptions(f.options);
   process.env[source] = 'second-value';
-  await assert.rejects(service.captureInvocationOptions(f.options), StaleServiceSourceConflict);
-  assert.equal(firstPool.clientFactory().config.preparedEnv.MEMBER_SERVICE_ENDPOINT, 'first-value');
-  const next = await f.create();
-  await next.captureInvocationOptions(f.options);
-  const nextPool = f.pools.get(f.profileId);
-  assert.notEqual(nextPool, firstPool);
-  assert.equal(nextPool.clientFactory().config.preparedEnv.MEMBER_SERVICE_ENDPOINT, 'second-value');
-  await f.create();
-  assert.equal(f.pools.get(f.profileId), nextPool, 'the same effective view must not rebuild again');
+  await assert.rejects(first.service.captureInvocationOptions(f.options), StaleServiceSourceConflict);
+  assert.equal(first.matches(f.input), false);
+  await first.retire();
+  const next = f.create();
+  await next.service.captureInvocationOptions(f.options);
+  assert.equal(next.matches(f.input), true, 'the same effective value retains the member');
   f.input.config.env = { Z_LAST: 'z', ...f.input.config.env, A_FIRST: 'a' };
-  await f.create();
-  const reorderedPool = f.pools.get(f.profileId);
+  const reordered = f.create();
   f.input.config.env = Object.fromEntries(Object.entries(f.input.config.env).reverse());
-  await f.create();
-  assert.equal(f.pools.get(f.profileId), reorderedPool, 'environment declaration order is not process identity');
+  assert.equal(reordered.matches(f.input), true, 'environment declaration order does not select a new process');
 });

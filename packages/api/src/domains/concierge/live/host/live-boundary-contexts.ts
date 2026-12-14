@@ -1,4 +1,4 @@
-import type { CodexAppServerJsonObject } from '../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../../utils/json-record.js';
 import type { StoredMessage } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { LivePageActionSelector } from '../../action/LivePageAction.js';
 import type { PageActionResult } from '../../action/PageActionLoop.js';
@@ -264,7 +264,7 @@ export class LiveBoundaryContexts {
     }
   }
 
-  observe(message: CodexAppServerJsonObject): number | undefined {
+  observe(message: JsonRecord): number | undefined {
     const params = message.params as Record<string, unknown> | undefined;
     const turn = params?.turn as Record<string, unknown> | undefined;
     this.ownerVoice.observeTurn(message.method, turn?.id);

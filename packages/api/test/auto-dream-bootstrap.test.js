@@ -6,7 +6,6 @@ import { afterEach, describe, test } from 'node:test';
 import Fastify from 'fastify';
 import { bootstrapAutoDream, resolvePresentLoopLeaseMs } from '../dist/domains/auto-dream/bootstrap-auto-dream.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { LibraryCatalog } from '../dist/domains/memory/LibraryCatalog.js';
 
 describe('F255 bootstrap wiring', () => {
   const tempRoots = [];
@@ -28,8 +27,6 @@ describe('F255 bootstrap wiring', () => {
     tempRoots.push(dataDir);
     const app = Fastify();
     app.decorateRequest('sessionUserId', undefined);
-    const catalog = new LibraryCatalog();
-    const collectionStores = new Map();
     const templates = new Map();
     const dynamicDefs = new Map();
     const threads = new Map();
@@ -39,8 +36,6 @@ describe('F255 bootstrap wiring', () => {
       app,
       dataDir,
       ownerUserId: 'owner-a',
-      catalog,
-      collectionStores,
       registry: { verify: async () => ({ ok: false, reason: 'unknown_invocation' }) },
       agentKeyRegistry: { verify: async () => ({ ok: false, reason: 'unknown_key' }) },
       templateRegistry: {
@@ -87,7 +82,6 @@ describe('F255 bootstrap wiring', () => {
     assert.equal(result.services.store.constructor.name, 'AutoDreamStore');
     assert.equal(result.proactiveRelationshipService.constructor.name, 'ProactiveRelationshipService');
     assert.deepEqual(result.startupProactiveReconciliation, { reconciled: 0, failed: 0 });
-    assert.equal(catalog.get('world:diary')?.ownerUserId, 'owner-a');
     assert.equal(templates.get('present-loop')?.defaultTrigger.type, 'interval');
     assert.equal(app.hasRoute({ method: 'GET', url: '/api/auto-dream/diaries' }), true);
     assert.equal(app.hasRoute({ method: 'GET', url: '/api/auto-dream/cats/:catId/life-settings' }), true);
@@ -95,7 +89,5 @@ describe('F255 bootstrap wiring', () => {
     assert.equal(app.hasRoute({ method: 'POST', url: '/api/callbacks/auto-dream/life-settings/preview' }), true);
 
     await app.close();
-    assert.equal(catalog.get('world:diary'), undefined);
-    assert.equal(collectionStores.has('world:diary'), false);
   });
 });

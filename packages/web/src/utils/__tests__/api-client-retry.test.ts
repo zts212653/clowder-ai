@@ -12,7 +12,6 @@ describe('apiFetch 401 retry', () => {
     globalThis.fetch = originalFetch;
     vi.unstubAllGlobals();
     window.localStorage.removeItem('cat-cafe:shell-language');
-    window.localStorage.removeItem('cat-cafe:shell-presentation');
   });
 
   async function loadApiModules() {
@@ -63,7 +62,6 @@ describe('apiFetch 401 retry', () => {
   });
 
   it('reports a lost mutation response in the current English shell language', async () => {
-    window.localStorage.setItem('cat-cafe:shell-presentation', 'v2');
     window.localStorage.setItem('cat-cafe:shell-language', 'en');
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL) => {
       if (String(url).includes('/api/session')) return new Response('{}', { status: 200 });

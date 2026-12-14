@@ -131,6 +131,18 @@ it.each([
   expect(transport.copy).toHaveBeenCalledWith(absolutePath);
 });
 
+const menuTrigger = () => host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
+const fileMenu = () => host.querySelector<HTMLElement>('[role="menu"]');
+const toggleFileMenu = () => act(async () => menuTrigger().click());
+async function openFileMenu() {
+  if (!fileMenu()) await toggleFileMenu();
+  return fileMenu()!;
+}
+const menuButton = (text: string) =>
+  [...(fileMenu()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((node) =>
+    node.textContent?.includes(text),
+  );
+
 it.each(['failure', 'success'])('keeps newer metadata when an older read finishes with %s', async (olderResult) => {
   let finishOlder!: (response: Response) => void;
   let failOlder!: (error: Error) => void;
@@ -142,17 +154,22 @@ it.each(['failure', 'success'])('keeps newer metadata when an older read finishe
       }),
   );
   transport.fetch.mockResolvedValueOnce(Response.json({ local: true, path: windowsPath, author: 'New snapshot' }));
-  await act(async () => root.render(<FileActions source={source} filename="report.md" appearance="classic" />));
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click());
+  await act(async () => root.render(<FileActions source={source} filename="report.md" />));
+  // Opening the menu starts the older read; closing and reopening it starts the newer one.
+  await toggleFileMenu();
+  await toggleFileMenu();
+  expect(fileMenu()).toBeNull();
+  await toggleFileMenu();
   expect(transport.fetch).toHaveBeenCalledTimes(2);
-  expect(host.querySelector('[role="menu"]')?.textContent).toContain('New snapshot');
+  const menu = fileMenu()!;
+  expect(menu.textContent).toContain('New snapshot');
   await act(async () => {
     if (olderResult === 'failure') failOlder(new Error('late failure'));
     else finishOlder(Response.json({ local: true, path: windowsPath, author: 'Old snapshot' }));
   });
   expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(host.querySelector('[role="menu"]')?.textContent).toContain('New snapshot');
-  const copy = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!;
+  expect(menu.textContent).toContain('New snapshot');
+  const copy = menuButton('Copy path')!;
   expect(copy.disabled).toBe(false);
   await act(async () => copy.click());
   expect(transport.copy).toHaveBeenCalledWith(windowsPath);
@@ -167,12 +184,19 @@ it('keeps the newer read failure when an older read later succeeds', async () =>
       }),
   );
   transport.fetch.mockRejectedValueOnce(new Error('current failure'));
-  await act(async () => root.render(<FileActions source={source} filename="report.md" appearance="classic" />));
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click());
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () => root.render(<FileActions source={source} filename="report.md" />));
+  await toggleFileMenu();
+  await toggleFileMenu();
+  await toggleFileMenu();
+  expect(transport.fetch).toHaveBeenCalledTimes(2);
+  const menu = fileMenu()!;
+  expect(menu.querySelector('[role="alert"]')).not.toBeNull();
   await act(async () => finishOlder(Response.json({ local: true, path: windowsPath })));
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
-  const copy = host.querySelector<HTMLButtonElement>('button')!;
+  expect(menu.querySelector('[role="alert"]')).not.toBeNull();
+  expect(menu.textContent).not.toContain(windowsPath);
+  const copy = [...menu.querySelectorAll<HTMLButtonElement>('button')].find((node) =>
+    /^Copy (path|link)$/.test(node.textContent ?? ''),
+  )!;
   expect(copy.disabled).toBe(true);
 });
 
@@ -191,16 +215,18 @@ it.each([
   );
   const nextPath = 'C:\\demo\\docs\\next.md';
   transport.fetch.mockResolvedValueOnce(Response.json({ local: true, path: nextPath }));
-  await act(async () => root.render(<FileActions source={source} filename="report.md" appearance="classic" />));
-  await act(async () =>
-    root.render(<FileActions source={{ ...source, path: 'docs/next.md' }} filename="next.md" appearance="classic" />),
-  );
+  await act(async () => root.render(<FileActions source={source} filename="report.md" />));
+  await toggleFileMenu();
+  await act(async () => root.render(<FileActions source={{ ...source, path: 'docs/next.md' }} filename="next.md" />));
+  expect(fileMenu()).toBeNull();
+  await toggleFileMenu();
+  expect(transport.fetch).toHaveBeenCalledTimes(2);
   await act(async () => {
     if (result === 'failure') failOlder(new Error('old file unavailable'));
     else finishOlder(Response.json({ local: true, path: windowsPath }));
   });
   expect(host.querySelector('[role="alert"]')).toBeNull();
-  const copy = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!;
+  const copy = menuButton('Copy path')!;
   expect(copy.disabled).toBe(false);
   await act(async () => copy.click());
   expect(transport.copy).toHaveBeenCalledWith(nextPath);
@@ -220,49 +246,38 @@ it('stops loading after a metadata failure and retries in the same shared menu',
   expect(host.querySelector('[role="menu"]')).toBe(menu);
   expect(menu.querySelector('[role="alert"]')).toBeNull();
   expect(menu.textContent).toContain(windowsPath);
-  expect(menu.textContent).toContain('Copy path');
-});
-
-it('shows a persistent metadata error and retries directly in the classic file toolbar', async () => {
-  transport.fetch.mockRejectedValueOnce(new Error('offline'));
-  await act(async () => root.render(<FileActions source={source} filename="report.md" appearance="classic" />));
-  expect(host.querySelector('[role="menu"]')).toBeNull();
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read file information');
-  const retry = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!;
-  expect(retry).toBeDefined();
-  await act(async () => retry.click());
-  expect(transport.fetch).toHaveBeenCalledTimes(2);
-  expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(host.querySelector('[role="menu"]')).toBeNull();
-  const copy = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!;
+  const copy = [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Copy path')!;
   expect(copy.disabled).toBe(false);
   await act(async () => copy.click());
   expect(transport.copy).toHaveBeenCalledWith(windowsPath);
 });
 
 it('uses the file owner to choose an app after a default association disappears, without launching automatically', async () => {
-  transport.fetch.mockResolvedValueOnce(
-    Response.json({
-      local: true,
-      path: windowsPath,
-      canOpen: true,
-      canOpenWith: true,
-      canReveal: true,
-      defaultApplication: 'Editor',
-    }),
-  );
+  const file = { local: true, path: windowsPath, canOpen: true, canOpenWith: true, canReveal: true };
+  transport.fetch.mockResolvedValueOnce(Response.json({ ...file, defaultApplication: 'Editor' }));
   transport.fetch.mockResolvedValueOnce(Response.json({ error: 'default_application_unavailable' }, { status: 422 }));
+  // Reopening the menu reads the file again; the owner now reports that Windows has no association.
+  transport.fetch.mockResolvedValueOnce(
+    Response.json({ ...file, defaultApplication: null, noDefaultApplication: true }),
+  );
   transport.fetch.mockResolvedValueOnce(Response.json({ ok: true }));
-  await act(async () => root.render(<FileActions source={source} filename="report.md" appearance="classic" />));
-  const button = (text: string) =>
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent?.includes(text));
+  const launches = () => transport.fetch.mock.calls.filter(([url]) => String(url).includes('/actions/open'));
+  await act(async () => root.render(<FileActions source={source} filename="report.md" />));
+  await openFileMenu();
   expect(transport.fetch).toHaveBeenCalledTimes(1);
-  await act(async () => button('Open with default application')!.click());
+  await act(async () => menuButton('Open with default application')!.click());
   expect(transport.fetch).toHaveBeenCalledTimes(2);
+  expect(launches().map(([url]) => url)).toEqual([
+    '/api/workspace/file/actions/open?worktreeId=tree&path=docs%2Freport.md',
+  ]);
   expect(host.textContent).toContain('Windows has no default application for this file');
-  await act(async () => button('Choose an application')!.click());
-  expect(transport.fetch.mock.calls[2][0]).toBe(
+  const menu = await openFileMenu();
+  expect(transport.fetch).toHaveBeenCalledTimes(3);
+  expect(launches()).toHaveLength(1);
+  expect(menu.querySelector('[role="status"]')?.textContent).toBe('Windows has no default application for this file.');
+  expect(menuButton('Open with default application')).toBeUndefined();
+  await act(async () => menuButton('Choose an application')!.click());
+  expect(transport.fetch.mock.calls[3][0]).toBe(
     '/api/workspace/file/actions/open-with?worktreeId=tree&path=docs%2Freport.md',
   );
 });
@@ -280,32 +295,38 @@ it.each([
     const shell = new Promise<Response>((resolve) => {
       finish = resolve;
     });
+    // The first chooser waits on Windows; any later one returns at once.
+    const shells = [shell];
     const nativeFetch = vi.fn((url: string) =>
-      url.includes('/api/session') ? Promise.resolve(Response.json({})) : shell,
+      url.includes('/api/session')
+        ? Promise.resolve(Response.json({}))
+        : (shells.shift() ?? Promise.resolve(Response.json({ ok: true }))),
     );
     vi.stubGlobal('fetch', nativeFetch);
     transport.fetch.mockImplementation((url, init, options) =>
       init?.method === 'POST' ? apiFetch(url, init, options) : Promise.resolve(Response.json(info)),
     );
-    const button = () =>
-      [...host.querySelectorAll<HTMLButtonElement>('button')].find(
-        (node) => node.textContent === 'Choose an application…',
-      )!;
-    await act(async () => root.render(<FileActions source={source} filename="report.md" appearance="classic" />));
+    const launches = () => nativeFetch.mock.calls.filter(([url]) => url.includes('/actions/open-with?'));
+    const chooser = () => menuButton('Choose an application…')!;
+    await act(async () => root.render(<FileActions source={source} filename="report.md" />));
 
-    await act(async () => button().click());
-    expect(button().disabled).toBe(true);
+    await openFileMenu();
+    await act(async () => chooser().click());
+    // Starting the chooser closes the menu; reopening it while Windows waits must not start another.
+    expect(fileMenu()).toBeNull();
+    await openFileMenu();
+    expect.soft(chooser().disabled).toBe(true);
     await act(async () => {
-      button().click();
+      chooser().click();
       await vi.advanceTimersByTimeAsync(40_834);
     });
-    expect(nativeFetch.mock.calls.filter(([url]) => url.includes('/actions/open-with?'))).toHaveLength(1);
-    expect(button().disabled).toBe(true);
+    expect(launches()).toHaveLength(1);
+    expect.soft(chooser().disabled).toBe(true);
     expect(host.textContent).not.toContain('Action failed.');
 
     if (result === 'switch') {
       const other = { ...source, path: 'docs/other.md' };
-      await act(async () => root.render(<FileActions source={other} filename="other.md" appearance="classic" />));
+      await act(async () => root.render(<FileActions source={other} filename="other.md" />));
     }
     await act(async () =>
       finish(
@@ -314,8 +335,13 @@ it.each([
           : Response.json({ error: 'file_action_failed' }, { status: 422 }),
       ),
     );
-    expect(button().disabled).toBe(false);
     expect(host.textContent?.includes('Action failed.')).toBe(result === 'fail');
+    // Once Windows answers, the chooser can start again for the file now selected.
+    await openFileMenu();
+    expect(chooser().disabled).toBe(false);
+    await act(async () => chooser().click());
+    expect(launches()).toHaveLength(2);
+    expect(launches()[1][0]).toContain(`path=docs%2F${result === 'switch' ? 'other' : 'report'}.md`);
   } finally {
     vi.useRealTimers();
   }

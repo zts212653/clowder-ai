@@ -7,7 +7,7 @@ import {
 } from '@cat-cafe/shared';
 import { messageFrom } from '../../cats/services/stores/message-from.js';
 import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import { WorkspaceContentSourceError } from '../../workspace/workspace-content-source.js';
 import type { WorkspaceWritebackService } from '../../workspace/writeback/service.js';
 import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';

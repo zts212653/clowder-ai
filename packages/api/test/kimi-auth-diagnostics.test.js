@@ -60,3 +60,39 @@ test('actual child stderr produces the classified public diagnostics used by Kim
   assert.match(error.cliDiagnostics?.publicSummary ?? '', /认证失败/);
   assert.equal(isTransientCliExitCode1(formatCliExitError('Kimi CLI', error)), false);
 });
+
+test('Kimi reload conflict writes only its fixed diagnostic even with verbose stderr', async (t) => {
+  const previous = process.env.LOG_CLI_STDERR;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LOG_CLI_STDERR;
+    else process.env.LOG_CLI_STDERR = previous;
+  });
+  process.env.LOG_CLI_STDERR = '1';
+  const nativeSessionId = 'session_00000000-0000-4000-8000-000000000000';
+  const run = async (reportedId) => {
+    const stderr = `error: failed to run prompt: session "${reportedId}" was updated by another client; reload it before continuing`;
+    const logs = [];
+    const reports = [];
+    const stream = spawnCli({
+      command: process.execPath,
+      args: ['-e', `console.error(${JSON.stringify(stderr)});process.exitCode=1;`],
+      diagnosticLogger: { error: (payload, message) => logs.push({ payload, message }) },
+      kimiResumeDiagnostic: { nativeSessionId, report: (code) => reports.push(code) },
+    });
+    await Array.fromAsync(stream);
+    return { logs, reports };
+  };
+  const matched = await run(nativeSessionId);
+  assert.deepEqual(matched.reports, ['kimi_session_updated']);
+  const exit = matched.logs.find(({ message }) => message === 'CLI abnormal exit');
+  assert.equal(exit?.payload.reasonCode, 'kimi_session_updated');
+  assert.equal(
+    matched.logs.some(({ payload }) => 'stderr' in payload),
+    false,
+  );
+
+  const other = await run('session_11111111-1111-4111-8111-111111111111');
+  assert.deepEqual(other.reports, []);
+  const verbose = other.logs.find(({ message }) => message === 'CLI stderr (LOG_CLI_STDERR=1)');
+  assert.match(verbose?.payload.stderr ?? '', /reload it/);
+});

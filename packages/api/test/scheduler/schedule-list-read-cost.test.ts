@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
 import { RunLedger } from '../../src/infrastructure/scheduler/RunLedger.js';
 import { SCHEDULE_LIST_FILTER } from '../../src/infrastructure/scheduler/schedule-list-schema.js';
@@ -13,10 +12,11 @@ import { TaskRunnerV2 } from '../../src/infrastructure/scheduler/TaskRunnerV2.js
 import { scheduleRoutes } from '../../src/routes/schedule.js';
 import { isVisibleDynamicTaskDef } from '../../src/routes/schedule-route-support.js';
 import { countHydratedRows, definition, template } from '../helpers/dynamic-task-read-cost-fixture.js';
+import { migrateSchedulerFixture, rejectSchemaCommit } from '../helpers/scheduler-migration-fixture.js';
 
 test('schedule polling decodes and queries only live definitions while history stays durable', async (t) => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const store = new DynamicTaskStore(db);
   db.transaction(() => {
     for (let i = 0; i < 1000; i++) {
@@ -94,8 +94,8 @@ test('schedule index migration is atomic, survives reopen, and preserves history
     db.close();
     rmSync(root, { recursive: true, force: true });
   });
-  applyMigrations(db);
-  db.exec('DROP INDEX idx_dynamic_schedule_list; DELETE FROM schema_version WHERE version >= 75');
+  migrateSchedulerFixture(db);
+  db.exec('DROP INDEX idx_dynamic_schedule_list; PRAGMA user_version = 0');
   const store = new DynamicTaskStore(db);
   store.insert({
     ...definition('hold-ball-retired', false, 'reminder'),
@@ -104,18 +104,16 @@ test('schedule index migration is atomic, survives reopen, and preserves history
   });
   store.insert(definition('paused', false));
   const before = db.prepare('SELECT * FROM dynamic_task_defs ORDER BY id').all();
-  db.exec(
-    "CREATE TRIGGER fail_v75 BEFORE INSERT ON schema_version WHEN NEW.version = 75 BEGIN SELECT RAISE(ABORT, 'injected failure'); END",
-  );
-  assert.throws(() => applyMigrations(db), /injected failure/);
+  const restoreSchemaCommit = rejectSchemaCommit(db, 'injected failure');
+  assert.throws(() => migrateSchedulerFixture(db), /injected failure/);
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='idx_dynamic_schedule_list'").get(), undefined);
-  assert.equal(db.prepare('SELECT version FROM schema_version WHERE version=75').get(), undefined);
+  assert.equal(db.pragma('user_version', { simple: true }), 0);
   assert.deepEqual(db.prepare('SELECT * FROM dynamic_task_defs ORDER BY id').all(), before);
-  db.exec('DROP TRIGGER fail_v75');
+  restoreSchemaCommit();
   db.close();
   db = new Database(path);
-  applyMigrations(db);
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
+  migrateSchedulerFixture(db);
   const reopened = new DynamicTaskStore(db);
   assert.deepEqual(
     reopened.getScheduleTasks().map((row) => row.id),
@@ -128,7 +126,7 @@ test('schedule index migration is atomic, survives reopen, and preserves history
 test('indexed visibility agrees with canonical hold identity and lifecycle validation', (t) => {
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const store = new DynamicTaskStore(db);
   for (const [id, template, creator, lifecycle] of [
     ['hold-ball-active', 'reminder', 'hold-ball:c', { mode: 'timer', status: 'active', createdBy: 'c' }],
@@ -159,7 +157,7 @@ test('indexed visibility agrees with canonical hold identity and lifecycle valid
 
 test('a stale registered terminal hold cannot reappear or be manually triggered', async (t) => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const store = new DynamicTaskStore(db);
   const def = {
     ...definition('hold-ball-stale', true, 'reminder'),

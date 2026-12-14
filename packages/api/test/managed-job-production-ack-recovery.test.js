@@ -10,8 +10,8 @@ import {
   updateManagedJobRecovery,
 } from '../dist/domains/managed-job/managed-job-recovery-ledger.js';
 import { applyManagedJobRecoveryOutcome } from '../dist/domains/managed-job/managed-job-recovery-state.js';
-import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { isolateManagedJobData } from './helpers/isolated-managed-job-data.js';
 
 isolateManagedJobData();
@@ -44,7 +44,7 @@ test('a consumed wait repairs its lost producer acknowledgment without another a
   });
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const tasks = new DynamicTaskStore(db);
   tasks.insert({
     id: job.originTaskId,
@@ -119,7 +119,7 @@ test('a parked producer remains on the original job without a second Message and
   const messages = new MessageStore();
   const db = new Database(':memory:');
   t.after(() => db.close());
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const tasks = new DynamicTaskStore(db);
   tasks.insert({
     id: job.originTaskId,

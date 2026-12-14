@@ -18,7 +18,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { formatRecallMeta } from '@cat-cafe/shared';
-import Database from 'better-sqlite3';
 import { FakeRedis } from './helpers/fake-redis.js';
 
 function createMockService(catId, messages) {
@@ -212,7 +211,7 @@ for (const [name, moduleName, exportName] of [
   it(`${name} records finalized recall input and explicit failure on the original call`, async () => {
     const { [exportName]: route } = await import(`../dist/domains/cats/services/agents/routing/${moduleName}.js`);
     const { createAcpSessionState, transformAcpEvent } = await import(
-      '../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'
+      '../dist/domains/cats/services/agents/session-contract/acp-event-projection.js'
     );
     const state = createAcpSessionState();
     const messages = [
@@ -272,11 +271,12 @@ for (const [name, moduleName, exportName, bridged] of [
     it(`${name} persists late ACP input independently of the result (${terminal})`, async () => {
       const { [exportName]: route } = await import(`../dist/domains/cats/services/agents/routing/${moduleName}.js`);
       const { createAcpSessionState, transformAcpEvent } = await import(
-        '../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'
+        '../dist/domains/cats/services/agents/session-contract/acp-event-projection.js'
       );
       const { ToolEventLog } = await import('../dist/domains/cats/services/tool-usage/ToolEventLog.js');
-      const { SCHEMA_V1, applyMigrations } = await import('../dist/domains/memory/schema.js');
-      const { triggerRecallCorrelation } = await import('../dist/domains/memory/recall-correlation-hook.js');
+      const { projectInvocationToolObservations } = await import(
+        '../dist/domains/cats/services/tool-usage/invocation-tool-observations.js'
+      );
       const state = createAcpSessionState();
       const observations = [
         { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'cat_cafe_search_evidence', status: 'pending' },
@@ -364,18 +364,15 @@ for (const [name, moduleName, exportName, bridged] of [
         false,
       );
 
-      const db = new Database(':memory:');
-      try {
-        db.exec(SCHEMA_V1);
-        db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (1, ?)').run(new Date().toISOString());
-        applyMigrations(db);
-        await triggerRecallCorrelation(db, events, 'inner-inv-1', 'opus');
-        assert.deepEqual(db.prepare('SELECT query, result_status, result_count FROM recall_events').all(), [
-          { query: 'known late query', result_status: terminal, result_count: null },
-        ]);
-      } finally {
-        db.close();
-      }
+      const delivered = projectInvocationToolObservations(
+        { threadId: 'thread1', invocationId: 'inner-inv-1', catId: 'opus' },
+        events,
+      );
+      assert.equal(delivered.length, 1);
+      assert.equal(delivered[0].input.query, 'known late query');
+      assert.equal(delivered[0].input.mode, 'lexical');
+      assert.equal(delivered[0].result.status, terminal === 'result_unmerged' ? undefined : terminal);
+      assert.equal(delivered[0].result.count, undefined);
     });
   }
 }

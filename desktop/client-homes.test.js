@@ -16,6 +16,7 @@ test('client reuse is opt-in and never inherits the host platform data environme
       dsh: 'DSH_HOME',
       kimi: 'KIMI_CODE_HOME',
       pi: 'PI_CODING_AGENT_DIR',
+      opencode: 'CAT_CAFE_OPENCODE_DATA_HOME',
       npmCache: 'npm_config_cache',
     };
     const config = Object.fromEntries(Object.keys(names).map((key) => [key, path.join(root, key)]));
@@ -121,3 +122,32 @@ test('default Pi binding reads settings and authentication from the agent direct
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'ordinary Windows launches use the existing OpenCode XDG root only for that client',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'client-homes-opencode-'));
+    try {
+      const defaultData = path.join(root, '.local', 'share');
+      const override = path.join(root, 'xdg');
+      fs.mkdirSync(path.join(defaultData, 'opencode'), { recursive: true });
+      fs.mkdirSync(override);
+      assert.equal(
+        resolveDefaultClientHomes({ USERPROFILE: root }, root).CAT_CAFE_OPENCODE_DATA_HOME,
+        fs.realpathSync.native(defaultData),
+      );
+      assert.equal(
+        resolveDefaultClientHomes({ USERPROFILE: root, XDG_DATA_HOME: override }, root).CAT_CAFE_OPENCODE_DATA_HOME,
+        undefined,
+      );
+      fs.mkdirSync(path.join(override, 'opencode'));
+      const resolved = resolveDefaultClientHomes({ USERPROFILE: root, XDG_DATA_HOME: override }, root);
+      assert.equal(resolved.CAT_CAFE_OPENCODE_DATA_HOME, fs.realpathSync.native(override));
+      assert.equal(resolved.XDG_DATA_HOME, undefined);
+      assert.equal(resolved.HOME, undefined);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

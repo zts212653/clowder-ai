@@ -109,7 +109,7 @@ export async function callRealPartner(journey, cat) {
       body: JSON.stringify({ title: `端到端验收 ${cat.displayName}` }),
     });
     result.threadId = thread.id;
-    await page.goto(new URL(`/thread/${thread.id}?shell=v2&lang=zh`, web).href);
+    await page.goto(new URL(`/thread/${thread.id}?lang=zh`, web).href);
     const input = page.locator('textarea').first();
     await input.waitFor();
     await input.fill(`${cat.mentionPatterns[0]} 请只回复 ${marker}，不要调用任何工具。`);
@@ -197,7 +197,7 @@ export async function verifyRetainedHistory(journey, previous) {
     for (const id of call.historyMessageIds) assert.ok(ids.has(id), `Persisted message missing: ${id}`);
     const reply = messages.find((message) => message.id === call.replyMessageId);
     assert.ok(JSON.stringify(reply.content).includes(call.marker));
-    await journey.page.goto(new URL(`/thread/${call.threadId}?shell=v2&lang=zh`, journey.web).href);
+    await journey.page.goto(new URL(`/thread/${call.threadId}?lang=zh`, journey.web).href);
     await waitForRenderedReply(journey.page, call.replyMessageId, call.marker);
   }
   await journey.log('retained-roles-and-message-ids-verified', {
