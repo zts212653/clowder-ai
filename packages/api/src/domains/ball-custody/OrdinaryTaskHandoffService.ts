@@ -7,6 +7,7 @@ import {
   sameTaskExecution,
   type TaskMutationActor,
 } from '../cats/services/stores/ports/OrdinaryTaskMutation.js';
+import type { IProposalStore } from '../cats/services/stores/ports/ProposalStore.js';
 import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
 import { isOrdinaryImplementTask } from '../cats/services/stores/ports/TaskStoreContract.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
@@ -16,6 +17,7 @@ import { ProposalKeys } from '../cats/services/stores/redis-keys/proposals/propo
 import { ThreadKeys } from '../cats/services/stores/redis-keys/thread-keys.js';
 import type { TaskApprovedDelegateProvider } from './action-subject-delegate-contract.js';
 import { adoptOrdinaryTaskTenant } from './adopt-ordinary-task-tenant.js';
+import { matchesApprovedTaskIdentity } from './approved-development-proposal.js';
 import type { LegacyTaskExecutionResolver } from './LegacyTaskExecution.js';
 import { assertTaskHandoffSource, authorizeTaskHandoff, currentTaskDelegates } from './OrdinaryTaskHandoffAuthority.js';
 import {
@@ -34,6 +36,7 @@ export interface OrdinaryTaskHandoffDeps {
   tasks: ITaskStore;
   messages: Pick<IMessageStore, 'getById' | 'updateExtra'>;
   threads: Pick<IThreadStore, 'get'>;
+  proposals?: Pick<IProposalStore, 'get'>;
   delegates?: TaskApprovedDelegateProvider;
   turns: Pick<ITurnExecutionStore, 'get'> &
     Partial<Pick<ITurnExecutionStore, 'recordProviderTeardown' | 'transitionTerminal'>>;
@@ -557,18 +560,46 @@ export class OrdinaryTaskHandoffService {
   async finish(taskId: string, invocationId: string): Promise<void> {
     const task = await this.deps.tasks.get(taskId);
     if (task?.executionRef?.invocationId !== invocationId) return;
-    if (await this.releaseStoppedExecution(task)) await this.deps.onExecutionReleased?.(task.threadId);
+    await this.finishTask(task);
+  }
+
+  private async finishTask(task: TaskItem): Promise<void> {
+    const wake = this.deps.onExecutionReleased;
+    if (!(await this.releaseStoppedExecution(task)) || !wake) return;
+    await wake(task.threadId);
+    // Even an inherited handoff anchor must still be a current delegate of this Task.
+    const delegates = await currentTaskDelegates(task, this.deps.delegates);
+    const children = new Set(delegates.map((delegate) => delegate.threadId));
+    children.delete(task.threadId);
+    await Promise.all(
+      Array.from(children, async (threadId) => {
+        const child = await this.deps.threads.get(threadId);
+        if (child && !child.deletedAt && child.createdBy === task.userId) await wake(threadId);
+      }),
+    );
   }
 
   async finishInvocation(actor: TaskMutationActor): Promise<void> {
-    const tasks = await this.deps.tasks.listByThread(actor.threadId);
-    for (const task of tasks) {
-      if (
-        isOrdinaryImplementTask(task) &&
-        task.userId === actor.userId &&
-        task.executionRef?.invocationId === actor.invocationId
-      )
-        await this.finish(task.id, actor.invocationId);
+    const matches = (task: TaskItem) =>
+      isOrdinaryImplementTask(task) &&
+      task.userId === actor.userId &&
+      task.executionRef?.invocationId === actor.invocationId &&
+      task.executionRef.catId === actor.catId &&
+      task.executionRef.threadId === actor.threadId;
+    for (const task of await this.deps.tasks.listByThread(actor.threadId)) {
+      if (matches(task)) await this.finishTask(task);
+    }
+
+    // A delegated writer runs in the proposal's child, but its Task stays indexed at home.
+    if (!this.deps.proposals) return;
+    const child = await this.deps.threads.get(actor.threadId);
+    if (!child?.createdFromProposalId || child.createdBy !== actor.userId) return;
+    const proposal = await this.deps.proposals.get(child.createdFromProposalId);
+    if (!proposal?.subjectTaskId || proposal.createdThreadId !== actor.threadId || proposal.createdBy !== actor.userId)
+      return;
+    const task = await this.deps.tasks.get(proposal.subjectTaskId);
+    if (task && task.threadId !== actor.threadId && matches(task) && matchesApprovedTaskIdentity(proposal, task)) {
+      await this.finishTask(task);
     }
   }
 }

@@ -2427,6 +2427,7 @@ async function initializeApi(
     tasks: taskStore,
     messages: messageStore,
     threads: threadStore,
+    proposals: proposalStore,
     turns: turnExecutionStore,
     delegates: taskApprovedDelegateProvider,
     tracker: invocationTracker,
@@ -2455,7 +2456,9 @@ async function initializeApi(
       return result.complete && (result.signaled > 0 || result.stopped);
     },
     onExecutionReleased: (threadId) => {
-      queueProcessor.requestDrain(threadId);
+      void queueProcessor
+        .requestDrain(threadId)
+        .catch((err) => app.log.error({ err, threadId }, 'Task release drain failed'));
     },
   });
   const { createRootMemberSessions } = await import('./domains/plugin/member-sessions/root.js');
