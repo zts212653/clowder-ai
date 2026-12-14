@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 
 const { resolvePersistentStateRoot } = await import('../dist/utils/state-root.js');
+const { resolveAccountProjectRoot } = await import('../dist/routes/accounts-project-root.js');
 const { projectSetupRoute } = await import('../dist/routes/projects-setup.js');
 const { mountRulesRoutes } = await import('../dist/routes/mount-rules.js');
 const { skillsWriteRoutes } = await import('../dist/routes/skills-write.js');
@@ -22,11 +23,13 @@ test('a clean packaged install resolves its state root explicitly and registers 
     CAT_CAFE_STATE_ROOT: process.env.CAT_CAFE_STATE_ROOT,
     CAT_CAFE_CONFIG_ROOT: process.env.CAT_CAFE_CONFIG_ROOT,
     CAT_CAFE_WORKSPACE_ROOT: process.env.CAT_CAFE_WORKSPACE_ROOT,
+    CAT_TEMPLATE_PATH: process.env.CAT_TEMPLATE_PATH,
   };
   process.chdir(project);
   process.env.CAT_CAFE_RUNTIME_ROOT = runtime;
   process.env.CAT_CAFE_STATE_ROOT = project;
   delete process.env.CAT_CAFE_CONFIG_ROOT;
+  delete process.env.CAT_TEMPLATE_PATH;
   process.env.CAT_CAFE_WORKSPACE_ROOT = join(root, 'workspace');
   t.after(async () => {
     process.chdir(previousCwd);
@@ -37,6 +40,7 @@ test('a clean packaged install resolves its state root explicitly and registers 
     await rm(root, { recursive: true, force: true });
   });
   assert.equal(await resolvePersistentStateRoot(), project);
+  assert.equal(await resolveAccountProjectRoot(), project);
   const app = Fastify();
   try {
     // The packaged desktop used to crash in app.register() for every route that

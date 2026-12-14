@@ -21,6 +21,7 @@ import { checkGlobal, checkProject } from '../skills/drift-detector.js';
 import { syncDrift } from '../skills/drift-resolver.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { pathsEqual } from '../utils/project-path.js';
 import { resolveSessionUserId, resolveUserId } from '../utils/request-identity.js';
 import { resolveCatCafeSkillsSource } from '../utils/skill-source.js';
@@ -64,7 +65,7 @@ export function fillDefaultMountPaths(policy: ProjectSkillMountPolicy, mountRule
 }
 
 async function resolveTargetProjectRoot(projectPath?: string, defaultRoot = STARTUP_REPO_ROOT): Promise<string | null> {
-  if (!projectPath) return redirectRuntimeProjectPath(defaultRoot);
+  if (!projectPath) return resolvePersistentStateRoot(defaultRoot);
   return resolvePersistentProjectPath(projectPath);
 }
 
@@ -317,8 +318,7 @@ export async function computeSkillDrift(projectPath?: string, options?: string |
   const driftOptions = normalizeComputeSkillDriftOptions(options);
   const skillsSource = driftOptions.skillsSource ?? (await resolveCatCafeSkillsSource());
   const configuredGlobalRoot = driftOptions.mainProjectRoot ?? dirname(skillsSource);
-  const globalProjectRoot = await redirectRuntimeProjectPath(configuredGlobalRoot);
-  if (!globalProjectRoot) return null;
+  const globalProjectRoot = (await redirectRuntimeProjectPath(configuredGlobalRoot)) ?? configuredGlobalRoot;
   const projectRoot = await resolveTargetProjectRoot(projectPath, globalProjectRoot);
   if (!projectRoot) return null;
   const isGlobalScope = !projectPath || pathsEqual(projectRoot, globalProjectRoot);
