@@ -21,26 +21,30 @@ function build(id: string) {
   };
 }
 
+// The shape of one detection answer as the VM sees it. partialFailures is
+// optional because a complete scan never carries them.
+type Detection = {
+  readiness: { state: string; action?: string };
+  detectedRuntimes: ReturnType<typeof build>['runtime'][];
+  roleSlots: ReturnType<typeof build>['slot'][];
+  partialFailures?: string[];
+};
+
 function openBuilder() {
   const roles = ['a', 'b', 'c'].map(build);
-  const partial = {
+  const partial: Detection = {
     readiness: { state: 'starting', action: 'retry' },
     detectedRuntimes: roles.map(({ runtime }) => runtime),
     roleSlots: roles.map(({ slot }) => slot),
     // member-actions.ts maps partial failures to ids before the VM sees them.
     partialFailures: ['slow'],
   };
-  const complete = {
-    readiness: { state: 'ready' },
-    detectedRuntimes: roles.map(({ runtime }) => runtime),
-    roleSlots: roles.map(({ slot }) => slot),
-  };
   const action = vi.fn(async (name: string, args: { value: string }) => {
     if (name === 'nativeDetect') return action.detection;
     if (name !== 'qsRuntimeModels') throw Error(name);
     const { slot } = JSON.parse(args.value);
     return { slot, capabilities: action.models() };
-  }) as ReturnType<typeof vi.fn> & { detection: typeof partial | typeof complete; models: ReturnType<typeof vi.fn> };
+  }) as ReturnType<typeof vi.fn> & { detection: Detection; models: ReturnType<typeof vi.fn> };
   action.detection = partial;
   action.models = vi.fn((): Catalog => ({ defaultModel: 'current', defaultModelLabel: 'current' }));
   const paint = vi.fn();
