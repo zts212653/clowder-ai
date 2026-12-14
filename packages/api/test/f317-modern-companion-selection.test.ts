@@ -10,7 +10,10 @@ import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompani
 import type { LiveCompanionCallOptions } from '../src/domains/concierge/live/live-call-options.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeLiveRoutes } from '../src/routes/concierge-live.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 import { createIsolatedTemplateRoot } from './helpers/isolated-template-root.js';
 
 async function fixture(t: TestContext) {
@@ -38,6 +41,7 @@ async function fixture(t: TestContext) {
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute, { ownerUserId: owner });
   await app.register(conciergeLiveRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ownerUserId: owner,
     companionSettings: companion.read,
     sessions,

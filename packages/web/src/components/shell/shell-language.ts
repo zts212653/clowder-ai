@@ -3,13 +3,11 @@
 /**
  * F322 AC-B6–B8 — the one language preference of the new shell (v2): 中文 or English.
  *
- * Same shape and same reasons as `shell-presentation.ts`, its sibling: a browser-local preference (like the theme, the pinned
- * sections and the presentation switch), read through `useSyncExternalStore`, never a store that gates data, permissions or
- * routing. Choosing a language only changes which words a v2 surface reads from its dictionary (`shell-copy/`); it does not
+ * A browser-local preference (like the theme and the pinned sections), read through `useSyncExternalStore`, never a store that
+ * gates data, permissions or routing. Choosing a language only changes which words a v2 surface reads from its dictionary (`shell-copy/`); it does not
  * remount anything, so a draft, a reading position, a selection and a running execution all stay where they were.
  *
  * - Persisted with no expiry (user state defaults to durable): the stored value is the bare language, nothing that can lapse.
- * - Classic never reads it. The classic shell is unchanged by this round (operator 087), so no classic surface imports this file.
  * - The speech-recognition `language` of the audio services is a different thing and is not this one.
  * - There is no control for it yet: the switch is not designed, so none is built here. Whoever draws it calls
  *   `writeShellLanguage`; until then a language is chosen by setting `localStorage['cat-cafe:shell-language']`.

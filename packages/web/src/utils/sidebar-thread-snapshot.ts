@@ -65,7 +65,10 @@ apiSessionIdentity.subscribe(() => {
     const chat = useChatStore.getState();
     chat.setThreads([], { persist: false });
     chat.setLoadingThreads(true);
-  } else if (previous.active) useSidebarProjectionStore.getState().setRefreshing(false);
+  } else {
+    if (previous.active) useSidebarProjectionStore.getState().setRefreshing(false);
+    if (previous.expandingEarlier) useSidebarProjectionStore.setState({ loadingEarlier: false });
+  }
   if (owner) confirmedOwner = owner;
 });
 
@@ -107,11 +110,13 @@ async function applySidebarResponse(
   const payload = (await response.json()) as {
     threads?: SidebarThread[];
     hasOlderThreads?: boolean;
+    olderThreadCount?: number;
     detailsDeferred?: boolean;
   } | null;
   if (read !== readScope) return null;
   if (!Array.isArray(payload?.threads)) return false;
   const hasOlderThreads = scope === 'startup' && payload.hasOlderThreads === true;
+  const olderThreadCount = Number.isSafeInteger(payload.olderThreadCount) ? payload.olderThreadCount : undefined;
   const threads = payload.threads;
   if (generation == null) return false;
   if (payload.detailsDeferred) {
@@ -120,12 +125,15 @@ async function applySidebarResponse(
     if (current.hasCanonicalSnapshot) return true;
     if (!current.hasDirectorySnapshot) {
       hydrateLegacyThreadStore(threads, true);
-      useSidebarProjectionStore.setState({ hasDirectorySnapshot: true, hasOlderThreads });
+      useSidebarProjectionStore.setState({ hasDirectorySnapshot: true, hasOlderThreads, olderThreadCount });
     }
     return 'directory';
   }
   const rows = parseSidebarSnapshotRows(threads);
-  const applied = useSidebarProjectionStore.getState().applySidebarSnapshot(rows, generation, { hasOlderThreads });
+  const applied = useSidebarProjectionStore.getState().applySidebarSnapshot(rows, generation, {
+    hasOlderThreads,
+    ...(olderThreadCount === undefined ? {} : { olderThreadCount }),
+  });
   if (!applied) {
     // A peer consuming the same cloned physical response may have committed
     // this exact generation first. That caller still observed canonical truth.
@@ -207,7 +215,10 @@ async function runSidebarRefresh(
   const read = readScope;
   const attempt = ++read.latest;
   read.active += 1;
-  if (includeEarlier) read.expandingEarlier += 1;
+  if (includeEarlier) {
+    read.expandingEarlier += 1;
+    useSidebarProjectionStore.setState({ loadingEarlier: true });
+  }
   useSidebarProjectionStore.getState().setRefreshing(true);
   try {
     let path = getSidebarReadPath(read);
@@ -231,7 +242,10 @@ async function runSidebarRefresh(
   } finally {
     read.active -= 1;
     if (includeEarlier) read.expandingEarlier -= 1;
-    if (read === readScope && read.active === 0) useSidebarProjectionStore.getState().setRefreshing(false);
+    if (read === readScope) {
+      if (includeEarlier && read.expandingEarlier === 0) useSidebarProjectionStore.setState({ loadingEarlier: false });
+      if (read.active === 0) useSidebarProjectionStore.getState().setRefreshing(false);
+    }
   }
 }
 

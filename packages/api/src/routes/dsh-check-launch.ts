@@ -1,19 +1,11 @@
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve, win32 } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 import { DSH_DESKTOP_RUNTIME } from './dsh-desktop-runtime.js';
 import type { DshSetupLaunch } from './dsh-setup-launch.js';
-
-export const DSH_CHECK_GUARD = String.raw`
-export const inject = ['tools'];
-export function apply(ctx) {
-  ctx.tools.guard(() => 'clowder_connection_check_tools_disabled');
-  ctx.provide('clowderConnectionCheckReady', true);
-}
-`;
 
 // Only the managed Desktop composition is checked. This is not an arbitrary
 // user-plugin sandbox: those launches retain their existing manual behavior.
@@ -46,27 +38,28 @@ const patchSchema = z.array(
 );
 
 /** Executable overlays admitted for the audited Desktop ACP startup only. */
-export function verifyDshDesktopStartupPatch(path: string, nativeScope: string, home: string) {
+export function verifyDshDesktopStartupPatch(
+  path: string,
+  nativeScope: string,
+  home: string,
+  expectedRoute?: { provider: string; model: string },
+) {
   if (!isAbsolute(path)) return false;
   const text = readFileSync(path, 'utf8');
   if (text.length > 64 * 1024) return false;
   const rows: unknown = parse(text);
   if (!Array.isArray(rows) || stringify(rows) !== text) return false;
-  const last = rows.at(-1);
-  const guard = z
-    .object({ insert: z.tuple([z.object({ id: z.literal('clowder-check-guard'), name: z.string() }).strict()]) })
-    .strict()
-    .safeParse(last);
-  if (guard.success) {
-    const script = fileURLToPath(guard.data.insert[0].name);
-    if (resolve(script) !== resolve(home, '..', 'guard.mjs') || readFileSync(script, 'utf8') !== DSH_CHECK_GUARD)
-      return false;
-  }
-  const managed = patchSchema.safeParse(guard.success ? rows.slice(0, -1) : rows);
+  const managed = patchSchema.safeParse(rows);
   if (!managed.success) return false;
   const bridges = managed.data.flatMap((row) => ('insert' in row ? row.insert : []));
-  const acp = managed.data.filter((row) => 'id' in row && row.id === 'acp');
-  if (bridges.length !== 1 || acp.length !== 1 || /__jsExpr/.test(text)) return false;
+  const acp = managed.data.flatMap((row) => ('id' in row && row.id === 'acp' ? [row] : []));
+  const [route] = acp;
+  if (bridges.length !== 1 || !route || acp.length !== 1 || /__jsExpr/.test(text)) return false;
+  if (
+    expectedRoute &&
+    (route.config?.provider !== expectedRoute.provider || route.config.model !== expectedRoute.model)
+  )
+    return false;
   const bridge = bridges[0]!;
   const source = z
     .object({ nativeScope: z.string(), nativeHome: z.string(), nativeCwd: z.string(), credentialPath: z.string() })
@@ -123,26 +116,13 @@ export function createDshCheckLaunch(binding: ReturnType<typeof readDshCheckBind
   const cwd = join(directory, 'workspace');
   mkdirSync(home);
   mkdirSync(cwd);
-  const guardPath = join(directory, 'guard.mjs');
-  writeFileSync(guardPath, DSH_CHECK_GUARD, { mode: 0o600 });
   const path = join(directory, 'check.patch.yml');
-  writeFileSync(
-    path,
-    stringify([
-      ...patch.map((row) =>
-        'id' in row && row.id === 'acp'
-          ? { ...row, inject: [...new Set([...(row.inject ?? []), 'clowderConnectionCheckReady'])] }
-          : row,
-      ),
-      { insert: [{ id: 'clowder-check-guard', name: pathToFileURL(guardPath).href }] },
-    ]),
-    { mode: 0o600 },
-  );
+  writeFileSync(path, stringify(patch), { mode: 0o600, flag: 'wx' });
   const args = launch.args.map((value, index) => (index === patchIndex + 1 ? path : value));
   return {
     directory,
     launch: { ...launch, args, cwd, env: { ...launch.env, DSH_HOME: home } },
-    // directory is the exact absolute mkdtemp result owned by this check.
-    close: () => rmSync(directory, { recursive: true, force: true }),
+    // Windows can retain a file handle briefly after the disposable child exits.
+    close: () => rmSync(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }),
   };
 }

@@ -55,13 +55,15 @@ export interface SidebarProjectionState {
   hasCanonicalSnapshot: boolean;
   hasDirectorySnapshot: boolean;
   hasOlderThreads: boolean;
+  olderThreadCount?: number;
+  loadingEarlier: boolean;
   pendingThreadCommands: Readonly<Record<string, PendingSidebarCommand>>;
   refreshing: boolean;
   readFailed: boolean;
   applySidebarSnapshot: (
     snapshot: readonly SidebarSnapshotRow[],
     requestGeneration: number,
-    options?: { source?: 'server' | 'cache'; hasOlderThreads?: boolean },
+    options?: { source?: 'server' | 'cache'; hasOlderThreads?: boolean; olderThreadCount?: number },
   ) => boolean;
   beginSidebarCommand: <F extends SidebarCommandField>(
     threadId: string,
@@ -83,6 +85,8 @@ const emptyProjection = {
   hasCanonicalSnapshot: false,
   hasDirectorySnapshot: false,
   hasOlderThreads: false,
+  olderThreadCount: 0,
+  loadingEarlier: false,
   pendingThreadCommands: {},
   refreshing: false,
   readFailed: false,
@@ -165,6 +169,7 @@ export const useSidebarProjectionStore = create<SidebarProjectionState>((set, ge
     set({
       rows,
       hasOlderThreads,
+      olderThreadCount: hasOlderThreads ? options.olderThreadCount : 0,
       ...(source === 'server' ? { appliedGeneration: requestGeneration, hasCanonicalSnapshot: true } : undefined),
       pendingThreadCommands:
         source === 'server' ? retireObservedCommands(rows, state.pendingThreadCommands) : state.pendingThreadCommands,

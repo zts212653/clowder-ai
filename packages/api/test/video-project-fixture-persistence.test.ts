@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { videoProjectDocumentSchema } from '@cat-cafe/shared';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { VideoProjectService } from '../src/domains/video-studio/project/service.js';
 import { projectHumanFixture as principal } from './helpers/video-project-fixture.js';
 

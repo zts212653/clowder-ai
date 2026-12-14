@@ -2,13 +2,13 @@ import type { FastifyReply } from 'fastify';
 import { ZodError } from 'zod';
 import { ArtifactReviewError } from '../domains/collaborative-content/artifact-review/errors.js';
 import { WorkspaceContentReviewError } from '../domains/collaborative-content/workspace-review/errors.js';
-import { MediaOwnerError } from '../domains/video-studio/content-owner/media-errors.js';
-import { MessagePublicationChoiceRequired } from '../domains/video-studio/content-owner/message-publication-landing.js';
+import { MediaOwnerError } from '../domains/content-owner/media-errors.js';
+import { MessagePublicationChoiceRequired } from '../domains/content-owner/message-publication-landing.js';
 import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
-} from '../domains/video-studio/content-owner/service.js';
+} from '../domains/content-owner/service.js';
 
 export function replyArtifactReviewError(reply: FastifyReply, error: unknown) {
   if (error instanceof MessagePublicationChoiceRequired)

@@ -42,3 +42,19 @@ export function assertNativeAuthHookContract(settings) {
     if (expected === 'deny') assert.match(output.permissionDecisionReason, /native_auth_mutation/);
   }
 }
+
+/** Stage only the real Host effect guard for direct CLI/SDK protocol probes. */
+export function claudeSecretHookFixture() {
+  const quote = (value) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  const hook = {
+    matcher: 'Bash',
+    hooks: [
+      {
+        type: 'command',
+        command: quote(process.execPath) + ' ' + quote(secretRuntimeScript('secret-native-hook.mjs')),
+        timeout: 8,
+      },
+    ],
+  };
+  return JSON.stringify({ hooks: { PreToolUse: [hook], PostToolUse: [hook] }, disableAllHooks: false });
+}

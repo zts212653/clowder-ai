@@ -26,7 +26,7 @@ function makeThread(overrides = {}) {
 
 function makeFakeStore(initialThread) {
   const current = initialThread ? { ...initialThread } : null;
-  const calls = { updateTitle: [], updateProjectPath: [], updateLabels: [], markThreadDirty: [] };
+  const calls = { updateTitle: [], updateProjectPath: [], updateLabels: [], observeThreadIndex: [] };
   const threadStore = {
     get: async (id) => (current && id === current.id ? { ...current } : null),
     updateTitle: async (id, title) => {
@@ -41,15 +41,16 @@ function makeFakeStore(initialThread) {
       calls.updateLabels.push({ id, labels });
       if (current && id === current.id) current.labels = labels;
     },
+    updateBacklogItem: async (id, backlogItemId) => {
+      if (current && id === current.id) current.backlogItemId = backlogItemId;
+    },
     list: async () => (current ? [current] : []),
     listByProject: async () => (current ? [current] : []),
   };
-  const indexBuilder = {
-    markThreadDirty: (id) => {
-      calls.markThreadDirty.push(id);
-    },
+  const observeThreadIndex = async (input) => {
+    calls.observeThreadIndex.push({ input, projectPath: current.projectPath, title: current.title });
   };
-  return { threadStore, indexBuilder, calls, getCurrent: () => current };
+  return { threadStore, observeThreadIndex, calls, getCurrent: () => current };
 }
 
 describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => {
@@ -114,13 +115,13 @@ describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => 
       threadStore: fake.threadStore,
       messageStore: { getByThread: async () => [], getByThreadBefore: async () => [] },
       taskStore: { listByThread: async () => [] },
-      indexBuilder: fake.indexBuilder,
+      observeThreadIndex: fake.observeThreadIndex,
       ...extraOpts,
     });
     return fake;
   }
 
-  it('rebinds projectPath to an existing allowed directory and marks evidence index dirty', async () => {
+  it('observes the owner and the new workspace after rebinding to an allowed directory', async () => {
     const { targetDir } = setupTempDirs();
     const fake = await buildApp(makeThread());
 
@@ -135,7 +136,65 @@ describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => 
     const body = res.json();
     assert.equal(body.projectPath, realpathSync(targetDir));
     assert.deepEqual(fake.calls.updateProjectPath, [{ id: 'T1', projectPath: realpathSync(targetDir) }]);
-    assert.deepEqual(fake.calls.markThreadDirty, ['T1']);
+    assert.deepEqual(fake.calls.observeThreadIndex, [
+      { input: { threadId: 'T1', userId: 'alice' }, projectPath: realpathSync(targetDir), title: 'Initial Title' },
+    ]);
+  });
+
+  for (const detachFeature of [false, true]) {
+    it(`observes a combined title and directory PATCH once (detach feature: ${detachFeature})`, async () => {
+      const { targetDir } = setupTempDirs();
+      const fake = await buildApp(makeThread({ backlogItemId: 'feature-1' }));
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/threads/T1',
+        headers: AUTH_OWNER,
+        payload: { title: 'Moved', projectPath: targetDir, ...(detachFeature ? { backlogItemId: null } : {}) },
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(res.json().backlogItemId, detachFeature ? null : 'feature-1');
+      assert.deepEqual(fake.calls.observeThreadIndex, [
+        {
+          input: { threadId: 'T1', userId: 'alice', ...(detachFeature ? { immediate: true } : {}) },
+          projectPath: realpathSync(targetDir),
+          title: 'Moved',
+        },
+      ]);
+    });
+  }
+
+  it('keeps a successful rebind when the optional index observer fails', async () => {
+    const { targetDir } = setupTempDirs();
+    let observations = 0;
+    const fake = await buildApp(makeThread(), {
+      observeThreadIndex: async () => {
+        observations++;
+        throw new Error('fixture index unavailable');
+      },
+    });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/threads/T1',
+      headers: AUTH_OWNER,
+      payload: { projectPath: targetDir },
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(observations, 1);
+    assert.equal(fake.getCurrent().projectPath, realpathSync(targetDir));
+  });
+
+  it('does not grant workspace rebinding to an implicit default user', async () => {
+    const { targetDir } = setupTempDirs();
+    const fake = await buildApp(makeThread({ createdBy: 'default-user' }));
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/threads/T1',
+      payload: { title: 'Should Not Apply', projectPath: targetDir },
+    });
+    assert.equal(res.statusCode, 404);
+    assert.deepEqual(fake.calls.updateTitle, []);
+    assert.deepEqual(fake.calls.updateProjectPath, []);
+    assert.deepEqual(fake.calls.observeThreadIndex, []);
   });
 
   it('allows resetting an orphaned projectPath back to default', async () => {
@@ -203,7 +262,7 @@ describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => 
     assert.equal(fake.calls.updateTitle.length, 0);
     assert.equal(fake.calls.updateProjectPath.length, 0);
     assert.equal(fake.calls.updateLabels.length, 0);
-    assert.equal(fake.calls.markThreadDirty.length, 0);
+    assert.equal(fake.calls.observeThreadIndex.length, 0);
     assert.equal(fake.getCurrent().projectPath, '/removed/worktree/path');
   });
 

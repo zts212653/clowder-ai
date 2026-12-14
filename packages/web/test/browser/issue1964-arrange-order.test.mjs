@@ -84,7 +84,6 @@ test(
         page.on('pageerror', (error) => errors.push(error.message));
         await page.addInitScript(
           ({ dark, language }) => {
-            localStorage.setItem('cat-cafe:shell-presentation', 'v2');
             localStorage.setItem('cat-cafe:shell-language', language);
             localStorage.setItem('cat-cafe:sidebar:active-tab', 'recent');
             localStorage.setItem('theme', dark ? 'dark' : 'light');

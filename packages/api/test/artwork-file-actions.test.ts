@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { MediaOwnerError } from '../src/domains/video-studio/content-owner/media-errors.js';
-import type { PublishedMediaService } from '../src/domains/video-studio/content-owner/published-media-service.js';
+import { MediaOwnerError } from '../src/domains/content-owner/media-errors.js';
+import type { PublishedMediaService } from '../src/domains/content-owner/published-media-service.js';
 import { registerPublishedContentRoutes } from '../src/routes/published-content-routes.js';
 
 for (const mime of ['image/png', 'image/jpeg', 'video/mp4']) {

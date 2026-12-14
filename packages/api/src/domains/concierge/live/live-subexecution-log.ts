@@ -1,6 +1,4 @@
 import type { CatId, ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
-import type { CodexSubexecutionEvent } from '../../cats/services/agents/providers/CodexSubexecutionIdentity.js';
-import { transformCodexEvent } from '../../cats/services/agents/providers/codex-event-transform.js';
 import type {
   AppendMessageInput,
   IMessageStore,
@@ -57,23 +55,22 @@ export class LiveSubexecutionLog {
     this.sources.set(turnId, sources);
   }
 
-  observe(event: CodexSubexecutionEvent): Promise<void> {
+  observe(event: ProviderSubexecutionSemanticEvent): Promise<void> {
     const operation = this.queue.then(() => this.record(event));
     this.queue = operation.catch(() => {});
     return operation;
   }
 
-  private async record(event: CodexSubexecutionEvent): Promise<void> {
+  private async record(semantic: ProviderSubexecutionSemanticEvent): Promise<void> {
     if (
       !this.available() ||
-      event.root_execution_id !== this.deps.rootThread() ||
-      event.subexecution_id === event.root_execution_id ||
-      !this.rootTurns.has(event.root_turn_id)
+      semantic.rootExecutionId !== this.deps.rootThread() ||
+      semantic.subexecutionId === semantic.rootExecutionId ||
+      !this.rootTurns.has(semantic.rootTurnId) ||
+      this.seen.has(semantic.id) ||
+      this.seen.size >= 4096
     )
       return;
-    const message = transformCodexEvent(event, this.deps.scope.catId);
-    const semantic = message && !Array.isArray(message) ? message.semanticEvent : undefined;
-    if (semantic?.kind !== 'subexecution' || this.seen.has(semantic.id) || this.seen.size >= 4096) return;
     const child = this.admit(semantic);
     if (!child) return;
     if (!(await this.deps.verify()) || !this.available()) return;

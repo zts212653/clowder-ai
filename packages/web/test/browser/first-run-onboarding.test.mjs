@@ -99,6 +99,8 @@ function mockApi(route, runtimes, writes, catalog) {
     assert.equal(body.socketId, 'onboarding-fixture');
     return route.fulfill({ json: { clientToken: body.clientId, expiresAt: Date.now() + 60000 } });
   }
+  if (url.pathname === '/api/agent-access/v1/detect')
+    return route.fulfill({ json: { readiness: { state: 'ready' }, candidates: runtimes } });
   if (request.method() === 'POST') writes.push({ path: url.pathname, body: request.postDataJSON() });
   if (url.pathname === '/api/session') return route.fulfill({ json: { userId: 'onboarding-test' } });
   if (url.pathname === '/api/concierge/config') return route.fulfill({ json: { config: { enabled: false } } });
@@ -119,7 +121,6 @@ function mockApi(route, runtimes, writes, catalog) {
         recent24h: { totalFailures: 0, byReason: {}, byTool: {}, byCat: {} },
       },
     });
-  if (url.pathname === '/api/cats/native-runtimes') return route.fulfill({ json: { runtimes } });
   if (url.pathname === '/api/cats/runtime-models')
     return route.fulfill({
       json: catalog ?? {

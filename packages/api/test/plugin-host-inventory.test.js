@@ -7,6 +7,7 @@ import {
   MemoryPluginInventoryStore,
   PLUGIN_CONTRACT_PACKAGE_VERSION,
   PLUGIN_CONTRACT_VERSION,
+  PLUGIN_MANIFEST_CONTRACT_MAX_VERSION,
   PLUGIN_MANIFEST_CONTRACT_RANGE,
 } from '../dist/domains/plugin/host-inventory/index.js';
 
@@ -62,18 +63,18 @@ describe('K-2A contract-native inventory', () => {
   it('pins the consumed contract candidate archive and preserves older manifest compatibility', () => {
     assert.equal(
       packageJson.dependencies['@clowder-ai/plugin-contract'],
-      'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz',
+      'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz',
     );
     const archive = readFileSync(
-      new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz', import.meta.url),
+      new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz', import.meta.url),
     );
     assert.equal(
       createHash('sha256').update(archive).digest('hex'),
-      '4ace68c7a9f61594edf1ec1e08f8270f19356f8722eeb168584dde1b6d3589ff',
+      '0b723af7aecf5c46c6525eb6232d0e3ffa64fa67f74c9e676f0ad657a2f6c0fa',
     );
-    assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.2');
+    assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.13');
     assert.equal(PLUGIN_CONTRACT_VERSION, '0.1.0');
-    assert.equal(PLUGIN_MANIFEST_CONTRACT_RANGE, `>=0.1.0-beta.13 <=${PLUGIN_CONTRACT_PACKAGE_VERSION}`);
+    assert.equal(PLUGIN_MANIFEST_CONTRACT_RANGE, `>=0.1.0-beta.13 <=${PLUGIN_MANIFEST_CONTRACT_MAX_VERSION}`);
   });
 
   it('rejects a traversal entrypoint before admitting any package or instance', async () => {
@@ -117,7 +118,8 @@ describe('K-2A contract-native inventory', () => {
       '0.1.0-beta.21',
       '0.1.0-beta.22',
       '0.1.0-beta.24',
-      PLUGIN_CONTRACT_PACKAGE_VERSION,
+      '0.4.0-candidate.2',
+      PLUGIN_MANIFEST_CONTRACT_MAX_VERSION,
     ]) {
       const { store, controlPlane } = harness();
       const packageManifest = manifest({ contractVersion });
@@ -169,7 +171,7 @@ describe('K-2A contract-native inventory', () => {
   });
 
   it('rejects declarations below the compatibility floor or above the implemented contract without writes', async () => {
-    for (const contractVersion of ['0.0.99', '0.1.0-beta.12', '0.4.0-candidate.3', '0.4.0', '1.0.0']) {
+    for (const contractVersion of ['0.0.99', '0.1.0-beta.12', '0.4.0-candidate.4', '0.4.0', '1.0.0']) {
       const { store, controlPlane } = harness();
       const before = await store.snapshot();
       await assert.rejects(controlPlane.installPackage(candidate({ manifest: manifest({ contractVersion }) })), {
@@ -189,7 +191,7 @@ describe('K-2A contract-native inventory', () => {
   it('rejects a newer contract without admitting any inventory', async () => {
     const { store, controlPlane } = harness();
     await assert.rejects(
-      controlPlane.installPackage(candidate({ manifest: manifest({ contractVersion: '0.4.0-candidate.3' }) })),
+      controlPlane.installPackage(candidate({ manifest: manifest({ contractVersion: '0.4.0-candidate.4' }) })),
       {
         code: 'CONTRACT_VERSION_MISMATCH',
       },

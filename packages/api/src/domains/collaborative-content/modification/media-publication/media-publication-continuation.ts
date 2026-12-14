@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { basename, extname } from 'node:path';
 import { type ContentModificationRecord, createCatId } from '@cat-cafe/shared';
-import { CODEX_IMAGE_MIME_BY_EXTENSION } from '../../../cats/services/agents/providers/codex-image-scanner.js';
+import { IMAGE_MIME_BY_EXTENSION } from '../../../../utils/image-storage.js';
 import type { PublishedGeneratedImage } from '../../../cats/services/agents/providers/generated-image-publication.js';
 import { publishGeneratedImage } from '../../../cats/services/agents/providers/generated-image-publication.js';
 import { collectAllThreadMessages } from '../../../cats/services/agents/routing/thread-artifacts-aggregator.js';
@@ -45,7 +45,7 @@ export class MediaPublicationContinuation {
       if (existing.state === 'pending') await dispatcher.drain();
       return;
     }
-    const mimeType = CODEX_IMAGE_MIME_BY_EXTENSION[extname(output.sourcePath).toLowerCase()];
+    const mimeType = IMAGE_MIME_BY_EXTENSION[extname(output.sourcePath).toLowerCase()];
     if (!mimeType) return;
     const image = await publishGeneratedImage({
       sourcePath: output.sourcePath,

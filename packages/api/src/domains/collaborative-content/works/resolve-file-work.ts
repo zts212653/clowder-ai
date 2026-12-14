@@ -1,6 +1,6 @@
 import type { WorkWorkspaceSource } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
 import type { WorkSourcePort } from './service.js';
 import type { WorkAuthorizationInput, WorkPrincipal, WorkReadResult } from './types.js';
 import { workCardArtifact } from './work-card-artifact.js';

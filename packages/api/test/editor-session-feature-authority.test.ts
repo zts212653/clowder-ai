@@ -9,7 +9,7 @@ import { EditorSessionService } from '../src/domains/collaborative-content/edito
 import { EditorSessionStore } from '../src/domains/collaborative-content/editor-session-store.js';
 import { CollaborativePatchService } from '../src/domains/collaborative-content/patch-service.js';
 import { OfficeProviderBindingStore } from '../src/domains/collaborative-content/provider-binding-store.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { registerCollaborativeContentRoutes } from '../src/routes/collaborative-content-routes.js';
 
 test('lease rotation rejects the old bearer and allows authenticated recovery only for the unchanged document', async (t) => {

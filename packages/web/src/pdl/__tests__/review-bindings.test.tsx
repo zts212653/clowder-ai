@@ -874,6 +874,7 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
     PATH_STORES: {},
     STATE_ROOTS: {},
     ROUTE_ANCHOR: {},
+    NAV_RESET: [],
     PDL_GUARDS: {},
     PDL_DATA: {},
     PDL_LIVE: {},

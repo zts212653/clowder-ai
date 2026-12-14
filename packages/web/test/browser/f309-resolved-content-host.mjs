@@ -42,23 +42,15 @@ try {
     markdownOnly: process.argv.includes('--markdown-only'),
   });
   browser = await chromium.launch({ headless: true });
-  const rows = seed.samples.flatMap((sample) => {
-    const entries =
-      sample.id === 'md'
-        ? ['chat-file', 'chat-raw', 'human', 'works', 'home']
-        : sample.id === 'docx'
-          ? ['chat-file', 'chat-raw', 'human']
-          : sample.id === 'binary'
-            ? ['chat-file', 'chat-raw']
-            : ['chat-file', 'human'];
-    return entries.map((entry) => ({
-      sample,
-      entry,
-      appearance: ['png', 'mp4'].includes(sample.id) ? 'classic' : 'v2',
-    }));
-  });
-  for (const { sample, entry, appearance } of rows) {
-    const id = `${sample.id}-${entry}-${appearance}`;
+  // The seeded PNG/MP4 samples only verified the retired classic Lightbox actions.
+  const entriesBySample = {
+    md: ['chat-file', 'chat-raw', 'human', 'works', 'home'],
+    docx: ['chat-file', 'chat-raw', 'human'],
+    binary: ['chat-file', 'chat-raw'],
+  };
+  const rows = seed.samples.flatMap((sample) => (entriesBySample[sample.id] ?? []).map((entry) => ({ sample, entry })));
+  for (const { sample, entry } of rows) {
+    const id = `${sample.id}-${entry}`;
     const report = {
       id,
       status: 'running',
@@ -83,10 +75,9 @@ try {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    await page.addInitScript((style) => {
-      localStorage.setItem('cat-cafe:shell-presentation', style);
+    await page.addInitScript(() => {
       localStorage.setItem('cat-cafe:shell-language', 'zh-CN');
-    }, appearance);
+    });
     page.on('pageerror', (error) => report.errors.push(error.message));
     page.on('response', (response) => {
       const url = new URL(response.url());
@@ -129,14 +120,12 @@ try {
           message(entry === 'chat-file' ? sample.agentMessageId : sample.rawMessageId).getByTestId('file-block-cover'),
         );
       } else if (entry === 'human') {
-        if (sample.humanBlockType === 'image') await message(sample.humanMessageId).locator('img').first().click();
-        else
-          await select(
-            message(sample.humanMessageId)
-              .getByTestId('workspace-home-artifact-card')
-              .filter({ hasText: sample.name })
-              .first(),
-          );
+        await select(
+          message(sample.humanMessageId)
+            .getByTestId('workspace-home-artifact-card')
+            .filter({ hasText: sample.name })
+            .first(),
+        );
       } else {
         if (entry === 'works') {
           await page.getByTestId('header-works').click();
@@ -154,12 +143,9 @@ try {
         report.selectedRawMessageId = sample.rawMessageId;
         await select(card);
       }
-      const media = ['png', 'mp4'].includes(sample.id);
-      const surface = media
-        ? page.getByRole('dialog').last()
-        : page.locator('[data-testid="workspace-file-viewer"]:visible');
+      const surface = page.locator('[data-testid="workspace-file-viewer"]:visible');
       await surface.waitFor({ timeout: 30000 });
-      if (!media) assert.equal(await surface.count(), 1);
+      assert.equal(await surface.count(), 1);
       if (sample.id === 'md') {
         const paragraph = (await readFile(sample.absolute, 'utf8'))
           .trim()
@@ -199,19 +185,6 @@ try {
       const download = await downloading;
       report.download = { name: download.suggestedFilename(), sha256: digest(await readFile(await download.path())) };
       assert.equal(report.download.sha256, sample.sha256);
-      if (media) {
-        const element = surface.locator(sample.id === 'png' ? 'img' : 'video').first();
-        await element.click({ button: 'right' });
-        await menu.getByRole('menuitem', { name: '复制路径', exact: true }).waitFor();
-        report.contextItems = await menu.getByRole('menuitem').allTextContents();
-        assert.deepEqual(report.contextItems, report.menuItems);
-        await page.keyboard.press('Escape');
-        assert.equal(await menu.count(), 0);
-        assert.equal(await surface.count(), 1, 'first Escape dismisses only the menu');
-        await page.keyboard.press('Escape');
-        await surface.waitFor({ state: 'detached' });
-        report.closedToOriginalEntry = true;
-      }
       assert.equal(await composer.inputValue(), draft);
       assert.equal(
         await original.evaluate(

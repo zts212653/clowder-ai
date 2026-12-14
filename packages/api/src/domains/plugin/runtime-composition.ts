@@ -8,9 +8,11 @@ import { fileBasedMcpIO, type McpConfigIO } from '../../config/capabilities/capa
 import { allowsImplicitCapabilityWrites } from '../../config/capabilities/startup-cli-config.js';
 import { getCoCreatorMentionPatterns } from '../../config/cat-config-loader.js';
 import { createThreadDeepLinkUrl, resolveFrontendBaseUrl } from '../../config/frontend-origin.js';
+import type { MemoryDataLocations } from '../../config/memory-data-locations.js';
 import type { IConnectorThreadBindingStore } from '../../infrastructure/connectors/ConnectorThreadBindingStore.js';
 import { WhisperSttProvider } from '../../infrastructure/connectors/media/WhisperSttProvider.js';
 import { createModuleLogger } from '../../infrastructure/logger.js';
+import { resolveCatCafeDataRoot } from '../../utils/cli-process-ownership.js';
 import type { AgentKeyRegistry } from '../cats/services/agents/agent-key/AgentKeyRegistry.js';
 import type { SessionImplementationRegistry } from '../cats/services/agents/session-contract/implementation-registry.js';
 import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
@@ -41,16 +43,27 @@ import { FileOutboundMediaStore } from '../messaging/outbound-media/store.js';
 import { createMessagingStores } from '../messaging/stores/factory.js';
 import type { MessagingStores } from '../messaging/stores/ports.js';
 import { createSubscriptionDelivery, type SubscriptionDelivery } from '../messaging/subscription-delivery.js';
+import type { IEmbeddingService } from '../services/EmbeddingService.js';
 import {
   type BundledPluginRuntime,
   BundledPluginRuntimeCarrier,
 } from './builtin-runtime/carriers/bundled-runtime-carrier.js';
-import { ModulePluginRuntime } from './builtin-runtime/carriers/module-plugin-runtime.js';
+import {
+  ModulePluginRuntime,
+  type ModulePluginRuntimeOptions,
+} from './builtin-runtime/carriers/module-plugin-runtime.js';
 import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-runtime.js';
+import { PLATFORM_BUNDLED_PLUGIN_DEFINITIONS } from './bundled-plugin-definitions.js';
+import { withPluginCallContext } from './carrier/plugin-call-context.js';
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
-import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
+import {
+  createAgentAdapterV2Access,
+  type ResolveAgentAdapterV2Transport,
+} from './declared/agent-adapter/agent-adapter-access.js';
+import { createIsolatedAgentAdapterLauncher } from './declared/agent-adapter/agent-adapter-isolated-text.js';
+import { type AgentAdapterRuntimeGrant, createAgentAdapterAccess } from './declared/agent-adapter-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -80,7 +93,26 @@ import { createMessagingBrokerHandlers } from './host-broker/messaging-handler.j
 import { HostInventoryControlPlane } from './host-inventory/control-plane.js';
 import type { PackageAdmissionContractRuntime } from './host-inventory/manifest-verifier.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './host-inventory/plugin-host-layout.js';
-import type { PluginInstanceRecord, PluginInventorySnapshot } from './host-inventory/types.js';
+import type { PluginInventorySnapshot, PluginPackageRecord } from './host-inventory/types.js';
+import {
+  createPluginManagedThreads,
+  type ManagedThreadProfile,
+} from './host-surface/conversation/plugin-managed-threads.js';
+import { redisPublishedSnapshotFence } from './host-surface/conversation/plugin-published-snapshot-redis.js';
+import { attachLegacyThreadKv } from './host-surface/memory/legacy-thread-kv.js';
+import { createMemoryEmbeddingHost } from './host-surface/memory/memory-embedding-host.js';
+import {
+  isAdmittedMemoryPackage,
+  MEMORY_PACKAGE_NAME,
+  MEMORY_PLUGIN_ID,
+  type MemoryPluginHost,
+} from './host-surface/memory/memory-plugin-host.js';
+import { createMemorySourceHost } from './host-surface/memory/memory-source-host.js';
+import type { PluginIsolatedTextServices } from './host-surface/neutral/isolated-text.js';
+import {
+  createPluginDocumentEncoder,
+  type DocumentEncoderProfile,
+} from './host-surface/neutral/plugin-document-encoder.js';
 import { pluginDataDirectoryParent } from './host-surface/plugin-data-directory.js';
 import { PluginMediaReadService } from './host-surface/plugin-media-host.js';
 import type { PluginMembersServices } from './host-surface/plugin-members-host.js';
@@ -99,9 +131,10 @@ import {
 } from './manager/marketplace/git-marketplace-preparation.js';
 import type { GitMarketplaceRepository } from './manager/marketplace/git-marketplace-repository.js';
 import type { GitMarketplaceSources } from './manager/marketplace/git-marketplace-sources.js';
-import type {
-  OfficialPluginCatalogProvider,
-  OfficialPluginCatalogSnapshot,
+import {
+  compareOfficialPluginVersions,
+  type OfficialPluginCatalogProvider,
+  type OfficialPluginCatalogSnapshot,
 } from './manager/official-catalog-provider.js';
 import {
   type BuiltinPluginPackageMaterializer,
@@ -128,6 +161,7 @@ import {
 } from './manager/plugin-package-quarantine.js';
 import type { PluginRuntimeConfigurationPort } from './manifest-configuration-projection.js';
 import { HostMediaSourceImporter } from './media-source-importer.js';
+import { createDetachedMemberRuns, type DetachedMemberRunProfile } from './member-sessions/detached/detached-runs.js';
 import { type OfficialPluginCatalogEntry, officialPluginPresentationMatches } from './official-catalog.js';
 import { OfficialPluginPackageInstaller } from './official-package-installer.js';
 import { PluginProjectOutputs } from './outputs/project-output-actions.js';
@@ -153,7 +187,6 @@ export interface DormantPluginRuntimeCompositionOptions {
     'usageIndex'
   >;
   readonly agentSessionImplementations?: SessionImplementationRegistry;
-  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -176,6 +209,7 @@ export interface DormantPluginRuntimeCompositionOptions {
   ) => Promise<DeliveryPresentationContext>;
   readonly taskStore?: ITaskStore;
   readonly members?: PluginMembersServices;
+  readonly isolatedText?: PluginIsolatedTextServices;
   readonly worktreeRetention?: import('../../infrastructure/worktrees/plugin-worktree-retention.js').WorktreeRetentionFactory;
   readonly runtimeInfo?: () => import('./host-surface/plugin-neutral-host.js').PluginRuntimeInfo;
   readonly conversationStorage?: import('./host-surface/plugin-neutral-host.js').ConversationStorageReader;
@@ -184,12 +218,24 @@ export interface DormantPluginRuntimeCompositionOptions {
     scope: import('./member-sessions/types.js').MemberSessionScope,
     signal?: AbortSignal,
   ) => import('./member-sessions/host.js').PluginMemberSessionsHost;
+  readonly memberRuns?: (
+    packageRecord: import('./host-inventory/types.js').PluginPackageRecord,
+  ) => DetachedMemberRunProfile | undefined;
+  readonly managedThreads?: (
+    packageRecord: import('./host-inventory/types.js').PluginPackageRecord,
+  ) => ManagedThreadProfile | undefined;
+  readonly documentEncoder?: (
+    packageRecord: import('./host-inventory/types.js').PluginPackageRecord,
+  ) => DocumentEncoderProfile | undefined;
   readonly redis?: RedisClient;
   /** Injectable isolated state backend; production derives this from redis. */
   readonly privateStorage?: PluginPrivateStoragePort;
   /** The Host-wide messaging stores shared with the one publishing MessageStore wrapper. */
   readonly messagingStores?: MessagingStores;
   readonly onMessagePublished?: (threadId: string) => void;
+  readonly onRichAttachmentPublished?: NonNullable<
+    ModulePluginRuntimeOptions['messaging']
+  >['onRichAttachmentPublished'];
   readonly processes?: ExternalPluginProcessAdapter;
   readonly packages?: VerifiedPluginPackageLocator;
   /** Injectable so dependency-bearing builtin packages can be tested without network installs. */
@@ -217,11 +263,27 @@ export interface DormantPluginRuntimeCompositionOptions {
   /** Live Host registries consumed by package-declared runtime contributions. */
   readonly limbRegistry?: LimbRegistry;
   readonly cloudConversationHosts?: CloudConversationHostRegistry;
+  readonly lifecycleHooks?: import('./declared/lifecycle/declared-lifecycle-hooks.js').LifecycleHookRegistry;
+  readonly grantAgentAdapterNativeRuntime?: AgentAdapterRuntimeGrant;
+  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
+  readonly protectedNativeReadRoots?: readonly string[];
+  readonly memory?: {
+    readonly provider: MemoryPluginHost;
+    readonly evidenceDbPath: string;
+    readonly legacyPendingActionsPath?: string;
+    readonly legacyLibraryWritersRetired?: true;
+    readonly getSearchEmbedding?: () => IEmbeddingService | undefined;
+    readonly getRetainedSearchEmbedding?: NonNullable<
+      Parameters<typeof createMemoryEmbeddingHost>[0]['getRetainedEmbedding']
+    >;
+    readonly data?: MemoryDataLocations;
+  };
   readonly agentSessionProviders?: (
     packages: VerifiedPluginPackageLocator,
     configuration: PluginRuntimeConfigurationPort,
   ) => AgentSessionProviderLifecycle;
   readonly taskRunner?: DeclaredScheduleTaskRunner;
+  readonly scheduleTimeZone?: () => string;
   /** Injectable so isolated tests never regenerate a user's CLI configuration. */
   readonly mcpConfigIO?: McpConfigIO;
   /**
@@ -237,6 +299,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   readonly threadOwnerUserId?: string;
   readonly onTaskDataChanged?: (task: import('@cat-cafe/shared').TaskItem, reason?: EntrustedWorkChangeReason) => void;
   readonly threadProjections?: import('./host-surface/plugin-thread-projections.js').PluginThreadProjectionDeps;
+  readonly threadInvocationSource?: import('./host-surface/plugin-thread-host.js').PluginThreadInvocationSource;
+  readonly threadArchiveSource?: import('./host-surface/conversation/plugin-session-archives.js').PluginSessionArchiveSource;
   readonly threadDeepLinkUrl?: (threadId: string) => string;
   readonly desktopExecutor?: DesktopWindowExecutor;
   /** Private dependency injection for an isolated verified-archive catalog. */
@@ -263,10 +327,12 @@ export interface DormantPluginRuntimeRecoveryOptions {
    * Enabled desktop windows resume only once this gate opens; every other plugin
    * resumes at once. */
   readonly desktopWindowsAfter?: PromiseLike<unknown>;
+  readonly skipResume?: (packageRecord: PluginPackageRecord) => boolean;
 }
 
 export interface DormantPluginRuntimeComposition {
   readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
+  readonly agentAdaptersV2: ReturnType<typeof createAgentAdapterV2Access>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
   readonly configuration: PluginRuntimeConfigurationPort;
@@ -299,6 +365,7 @@ export interface DormantPluginRuntimeComposition {
   readonly subscriptionDelivery: SubscriptionDelivery;
   readonly lifecycleDelivery: LifecycleDelivery;
   readonly lifecycle: ExternalPluginLifecycleService;
+  readonly memoryProvider?: MemoryPluginHost;
   readonly packages: VerifiedPluginPackageLocator;
   readonly mcpConfigIO: McpConfigIO;
   readonly contract?: PackageAdmissionContractRuntime;
@@ -548,6 +615,47 @@ export function createDormantPluginRuntimeComposition(
       : undefined;
   const usageIndex = options.invocationRecordStore?.usageIndex;
   const moduleRuntime = new ModulePluginRuntime({
+    memoryHost: async (record, pluginInstanceId, assertActivation, dataPath, signal) => {
+      if (!options.memory || !isAdmittedMemoryPackage(record)) return undefined;
+      if (options.redis && options.threadStore?.getMany) {
+        await attachLegacyThreadKv(
+          options.redis,
+          options.threadStore.getMany.bind(options.threadStore),
+          dataPath,
+          signal,
+        );
+      }
+      return {
+        memoryDatabase: {
+          canonicalPath: options.memory.evidenceDbPath,
+          storageFormat: 1,
+          installPrivateSqlite: true,
+          legacyPendingActionsPath: options.memory.legacyPendingActionsPath,
+          legacyLibraryWritersRetired: options.memory.legacyLibraryWritersRetired,
+        },
+        memoryData: options.memory.data,
+        ...(options.memory.getSearchEmbedding
+          ? {
+              memoryEmbedding: createMemoryEmbeddingHost({
+                pluginInstanceId,
+                assertActivation,
+                getEmbedding: options.memory.getSearchEmbedding,
+                getRetainedEmbedding: options.memory.getRetainedSearchEmbedding,
+              }),
+            }
+          : {}),
+        ...(ownerChatSource
+          ? {
+              memorySource: createMemorySourceHost({
+                pluginInstanceId,
+                messageStore: options.messageStore,
+                threadStore: ownerChatSource.threads,
+                assertActivation,
+              }),
+            }
+          : {}),
+      };
+    },
     ...(options.taskArtifactReader ? { taskArtifactReader: options.taskArtifactReader } : {}),
     ...(options.onTaskDataChanged ? { onTaskDataChanged: options.onTaskDataChanged } : {}),
     taskAdmission: (pluginInstanceId, packageDigest, assertActivation) =>
@@ -597,6 +705,16 @@ export function createDormantPluginRuntimeComposition(
             }
           : {}),
         ...(options.members ? { members: options.members } : {}),
+        ...(options.isolatedText ? { isolatedText: options.isolatedText } : {}),
+        ...(options.threadOwnerUserId ? { workspaceOwnerUserId: options.threadOwnerUserId } : {}),
+        ...(options.taskRunner?.triggerNow
+          ? {
+              triggerSchedule: (contributionId) => {
+                if (!deliveryTarget.current) throw new Error('plugin runtime supervisor is unavailable');
+                return deliveryTarget.current.triggerSchedule(pluginInstanceId, packageDigest, contributionId);
+              },
+            }
+          : {}),
         ...(options.worktreeRetention ? { worktreeRetention: options.worktreeRetention } : {}),
         ...(options.runtimeInfo ? { runtimeInfo: options.runtimeInfo } : {}),
         ...(options.conversationStorage && options.threadOwnerUserId
@@ -606,6 +724,48 @@ export function createDormantPluginRuntimeComposition(
             }
           : {}),
         ...(options.threadStorageLifecycle ? { threadStorageLifecycle: options.threadStorageLifecycle } : {}),
+        ...(options.managedThreads && options.threadOwnerUserId
+          ? {
+              managedThreads: (pkg, assertCurrent) => {
+                const profile = options.managedThreads?.(pkg);
+                return (
+                  profile &&
+                  createPluginManagedThreads({
+                    pluginInstanceId,
+                    ownerUserId: options.threadOwnerUserId!,
+                    assertCurrent,
+                    profile,
+                  })
+                );
+              },
+            }
+          : {}),
+        ...(options.documentEncoder
+          ? {
+              documentEncoder: (pkg, assertCurrent) => {
+                const profile = options.documentEncoder?.(pkg);
+                return profile && createPluginDocumentEncoder({ pluginInstanceId, assertCurrent, profile });
+              },
+            }
+          : {}),
+        ...(options.memberRuns && options.threadOwnerUserId && options.threadStore && activationSignal
+          ? {
+              memberRuns: (pkg, assertCurrent) => {
+                const profile = options.memberRuns?.(pkg);
+                return (
+                  profile &&
+                  createDetachedMemberRuns({
+                    pluginInstanceId,
+                    ownerUserId: options.threadOwnerUserId!,
+                    threads: options.threadStore!,
+                    activation: activationSignal,
+                    assertCurrent,
+                    profile,
+                  })
+                );
+              },
+            }
+          : {}),
         ...(options.memberSessions && options.threadOwnerUserId
           ? {
               memberSessions: (assertCurrent: () => Promise<void>) =>
@@ -637,6 +797,8 @@ export function createDormantPluginRuntimeComposition(
       : {
           threads: {
             ...options.threadProjections,
+            invocationSource: options.threadInvocationSource,
+            archiveSource: options.threadArchiveSource,
             threadDeepLinkUrl:
               options.threadDeepLinkUrl ?? createThreadDeepLinkUrl(resolveFrontendBaseUrl(process.env)),
             messageStore: options.messageStore,
@@ -649,7 +811,10 @@ export function createDormantPluginRuntimeComposition(
       ? {}
       : {
           messaging: {
+            allowOwnerMessageWindowRead: isAdmittedMemoryPackage,
             messageStore: options.messageStore,
+            publishedSnapshotFence: options.redis ? redisPublishedSnapshotFence(options.redis) : undefined,
+            onRichAttachmentPublished: options.onRichAttachmentPublished,
             ...(options.readMessageTargets ? { readMessageTargets: options.readMessageTargets } : {}),
             service: messaging,
             delivery: subscriptionDelivery,
@@ -677,7 +842,15 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
-  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.resolveAgentAdapterV2Transport);
+  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.grantAgentAdapterNativeRuntime);
+  const agentAdaptersV2 = createAgentAdapterV2Access(
+    inventoryStore,
+    moduleRuntime,
+    options.resolveAgentAdapterV2Transport,
+    options.protectedNativeReadRoots,
+    createIsolatedAgentAdapterLauncher({ packages, dataDir: resolveCatCafeDataRoot() }),
+    options.projectRoot,
+  );
   const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(
     inventoryStore,
@@ -696,8 +869,14 @@ export function createDormantPluginRuntimeComposition(
     {
       packages,
       configuration,
+      lifecycleHooks: options.lifecycleHooks,
+      scheduleTimeZone: options.scheduleTimeZone,
       agentSessionProviders: options.agentSessionProviders?.(packages, configuration),
-      registerAgentAdapter: registry ? (admission) => agentAdapters.registerSession(admission, registry) : undefined,
+      ...(options.memory ? { memoryProvider: options.memory.provider } : {}),
+      registerAgentAdapter: registry
+        ? (admission) =>
+            agentAdaptersV2.registerSession(admission, registry) ?? agentAdapters.registerSession(admission, registry)
+        : undefined,
       ...(options.cloudConversationHosts === undefined
         ? {}
         : { cloudConversationHosts: options.cloudConversationHosts }),
@@ -706,6 +885,7 @@ export function createDormantPluginRuntimeComposition(
       ...(options.redis === undefined ? {} : { redis: options.redis }),
     },
     async (instanceId, reason) => {
+      options.memory?.provider.deactivate(instanceId);
       if (reason === PLUGIN_OWNER_UNINSTALLED_REASON) {
         await externalAccessStore.revoke(instanceId);
         await mediaPending.uninstall(instanceId);
@@ -721,8 +901,51 @@ export function createDormantPluginRuntimeComposition(
       ledger: mediaLedger,
       ...(options.threadStore ? { threads: options.threadStore } : {}),
     }),
-    (instanceId) => subscriptionDelivery.activateInstance(instanceId),
+    (instanceId) => {
+      subscriptionDelivery.activateInstance(instanceId);
+      options.memory?.provider.markReady(instanceId);
+    },
     (instanceId) => subscriptionDelivery.beginInstance(instanceId),
+    (instanceId, method, payload, signal, hook) => {
+      signal.throwIfAborted();
+      const invoke = () => moduleRuntime.invoke(instanceId, method, payload, signal);
+      return withPluginCallContext(
+        instanceId,
+        {
+          userId: payload.ownerUserId,
+          catId: payload.catId,
+          threadId: payload.threadId,
+          invocationId:
+            'sessionId' in payload
+              ? payload.sessionId
+              : 'messageId' in payload
+                ? payload.messageId
+                : 'invocationId' in payload
+                  ? payload.invocationId
+                  : payload.threadId,
+          originTriggerMessageId:
+            'triggerMessage' in payload
+              ? payload.triggerMessage.id
+              : 'userMessageRef' in payload
+                ? payload.userMessageRef
+                : undefined,
+          publicReply: true,
+          ...(hook === 'turn.init' ? { ownerAuthProvenance: 'strict' as const } : {}),
+          ...(hook === 'turn.init' ||
+          hook === 'session.sealed' ||
+          hook === 'message.admitted' ||
+          hook === 'invocation.observed'
+            ? { conversationRead: { userId: payload.ownerUserId, threadId: payload.threadId } }
+            : {}),
+          signal,
+          ...(hook === 'session.init'
+            ? { readOnlyOpening: true }
+            : { assertWriteCurrent: () => signal.throwIfAborted() }),
+          assertCurrent: async () => signal.throwIfAborted(),
+        },
+        invoke,
+      );
+    },
   );
   deliveryTarget.current = supervisor;
   supervisor.register(
@@ -774,6 +997,7 @@ export function createDormantPluginRuntimeComposition(
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
     agentAdapters,
+    agentAdaptersV2,
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),
@@ -790,10 +1014,11 @@ export function createDormantPluginRuntimeComposition(
     subscriptionDelivery,
     lifecycleDelivery,
     lifecycle,
+    ...(options.memory ? { memoryProvider: options.memory.provider } : {}),
     packages,
     mcpConfigIO,
     ...(options.contract === undefined ? {} : { contract: options.contract }),
-    async recoverAfterRestart({ desktopWindowsAfter } = {}) {
+    async recoverAfterRestart({ desktopWindowsAfter, skipResume } = {}) {
       await Promise.all([inventoryStore.initialize(), brokerStore.initialize()]);
       await recoverAgentClientMetadata({
         inventory: inventoryStore,
@@ -802,15 +1027,14 @@ export function createDormantPluginRuntimeComposition(
       });
       const inventorySnapshot = await inventoryStore.snapshot({ currentOnly: true });
       const brokerSessions = await supervisor.recoverAfterRestart();
-      const isDesktopWindow = (instance: PluginInstanceRecord) => {
-        const record = inventorySnapshot.packages.find((pkg) => pkg.packageDigest === instance.packageDigest);
-        return record?.manifest != null && desktopWindowContribution(record.manifest) !== undefined;
-      };
-      const inventoryRecovery = await lifecycle.recoverAfterRestart(
-        desktopWindowsAfter === undefined
-          ? {}
-          : { resumeGate: (instance) => (isDesktopWindow(instance) ? desktopWindowsAfter : undefined) },
-      );
+      const inventoryRecovery = await lifecycle.recoverAfterRestart({
+        resumeGate(instance) {
+          const record = inventorySnapshot.packages.find((pkg) => pkg.packageDigest === instance.packageDigest);
+          if (record && skipResume?.(record)) return false;
+          if (desktopWindowsAfter && record?.manifest && desktopWindowContribution(record.manifest))
+            return desktopWindowsAfter;
+        },
+      });
       await mediaPending.recover();
       return {
         brokerSessions,
@@ -860,9 +1084,24 @@ function validatedManifestMap(
 
 function managerCatalogCandidate(
   entry: OfficialPluginCatalogEntry,
-  manifest: PluginManifest | undefined,
+  bundledManifest: PluginManifest | undefined,
 ): PluginManagerCatalogCandidate | undefined {
-  if (manifest?.version !== undefined && manifest.version !== entry.version) return undefined;
+  const differentRelease = bundledManifest !== undefined && bundledManifest.version !== entry.version;
+  if (
+    differentRelease &&
+    (entry.distribution !== 'registry' ||
+      compareOfficialPluginVersions(entry.version, bundledManifest.version) !== 1 ||
+      !PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.some(
+        ({ catalogId, manifest, producer }) =>
+          catalogId === entry.catalogId &&
+          manifest.pluginId === entry.pluginId &&
+          manifest.version === bundledManifest.version &&
+          producer.packageName === entry.packageName,
+      ))
+  )
+    return undefined;
+  // A newer registry candidate uses discovery metadata until its own archive is verified.
+  const manifest = differentRelease ? undefined : bundledManifest;
   if (manifest && !officialPluginPresentationMatches(entry, manifest)) return undefined;
   const presentation = entry.presentation;
   const displayName = manifest?.name ?? presentation?.displayName;
@@ -879,6 +1118,9 @@ function managerCatalogCandidate(
     ...(description === undefined ? {} : { description }),
     ...(icon === undefined ? {} : { icon }),
     publisher: presentation?.publisher ?? (entry.packageName.startsWith('@clowder-ai/') ? 'Clowder AI' : undefined),
+    ...(entry.keywords === undefined ? {} : { keywords: entry.keywords }),
+    ...(entry.taxonomy === undefined ? {} : { taxonomy: entry.taxonomy }),
+    ...(entry.distribution === 'bundled' || entry.bundled === true ? { bundled: true } : {}),
     ownerAuthRequired: false,
     compatibleReplacement: manifest !== undefined,
     ...(manifest === undefined && entry.distribution === 'registry' && entry.archiveUrl && entry.packageDigest
@@ -915,7 +1157,14 @@ export class OfficialPluginManagerCatalogAdapter implements PluginManagerCatalog
     const candidates: PluginManagerCatalogCandidate[] = [];
     let metadataMismatch = false;
     for (const entry of releaseSnapshot.entries) {
-      const candidate = managerCatalogCandidate(entry, manifests.get(entry.pluginId));
+      const manifest = manifests.get(entry.pluginId);
+      // An official Memory update validates the new archive rather than an older bundled manifest.
+      const isMemoryRegistryUpdate =
+        entry.distribution === 'registry' &&
+        entry.pluginId === MEMORY_PLUGIN_ID &&
+        entry.packageName === MEMORY_PACKAGE_NAME &&
+        manifest?.version !== entry.version;
+      const candidate = managerCatalogCandidate(entry, isMemoryRegistryUpdate ? undefined : manifest);
       if (!candidate) {
         metadataMismatch = true;
         continue;
@@ -1140,6 +1389,7 @@ export function createPluginManagerRuntimeComposition(
   const manager = new PluginManagerService({
     addressedTargets,
     consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
+    consolePdl: (digest) => assets.readConsolePdl(digest),
     delivery: options.runtime.supervisor,
     ...(options.pluginOperationChanged ? { operationChanged: options.pluginOperationChanged } : {}),
     catalog,

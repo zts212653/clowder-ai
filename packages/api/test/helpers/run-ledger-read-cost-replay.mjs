@@ -8,9 +8,9 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
 import ts from 'typescript';
-import { applyMigrations, SCHEMA_V5 } from '../../dist/domains/memory/schema.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import { replayScheduleHttp, seedScheduleDefinitions } from './schedule-scale-http-replay.mjs';
+import { legacyRunLedgerSchema, migrateSchedulerFixture } from './scheduler-migration-fixture.js';
 import { installV43CueLedgerSchemaFixture } from './v43-memory-cue-ledger-fixture.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -40,7 +40,7 @@ try {
   const { RunLedger: PreviousRunLedger } = await import(pathToFileURL(previousModule).href);
   db = new Database(join(scratch, 'scale.sqlite'));
   db.pragma('journal_mode = WAL');
-  db.exec(SCHEMA_V5);
+  db.exec(legacyRunLedgerSchema);
   installV43CueLedgerSchemaFixture(db);
   db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
     INSERT INTO schema_version VALUES (44, '2026-09-08T00:00:00Z');`);
@@ -81,7 +81,7 @@ try {
   const previous = run(new PreviousRunLedger(db));
   const previousHttp = await replayScheduleHttp(new PreviousRunLedger(db), dynamicTaskStore, taskIds);
   const migrationStart = performance.now();
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const migrationMs = performance.now() - migrationStart;
   const current = run(new RunLedger(db));
   const currentHttp = await replayScheduleHttp(new RunLedger(db), dynamicTaskStore, taskIds);

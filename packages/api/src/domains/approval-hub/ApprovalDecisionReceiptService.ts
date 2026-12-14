@@ -41,7 +41,8 @@ export class ApprovalDecisionReceiptService {
 
   async recover(): Promise<boolean> {
     try {
-      const subjects = this.opts.outbox.list();
+      const producerIds = this.opts.registry.manifest().map(({ id }) => id);
+      const subjects = this.opts.outbox.list(undefined, producerIds);
       const results = await Promise.all(subjects.map((subject) => this.deliver(subject)));
       return results.every(Boolean);
     } catch (error) {

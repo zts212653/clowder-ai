@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -6,29 +7,28 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import Fastify from 'fastify';
 import './helpers/setup-cat-registry.js';
 import { registerCollabToolset } from '../../mcp-server/dist/server-toolsets.js';
-import {
-  handleCreateRichBlock,
-  handleGetMessage,
-  handlePostMessage,
-} from '../../mcp-server/dist/tools/callback-tools.js';
+import { handleGetMessage, handlePostMessage } from '../../mcp-server/dist/tools/callback-tools.js';
 import { AgentKeyRegistry } from '../dist/domains/cats/services/agents/agent-key/AgentKeyRegistry.js';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { MemoryCloudReturnGrantStore } from '../dist/domains/cats/services/cloud-bridge/cloud-return-grant.js';
+import { messageContentRevision } from '../dist/domains/cats/services/stores/message-content-projection.js';
+import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { MessageSearchAnswerPublicationService } from '../dist/domains/memory/MessageSearchAnswerPublicationService.js';
 import { callbacksRoutes } from '../dist/routes/callbacks.js';
-import { fixture, human } from './helpers/message-search-answer-fixture.js';
+import { createSearchAnswerPublicationProvider } from '../dist/routes/memory/search-answer-publication-provider.js';
+import { createSearchAnswerPluginReader } from '../dist/routes/message-search-answer-route.js';
+
+const human = { userId: 'owner', viewer: { type: 'user' } };
 
 async function harness(t, agentKey, cloud = false) {
-  const f = fixture(),
-    registry = new InvocationRegistry(),
-    agentKeyRegistry = new AgentKeyRegistry();
+  const messages = new MessageStore();
+  const registry = new InvocationRegistry();
+  const agentKeyRegistry = new AgentKeyRegistry();
   const cloudReturnGrantStore = new MemoryCloudReturnGrantStore();
   const threadStore = new ThreadStore(),
     thread = threadStore.create('owner', 'Original-source reply');
-  f.threads.set(thread.id, thread);
-  const source = f.messages.append({
+  const source = messages.append({
     userId: 'owner',
     threadId: thread.id,
     from: { kind: 'user', userId: 'owner' },
@@ -37,7 +37,7 @@ async function harness(t, agentKey, cloud = false) {
     timestamp: Date.now(),
   });
   const question = cloud
-    ? f.messages.append({
+    ? messages.append({
         userId: 'owner',
         threadId: thread.id,
         from: { kind: 'user', userId: 'owner' },
@@ -55,16 +55,126 @@ async function harness(t, agentKey, cloud = false) {
       (await cloudReturnGrantStore.issue({ ...grantScope, dispatchInvocationId: 'original-dispatch' })).ok,
       true,
     );
-  const service = new MessageSearchAnswerPublicationService(f.store, f.search, f.messages, threadStore);
+  const readers = { messageStore: messages, threadStore };
+  const publicationRef = 'message-search-answer:' + 'a'.repeat(64);
+  const calls = [];
+  let draft;
+  let binding;
+  const transport = {
+    async attempt(command, actor) {
+      await actor.assertCurrent();
+      if (command.operation === 'search.answer.read') {
+        const answer = messages.getById(command.input.messageId);
+        const available =
+          answer?.extra?.messageSearchAnswer?.blockId === command.input.blockId &&
+          draft &&
+          draft.result.results[0].contentRevision === messageContentRevision(messages.getById(source.id));
+        return {
+          status: 'returned',
+          value: available
+            ? {
+                status: 'available',
+                publicationRef,
+                createdAt: source.timestamp,
+                responseJson: JSON.stringify(draft.result),
+                changedSources: 0,
+                decisionUpdated: false,
+                readRefs: [],
+              }
+            : { status: 'unavailable' },
+        };
+      }
+      assert.equal(command.operation, 'search.answer.publication');
+      const input = command.input;
+      calls.push(input);
+      assert.equal(actor.userId, 'owner');
+      assert.equal(actor.threadId, thread.id);
+      if (input.kind === 'prepare') {
+        if (input.acceptedUseRef && !draft && !actor.acceptedSource)
+          return { status: 'returned', value: { kind: 'failure', error: 'accepted_use_required' } };
+        const [selection] = input.selections ?? [];
+        assert.equal(selection?.messageId, source.id);
+        assert.equal(selection.contentRevision, messageContentRevision(source));
+        assert.equal(selection.quote, source.content);
+        const result = {
+          searchId: 'source-reply-fixture',
+          query: input.input.query,
+          results: [
+            {
+              threadId: thread.id,
+              messageId: source.id,
+              threadTitle: thread.title,
+              speaker: 'user',
+              timelineOrderAt: source.timestamp,
+              timestamp: source.timestamp,
+              snippet: { text: selection.quote, start: 0, end: selection.quote.length, source: 'body' },
+              highlights: [],
+              match: 'selected',
+              contentRevision: selection.contentRevision,
+              publiclyQuotable: true,
+            },
+          ],
+          meta: {
+            scope: 'global',
+            sort: 'selected',
+            requestedMode: 'selected',
+            effectiveMode: 'selected',
+            degraded: false,
+            partial: false,
+            hasMore: false,
+            candidateLimit: 20,
+            semanticCandidatesLimited: false,
+            sourceCoverage: 'unknown',
+            freshness: 'unknown',
+            resultKind: 'selected-answer',
+            response: { budgetChars: 24000, serializedChars: 0, truncated: false, continuation: 'unavailable' },
+          },
+        };
+        const responseJson = JSON.stringify(result);
+        draft = { result, responseJson };
+        binding = {
+          v: 1,
+          blockId: 'source-card',
+          publicationRef,
+          responseDigest: createHash('sha256').update(responseJson).digest('hex'),
+        };
+        return {
+          status: 'returned',
+          value: {
+            kind: 'draft',
+            status: 'prepared',
+            publicationRef,
+            searchId: result.searchId,
+            responseJson,
+            changedSources: 0,
+            decisionUpdated: false,
+            readRefs: [],
+          },
+        };
+      }
+      assert.equal(input.request.publicationRef, publicationRef);
+      if (input.kind === 'prepare_post') return { status: 'returned', value: { kind: 'post_plan', binding } };
+      assert.equal(input.kind, 'publish_post');
+      actor.assertWriteCurrent();
+      const attached = await messages.attachMessageSearchAnswer(input.messageId, {
+        ownerUserId: actor.userId,
+        threadId: actor.threadId,
+        catId: actor.catId,
+        binding,
+      });
+      return { status: 'returned', value: { kind: 'attachment', attached: Boolean(attached) } };
+    },
+  };
+  const service = createSearchAnswerPublicationProvider(transport, readers);
+  const reader = createSearchAnswerPluginReader(transport);
   const app = Fastify();
   await app.register(callbacksRoutes, {
     registry,
     agentKeyRegistry,
     cloudReturnGrantStore,
     threadStore,
-    messageStore: f.messages,
+    messageStore: messages,
     messageSearchAnswerService: service,
-    messageSearchService: f.search,
     router: {},
     invocationRecordStore: {},
     invocationQueue: new InvocationQueue(),
@@ -120,10 +230,8 @@ async function harness(t, agentKey, cloud = false) {
     for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
     Object.assign(process.env, savedEnv);
     await app.close();
-    f.db.close();
   });
-  const producer = { kind: 'invocation', id: auth.invocationId, catId: 'opus' };
-  return { ...f, app, service, source, question, thread, producer, paths, auth, cloudReturnGrantStore, grantScope };
+  return { messages, app, reader, calls, source, question, thread, paths, auth, cloudReturnGrantStore, grantScope };
 }
 
 function resultBody(result) {
@@ -131,16 +239,12 @@ function resultBody(result) {
   return JSON.parse(result.content.find((item) => item.type === 'text').text);
 }
 
-for (const mode of ['normal-response', 'explicit-post', 'agent-key-post']) {
+for (const mode of ['explicit-post', 'agent-key-post']) {
   test(`${mode}: full original -> chosen quotation -> common reply -> real Host card, with correction invalidation`, async (t) => {
     const h = await harness(t, mode === 'agent-key-post');
     const original = resultBody(await handleGetMessage({ messageId: h.source.id, mode: 'full' })).message;
     assert.match(original.contentRevision, /^[a-f0-9]{64}$/);
-    assert.equal(
-      h.db.prepare('SELECT count(*) n FROM message_search_answer_publications').get().n,
-      0,
-      'reading an original must never prepare a card',
-    );
+    assert.deepEqual(h.calls, [], 'reading an original does not prepare a card');
     const selections = [
       {
         threadId: original.threadId,
@@ -151,53 +255,15 @@ for (const mode of ['normal-response', 'explicit-post', 'agent-key-post']) {
         part: original.sourceParts[0].part,
       },
     ];
-    const block = JSON.stringify({
-      kind: 'sources',
-      v: 1,
-      id: 'reply-purpose',
-      query: 'What was decided?',
-      selections,
-    });
-    let messageId;
-    if (mode === 'normal-response') {
-      const prepared = resultBody(await handleCreateRichBlock({ block }));
-      assert.equal(prepared.status, 'prepared');
-      assert.equal(h.store.get(prepared.publicationRef).bound_message_id, null);
-      const message = h.messages.append({
-        userId: 'owner',
-        threadId: h.thread.id,
-        from: { kind: 'agent', catId: 'opus' },
+    const send = () =>
+      handlePostMessage({
         content: 'The conditions remain.',
-        mentions: [],
-        timestamp: Date.now(),
-        origin: 'stream',
-        idempotencyKey: `message-lifecycle-response:${h.producer.id}`,
-        lifecycle: {
-          kind: 'response',
-          invocationId: h.producer.id,
-          targetId: 'opus',
-          status: 'completed',
-          orderKey: 'reply',
-          inputEntryIds: [],
-          inputMessageIds: [h.source.id],
-          startedAt: Date.now(),
-          completedAt: Date.now(),
-        },
+        clientMessageId: 'reply-purpose',
+        searchAnswer: { query: 'What was decided?', selections },
+        ...(mode === 'agent-key-post' ? { threadId: h.thread.id } : {}),
       });
-      await h.service.publishResponse(message, h.producer.id);
-      messageId = message.id;
-      assert.equal(h.paths.filter((path) => path.endsWith('/post-message')).length, 0);
-    } else {
-      const send = () =>
-        handlePostMessage({
-          content: 'The conditions remain.',
-          clientMessageId: 'reply-purpose',
-          searchAnswer: { query: 'What was decided?', selections },
-          ...(mode === 'agent-key-post' ? { threadId: h.thread.id } : {}),
-        });
-      messageId = resultBody(await send()).messageId;
-      assert.equal(resultBody(await send()).messageId, messageId, 'retry recovers the same actual reply');
-    }
+    const messageId = resultBody(await send()).messageId;
+    assert.equal(resultBody(await send()).messageId, messageId, 'retry recovers the same actual reply');
     const stored = h.messages.getById(messageId),
       binding = stored.extra.messageSearchAnswer;
     assert.ok(binding);
@@ -207,14 +273,12 @@ for (const mode of ['normal-response', 'explicit-post', 'agent-key-post']) {
       'the card must bind to the actual answer, never its query label',
     );
     assert.equal(stored.extra.rich.blocks.filter((block) => block.meta?.domain === 'message-search-answer').length, 1);
-    const card = await h.service.read(messageId, binding.blockId, human);
+    const card = await h.reader.read(messageId, binding.blockId, human);
     assert.equal(card.status, 'available');
-    assert.equal(card.response.results[0].selection.quote, original.content);
+    assert.equal(card.response.results[0].snippet.text, original.content);
     assert.equal(card.response.results[0].messageId, h.source.id);
-    assert.equal(h.searches(), 0);
-    assert.equal(h.calls(), 0, 'no retired generative judge');
     h.messages.getById(h.source.id).content = 'Corrected original.';
-    assert.notEqual((await h.service.read(messageId, binding.blockId, human)).status, 'available');
+    assert.notEqual((await h.reader.read(messageId, binding.blockId, human)).status, 'available');
   });
 }
 
@@ -312,7 +376,7 @@ for (const profile of ['full', 'cloud-pro-phase0']) {
     });
     assert.equal(noGrant.isError, true);
     assert.equal(replies().length, 0);
-    assert.equal(h.db.prepare('SELECT count(*) n FROM message_search_answer_publications').get().n, 0);
+    assert.deepEqual(h.calls, []);
     const stillPending = await h.cloudReturnGrantStore.claim(h.grantScope);
     assert.equal(stillPending.ok, true, 'neither a rejected rich call nor an incorrect return may consume the grant');
     assert.equal(await h.cloudReturnGrantStore.release(stillPending), true);
@@ -325,9 +389,7 @@ for (const profile of ['full', 'cloud-pro-phase0']) {
     assert.equal(answer.id, posted.messageId);
     const binding = answer.extra.messageSearchAnswer;
     assert.ok(binding);
-    assert.equal((await h.service.read(answer.id, binding.blockId, human)).status, 'available');
+    assert.equal((await h.reader.read(answer.id, binding.blockId, human)).status, 'available');
     assert.deepEqual(await h.cloudReturnGrantStore.claim(h.grantScope), { ok: false, reason: 'consumed' });
-    assert.equal(h.searches(), 0);
-    assert.equal(h.calls(), 0);
   });
 }

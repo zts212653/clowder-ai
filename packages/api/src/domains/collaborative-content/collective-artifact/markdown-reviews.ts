@@ -3,7 +3,7 @@ import {
   collectiveArtifactReadPageSchema,
   type WorkspaceContentSource,
 } from '@cat-cafe/shared';
-import { collectiveContentScopeRef } from '../../video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../../content-owner/collective-scope.js';
 import {
   resolveWorkspaceTextQuote,
   resolveWorkspaceTextQuoteBatch,

@@ -134,6 +134,55 @@ describe('useWorkspace worktree refresh', () => {
     expect(treeAndFileCalls.some((url) => url.includes('worktreeId=230809_cat-cafe'))).toBe(true);
   });
 
+  it('recovers the base inventory and a new connection when a remembered project directory disappears', async () => {
+    let workspace!: ReturnType<typeof useWorkspace>;
+    function ProjectHost() {
+      workspace = useWorkspace({ loadRoots: false, loadContent: false });
+      return null;
+    }
+    const oldProject = '/tmp/older-project';
+    const previous = { id: 'older', root: oldProject, branch: 'exported', head: 'nogit', sourceKind: 'worktree' };
+    const current = { id: 'cat-cafe', root: '/tmp/current-project', branch: 'main', head: 'a', sourceKind: 'worktree' };
+    const linked = { id: 'linked', root: '/tmp/linked', branch: 'linked', head: 'linked', sourceKind: 'linked' };
+    let oldExists = true;
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://workspace.test').searchParams.get('repoRoot');
+      if (path === oldProject) {
+        return oldExists ? Response.json({ worktrees: [previous] }) : Response.json({}, { status: 400 });
+      }
+      return Response.json({
+        worktrees: oldExists ? [current, { ...previous, sourceKind: 'project' }] : [current, linked],
+      });
+    });
+
+    await act(async () => root.render(React.createElement(ProjectHost)));
+    await act(async () => {
+      await expect(workspace.fetchWorktrees({ projectRoot: oldProject })).resolves.toBe(true);
+    });
+    expect(workspace.worktreeId).toBe('older');
+    oldExists = false;
+
+    await act(async () => {
+      await expect(workspace.fetchWorktrees({ id: 'linked' })).resolves.toBe(true);
+    });
+    expect(workspace.worktreeId).toBe('linked');
+    expect(workspace.worktrees.map(({ id }) => id)).toEqual(['cat-cafe', 'linked']);
+    expect(workspace.worktreesError).toBeNull();
+
+    apiFetchMock.mockClear();
+    await act(async () => {
+      await expect(workspace.fetchWorktrees()).resolves.toBe(true);
+    });
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(String(apiFetchMock.mock.calls[0][0])).toContain('current-project');
+
+    await act(async () => {
+      await expect(workspace.fetchWorktrees({ projectRoot: oldProject })).resolves.toBe(false);
+    });
+    expect(workspace.worktreeId).toBe('linked');
+    expect(workspace.worktreesError).toBeTruthy();
+  });
+
   it('distinguishes a failed subtree read from a successful empty directory', async () => {
     let workspace!: ReturnType<typeof useWorkspace>;
     function SubtreeHost() {

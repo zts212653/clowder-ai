@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 const { resolveEnvMap, extractUserEnvTemplates, BUILTIN_ENV_MAPS, OPENROUTER_COMPAT_ENV_ALIAS_CLIENTS } = await import(
-  '../dist/domains/cats/services/agents/providers/env-map.js'
+  '../dist/config/account-environment-templates.js'
 );
 
 describe('F161: env-map — resolveEnvMap', () => {

@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { mock, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
-import { AcpHttpStreamClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.js';
-import { createAgyAcpPermissionHandler } from '../../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js';
+import { test } from 'node:test';
 import { createAcpPermissionHandler } from '../../dist/domains/cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import { RuntimeInteractionService } from '../../dist/domains/runtime-interaction/RuntimeInteractionService.js';
 import { InMemoryRuntimeInteractionStore } from '../../dist/domains/runtime-interaction/stores/InMemoryRuntimeInteractionStore.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 const owner = { userId: 'user-a', threadId: 'thread-a', catId: 'kimi', invocationId: 'inv-a' };
 const permission = (sessionId) => ({
@@ -49,16 +46,8 @@ async function pending(store) {
   assert.fail('missing pending confirmation');
 }
 
-test('ask user cannot broaden the real AGY guard from allow_once to allow_always', async () => {
-  const guard = createAgyAcpPermissionHandler({
-    sessionId: 's',
-    workspace: process.cwd(),
-    profileHome: process.cwd(),
-    autoApprove: false,
-    readOnly: false,
-    mcpServers: ['trusted'],
-    isActive: () => true,
-  });
+test('ask user cannot broaden allow_once from a carrier guard to allow_always', async () => {
+  const guard = (_request, respond) => respond({ optionId: 'once' });
   let card;
   let result;
   const handler = createAcpPermissionHandler({
@@ -84,49 +73,7 @@ test('ask user cannot broaden the real AGY guard from allow_once to allow_always
   );
 });
 
-for (const end of ['cancel', 'budget']) {
-  test(`HTTP ${end} releases a real pending interaction without a user answer`, async (t) => {
-    const { store, service } = interactions();
-    const client = new AcpHttpStreamClient({ command: 'unused', args: [], cwd: process.cwd() });
-    client.port = 1;
-    client.baseUrl = 'http://fixture.invalid/';
-    client.sendAgentResponse = async () => {};
-    const fetchMock = mock.method(globalThis, 'fetch', async (_url, init) => {
-      if (JSON.parse(init.body).method === 'session/cancel') return new Response(null);
-      return new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode(`${JSON.stringify(permission('s'))}\n`));
-            init.signal.addEventListener('abort', () => controller.error(new Error('fixture transport aborted')), {
-              once: true,
-            });
-          },
-        }),
-      );
-    });
-    t.after(() => fetchMock.mock.restore());
-    client.setSessionPermissionHandler(
-      's',
-      createAcpPermissionHandler({ mode: 'ask_user', sessionId: 's', owner, port: service, isActive: () => true }),
-    );
-    const stream = client.promptStream('s', 'hello', { timeoutMs: end === 'budget' ? 150 : 0, idleStallMs: 0 });
-    assert.equal((await stream.next()).value.sessionUpdate, 'permission_pending');
-    const next = stream.next().catch((error) => ({ error }));
-    const card = await pending(store);
-    try {
-      if (end === 'cancel') client.cancelSession('s');
-      const result = await Promise.race([next, delay(1000, 'still-waiting')]);
-      assert.notEqual(result, 'still-waiting', 'transport termination must interrupt permission waiting');
-      assert.match(result.error?.name ?? '', end === 'cancel' ? /AcpSessionCancelled/ : /AcpTimeout/);
-      assert.equal((await store.get(card.request.interactionId)).status, 'invalidated');
-    } finally {
-      await service.invalidateInvocation(owner.invocationId, 'provider_cancelled');
-      await next;
-    }
-  });
-}
-
-test('replacement session cancels the old confirmation before accepting fresh work', async () => {
+test('replacement session cancels the old confirmation before accepting fresh work', async (t) => {
   const { store, service: port } = interactions();
   const handlers = new Map();
   const requests = [];
@@ -158,16 +105,12 @@ test('replacement session cancels the old confirmation before accepting fresh wo
       return 'end_turn';
     },
   };
-  const service = new AcpAgentService({
-    catId: owner.catId,
-    executionApproval: 'ask_user',
+  const service = scriptedAcpMember({
+    config: { id: owner.catId, clientId: 'acp', executionApproval: 'ask_user', defaultModel: '', mcpSupport: false },
     projectRoot: process.cwd(),
-    modelName: 'fixture',
-    mcpSupport: false,
-    mcpServers: [],
-    poolKey: { projectPath: process.cwd(), providerProfile: 'fixture' },
-    pool: { acquire: async () => ({ client, release() {} }), rememberSession() {} },
+    client,
   });
+  t.after(() => service.stop());
   const messages = await Array.fromAsync(
     service.invoke('hello', { sessionId: 'resumed', auditContext: owner, runtimeInteractionPort: port }),
   );

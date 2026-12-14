@@ -1,3 +1,4 @@
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -13,7 +14,11 @@ test('entry discovery reads only its authenticated owner carrier and creates no 
   const service = new ConciergeThreadService({ threadStore });
   const app = Fastify();
   t.after(() => app.close());
-  await app.register(conciergeRoutes, { conciergeConfigStore, conciergeThreadService: service });
+  await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
+    conciergeConfigStore,
+    conciergeThreadService: service,
+  });
   const own = await service.getOrCreate('owner-a');
   const old = await threadStore.get(own);
   assert.ok(old);

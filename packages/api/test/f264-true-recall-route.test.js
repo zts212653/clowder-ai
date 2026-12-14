@@ -73,37 +73,36 @@ function createHarness(overrides = {}) {
     },
     ...overrides.queueProcessor,
   };
-  const indexBuilder = {
-    async suppressMessagePassage(threadId, messageId) {
-      suppressedPassages.push({ threadId, messageId });
-      const lease = { threadId, messageId, leaseId: `lease-${suppressedPassages.length}` };
-      suppressionStates.set(lease.leaseId, { ...lease, state: 'prepared' });
-      return lease;
-    },
-    async releaseMessagePassageSuppression(lease) {
-      releasedPassages.push(lease);
-      const current = suppressionStates.get(lease.leaseId);
-      if (!current || current.state !== 'prepared') return false;
-      suppressionStates.delete(lease.leaseId);
-      return ![...suppressionStates.values()].some(
-        (candidate) => candidate.threadId === lease.threadId && candidate.messageId === lease.messageId,
-      );
-    },
-    async finalizeMessagePassageSuppression(lease) {
+  const recallIndex =
+    overrides.recallIndex ??
+    (async ({ kind, ...lease }) => {
+      if (kind === 'prepare') {
+        suppressedPassages.push({ threadId: lease.threadId, messageId: lease.messageId });
+        suppressionStates.set(lease.leaseId, { ...lease, state: 'prepared' });
+        return true;
+      }
+      if (kind === 'release') {
+        releasedPassages.push(lease);
+        const current = suppressionStates.get(lease.leaseId);
+        if (!current || current.state !== 'prepared') return false;
+        suppressionStates.delete(lease.leaseId);
+        return ![...suppressionStates.values()].some(
+          (candidate) => candidate.threadId === lease.threadId && candidate.messageId === lease.messageId,
+        );
+      }
       finalizedPassages.push(lease);
       for (const state of suppressionStates.values()) {
         if (state.threadId === lease.threadId && state.messageId === lease.messageId) state.state = 'committed';
       }
-    },
-    ...overrides.indexBuilder,
-  };
+      return true;
+    });
   const app = Fastify();
   app.register(messageActionsRoutes, {
     messageStore,
     threadStore,
     invocationQueue,
     queueProcessor,
-    indexBuilder,
+    recallIndex,
     socketManager,
   });
   return {
@@ -253,7 +252,10 @@ describe('F264 Gap F true recall API', () => {
     );
     assert.equal(harness.messageStore.getById(message.id).content, '不能丢的正文');
     assert.deepEqual(harness.suppressedPassages, [{ threadId: THREAD_ID, messageId: message.id }]);
-    assert.deepEqual(harness.releasedPassages, [{ threadId: THREAD_ID, messageId: message.id, leaseId: 'lease-1' }]);
+    assert.equal(harness.releasedPassages.length, 1);
+    const [{ threadId, messageId, leaseId }] = harness.releasedPassages;
+    assert.deepEqual({ threadId, messageId }, { threadId: THREAD_ID, messageId: message.id });
+    assert.match(leaseId, /^[0-9a-f-]{36}$/);
   });
 
   it('scrubs an exact first-message-derived thread title when recall commits', async () => {
@@ -338,12 +340,30 @@ describe('F264 Gap F true recall API', () => {
     assert.equal(harness.invocationQueue.list(THREAD_ID, OWNER_ID).length, 1);
   });
 
+  it('keeps canonical queued withdrawal and its idempotent response available when Memory is stopped', async () => {
+    const harness = createHarness({ recallIndex: () => undefined });
+    apps.push(harness.app);
+    const { message } = await appendQueued(harness, 'Stopped Memory draft witness');
+    const request = {
+      method: 'POST',
+      url: '/api/messages/' + message.id + '/recall',
+      headers: AUTH_HEADERS,
+      payload: { threadId: THREAD_ID, expectedDraftRevision: 0, merge: 'replace' },
+    };
+    const first = await harness.app.inject(request);
+    assert.equal(first.statusCode, 200, first.body);
+    assert.equal(first.json().verdict, 'zero_exposure');
+    assert.equal(harness.messageStore.getOwnerComposerDraft(OWNER_ID, THREAD_ID).text, 'Stopped Memory draft witness');
+    assert.equal(harness.invocationQueue.list(THREAD_ID, OWNER_ID).length, 0);
+    const second = await harness.app.inject(request);
+    assert.equal(second.statusCode, 200, second.body);
+    assert.equal(second.json().verdict, 'already_recalled');
+  });
+
   it('fails before the canonical CAS and restores Queue when index suppression cannot be prepared', async () => {
     const harness = createHarness({
-      indexBuilder: {
-        async suppressMessagePassage() {
-          throw new Error('sqlite unavailable');
-        },
+      async recallIndex() {
+        throw new Error('sqlite unavailable');
       },
     });
     apps.push(harness.app);

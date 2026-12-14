@@ -3,9 +3,8 @@
  * reach it. The siamese Bennett clip was seeded with a transcript the clip does not say, so
  * catalog bootstrap repairs exactly that known pair and leaves any other text alone.
  *
- * The first two tests follow what a runtime restart does: the API startup entry
- * bootstrapDefaultCatCatalog() (src/index.ts) runs catalog bootstrap, then voices are read
- * through the normal path getCatVoice -> loadCatConfig (template merged with the catalog).
+ * Normal voice reads project the exact repair in memory. Explicit catalog maintenance
+ * persists the repair, and preserves customized text for the same clip.
  */
 
 import assert from 'node:assert';
@@ -66,11 +65,14 @@ describe('runtime catalog repair of the known Bennett transcript mismatch', () =
     clearVoiceCache();
   });
 
-  it('an existing catalog with the wrong transcript is repaired and the normal read path returns the right one', () => {
+  it('reads the corrected transcript without writing until explicit catalog maintenance', () => {
     const { templatePath, catalogPath } = makeProjectWithCatalogText(WRONG);
     process.env.CAT_TEMPLATE_PATH = templatePath;
     clearVoiceCache();
-    assert.equal(getCatVoice('gemini').refText, WRONG, 'before restart the stale catalog is what gets read');
+    const stored = readFileSync(catalogPath);
+    assert.equal(findClipVoice(JSON.parse(stored.toString('utf8'))).refText, WRONG);
+    assert.equal(getCatVoice('gemini').refText, RIGHT);
+    assert.ok(readFileSync(catalogPath).equals(stored), 'voice reads leave the stored transcript unchanged');
 
     bootstrapDefaultCatCatalog();
     clearVoiceCache();

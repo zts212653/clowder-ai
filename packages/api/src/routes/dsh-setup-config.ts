@@ -93,3 +93,9 @@ export function buildDshPatch(active: string, source: string, provider: string, 
     { id: 'acp', config: acpConfig },
   ]);
 }
+
+/** A prepared setup can select one environment credential without importing the Host environment. */
+export function dshSetupCredentialName(preparedPatch: string, provider: string): string | undefined {
+  const { llm } = configs(preparedPatch);
+  return text(object(object(llm.providers)[provider]).apiKeyEnv);
+}

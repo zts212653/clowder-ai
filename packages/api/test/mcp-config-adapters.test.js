@@ -302,7 +302,7 @@ describe('readAntigravityMcpConfig', () => {
 });
 
 // readOpenCodeMcpConfig removed — had zero production callers (OpenCode
-// config is built at invoke time via opencode-config-template.ts, not read
+// ACP captures its MCP config at invocation time from the configured sources, not from
 // back via this adapter). See commit for cleanup rationale.
 
 // ────────── Writers ──────────

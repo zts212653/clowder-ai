@@ -29,7 +29,8 @@ function menuHtml(m) {
     head: filter ? search('menu-q', tc('selectMenu.search'), m.q, 'menuQ') : '', scroll: scrollRows(MENU_ROWS, '--ctl-m'), body: rows.map(function (r, i) {
     const it = r.it, d = Object.assign({}, m.k != null ? { k: m.k } : {}, it.data || {});
     const head = many && (i === 0 || r.scope !== rows[i - 1].scope) ? (i ? '<div class="divider" role="separator"></div>' : '') + (r.scope ? lrSection(r.scope, '', { v: 'float' }) : '') : '';
-    const b = '<button type="button" role="menuitem" class="' + (it.danger ? 'danger' : '') + '"' + (it.cur ? ' aria-current="true"' : '') + (it.stay ? ' data-stay' : '') + (it.why ? ' aria-disabled="true" data-tip="' + h(it.why) + '"' : actAttrs(it.act, d)) + '>' + (it.lead ? it.lead + ' ' : '') + (it.sub ? '<span class="menu-t">' + h(it.label) + '<span class="menu-sub">' + h(it.sub) + '</span></span>' : h(it.label)) + '</button>';
+    const check = it.cur ? icon('check', 14, 'menu-current') : '';
+    const b = '<button type="button" role="menuitem" class="' + (it.danger ? 'danger' : '') + '"' + (it.cur ? ' aria-current="true"' : '') + (it.stay ? ' data-stay' : '') + (it.why ? ' aria-disabled="true" data-tip="' + h(it.why) + '"' : actAttrs(it.act, d)) + '>' + (it.lead ? it.lead + ' ' : '') + (it.sub ? '<span class="menu-t">' + h(it.label) + '<span class="menu-sub">' + h(it.sub) + '</span></span>' : h(it.label)) + check + '</button>';
     /* 项末尾的删除（it.x = { act, args, label }，下拉的选项声明的 remove）：和项并排的图标按钮，悬停变危险色 */
     /* 项末尾的说明（it.help）：同一种行，尾巴是问号提示 */
     return head + (it.x || it.help ? '<div class="menu-row">' + b + (it.x ? btn(it.x.label || tc('common.delete'), { iconOnly: true, sm: true, danger: true, icon: 'delete', act: it.x.act, data: argAttrs(it.x.args) }) : helpTip(it.help)) + '</div>' : b);   /* 停用的项：没有动作，悬停说原因 */

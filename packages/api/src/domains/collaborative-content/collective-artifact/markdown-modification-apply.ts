@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { CollectiveModificationRecord, ContentTextProposal } from '@cat-cafe/shared';
-import { collectiveContentScopeRef } from '../../video-studio/content-owner/collective-scope.js';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
-import type { ContentSettlementReceiptV1 } from '../../video-studio/content-owner/types.js';
+import { collectiveContentScopeRef } from '../../content-owner/collective-scope.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
+import type { ContentSettlementReceiptV1 } from '../../content-owner/types.js';
 import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';
 import type { CollectiveAcceptanceIntent } from '../modification/collective-acceptance-store.js';
 import { applyContentTextEdits } from '../modification/text/text-store.js';

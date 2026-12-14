@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { catRegistry } from '@cat-cafe/shared';
 import { COMPANION_PLUGIN_ID, readCompanionSettings } from '../../dist/domains/concierge/companion-settings.js';
 import { validateValue } from '../../dist/domains/plugin/manager/plugin-configuration-write.js';
 import { HostPluginConfigurationService } from '../../dist/domains/plugin/manager/plugin-manager-configuration.js';
@@ -39,6 +40,11 @@ export const COMPANION_DEFAULTS = Object.fromEntries(
   COMPANION_CONFIGURATION.filter((field) => field.default !== undefined).map((field) => [field.key, field.default]),
 );
 
+export function fixtureSupportsLiveCarrier(catId) {
+  const cat = catRegistry.tryGet(catId)?.config;
+  return cat?.clientId === 'openai' && cat.provider !== 'openai-chatgpt-pro';
+}
+
 /** The real Host configuration service over an installed official.companion with its declared fields. */
 export function companionConfigurationFixture(initial = {}) {
   const projectRoot = mkdtempSync(join(tmpdir(), 'companion-configuration-'));
@@ -72,7 +78,7 @@ export function companionConfigurationFixture(initial = {}) {
     projectRoot,
     configuration,
     set,
-    read: () => readCompanionSettings(configuration),
+    read: () => readCompanionSettings(configuration, fixtureSupportsLiveCarrier),
     /** The plugin manager detail and configuration save the config page uses, validated per declared field. */
     register(app) {
       const path = `/api/plugin-manager/plugins/${COMPANION_PLUGIN_ID}`;

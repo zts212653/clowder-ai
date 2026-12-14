@@ -36,24 +36,30 @@ function fixture(hasScheduler = true) {
 
 test('the first history viewport stays ready while every deferred batch yields after paint', () => {
   const { frames, tasks, timers, renders, held, start } = fixture();
-  assert.equal(start('first-').size, 33);
+  assert.equal(start('first-').size, 39);
   assert.deepEqual(renders, []);
 
   frames.shift()();
-  assert.equal(held(), 33);
+  assert.equal(held(), 39);
   assert.equal(tasks[0]?.priority, 'background');
   assert.equal([...timers.values()][0]?.delay, 100);
   tasks.shift().run();
-  assert.deepEqual(renders, [9]);
+  assert.deepEqual(renders, [27]);
   assert.equal(timers.size, 0);
 
   frames.shift()();
-  assert.equal(held(), 9, 'the next frame is available before the second batch starts');
+  assert.equal(held(), 27, 'the next frame is available before the second batch starts');
   assert.equal(tasks[0]?.priority, 'background');
   [...timers.values()][0].run();
   tasks.shift().run();
-  assert.deepEqual(renders, [9, 0], 'the deadline and background task never both render');
+  assert.deepEqual(renders, [27, 15], 'the deadline and background task never both render');
   assert.equal(timers.size, 0);
+
+  frames.shift()();
+  tasks.shift().run();
+  frames.shift()();
+  tasks.shift().run();
+  assert.deepEqual(renders, [27, 15, 3, 0]);
 });
 
 test('an old deferred batch does not replace a newer owner or interrupt a jump', () => {
@@ -62,7 +68,7 @@ test('an old deferred batch does not replace a newer owner or interrupt a jump',
   frames.shift()();
   start('new-');
   tasks.shift().run();
-  assert.equal(held(), 33);
+  assert.equal(held(), 39);
   assert.deepEqual(renders, []);
 
   frames.shift()();
@@ -74,16 +80,13 @@ test('an old deferred batch does not replace a newer owner or interrupt a jump',
 test('browsers without scheduler.postTask still defer subsequent frames', () => {
   const { frames, timers, renders, held, start } = fixture(false);
   start('first-');
-  frames.shift()();
-  const [firstId, first] = [...timers.entries()][0];
-  assert.equal(first.delay, 0);
-  timers.delete(firstId);
-  first.run();
-
-  frames.shift()();
-  assert.equal(held(), 9);
-  const [, next] = [...timers.entries()][0];
-  assert.equal(next.delay, 0);
-  next.run();
-  assert.deepEqual(renders, [9, 0]);
+  for (const remaining of [27, 15, 3, 0]) {
+    frames.shift()();
+    const [timerId, timer] = [...timers.entries()][0];
+    assert.equal(timer.delay, 0);
+    timers.delete(timerId);
+    timer.run();
+    assert.equal(held(), remaining);
+  }
+  assert.deepEqual(renders, [27, 15, 3, 0]);
 });

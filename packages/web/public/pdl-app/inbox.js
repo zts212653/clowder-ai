@@ -235,6 +235,9 @@ function bindInbox() {
       return A.cafeIbUndo({ undoId: receipt.undoId });
     };
   }
+  NAV_RESET.push(function () {
+    S.inboxOpen = false;
+  });
   A.inboxToggle = function (d, el) {
     S.inboxOpen = !S.inboxOpen;
     if (S.inboxOpen) {

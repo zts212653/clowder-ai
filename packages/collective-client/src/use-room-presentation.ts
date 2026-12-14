@@ -5,7 +5,7 @@ import { defaultPresentation } from './message-presentation.js';
 
 /**
  * Which presentation the room draws. An explicit choice (tests, previews) beats a valid host, which beats the frame URL
- * (`?presentation=v2|classic`, a link and acceptance entry), which beats the default, classic. The host is the Café that
+ * (`?presentation=v2|classic`, a link and acceptance entry), which beats the default, v2. The host is the Café that
  * opened the room: its interface version reaches the room through the appearance bridge, and the room has no switch of its
  * own.
  */

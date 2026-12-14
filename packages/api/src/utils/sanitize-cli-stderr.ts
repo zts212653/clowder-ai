@@ -62,6 +62,15 @@ export function sanitizeCliStderr(input: string, options: CliStderrSanitizerOpti
   out = out.replace(SANITIZER_PATTERNS.ansiCsi, '');
   out = out.replace(SANITIZER_PATTERNS.osc, '');
 
+  // 2b. Node's permission-model boilerplate is Host runtime noise, never the CLI's real failure.
+  // Strip it before the failure excerpt is built so warnings cannot occupy the diagnostic budget
+  // or leak into the assistant bubble (DEF-007: Kimi provider host inherited --allow-*).
+  out = out.replace(
+    /\(node:\d+\) SecurityWarning: The flag --[a-z-]+ must be used with extreme caution\. It could invalidate the permission model\.\s*/g,
+    '',
+  );
+  out = out.replace(/\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\s*/g, '');
+
   // 3. Structured secret blobs (JWT/PEM — must come before piecewise token regex)
   out = out.replace(SANITIZER_PATTERNS.jwt, '[JWT_REDACTED]');
   out = out.replace(SANITIZER_PATTERNS.pem, '[PEM_REDACTED]');

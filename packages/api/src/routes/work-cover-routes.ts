@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { listWorkCoverCandidates } from '../domains/collaborative-content/works/cover/cover-candidates.js';
 import type { WorkCoverService } from '../domains/collaborative-content/works/cover/cover-service.js';
 import { WorkCoverConflictError } from '../domains/collaborative-content/works/cover/cover-store.js';
-import { MediaOwnerError } from '../domains/video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../domains/content-owner/media-errors.js';
 import { detectImageMime } from '../utils/image-mime.js';
 import { getDefaultUploadDir } from '../utils/upload-paths.js';
 import { directContentHuman } from './content-modification-routes.js';

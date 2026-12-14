@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { MESSAGE_STICKER_CATALOG, messageStickerReference } from '@cat-cafe/shared';
 import sharp from 'sharp';
 import { createCollectiveMessageAttachmentOwner } from '../src/domains/collaborative-content/collective-artifact/message-attachment-owner.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { createCollectiveArtifactOwnerProxy } from '../src/domains/plugin/host-surface/collective-artifact-owner.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
 
 async function fixture(stickerDirectories?: { memory: string; collaboration: string }) {
   const root = await mkdtemp(join(tmpdir(), 'collective-model-image-'));

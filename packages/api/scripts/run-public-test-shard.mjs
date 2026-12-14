@@ -179,13 +179,18 @@ export async function runPublicTestLane({
     }
   } else {
     const resultsByIndex = new Array(files.length);
-    let nextIndex = 0;
+    const parallelEntries = [];
+    const serialEntries = [];
+    for (const [index, file] of files.entries()) {
+      if (plan.assignments[file]?.serialInLane) serialEntries.push({ index, file });
+      else parallelEntries.push({ index, file });
+    }
+    let nextParallel = 0;
     let stop = false;
-    const workerCount = Math.min(concurrency, files.length);
+    const workerCount = Math.min(concurrency, parallelEntries.length);
     const workers = Array.from({ length: workerCount }, async () => {
-      while (!stop && nextIndex < files.length) {
-        const index = nextIndex++;
-        const file = files[index];
+      while (!stop && nextParallel < parallelEntries.length) {
+        const { index, file } = parallelEntries[nextParallel++];
         const call =
           executeFile === runNodePublicTestFile
             ? { file, packageRoot, resourceScope, isolateHome: true, bufferOutput: true }
@@ -196,6 +201,17 @@ export async function runPublicTestLane({
       }
     });
     await Promise.all(workers);
+    if (!stop) {
+      for (const { index, file } of serialEntries) {
+        const call =
+          executeFile === runNodePublicTestFile
+            ? { file, packageRoot, resourceScope, isolateHome: true, bufferOutput: false }
+            : { file, packageRoot, resourceScope };
+        const result = await executeFile(call);
+        resultsByIndex[index] = result;
+        if (result.status !== 'passed') break;
+      }
+    }
     results = resultsByIndex.filter(Boolean);
   }
   const firstHardFailure = results.find((result) => result.status !== 'passed');

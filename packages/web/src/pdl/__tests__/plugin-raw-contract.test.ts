@@ -55,6 +55,7 @@ it('projects package descriptions, documentation and provided capabilities witho
   const starts: Record<string, (() => unknown)[]> = {};
   const pending: Promise<unknown>[] = [];
   const context = createContext({
+    AbortController,
     navArg: () => null,
     S: { route: 'extItem', param: plugin.pluginId },
     A: {},
@@ -84,6 +85,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     ENGINE_PARTS: {},
     clearTimeout,
     settleHold: (work: Promise<unknown>) => pending.push(work),
+    onRender: () => {},
     onStart: (phase: string, callback: () => unknown) => (starts[phase] ??= []).push(callback),
   });
   runInContext(readFileSync('public/pdl-app/plugins.js', 'utf8'), context);
@@ -121,20 +123,10 @@ it('projects package descriptions, documentation and provided capabilities witho
   expect(updated.browserGroups[0].items).toHaveLength(1);
   expect(updated.browserGroups[1].items).toHaveLength(0);
   const companion = { ...plugin, pluginId: 'official.companion', artifact: 'installed' };
-  owner.plugins.plugins = [companion];
+  owner.plugins.plugins = [plugin, companion];
   owner.pluginDetails[companion.pluginId] = companion;
+  context.S.route = 'v2-concierge';
   context.navArg = () => 'companion';
-  context.chatRead = () => ({ cats: [{ id: 'codex', nickname: 'Owner member', roster: { available: true } }] });
-  context.pcfModel = (id: string, form: { installed: boolean; fields: unknown[] }) => ({
-    p: id,
-    installed: form.installed,
-    rows: form.fields,
-  });
   const concierge = runInContext('VM.ext()', context);
   expect(concierge.sel.key).toBe('official.companion');
-  expect(concierge.companion).toMatchObject({
-    p: 'official.companion',
-    installed: true,
-    partners: [{ id: 'codex', name: 'Owner member', on: true }],
-  });
 });

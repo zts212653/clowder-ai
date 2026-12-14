@@ -1023,3 +1023,37 @@ it('keeps bare-repository commits while status and health require a worktree, an
   await act(() => hook.result.current.action('refresh', { k: 'git' }));
   await waitFor(() => expect(hook.result.current.project().git.gitError).toBe('git_unavailable'));
 });
+
+it('uses a connected file location matching the active conversation and resolves the showcase output through F063', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const locations = [{ root: '/project', status: 'available', connection: 'required' }];
+  const project = '/project/nested';
+  const data = fixtureData();
+  data.threads = [{ ...data.threads[0]!, id: data.threadId, projectPath: project }];
+  vi.mocked(apiFetch).mockImplementation((path, input) => {
+    if (path === '/api/workspace/file-locations') return Promise.resolve(response({ locations }));
+    if (path === '/api/workspace/resolve-file-source')
+      return Promise.resolve(
+        response({ kind: 'file', worktreeId: 'durable', path: 'nested/clowder-first-show-deadbeef.html' }),
+      );
+    return original(path, input);
+  });
+  const { result } = renderHook(() => useWorkbenchBindings(data, workspace));
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project: '' });
+  locations[0]!.connection = 'connected';
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project });
+  await result.current.action('qsFileSource', { project: '/project/other', path: 'clowder-first-show-deadbeef.html' });
+  await result.current.action('qsFileSource', { project, path: '../clowder-first-show-deadbeef.html' });
+  await expect(
+    result.current.action('qsFileSource', { project, path: 'clowder-first-show-deadbeef.html' }),
+  ).resolves.toMatchObject({
+    worktreeId: 'durable',
+    path: 'nested/clowder-first-show-deadbeef.html',
+  });
+  const sources = vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/workspace/resolve-file-source');
+  expect(sources).toHaveLength(1);
+  expect(JSON.parse(String(sources[0]?.[1]?.body))).toEqual({
+    selectedRoot: project,
+    path: 'clowder-first-show-deadbeef.html',
+  });
+});

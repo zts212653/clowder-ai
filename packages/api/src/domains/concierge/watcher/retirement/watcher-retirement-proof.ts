@@ -1,6 +1,6 @@
 import type { WatcherSurfaceRetirement } from '@cat-cafe/shared';
-import type { BoundedWatcherNativeClient } from '../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
-import { asCodexAppServerRecord } from '../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import { asJsonRecord } from '../../../../utils/json-record.js';
+import type { BoundedWatcherNativeClient } from '../agent/bounded-watcher-port.js';
 
 /** Full, positive history proof; missing target, malformed/unknown history and foreign tails are never empty. */
 export function watcherRetirementClient(
@@ -14,11 +14,11 @@ export function watcherRetirementClient(
     signal.throwIfAborted();
     const result = await client.request('thread/read', { threadId, includeTurns: true });
     signal.throwIfAborted();
-    const thread = asCodexAppServerRecord(asCodexAppServerRecord(result)?.thread);
+    const thread = asJsonRecord(asJsonRecord(result)?.thread);
     if (thread?.id !== threadId || !Array.isArray(thread.turns)) throw new Error('watcher_native_history_unavailable');
     const turns: Record<string, unknown>[] = [];
     for (const raw of thread.turns) {
-      const turn = asCodexAppServerRecord(raw);
+      const turn = asJsonRecord(raw);
       if (!turn || typeof turn.id !== 'string' || !Array.isArray(turn.items))
         throw new Error('watcher_native_history_unavailable');
       turns.push(turn);

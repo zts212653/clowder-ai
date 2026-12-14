@@ -6,6 +6,7 @@
  */
 
 import { mkdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type {
   MessageDispositionPreferenceSnapshot,
@@ -32,6 +33,10 @@ export function readUserPreferencesStrict(projectRoot: string): UserPreferences 
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {};
     throw error;
   }
+  return parseUserPreferences(text);
+}
+
+function parseUserPreferences(text: string): UserPreferences {
   const parsed: unknown = JSON.parse(text);
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error('User preferences must be a JSON object');
@@ -48,6 +53,12 @@ export function readUserPreferences(projectRoot: string): UserPreferences {
   }
 }
 
+export function readUserPreferencesAsync(projectRoot: string): Promise<UserPreferences> {
+  return readFile(userPreferencesPath(projectRoot), 'utf-8')
+    .then(parseUserPreferences)
+    .catch(() => ({}));
+}
+
 export function updateUserPreferences(
   projectRoot: string,
   update: (current: UserPreferences) => UserPreferences,
@@ -60,6 +71,28 @@ export function updateUserPreferences(
   const current = readUserPreferencesStrict(projectRoot);
   const previousBackgrounds = { chatBackgrounds: structuredClone(current.chatBackgrounds) };
   return writeUserPreferencesAtomic(projectRoot, previousBackgrounds, update(current), options.backgroundMetadataWrite);
+}
+
+function disabledHooks(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [];
+}
+
+export function createPromptHookSettings(projectRoot: string) {
+  return {
+    disabled: disabledHooks(readUserPreferences(projectRoot).disabledPluginPromptHooks),
+    setDisabled(key: string, disabled: boolean): void {
+      updateUserPreferences(
+        projectRoot,
+        (current) => {
+          const keys = new Set(disabledHooks(current.disabledPluginPromptHooks));
+          if (disabled) keys.add(key);
+          else keys.delete(key);
+          return { ...current, disabledPluginPromptHooks: [...keys] };
+        },
+        { strictRead: true },
+      );
+    },
+  };
 }
 
 function isBubbleDisplayDefault(value: unknown): value is BubbleDisplayDefaultPreference {

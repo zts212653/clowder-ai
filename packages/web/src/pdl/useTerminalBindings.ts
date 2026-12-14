@@ -72,8 +72,11 @@ export function useTerminalBindings(
       if (stamp !== epoch.current || sockets.current.get(output.id) !== socket) return;
       const data: string = event.data;
       output.output += data;
-      const record = held.current.mine.id === output.id ? held.current.mine : held.current.outputs[output.id];
-      record.output = output.output;
+      const mine = held.current.mine.id === output.id;
+      const record = { ...(mine ? held.current.mine : held.current.outputs[output.id]), output: output.output };
+      held.current = mine
+        ? { ...held.current, mine: record }
+        : { ...held.current, outputs: { ...held.current.outputs, [output.id]: record } };
       window.clowderChat.emit('terminal:output', { id: output.id, data });
     };
     socket.onclose = () => {
@@ -99,7 +102,7 @@ export function useTerminalBindings(
     s.mine.status = 'connecting';
     s.load = 'loading';
     changed();
-    const pending = write<{ sessionId: string; paneId: string; reconnected: boolean }>('/api/terminal/sessions', {
+    const pending = write<{ sessionId: string }>('/api/terminal/sessions', {
       worktreeId: s.worktreeId,
       cols: s.mine.cols,
       rows: s.mine.rows,
@@ -169,24 +172,6 @@ export function useTerminalBindings(
         changed();
       }
     };
-    void (async () => {
-      try {
-        const [status] = await Promise.all([
-          request<{ available: boolean }>('/api/terminal/status', { signal: abort.signal }),
-          readPanes(),
-        ]);
-        if (stamp !== epoch.current) return;
-        current.current.available = status.available;
-        current.current.load = status.available ? 'loading' : 'error';
-        changed();
-        if (status.available) await connect(stamp);
-      } catch {
-        if (stamp === epoch.current) {
-          current.current.load = 'error';
-          changed();
-        }
-      }
-    })();
     const poll = () => {
       if (document.hidden) return;
       void readPanes().catch(() => {
@@ -196,13 +181,37 @@ export function useTerminalBindings(
         }
       });
     };
-    const timer = setInterval(poll, 5000);
-    document.addEventListener('visibilitychange', poll);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let releaseVisibility: (() => void) | undefined;
+    void (async () => {
+      try {
+        const status = await request<{ available: boolean; agentPanesAvailable?: boolean }>('/api/terminal/status', {
+          signal: abort.signal,
+        });
+        if (stamp !== epoch.current) return;
+        current.current.available = status.available;
+        current.current.load = status.available ? 'loading' : 'error';
+        changed();
+        if (!status.available) return;
+        if (status.agentPanesAvailable !== false) poll();
+        if (status.agentPanesAvailable === true) {
+          timer = setInterval(poll, 5_000);
+          document.addEventListener('visibilitychange', poll);
+          releaseVisibility = () => document.removeEventListener('visibilitychange', poll);
+        }
+        await connect(stamp);
+      } catch {
+        if (stamp === epoch.current) {
+          current.current.load = 'error';
+          changed();
+        }
+      }
+    })();
     return () => {
       epoch.current++;
       abort.abort();
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', poll);
+      releaseVisibility?.();
       sockets.current.forEach((socket) => socket.close());
       sockets.current.clear();
       selectedSocket.current = undefined;

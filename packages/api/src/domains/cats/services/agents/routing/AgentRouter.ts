@@ -45,7 +45,6 @@ import type { IntentResult } from '../../context/IntentParser.js';
 import { parseIntent, ROUTE_CONTROL_TAGS, stripIntentTags } from '../../context/IntentParser.js';
 import type { IRuntimeSessionStore } from '../../runtime-session/RuntimeSessionStore.js';
 import type { ContextEpochOwner } from '../../session/context/ContextEpochOwner.js';
-import type { PresentationLedger } from '../../session/context/PresentationLedger.js';
 import { SessionManager } from '../../session/SessionManager.js';
 import type { ISessionSealer } from '../../session/SessionSealer.js';
 import type { TranscriptReader } from '../../session/TranscriptReader.js';
@@ -447,8 +446,9 @@ function buildMentionData(configs: Record<string, import('@cat-cafe/shared').Cat
  * Options for AgentRouter constructor
  */
 export interface AgentRouterOptions {
+  conciergeMessageSearch?: RouteStrategyDeps['conciergeMessageSearch'];
+  turnLifecycleHooks?: import('../invocation/lifecycle/turn-lifecycle-hooks.js').HostTurnLifecycleHooks;
   scopedMemberRouting?: import('./scoped-member-routing.js').ScopedMemberRoutingPort;
-  messageSearchAnswerService?: import('../../../../memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
   addressedPlugins?: import('../../../../plugin/manager/addressing/plugin-addressed-targets.js').PluginAddressedTargets;
   resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
   resolveInvocationPluginMcpView?: import('../invocation/invoke-single-cat.js').InvocationDeps['resolveInvocationPluginMcpView'];
@@ -474,7 +474,6 @@ export interface AgentRouterOptions {
   /** F117 K2: in-process compaction hooks for the Claude Agent SDK carrier. */
   claudeCompactionHooks?: ClaudeCompactionHooksFactory;
   /** F296 B3b-2: shared provider-presentation delivery ledger. */
-  presentationLedger?: PresentationLedger;
   /** F293: owner-scoped sparse routing projection consumed by provider generation. */
   routingContextPromptProjection?: import('../../../../routing-context/RoutingContextPromptProjector.js').RoutingContextPromptProjectionPort;
   /** F293: shared actual-send preflight over the same resolver/catalog graph. */
@@ -484,10 +483,6 @@ export interface AgentRouterOptions {
   /** F337: machine-sleep interruption evidence and the after-wake continuation. */
   hostSleep?: import('../invocation/invoke-single-cat.js').InvocationDeps['hostSleep'];
   isRuntimeShuttingDown?: () => boolean | Promise<boolean>;
-  /** F276: terminal disposition authority for person-memory write opportunities. */
-  writeOpportunityTerminalLedger?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityTerminalLedger'];
-  /** F276: reservation and delivery authority for person-memory write opportunities. */
-  writeOpportunityDeliveryStore?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityDeliveryStore'];
   /** F211 Phase A2: runtime sidecar for provider runtime session metadata */
   runtimeSessionStore?: IRuntimeSessionStore;
   /** F24 Phase C: Transcript writer for event recording */
@@ -514,10 +509,6 @@ export interface AgentRouterOptions {
   tmuxGateway?: import('../../../../terminal/tmux-gateway.js').TmuxGateway;
   /** F089 Phase 2: agent pane registry for observability */
   agentPaneRegistry?: import('../../../../terminal/agent-pane-registry.js').AgentPaneRegistry;
-  /** F148: Evidence store for hierarchical context recall */
-  evidenceStore?: import('../../../../memory/interfaces.js').IEvidenceStore;
-  /** F282 Phase A: lane-neutral proactive memory prompt carrier. */
-  proactiveMemoryNudgeService?: import('../../../../memory/ProactiveMemoryNudgeService.js').ProactiveMemoryNudgeService;
   /** F281 Phase C: direct-owner exact-subject feedback projection. */
   humanDispositionFeedbackContextService?: import('../../../../human-disposition/HumanDispositionFeedbackContextService.js').HumanDispositionFeedbackContextService;
   /** F150: Tool usage counter */
@@ -556,17 +547,6 @@ export interface AgentRouterOptions {
   freshnessOutputCommitCoordinator?: import('../../freshness/glass-box/FreshnessOutputCommitCoordinator.js').FreshnessOutputCommitCoordinator;
   /** F237 Phase 2 (AC-P2-8): Injection trace store for pipeline observability */
   injectionTraceStore?: import('../../../../prompt-hooks/InjectionTraceStore.js').InjectionTraceStore;
-  /** F276: typed rich-card discovery + owner-scoped live proposal status projection. */
-  personMemoryProposalStatusContextResolver?: import('../../../../memory/people/PersonMemoryProposalStatusContextResolver.js').PersonMemoryProposalStatusContextResolver;
-  /** F287: invocation-bound Cue Plane adapter. */
-  memoryCuePromptService?: import('../../../../memory/cue/MemoryCueInvocationPromptService.js').MemoryCueInvocationPromptResolver;
-  matterMemoryService?: import('../invocation/invoke-single-cat.js').InvocationDeps['matterMemoryService'];
-  contextSourceAdmission?: import('../../../../memory/cue/ContextSourceAdmission.js').ContextSourceAdmission;
-  profileCueOpportunitySource?: import('../../../../memory/cue/sources/ProfileMemoryCueSource.js').ProfileMemoryCueSource;
-  threadOverviewOpportunitySource?: import('../../../../memory/cue/sources/ThreadOverviewMemoryCueSource.js').ThreadOverviewMemoryCueSource;
-  eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
-  /** F231 canonical profile owner for F299 source-lifecycle binding. */
-  profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
   /** Durable source admission for route-serial occupied-slot Queue fallback. */
 }
 
@@ -580,8 +560,9 @@ export class AgentRouter {
   private readonly refreshServices?: AgentRouterOptions['refreshServices'];
   private readonly unavailableServices = new Map<string, AgentRegistrationFailure>();
   private registry: InvocationRegistry;
+  private readonly conciergeMessageSearch?: RouteStrategyDeps['conciergeMessageSearch'];
+  private readonly turnLifecycleHooks?: AgentRouterOptions['turnLifecycleHooks'];
   private messageStore: IMessageStore;
-  private messageSearchAnswerService?: import('../../../../memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
   private resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
   private resolveInvocationPluginMcpView?: AgentRouterOptions['resolveInvocationPluginMcpView'];
   private sessionManager: SessionManager;
@@ -592,14 +573,11 @@ export class AgentRouter {
   private hookAuthenticationReady: boolean | (() => boolean);
   private claudeProjectHookCarrierReady: boolean | ((projectRoot: string) => boolean);
   private claudeCompactionHooks: ClaudeCompactionHooksFactory | undefined;
-  private presentationLedger: PresentationLedger | undefined;
   private routingContextPromptProjection?: import('../../../../routing-context/RoutingContextPromptProjector.js').RoutingContextPromptProjectionPort;
   private routingDispatchPreflight?: import('../../../../routing-context/RoutingDispatchPreflightPort.js').RoutingDispatchPreflightPort;
   private routingDispatchSignalObserver?: import('../../../../routing-context/RoutingDispatchSignalContract.js').RoutingDispatchTerminalObserver;
   private hostSleep?: import('../invocation/invoke-single-cat.js').InvocationDeps['hostSleep'];
   private isRuntimeShuttingDown?: () => boolean | Promise<boolean>;
-  private writeOpportunityTerminalLedger?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityTerminalLedger'];
-  private writeOpportunityDeliveryStore?: import('../invocation/invoke-single-cat.js').InvocationDeps['writeOpportunityDeliveryStore'];
   private runtimeSessionStore: IRuntimeSessionStore | undefined;
   private transcriptWriter: TranscriptWriter | undefined;
   private transcriptReader: TranscriptReader | undefined;
@@ -620,8 +598,6 @@ export class AgentRouter {
   private socketManager: import('../../../../../infrastructure/websocket/SocketManager.js').SocketManager | undefined;
   private tmuxGateway: import('../../../../terminal/tmux-gateway.js').TmuxGateway | undefined;
   private agentPaneRegistry: import('../../../../terminal/agent-pane-registry.js').AgentPaneRegistry | undefined;
-  private evidenceStore?: import('../../../../memory/interfaces.js').IEvidenceStore;
-  private proactiveMemoryNudgeService?: import('../../../../memory/ProactiveMemoryNudgeService.js').ProactiveMemoryNudgeService;
   private humanDispositionFeedbackContextService?: import('../../../../human-disposition/HumanDispositionFeedbackContextService.js').HumanDispositionFeedbackContextService;
   /** F150 */
   private toolUsageCounter?: import('../../tool-usage/ToolUsageCounter.js').ToolUsageCounter;
@@ -657,15 +633,6 @@ export class AgentRouter {
   /** F237 Phase 2 (AC-P2-8) */
   private injectionTraceStore?: import('../../../../prompt-hooks/InjectionTraceStore.js').InjectionTraceStore;
   /** F276 */
-  private personMemoryProposalStatusContextResolver?: import('../../../../memory/people/PersonMemoryProposalStatusContextResolver.js').PersonMemoryProposalStatusContextResolver;
-  /** F287 */
-  private memoryCuePromptService?: import('../../../../memory/cue/MemoryCueInvocationPromptService.js').MemoryCueInvocationPromptResolver;
-  private matterMemoryService?: import('../invocation/invoke-single-cat.js').InvocationDeps['matterMemoryService'];
-  private contextSourceAdmission?: import('../../../../memory/cue/ContextSourceAdmission.js').ContextSourceAdmission;
-  private profileCueOpportunitySource?: import('../../../../memory/cue/sources/ProfileMemoryCueSource.js').ProfileMemoryCueSource;
-  private threadOverviewOpportunitySource?: import('../../../../memory/cue/sources/ThreadOverviewMemoryCueSource.js').ThreadOverviewMemoryCueSource;
-  private eventCueOpportunitySource?: import('../../../../memory/cue/sources/EventMemoryCueSource.js').EventMemoryCueSource;
-  private profileRepository?: import('../../profile/ProfileRepository.js').FileProfileRepository;
   private speechMentionRe: RegExp;
 
   private rebuildRuntimeCaches(agentRegistry: AgentRegistry): void {
@@ -691,7 +658,8 @@ export class AgentRouter {
 
     this.registry = options.registry;
     this.messageStore = options.messageStore;
-    this.messageSearchAnswerService = options.messageSearchAnswerService;
+    this.conciergeMessageSearch = options.conciergeMessageSearch;
+    this.turnLifecycleHooks = options.turnLifecycleHooks;
     this.resolveTrustedImagePath = options.resolveTrustedImagePath;
     this.resolveInvocationPluginMcpView = options.resolveInvocationPluginMcpView;
     this.sessionManager = new SessionManager(options.sessionStore);
@@ -707,14 +675,11 @@ export class AgentRouter {
     this.hookAuthenticationReady = options.hookAuthenticationReady ?? false;
     this.claudeProjectHookCarrierReady = options.claudeProjectHookCarrierReady ?? false;
     this.claudeCompactionHooks = options.claudeCompactionHooks;
-    this.presentationLedger = options.presentationLedger;
     this.routingContextPromptProjection = options.routingContextPromptProjection;
     this.routingDispatchPreflight = options.routingDispatchPreflight;
     this.routingDispatchSignalObserver = options.routingDispatchSignalObserver;
     this.hostSleep = options.hostSleep;
     this.isRuntimeShuttingDown = options.isRuntimeShuttingDown;
-    this.writeOpportunityTerminalLedger = options.writeOpportunityTerminalLedger;
-    this.writeOpportunityDeliveryStore = options.writeOpportunityDeliveryStore;
     this.runtimeSessionStore = options.runtimeSessionStore;
     this.transcriptWriter = options.transcriptWriter;
     this.transcriptReader = options.transcriptReader;
@@ -731,8 +696,6 @@ export class AgentRouter {
     this.socketManager = options.socketManager;
     this.tmuxGateway = options.tmuxGateway;
     this.agentPaneRegistry = options.agentPaneRegistry;
-    this.evidenceStore = options.evidenceStore;
-    this.proactiveMemoryNudgeService = options.proactiveMemoryNudgeService;
     this.humanDispositionFeedbackContextService = options.humanDispositionFeedbackContextService;
     this.toolUsageCounter = options.toolUsageCounter;
     this.toolEventLog = options.toolEventLog;
@@ -752,14 +715,6 @@ export class AgentRouter {
     this.freshnessEventLog = options.freshnessEventLog;
     this.freshnessOutputCommitCoordinator = options.freshnessOutputCommitCoordinator;
     this.injectionTraceStore = options.injectionTraceStore;
-    this.personMemoryProposalStatusContextResolver = options.personMemoryProposalStatusContextResolver;
-    this.memoryCuePromptService = options.memoryCuePromptService;
-    this.matterMemoryService = options.matterMemoryService;
-    this.contextSourceAdmission = options.contextSourceAdmission;
-    this.profileCueOpportunitySource = options.profileCueOpportunitySource;
-    this.eventCueOpportunitySource = options.eventCueOpportunitySource;
-    this.threadOverviewOpportunitySource = options.threadOverviewOpportunitySource;
-    this.profileRepository = options.profileRepository;
   }
 
   refreshFromRegistry(agentRegistry: AgentRegistry): void {
@@ -1442,13 +1397,14 @@ export class AgentRouter {
   getStrategyDeps(): RouteStrategyDeps {
     const apiPort = process.env.API_SERVER_PORT ?? String(deploymentDefaults.apiPort);
     return {
-      ...(this.messageSearchAnswerService ? { messageSearchAnswerService: this.messageSearchAnswerService } : {}),
       services: this.services,
+      ...(this.conciergeMessageSearch ? { conciergeMessageSearch: this.conciergeMessageSearch } : {}),
       ...(this.addressedPlugins ? { addressedPlugins: this.addressedPlugins } : {}),
       ...(this.refreshServices ? { refreshServices: this.refreshServices } : {}),
       unavailableServices: this.unavailableServices,
       ...(this.routingDispatchPreflight ? { routingDispatchPreflight: this.routingDispatchPreflight } : {}),
       invocationDeps: {
+        ...(this.turnLifecycleHooks ? { turnLifecycleHooks: this.turnLifecycleHooks } : {}),
         ...(this.resolveTrustedImagePath ? { resolveTrustedImagePath: this.resolveTrustedImagePath } : {}),
         ...(this.resolveInvocationPluginMcpView
           ? { resolveInvocationPluginMcpView: this.resolveInvocationPluginMcpView }
@@ -1466,7 +1422,6 @@ export class AgentRouter {
         hookAuthenticationReady: this.hookAuthenticationReady,
         claudeProjectHookCarrierReady: this.claudeProjectHookCarrierReady,
         ...(this.claudeCompactionHooks ? { claudeCompactionHooks: this.claudeCompactionHooks } : {}),
-        ...(this.presentationLedger ? { presentationLedger: this.presentationLedger } : {}),
         ...(this.routingContextPromptProjection
           ? { routingContextPromptProjection: this.routingContextPromptProjection }
           : {}),
@@ -1475,12 +1430,6 @@ export class AgentRouter {
           : {}),
         ...(this.hostSleep ? { hostSleep: this.hostSleep } : {}),
         ...(this.isRuntimeShuttingDown ? { isRuntimeShuttingDown: this.isRuntimeShuttingDown } : {}),
-        ...(this.writeOpportunityTerminalLedger
-          ? { writeOpportunityTerminalLedger: this.writeOpportunityTerminalLedger }
-          : {}),
-        ...(this.writeOpportunityDeliveryStore
-          ? { writeOpportunityDeliveryStore: this.writeOpportunityDeliveryStore }
-          : {}),
         ...(this.runtimeSessionStore ? { runtimeSessionStore: this.runtimeSessionStore } : {}),
         ...(this.transcriptWriter ? { transcriptWriter: this.transcriptWriter } : {}),
         ...(this.transcriptReader ? { transcriptReader: this.transcriptReader } : {}),
@@ -1499,15 +1448,6 @@ export class AgentRouter {
         ...(this.cloudReturnGrantStore ? { cloudReturnGrantStore: this.cloudReturnGrantStore } : {}),
         ...(this.freshnessStateStore ? { freshnessStateStore: this.freshnessStateStore } : {}),
         ...(this.runtimeInteractionPort ? { runtimeInteractionPort: this.runtimeInteractionPort } : {}),
-        ...(this.memoryCuePromptService ? { memoryCuePromptService: this.memoryCuePromptService } : {}),
-        ...(this.matterMemoryService ? { matterMemoryService: this.matterMemoryService } : {}),
-        ...(this.contextSourceAdmission ? { contextSourceAdmission: this.contextSourceAdmission } : {}),
-        ...(this.profileCueOpportunitySource ? { profileCueOpportunitySource: this.profileCueOpportunitySource } : {}),
-        ...(this.threadOverviewOpportunitySource
-          ? { threadOverviewOpportunitySource: this.threadOverviewOpportunitySource }
-          : {}),
-        ...(this.eventCueOpportunitySource ? { eventCueOpportunitySource: this.eventCueOpportunitySource } : {}),
-        ...(this.profileRepository ? { profileRepository: this.profileRepository } : {}),
       },
       messageStore: this.messageStore,
       deliveryCursorStore: this.deliveryCursorStore,
@@ -1518,8 +1458,6 @@ export class AgentRouter {
         : {}),
       ...(this.draftStore ? { draftStore: this.draftStore } : {}),
       ...(this.socketManager ? { socketManager: this.socketManager } : {}),
-      ...(this.evidenceStore ? { evidenceStore: this.evidenceStore } : {}),
-      ...(this.proactiveMemoryNudgeService ? { proactiveMemoryNudgeService: this.proactiveMemoryNudgeService } : {}),
       ...(this.humanDispositionFeedbackContextService
         ? { humanDispositionFeedbackContextService: this.humanDispositionFeedbackContextService }
         : {}),
@@ -1534,9 +1472,6 @@ export class AgentRouter {
         ? { freshnessOutputCommitCoordinator: this.freshnessOutputCommitCoordinator }
         : {}),
       ...(this.injectionTraceStore ? { injectionTraceStore: this.injectionTraceStore } : {}),
-      ...(this.personMemoryProposalStatusContextResolver
-        ? { personMemoryProposalStatusContextResolver: this.personMemoryProposalStatusContextResolver }
-        : {}),
     };
   }
 

@@ -556,7 +556,9 @@ function replayModels() {
             : null,
       },
       load: read.load,
-      partial: read.partial === true,
+      partial: (read.transcriptPartial ?? read.partial) === true,
+      canLoadEarlier: !!read.nextBefore,
+      olderLoading: !!read.olderLoading,
       items: nodes,
       empty: !read.load && !events.length,
       player: !events.length

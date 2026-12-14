@@ -8,7 +8,6 @@
 
 import { resolveShellCopy } from '../components/shell/shell-copy';
 import { readShellLanguage } from '../components/shell/shell-language';
-import { readShellPresentation } from '../components/shell/shell-presentation';
 import { useToastStore } from '../stores/toastStore';
 import { apiClientCopy } from './api-client.shell-copy';
 
@@ -122,7 +121,7 @@ const coordinatedGets = new Map<string, GetCoordinationState>();
 let nextGetGeneration = 0;
 
 function connectionCopy() {
-  return resolveShellCopy(apiClientCopy, readShellPresentation() === 'v2' ? readShellLanguage() : 'zh');
+  return resolveShellCopy(apiClientCopy, readShellLanguage());
 }
 
 function notifySessionFailure() {

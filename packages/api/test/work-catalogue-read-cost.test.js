@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { ArtifactReviewStore } from '../dist/domains/collaborative-content/artifact-review/storage/store.js';
 import { readIndependentThreadWorks, WorkCatalogue } from '../dist/domains/collaborative-content/works/catalogue.js';
 import { LivingWorkService } from '../dist/domains/collaborative-content/works/service.js';
-import { ProjectContentOwnerService } from '../dist/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../dist/domains/content-owner/service.js';
 
 test('complete independent Works reads canonical manifests at most twice, with fresh selected versions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'task229-work-catalogue-'));

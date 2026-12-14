@@ -198,12 +198,17 @@ function guardedCommandOptions(options = {}, policy) {
   return { ...options, env };
 }
 
-function guardedFileCommandArguments(args, rest, policy) {
+function guardedFileCommandArguments(command, args, rest, policy) {
   if (Array.isArray(args)) {
     const [first, ...tail] = rest;
     const hasOptions = first && typeof first === 'object' && !Array.isArray(first);
     const options = guardedCommandOptions(hasOptions ? first : {}, policy);
-    return hasOptions ? [args, options, ...tail] : [args, options, ...rest];
+    // The distributable preload must be readable before a restricted Node child can run.
+    const childArgs =
+      command === process.execPath && args[0] === '--permission' && !options.shell
+        ? [`--allow-fs-read=${fileURLToPath(import.meta.url)}`, ...args]
+        : args;
+    return hasOptions ? [childArgs, options, ...tail] : [childArgs, options, ...rest];
   }
   if (args && typeof args === 'object') return [guardedCommandOptions(args, policy), ...rest];
   if (typeof args === 'function') return [guardedCommandOptions({}, policy), args, ...rest];
@@ -269,7 +274,7 @@ function installGuard() {
   if (process.env.CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE !== DISTRIBUTABLE_SCOPE) return;
 
   process.env.GIT_ALLOW_PROTOCOL = 'file';
-  const guardImport = `--import=${fileURLToPath(import.meta.url)}`;
+  const guardImport = `--import=${import.meta.url}`;
   if (!(process.env.NODE_OPTIONS ?? '').split(/\s+/).includes(guardImport)) {
     process.env.NODE_OPTIONS = `${guardImport}${process.env.NODE_OPTIONS ? ` ${process.env.NODE_OPTIONS}` : ''}`;
   }
@@ -332,7 +337,7 @@ function installGuard() {
         Array.isArray(args) ? args : [],
         fileCommandOptions(args, rest),
       );
-      return original.call(this, command, ...guardedFileCommandArguments(args, rest, policy));
+      return original.call(this, command, ...guardedFileCommandArguments(command, args, rest, policy));
     }, original);
     childProcess[method] = preserveGuardedPromisify(wrapper, original, (originalPromisified, receiver, args) => {
       const [command, commandArgs, ...rest] = args;
@@ -341,7 +346,11 @@ function installGuard() {
         Array.isArray(commandArgs) ? commandArgs : [],
         fileCommandOptions(commandArgs, rest),
       );
-      return originalPromisified.call(receiver, command, ...guardedFileCommandArguments(commandArgs, rest, policy));
+      return originalPromisified.call(
+        receiver,
+        command,
+        ...guardedFileCommandArguments(command, commandArgs, rest, policy),
+      );
     });
   }
   for (const method of ['exec', 'execSync']) {

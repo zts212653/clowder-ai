@@ -37,6 +37,15 @@ export function resolveCodexApiExecutionHome(
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): string {
+  return codexCanonicalPath(resolveCodexApiExecutionHomePath(descriptor, baseUrl, cwd, env), cwd);
+}
+
+export function resolveCodexApiExecutionHomePath(
+  descriptor: CodexAccountLaunchDescriptor,
+  baseUrl: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string {
   const scope = {
     accountRevision: descriptor.accountRevision,
     baseUrl,
@@ -46,14 +55,11 @@ export function resolveCodexApiExecutionHome(
     scope: codexApiSharesConversationState(descriptor.authMode, baseUrl) ? 'shared-conversations' : 'private',
   };
   const key = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
-  return codexCanonicalPath(
-    join(
-      resolveCatCafeDataRoot(process.env.CAT_CAFE_DATA_DIR, env.HOME || homedir()),
-      'codex-api-execution',
-      key,
-      '.codex',
-    ),
-    cwd,
+  return join(
+    resolveCatCafeDataRoot(process.env.CAT_CAFE_DATA_DIR, env.HOME || homedir()),
+    'codex-api-execution',
+    key,
+    '.codex',
   );
 }
 /** Canonicalize existing ancestors without creating directories or opening credentials. */

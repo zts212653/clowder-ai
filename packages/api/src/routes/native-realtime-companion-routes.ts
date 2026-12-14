@@ -15,6 +15,7 @@ import {
   realtimeCompanionSessionKey,
   stopRealtimeCompanion,
 } from './native-realtime-companion-lifecycle.js';
+import { nativeControlScope } from './native-session-target.js';
 import type {
   RealtimeCompanionAudioSource,
   RealtimeCompanionAudioSubscription,
@@ -121,7 +122,8 @@ export async function nativeRealtimeCompanionRoutes(
           .send({ error: 'Native session unavailable', code: 'REALTIME_COMPANION_NATIVE_SESSION_UNAVAILABLE' });
       }
       const service = options.agentRegistry.get(access.catId);
-      if (!service.openNativeRealtimeCompanion) {
+      const openNativeRealtimeCompanion = service.openNativeRealtimeCompanion?.bind(service);
+      if (!openNativeRealtimeCompanion) {
         return reply
           .status(409)
           .send({ error: 'Realtime companion unsupported', code: 'REALTIME_COMPANION_UNSUPPORTED' });
@@ -156,12 +158,13 @@ export async function nativeRealtimeCompanionRoutes(
       const invocationId = `realtime-companion-${randomUUID()}`;
       let provider: ProviderNativeRealtimeSession;
       try {
-        provider = await service.openNativeRealtimeCompanion({
+        provider = await openNativeRealtimeCompanion({
           sessionId: native.cliSessionId,
           invocationId,
           consumer,
           startupTimeoutMs: STARTUP_TIMEOUT_MS,
           maxDurationMs: MAX_DURATION_MS,
+          scope: nativeControlScope(native, access.thread.projectPath),
           onEvent: async (event) => {
             if (record) {
               await consumeRealtimeCompanionEvent(

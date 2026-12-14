@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 const SCRIPT = resolve(process.cwd(), 'scripts/check-frontmatter.mjs');
@@ -21,9 +21,10 @@ function makeRepo({ path = 'docs/notes/existing.md', content }) {
   return root;
 }
 
-function runDelta(root, { docsRoot = join(root, 'docs'), base = 'HEAD', cwd = root } = {}) {
+function runDelta(root, { docsRoot = join(root, 'docs'), base = 'HEAD', cwd = root, env = process.env } = {}) {
   return spawnSync(process.execPath, [SCRIPT, '--docs-root', docsRoot, '--strict-delta', '--base', base], {
     cwd,
+    env,
     encoding: 'utf8',
   });
 }
@@ -193,7 +194,10 @@ describe('check-frontmatter --strict-delta', () => {
     roots.push(outside);
     writeFileSync(join(outside, 'invalid.md'), '# Missing metadata\n');
 
-    const result = runDelta(root, { docsRoot: outside });
+    const result = runDelta(root, {
+      docsRoot: outside,
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(outside) },
+    });
 
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /not a git repository|must be inside a Git worktree/i);

@@ -1,6 +1,6 @@
 import type { AgentClientLibrary } from '@/hooks/useAgentClientLibraries';
 import { isDshMember } from '@/lib/member-model-display';
-import { type HubCatEditorFormState, splitCommandArgs, standaloneMemberRuntime } from '../../hub-cat-editor.model';
+import { type HubCatEditorFormState, splitCommandArgs } from '../../hub-cat-editor.model';
 import type { MemberText } from './MemberRuntimeFields';
 import { MANUAL_RUNTIME_CHOICES } from './manual-runtime-choices';
 import {
@@ -18,26 +18,53 @@ export function memberRuntimeTools(
   runtimeDrafts?: RuntimeDrafts,
   form?: HubCatEditorFormState,
 ): RuntimeChoice[] {
-  const pluginTools: RuntimeChoice[] = libraries.flatMap((library) =>
-    library.clients.map((client) => {
-      const native = standaloneMemberRuntime(client.ref);
+  const libraryClients = libraries.flatMap((library) => library.clients.filter((client) => client.available));
+  const enrichedRuntimes = runtimes.flatMap((item): RuntimeChoice[] => {
+    if (!item.id.startsWith('plugin:')) return [item];
+    const client = libraryClients.find((entry) => entry.ref === item.id);
+    if (!client) return [];
+    const carriers = client.carriers ?? item.memberCarriers;
+    return [
+      {
+        ...item,
+        clientId: client.clientId ?? item.clientId,
+        ...(client.agyCarriers ? { agyCarriers: client.agyCarriers } : {}),
+        memberCarriers: carriers,
+        memberCarrier: carriers?.length === 1 ? carriers[0] : undefined,
+        pluginProtocolVersion: client.protocolVersion ?? item.pluginProtocolVersion,
+        isFirstParty: (client.isFirstParty ?? item.isFirstParty) === true ? true : undefined,
+      },
+    ];
+  });
+  const existingIds = new Set(enrichedRuntimes.map((item) => item.id));
+  const pluginTools: RuntimeChoice[] = libraryClients
+    .filter((client) => !existingIds.has(client.ref))
+    .map((client) => {
+      const carriers = client.carriers;
+      const includeAcp = !carriers || carriers.includes('acp');
       return {
         id: client.ref,
         label: client.name,
-        clientId: native?.clientId ?? 'acp',
+        clientId: client.clientId ?? 'acp',
+        ...(client.agyCarriers ? { agyCarriers: client.agyCarriers } : {}),
         installed: client.available,
+        pluginProtocolVersion: client.protocolVersion,
         models: [],
-        ...(native
-          ? { memberCarrier: native.carrier }
-          : { acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] } }),
+        ...(carriers
+          ? {
+              memberCarriers: [...carriers],
+              ...(carriers.length === 1 ? { memberCarrier: carriers[0] } : {}),
+            }
+          : {}),
+        ...(client.isFirstParty ? { isFirstParty: true } : {}),
+        ...(includeAcp ? { acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
       };
-    }),
-  );
+    });
   const tools = [
-    ...runtimes,
+    ...enrichedRuntimes,
     ...pluginTools,
     ...rememberedRuntimes(runtimeDrafts).filter(
-      (old) => ![...runtimes, ...pluginTools].some((item) => matchesRuntime(runtimeDefaults(old), item)),
+      (old) => ![...enrichedRuntimes, ...pluginTools].some((item) => matchesRuntime(runtimeDefaults(old), item)),
     ),
     ...MANUAL_RUNTIME_CHOICES.filter(
       (item) => item.clientId === 'acp' || !runtimes.some((runtime) => runtime.clientId === item.clientId),
@@ -69,7 +96,9 @@ export function memberRuntimeTools(
       : Object.values(runtimeDrafts ?? {})
           .reverse()
           .find(dshBinding);
-  const source = runtimes.find((item) => item.dshDesktop && !item.acp?.agentProvider);
+  const source =
+    enrichedRuntimes.find((item) => item.dshDesktop && !item.acp?.agentProvider) ??
+    enrichedRuntimes.find((item) => item.dshDesktop);
   const dsh: RuntimeChoice | undefined = binding
     ? {
         id: 'dsh',
@@ -82,6 +111,7 @@ export function memberRuntimeTools(
         configuredModel: binding.defaultModel,
         configuredEffort: binding.cliEffort,
         acp: {
+          ...(binding.acpAgentProvider ? { agentProvider: binding.acpAgentProvider } : {}),
           command: binding.acpCommand,
           startupArgs: splitCommandArgs(binding.acpStartupArgs),
           transport: binding.acpTransport,

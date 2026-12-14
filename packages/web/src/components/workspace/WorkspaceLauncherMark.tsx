@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { MemoryBookStarIcon, YarnBallIcon } from '@/components/shell/ShellIcons';
 import type { WorkspaceMode } from '@/lib/workspace-modes';
 
-type LauncherMarkMode = WorkspaceMode | 'status' | 'theater' | 'capability-evolution';
+type LauncherMarkMode = WorkspaceMode | 'status' | 'theater';
 
 export function WorkspaceLauncherMark({ mode }: { mode: LauncherMarkMode }) {
   // 记忆 is the decided D icon and has exactly one definition (shell/ShellIcons), shared with the sidebar entry.
@@ -13,7 +13,6 @@ export function WorkspaceLauncherMark({ mode }: { mode: LauncherMarkMode }) {
 
   const paths: Record<Exclude<LauncherMarkMode, 'recall' | 'tasks'>, ReactNode> = {
     dev: <path d="M8 4 3 8l5 4M12 4l5 4-5 4M11 2 9 14" />,
-    'capability-evolution': <path d="M5 2c6 3 6 9 0 12M11 2c-6 3-6 9 0 12M5.8 5h4.4M5 8h6M5.8 11h4.4" />,
     'product-schedule': (
       <>
         <rect x="2.5" y="3.5" width="11" height="10" rx="2" />

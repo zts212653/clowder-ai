@@ -1,5 +1,5 @@
 import type { CompanionIdentitySnapshotV1 } from '@cat-cafe/shared';
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
 import type { LivePageActionApprovalLedger } from './host/page-action/live-page-action-approval-ledger.js';
 import type { LivePageActionAuthorityDeps } from './host/page-action/live-page-action-authority.js';
@@ -17,7 +17,7 @@ export interface LiveCompanionCallOptions {
   >;
   mcpDistDir: string;
   allowedDirectories: readonly string[];
-  screenServer?: CodexAppServerJsonObject;
+  screenServer?: JsonRecord;
   desktopRoot?: string;
   householdToolsEnabled?: boolean;
   /** Host-only exposure after the governed meeting package is verified; omitted means off. */

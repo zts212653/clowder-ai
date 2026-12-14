@@ -1,10 +1,10 @@
 import { type VideoProjectScreening, videoProjectScreeningSchema } from '@cat-cafe/shared';
-import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
 import {
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
   type ProjectContentOwnerService,
-} from '../content-owner/service.js';
+} from '../../content-owner/service.js';
+import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
 import { projectValueDigest, sameProjectValue } from './document-mutations.js';
 import { freezeProjectScreeningMedia } from './screening-media.js';
 import {

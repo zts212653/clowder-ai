@@ -10,7 +10,7 @@ type Account = MemberResourceDescription['accounts'][number];
 interface ResourceServices {
   readonly projectRoot: string;
   config(catId: string): CatConfig;
-  service(catId: string, config: CatConfig): AgentService;
+  service(catId: string, config: CatConfig): AgentService | Promise<AgentService>;
   memory(catId: string, scope: MemberSessionScope): Promise<MemberResourceDescription['memory']>;
   /** The ordinary execution resolver is also used here; credentials never leave this frame. */
   readonly freezeAccount?: typeof freezeExecutionAccountBinding;
@@ -138,7 +138,7 @@ export function createMemberResourceDescription(
 ): NonNullable<MemberSessionServices['describeResources']> {
   return async (catId, scope) => {
     const config = structuredClone(deps.config(catId));
-    const service = deps.service(catId, config);
+    const service = await deps.service(catId, config);
     const policy = {
       mode: 'plugin_native' as const,
       pluginInstanceId: scope.pluginInstanceId,

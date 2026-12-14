@@ -286,7 +286,7 @@ test(
       }
     });
 
-    await desktopPage.goto(`${preview.url}/thread/${preview.threadId}?shell=v2`, {
+    await desktopPage.goto(`${preview.url}/thread/${preview.threadId}`, {
       waitUntil: 'domcontentloaded',
     });
     await desktopPage.evaluate(() => localStorage.setItem('cat-cafe:shell-language', 'zh'));
@@ -373,7 +373,7 @@ test(
     const mobilePage = await mobileContext.newPage();
     mobilePage.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await mobilePage.goto(`${preview.url}/thread/${preview.threadId}?shell=v2`, {
+    await mobilePage.goto(`${preview.url}/thread/${preview.threadId}`, {
       waitUntil: 'domcontentloaded',
     });
     await mobilePage.evaluate(() => localStorage.setItem('cat-cafe:shell-language', 'zh'));
@@ -463,7 +463,7 @@ test(
     }
 
     // Open Settings -> Accounts & Sign-in to turn it back on
-    await desktopPage.goto(`${preview.url}/settings?s=accounts&shell=v2`, {
+    await desktopPage.goto(`${preview.url}/settings?s=accounts`, {
       waitUntil: 'domcontentloaded',
     });
     const pinBar = desktopPage.getByTestId('accounts-quota-pin-bar');

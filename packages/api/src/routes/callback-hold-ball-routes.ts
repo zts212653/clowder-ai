@@ -55,7 +55,7 @@ import { extractHoldBallClaims } from '../infrastructure/grounding/claim-extract
 import { checkGrounding } from '../infrastructure/grounding/grounding-checker.js';
 import { groundingSampleStore } from '../infrastructure/grounding/grounding-sample-singleton.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
-import { READONLY_MAX_TIMEOUT_MS } from '../infrastructure/managed-readonly-plan.js';
+import { READONLY_MAX_TIMEOUT_MS } from '../infrastructure/managed-runner/managed-readonly-plan.js';
 import {
   KILL_GRACE_MS,
   ManagedRunner,

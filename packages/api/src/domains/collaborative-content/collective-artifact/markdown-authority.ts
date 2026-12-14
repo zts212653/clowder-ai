@@ -5,12 +5,9 @@ import {
   type CollectiveArtifactRelayOperation,
   collectiveArtifactReviewActionCommandSchema,
 } from '@cat-cafe/shared';
-import {
-  type CollectiveContentScopeV1,
-  collectiveContentScopeRef,
-} from '../../video-studio/content-owner/collective-scope.js';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
-import type { LoadedProjectContentV1 } from '../../video-studio/content-owner/types.js';
+import { type CollectiveContentScopeV1, collectiveContentScopeRef } from '../../content-owner/collective-scope.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
+import type { LoadedProjectContentV1 } from '../../content-owner/types.js';
 import { WorkspaceContentReviewError } from '../workspace-review/errors.js';
 import type { CollectiveArtifactOwnerPort } from './owner-port.js';
 

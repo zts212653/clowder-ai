@@ -89,7 +89,7 @@ export async function verifyReferenceTypography({ message, evidence, width }) {
 export async function captureStandaloneImage({ page, base, source, evidence }) {
   const sizes = [];
   await page.setViewportSize({ width: 1440, height: 1100 });
-  await page.goto(`${base}/thread/${source.thread.id}?shell=v2`);
+  await page.goto(`${base}/thread/${source.thread.id}`);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1100 });
     const message = page.locator(`[data-message-id="${source.imageMessage.id}"]`).first();

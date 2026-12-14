@@ -1,7 +1,7 @@
 import { mediaPublicationSourceSchema, messageMediaPublicationSourceSchema } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { PublishedMediaService } from '../domains/video-studio/content-owner/published-media-service.js';
+import type { PublishedMediaService } from '../domains/content-owner/published-media-service.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 import { replyArtifactReviewError } from './artifact-review-route-errors.js';
 import { directContentHuman } from './content-modification-routes.js';

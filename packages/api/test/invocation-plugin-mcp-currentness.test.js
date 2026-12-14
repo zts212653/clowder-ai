@@ -5,11 +5,11 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { NativeMcpLaunches } from '../dist/domains/plugin/declared/native-mcp-launches.js';
 import { NativePluginActions } from '../dist/domains/plugin/declared/native-plugin-actions.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
+import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 
 for (const change of ['refresh', 'disable', 'enable', 'generation-only', 'unchanged', 'already-denied']) {
   test(`Host admission checks the actual plugin activation owner: ${change}`, async (t) => {
@@ -101,15 +101,11 @@ for (const change of ['refresh', 'disable', 'enable', 'generation-only', 'unchan
         },
       ]);
     if (change !== 'enable') activate('before');
-    const service = new AcpAgentService({
-      catId,
-      clientId: 'acp',
+    const service = configuredAcpMemberForAdmission(t, {
       projectRoot: host,
-      mcpSupport: true,
-      mcpWhitelist: [],
-      pool: {},
-      poolKey: { projectPath: host, providerProfile: catId },
-    });
+      config: { ...catRegistry.getAllConfigs()[catId], configurationSource: 'native_tool' },
+      model: '',
+    }).service;
     let reads = 0;
     const deps = {
       apiUrl: 'http://127.0.0.1:13004',

@@ -177,3 +177,37 @@ test('append ACK loss after durable commit never dispatches during recovery', as
   assert.equal(tracker.calls.length, 0, 'a replayed durable message is not a new provider delivery');
   assert.deepEqual(fx.outbox.list(), []);
 });
+
+test('receipt recovery preserves retired producer rows without consuming the active recovery batch', async (t) => {
+  const messageStore = new MessageStore();
+  const append = messageStore.appendIdempotent.bind(messageStore);
+  let firstAttempt = true;
+  messageStore.appendIdempotent = (input) => {
+    if (firstAttempt) {
+      firstAttempt = false;
+      throw new Error('temporary append failure');
+    }
+    return append(input);
+  };
+  const fx = await fixture(t, undefined, { messageStore });
+  for (let index = 0; index < 100; index++) {
+    fx.outbox.enqueue({ ownerUserId: OWNER, producerId: 'F266', canonicalProposalId: `retired-${index}` });
+  }
+  const decision = await fx.decide(fx.proposal.proposalId, 'approve');
+  assert.equal(decision.headers['x-approval-receipt-status'], 'pending');
+  assert.equal(messageStore.getByThread(THREAD, 20, OWNER).length, 0);
+  const pendingRetiredRows = () =>
+    fx.db
+      .prepare('SELECT * FROM approval_decision_receipt_outbox_v1 WHERE producer_id = ? ORDER BY proposal_id')
+      .all('F266');
+  const preserved = pendingRetiredRows();
+  assert.equal(preserved.length, 100);
+  assert.ok(preserved.every(({ attempted_at }) => attempted_at === 0));
+  const warnCount = fx.logs.filter(({ level }) => level === 'warn').length;
+
+  assert.equal(await fx.receipts.recover(), true);
+  assert.equal(await fx.receipts.recover(), true);
+  assert.equal(messageStore.getByThread(THREAD, 20, OWNER).length, 1);
+  assert.deepEqual(pendingRetiredRows(), preserved);
+  assert.equal(fx.logs.filter(({ level }) => level === 'warn').length, warnCount);
+});

@@ -63,23 +63,6 @@ test('an early send-then-return reply in a callback auth scope is sent once', as
   assert.equal(counter.sends, 1, 'the 401 must go through onSend once, not twice');
 });
 
-test('unauthenticated eval hub summary answers 401 once', async (t) => {
-  const { evalHubRoutes } = await import('../dist/routes/eval-hub.js');
-  const app = await server();
-  t.after(() => app.close());
-  const counter = countingRootOnSend(app);
-  await app.register(evalHubRoutes, {
-    harnessFeedbackRoot: '/nonexistent-eval-hub-root',
-    callbackRegistry: rejectingRegistry,
-  });
-
-  const response = await app.inject({ method: 'GET', url: '/api/eval-hub/summary' });
-  await settle();
-  assert.equal(response.statusCode, 401);
-  assert.deepEqual(response.json(), { error: 'Session required' });
-  assert.equal(counter.sends, 1, 'the 401 must go through onSend once, not twice');
-});
-
 /** A watcher-ticket request whose completion write takes real time, like Redis. */
 async function watcherApp(t, completeWatcherToolCallback, route) {
   const { registerCallbackAuthHook } = await import('../dist/routes/callback-auth-prehandler.js');
@@ -201,27 +184,6 @@ test('a handler that returns nothing without sending still gets its empty reply'
   const response = await app.inject({ method: 'DELETE', url: '/test/no-content' });
   assert.equal(response.statusCode, 204);
   assert.equal(response.body, '');
-});
-
-test('eval hub summary with an incomplete callback credential answers 401 once', async (t) => {
-  const { evalHubRoutes } = await import('../dist/routes/eval-hub.js');
-  const app = await server();
-  t.after(() => app.close());
-  const counter = slowRootOnSend(app);
-  await app.register(evalHubRoutes, {
-    harnessFeedbackRoot: '/nonexistent-eval-hub-root',
-    callbackRegistry: rejectingRegistry,
-  });
-
-  const response = await app.inject({
-    method: 'GET',
-    url: '/api/eval-hub/summary',
-    headers: { 'x-invocation-id': 'inv-only' },
-  });
-  await settle();
-  assert.equal(response.statusCode, 401);
-  assert.equal(response.json().reason, 'missing_creds');
-  assert.equal(counter.sends, 1, 'the preHandler 401 must not be followed by the route sending again');
 });
 
 test('a callback auth rejection stops later hooks and the route handler', async (t) => {

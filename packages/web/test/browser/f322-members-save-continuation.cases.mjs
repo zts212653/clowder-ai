@@ -36,7 +36,7 @@ for (const [language, width] of [
       accountRef: 'claude',
       initialModel: 'claude-baseline',
     });
-    const { context, page, state } = await scene(width, false, false, false, {
+    const { context, page, state } = await scene(width, false, false, {
       catsProducer: producer,
       accounts: [{ ...accounts[0], id: 'claude', clientId: 'anthropic', displayName: 'Claude (OAuth)' }],
     });
@@ -102,7 +102,7 @@ for (const [language, width] of [
 
 test('Native explicit automatic mode persists, and returning to restricted mode validates without a write', async () => {
   const producer = await nativeMemberProducer();
-  const { context, page, state } = await scene(1024, false, false, false, { catsProducer: producer, accounts });
+  const { context, page, state } = await scene(1024, false, false, { catsProducer: producer, accounts });
   try {
     await languageOn(page, 'en');
     await openMember(page);

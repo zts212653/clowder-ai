@@ -86,6 +86,10 @@ it('precache includes current CSS without eagerly caching every retained histori
   assert.deepEqual(result.warnings, []);
 });
 
+it('leaves worker registration to the guarded application entry', () => {
+  assert.equal(loadConfigWithPwaCapture().register, false);
+});
+
 describe('service worker runtime routes', () => {
   const routes = () => routesFromRuntimeCaching(loadConfigWithPwaCapture().workboxOptions.runtimeCaching);
 
