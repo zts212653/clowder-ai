@@ -1,3 +1,4 @@
+import { posix as posixPath, win32 as win32Path } from 'node:path';
 import { type CloudBindingRefusal, catRegistry } from '@cat-cafe/shared';
 import {
   type CloudConversationProvider,
@@ -10,11 +11,11 @@ import { pluginPrTitleReader } from './plugin/pr-artifact-title-reader.js';
  * POST   /api/threads     - 创建对话
  * GET    /api/threads      - 列出用户的对话
  * GET    /api/threads/:id  - 获取对话详情
- * PATCH  /api/threads/:id  - 更新标题
+ * PATCH  /api/threads/:id  - 更新对话属性和工作目录
  * DELETE /api/threads/:id  - 删除对话
  */
 
-import type { CatId, GlobalArtifactDTO, GlobalArtifactsResponse, ThreadArtifactDTO } from '@cat-cafe/shared';
+import type { CatId, GlobalArtifactDTO, ThreadArtifactDTO } from '@cat-cafe/shared';
 import { catIdSchema, projectThreadWorks } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -527,7 +528,7 @@ export interface ThreadsRoutesOptions {
   guideSessionStore?: import('../domains/guides/GuideSessionRepository.js').IGuideSessionStore;
   /** F187: Label store for validating label IDs on thread update */
   labelStore?: ILabelStore;
-  /** F102: keep thread evidence search in sync after title-only updates */
+  /** Keep indexed thread metadata in sync after title, workspace or Feature changes. */
   observeThreadIndex?: import('../domains/plugin/host-surface/memory/thread-index-observer.js').ThreadIndexObserver;
   /** F232: active session lookup for pre-seal file artifact visibility. */
   sessionChainStore?: ISessionChainStore;
@@ -727,9 +728,9 @@ const listThreadsSchema = z.object({
   includeConcierge: z.union([z.boolean(), z.string().trim().min(1).max(8)]).optional(),
 });
 
-async function resolveCreateThreadProjectPath(
+async function resolveThreadProjectPath(
   projectPath: string | undefined,
-  bootcampState: BootcampStateV1 | undefined,
+  bootcampState?: BootcampStateV1,
 ): Promise<{ ok: true; projectPath: string | undefined } | { ok: false; statusCode: number; error: string }> {
   if (bootcampState && (!projectPath || projectPath === 'default')) {
     const bootcampWorkspace = await resolveBootcampWorkspaceRoot();
@@ -821,6 +822,18 @@ async function migrateRuntimeProjectPath(
   return { ...thread, projectPath };
 }
 
+function isFilesystemWorkspaceBinding(projectPath: string | undefined): boolean {
+  if (!projectPath || projectPath === 'default') return true;
+  return posixPath.isAbsolute(projectPath) || win32Path.isAbsolute(projectPath);
+}
+
+function canRebindThreadProjectPath(thread: Pick<Thread, 'threadKind' | 'projectPath'>): boolean {
+  // System-managed threads (any explicit threadKind) and virtual namespace bindings
+  // (non-default, non-filesystem identifiers) cannot be rebound through directory PATCH.
+  if (thread.threadKind !== undefined) return false;
+  return isFilesystemWorkspaceBinding(thread.projectPath);
+}
+
 function isConciergeThread(thread: Thread): boolean {
   return thread.threadKind === 'concierge';
 }
@@ -891,6 +904,8 @@ const updateThreadSchema = z
       .optional(),
     /** F187: Thread label IDs. */
     labels: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
+    /** Rebind thread projectPath (e.g. after a worktree or project directory is moved/removed). */
+    projectPath: z.string().trim().min(1).max(500).optional(),
   })
   .strict()
   .refine(
@@ -907,7 +922,8 @@ const updateThreadSchema = z
       data.bubbleThinking !== undefined ||
       data.bubbleCli !== undefined ||
       data.preferredWorkspaceMode !== undefined ||
-      data.labels !== undefined,
+      data.labels !== undefined ||
+      data.projectPath !== undefined,
     {
       message: 'At least one field must be provided',
     },
@@ -992,7 +1008,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       if (existing) return sanitizeThreadForResponse(existing, userId);
     }
 
-    const resolvedProjectPath = await resolveCreateThreadProjectPath(projectPath, bootcampState as BootcampStateV1);
+    const resolvedProjectPath = await resolveThreadProjectPath(projectPath, bootcampState as BootcampStateV1);
     if (!resolvedProjectPath.ok) {
       reply.status(resolvedProjectPath.statusCode);
       return { error: resolvedProjectPath.error };
@@ -1394,7 +1410,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
   });
 
   // F254 Phase E: rebuildable Hub projection for F5/reconnect recovery.
-  // PATCH /api/threads/:id - 更新标题/置顶/收藏
+  // PATCH /api/threads/:id - 更新对话属性和工作目录
   app.patch('/api/threads/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
     const parseResult = updateThreadSchema.safeParse(request.body);
@@ -1431,44 +1447,68 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       bubbleCli,
       preferredWorkspaceMode,
       labels,
+      projectPath,
     } = parseResult.data;
-    // Feature association is owner-only and validated before ANY mutation so a
-    // combined PATCH cannot partially apply title/pin when the Feature is invalid.
-    if (backlogItemId !== undefined) {
-      if (thread.createdBy !== patchUserId) {
-        reply.status(404);
-        return { error: 'Thread not found' };
+    // Validate all fields before mutating a combined PATCH. A fallback identity
+    // can display a thread but cannot redirect its future executions.
+    const authenticatedUserId = resolveStrictUserId(request);
+    if (
+      (projectPath !== undefined && (!authenticatedUserId || thread.createdBy !== authenticatedUserId)) ||
+      (backlogItemId !== undefined && thread.createdBy !== patchUserId)
+    ) {
+      reply.status(404);
+      return { error: 'Thread not found' };
+    }
+    if (backlogItemId !== undefined && backlogItemId !== null) {
+      if (!opts.backlogStore) {
+        reply.status(503);
+        return { error: 'Backlog store unavailable' };
       }
-      if (backlogItemId !== null) {
-        if (!opts.backlogStore) {
-          reply.status(503);
-          return { error: 'Backlog store unavailable' };
-        }
-        const item = await opts.backlogStore.get(backlogItemId, patchUserId);
-        if (!item) {
-          reply.status(400);
-          return { error: 'Invalid backlogItemId: backlog item not found or not owned by user' };
-        }
+      const item = await opts.backlogStore.get(backlogItemId, patchUserId);
+      if (!item) {
+        reply.status(400);
+        return { error: 'Invalid backlogItemId: backlog item not found or not owned by user' };
       }
     }
-    if (title !== undefined) {
-      await threadStore.updateTitle(id, title);
-      try {
-        const owner = resolveStrictUserId(request);
-        if (owner) await opts.observeThreadIndex?.({ threadId: id, userId: owner });
-      } catch (err) {
-        log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
+    let resolvedProjectPath: string | undefined;
+    if (projectPath !== undefined) {
+      if (!canRebindThreadProjectPath(thread)) {
+        reply.status(400);
+        return { error: 'Cannot change projectPath for this thread' };
+      }
+      const resolved = await resolveThreadProjectPath(projectPath);
+      if (!resolved.ok) {
+        reply.status(resolved.statusCode);
+        return { error: resolved.error };
+      }
+      resolvedProjectPath = resolved.projectPath;
+    }
+    if (labels !== undefined && labels.length > 0 && opts.labelStore) {
+      const userLabels = await opts.labelStore.list(patchUserId);
+      const validIds = new Set(userLabels.map((l) => l.id));
+      const invalid = labels.filter((lid) => !validIds.has(lid));
+      if (invalid.length > 0) {
+        reply.status(400);
+        return { error: 'Invalid label IDs', invalidIds: invalid };
       }
     }
+    if (title !== undefined) await threadStore.updateTitle(id, title);
+    if (resolvedProjectPath !== undefined) await threadStore.updateProjectPath(id, resolvedProjectPath);
     if (pinned !== undefined) await threadStore.updatePin(id, pinned);
     if (favorited !== undefined) await threadStore.updateFavorite(id, favorited);
-    if (backlogItemId !== undefined) {
-      await threadStore.updateBacklogItem(id, backlogItemId);
+    if (backlogItemId !== undefined) await threadStore.updateBacklogItem(id, backlogItemId);
+    if (
+      authenticatedUserId &&
+      (title !== undefined || resolvedProjectPath !== undefined || backlogItemId !== undefined)
+    ) {
       try {
-        const owner = resolveStrictUserId(request);
-        if (owner) await opts.observeThreadIndex?.({ threadId: id, userId: owner, immediate: true });
+        await opts.observeThreadIndex?.({
+          threadId: id,
+          userId: authenticatedUserId,
+          ...(backlogItemId !== undefined ? { immediate: true } : {}),
+        });
       } catch (err) {
-        log.warn({ err, threadId: id }, 'failed to refresh thread evidence index after Feature update');
+        log.warn({ err, threadId: id }, 'failed to refresh thread index after metadata update');
       }
     }
     if (thinkingMode !== undefined) await threadStore.updateThinkingMode(id, thinkingMode);
@@ -1486,16 +1526,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       await threadStore.updatePreferredWorkspaceMode(id, preferredWorkspaceMode);
     }
     if (labels !== undefined) {
-      if (labels.length > 0 && opts.labelStore) {
-        const userId = resolveUserId(request) ?? 'default-user';
-        const userLabels = await opts.labelStore.list(userId);
-        const validIds = new Set(userLabels.map((l) => l.id));
-        const invalid = labels.filter((lid) => !validIds.has(lid));
-        if (invalid.length > 0) {
-          reply.status(400);
-          return { error: 'Invalid label IDs', invalidIds: invalid };
-        }
-      }
       await threadStore.updateLabels(id, labels);
     }
 
