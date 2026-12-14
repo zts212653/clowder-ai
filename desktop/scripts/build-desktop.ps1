@@ -42,6 +42,12 @@
   normalized to lowercase and exported as CLOWDER_FEEDBACK_VARIANT for the
   API/Web build and frozen deployment, then restored before packaging.
 
+.PARAMETER MiddlewareCacheDir
+  Optional local/intranet cache containing the locked runtime middleware
+  archives. Defaults to $env:CLOWDER_MIDDLEWARE_CACHE. Redis is never fetched
+  from the mutable latest-release endpoint; the lock file pins the tag, archive
+  and SHA-256.
+
 .EXAMPLE
   .\desktop\scripts\build-desktop.ps1
 
@@ -58,7 +64,8 @@ param(
     [switch]$NoManifest,
     [switch]$AllowDirtyInputs,
     [ValidateSet('public', 'intern')]
-    [string]$FeedbackVariant = 'public'
+    [string]$FeedbackVariant = 'public',
+    [string]$MiddlewareCacheDir
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,10 +79,37 @@ function Write-Err   { param([string]$msg) Write-Host "  [ERR] $msg" -Foreground
 
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
 $integrityTool = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\installer-integrity.mjs'
+$versionPolicyTool = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\release-version-policy.mjs'
+$middlewareGate = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\build-middleware-gate.ps1'
+$middlewareGuardTool = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\runtime-middleware-guard.mjs'
 $script:SetupIntegrityLevel = $null
 $script:BuildRootIntegrity = $null
+$script:MiddlewareManifest = $null
+$script:PortableRedisVersion = $null
+$script:ReleaseVersion = $null
+$script:StagedRootPackage = $null
 $generatedSetupPath = $null
 $generatedPortablePath = $null
+$distDir = Join-Path $ProjectRoot 'dist'
+if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
+if (-not (Test-Path -LiteralPath $versionPolicyTool)) { throw "Version policy helper is missing: $versionPolicyTool" }
+if (-not (Test-Path -LiteralPath $middlewareGate)) { throw "Middleware gate is missing: $middlewareGate" }
+if (-not (Test-Path -LiteralPath $middlewareGuardTool)) { throw "Middleware guard is missing: $middlewareGuardTool" }
+function Initialize-ReleaseVersion {
+    if ($script:ReleaseVersion) { return }
+    $resolved = (& node $versionPolicyTool resolve --desktop-package (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $resolved) {
+        throw "Could not resolve the single release version: $resolved"
+    }
+    $script:ReleaseVersion = $resolved
+    $stagingDir = Join-Path $distDir 'build-staging'
+    $script:StagedRootPackage = Join-Path $stagingDir 'package.json'
+    $stageOutput = (& node $versionPolicyTool stage-package --source (Join-Path $ProjectRoot 'package.json') --version $script:ReleaseVersion --output $script:StagedRootPackage 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not stage package.json with release version $($script:ReleaseVersion): $stageOutput"
+    }
+    Write-Host "  Release version (single source): $($script:ReleaseVersion)" -ForegroundColor Cyan
+}
 if (-not $AllowDirtyInputs -and $SkipElectronBuild) {
     throw '-SkipElectronBuild has no verified shell source receipt. Rebuild Electron for a release; use -AllowDirtyInputs only for diagnostics.'
 }
@@ -355,57 +389,29 @@ if ($corepackExit -ne 0 -or -not $corepackVersion) {
 }
 Write-Ok "Bundled Node toolchain ready (Node $(& $nodeExe --version), Corepack $corepackVersion; adjacent corepack.cmd)"
 
-$bundledRedis = Join-Path (Join-Path $ProjectRoot "bundled") "redis"
-$redisBin = Join-Path $bundledRedis "redis-server.exe"
-if (Test-Path $redisBin) {
-    Write-Ok "Redis portable already present"
-} else {
-    New-Item -ItemType Directory -Path $bundledRedis -Force | Out-Null
-    Write-Host "  Downloading Redis for Windows..."
-    $headers = @{ "User-Agent" = "ClowderAI-Build" }
-    # Use GITHUB_TOKEN when available (CI) to avoid API rate-limit (60 req/hr unauthenticated).
-    if ($env:GITHUB_TOKEN) {
-        $headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
-    }
-    $releaseApi = "https://api.github.com/repos/redis-windows/redis-windows/releases/latest"
-    # P1-3: Retry up to 3 times, then fail-closed in CI (release builds must include Redis).
-    $redisDownloaded = $false
-    for ($redisAttempt = 1; $redisAttempt -le 3; $redisAttempt++) {
-        if ($redisAttempt -gt 1) {
-            Write-Host "  Retry $redisAttempt/3 for Redis download..." -ForegroundColor Yellow
-            Start-Sleep -Seconds 5
-        }
-        try {
-            $release = Invoke-RestMethod -Uri $releaseApi -Headers $headers -TimeoutSec 30
-            $asset = $release.assets | Where-Object { $_.name -match "^Redis-.*-Windows-x64-msys2\.zip$" } | Select-Object -First 1
-            if (-not $asset) { throw "No Redis Windows asset found in release" }
-            $zipPath = Join-Path $bundledRedis "redis-windows.zip"
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath -Headers $headers -UseBasicParsing -TimeoutSec 120
-            $extractDir = Join-Path $bundledRedis "_extract"
-            Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
-            $innerDir = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
-            if ($innerDir) {
-                Get-ChildItem -Path $innerDir.FullName | Move-Item -Destination $bundledRedis -Force
-            }
-            Remove-Item $extractDir -Recurse -Force
-            Remove-Item $zipPath -Force
-            $redisDownloaded = $true
-            Write-Ok "Redis portable bundled ($($asset.name))"
-            break
-        } catch {
-            Write-Warn "Redis download attempt $redisAttempt failed: $_"
-        }
-    }
-    if (-not $redisDownloaded) {
-        Write-Err "Redis download failed after 3 attempts — any publishable installer must include Redis"
-        exit 1
-    }
-    # Verify redis-server.exe actually landed (guards against corrupt/empty archives)
-    if ($redisDownloaded -and -not (Test-Path $redisBin)) {
-        Write-Err "Redis extraction succeeded but redis-server.exe not found in $bundledRedis"
-        exit 1
-    }
+$middlewareRecordPath = Join-Path $distDir 'build-staging\middleware.json'
+$gateArgs = @{
+    ProjectRoot = $ProjectRoot
+    OutputPath = $middlewareRecordPath
+    AllowMissingElectron = $true
 }
+if ($MiddlewareCacheDir) { $gateArgs.MiddlewareCacheDir = $MiddlewareCacheDir }
+try {
+    & $middlewareGate @gateArgs | Out-Host
+} catch {
+    throw "Runtime middleware gate failed: $_"
+}
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $middlewareRecordPath)) {
+    throw 'Runtime middleware gate did not produce a verified record; refusing to package Redis/Node.'
+}
+$middlewareRecord = Get-Content -LiteralPath $middlewareRecordPath -Raw | ConvertFrom-Json
+$script:MiddlewareManifest = [ordered]@{
+    redis = $middlewareRecord.redis
+    node = $middlewareRecord.node
+    electron = $middlewareRecord.electron
+}
+$script:PortableRedisVersion = [string]$middlewareRecord.redis.version
+Write-Ok "Runtime middleware verified (Redis $($middlewareRecord.redis.version), Node $($middlewareRecord.node.version), Electron $($middlewareRecord.electron.version))"
 
 # Step 4: Write CLI install guidance (CLIs are installed by users separately)
 Write-Step "Step 4/9 - Write CLI install guidance"
@@ -463,6 +469,13 @@ if (-not $SkipElectronBuild) {
     if ($lockElectron -and $installedElectron -ne $lockElectron) {
         Write-Err "desktop Electron $installedElectron still does not match package-lock $lockElectron"
         exit 1
+    }
+    if ($middlewareGuardTool -and (Test-Path -LiteralPath $middlewareGuardTool)) {
+        $electronJson = (& node $middlewareGuardTool verify-electron --lock (Join-Path $ProjectRoot 'desktop/runtime-middleware.json') --project-root $ProjectRoot --installed $installedElectronPath 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "Electron middleware gate failed: $electronJson"
+            exit 1
+        }
     }
     # electron-builder's Windows rcedit path asks app-builder for the legacy
     # winCodeSign archive, which contains darwin symlinks and cannot be extracted
@@ -627,12 +640,10 @@ if (-not $SkipInstaller) {
         if ($c -and (Test-Path $c)) { $iscc = $c; break }
     }
 
-    # Read version from desktop/package.json so .iss MyAppVersion stays in sync
-    # with electron-builder. Override available via env CATCAFE_VERSION (CI sets
-    # this from the release tag, e.g. v0.9.1 -> 0.9.1).
-    $desktopPkg = Join-Path (Join-Path $ProjectRoot "desktop") "package.json"
-    $pkgJson = Get-Content $desktopPkg -Raw | ConvertFrom-Json
-    $catCafeVersion = if ($env:CATCAFE_VERSION) { $env:CATCAFE_VERSION } else { $pkgJson.version }
+    # The release version was resolved once from CATCAFE_VERSION or
+    # desktop/package.json and staged with the root package copy.
+    Initialize-ReleaseVersion
+    $catCafeVersion = $script:ReleaseVersion
     Write-Host "  Inno Setup MyAppVersion = $catCafeVersion" -ForegroundColor Cyan
 
     $isccDir = Split-Path $iscc -Parent
@@ -648,7 +659,7 @@ if (-not $SkipInstaller) {
         Write-Host "  Installed ChineseSimplified.isl" -ForegroundColor Gray
     }
 
-    & $iscc "/DMyAppVersion=$catCafeVersion" $issFile
+    & $iscc "/DMyAppVersion=$catCafeVersion" "/DPackageJsonPath=$($script:StagedRootPackage)" $issFile
     if ($LASTEXITCODE -ne 0) { Write-Err "Inno Setup compilation failed"; exit 1 }
     Write-Ok "Installer built"
 
@@ -689,10 +700,9 @@ if (-not $SkipPortableZip) {
     $distDir = Join-Path $ProjectRoot "dist"
     if (-not (Test-Path $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
 
-    # Version: same source as Inno Setup step
-    $desktopPkgPath = Join-Path (Join-Path $ProjectRoot "desktop") "package.json"
-    $desktopPkgJson = Get-Content $desktopPkgPath -Raw | ConvertFrom-Json
-    $zipVersion = if ($env:CATCAFE_VERSION) { $env:CATCAFE_VERSION } else { $desktopPkgJson.version }
+    # Version: the same single source as the Inno Setup step.
+    Initialize-ReleaseVersion
+    $zipVersion = $script:ReleaseVersion
 
     $stagingName = "ClowderAI-$zipVersion"
     $staging = Join-Path $distDir $stagingName
@@ -722,10 +732,11 @@ if (-not $SkipPortableZip) {
     Copy-ToStaging (Join-Path $deployRoot "dependencies") "node_modules"
 
     # Root config files
-    foreach ($f in @("cat-template.json", "pnpm-workspace.yaml", "package.json")) {
+    foreach ($f in @("cat-template.json", "pnpm-workspace.yaml")) {
         $src = Join-Path $ProjectRoot $f
         if (Test-Path $src) { Copy-Item $src (Join-Path $staging $f) }
     }
+    Copy-Item -LiteralPath $script:StagedRootPackage -Destination (Join-Path $staging "package.json") -Force
 
     # Skills
     Copy-ToStaging (Join-Path $ProjectRoot "cat-cafe-skills") "cat-cafe-skills"
@@ -904,10 +915,12 @@ if (-not $NoManifest) {
             }
         }
 
-        $manifestVersion = if ($env:CATCAFE_VERSION) {
-            $env:CATCAFE_VERSION
+        if ($script:ReleaseVersion) {
+            $manifestVersion = $script:ReleaseVersion
+        } elseif ($env:CATCAFE_VERSION) {
+            $manifestVersion = $env:CATCAFE_VERSION
         } else {
-            (Get-Content (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') -Raw | ConvertFrom-Json).version
+            $manifestVersion = (Get-Content (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') -Raw | ConvertFrom-Json).version
         }
         # Artifact identities stamped by the paired API/Web build.
         $buildIdentity = [ordered]@{}
@@ -990,6 +1003,8 @@ if (-not $NoManifest) {
             sourceBranch  = (git -C $ProjectRoot rev-parse --abbrev-ref HEAD).Trim()
             generatedAt   = [DateTime]::UtcNow.ToString('o')
             version       = $manifestVersion
+            portableRedisVersion = $script:PortableRedisVersion
+            middleware    = $script:MiddlewareManifest
             feedbackVariant = $FeedbackVariant
             diagnosticOnly = [bool]$AllowDirtyInputs
             skippedElectronBuild = [bool]$SkipElectronBuild
@@ -1015,6 +1030,19 @@ if (-not $NoManifest) {
             [Text.UTF8Encoding]::new($false)
         )
         Write-Ok "Build manifest -> dist/build-manifest.json"
+        if ($script:ReleaseVersion -and $versionPolicyTool -and (Test-Path -LiteralPath $versionPolicyTool)) {
+            $versionArgs = @(
+                'assert', '--version', $manifestVersion,
+                '--manifest', $manifestPath,
+                '--staged-package', $script:StagedRootPackage
+            )
+            if ($setupExe) { $versionArgs += @('--installer', $setupExe.FullName) }
+            if ($portableZip) { $versionArgs += @('--portable', $portableZip.FullName) }
+            if ($issFile -and (Test-Path -LiteralPath $issFile)) { $versionArgs += @('--iss', $issFile) }
+            $versionJson = (& node $versionPolicyTool @versionArgs 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Release version provenance failed: $versionJson" }
+            Write-Ok "Release version provenance verified ($manifestVersion)"
+        }
         if ($desktopSourceChanges.Count -gt 0) {
             Write-Warn "desktop/ source has uncommitted changes; recorded in dist/build-manifest.json (build continues)"
         }

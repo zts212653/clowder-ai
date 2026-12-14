@@ -17,6 +17,11 @@ function fixture(t, script) {
   fs.mkdirSync(path.dirname(entry), { recursive: true });
   fs.mkdirSync(bin);
   fs.copyFileSync(path.join(__dirname, 'scripts', script), entry);
+  if (script === 'build-desktop.ps1') {
+    for (const helper of ['release-version-policy.mjs', 'build-middleware-gate.ps1', 'runtime-middleware-guard.mjs'])
+      fs.copyFileSync(path.join(__dirname, 'scripts', helper), path.join(root, 'desktop', 'scripts', helper));
+    fs.copyFileSync(path.join(__dirname, 'runtime-middleware.json'), path.join(root, 'desktop', 'runtime-middleware.json'));
+  }
   fs.writeFileSync(path.join(root, 'package.json'), '{}\n');
   fs.writeFileSync(path.join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
   for (const args of [

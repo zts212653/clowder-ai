@@ -27,6 +27,11 @@
 #ifndef MyAppId
   #define MyAppId "{{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"
 #endif
+; Release builds pass a staged copy whose version is the single release version.
+; Manual diagnostic builds keep the repository copy.
+#ifndef PackageJsonPath
+  #define PackageJsonPath "..\..\package.json"
+#endif
 
 [Setup]
 AppId={#MyAppId}
@@ -157,7 +162,7 @@ Source: "..\..\cat-template.json";               DestDir: "{app}"
 ; Without pnpm-workspace.yaml at {app}, the monorepo marker walks above Program
 ; Files, which breaks docs/skills/package resolution paths in the API.
 Source: "..\..\pnpm-workspace.yaml";             DestDir: "{app}"
-Source: "..\..\package.json";                    DestDir: "{app}"
+Source: "{#PackageJsonPath}";                    DestDir: "{app}"
 ; Skills manifest — loaded by API routes/capabilities.ts when listing available
 ; skills. Missing → skills panel shows empty; cats lose skill context.
 ; Git checks out this symlink as a four-byte "refs" file on Windows.  Do not

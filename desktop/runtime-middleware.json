@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "redis": {
+    "version": "8.12.2",
+    "minMajor": 7,
+    "releaseTag": "8.12.2",
+    "archiveFile": "Redis-8.12.2-Windows-x64-msys2.zip",
+    "archiveBytes": 16070695,
+    "archiveSha256": "885bbe7c561448d65b7330a74b173a215a9003ef6299eaf765d6e0f9f775c16a",
+    "downloadUrl": "https://github.com/redis-windows/redis-windows/releases/download/8.12.2/Redis-8.12.2-Windows-x64-msys2.zip",
+    "binaryPath": "Redis-8.12.2-Windows-x64-msys2/redis-server.exe",
+    "binarySha256": "a0a6a8296beddcf83efde6c5f0b9a531923784296928277036b9f4d6242aa697"
+  },
+  "node": {
+    "minMajor": 24,
+    "versionRule": "bundled major must equal the build-machine Node major and be at least minMajor"
+  },
+  "electron": {
+    "package": "electron",
+    "lockFile": "desktop/package-lock.json"
+  }
+}
