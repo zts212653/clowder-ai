@@ -73,6 +73,7 @@ export class InvocationOwnerReaper {
   private readonly ownerLeaseTtlMs: number;
   private readonly health: InvocationOwnerHealthReporter;
   private readonly windowsJobOrphanGraceMs: number;
+  private readonly windowsPendingSweeps = new Map<string, number>();
 
   constructor(private readonly options: InvocationOwnerReaperOptions) {
     this.now = options.now ?? (() => Date.now());
@@ -182,6 +183,20 @@ export class InvocationOwnerReaper {
     if (pendingJobs.some((state) => state !== 'none')) {
       let recovered = false;
       const ageMs = now - candidate.startedAt;
+      const sweepCount = (this.windowsPendingSweeps.get(candidate.executionId) ?? 0) + 1;
+      this.windowsPendingSweeps.set(candidate.executionId, sweepCount);
+      this.options.log.info(
+        {
+          event: 'invocation_owner_reaper_windows_job_pending',
+          executionId: candidate.executionId,
+          threadId: candidate.threadId,
+          invocationIds: probe.children.map((child) => child.invocationId),
+          pendingJobs,
+          sweepCount,
+          ageMs,
+        },
+        '[F118] Windows provider-host job still pending; owner retained',
+      );
       const liveTracker = [...candidate.targetCats].some(
         (catId) =>
           this.options.invocationTracker.classifyExecutionId(candidate.threadId, catId, candidate.executionId) ===
@@ -234,6 +249,7 @@ export class InvocationOwnerReaper {
               if (!after.some((state) => state !== 'none')) {
                 result.deferredUnknown += 0;
                 recovered = true;
+                this.windowsPendingSweeps.delete(candidate.executionId);
               }
             }
           } else {
@@ -267,6 +283,7 @@ export class InvocationOwnerReaper {
         return;
       }
     }
+    this.windowsPendingSweeps.delete(candidate.executionId);
     if (!probe) {
       result.deferredUnknown += 1;
       return;
