@@ -56,6 +56,10 @@ function mdLinkTarget(u, markdown = false) {
     return { k: 'thread', v: v, mid: a.searchParams.get('message') || a.searchParams.get('messageId') || '', block: a.searchParams.get('block') || '' };
   }
   if (/^https?:\/\//.test(u)) return { k: 'url', v: u };
+  // A same-origin plugin page (for example a PaaS credential) is a workbench page
+  // preview, never a workspace file and never a separate Electron window. It keeps
+  // the Host origin and owner session, and the frame can show its real headers.
+  if (/^\/api\/plugins\//.test(u)) return { k: 'preview', v: u };
   // Same-origin API/page routes are navigation targets, not workspace files. A plugin
   // card may link to its own generated HTML route (for example a PaaS credential);
   // sending that URL through fileOpen resolves it as a file and always 404s.
@@ -104,7 +108,7 @@ function mdLinks(s, ph) {
     const chip = mdRef(url); if (chip) { out += ph(chip); i = j; continue; }
     t.v = h(t.v);
     out += t.k === 'url' ? ph('<a class="md-ext" href="' + t.v + '" target="_blank" rel="noopener noreferrer">') + tx + ph('</a>')
-      : ph(t.k === 'file' ? '<button type="button" class="cafe-link" data-act="fileOpen" data-v="' + t.v + '" data-tip="' + t.v + '">' : t.mid ? '<button type="button" class="cafe-link mono" data-act="msgJump"' + argAttrs(Object.assign({ t: t.v, mid: t.mid }, t.block ? { block: t.block } : {})) + '>' : '<button type="button" class="cafe-link mono" data-act="thread" data-id="' + t.v + '">') + tx + ph('</button>');
+      : ph(t.k === 'preview' ? '<button type="button" class="cafe-link" data-act="previewUrl" data-v="' + t.v + '" data-tip="' + t.v + '">' : t.k === 'file' ? '<button type="button" class="cafe-link" data-act="fileOpen" data-v="' + t.v + '" data-tip="' + t.v + '">' : t.mid ? '<button type="button" class="cafe-link mono" data-act="msgJump"' + argAttrs(Object.assign({ t: t.v, mid: t.mid }, t.block ? { block: t.block } : {})) + '>' : '<button type="button" class="cafe-link mono" data-act="thread" data-id="' + t.v + '">') + tx + ph('</button>');
     i = j;
   }
   return out + s.slice(i);

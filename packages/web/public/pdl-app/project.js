@@ -1472,6 +1472,15 @@ function bindProject() {
     }
     return A.openUrl({ url: d.url });
   };
+  // A same-origin plugin page link (a PaaS credential, for example) opens the workbench
+  // page preview: it stays in the app, keeps the owner session and reloads on every click
+  // so a newly saved signature is reflected instead of a cached unsigned page.
+  A.previewUrl = function (d) {
+    return Promise.resolve(A.wsTool({ k: 'preview' })).then(function (opened) {
+      if (opened === false) return false;
+      return chatAction('pvDocument', { v: d.v });
+    });
+  };
   A.pvRetry = function () {
     return chatAction('pvRetry');
   };

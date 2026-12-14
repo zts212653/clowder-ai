@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { resolveCapabilityWriteSessionUserId } from '../../config/capabilities/capability-write-guards.js';
 import { withoutPluginCallContext } from '../../domains/plugin/carrier/plugin-call-context.js';
 import { withPluginOwnerRequest } from '../../domains/plugin/carrier/plugin-owner-request-context.js';
 import type { DeclaredPluginWebhook } from '../../domains/plugin/declared/declared-runtime-contributions.js';
@@ -41,6 +42,7 @@ const ALLOWED_RESPONSE_HEADERS = new Set([
   'retry-after',
   'x-content-type-options',
 ]);
+const HTML_CONTENT_TYPE = /^\s*text\/html\s*(?:;|$)/i;
 
 export interface PluginWebhookForwardingPort {
   resolvePluginWebhook(pluginId: string, path: string, method?: string): DeclaredPluginWebhook | undefined;
@@ -75,6 +77,12 @@ export const pluginWebhookForwardingRoutes: FastifyPluginAsync<PluginWebhookForw
     '/api/plugins/:pluginId/*',
     {
       bodyLimit: MAX_PLUGIN_WEBHOOK_REQUEST_BODY_LIMIT_BYTES,
+      // Runs after the Host's global anti-clickjacking hook, so only the framing
+      // directives of an authenticated same-origin page get relaxed.
+      onSend: async (request, reply, payload) => {
+        allowSameOriginPageFrame(request, reply);
+        return payload;
+      },
       preParsing: (request, _reply, payload, done) => {
         const target = resolveTarget(request, options.webhooks);
         const limit = target.ok
@@ -93,6 +101,40 @@ export const pluginWebhookForwardingRoutes: FastifyPluginAsync<PluginWebhookForw
     (request, reply) => forwardPluginWebhook(request, reply, options),
   );
 };
+
+/**
+ * A package page opened by the Host's own workbench (an iframe) may be framed by that
+ * same origin. Everything else keeps the Host's DENY / frame-ancestors 'none' policy;
+ * the page's own sandbox policy is preserved and only the framing directive changes.
+ */
+function allowSameOriginPageFrame(request: FastifyRequest, reply: FastifyReply): void {
+  if (request.method !== 'GET' || reply.statusCode !== 200) return;
+  const contentType = reply.getHeader('content-type');
+  if (typeof contentType !== 'string' || !HTML_CONTENT_TYPE.test(contentType)) return;
+  // A read is owner-authorized only when the request carries the live session user.
+  if (!resolveCapabilityWriteSessionUserId(request)) return;
+  if (request.headers['sec-fetch-site'] !== 'same-origin') return;
+  if (request.headers['sec-fetch-dest'] !== 'iframe') return;
+  reply.header('X-Frame-Options', 'SAMEORIGIN');
+  reply.header('Content-Security-Policy', frameableContentSecurityPolicy(reply.getHeader('content-security-policy')));
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('Referrer-Policy', 'no-referrer');
+}
+
+function frameableContentSecurityPolicy(existing: string | number | readonly string[] | undefined): string {
+  const policies = (Array.isArray(existing) ? existing.join(',') : typeof existing === 'string' ? existing : '')
+    .split(',')
+    .map((policy) =>
+      [
+        ...policy
+          .split(';')
+          .map((directive) => directive.trim())
+          .filter((directive) => directive && !/^frame-ancestors(?:\s|$)/i.test(directive)),
+        "frame-ancestors 'self'",
+      ].join('; '),
+    );
+  return policies.join(', ');
+}
 
 class PluginWebhookRequestBodyTooLargeError extends Error {
   readonly code = 'FST_ERR_CTP_BODY_TOO_LARGE';

@@ -2535,15 +2535,15 @@
     {
       "packageName": "@clowder-ai/paas-easter-egg",
       "pluginId": "official.paas-easter-egg",
-      "version": "0.1.0-alpha.11",
-      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.11.tgz",
-      "sha256": "1eff33f70f6fc9837aea7e39ff0264fb66906c865114d66a3fffdb4e161cbe93",
-      "sri": "sha512-rxOj1B+LM6XJ298ZMdrUfNXVjd9ObuZHGwrXsx5sDemZwUy2YOdQbb8ZMWgf5+HYPfjDxYh97Yf6E016utiSzw==",
-      "contentSri": "sha512-tPmHNP+CfcI/d1txwZ/SlJQwEfzYDHdov4q37ohCg1IzIjyBQi/EtJpzxbJ4ZRR03YH2URTJivQwYadPQznoJA==",
-      "size": 294006,
+      "version": "0.1.0-alpha.12",
+      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.12.tgz",
+      "sha256": "0a995a01194393e2a61bf577c6ee8e2c9c4f4f08fa49d8355c968b19eac0d7f4",
+      "sri": "sha512-t6m1qZchmwlP+2/J4xAiekE5HPtS3JFGa6So+T0xjzwEsA+IDKFXKs1NdeELdxmlZvpj+9kw5LnMjMVk+gV7+A==",
+      "contentSri": "sha512-ZgBVSrfYIpH7EkqofoN+MWBsOtOApa6JG0BaJCsvBzJP/w2GsM0Dcyg+S8zXI2VzElP3M3VaGKt4U6baDCYpmw==",
+      "size": 295212,
       "manifest": {
         "pluginId": "official.paas-easter-egg",
-        "version": "0.1.0-alpha.11",
+        "version": "0.1.0-alpha.12",
         "contractVersion": "0.4.0-candidate.0",
         "name": "PaaS 彩蛋凭证与探索助手",
         "description": {
@@ -2558,7 +2558,7 @@
         },
         "steps": [
           {
-            "text": "发送 /PaaS-clowder-ai 领取凭证（单人即 1/1 位成员签发），在右侧工作台的「PaaS 彩蛋」中预览和下载。"
+            "text": "发送 /PaaS-clowder-ai 领取凭证（单人即 1/1 位成员签发）。点击会话里的「HTML 凭证」会在右侧「页面预览」打开完整凭证页；填写署名后可在「PaaS 彩蛋」工作台下载。"
           }
         ],
         "runtime": {
