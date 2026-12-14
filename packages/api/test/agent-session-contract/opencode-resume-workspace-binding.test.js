@@ -414,7 +414,7 @@ describe('OpenCode workspace resume guard with sessionChain disabled vs enabled 
     assert.equal(calls[2].sessionId, undefined);
   });
 
-  it('propagates cancellation and does not delete stored binding when getBinding fails or aborts', async () => {
+  it('keeps the stored binding through a transient read failure and caller cancellation', async () => {
     const deps = makeDeps({ withSessionChain: false });
     deps.setThreadWorkspace('thread-transient', workspaceA);
     await deps.sessionManager.store('user-1', OPEN_CODE_CAT_ID, 'thread-transient', 'oc-good-1', undefined, {
@@ -429,7 +429,7 @@ describe('OpenCode workspace resume guard with sessionChain disabled vs enabled 
       return origDelete(...args);
     };
 
-    // 1. Transient Redis read failure must not delete the valid binding
+    // The provider may start a temporary session while Redis is unavailable.
     const origGetBinding = deps.sessionManager.getBinding.bind(deps.sessionManager);
     deps.sessionManager.getBinding = async () => {
       throw new Error('ECONNRESET redis read failed');
@@ -449,11 +449,15 @@ describe('OpenCode workspace resume guard with sessionChain disabled vs enabled 
     assert.deepEqual(parseWorkspaceGuards(transientEvents), []);
     assert.equal(deleteCalls, 0, 'transient read failure must not delete persisted binding');
 
-    // Restore valid binding and verify caller abort propagates without deleting binding
-    await deps.sessionManager.store('user-1', OPEN_CODE_CAT_ID, 'thread-transient', 'oc-good-1', undefined, {
+    assert.equal(calls.length, 1, 'a read failure must not block the turn');
+    assert.equal(calls[0].sessionId, undefined);
+    assert.deepEqual(await origGetBinding('user-1', OPEN_CODE_CAT_ID, 'thread-transient'), {
+      sessionId: 'oc-good-1',
       workingDirectory: workspaceA,
       workspaceFingerprint: workspaceA,
     });
+
+    // Caller cancellation must preserve that same binding without reseeding it.
     const controller = new AbortController();
     deps.sessionManager.getBinding = () =>
       new Promise(() => {
