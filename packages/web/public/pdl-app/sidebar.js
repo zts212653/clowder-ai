@@ -305,10 +305,21 @@ function bindSidebar() {
     Object.keys(projectOpenPrefs).forEach(function (path) {
       if (open[path] === undefined) open[path] = projectOpenPrefs[path];
     });
+    // A historical thread may have stored the default workspace's absolute path while newer ones
+    // store 'default'. Both name the same physical workspace and must share one project group.
+    const defaultPath = data.defaultWorkspace && data.defaultWorkspace.path;
+    const normalizePath = function (value) {
+      return String(value || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+    };
+    const projectGroup = function (path) {
+      if (!path || path === 'default') return 'default';
+      return defaultPath && normalizePath(path) === normalizePath(defaultPath) ? 'default' : path;
+    };
     listed.forEach(function (t) {
-      if (!projects.has(t.projectPath)) projects.set(t.projectPath, []);
-      projects.get(t.projectPath).push(t);
-      if (open[t.projectPath] === undefined) open[t.projectPath] = true;
+      const groupPath = projectGroup(t.projectPath);
+      if (!projects.has(groupPath)) projects.set(groupPath, []);
+      projects.get(groupPath).push(t);
+      if (open[groupPath] === undefined) open[groupPath] = true;
     });
     const namesByPath = new Map(
       Array.from(projects.keys(), function (path) {
@@ -821,7 +832,17 @@ function bindSidebar() {
     if (!t) return;
     const g = grouped(t.id);
     if (g) (groupPrefs[g.id] || (groupPrefs[g.id] = {})).open = true;
-    if (CS.group === 'project') CS.projOpen[t.projectPath] = true;
+    if (CS.group === 'project') {
+      const def = sidebarData().defaultWorkspace && sidebarData().defaultWorkspace.path;
+      const norm = function (value) {
+        return String(value || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+      };
+      CS.projOpen[
+        !t.projectPath || t.projectPath === 'default' || (def && norm(t.projectPath) === norm(def))
+          ? 'default'
+          : t.projectPath
+      ] = true;
+    }
     if (CS.tag && (CS.tag === '__none' ? (t.labels || []).length : !(t.labels || []).includes(CS.tag))) CS.tag = null;
     if (
       (CS.group === 'pinned' && !t.pinned) ||

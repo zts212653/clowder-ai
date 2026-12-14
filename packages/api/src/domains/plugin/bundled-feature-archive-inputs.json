@@ -2535,15 +2535,15 @@
     {
       "packageName": "@clowder-ai/paas-easter-egg",
       "pluginId": "official.paas-easter-egg",
-      "version": "0.1.0-alpha.9",
-      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.9.tgz",
-      "sha256": "249a7acc78a33e5f1060de3825618ca5aba03e56090b398c8990c1ea2ad996c8",
-      "sri": "sha512-Kda6VMCMLpAnKspYxgpBGsLwAHKrBKgxxmGZgT6BqP/fiKitNhGyG0P7OOZVusbS/ifEg1TVwngUwb9LRDSJOg==",
-      "contentSri": "sha512-J61yBDFUhSbWaUlctVp8F6EatIBBrR0HgqCnLJG3MZYtOYXtn2ZCRwadm6vELB+FpVNTlB5v1zSKmrdOM8hbVw==",
-      "size": 292910,
+      "version": "0.1.0-alpha.10",
+      "filename": "clowder-ai-paas-easter-egg-0.1.0-alpha.10.tgz",
+      "sha256": "78abed8969b8e83c9965481776169dd3a76d70ac1c99dee73c28358a60735fc0",
+      "sri": "sha512-xmsJzdj2jO8q/C1SmkCxJdC+rPZ9iwRX6GS0UWxF4/CyDo6V6vEz2/PDhl4gaxkaHLiGhpy8UuheN9PSoBNb2A==",
+      "contentSri": "sha512-ko7tImeSMnB4R3HWscJ+XospzyTs2Y0aH2S0OCOghYfUp5oxjTngqZZGnMgTHIqhoIFb2nZ3HFKfbLn6a0Jepw==",
+      "size": 292899,
       "manifest": {
         "pluginId": "official.paas-easter-egg",
-        "version": "0.1.0-alpha.9",
+        "version": "0.1.0-alpha.10",
         "contractVersion": "0.4.0-candidate.0",
         "name": "PaaS 彩蛋凭证与探索助手",
         "description": {

@@ -4,7 +4,12 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { expect, it, vi } from 'vitest';
 
-type Catalog = { defaultModel: string; defaultModelLabel: string };
+type Catalog = {
+  defaultModel: string;
+  defaultModelLabel: string;
+  defaultModelStatus?: 'reported' | 'unreported' | 'unavailable';
+  modelOptions?: { value: string; label: string }[];
+};
 
 function build(id: string) {
   const runtime = { id, label: id, selectable: true };
@@ -179,4 +184,42 @@ it('does not poll a ready team that only has partial failures', async () => {
     items: [{}, {}, {}],
   });
   expect(timer).not.toHaveBeenCalled();
+});
+
+it('renders a persisted default sentinel as the concrete local model', async () => {
+  const { A, S, view, action } = openBuilder();
+  action.detection = { ...action.detection, readiness: { state: 'ready' } };
+  action.models = vi.fn(() => ({
+    defaultModel: 'default',
+    defaultModelLabel: 'kitcoding-claude/claude-fable-5-2[1m]',
+  })) as typeof action.models;
+  await A.nativeDetect({ refresh: false });
+  const row = S.nativeSetup.rows.find((candidate) => candidate.capabilities);
+  row.slot.form.defaultModel = 'default';
+  row.modelInput = undefined;
+  const item = view().items.find((candidate) => candidate.id === row.slot.id);
+  expect(item.modelDefaultLabel).toContain('kitcoding-claude');
+  expect(item.modelValue).not.toBe('default');
+  expect(JSON.stringify({ value: item.modelValue, input: item.modelInput, options: item.modelOptions })).not.toContain(
+    '"default"',
+  );
+});
+
+it('uses a probed model list instead of claiming the model was not reported', async () => {
+  const { A, view, action } = openBuilder();
+  action.detection = { ...action.detection, readiness: { state: 'ready' } };
+  action.models = vi.fn(() => ({
+    defaultModel: '',
+    defaultModelLabel: '',
+    defaultModelStatus: 'unreported' as const,
+    modelOptions: [
+      { value: 'openrouter/claude-fable', label: 'openrouter/claude-fable' },
+      { value: 'openrouter/gpt-5', label: 'openrouter/gpt-5' },
+    ],
+  })) as typeof action.models;
+  await A.nativeDetect({ refresh: false });
+  const item = view().items[0];
+  expect(item.modelDefaultLabel).toBe('openrouter/claude-fable');
+  expect(item.modelOptions.map((option: { v: string }) => option.v)).toContain('openrouter/gpt-5');
+  expect(JSON.stringify(item)).not.toContain('暂未报告');
 });

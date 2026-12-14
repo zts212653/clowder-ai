@@ -2738,9 +2738,11 @@ function bindMembers() {
       // Keep pending edits and created receipts during a retry, without offering a stale catalog.
       const unconfirmed = !row.created && (!readyRuntimes.length || provisional);
       const caps = switching || unconfirmed ? undefined : row.capabilities;
-      // `default` is a follow-local sentinel some clients report as a model id; the selector already
-      // labels that choice `<local default>（跟随本机）`, so never show the raw sentinel in the input.
-      const modelInput = switching || row.modelInput === 'default' ? '' : row.modelInput;
+      // `default` is a follow-local sentinel some clients persist as a model id. Normalize it at both
+      // the input and the stored form so no surface can render the raw sentinel.
+      const sentinelModel = (value) => (value === 'default' ? '' : value);
+      const formDefault = sentinelModel(form.defaultModel);
+      const modelInput = switching ? '' : sentinelModel(row.modelInput !== undefined ? row.modelInput : form.defaultModel);
       const existingId = row.created?.id || p.existingId;
       const selectable = !unconfirmed && p.selectable && !existingId && !p.identityConflict;
       // A failed creation request leaves no snapshot lock. A failed probe needs a live catalog before retry.
@@ -2766,10 +2768,18 @@ function bindMembers() {
       // The default row keeps the empty value ('' means "follow the local default") but says which
       // default it follows, so the control itself answers "which model will actually run".
       const defaultModelStatus = caps?.defaultModelStatus;
-      const modelDefaultLabel = caps?.defaultModelLabel ? nativeDefaultLabel(caps, true) : '';
-      const followModel = modelDefaultLabel
+      const concreteDefaultModel = caps?.defaultModel && caps.defaultModel !== 'default' ? caps.defaultModel : '';
+      const concreteDefaultLabel =
+        caps?.defaultModelLabel && caps.defaultModelLabel !== 'default' ? caps.defaultModelLabel : '';
+      let modelDefaultLabel = concreteDefaultLabel
+        ? nativeDefaultLabel({ ...caps, defaultModel: concreteDefaultModel || caps.defaultModel, defaultModelLabel: concreteDefaultLabel }, true)
+        : concreteDefaultModel
+          ? nativeDefaultLabel({ ...caps, defaultModelLabel: '' }, true)
+          : '';
+      const defaultUnreported = defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable';
+      let followModel = modelDefaultLabel
         ? tc('nativeSetup.followNativeModel', modelDefaultLabel)
-        : defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable'
+        : defaultUnreported
           ? tc('composerPop.memberModel.' + defaultModelStatus)
           : follow;
       // An empty value means inheritance, never a selectable reasoning level by itself.
@@ -2784,6 +2794,14 @@ function bindMembers() {
           : '';
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
+      // A probed model list outranks the "not reported" fallback: preselect the first concrete model
+      // instead of telling the user the client's model is unknown.
+      const concreteOption = modelOptions.find((option) => option.v && option.v !== 'default');
+      if (!modelDefaultLabel && defaultUnreported && concreteOption) {
+        modelDefaultLabel = concreteOption.label || concreteOption.v;
+        followModel = tc('nativeSetup.followNativeModel', modelDefaultLabel);
+        for (const option of modelOptions) if (option.v === '' || option.v === 'default') option.label = followModel;
+      }
       // A stale option carrying the `default` sentinel is the same follow-local choice: show the
       // resolved local model in the same format as Codex/Kimi/DSH instead of a bare "default".
       for (const option of modelOptions) if (option.v === 'default') option.label = followModel;
@@ -2819,9 +2837,21 @@ function bindMembers() {
         form,
         handle: form.mentionPatterns,
         runtimeOptions,
-        modelInput: modelInput ?? (form.defaultModel || (caps?.defaultModelLabel ? followModel : '')),
+        modelInput: switching
+          ? ''
+          : modelInput !== ''
+            ? modelInput
+            : modelDefaultLabel
+              ? ''
+              : concreteOption?.v || formDefault || '',
         modelDefaultLabel,
-        modelValue: modelInput ?? form.defaultModel,
+        modelValue: switching
+          ? ''
+          : modelInput !== ''
+            ? modelInput
+            : modelDefaultLabel
+              ? ''
+              : concreteOption?.v || formDefault || '',
         modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
         effortOptions: [{ v: '', label: followEffort }, ...levels.map(({ value, label }) => ({ v: value, label }))],

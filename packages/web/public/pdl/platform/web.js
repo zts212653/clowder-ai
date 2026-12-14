@@ -134,7 +134,9 @@ platformProvide({
       /* 下载不可用时忽略 */
     } finally {
       a.remove();
-      if (objectUrl) setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+      // Electron's native Save-As dialog can stay open long after the click; revoking too early
+      // invalidates the blob before the user finishes choosing a destination.
+      if (objectUrl) setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 60000);
     }
   },
   pickFiles: function (accept, fn) { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; if (accept) i.accept = accept; i.addEventListener('change', function () { if (i.files && i.files.length) fn(Array.from(i.files)); }); i.click(); },

@@ -7746,6 +7746,31 @@ describe('unmodified runtime and project chat bindings', () => {
       next.dom.window.close();
     }
   });
+
+  it('groups a historical default-workspace path with the default sentinel', async () => {
+    const defaultPath = '/project/default-workspace';
+    const first = await boot(undefined, (data, ui) => {
+      ui.group = 'project';
+      data.defaultWorkspace = { name: '默认工作区', path: defaultPath };
+      data.threads[0].projectPath = 'default';
+      data.threads.push({
+        ...data.threads[0],
+        id: 'legacy-default-path',
+        labels: [],
+        projectPath: defaultPath,
+        title: 'Legacy default',
+      });
+    });
+    try {
+      const sections = () =>
+        first.w.eval('VM.navThreads().sections') as Array<{ head: { id: string; n: number } }>;
+      expect(sections().map((section) => [section.head.id, section.head.n])).toEqual([['default', 2]]);
+      expect(first.errors).not.toHaveBeenCalled();
+    } finally {
+      first.dom.window.close();
+    }
+  });
+
   it('reads project pins and display names from the real preference snapshot and dispatches their existing writers', async () => {
     const first = '/project/unpinned.owner',
       pinned = '/project/pinned.owner';

@@ -453,12 +453,16 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const managed =
     accountChoices.find(({ id }) => id === requestedAccount) ?? (runtime.nativeReady ? undefined : accountChoices[0]);
   const sameBinding = sameRuntime && slot.form.carrier === nextCarrier && slot.form.accountRef === (managed?.id ?? '');
+  // Some clients persist the literal sentinel `default` as a model id; it must never reach a
+  // display label or a selector value.
+  const concreteModel = (value: string | undefined) => (value && value !== 'default' ? value : undefined);
+  const inheritedModel = concreteModel(slot.form.defaultModel);
   const form = {
     ...slot.form,
     ...runtimeDefaults({ ...runtime, memberCarrier: nextCarrier }),
     configurationSource: managed ? ('managed_account' as const) : ('native_tool' as const),
     accountRef: managed?.id ?? '',
-    defaultModel: model ?? (sameBinding ? slot.form.defaultModel : ''),
+    defaultModel: model ?? (sameBinding ? inheritedModel ?? '' : ''),
     cliEffort: sameBinding ? slot.form.cliEffort : '',
     agyTrustedWorkspaces: slot.form.agyTrustedWorkspaces,
   };
@@ -488,7 +492,10 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
       initialModel = alternatives[(recommendation - 1) % alternatives.length];
     }
   }
-  const modelId = form.defaultModel || catalog?.defaultModel || runtime.configuredModel;
+  const modelId =
+    concreteModel(form.defaultModel) ||
+    concreteModel(catalog?.defaultModel) ||
+    concreteModel(runtime.configuredModel);
   const selected = catalog?.models.find(({ value }) => value === modelId);
   const catalogModel = catalog?.selectedModel || catalog?.defaultModel;
   const catalogEfforts = !catalogModel || catalogModel === modelId ? catalog?.effortOptions : undefined;
@@ -536,11 +543,24 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
         ...(runtime.nativeReady ? [{ value: '', label: '' }] : []),
         ...accountChoices.map(({ id, label }) => ({ value: id, label })),
       ],
-      defaultModel: catalog?.defaultModel || (!managed ? runtime.configuredModel : undefined),
-      defaultModelLabel: catalog?.defaultModelLabel || (!managed ? runtime.configuredModel : undefined),
+      defaultModel:
+        concreteModel(catalog?.defaultModel) ||
+        (!managed ? concreteModel(runtime.configuredModel) : undefined) ||
+        modelOptions.find(({ value }) => concreteModel(value))?.value,
+      defaultModelLabel:
+        concreteModel(catalog?.defaultModelLabel) ||
+        (!managed ? concreteModel(runtime.configuredModel) : undefined) ||
+        modelOptions.find(({ value }) => value === concreteModel(catalog?.defaultModel))?.label ||
+        modelOptions.find(({ value }) => concreteModel(value))?.label,
       defaultModelStatus:
-        catalog?.defaultModelStatus ??
-        (adapterRef && (!catalog || catalog.status === 'unavailable') ? 'unavailable' : undefined),
+        catalog?.defaultModelStatus === 'unavailable'
+          ? 'unavailable'
+          : concreteModel(catalog?.defaultModel) ||
+              (!managed && concreteModel(runtime.configuredModel)) ||
+              modelOptions.some(({ value }) => concreteModel(value))
+            ? 'reported'
+            : (catalog?.defaultModelStatus ??
+              (adapterRef && (!catalog || catalog.status === 'unavailable') ? 'unavailable' : undefined)),
       defaultEffortLabel: managed
         ? catalog?.defaultEffortLabel
         : runtime.configuredEffort || catalog?.defaultEffortLabel,

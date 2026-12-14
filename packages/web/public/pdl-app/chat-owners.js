@@ -297,8 +297,12 @@ function bindQuickStartShowcase() {
     if ((d.from !== 'guide' && d.firstRun !== true) || !d.cats.length) return false;
     const source = projectChatData();
     const projectPath = source.newProjectId || source.threads.find((thread) => thread.id === S.thread)?.projectPath;
-    const workspace = await chatAction('qsWorkspace', { project: projectPath || 'default' });
-    const boundProject = workspace?.project || '';
+    // Only an explicitly chosen external project becomes the thread's projectPath. The default
+    // workspace keeps the same 'default' sentinel as 新对话 so the sidebar cannot split the same
+    // physical workspace into two project groups.
+    const explicitProject = projectPath && projectPath !== 'default' ? projectPath : '';
+    const workspace = await chatAction('qsWorkspace', { project: explicitProject || 'default' });
+    const boundProject = explicitProject ? workspace?.project || explicitProject : 'default';
     const threadId = await createThread(d.cats, boundProject, (enterKey ??= crypto.randomUUID()));
     if (!threadId || !(await A.guideEntryComplete())) {
       toast(tc(prefix + 'error.thread'));
