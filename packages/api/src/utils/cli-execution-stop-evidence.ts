@@ -75,7 +75,7 @@ function parseStopProof(
   proof: unknown,
   owner: CliExecutionOwnerRef,
   name: string,
-): { exitedAt: number; hostPid: number; origin: CliStopProofOrigin } | undefined {
+): { exitedAt: number; hostPid: number; supervisorPid: number; origin: CliStopProofOrigin } | undefined {
   if (!proof || typeof proof !== 'object') return undefined;
   const value = proof as Record<string, unknown>;
   const scope = value.execution;
@@ -85,6 +85,9 @@ function parseStopProof(
   if (
     !supervisor ||
     typeof supervisor !== 'object' ||
+    !('pid' in supervisor) ||
+    typeof supervisor.pid !== 'number' ||
+    !Number.isSafeInteger(supervisor.pid) ||
     !('ppid' in supervisor) ||
     typeof supervisor.ppid !== 'number' ||
     !Number.isSafeInteger(supervisor.ppid)
@@ -108,13 +111,14 @@ function parseStopProof(
     (typeof value.observedAt !== 'number' || !Number.isFinite(value.observedAt) || value.observedAt < value.stoppedAt)
   )
     return undefined;
-  return { exitedAt: value.stoppedAt, hostPid: supervisor.ppid, origin: value.origin };
+  return { exitedAt: value.stoppedAt, hostPid: supervisor.ppid, supervisorPid: supervisor.pid, origin: value.origin };
 }
 
 /** Exact scope only. Absence or malformed evidence never establishes stop. */
 export function readCliExecutionStopEvidence(
   owner: CliExecutionOwnerRef,
   dataRoot: string,
+  supervisorPid?: number,
 ): { exitedAt: number; hostPids: number[]; origins: CliStopProofOrigin[] } | undefined {
   const directory = join(dataRoot, DIRECTORY, ownerKey(owner));
   let names: string[];
@@ -132,9 +136,10 @@ export function readCliExecutionStopEvidence(
   for (const name of completed) {
     const proof = parseStopProof(JSON.parse(readFileSync(join(directory, name), 'utf8')), owner, name);
     if (!proof) return undefined;
+    if (supervisorPid !== undefined && proof.supervisorPid !== supervisorPid) continue;
     exitedAt = Math.max(exitedAt, proof.exitedAt);
     hostPids.add(proof.hostPid);
     origins.add(proof.origin);
   }
-  return { exitedAt, hostPids: [...hostPids], origins: [...origins].sort() };
+  return hostPids.size ? { exitedAt, hostPids: [...hostPids], origins: [...origins].sort() } : undefined;
 }

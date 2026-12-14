@@ -1,0 +1,54 @@
+{
+  "resource": {
+    "kind": "family",
+    "resourceFamily": "skill-consumption-receipt"
+  },
+  "retiredNames": [
+    "cat_cafe_bind_request_review_consumption",
+    "cat_cafe_dismiss_request_review_consumption",
+    "cat_cafe_prepare_request_review_consumption",
+    "cat_cafe_record_request_review_consumption"
+  ],
+  "canonicalNames": [],
+  "expectedProfiles": {},
+  "rollbackRevision": "f756380b4edd5e5bae88182a39a8e35684151ff9",
+  "layers": {
+    "mcp-definition": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/src/tools/index.ts", "packages/mcp-server/src/canonical-server-tools.ts"]
+    },
+    "runtime-catalog-profile": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/src/canonical-server-tools.ts",
+        "packages/mcp-server/governance/mcp-surface-baseline.json"
+      ]
+    },
+    "fixture-test": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/test/tool-registration.test.js"]
+    },
+    "eval": {
+      "status": "covered",
+      "consumers": ["packages/api/src/infrastructure/harness-eval", "packages/api/test/harness-eval"]
+    },
+    "observability": {
+      "status": "covered",
+      "consumers": ["packages/api/src/index.ts", "packages/api/src/infrastructure/recovery/registry.json"]
+    },
+    "prompt-l0": {
+      "status": "not-applicable",
+      "rationale": "No exact tool identifier in the governed system prompt or prompt-template sources.",
+      "absenceEvidence": [
+        "cat_cafe_bind_request_review_consumption",
+        "cat_cafe_dismiss_request_review_consumption",
+        "cat_cafe_prepare_request_review_consumption",
+        "cat_cafe_record_request_review_consumption"
+      ]
+    },
+    "skill-convention": {
+      "status": "covered",
+      "consumers": ["packages/web/src/lib/capability-tips.seed.json"]
+    }
+  }
+}

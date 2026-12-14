@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { type FileHandle, mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { probeImmutableVideoFile } from '../video-studio/content-owner/published-media-probe.js';
+import { probeImmutableVideoFile } from '../content-owner/published-media-probe.js';
 import { WorkspaceContentSourceError } from './workspace-content-source-contract.js';
 
 /** F063 owns this request-scoped copy until the returned stream closes. No source file is written. */

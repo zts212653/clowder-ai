@@ -7,8 +7,8 @@ import {
   isDelivered,
 } from '../../cats/services/stores/ports/MessageStore.js';
 import { resolveVisibleReplyParent } from '../../cats/services/stores/visibility.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { ArtifactReviewError } from '../artifact-review/errors.js';
 import type { ArtifactReviewInspection } from '../artifact-review/inspection.js';
 import { readReviewMediaEvidence } from '../artifact-review/media-evidence.js';

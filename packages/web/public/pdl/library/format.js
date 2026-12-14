@@ -32,6 +32,7 @@ const FORMATS = {
   noFinalPeriod: function (text) { return String(text).replace(/。$/, ''); },
   stem: function (name) { return String(name).replace(/\.[^.]+$/, ''); },
   markdown: function (text) { return mdLite(text); },
+  plainMarkdown: function (text) { return mdPlain(text); },
   escaped: function (text) { return h(text); },
   urlLabel: function (url) { return String(url).replace('https://', ''); },
   dirname: function (path) { return String(path).split('/').slice(0, -1).join('/'); },

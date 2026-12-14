@@ -10,9 +10,9 @@ import {
   ENTRUSTED_WORK_REEVALUATION_TEMPLATE_ID,
   producerAttentionReevaluationTaskId,
 } from '../../dist/domains/growing/ProducerAttentionReevaluationTaskSpec.js';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { ScheduleMutationProposalStore } from '../../dist/infrastructure/scheduler/ScheduleMutationProposalStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { scheduleRoutes } from '../../dist/routes/schedule.js';
 import '../helpers/setup-cat-registry.js';
 
@@ -163,7 +163,7 @@ describe('F310 typed F139 producer re-evaluation', () => {
     test(`historical ${producerId} survives SQLite round-trip and skips without effects`, async () => {
       const db = new Database(':memory:');
       try {
-        applyMigrations(db);
+        initializeHostSchedulerSchema(db);
         const store = new DynamicTaskStore(db);
         const historical = link({ producer: { ...link().producer, producerId } });
         store.insert(definition(historical));
@@ -229,7 +229,7 @@ describe('F310 typed F139 producer re-evaluation', () => {
     );
 
     const db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const store = new DynamicTaskStore(db);
     store.insert(definition(canonical));
     assert.deepEqual(
@@ -361,7 +361,7 @@ describe('F310 typed F139 producer re-evaluation', () => {
     const previousOwnerUserId = process.env.DEFAULT_OWNER_USER_ID;
     process.env.DEFAULT_OWNER_USER_ID = 'owner-1';
     const db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     const dynamicTaskStore = new DynamicTaskStore(db);
     const registered = [];
     const template = createProducerAttentionReevaluationTemplate({

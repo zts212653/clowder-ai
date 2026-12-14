@@ -195,6 +195,7 @@ async function refreshGoal(
       sessionId: target.sessionId,
       invocationId: `native-goal-refresh-${randomUUID()}`,
       timeoutMs: 30_000,
+      scope: target.scope,
       request: { action: 'get' },
     });
     return applyRefreshedGoal(options.threadStore, access.thread.id, target, result?.goal ?? null);

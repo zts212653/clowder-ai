@@ -189,7 +189,9 @@
  },
  "sidebarHistory": {
   "markAllRead": "全部标为已读",
-  "earlier": "查看更早会话",
+  "earlier": "展开更早会话",
+  "showCount": "展开其余 {0} 条更早会话",
+  "loading": "正在加载更早会话…",
   "failed": "会话列表加载失败。",
   "empty": "暂无会话。",
   "refreshing": "正在更新会话列表…",

@@ -5,7 +5,7 @@ import { collectThreadMessageArtifacts } from '../../cats/services/agents/routin
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { ISessionChainStore } from '../../cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
-import { ProjectContentOwnerStore } from '../../video-studio/content-owner/store.js';
+import { ProjectContentOwnerStore } from '../../content-owner/store.js';
 import { readGitWorktreeList } from '../../workspace/git-worktree-probe.js';
 
 type Category =

@@ -31,7 +31,10 @@ PDL_COMPONENTS.cards = function (p, sc, root) {
   return '<div class="cgrid">' + xs.map(function (data) {
     const t = p.item, w = t ? Object.assign({}, data, pvArgsObj(t, data, root)) : data;
     if (t && t.preview) w.preview = pvOk(t.preview.when, data, root) ? pvArgsObj(t.preview, data, root) : null;
-    const preview = w.preview ? w.preview.kind === 'video' ? '<video src="' + h(w.preview.src) + '" preload="metadata" muted playsinline></video>' : '<img src="' + h(w.preview.src) + '" alt="" draggable="false">' : icon(w.icon, 22);
+    const preview = !w.preview ? icon(w.icon, 22)
+      : w.preview.kind === 'video' ? '<video src="' + h(w.preview.src) + '" preload="metadata" muted playsinline></video>'
+      : w.preview.kind === 'text' ? '<span class="cgrid-preview-text"><b>' + h(w.preview.label || '') + '</b><span>' + h(w.preview.detail || '') + '</span></span>'
+      : '<img src="' + h(w.preview.src) + '" alt="" loading="lazy" draggable="false">';
     const actions = (w.actions || []).filter(function (a) { return !t || pvOk(a.when, data, root); }).map(function (a) { return btn(t ? pv(a.label, data, root) : a.label, { iconOnly: true, icon: t ? pv(a.icon, data, root) : a.icon, act: a.act, data: t ? pvArgs(a.args, data, root) : argAttrs(a.args) }); }).join('');
     const act = t ? actAttrs(w.act, pvArgsObj(t.args, data, root)) : wgAct(w);
     return '<div class="cgrid-card"><button type="button" class="cgrid-prev"' + act + ' aria-label="' + h(w.label || w.title) + '">' + preview + '</button>' +
@@ -44,7 +47,7 @@ PDL_COMPONENTS.cards = function (p, sc, root) {
 PDL_COMPONENTS.queue = function (p, sc, root) {
   const q = pv(p.items, sc, root); if (!q.length) return '';
   const more = q.length - 1, key = 'queue:' + pv(p.key, sc, root), label = pv(p.label, sc, root), order = pv(p.order, sc, root), open = !!S.folds[key];
-  const fold = more ? foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + more + '</span>'), null, 'up') : '';   /* 和折叠块共用开关，队列向上展开。 */
+  const fold = more ? foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + more + '</span>'), open ? tc('common.collapse') : tc('fold.moreHtml', more), 'up') : '';   /* 和折叠块共用开关，队列向上展开。 */
   /* 一条排队消息就是一行 lrow（小行）：正文 · 投给谁（头像叠放）· 悬停操作；行与行之间是分组的发丝线 */
   const rows = q.map(function (x) {
     const text = x.processing ? tc('queue.preparing') + ' · ' + x.text : x.text;
@@ -68,7 +71,8 @@ onOpenToggle('.qwrap', function (box, open) {
   S.folds[box.dataset.foldKey] = open;
   const tg = box.querySelector('.fold-tg'); if (!tg) return;
   const tmp = document.createElement('template');
-  tmp.innerHTML = foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + (+box.dataset.count - 1) + '</span>'), null, 'up');
+  const more = +box.dataset.count - 1;
+  tmp.innerHTML = foldTg(open, 'fold', ' data-f="queue"', open ? '' : tc('fold.moreHtml', '<span class="num">' + more + '</span>'), open ? tc('common.collapse') : tc('fold.moreHtml', more), 'up');
   const next = tmp.content.firstElementChild;
   tg.innerHTML = next.innerHTML;
   ['aria-label', 'data-tip'].forEach(function (name) { tg.setAttribute(name, next.getAttribute(name)); });

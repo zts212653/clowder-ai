@@ -6,12 +6,12 @@ import {
   type SubmitWork,
   type WorkCommand,
 } from '@cat-cafe/shared';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
 import {
   type ContentSettlementReceiptV1,
   isWorkPublicationScope,
   type WorkPublicationScopeV1,
-} from '../../video-studio/content-owner/types.js';
+} from '../../content-owner/types.js';
 import { ArtifactReviewError } from '../artifact-review/errors.js';
 import { assertModificationResponseReference } from '../artifact-review/modification-request-reference.js';
 import { appendRespondedVersion } from '../artifact-review/reducer.js';

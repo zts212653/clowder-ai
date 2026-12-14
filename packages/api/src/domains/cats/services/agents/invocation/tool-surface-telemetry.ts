@@ -13,6 +13,18 @@ import { createToolSurfaceDigest, emptyToolSurfaceDigest } from '@cat-cafe/share
 import type { PreparedProviderRequestV1 } from '../../types.js';
 import type { RequestGenerationRecordBoundary } from './request-generation-recorder.js';
 
+/** Measure the gateway's advertised MCP schemas without attributing them to a model request. */
+export function measureMemberMcpToolList(body: string) {
+  try {
+    const response = JSON.parse(body) as { result?: { tools?: unknown } } | null;
+    const tools = response?.result?.tools;
+    if (Array.isArray(tools))
+      return { toolCount: tools.length, totalSchemaBytes: computeToolSurfaceStats(tools).totalSchemaBytes };
+  } catch {
+    // An undecodable response is not a tool-surface measurement.
+  }
+}
+
 /**
  * Route-kind inference for tool-surface telemetry.
  *

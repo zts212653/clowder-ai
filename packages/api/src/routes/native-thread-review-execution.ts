@@ -39,6 +39,7 @@ export async function executeNativeReview(input: NativeReviewExecutionInput): Pr
       invocationId: `native-review-${input.reviewId}`,
       timeoutMs: 600_000,
       request: input.request,
+      scope: input.targetSession.scope,
       onUpdate: publishUpdate,
     });
     if (!result) throw new Error('native_review_unsupported');

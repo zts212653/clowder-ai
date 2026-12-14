@@ -3,12 +3,12 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import Fastify from 'fastify';
 import { SHARED_MCP_FAMILIES } from '../../mcp-server/dist/shared-invocation-context.js';
-import { resolveConfiguredMemberMcpFamilies } from '../dist/config/capabilities/member-mcp-families.js';
-import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import {
   prepareSessionCredentialFile,
   releaseInvocationCredentialFile,
-} from '../dist/domains/cats/services/agents/providers/session-credential-file.js';
+} from '../dist/config/capabilities/agent-mcp/mcp-session-credentials.js';
+import { resolveConfiguredMemberMcpFamilies } from '../dist/config/capabilities/member-mcp-families.js';
+import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerMemberMcpRoutes } from '../dist/routes/member-mcp.js';
 
 const root = process.env.F333_BENCH_ROOT;

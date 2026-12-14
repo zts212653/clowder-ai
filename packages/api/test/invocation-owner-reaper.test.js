@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { describe, it, mock } from 'node:test';
 
 const { DEFAULT_INVOCATION_SLOT_TTL_MS, InvocationTracker } = await import(
@@ -10,6 +11,7 @@ const { InvocationOwnerReaper } = await import(
 const { startSerializedInvocationOwnerReaperInterval } = await import(
   '../dist/domains/cats/services/agents/invocation/InvocationOwnerReaperInterval.js'
 );
+const { observeCliExecutionProcess } = await import('../dist/utils/CliExecutionObservation.js');
 
 const SHORT_TTL = 1000;
 const T0 = 100_000;
@@ -39,7 +41,7 @@ function result(overrides = {}) {
   };
 }
 
-function makeReaper({ tracker, records, children = [], lifecycle, reconcileZombie, releaseExactOwner, log } = {}) {
+function makeReaper({ tracker, records, children = [], reconcileZombie, releaseExactOwner, log } = {}) {
   return new InvocationOwnerReaper({
     invocationTracker: tracker,
     invocationRecordStore: {
@@ -48,7 +50,6 @@ function makeReaper({ tracker, records, children = [], lifecycle, reconcileZombi
     turnExecutionStore: {
       listByParent: mock.fn(async () => children),
     },
-    getProviderLifecycle: mock.fn(() => lifecycle),
     reconcileZombie: reconcileZombie ?? mock.fn(async () => result()),
     releaseExactOwner: releaseExactOwner ?? mock.fn(),
     log: log ?? { info: mock.fn(), warn: mock.fn() },
@@ -56,26 +57,26 @@ function makeReaper({ tracker, records, children = [], lifecycle, reconcileZombi
 }
 
 describe('InvocationOwnerReaper (F118 post-close)', () => {
-  it('does not reap an execution older than 75m when verified provider activity is current', async (t) => {
+  it('does not reap an execution older than 75m while its owned provider process is live', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: T0 });
     const tracker = new InvocationTracker();
     const controller = tracker.start('thread-1', 'codex-sol', 'user-1', ['codex-sol'], 'exec-live');
     const records = new Map([['exec-live', record('exec-live')]]);
     const reconcileZombie = mock.fn(async () => result({ reconciled: 1 }));
     t.mock.timers.tick(DEFAULT_INVOCATION_SLOT_TTL_MS + 1);
+    const provider = new EventEmitter();
+    t.after(() => provider.emit('exit'));
+    observeCliExecutionProcess(provider, {
+      invocationId: 'child-live',
+      executionId: 'exec-live',
+      threadId: 'thread-1',
+      userId: 'user-1',
+      catId: 'codex-sol',
+    });
 
     const reaper = makeReaper({
       tracker,
       records,
-      lifecycle: {
-        stage: 'active',
-        lastActivityAt: Date.now() - 34_000,
-        recoveryAttempt: 0,
-        turnStartSent: true,
-        turnAccepted: true,
-        itemObserved: true,
-        toolSurfaceObserved: true,
-      },
       reconcileZombie,
     });
 
@@ -185,7 +186,6 @@ describe('InvocationOwnerReaper (F118 post-close)', () => {
       invocationTracker: tracker,
       invocationRecordStore: { get: mock.fn(async (id) => records.get(id) ?? null) },
       turnExecutionStore: { listByParent: mock.fn(async () => []) },
-      getProviderLifecycle: () => undefined,
       listRunningRecords: mock.fn(async () => [zombieRecord]),
       reconcileZombie,
       releaseExactOwner,
@@ -220,7 +220,6 @@ describe('InvocationOwnerReaper (F118 post-close)', () => {
           return [];
         }),
       },
-      getProviderLifecycle: () => undefined,
       reconcileZombie,
       releaseExactOwner: (threadId, targetCats, executionId) => {
         for (const catId of targetCats) tracker.completeByExecutionId(threadId, catId, executionId);
@@ -249,7 +248,6 @@ describe('InvocationOwnerReaper (F118 post-close)', () => {
       invocationTracker: tracker,
       invocationRecordStore: { get: mock.fn(async (id) => records.get(id) ?? null) },
       turnExecutionStore: { listByParent: mock.fn(async () => Promise.reject(new Error('store unavailable'))) },
-      getProviderLifecycle: () => undefined,
       reconcileZombie,
       releaseExactOwner: mock.fn(),
       log,

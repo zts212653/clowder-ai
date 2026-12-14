@@ -15,7 +15,10 @@ import { ConciergeThreadService } from '../src/domains/concierge/ConciergeThread
 import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeLiveRoutes } from '../src/routes/concierge-live.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 const OWNER = 'default-user';
 
@@ -30,6 +33,7 @@ async function fixture() {
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute);
   await app.register(conciergeLiveRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ownerUserId: OWNER,
     companionSettings: companion.read,
     sessions,

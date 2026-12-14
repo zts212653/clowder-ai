@@ -10,11 +10,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { migrateRouterOpts } from '../helpers/agent-registry-helpers.js';
@@ -36,59 +34,6 @@ async function collect(iterable) {
     items.push(item);
   }
   return items;
-}
-
-function createMockProcess() {
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const emitter = new EventEmitter();
-  const originalEmit = emitter.emit.bind(emitter);
-  emitter.emit = (event, ...args) => {
-    const emitted = originalEmit(event, ...args);
-    if (event === 'exit') {
-      process.nextTick(() => originalEmit('close', ...args));
-    }
-    return emitted;
-  };
-  const proc = {
-    stdout,
-    stderr,
-    pid: process.pid,
-    exitCode: null,
-    kill: () => {
-      process.nextTick(() => {
-        if (!stdout.destroyed) stdout.end();
-        emitter.emit('exit', null, 'SIGTERM');
-      });
-      return true;
-    },
-    on: (event, listener) => {
-      emitter.on(event, listener);
-      return proc;
-    },
-    once: (event, listener) => {
-      emitter.once(event, listener);
-      return proc;
-    },
-    _emitter: emitter,
-  };
-  return proc;
-}
-
-function emitEvents(proc, events) {
-  for (const event of events) {
-    proc.stdout.write(`${JSON.stringify(event)}\n`);
-  }
-  proc.stdout.end();
-  process.nextTick(() => proc._emitter.emit('exit', 0, null));
-}
-
-function createMockSpawnFn(events) {
-  return (_cmd, _args, _opts) => {
-    const proc = createMockProcess();
-    process.nextTick(() => emitEvents(proc, events));
-    return proc;
-  };
 }
 
 function installFakeCliPath() {
@@ -213,15 +158,13 @@ describe('Thread isolation: messages stay in their thread', () => {
 });
 
 describe('Participant tracking: @mentions add cats to thread', () => {
-  it('@opus → no @ → opus still responds (via participants)', async () => {
-    const { ClaudeAgentService } = await import(
-      '../../dist/domains/cats/services/agents/providers/ClaudeAgentService.js'
-    );
-
-    const spawnFn = createMockSpawnFn([
-      { type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } },
-      { type: 'result', subtype: 'success' },
-    ]);
+  it('tracks @opus as a participant and routes an unmentioned follow-up to opus', async () => {
+    const mockClaudeService = {
+      invoke: async function* () {
+        yield { type: 'text', catId: 'opus', content: 'hi', timestamp: Date.now() };
+        yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+      },
+    };
 
     const threadStore = new ThreadStore();
     const messageStore = new MessageStore();
@@ -229,7 +172,7 @@ describe('Participant tracking: @mentions add cats to thread', () => {
 
     const router = new AgentRouter(
       await migrateRouterOpts({
-        claudeService: new ClaudeAgentService({ spawnFn }),
+        claudeService: mockClaudeService,
         codexService: { invoke: async function* () {} },
         geminiService: { invoke: async function* () {} },
         registry,
@@ -249,9 +192,11 @@ describe('Participant tracking: @mentions add cats to thread', () => {
     const participants = await threadStore.getParticipants(threadId);
     assert.ok(participants.includes('opus'));
 
-    // Second message without @
+    // The explicit recipient remains the most recent human choice.
+    const followUp = await router.previewTargets('follow up', { threadId });
+    assert.deepEqual(followUp.targetCats, ['opus']);
+    assert.equal(followUp.reason.kind, 'previous_user_mentions');
     const msgs2 = await collect(router.route('alice', 'follow up', threadId));
-    // Should still route to opus (via participants)
     const textMsgs = msgs2.filter((m) => m.type === 'text');
     assert.ok(textMsgs.length > 0, 'should get response from opus via participants');
     assert.equal(textMsgs[0].catId, 'opus');

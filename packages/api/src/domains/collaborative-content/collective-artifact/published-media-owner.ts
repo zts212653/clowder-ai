@@ -1,6 +1,6 @@
 import { type CollectiveMediaShareScope, collectiveMediaShareScopeSchema } from '@cat-cafe/shared';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { WorkspaceContentReviewError } from '../workspace-review/errors.js';
 import type { WorkspaceContentReviewStore } from '../workspace-review/store.js';
 import { admitCollectiveMedia, mediaConstraintScope } from './media-authority.js';

@@ -170,11 +170,12 @@ export interface ISessionChainStore {
   create(input: CreateSessionInput): SessionRecord | Promise<SessionRecord>;
   /** Atomically return the existing active record or create one logical unbound node. */
   getOrCreateActive(input: CreateSessionInput): SessionRecord | Promise<SessionRecord>;
-  /** Write once on an unbound active owner; otherwise compare the exact recorded Host facts and runtime ID. */
+  /** Write or verify the boundary; optionally publish imported metadata under the same active-owner CAS. */
   bindHostExecutionBoundary(
     id: string,
     expectedCliSessionId: string | undefined,
     boundary: NonNullable<SessionRecord['hostExecutionBoundary']>,
+    externalImport?: SessionRecord['externalImport'],
   ): SessionRecord | null | Promise<SessionRecord | null>;
   /**
    * Read-only, atomic: `id` is still the active, unscoped owner record for its user/cat/thread and
@@ -183,8 +184,12 @@ export interface ISessionChainStore {
   isActiveOwnerSession(id: string, expectedCliSessionId: string | undefined): boolean | Promise<boolean>;
   /** Bind a provider runtime ID to an existing logical node without creating a new node. */
   bindCliSessionId(id: string, cliSessionId: string): SessionRecord | null | Promise<SessionRecord | null>;
-  /** CAS bind used by provider forks: succeeds only while the logical target remains unbound. */
-  bindCliSessionIdIfUnbound(id: string, cliSessionId: string): SessionRecord | null | Promise<SessionRecord | null>;
+  /** First runtime claim. With a frozen boundary, the logical node must still be the active home owner. */
+  bindCliSessionIdIfUnbound(
+    id: string,
+    cliSessionId: string,
+    boundary?: NonNullable<SessionRecord['hostExecutionBoundary']>,
+  ): SessionRecord | null | Promise<SessionRecord | null>;
   /** Apply an invocation snapshot and reset hybrid progress only across policy revisions. */
   applyPolicySnapshot(
     id: string,
@@ -484,7 +489,10 @@ export class SessionChainStore implements ISessionChainStore {
     if (!record || record.status !== 'active' || record.scopedInvocation) return null;
     const claimedBy = this.cliIndex.get(cliSessionId);
     if (claimedBy && claimedBy !== id) return null;
-    if (record.cliSessionId) this.cliIndex.delete(record.cliSessionId);
+    if (record.cliSessionId) {
+      if (record.cliSessionId !== cliSessionId) delete record.hostExecutionBoundary;
+      this.cliIndex.delete(record.cliSessionId);
+    }
     record.cliSessionId = cliSessionId;
     this.cliIndex.set(cliSessionId, id);
     record.updatedAt = Date.now();
@@ -504,14 +512,13 @@ export class SessionChainStore implements ISessionChainStore {
     id: string,
     expectedCliSessionId: string | undefined,
     boundary: NonNullable<SessionRecord['hostExecutionBoundary']>,
+    externalImport?: SessionRecord['externalImport'],
   ): SessionRecord | null {
     const record = this.records.get(id);
     if (
       !record ||
-      record.status !== 'active' ||
-      record.scopedInvocation ||
-      this.getActive(record.catId, record.threadId, record.userId)?.id !== id ||
-      record.cliSessionId !== expectedCliSessionId
+      !this.isActiveOwnerSession(id, expectedCliSessionId) ||
+      (externalImport && externalImport.cliSessionId !== expectedCliSessionId)
     )
       return null;
     if (record.hostExecutionBoundary) {
@@ -528,15 +535,26 @@ export class SessionChainStore implements ISessionChainStore {
       record.hostExecutionBoundary = Object.freeze({ ...boundary });
       record.updatedAt = Date.now();
     }
+    if (externalImport) {
+      record.externalImport = externalImport;
+      record.workingDirectory = externalImport.projectPath;
+      record.updatedAt = Date.now();
+    }
     return record;
   }
 
-  bindCliSessionIdIfUnbound(id: string, cliSessionId: string): SessionRecord | null {
+  bindCliSessionIdIfUnbound(
+    id: string,
+    cliSessionId: string,
+    boundary?: NonNullable<SessionRecord['hostExecutionBoundary']>,
+  ): SessionRecord | null {
     const record = this.records.get(id);
     if (!record || record.status !== 'active' || record.cliSessionId) return null;
+    if (boundary && (record.hostExecutionBoundary || !this.isActiveOwnerSession(id, undefined))) return null;
     const claimedBy = this.cliIndex.get(cliSessionId);
     if (claimedBy && claimedBy !== id) return null;
     record.cliSessionId = cliSessionId;
+    if (boundary) record.hostExecutionBoundary = Object.freeze({ ...boundary });
     this.cliIndex.set(cliSessionId, id);
     record.updatedAt = Date.now();
     return record;
@@ -728,7 +746,10 @@ export class SessionChainStore implements ISessionChainStore {
 
     if (patch.cliSessionId !== undefined) {
       // Update CLI index
-      if (record.cliSessionId) this.cliIndex.delete(record.cliSessionId);
+      if (record.cliSessionId) {
+        if (record.cliSessionId !== patch.cliSessionId) delete record.hostExecutionBoundary;
+        this.cliIndex.delete(record.cliSessionId);
+      }
       record.cliSessionId = patch.cliSessionId;
       this.cliIndex.set(patch.cliSessionId, id);
     }

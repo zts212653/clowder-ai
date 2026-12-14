@@ -1,6 +1,6 @@
 ---
 name: tdd
-tips_exempt: "Internal test-authoring correction: use the existing testing standard to select meaningful RED evidence; no new user-facing action."
+tips_exempt: "This revision adds a how-many-tests rule for authors (one repro per fix; extra invented failure cases need a reachable path first); internal test-authoring guidance, no new user-facing action."
 description: >
   Red-Green-Refactor for changes with behavior or regression risk.
   Use when: adding observable behavior, fixing a bug, or changing logic not already covered by a precise executable check.
@@ -32,7 +32,15 @@ triggers:
 | 确定性生成物过期 | generator / sync check 的失败就是 RED；重生成后复跑，不另写“测试生成物存在”的测试 |
 | 纯文档、调研、无行为的机械改动 | 不触发本 skill；跑与改动面匹配的校验 |
 
-判断标准不是“有没有写代码”，而是“是否引入或修复了可观察行为，且现有检查能否准确保护它”。拿不准是否有行为风险时，按有风险处理。
+判断标准不是“有没有写代码”，而是“是否引入或修复了可观察行为，且现有检查能否准确保护它”。拿不准是否有行为风险时，先问这件事在哪真实发生过、或从哪个入口走得到；答得出就按有风险处理。
+
+## 写几条
+
+修一个问题，配一条复现它的用例；加一个行为，每个用户看得见的结果配一条。再多的不利场景（伪造、篡改、重放、并发抢占、进程中途死掉、写盘失败这类），先问它在哪真实发生过、或从哪个入口走得到：真实数据、真实日志里出现过，或者能写出从真实入口、正常操作走到它的代码路径。答不出就不写这条用例，也不写防它的那段代码。「复现得出来」不等于「该防」：特制的输入能让它坏，只说明它会坏，不说明有人会走到。
+
+两类照旧防，特制的输入也算：一是信任边界上的具体风险，没登录或没权限的一方靠特制输入拿到、改到或执行本不该碰的东西（鉴权、越权、注入、缺校验）；二是具体的、收不回来的后果，丢用户数据、泄密、破坏已经对外承诺的契约。真实发生过的竞态也照常防，附上发生的那一次。
+
+测试和评估一样，要对着这次交付的目标，不对着想象出来的用户场景。用造出来的数据去验证一条真实走得到的路径是正常做法；这里说的是只有特制输入才走得到的路径。
 
 ## RED 来源
 
@@ -85,6 +93,7 @@ REFACTOR 消除重复、改善命名，不新增行为；复跑同一保护集
 | 因为已有 RED 就跳过安全/授权边界 | 测试证据被误当风险许可证 | 风险路由独立判断 |
 | 小修也强造新 RED | 仪式成本高于信息增益 | 无行为或现有 checker 已覆盖就不新增 |
 | RED 只是环境/拼写错误仍继续 | 失败信号不可信 | 修到按预期原因失败 |
+| 围着一条修复铺开一排想出来的不利场景（一次真事故配 1 条复现用例，又带出十几条写盘失败、重试之类的用例和对应机关） | 测试行数是产品代码的几倍，守的是没人走到的分支，审查轮次跟着涨 | 一条复现用例；其余先过「写几条」的判据，答不出就连防御代码一起不写 |
 
 ## 和其他 skill 的区别
 

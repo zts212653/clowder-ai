@@ -31,7 +31,6 @@ const ALL_FAKE_NAMES = [
   'cat_cafe_list_threads',
   'cat_cafe_list_tasks',
   'cat_cafe_get_message',
-  'cat_cafe_publish_verdict',
   'cat_cafe_backfill_events',
   'cat_cafe_workspace_navigate',
   'cat_cafe_preview_open',
@@ -158,7 +157,6 @@ describe('applyReadonlyFilter — env modes', () => {
     const outNames = new Set(out.map((t) => t.name));
     assert.equal(outNames.has('cat_cafe_shell_exec'), false, 'shell_exec must not leak via READONLY');
     assert.equal(outNames.has('cat_cafe_read_file_slice'), false, 'read_file_slice must not leak via READONLY');
-    assert.equal(outNames.has('cat_cafe_publish_verdict'), false, 'publish_verdict must not leak via AGENT_KEY');
     assert.equal(outNames.has('cat_cafe_backfill_events'), false, 'backfill must not leak via AGENT_KEY');
     assert.equal(outNames.has('cat_cafe_workspace_navigate'), false, 'workspace_navigate must not leak via AGENT_KEY');
     assert.equal(outNames.has('cat_cafe_teleport'), false, 'teleport must not leak via AGENT_KEY');
@@ -220,9 +218,8 @@ describe('DESKTOP_FABLE_PHASE0_ALLOWED_TOOLS — V3 + F231 profile continuity', 
     assert.equal(DESKTOP_FABLE_PHASE0_ALLOWED_TOOLS.has('cat_cafe_read_invocation_detail'), false);
   });
 
-  it('explicitly excludes out-of-scope writes (publish_verdict, backfill, hub actions)', () => {
+  it('explicitly excludes out-of-scope writes (backfill and Hub actions)', () => {
     const excluded = [
-      'cat_cafe_publish_verdict',
       'cat_cafe_backfill_events',
       'cat_cafe_workspace_navigate',
       'cat_cafe_preview_open',
@@ -352,7 +349,6 @@ describe('buildCollabTools / buildMemoryTools — real toolset assertions (codex
     }
     // Dangerous tools absent
     assert.equal(outNames.has('cat_cafe_shell_exec'), false);
-    assert.equal(outNames.has('cat_cafe_publish_verdict'), false);
     assert.equal(outNames.has('cat_cafe_backfill_events'), false);
     assert.equal(outNames.has('cat_cafe_workspace_navigate'), false);
     assert.equal(outNames.has('cat_cafe_teleport'), false);
@@ -382,7 +378,6 @@ describe('buildCollabTools / buildMemoryTools — real toolset assertions (codex
     const outNames = new Set(out.map((t) => t.name));
     // AGENT_KEY tools allowed
     assert.equal(outNames.has('cat_cafe_post_message'), true);
-    assert.equal(outNames.has('cat_cafe_publish_verdict'), true);
     // READONLY tools allowed
     assert.equal(outNames.has('cat_cafe_shell_exec'), true);
   });
@@ -392,7 +387,6 @@ describe('buildCollabTools / buildMemoryTools — real toolset assertions (codex
     const out = buildCollabTools(env);
     const outNames = new Set(out.map((t) => t.name));
     assert.equal(outNames.has('cat_cafe_post_message'), false, 'agent-key write must not leak without opt-in');
-    assert.equal(outNames.has('cat_cafe_publish_verdict'), false, 'agent-key write must not leak without opt-in');
     assert.equal(outNames.has('cat_cafe_shell_exec'), true, 'readonly tool still allowed');
   });
 
@@ -455,7 +449,6 @@ describe('F238 cloud-pro-phase0 mode — Phase B1a security boundary', () => {
     const outNames = new Set(out.map((t) => t.name));
     assert.equal(outNames.has('cat_cafe_shell_exec'), false, 'shell_exec must not leak via READONLY');
     assert.equal(outNames.has('cat_cafe_read_file_slice'), false, 'read_file_slice must not leak via READONLY');
-    assert.equal(outNames.has('cat_cafe_publish_verdict'), false, 'publish_verdict must not leak via AGENT_KEY');
     assert.equal(outNames.has('cat_cafe_backfill_events'), false, 'backfill must not leak via AGENT_KEY');
     assert.equal(outNames.has('cat_cafe_workspace_navigate'), false, 'workspace_navigate must not leak via AGENT_KEY');
     assert.equal(outNames.has('cat_cafe_teleport'), false, 'teleport must not leak via AGENT_KEY');
@@ -504,7 +497,6 @@ describe('F238 cloud-pro-phase0 mode — Phase B1a security boundary', () => {
       assert.equal(outNames.has(name), true, `${name} expected in cloud-pro-phase0 collab`);
     }
     assert.equal(outNames.has('cat_cafe_shell_exec'), false);
-    assert.equal(outNames.has('cat_cafe_publish_verdict'), false);
     // Memory tools should NOT bleed into collab build
     assert.equal(outNames.has('cat_cafe_search_evidence'), false);
   });

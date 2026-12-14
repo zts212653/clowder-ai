@@ -15,6 +15,7 @@ import {
   type PluginMaintenanceResult,
   type PluginMaintenanceResumeFailureCode,
 } from './external-plugin-lifecycle-types.js';
+import { isPluginStartupInterruption } from './external-runtime/types.js';
 import type { PluginInventoryTransaction } from './host-inventory/ports.js';
 import { normalizePluginInstanceAfterRestart } from './host-inventory/restart-recovery.js';
 import { withoutRuntimeFailure, withRuntimeFailure } from './host-inventory/runtime-failure-record.js';
@@ -29,10 +30,9 @@ export interface ExternalPluginRestartRecovery {
 }
 
 export interface ExternalPluginRestartRecoveryOptions {
-  /** Holds an instance's resume until the returned gate settles; undefined resumes it
-   * at once. A held instance takes no runtime authority while waiting, and a gate that
-   * never opens or fails leaves its enabled intent for the next boot. */
-  readonly resumeGate?: (instance: PluginInstanceRecord) => PromiseLike<unknown> | undefined;
+  /** A promise defers recovery, false leaves activation to package maintenance,
+   * and undefined resumes the installed instance immediately. */
+  readonly resumeGate?: (instance: PluginInstanceRecord) => PromiseLike<unknown> | false | undefined;
 }
 
 async function currentInstance(
@@ -303,20 +303,23 @@ export class ExternalPluginLifecycleService {
       }
       return { recoveredInstances, resumable };
     });
+    let resumeRequested = 0;
     for (const instance of recovery.resumable) {
+      const gate = options.resumeGate?.(instance);
+      if (gate === false) continue;
+      resumeRequested += 1;
       const resume = () => {
         if (this.restartRecoveryStopped) return;
         const pending = this.resumeAfterRestart(instance.pluginInstanceId).catch(() => undefined);
         this.pendingRestartResumes.add(pending);
         void pending.then(() => this.pendingRestartResumes.delete(pending));
       };
-      const gate = options.resumeGate?.(instance);
       if (gate === undefined) void resume();
       else void Promise.resolve(gate).then(resume, () => undefined);
     }
     return {
       recoveredInstances: recovery.recoveredInstances,
-      resumeRequested: recovery.resumable.length,
+      resumeRequested,
     };
   }
 
@@ -336,7 +339,9 @@ export class ExternalPluginLifecycleService {
       } catch (error) {
         const failedAt = this.now();
         this.reportStartFailure(current, 'restart_resume', error, failedAt);
-        if (!this.restartRecoveryStopped) await this.projectResumeFailure(instanceId, startFailureRecord(failedAt));
+        if (!this.restartRecoveryStopped) {
+          await this.projectResumeFailure(instanceId, startFailureRecord(failedAt), isPluginStartupInterruption(error));
+        }
       }
     });
   }
@@ -356,7 +361,11 @@ export class ExternalPluginLifecycleService {
     }
   }
 
-  private projectResumeFailure(instanceId: string, failure: ReturnType<typeof startFailureRecord>): Promise<void> {
+  private projectResumeFailure(
+    instanceId: string,
+    failure: ReturnType<typeof startFailureRecord>,
+    preserveEnabledIntent: boolean,
+  ): Promise<void> {
     return this.options.store.transaction(async (transaction) => {
       const current = await transaction.instances.get(instanceId);
       if (
@@ -370,7 +379,7 @@ export class ExternalPluginLifecycleService {
       }
       await transaction.instances.put({
         ...withRuntimeFailure(current, failure.record),
-        activationState: 'error',
+        activationState: preserveEnabledIntent ? 'enabled' : 'error',
         runtimeState: 'stopped',
         lifecycleRevision: current.lifecycleRevision + 1,
         updatedAt: failure.record.occurredAt,

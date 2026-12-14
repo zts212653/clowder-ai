@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GlobalArtifactDTO, MessageMediaPublicationSource, ReviewedMediaAsset } from '@cat-cafe/shared';
-import { GlobalArtifactWorkLineageResolver } from '../src/domains/video-studio/content-owner/global-artifact-work-lineage.js';
-import { MediaOwnerError } from '../src/domains/video-studio/content-owner/media-errors.js';
+import { GlobalArtifactWorkLineageResolver } from '../src/domains/content-owner/global-artifact-work-lineage.js';
+import { MediaOwnerError } from '../src/domains/content-owner/media-errors.js';
 
 const OWNER_USER_ID = 'alice';
 const THREAD_ID = 'thread-lineage';

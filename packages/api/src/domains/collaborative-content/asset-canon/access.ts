@@ -1,5 +1,5 @@
 import type { AssetCanonItem, AssetCanonRecord, AssetFileState, VideoProjectAssetVersion } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import { WorkspaceSecurityError } from '../../workspace/workspace-security.js';
 import type { WorkPrincipal } from '../works/types.js';
 import type { WorkVideoContextService } from '../works/video-context.js';

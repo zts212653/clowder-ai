@@ -1,6 +1,5 @@
 import { artifactListOriginSchema } from '@/components/artifacts/artifact-list-state';
 import { parseArtifactObjectId } from './artifact-object-key';
-import { validEvolutionMediaOrigin } from './evolution-media-surface';
 import { parseFileCardOrigin } from './file-card-origin';
 import type { WorkspaceSurfaceDescriptor } from './workbench-contract';
 
@@ -21,21 +20,6 @@ export function parseFileNavigationOrigin(value: unknown): WorkspaceSurfaceDescr
     return parsed.success ? parsed.data : null;
   }
   if (origin.kind === 'settings' || origin.kind === 'workspace-card') return parseFileCardOrigin(origin);
-  if (origin.kind === 'evolution-media') {
-    if (
-      typeof origin.programId !== 'string' ||
-      typeof origin.readingState !== 'string' ||
-      typeof origin.expanded !== 'boolean'
-    )
-      return null;
-    const parsed = {
-      kind: 'evolution-media' as const,
-      programId: origin.programId,
-      readingState: origin.readingState,
-      expanded: origin.expanded,
-    };
-    return validEvolutionMediaOrigin(parsed) ? parsed : null;
-  }
   if (origin.kind === 'file-tree') {
     if (!isNonEmptyString(origin.worktreeId) || origin.worktreeId.length > 256) return { kind: 'file-tree' };
     return isNonEmptyString(origin.repoRoot) && origin.repoRoot.length <= 4096

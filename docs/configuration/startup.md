@@ -117,3 +117,5 @@ scripts/install.ps1
 # 第二步：启动服务
 scripts/start-windows.ps1
 ```
+
+> **Windows ARM64 build note**: If building `@cat-cafe/api` hits a Node heap out-of-memory error on Windows ARM64, set `$env:NODE_OPTIONS = '--max-old-space-size=4096'` before running the build.

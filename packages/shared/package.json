@@ -6,6 +6,10 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./dsh-launcher": {
+      "import": "./dist/dsh-launcher.js",
+      "types": "./dist/dsh-launcher.d.ts"
+    },
     "./l0-input-capture": {
       "import": "./dist/l0-input-capture.js",
       "types": "./dist/l0-input-capture.d.ts"
@@ -21,6 +25,10 @@
     "./types": {
       "import": "./dist/types/index.js",
       "types": "./dist/types/index.d.ts"
+    },
+    "./output-message": {
+      "import": "./dist/types/output-message.js",
+      "types": "./dist/types/output-message.d.ts"
     },
     "./tool-surface-digest": {
       "import": "./dist/tool-surface-digest.js",

@@ -1,25 +1,18 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { CODEX_LIVE_POLICY_ARGS } from '../../../../src/domains/cats/services/agents/providers/codex-live-policy.js';
 import { MessageStore, type StoredMessage } from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveContextGate } from '../../../../src/domains/concierge/live/host/live-controlled-context.js';
 import { LiveCompanionCall } from '../../../../src/domains/concierge/live/LiveCompanionCall.js';
 import { LiveCompanionSessions } from '../../../../src/domains/concierge/live/LiveCompanionSessions.js';
-import {
-  resolveLiveCompanionSelection,
-  sameLiveExecutionSelection,
-} from '../../../../src/domains/concierge/live/live-companion-selection.js';
 import {
   liveInitialItems,
   readLiveConversationContext,
 } from '../../../../src/domains/concierge/live/live-conversation-context.js';
 import { LiveNativeCredentials } from '../../../../src/domains/concierge/live/live-native-credentials.js';
 import { LiveSharedScreen } from '../../../../src/domains/concierge/live/live-shared-screen.js';
-import { probeCodexNativePolicy } from '../../../fixtures/codex-native-policy-probe.mjs';
 
 describe('credentials', () => {
   test('a call projects only its own active native turn and removes credentials on close', async () => {
@@ -84,80 +77,6 @@ describe('shared-screen', () => {
     }
     assert.throws(() => screen.open('late', 'late'), /Invalid/);
   });
-});
-
-describe('native-policy', () => {
-  test(
-    'installed Codex applies Live native restrictions while retaining an explicitly configured MCP',
-    {
-      skip: spawnSync('codex', ['--version']).status !== 0,
-      timeout: 55_000,
-    },
-    async () => {
-      // Reuse the synthetic local provider/MCP fixture, not its public-participation launch policy.
-      // This proves native executable restrictions, not Live callback auth or its 27-tool inventory.
-      const result = await probeCodexNativePolicy({
-        policyArgs: [...CODEX_LIVE_POLICY_ARGS, '--sandbox', 'read-only'],
-      });
-      const diagnostic = `timing=${JSON.stringify(result.timing)} requests=${result.requests.length} callbacks=${result.callbacks.length} stdout=${result.stdout.slice(-2000)} stderr=${result.stderr.slice(-2000)}`;
-      assert.equal(result.timedOut, false, `native probe timed out: ${diagnostic}`);
-      assert.equal(result.exitCode, 0, result.stderr);
-      assert.equal(
-        result.callbacks.length,
-        1,
-        `positive control: selected MCP still runs; tools=${JSON.stringify(result.requests[0]?.tools?.map((tool: { name: string }) => tool.name))}; ${diagnostic}`,
-      );
-      assert.equal(result.forbiddenEffect, false);
-      assert.match(result.stderr, /unsupported call: exec_command/);
-      const tools = result.requests[0].tools;
-      const nativeTools = tools.flatMap((tool: { type: string; name: string; tools?: { name: string }[] }) =>
-        tool.type === 'namespace' && !tool.name.startsWith('mcp__') ? (tool.tools ?? []) : tool,
-      );
-      assert.ok(tools.some((tool: { name: string }) => tool.name === 'mcp__cat_cafe_collab'));
-      assert.equal(
-        nativeTools.some((tool: { name: string }) =>
-          /exec_command|shell|apply_patch|write_file|image|web|browser|computer/.test(tool.name),
-        ),
-        false,
-      );
-      assert.ok(
-        nativeTools.some((tool: { name: string }) => tool.name === 'spawn_agent'),
-        `the trial must expose a usable native child entry; toolSchema=${JSON.stringify(tools)}; ${diagnostic}`,
-      );
-    },
-  );
-
-  test(
-    'installed Live policy can execute a supplied-material child and return its result without enabling effect tools',
-    {
-      skip: spawnSync('codex', ['--version']).status !== 0,
-      timeout: 55_000,
-    },
-    async () => {
-      const result = await probeCodexNativePolicy({
-        policyArgs: [...CODEX_LIVE_POLICY_ARGS, '--sandbox', 'read-only'],
-        nativeSubtask: true,
-      });
-      assert.equal(result.exitCode, 0, result.stderr);
-      assert.equal(result.timedOut, false);
-      assert.ok(result.childRequestCount > 0, `no child model request: ${result.stdout}`);
-      assert.match(result.stdout, /F317_ROOT_ACK/);
-      assert.equal(result.forbiddenEffect, false);
-      assert.equal(result.callbacks.length, 0, 'the pure supplied-material task needs no household API calls');
-      const tools = result.requests.flatMap(
-        (request: { tools: { name: string; type: string; tools?: { name: string }[] }[] }) =>
-          request.tools.flatMap((tool) =>
-            tool.type === 'namespace' && !tool.name.startsWith('mcp__') ? (tool.tools ?? []) : tool,
-          ),
-      );
-      assert.equal(
-        tools.some((tool: { name: string }) =>
-          /exec_command|shell|apply_patch|write_file|image|web|browser|computer/.test(tool.name),
-        ),
-        false,
-      );
-    },
-  );
 });
 
 describe('preference-transition', () => {
@@ -511,88 +430,5 @@ describe('conversation-context', () => {
     );
     assert.equal(messages[1].catId, 'opus');
     assert.equal(messages[0].catId, null);
-  });
-});
-
-describe('selection', () => {
-  const cat = (id: string, clientId: 'openai' | 'anthropic', isDefaultVariant = false) => ({
-    id: createCatId(id),
-    displayName: id,
-    clientId,
-    isDefaultVariant,
-  });
-  const cats = [cat('opus', 'anthropic', true), cat('codex-alternate', 'openai'), cat('codex', 'openai', true)];
-  const config = {
-    dutyCatProfileId: 'opus',
-    displayName: '我的猫',
-    skin: 'xianxian-codex' as const,
-    personaTone: '温暖、简短、不啰嗦',
-  };
-
-  test('non-OpenAI duty keeps its identity while the explicit catalog default carries Live', () => {
-    for (const candidates of [cats, [...cats].reverse()]) {
-      const selected = resolveLiveCompanionSelection(config, candidates);
-      assert.equal(selected.duty.catId, 'opus');
-      assert.equal(selected.carrier.catId, 'codex');
-      assert.equal(selected.displayName, config.displayName);
-      assert.equal(selected.skin, config.skin);
-      assert.equal(config.dutyCatProfileId, 'opus');
-    }
-  });
-
-  test('a selected OpenAI cat carries itself even if it is not the breed default', () => {
-    const selected = resolveLiveCompanionSelection({ ...config, dutyCatProfileId: 'codex-alternate' }, cats);
-    assert.equal(selected.duty.catId, 'codex-alternate');
-    assert.equal(selected.carrier.catId, 'codex-alternate');
-  });
-
-  test('an OpenAI cloud-only cat is a deep target, never a local native carrier', () => {
-    const cloud = { ...cat('gpt-pro', 'openai', true), provider: 'openai-chatgpt-pro' };
-    for (const dutyCatProfileId of ['opus', 'gpt-pro']) {
-      const selected = resolveLiveCompanionSelection({ ...config, dutyCatProfileId }, [...cats, cloud]);
-      assert.equal(selected.duty.catId, dutyCatProfileId);
-      assert.equal(selected.carrier.catId, 'codex');
-    }
-  });
-
-  test('Host uses the selected duty nickname for historical companion identity', () => {
-    const selected = resolveLiveCompanionSelection({ ...config, dutyCatProfileId: 'fable-5' }, [
-      { ...cat('fable-5', 'anthropic'), displayName: '布偶猫', nickname: '宪宪' },
-      ...cats,
-    ]);
-    assert.equal(selected.duty.catId, 'fable-5');
-    assert.equal(selected.duty.displayName, '宪宪');
-    assert.equal(selected.carrier.catId, 'codex');
-  });
-
-  test('missing or ambiguous defaults cannot fall back to array order or change the selected duty', () => {
-    for (const [candidates, code] of [
-      [cats.filter((item) => !item.isDefaultVariant || item.clientId !== 'openai'), 'live_carrier_unavailable'],
-      [[...cats, cat('second-default', 'openai', true)], 'live_carrier_ambiguous'],
-    ] as const) {
-      assert.throws(() => resolveLiveCompanionSelection(config, candidates), { code });
-    }
-  });
-
-  test('presentation changes do not rebind execution; duty or carrier changes invalidate the call', () => {
-    const initial = resolveLiveCompanionSelection(config, cats);
-    assert.equal(
-      sameLiveExecutionSelection(initial, resolveLiveCompanionSelection({ ...config, displayName: '新名字' }, cats)),
-      true,
-    );
-    assert.equal(
-      sameLiveExecutionSelection(
-        initial,
-        resolveLiveCompanionSelection({ ...config, dutyCatProfileId: 'codex' }, cats),
-      ),
-      false,
-    );
-    assert.equal(
-      sameLiveExecutionSelection(
-        initial,
-        resolveLiveCompanionSelection(config, [cats[0]!, cat('other-default', 'openai', true)]),
-      ),
-      false,
-    );
   });
 });

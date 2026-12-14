@@ -7,7 +7,6 @@ import { ApprovalDecisionReceiptService } from '../../dist/domains/approval-hub/
 import {
   ApprovalProducerRegistry,
   bindLegacyApprovalProducer,
-  bindV1ApprovalProducer,
 } from '../../dist/domains/approval-hub/ApprovalProducerRegistry.js';
 import { InvocationQueue } from '../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -32,9 +31,9 @@ export async function createReceiptReadFixture(t, { omitThreadStore = false } = 
   let decisionReads = 0;
   let adoptions = 0;
   const bindings = Object.fromEntries(
-    ['F128', 'F139', 'F266'].map((id) => [
+    ['F128', 'F139'].map((id) => [
       id,
-      (id === 'F266' ? bindV1ApprovalProducer : bindLegacyApprovalProducer)({
+      bindLegacyApprovalProducer({
         featureId: id,
         listPending: () => [],
         listSettled: () => [],

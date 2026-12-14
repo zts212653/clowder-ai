@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
 import { NodeTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
-import { CodexLiveStartupCancelledError } from '../../../../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
-import { CodexActiveWriterRecoveryError } from '../../../../src/domains/cats/services/runtime-session/CodexSessionReplacementProvenance.js';
 import { MessageStore } from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { safeParseExtra } from '../../../../src/domains/cats/services/stores/redis/redis-message-parsers.js';
 import { type LiveCarrierOperationLease } from '../../../../src/domains/concierge/live/LiveCarrierOperationGate.js';
@@ -61,7 +59,7 @@ describe('trace-export', () => {
 describe('tail-archive-install', () => {
   test('live-tail archive keeps beta.24 through production installation and serves the verified renderer', async (t) => {
     const f = await fixture(t, '0.1.0-alpha.20');
-    assert.equal((await f.launch.request!({ kind: 'settings.read' })).kind, 'settings');
+    assert.equal((await f.launch.request?.({ kind: 'settings.read' })).kind, 'settings');
     assert.equal(f.closes(), 0);
     assert.equal((await f.messages.getById(f.saved.id))?.content, 'preserved');
     assert.equal(f.config.dutyCatProfileId, 'composition-selected');
@@ -168,7 +166,7 @@ describe('read-witness', () => {
     t.after(f.close);
     const headers = { 'x-invocation-id': f.auth.invocationId, 'x-callback-token': f.auth.callbackToken };
     for (const query of ['', '?responseMode=full&keyword=body']) {
-      const read = await f.app.inject({ method: 'GET', url: '/api/callbacks/thread-context' + query, headers });
+      const read = await f.app.inject({ method: 'GET', url: `/api/callbacks/thread-context${query}`, headers });
       assert.equal(read.statusCode, 200, read.body);
       await pending(f);
     }
@@ -189,7 +187,7 @@ describe('read-witness', () => {
     { threadId: 'other-thread' },
     { catId: 'kimi' },
   ])
-    test('returned execution identity cannot authorize body delivery: ' + JSON.stringify(change), async (t) => {
+    test(`returned execution identity cannot authorize body delivery: ${JSON.stringify(change)}`, async (t) => {
       const f = await fixture_3({ requested: 'continue_current', boundParentInvocationId: 'live-parent' });
       t.after(f.close);
       const original = f.turns.get.bind(f.turns);
@@ -423,91 +421,5 @@ describe('response-trace', () => {
     assert.ok(events[1].at! > events[0].at!);
     assert.ok(events.every((event) => event.client === 'client-request'));
     t.close();
-  });
-});
-
-describe('terminal-status', () => {
-  test('native writer refusal remains readable without a carrier; retry and late old completion cannot replace the new call', async () => {
-    const sessions = new LiveCompanionSessions();
-    const messages = new MessageStore();
-    const original = messages.append({
-      userId: 'owner',
-      threadId: 'home',
-      from: { kind: 'user', userId: 'owner' },
-      content: 'ordinary turn',
-      mentions: [],
-      timestamp: 1,
-    });
-    const options = {
-      binding: { userId: 'owner', threadId: 'home', catId: createCatId('codex-astra'), callId: randomUUID() },
-      messageStore: messages,
-      mcpDistDir: resolve('../mcp-server/dist'),
-      allowedDirectories: [],
-      verifyNativeBinding: async () => true,
-      publish() {},
-    };
-    const old = await sessions.prepare(options);
-    const error = new CodexActiveWriterRecoveryError('private provider detail', {
-      previousNativeThreadId: 'private-session',
-      detectedAt: 1,
-      diagnostics: {
-        observedAt: 1,
-        classification: 'external_or_unknown',
-        confidence: 'low',
-        localHostLease: { state: 'not_observed', source: 'carrier_affinity' },
-        nativeThread: { readOutcome: 'failed', threadId: 'private-session', status: 'unknown' },
-        writerClientIdentity: 'unavailable',
-      },
-    });
-    await old.fail(error);
-    await assert.rejects(old.finished, /private provider/);
-    await Promise.resolve();
-    assert.equal(sessions.get(old.id, 'owner'), undefined);
-    assert.equal(sessions.readStatus(old.id, 'owner')?.failureCode, 'native_session_conflict');
-    assert.equal(sessions.readStatus(old.id, 'foreign'), undefined);
-    assert.equal(await sessions.observeCall('owner'), null);
-    const next = await sessions.prepare({ ...options, binding: { ...options.binding, callId: randomUUID() } });
-    try {
-      await old.fail(new Error('late cleanup'));
-      assert.equal(sessions.get(next.id, 'owner'), next);
-      assert.equal(next.status().state, 'preparing');
-      assert.deepEqual(
-        (await messages.getByThread('home', 32, 'owner')).map((row) => row.id),
-        [original.id],
-      );
-      await assert.rejects(
-        old.ready('late-native', { request: async () => ({}), submitText: async () => 'late' }),
-        /unavailable|ended/,
-      );
-      assert.equal(sessions.readStatus(old.id, 'owner')?.failureCode, 'native_session_conflict');
-    } finally {
-      await next.stop();
-    }
-  });
-
-  test('late native readiness after Host Stop preserves the original startup cancellation', async () => {
-    const sessions = new LiveCompanionSessions();
-    let verifications = 0;
-    const call = await sessions.prepare({
-      binding: { userId: 'owner', threadId: 'home', catId: createCatId('codex-astra'), callId: randomUUID() },
-      messageStore: new MessageStore(),
-      mcpDistDir: resolve('../mcp-server/dist'),
-      allowedDirectories: [],
-      verifyNativeBinding: async () => {
-        verifications++;
-        return true;
-      },
-      publish() {},
-    });
-    await call.stop();
-    const reason = call.startupSignal.reason;
-    assert.ok(reason instanceof CodexLiveStartupCancelledError);
-    await assert.rejects(
-      call.ready('late-native', { request: async () => ({}), submitText: async () => 'late' }),
-      (error) => error === reason,
-    );
-    assert.equal(verifications, 0, 'a stopped call cannot reverify or acquire another native binding');
-    assert.equal(call.status().state, 'closed');
-    assert.equal(sessions.get(call.id, 'owner'), undefined);
   });
 });

@@ -116,3 +116,32 @@ for (const [setting, expected] of [
     },
   );
 }
+
+test('managed login refuses a malformed or retired official plan before opening a terminal', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'f320-reviewed-login-plan-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const controller = new AbortController();
+  const activation = new AbortController();
+  const args = ['-c', 'cli_auth_credentials_store="file"', 'login'];
+  let opened = false;
+  const input = { home: join(root, 'attempt', 'home'), cwd: root, signal: controller.signal, onReady: () => {} };
+  const driver = createCodexTerminalLoginDriver({
+    command: process.execPath,
+    assertSupport: () => {},
+    openTerminal: async () => {
+      opened = true;
+    },
+    async planLogin(signal) {
+      assert.equal(signal, input.signal);
+      return {
+        args: activation.signal.aborted ? args : ['login'],
+        signal: AbortSignal.any([signal, activation.signal]),
+      };
+    },
+  });
+  await assert.rejects(driver.run(input), { name: 'ZodError' });
+  activation.abort(new Error('fixture activation retired'));
+  await assert.rejects(driver.run(input), /fixture activation retired/);
+  assert.equal(opened, false);
+  assert.equal(existsSync(join(root, 'attempt')), false);
+});

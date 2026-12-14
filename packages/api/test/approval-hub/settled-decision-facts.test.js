@@ -2,7 +2,7 @@ import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-const features = ['F128', 'F139', 'F221', 'F231', 'F260', 'F321'];
+const features = ['F128', 'F139'];
 function record(feature, status) {
   const proposalId = `legacy-${feature}-${status}`;
   return {

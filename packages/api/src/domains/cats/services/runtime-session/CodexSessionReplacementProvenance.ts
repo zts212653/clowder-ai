@@ -63,88 +63,6 @@ export class CodexActiveWriterRecoveryError extends Error {
   }
 }
 
-export async function captureCodexActiveWriterDetection(input: {
-  threadId: string;
-  localLiveLease: boolean;
-  observedAt: number;
-  readThread: () => Promise<unknown>;
-  timeoutMs?: number;
-}): Promise<CodexActiveWriterDetection> {
-  let threadRead: { outcome: 'succeeded'; result: unknown } | { outcome: 'failed' };
-  try {
-    threadRead = {
-      outcome: 'succeeded',
-      result: await withTimeout(input.readThread(), Math.max(1, input.timeoutMs ?? 1_000)),
-    };
-  } catch {
-    threadRead = { outcome: 'failed' };
-  }
-  return {
-    previousNativeThreadId: input.threadId,
-    detectedAt: input.observedAt,
-    diagnostics: buildCodexActiveWriterDiagnostics({
-      threadId: input.threadId,
-      observedAt: input.observedAt,
-      localLiveLease: input.localLiveLease,
-      threadRead,
-    }),
-  };
-}
-
-export function buildCodexActiveWriterDiagnostics(input: {
-  threadId: string;
-  observedAt: number;
-  localLiveLease: boolean;
-  threadRead: { outcome: 'succeeded'; result: unknown } | { outcome: 'failed' };
-}): CodexActiveWriterDiagnostics {
-  const threadResult = input.threadRead.outcome === 'succeeded' ? asRecord(input.threadRead.result) : null;
-  const thread = asRecord(threadResult?.thread);
-  const statusRecord = asRecord(thread?.status);
-  const status = normalizeThreadStatus(statusRecord?.type);
-  const turns = Array.isArray(thread?.turns) ? thread.turns : [];
-  const activeTurn = turns
-    .map(asRecord)
-    .reverse()
-    .find((turn): turn is Record<string, unknown> => turn?.status === 'inProgress' && typeof turn.id === 'string');
-  const nativeActiveTurn = status === 'active' ? activeTurn : undefined;
-  const activeTurnSnapshot = nativeActiveTurn
-    ? {
-        turnId: nativeActiveTurn.id as string,
-        ...(typeof nativeActiveTurn.startedAt === 'number' && Number.isFinite(nativeActiveTurn.startedAt)
-          ? { startedAt: nativeActiveTurn.startedAt }
-          : {}),
-      }
-    : undefined;
-  const classification: CodexWriterClassification = input.localLiveLease
-    ? 'local_live_lease'
-    : activeTurnSnapshot
-      ? 'native_active_turn_without_local_lease'
-      : 'external_or_unknown';
-  const confidence: CodexWriterClassificationConfidence =
-    classification === 'local_live_lease'
-      ? 'high'
-      : classification === 'native_active_turn_without_local_lease'
-        ? 'medium'
-        : 'low';
-
-  return {
-    observedAt: input.observedAt,
-    classification,
-    confidence,
-    localHostLease: {
-      state: input.localLiveLease ? 'live' : 'not_observed',
-      source: 'carrier_affinity',
-    },
-    nativeThread: {
-      readOutcome: input.threadRead.outcome,
-      threadId: input.threadId,
-      status: input.threadRead.outcome === 'succeeded' ? status : 'unknown',
-      ...(activeTurnSnapshot ? { activeTurn: activeTurnSnapshot } : {}),
-    },
-    writerClientIdentity: 'unavailable',
-  };
-}
-
 export function isCodexSessionReplacementProvenance(value: unknown): value is CodexSessionReplacementProvenance {
   if (!isRecord(value)) return false;
   if (!isNonEmptyString(value.previousNativeThreadId)) return false;
@@ -194,35 +112,8 @@ function isActiveTurnSnapshot(value: unknown): boolean {
   return value.startedAt === undefined || isFiniteNumber(value.startedAt);
 }
 
-function normalizeThreadStatus(value: unknown): CodexActiveWriterDiagnostics['nativeThread']['status'] {
-  if (value === 'active' || value === 'idle' || value === 'notLoaded' || value === 'systemError') {
-    return value === 'notLoaded' ? 'not_loaded' : value === 'systemError' ? 'system_error' : value;
-  }
-  return 'unknown';
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_resolve, reject) => {
-        timeout = setTimeout(() => reject(new Error('Codex active-writer diagnostics timed out')), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timeout) clearTimeout(timeout);
-  }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return asRecord(value) !== null;
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isNonEmptyString(value: unknown): value is string {

@@ -8,6 +8,7 @@ import { afterEach, describe, it } from 'node:test';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { createWorkspaceContentReviewComposition } from '../src/domains/collaborative-content/workspace-review/composition.js';
+import { invalidateGitWorktreeCache } from '../src/domains/workspace/git-worktree-probe.js';
 import {
   WorkspaceContentSourceError,
   WorkspaceContentSourceService,
@@ -266,6 +267,7 @@ describe('WorkspaceContentSourceService', () => {
     await execFileAsync('git', ['-C', changing.root, 'add', 'notes.md']);
     await execFileAsync('git', ['-C', changing.root, 'commit', '-m', 'add content']);
 
+    invalidateGitWorktreeCache(repoRoot);
     const beforeAdvance = (await listWorktrees(repoRoot)).find((entry) => entry.root === changing.root);
     assert.ok(beforeAdvance, 'changed worktree must remain in the configured inventory');
     process.env.CAT_CAFE_WORKSPACE_ROOT = repoRoot;
@@ -287,6 +289,7 @@ describe('WorkspaceContentSourceService', () => {
       await writeFile(join(changing.root, 'advance.md'), 'advance HEAD without changing the reviewed source\n');
       await execFileAsync('git', ['-C', changing.root, 'add', 'advance.md']);
       await execFileAsync('git', ['-C', changing.root, 'commit', '-m', 'advance worktree head']);
+      invalidateGitWorktreeCache(repoRoot);
       const afterAdvance = (await listWorktrees(repoRoot)).find((entry) => entry.root === changing.root);
       assert.ok(afterAdvance, 'advanced worktree must remain in the configured inventory');
       assert.notEqual(afterAdvance.id, beforeAdvance.id, 'the legacy UI id must change with HEAD');

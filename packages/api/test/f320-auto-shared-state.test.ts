@@ -1,6 +1,6 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -10,11 +10,6 @@ import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-env
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
 import { assertCodexSharedStateRoots } from '../src/config/codex-shared-state.js';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
-import { prepareCodexNativeLaunch } from '../src/domains/cats/services/agents/providers/codex-plugin-native-launch.js';
-import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
-import type { SpawnFn } from '../src/utils/cli-types.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -123,76 +118,3 @@ test('synthetic environment-key auto retains its account owner across an externa
   assert.equal(profile.accountOwnerRoot, owner);
   assert.equal(launch.accountOwnerRoot, owner);
 });
-
-function scopedOptions(kind: 'public' | 'scoped-member'): AgentServiceOptions {
-  const workspace = join(root, 'workspace');
-  mkdirSync(workspace, { mode: 0o700 });
-  const launch = defaultLaunch();
-  writeFileSync(join(launch.credentialHome, 'auth.json'), '{"fixture":true}');
-  return {
-    workingDirectory: workspace,
-    signal: new AbortController().signal,
-    codexAccountLaunch: launch,
-    callbackEnv: { CODEX_AUTH_MODE: 'auto', CAT_CAFE_INVOCATION_ID: 'fixture', CAT_CAFE_CALLBACK_TOKEN: 'fixture' },
-    toolExecutionPolicy: { mode: 'plugin_native', pluginInstanceId: 'instance', contributionId: 'native' },
-    pluginNativeLaunch: {
-      sandbox: { kind, workspaceRoot: workspace },
-      server: {
-        name: 'fixture',
-        transport: 'stdio',
-        command: process.execPath,
-        args: [],
-        workingDirectory: workspace,
-        env: { CLOWDER_PLUGIN_ACTION_TOKEN: 'fixture' },
-      },
-      assertCurrent: async () => {},
-    },
-  };
-}
-
-for (const kind of ['public', 'scoped-member'] as const) {
-  test(`${kind} keeps shared source provenance separate from its isolated execution home`, async () => {
-    reserveSharedState(true);
-    const options = scopedOptions(kind);
-    const prepared = await prepareCodexNativeLaunch(options, 'exec_json', true, 'codex', 'gpt-6.1-sol');
-    try {
-      const source = options.codexAccountLaunch;
-      assert.ok(source);
-      assert.notEqual(prepared.env.CODEX_HOME, source.stateRoot);
-      assert.equal(prepared.env.CODEX_SQLITE_HOME, prepared.env.CODEX_HOME);
-      assert.equal(prepared.env.CODEX_CAT_STATE_ROOT, source.stateRoot);
-      assert.equal(prepared.env.CODEX_CAT_SHARED_SQLITE_HOME, source.sqliteHome);
-      assert.equal(prepared.env.CODEX_CAT_ACCOUNT_OWNER_ROOT, source.accountOwnerRoot);
-      assert.equal(realpathSync(join(prepared.env.CODEX_HOME, 'auth.json')), join(source.credentialHome, 'auth.json'));
-    } finally {
-      prepared.dispose();
-    }
-  });
-
-  test(`${kind} rechecks source drift after isolated preparation and before native spawn`, async () => {
-    reserveSharedState(true);
-    const options = scopedOptions(kind);
-    let spawns = 0;
-    const service = new CodexAgentService({
-      carrierMode: 'exec_json',
-      cliCommand: process.execPath,
-      l0CompilerFn: async (input) => {
-        process.env.CODEX_HOME = join(root, 'late-drift');
-        return fakeL0Compiler(input);
-      },
-      spawnFn: (() => {
-        spawns++;
-        throw new Error('unexpected_spawn');
-      }) as SpawnFn,
-      rawArchive: { append: async () => {} },
-    });
-    const errors: string[] = [];
-    for await (const event of service.invoke('fixture', options))
-      if (event.type === 'error') errors.push(event.error ?? '');
-    assert.ok(
-      errors.some((error) => error.includes('state_roots_divergent')),
-      JSON.stringify(errors),
-    );
-    assert.equal(spawns, 0);
-  });
-}

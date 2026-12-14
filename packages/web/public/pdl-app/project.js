@@ -134,8 +134,15 @@ function dlgNeed(dd, ids, msg) {
 }
 function receiveTerminalOutput(data) {
   const source = projectData('terminal'),
-    output = source.mine.id === data.id ? source.mine : source.outputs[data.id];
-  output.output += data.data;
+    mine = source.mine.id === data.id,
+    output = mine ? source.mine : source.outputs[data.id],
+    next = Object.assign({}, output, { output: output.output + data.data }),
+    terminal = Object.assign(
+      {},
+      source,
+      mine ? { mine: next } : { outputs: Object.assign({}, source.outputs, { [data.id]: next }) },
+    );
+  receiveProjectData(Object.assign({}, chatDataSnapshot.project, { terminal: terminal }));
 }
 function bindProject() {
   const homeSections = [
@@ -212,7 +219,6 @@ function bindProject() {
       panel = rtCur('panel');
     [
       ['ops', 'gov', 'govPath'],
-      ['evolution', 'sub', 'evoId'],
       ['signals', 'sub', 'sigDetail'],
       ['team', 'sub', 'teamSub'],
     ].forEach(function (item) {
@@ -220,9 +226,6 @@ function bindProject() {
       if (inFocus || panel === item[0])
         S.ws[item[2]] = navArg(item[1], inFocus ? focused : navTabKey('panel', item[0])) || null;
     });
-    if (S.ws.evoId) {
-      S.ws.evoReading[S.ws.evoId] ||= { view: 'judge', stage: null, decision: '', notice: '' };
-    }
   });
   S.sys = store.get('sys', { record: 'collapsed' });
   S.lang = store.get('lang', 'zh');
@@ -237,6 +240,8 @@ function bindProject() {
     },
     set: function (value) {
       if (value == null) {
+        if (S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === S.thread && navTabs('panel').open)
+          S.quickStartShowcase.userClosedPanel = true;
         navTabs('panel').open = false;
         return;
       }
@@ -250,6 +255,62 @@ function bindProject() {
       render(true);
     } else ENGINE_PARTS.openTab('panel', S.lastPanel);
   };
+  VM.panelToggles = function () {
+    return {
+      shown: space() === 'cafe' && chatPort.exportMids === undefined,
+      navExpanded: window.innerWidth <= 960 ? !!S.navOpen : !CS.navHidden,
+      workbenchExpanded: !!rtCur('panel'),
+    };
+  };
+  ENGINE_PARTS.panelToggles = function () {
+    const toggles = VM.panelToggles(),
+      navLabel = tc('chatHeader.openList'),
+      workbenchLabel = tc('frame.workbench');
+    return {
+      shown: toggles.shown,
+      navExpanded: toggles.navExpanded,
+      workbenchExpanded: toggles.workbenchExpanded,
+      nav: btn(navLabel, {
+        icon: 'panelLeft',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: navLabel,
+        tip: navLabel,
+        act: 'topbarToggleNav',
+        data: ' data-panel-toggle="nav"',
+        pressed: toggles.navExpanded,
+      }),
+      workbench: btn(workbenchLabel, {
+        icon: 'panelRight',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: workbenchLabel,
+        tip: workbenchLabel,
+        act: 'topbarToggleWorkbench',
+        data: ' data-panel-toggle="workbench"',
+        pressed: toggles.workbenchExpanded,
+      }),
+    };
+  };
+  A.topbarToggleNav = function () {
+    if (window.innerWidth <= 960) S.navOpen = !S.navOpen;
+    else pathSet('cs.navHidden', !CS.navHidden);
+    render(true);
+  };
+  A.topbarToggleWorkbench = function () {
+    if (!rtCur('panel')) return A.wsReopen();
+    navTabs('panel').open = false;
+    render(true);
+  };
+  KEY_FNS.push(function (e) {
+    if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'b' && key !== '\\') return;
+    if (e.target?.closest?.('input, textarea, [contenteditable="true"]')) return;
+    e.preventDefault();
+    A.topbarToggleNav();
+    return true;
+  });
   // path / v: set one state before opening (the find's query into the works search), as open does
   A.wsTool = function (d) {
     if (d.path) pathSet(d.path, d.v, d);
@@ -263,6 +324,12 @@ function bindProject() {
   A.wsReopen = function () {
     const key = navTabCur('panel');
     return ENGINE_PARTS.openTab('panel', key && PANEL_VIEWS[key] && panelShown(key) ? key : S.lastPanel);
+  };
+  A.wsRootChoose = function (d) {
+    return chatAction('workspaceRootSelect', { id: d.id, root: d.root || '' });
+  };
+  A.wsRootRemove = function (d) {
+    return chatAction('workspaceRootRemove', { id: d.id });
   };
   A.wsPop = function (d, el) {
     S.ws.pop = S.ws.pop === d.v ? null : d.v;
@@ -375,6 +442,9 @@ function bindProject() {
     };
   });
 
+  // The official package places this entry; the Host owns the workbench and its session-scoped reads.
+  PAGES.memoryPlugin = PAGES.memory;
+
   VM.system = function () {
     const desktop = projectDesktop(),
       native = desktop.desktopSystem,
@@ -400,6 +470,11 @@ function bindProject() {
       S.lang = value === 'en' ? 'en' : 'zh';
       CS.lang = S.lang;
       store.set('lang', S.lang);
+      if (typeof pdlThemeRelocalize === 'function') {
+        pdlThemeRelocalize();
+        if (typeof pdlBaseTake === 'function') pdlBaseTake();
+        if (typeof pdlEffectiveSync === 'function') pdlEffectiveSync();
+      }
     }
     if (key === 'record') {
       S.sys.record = value;
@@ -532,12 +607,10 @@ function bindProject() {
     live: 'ws.live',
     board: 'ws.board',
     schedule: 'ws.schedule',
-    eval: 'ws.eval',
     signals: 'cafe.ws.signals',
     team: 'cafe.ws.team',
     ops: 'cafe.ws.ops',
     replay: 'ws.replay',
-    evolution: 'cafe.ws.evolution',
     preview: 'ws.preview',
   };
   Object.keys(panels).forEach(function (key) {
@@ -635,6 +708,13 @@ function bindProject() {
     return chatAction('worksFind', { v: S.wkQ || '' });
   };
   FORMS.worksFind = A.worksFind;
+  A.worksResetFilters = function () {
+    S.wkQ = '';
+    S.ws.wk.f = 'all';
+    S.ws.wk.cat = '';
+    render(true);
+    return chatAction('worksFind', { v: '' });
+  };
   A.worksFindCancel = function () {
     return chatAction('worksFind', { v: '' });
   };
@@ -910,17 +990,7 @@ function bindProject() {
   CHANGES.wsBrakeMin = function (e) {
     return chatAction('opsBrakeSet', { k: 'thresholdMinutes', v: e.target.value });
   };
-  [
-    'opsBrakeSet',
-    'brakeCheckin',
-    'opEvalRun',
-    'filmSync',
-    'evoSubset',
-    'wsGovPrev',
-    'wsGovApply',
-    'wsScan',
-    'wsRescue',
-  ].forEach(function (name) {
+  ['opsBrakeSet', 'brakeCheckin', 'filmSync', 'wsGovPrev', 'wsGovApply', 'wsScan', 'wsRescue'].forEach(function (name) {
     A[name] = function (d) {
       return chatAction(name, d);
     };
@@ -961,429 +1031,28 @@ function bindProject() {
   VM.cafeWsOps = function () {
     return ownerFailed('ops') ? { load: 'error' } : projectOps().cafeWsOps;
   };
+  const replayStreamViews = new WeakMap();
   VM.theater = function () {
     if (!projectData('replay')) return ownerFailed('replay') ? { load: 'error' } : null;
     const m = replayModels().theater;
     if (!m) return null;
-    return Object.assign({}, m, { items: m.items.map(chatMessageVM) });
-  };
-  function evoRows(values) {
-    return values.map(function (x) {
-      return { title: x };
+    return Object.assign({}, m, {
+      items: m.items.map(function (item) {
+        let value = replayStreamViews.get(item);
+        if (!value) {
+          value = chatMessageVM(item);
+          replayStreamViews.set(item, value);
+        }
+        return value;
+      }),
     });
-  }
-
-  function evoPreparationVM(p) {
-    if (!p.preparation) return null;
-    const sections = p.preparation.sections,
-      result = {};
-    const current = function (key) {
-      return sections[key].current;
-    };
-    const map = current('object_map'),
-      success = current('success_contract'),
-      measurement = current('measurement_plan'),
-      baseline = current('baseline_diagnosis');
-    const body = function (submission) {
-      return submission && submission.submission ? submission.submission.body : null;
-    };
-    const source = function (submission) {
-      return submission && submission.messageId
-        ? { source: true, linkKind: 'message', threadId: submission.threadId, messageId: submission.messageId }
-        : null;
-    };
-    const objectBody = body(map);
-    result.objectMap = objectBody
-      ? {
-          goal: objectBody.goalStatement === p.program.displayName ? '' : objectBody.goalStatement,
-          summary: objectBody.summary !== objectBody.goalStatement ? objectBody.summary : '',
-          revision: map.ref.version,
-          nextAction: objectBody.nextAction,
-          unknowns: evoRows(objectBody.unknowns),
-          source: source(map),
-          items: objectBody.items.map(function (item) {
-            const decision = item.decision,
-              input = decision && decision.responsibility && decision.responsibility.input;
-            return {
-              id: item.itemId,
-              title: item.label,
-              choiceState: decision ? decision.state : '',
-              choice: decision,
-              decider: decision && decision.responsibility ? decision.responsibility.kind : null,
-              approvalAnchor: input || null,
-              status: item.modifiability.state,
-              scope: item.scope,
-              why: item.why,
-              modifiability: item.modifiability,
-              nextAction: item.nextAction,
-              sources: (map.evidenceSources || [])
-                .filter(function (e) {
-                  return e.sourceKey === item.itemId;
-                })
-                .flatMap(function (e) {
-                  return e.refs
-                    .filter(function (r) {
-                      return r.status === 'available' && r.threadId && r.messageId;
-                    })
-                    .map(function (r) {
-                      return { source: true, linkKind: 'message', threadId: r.threadId, messageId: r.messageId };
-                    });
-                })
-                .concat(
-                  input
-                    ? [
-                        {
-                          choiceSource: true,
-                          linkKind: 'message',
-                          threadId: input.threadId,
-                          messageId: input.messageId,
-                        },
-                      ]
-                    : [],
-                ),
-            };
-          }),
-        }
-      : { items: [], unknowns: [], unavailable: true };
-    const successBody = body(success);
-    result.success = successBody
-      ? {
-          summary: successBody.summary,
-          revision: success.ref.version,
-          source: source(success),
-          criteria: successBody.criteria.map(function (c) {
-            return {
-              id: c.criterionId,
-              text: c.label,
-              title: c.label,
-              sub: c.utilityClaim !== c.label ? c.utilityClaim : '',
-              evidenceRefs: c.gtSourceKeys,
-              observationUnit: c.observationUnit,
-              estimator: c.estimator,
-              counterexample: c.counterexample,
-              validityBounds: c.validityBounds,
-              nextAction: c.nextAction,
-            };
-          }),
-        }
-      : { criteria: [], unavailable: true };
-    const measureBody = body(measurement);
-    result.measurement = measureBody
-      ? {
-          summary: measureBody.summary,
-          revision: measurement.ref.version,
-          source: source(measurement),
-          gtSources: measureBody.gtSources.map(function (g) {
-            return {
-              title: g.label,
-              sub: g.validity.detail,
-              collection: g.collection,
-              validity: g.validity,
-              missingOrDisputed: g.missingOrDisputed,
-              sources: (measurement.evidenceSources || [])
-                .filter(function (e) {
-                  return e.sourceKey === g.sourceKey;
-                })
-                .flatMap(function (e) {
-                  return e.refs
-                    .filter(function (r) {
-                      return r.status === 'available' && r.threadId && r.messageId;
-                    })
-                    .map(function (r) {
-                      return { source: true, linkKind: 'message', threadId: r.threadId, messageId: r.messageId };
-                    });
-                }),
-            };
-          }),
-          conditions: measureBody.conditions.map(function (c) {
-            return { title: c.label, sub: c.scope, modifiability: c.modifiability };
-          }),
-          comparison: measureBody.comparison,
-          unknowns: evoRows(measureBody.unknowns),
-        }
-      : { gtSources: [], conditions: [], comparison: [], unknowns: [], unavailable: true };
-    const baselineBody = body(baseline);
-    result.baseline = baselineBody
-      ? {
-          summary: baselineBody.summary,
-          source: source(baseline),
-          facts: baselineBody.facts.map(function (f) {
-            return { title: f.label, sub: f.limitation };
-          }),
-          explanations: baselineBody.competingExplanations.map(function (e) {
-            return { title: e.hypothesis, sub: e.discriminatingNextStep };
-          }),
-        }
-      : { unavailable: true, facts: [], explanations: [] };
-    return result;
-  }
-
-  const evolutionStages = [
-    'constituting',
-    'instrumenting',
-    'observing',
-    'evaluating',
-    'attributing',
-    'awaiting_intervention',
-    'awaiting_approval',
-    'writing_back',
-    'revalidating',
-    'deciding',
-  ];
-  function evolutionSource(ref, label, href) {
-    const u = href && /^\/thread\//.test(href) ? new URL(href, 'https://owner.invalid') : null;
-    return {
-      title: label,
-      ref: ref,
-      linkKind: u ? 'message' : href && /^https?:\/\//.test(href) ? 'url' : 'none',
-      threadId: u && decodeURIComponent(u.pathname.slice('/thread/'.length)),
-      messageId: u && (u.searchParams.get('messageId') || u.searchParams.get('message')),
-      url: href,
-    };
-  }
-  function evolutionUseVM(p, raw) {
-    if (!raw || !raw.catalog) return { unavailable: true, versions: [], receipts: [], observations: [], unknowns: [] };
-    const catalog = raw.catalog,
-      selected = raw.selected,
-      current = raw.versions.filter(function (v) {
-        return v.sourceCurrent;
-      }),
-      parent = current.length === 1 && current[0].parents.length === 1 ? current[0].parents[0] : null,
-      title = function (ref) {
-        const v = catalog.versions.find(function (v) {
-          return projectRefIdentity(v.versionRef) === projectRefIdentity(ref);
-        });
-        return { title: v && v.title, hasTitle: !!(v && v.title) };
-      };
-    return {
-      unavailable: false,
-      receipt:
-        selected &&
-        selected.uses.find(function (u) {
-          return u.use === 'applied';
-        }),
-      currentTitles: raw.versions
-        .filter(function (v) {
-          return v.adopted;
-        })
-        .map(function (v) {
-          return { title: v.title, hasTitle: !!v.title };
-        }),
-      selected: !!selected,
-      selectedTitle: selected ? title(selected.versionRef) : null,
-      diff: raw.diff ? raw.diff.summary : '',
-      receipts: selected
-        ? selected.uses.map(function (u) {
-            return Object.assign(evolutionSource(u.receiptRef, '', u.ownerHref), {
-              use: u.use,
-              receipt: u,
-              occurredAt: Date.parse(u.occurredAt),
-            });
-          })
-        : [],
-      observations: selected
-        ? selected.evidence.map(function (e) {
-            return Object.assign(evolutionSource(e.evidenceRef, e.label, e.ownerHref), {
-              evidence: true,
-              hasTitle: !!e.label,
-              status: e.status,
-              verified: e.status === 'verified',
-            });
-          })
-        : [],
-      rollback: parent ? { programId: p.program.programId, versionRef: JSON.stringify(parent) } : null,
-      versions: catalog.versions.map(function (v) {
-        return {
-          title: v.title,
-          hasTitle: !!v.title,
-          programId: p.program.programId,
-          versionRef: JSON.stringify(v.versionRef),
-          parentRef: v.parentEdges.map(function (e) {
-            return e.parentVersionRef;
-          }),
-        };
-      }),
-      unknowns: catalog.blockers || [],
-    };
-  }
-  function evolutionDetail(models) {
-    const id = S.ws.evoId,
-      p = models.evolutionOwner;
-    if (!p) return { unavailable: true };
-    const program = p.program,
-      reading = S.ws.evoReading[id],
-      view = reading.view,
-      actualStage = evolutionStages.indexOf(program.stage),
-      stage = reading.stage == null ? actualStage : +reading.stage;
-    const preparation = evoPreparationVM(p),
-      exploration = models.evolutionExploration,
-      use = evolutionUseVM(p, models.evolutionAssets),
-      change = p.lineage && p.lineage.current;
-    const d = {
-      id: id,
-      name: program.displayName,
-      hasName: !!program.displayName,
-      unavailable: false,
-      cycle: program.cycle,
-      view: view,
-      sub: p.origin ? p.origin.title : '',
-      paused: program.lifecycle === 'paused',
-      notice: reading.notice,
-      lifecycle: {
-        mutable: program.lifecycle === 'active' || program.lifecycle === 'paused',
-        revision: program.sequence,
-        canPause: program.lifecycle === 'active',
-        canResume: program.lifecycle === 'paused',
-      },
-      stage: stage,
-      actualStage: actualStage,
-      owner: p,
-      preparation: preparation,
-      exploration: exploration,
-      use: use,
-      useReceipt: use.receipt,
-      progressRequest: {
-        owner: p.origin ? p.origin.createdByCatId : null,
-        canRequest:
-          program.lifecycle === 'active' &&
-          program.stage !== 'awaiting_approval' &&
-          !!p.origin &&
-          !!p.origin.createdByCatId,
-        deliveryState: reading.progressReceipt ? reading.progressReceipt.status : '',
-      },
-      renaming: !!S.renaming && S.renaming.entity === 'evo' && S.renaming.id === id,
-    };
-    d.judge = {
-      change: {
-        proposalRef: change ? change.proposalRef : null,
-        expectedRevision: program.sequence,
-        status: change ? change.status : '',
-        stage: program.stage,
-        refs: change || null,
-        receipt: change ? change.outcomeReceiptRef || change.interventionReceiptRef || null : null,
-        notice: reading.notice,
-        canDecide: models.evolutionCanDecide,
-        canReview: !!change && !!p.origin,
-        canSync:
-          program.lifecycle === 'active' &&
-          !!change &&
-          (change.status === 'pending' || ['writing_back', 'revalidating'].indexOf(program.stage) >= 0),
-      },
-      headline: p.attribution ? p.attribution.headline : '',
-      evidence: p.attribution
-        ? p.attribution.evidence.map(function (e) {
-            return evolutionSource(e, e.label);
-          })
-        : [],
-      competing: p.attribution
-        ? p.attribution.competingAttributions.concat(p.attribution.notAssessedLayers).map(function (e) {
-            return { title: e.label };
-          })
-        : [],
-      unknowns: p.attribution
-        ? evoRows(
-            p.attribution.whyNotChange.concat(
-              p.attribution.gate.blockers.map(function (b) {
-                return b.label;
-              }),
-            ),
-          )
-        : [],
-      eyes: p.observation
-        ? p.observation.connectedEyes.map(function (e) {
-            return evolutionSource(e.ownerSurfaceRef, e.sourceKind, e.ownerHref);
-          })
-        : [],
-      gaps: p.observation
-        ? p.observation.gaps.map(function (e) {
-            return { title: e.message };
-          })
-        : [],
-      automaticStatus: p.observation && p.observation.trigger && p.observation.trigger.automaticStatus,
-      nextEvaluation:
-        p.observation && p.observation.nextEvaluationAt ? Date.parse(p.observation.nextEvaluationAt) : null,
-      decide: reading.decision,
-    };
-    d.hist = {
-      preparation: p.preparation
-        ? Object.values(p.preparation.sections).flatMap(function (s) {
-            return s.history.concat(s.current ? [s.current] : []).map(function (entry) {
-              return {
-                ref: entry.ref,
-                revision: entry.ref.version,
-                state: entry.status,
-                sourceAnchor: entry.messageId ? { threadId: entry.threadId, messageId: entry.messageId } : null,
-                canOpen: !!entry.messageId,
-                title: entry.submission ? entry.submission.title : '',
-                submission: entry.submission,
-                section: entry.section,
-              };
-            });
-          })
-        : [],
-      versions: use.versions,
-      rounds: p.cycles.map(function (c) {
-        return { cycle: c.cycle, decision: c.decision, at: c.closedAt || c.openedAt };
-      }),
-    };
-    return d;
-  }
-  VM.cafeWsEvo = function () {
-    if (ownerFailed('evolution')) return { load: 'error' };
-    const models = projectEvolution(),
-      m = models.cafeWsEvo;
-    if (!m) return null;
-    return Object.assign({}, m, { detail: S.ws.evoId ? evolutionDetail(models) : null });
   };
-
-  ENT.evo = {
-    get: function () {
-      return projectEvolution().evolutionOwner.program;
-    },
-    name: 'displayName',
-    inline: 'evo-name',
-    rename: function (program, value) {
-      return chatPort.action('evolutionRename', { programId: program.programId, v: value });
-    },
-  };
-  ['evoLifecycle', 'evoChangeSync', 'wsEvoDecide', 'evoRequest'].forEach(function (name) {
-    A[name] = function (d) {
-      return chatAction(name, d);
-    };
-  });
-  A.wsEvoApprove = function () {
-    const p = projectEvolution().evolutionOwner;
-    return A.msgJump({ t: p.origin.threadId });
-  };
-  CHANGES.cafeSel = function (e) {
-    if (e.target.id === 'evo-decide') {
-      S.ws.evoReading[S.ws.evoId].decision = e.target.value;
-      render(true);
-    } else return chatAction('evoSelect', { field: e.target.id, v: e.target.value });
-  };
-  INPUTS.evoRequest = function (e) {
-    return chatAction('evoDraft', { v: e.target.value });
-  };
-  A.evoPublication = function (d) {
-    return chatAction('evoPublication', d);
-  };
-  A.wsEvoNew = function () {
-    const threadId = S.route === 'chat' ? S.thread : null;
-    if (!threadId) return;
-    const operationId = PLATFORM.uuid();
-    const form = {
-      kind: 'wsEvoNew',
-      on: function () {
-        if (dlgNeed(form, ['dlg-in'])) return false;
-        return chatPort.action('evolutionNew', { threadId: threadId, operationId: operationId, v: val('dlg-in') });
-      },
-    };
-    dialog(form);
-  };
-
   A.theater = function (d) {
     S.theater = { thread: d.id || S.thread, storyId: d.storyId };
     return chatAction('replayOpen', { id: S.theater.thread, ...(d.storyId ? { storyId: d.storyId } : {}) });
+  };
+  A.rpOlder = function () {
+    return chatAction('rpOlder');
   };
   A.rpPlay = function () {
     return chatAction('rpPlay');
@@ -2101,7 +1770,8 @@ function bindProject() {
       return Promise.resolve(true);
     }
     return chatAction('fileOpen', data).then(function (result) {
-      if (result !== false) {
+      if (result !== false && (!d.allowOpen || d.allowOpen())) {
+        if (d.renderHtml) S.ws.fileMode = 'render';
         rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
         render(true);
         return true;
@@ -2136,19 +1806,6 @@ function bindProject() {
             push: true,
           });
       });
-    if (d.k === 'evolution')
-      return chatAction(
-        'evolutionOpen',
-        Object.assign({ id: d.v }, d.versionRef === undefined ? {} : { versionRef: d.versionRef }),
-      ).then(function (result) {
-        if (result !== false)
-          navOpen({
-            f: navTop(sk).f,
-            a: { sub: d.v },
-            into: sk,
-            push: true,
-          });
-      });
     // A run or session of 执行 is read by the host first; a background task's sub-page shows the task homeExecOpen chose.
     if (d.k === 'exec' && String(d.v).indexOf('task:') !== 0)
       return chatAction('execOpen', d).then(function (result) {
@@ -2163,9 +1820,6 @@ function bindProject() {
   };
   A.traceMsg = function (d) {
     return A.msgJump({ mid: d.k });
-  };
-  A.evoVersion = function (d) {
-    return A.wsSub({ k: 'evolution', v: d.programId, versionRef: d.versionRef });
   };
   A.runOpen = function (d) {
     ENGINE_PARTS.openTab('panel', 'exec');
@@ -2182,6 +1836,9 @@ function bindProject() {
           push: true,
         });
     });
+  };
+  A.execMore = function () {
+    return chatAction('execMore');
   };
   A.runtimeExternalMore = function (d) {
     return chatAction('runtimeExternalMore', d);

@@ -6,7 +6,7 @@ import {
   readOutputMessageChannel,
   readOutputMessageIdentity,
   sameOutputMessageIdentity,
-} from '@cat-cafe/shared';
+} from '@cat-cafe/shared/output-message';
 import type { TranscriptEvent } from './TranscriptReader.js';
 
 type UnavailableStatus = Exclude<FirstAssistantOutputEvidence['status'], 'available' | 'oversized' | 'incomplete'>;

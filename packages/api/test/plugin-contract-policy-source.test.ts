@@ -6,11 +6,12 @@ import {
   DEFAULT_PLUGIN_CONTRACT_RUNTIME,
   isManifestContractSupported,
   PLUGIN_CONTRACT_PACKAGE_VERSION,
+  PLUGIN_MANIFEST_CONTRACT_MAX_VERSION,
   PLUGIN_MANIFEST_CONTRACT_RANGE,
 } from '../src/domains/plugin/host-inventory/contract-policy.js';
 import { MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory/stores.js';
 
-const currentContract = '0.4.0-candidate.2';
+const currentContract = '0.4.0-candidate.3';
 
 test('source policy matches the exact locked contract and rejects the next candidate', async () => {
   const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
@@ -18,18 +19,22 @@ test('source policy matches the exact locked contract and rejects the next candi
   };
   assert.equal(
     packageJson.dependencies['@clowder-ai/plugin-contract'],
-    'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz',
+    'file:vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz',
   );
   const archive = await readFile(
-    new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.2-4ace68c7a9f6.tgz', import.meta.url),
+    new URL('../vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz', import.meta.url),
   );
   assert.equal(
     createHash('sha256').update(archive).digest('hex'),
-    '4ace68c7a9f61594edf1ec1e08f8270f19356f8722eeb168584dde1b6d3589ff',
+    '0b723af7aecf5c46c6525eb6232d0e3ffa64fa67f74c9e676f0ad657a2f6c0fa',
   );
-  assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, currentContract);
+  assert.equal(PLUGIN_CONTRACT_PACKAGE_VERSION, '0.4.0-candidate.13');
+  assert.equal(PLUGIN_MANIFEST_CONTRACT_MAX_VERSION, currentContract);
   assert.equal(isManifestContractSupported(currentContract, PLUGIN_MANIFEST_CONTRACT_RANGE), true);
-  assert.equal(isManifestContractSupported('0.4.0-candidate.3', PLUGIN_MANIFEST_CONTRACT_RANGE), false);
+  assert.equal(isManifestContractSupported('0.1.0-beta.13', PLUGIN_MANIFEST_CONTRACT_RANGE), true);
+  assert.equal(isManifestContractSupported('0.1.0-beta.12', PLUGIN_MANIFEST_CONTRACT_RANGE), false);
+  assert.equal(isManifestContractSupported('0.4.0-candidate.4', PLUGIN_MANIFEST_CONTRACT_RANGE), false);
+  assert.equal(isManifestContractSupported(PLUGIN_CONTRACT_PACKAGE_VERSION, PLUGIN_MANIFEST_CONTRACT_RANGE), false);
 });
 
 test('snapshot recovery applies the same current contract policy', async () => {

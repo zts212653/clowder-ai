@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
@@ -10,6 +10,7 @@ import { selectFakeCodexHome } from './helpers/fake-codex-home.js';
 import { readMemberRequestRevision } from './helpers/member-request-revision.js';
 
 const { catsRoutes } = await import('../dist/routes/cats.js');
+const { invalidateCliCommand } = await import('../dist/utils/cli-resolve.js');
 const { _resetCachedConfig, loadCatConfig, toAllCatConfigs } = await import('../dist/config/cat-config-loader.js');
 const profile = {
   enabled: true,
@@ -21,10 +22,16 @@ const profile = {
   trustedWorkspaces: ['/approved/workspace'],
 };
 const headers = { 'x-cat-cafe-user': 'default-user' };
+const officialAgyProvider = 'plugin:official.agent-agy/agy';
 
-async function fixture(initialProfile) {
+async function fixture(initialProfile, variant = {}) {
   const root = mkdtempSync(join(tmpdir(), 'f325-cats-native-'));
+  const bin = join(root, 'bin');
+  const agyCommand = join(bin, process.platform === 'win32' ? 'agy.exe' : 'agy');
+  mkdirSync(bin);
+  writeFileSync(agyCommand, 'AGY launcher fixture; this file must never be executed.', { mode: 0o700 });
   const keys = [
+    'PATH',
     'CAT_TEMPLATE_PATH',
     'CAT_CAFE_GLOBAL_CONFIG_ROOT',
     'CAT_CAFE_CONFIG_ROOT',
@@ -32,6 +39,8 @@ async function fixture(initialProfile) {
     'CODEX_SQLITE_HOME',
   ];
   const saved = keys.map((key) => process.env[key]);
+  process.env.PATH = [bin, process.env.PATH].filter(Boolean).join(delimiter);
+  invalidateCliCommand('agy');
   process.env.CAT_TEMPLATE_PATH = join(root, 'cat-template.json');
   process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
   process.env.CAT_CAFE_CONFIG_ROOT = root;
@@ -58,6 +67,7 @@ async function fixture(initialProfile) {
             mcpSupport: true,
             cli: { command: 'agy', outputFormat: 'plainText' },
             ...(initialProfile ? { agyProfile: initialProfile } : {}),
+            ...variant,
           },
         ],
       },
@@ -79,11 +89,16 @@ async function fixture(initialProfile) {
   for (const [id, config] of Object.entries(toAllCatConfigs(loadCatConfig(process.env.CAT_TEMPLATE_PATH))))
     catRegistry.register(id, config);
   const app = Fastify();
-  await app.register(catsRoutes);
+  await app.register(catsRoutes, {
+    isAgentProviderRegistered: (ref) => ref === officialAgyProvider || ref === 'plugin:official.agent-codex/codex',
+  });
+  const storedCatalog = () => readFileSync(join(root, '.cat-cafe/cat-catalog.json'));
   return {
     app,
     root,
-    persisted: () => JSON.parse(readFileSync(join(root, '.cat-cafe/cat-catalog.json'), 'utf8')).breeds[0].variants[0],
+    agyCommand,
+    storedCatalog,
+    persisted: () => JSON.parse(storedCatalog().toString('utf8')).breeds[0].variants[0],
     patch: async (body) =>
       app.inject({
         method: 'PATCH',
@@ -97,6 +112,7 @@ async function fixture(initialProfile) {
         if (saved[i] === undefined) delete process.env[key];
         else process.env[key] = saved[i];
       });
+      invalidateCliCommand('agy');
       _resetCachedConfig();
       catRegistry.reset();
       for (const [id, config] of Object.entries(toAllCatConfigs(loadCatConfig()))) catRegistry.register(id, config);
@@ -128,11 +144,28 @@ test('member PATCH persists, exposes and reconciles an explicit AGY Native profi
 test('member PATCH persists official ACP, returns it after refresh and preserves identity on explicit Native return', async () => {
   const f = await fixture(profile);
   const acpProfile = { ...profile, carrier: 'acp' };
-  const acp = { command: '/installed/agy_acp_server.par', startupArgs: [] };
+  const binding = {
+    carrier: 'acp',
+    agentProvider: officialAgyProvider,
+    defaultModel: profile.model,
+    agyProfile: acpProfile,
+  };
+  const acp = { command: f.agyCommand, startupArgs: ['acp'] };
   try {
-    const response = await f.patch({ carrier: 'acp', acp, defaultModel: profile.model, agyProfile: acpProfile });
+    const before = f.storedCatalog();
+    const unsupported = await f.patch({
+      ...binding,
+      acp: { command: join(f.root, 'agy_acp_server.par'), startupArgs: [] },
+    });
+    assert.equal(unsupported.statusCode, 409, unsupported.body);
+    assert.equal(unsupported.json().code, 'agy_acp_launch_unsupported');
+    assert.deepEqual(f.storedCatalog(), before);
+
+    const response = await f.patch({ ...binding, acp });
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(f.persisted().agyProfile, acpProfile);
+    assert.equal(f.persisted().agentProvider, officialAgyProvider);
+    assert.equal(f.persisted().accountRef, 'gemini');
     const refreshed = await f.app.inject({ method: 'GET', url: '/api/cats' });
     const cat = refreshed.json().cats.find((cat) => cat.id === 'gemini38');
     assert.equal(cat.carrier, 'acp');
@@ -141,10 +174,94 @@ test('member PATCH persists official ACP, returns it after refresh and preserves
     const returned = await f.patch({ carrier: 'cli', acp: null, defaultModel: profile.model, agyProfile: profile });
     assert.equal(returned.statusCode, 200, returned.body);
     assert.deepEqual(returned.json().cat.agyProfile, profile);
+    assert.equal(returned.json().cat.id, cat.id);
+    assert.equal(f.persisted().accountRef, 'gemini');
   } finally {
     await f.close();
   }
 });
+
+for (const { clientId, agentProvider, preservesEffort, rejectsBinding } of [
+  { clientId: 'acp', agentProvider: officialAgyProvider, rejectsBinding: true },
+  { clientId: 'google', agentProvider: officialAgyProvider, preservesEffort: true },
+  { clientId: 'acp', agentProvider: 'plugin:example.agent/acp', preservesEffort: false },
+]) {
+  const label = rejectsBinding ? 'reject an incompatible binding' : 'resolve configured effort';
+  test(`member writes ${label} for ${clientId} and ${agentProvider}`, async () => {
+    const agyProfile = clientId === 'google' ? { ...profile, carrier: 'acp' } : undefined;
+    const acp =
+      clientId === 'google' ? { command: 'agy', startupArgs: ['acp'] } : { command: 'plugin-agent', startupArgs: [] };
+    const f = await fixture(agyProfile, {
+      clientId,
+      carrier: 'acp',
+      configurationSource: 'native_tool',
+      defaultModel: profile.model,
+      cli: { command: 'agy', outputFormat: 'stream-json', effort: 'high' },
+      acp,
+    });
+    try {
+      const before = f.storedCatalog();
+      const body = { agentProvider, accountRef: 'gemini', configurationSource: 'managed_account' };
+      const patch = await f.patch(body);
+      const expectedEffort = preservesEffort ? 'high' : undefined;
+      if (rejectsBinding) {
+        assert.equal(patch.statusCode, 409, patch.body);
+        assert.equal(patch.json().code, 'agent_provider_unavailable');
+        assert.deepEqual(f.storedCatalog(), before);
+      } else {
+        assert.equal(patch.statusCode, 200, patch.body);
+        assert.equal(patch.json().cat.cli.effort, expectedEffort);
+        assert.equal(patch.json().cat.accountRef, 'gemini');
+        assert.equal(f.persisted().cli.effort, expectedEffort);
+        const reread = await f.app.inject({ method: 'GET', url: '/api/cats' });
+        assert.equal(reread.json().cats.find((cat) => cat.id === 'gemini38').cli.effort, expectedEffort);
+        assert.deepEqual(f.persisted().acp, acp);
+        assert.deepEqual(f.persisted().agyProfile, agyProfile);
+        if (preservesEffort) {
+          const changed = await f.patch({ cli: { effort: 'medium' } });
+          assert.equal(changed.statusCode, 200, changed.body);
+          assert.equal(f.persisted().cli.effort, 'medium');
+          const cleared = await f.patch({ cli: { effort: null } });
+          assert.equal(cleared.statusCode, 200, cleared.body);
+          assert.equal(f.persisted().cli.effort, undefined);
+        }
+      }
+
+      const created = await f.app.inject({
+        method: 'POST',
+        url: '/api/cats',
+        headers,
+        payload: {
+          catId: 'new-agy',
+          name: 'New AGY',
+          displayName: 'New AGY',
+          color: { primary: '#123456', secondary: '#abcdef' },
+          mentionPatterns: ['@new-agy'],
+          roleDescription: 'test',
+          clientId,
+          carrier: 'acp',
+          configurationSource: 'managed_account',
+          agentProvider,
+          accountRef: 'gemini',
+          defaultModel: profile.model,
+          acp,
+          ...(agyProfile ? { agyProfile: { ...agyProfile, profileId: 'new-agy' } } : {}),
+          cli: { effort: 'high' },
+        },
+      });
+      if (rejectsBinding) {
+        assert.equal(created.statusCode, 409, created.body);
+        assert.equal(created.json().code, 'member_creation_conflict');
+        assert.deepEqual(f.storedCatalog(), before);
+      } else {
+        assert.equal(created.statusCode, 201, created.body);
+        assert.equal(created.json().cat.cli.effort, expectedEffort);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}
 
 test('Native profile mutation rejects unsafe or conflicting settings before persistence', async () => {
   const f = await fixture();

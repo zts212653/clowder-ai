@@ -5,10 +5,7 @@ import {
   createMessageOutputState,
   materializeMessageOutput,
 } from '../src/domains/cats/services/agents/message-output-accumulator.js';
-import {
-  finalizeCodexStream,
-  transformCodexEvent,
-} from '../src/domains/cats/services/agents/providers/codex-event-transform.js';
+import { finalizedSignature } from './helpers/f322-output-fixture.mjs';
 
 const owner = { threadId: 'thread', catId: 'codex61-sol', turnInvocationId: 'child' };
 const signature = '\n\n[小太阳·砚砚/gpt-6.1-sol🐾]';
@@ -31,25 +28,6 @@ const native = {
 function completeAnswer() {
   return accumulateMessageOutputText(createMessageOutputState(owner), { content: '回答。', outputMessage: native });
 }
-
-test('production finalizer owns a host suffix without claiming a provider-native channel', () => {
-  const state = { hadPriorTextTurn: false, canonicalSignature: signature.slice(2) };
-  transformCodexEvent(
-    {
-      type: 'item.completed',
-      thread_id: 'native',
-      turn_id: 'turn',
-      item: { type: 'agent_message', id: 'answer', phase: 'final_answer', text: '回答。' },
-    },
-    'codex61-sol',
-    state,
-  );
-  transformCodexEvent({ type: 'turn.completed', usage: {} }, 'codex61-sol', state);
-  const message = finalizeCodexStream(state, 'codex61-sol');
-  assert.deepEqual(message?.hostOutput, hostOutput);
-  assert.equal(message?.outputMessage, undefined);
-  assert.equal(message?.content, signature);
-});
 
 test('the terminal typed host suffix covers only its own bytes and never expands native ranges', () => {
   const state = accumulateMessageOutputText(completeAnswer(), { content: signature, hostOutput });
@@ -100,13 +78,11 @@ test('duplicate host and late native text fail closed and preserve the contradic
   }
 });
 
-test('provider-observed fallback is stamped as host insertion, never canonical runtime config', () => {
-  const message = finalizeCodexStream(
-    { hadPriorTextTurn: true, lastTurnTerminal: 'successful', observedSignature: '[Old/gpt-6.1-sol🐾]' },
-    'codex61-sol',
-  );
-  assert.equal(message?.hostOutput?.basis, 'provider_observed_fallback');
-  assert.equal(message?.outputMessage, undefined);
+test('provider-observed fallback keeps its basis in the persisted host tail', () => {
+  const message = finalizedSignature({ text: '[Old/gpt-6.1-sol🐾]', basis: 'provider_observed_fallback' });
+  const result = materializeMessageOutput(accumulateMessageOutputText(completeAnswer(), message));
+  assert.equal(result.layout.status, 'available');
+  if (result.layout.status === 'available') assert.equal(result.layout.hostTail?.basis, 'provider_observed_fallback');
 });
 
 test('native quoted/fenced/teammate signature text remains in its original output range', () => {

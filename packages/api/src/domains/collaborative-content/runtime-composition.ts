@@ -1,5 +1,5 @@
+import { ProjectContentOwnerService } from '../content-owner/service.js';
 import type { DormantPluginRuntimeComposition } from '../plugin/runtime-composition.js';
-import { ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
 import type { AuthorizeVideoProjectCat } from '../video-studio/project/access.js';
 import { VideoProjectAssetIndex } from '../video-studio/project/asset-index.js';
 import { VideoProjectScreeningService } from '../video-studio/project/screening-service.js';

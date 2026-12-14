@@ -108,7 +108,7 @@ const PDL_SYS_THEMES = [];   /* 系统主题描述由当前主题的数据登记
 function pdlPackThemes() { return THEME_SRC.packs().map(function (t) { return { id: 'pack:' + t.id, name: t.name, src: t.src, skin: 'default', palette: t.id }; }); }
 /* 主题文档放在哪：应用登记 THEME_DOCS = { read() → Promise<主题|null>, write(主题) }（宿主保存，清缓存也还在）；没登记时存在浏览器里。启动时先读回来（theme 阶段：最先，读完主题文档再读主题包） */
 let THEME_DOCS = null, THEMES_HELD = null, THEMES_WRITE = Promise.resolve();
-function pdlThemes() { return (THEME_DOCS ? THEMES_HELD && pdlClone(THEMES_HELD) : store.get('pdl-themes-v1', null)) || { active: PDL_SYS_THEMES[0].id, customs: [] }; }   /* 每次给一份副本（和读存储一样）：改了要 pdlThemesSave 才算数 */
+function pdlThemes() { return (THEME_DOCS ? THEMES_HELD && pdlClone(THEMES_HELD) : store.get('pdl-themes-v1', null)) || { active: PDL_SYS_THEMES[0]?.id ?? null, customs: [] }; }   /* 每次给一份副本（和读存储一样）：改了要 pdlThemesSave 才算数 */
 function pdlThemesSave(t) {
   if (THEME_DEGRADED) { pdlThemeFallback(); return false; }
   if (THEME_DOCS) { const j = JSON.stringify(t); if (j === JSON.stringify(pdlThemes())) return; THEMES_HELD = JSON.parse(j); THEMES_WRITE = Promise.resolve(THEME_DOCS.write(t)); }   /* 没变就不写宿主（启动时的整理多半什么都没改） */ else store.set('pdl-themes-v1', t);
@@ -124,10 +124,13 @@ let THEME_PACKS = null, PACK_LIST = [], PACK_LOADED = null, THEME_DEGRADED = fal
 const PACK_BASE = 'default';
 const THEME_PREFERENCE_BUDGET_MS = 1500;
 function pdlThemePacks() { return PACK_LIST.map(function (p) { return { id: 'pkg:' + p.id, name: p.name, src: p.version, skin: 'default', palette: themeDefault(), theme: p.id, builtin: !!p.builtin }; }); }
-function pdlActivePack(t, list = PACK_LIST) {
+function pdlDesiredPack(t) {
   const custom = t.customs.find(function (c) { return c.id === t.active; });
-  const id = custom ? custom.theme : typeof t.active === 'string' && t.active.startsWith('pkg:') ? t.active.slice(4) : null;
-  return list.some(function (p) { return p.id === id; }) ? id : null;
+  return custom ? custom.theme : typeof t.active === 'string' && t.active.startsWith('pkg:') ? t.active.slice(4) : null;
+}
+function pdlActivePack(t) {
+  const id = pdlDesiredPack(t);
+  return PACK_LIST.some(function (p) { return p.id === id; }) ? id : null;
 }
 const pdlPackApply = function (p, appendScript) {
   const add = function (tag, text) { const el = document.createElement(tag); el.textContent = text; document.head.appendChild(el); };
@@ -150,6 +153,22 @@ const pdlPackBoot = async function (appendScript) {
   const current = function (read) {
     return !read.controller.signal.aborted && (!scope || (!!read.identity.ownerUserId && read.identity === scope.snapshot()));
   };
+  function retry(read, load, attempt = 0) {
+    return load().catch(function (error) {
+      const delay = [2000, 5000, 10000][attempt];
+      const transient = error?.status >= 500 || ['TimeoutError', 'TypeError'].includes(error?.cause?.name ?? error?.name);
+      if (!delay || !transient || !current(read)) throw error;
+      const signal = read.controller.signal;
+      return new Promise(function (resolve) {
+        const finish = function () { clearTimeout(backoff); signal.removeEventListener('abort', finish); resolve(); };
+        const backoff = setTimeout(finish, delay);
+        signal.addEventListener('abort', finish, { once: true });
+      }).then(function () {
+        if (!current(read)) throw error;
+        return retry(read, load, attempt + 1);
+      });
+    });
+  }
   async function readChoice(read) {
     if (scope) {
       await scope.ensure();
@@ -157,19 +176,29 @@ const pdlPackBoot = async function (appendScript) {
     }
     if (!current(read)) return null;
     const options = { signal: read.controller.signal, notifyFailure: false, sessionIdentity: read.identity };
-    const preferences = THEME_DOCS ? THEME_DOCS.read(options) : Promise.resolve(store.get('pdl-themes-v1', null));
-    const [themes, packages] = await Promise.all([preferences, list(options)]);
+    const choice = read.choice = { themes: null, catalog: [] };
+    const preferences = THEME_DOCS ? retry(read, function () { return THEME_DOCS.read(options); }) : Promise.resolve(store.get('pdl-themes-v1', null));
+    const releaseCatalogOwner = scope?.subscribe(function () {
+      if (!current(read)) read.controller.abort();
+    });
+    void Promise.resolve().then(function () { return retry(read, function () { return list(options); }); }).then(function (packages) {
+      if (read !== reading || !current(read)) return;
+      choice.catalog = packages;
+      publishCatalog(choice);
+      if (typeof render === 'function') render(true);
+    }, function () {}).finally(function () { releaseCatalogOwner?.(); });
+    choice.themes = await preferences;
     if (!current(read)) return null;
-    const choice = read.choice = { themes: themes, list: packages.filter(function (p) { return p.id !== PACK_BASE; }) };
-    const id = themes && pdlActivePack(themes, choice.list);
+    const id = choice.themes && pdlDesiredPack(choice.themes);
     if (!id) return choice;
     choice.id = id;
-    return readPackage(id, options).then(function (pack) {
+    if (id === PACK_BASE) { choice.missing = true; return choice; }
+    return retry(read, function () { return readPackage(id, options); }).then(function (pack) {
       choice.pack = pack;
       return choice;
     }, function (error) {
       if (error?.status !== 404) return null;
-      choice.list = choice.list.filter(function (p) { return p.id !== id; });
+      choice.missing = true;
       return choice;
     });
   }
@@ -178,13 +207,26 @@ const pdlPackBoot = async function (appendScript) {
     read.result = readChoice(read).catch(function () { return null; });
     return read;
   }
+  function publishCatalog(choice) {
+    PACK_LIST = (choice?.catalog ?? []).filter(function (p) { return p.id !== PACK_BASE && !(choice.missing && p.id === choice.id); });
+    if (choice?.pack && !PACK_LIST.some(function (p) { return p.id === choice.id; })) {
+      const { name, version, contractVersion, builtin } = choice.pack;
+      PACK_LIST.push({ id: choice.id, name, version, contractVersion, builtin });
+    }
+  }
   function holdChoice(choice) {
     THEMES_HELD = choice?.themes ?? null;
-    PACK_LIST = choice?.list ?? [];
+    publishCatalog(choice);
   }
   function applyChoice(choice) {
     holdChoice(choice);
     if (choice.pack) { pdlPackApply(choice.pack, appendScript); PACK_LOADED = choice.id; }
+    THEME_DEGRADED = false;
+    if (choice.missing && choice.themes.active === 'pkg:' + choice.id) {
+      const themes = pdlThemes();
+      themes.active = PDL_SYS_THEMES[0].id;
+      pdlThemesSave(themes);
+    }
   }
   let reading = startRead();
   const optional = Promise.race([reading.result, deadline]);
@@ -229,7 +271,6 @@ const pdlPackBoot = async function (appendScript) {
           releaseOwner?.();
           const phases = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.length]));
           applyChoice(late);
-          THEME_DEGRADED = false;
           const added = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.slice(phases[phase])]));
           added.doc.unshift(function () { if (current(read)) pdlDocBoot(); });
           await pdlStart(added);
@@ -243,11 +284,6 @@ const pdlPackBoot = async function (appendScript) {
   }
   window.removeEventListener('cat-cafe:api-http-recovered', onHttpRecovery);
   applyChoice(choice);
-  const t = pdlThemes();
-  if (typeof t.active === 'string' && t.active.startsWith('pkg:') && !pdlSysTheme(t.active)) {
-    t.active = PDL_SYS_THEMES[0].id;
-    pdlThemesSave(t);
-  }
 };
 function pdlThemeFallback() { toast(tc('pdlStartup.themeFallback'), { label: tc('pdlStartup.reload'), act: 'pdlThemeReload' }); }
 A.pdlThemeReload = function () { location.reload(); };

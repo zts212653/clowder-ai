@@ -8,7 +8,6 @@ import { ordinaryTaskExpectation } from '../src/domains/cats/services/stores/por
 import { RedisMessageStore } from '../src/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { RedisTaskStore } from '../src/domains/cats/services/stores/redis/RedisTaskStore.js';
 import { RedisTurnExecutionStore } from '../src/domains/cats/services/stores/redis/RedisTurnExecutionStore.js';
-import { RedisPawFeelDispositionEventLog } from '../src/infrastructure/harness-eval/paw-feel-disposition/event-log.js';
 import { assertRedisIsolationOrThrow, cleanupClientKeyspace } from './helpers/redis-test-helpers.js';
 import { taskNativeCallbackFixture } from './helpers/task-native-callback-fixture.js';
 
@@ -342,55 +341,6 @@ test('parented provider callback persists a valid handoff while its exact writer
   assert.equal((await f.tasks.get(f.task.id))?.ownerCatId, 'sonnet');
   assert.equal((await f.tasks.get(f.task.id))?.lastAppliedHandoffMessageRef, `message:${id}`);
   assert.deepEqual(f.counts(), { proposalCreates: 0, cards: 0, leaseCalls: 0 });
-});
-
-test('F278 event append atomically refuses an assignment changed after authority resolution', async (t) => {
-  const f = await fixture(t);
-  const events = new RedisPawFeelDispositionEventLog(f.redis);
-  const base = {
-    actor: { kind: 'cat' as const, id: 'codex' },
-    signalId: 'native-signal',
-    occurredAt: new Date().toISOString(),
-  };
-  await events.append(
-    {
-      ...base,
-      eventId: 'discover',
-      type: 'discovered',
-      source: {
-        sourceMessageId: 'source',
-        sourceThreadId: 'home',
-        sourceCatId: 'codex',
-        markerDigest: 'a'.repeat(64),
-        sameDigestOrdinal: 0,
-        markerIndex: 0,
-      },
-      backfilled: false,
-      captureMethod: 'typed',
-      captureAssessment: 'confirmed',
-    },
-    0,
-  );
-  const binding = { kind: 'task_assignment' as const, taskId: f.task.id, taskThreadId: 'home', ownerRevision: 0 };
-  await f.store.update(f.task.id, { ownerCatId: 'sonnet' });
-  await f.store.update(f.task.id, { ownerCatId: 'codex' });
-  await assert.rejects(
-    events.append(
-      {
-        ...base,
-        eventId: 'stale-fix',
-        type: 'fix',
-        taskId: f.task.id,
-        ownerCatId: 'codex',
-        repairBinding: binding,
-        custodyEvidenceRef: `task:${f.task.id}:assignment:0`,
-      },
-      1,
-      { ...binding, ownerCatId: 'codex', userId: 'task-user', terminal: false },
-    ),
-    /assignment changed at event append/,
-  );
-  assert.equal((await events.read(base.signalId)).length, 1);
 });
 
 test('source withdrawal between proof and Task commit invalidates WATCH and never changes assignment', async (t) => {

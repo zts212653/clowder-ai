@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { type VideoProjectDocumentV1, videoProjectDocumentSchema } from '@cat-cafe/shared';
-import { videoProjectMediaType } from '../content-owner/project-scope.js';
+import { videoProjectMediaType } from '../../content-owner/project-scope.js';
 import {
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
   type ProjectContentOwnerService,
-} from '../content-owner/service.js';
-import type { ContentSettlementReceiptV1, VideoContentOperationContextV1 } from '../content-owner/types.js';
+} from '../../content-owner/service.js';
+import type { ContentSettlementReceiptV1, VideoContentOperationContextV1 } from '../../content-owner/types.js';
 import {
   type AuthorizeVideoProjectCat,
   VideoProjectAccess,

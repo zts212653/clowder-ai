@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { readonlyCommandPlan, readonlyEnvironment } from '../dist/infrastructure/managed-readonly-plan.js';
+import {
+  readonlyCommandPlan,
+  readonlyEnvironment,
+} from '../dist/infrastructure/managed-runner/managed-readonly-plan.js';
 
 test('readonly plan fixes argv, cwd, network, environment and bounded resources', () => {
   const command = 'python3 -c "print(1)"';

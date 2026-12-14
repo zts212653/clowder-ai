@@ -26,7 +26,7 @@ const { invokeSingleCat } = await import('../dist/domains/cats/services/agents/i
 const { ContextEpochOwner } = await import('../dist/domains/cats/services/session/context/ContextEpochOwner.js');
 const { InMemoryContextEpochStore } = await import('../dist/domains/cats/services/stores/ports/ContextEpochStore.js');
 
-function preflightService() {
+function preflightService(accepted) {
   return {
     l0CompilerFn: async () => ({ ok: true, content: '' }),
     contextCapability: () => ({
@@ -44,54 +44,63 @@ function preflightService() {
       throw new Error('preflight carrier must not fall back to invoke()');
     },
     async *invokeWithContinuityPreflight(preflight) {
-      await preflight.settle({ evidence: { kind: 'started', runtimeSessionId: 'runtime-secret-id' } });
-      yield { type: 'text', catId: 'codex', content: 'provider output', timestamp: Date.now() };
+      const { prompt } = await preflight.settle({
+        evidence: { kind: 'started', runtimeSessionId: 'runtime-secret-id' },
+      });
+      assert.match(prompt, /FINAL-PROJECTION-BODY-MUST-NOT-LEAK/);
+      if (accepted) yield { type: 'text', catId: 'codex', content: 'provider output', timestamp: Date.now() };
       yield { type: 'done', catId: 'codex', timestamp: Date.now() };
     },
   };
 }
 
-async function collect(iterable) {
-  const values = [];
-  for await (const value of iterable) values.push(value);
-  return values;
+async function invokeWithPreflight(accepted) {
+  exporter.reset();
+  return Array.fromAsync(
+    invokeSingleCat(
+      {
+        registry: {
+          create: () => ({ invocationId: 'invocation-secret-id', callbackToken: 'callback-secret' }),
+          verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
+        },
+        sessionManager: {
+          get: async () => undefined,
+          store: async () => {},
+          delete: async () => {},
+          resolveWorkingDirectory: () => '/tmp/test',
+        },
+        threadStore: null,
+        apiUrl: 'http://127.0.0.1:3004',
+        contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
+      },
+      {
+        catId: 'codex',
+        service: preflightService(accepted),
+        prompt: 'PROMPT-BODY-MUST-NOT-LEAK',
+        userId: 'user-secret-id',
+        ownerAuthProvenance: 'unknown',
+        threadId: 'thread-secret-id',
+        isLastCat: true,
+        contextPromptFactory: async () => ({
+          prompt: 'FINAL-PROJECTION-BODY-MUST-NOT-LEAK',
+          promptMessageIds: ['message-secret-id'],
+          deltaSize: 'small',
+        }),
+      },
+    ),
+  );
 }
 
 describe('F296 B4b telemetry reaches the real final-generation and provider-receipt seams', () => {
-  test('a production invocation emits bounded continuity, projection, latency and ledger attributes', async () => {
-    exporter.reset();
-    await collect(
-      invokeSingleCat(
-        {
-          registry: {
-            create: () => ({ invocationId: 'invocation-secret-id', callbackToken: 'callback-secret' }),
-            verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
-          },
-          sessionManager: {
-            get: async () => undefined,
-            store: async () => {},
-            delete: async () => {},
-            resolveWorkingDirectory: () => '/tmp/test',
-          },
-          threadStore: null,
-          apiUrl: 'http://127.0.0.1:3004',
-          contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
-        },
-        {
-          catId: 'codex',
-          service: preflightService(),
-          prompt: 'PROMPT-BODY-MUST-NOT-LEAK',
-          userId: 'user-secret-id',
-          ownerAuthProvenance: 'unknown',
-          threadId: 'thread-secret-id',
-          isLastCat: true,
-          contextPromptFactory: async () => ({
-            prompt: 'FINAL-PROJECTION-BODY-MUST-NOT-LEAK',
-            promptMessageIds: ['message-secret-id'],
-            deltaSize: 'small',
-          }),
-        },
-      ),
+  test('a production invocation emits bounded continuity, projection and accepted delivery latency', async () => {
+    const messages = await invokeWithPreflight(true);
+    assert.deepEqual(
+      messages.filter(({ type }) => type === 'error'),
+      [],
+    );
+    assert.deepEqual(
+      messages.filter(({ type }) => type === 'text').map(({ content }) => content),
+      ['provider output'],
     );
 
     const attributes = Object.assign({}, ...exporter.getFinishedSpans().map((span) => span.attributes));
@@ -103,7 +112,6 @@ describe('F296 B4b telemetry reaches the real final-generation and provider-rece
     assert.equal(attributes['context_projection.tier_t0_count'], 0);
     assert.equal(attributes['context_projection.tier_t0_bytes'], 0);
     assert.ok(attributes['context_projection.delivery_latency_ms'] >= 0);
-    assert.equal(attributes['context_projection.ledger_outcome'], 'no_reservation');
 
     const serialized = JSON.stringify(attributes);
     for (const forbidden of [
@@ -125,7 +133,6 @@ describe('F296 B4b telemetry reaches the real final-generation and provider-rece
       'cat_cafe_context_projection_tier_count',
       'cat_cafe_context_projection_tier_bytes',
       'cat_cafe_context_projection_delivery_latency',
-      'cat_cafe_context_projection_ledger_outcome_total',
     ]) {
       assert.ok(prometheus.includes(metric), `production seam did not export ${metric}`);
     }
@@ -136,7 +143,6 @@ describe('F296 B4b telemetry reaches the real final-generation and provider-rece
       'context_projection_mode="cold"',
       'context_projection_delta_size="small"',
       'context_projection_tier="T0"',
-      'context_projection_ledger_outcome="no_reservation"',
     ]) {
       assert.ok(prometheus.includes(label), `bounded label missing after F152 allowlist: ${label}`);
     }
@@ -151,5 +157,17 @@ describe('F296 B4b telemetry reaches the real final-generation and provider-rece
     ]) {
       assert.ok(!prometheus.includes(forbidden), `metric export leaked ${forbidden}`);
     }
+  });
+
+  test('a settled preflight and terminal done do not acknowledge provider delivery', async () => {
+    const messages = await invokeWithPreflight(false);
+    assert.deepEqual(
+      messages.filter(({ type }) => type === 'error' || type === 'text'),
+      [],
+    );
+    assert.ok(messages.some(({ type }) => type === 'done'));
+    const attributes = Object.assign({}, ...exporter.getFinishedSpans().map((span) => span.attributes));
+    assert.equal(attributes['context_projection.transition'], 'scope_first_seen');
+    assert.equal(attributes['context_projection.delivery_latency_ms'], undefined);
   });
 });

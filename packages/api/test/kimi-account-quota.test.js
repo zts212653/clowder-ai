@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -44,11 +44,21 @@ describe('Account-scoped Kimi quota route (/api/accounts/:profileId/kimi/quota)'
     writeKimiOAuthHome(join(hostHomeA, '.kimi-code'), 'oauth/kimi-code', 'token-host-a');
     writeKimiOAuthHome(customHomeB1, 'oauth/kimi-code', 'token-account-b1');
     writeKimiOAuthHome(customHomeB2, 'oauth/kimi-code', 'token-account-b2');
+    // A private execution home can declare the same provider without sharing the selected account's login.
+    copyFileSync(join(customHomeB1, 'config.toml'), join(emptyHome, 'config.toml'));
 
-    const envKeys = ['CAT_CAFE_GLOBAL_CONFIG_ROOT', 'HOME', 'KIMI_CODE_HOME', 'KIMI_SHARE_DIR', 'KIMI_CONFIG_FILE'];
+    const envKeys = [
+      'CAT_CAFE_GLOBAL_CONFIG_ROOT',
+      'HOME',
+      'USERPROFILE',
+      'KIMI_CODE_HOME',
+      'KIMI_SHARE_DIR',
+      'KIMI_CONFIG_FILE',
+    ];
     const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
     process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = configRoot;
     process.env.HOME = hostHomeA;
+    process.env.USERPROFILE = hostHomeA;
     process.env.KIMI_SHARE_DIR = join(hostHomeA, 'ambient-legacy-share');
     process.env.KIMI_CONFIG_FILE = join(hostHomeA, 'ambient-legacy-config.toml');
     delete process.env.KIMI_CODE_HOME;
@@ -81,6 +91,7 @@ describe('Account-scoped Kimi quota route (/api/accounts/:profileId/kimi/quota)'
 
     const seenEnvs = [];
     let pendingGate = null;
+    let onProbeStarted = () => {};
     const app = Fastify();
     t.after(async () => {
       await app.close();
@@ -88,7 +99,10 @@ describe('Account-scoped Kimi quota route (/api/accounts/:profileId/kimi/quota)'
     await app.register(accountsRoutes, {
       kimiQuotaSampler: async (launchEnv) => {
         seenEnvs.push({ ...launchEnv });
-        if (pendingGate) await pendingGate;
+        if (pendingGate) {
+          onProbeStarted();
+          await pendingGate;
+        }
         const observedAt = Date.UTC(2026, 10, 16, 15, 0, 0);
         return {
           observedAt,
@@ -123,6 +137,9 @@ describe('Account-scoped Kimi quota route (/api/accounts/:profileId/kimi/quota)'
     });
     assert.equal(unloggedRes.statusCode, 503);
     assert.equal(seenEnvs.length, 0);
+    // A token cache with metadata alone is also signed out in the account picker.
+    mkdirSync(join(emptyHome, 'credentials'), { recursive: true });
+    writeFileSync(join(emptyHome, 'credentials', 'kimi-code.json'), '{"expires_at":0}');
 
     // 2. Refreshing kimi-b probes customHomeB1 (never hostHomeA) and isolates observation to kimi-b
     const refreshB = await app.inject({
@@ -160,13 +177,16 @@ describe('Account-scoped Kimi quota route (/api/accounts/:profileId/kimi/quota)'
     pendingGate = new Promise((resolve) => {
       releaseGate = resolve;
     });
+    const probeStarted = new Promise((resolve) => {
+      onProbeStarted = resolve;
+    });
     const inFlightPromise = app.inject({
       method: 'POST',
       url: '/api/accounts/kimi-b/kimi/quota',
       headers: { 'x-cat-cafe-user': 'dev' },
       payload: { projectPath: configRoot },
     });
-    await new Promise((r) => setTimeout(r, 15));
+    await probeStarted;
     writeCatalogAccount(configRoot, 'kimi-b', {
       authType: 'oauth',
       clientId: 'kimi',

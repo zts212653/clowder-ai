@@ -10,6 +10,7 @@ export function nativeGoalRequest(target: NativeSessionTarget, goal: ThreadGoalS
     sessionId: target.sessionId,
     invocationId: `native-goal-${randomUUID()}`,
     timeoutMs: 30_000,
+    scope: target.scope,
     request:
       goal.intent === 'clear'
         ? ({ action: 'clear' } as const)

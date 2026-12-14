@@ -174,6 +174,20 @@ export function buildReplayChatMessages(events: ReplayEvent[]): ReplayChatMessag
   let activeAssistantIndex: number | null = null;
 
   for (const event of events) {
+    if (event.type === 'system' && /本地等待已取消；远端任务是否已停止尚未确认，可能仍在运行。/.test(event.content)) {
+      messages.push({
+        id: `replay_${event.index}`,
+        type: 'system',
+        content: event.content,
+        timestamp: event.timestamp,
+        isStreaming: false,
+        ...(event.catId ? { catId: event.catId } : {}),
+        ...(event.invocationId ? { invocationId: event.invocationId } : {}),
+        ...(event.sourceThreadId ? { sourceThreadId: event.sourceThreadId } : {}),
+      });
+      activeAssistantIndex = null;
+      continue;
+    }
     const bridged = bridgeReplayEvent(event);
 
     if (isEmptySystemMessage(bridged)) {
@@ -197,5 +211,13 @@ export function buildReplayChatMessages(events: ReplayEvent[]): ReplayChatMessag
     activeAssistantIndex = messages.length - 1;
   }
 
-  return messages;
+  return messages.map((message) => {
+    if (message.type !== 'assistant' || message.content.trim()) return message;
+    const summaries = [
+      ...(message.toolEvents ?? []).map((tool) => `调用工具：${tool.name}`),
+      ...(message.thinking ? ['内部思考完成'] : []),
+      ...(message.cliStdout ? ['命令输出已记录'] : []),
+    ];
+    return summaries.length ? { ...message, content: summaries.join(' · ') } : message;
+  });
 }

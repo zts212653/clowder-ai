@@ -13,6 +13,11 @@ interface ClaudeQuotaAccount {
   envVars?: Readonly<Record<string, string>>;
 }
 export const claudeCredentialFingerprint = (token: string) => createHash('sha256').update(token).digest('hex');
+
+/** The native quota probe must not bypass the member's proxy by dropping its inherited endpoint. */
+export function hasClaudeQuotaEndpointOverride(account: Pick<ClaudeQuotaAccount, 'baseUrl' | 'claude'>): boolean {
+  return Boolean(account.baseUrl || (!account.claude && process.env.ANTHROPIC_BASE_URL?.trim()));
+}
 export const hasClaudeQuotaAuthOverride = (env: Readonly<Record<string, unknown>> | undefined) =>
   Object.keys(env ?? {}).some((key) =>
     /^(CLAUDE_CODE_(OAUTH_TOKEN(?:_FILE_DESCRIPTOR|_REFRESH_URL)?|API_KEY_FILE_DESCRIPTOR|PROVIDER_MANAGED_BY_HOST|HOST_AUTH_ENV_VAR|USE_(?:BEDROCK|VERTEX|FOUNDRY))|ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL|UNIX_SOCKET|PROFILE))$/.test(
@@ -55,17 +60,15 @@ function nativeClaudeToken(): string | undefined {
   }
 }
 
-export function claudeQuotaCredentialVersion(account: ClaudeQuotaAccount): string | undefined {
+export function readClaudeQuotaCredential(account: ClaudeQuotaAccount): string | undefined {
   if (account.authType !== 'oauth' || account.baseUrl) return undefined;
   if (account.claude) {
-    const token = account.envVars?.CLAUDE_CODE_OAUTH_TOKEN;
-    return token ? claudeCredentialFingerprint(token) : undefined;
+    return account.envVars?.CLAUDE_CODE_OAUTH_TOKEN;
   }
   if (builtinAccountFamilyForRef(account.id) !== 'anthropic' || Object.keys(account.envVars ?? {}).length)
     return undefined;
   // Alternate native token transports cannot be joined safely to the OS store.
   if (process.env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR || process.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)
     return undefined;
-  const token = nativeClaudeToken();
-  return token ? claudeCredentialFingerprint(token) : undefined;
+  return nativeClaudeToken();
 }

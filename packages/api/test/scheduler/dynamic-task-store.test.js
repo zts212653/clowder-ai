@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations, SCHEMA_V4, SCHEMA_V5 } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { legacyRunLedgerSchema, migrateSchedulerFixture } from '../helpers/scheduler-migration-fixture.js';
 import { installV43CueLedgerSchemaFixture } from '../helpers/v43-memory-cue-ledger-fixture.js';
 
 // --- Task 1: Schema V8 ---
 
 test('SCHEMA_V8 creates dynamic_task_defs table', () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='dynamic_task_defs'").all();
   assert.equal(tables.length, 1);
   db.close();
@@ -20,7 +20,7 @@ test('SCHEMA_V8 creates dynamic_task_defs table', () => {
 
 test('SCHEMA_V8 adds error_summary column to task_run_ledger', () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const cols = db.prepare('PRAGMA table_info(task_run_ledger)').all();
   const errorSummary = cols.find((c) => c.name === 'error_summary');
   assert.ok(errorSummary, 'error_summary column should exist');
@@ -29,7 +29,7 @@ test('SCHEMA_V8 adds error_summary column to task_run_ledger', () => {
 
 test('SCHEMA_V29 adds scheduler timing columns to task_run_ledger', () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const cols = db.prepare('PRAGMA table_info(task_run_ledger)').all();
   const names = new Set(cols.map((c) => c.name));
   for (const name of ['scheduled_at', 'fired_at', 'lateness_ms', 'missed_slots', 'trigger_kind', 'misfire_policy']) {
@@ -40,7 +40,7 @@ test('SCHEMA_V29 adds scheduler timing columns to task_run_ledger', () => {
 
 test('dynamic_task_defs has correct columns', () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   const cols = db.prepare('PRAGMA table_info(dynamic_task_defs)').all();
   const names = cols.map((c) => c.name);
   assert.ok(names.includes('id'));
@@ -61,8 +61,7 @@ test('V44 preserves legacy tasks and private owner auth across a database restar
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dbPath = join(root, 'scheduler.sqlite');
   let db = new Database(dbPath);
-  db.exec(SCHEMA_V5);
-  db.exec(SCHEMA_V4); // A V43 database already contains the V4 summary watermark tables.
+  db.exec(legacyRunLedgerSchema);
   installV43CueLedgerSchemaFixture(db);
   db.exec(`
     CREATE TABLE schema_version (
@@ -92,7 +91,7 @@ test('V44 preserves legacy tasks and private owner auth across a database restar
     );
   `);
 
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   let migrated = new DynamicTaskStore(db);
   assert.equal(migrated.getById('legacy-task').params.message, 'legacy');
   assert.equal(migrated.getPrivateOwnerAuthProvenance('legacy-task'), 'unknown');
@@ -113,13 +112,13 @@ test('V44 preserves legacy tasks and private owner auth across a database restar
 
 test('private wake authorization survives restart without leaking or accepting public replacements', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cat-cafe-private-wake-auth-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const dbPath = join(root, 'scheduler.sqlite');
   let db = new Database(dbPath);
   t.after(() => {
     if (db.open) db.close();
+    rmSync(root, { recursive: true, force: true });
   });
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   let store = new DynamicTaskStore(db);
   const policy = { mode: 'callback_allowlist', allowedCallbackRoutes: ['POST /api/callbacks/hold-ball'] };
   for (const grade of ['strict', 'compatibility_fallback', 'unknown']) {
@@ -129,7 +128,7 @@ test('private wake authorization survives restart without leaking or accepting p
   store.insert({ ...SAMPLE_DEF, id: 'legacy' }, 'strict');
   db.close();
   db = new Database(dbPath);
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   store = new DynamicTaskStore(db);
   for (const grade of ['strict', 'compatibility_fallback', 'unknown']) {
     const expected = { ownerAuthProvenance: grade, toolExecutionPolicy: policy };
@@ -173,7 +172,7 @@ describe('DynamicTaskStore', () => {
 
   beforeEach(() => {
     db = new Database(':memory:');
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     store = new DynamicTaskStore(db);
   });
 

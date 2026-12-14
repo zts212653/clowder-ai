@@ -11,8 +11,8 @@
  * `REDIS_URL`.
  */
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -29,7 +29,6 @@ export const ISOLATED_REDIS_TS_TESTS = [
   'test/custody-source-window-read-cost.test.ts',
   'test/f322-redis-import.test.ts',
   'test/growing/redis-user-mention-todo.test.ts',
-  'test/memory/owner-lifecycle-durable-redis.test.ts',
   'test/redis-f290-scoped-session.test.ts',
   'test/redis-f290-thread-system.test.ts',
   'test/redis-settled-index-background.test.ts',
@@ -47,10 +46,6 @@ export const DEDICATED_LANE_TS_EXCLUSIONS = {
     script: 'test:redis:task-native',
     reason: 'run via test:redis:task-native',
   },
-  'test/memory/query-embedding-input.test.ts': {
-    script: 'test:memory-query-input',
-    reason: 'run via test:memory-query-input',
-  },
   'test/f327-plugin-package-journey.test.ts': {
     script: 'test:plugin-shared-mcp',
     reason: 'run via test:plugin-shared-mcp',
@@ -65,8 +60,8 @@ export const DEDICATED_LANE_TS_EXCLUSIONS = {
  * Host-CLI suites requiring locally installed provider binaries.
  */
 export const HOST_CLI_TS_EXCLUSIONS = {
-  'test/secret-installed-agy.test.ts': 'requires host-installed agy CLI',
-  'test/secret-installed-claude.test.ts': 'requires host-installed claude CLI',
+  'test/native/f306-native-shell-final-carrier.test.mjs':
+    'isolated probe requires an explicitly reviewed CARGO_BIN_EXE_codex candidate',
   'test/secret-installed-codex.test.ts': 'requires host-installed codex CLI',
   'test/secret-installed-dsh.test.ts': 'requires host-installed dsh CLI',
   'test/secret-installed-native-acp.test.ts': 'requires host-installed opencode/kimi CLI runtime',
@@ -191,6 +186,8 @@ function main() {
   const chunks = chunkFiles(files, baseArgs);
   const env = {
     ...process.env,
+    // macOS exposes /var via a symlink. Use the physical temp root for native workspace fixtures.
+    TMPDIR: realpathSync(tmpdir()),
     NODE_ENV: 'test',
     CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT: '1',
     REDIS_URL: hasIsolatedRedis && process.env.REDIS_URL ? process.env.REDIS_URL : PUBLIC_TEST_REDIS_URL,

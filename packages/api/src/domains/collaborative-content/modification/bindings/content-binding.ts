@@ -1,5 +1,5 @@
 import type { ContentModificationRequest } from '@cat-cafe/shared';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
 import type { WorkspaceContentSourceService } from '../../../workspace/workspace-content-source.js';
 import type { ContentModificationRecord } from '../journal.js';
 import { ContentModificationJournalError } from '../journal-errors.js';

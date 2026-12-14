@@ -4,8 +4,10 @@ import {
   type TurnExecutionRecord,
   type WatcherSessionState,
 } from '@cat-cafe/shared';
+import { readWindowsJobNamesLinkedTo } from '../../../utils/windows-job-execution-links.js';
 import { callbackAuthDispositionFromTurnExecution } from '../../cats/services/agents/invocation/CallbackAuthTurnExecutionProjection.js';
 import type { InvocationRegistry } from '../../cats/services/agents/invocation/InvocationRegistry.js';
+import { readExactWindowsJobStopProof } from '../../cats/services/agents/invocation/WindowsJobStopRecovery.js';
 import { saveWatcherState, type WatcherCheckpointOwners } from './watcher-checkpoint.js';
 import { watcherSourceExecution } from './watcher-source-result.js';
 
@@ -18,6 +20,7 @@ export async function finalizeWatcherWake(
   owners: FinalizationOwners,
   session: SessionRecord,
   state: WatcherSessionState,
+  controlOnlyNativeIdle = false,
 ): Promise<WatcherSessionState> {
   const attempt = state.attempt;
   if (
@@ -37,11 +40,22 @@ export async function finalizeWatcherWake(
     execution.causal?.watcherSourceInvocationId !== attempt.sourceInvocationId
   )
     throw new Error('watcher_finalization_binding_mismatch');
+  let providerTeardownAt = execution.providerTeardownAt ?? attempt.prunedAt;
+  if (process.platform === 'win32' && !controlOnlyNativeIdle) {
+    const links = await readWindowsJobNamesLinkedTo(attempt.invocationId);
+    if (links === null) throw new Error('watcher_provider_teardown_unconfirmed');
+    if (links.length) {
+      const proof = await readExactWindowsJobStopProof({ record: execution });
+      if (!proof.stopped) throw new Error('watcher_provider_teardown_unconfirmed');
+      providerTeardownAt = proof.verifiedAt;
+      await owners.executions.recordProviderTeardown(attempt.invocationId, providerTeardownAt);
+    }
+  }
   const terminal = await owners.executions.transitionTerminal(attempt.invocationId, {
     status: state.skippedWindows ? 'failed' : 'succeeded',
     endedAt: Date.now(),
     terminalReason: state.skippedWindows ? 'watcher_context_budget_skipped' : 'watcher_checkpoint_committed',
-    providerTeardownAt: attempt.prunedAt,
+    providerTeardownAt,
   });
   if (!terminal.record || terminal.record.status === 'running') throw new Error('watcher_execution_not_finalized');
   // The existing lifecycle projects the canonical terminal into auth; do not erase its recovery owner early.

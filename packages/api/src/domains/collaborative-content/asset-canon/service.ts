@@ -4,7 +4,7 @@ import {
   assetCanonCommandSchema,
   type WorkVideoContext,
 } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { WorkContextStore } from '../works/context-store.js';
 import type { WorkPrincipal } from '../works/types.js';
 import { type CanonAccessPorts, CanonAssetAccess } from './access.js';

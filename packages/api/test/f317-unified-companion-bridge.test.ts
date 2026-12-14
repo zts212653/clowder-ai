@@ -5,6 +5,7 @@ import Fastify from 'fastify';
 import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHostBridge.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { receipt, work } from './growing/unified-attention-fixtures.js';
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 
 function approval(summary = 'Choose the source', createdAt = 10) {
   return {
@@ -70,6 +71,7 @@ async function fixture() {
     return current;
   });
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     app,
     ownerUserId: 'owner',
     origin: 'http://127.0.0.1:3102',

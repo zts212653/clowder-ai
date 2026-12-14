@@ -1,27 +1,26 @@
 import type { createWatcherNativeBridge } from '@cat-cafe/mcp-server/dist/watcher-native-bridge.js';
 import { parseWatcherSessionState, type WatcherUsage } from '@cat-cafe/shared';
+import { asJsonRecord } from '../../../utils/json-record.js';
 import { estimateTokens } from '../../../utils/token-counter.js';
 import type { createRequestGenerationRecorder } from '../../cats/services/agents/invocation/request-generation-recorder.js';
-import type { BoundedWatcherRunPort } from '../../cats/services/agents/providers/BoundedWatcherRunPort.js';
-import { asCodexAppServerRecord } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { BoundedWatcherRunPort } from './agent/bounded-watcher-port.js';
 import { boundedWatcherResult } from './context/watcher-context-budget.js';
 import {
   compactWatcherDirectory,
   WATCHER_DIRECTORY_TOOL,
   watcherDirectoryReader,
 } from './context/watcher-directory-read.js';
+import { assertWatcherSessionBinding } from './watcher-authority.js';
 import { commitWatcherCheckpoint, recoverWatcherAttempt, saveWatcherState } from './watcher-checkpoint.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
 import { watcherProviderOverrides } from './watcher-provider-config.js';
 import { createWatcherRequestBoundary } from './watcher-request-boundary.js';
-import type { watcherToolSurface } from './watcher-surface.js';
 
 /** The native role is admitted once, checkpointed durably, then pruned while its exact owner is held. */
 export function watcherNativePort(input: {
   owners: WatcherInvocationOwners;
   run: WatcherRunState;
   bridge: Awaited<ReturnType<typeof createWatcherNativeBridge>>;
-  surface: ReturnType<typeof watcherToolSurface>;
   instructions: string;
   signal: AbortSignal;
   recovery: boolean;
@@ -31,13 +30,13 @@ export function watcherNativePort(input: {
   abort(error: Error): void;
   recorder: ReturnType<typeof createRequestGenerationRecorder>;
 }): BoundedWatcherRunPort {
-  const { owners, run, bridge, surface, instructions, signal, recovery, accepted, acceptToolCalls, recorder } = input;
+  const { owners, run, bridge, instructions, signal, recovery, accepted, acceptToolCalls, recorder } = input;
   let calls = 0;
   const directoryRead = watcherDirectoryReader(owners, run, bridge);
   return {
     configureProvider: async ({ config, account, transportEnv }) => {
       const id = typeof config.model_provider === 'string' ? config.model_provider : 'openai';
-      const provider = asCodexAppServerRecord(asCodexAppServerRecord(config.model_providers)?.[id]);
+      const provider = asJsonRecord(asJsonRecord(config.model_providers)?.[id]);
       const ownedOpenai = id === 'openai' || id === 'openai_https';
       const upstream =
         typeof provider?.base_url === 'string'
@@ -112,11 +111,9 @@ export function watcherNativePort(input: {
             stream_max_retries: 0,
           },
         },
-        features: { enable_request_compression: false },
       };
     },
     instructions,
-    config: surface.config,
     tools: bridge.tools,
     callTool: async (params) => {
       await accepted;
@@ -191,6 +188,15 @@ export function watcherNativePort(input: {
       required: ['v', 'notes', 'consumedThrough', 'outcome'],
       additionalProperties: false,
     },
+    bindNative: async (threadId) => {
+      const current = await assertWatcherSessionBinding(owners.sessions, run.session, 'watcher', signal);
+      if (current.cliSessionId && current.cliSessionId !== threadId) throw new Error('watcher_native_binding_mismatch');
+      const bound = current.cliSessionId
+        ? current
+        : await owners.sessions.bindCliSessionIdIfUnbound(current.id, threadId);
+      if (!bound || bound.cliSessionId !== threadId) throw new Error('watcher_native_binding_mismatch');
+      run.session = await assertWatcherSessionBinding(owners.sessions, bound, 'watcher', signal);
+    },
     beforeTurn: async ({ threadId, client }) => {
       run.session = (await owners.sessions.get(run.session.id))!;
       if (!run.session || run.session.cliSessionId !== threadId) throw new Error('watcher_native_binding_mismatch');
@@ -235,7 +241,7 @@ export function watcherNativePort(input: {
     },
     completed: async ({ client, usage }) => {
       run.boundary?.assertHealthy();
-      const rawUsage = asCodexAppServerRecord(usage);
+      const rawUsage = asJsonRecord(usage);
       const actualUsage: WatcherUsage = {
         reportedAt: Date.now(),
         prefixTokens: run.prefixTokens,

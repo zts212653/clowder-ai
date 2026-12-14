@@ -6,10 +6,10 @@ import { MessageStore } from '../../dist/domains/cats/services/stores/ports/Mess
 import { InMemoryProposalStore } from '../../src/domains/cats/services/stores/ports/ProposalStore.js';
 import { TaskStore } from '../../src/domains/cats/services/stores/ports/TaskStore.js';
 import { ThreadStore } from '../../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
 import { DevelopmentReturnService } from '../../src/infrastructure/scheduler/development-return/DevelopmentReturnService.js';
 import { RunLedger } from '../../src/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../src/infrastructure/scheduler/TaskRunnerV2.js';
 import { createPersistedQueueFixture } from './persisted-queue-fixture.js';
 
@@ -26,7 +26,7 @@ export async function createDevelopmentReturnFixture(
 ) {
   const ownerCatId = options.ownerCatId ?? 'codex-sol';
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   t.after(() => db.close());
   const tasks = new TaskStore(),
     threads = new ThreadStore(),

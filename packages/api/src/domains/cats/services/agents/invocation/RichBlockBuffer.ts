@@ -307,6 +307,11 @@ export class RichBlockBuffer {
     );
   }
 
+  kinds(threadId: string, catId: string, invocationId: string): readonly RichBlock['kind'][] {
+    const entry = this.entries.get(entryKey(bufferKey(threadId, catId), invocationId));
+    return entry?.invocationId === invocationId ? [...new Set(entry.blocks.map((block) => block.kind))] : [];
+  }
+
   hasKind(threadId: string, catId: string, invocationId: string, kind: RichBlock['kind']): boolean {
     const entry = this.entries.get(entryKey(bufferKey(threadId, catId), invocationId));
     return Boolean(entry && entry.invocationId === invocationId && entry.blocks.some((block) => block.kind === kind));

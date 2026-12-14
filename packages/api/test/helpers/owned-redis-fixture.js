@@ -52,8 +52,8 @@ export function ownedRedisFixture(label, { windowsTcp = false } = {}) {
         endpoint.username,
         'on',
         `>${endpoint.password}`,
-        '~*',
-        '&*',
+        'allkeys',
+        'allchannels',
         '+@all',
       ];
     } else {

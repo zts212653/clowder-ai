@@ -9,7 +9,7 @@ const RUNTIME_BRANCH = /(^|[\s'"=:/])runtime\/main-sync(?:[\s'";&|()<>{}]|$)/i;
 const REDIS_6399 =
   /(?:\b(?:redis-cli|redis-server|lsof|localhost|127\.0\.0\.1)\b[^\n;&|]*\b6399\b|\b6399\b[^\n;&|]*\b(?:redis|lsof|kill)\b)/i;
 
-export function classifyNativeTarget(raw, cwd, effect, ordinaryValueFallback) {
+export function classifyNativeTarget(raw, cwd, effect, ordinaryValueFallback, isFilePath = false) {
   const fetchTargets = fetchTargetText(raw);
   raw = fetchTargets ?? raw;
   const combined = `${cwd ?? ''}\n${raw}`;
@@ -17,7 +17,8 @@ export function classifyNativeTarget(raw, cwd, effect, ordinaryValueFallback) {
   // A wildcard can select the runtime only for an effect we recognised. For a command we
   // could not read, `**/test/**` is a pathspec, not evidence of a runtime target.
   const runtimeGlob = effect !== 'unknown' ? runtimeComponentGlobTarget(raw, cwd) : undefined;
-  if (RUNTIME_COMPONENT.test(combined) || runtimeGlob) {
+  const runtimePaths = isFilePath && process.platform === 'win32' ? combined.replaceAll('\\', '/') : combined;
+  if (RUNTIME_COMPONENT.test(runtimePaths) || runtimeGlob) {
     return { kind: 'runtime_sanctuary', value: runtimeGlob ?? firstProtectedValue(raw, cwd) };
   }
   if (REDIS_6399.test(combined)) return { kind: 'redis_sanctuary', value: 'redis://127.0.0.1:6399' };

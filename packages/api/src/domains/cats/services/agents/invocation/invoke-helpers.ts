@@ -129,7 +129,7 @@ export function isTransientAcpPromptFailure(message: string | undefined): boolea
 
 /**
  * AGY Native pre-init startup failure (`errorCode === 'AGY_NATIVE_PREFLIGHT'`).
- * Before `init` is verified, `AgyNativeAgentService` has neither settled a prompt
+ * Before AGY verifies `init`, the native process has neither settled a prompt
  * generation nor written user bytes to stdin, so retrying once on a transient
  * network/overload or unclassified exit-1 is side-effect-free while preserving
  * `missingAgyNativeInitError`'s humanized `cliDiagnostics` if retry #2 also fails.

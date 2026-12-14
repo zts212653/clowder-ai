@@ -1,3 +1,4 @@
+import { MESSAGE_ADMISSION_PENDING } from '../message-admission.js';
 import { withOwnerUncertaintyIndex as withUncertaintyIndex } from './owner-uncertainty-lua.js';
 import { withUserMentionIndex } from './user-mention-index-lua.js';
 
@@ -67,7 +68,7 @@ export const MAX_BACKFILL_MEMBERS = 50_000;
  *   [10+N]  hashFieldPairCount (string number, M pairs = 2*M values)
  *   [11+N .. 11+N+2*M-1]  hash fields as key1, val1, key2, val2, ...
  *   [tail] queueMaxUserSources, queueRowCount, ...serializedQueueRows,
- *          admissionMode ('bound' | 'private'), ...rowFingerprints (private only)
+ *          admissionMode ('bound' | 'private'), ...rowFingerprints (private only), recordAdmission
  *
  * Two admission modes, because two different things can be admitted beside a message:
  *   - 'bound'   — every row carries this message's identity; the message-to-row index binds them.
@@ -130,6 +131,8 @@ if privateAdmission then
     queueRows[i].fingerprint = ARGV[admissionTailIdx + 1 + i]
   end
 end
+local recordAdmissionIdx = admissionTailIdx + 2 + (privateAdmission and queueRowCount or 0)
+local recordAdmission = queueRowCount > 0 and ARGV[recordAdmissionIdx] == '1'
 local settledRows = 0
 
 -- #1210 idempotency: if key points to a live hash, replay (return winner ID).
@@ -244,6 +247,14 @@ if not isQueued then
   end
 end
 
+local admissionKey = kp .. '${MESSAGE_ADMISSION_PENDING}'
+if settledRows == 0 and recordAdmission then
+  local keyType = redis.call('TYPE', admissionKey).ok
+  if keyType ~= 'none' and keyType ~= 'zset' then
+    return redis.error_reply('MESSAGE_ADMISSION_JOURNAL_INVALID')
+  end
+end
+
 -- 2. Write message hash (all fields at once)
 redis.call('HSET', hash, unpack(hsetArgs))
 
@@ -288,6 +299,13 @@ if queueRowCount > 0 and settledRows == 0 then
   end
   if not privateAdmission then
     redis.call('HSET', KEYS[4], msgId, cjson.encode(queueEntryIds))
+  end
+  if recordAdmission then
+    local targets = queueRows[1].row.targets
+    redis.call('ZADD', admissionKey, score, cjson.encode({
+      ownerUserId = userId, threadId = threadId, messageId = msgId, timestamp = score,
+      catId = (targets and targets[1]) or 'unknown'
+    }))
   end
 end
 

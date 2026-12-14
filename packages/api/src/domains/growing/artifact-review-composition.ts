@@ -14,12 +14,12 @@ import type { VideoProjectMessageAuthority } from '../collaborative-content/work
 import { WorkspaceContentReviewService } from '../collaborative-content/workspace-review/service.js';
 import { VideoProjectReviewService } from '../collaborative-content/workspace-review/video-project-review-service.js';
 import type { VideoProjectReviewPort } from '../collaborative-content/workspace-review/video-project-review-source.js';
+import { GlobalArtifactWorkLineageResolver } from '../content-owner/global-artifact-work-lineage.js';
+import { PublishedMediaAccess } from '../content-owner/published-media-access.js';
+import { PublishedMediaService } from '../content-owner/published-media-service.js';
+import { PublishedMediaSource } from '../content-owner/published-media-source.js';
+import type { ProjectContentOwnerService } from '../content-owner/service.js';
 import type { RoutingDispatchPreflightPort } from '../routing-context/RoutingDispatchPreflightPort.js';
-import { GlobalArtifactWorkLineageResolver } from '../video-studio/content-owner/global-artifact-work-lineage.js';
-import { PublishedMediaAccess } from '../video-studio/content-owner/published-media-access.js';
-import { PublishedMediaService } from '../video-studio/content-owner/published-media-service.js';
-import { PublishedMediaSource } from '../video-studio/content-owner/published-media-source.js';
-import type { ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
 import type { VideoProjectScreeningService } from '../video-studio/project/screening-service.js';
 import type { WorkspaceContentSourceService } from '../workspace/workspace-content-source.js';
 import { createArtifactReviewRecoveryTaskSpec } from './ArtifactReviewRecoveryTaskSpec.js';

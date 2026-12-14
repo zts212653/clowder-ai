@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -15,7 +15,7 @@ const HEADERS = { 'x-cat-cafe-user': 'test-user' };
 const SESSION_HEADERS = { 'x-test-session-user': 'test-user' };
 
 function bashCmd(scriptPath) {
-  return `bash "${scriptPath}"`;
+  return `bash "${scriptPath.replaceAll('\\', '/')}"`;
 }
 
 function codexStopCmd(scriptPath) {
@@ -606,6 +606,35 @@ describe('agent hook routes', () => {
     await assert.rejects(readFile(join(targetRoot, '.codex', 'hooks.json'), 'utf8'));
   });
 
+  it('resolves hook templates from the runtime install root when the API cwd is a clean state directory', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), `agent-hooks-state-${randomUUID()}-`));
+    const home = await mkdtemp(join(tmpdir(), `agent-hooks-home-${randomUUID()}-`));
+    const previous = process.cwd();
+    const implicitApp = Fastify();
+    addSessionTestHook(implicitApp);
+    process.chdir(stateDir);
+    try {
+      await implicitApp.register(agentHooksRoutes, { targetRoot: home });
+      await implicitApp.ready();
+      const res = await implicitApp.inject({
+        method: 'GET',
+        url: '/api/agent-hooks/status',
+        headers: SESSION_HEADERS,
+      });
+      assert.equal(res.statusCode, 200);
+      const body = JSON.parse(res.payload);
+      const start = body.targets.find((target) => target.name === 'hooks/session-start');
+      assert.equal(start?.status, 'missing');
+      assert.notEqual(start?.status, 'error');
+      assert.equal(existsSync(join(stateDir, '.claude', 'hooks', 'user-level')), false);
+    } finally {
+      process.chdir(previous);
+      await implicitApp.close();
+      await rm(stateDir, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('does not fall back to the API process home for non-local peers', async () => {
     const implicitApp = Fastify();
     addSessionTestHook(implicitApp);
@@ -740,16 +769,12 @@ describe('agent hook routes', () => {
   it('returns error status instead of throwing when a target file cannot be read', async () => {
     await syncAgentHooks({ projectRoot, targetRoot });
     const startPath = join(targetRoot, '.claude', 'hooks', 'session-start-recall.sh');
-    await chmod(startPath, 0o000);
-
-    try {
-      const body = await getAgentHookStatus({ projectRoot, targetRoot });
-      const start = body.targets.find((target) => target.name === 'hooks/session-start');
-      assert.equal(start?.status, 'error');
-      assert.equal(body.status, 'error');
-    } finally {
-      await chmod(startPath, 0o755);
-    }
+    await rm(startPath);
+    await mkdir(startPath);
+    const body = await getAgentHookStatus({ projectRoot, targetRoot });
+    const start = body.targets.find((target) => target.name === 'hooks/session-start');
+    assert.equal(start?.status, 'error');
+    assert.equal(body.status, 'error');
   });
 
   it('GET rejects explicit invalid projectPath instead of falling back to host (#1049 regression)', async () => {

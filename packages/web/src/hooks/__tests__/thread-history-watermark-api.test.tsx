@@ -33,7 +33,12 @@ const socket = Object.assign(new EventEmitter(), {
 });
 vi.mock('socket.io-client', () => ({ io: () => socket }));
 vi.mock('@/utils/userId', () => ({ getUserId: () => 'owner' }));
-vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: '', refreshApiSession: vi.fn() }));
+vi.mock('@/utils/api-client', () => ({
+  apiFetch: vi.fn(),
+  API_URL: '',
+  ensureApiSession: vi.fn().mockResolvedValue(undefined),
+  refreshApiSession: vi.fn(),
+}));
 vi.mock('@/utils/offline-store', () => ({
   loadThreadMessages: vi.fn().mockResolvedValue(null),
   loadThreadActiveState: vi.fn().mockResolvedValue(null),

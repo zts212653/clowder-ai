@@ -543,12 +543,10 @@ skills:
   capability-evolution:
     category: "治理"
     description: >
-      “我们来进化 X” / “能进化什么” → F311 Capability Evolution 产品入口，不是事后复盘。
-      询问“能进化什么”时只解释边界、不创建 Program；给出具体目标时调用 cat_cafe_start_evolution_program；已有项目沿原责任链推进。
-      直接命令式表达“让 / 请让 Agent 或业务能力达到某结果”且没有问句、延后或只讨论限定时，也是具体目标；未知实现由 F311 admission identity 与对象地图承接。
-      Use when: 用户想让 Agent 或业务能力效果更好、直接给出要达成的能力结果、先准备改进依据，询问可进化对象或边界，或要求启动/推进具体能力项目。
-      Not for: 家里本来有答案、You 不得不重说的事（用 code-as-harness）；既往方法总结留在原任务/文档，同类新活做到第二次想沉淀技能时用 writing-skills；确定性 bug；只有运行健康问题（走 F153 logs/metrics/traces）；明确只讨论、假设或延后启动的问句。
-      Output: 信息型解释或可检查的准备产物；动作型目标幂等创建 durable Program，并由真实 invocation 在同一轮登记、提交和回读首轮版本化准备；已有项目按真实证据与权限沿原责任链继续取证、改进、复验和方法回流。
+      “我们来进化 X”或“能进化什么”时，使用能力改进方法整理对象、判断草案和证据需求。F311 Host Program 入口已退役。
+      Use when: 用户询问能力改进范围、给出业务目标，或要准备改进依据。
+      Not for: 已知答案的重复提醒、事后复盘、确定性 bug 或 F153 运行健康排查。
+      Output: 范围说明、可检查的准备草案与原 owner 的下一动作。
     triggers:
       - "我们来进化"
       - "能进化什么"
@@ -564,7 +562,7 @@ skills:
       - "You 重说的既有要求或既往方法总结"
       - "确定性 bug 修复"
       - "性能、耗时或稳定性诊断"
-    output: "Informational explanation or canonical Program with versioned preparation; evidence- and authority-bound investigation, change, fresh-outcome verification and method return through the original owners"
+    output: "范围说明、可检查的准备草案与原 owner 的下一动作"
     next: ["eval-design", "code-as-harness", "writing-skills"]
     sop_step: null
     merged_from: null

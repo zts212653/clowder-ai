@@ -1,38 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { LibraryCatalog } from '../dist/domains/memory/LibraryCatalog.js';
-import { knowledgeFeedRoutes } from '../dist/routes/knowledge-feed.js';
 import { libraryRoutes } from '../dist/routes/library.js';
-import { memoryLibraryFeed } from '../dist/routes/memory-library-read.js';
+import { knowledgePluginRoutes } from '../dist/routes/memory/knowledge-plugin-routes.js';
+import { libraryReadProvider } from '../dist/routes/memory/library-read-provider.js';
+import { memoryPageReadRoutes } from '../dist/routes/memory-page-read.js';
 
 test('owner writes cannot target or mutate private collections outside the read principal', async () => {
   const app = Fastify();
-  const db = new Database(':memory:');
   let transitions = 0;
   app.addHook('onRequest', async (req) => {
     req.sessionUserId = 'owner';
   });
-  const privateManifest = { id: 'domain:private', sensitivity: 'private', ownerUserId: 'owner', status: 'active' };
-  const otherManifest = { id: 'domain:other', sensitivity: 'private', ownerUserId: 'other', status: 'active' };
-  const publicManifest = { id: 'project:public', sensitivity: 'internal', status: 'active' };
-  const markers = [
-    { id: 'mine', sourceCollectionId: privateManifest.id },
-    { id: 'other', sourceCollectionId: otherManifest.id },
-    { id: 'public', sourceCollectionId: publicManifest.id },
-    { id: 'orphan', sourceSensitivity: 'private' },
-  ];
-  await knowledgeFeedRoutes(app, {
+  const observed = [];
+  await app.register(knowledgePluginRoutes, {
     ownerUserId: 'owner',
-    db,
-    catalog: { list: () => [privateManifest, otherManifest, publicManifest] },
-    markerQueue: {
-      list: async () => markers,
-      transition: async () => {
-        transitions++;
+    run: libraryReadProvider(
+      {
+        async attempt(command, caller) {
+          assert.equal(caller.userId, 'owner');
+          observed.push(caller.ownerAuthProvenance);
+          await caller.assertCurrent();
+          if (command.input.markerId !== 'mine' || caller.ownerAuthProvenance !== 'strict') {
+            return { status: 'returned', value: { status: 404, error: 'Candidate or target unavailable' } };
+          }
+          transitions++;
+          return { status: 'returned', value: { ok: true } };
+        },
       },
-    },
+      'owner',
+    ),
   });
   try {
     for (const markerId of ['mine', 'other', 'orphan']) {
@@ -66,25 +63,33 @@ test('owner writes cannot target or mutate private collections outside the read 
     assert.equal(transitions, 1);
   } finally {
     await app.close();
-    db.close();
   }
 });
 
 test('configured library writers require the owner session before touching stores or the filesystem', async () => {
   const app = Fastify();
-  const db = new Database(':memory:');
   let transitions = 0;
   app.addHook('onRequest', async (req) => {
     req.sessionUserId = req.headers['x-test-session'];
   });
-  const queue = {
-    list: async () => [{ id: 'm1' }],
-    transition: async () => {
-      transitions++;
-    },
-  };
-  await knowledgeFeedRoutes(app, { markerQueue: queue, db, ownerUserId: 'owner' });
-  await app.register(libraryRoutes, { catalog: new LibraryCatalog(), stores: new Map(), privateOwnerUserId: 'owner' });
+  await app.register(knowledgePluginRoutes, {
+    ownerUserId: 'owner',
+    run: libraryReadProvider(
+      {
+        async attempt(command, caller) {
+          assert.equal(caller.userId, 'owner');
+          assert.equal(command.operation, 'knowledge.reject');
+          transitions++;
+          return { status: 'returned', value: { ok: true } };
+        },
+      },
+      'owner',
+    ),
+  });
+  await app.register(libraryRoutes, {
+    privateOwnerUserId: 'owner',
+    libraryWriteProvider: { attempt: async () => assert.fail('Unauthenticated Library request reached the provider') },
+  });
   await app.ready();
   try {
     for (const url of [
@@ -140,34 +145,52 @@ test('configured library writers require the owner session before touching store
     assert.equal(transitions, 1);
   } finally {
     await app.close();
-    db.close();
   }
 });
 
-test('candidate target confirmation receives only visible collection coordinates and authoritative source sensitivity', () => {
-  const result = memoryLibraryFeed(
-    [
+test('candidate confirmation forwards the plugin public projection without adding raw sources', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  app.addHook('onRequest', async (request) => {
+    request.sessionUserId = 'owner';
+  });
+  await app.register(memoryPageReadRoutes, {
+    ownerUserId: 'owner',
+    readLibrary: libraryReadProvider(
       {
-        id: 'visible',
-        source: 'raw source ref',
-        content: '内容',
-        status: 'captured',
-        createdAt: '2026-10-03',
-        sourceCollectionId: 'domain:mine',
+        async attempt(command, caller) {
+          assert.equal(command.operation, 'library.feed');
+          assert.equal(caller.ownerAuthProvenance, 'strict');
+          return {
+            status: 'returned',
+            value: {
+              pending: [
+                {
+                  id: 'visible',
+                  content: '内容',
+                  createdAt: '2026-10-03',
+                  kind: 'lesson',
+                  sourceCollectionId: 'domain:mine',
+                  sourceVisibility: 'private',
+                  collectionName: '我的资料',
+                  state: '待审',
+                  pending: true,
+                  settled: false,
+                },
+              ],
+              processed: [],
+            },
+          };
+        },
       },
-      {
-        id: 'hidden',
-        content: '隐藏内容',
-        status: 'captured',
-        createdAt: '2026-10-03',
-        sourceCollectionId: 'domain:other',
-      },
-    ],
-    [{ id: 'domain:mine', displayName: '我的资料', sensitivity: 'private', root: '/secret/root' }],
-  );
+      'owner',
+    ),
+  });
+  const response = await app.inject('/api/memory/library-feed');
+  assert.equal(response.statusCode, 200, response.body);
+  const result = response.json();
   assert.equal(result.pending.length, 1);
   assert.equal(result.pending[0].sourceCollectionId, 'domain:mine');
   assert.equal(result.pending[0].sourceVisibility, 'private');
-  assert.equal(JSON.stringify(result).includes('/secret/root'), false);
-  assert.equal(JSON.stringify(result).includes('raw source ref'), false);
+  assert.doesNotMatch(response.body, /secret\/root|raw source ref/);
 });

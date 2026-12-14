@@ -1,81 +1,44 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { access, rm, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { createRequestGenerationRecorder } from '../dist/domains/cats/services/agents/invocation/request-generation-recorder.js';
-import { ClaudeAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 
-ensureFakeCliOnPath('claude');
-ensureFakeCliOnPath('codex');
-
-async function collect(iterable) {
-  const values = [];
-  for await (const value of iterable) values.push(value);
-  return values;
-}
-
-function commit() {
-  return {
-    requestGenerationId: '4d96dddf-97ca-4c74-9e0a-3f771fd5dfd8',
-    generationOrdinal: 1,
-    sessionId: 'session-1',
-  };
-}
-
-test('F299 Claude awaits the recorder and launches from the exact prepared bytes', async () => {
-  let recorded;
-  let recorderResolved = false;
-  let spawned;
-  const service = new ClaudeAgentService({
-    catId: 'opus-47',
-    model: 'claude-test',
-    l0CompilerFn: async ({ outPath }) => {
-      writeFileSync(outPath, 'CLAUDE-L0', 'utf8');
-    },
+test('F299 official Codex CLI awaits the durable request before starting the native process', async (t) => {
+  const cwd = await createAgentLaunchHome();
+  const oldPath = process.env.PATH;
+  t.after(async () => {
+    if (oldPath == null) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    await rm(cwd, { recursive: true, force: true });
   });
+  const windows = process.platform === 'win32';
+  const command = join(cwd, windows ? 'codex.cmd' : 'codex');
+  const receipt = join(cwd, 'unexpected-native-launch');
+  if (windows) {
+    await writeFile(
+      join(cwd, 'fixture.js'),
+      'require("node:fs").writeFileSync(' + JSON.stringify(receipt) + ', "launched");',
+    );
+    await writeFile(command, '@node "%~dp0\\fixture.js" %*\r\n');
+  } else {
+    await writeFile(command, '#!/bin/sh\ntouch "$PWD/unexpected-native-launch"\n', { mode: 0o700 });
+  }
+  process.env.PATH = cwd + delimiter + (oldPath ?? '');
 
-  await collect(
-    service.invoke('message-bytes', {
-      systemPrompt: 'append-pack',
-      beforeProviderLaunch: async (request) => {
-        assert.equal(spawned, undefined);
-        recorded = request;
-        await Promise.resolve();
-        recorderResolved = true;
-        return commit();
-      },
-      spawnCliOverride: (options) => {
-        assert.equal(recorderResolved, true);
-        spawned = options;
-        return (async function* () {
-          yield { type: 'result', subtype: 'success' };
-        })();
-      },
-    }),
-  );
-
-  assert.equal(recorded.message.body, 'message-bytes');
-  assert.deepEqual(
-    recorded.nativeInstructions.map((channel) => channel.body),
-    ['CLAUDE-L0', 'append-pack'],
-  );
-  assert.equal(recorded.runtime.carrier, 'print_sdk');
-  assert.deepEqual(recorded.tools.schemaDelivery, {
-    profileClass: 'full',
-    profileId: 'full',
-    requestedMode: 'unknown',
-    fallbackReason: 'host_version_unavailable',
-  });
-  assert.equal(spawned.stdinInput, recorded.message.body);
-});
-
-test('F299 Codex records the actual native opening only after observation and launches the prepared bytes', async () => {
-  let recorded;
-  let recorderResolved = false;
-  let spawned;
+  let prepared;
   let generation;
   const deliveries = [];
+  const fragment = {
+    id: 'profile-capsule',
+    fingerprint: 'sha256:opening-fixture',
+    section: 'identity_context',
+    text: '## 主人画像\n\n先讲结果。',
+    complete: true,
+    lifetime: new AbortController().signal,
+  };
   const recorder = createRequestGenerationRecorder({
     invocationId: 'codex-opening-invocation',
     threadId: 'codex-opening-thread',
@@ -93,10 +56,8 @@ test('F299 Codex records the actual native opening only after observation and la
         seq: 0,
       }),
     },
-    profileRepository: {
-      readCapsule: () => ({ content: '先讲结果。', revision: 'sha256:opening-fixture' }),
-    },
-    onProfileOpeningObserved: async (delivery) => deliveries.push(delivery),
+    sessionFragments: [fragment],
+    onSessionFragmentsObserved: (receipts) => deliveries.push(...receipts),
     snapshot: () => ({
       continuity: { mode: 'cold', contextEpoch: 1, transition: 'fresh', capability: 'exact', compactionRefs: [] },
       messageSourceRefs: [],
@@ -104,71 +65,48 @@ test('F299 Codex records the actual native opening only after observation and la
       presentations: [],
     }),
   });
-  const service = new CodexAgentService({
-    carrierMode: 'exec_json',
+  const instructions = 'CODEX-L0\n## 主人画像\n\n先讲结果。';
+  const session = { sessionId: 'codex-opening-session', prompt: 'codex-message' };
+  const context = {
+    cwd,
+    roleId: 'codex-astra',
     model: 'gpt-test',
-    l0CompilerFn: async () => 'CODEX-L0\n## 主人画像\n\n先讲结果。',
-  });
-
-  await collect(
-    service.invoke('codex-message', {
-      beforeProviderLaunch: async (request) => {
-        assert.equal(spawned, undefined);
-        recorded = request;
-        generation = await recorder.recordPrepared(request, { attempt: 1 });
-        recorderResolved = true;
-        return generation;
-      },
-      spawnCliOverride: (options) => {
-        assert.equal(recorderResolved, true);
-        spawned = options;
-        return (async function* () {
-          yield { type: 'thread.started', thread_id: 'native-thread' };
-          yield { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } };
-        })();
+    instructions,
+    nativeAccountHome: { path: cwd },
+    toolExecutionPolicy: { mode: 'read_only' },
+  };
+  const exec = await declaredCodexExecFixture(t);
+  assert.equal((await exec.open(session, context)).readOnly, true);
+  await assert.rejects(
+    exec.turn(session, {
+      ...context,
+      async recordPreparedWorkerTurn(native, facts) {
+        prepared = {
+          v: 1,
+          message: { body: session.prompt },
+          nativeInstructions: [{ body: native, injectionDecision: 'native_l0_compiled' }],
+          runtime: {
+            provider: 'openai',
+            carrier: 'exec_json',
+            protocol: 'exec_json',
+            toolExecutionPolicy: 'read_only',
+          },
+          tools: { finalSurface: 'declared_only', declaredServerNames: facts.declaredServerNames, catCafeSchemas: [] },
+          providerNativeVisibility: 'unknown',
+        };
+        generation = await recorder.recordPrepared(prepared, { attempt: 1 });
+        throw new Error('fixture durable launch veto');
       },
     }),
+    /fixture durable launch veto/,
   );
-
-  assert.equal(deliveries.length, 0, 'preparation and launch are not observed delivery');
+  assert.equal(prepared.message.body, session.prompt);
+  assert.deepEqual(prepared.nativeInstructions, [{ body: instructions, injectionDecision: 'native_l0_compiled' }]);
+  assert.deepEqual(prepared.tools.declaredServerNames, []);
+  await assert.rejects(access(receipt), { code: 'ENOENT' });
+  assert.equal(deliveries.length, 0, 'preparation is not observed delivery');
   await recorder.recordObserved(generation, { evidenceRef: 'native-thread' });
-  assert.equal(deliveries.length, 1, 'the real Codex native instruction channel must retain its opening receipt');
-  assert.equal(deliveries[0].sourceRevision, 'sha256:opening-fixture');
-  assert.equal(deliveries[0].consumerCatId, 'codex-astra');
-  assert.equal(recorded.message.body, 'codex-message');
-  assert.match(recorded.nativeInstructions[0].body, /CODEX-L0/);
-  assert.equal(recorded.runtime.carrier, 'exec_json');
-  assert.deepEqual(recorded.tools.schemaDelivery, {
-    profileClass: 'full',
-    profileId: 'full',
-    requestedMode: 'unknown',
-    fallbackReason: 'host_version_unavailable',
-  });
-  assert.equal(spawned.stdinInput, recorded.message.body);
-});
-
-test('F299 recorder rejection prevents provider launch', async () => {
-  let spawnCount = 0;
-  const service = new ClaudeAgentService({
-    catId: 'opus-47',
-    model: 'claude-test',
-    l0CompilerFn: async ({ outPath }) => {
-      writeFileSync(outPath, 'CLAUDE-L0', 'utf8');
-    },
-  });
-
-  const output = await collect(
-    service.invoke('must-not-launch', {
-      beforeProviderLaunch: async () => {
-        throw new Error('durable append failed');
-      },
-      spawnCliOverride: () => {
-        spawnCount += 1;
-        return (async function* () {})();
-      },
-    }),
-  );
-  assert.equal(spawnCount, 0);
-  assert.equal(output[0].type, 'error');
-  assert.match(output[0].error, /durable append failed/);
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].fingerprint, fragment.fingerprint);
+  assert.equal(deliveries[0].requestGenerationId, generation.requestGenerationId);
 });
