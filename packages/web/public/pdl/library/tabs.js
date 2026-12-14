@@ -30,7 +30,7 @@ function pdlPanelEntries(r, others) {
 }
 function rtToolAttrs(k) { return ' data-k="' + h(k) + '"' + (S.editLayout ? ' data-edit="tool"' : ''); }
 /* 菜单里的一项：一行 lrow（小行），放在格子里；行尾一个图钉（固定这一项）。菜单和首页的“最近打开”画同一种行 */
-function rtToolRow(r, k) { const d = PANEL_VIEWS[k]; return lrow({ layout: 'record', hook: 'ws-tool' + (rtHas(r, k) ? ' open' : ''), rootAttrs: rtToolAttrs(k), act: 'wsTool', data: ' data-k="' + k + '"', headAttrs: ' data-tip="' + h(d[4]) + (rtHas(r, k) ? tc('frame.alreadyOpen') : '') + '"', cur: rtHas(r, k), lead: icon(d[1], 15), title: h(d[0]), actsHtml: rtItemPinBtn(r, k) }); }
+function rtToolRow(r, k) { const d = PANEL_VIEWS[k]; return lrow({ layout: 'record', hook: 'ws-tool' + (rtHas(r, k) ? ' open' : ''), rootAttrs: rtToolAttrs(k), act: 'wsTool', data: ' data-k="' + k + '"', headAttrs: ' data-tip="' + h(d[4]) + (rtHas(r, k) ? tc('frame.alreadyOpen') : '') + '"', cur: rtHas(r, k), lead: icon(d[1], 15), title: h(d[0]), sub: d[5] ? h(d[5]) : '', actsHtml: rtItemPinBtn(r, k) }); }
 function wsLauncher() {
   const q = S.wsQ.trim().toLowerCase(), r = 'panel', menu = rtMenuItems(r), tool = function (k) { return rtToolRow(r, k); };   /* 菜单里的项和顺序（固定的在前，其余按分组、名字） */
   let body = '';
@@ -230,7 +230,7 @@ function rtPageEntry(r, k) { return pdlKids(rtCfg(r).tools).find(function (id) {
 function rtPage(r, id) {
   const e = pdlEntry(id), k = rtPageKey(r, id);
   if (e.open.node) return k;
-  PANEL_VIEWS[k] = [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, tc('frame.openInWorkbench', e.title)];   /* 入口自己声明分组（group）就用它，否则用布局的 pageGroup */
+  PANEL_VIEWS[k] = [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, tc('frame.openInWorkbench', e.title), e.sub || ''];   /* 入口自己声明分组（group）就用它，否则用布局的 pageGroup；sub 是标题下的副标题 */
   PANELS[k] = function () { return '<div class="pdl-inpanel">' + PAGES[e.open.page]() + '</div>'; };
   return k;
 }
