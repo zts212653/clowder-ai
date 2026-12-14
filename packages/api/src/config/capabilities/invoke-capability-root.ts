@@ -25,6 +25,25 @@ export function resolveDeclaredCapabilityRoot(env: NodeJS.ProcessEnv = process.e
 export type DeclaredCapabilitySourceState = 'skipped' | 'present' | 'initialized' | 'unreadable';
 
 /**
+ * First-run seeding for any persistent capability root the Host itself resolved.
+ * Only a genuinely absent file (`ENOENT`) is created; an unreadable file stays
+ * fail-closed and is never overwritten.
+ */
+export async function ensureCapabilitySourceSeeded(
+  projectRoot: string,
+  binaryRoot: string,
+): Promise<Exclude<DeclaredCapabilitySourceState, 'skipped'>> {
+  return withCapabilityLock(projectRoot, async () => {
+    const state = await readCapabilitiesConfigState(projectRoot);
+    if (state.kind === 'present') return 'present';
+    if (state.kind === 'unreadable') return 'unreadable';
+    const { config } = ensureCoreManagedMcps({ version: 2, capabilities: [] }, { catCafeRepoRoot: binaryRoot });
+    await writeCapabilitiesConfig(projectRoot, config);
+    return 'initialized';
+  });
+}
+
+/**
  * A declared persistent root is the Host's own authority: a first run has no
  * `capabilities.json` yet, and invoke-time source resolution must not fail
  * closed merely because Settings was never opened.
@@ -40,14 +59,7 @@ export async function ensureDeclaredCapabilitySource(
 ): Promise<DeclaredCapabilitySourceState> {
   const declared = resolveDeclaredCapabilityRoot(env);
   if (!declared || !isSameCapabilityRoot(projectRoot, declared)) return 'skipped';
-  return withCapabilityLock(projectRoot, async () => {
-    const state = await readCapabilitiesConfigState(projectRoot);
-    if (state.kind === 'present') return 'present';
-    if (state.kind === 'unreadable') return 'unreadable';
-    const { config } = ensureCoreManagedMcps({ version: 2, capabilities: [] }, { catCafeRepoRoot: binaryRoot });
-    await writeCapabilitiesConfig(projectRoot, config);
-    return 'initialized';
-  });
+  return ensureCapabilitySourceSeeded(projectRoot, binaryRoot);
 }
 
 /** Use the same persistent default as Settings; executable roots remain runtime-owned. */
@@ -68,6 +80,10 @@ export async function resolveInvokeCapabilityRoot(binaryRoot: string): Promise<s
   }
   const root = await redirectRuntimeProjectPath(binaryRoot);
   if (!root) throw new Error('Unable to resolve persistent global capabilities root');
+  // Runtime-root redirection also owns a first-run guarantee: without this, a fresh
+  // deployment that never opened Settings fails its first message with
+  // "Persistent capabilities source is missing or unreadable".
+  await ensureCapabilitySourceSeeded(root, binaryRoot);
   return root;
 }
 

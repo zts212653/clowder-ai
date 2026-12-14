@@ -2738,7 +2738,9 @@ function bindMembers() {
       // Keep pending edits and created receipts during a retry, without offering a stale catalog.
       const unconfirmed = !row.created && (!readyRuntimes.length || provisional);
       const caps = switching || unconfirmed ? undefined : row.capabilities;
-      const modelInput = switching ? '' : row.modelInput;
+      // `default` is a follow-local sentinel some clients report as a model id; the selector already
+      // labels that choice `<local default>（跟随本机）`, so never show the raw sentinel in the input.
+      const modelInput = switching || row.modelInput === 'default' ? '' : row.modelInput;
       const existingId = row.created?.id || p.existingId;
       const selectable = !unconfirmed && p.selectable && !existingId && !p.identityConflict;
       // A failed creation request leaves no snapshot lock. A failed probe needs a live catalog before retry.
@@ -2782,6 +2784,9 @@ function bindMembers() {
           : '';
       const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
       if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
+      // A stale option carrying the `default` sentinel is the same follow-local choice: show the
+      // resolved local model in the same format as Codex/Kimi/DSH instead of a bare "default".
+      for (const option of modelOptions) if (option.v === 'default') option.label = followModel;
       const carrierOptions = caps?.carrierOptions?.length > 1 ? options(caps.carrierOptions) : null;
       const currentCarrier = caps && !row.loading && !row.error && !carrierOptions && form.carrier &&
         (p.runtime?.installed !== false || form.configurationSource === 'managed_account')
