@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { redirectRuntimeProjectPath } from '../../utils/persistent-project-path.js';
 import { pathsEqual } from '../../utils/project-path.js';
+import { resolvePersistentStateRootFor } from '../../utils/state-root.js';
 import {
   ensureCoreManagedMcps,
   readCapabilitiesConfigState,
@@ -80,8 +80,7 @@ export async function resolveInvokeCapabilityRoot(binaryRoot: string): Promise<s
   ) {
     return binaryRoot;
   }
-  const root = await redirectRuntimeProjectPath(binaryRoot);
-  if (!root) return binaryRoot;
+  const root = await resolvePersistentStateRootFor(process.env.CAT_CAFE_WORKSPACE_ROOT);
   // Runtime-root redirection also owns a first-run guarantee: without this, a fresh
   // deployment that never opened Settings fails its first message with
   // "Persistent capabilities source is missing or unreadable".

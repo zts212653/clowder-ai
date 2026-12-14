@@ -11,9 +11,9 @@ import { join } from 'node:path';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ProjectBootstrapStarter } from '../domains/plugin/host-surface/memory/project-index-provider.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
-import { redirectRuntimeProjectPath, validateExternalProjectPathDetailed } from '../utils/persistent-project-path.js';
-import { resolvePersistentStateRoot } from '../utils/state-root.js';
+import { validateExternalProjectPathDetailed } from '../utils/persistent-project-path.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 
 const VALID_MODES = ['clone', 'init', 'skip'] as const;
 type SetupMode = (typeof VALID_MODES)[number];
