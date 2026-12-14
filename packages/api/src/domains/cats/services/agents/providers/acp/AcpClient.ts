@@ -36,6 +36,7 @@ import {
   shutdownAcpChild,
 } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
+import { type AcpIdleWaitKind, AcpToolWaitTracker } from './lifecycle/acp-tool-wait-tracker.js';
 import { createAcpWireRedactor } from './lifecycle/acp-wire-redaction.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
@@ -174,9 +175,11 @@ export class AcpStreamIdleError extends Error {
     public readonly eventCount: number,
     /** #1186: The configured threshold that triggered termination (ms). */
     public readonly configuredIdleStallMs?: number,
+    /** #1418: Distinguishes ordinary idle silence from active tool/background wait. */
+    public readonly idleKind: AcpIdleWaitKind = 'idle',
   ) {
     super(
-      `Stream idle: no events for ${idleSinceMs}ms after ${eventCount} events received` +
+      `Stream idle${idleKind === 'tool_wait' ? ' (tool_wait)' : ''}: no events for ${idleSinceMs}ms after ${eventCount} events received` +
         (configuredIdleStallMs != null ? ` (configured threshold: ${configuredIdleStallMs}ms)` : ''),
     );
     this.name = 'AcpStreamIdleError';
@@ -720,7 +723,7 @@ export class AcpClient {
     let lastEventAt = 0;
     let idleWarningFired = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingTool = false; // true while Gemini is waiting for MCP tool result
+    const toolWait = new AcpToolWaitTracker();
     let budgetTimer: ReturnType<typeof setTimeout> | null = null;
     const promptRequestId = randomUUID();
 
@@ -777,12 +780,19 @@ export class AcpClient {
         // event must never report a duration smaller than its own trigger point.
         const rawIdle = Date.now() - lastEventAt;
         const idleSinceMs = Math.max(rawIdle, idleWarningFired ? idleStallMs : idleWarningMs);
+        const waitingForTool = toolWait.isWaiting();
         if (!idleWarningFired) {
           idleWarningFired = true;
-          if (pendingTool) {
-            // Tool is executing — idle is expected, don't alarm
+          if (waitingForTool) {
+            // Tool or background task is active — idle is expected, don't alarm
             log.info(
-              { sessionId: logSessionId, idleSinceMs, eventCount, pendingTool },
+              {
+                sessionId: logSessionId,
+                idleSinceMs,
+                eventCount,
+                pendingTool: true,
+                activeToolCount: toolWait.activeToolCount(),
+              },
               'Stream idle watchdog: tool wait',
             );
             injectSynthetic({
@@ -796,17 +806,24 @@ export class AcpClient {
             injectSynthetic({ sessionUpdate: 'stream_idle_warning', idleSinceMs, eventCount, timestamp: Date.now() });
           }
           scheduleIdleCheck(); // Schedule stall check (remaining time)
-        } else if (pendingTool) {
+        } else if (waitingForTool) {
           // #1186: Tool execution ceiling follows the configured idleStallMs (from member's
           // ACP Idle TTL), not a hardcoded constant. Previously TOOL_EXECUTION_CEILING_MS=180s
           // killed tools that legitimately needed more time, ignoring user-configured idle TTL.
           if (idleSinceMs >= idleStallMs) {
             log.error(
-              { sessionId: logSessionId, idleSinceMs, eventCount, pendingTool, idleStallMs },
+              {
+                sessionId: logSessionId,
+                idleSinceMs,
+                eventCount,
+                pendingTool: true,
+                activeToolCount: toolWait.activeToolCount(),
+                idleStallMs,
+              },
               'Stream idle watchdog: tool execution exceeded configured idle TTL — terminating',
             );
             this.cancelSession(sessionId);
-            promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs);
+            promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs, 'tool_wait');
             done = true;
             if (waitResolve) {
               const r = waitResolve;
@@ -815,7 +832,14 @@ export class AcpClient {
             }
           } else {
             log.info(
-              { sessionId: logSessionId, idleSinceMs, eventCount, pendingTool, idleStallMs },
+              {
+                sessionId: logSessionId,
+                idleSinceMs,
+                eventCount,
+                pendingTool: true,
+                activeToolCount: toolWait.activeToolCount(),
+                idleStallMs,
+              },
               'Stream idle watchdog: tool still pending, scheduling follow-up check',
             );
             scheduleIdleCheck(); // Reschedule — don't dead-end
@@ -824,7 +848,7 @@ export class AcpClient {
           // Stall — terminate the stream and cancel the upstream session
           log.error({ sessionId: logSessionId, idleSinceMs, eventCount }, 'Stream idle watchdog: stall — terminating');
           this.cancelSession(sessionId); // P1-fix: actually cancel the upstream session
-          promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs);
+          promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs, 'idle');
           done = true;
           if (waitResolve) {
             const r = waitResolve;
@@ -848,24 +872,15 @@ export class AcpClient {
       // Track tool execution phase for idle watchdog.
       // Gemini CLI sends events in two formats: nested (params.update.sessionUpdate)
       // and flat (params.sessionUpdate) — must handle both, same as acp-event-transformer.
-      // Diagnostic: log every event type + raw keys for unclassified events
+      toolWait.observe(inner, notif.method);
+      const pendingTool = toolWait.isWaiting();
       if (updateType) {
-        log.info({ sessionId: logSessionId, eventCount, updateType, pendingTool }, 'ACP listener: event received');
-      } else {
-        // Unknown event — dump raw structure to diagnose Gemini CLI payload format
-        log.warn(
-          { sessionId: logSessionId, eventCount, pendingTool },
-          'ACP listener: unclassified event — no sessionUpdate type',
+        log.info(
+          { sessionId: logSessionId, eventCount, updateType, pendingTool, activeToolCount: toolWait.activeToolCount() },
+          'ACP listener: event received',
         );
-      }
-      if (updateType === 'tool_call' || updateType === 'permission_pending') {
-        pendingTool = true;
-      } else if (
-        pendingTool &&
-        updateType !== 'tool_call_update' &&
-        updateType !== 'agent_thought_chunk' // Thought chunks during tool execution are normal — don't reset
-      ) {
-        pendingTool = false; // Real output event → tool execution completed
+      } else {
+        log.debug({ sessionId: logSessionId, eventCount, pendingTool }, 'ACP listener: unclassified notification');
       }
       scheduleIdleCheck();
       resetBudget(); // Activity-based: any event resets the turn budget
@@ -1225,7 +1240,30 @@ export class AcpClient {
       } else if (method && hasId) {
         // Request from agent (permission, fs, terminal) — needs our response.
         // Checked before notifications so id:0 (Kimi) is not misrouted.
-        this.handleAgentRequest(msg as unknown as AcpAgentRequest);
+        if (method === ACP_METHODS.requestPermission) {
+          const permParams = msg.params as Record<string, unknown>;
+          const requestId = String(msg.id);
+          const emitPermState = (sessionUpdate: 'permission_pending' | 'permission_resolved') => {
+            for (const listener of this.notificationListeners) {
+              listener({
+                jsonrpc: '2.0',
+                method: ACP_METHODS.sessionUpdate,
+                params: {
+                  sessionId: permParams?.sessionId,
+                  sessionUpdate,
+                  requestId,
+                  update: { sessionUpdate, requestId },
+                },
+              } as unknown as AcpNotification);
+            }
+          };
+          emitPermState('permission_pending');
+          void this.handleAgentRequest(msg as unknown as AcpAgentRequest).finally(() => {
+            emitPermState('permission_resolved');
+          });
+        } else {
+          void this.handleAgentRequest(msg as unknown as AcpAgentRequest);
+        }
       } else if (method && !hasId) {
         if (method === ACP_METHODS.requestPermission) {
           // Gemini CLI sends request_permission as notification (no id) when not in yolo mode.
@@ -1236,13 +1274,17 @@ export class AcpClient {
             this.wireRedactor.redact({ method, sessionId: permParams.sessionId }) ?? {},
             'ACP: permission notification (no id) — apply policy and suppress stall',
           );
-          this.handleAgentRequest({ ...msg, id: `synth-perm-${Date.now()}` } as unknown as AcpAgentRequest);
+          void this.handleAgentRequest({ ...msg, id: `synth-perm-${Date.now()}` } as unknown as AcpAgentRequest);
           // Inject synthetic event into stream so promptStream sets pendingTool=true
           for (const listener of this.notificationListeners) {
             listener({
               jsonrpc: '2.0',
               method: ACP_METHODS.sessionUpdate,
-              params: { sessionId: permParams.sessionId, sessionUpdate: 'permission_pending' },
+              params: {
+                sessionId: permParams.sessionId,
+                sessionUpdate: 'permission_pending',
+                update: { sessionUpdate: 'permission_pending' },
+              },
             } as unknown as AcpNotification);
           }
         } else {
@@ -1346,11 +1388,11 @@ export class AcpClient {
     });
   }
 
-  private handleAgentRequest(req: AcpAgentRequest): void {
+  private async handleAgentRequest(req: AcpAgentRequest): Promise<void> {
     if (req.method === ACP_METHODS.requestPermission) {
       const sessionId = typeof req.params.sessionId === 'string' ? req.params.sessionId : '';
       const handler = this.sessionPermissionHandlers.get(sessionId);
-      void respondToAcpPermission({
+      await respondToAcpPermission({
         request: req,
         handler: handler ?? this.config.permissionHandler,
         defaultDecision: this.config.defaultPermissionDecision,
