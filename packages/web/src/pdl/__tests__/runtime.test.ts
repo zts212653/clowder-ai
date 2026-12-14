@@ -3240,7 +3240,22 @@ describe('unmodified runtime and project chat bindings', () => {
           id: 'feedback-intern',
           anchor: 'inbox',
           at: 'before',
-          node: { title: '代码仓库反馈', icon: 'box', open: { node: 'feedbackIntern.panel' } },
+          node: {
+            title: '代码仓库反馈',
+            icon: 'box',
+            open: { node: 'feedbackIntern.panel' },
+          },
+        },
+        {
+          id: 'feedback-intern-tool',
+          anchor: 'panel.tools',
+          at: 'inside',
+          node: {
+            title: '反馈工具',
+            icon: 'box',
+            sub: '副标题测试',
+            open: { node: 'feedbackIntern.panel', anchor: 'panel', as: 'beside' },
+          },
         },
       ],
       templates: [
@@ -3278,6 +3293,9 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(pluginEntries).toContain('plugin:official.feedback-intern/feedback-intern');
       expect(w.eval("!!pdlTyped('chat.rich','card.paas_voucher')")).toBe(true);
       expect(w.eval("!!pdlTyped('chat.rich','card.unknown_card')")).toBe(false);
+      expect(w.eval("PANEL_VIEWS['feedbackIntern.panel'] && PANEL_VIEWS['feedbackIntern.panel'][5]")).toBe(
+        '副标题测试',
+      );
       expect(w.eval('PDL_INSERT_SKIPS')).toEqual({});
       expect(errors).not.toHaveBeenCalled();
     } finally {

@@ -24,3 +24,8 @@ test('every resolver candidate searches recursively for the actual redis-server 
   assert.match(helpers, /Get-ChildItem \$candidate\.Path -Recurse -Filter "redis-server\.exe"/);
   assert.match(helpers, /Add-ProcessPathPrefix -Directory \$redisServer\.Directory\.FullName/);
 });
+
+test('the managed Redis keeps session history with AOF instead of default RDB snapshots', () => {
+  assert.match(launcher, /"--appendonly",\s*"yes"/);
+  assert.match(launcher, /"--appendfsync",\s*"everysec"/);
+});

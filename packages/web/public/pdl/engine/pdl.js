@@ -730,7 +730,11 @@ function pdlPanelSync() {
       const o = pdlOpenOf(id); if (!o || o.target !== r) return;
       now[n] = true;
       // Slot 5 is the optional subtitle a plugin entry can declare beside its title.
-      if (!PANEL_VIEWS[n]) PANEL_VIEWS[n] = nd.panel || [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, '', e.sub || ''];
+      if (!PANEL_VIEWS[n]) {
+        // `sub` is declared on the inserted node; older entries only carry it there.
+        const sub = e.sub || (e.node && e.node.sub) || '';
+        PANEL_VIEWS[n] = nd.panel || [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, '', sub];
+      }
     });
     Object.keys(PANEL_FRAMES[r] || {}).forEach(function (vk) { if (!now[vk]) { delete PANEL_VIEWS[vk]; if (rtCur(r) === vk) navTabs(r).open = false; } });
     PANEL_FRAMES[r] = now;

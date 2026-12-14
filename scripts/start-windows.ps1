@@ -376,7 +376,11 @@ if ($useRedis) {
                         "--bind", "127.0.0.1",
                         "--dir", (Quote-WindowsProcessArgument -Value $redisLayout.Data),
                         "--logfile", (Quote-WindowsProcessArgument -Value $redisLogFile),
-                        "--pidfile", (Quote-WindowsProcessArgument -Value $redisPidFile)
+                        "--pidfile", (Quote-WindowsProcessArgument -Value $redisPidFile),
+                        # Session history must survive a forced stop: the managed Redis uses its
+                        # own data dir, so enable AOF here instead of relying on default RDB snapshots.
+                        "--appendonly", "yes",
+                        "--appendfsync", "everysec"
                     ) + $redisServerAuthArgs
                     Write-Host "  Starting Redis on port $RedisPort ($redisSource)..."
                     $redisJob = Start-Job -Name "redis-bootstrap" -ScriptBlock {
