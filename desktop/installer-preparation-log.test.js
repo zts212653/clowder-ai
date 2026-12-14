@@ -27,7 +27,7 @@ const messages = installerSource
   .split(/\r?\n/)
   .filter((line) => !line.startsWith('chinese_simplified.'))
   .join('\n');
-const installDelete = installerSource.split('[InstallDelete]')[1].split('[UninstallRun]')[0];
+const installDelete = installerSource.split('[InstallDelete]')[1].split('[UninstallDelete]')[0];
 
 // Use real Inno execution and test-only PowerShell helper payloads.
 async function writeProbe(root, { createAppDir = false, privileges = 'lowest', helpers }) {

@@ -93,7 +93,7 @@ test(
     try {
       for (const dir of [root, sibling]) {
         fs.mkdirSync(dir);
-        const executable = path.join(dir, 'probe.exe');
+        const executable = path.join(dir, 'Clowder AI.exe');
         fs.copyFileSync(process.execPath, executable);
         const child = spawn(executable, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore', windowsHide: true });
         await new Promise((resolve, reject) => {
@@ -137,10 +137,22 @@ test(
 test('installer and uninstaller use the same installation-scoped shutdown script', () => {
   const installer = fs.readFileSync(path.join(__dirname, 'installer/cat-cafe.iss'), 'utf8');
   const preparation = fs.readFileSync(path.join(__dirname, 'installer/install-preparation.iss'), 'utf8');
+  const uninstall = fs.readFileSync(path.join(__dirname, 'installer/uninstall-progress.iss'), 'utf8');
   assert.doesNotMatch(installer + preparation, /Stop-Process -Name/);
   assert.match(installer, /#include "install-preparation\.iss"/);
-  assert.match(installer, /\[UninstallRun\][\s\S]*stop-installed-desktop\.ps1/);
+  assert.match(installer, /#include "uninstall-progress\.iss"/);
+  assert.match(uninstall, /stop-installed-desktop\.ps1/);
+  assert.match(uninstall, /CurUninstallStepChanged[\s\S]*usUninstall[\s\S]*UninstallStopping/);
   assert.match(preparation, /PrepareToInstall[\s\S]*stop-installed-desktop\.ps1/);
+  assert.match(installer, /Source: "\.\.\\scripts\\uninstall-cleanup\.cjs"; DestDir: "\{app\}\\scripts"/);
+  const uninstallDelete = installer.match(/\[UninstallDelete\]([\s\S]*?)(?=^\[)/m)?.[1] ?? '';
+  assert.match(uninstallDelete, /Name: "\{app\}\\packages"/);
+  assert.match(uninstallDelete, /Name: "\{app\}\\desktop-dist"/);
+  assert.match(uninstallDelete, /Name: "\{app\}\\node"/);
+  assert.match(uninstallDelete, /Name: "\{app\}\\bundled"/);
+  assert.match(uninstallDelete, /Type: dirifempty; Name: "\{app\}\\scripts\\node_modules"/);
+  assert.doesNotMatch(uninstallDelete, /filesandordirs; Name: "\{app\}\\scripts\\node_modules"/);
+  assert.doesNotMatch(installer, /\[UninstallRun\]/);
   const script = fs.readFileSync(path.join(__dirname, 'scripts/stop-installed-desktop.ps1'), 'utf8');
   assert.match(script, /StartsWith\(\$installPrefix, \[System\.StringComparison\]::OrdinalIgnoreCase\)/);
   assert.match(script, /--quit-owned-installation/);

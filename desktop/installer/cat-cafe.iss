@@ -51,6 +51,9 @@ SolidCompression=yes
 WizardStyle=modern
 ; Always create a setup log (%TEMP%\Setup Log *.txt) for post-mortem debugging.
 SetupLogging=yes
+; Add/Remove Programs launches the uninstaller without /LOG; still keep the
+; stage timings used by uninstall-progress.iss.
+UninstallLogging=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -77,6 +80,15 @@ SetupIdentityFailed=Unable to preserve the target installation identity. See set
 SetupExternalInspectionFailed=Setup could not complete the external data folder check. See the setup log for the failure stage.
 SetupExternalOwnerFailed=Start Setup normally from the original Windows account and confirm it can access the external data folder. An Administrators-owned folder must grant private access to that account. See SETUP.md.
 SetupShutdownFailed=Unable to stop the target installation safely.
+UninstallPreparing=Preparing to uninstall Clowder AI...
+UninstallStopping=Stopping Clowder AI...
+UninstallUnlink=Removing the script dependency link...
+UninstallCleanup=Removing runtime payload...
+UninstallCleanStart=Removing %1 (%2 files)...
+UninstallClean=Removing %1: %2 of %3 files
+UninstallFinalizing=Finalizing uninstall...
+UninstallComplete=Uninstall complete.
+UninstallStopFailed=Could not stop every Clowder AI process. Continuing with file cleanup; see the uninstall log.
 chinese_simplified.SetupExistingInstallation=本次升级将原位更新现有程序目录：%1。如需更换安装位置，请先在 Windows 设置中卸载 Clowder AI，再重新安装。本次升级会继续使用原有数据目录。
 chinese_simplified.SetupBeforePreparing=正在执行安装前检查…
 chinese_simplified.SetupPreparingHint=检查通过后将进入安装，并显示文件安装进度。
@@ -91,6 +103,15 @@ chinese_simplified.SetupIdentityFailed=无法保留目标安装实例的身份�
 chinese_simplified.SetupExternalInspectionFailed=安装程序未能完成外置数据目录检查。请查看安装日志中的失败阶段。
 chinese_simplified.SetupExternalOwnerFailed=请用原 Windows 账号正常启动安装程序，确认该账号能访问原外置数据目录。若目录由 Administrators 组拥有，请确认原账号有专属权限，详见 SETUP.zh-CN.md。
 chinese_simplified.SetupShutdownFailed=无法安全退出目标安装实例。
+chinese_simplified.UninstallPreparing=正在准备卸载 Clowder AI…
+chinese_simplified.UninstallStopping=正在停止 Clowder AI…
+chinese_simplified.UninstallUnlink=正在解除脚本依赖联接…
+chinese_simplified.UninstallCleanup=正在清理运行时载荷…
+chinese_simplified.UninstallCleanStart=正在清理 %1（%2 个文件）…
+chinese_simplified.UninstallClean=正在清理 %1：%2 / %3 个文件
+chinese_simplified.UninstallFinalizing=正在完成卸载…
+chinese_simplified.UninstallComplete=卸载完成。
+chinese_simplified.UninstallStopFailed=未能停止所有 Clowder AI 进程。将继续清理文件，请查看卸载日志。
 
 [Dirs]
 ; Target directories for tar.exe archive extraction ([Run] section).
@@ -173,6 +194,7 @@ Source: "..\scripts\post-install-offline.ps1";   DestDir: "{app}\scripts"
 Source: "..\scripts\configure-desktop-instance.ps1"; DestDir: "{app}\scripts"
 Source: "..\scripts\resolve-install-path.ps1"; DestDir: "{app}\scripts"
 Source: "..\scripts\stop-installed-desktop.ps1"; DestDir: "{app}\scripts"
+Source: "..\scripts\uninstall-cleanup.cjs"; DestDir: "{app}\scripts"
 Source: "..\scripts\generate-desktop-config.ps1"; DestDir: "{app}\scripts"
 Source: "..\scripts\sync-agent-hooks-offline.mjs"; DestDir: "{app}\scripts"
 ; User-level Agent CLI hook truth source used by F180 health/sync.
@@ -271,10 +293,6 @@ Type: filesandordirs; Name: "{app}\node"
 ; is package-owned content under {app}; it is not user HOME or history data.
 Type: filesandordirs; Name: "{app}\cat-cafe-skills\.cat-cafe-shared-refs"; AfterInstall: EndPayloadReplacement
 
-[UninstallRun]
-Filename: "powershell.exe"; \
-  Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\stop-installed-desktop.ps1"" -AppDir ""{app}"""; \
-  Flags: runhidden waituntilterminated
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\node_modules"
 ; Directories created by tar.exe extraction are not tracked by Inno Setup's
@@ -284,7 +302,9 @@ Type: filesandordirs; Name: "{app}\desktop-dist"
 Type: filesandordirs; Name: "{app}\node"
 Type: filesandordirs; Name: "{app}\bundled"
 ; scripts/node_modules junction created by mklink /J in [Run]
-Type: filesandordirs; Name: "{app}\scripts\node_modules"
+; dirifempty only removes the reparse point itself; it must never recurse
+; through the junction into packages/api/node_modules.
+Type: dirifempty; Name: "{app}\scripts\node_modules"
 
 ; ── F273: Defensive process cleanup before upgrade ────────────────────
 ; The in-app updater calls quitApp() → stopAll() before spawning the installer.
@@ -331,6 +351,7 @@ begin
 end;
 
 #include "install-preparation.iss"
+#include "uninstall-progress.iss"
 
 function ShouldAutoLaunch(): Boolean;
 begin
