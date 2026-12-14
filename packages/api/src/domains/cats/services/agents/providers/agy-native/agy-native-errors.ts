@@ -44,7 +44,9 @@ export function missingAgyNativeInitError(
         })
       : cliDiagnostics;
   return new AgyNativeStartupError(
-    diagnostics?.publicSummary ?? transportError ?? 'AGY native stream ended without a verified init',
+    diagnostics?.reasonCode
+      ? diagnostics.publicSummary
+      : (transportError ?? 'AGY native stream ended without a verified init'),
     diagnostics,
   );
 }

@@ -105,6 +105,39 @@ describe('F325 native stream boundary', () => {
     }
   });
 
+  for (const [name, canonical] of [
+    ['edit_file', 'replace_file_content'],
+    ['write_file', 'write_to_file'],
+  ]) {
+    test(`${name} inherits only its declared write capability and preserves its wire name`, () => {
+      const turn = summarizeAgyStreamJsonTurn([
+        JSON.stringify(init),
+        JSON.stringify({
+          event: 'step_update',
+          step_update: {
+            conversation_id: 'session-1',
+            step_index: 1,
+            state: 'DONE',
+            step_type: 'tool',
+            tool_name: name,
+            tool_info: { parameters: { Path: '/fixture/source.ts' }, output: 'updated' },
+          },
+        }),
+        JSON.stringify({
+          event: 'result',
+          result: { conversation_id: 'session-1', status: 'SUCCESS', response: 'done' },
+        }),
+      ]);
+      const observed = { sessionId: 'session-1', turn, transportError: null };
+      const metadata = { provider: 'google', model: expected.model };
+      const allowed = projectAgyNativeTurn('gemini38', metadata, observed, false, [canonical]);
+      assert.equal(allowed.at(-1).errorCode, undefined);
+      assert.equal(allowed.find((message) => message.type === 'tool_use')?.toolName, name);
+      const rejected = projectAgyNativeTurn('gemini38', metadata, observed, false, ['view_file']);
+      assert.equal(rejected.at(-1).errorCode, 'AGY_UNEXPECTED_TOOL');
+    });
+  }
+
   test('bounds accumulated upstream output before a tool can exhaust the API process', async () => {
     async function* oversized() {
       yield init;

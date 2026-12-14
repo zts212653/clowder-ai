@@ -142,6 +142,45 @@ test('recorded read_file alias retains native read policy without admitting unkn
   }
 });
 
+for (const [name, toolName] of [
+  ['edit_file', 'Edit'],
+  ['write_file', 'Write'],
+]) {
+  test(`${name} uses its Path field and keeps the shared write boundaries`, () => {
+    const Path = join(cwd, 'source.ts');
+    const projected = [];
+    const config = { ...options, profileHome: '/tmp/agy-profile' };
+    assert.deepEqual(
+      decideAgyNativeHookPayload(payload(name, { Path }), {
+        ...config,
+        onTargetDecision: (operation) => projected.push(operation),
+      }),
+      { decision: 'allow' },
+    );
+    assert.deepEqual(projected, [{ tool_name: toolName, tool_input: { file_path: Path }, cwd }]);
+    assert.match(
+      decideAgyNativeHookPayload(payload(name, { Path }), { ...config, readOnly: true }).reason,
+      /read-only invocation/,
+    );
+    assert.match(decideAgyNativeHookPayload(payload(name, { TargetFile: Path }), config).reason, /missing file target/);
+    const controlPath = join(config.profileHome, '.gemini/config/hooks.json');
+    assert.match(
+      decideAgyNativeHookPayload(payload(name, { Path: controlPath, TargetFile: Path }), config).reason,
+      /AGY executable control-plane write/,
+    );
+    const protectedTarget = '/tmp/cat-cafe-runtime/server.ts';
+    const shared = decideNativeHookPayload(
+      { tool_name: toolName, tool_input: { file_path: protectedTarget }, cwd },
+      options,
+    );
+    assert.equal(shared.decision, 'deny');
+    assert.equal(
+      decideAgyNativeHookPayload(payload(name, { Path: protectedTarget }), config).decision,
+      shared.decision,
+    );
+  });
+}
+
 test('the official CLI settings and mounted skill view are host control data, including symlink targets', () => {
   const root = mkdtempSync(join(tmpdir(), 'native-profile-control-'));
   try {

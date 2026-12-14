@@ -134,11 +134,12 @@ export function decideAgyNativeHookPayload(payload, options = {}) {
   let toolName;
   let toolInput;
   let overwrite;
-  if (FILE_WRITERS.has(name)) {
-    const target = args.TargetFile ?? args.NotebookPath;
+  if (FILE_WRITERS.has(qualifiedName)) {
+    // Check the field the wire tool actually writes. AGY 1.5.30 aliases use Path.
+    const target = qualifiedName === name ? (args.TargetFile ?? args.NotebookPath) : args.Path;
     if (typeof target !== 'string' || !target) return deny('missing file target');
     if (isControl(target, cwd, options.profileHome)) return deny('AGY executable control-plane write');
-    toolName = name === 'write_to_file' ? 'Write' : 'Edit';
+    toolName = qualifiedName === 'write_to_file' ? 'Write' : 'Edit';
     toolInput = { file_path: target };
   } else if (COMMANDS.has(name)) {
     const quote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;

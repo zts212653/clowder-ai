@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { isTransientCliExitCode1 } from '../dist/domains/cats/services/agents/invocation/invoke-helpers.js';
 import { isConfirmedNativeAuthFailure } from '../dist/domains/cats/services/agents/invocation/native-auth-continuation.js';
 import { AgyNativeAgentService } from '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
 import {
@@ -179,6 +180,16 @@ test('empty startup still refuses unverifiable success', async (t) => {
   const failure = await fixture(t).run(async function* () {});
   assert.match(failure.error, /without a verified init/);
   assert.equal(failure.metadata.cliDiagnostics, undefined);
+});
+
+test('an unclassified exit before init keeps the transport error eligible for code-one retry', async (t) => {
+  const failure = await fixture(t).run((launch) =>
+    spawnCli({ ...launch, command: process.execPath, args: ['--eval', 'process.exitCode = 1'] }),
+  );
+  assert.equal(failure.errorCode, 'AGY_NATIVE_PREFLIGHT');
+  assert.equal(failure.metadata.cliDiagnostics?.reasonCode, undefined);
+  assert.equal(failure.metadata.cliDiagnostics?.debugRef.exitCode, 1);
+  assert.equal(isTransientCliExitCode1(failure.error), true, failure.error);
 });
 
 test('startup provider diagnostics are sanitized before they reach user metadata', async (t) => {
