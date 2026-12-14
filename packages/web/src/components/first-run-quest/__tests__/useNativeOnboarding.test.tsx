@@ -307,6 +307,62 @@ it('keeps a single-partner goal simple', async () => {
   expect(getThreadDraft('ordinary-goal')).toBe('@codex 整理笔记');
 });
 
+it('reuses an existing accountless isolated AGY partner in a first-run goal', async () => {
+  catalog.cats = [
+    {
+      id: 'existing-agy',
+      carrier: 'cli',
+      displayName: '现有 AGY',
+      clientId: 'google',
+      configurationSource: 'native_tool',
+      defaultModel: 'gemini-3.8-flash-high',
+      agyProfile: { enabled: true, carrier: 'native', model: 'gemini-3.8-flash-high' },
+      color: { primary: '#000000', secondary: '#ffffff' },
+      mentionPatterns: ['@existing-agy'],
+      avatar: '',
+      roleDescription: '',
+      personality: '',
+    },
+  ];
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (String(path).split('?')[0] === '/api/cats/native-runtimes') {
+      return response({
+        runtimes: [
+          {
+            id: 'agy-native',
+            label: 'AGY Native',
+            clientId: 'google',
+            agyCarrier: 'native',
+            installed: true,
+            models: [],
+          },
+        ],
+      });
+    }
+    if (String(path).startsWith('/api/accounts')) return response({ providers: [] });
+    return original(path, init);
+  });
+
+  await act(async () => root.render(<Harness />));
+  expect(setup.draft?.partners[0]).toMatchObject({
+    existingId: 'existing-agy',
+    selected: true,
+    form: { agyLoginMode: 'isolated', accountRef: '' },
+  });
+  await act(async () => setup.reload());
+  expect(setup.draft?.partners[0].selected).toBe(true);
+  await act(async () => setup.patch({ goal: '整理笔记' }));
+  await act(async () => setup.start());
+  expect(
+    vi
+      .mocked(apiFetch)
+      .mock.calls.filter(([, init]) => init?.method === 'POST')
+      .map(([path]) => path),
+  ).toEqual(['/api/threads']);
+  expect(getThreadDraft('ordinary-goal')).toBe('@existing-agy 整理笔记');
+});
+
 it('preserves deselection of an existing partner across detection refreshes', async () => {
   catalog.cats = [
     {

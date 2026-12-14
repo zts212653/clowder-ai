@@ -366,6 +366,16 @@ export function buildChildEnv(
   return withVerdictGhGuardEnv(merged, overrides);
 }
 
+export function buildCliSpawnEnv(
+  options: Pick<CliSpawnOptions, 'env' | 'bindExecutionOwner' | 'cwd' | 'inheritParentEnv'>,
+) {
+  return buildChildEnv(options.env, {
+    bindExecutionOwner: options.bindExecutionOwner !== false,
+    workingDirectory: options.cwd,
+    inheritParentEnv: options.inheritParentEnv,
+  });
+}
+
 /**
  * Spawns a CLI process and yields parsed NDJSON events from stdout.
  * On non-zero exit: yields __cliError. On timeout: yields __cliTimeout.
@@ -401,11 +411,7 @@ export async function* spawnCli(
     '[cli-spawn] Spawning CLI process',
   );
 
-  const childEnv = buildChildEnv(options.env, {
-    bindExecutionOwner: options.bindExecutionOwner !== false,
-    workingDirectory: options.cwd,
-    inheritParentEnv: options.inheritParentEnv,
-  });
+  const childEnv = buildCliSpawnEnv(options);
   const child = doSpawn(options.command, options.args, {
     cwd: options.cwd,
     env: childEnv,

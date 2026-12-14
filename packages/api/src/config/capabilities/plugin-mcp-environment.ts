@@ -13,8 +13,9 @@ const TRANSPORT_KEYS = [
 export function pluginMcpEnvironment(
   server: { readonly source?: string; readonly env?: Record<string, string> },
   invocationEnvironment: Readonly<Record<string, string>>,
+  referenceEnvironment?: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> | undefined {
-  const env = server.env ? resolveEnvReferences(server.env) : undefined;
+  const env = server.env ? resolveEnvReferences(server.env, referenceEnvironment) : undefined;
   if (server.source !== 'plugin' || !env?.CLOWDER_PLUGIN_ACTION_TOKEN) return env;
   for (const key of TRANSPORT_KEYS) {
     delete env[key];

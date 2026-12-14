@@ -33,6 +33,8 @@ beforeEach(() => {
     busy: '',
     patch: vi.fn(),
     patchPartner: vi.fn(),
+    agyAccounts: [],
+    agyIssue: () => undefined,
     start: vi.fn(),
     reload: vi.fn(),
   } as ReturnType<typeof useNativeOnboarding>;

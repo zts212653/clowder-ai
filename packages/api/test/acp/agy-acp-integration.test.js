@@ -20,6 +20,7 @@ function fixture({
   stopReason = 'end_turn',
   providerError = false,
   wrongModel = false,
+  autoApprove = true,
   mcpServers = [],
   onResume = () => {},
 } = {}) {
@@ -92,7 +93,7 @@ function fixture({
     sessionModel: 'model',
     mcpServers,
     antigravity: {
-      profile: { carrier: 'acp', enabled: true, profileId: 'argon', model: 'model', autoApprove: true },
+      profile: { carrier: 'acp', enabled: true, profileId: 'argon', model: 'model', autoApprove },
       profileHome: home,
       l0CompilerFn: async () => 'CANONICAL-L0-NONCE',
     },
@@ -299,3 +300,99 @@ for (const nativePlugin of [false, true]) {
     }
   });
 }
+
+test('restricted AGY ACP runs first turn and resume in project A without trustedWorkspaces, and switches to project B despite a legacy allowlist', async () => {
+  const f = fixture({ autoApprove: false });
+  const first = await Array.fromAsync(f.service.invoke('first in A', f.options));
+  assert.equal(
+    first.some((e) => e.type === 'error'),
+    false,
+    JSON.stringify(first),
+  );
+  const binding = first.find((e) => e.type === 'session_init')?.nativeSessionBinding;
+  assert.equal(binding?.carrier, 'agy_acp');
+  assert.equal(binding?.permissionMode, 'request-review');
+  assert.equal(first.filter((e) => e.type === 'done').length, 1);
+
+  f.calls.length = 0;
+  const second = await Array.fromAsync(
+    f.service.invoke('second in A', { ...f.options, sessionId: 'acp-original', nativeSessionBinding: binding }),
+  );
+  assert.equal(
+    second.some((e) => e.type === 'error'),
+    false,
+    JSON.stringify(second),
+  );
+  assert.equal(f.calls.find(([name]) => name === 'resume')?.[1], 'acp-original');
+
+  // Switching to valid project B must not be blocked by a legacy trustedWorkspaces entry for project A.
+  const rootB = mkdtempSync(join(tmpdir(), 'agy-acp-project-b-'));
+  roots.push(rootB);
+  const projectB = join(rootB, 'work-b');
+  mkdirSync(projectB);
+  const legacyService = new AcpAgentService({
+    catId: 'gemini-argon',
+    pool: {
+      acquire: async () => ({
+        client: {
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: { resume: {} },
+            _meta: { antigravity: { systemPrompt: { append: true } } },
+          },
+          promptCapabilities: {},
+          newSession: async () => ({
+            sessionId: 'acp-project-b',
+            configOptions: [{ id: 'model', currentValue: 'model', options: [{ value: 'model' }] }],
+          }),
+          setSessionConfigOption: async () => {},
+          setSessionPermissionHandler: () => {},
+          cancelSession: () => {},
+          onCapacity() {},
+          offCapacity() {},
+          clearRecentCapacitySignal() {},
+          recentCapacitySignal: null,
+          async *promptStream(id) {
+            yield {
+              sessionId: id,
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply from B' } },
+            };
+            return 'end_turn';
+          },
+        },
+        release: () => {},
+        canResumeRequestedSession: true,
+      }),
+      rememberSession() {},
+      release: () => {},
+    },
+    poolKey: { projectPath: projectB, providerProfile: 'argon' },
+    projectRoot: projectB,
+    providerName: 'google',
+    modelName: 'model',
+    sessionModel: 'model',
+    mcpServers: [],
+    antigravity: {
+      profile: {
+        carrier: 'acp',
+        enabled: true,
+        profileId: 'argon',
+        model: 'model',
+        autoApprove: false,
+        trustedWorkspaces: [f.workspace],
+      },
+      profileHome: f.home,
+      l0CompilerFn: async () => 'CANONICAL-L0-NONCE',
+    },
+  });
+  const switched = await Array.fromAsync(
+    legacyService.invoke('switch to B', { ...f.options, workingDirectory: projectB }),
+  );
+  assert.equal(
+    switched.some((e) => e.type === 'error'),
+    false,
+    JSON.stringify(switched),
+  );
+  assert.equal(switched.find((e) => e.type === 'session_init')?.nativeSessionBinding?.permissionMode, 'request-review');
+  assert.equal(switched.filter((e) => e.type === 'done').length, 1);
+});

@@ -165,8 +165,11 @@ export async function scene(width = 1440, dark = false, classic = false, protect
     if (p.startsWith('/avatars/'))
       return route.fulfill({ contentType: 'image/png', body: readFileSync(path.join(webRoot, 'public', p)) });
     if (p.startsWith('/api/')) {
+      if (p === '/api/diagnostics/member-save') return route.fulfill({ status: 204 });
       if (request.method() !== 'GET')
         state.writes.push({ path: p, method: request.method(), body: request.postDataJSON() });
+      if (p === '/api/cats/native-runtimes') return json(route, { runtimes: [] });
+      if (p === '/api/cats/runtime-models') return json(route, { status: 'configured', models: [] });
       if (options.catsProducer && (p === '/api/cats' || p.startsWith('/api/cats/'))) {
         if (request.method() === 'PATCH' && state.rejectSave)
           return json(route, { error: 'Fixture save rejected' }, 403);
@@ -255,7 +258,8 @@ export async function scene(width = 1440, dark = false, classic = false, protect
       });
     return route.abort();
   });
-  await page.goto(`${origin}/settings${classic ? '?classic=1' : ''}`);
+  const query = [classic ? 'classic=1' : '', options.standalone ? 'standalone=1' : ''].filter(Boolean).join('&');
+  await page.goto(`${origin}/settings${query ? `?${query}` : ''}`);
   if (dark) await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   return { context, page, state };
 }

@@ -1,5 +1,6 @@
 import { getCatCarrierOptions } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
+import { usesAgyNative } from '../../hub-cat-editor.agy';
 import type { HubCatEditorFormState } from '../../hub-cat-editor.model';
 
 type LegacyCarrierFields = {
@@ -36,15 +37,20 @@ export function resolveDraftCarrier(form: LegacyCarrierFields): HubCatEditorForm
   return getCatCarrierOptions(form.clientId)[0] ?? 'cli';
 }
 
-export function normalizeMemberDraftForm(form: HubCatEditorFormState): HubCatEditorFormState {
+export function normalizeMemberDraftForm(
+  form: HubCatEditorFormState,
+  baseline?: CatData | null,
+): HubCatEditorFormState {
   const canonical = { ...form };
   Reflect.deleteProperty(canonical, 'acpEnabled');
   Reflect.deleteProperty(canonical, 'codexCarrier');
+  Reflect.deleteProperty(canonical, 'agyTrustedWorkspaces');
+  canonical.carrier = resolveDraftCarrier(form);
   // Drafts written before the explicit MCP provenance existed must not look
   // dirty against the new baseline key; absence means "no recorded decision".
-  return {
-    ...canonical,
-    carrier: resolveDraftCarrier(form),
-    mcpSupportExplicit: form.mcpSupportExplicit === true,
-  };
+  canonical.mcpSupportExplicit = form.mcpSupportExplicit === true;
+  if (baseline?.agyProfile?.carrier === 'native' && usesAgyNative(canonical)) {
+    canonical.agyLoginMode ??= 'isolated';
+  }
+  return canonical;
 }

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
+import { MEMBER_SETUP_ACCOUNTS_PATH } from '../hub-cat-editor.agy';
 import { MemberSettingsPage } from '../settings/members/MemberSettingsPage';
 
 let root: Root | undefined;
@@ -82,7 +83,7 @@ beforeEach(() => {
               codexExecution: { authMode: 'oauth' },
             },
           });
-    if (path === '/api/accounts')
+    if (path === MEMBER_SETUP_ACCOUNTS_PATH)
       return response({
         projectPath: '/preview',
         providers: [{ id: 'codex-company', clientId: 'openai', authType: 'oauth', displayName: '公司号' }],

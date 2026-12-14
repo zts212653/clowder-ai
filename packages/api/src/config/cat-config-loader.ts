@@ -84,6 +84,7 @@ const agyProfileSchema = z
   .object({
     enabled: z.boolean().optional(),
     carrier: z.enum(['legacy', 'native', 'acp']).optional(),
+    loginMode: z.enum(['local', 'isolated']).optional(),
     profileId: z.string().min(1).optional(),
     homeRoot: z.string().min(1).optional(),
     model: z.string().min(1).optional(),

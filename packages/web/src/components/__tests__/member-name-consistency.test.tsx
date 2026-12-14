@@ -5,6 +5,7 @@ import type { CatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
 import { DefaultCatSelector } from '../DefaultCatSelector';
 import { HubMemberOverviewCard } from '../HubMemberOverviewCard';
+import { MEMBER_SETUP_ACCOUNTS_PATH } from '../hub-cat-editor.agy';
 import { MemberSettingsPage } from '../settings/members/MemberSettingsPage';
 import { writeShellLanguage } from '../shell/shell-language';
 
@@ -49,7 +50,7 @@ beforeEach(() => {
       return new Response(JSON.stringify({ cat }));
     }
     const body =
-      path === '/api/accounts'
+      path === MEMBER_SETUP_ACCOUNTS_PATH
         ? { providers: [], projectPath: '/isolated-name-test' }
         : path === '/api/session'
           ? { userId: 'test' }

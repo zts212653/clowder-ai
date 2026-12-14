@@ -2,6 +2,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type CatData, useCatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
+import type { AccountsResponse, ProfileItem } from '../hub-accounts.types';
+import {
+  agyNativeCreationIssue,
+  eligibleAgyNativeAccounts,
+  MEMBER_SETUP_ACCOUNTS_PATH,
+  restoreAgyNativeCreationBinding,
+} from '../hub-cat-editor.agy';
 import { initialState } from '../hub-cat-editor.model';
 import type { RuntimeChoice } from '../settings/members/member-runtime-draft';
 import { matchesRuntime } from '../settings/members/member-runtime-draft';
@@ -62,6 +69,7 @@ export function useNativeOnboarding(
 ) {
   const { refresh } = useCatData();
   const [draft, setDraft] = useState<SetupDraft | null>(null);
+  const [agyAccounts, setAgyAccounts] = useState<ProfileItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [errorStage, setErrorStage] = useState<'discovery' | 'save' | null>(null);
@@ -96,8 +104,17 @@ export function useNativeOnboarding(
       readJson<{ templates: TemplateCard[] }>('/api/cat-templates', { signal: controller.signal }),
       readJson<{ cats: CatData[] }>('/api/cats', { signal: controller.signal }),
     ])
-      .then(([session, discovered, templates, roster]) => {
+      .then(async ([session, discovered, templates, roster]) => {
+        const accountContext = discovered.runtimes.some(
+          (runtime) => runtime.agyCarrier === 'native' && runtime.installed,
+        )
+          ? await readJson<AccountsResponse>(MEMBER_SETUP_ACCOUNTS_PATH, { signal: controller.signal }).catch(
+              () => undefined,
+            )
+          : undefined;
         if (controller.signal.aborted) return;
+        const accounts = accountContext?.providers ?? [];
+        setAgyAccounts(eligibleAgyNativeAccounts(accounts));
         key.current = `cat-cafe:${mode === 'members' ? 'native-team-setup' : 'native-onboarding'}:v2:${session.userId}`;
         let saved: SetupDraft | null = null;
         try {
@@ -109,56 +126,61 @@ export function useNativeOnboarding(
         }
         const journeyId = saved?.journeyId ?? newJourneyId();
         const currentCats = roster.cats;
-        const partners = recommendNativePartners(discovered.runtimes, templates.templates, currentCats, journeyId).map(
-          (partner) => {
-            const previous = saved?.partners.find((p) => p.form && matchesRuntime(p.form, partner.runtime));
-            if (!previous?.form) return partner;
-            const savedMember = currentCats.find(
-              (cat) => cat.id === previous.form.catId && matchesRuntime(initialState(cat), partner.runtime),
+        const partners = recommendNativePartners(
+          discovered.runtimes,
+          templates.templates,
+          currentCats,
+          journeyId,
+          accounts,
+        ).map((partner) => {
+          const previous = saved?.partners.find((p) => p.form && matchesRuntime(p.form, partner.runtime));
+          if (!previous?.form) return partner;
+          const savedMember = currentCats.find(
+            (cat) => cat.id === previous.form.catId && matchesRuntime(initialState(cat), partner.runtime),
+          );
+          const acknowledged = saved?.created[partner.id] ?? saved?.created[previous.id];
+          const confirmed = Boolean(previous.existingId || (acknowledged && savedMember?.id === acknowledged.id));
+          const receiptMismatch =
+            acknowledged &&
+            currentCats.some(
+              (cat) => cat.id === acknowledged.id && !matchesRuntime(initialState(cat), partner.runtime),
             );
-            const acknowledged = saved?.created[partner.id] ?? saved?.created[previous.id];
-            const confirmed = Boolean(previous.existingId || (acknowledged && savedMember?.id === acknowledged.id));
-            const receiptMismatch =
-              acknowledged &&
-              currentCats.some(
-                (cat) => cat.id === acknowledged.id && !matchesRuntime(initialState(cat), partner.runtime),
-              );
-            const restoredForm = confirmed && savedMember ? initialState(savedMember) : previous.form;
-            // Repair a pre-identity default even when the draft is not confirmed:
-            // a draft whose member is no longer in the roster (for example, a
-            // clean install or a reset catalog) is a fresh recommendation and
-            // must show the cat identity. An unconfirmed form whose member still
-            // exists may be the exact body of a lost-response retry, so leave
-            // that wire shape untouched.
-            const identityRepair =
-              confirmed || !savedMember
-                ? repairLegacyNativeIdentityFields(restoredForm, partner.form, partner.runtime)
-                : {};
-            const identityChanged = Object.keys(identityRepair).length > 0;
-            const form = identityChanged ? { ...restoredForm, ...identityRepair } : restoredForm;
-            return {
-              ...partner,
-              // A repaired form is a new request: its old key may belong to a
-              // different payload. A true lost-response retry keeps its key.
-              creationRequestKey: receiptMismatch
-                ? partner.creationRequestKey
-                : identityChanged && !savedMember
-                  ? newNativeRequestKey()
-                  : saved?.idScheme
-                    ? legacyCreationKey(previous, saved.partners)
-                    : (previous.creationRequestKey ?? partner.creationRequestKey),
-              legacySharedRequestKey: saved?.idScheme ? legacySharedKey(previous, saved.partners) : undefined,
-              existingId: confirmed && savedMember ? savedMember.id : undefined,
-              missingExisting: Boolean(previous.existingId && !savedMember),
-              ...(!confirmed && savedMember && !saved?.idScheme
-                ? { recoverable: { id: savedMember.id, form: initialState(savedMember) } }
-                : {}),
-              selected:
-                nativeRuntimeSelectable(partner.runtime, form) && (!previous.runtime?.installed || previous.selected),
-              form,
-            };
-          },
-        );
+          const restoredForm = confirmed && savedMember ? initialState(savedMember) : previous.form;
+          // Repair a pre-identity default even when the draft is not confirmed:
+          // a draft whose member is no longer in the roster (for example, a
+          // clean install or a reset catalog) is a fresh recommendation and
+          // must show the cat identity. An unconfirmed form whose member still
+          // exists may be the exact body of a lost-response retry, so leave
+          // that wire shape untouched.
+          const identityRepair =
+            confirmed || !savedMember
+              ? repairLegacyNativeIdentityFields(restoredForm, partner.form, partner.runtime)
+              : {};
+          const withBinding = savedMember ? restoredForm : restoreAgyNativeCreationBinding(restoredForm, accounts);
+          const draftChanged = withBinding !== restoredForm || Object.keys(identityRepair).length > 0;
+          const form = draftChanged ? { ...withBinding, ...identityRepair } : withBinding;
+          return {
+            ...partner,
+            // A repaired form is a new request: its old key may belong to a
+            // different payload. A true lost-response retry keeps its key.
+            creationRequestKey: receiptMismatch
+              ? partner.creationRequestKey
+              : draftChanged && !savedMember
+                ? newNativeRequestKey()
+                : saved?.idScheme
+                  ? legacyCreationKey(previous, saved.partners)
+                  : (previous.creationRequestKey ?? partner.creationRequestKey),
+            legacySharedRequestKey: saved?.idScheme ? legacySharedKey(previous, saved.partners) : undefined,
+            existingId: confirmed && savedMember ? savedMember.id : undefined,
+            missingExisting: Boolean(previous.existingId && !savedMember),
+            ...(!confirmed && savedMember && !saved?.idScheme
+              ? { recoverable: { id: savedMember.id, form: initialState(savedMember) } }
+              : {}),
+            selected:
+              nativeRuntimeSelectable(partner.runtime, form) && (!previous.runtime?.installed || previous.selected),
+            form,
+          };
+        });
         persist({
           version: 2,
           ...(!saved || saved.idScheme ? { idScheme: 'short-v1' as const } : {}),
@@ -205,6 +227,8 @@ export function useNativeOnboarding(
     if (!latest.current) return;
     patch({ partners: latest.current.partners.map((p) => (p.id === id ? { ...p, ...change } : p)) });
   };
+  const agyIssue = (partner: NativePartner) =>
+    partner.existingId || draft?.created[partner.id] ? undefined : agyNativeCreationIssue(partner.form, agyAccounts);
   const start = async () => {
     const current = latest.current;
     if (
@@ -215,6 +239,15 @@ export function useNativeOnboarding(
       (mode === 'goal' && !current.goal.trim())
     )
       return;
+    const issue = current.partners
+      .filter((partner) => partner.selected)
+      .map(agyIssue)
+      .find(Boolean);
+    if (issue) {
+      setError(issue);
+      setErrorStage('save');
+      return;
+    }
     const selected = orderGoalPartners(
       current.partners.filter((p) => p.selected && nativeRuntimeSelectable(p.runtime, p.form)),
       current.lead,
@@ -320,5 +353,17 @@ export function useNativeOnboarding(
       setBusy('');
     }
   };
-  return { draft, loading, error, errorStage, busy, patch, patchPartner, start, reload: () => setReload((n) => n + 1) };
+  return {
+    draft,
+    loading,
+    error,
+    errorStage,
+    busy,
+    agyAccounts,
+    agyIssue,
+    patch,
+    patchPartner,
+    start,
+    reload: () => setReload((n) => n + 1),
+  };
 }

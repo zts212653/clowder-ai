@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
+import { MEMBER_SETUP_ACCOUNTS_PATH } from '../hub-cat-editor.agy';
 import { MemberCreationPage } from '../settings/members/MemberCreationPage';
 
 const registry = vi.hoisted(() => ({ hasFetched: true, isLoading: false }));
@@ -45,7 +46,7 @@ beforeEach(() => {
     if (init?.method) writes.push(`${init.method} ${url}`);
     if (url === '/api/config/onboarding/entry')
       return Response.json({ status: receiptFails ? 'error' : 'pending' }, { status: receiptFails ? 503 : 200 });
-    if (url === '/api/accounts') return Response.json({ providers: [], projectPath: '/author-fixture' });
+    if (url === MEMBER_SETUP_ACCOUNTS_PATH) return Response.json({ providers: [], projectPath: '/author-fixture' });
     if (url === '/api/session') return Response.json({ userId: 'author-fixture' });
     if (url === '/api/cat-templates') return Response.json({ templates: [] });
     if (url === '/api/cats' && init?.method === 'POST') {

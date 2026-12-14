@@ -29,7 +29,8 @@ export function FirstRunQuestWizard({ open, onClose, onCreated }: FirstRunQuestW
   if (!open) return null;
   const { draft, loading, busy, error, errorStage } = setup;
   const selected = draft?.partners.filter((p) => p.selected) ?? [];
-  const invalidSelection = selected.some((p) => invalid[p.id] || !p.form.displayName.trim());
+  const agyIssue = selected.map(setup.agyIssue).find(Boolean);
+  const invalidSelection = Boolean(agyIssue) || selected.some((p) => invalid[p.id] || !p.form.displayName.trim());
   const available =
     draft?.partners.filter((p) => p.runtime.installed && (p.runtime.clientId !== 'acp' || p.runtime.acp)) ?? [];
 
@@ -69,7 +70,7 @@ export function FirstRunQuestWizard({ open, onClose, onCreated }: FirstRunQuestW
             </h2>
             <p className="mt-2 text-sm text-cafe-secondary">
               {step === 'partners'
-                ? '已安装的工具会自动推荐。选择要加入的伙伴，模型和思考强度默认跟随工具。'
+                ? '已安装的工具会自动推荐。多数工具沿用本机模型和思考强度。AGY Native 需要指定模型 ID。'
                 : '从一个具体、可完成的目标开始。你可以改写内容，再交给伙伴。'}
             </p>
           </div>
@@ -140,6 +141,7 @@ export function FirstRunQuestWizard({ open, onClose, onCreated }: FirstRunQuestW
                 <NativePartnerCard
                   key={partner.id}
                   partner={partner}
+                  agyAccounts={setup.agyAccounts}
                   disabled={Boolean(busy)}
                   created={Boolean(draft.created[partner.id] || partner.existingId)}
                   patch={(change) => setup.patchPartner(partner.id, change)}
@@ -170,7 +172,12 @@ export function FirstRunQuestWizard({ open, onClose, onCreated }: FirstRunQuestW
             />
           )}
         </div>
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--console-border-soft)] px-6 py-4">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--console-border-soft)] px-6 py-4">
+          {agyIssue && (
+            <p role="status" className="basis-full text-sm text-conn-amber-text">
+              {agyIssue} 请在 AGY Native 卡片完成配置，或取消勾选后继续。
+            </p>
+          )}
           <button
             type="button"
             disabled={Boolean(busy)}
