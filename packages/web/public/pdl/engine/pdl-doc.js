@@ -9,7 +9,7 @@
 
 const PDL_BASE_VERSION = 4;
 /* 一个根当前在主题里的样子（升级、新建快照都从这里取；插件插进来的不算） */
-function pdlRootNow(kind, rid) { if (kind === 'tree') return PDL_LAYOUT.tree; const r = (PDL_BASE[kind] || {})[rid]; return r ? JSON.parse(JSON.stringify(r, function (k, v) { return Array.isArray(v) ? v.filter(function (x) { return !(x && x.ins); }) : v; })) : null; }   /* 只有主题自己的：插件插进去的节点不算（它们落在生效的那份上） */
+function pdlRootNow(kind, rid) { if (kind === 'tree') return PDL_LAYOUT.tree; const r = (PDL_BASE[kind] || {})[rid]; return r ? JSON.parse(JSON.stringify(r, function (k, v) { return Array.isArray(v) ? v.map(function (x) { return (x && x.ins && typeof PDL_INSERT_REFS !== 'undefined' && PDL_INSERT_REFS.get(x)) || x; }).filter(function (x) { return !(x && x.ins); }) : v; })) : null; }   /* 只有主题自己的：插件插进去的节点不算（它们落在生效的那份上） */
 /* 文档里改过的根都在快照里有一份原样（第一次改它时记下） */
 function pdlBaseFill(full, base) {
   base.slots = base.slots || {}; base.views = base.views || {};

@@ -12,13 +12,13 @@ function pdlNodeId(x) { return x.type ? x.key || null : x.id || x.key || x.ref |
 /* 生效的登记表：PDL_SLOTS / PDL_VIEWS 始终是生效的那份——主题声明的原件（PDL_BASE，加载完、插件登记之前记下），
    被当前自定义主题改过的按 id 换成文档里的那份；换完重新套一遍插件的插入。读的地方不用分辨。 */
 const PDL_BASE = {};
-function pdlBaseTake() { Object.keys(PDL_ROOTS).forEach(function (kind) { PDL_BASE[kind] = Object.assign({}, PDL_ROOTS[kind]()); }); }
+function pdlBaseTake() { Object.keys(PDL_ROOTS).forEach(function (kind) { const src = PDL_ROOTS[kind](); PDL_BASE[kind] = kind === 'slots' ? pdlClone(src) : Object.assign({}, src); }); }
 onStart('data', pdlBaseTake);
 function pdlEffectiveSync() {
   const full = S.pdlDoc && S.pdlDoc.full;
   Object.keys(PDL_BASE).forEach(function (kind) {
     const reg = PDL_ROOTS[kind](), base = PDL_BASE[kind], ov = (full && full[kind]) || {};
-    Object.keys(base).forEach(function (rid) { reg[rid] = ov[rid] ? pdlClone(ov[rid]) : base[rid]; });   /* 文档里那份保持干净：插件插入只落在拷贝上 */
+    Object.keys(base).forEach(function (rid) { reg[rid] = ov[rid] ? pdlClone(ov[rid]) : kind === 'slots' ? pdlClone(base[rid]) : base[rid]; });   /* 插槽声明和用户文档里的那份都保持干净：插件插入只落在拷贝上 */
     Object.keys(ov).forEach(function (rid) { if (!base[rid]) reg[rid] = pdlClone(ov[rid]); });   /* 用户自己加的容器 */
   });
   pdlEntryReset(); pdlInsertsApply(); pdlOnListen();
