@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createCatId, type TaskItem } from '@cat-cafe/shared';
+import { createModuleLogger } from '../../infrastructure/logger.js';
 import type { InvocationTracker } from '../cats/services/agents/invocation/InvocationTracker.js';
 import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
 import {
@@ -31,6 +32,8 @@ import {
   bindManualRecoveryExecution,
   manualRecoveryRecord,
 } from './task-manual-recovery.js';
+
+const log = createModuleLogger('ball-custody/ordinary-task-handoff');
 
 export interface OrdinaryTaskHandoffDeps {
   tasks: ITaskStore;
@@ -566,17 +569,27 @@ export class OrdinaryTaskHandoffService {
   private async finishTask(task: TaskItem): Promise<void> {
     const wake = this.deps.onExecutionReleased;
     if (!(await this.releaseStoppedExecution(task)) || !wake) return;
-    await wake(task.threadId);
+    // The release is committed. A failed notification must not interrupt other Tasks of this writer.
+    const notify = async (threadId: string) => {
+      try {
+        if (threadId !== task.threadId) {
+          const child = await this.deps.threads.get(threadId);
+          if (!child || child.deletedAt || child.createdBy !== task.userId) return;
+        }
+        await wake(threadId);
+      } catch (err) {
+        log.warn({ err, taskId: task.id, threadId }, 'Failed to wake queue after Task release');
+      }
+    };
+    await notify(task.threadId);
     // Even an inherited handoff anchor must still be a current delegate of this Task.
-    const delegates = await currentTaskDelegates(task, this.deps.delegates);
+    const delegates = await currentTaskDelegates(task, this.deps.delegates).catch((err) => {
+      log.warn({ err, taskId: task.id }, 'Failed to resolve delegates after Task release');
+      return [];
+    });
     const children = new Set(delegates.map((delegate) => delegate.threadId));
     children.delete(task.threadId);
-    await Promise.all(
-      Array.from(children, async (threadId) => {
-        const child = await this.deps.threads.get(threadId);
-        if (child && !child.deletedAt && child.createdBy === task.userId) await wake(threadId);
-      }),
-    );
+    await Promise.all(Array.from(children, notify));
   }
 
   async finishInvocation(actor: TaskMutationActor): Promise<void> {

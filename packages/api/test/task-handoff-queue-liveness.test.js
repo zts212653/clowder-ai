@@ -218,6 +218,42 @@ test('a release targets only live same-user threads of this Task, once per threa
   assert.deepEqual(wakes.sort(), [f.home.id, f.child.id].sort());
 });
 
+for (const failure of ['delegate lookup', 'child read']) {
+  test(`a failed ${failure} cannot strand another Task of the same writer`, async (t) => {
+    const f = await setup(t, { live: true, enqueue: false });
+    const ref = f.tasks.get(f.task.id).executionRef;
+    const other = f.tasks.create({
+      threadId: f.home.id,
+      title: 'Also created by this writer',
+      createdBy: ref.catId,
+      ownerCatId: ref.catId,
+      userId,
+      sourceMessageId: ref.sourceMessageId,
+      initialExecutionRef: ref,
+    });
+    const wakes = [];
+    f.handoffs.deps.onExecutionReleased = (id) => {
+      wakes.push(id);
+    };
+    f.handoffs.deps.delegates.getForTask = async (id) => {
+      if (id === other.id) return [{ catId: 'sonnet', threadId: f.child.id, evidenceRef: 'other' }];
+      if (failure === 'delegate lookup') throw new Error('delegate lookup failed');
+      return [{ catId: 'sonnet', threadId: 'unreadable', evidenceRef: 'first' }];
+    };
+    f.handoffs.deps.threads = {
+      get(id) {
+        if (id === 'unreadable') throw new Error('child read failed');
+        return f.threads.get(id);
+      },
+    };
+    f.turns.transitionTerminal(f.old.invocationId, { status: 'succeeded', endedAt: 3, providerTeardownAt: 3 });
+    await f.handoffs.finishInvocation(f.old);
+    assert.equal(f.tasks.get(f.task.id).executionRef, null);
+    assert.equal(f.tasks.get(other.id).executionRef, null);
+    assert.deepEqual(wakes.sort(), [f.home.id, f.home.id, f.child.id].sort());
+  });
+}
+
 test('releasing the home writer starts the waiting approved child without another queue event', async (t) => {
   const f = await setup(t, { live: true, enqueue: false });
   const entry = await f.enqueueTask('sonnet', f.child.id);
