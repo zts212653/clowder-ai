@@ -21,6 +21,12 @@ it('keeps private native diagnostic text out of configuration error feedback', (
   );
 });
 
+it('explains a loopback-only refusal as an access topology issue, not a model or credential problem', () => {
+  const message = dshSetupError(new Error('dsh_setup_local_only'));
+  expect(message).toMatch(/本机/);
+  expect(message).not.toContain('模型和认证设置');
+});
+
 it('shares an unfinished metadata read between the panel and save without a busy rejection', async () => {
   const reading = Promise.withResolvers<Response>();
   const fetch = vi

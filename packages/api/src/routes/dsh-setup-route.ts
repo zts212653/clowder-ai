@@ -7,7 +7,7 @@ import type { createAgentAdapterV2Discovery } from '../domains/plugin/declared/a
 import { dshDesktopAdapterRef, officialDshClient } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveDshDesktopHome } from '../utils/dsh-desktop-launch.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalApiRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import type { registerAgentAccessRoutes } from './agent-adapters/agent-access-routes.js';
 import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
@@ -119,7 +119,9 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
     handler: (data: T, context: DshSetupRequest) => Promise<unknown>,
   ) {
     app.post(`/api/cats/dsh-setup/${action}`, async (request, reply) => {
-      if (!isDirectLoopbackRequest(request)) return reply.code(403).send({ error: 'dsh_setup_local_only' });
+      // The Web app reverse-proxies /api in the supported local topology, so proxy forwarding
+      // headers are expected. Trusted-local = loopback peer + loopback Host + loopback origin.
+      if (!isTrustedLocalApiRequest(request)) return reply.code(403).send({ error: 'dsh_setup_local_only' });
       const owner = requirePrivilegedRouteOwner(request, reply, { surface: 'DSH setup' });
       if (!owner.ok) return owner.response;
       const parsed = schema.safeParse(request.body);
@@ -191,7 +193,13 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       if (selected.memberId) throw Error('dsh_setup_changed');
       const launch = await resolveLaunch(input.runtimeId, context);
       await assertCurrent(context);
-      value = await prepareDshSetup(launch, selected.sourceProfile, selected.revision, selected.provider, selected.model);
+      value = await prepareDshSetup(
+        launch,
+        selected.sourceProfile,
+        selected.revision,
+        selected.provider,
+        selected.model,
+      );
     } else {
       const desktop = await resolveDesktop(input.runtimeId, context);
       const memberId = selected?.memberId;

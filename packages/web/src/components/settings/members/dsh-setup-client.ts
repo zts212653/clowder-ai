@@ -84,6 +84,7 @@ export function dshSetupError(reason: unknown) {
     dsh_setup_bootstrap_startup_changed: 'DSH 已审计的启动条件发生变化，连接检查已中止。',
     dsh_setup_model_unavailable: '所选路线或模型已不可用。请刷新模型设置并重新选择；当前草稿已保留。',
     dsh_setup_busy: '正在读取其他 Desktop 配置。请稍后重试，当前草稿已保留。',
+    dsh_setup_local_only: 'Desktop 配置只允许在本机直接打开的控制台操作。请用本机地址访问后重试，当前配置已保留。',
   };
   return messages[code] ?? '无法准备 Desktop 配置。请检查 DSH Desktop 的模型和认证设置后重试，当前配置已保留。';
 }

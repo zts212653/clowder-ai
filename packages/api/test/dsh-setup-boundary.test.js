@@ -53,7 +53,7 @@ test('source discovery never initializes or advertises partial profiles', () => 
   writeFileSync(join(root, 'profiles/desktop/cordis.yml'), '[]');
   assert.deepEqual(dshSourceProfiles(root), ['desktop']);
 });
-test('configuration and model-test endpoints require a direct authenticated owner, never header identity', async () => {
+test('DSH setup routes trust a proxied local console but reject remote peers, hosts and origins', async () => {
   const app = Fastify();
   registerDshSetupRoutes(app);
   for (const action of ['inspect', 'prepare', 'test']) {
@@ -64,13 +64,43 @@ test('configuration and model-test endpoints require a direct authenticated owne
       payload: {},
     });
     assert.equal(unauthenticated.statusCode, 401);
-    const proxied = await app.inject({
+    // The supported topology is Web -> /api reverse proxy on the same machine. Forwarding headers
+    // must not turn that local browser session into a 403.
+    const proxiedLocal = await app.inject({
       method: 'POST',
       url: `/api/cats/dsh-setup/${action}`,
-      headers: { 'x-forwarded-for': '192.0.2.1' },
+      headers: {
+        host: '127.0.0.1:3103',
+        origin: 'http://127.0.0.1:3103',
+        'x-forwarded-for': '127.0.0.1',
+        'x-forwarded-host': '127.0.0.1:3103',
+        'x-forwarded-proto': 'http',
+      },
       payload: {},
     });
-    assert.equal(proxied.statusCode, 403);
+    assert.equal(proxiedLocal.statusCode, 401, 'a trusted local proxy request reaches owner auth');
+    const remotePeer = await app.inject({
+      method: 'POST',
+      url: `/api/cats/dsh-setup/${action}`,
+      remoteAddress: '192.0.2.10',
+      headers: { host: '127.0.0.1:3103' },
+      payload: {},
+    });
+    assert.equal(remotePeer.statusCode, 403);
+    const remoteHost = await app.inject({
+      method: 'POST',
+      url: `/api/cats/dsh-setup/${action}`,
+      headers: { host: 'tailnet.example:3103', origin: 'http://tailnet.example:3103' },
+      payload: {},
+    });
+    assert.equal(remoteHost.statusCode, 403);
+    const remoteOrigin = await app.inject({
+      method: 'POST',
+      url: `/api/cats/dsh-setup/${action}`,
+      headers: { host: '127.0.0.1:3103', origin: 'https://outside.example' },
+      payload: {},
+    });
+    assert.equal(remoteOrigin.statusCode, 403);
   }
   await app.close();
 });
