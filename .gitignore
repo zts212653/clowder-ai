@@ -25,6 +25,9 @@ build/
 # Isolated browser outputs are rebuildable; worktree:finish preserves them in quarantine.
 /packages/web/.next-test-*/
 /packages/web/tsconfig.next-test-*.json
+# Atomic Web build staging/rollback directories (never committed).
+/packages/web/.next-build-staging/
+/packages/web/.next-prev/
 
 # PWA generated service worker files
 packages/web/public/sw.js
