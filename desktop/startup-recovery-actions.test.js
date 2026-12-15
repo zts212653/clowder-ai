@@ -340,18 +340,29 @@ test('a generic retry flag keeps the pre-existing restart path distinct from typ
   });
   const error = Object.assign(new Error('Redis failed'), { failedService: 'redis' });
   assert.equal(await recovery.showFailure('Redis failed', error, true, true), 'relaunch');
-  assert.deepEqual(prompts[0].buttons, ['重新启动', '导出脱敏诊断 ZIP', '打开日志目录', '退出']);
+  assert.deepEqual(prompts[0].buttons, [
+    '重新启动',
+    '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）',
+    '导出脱敏诊断 ZIP',
+    '打开日志目录',
+    '退出',
+  ]);
   assert.equal(prompts[0].defaultId, 0);
-  assert.equal(prompts[0].cancelId, 3);
+  assert.equal(prompts[0].cancelId, 4);
   assert.match(prompts[0].detail, /启动诊断：Redis failed/);
   assert.deepEqual(events, ['relaunch', 'exit']);
 
   prompts.length = 0;
   events.length = 0;
   await recovery.showFailure('Redis failed', error, true, false);
-  assert.deepEqual(prompts[0].buttons, ['导出脱敏诊断 ZIP', '打开日志目录', '退出']);
-  assert.equal(prompts[0].defaultId, 0);
-  assert.equal(prompts[0].cancelId, 2);
+  assert.deepEqual(prompts[0].buttons, [
+    '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）',
+    '导出脱敏诊断 ZIP',
+    '打开日志目录',
+    '退出',
+  ]);
+  assert.equal(prompts[0].defaultId, 1, 'with no retry the diagnostic export stays the default, not the new epoch');
+  assert.equal(prompts[0].cancelId, 3);
   assert.deepEqual(events, []);
 });
 
@@ -422,6 +433,7 @@ test('coordinated restart waits for confirmed owned-process exit and never relau
 });
 
 const SAFE_MODE_LABEL = '以安全模式启动（仅本次，保留数据）';
+const FRESH_EPOCH_LABEL = '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）';
 
 test('API startup failure offers a one-launch safe-mode relaunch that writes only the consent marker', async () => {
   for (const readiness of [
@@ -455,6 +467,7 @@ test('API startup failure offers a one-launch safe-mode relaunch that writes onl
       assert.deepEqual(supplied.buttons, [
         '重新启动桌面版',
         SAFE_MODE_LABEL,
+        FRESH_EPOCH_LABEL,
         '导出脱敏诊断 ZIP',
         '打开日志目录',
         '退出',
@@ -497,9 +510,9 @@ test('API identity from failedService or an explicit API code still offers safe 
       });
       assert.equal(outcome, 'relaunch');
       assert.deepEqual(events, ['relaunch', 'exit:0']);
-      assert.deepEqual(supplied.buttons, [SAFE_MODE_LABEL, '打开日志目录', '退出']);
-      assert.equal(supplied.defaultId, 0, 'safe mode is the only recovery action on offer');
-      assert.equal(supplied.cancelId, 2);
+      assert.deepEqual(supplied.buttons, [SAFE_MODE_LABEL, FRESH_EPOCH_LABEL, '打开日志目录', '退出']);
+      assert.equal(supplied.defaultId, supplied.buttons.length - 1, 'recovery choices are never the default');
+      assert.equal(supplied.cancelId, 3);
       assert.equal(fsSync.existsSync(safeModeConsentPath(root)), true);
       assert.equal(consumeSafeModeConsent(root), true);
     } finally {
@@ -532,8 +545,15 @@ test('safe mode already active never offers the safe-mode button again', async (
       startupReadiness: { service: 'api', state: 'timed-out', port: 38852, waitMs: 120_000 },
     });
     assert.equal(await recovery.showFailure('API did not start', error, true), 'quit');
-    assert.deepEqual(supplied.buttons, ['重新启动桌面版', '导出脱敏诊断 ZIP', '打开日志目录', '退出']);
+    assert.deepEqual(supplied.buttons, [
+      '重新启动桌面版',
+      FRESH_EPOCH_LABEL,
+      '导出脱敏诊断 ZIP',
+      '打开日志目录',
+      '退出',
+    ]);
     assert.equal(supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.equal(supplied.buttons.includes(FRESH_EPOCH_LABEL), true);
     assert.doesNotMatch(supplied.detail, /安全模式仅本次生效/);
     assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
     assert.deepEqual(events, []);
@@ -578,6 +598,7 @@ test('port conflicts and non-API failures never offer safe mode', async () => {
     );
     assert.deepEqual(conflict.supplied.buttons, ['已关闭占用方，重启桌面版', '打开日志目录', '退出桌面版，保留原服务']);
     assert.equal(conflict.supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.equal(conflict.supplied.buttons.includes(FRESH_EPOCH_LABEL), false);
     assert.doesNotMatch(conflict.supplied.detail, /安全模式仅本次生效/);
     assert.equal(conflict.outcome, 'quit');
     assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
@@ -586,7 +607,12 @@ test('port conflicts and non-API failures never offer safe mode', async () => {
       Object.assign(new Error('Redis failed'), { failedService: 'redis', recovery: { allowMemoryOnce: true } }),
     );
     assert.equal(redis.supplied.buttons.includes(SAFE_MODE_LABEL), false);
-    assert.deepEqual(redis.supplied.buttons, ['仅本次使用内存存储并重启', '打开日志目录', '退出']);
+    assert.deepEqual(redis.supplied.buttons, [
+      '仅本次使用内存存储并重启',
+      FRESH_EPOCH_LABEL,
+      '打开日志目录',
+      '退出',
+    ]);
 
     const web = await show(
       Object.assign(new Error('Web failed'), {
@@ -595,7 +621,7 @@ test('port conflicts and non-API failures never offer safe mode', async () => {
       }),
     );
     assert.equal(web.supplied.buttons.includes(SAFE_MODE_LABEL), false);
-    assert.deepEqual(web.supplied.buttons, ['重新启动桌面版', '打开日志目录', '退出']);
+    assert.deepEqual(web.supplied.buttons, ['重新启动桌面版', FRESH_EPOCH_LABEL, '打开日志目录', '退出']);
     assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
@@ -626,6 +652,7 @@ test('a safe-mode failure without a usable relaunch target does not offer the bu
     assert.equal(outcome, 'quit');
     assert.deepEqual(supplied.buttons, ['重新启动桌面版', '打开日志目录', '退出']);
     assert.equal(supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.equal(supplied.buttons.includes(FRESH_EPOCH_LABEL), false);
     assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
   } finally {
     await fs.rm(root, { recursive: true, force: true });

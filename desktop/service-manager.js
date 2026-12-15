@@ -39,6 +39,7 @@ const {
   consentPath,
 } = require('./memory-fallback-consent');
 const { consumeSafeModeRequest } = require('./safe-mode-consent');
+const { resolveActiveEpochRoot, buildStorageEpochEnv } = require('./storage-epoch');
 
 const POLL_INTERVAL_MS = 500;
 const MAX_WAIT_MS = 120_000;
@@ -318,9 +319,22 @@ class ServiceManager {
         conflicts,
       );
     }
+    // ---- Active storage epoch ----
+    // Resolve the epoch before any data layout, Redis probe or API env is touched:
+    // a pending "start fresh" request and CAT_CAFE_TARGET_STORAGE_EPOCH are consumed
+    // here exactly once per launch. Old roots are never renamed: a fresh slot lives
+    // in <userDataDir>/epochs/v<N> with the same child layout as the old root, and
+    // the old root is only registered as a read-only legacy source.
+    const userDataDir = this._getUserDataDir();
+    this.storageEpoch = null;
+    this.activeStorageRoot = null;
+    const storageEpoch = this._resolveActiveStorageEpoch(userDataDir);
+    const activeRoot = storageEpoch.activeRoot;
+    this.storageEpoch = storageEpoch;
+    this.activeStorageRoot = activeRoot;
     const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
     if ((instanceRoot || dataRoot || rejectExistingRedis) && (await this._isPortOpen(this.redisPort)))
-      await this._checkRedisListener(this.redisPort, path.join(this._getUserDataDir(), 'data', 'redis'));
+      await this._checkRedisListener(this.redisPort, path.join(activeRoot, 'data', 'redis'));
 
     // ---- Pre-flight checks ----
     const nodeExe = resolveNode(this.root);
@@ -344,9 +358,11 @@ class ServiceManager {
     log(`API node_modules exists: ${apiNmDir}`);
 
     // ---- User data directory (writable, outside Program Files) ----
-    const userDataDir = this._getUserDataDir();
-    this._ensureUserDataDir(userDataDir);
     log(`User data dir: ${userDataDir}`);
+    if (activeRoot !== userDataDir) log(`Active storage epoch v${storageEpoch.activeEpoch}: ${activeRoot}`);
+    // Layout, workspace marker and project mirrors belong to the active epoch root only;
+    // a sealed legacy root must not be written to (even by mirror recovery).
+    this._ensureUserDataDir(activeRoot, userDataDir);
     this._consumeMemoryConsent(userDataDir);
     this.timeline.mark('preflight-complete');
     this.startupAbort.signal.throwIfAborted();
@@ -358,13 +374,13 @@ class ServiceManager {
     // first traversal still returns ENOENT. Do not spawn API/Web in that
     // window: the API reads bundled docs and skills during bootstrap and would
     // otherwise bind its port, then exit later with an opaque startup failure.
-    await this._waitForProjectMirrors(userDataDir, undefined, nodeExe);
+    await this._waitForProjectMirrors(activeRoot, undefined, nodeExe);
 
     // ---- Redis ----
     this.onStartupStage?.('storage');
     this.onStatus('Starting Redis...');
     await this._runStartupService('Redis', 'redis-ready', async () => {
-      await this._startRedis(userDataDir);
+      await this._startRedis(activeRoot);
       if (resolveDesktopRuntime().instanceRoot && this.memoryMode)
         throw new Error('Isolated desktop requires its own persistent Redis');
     });
@@ -379,9 +395,7 @@ class ServiceManager {
     await prepareStartupServices({
       controller: this.startupAbort,
       api: (signal) =>
-        this._runStartupService('API', 'api-port-ready', () =>
-          this._startApiWithFallback(nodeExe, userDataDir, signal),
-        ),
+        this._runStartupService('API', 'api-port-ready', () => this._startApiWithFallback(nodeExe, activeRoot, signal)),
       web: (signal) =>
         this._runStartupService('Web', 'web-http-ready', async () => {
           this._startNextJs();
@@ -431,9 +445,9 @@ class ServiceManager {
     return id;
   }
 
-  async _startApiWithFallback(nodeExe, userDataDir, signal) {
+  async _startApiWithFallback(nodeExe, dataRoot, signal) {
     try {
-      await this._startApi(nodeExe, userDataDir, signal);
+      await this._startApi(nodeExe, dataRoot, signal);
     } catch (err) {
       signal.throwIfAborted();
       if (err.code === 'DESKTOP_PORT_CONFLICT') throw err;
@@ -454,7 +468,7 @@ class ServiceManager {
         log('Retrying API with MEMORY_STORE=1');
         this._useMemoryStore('api_failed');
         try {
-          await this._startApi(nodeExe, userDataDir, signal);
+          await this._startApi(nodeExe, dataRoot, signal);
         } catch (err2) {
           log(`API retry also failed: ${err2.message}`);
           throw err2;
@@ -469,14 +483,14 @@ class ServiceManager {
     return resolveUserDataDir();
   }
 
-  _ensureUserDataDir(baseDir) {
+  _ensureUserDataDir(baseDir, userDataDir = baseDir) {
     const dirs = [
       baseDir,
       ...(resolveDesktopRuntime().instanceRoot
         ? [
-            path.join(baseDir, 'home', 'AppData', 'Local'),
-            path.join(baseDir, 'home', 'AppData', 'Roaming'),
-            path.join(baseDir, 'temp'),
+            path.join(userDataDir, 'home', 'AppData', 'Local'),
+            path.join(userDataDir, 'home', 'AppData', 'Roaming'),
+            path.join(userDataDir, 'temp'),
           ]
         : []),
       path.join(baseDir, 'data', 'transcripts'),
@@ -564,6 +578,56 @@ class ServiceManager {
     });
   }
 
+  _resolveActiveStorageEpoch(userDataDir) {
+    return resolveActiveEpochRoot(userDataDir, {
+      env: process.env,
+      log: (message) => log(message),
+    });
+  }
+
+  /**
+   * Epoch context for the API env. `startAll` caches the resolved state, so the
+   * normal `_buildApiEnv(activeRoot)` path uses exactly what was activated. Direct
+   * callers (tests/diagnostics) only read the pointer: they never consume a pending
+   * fresh request or apply CAT_CAFE_TARGET_STORAGE_EPOCH.
+   */
+  _storageEpochForEnv(dataRoot, userDataDir = dataRoot) {
+    const resolvedDataRoot = path.resolve(dataRoot);
+    const cached = this.storageEpoch;
+    if (cached && path.resolve(cached.activeRoot) === resolvedDataRoot) return cached;
+    const ownerCandidate = path.resolve(userDataDir);
+    const candidates = [ownerCandidate];
+    // An epoch slot always lives at <userDataDir>/epochs/v<N>; recover the pointer
+    // owner when the caller only passes the active root.
+    if (path.basename(path.dirname(resolvedDataRoot)) === 'epochs') {
+      const owner = path.dirname(path.dirname(resolvedDataRoot));
+      if (!candidates.includes(owner)) candidates.unshift(owner);
+    }
+    let resolved = null;
+    for (const candidate of candidates) {
+      try {
+        const state = resolveActiveEpochRoot(candidate, { env: process.env, readOnly: true });
+        resolved = state;
+        if (path.resolve(state.activeRoot) === resolvedDataRoot) return state;
+      } catch (error) {
+        log(`Warning: failed to read storage-epoch pointer in ${candidate}: ${error.message}`);
+      }
+    }
+    // Caller selected a working root that is not the pointer's active slot (for
+    // example a direct `_buildApiEnv(legacyRoot)`): describe it as a genesis space
+    // instead of advertising the pointer's epoch for a different directory.
+    return {
+      userDataDir: ownerCandidate,
+      pointerFile: resolved?.pointerFile ?? path.join(ownerCandidate, 'storage-epoch.json'),
+      activeEpoch: 1,
+      activeRelativeRoot: '.',
+      activeRoot: resolvedDataRoot,
+      pointer: null,
+      legacySources: [],
+      warnings: resolved?.warnings ?? [],
+    };
+  }
+
   _getOrCreateTelemetrySalt(userDataDir) {
     const saltFile = path.join(userDataDir, 'telemetry-salt.txt');
     try {
@@ -580,7 +644,7 @@ class ServiceManager {
     return salt;
   }
 
-  async _startApi(nodeExe, userDataDir, signal = this.startupAbort?.signal) {
+  async _startApi(nodeExe, dataRoot, signal = this.startupAbort?.signal) {
     const desktopEntry = path.join(this.root, 'packages', 'api', 'dist', 'index.desktop.js');
     const apiEntry = fs.existsSync(desktopEntry)
       ? desktopEntry
@@ -590,7 +654,7 @@ class ServiceManager {
     // API's cat-config-loader derives projectRoot=dirname(templatePath) from
     // the install location and tries to bootstrap .cat-cafe/cat-catalog.json
     // inside Program Files → EPERM → fallback to placeholder model names.
-    const userProjectDir = path.join(userDataDir, 'project');
+    const userProjectDir = path.join(dataRoot, 'project');
     const templateDst = path.join(userProjectDir, 'cat-template.json');
     try {
       initializeDesktopTemplate(this.root, userProjectDir);
@@ -600,7 +664,7 @@ class ServiceManager {
       log(`Warning: failed to mirror cat-template.json: ${err.message}`);
     }
 
-    const envOverrides = this._buildApiEnv(userDataDir);
+    const envOverrides = this._buildApiEnv(dataRoot);
     this._ensureWorkspaceRoot(envOverrides.CAT_CAFE_WORKSPACE_ROOT);
     if (fs.existsSync(templateDst)) {
       envOverrides.CAT_TEMPLATE_PATH = templateDst;
@@ -626,10 +690,11 @@ class ServiceManager {
     await this._waitForHttpReady(this.apiPort, 'API', signal);
   }
 
-  _buildApiEnv(userDataDir) {
-    const salt = this._getOrCreateTelemetrySalt(userDataDir);
-    const { instanceRoot, dataRoot } = resolveDesktopRuntime();
-    const workspaceRoot = this._resolveWorkspaceRoot(userDataDir, instanceRoot, dataRoot);
+  _buildApiEnv(dataRoot, userDataDir = dataRoot) {
+    const salt = this._getOrCreateTelemetrySalt(dataRoot);
+    const { instanceRoot, dataRoot: runtimeDataRoot } = resolveDesktopRuntime();
+    const storageEpoch = this._storageEpochForEnv(dataRoot, userDataDir);
+    const workspaceRoot = this._resolveWorkspaceRoot(dataRoot, instanceRoot, runtimeDataRoot);
     return {
       ...(this.safeMode ? { CAT_CAFE_SAFE_MODE: '1' } : {}),
       // Binary lookup and runtime-path redirection are one API contract.
@@ -640,27 +705,32 @@ class ServiceManager {
       // The API state root is independent of the (possibly external) default
       // workspace. Passing it explicitly keeps route registration alive when a
       // clean install cannot map the runtime path to an external target.
-      CAT_CAFE_STATE_ROOT: path.join(userDataDir, 'project'),
+      CAT_CAFE_STATE_ROOT: path.join(dataRoot, 'project'),
+      // Epoch identity and read-only legacy roots for the migration routes.
+      ...buildStorageEpochEnv(storageEpoch),
+      // API-owned migration state (dismissals, import counters, ledger) always
+      // lives inside the active slot's data dir, in both normal and isolated modes.
+      CAT_CAFE_LEGACY_MIGRATION_STATE_DIR: path.join(dataRoot, 'data'),
       ...(instanceRoot
         ? {
-            CAT_CAFE_CONFIG_ROOT: path.join(userDataDir, 'project'),
+            CAT_CAFE_CONFIG_ROOT: path.join(dataRoot, 'project'),
             CAT_CAFE_WORKSPACE_ROOT: workspaceRoot,
-            CAT_CAFE_GLOBAL_CONFIG_ROOT: path.join(userDataDir, 'global'),
-            CAT_CAFE_DATA_DIR: path.join(userDataDir, 'data'),
+            CAT_CAFE_GLOBAL_CONFIG_ROOT: path.join(dataRoot, 'global'),
+            CAT_CAFE_DATA_DIR: path.join(dataRoot, 'data'),
             PREVIEW_GATEWAY_PORT: '0',
             CAT_CAFE_SKIP_HOMEDIR_MIGRATION: '1',
-            CAT_CAFE_SESSION_COOKIE_NAME: `cat_cafe_desktop_${crypto.createHash('sha256').update(userDataDir).digest('hex').slice(0, 12)}`,
+            CAT_CAFE_SESSION_COOKIE_NAME: `cat_cafe_desktop_${crypto.createHash('sha256').update(dataRoot).digest('hex').slice(0, 12)}`,
           }
         : {}),
       TELEMETRY_HMAC_SALT: salt,
-      EVIDENCE_DB: path.join(userDataDir, 'evidence.sqlite'),
-      TRANSCRIPT_DATA_DIR: path.join(userDataDir, 'data', 'transcripts'),
-      LOG_DIR: path.join(userDataDir, 'data', 'logs', 'api'),
-      UPLOAD_DIR: path.join(userDataDir, 'uploads'),
-      CONNECTOR_MEDIA_DIR: path.join(userDataDir, 'data', 'connector-media'),
-      TTS_CACHE_DIR: path.join(userDataDir, 'data', 'tts-cache'),
-      AUDIT_LOG_DIR: path.join(userDataDir, 'data', 'audit-logs'),
-      CLI_RAW_ARCHIVE_DIR: path.join(userDataDir, 'data', 'cli-raw-archive'),
+      EVIDENCE_DB: path.join(dataRoot, 'evidence.sqlite'),
+      TRANSCRIPT_DATA_DIR: path.join(dataRoot, 'data', 'transcripts'),
+      LOG_DIR: path.join(dataRoot, 'data', 'logs', 'api'),
+      UPLOAD_DIR: path.join(dataRoot, 'uploads'),
+      CONNECTOR_MEDIA_DIR: path.join(dataRoot, 'data', 'connector-media'),
+      TTS_CACHE_DIR: path.join(dataRoot, 'data', 'tts-cache'),
+      AUDIT_LOG_DIR: path.join(dataRoot, 'data', 'audit-logs'),
+      CLI_RAW_ARCHIVE_DIR: path.join(dataRoot, 'data', 'cli-raw-archive'),
       ...(this.pluginNetworkBinding
         ? {
             CAT_CAFE_PLUGIN_NETWORK_BRIDGE_URL: this.pluginNetworkBinding.endpoint,
@@ -795,6 +865,9 @@ class ServiceManager {
   }
 
   async _startRedis(userDataDir) {
+    // The owned Redis stop evidence follows whatever root this launch actually starts
+    // Redis with, including direct callers that bypass _startAll.
+    this.activeStorageRoot = userDataDir;
     // Windows:   .cat-cafe/redis/windows/redis-server.exe
     // macOS:     .cat-cafe/redis/darwin-{arm64|x64}/redis-server
     // Platform+arch segment matches what build-mac.sh / Inno Setup place on disk.
@@ -951,7 +1024,7 @@ class ServiceManager {
    */
   _ownedRedisStopContext() {
     return {
-      expectedDataDir: path.join(this._getUserDataDir(), 'data', 'redis'),
+      expectedDataDir: path.join(this.activeStorageRoot || this._getUserDataDir(), 'data', 'redis'),
       childExecutable: path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe'),
     };
   }

@@ -98,6 +98,7 @@
       "startup-appearance.js",
       "startup-error-diagnostics.js",
       "startup-state.js",
+      "storage-epoch.js",
       "startup-diagnostic-archive.js",
       "startup-port-recovery.js",
       "redis-listener-ownership.js",

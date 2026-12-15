@@ -2,7 +2,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { requestMemoryFallbackOnce } = require('./memory-fallback-consent');
 const { requestSafeModeOnce } = require('./safe-mode-consent');
+const { requestFreshEpochOnce } = require('./storage-epoch');
 const uploadHint = '反馈时只需上传这一个 ZIP，无需另外发送日志或截图。';
+const freshEpochLabel = '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）';
 
 function resolveSafeModeOption(value) {
   if (typeof value === 'function') {
@@ -110,6 +112,20 @@ async function showStartupFailure({
   );
   const readiness = error?.startupReadiness && httpReadinessCopy(error.startupReadiness);
   const canRetry = Boolean(canRestart && app && (readiness || allowRetry));
+  // Escape hatch for a non-port failure: keep every old byte untouched and switch
+  // the next launch to a fresh epoch slot. Port conflicts are excluded (they belong
+  // to the port-recovery flow) and the choice is never offered when a relaunch is
+  // not safe (canRestart === false).
+  const canStartFreshEpoch = Boolean(
+    canRestart &&
+      app &&
+      typeof app.relaunch === 'function' &&
+      typeof app.exit === 'function' &&
+      userDataRoot &&
+      !portConflict &&
+      error?.code !== 'DESKTOP_PORT_CONFLICT' &&
+      !error?.conflictingPorts?.length,
+  );
   // Put recovery/export first: opening the log folder is a diagnostic fallback,
   // not the ordinary user's default or Enter target. Quit stays the cancel
   // action so Esc and window close keep their existing meaning.
@@ -122,6 +138,7 @@ async function showStartupFailure({
   let memoryChoice = -1;
   let retryChoice = -1;
   let safeModeChoice = -1;
+  let freshEpochChoice = -1;
   let closedChoice = -1;
   if (portConflict) {
     if (canRestart && error?.conflictingPorts?.length && recoverPorts) {
@@ -135,13 +152,15 @@ async function showStartupFailure({
   if (canOfferSafeMode) {
     safeModeChoice = addAction('以安全模式启动（仅本次，保留数据）', 'safe-mode');
   }
+  if (canStartFreshEpoch) freshEpochChoice = addAction(freshEpochLabel, 'fresh-epoch');
   const exportIndex = exportDiagnostics ? addAction('导出脱敏诊断 ZIP', 'export') : -1;
   if (portConflict && canRestart) closedChoice = addAction('已关闭占用方，重启桌面版', 'closed');
   const logIndex = addAction('打开日志目录', 'logs');
   const quitIndex = addAction(portConflict ? '退出桌面版，保留原服务' : '退出', 'quit');
   const buttons = actions.map(({ label }) => label);
+  // Safe mode and fresh-epoch are explicit recovery choices, never the default.
   const defaultId =
-    [portChoice, memoryChoice, retryChoice, safeModeChoice, exportIndex].find((index) => index !== -1) ?? quitIndex;
+    [portChoice, memoryChoice, retryChoice, exportIndex].find((index) => index !== -1) ?? quitIndex;
   const detail = [
     readiness?.detail || '桌面版未能完成启动。请查看下方信息或导出诊断。',
     ...(summary ? [summary] : []),
@@ -158,6 +177,11 @@ async function showStartupFailure({
     `日志目录：${resolvedLogDir}`,
     ...(canUseMemory ? ['临时内存存储只对本次启动生效：重启后历史与队列不会保留。'] : []),
     ...(canOfferSafeMode ? ['安全模式仅本次生效：不改动、不删除历史数据，并跳过插件与启动恢复。'] : []),
+    ...(freshEpochChoice !== -1
+      ? [
+          '选择“保留旧数据，以全新数据空间启动”不会删除或改名任何旧文件：应用会改用全新的数据目录启动，旧数据仍保留在原处，之后可由 AI 助手协助迁移。',
+        ]
+      : []),
   ].join('\n\n');
   const options = {
     type: 'error',
@@ -201,6 +225,25 @@ async function showStartupFailure({
   }
   if (safeModeChoice !== -1 && result.response === safeModeChoice) {
     requestSafeModeOnce(userDataRoot);
+    app.relaunch();
+    app.exit(0);
+    return 'relaunch';
+  }
+  if (freshEpochChoice !== -1 && result.response === freshEpochChoice) {
+    try {
+      // One-shot marker only: the next launch creates epochs/v<N+1> and seals the
+      // old root as a read-only legacy source. Nothing is moved or deleted here.
+      requestFreshEpochOnce(userDataRoot);
+    } catch (writeError) {
+      await dialog.showMessageBox({
+        type: 'warning',
+        title: 'Clowder AI · 启动失败',
+        message: '无法创建全新数据空间',
+        detail: `未能写入全新数据空间的启动标记，旧数据未做任何改动。请检查数据目录权限后重试：${writeError.message}`,
+        buttons: ['确定'],
+      });
+      return 'quit';
+    }
     app.relaunch();
     app.exit(0);
     return 'relaunch';

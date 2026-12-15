@@ -6,6 +6,9 @@ const os = require('node:os');
 const { createStartupReporter, showStartupFailure } = require('./startup-state');
 const { createStartupFailureHandler } = require('./startup-failure-handler');
 const { consentPath, consumeMemoryFallbackConsent } = require('./memory-fallback-consent');
+const { freshRequestPath, pointerPath, resolveActiveEpochRoot } = require('./storage-epoch');
+
+const freshEpochLabel = '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）';
 
 test('a supervisor can read terminal failure before any UI action, without stale process identity', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-state-'));
@@ -171,11 +174,17 @@ test('the startup prompt offers one-launch memory storage only for a recoverable
         recovery: { allowMemoryOnce: true },
       }),
     });
-    assert.equal(supplied.buttons.length, 3);
-    assert.match(supplied.buttons[0], /仅本次使用内存存储/);
+    assert.deepEqual(supplied.buttons, ['仅本次使用内存存储并重启', freshEpochLabel, '打开日志目录', '退出']);
+    assert.equal(supplied.defaultId, 0, 'the memory choice stays the default recovery action');
+    assert.equal(supplied.cancelId, 3, 'quit stays the cancel action');
     assert.deepEqual(events, ['relaunch', 'exit:0']);
     assert.equal(outcome, 'relaunch');
     assert.equal(fs.existsSync(consentPath(root)), true, 'the chosen degraded launch is recorded for the relaunch');
+    assert.equal(
+      fs.existsSync(freshRequestPath(root)),
+      false,
+      'the fresh-epoch marker is not set by the memory choice',
+    );
     assert.equal(consumeMemoryFallbackConsent(root), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -215,7 +224,7 @@ test('an unrecoverable startup failure keeps the plain dialog and never consents
       dialog: {
         showMessageBox: async (options) => {
           supplied = options;
-          return { response: 1 };
+          return { response: options.cancelId };
         },
       },
       shell: { openPath: async () => {} },
@@ -223,8 +232,12 @@ test('an unrecoverable startup failure keeps the plain dialog and never consents
       userDataRoot: root,
       error: new Error('API exited'),
     });
-    assert.equal(supplied.buttons.length, 2);
+    assert.deepEqual(supplied.buttons, [freshEpochLabel, '打开日志目录', '退出']);
+    assert.equal(supplied.defaultId, supplied.cancelId, 'without recovery or export the safe default is quit');
+    assert.equal(supplied.cancelId, 2);
     assert.equal(fs.existsSync(consentPath(root)), false);
+    assert.equal(fs.existsSync(freshRequestPath(root)), false);
+    assert.equal(fs.existsSync(pointerPath(root)), false);
     assert.equal(outcome, 'quit');
     assert.deepEqual(events, []);
   } finally {
@@ -242,7 +255,7 @@ test('a Redis failure that cannot degrade (isolated) is not offered the memory c
       dialog: {
         showMessageBox: async (options) => {
           supplied = options;
-          return { response: 1 };
+          return { response: options.cancelId };
         },
       },
       shell: { openPath: async () => {} },
@@ -253,13 +266,175 @@ test('a Redis failure that cannot degrade (isolated) is not offered the memory c
         recovery: { allowMemoryOnce: false },
       }),
     });
-    assert.equal(supplied.buttons.length, 2, 'the isolated instance can never honor the memory choice');
+    assert.deepEqual(supplied.buttons, [freshEpochLabel, '打开日志目录', '退出']);
+    assert.equal(
+      supplied.buttons.some((label) => label.includes('内存')),
+      false,
+      'the isolated instance can never honor the memory choice',
+    );
     assert.doesNotMatch(supplied.detail, /临时内存存储/);
+    assert.match(supplied.detail, /不会删除或改名任何旧文件/);
     assert.equal(fs.existsSync(consentPath(root)), false);
+    assert.equal(fs.existsSync(freshRequestPath(root)), false);
     assert.equal(outcome, 'quit');
     assert.deepEqual(events, []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a generic startup failure can request a fresh epoch while leaving the old root in place', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-fresh-epoch-'));
+  const legacyFile = path.join(root, 'data', 'redis', 'appendonly.aof');
+  fs.mkdirSync(path.dirname(legacyFile), { recursive: true });
+  fs.writeFileSync(legacyFile, 'legacy-aof');
+  const events = [];
+  let supplied;
+  try {
+    const outcome = await showStartupFailure({
+      app: { relaunch: () => events.push('relaunch'), exit: (code) => events.push(`exit:${code}`) },
+      dialog: {
+        showMessageBox: async (options) => {
+          supplied = options;
+          return { response: options.buttons.indexOf(freshEpochLabel) };
+        },
+      },
+      shell: { openPath: async () => {} },
+      message: 'API exited',
+      userDataRoot: root,
+      error: new Error('API exited'),
+    });
+    assert.equal(outcome, 'relaunch');
+    assert.deepEqual(events, ['relaunch', 'exit:0']);
+    assert.deepEqual(supplied.buttons, [freshEpochLabel, '打开日志目录', '退出']);
+    assert.match(supplied.detail, /不会删除或改名任何旧文件/);
+    const request = JSON.parse(fs.readFileSync(freshRequestPath(root), 'utf8'));
+    assert.equal(request.scope, 'single-launch');
+    assert.equal(request.baseEpoch, 1);
+    assert.equal(fs.existsSync(pointerPath(root)), false, 'the dialog only writes the one-shot marker');
+    assert.equal(fs.existsSync(path.join(root, 'epochs')), false, 'no directory is moved before relaunch');
+    assert.equal(fs.readFileSync(legacyFile, 'utf8'), 'legacy-aof');
+
+    // The relaunched startup consumes the request: the old root stays as a read-only
+    // legacy source while the new slot becomes active.
+    const next = resolveActiveEpochRoot(root, { env: {} });
+    assert.equal(next.activeEpoch, 2);
+    assert.equal(next.activeRoot, path.join(root, 'epochs', 'v2'));
+    assert.equal(next.legacySources[0].root, root);
+    assert.equal(fs.readFileSync(legacyFile, 'utf8'), 'legacy-aof');
+    assert.equal(fs.existsSync(freshRequestPath(root)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the fresh-epoch escape hatch is hidden for port conflicts and when relaunch is unsafe', async () => {
+  for (const scenario of [
+    {
+      name: 'port conflict',
+      error: Object.assign(new Error('occupied'), {
+        code: 'DESKTOP_PORT_CONFLICT',
+        conflictingPorts: ['apiPort'],
+      }),
+      canRestart: true,
+      withApp: true,
+      withRoot: true,
+    },
+    {
+      name: 'conflictingPorts without code',
+      error: Object.assign(new Error('occupied'), { conflictingPorts: ['apiPort'] }),
+      canRestart: true,
+      withApp: true,
+      withRoot: true,
+    },
+    {
+      name: 'canRestart=false',
+      error: Object.assign(new Error('redis failed'), { failedService: 'redis' }),
+      canRestart: false,
+      withApp: true,
+      withRoot: true,
+    },
+    {
+      name: 'no app',
+      error: new Error('redis failed'),
+      canRestart: true,
+      withApp: false,
+      withRoot: true,
+    },
+    {
+      name: 'no userDataRoot',
+      error: new Error('redis failed'),
+      canRestart: true,
+      withApp: true,
+      withRoot: false,
+    },
+  ]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-fresh-hidden-'));
+    let supplied;
+    try {
+      const events = [];
+      await showStartupFailure({
+        ...(scenario.withApp
+          ? { app: { relaunch: () => events.push('relaunch'), exit: () => events.push('exit') } }
+          : {}),
+        dialog: {
+          showMessageBox: async (options) => {
+            supplied = options;
+            return { response: options.cancelId };
+          },
+        },
+        shell: { openPath: async () => {} },
+        logDir: 'private/logs',
+        message: scenario.error.message,
+        ...(scenario.withRoot ? { userDataRoot: root } : {}),
+        error: scenario.error,
+        canRestart: scenario.canRestart,
+      });
+      assert.equal(
+        supplied.buttons.some((label) => label.includes('保留旧数据')),
+        false,
+        `${scenario.name} must not offer the fresh-epoch escape hatch`,
+      );
+      assert.equal(
+        supplied.buttons.some((label) => label.includes('全新数据空间')),
+        false,
+      );
+      assert.equal(fs.existsSync(freshRequestPath(root)), false, `${scenario.name} must not write a request marker`);
+      assert.deepEqual(events, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('a failed fresh-epoch marker write warns and quits without relaunching', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-fresh-write-fail-'));
+  const notADirectory = path.join(base, 'not-a-directory');
+  fs.writeFileSync(notADirectory, 'file');
+  const prompts = [];
+  const events = [];
+  try {
+    const outcome = await showStartupFailure({
+      app: { relaunch: () => events.push('relaunch'), exit: () => events.push('exit') },
+      dialog: {
+        showMessageBox: async (options) => {
+          prompts.push(options);
+          if (prompts.length === 1) return { response: options.buttons.indexOf(freshEpochLabel) };
+          return { response: 0 };
+        },
+      },
+      shell: { openPath: async () => {} },
+      message: 'API exited',
+      userDataRoot: notADirectory,
+      error: new Error('API exited'),
+    });
+    assert.equal(outcome, 'quit');
+    assert.deepEqual(events, [], 'a failed marker write must not relaunch into the same failure');
+    assert.equal(prompts.length, 2);
+    assert.equal(prompts[1].message, '无法创建全新数据空间');
+    assert.match(prompts[1].detail, /旧数据未做任何改动/);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });
 
