@@ -371,7 +371,8 @@
     },
     "ms": "{0} ms",
     "governDisabled": {
-      "true": "先勾选要安装的项"
+      "true": "先勾选要安装的项",
+      "skills": "勾选项目 Skills 时，请填写至少一个 Skill ID 并选择至少一个客户端"
     },
     "evoName": {
       "false": "能力进化"

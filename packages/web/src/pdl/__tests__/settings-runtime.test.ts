@@ -3286,17 +3286,18 @@ it('projects E/F capability health, mounts, drift and managed MCP access from ow
     expect(w.eval('VM.skills()')).toMatchObject({
       global: true,
       total: 1,
-      totalProjects: 1,
+      // Merges knownProjectPaths (/workspace/fixture) with the active thread's external project (/project)
+      totalProjects: 2,
       batchEnabled: true,
       readState: '',
       summary: { allMounted: false, registrationConsistent: true },
-      sync: { projectCount: 1 },
+      sync: { projectCount: 2 },
       items: [
         {
           category: 'Development',
           mountCount: 0,
           mountTotal: 1,
-          projectSync: { same: 0, total: 1 },
+          projectSync: { same: 0, total: 2 },
           mounts: [
             { name: 'codex', on: true, broken: true },
             { name: 'custom', on: false },

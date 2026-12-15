@@ -45,7 +45,11 @@ import { allowsImplicitCapabilityWrites } from '../config/capabilities/startup-c
 import { GovernanceRegistry } from '../config/governance/governance-registry.js';
 import { validateSkillName } from '../config/governance/skill-sync.js';
 import { readMountRules } from '../config/mount/mount-rules-store.js';
-import { listSubdirs, scanProjectSkillSources } from '../domains/capabilities/capability-board-parts.js';
+import {
+  buildCatFamilies,
+  listSubdirs,
+  scanProjectSkillSources,
+} from '../domains/capabilities/capability-board-parts.js';
 import { readCapabilitySnapshot } from '../domains/capabilities/capability-read-service.js';
 import { syncMcpAll } from '../mcp/mcp-sync-all.js';
 import { syncAll } from '../skills/skill-sync-all.js';
@@ -238,8 +242,9 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
     }
 
     // Multi-project: accept ?projectPath=... to manage capabilities for any project
-    const query = request.query as { projectPath?: string; probe?: string | boolean };
+    const query = request.query as { projectPath?: string; probe?: string | boolean; readOnly?: string | boolean };
     const probeEnabled = query.probe === true || query.probe === 'true' || query.probe === '1';
+    const readOnly = query.readOnly === true || query.readOnly === 'true' || query.readOnly === '1';
     // F062: Launch fields (command/args/url) can also contain inline secrets
     // (e.g. --api-key=xxx, ?token=xxx). Gate both launch fields and env/headers
     // behind owner identity — non-owner sessions see only transport/resolver/envKeys.
@@ -255,9 +260,9 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
       projectRoot = validated;
     }
     const mainRoot = getProjectRoot();
-    // Previews read the canonical snapshot; implicit bootstrap, healing, discovery,
-    // skill pruning and CLI regeneration have the same authority as startup.
-    if (allowsImplicitCapabilityWrites(process.env, PROJECT_ROOT)) {
+    // Previews and read-only Console project browsing read the canonical snapshot
+    // without implicit bootstrap, healing, discovery, skill pruning, or CLI writes.
+    if (!readOnly && allowsImplicitCapabilityWrites(process.env, PROJECT_ROOT)) {
       const home = homedir();
       const mountRules = await readMountRules(projectRoot, mainRoot);
       const catCafeRepoRoot = await resolveMainRepoPath();
@@ -367,6 +372,22 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
       ...(probeEnabled ? { resolvers: { probeMcp: (cap) => probeMcpCapability(cap, { projectRoot }) } } : {}),
     });
     if (snapshot.status !== 'present') {
+      if (readOnly && snapshot.status === 'absent') {
+        const allCats = [...catRegistry.getAllIds()].map((catId) => ({
+          catId,
+          displayName: catRegistry.tryGet(catId)?.config.displayName ?? catId,
+        }));
+        return {
+          status: 'absent',
+          reason: snapshot.reason,
+          items: [],
+          catFamilies: buildCatFamilies(),
+          projectPath: projectRoot,
+          knownProjectPaths: pathsEqual(mainRoot, projectRoot) ? [mainRoot] : [mainRoot, projectRoot],
+          allCats,
+          envelope: snapshot.envelope,
+        };
+      }
       // Either this project's file or the home config it inherits
       // policy from cannot be read. Showing a board computed without it would
       // present guessed toggles as settings; the typed reason says which file.

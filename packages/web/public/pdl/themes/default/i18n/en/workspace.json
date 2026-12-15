@@ -180,6 +180,10 @@
       "true": "Confirm reverting {0} items",
       "false": "Confirm writing {0} items"
     },
+    "governDisabled": {
+      "true": "Select at least one item to install",
+      "skills": "When Project skills is selected, enter at least one Skill ID and choose at least one client"
+    },
     "brakeHelp": {
       "gentle": "A gentle reminder that can be dismissed with one click.",
       "hard": "A reason is required to continue; emergency bypasses are limited."

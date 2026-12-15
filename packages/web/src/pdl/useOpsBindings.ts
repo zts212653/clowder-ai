@@ -314,6 +314,16 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
       const path = ui.govPath!,
         ticket = ++governanceEpoch.current;
       const g = ui.gov || {};
+      const skillIds = [
+        ...new Set(
+          String(g.sk || '')
+            .split(/[\s,]+/)
+            .filter((id) => /^[a-z0-9][a-z0-9._-]*$/.test(id)),
+        ),
+      ].sort();
+      const skillProviders = (['claude', 'codex', 'gemini', 'kimi'] as GovernanceProvider[]).filter(
+        (v) => !!g['pv-' + v],
+      );
       const selection: GovernanceSelection = {
         ...(g.guide
           ? { projectGuide: { thinEntrypoints: (['claude', 'gemini'] as const).filter((v) => !!g[v]) } }
@@ -321,16 +331,8 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
         ...(g.skills
           ? {
               projectSkills: {
-                skillIds: [
-                  ...new Set(
-                    String(g.sk || '')
-                      .split(/[\s,]+/)
-                      .filter(Boolean),
-                  ),
-                ].sort(),
-                providers: (['claude', 'codex', 'gemini', 'kimi'] as GovernanceProvider[]).filter(
-                  (v) => !!g['pv-' + v],
-                ),
+                skillIds,
+                providers: skillProviders,
               },
             }
           : {}),
@@ -343,6 +345,12 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
       )
         throw new Error('选择已变化，请重新预览');
       const operation = name === 'wsGovApply' ? previous!.operation : args.v === 'undo' ? 'cleanup' : 'install';
+      if (name === 'wsGovPrev' && operation === 'install') {
+        if (!g.guide && !g.skills && !g.docs) throw new Error('先勾选要安装的项');
+        if (g.skills && (skillIds.length === 0 || skillProviders.length === 0)) {
+          throw new Error('勾选项目 Skills 时需要填写至少一个 Skill ID 并选择至少一个客户端');
+        }
+      }
       const result = await postGovernanceOperation(
         path,
         operation,

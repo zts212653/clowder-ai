@@ -653,6 +653,19 @@
       "push": "Copied from the capability center",
       "importSummary": "Found {0} · Added {1} · Skipped {2}"
     },
+    "skills": {
+      "label": "Enabled mount points {0}/{1}",
+      "labelUnknown": "Enabled mount points unknown",
+      "projectMountRules": "Project mount rules"
+    },
+    "project": {
+      "unconfiguredTitle": "This project has no capability configuration yet.",
+      "unconfiguredText": "External repositories stay zero-write by default. To install or link selected Skills for this project, preview and confirm in Governance.",
+      "openGovernance": "Install in Governance…",
+      "unavailableTitle": "Project path has moved or is inaccessible.",
+      "inaccessibleTitle": "Some external projects are inaccessible.",
+      "inaccessibleText": "{0} project path(s) have moved or cannot be accessed: {1}."
+    },
     "mcp": {
       "manageInExtensions": "Manage in extensions"
     },
