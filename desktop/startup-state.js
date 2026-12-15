@@ -169,7 +169,9 @@ async function showStartupFailure({
 function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot }) {
   const { createStartupDiagnostics } = require('./startup-diagnostic-archive');
   const { recoverPortArguments } = require('./startup-port-recovery');
-  const diagnostics = createStartupDiagnostics(runtime);
+  const diagnostics = createStartupDiagnostics(runtime, {
+    ...(userDataRoot ? { startupStatePath: path.join(userDataRoot, 'data', 'logs', 'startup-state.json') } : {}),
+  });
   const recoverPorts = (conflicts) => recoverPortArguments(runtime, conflicts, process.argv.slice(1));
   const exportDiagnostics = async () => {
     const { canceled, filePath } = await dialog.showSaveDialog({
