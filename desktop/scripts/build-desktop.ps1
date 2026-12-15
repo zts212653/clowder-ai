@@ -389,22 +389,54 @@ if (-not $reuseBundled) {
     $nodeVersion = $buildNodeVersion
     $nodeArchive = "node-$nodeVersion-win-x64"
     $nodeZipUrl = "https://nodejs.org/dist/$nodeVersion/$nodeArchive.zip"
-    Write-Host "  Downloading $nodeArchive (matches build-machine ABI) ..."
+    $nodeLock = $null
+    $middlewareLockPath = Join-Path (Join-Path $ProjectRoot "desktop") "runtime-middleware.json"
+    if (Test-Path -LiteralPath $middlewareLockPath -PathType Leaf) {
+        try { $nodeLock = (Get-Content -LiteralPath $middlewareLockPath -Raw | ConvertFrom-Json).node } catch { $nodeLock = $null }
+    }
+    $nodeExpectedSha = $null
+    $nodeExpectedBytes = 0
+    if ($nodeLock -and ([string]$nodeLock.version -eq $nodeVersion.TrimStart('v')) -and ([string]$nodeLock.archiveFile -eq "$nodeArchive.zip")) {
+        $nodeExpectedSha = ([string]$nodeLock.archiveSha256).ToLowerInvariant()
+        $nodeExpectedBytes = [long]$nodeLock.archiveBytes
+    }
+    $nodeZipPath = $null
+    $downloadedNodeZip = $false
+    if ($OfflineCacheDir) {
+        $cachedNodeZip = Join-Path $OfflineCacheDir "$nodeArchive.zip"
+        if (Test-Path -LiteralPath $cachedNodeZip -PathType Leaf) {
+            if ($nodeExpectedSha -and -not (Test-ClowderFileMatches -Path $cachedNodeZip -SizeBytes $nodeExpectedBytes -Sha256 $nodeExpectedSha)) {
+                Write-Err "Offline Node archive failed verification against desktop/runtime-middleware.json: $cachedNodeZip"
+                Write-Err "Re-run prepare-offline-cache.ps1 or remove the stale archive. Build aborted."
+                exit 1
+            }
+            $nodeZipPath = $cachedNodeZip
+            Write-Ok "Using verified offline Node archive: $cachedNodeZip"
+        }
+    }
     try {
-        $zipPath = Join-Path $bundledNode "node.zip"
-        Invoke-WebRequest -Uri $nodeZipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+        if (-not $nodeZipPath) {
+            Write-Host "  Downloading $nodeArchive (matches build-machine ABI) ..."
+            $zipPath = Join-Path $bundledNode "node.zip"
+            Invoke-WebRequest -Uri $nodeZipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+            if ($nodeExpectedSha -and -not (Test-ClowderFileMatches -Path $zipPath -SizeBytes $nodeExpectedBytes -Sha256 $nodeExpectedSha)) {
+                throw "Downloaded Node archive failed verification against desktop/runtime-middleware.json"
+            }
+            $nodeZipPath = $zipPath
+            $downloadedNodeZip = $true
+        }
         $extractDir = Join-Path $bundledNode "_extract"
-        Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+        Expand-Archive -Path $nodeZipPath -DestinationPath $extractDir -Force
         $innerDir = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
         if ($innerDir) {
             Get-ChildItem -Path $innerDir.FullName | Move-Item -Destination $bundledNode -Force
         }
         Remove-Item $extractDir -Recurse -Force
-        Remove-Item $zipPath -Force
+        if ($downloadedNodeZip) { Remove-Item $nodeZipPath -Force }
         Write-Ok "Node.js portable bundled ($nodeArchive)"
     } catch {
-        Write-Err "Node.js download failed: $_"
-        Write-Err "Bundled Node is required for clean-machine installs. Build aborted."
+        Write-Err "Node.js preparation failed: $_"
+        Write-Err "Provide -OfflineCacheDir with $nodeArchive.zip (prepare-offline-cache.ps1) for offline builds. Build aborted."
         exit 1
     }
 }

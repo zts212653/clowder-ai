@@ -64,6 +64,17 @@ export function validateMiddlewareLock(lock) {
   const node = lock.node;
   assert(node && Number.isInteger(node.minMajor) && node.minMajor >= 1, 'node.minMajor must be a positive integer');
   assert(typeof node.versionRule === 'string' && node.versionRule.length > 0, 'node.versionRule is required');
+  if (node.archiveFile !== undefined || node.archiveSha256 !== undefined || node.version !== undefined) {
+    assert(typeof node.version === 'string' && /^\d+\.\d+\.\d+$/.test(node.version), 'node.version must be a three-part version');
+    assert(typeof node.releaseTag === 'string' && node.releaseTag === `v${node.version}`, 'node.releaseTag must match node.version');
+    assert(typeof node.archiveFile === 'string' && node.archiveFile === `node-v${node.version}-win-x64.zip`, 'node.archiveFile must name the locked Node zip');
+    assert(Number.isSafeInteger(node.archiveBytes) && node.archiveBytes > 0, 'node.archiveBytes must be positive');
+    assert(SHA256.test(String(node.archiveSha256)), 'node.archiveSha256 must be a SHA-256 hex digest');
+    assert(
+      typeof node.downloadUrl === 'string' && node.downloadUrl === `https://nodejs.org/dist/v${node.version}/${node.archiveFile}`,
+      'node.downloadUrl must point at the locked Node release',
+    );
+  }
   const electron = lock.electron;
   assert(electron && typeof electron.package === 'string' && electron.package, 'electron.package is required');
   assert(

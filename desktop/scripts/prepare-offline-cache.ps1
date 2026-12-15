@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-  Collects the four locked Windows offline build assets into one flat directory.
+  Collects the five locked Windows offline build assets into one flat directory.
 
 .DESCRIPTION
-  Reuses local Electron/winCodeSign/pnpm/Redis caches when their hashes match.
+  Reuses local Electron/winCodeSign/pnpm/Redis/Node caches when their hashes match.
   Missing assets are downloaded, verified and written atomically. The output
-  directory contains Redis, Electron, pnpm and a verified, pre-extracted
-  winCodeSign-2.6.0 directory with a .clowder-prewarm.json marker.
+  directory contains Redis, Electron, pnpm, the locked Node.js runtime archive
+  and a verified, pre-extracted winCodeSign-2.6.0 directory with a
+  .clowder-prewarm.json marker.
 
 .PARAMETER OutDir
   Destination flat cache directory. Defaults to clowder-offline-cache beside
@@ -475,6 +476,42 @@ $pnpmItem = Get-Item -LiteralPath $pnpmTarget
 $pnpmSha = Get-ClowderFileSha256 $pnpmTarget
 $pnpmIntegrity = 'sha512-' + (Get-ClowderFileSha512Base64 $pnpmTarget)
 
+Write-Step 'Node.js locked runtime archive'
+$nodeName = [string]$lock.node.archiveFile
+$nodeVersion = [string]$lock.node.version
+$nodeSize = [long]$lock.node.archiveBytes
+$nodeSha = [string]$lock.node.archiveSha256.ToLowerInvariant()
+$nodeTarget = Join-Path $OutDir $nodeName
+$nodeSource = $null
+if (-not $nodeName -or $nodeSize -le 0 -or $nodeSha -notmatch '^[0-9a-f]{64}$') {
+    throw 'Runtime middleware lock is missing the locked Node.js archive identity'
+}
+if (Test-ClowderFileMatches -Path $nodeTarget -SizeBytes $nodeSize -Sha256 $nodeSha) {
+    $nodeSource = $nodeTarget
+    Write-Ok "Reusing verified Node.js archive: $nodeTarget"
+}
+if (-not $nodeSource) {
+    foreach ($dir in $candidateDirs) {
+        $candidate = Join-Path $dir $nodeName
+        if (Test-ClowderFileMatches -Path $candidate -SizeBytes $nodeSize -Sha256 $nodeSha) {
+            $nodeSource = $candidate
+            break
+        }
+    }
+}
+if ($nodeSource) {
+    Copy-ClowderAssetFile -Source $nodeSource -Destination $nodeTarget -SizeBytes $nodeSize -Sha256 $nodeSha
+    Write-Ok "Reused verified Node.js archive from $nodeSource"
+} else {
+    Write-Host "  Downloading $($lock.node.downloadUrl)"
+    [void](Invoke-ClowderDownload -Uri ([string]$lock.node.downloadUrl) -Destination $nodeTarget `
+        -Sha256 $nodeSha -SizeBytes $nodeSize)
+    Write-Ok "Downloaded and verified Node.js archive: $nodeSha"
+}
+if (-not (Test-ClowderFileMatches -Path $nodeTarget -SizeBytes $nodeSize -Sha256 $nodeSha)) {
+    throw 'Node.js archive verification failed after preparation'
+}
+
 Write-Step 'Write checksums.json'
 $checksums = [ordered]@{
     schemaVersion = 1
@@ -508,6 +545,12 @@ $checksums = [ordered]@{
         sha256 = $pnpmSha
         integrity = $pnpmIntegrity
     }
+    node = [ordered]@{
+        file = $nodeName
+        version = $nodeVersion
+        sizeBytes = $nodeSize
+        sha256 = $nodeSha
+    }
 }
 $checksumsPath = Join-Path $OutDir 'checksums.json'
 Write-ClowderTextNoBom -Path $checksumsPath -Text (($checksums | ConvertTo-Json -Depth 8) + "`n")
@@ -517,6 +560,7 @@ $electronCheckText = (& node $offlineCacheTool @electronCheckArgs 2>&1 | Out-Str
 if ($LASTEXITCODE -ne 0) { throw "Final Electron checksum verification failed: $electronCheckText" }
 [void](Assert-ClowderChecksumEntry -CacheDir $OutDir -Kind 'redis' -Path $redisTarget -SizeBytes $redisSize -Sha256 $redisSha)
 [void](Assert-ClowderChecksumEntry -CacheDir $OutDir -Kind 'pnpm' -Path $pnpmTarget -SizeBytes $pnpmItem.Length -Sha256 $pnpmSha)
+[void](Assert-ClowderChecksumEntry -CacheDir $OutDir -Kind 'node' -Path $nodeTarget -SizeBytes $nodeSize -Sha256 $nodeSha)
 Write-Ok 'All asset hashes match checksums.json'
 
 $zipResult = $null
@@ -529,7 +573,7 @@ if ($zipFullPath) {
     $tempZip = $zipFullPath + '.tmp-' + [guid]::NewGuid().ToString('N') + '.zip'
     try {
         # Archive only the reusable flat cache, never _work or _tools copies.
-        $zipItems = @('checksums.json', $redisName, $electronName, $pnpmName, $winRelease)
+        $zipItems = @('checksums.json', $redisName, $electronName, $pnpmName, $nodeName, $winRelease)
         & $tar -a -c -f $tempZip -C $OutDir @zipItems 2>$null
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tempZip -PathType Leaf)) {
             Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue
@@ -543,7 +587,8 @@ if ($zipFullPath) {
             -not ($entries -match 'winCodeSign-2\.6\.0/rcedit-x64\.exe$') -or
             -not ($entries -match ([regex]::Escape($redisName) + '$')) -or
             -not ($entries -match ([regex]::Escape($electronName) + '$')) -or
-            -not ($entries -match ([regex]::Escape($pnpmName) + '$'))) {
+            -not ($entries -match ([regex]::Escape($pnpmName) + '$')) -or
+            -not ($entries -match ([regex]::Escape($nodeName) + '$'))) {
             throw 'Offline zip is missing required cache content'
         }
         if ($entries -match '(^|/)\.?(_work|_tools)(/|$)') {
@@ -566,6 +611,7 @@ Write-Host "  Redis:       $redisName | $redisSize bytes | sha256=$redisSha"
 Write-Host "  Electron:    $electronName | $electronSize bytes | sha256=$electronSha | cacheKey=$electronKey"
 Write-Host "  winCodeSign: $winRelease | $($winFiles.Count) files / $winSize bytes | sha512=$winExpectedSha512"
 Write-Host "  pnpm:        $pnpmName | $($pnpmItem.Length) bytes | sha256=$pnpmSha"
+Write-Host "  node:        $nodeName | $nodeSize bytes | sha256=$nodeSha"
 Write-Host "  checksums:   $checksumsPath"
 if ($zipResult) {
     Write-Host "  Zip:         $($zipResult.Path) | $($zipResult.SizeBytes) bytes | sha256=$($zipResult.Sha256)"

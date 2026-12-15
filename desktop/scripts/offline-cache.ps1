@@ -639,6 +639,31 @@ function Invoke-ClowderOfflinePreflight {
     }
     & $addCheck 'Redis offline archive + hash' $redisReady $redisDetail
 
+    $nodeArchiveReady = $false
+    $nodeArchiveDetail = ''
+    try {
+        if ([string]::IsNullOrWhiteSpace($OfflineCacheDir)) { throw 'No offline cache directory is configured' }
+        $lock = Read-ClowderJsonFile (Join-Path (Join-Path $ProjectRoot 'desktop') 'runtime-middleware.json')
+        $fileName = [string]$lock.node.archiveFile
+        if (-not $fileName) { throw 'Runtime middleware lock has no Node.js archive identity' }
+        $archive = Join-Path $OfflineCacheDir $fileName
+        if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw "Locked Node.js archive is missing: $fileName" }
+        $item = Get-Item -LiteralPath $archive
+        $sha256 = Get-ClowderFileSha256 $archive
+        if ($item.Length -ne [long]$lock.node.archiveBytes) {
+            throw "Node.js archive size mismatch: expected $($lock.node.archiveBytes), got $($item.Length)"
+        }
+        if ($sha256 -ne [string]$lock.node.archiveSha256.ToLowerInvariant()) {
+            throw "Node.js archive SHA-256 mismatch: expected $($lock.node.archiveSha256), got $sha256"
+        }
+        [void](Assert-ClowderChecksumEntry -CacheDir $OfflineCacheDir -Kind 'node' -Path $archive -SizeBytes $item.Length -Sha256 $sha256)
+        $nodeArchiveReady = $true
+        $nodeArchiveDetail = "$archive; $($item.Length) bytes sha256=$sha256"
+    } catch {
+        $nodeArchiveDetail = $_.Exception.Message
+    }
+    & $addCheck 'Node.js offline archive + hash' $nodeArchiveReady $nodeArchiveDetail
+
     $electronReady = $false
     $electronDetail = ''
     try {

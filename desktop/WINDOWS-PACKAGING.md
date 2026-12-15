@@ -49,6 +49,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\prepar
 <offline-cache>\
   Redis-8.12.2-Windows-x64-msys2.zip
   electron-v35.7.5-win32-x64.zip
+  node-v24.21.0-win-x64.zip
   winCodeSign-2.6.0\
     rcedit-x64.exe
     windows-10\x64\signtool.exe
@@ -57,7 +58,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\prepar
   checksums.json
 ```
 
-Redis 归档大小/SHA-256 来自 `desktop/runtime-middleware.json`；Electron 版本来自 `desktop/package.json`，其 SHA-256 与备料脚本下载的官方 `SHASUMS256.txt` 核对；pnpm 版本来自根 `package.json` 的 `packageManager`，归档由 registry 完整性校验并按包内版本复核；`winCodeSign-2.6.0\` 由官方 `.7z` 的 SHA-512 锁提取并写入 `.clowder-prewarm.json`。也支持只放 `winCodeSign-2.6.0.7z`，由构建脚本再提取。
+Redis 归档大小/SHA-256 与 Node.js 运行时归档版本/大小/SHA-256（`node-v24.21.0-win-x64.zip`）来自 `desktop/runtime-middleware.json`；`build-desktop.ps1` 在提供 `-OfflineCacheDir` 时优先校验并解压离线 Node 归档，不再强制访问 `nodejs.org`（归档缺失/哈希不符会明确提示重跑 `prepare-offline-cache.ps1`；未提供离线目录时仍兼容在线下载并按同一锁校验）。Electron 版本来自 `desktop/package.json`，其 SHA-256 与备料脚本下载的官方 `SHASUMS256.txt` 核对；pnpm 版本来自根 `package.json` 的 `packageManager`，归档由 registry 完整性校验并按包内版本复核；`winCodeSign-2.6.0\` 由官方 `.7z` 的 SHA-512 锁提取并写入 `.clowder-prewarm.json`。也支持只放 `winCodeSign-2.6.0.7z`，由构建脚本再提取。
 
 ### 2.2 离线机器体检与构建
 
@@ -71,7 +72,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-
 
 也可以用 `$env:CLOWDER_OFFLINE_CACHE`。旧的 `-MiddlewareCacheDir` / `$env:CLOWDER_MIDDLEWARE_CACHE` 继续有效，并且可以作为平铺离线目录使用；同时存在时，显式 `-MiddlewareCacheDir` 优先决定 Redis 归档位置，其余资产仍从 `-OfflineCacheDir` 提供。
 
-`-PreflightOnly` 不会启动编译，逐项输出 PASS/FAIL，并以 0/1 退出码结束。检查项为：Node.js >= 24、锁定 pnpm 与离线归档、Inno Setup 与 `ChineseSimplified.isl`、`tar.exe`、Redis/Electron/winCodeSign 离线资产及哈希、工作缓存目录写入自测、剩余磁盘空间（至少 5 GB）。缺项会一次列全。
+`-PreflightOnly` 不会启动编译，逐项输出 PASS/FAIL，并以 0/1 退出码结束。检查项为：Node.js >= 24、锁定 pnpm 与离线归档、Inno Setup 与 `ChineseSimplified.isl`、`tar.exe`、Redis/Electron/winCodeSign/Node.js 离线资产及哈希、工作缓存目录写入自测、剩余磁盘空间（至少 5 GB）。缺项会一次列全。
 
 构建脚本会自动处理以下事项，无需手工准备缓存目录：
 

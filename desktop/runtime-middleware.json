@@ -13,7 +13,13 @@
   },
   "node": {
     "minMajor": 24,
-    "versionRule": "bundled major must equal the build-machine Node major and be at least minMajor"
+    "versionRule": "bundled major must equal the build-machine Node major and be at least minMajor",
+    "version": "24.21.0",
+    "releaseTag": "v24.21.0",
+    "archiveFile": "node-v24.21.0-win-x64.zip",
+    "archiveBytes": 37618919,
+    "archiveSha256": "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
+    "downloadUrl": "https://nodejs.org/dist/v24.21.0/node-v24.21.0-win-x64.zip"
   },
   "electron": {
     "package": "electron",
