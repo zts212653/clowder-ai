@@ -21,12 +21,15 @@ import { readAcpModelCatalog } from '../src/routes/runtime-catalog-probe.js';
 const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const productionCall = index.match(/registerAgentClientLibraryRoutes\(app, \{[\s\S]*?\n {2}\}\);/)?.[0];
 assert.ok(productionCall, 'production must compose the member catalog route');
+// The production composition awaits the first-run plugin setup before reading a catalog;
+// this fixture has no pending initial installation, so an immediately-resolved waiter is faithful.
 const registerFromProduction = new Function(
   'registerAgentClientLibraryRoutes',
   'app',
   'pluginRuntime',
   'sessionImplementations',
   'readAcpModelCatalog',
+  'initialPluginSetup',
   productionCall,
 );
 
@@ -81,6 +84,7 @@ async function fixture(
     runtime,
     new SessionImplementationRegistry(),
     readAcpModelCatalog,
+    { waitForPlugin: async () => {} },
   );
   const staged = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'resolveInstalledPackage');
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
