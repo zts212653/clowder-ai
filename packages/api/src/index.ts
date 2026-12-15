@@ -456,6 +456,7 @@ import {
   workspaceGitRoutes,
   workspaceRoutes,
 } from './routes/index.js';
+import { legacyMigrationRoutes } from './routes/legacy-migration.js';
 import { createLiveTaskAuthority } from './routes/live-task-authority.js';
 import { marketplaceRoutes } from './routes/marketplace.js';
 import { mediaRoutes } from './routes/media-routes.js';
@@ -658,8 +659,14 @@ async function initializeApi(
     readCallbackAuthCapability: () => callbackAuthCapability,
     readBootSummary: () => ({ mode: bootSupervisor.mode, degradedCount: bootSupervisor.degradedCount }),
   });
-  registerBootStatusRoutes(app, { readBootStatus: () => bootSupervisor.snapshot() });
-  // Tier 0 kernel surface: /api/health, /api/boot/status and their root aliases.
+  // Tier 0 kernel surface + optional read-only legacy storage summary.
+  registerBootStatusRoutes(app, {
+    readBootStatus: () => bootSupervisor.snapshot(),
+    readLegacyStorage: async () => {
+      const { readLegacyStorageStatus } = await import('./infrastructure/legacy-migration-sources.js');
+      return readLegacyStorageStatus();
+    },
+  });
   bootSupervisor.markOk('health-routes', 0);
   bootSupervisor.markOk('boot-status-routes', 0);
 
@@ -4062,6 +4069,20 @@ async function initializeApi(
     labelStore,
     observeThreadIndex,
     conciergeThreadService: conciergeThreadServiceShared,
+  });
+  // Legacy data migration (owner-only). Reads sealed legacy roots read-only and
+  // imports selected entities into the active epoch through the formal stores.
+  await app.register(legacyMigrationRoutes, {
+    ownerUserId: privateUserId,
+    projectRoot: resolveActiveProjectRoot(),
+    dataDir:
+      process.env.CAT_CAFE_DATA_DIR?.trim() ||
+      process.env.CAT_CAFE_LEGACY_MIGRATION_STATE_DIR?.trim() ||
+      join(resolveActiveProjectRoot(), '.cat-cafe'),
+    uploadDir: getDefaultUploadDir(process.env.UPLOAD_DIR),
+    threadStore,
+    messageStore,
+    apiBaseUrl: `http://127.0.0.1:${PORT}`,
   });
   await app.register(routingPreviewRoutes, { threadStore, router });
   await app.register(labelsRoutes, { labelStore, threadStore });
