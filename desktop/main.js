@@ -5,6 +5,7 @@ const { resolveProjectRootFromDir } = require('./project-root');
 const { installationIdentity, isInstallationShutdownRequest } = require('./installation-lifecycle');
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, createNativeStartupRecovery } = require('./startup-state');
+const { consumeSafeModeRequest } = require('./safe-mode-consent');
 const { createStartupTimeline } = require('./startup-timing');
 const {
   createHiddenMainWindow,
@@ -55,8 +56,9 @@ const userDataRoot = ServiceManager.USER_DATA_DIR;
 const dbg = createDesktopLogger(userDataRoot);
 const lifecycle = createLifecycleLogger(dbg);
 const startupLogDir = path.join(userDataRoot, 'data', 'logs');
-const reportStartup = createStartupReporter(startupLogDir);
-const recovery = createNativeStartupRecovery({ app, dialog, shell, runtime: desktopRuntime, userDataRoot });
+const reportStartup = createStartupReporter(startupLogDir, { safeMode: () => safeMode });
+const recoveryOptions = { app, dialog, shell, runtime: desktopRuntime, userDataRoot, safeMode: () => safeMode };
+const recovery = createNativeStartupRecovery(recoveryOptions);
 const startupTimeline = createStartupTimeline({
   component: 'desktop',
   emit: (entry) => {
@@ -79,6 +81,7 @@ let updatePrompt = null;
 let isQuitting = false;
 let quitSource = null;
 let startupPhase = 'booting';
+let safeMode = false;
 const startupController = new AbortController();
 const reloadInterface = createInterfaceReloadHandler({ dialog, MessageChannelMain: electron.MessageChannelMain });
 const checkForUpdatesManually = createManualUpdateHandler({
@@ -247,15 +250,11 @@ app.on('ready', async () => {
     return;
   }
   const gotTheLock = app.requestSingleInstanceLock(installationIdentity(PROJECT_ROOT, app.getPath('userData')));
-  if (!gotTheLock) {
-    await requestQuit('single-instance-lock');
-    return;
-  }
+  if (!gotTheLock) return requestQuit('single-instance-lock');
   lifecycle('single-instance-lock-acquired', { userDataRoot: app.getPath('userData') });
-  if (process.argv.includes(QUIT_FOR_UPDATE_ARG)) {
-    await requestQuit('installer');
-    return;
-  }
+  if (process.argv.includes(QUIT_FOR_UPDATE_ARG)) return requestQuit('installer');
+  safeMode = consumeSafeModeRequest(userDataRoot, process.argv);
+  lifecycle('safe-mode', { safeMode });
   startupAppearance = installStartupAppearance(electron, userDataRoot, getPresentableMainWindow, APP_ORIGIN, dbg);
   splashWindow = createStartupSplash(BrowserWindow, API_ORIGIN, {
     colorMode: startupAppearance?.colorMode(),
@@ -297,7 +296,7 @@ app.on('ready', async () => {
       .catch((error) => lifecycle('tray-failure-notice-failed', { message: safeErrorMessage(error) }));
   }
   installMacApplicationMenu({ app, Menu, onManualUpdate: checkForUpdatesManually, showAbout });
-  services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, ...splashStatus.serviceCallbacks });
+  services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, safeMode, ...splashStatus.serviceCallbacks });
   ({ updater, updatePrompt } = createDesktopUpdateRuntime({
     app,
     net,
@@ -318,7 +317,7 @@ app.on('ready', async () => {
       if (activeServices) await activeServices.stopAll();
     },
     startServices: async () => {
-      services = new ServiceManager(PROJECT_ROOT, serviceOptions);
+      services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, safeMode });
       await services.startAll();
       await refreshRendererLinkOrigins();
     },

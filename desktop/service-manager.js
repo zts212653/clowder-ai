@@ -38,6 +38,7 @@ const {
   discardMemoryFallbackConsent,
   consentPath,
 } = require('./memory-fallback-consent');
+const { consumeSafeModeRequest } = require('./safe-mode-consent');
 
 const POLL_INTERVAL_MS = 500;
 const MAX_WAIT_MS = 120_000;
@@ -203,6 +204,7 @@ class ServiceManager {
       previousRedisPort,
       recoveredPorts = false,
       allowMemoryFallback = false,
+      safeMode = false,
       pluginNetworkFetch,
     },
   ) {
@@ -226,6 +228,8 @@ class ServiceManager {
     this.memoryMode = false;
     // Explicit consent only: constructor option or startAll({ allowMemoryFallback }).
     this.allowMemoryFallback = allowMemoryFallback === true;
+    // Explicit one-launch decision only: constructor option, marker file, or --safe-mode.
+    this.safeMode = safeMode === true;
     this.timeline = createStartupTimeline({
       component: 'services',
       emit: (entry) => {
@@ -279,6 +283,7 @@ class ServiceManager {
       ? windowsUserPath.readWindowsPath(this.startupAbort.signal).catch(() => null)
       : Promise.resolve(null);
     log(`=== ServiceManager.startAll() ===`);
+    this._consumeSafeModeRequest(this._getUserDataDir());
     log(`projectRoot: ${this.root}`);
     const endpoints = [
       ['API', this.apiPort],
@@ -626,6 +631,7 @@ class ServiceManager {
     const { instanceRoot, dataRoot } = resolveDesktopRuntime();
     const workspaceRoot = this._resolveWorkspaceRoot(userDataDir, instanceRoot, dataRoot);
     return {
+      ...(this.safeMode ? { CAT_CAFE_SAFE_MODE: '1' } : {}),
       // Binary lookup and runtime-path redirection are one API contract.
       // Keep writable project data outside the installation and respect an
       // ordinary deployment's existing explicit workspace selection.
@@ -972,6 +978,20 @@ class ServiceManager {
     return true;
   }
 
+  /**
+   * Safe mode is single-launch consent (marker file) or an explicit
+   * `--safe-mode` argument. It only skips optional API work via env; the
+   * ordinary Redis/port startup path and memory-store consent stay unchanged.
+   */
+  _consumeSafeModeRequest(userDataDir) {
+    const requested = consumeSafeModeRequest(userDataDir, process.argv);
+    if (requested) this.safeMode = true;
+    if (this.safeMode) {
+      log('Desktop safe mode enabled: safeMode=true (one launch only; historical data preserved)');
+    }
+    return requested;
+  }
+
   _useMemoryStore(reason) {
     this.memoryMode = true;
     log(`Memory store enabled by explicit consent (${reason}); data will not survive restart`);
@@ -1136,6 +1156,9 @@ class ServiceManager {
     } else {
       env.REDIS_URL = `redis://localhost:${this.redisPort}`;
     }
+    // Safe mode is an explicit per-launch contract; never inherit a stray value
+    // from the parent shell when this launch did not ask for it.
+    if (!this.safeMode) delete env.CAT_CAFE_SAFE_MODE;
 
     // Apply API-specific env overrides (writable paths, telemetry salt, etc.)
     if (opts.envOverrides) {

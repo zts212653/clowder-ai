@@ -278,3 +278,33 @@ test('a relaunching failure dialog does not also quit the app', async () => {
   await handler(new Error('Redis 不可用'));
   assert.deepEqual(events, ['stop'], 'the relaunched process owns the next attempt');
 });
+
+test('the startup reporter records safeMode on every state and defaults it to false', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-state-safe-mode-'));
+  try {
+    const plainDir = path.join(root, 'plain');
+    const plain = createStartupReporter(plainDir);
+    plain('starting');
+    const plainState = JSON.parse(fs.readFileSync(path.join(plainDir, 'startup-state.json')));
+    assert.equal(plainState.phase, 'starting');
+    assert.equal(plainState.safeMode, false, 'an ordinary launch is explicitly not safe mode');
+
+    let active = true;
+    const safeDir = path.join(root, 'safe');
+    const report = createStartupReporter(safeDir, { safeMode: () => active });
+    report('starting');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(safeDir, 'startup-state.json'))).safeMode, true);
+    report('ready');
+    const readyState = JSON.parse(fs.readFileSync(path.join(safeDir, 'startup-state.json')));
+    assert.equal(readyState.phase, 'ready');
+    assert.equal(readyState.safeMode, true);
+
+    active = false;
+    report('failed', 'later ordinary launch');
+    const failedState = JSON.parse(fs.readFileSync(path.join(safeDir, 'startup-state.json')));
+    assert.equal(failedState.phase, 'failed');
+    assert.equal(failedState.safeMode, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

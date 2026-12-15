@@ -1,7 +1,31 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { requestMemoryFallbackOnce } = require('./memory-fallback-consent');
+const { requestSafeModeOnce } = require('./safe-mode-consent');
 const uploadHint = '反馈时只需上传这一个 ZIP，无需另外发送日志或截图。';
+
+function resolveSafeModeOption(value) {
+  if (typeof value === 'function') {
+    try {
+      return value() === true;
+    } catch {
+      return false;
+    }
+  }
+  return value === true;
+}
+
+// Safe mode is a recovery for an API that could not start on its own. Port
+// conflicts must keep their own recovery path, and non-API failures say
+// nothing about the API, so neither may offer this choice.
+function isApiStartupFailure(error) {
+  if (!error || error.code === 'DESKTOP_PORT_CONFLICT') return false;
+  if (error.failedService === 'api' || error.startupReadiness?.service === 'api') return true;
+  return (
+    typeof error.code === 'string' &&
+    /^(?:DESKTOP_)?API_(?:BOOT|START|STARTUP|READINESS|READY|SPAWN|EXIT)/i.test(error.code)
+  );
+}
 
 function httpReadinessCopy({ service, state, port, waitMs, exit }) {
   const label = service === 'api' ? 'API' : 'Web';
@@ -28,7 +52,7 @@ function httpReadinessCopy({ service, state, port, waitMs, exit }) {
 }
 
 /** Written before UI prompts so supervisors can observe failure without inspecting native dialogs. */
-function createStartupReporter(logDir) {
+function createStartupReporter(logDir, options = {}) {
   const startedAt = Date.now();
   fs.mkdirSync(logDir, { recursive: true });
   const file = path.join(logDir, 'startup-state.json');
@@ -37,6 +61,7 @@ function createStartupReporter(logDir) {
       version: 1,
       pid: process.pid,
       phase,
+      safeMode: resolveSafeModeOption(options.safeMode),
       startedAt,
       updatedAt: Date.now(),
       elapsedMs: Date.now() - startedAt,
@@ -65,12 +90,24 @@ async function showStartupFailure({
   // failures. Keep that capability available when this file is merged there;
   // typed readiness errors still take the specific label and copy below.
   allowRetry = false,
+  safeMode = false,
 }) {
   const resolvedLogDir = logDir ?? path.join(userDataRoot, 'data', 'logs');
   // Memory storage is a degraded mode, so it is offered only when the failure
   // itself says consent is possible, and the choice applies to a single launch.
   const canUseMemory = Boolean(canRestart && error?.recovery?.allowMemoryOnce && app && userDataRoot);
   const portConflict = Boolean(canRestart && app && error?.code === 'DESKTOP_PORT_CONFLICT');
+  const safeModeActive = resolveSafeModeOption(safeMode);
+  const canOfferSafeMode = Boolean(
+    canRestart === true &&
+      !safeModeActive &&
+      !portConflict &&
+      app &&
+      typeof app.relaunch === 'function' &&
+      typeof app.exit === 'function' &&
+      userDataRoot &&
+      isApiStartupFailure(error),
+  );
   const readiness = error?.startupReadiness && httpReadinessCopy(error.startupReadiness);
   const canRetry = Boolean(canRestart && app && (readiness || allowRetry));
   // Put recovery/export first: opening the log folder is a diagnostic fallback,
@@ -84,6 +121,7 @@ async function showStartupFailure({
   let portChoice = -1;
   let memoryChoice = -1;
   let retryChoice = -1;
+  let safeModeChoice = -1;
   let closedChoice = -1;
   if (portConflict) {
     if (canRestart && error?.conflictingPorts?.length && recoverPorts) {
@@ -94,12 +132,16 @@ async function showStartupFailure({
   } else if (canRetry) {
     retryChoice = addAction(readiness ? '重新启动桌面版' : '重新启动', 'retry');
   }
+  if (canOfferSafeMode) {
+    safeModeChoice = addAction('以安全模式启动（仅本次，保留数据）', 'safe-mode');
+  }
   const exportIndex = exportDiagnostics ? addAction('导出脱敏诊断 ZIP', 'export') : -1;
   if (portConflict && canRestart) closedChoice = addAction('已关闭占用方，重启桌面版', 'closed');
   const logIndex = addAction('打开日志目录', 'logs');
   const quitIndex = addAction(portConflict ? '退出桌面版，保留原服务' : '退出', 'quit');
   const buttons = actions.map(({ label }) => label);
-  const defaultId = [portChoice, memoryChoice, retryChoice, exportIndex].find((index) => index !== -1) ?? quitIndex;
+  const defaultId =
+    [portChoice, memoryChoice, retryChoice, safeModeChoice, exportIndex].find((index) => index !== -1) ?? quitIndex;
   const detail = [
     readiness?.detail || '桌面版未能完成启动。请查看下方信息或导出诊断。',
     ...(summary ? [summary] : []),
@@ -115,6 +157,7 @@ async function showStartupFailure({
     ...(exportDiagnostics ? ['可导出本次启动的脱敏诊断。' + uploadHint] : []),
     `日志目录：${resolvedLogDir}`,
     ...(canUseMemory ? ['临时内存存储只对本次启动生效：重启后历史与队列不会保留。'] : []),
+    ...(canOfferSafeMode ? ['安全模式仅本次生效：不改动、不删除历史数据，并跳过插件与启动恢复。'] : []),
   ].join('\n\n');
   const options = {
     type: 'error',
@@ -156,6 +199,12 @@ async function showStartupFailure({
     app.exit(0);
     return 'relaunch';
   }
+  if (safeModeChoice !== -1 && result.response === safeModeChoice) {
+    requestSafeModeOnce(userDataRoot);
+    app.relaunch();
+    app.exit(0);
+    return 'relaunch';
+  }
   if (
     (retryChoice !== -1 && result.response === retryChoice) ||
     (closedChoice !== -1 && result.response === closedChoice)
@@ -166,7 +215,7 @@ async function showStartupFailure({
   }
   return 'quit';
 }
-function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot }) {
+function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot, safeMode = false }) {
   const { createStartupDiagnostics } = require('./startup-diagnostic-archive');
   const { recoverPortArguments } = require('./startup-port-recovery');
   const diagnostics = createStartupDiagnostics(runtime, {
@@ -232,6 +281,7 @@ function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot
         exportDiagnostics,
         canRestart,
         allowRetry,
+        safeMode,
         summary: diagnostics.summary(error?.failedService || 'desktop'),
         recoverPorts,
       });

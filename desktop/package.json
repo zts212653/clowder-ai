@@ -87,6 +87,7 @@
       "project-mirror-consumer.js",
       "project-mirror-diagnostics.js",
       "memory-fallback-consent.js",
+      "safe-mode-consent.js",
       "client-homes.js",
       "subprocess-entry.js",
       "desktop-template.js",
