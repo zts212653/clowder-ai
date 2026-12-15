@@ -21,7 +21,7 @@ For most non-developer users, start with the desktop installer when a release as
 
 | Platform | Recommended path | Notes |
 |----------|------------------|-------|
-| Windows | Download the `.exe` installer from [Releases](https://github.com/zts212653/clowder-ai/releases) | Bundles the runtime, portable Node.js, Redis, desktop shortcut, and first-run config generation |
+| Windows | **Recommended:** download the portable ZIP plus `install-clowder.ps1`/`install-clowder.bat` and `SHA256SUMS.txt` from [Releases](https://github.com/zts212653/clowder-ai/releases), keep them together and double-click `install-clowder.bat` | No administrator rights or commercial code signing required; verifies SHA-256, installs under `%LOCALAPPDATA%\ClowderAI` and keeps user data in `%LOCALAPPDATA%\Clowder AI`; bundles the runtime, portable Node.js, Redis, Desktop/Start Menu shortcuts and first-run config generation. A signed `.exe` installer remains available when configured |
 | macOS | Download the `.dmg` from [Releases](https://github.com/zts212653/clowder-ai/releases) | Drag to Applications; if the unsigned app is blocked, right-click → **Open** |
 | Linux | Source setup or `bash scripts/install.sh` | Desktop AppImage is not available yet |
 
@@ -29,7 +29,7 @@ After launching the desktop app, go to **Hub → System Settings → Account Con
 
 ### Windows desktop data location
 
-With a Windows installer that supports custom data locations, choose the procedure that matches your installation.
+The `/DesktopDataRoot` custom-data-location procedures below apply **only to the signed Inno Setup `.exe` installer**. The primary portable installer does not accept `/DIR` or `/DesktopDataRoot`: it installs under `%LOCALAPPDATA%\ClowderAI` by default and always preserves user data in `%LOCALAPPDATA%\Clowder AI`; upgrades only switch version slots and never touch user data. With a Windows EXE installer that supports custom data locations, choose the procedure that matches your installation.
 
 - **Fresh install:** Choose the program directory in Setup. Clowder-managed Redis data, conversations, transcripts, uploads, and desktop state go under `user-state\<Windows user SID>` in that directory. Windows temporary files, system records, and native client logins may still be stored on the system drive.
 - **In-place upgrade:** Existing installations keep their current data location, including a legacy Windows user directory or an explicitly configured external root.

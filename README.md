@@ -97,9 +97,9 @@ Select a few messages once and take them where they need to go. Export a long im
 
 ## Quick Start
 
-### Desktop Installer
+### Desktop Distribution
 
-Download from the [Releases page](https://github.com/zts212653/clowder-ai/releases/latest) — available for **Windows** (.exe) and **macOS** (.dmg). The installer bundles everything; no `pnpm install` needed.
+Download from the [Releases page](https://github.com/zts212653/clowder-ai/releases/latest). For **Windows**, the recommended distribution is the portable ZIP with `install-clowder.ps1`, `install-clowder.bat` and `SHA256SUMS.txt`: keep them in the same folder and double-click `install-clowder.bat` (no administrator rights or commercial code signing required; SHA-256 is verified before extraction; installs under `%LOCALAPPDATA%\ClowderAI` while user data stays in `%LOCALAPPDATA%\Clowder AI`). A signed `.exe` installer remains available when configured. **macOS** ships as a `.dmg`. Everything is bundled; no `pnpm install` needed. See [desktop/WINDOWS-PACKAGING.md](desktop/WINDOWS-PACKAGING.md) for details.
 
 ### From Source
 

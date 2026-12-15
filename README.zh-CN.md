@@ -97,9 +97,9 @@ Clowder AI 是把孤立的 AI agent 变成真正团队的平台层 — 持久身
 
 ## 快速开始
 
-### 桌面安装包
+### 桌面分发与安装
 
-从 [Releases 页面](https://github.com/zts212653/clowder-ai/releases/latest) 下载 — 支持 **Windows** (.exe) 和 **macOS** (.dmg)。安装包已捆绑所有依赖，无需 `pnpm install`。
+从 [Releases 页面](https://github.com/zts212653/clowder-ai/releases/latest) 下载。**Windows 主推便携分发**：把便携 ZIP、`install-clowder.ps1`、`install-clowder.bat` 与 `SHA256SUMS.txt` 放在同一目录，双击 `install-clowder.bat`（免管理员权限、无需商业代码签名；先校验 SHA-256 再解压；默认装到 `%LOCALAPPDATA%\ClowderAI`，用户数据保留在 `%LOCALAPPDATA%\Clowder AI`）。已配置代码签名时仍可使用 `.exe` 安装包；**macOS** 使用 `.dmg`。所有依赖已捆绑，无需 `pnpm install`。详见 [desktop/WINDOWS-PACKAGING.md](desktop/WINDOWS-PACKAGING.md)。
 
 ### 从源码
 
