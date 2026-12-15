@@ -149,14 +149,6 @@ function Copy-ClowderAssetFile {
     }
 }
 
-function Test-ClowderFileMatches {
-    param([string]$Path, [long]$SizeBytes, [string]$Sha256)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    $item = Get-Item -LiteralPath $Path
-    if ($item.Length -ne $SizeBytes) { return $false }
-    return ((Get-ClowderFileSha256 $Path) -eq $Sha256.ToLowerInvariant())
-}
-
 $candidateDirs = New-Object System.Collections.ArrayList
 function Add-ClowderCandidateDir {
     param([string]$Directory)

@@ -26,6 +26,14 @@ function Get-ClowderFileSha256 {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
 }
 
+function Test-ClowderFileMatches {
+    param([string]$Path, [long]$SizeBytes, [string]$Sha256)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $item = Get-Item -LiteralPath $Path
+    if ($item.Length -ne $SizeBytes) { return $false }
+    return ((Get-ClowderFileSha256 $Path) -eq $Sha256.ToLowerInvariant())
+}
+
 function Get-ClowderFileSha512Base64 {
     param([Parameter(Mandatory)][string]$Path)
     $algorithm = [Security.Cryptography.SHA512]::Create()

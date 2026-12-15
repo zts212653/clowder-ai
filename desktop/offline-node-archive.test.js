@@ -15,6 +15,8 @@ test('offline cache locks the Node runtime archive and build consumes it before 
   assert.equal(lock.downloadUrl, 'https://nodejs.org/dist/v24.21.0/node-v24.21.0-win-x64.zip');
 
   const prepare = read('scripts/prepare-offline-cache.ps1');
+  assert.match(read('scripts/offline-cache.ps1'), /function Test-ClowderFileMatches\b/);
+  assert.doesNotMatch(prepare, /function Test-ClowderFileMatches\b/, 'shared helper must have a single definition');
   assert.match(prepare, /\$nodeName = \[string\]\$lock\.node\.archiveFile/);
   assert.match(prepare, /node = \[ordered\]@\{/);
   assert.match(prepare, /\$zipItems = @\('checksums\.json', \$redisName, \$electronName, \$pnpmName, \$nodeName, \$winRelease\)/);
@@ -24,7 +26,21 @@ test('offline cache locks the Node runtime archive and build consumes it before 
   assert.match(preflight, /Assert-ClowderChecksumEntry -CacheDir \$OfflineCacheDir -Kind 'node'/);
 
   const build = read('scripts/build-desktop.ps1');
+  const offlineHelperAt = build.indexOf("offline-cache.ps1");
+  const fileMatchesAt = build.indexOf('Test-ClowderFileMatches');
+  assert.ok(offlineHelperAt >= 0 && fileMatchesAt > offlineHelperAt, 'build-deploy must dot-source the helper before calling it');
   assert.match(build, /Using verified offline Node archive:/);
   assert.match(build, /Test-ClowderFileMatches -Path \$cachedNodeZip/);
   assert.match(build, /provide -OfflineCacheDir|Provide -OfflineCacheDir/);
+
+  // Guard against another helper defined only in prepare-offline-cache.ps1
+  // being called from build-desktop.ps1 without dot-sourcing that file.
+  const functionNames = (source) => [...source.matchAll(/^\s*function\s+([A-Za-z][\w-]+)/gm)].map((m) => m[1]);
+  const shared = new Set(functionNames(read('scripts/offline-cache.ps1')));
+  const localBuild = new Set(functionNames(build));
+  const prepareOnly = functionNames(prepare).filter((name) => !shared.has(name));
+  const missing = prepareOnly.filter(
+    (name) => !localBuild.has(name) && new RegExp(`\\b${name.replaceAll('-', '\\-')}\\b`).test(build),
+  );
+  assert.deepEqual(missing, [], 'build-desktop must not call prepare-only helpers without sharing/dot-sourcing them');
 });
