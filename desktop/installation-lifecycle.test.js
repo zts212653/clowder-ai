@@ -207,6 +207,32 @@ test('installer upgrades an existing installation in place and explains the reta
   assert.match(installDirectory, /Pos\(Explanation,\s*WizardForm\.ReadyMemo\.Text\)\s*=\s*0/);
 });
 
+test('installer replaces package-owned Redis binaries on upgrade instead of trusting PE FileVersion', () => {
+  const installer = fs.readFileSync(path.join(__dirname, 'installer/cat-cafe.iss'), 'utf8');
+  const installDelete = installer.match(/\[InstallDelete\]([\s\S]*?)(?=^\[)/m)?.[1] ?? '';
+  const files = installer.match(/\[Files\]([\s\S]*?)(?=^\[)/m)?.[1] ?? '';
+  assert.match(
+    installDelete,
+    /Type: filesandordirs; Name: "\{app\}\\\.cat-cafe\\redis\\windows"/,
+    'upgrade must remove the old package-owned Redis tree before payload replacement',
+  );
+  const redisDelete = installDelete.indexOf('{app}\\.cat-cafe\\redis\\windows');
+  assert.ok(redisDelete > installDelete.indexOf('BeforeInstall: BeginPayloadReplacement'));
+  assert.ok(redisDelete < installDelete.indexOf('AfterInstall: EndPayloadReplacement'));
+  assert.doesNotMatch(
+    installDelete,
+    /Name: "\{app\}\\\.cat-cafe"(?!\\redis\\windows)/,
+    'Redis cleanup must target only package binaries, never the user data root',
+  );
+  const redisSource = files.match(
+    /Source: "\.\.\\\.\.\\bundled\\redis\\\*";\s+DestDir: "\{app\}\\\.cat-cafe\\redis\\windows";[\s\S]*?Flags:[^\r\n]*/,
+  )?.[0];
+  assert.ok(redisSource, 'installer must package the locked Windows portable Redis payload');
+  assert.match(redisSource, /\bignoreversion\b/);
+  assert.match(redisSource, /\brecursesubdirs\b/);
+  assert.match(redisSource, /\bcreateallsubdirs\b/);
+});
+
 test('isolated install records host client homes without copying credentials', () => {
   const script = fs.readFileSync(path.join(__dirname, 'scripts/configure-desktop-instance.ps1'), 'utf8');
   assert.match(script, /client-homes\.json/);

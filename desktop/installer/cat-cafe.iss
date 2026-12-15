@@ -221,7 +221,7 @@ Source: "..\assets\*";                           DestDir: "{app}\desktop\assets"
 ; include Redis. The build script retries download 3× and verifies
 ; redis-server.exe; Inno Setup will abort here if bundled/redis/ is empty.
 Source: "..\..\bundled\redis\*";                 DestDir: "{app}\.cat-cafe\redis\windows"; \
-  Flags: recursesubdirs createallsubdirs
+  Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -300,6 +300,12 @@ Type: filesandordirs; Name: "{app}\node_modules"
 Type: filesandordirs; Name: "{app}\packages"
 Type: filesandordirs; Name: "{app}\desktop-dist"
 Type: filesandordirs; Name: "{app}\node"
+; Portable Redis is replaced as a tree: the locked 8.12.2 build has no PE
+; FileVersion, while old 5.0.14.1 binaries do. Inno's default version ordering
+; would silently keep the old EXE/DLLs on upgrade unless this tree is removed.
+; Only package-owned binaries live here; user data (Redis AOF/RDB) is under the
+; user data root and must never be touched.
+Type: filesandordirs; Name: "{app}\.cat-cafe\redis\windows"
 ; Replace the Windows materialized shared-ref alias deterministically.  This
 ; is package-owned content under {app}; it is not user HOME or history data.
 Type: filesandordirs; Name: "{app}\cat-cafe-skills\.cat-cafe-shared-refs"; AfterInstall: EndPayloadReplacement
