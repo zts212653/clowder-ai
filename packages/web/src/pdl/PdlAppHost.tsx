@@ -40,6 +40,7 @@ import {
 } from '@/components/content-review/media-chat-selection';
 import { uploadAvatarAsset, uploadRefAudioAsset } from '@/components/hub-cat-editor.client';
 import { initialState } from '@/components/hub-cat-editor.model';
+import { LegacyArchiveCard, LegacyMigrationBanner } from '@/components/legacy-migration';
 import {
   createForwardIdempotencyKey,
   forwardPayloadFingerprint,
@@ -373,7 +374,9 @@ export function PdlAppHost() {
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
       <BootStatusBanner />
+      <LegacyMigrationBanner />
       <div id="app" hidden={startup === 'failed'} />
+      <LegacyArchiveCard />
       {startup === 'loading' && <PdlStartupStatus />}
       {inBrowser && (
         <ChatBinding
