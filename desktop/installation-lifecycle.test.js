@@ -134,6 +134,51 @@ test(
   },
 );
 
+test(
+  'Windows cleanup stops orphan node processes referencing the install dir by CommandLine and preserves sibling processes',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'install-cmdline-stop-'));
+    const root = path.join(base, 'install');
+    const sibling = path.join(base, 'install-other');
+    const children = [];
+    try {
+      for (const dir of [root, sibling]) {
+        const entryDir = path.join(dir, 'packages', 'api', 'dist');
+        fs.mkdirSync(entryDir, { recursive: true });
+        const holdScript = path.join(entryDir, 'index.js');
+        fs.writeFileSync(holdScript, 'setInterval(()=>{},1000);');
+        const child = spawn(process.execPath, [holdScript], { stdio: 'ignore', windowsHide: true });
+        await new Promise((resolve, reject) => {
+          child.once('spawn', resolve);
+          child.once('error', reject);
+        });
+        children.push(child);
+      }
+      const script = path.join(__dirname, 'scripts/stop-installed-desktop.ps1');
+      const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-AppDir', root];
+      assert.equal(
+        JSON.parse(execFileSync('powershell.exe', [...args, '-InspectOnly'], { encoding: 'utf8' }).trim()),
+        children[0].pid,
+      );
+      execFileSync('powershell.exe', [...args, '-WaitSeconds', '0'], { timeout: 15000 });
+      await new Promise((resolve) => {
+        if (children[0].exitCode !== null) resolve();
+        else children[0].once('exit', resolve);
+      });
+      assert.doesNotThrow(() => process.kill(children[1].pid, 0), 'sibling installation node process remains running');
+    } finally {
+      for (const child of children) if (child.exitCode === null) child.kill();
+      await Promise.all(
+        children.map((child) =>
+          child.exitCode !== null ? Promise.resolve() : new Promise((resolve) => child.once('exit', resolve)),
+        ),
+      );
+      await fs.promises.rm(base, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    }
+  },
+);
+
 test('installer and uninstaller use the same installation-scoped shutdown script', () => {
   const installer = fs.readFileSync(path.join(__dirname, 'installer/cat-cafe.iss'), 'utf8');
   const preparation = fs.readFileSync(path.join(__dirname, 'installer/install-preparation.iss'), 'utf8');

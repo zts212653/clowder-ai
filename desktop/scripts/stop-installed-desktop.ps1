@@ -22,8 +22,43 @@ function Resolve-CachedInstallPath([string]$path) {
   $script:resolvedPathCache[$path] = $resolved
   return $resolved
 }
+$matchPrefixes = New-Object System.Collections.Generic.List[string]
+[void]$matchPrefixes.Add($installPrefix)
+try {
+  $rawPrefix = ([IO.Path]::GetFullPath($AppDir)).TrimEnd('\', '/') + '\'
+  if ($rawPrefix -and ($rawPrefix -ine $installPrefix)) {
+    [void]$matchPrefixes.Add($rawPrefix)
+  }
+} catch {}
+
+function Get-CandidateProcessDetails([int[]]$ProcessIds) {
+  $details = @{}
+  if (-not $ProcessIds -or $ProcessIds.Count -eq 0) { return $details }
+  $filter = (@($ProcessIds | Select-Object -Unique | ForEach-Object { "ProcessId=$_" }) -join ' OR ')
+  $records = $null
+  if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+    try {
+      $records = @(Get-CimInstance -ClassName Win32_Process -Filter $filter -ErrorAction Stop)
+    } catch {
+      $records = $null
+    }
+  }
+  if ($null -eq $records -and (Get-Command Get-WmiObject -ErrorAction SilentlyContinue)) {
+    try {
+      $records = @(Get-WmiObject -Class Win32_Process -Filter $filter -ErrorAction Stop)
+    } catch {
+      $records = $null
+    }
+  }
+  foreach ($record in @($records)) {
+    if ($null -eq $record) { continue }
+    $details[[int]$record.ProcessId] = $record
+  }
+  return $details
+}
+
 function Get-OwnedInstallProcesses {
-  $owned = @()
+  $candidates = New-Object System.Collections.ArrayList
   foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
     $processName = $null
     try { $processName = $process.ProcessName } catch { continue }
@@ -31,18 +66,62 @@ function Get-OwnedInstallProcesses {
     # the uninstall appears to hang and then force-kills its own progress host.
     if ($processName -match '^unins\d+$' -or $processName -eq '_unins') { continue }
     # Only the payload executables can own this installation. Filtering before
-    # the Win32 path lookup keeps the no-process uninstall path in the sub-second
-    # range instead of resolving hundreds of unrelated process paths.
+    # the Win32 path/command-line lookup keeps the no-process path sub-second.
     if ($processName -notin @('Clowder AI', 'Clowder AI Helper', 'node', 'redis-server', 'electron')) { continue }
+    if ([int]$process.Id -eq $PID) { continue }
+    [void]$candidates.Add($process)
+  }
+  if ($candidates.Count -eq 0) { return @() }
+
+  $candidateIds = @($candidates | ForEach-Object { [int]$_.Id })
+  $detailsByPid = Get-CandidateProcessDetails -ProcessIds $candidateIds
+  $ownedPids = New-Object System.Collections.Generic.HashSet[int]
+
+  foreach ($process in $candidates) {
+    $procId = [int]$process.Id
+    $detail = if ($detailsByPid.ContainsKey($procId)) { $detailsByPid[$procId] } else { $null }
     $processPath = $null
-    try { $processPath = $process.Path } catch { continue }
-    if (-not $processPath) { continue }
-    $resolved = Resolve-CachedInstallPath $processPath
-    if ($resolved -and $resolved.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-      $owned += $process
+    try { $processPath = $process.Path } catch { $processPath = $null }
+    if (-not $processPath -and $detail -and $detail.ExecutablePath) {
+      $processPath = [string]$detail.ExecutablePath
+    }
+    if ($processPath) {
+      $resolved = Resolve-CachedInstallPath $processPath
+      if ($resolved -and $resolved.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        [void]$ownedPids.Add($procId)
+        continue
+      }
+    }
+    if ($detail -and $detail.CommandLine) {
+      $normalizedCmd = ([string]$detail.CommandLine) -replace '/', '\'
+      foreach ($prefix in $matchPrefixes) {
+        if ($normalizedCmd.IndexOf($prefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+          [void]$ownedPids.Add($procId)
+          break
+        }
+      }
     }
   }
-  return $owned
+
+  # Include residual child processes spawned by an already-owned process.
+  if ($detailsByPid.Count -gt 0 -and $ownedPids.Count -gt 0) {
+    do {
+      $added = $false
+      foreach ($process in $candidates) {
+        $procId = [int]$process.Id
+        if ($ownedPids.Contains($procId)) { continue }
+        if (-not $detailsByPid.ContainsKey($procId)) { continue }
+        $parentId = 0
+        try { $parentId = [int]$detailsByPid[$procId].ParentProcessId } catch { $parentId = 0 }
+        if ($parentId -gt 0 -and $ownedPids.Contains($parentId)) {
+          [void]$ownedPids.Add($procId)
+          $added = $true
+        }
+      }
+    } while ($added)
+  }
+
+  return @($candidates | Where-Object { $ownedPids.Contains([int]$_.Id) })
 }
 if ($InspectOnly) {
   $ids = @(Get-OwnedInstallProcesses | ForEach-Object { $_.Id })
