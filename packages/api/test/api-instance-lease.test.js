@@ -144,7 +144,8 @@ describe('ApiInstanceLease', () => {
     assert.equal(error.startedAt, startedAt);
     assert.equal(error.holder?.instanceId, 'runtime-holder');
     assert.equal(error.holder?.startedAtIso, '2026-12-15T04:00:00.000Z');
-    assert.match(error.message, /API_INSTANCE_LEASE_HELD|live API instance/);
+    assert.match(error.message, /API_INSTANCE_LEASE_HELD/);
+    assert.match(error.message, /live API instance/);
     assert.match(error.message, /pid=4242/);
     assert.match(error.message, /startedAt=2026-12-15T04:00:00\.000Z/);
     assert.doesNotMatch(

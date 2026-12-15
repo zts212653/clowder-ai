@@ -94,7 +94,9 @@ export class ApiInstanceLeaseError extends Error {
     const summary = holder
       ? `holder=${holder.instanceId} pid=${holder.pid} host=${holder.hostname} port=${holder.apiPort} startedAt=${startedAtIso ?? 'unknown'}`
       : 'holder=unknown';
-    super(`[api] Redis namespace already has a live API instance; refusing to start. ${summary}`);
+    super(
+      `[api] API_INSTANCE_LEASE_HELD: Redis namespace already has a live API instance; refusing to start. ${summary}`,
+    );
     this.name = 'ApiInstanceLeaseError';
     if (holder) {
       this.holder = {
