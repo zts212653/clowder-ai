@@ -63,10 +63,13 @@ test('only occupied endpoints move for one launch; unrelated listeners and durab
 
 test('only a positively identified external service permits moving a durable Redis endpoint', async (t) => {
   const { probeRedisListener } = require('./redis-listener-ownership');
+  // "probe-limited" is the deliberate replacement for the old bare "unknown": a listener
+  // that never answers CONFIG GET dir has not proven anything about its owner, so it must
+  // stay distinct from "external" and never enable automatic endpoint replacement.
   for (const [reply, expected] of [
-    ['+PONG\r\n', 'unknown'],
+    ['+PONG\r\n', 'probe-limited'],
     ['-NOAUTH Authentication required.\r\n', 'protected'],
-    ['', 'unknown'],
+    ['', 'probe-limited'],
     ['HTTP/1.1 400 Bad Request\r\n', 'other'],
   ]) {
     const listener = net.createServer((socket) => socket.once('data', () => socket.end(reply)));

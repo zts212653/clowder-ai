@@ -6,6 +6,7 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { test, after } = require('node:test');
 const {
+  classifySpawnedListenerOwnership,
   prepareRedisAofLayout,
   probeRedisListener,
   waitForRedisReady,
@@ -41,6 +42,32 @@ test('Windows TCP table attests only one matching loopback listener PID', () => 
     windowsRedisListenerPid(`${table}\r\n  TCP    0.0.0.0:6399    0.0.0.0:0   LISTENING   76`, 6399),
     undefined,
   );
+});
+
+test('listener attribution treats the spawned child and its descendants as owned', () => {
+  assert.equal(classifySpawnedListenerOwnership(['71'], 71, null), 'owned');
+  assert.equal(
+    classifySpawnedListenerOwnership(['72'], 71, { chain: ['72', '71', '10'], name: 'redis-server.exe' }),
+    'owned',
+  );
+  assert.equal(
+    classifySpawnedListenerOwnership(['72'], 71, { chain: ['72', '10'], name: 'redis-server.exe' }),
+    'foreign',
+  );
+  // A descendant in our tree is still our spawn tree, but a non-Redis executable there is not.
+  assert.equal(
+    classifySpawnedListenerOwnership(
+      ['72'],
+      71,
+      { chain: ['72', '71'], name: 'node.exe' },
+      'C:\\redis\\redis-server.exe',
+    ),
+    'foreign',
+  );
+  // Ambiguous or unavailable lookups stay inconclusive instead of guessing an owner.
+  assert.equal(classifySpawnedListenerOwnership(['72', '73'], 71, { chain: [] }), 'inconclusive');
+  assert.equal(classifySpawnedListenerOwnership(['72'], 71, null), 'inconclusive');
+  assert.equal(classifySpawnedListenerOwnership([], 71, { chain: [] }), 'inconclusive');
 });
 
 test('a listener that becomes ready after a failed spawn still needs ownership verification', async () => {
@@ -293,23 +320,117 @@ test('P98 AOF layout: legacy root and multipart-only are detected and logged', (
   assert.ok(logs.some((line) => /layout=multipart/.test(line)));
 });
 
-test('P98 AOF layout: a root AOF newer than appendonlydir fails closed without touching files', () => {
-  const dataDir = path.join(root, 'aof-conflict');
-  const dir = path.join(dataDir, 'appendonlydir');
-  fs.mkdirSync(dir, { recursive: true });
+function aofFixture(name, { rootMtime, dirMtime, dirEntries = ['appendonly.aof.1.incr.aof'] } = {}) {
+  const dataDir = path.join(root, name);
+  fs.mkdirSync(path.join(dataDir, 'appendonlydir'), { recursive: true });
   const rootFile = path.join(dataDir, 'appendonly.aof');
-  const incr = path.join(dir, 'appendonly.aof.1.incr.aof');
-  fs.writeFileSync(rootFile, 'newer-root');
-  fs.writeFileSync(incr, 'older-dir');
-  fs.utimesSync(incr, new Date(1_000_000), new Date(1_000_000));
-  fs.utimesSync(dir, new Date(1_000_000), new Date(1_000_000));
-  fs.utimesSync(rootFile, new Date(2_000_000), new Date(2_000_000));
-  assert.throws(
-    () => prepareRedisAofLayout(dataDir),
-    (error) => error.code === 'AOF_LAYOUT_CONFLICT',
+  fs.writeFileSync(rootFile, 'root-bytes');
+  for (const entry of dirEntries) fs.writeFileSync(path.join(dataDir, 'appendonlydir', entry), `dir-bytes:${entry}`);
+  if (rootMtime !== undefined) fs.utimesSync(rootFile, new Date(rootMtime), new Date(rootMtime));
+  if (dirMtime !== undefined) {
+    for (const entry of dirEntries)
+      fs.utimesSync(path.join(dataDir, 'appendonlydir', entry), new Date(dirMtime), new Date(dirMtime));
+    fs.utimesSync(path.join(dataDir, 'appendonlydir'), new Date(dirMtime), new Date(dirMtime));
+  }
+  return { dataDir, rootFile, multipartDir: path.join(dataDir, 'appendonlydir') };
+}
+
+function listFiles(directory) {
+  if (!fs.existsSync(directory)) return [];
+  const entries = [];
+  for (const name of fs.readdirSync(directory)) {
+    const full = path.join(directory, name);
+    if (fs.statSync(full).isDirectory()) entries.push(...listFiles(full).map((child) => `${name}/${child}`));
+    else entries.push(`${name}:${fs.readFileSync(full, 'utf8')}`);
+  }
+  return entries.sort();
+}
+
+test('AOF layout: a clearly newer root AOF archives the stale appendonlydir (nothing deleted)', () => {
+  const { dataDir, rootFile } = aofFixture('aof-root-newer', { rootMtime: 2_000_000, dirMtime: 1_000_000 });
+  const logs = [];
+  const result = prepareRedisAofLayout(dataDir, { log: (line) => logs.push(line), now: 7 });
+  assert.equal(result.layout, 'legacy-root');
+  assert.equal(result.rootAof, rootFile);
+  assert.equal(path.basename(result.archivedMultipart), 'appendonlydir.stale-7.bak');
+  assert.equal(fs.readFileSync(rootFile, 'utf8'), 'root-bytes');
+  assert.equal(fs.existsSync(path.join(dataDir, 'appendonlydir')), false);
+  // Everything the old multipart directory held is preserved under the archived name.
+  assert.deepEqual(listFiles(result.archivedMultipart), [
+    'appendonly.aof.1.incr.aof:dir-bytes:appendonly.aof.1.incr.aof',
+  ]);
+  assert.ok(
+    logs.some((line) =>
+      line.startsWith(`[redis-aof] layout=legacy-root archived-stale-multipart=${result.archivedMultipart}`),
+    ),
+    logs.join('\n'),
   );
-  assert.equal(fs.readFileSync(rootFile, 'utf8'), 'newer-root');
-  assert.equal(fs.readFileSync(incr, 'utf8'), 'older-dir');
+  assert.ok(
+    logs.some((line) => /rootMtime=2000000 dirMtime=1000000/.test(line)),
+    logs.join('\n'),
+  );
+  // Idempotent: only the root AOF remains, so the next start is a plain legacy-root layout.
+  assert.equal(prepareRedisAofLayout(dataDir).layout, 'legacy-root');
+});
+
+test('AOF layout: an empty appendonlydir is archived even when it is newer than the root AOF', () => {
+  const { dataDir, rootFile } = aofFixture('aof-empty-dir', {
+    rootMtime: 1_000_000,
+    dirMtime: 3_000_000,
+    dirEntries: [],
+  });
+  const logs = [];
+  const result = prepareRedisAofLayout(dataDir, { log: (line) => logs.push(line), now: 9 });
+  assert.equal(result.layout, 'legacy-root');
+  assert.equal(fs.readFileSync(rootFile, 'utf8'), 'root-bytes');
+  assert.equal(fs.existsSync(result.archivedMultipart), true);
+  assert.ok(
+    logs.some((line) =>
+      line.startsWith(`[redis-aof] layout=legacy-root archived-stale-multipart=${result.archivedMultipart}`),
+    ),
+  );
+  assert.ok(logs.some((line) => /dirEmpty=true/.test(line)));
+});
+
+test('AOF layout: ambiguous write times fail closed in both directions without touching files', () => {
+  for (const [label, rootMtime, dirMtime] of [
+    ['root-newer-within-margin', 2_000_500, 2_000_000],
+    ['dir-newer-within-margin', 2_000_000, 2_000_500],
+  ]) {
+    const { dataDir } = aofFixture(`aof-ambiguous-${label}`, { rootMtime, dirMtime });
+    const before = listFiles(dataDir);
+    assert.throws(
+      () => prepareRedisAofLayout(dataDir),
+      (error) => error.code === 'AOF_LAYOUT_CONFLICT' && error.reason === 'ambiguous-mtimes',
+    );
+    assert.deepEqual(listFiles(dataDir), before, `${label} must leave every file untouched`);
+  }
+});
+
+test('AOF layout: a failing archive rename fails closed and leaves the source untouched', () => {
+  for (const [name, rootMtime, dirMtime] of [
+    ['aof-rename-fails-dir-stale', 2_000_000, 1_000_000],
+    ['aof-rename-fails-root-stale', 1_000_000, 3_000_000],
+  ]) {
+    const { dataDir } = aofFixture(name, { rootMtime, dirMtime });
+    const before = listFiles(dataDir);
+    const logs = [];
+    assert.throws(
+      () =>
+        prepareRedisAofLayout(dataDir, {
+          log: (line) => logs.push(line),
+          now: 11,
+          rename: () => {
+            const error = new Error('EPERM: operation not permitted');
+            error.code = 'EPERM';
+            throw error;
+          },
+        }),
+      (error) => error.code === 'AOF_LAYOUT_CONFLICT' && /archive-stale-(multipart|root)-failed/.test(error.reason),
+    );
+    assert.deepEqual(listFiles(dataDir), before, `${name} must leave every file untouched`);
+    assert.ok(logs.some((line) => /layout=conflict reason=archive-stale-/.test(line)));
+  }
 });
 
 test('P98 AOF layout: an older root AOF is archived, not deleted, before multipart starts', () => {

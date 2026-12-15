@@ -5,6 +5,44 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 const { canonicalWithMissingSuffix } = require('./runtime-config');
 
+// Ownership probe outcomes. `owned`/`same`/`external`/`protected`/`other` are definitive:
+// the listener proved what it is. `owned-unverified` and `probe-limited` describe a probe
+// that could not be completed (older Redis builds do not implement every CONFIG GET
+// parameter, and a cold AOF load can outlast the probe). Those two are never evidence of a
+// foreign occupant: they must not trigger port replacement, and must never make this
+// desktop stop a Redis child it just spawned itself.
+const PROBE_DISPOSITIONS = Object.freeze({
+  OWNED: 'owned',
+  OWNED_UNVERIFIED: 'owned-unverified',
+  SAME: 'same',
+  EXTERNAL: 'external',
+  PROTECTED: 'protected',
+  OTHER: 'other',
+  LOADING: 'loading',
+  LIMITED: 'probe-limited',
+  UNKNOWN: 'unknown',
+});
+
+// Why a probe was inconclusive. Logged/diagnostic only; no credentials or command lines.
+const PROBE_LIMIT_REASONS = Object.freeze({
+  SYSLOG_IDENT_UNSUPPORTED: 'syslog-ident-unsupported',
+  SYSLOG_IDENT_EMPTY: 'syslog-ident-empty',
+  SYSLOG_IDENT_MISMATCH: 'syslog-ident-mismatch',
+  CONFIG_DIR_UNSUPPORTED: 'config-dir-unsupported',
+  CONFIG_DIR_EMPTY: 'config-dir-empty',
+  CONFIG_DIR_UNVERIFIABLE: 'config-dir-unverifiable',
+  PROBE_TIMEOUT: 'probe-timeout',
+  PROBE_ABORTED: 'probe-aborted',
+  PROTOCOL_UNRECOGNIZED: 'protocol-unrecognized',
+  LISTENER_NOT_SPAWNED: 'listener-not-spawned-child',
+  CHILD_PID_MISSING: 'child-pid-missing',
+});
+
+// A root AOF and appendonlydir whose write times differ by less than this are ambiguous:
+// a rename either way could silently roll history back.
+const AOF_MTIME_MARGIN_MS = 1_000;
+const OWNERSHIP_LOOKUP_TIMEOUT_MS = 6_000;
+
 function windowsRedisListenerPid(table, port) {
   const listeners = new Set(
     [
@@ -16,6 +54,166 @@ function windowsRedisListenerPid(table, port) {
       .map((row) => row[2]),
   );
   return listeners.size === 1 ? listeners.values().next().value : undefined;
+}
+
+/**
+ * Decide whether the process that owns the listening socket belongs to the Redis child this
+ * desktop spawned. Only the OS listener table and the parent-PID chain are consulted: no
+ * credentials, no command lines and no data directory contents are read or logged.
+ *
+ * `owned`        the child PID itself, or a descendant of it in our spawn tree
+ * `foreign`      a different process owns the socket
+ * `inconclusive` the lookup was unavailable, ambiguous or timed out
+ */
+function classifySpawnedListenerOwnership(listenerPids, childPid, listenerProcess, expectedExecutable) {
+  const unique = [...new Set((listenerPids || []).map(String).filter(Boolean))];
+  if (unique.length !== 1) return 'inconclusive';
+  const listener = unique[0];
+  if (listener === String(childPid)) return 'owned';
+  if (!listenerProcess || !Array.isArray(listenerProcess.chain)) return 'inconclusive';
+  if (!listenerProcess.chain.map(String).includes(String(childPid))) return 'foreign';
+  // A descendant is still our spawn tree, but only the Redis executable may hold the Redis
+  // port there; anything else means a different program owns it.
+  const expectedName = expectedExecutable ? path.basename(expectedExecutable).toLowerCase() : undefined;
+  if (expectedName && listenerProcess.name && String(listenerProcess.name).toLowerCase() !== expectedName)
+    return 'foreign';
+  return 'owned';
+}
+
+async function windowsListenerPids(port, signal) {
+  const run = promisify(execFile);
+  const system32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+  const table = await run(path.join(system32, 'netstat.exe'), ['-ano'], { windowsHide: true, signal }).catch(
+    () => null,
+  );
+  if (!table) return null;
+  const pid = windowsRedisListenerPid(table.stdout, port);
+  return pid ? [pid] : [];
+}
+
+// The native TCP table is the only Windows source of the owning PID; the CIM query below
+// supplies the parent chain in a single call so the whole lookup stays inside one timeout.
+async function windowsListenerProcess(listenerPid, signal) {
+  const run = promisify(execFile);
+  const system32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+  const script = `
+    $ErrorActionPreference='Stop'
+    $target=[int]$env:CLOWDER_REDIS_LISTENER_PID
+    try { $all=Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,ExecutablePath } catch { return }
+    $byId=@{}
+    foreach ($entry in $all) { $byId[[int]$entry.ProcessId]=$entry }
+    if (-not $byId.ContainsKey($target)) { return }
+    $chain=@()
+    $current=$target
+    for ($i=0; $i -lt 16; $i++) {
+      if ($current -le 0 -or -not $byId.ContainsKey($current)) { break }
+      $chain += $current
+      $current=[int]$byId[$current].ParentProcessId
+    }
+    $self=$byId[$target]
+    [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+    [Console]::Write((@{ pid=$target; name=[IO.Path]::GetFileName($self.ExecutablePath); chain=($chain -join ',') } | ConvertTo-Json -Compress))
+  `;
+  const result = await run(
+    path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    {
+      windowsHide: true,
+      signal,
+      maxBuffer: 8192,
+      env: { ...process.env, CLOWDER_REDIS_LISTENER_PID: String(listenerPid) },
+    },
+  ).catch(() => null);
+  if (!result?.stdout) return null;
+  try {
+    const parsed = JSON.parse(result.stdout);
+    const chain = String(parsed.chain || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value) => /^\d+$/.test(value));
+    return { name: String(parsed.name || ''), chain: chain.length ? chain : [String(parsed.pid)] };
+  } catch {
+    return null;
+  }
+}
+
+async function posixListenerPids(port, signal) {
+  const run = promisify(execFile);
+  const lookups = [
+    {
+      command: 'ss',
+      args: ['-H', '-ltnp', `sport = :${port}`],
+      parse: (stdout) => [...stdout.matchAll(/pid=(\d+)/g)].map((match) => match[1]),
+    },
+    {
+      command: 'lsof',
+      args: ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'],
+      parse: (stdout) => stdout.split(/\s+/).filter((token) => /^\d+$/.test(token)),
+    },
+  ];
+  for (const lookup of lookups) {
+    const result = await run(lookup.command, lookup.args, { windowsHide: true, signal }).catch(() => null);
+    if (!result) continue;
+    return [...new Set(lookup.parse(result.stdout))];
+  }
+  return null;
+}
+
+// Returns the parent PID, null at the root of the tree, or undefined when the lookup failed.
+async function posixParentPid(pid, signal, run) {
+  if (process.platform === 'linux') {
+    const stat = await fs.promises.readFile(`/proc/${pid}/stat`, 'utf8').catch(() => undefined);
+    if (stat === undefined) return undefined;
+    const parent = stat
+      .slice(stat.lastIndexOf(')') + 2)
+      .trim()
+      .split(/\s+/)[1];
+    if (!/^\d+$/.test(parent ?? '')) return undefined;
+    return Number(parent) > 0 ? parent : null;
+  }
+  const result = await run('ps', ['-o', 'ppid=', '-p', String(pid)], { windowsHide: true, signal }).catch(
+    () => undefined,
+  );
+  if (result === undefined) return undefined;
+  const parent = result.stdout.trim();
+  if (!/^\d+$/.test(parent)) return null;
+  return Number(parent) > 0 ? parent : null;
+}
+
+async function posixListenerProcess(listenerPid, signal) {
+  const run = promisify(execFile);
+  const chain = [];
+  let current = String(listenerPid);
+  for (let depth = 0; depth < 16; depth += 1) {
+    const parent = await posixParentPid(current, signal, run);
+    // The first hop must resolve, and an interrupted walk cannot rule out our child being a
+    // remote ancestor, so both cases stay inconclusive instead of claiming a foreign owner.
+    if (parent === undefined) return null;
+    if (parent === null) break;
+    chain.push(parent);
+    current = parent;
+  }
+  return { name: '', chain };
+}
+
+async function verifySpawnedListenerOwnership({
+  port,
+  childPid,
+  executable,
+  timeoutMs = OWNERSHIP_LOOKUP_TIMEOUT_MS,
+} = {}) {
+  const child = Number(childPid);
+  if (!Number.isInteger(child) || child <= 0) return 'inconclusive';
+  const signal = AbortSignal.timeout(timeoutMs);
+  const listeners =
+    process.platform === 'win32' ? await windowsListenerPids(port, signal) : await posixListenerPids(port, signal);
+  if (!Array.isArray(listeners) || listeners.length !== 1) return 'inconclusive';
+  if (String(listeners[0]) === String(child)) return 'owned';
+  const listenerProcess =
+    process.platform === 'win32'
+      ? await windowsListenerProcess(listeners[0], signal)
+      : await posixListenerProcess(listeners[0], signal);
+  return classifySpawnedListenerOwnership(listeners, child, listenerProcess, executable);
 }
 
 // Return only a Redis data directory; never request credentials or expose a command line.
@@ -81,17 +279,37 @@ function compareRedisDirectory(reported, expected) {
   }
 }
 
-async function probeRedisOnce(
-  port,
-  expected,
-  protectedDirectory,
-  startupId,
-  bundledExecutable,
-  signal,
-) {
+/**
+ * Read one `CONFIG GET <field>` reply from a buffered RESP stream. Redis answers with a two
+ * element array; an old build replies with an error, an empty array, or another shape for a
+ * parameter it does not implement. Every such case is reported as a limitation, never as
+ * evidence about the owner.
+ */
+function readConfigGetReply(buffer, field) {
+  if (buffer.length === 0) return { pending: true };
+  const text = buffer.toString('utf8');
+  if (!text.includes('\r\n')) return { pending: true };
+  if (text.startsWith('-')) return { error: text.slice(1).split('\r\n')[0] };
+  if (/^\*0\r\n/.test(text) || /^\*-1\r\n/.test(text)) return { empty: true };
+  const header = /^\*2\r\n\$\d{1,2}\r\n([a-z-]+)\r\n\$(\d{1,5})\r\n/.exec(text);
+  if (!header) return text.length > 1024 ? { malformed: true } : { pending: true };
+  if (header[1] !== field) return { malformed: true };
+  const start = header[0].length;
+  const end = start + Number(header[2]);
+  if (buffer.length < end + 2) return { pending: true };
+  if (buffer.subarray(end, end + 2).toString('utf8') !== '\r\n') return { malformed: true };
+  return { value: buffer.subarray(start, end).toString('utf8') };
+}
+
+async function probeRedisOnce(port, expected, protectedDirectory, startupId, bundledExecutable, signal) {
   const result = await new Promise((resolve) => {
     const socket = net.createConnection({ port, host: '127.0.0.1' });
     let settled = false;
+    let reply = Buffer.alloc(0);
+    let field = 'ping';
+    // Set when CONFIG GET dir positively matched our data directory. It stays valid even
+    // when the startup marker cannot be read, and is then the definitive disposition.
+    let dirDisposition;
     const finish = (value) => {
       if (settled) return;
       settled = true;
@@ -99,58 +317,94 @@ async function probeRedisOnce(
       socket.destroy();
       resolve(value);
     };
-    const onAbort = () => finish({ kind: 'unknown', aborted: true });
-    if (signal?.aborted) return finish({ kind: 'unknown', aborted: true });
+    // Every inconclusive end carries the directory evidence already collected, so a
+    // listener that proved it uses our data directory is never downgraded to "limited".
+    const limited = (reason) => finish({ kind: PROBE_DISPOSITIONS.LIMITED, reason, directory: dirDisposition });
+    const onAbort = () => limited(PROBE_LIMIT_REASONS.PROBE_ABORTED);
+    if (signal?.aborted) return onAbort();
     signal?.addEventListener?.('abort', onAbort, { once: true });
-    let reply = Buffer.alloc(0),
-      field;
+    const askConfig = (name, next) => {
+      field = next;
+      reply = Buffer.alloc(0);
+      socket.write(`CONFIG GET ${name}\r\n`);
+    };
+    // Without a spawn marker the data directory is the only evidence available; a
+    // capability-limited directory read is then simply the best answer we have.
+    const askSyslogIdent = (limitation) => {
+      if (!startupId) {
+        if (limitation) return limited(limitation);
+        return finish({ kind: dirDisposition ?? PROBE_DISPOSITIONS.UNKNOWN });
+      }
+      askConfig('syslog-ident', 'syslog-ident');
+    };
     socket.setTimeout(1200);
     socket.once('connect', () => socket.write('PING\r\n'));
     socket.on('data', (chunk) => {
-      if (reply.length + chunk.length > 8192) return finish({ kind: 'unknown' });
+      if (reply.length + chunk.length > 8192) return limited(PROBE_LIMIT_REASONS.PROTOCOL_UNRECOGNIZED);
       reply = Buffer.concat([reply, chunk]);
       const text = reply.toString('utf8');
       if (!text.includes('\r\n')) return;
       // Redis answers -LOADING while an AOF/RDB is still being loaded. It is a transient
       // state, not evidence that this listener belongs to an external program.
-      if (/^-LOADING\b/.test(text)) return finish({ kind: 'loading' });
-      if (!field && /^\+PONG\r\n/.test(text)) {
-        field = 'dir';
-        reply = Buffer.alloc(0);
-        socket.write('CONFIG GET dir\r\n');
-        return;
+      if (/^-LOADING\b/.test(text)) return finish({ kind: PROBE_DISPOSITIONS.LOADING });
+      if (field === 'ping') {
+        if (/^\+PONG\r\n/.test(text)) return askConfig('dir', 'dir');
+        if (/^-(?:NOAUTH|NOPERM|DENIED)\b/.test(text)) return finish({ kind: PROBE_DISPOSITIONS.PROTECTED });
+        if (/^HTTP\/1\.[01] \d{3}\b/.test(text)) return finish({ kind: PROBE_DISPOSITIONS.OTHER });
+        return finish({ kind: PROBE_DISPOSITIONS.UNKNOWN, reason: PROBE_LIMIT_REASONS.PROTOCOL_UNRECOGNIZED });
       }
-      if (/^-(?:NOAUTH|NOPERM|DENIED)\b/.test(text)) return finish({ kind: 'protected' });
-      if (!field) return finish({ kind: /^HTTP\/1\.[01] \d{3}\b/.test(text) ? 'other' : 'unknown' });
-      if (text.startsWith('-')) return finish({ kind: 'unknown' });
-      const header = /^\*2\r\n\$\d{1,2}\r\n(dir|syslog-ident)\r\n\$(\d{1,4})\r\n/.exec(text);
-      if (!header) return;
-      if (header[1] !== field) return finish({ kind: 'unknown' });
-      const end = header[0].length + Number(header[2]);
-      if (reply.length !== end + 2 || reply.subarray(end).toString() !== '\r\n') return;
-      const value = reply.subarray(header[0].length, end).toString('utf8');
-      if (field === 'syslog-ident') return finish({ kind: value === startupId ? 'owned' : 'same' });
-      const kind = compareRedisDirectory(value, expected);
-      if (!startupId || kind !== 'same') return finish({ kind });
-      field = 'syslog-ident';
-      reply = Buffer.alloc(0);
-      socket.write('CONFIG GET syslog-ident\r\n');
+      if (field === 'dir') {
+        const parsed = readConfigGetReply(reply, 'dir');
+        if (parsed.pending) return;
+        if (parsed.error || parsed.empty || parsed.malformed) {
+          return askSyslogIdent(
+            parsed.error
+              ? PROBE_LIMIT_REASONS.CONFIG_DIR_UNSUPPORTED
+              : parsed.empty
+                ? PROBE_LIMIT_REASONS.CONFIG_DIR_EMPTY
+                : PROBE_LIMIT_REASONS.PROTOCOL_UNRECOGNIZED,
+          );
+        }
+        const disposition = compareRedisDirectory(parsed.value, expected);
+        // A listener that provably serves another data directory is a definitive owner.
+        if (disposition === 'external') return finish({ kind: PROBE_DISPOSITIONS.EXTERNAL });
+        dirDisposition = disposition === 'same' ? PROBE_DISPOSITIONS.SAME : undefined;
+        return askSyslogIdent(disposition === 'same' ? undefined : PROBE_LIMIT_REASONS.CONFIG_DIR_UNVERIFIABLE);
+      }
+      const parsed = readConfigGetReply(reply, 'syslog-ident');
+      if (parsed.pending) return;
+      if (parsed.error || parsed.empty || parsed.malformed) {
+        return limited(
+          parsed.error
+            ? PROBE_LIMIT_REASONS.SYSLOG_IDENT_UNSUPPORTED
+            : parsed.empty
+              ? PROBE_LIMIT_REASONS.SYSLOG_IDENT_EMPTY
+              : PROBE_LIMIT_REASONS.PROTOCOL_UNRECOGNIZED,
+        );
+      }
+      if (parsed.value === startupId) return finish({ kind: PROBE_DISPOSITIONS.OWNED });
+      // A different non-empty marker belongs to another instance; keep the directory
+      // evidence and stay inconclusive rather than declaring an external owner.
+      return finish({
+        kind: dirDisposition ?? PROBE_DISPOSITIONS.UNKNOWN,
+        reason: PROBE_LIMIT_REASONS.SYSLOG_IDENT_MISMATCH,
+      });
     });
-    socket.once('error', () => finish({ kind: 'unknown' }));
-    socket.once('timeout', () => finish({ kind: 'unknown' }));
-    socket.once('close', () => finish({ kind: 'unknown' }));
+    socket.once('error', () => limited(PROBE_LIMIT_REASONS.PROBE_TIMEOUT));
+    socket.once('timeout', () => limited(PROBE_LIMIT_REASONS.PROBE_TIMEOUT));
+    socket.once('close', () => limited(PROBE_LIMIT_REASONS.PROBE_TIMEOUT));
   });
-  if (result.kind === 'protected') {
+  if (result.kind === PROBE_DISPOSITIONS.PROTECTED) {
     const disposition = compareRedisDirectory(await protectedDirectory(port, bundledExecutable), expected);
-    return disposition === 'unknown' ? 'protected' : disposition;
+    return { kind: disposition === 'unknown' ? PROBE_DISPOSITIONS.PROTECTED : disposition };
   }
-  return result.kind;
+  return result;
 }
 
 const delay = (ms, signal) =>
   new Promise((resolve) => {
     if (signal?.aborted) return resolve();
-    const timer = setTimeout(done, ms);
+    setTimeout(done, ms);
     function done() {
       signal?.removeEventListener?.('abort', done);
       resolve();
@@ -159,10 +413,19 @@ const delay = (ms, signal) =>
   });
 
 /**
- * Probe an already-listening Redis listener. A transient -LOADING reply is retried briefly
- * before it is reported, so a cold-loading instance is never mistaken for an external owner.
+ * Probe an already-listening Redis listener and report a disposition plus, when the probe
+ * could not be completed, a reason code.
+ *
+ * A transient -LOADING reply is retried briefly before it is reported, so a cold-loading
+ * instance is never mistaken for an external owner.
+ *
+ * `ownedChildPid` names the Redis child this desktop just spawned. When the probe is
+ * inconclusive (an old Redis build without CONFIG GET syslog-ident, an error/empty reply,
+ * or a timeout) the listener is attributed through the OS listener table and the child's
+ * spawn tree: our own live child is reported as `owned-unverified` and never abandoned,
+ * while a positively identified different process stays `probe-limited` and fails closed.
  */
-async function probeRedisListener(
+async function probeRedisOwnership(
   port,
   expected,
   protectedDirectory = protectedRedisDirectory,
@@ -174,14 +437,77 @@ async function probeRedisListener(
     signal,
     loadingAttempts = 3,
     loadingRetryDelayMs = 150,
+    ownedChildPid,
+    verifyListenerOwnership = verifySpawnedListenerOwnership,
   } = options || {};
-  for (let attempt = 0; attempt < Math.max(1, loadingAttempts); attempt += 1) {
-    if (signal?.aborted) return 'unknown';
-    const kind = await probeRedisOnce(port, expected, protectedDirectory, startupId, bundledExecutable, signal);
-    if (kind !== 'loading') return kind;
-    if (attempt + 1 < loadingAttempts) await delay(loadingRetryDelayMs, signal);
+  const attempts = Math.max(1, loadingAttempts);
+  let result;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (signal?.aborted) return { disposition: PROBE_DISPOSITIONS.LIMITED, reason: PROBE_LIMIT_REASONS.PROBE_ABORTED };
+    result = await probeRedisOnce(port, expected, protectedDirectory, startupId, bundledExecutable, signal);
+    if (result.kind !== PROBE_DISPOSITIONS.LOADING) break;
+    if (attempt + 1 < attempts) await delay(loadingRetryDelayMs, signal);
   }
-  return 'loading';
+  const confirmOwnership = async () => {
+    const child = Number(ownedChildPid);
+    if (!Number.isInteger(child) || child <= 0) return 'inconclusive';
+    try {
+      return await verifyListenerOwnership({ port, childPid: child, executable: bundledExecutable });
+    } catch {
+      return 'inconclusive';
+    }
+  };
+  if (result.kind === PROBE_DISPOSITIONS.LOADING) {
+    if (!ownedChildPid) return { disposition: PROBE_DISPOSITIONS.LOADING };
+    return (await confirmOwnership()) === 'owned'
+      ? { disposition: PROBE_DISPOSITIONS.OWNED_UNVERIFIED, reason: 'loading' }
+      : { disposition: PROBE_DISPOSITIONS.LOADING };
+  }
+  if (result.kind !== PROBE_DISPOSITIONS.SAME && result.kind !== PROBE_DISPOSITIONS.LIMITED) {
+    return { disposition: result.kind, reason: result.reason };
+  }
+  // The directory evidence survives a failed syslog-ident read: it is definitive on its own.
+  const directoryProven = result.kind === PROBE_DISPOSITIONS.SAME || result.directory === PROBE_DISPOSITIONS.SAME;
+  if (!ownedChildPid)
+    return {
+      disposition: directoryProven ? PROBE_DISPOSITIONS.SAME : PROBE_DISPOSITIONS.LIMITED,
+      reason: result.reason,
+    };
+  const evidence = await confirmOwnership();
+  if (evidence === 'owned') {
+    return {
+      disposition: directoryProven ? PROBE_DISPOSITIONS.OWNED : PROBE_DISPOSITIONS.OWNED_UNVERIFIED,
+      reason: result.reason,
+    };
+  }
+  if (evidence === 'foreign')
+    return {
+      disposition: directoryProven ? PROBE_DISPOSITIONS.SAME : PROBE_DISPOSITIONS.LIMITED,
+      reason: PROBE_LIMIT_REASONS.LISTENER_NOT_SPAWNED,
+    };
+  // No positive disproof. A capability-limited probe must never make this desktop abandon
+  // the Redis child it spawned; report the unverified-but-live state distinctly instead.
+  // A listener that positively reported another instance's marker still stays `same`.
+  return {
+    disposition:
+      directoryProven && result.kind !== PROBE_DISPOSITIONS.LIMITED
+        ? PROBE_DISPOSITIONS.SAME
+        : PROBE_DISPOSITIONS.OWNED_UNVERIFIED,
+    reason: result.reason ?? PROBE_LIMIT_REASONS.CHILD_PID_MISSING,
+  };
+}
+
+/** Backwards-compatible string form of {@link probeRedisOwnership}. */
+async function probeRedisListener(port, expected, protectedDirectory, startupId, bundledExecutable, options) {
+  const { disposition } = await probeRedisOwnership(
+    port,
+    expected,
+    protectedDirectory,
+    startupId,
+    bundledExecutable,
+    options,
+  );
+  return disposition;
 }
 
 /**
@@ -237,8 +563,10 @@ async function waitForRedisReady(port, options = {}) {
       socket.once('close', () => finish({ state: 'unreachable' }));
     });
   while (Date.now() < deadline) {
-    if (signal?.aborted) return { ready: false, reason: 'aborted', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
-    if (isChildExited?.()) return { ready: false, reason: 'child_exited', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    if (signal?.aborted)
+      return { ready: false, reason: 'aborted', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    if (isChildExited?.())
+      return { ready: false, reason: 'child_exited', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
     attempts += 1;
     const result = await probeAttempt();
     if (result.state === 'ready')
@@ -261,13 +589,33 @@ async function waitForRedisReady(port, options = {}) {
   return { ready: false, reason: 'timeout', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
 }
 
+function backupPath(dataDir, name) {
+  const candidate = path.join(dataDir, name);
+  if (!fs.existsSync(candidate)) return candidate;
+  const stem = name.replace(/\.bak$/, '');
+  for (let index = 1; index < 100; index += 1) {
+    const next = path.join(dataDir, `${stem}-${index}.bak`);
+    if (!fs.existsSync(next)) return next;
+  }
+  return path.join(dataDir, `${stem}-${Date.now()}.bak`);
+}
+
+function aofLayoutConflict(message, reason) {
+  return Object.assign(new Error(message), { code: 'AOF_LAYOUT_CONFLICT', reason });
+}
+
 /**
  * P98: Redis 7+ uses appendonlydir/ and silently ignores a legacy root appendonly.aof.
- * If both exist, archive the stale root AOF only when the multipart directory is clearly
- * newer; otherwise fail closed so no history can be rolled back silently. Nothing is deleted.
+ * The migration is strictly non-destructive: it only renames one layout out of the way so
+ * the surviving AOF is the sole authority and Redis can upgrade it in place.
+ *
+ *   empty appendonlydir/                              -> archive the empty directory
+ *   root clearly newer (rootMtime > dirMtime + 1s)    -> archive appendonlydir/
+ *   dir clearly newer  (dirMtime > rootMtime + 1s)    -> archive the root AOF
+ *   write times within 1s, or a rename fails          -> AOF_LAYOUT_CONFLICT, nothing moved
  */
 function prepareRedisAofLayout(dataDir, options = {}) {
-  const { log = () => {}, now = Date.now() } = options || {};
+  const { log = () => {}, now = Date.now(), rename = fs.renameSync } = options || {};
   const rootAof = path.join(dataDir, 'appendonly.aof');
   const multipartDir = path.join(dataDir, 'appendonlydir');
   const hasRoot = fs.existsSync(rootAof);
@@ -285,45 +633,74 @@ function prepareRedisAofLayout(dataDir, options = {}) {
     return { layout: 'multipart', multipartDir };
   }
   const dirEntries = fs.readdirSync(multipartDir);
-  if (dirEntries.length === 0) {
-    log(`[redis-aof] layout=conflict reason=empty-multipart-dir root=${rootAof}`);
-    throw Object.assign(new Error('Redis appendonlydir 为空，无法确认 AOF 历史归属。'), {
-      code: 'AOF_LAYOUT_CONFLICT',
-    });
-  }
   const rootMtime = fs.statSync(rootAof).mtimeMs;
-  const dirMtime = Math.max(
-    fs.statSync(multipartDir).mtimeMs,
-    ...dirEntries.map((name) => {
-      try {
-        return fs.statSync(path.join(multipartDir, name)).mtimeMs;
-      } catch {
-        return 0;
-      }
-    }),
-  );
-  if (dirMtime <= rootMtime + 1_000) {
-    log(
-      `[redis-aof] layout=conflict reason=root-not-older rootMtime=${Math.round(rootMtime)} dirMtime=${Math.round(dirMtime)} root=${rootAof} dir=${multipartDir}`,
-    );
-    throw Object.assign(
-      new Error(
-        'Redis 同时存在根 appendonly.aof 与 appendonlydir，且根 AOF 不早于分片目录；继续启动可能静默忽略较新的历史数据。已拒绝启动，未修改任何 AOF 文件。',
-      ),
-      { code: 'AOF_LAYOUT_CONFLICT' },
-    );
+  // An empty appendonlydir/ holds no history at all, so it is a leftover of a later failed
+  // multipart start and can never be the authoritative AOF.
+  const dirMtime =
+    dirEntries.length === 0
+      ? undefined
+      : Math.max(
+          fs.statSync(multipartDir).mtimeMs,
+          ...dirEntries.map((name) => {
+            try {
+              return fs.statSync(path.join(multipartDir, name)).mtimeMs;
+            } catch {
+              return 0;
+            }
+          }),
+        );
+  const mtimeNote =
+    dirMtime === undefined ? 'dirEmpty=true' : `rootMtime=${Math.round(rootMtime)} dirMtime=${Math.round(dirMtime)}`;
+  if (dirMtime === undefined || rootMtime > dirMtime + AOF_MTIME_MARGIN_MS) {
+    // The legacy root AOF is the only history. Move the stale multipart directory aside so
+    // Redis loads the root file and rewrites it as multi-part on the next start.
+    const backup = backupPath(dataDir, `appendonlydir.stale-${now}.bak`);
+    try {
+      rename(multipartDir, backup);
+    } catch (error) {
+      log(
+        `[redis-aof] layout=conflict reason=archive-stale-multipart-failed source=${multipartDir} target=${backup} error=${error?.code || 'rename-failed'}`,
+      );
+      throw aofLayoutConflict(
+        '无法把过期的 Redis appendonlydir 归档重命名（该目录可能被另一个 Redis 实例占用）。已拒绝启动，未修改任何 AOF 文件。请先正常关闭占用该数据目录的 Redis 进程后重试。',
+        'archive-stale-multipart-failed',
+      );
+    }
+    log(`[redis-aof] layout=legacy-root archived-stale-multipart=${backup} ${mtimeNote}`);
+    return { layout: 'legacy-root', rootAof, archivedMultipart: backup };
   }
-  const backup = path.join(dataDir, `appendonly.aof.legacy-${now}.bak`);
-  fs.renameSync(rootAof, backup);
-  log(
-    `[redis-aof] layout=multipart archived-stale-root=${backup} rootMtime=${Math.round(rootMtime)} dirMtime=${Math.round(dirMtime)}`,
+  if (dirMtime > rootMtime + AOF_MTIME_MARGIN_MS) {
+    const backup = backupPath(dataDir, `appendonly.aof.legacy-${now}.bak`);
+    try {
+      rename(rootAof, backup);
+    } catch (error) {
+      log(
+        `[redis-aof] layout=conflict reason=archive-stale-root-failed source=${rootAof} target=${backup} error=${error?.code || 'rename-failed'}`,
+      );
+      throw aofLayoutConflict(
+        '无法把过期的根 Redis appendonly.aof 归档重命名（该文件可能被另一个 Redis 实例占用）。已拒绝启动，未修改任何 AOF 文件。请先正常关闭占用该数据目录的 Redis 进程后重试。',
+        'archive-stale-root-failed',
+      );
+    }
+    log(`[redis-aof] layout=multipart archived-stale-root=${backup} ${mtimeNote}`);
+    return { layout: 'multipart', multipartDir, archivedRoot: backup };
+  }
+  log(`[redis-aof] layout=conflict reason=ambiguous-mtimes root=${rootAof} dir=${multipartDir} ${mtimeNote}`);
+  throw aofLayoutConflict(
+    'Redis 同时存在根 appendonly.aof 与 appendonlydir，且两者写入时间相差不超过 1 秒，无法安全判断哪份历史更新。已拒绝启动，未修改任何 AOF 文件。请先备份 data/redis 目录，再把其中一份历史手动归档到别处后重试。',
+    'ambiguous-mtimes',
   );
-  return { layout: 'multipart', multipartDir, archivedRoot: backup };
 }
 
 module.exports = {
+  PROBE_DISPOSITIONS,
+  PROBE_LIMIT_REASONS,
+  classifySpawnedListenerOwnership,
+  compareRedisDirectory,
   prepareRedisAofLayout,
   probeRedisListener,
+  probeRedisOwnership,
+  verifySpawnedListenerOwnership,
   waitForRedisReady,
   windowsRedisListenerPid,
 };

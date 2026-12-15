@@ -11,8 +11,9 @@ const crypto = require('node:crypto');
 const { createDesktopLogger, resolveDesktopRuntime } = require('./runtime-config');
 const { createDesktopLogRetentionPreference, createDesktopLogWriter } = require('./desktop-log-writer');
 const {
+  PROBE_DISPOSITIONS,
   prepareRedisAofLayout,
-  probeRedisListener,
+  probeRedisOwnership,
   waitForRedisReady,
 } = require('./redis-listener-ownership');
 const { requestOwnedServiceStop } = require('./owned-service-shutdown');
@@ -52,7 +53,7 @@ const REDIS_UNAVAILABLE_MESSAGES = Object.freeze({
   binary_unusable: '应用自带的 Redis 无法运行。请重新安装应用或修复 Redis 后重试。',
   start_failed: 'Redis 启动失败或未在预期时间内就绪。请查看日志后重试。',
   aof_layout_conflict:
-    'Redis 历史 AOF 布局存在冲突（根 appendonly.aof 与 appendonlydir 无法安全合并），已拒绝启动且未修改任何数据文件。请查看桌面日志中的 redis-aof 记录。',
+    'Redis 历史 AOF 布局存在冲突（根 appendonly.aof 与 appendonlydir 的写入时间过于接近，或归档重命名失败），已拒绝启动且未修改任何数据文件。请查看桌面日志中的 redis-aof 记录。',
 });
 class RedisUnavailableError extends Error {
   constructor(reason, port, { allowMemoryOnce = true } = {}) {
@@ -63,6 +64,39 @@ class RedisUnavailableError extends Error {
     this.port = port;
     this.recovery = { allowMemoryOnce };
   }
+}
+
+// A capability-limited or timed-out ownership probe is NOT evidence of a foreign occupant:
+// old Redis builds cannot report the --syslog-ident marker, and a cold AOF load can outlast
+// the probe. Keep this copy and code separate from REDIS_UNAVAILABLE/DESKTOP_PORT_CONFLICT
+// so the user is never told to free a port that our own child already holds.
+const REDIS_OWNERSHIP_UNVERIFIED_MESSAGES = Object.freeze({
+  'probe-limited':
+    '未能完成 Redis 端口归属探测（该 Redis 版本可能不支持 CONFIG GET syslog-ident，或探测超时）。尚未得出外部监听者的结论：如上一次桌面实例仍在运行，请先正常关闭它，再重新启动桌面版，或查看桌面日志。',
+  loading: '端口上的 Redis 正在加载历史数据，暂时无法完成归属探测。请稍后重新启动桌面版，或查看桌面日志。',
+  'owned-unverified': 'Redis 归属探测受限于该 Redis 版本或已超时，已按本次启动的自有子进程继续运行（未终止任何进程）。',
+});
+class RedisOwnershipUnverifiedError extends Error {
+  constructor(port, { disposition = 'probe-limited', reason } = {}) {
+    const copy =
+      REDIS_OWNERSHIP_UNVERIFIED_MESSAGES[disposition] ?? REDIS_OWNERSHIP_UNVERIFIED_MESSAGES['probe-limited'];
+    super(`Redis · 端口 ${port}：${copy}`);
+    this.name = 'RedisOwnershipUnverifiedError';
+    this.code = 'REDIS_OWNERSHIP_UNVERIFIED';
+    this.failedService = 'redis';
+    this.disposition = disposition;
+    this.reason = reason || disposition;
+    this.port = port;
+  }
+}
+
+// Tests and specialized builds may inject either the rich probe result or the legacy string
+// disposition; both are normalized to { disposition, reason }.
+function normalizeRedisProbe(result) {
+  if (typeof result === 'string') return { disposition: result, reason: undefined };
+  if (result && typeof result === 'object')
+    return { disposition: result.disposition ?? result.kind, reason: result.reason };
+  return { disposition: PROBE_DISPOSITIONS.UNKNOWN };
 }
 
 const IS_WIN = process.platform === 'win32';
@@ -184,7 +218,9 @@ class ServiceManager {
     this.onUnexpectedExit = onUnexpectedExit || (() => {});
     this.startupDiagnostics = startupDiagnostics;
     this.previousRedisPort = previousRedisPort;
-    this._probeRedisListener = probeRedisListener;
+    // The default probe returns a rich { disposition, reason } result; injected probes may
+    // still return the legacy string disposition and are normalized by _checkRedisListener.
+    this._probeRedisListener = probeRedisOwnership;
     this._waitForRedisReady = waitForRedisReady;
     this.recoveredPorts = recoveredPorts;
     this.running = false;
@@ -674,30 +710,71 @@ class ServiceManager {
     if (bridge) await bridge.close();
   }
 
-  async _checkRedisListener(port, dataDir, previousPort = false) {
-    const id = port === this.redisPort && startupIds.get(this.procs.redis);
-    const bundled = path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe');
-    const disposition = await this._probeRedisListener(port, dataDir, this._protectedRedisDirectory, id, bundled, {
+  /**
+   * Options that let the probe attribute the listening socket to the Redis child this
+   * process spawned. Only a live child of ours is eligible: an old Redis build cannot
+   * report --syslog-ident, so the OS listener table and the spawn tree are the fallback
+   * evidence instead of a bare "unknown" disposition.
+   */
+  _redisOwnershipProbeOptions(child, startupId) {
+    const alive = Boolean(child?.pid) && !child.killed && child.exitCode === null && child.signalCode === null;
+    return {
       signal: this.startupAbort?.signal,
-    });
-    if (disposition === 'owned') return;
+      ownedChildPid: alive && startupId ? child.pid : undefined,
+    };
+  }
+
+  async _checkRedisListener(port, dataDir, previousPort = false) {
+    const child = this.procs.redis;
+    const id = port === this.redisPort ? startupIds.get(child) : undefined;
+    const bundled = path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe');
+    const probe = await this._probeRedisListener(
+      port,
+      dataDir,
+      this._protectedRedisDirectory,
+      id,
+      bundled,
+      this._redisOwnershipProbeOptions(child, id),
+    );
+    const { disposition, reason } = normalizeRedisProbe(probe);
+    if (disposition === PROBE_DISPOSITIONS.OWNED) return;
+    if (disposition === PROBE_DISPOSITIONS.OWNED_UNVERIFIED) {
+      // Our own live child holds the port; this Redis build just cannot attest the marker.
+      // Killing or refusing it here would abandon a healthy instance this launch started.
+      log(
+        `Redis ${port} ownership=owned-unverified reason=${reason || 'probe-limited'} pid=${child?.pid ?? 'unknown'}: ${REDIS_OWNERSHIP_UNVERIFIED_MESSAGES['owned-unverified']}`,
+      );
+      return;
+    }
+    if (disposition === PROBE_DISPOSITIONS.LIMITED || disposition === PROBE_DISPOSITIONS.LOADING) {
+      // Inconclusive, not foreign: never claim an external occupant and never offer the
+      // automatic port replacement reserved for a positively identified foreign owner.
+      const copy =
+        REDIS_OWNERSHIP_UNVERIFIED_MESSAGES[disposition === PROBE_DISPOSITIONS.LOADING ? 'loading' : 'probe-limited'];
+      log(`Redis ${port} ownership=${disposition} reason=${reason || 'unknown'}: ${copy}`);
+      this.onStartupService?.('Redis', 'failed', '未能完成 Redis 归属探测');
+      throw new RedisOwnershipUnverifiedError(port, {
+        disposition: disposition === PROBE_DISPOSITIONS.LOADING ? 'loading' : 'probe-limited',
+        reason,
+      });
+    }
     // A legacy, unbound profile may have kept its history in a Redis using a different directory.
-    const runtime = disposition === 'external' ? resolveDesktopRuntime() : undefined;
-    if (disposition === 'other' || runtime?.instanceRoot || runtime?.dataRoot) {
+    const runtime = disposition === PROBE_DISPOSITIONS.EXTERNAL ? resolveDesktopRuntime() : undefined;
+    if (disposition === PROBE_DISPOSITIONS.OTHER || runtime?.instanceRoot || runtime?.dataRoot) {
       if (previousPort) return;
       this.onStartupService?.('Redis', 'failed', '端口由其他程序或其他数据目录的 Redis 使用');
       throw occupiedDesktopPorts(`Redis ${port}`, ['redisPort']);
     }
-    const reason =
-      disposition === 'same'
+    const blockReason =
+      disposition === PROBE_DISPOSITIONS.SAME
         ? '已有 Redis 正在使用本实例数据目录，无法确认由当前桌面管理。请切换到已有窗口，或正常关闭原实例后再重启。'
-        : disposition === 'external'
+        : disposition === PROBE_DISPOSITIONS.EXTERNAL
           ? 'Redis 正在使用另一个数据目录，其中可能保留此旧版桌面的历史。已暂停启动，请确认历史数据的位置与接续方式后再重启。'
-          : disposition === 'protected'
+          : disposition === PROBE_DISPOSITIONS.PROTECTED
             ? 'Redis 需要授权，无法确认其数据目录。请先核实占用端口的实例，再正常关闭或更改其端口。'
             : '无法确认占用方的数据目录和实例归属。请先核实原服务，再重新启动。';
-    this.onStartupService?.('Redis', 'failed', reason);
-    throw Object.assign(new Error(`Redis · 端口 ${port}：${reason}`), { failedService: 'redis' });
+    this.onStartupService?.('Redis', 'failed', blockReason);
+    throw Object.assign(new Error(`Redis · 端口 ${port}：${blockReason}`), { failedService: 'redis' });
   }
 
   async _startRedis(userDataDir) {
@@ -762,9 +839,7 @@ class ServiceManager {
       redisDataDir,
       // P97: repeat --save so Redis 5/7/8 parse identical multi-point policies; a single
       // multi-pair argv value is rejected or misparsed by some bundled builds.
-      ...(IS_WIN
-        ? ['--save', '3600', '1', '--save', '300', '100', '--save', '60', '10000']
-        : ['--save', '60', '1']),
+      ...(IS_WIN ? ['--save', '3600', '1', '--save', '300', '100', '--save', '60', '10000'] : ['--save', '60', '1']),
       '--appendonly',
       'yes',
       '--maxclients',
@@ -797,11 +872,12 @@ class ServiceManager {
       fs.renameSync(pending, lastEndpoint);
     }
     let redisReady = await this._waitForPortWithFallback(this.redisPort, 'Redis', 'redis');
+    let readiness;
     if (redisReady && this.procs.redis) {
       // Covers both cold-load paths: a -LOADING reply and a large AOF blocking the socket
       // beyond the probe timeout. The listener is open before loading finishes; only our own
       // child is waited here, and the ownership check below still fails closed afterwards.
-      const readiness = await this._waitForRedisReady(this.redisPort, {
+      readiness = await this._waitForRedisReady(this.redisPort, {
         deadlineMs: 30_000,
         attemptTimeoutMs: 1_500,
         retryDelayMs: 150,
@@ -819,9 +895,20 @@ class ServiceManager {
     }
     if (!redisReady) {
       log('Redis failed to start');
-      if (this.procs.redis && !this.procs.redis.killed) {
+      const child = this.procs.redis;
+      const childAlive = Boolean(child?.pid) && !child.killed && child.exitCode === null && child.signalCode === null;
+      // A readiness timeout is inconclusive: an old Redis build may still be loading a large
+      // AOF. Keep the live child's handle so the coordinated shutdown path disposes it
+      // instead of killing it here on evidence that does not prove a foreign occupant.
+      if (childAlive && readiness?.reason === 'timeout' && !this._memoryFallbackAllowed()) {
+        log(
+          `Redis readiness inconclusive (timeout) while pid=${child.pid} is alive; keeping the owned child for the shutdown path`,
+        );
+        throw fail('start_failed');
+      }
+      if (child && !child.killed) {
         try {
-          this.procs.redis.kill();
+          child.kill();
         } catch {}
       }
       delete this.procs.redis;
@@ -837,6 +924,19 @@ class ServiceManager {
   /** Memory store is reachable only through an explicit decision, never through a failure branch. */
   _memoryFallbackAllowed() {
     return this.allowMemoryFallback && !resolveDesktopRuntime().instanceRoot;
+  }
+
+  /**
+   * Evidence the graceful stop path may use when an old Redis build cannot report the
+   * spawn marker: the expected data directory plus the bundled executable name. The
+   * listener is only stopped after `CONFIG GET dir` and the OS listener table agree, so
+   * a foreign listener never receives SHUTDOWN SAVE.
+   */
+  _ownedRedisStopContext() {
+    return {
+      expectedDataDir: path.join(this._getUserDataDir(), 'data', 'redis'),
+      childExecutable: path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe'),
+    };
   }
 
   /** A consent file written by the startup-failure dialog authorizes exactly one launch. */
@@ -1187,7 +1287,15 @@ class ServiceManager {
         }
         if (graceful) {
           closing.push(proc);
-          killPromises.push(requestOwnedServiceStop(name, proc, startupIds.get(proc), this.redisPort));
+          killPromises.push(
+            requestOwnedServiceStop(
+              name,
+              proc,
+              startupIds.get(proc),
+              this.redisPort,
+              name === 'redis' ? this._ownedRedisStopContext() : undefined,
+            ),
+          );
           continue;
         }
         // killed records a sent signal, not a completed exit. Observe an
