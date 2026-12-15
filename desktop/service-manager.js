@@ -596,6 +596,7 @@ class ServiceManager {
     }
 
     const envOverrides = this._buildApiEnv(userDataDir);
+    this._ensureWorkspaceRoot(envOverrides.CAT_CAFE_WORKSPACE_ROOT);
     if (fs.existsSync(templateDst)) {
       envOverrides.CAT_TEMPLATE_PATH = templateDst;
     }
@@ -661,6 +662,18 @@ class ServiceManager {
           }
         : {}),
     };
+  }
+
+  _ensureWorkspaceRoot(workspaceRoot) {
+    if (!workspaceRoot) return;
+    try {
+      fs.mkdirSync(workspaceRoot, { recursive: true });
+      fs.accessSync(workspaceRoot, fs.constants.W_OK);
+    } catch (err) {
+      throw new Error(
+        `无法创建或写入用户工作区目录 ${workspaceRoot}：${err.message}。请检查该目录权限，或设置 CAT_CAFE_WORKSPACE_ROOT 指向可写目录后重新启动。`,
+      );
+    }
   }
 
   /**
