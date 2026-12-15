@@ -85,6 +85,48 @@ describe('default team model policy', () => {
     ]);
   });
 
+  it('advances the tier cursor so a three-variant second tier cannot starve the third tier', () => {
+    const tieredModels = [
+      'Alpha-CodeAgent',
+      'Beta-5.3(CloudA)',
+      'Beta-5.3(CloudB)',
+      'Beta-5.3(CloudC)',
+      'Gamma-4.1(CloudA)',
+      'Gamma-4.1(CloudB)',
+      'Gamma-4.1(CloudC)',
+      'Legacy-Max',
+    ];
+    const policy = parseTeamDefaultsPolicy({
+      modelTiers: [{ endsWith: 'CodeAgent' }, { startsWith: 'Beta-' }, { startsWith: 'Gamma-' }],
+    });
+    expect(allocateTeamModels(policy, tieredModels)).toEqual([
+      'Alpha-CodeAgent',
+      'Beta-5.3(CloudA)',
+      'Gamma-4.1(CloudA)',
+    ]);
+  });
+
+  it('wraps the cursor only after the last tier when the first tier has no match', () => {
+    const tieredModels = [
+      'Beta-5.3(CloudA)',
+      'Beta-5.3(CloudB)',
+      'Beta-5.3(CloudC)',
+      'Gamma-4.1(CloudA)',
+      'Gamma-4.1(CloudB)',
+      'Gamma-4.1(CloudC)',
+      'Legacy-Max',
+    ];
+    const policy = parseTeamDefaultsPolicy({
+      modelTiers: [{ endsWith: 'CodeAgent' }, { startsWith: 'Beta-' }, { startsWith: 'Gamma-' }],
+      fallbackExcludeContains: ['Legacy'],
+    });
+    const assigned = allocateTeamModels(policy, tieredModels);
+    expect(assigned.slice(0, 2)).toEqual(['Beta-5.3(CloudA)', 'Gamma-4.1(CloudA)']);
+    expect(assigned[2]).toBeDefined();
+    expect(new Set(assigned).size).toBe(3);
+    expect(assigned[2]).not.toBe('Legacy-Max');
+  });
+
   it('rejects malformed policies and treats an empty policy as disabled', () => {
     expect(parseTeamDefaultsPolicy(null)).toBeUndefined();
     expect(parseTeamDefaultsPolicy([])).toBeUndefined();

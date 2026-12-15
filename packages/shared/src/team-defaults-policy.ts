@@ -160,10 +160,11 @@ function pickTierMatch(tier: TeamDefaultsModelTier, candidates: readonly string[
 }
 
 /**
- * Allocate up to `count` models in cat order. Every step first walks the configured
- * tiers in order and stops at the first tier with an unused match; only after all
- * tiers miss does it use the exclusion-filtered fallback. The input list itself is
- * the runtime-probed catalog, so no model name is ever invented or hardcoded here.
+ * Allocate up to `count` models in cat order. A tier cursor advances after each
+ * match, so cats descend through the declared tiers; once the cursor passes the
+ * last tier, unused matches are rescanned from the start before the exclusion
+ * fallback. The input list itself is the runtime-probed catalog, so no model name
+ * is ever invented or hardcoded here.
  */
 export function allocateTeamModels(
   policy: TeamDefaultsPolicy | null | undefined,
@@ -175,12 +176,29 @@ export function allocateTeamModels(
   const used = new Set<string>();
   const result: (string | undefined)[] = [];
   const excluded = (policy?.fallbackExcludeContains ?? []).map(normalizeTeamDefaultsToken).filter(Boolean);
+  const tiers = policy?.modelTiers ?? [];
+  // The tier cursor moves forward across cats so one tier with several variants
+  // cannot starve the tiers declared after it.
+  let nextTier = 0;
   for (let index = 0; index < count; index++) {
     const candidates = unique ? models.filter((model) => !used.has(model.toLowerCase())) : models;
     let chosen: string | undefined;
-    for (const tier of policy?.modelTiers ?? []) {
-      chosen = pickTierMatch(tier, candidates);
-      if (chosen !== undefined) break;
+    for (let tierIndex = nextTier; tierIndex < tiers.length; tierIndex++) {
+      const match = pickTierMatch(tiers[tierIndex], candidates);
+      if (match === undefined) continue;
+      chosen = match;
+      nextTier = tierIndex + 1;
+      break;
+    }
+    // Once the cursor is past the last tier, cats that still need a model may
+    // take an unused tier match from the start before the exclusion fallback.
+    if (chosen === undefined && nextTier >= tiers.length) {
+      for (const tier of tiers) {
+        const match = pickTierMatch(tier, candidates);
+        if (match === undefined) continue;
+        chosen = match;
+        break;
+      }
     }
     if (chosen === undefined) {
       const allowed = candidates.filter((model) => {
