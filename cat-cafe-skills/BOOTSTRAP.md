@@ -50,6 +50,7 @@
 | `pencil-design` | 设计 UI / .pen 文件 | — |
 | `rich-messaging` | 发语音/发图/发卡片/富媒体 | — |
 | `schedule-tasks` | 定时任务/周期提醒/延迟执行 | — |
+| `legacy-data-migration` | 旧版封存数据只读盘点、模型映射确认与受控导入 | — |
 | `hyperfocus-brake` | operator健康提醒/三猫撒娇打断 | — |
 | `incident-response` | 闯祸了/不可挽回/人很难过 | — |
 | `image-generation` | 生成图片/画头像/AI 画图 | — |
