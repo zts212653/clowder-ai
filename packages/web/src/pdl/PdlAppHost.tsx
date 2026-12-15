@@ -24,6 +24,7 @@ import {
 } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { resolveAssetUrl } from '@/components/artifacts/artifact-view';
+import { BootStatusBanner } from '@/components/BootStatusBanner';
 import { type ContextFileHit, searchWorkspaceContextFiles } from '@/components/chat-context-file-search';
 import {
   createFileContextAttachment,
@@ -371,6 +372,7 @@ export function PdlAppHost() {
   const [startup, setStartup] = useState<'loading' | 'ready' | 'failed'>('loading');
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
+      <BootStatusBanner />
       <div id="app" hidden={startup === 'failed'} />
       {startup === 'loading' && <PdlStartupStatus />}
       {inBrowser && (
