@@ -9,6 +9,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { RuntimeDeploymentProcessContext } from '../domains/runtime-deployment/RuntimeDeploymentBootstrap.js';
 import { runtimeDeploymentSubjectRef } from '../domains/runtime-deployment/RuntimeDeploymentObservationProvider.js';
+import type { BootMode } from '../infrastructure/boot/subsystem-supervisor.js';
 
 export interface CallbackAuthCapability {
   backend: 'initializing' | 'redis' | 'memory';
@@ -21,6 +22,8 @@ export interface HealthRoutesOptions {
   readDeploymentRevision?: () => string | null | undefined;
   readRuntimeDeploymentContext?: () => RuntimeDeploymentProcessContext | undefined;
   readCallbackAuthCapability?: () => CallbackAuthCapability;
+  /** Boot bulkhead summary: safe mode and the number of degraded subsystems. */
+  readBootSummary?: () => { mode: BootMode; degradedCount: number };
 }
 
 export function registerHealthRoutes(app: FastifyInstance, options: HealthRoutesOptions = {}): void {
@@ -29,9 +32,12 @@ export function registerHealthRoutes(app: FastifyInstance, options: HealthRoutes
       reply.header('x-clowder-desktop-startup-id', options.desktopStartupId);
     }
     const runtimeDeploymentContext = options.readRuntimeDeploymentContext?.();
+    const bootSummary = options.readBootSummary?.() ?? { mode: 'normal' as const, degradedCount: 0 };
     return {
       status: 'ok' as const,
       timestamp: Date.now(),
+      bootMode: bootSummary.mode,
+      degradedCount: bootSummary.degradedCount,
       deploymentRevision: options.readDeploymentRevision?.(),
       ...(runtimeDeploymentContext
         ? {

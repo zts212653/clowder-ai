@@ -107,10 +107,12 @@ class FakeRedis {
 }
 
 let ApiInstanceLease;
+let ApiInstanceLeaseError;
 let API_INSTANCE_LEASE_KEY;
 try {
   const mod = await import('../dist/services/ApiInstanceLease.js');
   ApiInstanceLease = mod.ApiInstanceLease;
+  ApiInstanceLeaseError = mod.ApiInstanceLeaseError;
   API_INSTANCE_LEASE_KEY = mod.API_INSTANCE_LEASE_KEY;
 } catch {
   // RED phase: module does not exist yet.
@@ -119,7 +121,41 @@ try {
 describe('ApiInstanceLease', () => {
   test('module can be imported', () => {
     assert.ok(ApiInstanceLease, 'ApiInstanceLease should be importable');
+    assert.ok(ApiInstanceLeaseError, 'ApiInstanceLeaseError should be importable');
     assert.ok(API_INSTANCE_LEASE_KEY, 'API_INSTANCE_LEASE_KEY should be exported');
+  });
+
+  test('lease conflict exposes a structured error with the holder PID/start summary and no token', () => {
+    const startedAt = Date.UTC(2026, 11, 15, 4, 0, 0);
+    const error = new ApiInstanceLeaseError({
+      version: 1,
+      token: 'lease-token-that-must-not-leak',
+      instanceId: 'runtime-holder',
+      pid: 4242,
+      hostname: 'desktop-host',
+      apiPort: 3004,
+      cwd: '/tmp/holder',
+      startedAt,
+      acquiredAt: startedAt + 10,
+    });
+    assert.equal(error.name, 'ApiInstanceLeaseError');
+    assert.equal(error.code, 'API_INSTANCE_LEASE_HELD');
+    assert.equal(error.pid, 4242);
+    assert.equal(error.startedAt, startedAt);
+    assert.equal(error.holder?.instanceId, 'runtime-holder');
+    assert.equal(error.holder?.startedAtIso, '2026-12-15T04:00:00.000Z');
+    assert.match(error.message, /API_INSTANCE_LEASE_HELD|live API instance/);
+    assert.match(error.message, /pid=4242/);
+    assert.match(error.message, /startedAt=2026-12-15T04:00:00\.000Z/);
+    assert.doesNotMatch(
+      JSON.stringify({ message: error.message, holder: error.holder }),
+      /lease-token-that-must-not-leak/,
+    );
+
+    const holderless = new ApiInstanceLeaseError();
+    assert.equal(holderless.code, 'API_INSTANCE_LEASE_HELD');
+    assert.equal(holderless.holder, undefined);
+    assert.match(holderless.message, /refusing to start/);
   });
 
   test('rejects a second live API instance on the same Redis namespace', async () => {
