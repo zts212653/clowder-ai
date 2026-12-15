@@ -1,5 +1,6 @@
-import { agentClientMetadataSchema } from './agent-client-metadata.js';
+import { agentClientMetadataSchema, type PluginAgentClientMetadata } from './agent-client-metadata.js';
 import { DEFAULT_PLUGIN_CONTRACT_RUNTIME, isManifestContractSupported } from './contract-policy.js';
+import { boundedInventoryReason, reportPluginInventoryDiagnostic } from './inventory-diagnostics.js';
 import type { PackageAdmissionContractRuntime } from './manifest-verifier.js';
 import { storedManifest } from './stored-manifest.js';
 import type {
@@ -190,6 +191,41 @@ function runtimeError(value: unknown, label: string): PluginRuntimeErrorRecord {
   };
 }
 
+interface DisplayMetadataIssue {
+  readonly code: string;
+  readonly path: readonly (string | number)[];
+  readonly message: string;
+  readonly unionErrors?: readonly { readonly issues: readonly DisplayMetadataIssue[] }[];
+}
+
+interface DisplayMetadataIssues {
+  readonly issues: readonly DisplayMetadataIssue[];
+}
+
+const MAX_DISPLAY_METADATA_ISSUES = 5;
+
+function displayMetadataIssueSummary(error: DisplayMetadataIssues): string {
+  const lines: string[] = [];
+  const collect = (issues: readonly DisplayMetadataIssue[], depth: number): void => {
+    for (const issue of issues) {
+      if (lines.length >= MAX_DISPLAY_METADATA_ISSUES) return;
+      if (issue.unionErrors?.length && depth < 3) {
+        for (const branch of issue.unionErrors) collect(branch.issues, depth + 1);
+        continue;
+      }
+      lines.push(`${issue.path.length ? issue.path.join('.') : '(root)'}: ${issue.message}`);
+    }
+  };
+  collect(error.issues, 0);
+  return lines.length ? lines.slice(0, MAX_DISPLAY_METADATA_ISSUES).join('; ') : 'invalid shape';
+}
+
+/** Display metadata never blocks the snapshot: one bad record degrades to the schema's error variant. */
+function degradedAgentClientMetadata(error: DisplayMetadataIssues): PluginAgentClientMetadata {
+  const reason = boundedInventoryReason(displayMetadataIssueSummary(error), 460);
+  return { error: `ACP 插件客户端显示信息无效：${reason}`.slice(0, 512) };
+}
+
 export function isCanonicalPackageDigest(value: string): boolean {
   if (!/^sha512-[A-Za-z0-9+/]{86}==$/.test(value)) return false;
   const encoded = value.slice('sha512-'.length);
@@ -210,7 +246,6 @@ export function parsePackage(
     validation.valid && isManifestContractSupported(stored.contractVersion, contract.manifestContractRange);
   const clientMetadata =
     raw.agentClientMetadata === undefined ? undefined : agentClientMetadataSchema.safeParse(raw.agentClientMetadata);
-  if (clientMetadata && !clientMetadata.success) corrupt(`packages[${index}].agentClientMetadata is invalid`);
   const record: PluginPackageRecord = {
     packageDigest: string(raw.packageDigest, `packages[${index}].packageDigest`),
     pluginId: string(raw.pluginId, `packages[${index}].pluginId`),
@@ -220,7 +255,11 @@ export function parsePackage(
       compatible && validation.valid ? (structuredClone(persistedManifest) as PluginPackageRecord['manifest']) : null,
     ...(!compatible ? { incompatibleManifest: stored } : {}),
     signalSchemas: signalSchemaCatalog(raw.signalSchemas ?? {}, `packages[${index}].signalSchemas`),
-    ...(clientMetadata?.success ? { agentClientMetadata: clientMetadata.data } : {}),
+    ...(clientMetadata === undefined
+      ? {}
+      : clientMetadata.success
+        ? { agentClientMetadata: clientMetadata.data }
+        : { agentClientMetadata: degradedAgentClientMetadata(clientMetadata.error) }),
     ...(raw.provenance === undefined
       ? {}
       : { provenance: packageProvenance(raw.provenance, `packages[${index}].provenance`) }),
@@ -240,6 +279,16 @@ export function parsePackage(
     if (!Object.hasOwn(record.signalSchemas, declaration.schemaRef)) {
       corrupt(`packages[${index}] is missing declared signal schema ${declaration.schemaRef}`);
     }
+  }
+  // Display metadata is never authority: an unusable value degrades this one record,
+  // while every manifest, digest, provenance and package-state check above stays strict.
+  if (clientMetadata && !clientMetadata.success) {
+    reportPluginInventoryDiagnostic({
+      event: 'plugin-inventory.display-metadata-degraded',
+      pluginId: record.pluginId,
+      packageDigest: record.packageDigest,
+      reason: boundedInventoryReason(displayMetadataIssueSummary(clientMetadata.error)),
+    });
   }
   return record;
 }

@@ -341,14 +341,16 @@ test('legacy inventory is prepared once at restart and the metadata survives a s
   assert.deepEqual((await restarted.snapshot()).packages[0]?.agentClientMetadata, {
     catalog: { configurationKey: 'clients', presets: [], clients: [] },
   });
-  assert.throws(
-    () =>
-      new MemoryPluginInventoryStore({
-        ...persisted,
-        packages: [{ ...persisted.packages[0], agentClientMetadata: { catalog: 'invalid persisted metadata' } }],
-      }),
-    { code: 'CORRUPT_SNAPSHOT' },
-  );
+  // An unusable display value is never authority: it degrades that single record
+  // instead of corrupting the whole stored snapshot.
+  const degradedPersisted = new MemoryPluginInventoryStore({
+    ...persisted,
+    packages: [{ ...persisted.packages[0], agentClientMetadata: { catalog: 'invalid persisted metadata' } }],
+  });
+  const degradedMetadata = (await degradedPersisted.snapshot()).packages[0]?.agentClientMetadata;
+  assert.ok(degradedMetadata !== null && degradedMetadata !== undefined);
+  assert.equal('error' in degradedMetadata, true);
+  assert.equal('catalog' in degradedMetadata, false);
   assert.equal((await h.read()).json().libraries[0].configurationKey, 'clients');
   assert.equal(scanned.mock.callCount(), 1, 'opening the editor does not repeat recovery');
 });
