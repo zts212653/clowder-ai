@@ -379,10 +379,10 @@ async function runScenario(name, title, redisServer, setup, verify) {
     const alias = await fetchJson(stack.apiPort, '/boot/status');
     assert.equal(boot.status, 200);
     assert.equal(alias.status, 200);
-    // generatedAt is the live read timestamp; every other field must match.
+    // generatedAt/timestamp are live read timestamps; every other field must match.
     assert.deepEqual(
-      { ...alias.body, generatedAt: 0 },
-      { ...boot.body, generatedAt: 0 },
+      { ...alias.body, generatedAt: 0, timestamp: 0 },
+      { ...boot.body, generatedAt: 0, timestamp: 0 },
       'root alias must expose the same boot status',
     );
     return {
