@@ -137,6 +137,54 @@ Write-Host "Release artifacts verified: $($m.version)"
 
 预期恰好 8 个 Agent 和 7 个功能插件，反馈插件仅一个，无随包 RSI；安装包与便携 ZIP 共用校验后的 API 目录。`-SkipPortableZip` 构建没有 ZIP 记录，不应为了通过核对而填写或伪造 ZIP。
 
+## 4.1 可选的默认团队策略（部署侧）
+
+默认团队（首启向导的前 3 只猫）可以读取一份**可选、只读、数据驱动**的策略，用来声明优先载体与模型优先级。公开仓不内置该策略；文件不存在、为空或 JSON 不合法时完全不启用，保持现有公开默认行为（多 harness 场景下的模板偏好与轮换均不变）。策略不是企业内部代号的白名单，所有模型名都来自运行时探测到的该载体可用模型列表。
+
+文件位置约定（按优先级）：
+
+1. 环境变量 `CLOWDER_TEAM_DEFAULTS_POLICY`：直接放 JSON 字符串（适合隔离构建或不便落文件的部署）。
+2. 环境变量 `CLOWDER_TEAM_DEFAULTS_POLICY_FILE`：显式指定 JSON 文件路径。
+3. 未设置环境变量时的可选只读文件：`<runtime-root>/bundled/team-defaults-policy.json`，其次 `<runtime-root>/packages/api/bundled/team-defaults-policy.json`（Windows 安装/便携布局中 runtime root 是安装根目录或 `CAT_CAFE_RUNTIME_ROOT`）。开发时也可把本地文件放在仓库根的 `bundled/team-defaults-policy.json`；`build-desktop.ps1` 会在存在时把它复制进冻结的 API 包，`build-release.ps1` 的隔离构建也会把它带入临时 worktree，便于安装包和便携 ZIP 一起携带。该目录被 `.gitignore` 忽略，不会进入公开提交。显式设置环境变量后不会回退读取另一个来源；显式来源缺失或非法时策略不启用。
+
+策略 JSON 示例（全部使用中性合成名称）：
+
+```json
+{
+  "preferredClient": "codeagent",
+  "uniqueModels": true,
+  "modelTiers": [
+    { "endsWith": "CodeAgent" },
+    { "startsWith": "Alpha-", "notEndsWith": "CodeAgent" },
+    { "startsWith": "Beta-" }
+  ],
+  "fallbackExcludeContains": ["Legacy"]
+}
+```
+
+规则：
+
+- `preferredClient` 按 `clientId`（以及运行时公开身份字段）大小写不敏感匹配；命中且运行时探测可用时，首启默认 3 只猫全部优先使用该载体。若未指定或该载体不可用，但当前只有 1 个可用的 Agent harness 插件，也优先全部使用该唯一可用载体；其余情况回退既有模板偏好/轮换逻辑。
+- `modelTiers` 按声明顺序匹配，所有字符串自动忽略首尾空白且大小写不敏感；支持 `startsWith`、`endsWith`、`contains` 及对应的 `notStartsWith`、`notEndsWith`、`notContains`，也可用 `preferContains`（字符串或字符串数组）指定同级优先项。同级命中多个时先看显式 `preferContains`，再取更长（更完整）的标识，仍相同则取运行时列表中的先后顺序。
+- 依次为第 1、2、3 只猫分配：每只猫命中第一级即停止，前面已分配的模型不重复使用；某级没有可用命中时自动顺延下一级。全部级别都未命中时取剩余列表中第一个不包含 `fallbackExcludeContains` 任一词的模型；若仍没有则取第一个未用模型。运行时列表不足 3 个模型时缺省位置留空并沿用现有客户端默认，不报错。
+- `uniqueModels` 默认 `true`；只有显式写 `false` 才允许不同猫复用同一模型。
+- 策略只影响首启默认团队，不修改已有成员，也不修改已有用户的模型/载体选择。公共构建未放置该文件时行为与之前一致。
+
+对应的中性策略文件示例（仅用于说明格式，不随公开仓发布）：
+
+```json
+{
+  "preferredClient": "codeagent",
+  "uniqueModels": true,
+  "modelTiers": [
+    { "endsWith": "CodeAgent" },
+    { "startsWith": "Alpha-V4-Flash", "notEndsWith": "CodeAgent", "preferContains": "CloudB" },
+    { "startsWith": "Beta-", "notContains": "Legacy" }
+  ],
+  "fallbackExcludeContains": ["Legacy"]
+}
+```
+
 ## 5. 排错速查
 
 | 现象 | 处理 |

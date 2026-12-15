@@ -224,10 +224,7 @@ it('only round-robins clients when fewer than three are ready', () => {
   expect(selected).toHaveLength(3);
   expect(selected.map(({ runtime }) => runtime?.id)).toEqual(['client-a', 'client-z', 'client-a']);
 
-  const distinct = [
-    ...ready,
-    { id: 'client-m', label: 'M', clientId: 'google' as const, installed: true, models: [] },
-  ];
+  const distinct = [...ready, { id: 'client-m', label: 'M', clientId: 'google' as const, installed: true, models: [] }];
   const noReuse = buildQuickStartTeam(distinct, templates.slice(0, 4), [], [], 'journey');
   const picked = noReuse.roleSlots.filter(({ selected }) => selected).map(({ runtime }) => runtime?.id);
   expect(noReuse.singleClientReuseMode).toBe(false);
@@ -268,4 +265,67 @@ it('fills three selected roles when the only template is already represented on 
   expect(new Set(plan.roleSlots.map(({ form }) => form.catId)).size).toBe(4);
   expect(new Set(plan.roleSlots.map(({ form }) => form.nickname)).size).toBe(4);
   expect(selected.map(({ form }) => form.mentionPatterns)).toEqual(['@Role 0-2', '@Role 0-3', '@Role 0-4']);
+});
+
+const teamPolicy = {
+  preferredClient: 'CodeAgent',
+  uniqueModels: true,
+  modelTiers: [{ endsWith: 'CodeAgent' }, { startsWith: 'Alpha-', notEndsWith: 'CodeAgent' }],
+  fallbackExcludeContains: ['Legacy'],
+};
+
+it('puts the first three default cats on a policy preferred client when multiple harnesses are ready', () => {
+  const runtimes = [
+    { ...client, id: 'plugin:vendor/other', clientId: 'openai' as const, label: 'Other' },
+    { ...client, id: 'plugin:vendor/codeagent', clientId: 'codeagent' as const, label: 'CodeAgent' },
+    { ...client, id: 'plugin:vendor/third', clientId: 'anthropic' as const, label: 'Third' },
+  ];
+  const plan = buildQuickStartTeam(runtimes, templates, [], [], 'journey', teamPolicy);
+  const selected = plan.roleSlots.filter((slot) => slot.selected);
+  expect(selected).toHaveLength(3);
+  expect(selected.map((slot) => slot.runtime?.id)).toEqual([
+    'plugin:vendor/codeagent',
+    'plugin:vendor/codeagent',
+    'plugin:vendor/codeagent',
+  ]);
+  expect(selected.map((slot) => slot.initialModelIndex)).toEqual([0, 1, 2]);
+  expect(selected.map((slot) => slot.teamModelDefault?.index)).toEqual([0, 1, 2]);
+  expect(selected.every((slot) => slot.teamModelDefault?.policy === teamPolicy)).toBe(true);
+  expect(plan.roleSlots[3]).toMatchObject({ selected: false, supplemental: true });
+});
+
+it('uses the only usable Agent harness plugin for all three defaults even without a policy', () => {
+  const runtimes = [
+    { ...client, id: 'plugin:vendor/codeagent', clientId: 'codeagent' as const, label: 'CodeAgent' },
+    {
+      ...client,
+      id: 'acp:custom',
+      clientId: 'acp' as const,
+      label: 'Custom ACP',
+      acp: { command: 'x', startupArgs: [] },
+    },
+  ];
+  const plan = buildQuickStartTeam(runtimes, templates.slice(0, 3), [], [], 'journey');
+  const selected = plan.roleSlots.filter((slot) => slot.selected);
+  expect(selected).toHaveLength(3);
+  expect(selected.every((slot) => slot.runtime?.id === 'plugin:vendor/codeagent')).toBe(true);
+  expect(selected.map((slot) => slot.initialModelIndex)).toEqual([0, 1, 2]);
+  expect(selected.every((slot) => slot.teamModelDefault === undefined)).toBe(true);
+});
+
+it('falls back to the existing public assignment when the preferred client is unavailable', () => {
+  const runtimes = [
+    { ...client, id: 'plugin:vendor/one', clientId: 'openai' as const, label: 'One' },
+    { ...client, id: 'plugin:vendor/two', clientId: 'anthropic' as const, label: 'Two' },
+    { ...client, id: 'plugin:vendor/three', clientId: 'codeagent' as const, label: 'Three' },
+  ];
+  const baseline = buildQuickStartTeam(runtimes, templates.slice(0, 3), [], [], 'journey');
+  const fallback = buildQuickStartTeam(runtimes, templates.slice(0, 3), [], [], 'journey', {
+    ...teamPolicy,
+    preferredClient: 'not-installed-client',
+  });
+  const shape = (plan: ReturnType<typeof buildQuickStartTeam>) =>
+    plan.roleSlots.map((slot) => [slot.id, slot.runtime?.id, slot.initialModelIndex, slot.selected]);
+  expect(shape(fallback)).toEqual(shape(baseline));
+  expect(fallback.roleSlots.every((slot) => slot.teamModelDefault === undefined)).toBe(true);
 });

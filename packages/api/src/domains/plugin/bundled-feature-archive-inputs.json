@@ -2000,7 +2000,10 @@
         "platform": "win32",
         "arch": "x64"
       },
-      "defaultEnabled": true
+      "defaultEnabled": true,
+      "defaultEnabledByVariant": {
+        "intern": false
+      }
     },
     {
       "packageName": "@clowder-ai/memory-plugin",

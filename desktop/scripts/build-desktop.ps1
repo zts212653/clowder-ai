@@ -313,6 +313,18 @@ if (-not $SkipBundleDeps) {
 } else { Write-Ok "Skipped (-SkipBundleDeps)" }
 Assert-WebBuildIdentity (Join-Path $deployRoot 'web')
 Assert-ApiDesktopBundle (Join-Path $deployRoot 'api')
+# Optional deployment policy: carry the local untracked JSON into the frozen API
+# package so installed and portable layouts resolve the same file. Missing means
+# the public defaults stay unchanged; removing it also removes stale staged data.
+$teamDefaultsPolicySource = Join-Path $ProjectRoot 'bundled/team-defaults-policy.json'
+$teamDefaultsPolicyTarget = Join-Path (Join-Path (Join-Path $deployRoot 'api') 'bundled') 'team-defaults-policy.json'
+if (Test-Path -LiteralPath $teamDefaultsPolicySource -PathType Leaf) {
+    New-Item -ItemType Directory -Path (Split-Path $teamDefaultsPolicyTarget -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath $teamDefaultsPolicySource -Destination $teamDefaultsPolicyTarget -Force
+    Write-Ok "Optional team defaults policy included in the frozen API package"
+} elseif (Test-Path -LiteralPath $teamDefaultsPolicyTarget) {
+    Remove-Item -LiteralPath $teamDefaultsPolicyTarget -Force
+}
 # Verify the materialized deployment itself: exactly 8 Agent + 7 Feature
 # packages, exactly one feedback archive for this variant, no RSI, no stale
 # source archive, and exact archive bytes/SRI. Runs for fresh and -SkipBundleDeps

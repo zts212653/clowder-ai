@@ -1,5 +1,6 @@
 import {
   type AssetCanonItem,
+  allocateTeamModels,
   type CatCarrier,
   type CatVoiceOption,
   type CharacterAssetBinding,
@@ -7,6 +8,7 @@ import {
   type MemberVisualAssets,
   type PluginManagerDetail,
   type PluginManagerDetailResponse,
+  parseTeamDefaultsPolicy,
 } from '@cat-cafe/shared';
 import type { CoCreatorConfig, ConfigData } from '@/components/config-viewer-types';
 import { buildNativeCreationPayload } from '@/components/first-run-quest/native-creation-payload';
@@ -216,7 +218,11 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       const live = probedCarriers.get(client.ref);
       // Only v2 adapters participate in discovery. Manual profiles retain their own configuration.
       if (!live) {
-        if (windowsPluginOnlyRouting && client.protocolVersion === 2 && !discovered.some((row) => row.id === client.ref))
+        if (
+          windowsPluginOnlyRouting &&
+          client.protocolVersion === 2 &&
+          !discovered.some((row) => row.id === client.ref)
+        )
           return [];
         return [client];
       }
@@ -380,18 +386,21 @@ export async function detectNativeMembers(journeyId: string, refresh: boolean) {
       occupiedAliases: [],
       singleClientReuseMode: false,
     };
-  const [templates, roster, accounts] = await Promise.all([
+  const [templates, roster, accounts, teamDefaults] = await Promise.all([
     request<{ templates: TemplateCard[] }>('/api/cat-templates'),
     request<{ cats: CatData[] }>('/api/cats'),
     request<AccountsResponse>('/api/accounts'),
+    request<{ policy?: unknown }>('/api/first-run/team-defaults').catch(() => undefined),
   ]);
   const rejected = new Set(accounts.unavailableAccounts?.map(({ accountRef }) => accountRef));
+  const teamDefaultsPolicy = parseTeamDefaultsPolicy(teamDefaults?.policy);
   const plan = buildQuickStartTeam(
     detected.candidates,
     templates.templates,
     roster.cats,
     accounts.providers.filter(({ id }) => !rejected.has(id)),
     journeyId,
+    teamDefaultsPolicy,
   );
   return {
     readiness: detected.readiness,
@@ -441,6 +450,7 @@ export async function readQuickStartRoleModels(body: string) {
 async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const { slot, runtime, model, customModel, carrier, accountRef } = input;
   const { initialModelIndex, ...savedSlot } = slot;
+  const teamModel = slot.teamModelDefault;
   const sameRuntime = slot.runtime?.id === runtime.id;
   const { carriers, recommended } = quickStartCarriers(runtime);
   const currentCarrier = carrier ?? (sameRuntime ? slot.form.carrier : undefined);
@@ -462,7 +472,7 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
     ...runtimeDefaults({ ...runtime, memberCarrier: nextCarrier }),
     configurationSource: managed ? ('managed_account' as const) : ('native_tool' as const),
     accountRef: managed?.id ?? '',
-    defaultModel: model ?? (sameBinding ? inheritedModel ?? '' : ''),
+    defaultModel: model ?? (sameBinding ? (inheritedModel ?? '') : ''),
     cliEffort: sameBinding ? slot.form.cliEffort : '',
     agyTrustedWorkspaces: slot.form.agyTrustedWorkspaces,
   };
@@ -477,15 +487,18 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const requiresModel = !!(runtime.requiresExplicitModel || managed?.requiresModel);
   const modelValues = [...new Set(modelOptions.map(({ value }) => value).filter(Boolean))];
   let initialModel: string | undefined;
-  const recommendation = initialModelIndex ?? (!sameRuntime && requiresModel ? 0 : undefined);
+  const recommendation = initialModelIndex ?? teamModel?.index ?? (!sameRuntime && requiresModel ? 0 : undefined);
   if (recommendation !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
     const reportedModel = managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel;
-    if (requiresModel) {
+    if (teamModel) {
+      initialModel = allocateTeamModels(teamModel.policy, modelValues, teamModel.index + 1)[teamModel.index];
+    }
+    if (initialModel === undefined && requiresModel) {
       initialModel =
         recommendation === 0 && reportedModel && modelValues.includes(reportedModel)
           ? reportedModel
           : modelValues[recommendation % modelValues.length];
-    } else if (recommendation > 0 && modelValues.length > 1) {
+    } else if (initialModel === undefined && recommendation > 0 && modelValues.length > 1) {
       const defaultModel = reportedModel || modelValues[0];
       const alternatives = modelValues.filter((value) => value !== defaultModel);
       if (modelValues.includes(defaultModel)) alternatives.push(defaultModel);
@@ -493,9 +506,7 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
     }
   }
   const modelId =
-    concreteModel(form.defaultModel) ||
-    concreteModel(catalog?.defaultModel) ||
-    concreteModel(runtime.configuredModel);
+    concreteModel(form.defaultModel) || concreteModel(catalog?.defaultModel) || concreteModel(runtime.configuredModel);
   const selected = catalog?.models.find(({ value }) => value === modelId);
   const catalogModel = catalog?.selectedModel || catalog?.defaultModel;
   const catalogEfforts = !catalogModel || catalogModel === modelId ? catalog?.effortOptions : undefined;

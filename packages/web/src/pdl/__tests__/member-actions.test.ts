@@ -863,6 +863,93 @@ it('reuses a single ready client and sends each model lookup and new member to i
   }
 });
 
+it('shares the policy allocation between the wizard model preview and the created members', async () => {
+  const agentRef = 'plugin:official.agent-codeagent/codeagent';
+  const candidate = {
+    id: agentRef,
+    label: 'CodeAgent',
+    clientId: 'codeagent' as const,
+    memberCarriers: ['app_server'] as const,
+    carrierRefs: { app_server: agentRef },
+    installed: true,
+    models: [],
+    defaultCarrier: 'app_server' as const,
+    supportsNativeTool: true,
+  };
+  const policy = {
+    preferredClient: 'codeagent',
+    uniqueModels: true,
+    modelTiers: [
+      { endsWith: 'CodeAgent' },
+      { startsWith: 'Alpha-', notEndsWith: 'CodeAgent' },
+      { startsWith: 'Beta-' },
+    ],
+    fallbackExcludeContains: ['Legacy'],
+  };
+  const catalog = {
+    status: 'live',
+    defaultModel: 'Legacy-Max(CloudA)',
+    models: [
+      { value: 'Legacy-Max(CloudA)', label: 'Legacy Max' },
+      { value: 'Beta-5.3-Auto(CloudA)', label: 'Beta Auto' },
+      { value: 'Alpha-V4-Flash(CloudB)', label: 'Alpha Cloud B' },
+      { value: 'Alpha-V4-Flash-CodeAgent', label: 'Alpha CodeAgent' },
+    ],
+  };
+  const createdBodies: Record<string, unknown>[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const url = String(path);
+    if (url === '/api/agent-access/v1/detect')
+      return Response.json({ readiness: { state: 'ready' }, candidates: [candidate] });
+    if (url === '/api/first-run/team-defaults') return Response.json({ policy });
+    if (url === '/api/accounts') return Response.json({ providers: [], projectPath: '/test/project' });
+    if (url === '/api/cat-templates') return Response.json({ templates: [template] });
+    if (url === '/api/agent-providers/models') return Response.json(catalog);
+    if (url === '/api/agent-providers')
+      return Response.json({
+        libraries: [
+          {
+            clients: [
+              {
+                ref: agentRef,
+                available: true,
+                clientId: candidate.clientId,
+                carriers: ['app_server'],
+                isFirstParty: true,
+              },
+            ],
+          },
+        ],
+      });
+    if (url === '/api/cats' && init?.method === 'POST') {
+      createdBodies.push(JSON.parse(String(init.body)));
+      return Response.json({ cat: cats[0] });
+    }
+    if (url === '/api/cats') return Response.json({ cats: [] });
+    throw new Error(String(url));
+  });
+
+  const plan = await detectNativeMembers('policy-team', false);
+  const selected = plan.roleSlots.filter((slot) => slot.selected);
+  expect(selected).toHaveLength(3);
+  expect(selected.map((slot) => slot.runtime?.id)).toEqual([agentRef, agentRef, agentRef]);
+  expect(selected.map((slot) => slot.teamModelDefault?.index)).toEqual([0, 1, 2]);
+  const expected = ['Alpha-V4-Flash-CodeAgent', 'Alpha-V4-Flash(CloudB)', 'Beta-5.3-Auto(CloudA)'];
+  for (const [index, slot] of selected.entries()) {
+    const selection = await readQuickStartRoleModels(JSON.stringify({ slot, runtime: slot.runtime }));
+    expect(selection.slot.form.defaultModel).toBe(expected[index]);
+    expect(selection.capabilities.modelOptions.map(({ value }) => value)).toEqual([
+      'Legacy-Max(CloudA)',
+      'Beta-5.3-Auto(CloudA)',
+      'Alpha-V4-Flash(CloudB)',
+      'Alpha-V4-Flash-CodeAgent',
+    ]);
+    await createNativeMember(selection.slot, 'policy-team');
+    expect(createdBodies.at(-1)?.defaultModel).toBe(selection.slot.form.defaultModel);
+  }
+  expect(createdBodies.map((body) => body.defaultModel)).toEqual(expected);
+});
+
 it('uses native readiness and preserves the original create body and idempotency key after a lost reply', async () => {
   const runtimes = [
     {

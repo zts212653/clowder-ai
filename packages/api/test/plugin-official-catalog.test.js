@@ -87,6 +87,7 @@ test('eight canonical Agent releases install through the exact offline bundled c
 
 test('bundled metadata enables only CodeAgent and the non-storage features by default', () => {
   assert.equal(BUNDLED_PLUGIN_DEFINITIONS.length, 15);
+  const intern = BUNDLED_PLUGIN_DEFINITIONS.some(({ manifest }) => manifest.pluginId === 'official.feedback-intern');
   for (const definition of BUNDLED_PLUGIN_DEFINITIONS) {
     assert.equal(
       typeof definition.defaultEnabled,
@@ -108,7 +109,7 @@ test('bundled metadata enables only CodeAgent and the non-storage features by de
   assert.deepEqual(enabled.filter((pluginId) => !pluginId.startsWith('official.feedback')).sort(), [
     'dev.clowder.genoffice-docx',
     'official.agent-codeagent',
-    'official.github-operations',
+    ...(intern ? [] : ['official.github-operations']),
     'official.paas-easter-egg',
     'official.quick-phrases',
   ]);
@@ -120,6 +121,7 @@ test('bundled metadata enables only CodeAgent and the non-storage features by de
     'official.agent-dsh',
     'official.agent-kimi',
     'official.agent-opencode',
+    ...(intern ? ['official.github-operations'] : []),
     'official.memory',
     'official.storage-governance',
   ]);

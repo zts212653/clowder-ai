@@ -81,9 +81,9 @@ test('source feedback variant selects exactly one public or intern 15-package se
   };
   const publicDefinitions = read(undefined);
   const internDefinitions = read('intern');
-  for (const [definitions, featureIds, excludedFeedback, includedFeedback] of [
-    [publicDefinitions, publicFeatureIds, 'official.feedback-intern', 'official.feedback'],
-    [internDefinitions, internFeatureIds, 'official.feedback', 'official.feedback-intern'],
+  for (const [variant, definitions, featureIds, excludedFeedback, includedFeedback] of [
+    ['public', publicDefinitions, publicFeatureIds, 'official.feedback-intern', 'official.feedback'],
+    ['intern', internDefinitions, internFeatureIds, 'official.feedback', 'official.feedback-intern'],
   ]) {
     const ids = definitions.map(({ pluginId }) => pluginId);
     assert.equal(definitions.length, 15);
@@ -95,20 +95,17 @@ test('source feedback variant selects exactly one public or intern 15-package se
     for (const { pluginId, defaultEnabled } of definitions) {
       assert.equal(typeof defaultEnabled, 'boolean', `${pluginId} must declare defaultEnabled in source metadata`);
     }
+    const enabledFeatures = ['dev.clowder.genoffice-docx', 'official.paas-easter-egg', 'official.quick-phrases'];
+    if (variant === 'public') enabledFeatures.push('official.github-operations');
     assert.deepEqual(
       definitions
         .filter(({ defaultEnabled }) => defaultEnabled)
         .map(({ pluginId }) => pluginId)
         .sort(),
-      [
-        'dev.clowder.genoffice-docx',
-        'official.agent-codeagent',
-        'official.github-operations',
-        includedFeedback,
-        'official.paas-easter-egg',
-        'official.quick-phrases',
-      ].sort(),
+      [...enabledFeatures, 'official.agent-codeagent', includedFeedback].sort(),
     );
+    const disabledFeatures = ['official.memory', 'official.storage-governance'];
+    if (variant === 'intern') disabledFeatures.push('official.github-operations');
     assert.deepEqual(
       definitions
         .filter(({ defaultEnabled }) => !defaultEnabled)
@@ -122,8 +119,7 @@ test('source feedback variant selects exactly one public or intern 15-package se
         'official.agent-dsh',
         'official.agent-kimi',
         'official.agent-opencode',
-        'official.memory',
-        'official.storage-governance',
+        ...disabledFeatures,
       ].sort(),
     );
     for (const { sha256, sri } of definitions) {
@@ -287,7 +283,10 @@ test('official cold start and failed catalog refresh classify all platform bundl
   const bundled = cold.entries.filter((entry) => entry.bundledFormat === 'archive');
   const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
   assert.equal(bundled.length, windowsX64 ? 15 : 8);
-  assert.equal(bundled.some((entry) => entry.pluginId === 'official.rsi-lab-portal'), false);
+  assert.equal(
+    bundled.some((entry) => entry.pluginId === 'official.rsi-lab-portal'),
+    false,
+  );
   assert.deepEqual(
     bundled.filter((entry) => !entry.taxonomy).map((entry) => entry.pluginId),
     [],

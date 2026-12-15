@@ -2,6 +2,8 @@ import { type PluginManifest, validateManifest } from '@clowder-ai/plugin-contra
 import bundledAgentInputs from './bundled-agent-archive-inputs.json' with { type: 'json' };
 import bundledFeatureInputs from './bundled-feature-archive-inputs.json' with { type: 'json' };
 
+export type BundledFeedbackVariant = 'public' | 'intern';
+
 export interface BundledPluginDefinition {
   readonly catalogId: string;
   readonly manifest: PluginManifest;
@@ -70,6 +72,8 @@ export interface BundledFeatureArchiveInput {
   readonly packageName: string;
   readonly version: string;
   readonly defaultEnabled?: boolean;
+  /** Distribution-specific first-install default; absent keeps `defaultEnabled`. */
+  readonly defaultEnabledByVariant?: Readonly<Partial<Record<BundledFeedbackVariant, boolean>>>;
   readonly sha256: string;
   readonly size: number;
   readonly sri: string;
@@ -86,8 +90,6 @@ export interface BundledFeatureDefinition extends BundledPluginDefinition {
   readonly producer: BundledFeatureArchiveInput;
 }
 
-export type BundledFeedbackVariant = 'public' | 'intern';
-
 const PUBLIC_FEEDBACK_PACKAGE = '@clowder-ai/feedback';
 const INTERN_FEEDBACK_PACKAGE = '@clowder-ai/feedback-intern';
 export const PUBLIC_FEEDBACK_PLUGIN = 'official.feedback';
@@ -99,6 +101,22 @@ function isPublicFeedback(input: BundledFeatureArchiveInput): boolean {
 
 function isInternFeedback(input: BundledFeatureArchiveInput): boolean {
   return input.packageName === INTERN_FEEDBACK_PACKAGE || input.pluginId === INTERN_FEEDBACK_PLUGIN;
+}
+
+function assertVariantDefaults(input: BundledFeatureArchiveInput): void {
+  for (const [variant, value] of Object.entries(input.defaultEnabledByVariant ?? {})) {
+    if ((variant !== 'public' && variant !== 'intern') || typeof value !== 'boolean')
+      throw new TypeError(`Bundled feature archive ${input.pluginId} has an invalid defaultEnabledByVariant entry`);
+  }
+}
+
+function withVariantDefaults(
+  input: BundledFeatureArchiveInput,
+  variant: BundledFeedbackVariant,
+): BundledFeatureArchiveInput {
+  assertVariantDefaults(input);
+  const override = input.defaultEnabledByVariant?.[variant];
+  return override === undefined ? input : { ...input, defaultEnabled: override };
 }
 
 /** Only the exact values select a variant; an absent value is the public default. */
@@ -131,9 +149,8 @@ export function selectBundledFeatureArchiveInputs(
     feedback[0]?.pluginId !== PUBLIC_FEEDBACK_PLUGIN
   )
     throw new TypeError('Bundled feature selection requires six shared features and one public feedback receipt');
-  return selected === 'public'
-    ? inputs.packages
-    : inputs.packages.map((input) => (input === feedback[0] ? intern : input));
+  if (selected === 'public') return inputs.packages.map((input) => withVariantDefaults(input, selected));
+  return inputs.packages.map((input) => withVariantDefaults(input === feedback[0] ? intern : input, selected));
 }
 
 export function createBundledFeatureDefinitions(
@@ -147,6 +164,7 @@ export function createBundledFeatureDefinitions(
       throw new TypeError(`RSI is not part of the bundled feature selection: ${input.pluginId}`);
     if (input.defaultEnabled !== undefined && typeof input.defaultEnabled !== 'boolean')
       throw new TypeError(`Bundled feature archive ${input.pluginId} has an invalid defaultEnabled flag`);
+    assertVariantDefaults(input);
     const result = validateManifest(input.manifest);
     if (!result.valid || result.manifest.pluginId !== input.pluginId || result.manifest.version !== input.version)
       throw new TypeError(`Bundled feature archive ${input.pluginId} has an invalid manifest identity`);
@@ -204,9 +222,7 @@ export function isSupersededBundledFeedbackPlugin(
   bundledFeedbackPluginId: string | undefined,
 ): boolean {
   return (
-    bundledFeedbackPluginId !== undefined &&
-    isBundledFeedbackPlugin(pluginId) &&
-    pluginId !== bundledFeedbackPluginId
+    bundledFeedbackPluginId !== undefined && isBundledFeedbackPlugin(pluginId) && pluginId !== bundledFeedbackPluginId
   );
 }
 

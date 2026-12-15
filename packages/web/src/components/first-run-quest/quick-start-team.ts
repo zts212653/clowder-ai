@@ -1,3 +1,4 @@
+import type { TeamDefaultsPolicy } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import type { ProfileItem } from '../hub-accounts.types';
 import { autoSlug, type HubCatEditorFormState, initialState } from '../hub-cat-editor.model';
@@ -37,6 +38,8 @@ export interface QuickStartRoleSlot {
   form: HubCatEditorFormState;
   customModel?: boolean;
   initialModelIndex?: number;
+  /** Deployment model-priority policy for this default-team slot; absent keeps public rotation. */
+  teamModelDefault?: { policy: TeamDefaultsPolicy; index: number };
   serviceTier?: QuickStartServiceTier;
   selected: boolean;
   selectable: boolean;
@@ -101,7 +104,7 @@ export function quickStartCarriers(runtime: QuickStartRuntime) {
   const support = runtime.supportsNativeTool;
   const recommended =
     typeof support === 'object' && support[preferred] === false
-      ? carriers.find((carrier) => support[carrier] === true) ?? preferred
+      ? (carriers.find((carrier) => support[carrier] === true) ?? preferred)
       : preferred;
   return { carriers, recommended };
 }
@@ -112,6 +115,7 @@ export function buildQuickStartTeam(
   cats: CatData[],
   providers: ProfileItem[],
   journeyId: string,
+  policy?: TeamDefaultsPolicy | null,
 ) {
   const detectedRuntimes = candidates
     .filter((runtime) => runtime.onboardingEligible !== false)
@@ -148,9 +152,7 @@ export function buildQuickStartTeam(
         nativeReady,
         selectable:
           nativeReady ||
-          (runtime.installed &&
-            (!runtime.requiresSetup || runtime.setupTarget === 'accounts') &&
-            accounts.length > 0),
+          (runtime.installed && (!runtime.requiresSetup || runtime.setupTarget === 'accounts') && accounts.length > 0),
       };
     });
   // Re-detection can return the same usable clients in a different order. Role slots take their
@@ -159,10 +161,15 @@ export function buildQuickStartTeam(
   // probe happened to answer in another order.
   const ready = detectedRuntimes
     .filter((runtime) => runtime.selectable)
-    .sort(
-      (a, b) =>
-        Number(b.nativeReady) - Number(a.nativeReady) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    );
+    .sort((a, b) => Number(b.nativeReady) - Number(a.nativeReady) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const preferred = policy?.preferredClient
+    ? ready.find((runtime) => matchesPreferredProvider(runtime, policy.preferredClient ?? ''))
+    : undefined;
+  // A single usable Agent harness plugin owns the default team even when custom ACP
+  // entries are also present; its model catalog is the only one the team uses.
+  const usableHarnessPlugins = ready.filter((runtime) => runtime.id.startsWith('plugin:'));
+  const soleUsableHarness = usableHarnessPlugins.length === 1 ? usableHarnessPlugins[0] : undefined;
+  const forcedRuntime = preferred ?? soleUsableHarness;
   const occupiedAliases = cats.flatMap((cat) =>
     cat.mentionPatterns.map((alias) => '@' + alias.replace(/^@/, '').trim().toLowerCase()),
   );
@@ -243,7 +250,11 @@ export function buildQuickStartTeam(
     plans.push({ template: base, slot, defaultSelected: true, derived: true });
   }
   const defaultCount = plans.filter(({ defaultSelected }) => defaultSelected).length;
-  const selectedTarget = ready.length >= 3 ? Math.min(defaultCount, ready.length) : Math.min(defaultCount, 3);
+  const selectedTarget = forcedRuntime
+    ? Math.min(defaultCount, 3)
+    : ready.length >= 3
+      ? Math.min(defaultCount, ready.length)
+      : Math.min(defaultCount, 3);
   const mainLimit = Math.max(selectedTarget, Math.min(defaultCount, 3));
   // Default roles win available clients first; optional roles never consume a slot before them.
   const ordered = [
@@ -255,9 +266,7 @@ export function buildQuickStartTeam(
   const used = new Set<string>();
   function pickRuntime(template: TemplateCard): QuickStartRuntime | undefined {
     for (const provider of template.preferredProviders ?? []) {
-      const match = ready.find(
-        (runtime) => !used.has(runtime.id) && matchesPreferredProvider(runtime, provider),
-      );
+      const match = ready.find((runtime) => !used.has(runtime.id) && matchesPreferredProvider(runtime, provider));
       if (match) return match;
     }
     const unused = ready.find((runtime) => !used.has(runtime.id));
@@ -275,11 +284,12 @@ export function buildQuickStartTeam(
     }
     const willSelect = defaultSelected && selectionAttempts < selectedTarget;
     if (willSelect) selectionAttempts++;
-    const runtime = pickRuntime(template);
+    const runtime = willSelect && forcedRuntime ? forcedRuntime : pickRuntime(template);
     if (runtime) used.add(runtime.id);
     slot.runtime = runtime;
     slot.selectable = !!runtime;
-    const needsModel = !!runtime?.requiresExplicitModel || (!runtime?.nativeReady && runtime?.accounts[0]?.requiresModel);
+    const needsModel =
+      !!runtime?.requiresExplicitModel || (!runtime?.nativeReady && runtime?.accounts[0]?.requiresModel);
     slot.selected = !!willSelect && !!runtime && !needsModel;
     if (runtime) {
       slot.form = {
@@ -289,6 +299,7 @@ export function buildQuickStartTeam(
     }
   }
   let mainIndex = 0;
+  const policyTeamActive = !!policy && forcedRuntime !== undefined;
   for (const plan of plans) {
     const { slot, defaultSelected } = plan;
     slot.supplemental = !slot.existingId && (!defaultSelected || mainIndex >= mainLimit);
@@ -296,8 +307,12 @@ export function buildQuickStartTeam(
     if (slot.supplemental) slot.selected = false;
     if (slot.runtime && !slot.supplemental && !slot.existingId) {
       const account = slot.runtime.nativeReady ? undefined : slot.runtime.accounts[0];
-      if (ready.length === 1) slot.initialModelIndex = mainIndex - 1;
+      if (ready.length === 1 || (forcedRuntime && !policy)) slot.initialModelIndex = mainIndex - 1;
       else if (slot.runtime.requiresExplicitModel || account?.requiresModel) slot.initialModelIndex = 0;
+      if (policyTeamActive && policy && mainIndex <= 3) {
+        slot.teamModelDefault = { policy, index: mainIndex - 1 };
+        slot.initialModelIndex = mainIndex - 1;
+      }
     }
   }
   return {

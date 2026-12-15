@@ -33,6 +33,12 @@ const feedbackFeature = {
   public: ['official.feedback', '@clowder-ai/feedback', '0.1.1-alpha.2'],
   intern: ['official.feedback-intern', '@clowder-ai/feedback-intern', '0.1.0-alpha.1'],
 };
+const featureDefaults = {
+  'official.github-operations': {
+    defaultEnabled: true,
+    defaultEnabledByVariant: { intern: false },
+  },
+};
 
 function digest(bytes) {
   return {
@@ -66,6 +72,16 @@ function receiptRow({ pluginId, packageName, version, bytes, sha256, sri }) {
   };
 }
 
+function featureRow(row) {
+  const defaults = featureDefaults[row.pluginId];
+  return defaults ? { ...row, ...defaults } : row;
+}
+
+function projectVariant(row, variant) {
+  const override = row.defaultEnabledByVariant?.[variant];
+  return override === undefined ? row : { ...row, defaultEnabled: override };
+}
+
 function makeDeployment(t, { variant = 'public', feedback = [variant], features = sharedFeatures } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-variant-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -75,7 +91,7 @@ function makeDeployment(t, { variant = 'public', feedback = [variant], features 
   fs.mkdirSync(packagesRoot, { recursive: true });
   const agentRows = agents.map((agent) => writePackage(packagesRoot, agent));
   const featureRows = [...feedback.map((name) => feedbackFeature[name]), ...features].map((feature) =>
-    writePackage(packagesRoot, feature),
+    projectVariant(featureRow(receiptRow(writePackage(packagesRoot, feature))), variant),
   );
   const index = {};
   for (const row of [...agentRows, ...featureRows]) {
@@ -95,7 +111,7 @@ function makeDeployment(t, { variant = 'public', feedback = [variant], features 
   );
   fs.writeFileSync(
     path.join(pluginRoot, 'bundled-feature-archive-inputs.json'),
-    JSON.stringify({ packages: featureRows.map(receiptRow) }),
+    JSON.stringify({ packages: featureRows }),
   );
   // Give the CLI its own source receipts. Production always reads them relative to the script.
   const inputs = path.join(root, 'packages/api/src/domains/plugin');
@@ -106,7 +122,7 @@ function makeDeployment(t, { variant = 'public', feedback = [variant], features 
     path.join(pluginRoot, 'bundled-agent-archive-inputs.json'),
     path.join(inputs, 'bundled-agent-archive-inputs.json'),
   );
-  const sourcePackage = (entry) => receiptRow(writePackage(path.join(inputs, 'bundled-packages'), entry));
+  const sourcePackage = (entry) => featureRow(receiptRow(writePackage(path.join(inputs, 'bundled-packages'), entry)));
   fs.writeFileSync(
     path.join(inputs, 'bundled-feature-archive-inputs.json'),
     JSON.stringify({
@@ -159,6 +175,19 @@ test('verify-bundled-feedback rejects the other feedback variant', (t) => {
   const result = runVerifier(api, 'intern');
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}${result.stderr}`, /feedback|variant|public|intern|mismatch/i);
+});
+
+test('verify-bundled-feedback rejects an intern deployment that ignored the default-enabled override', (t) => {
+  const { api } = makeDeployment(t, { variant: 'intern' });
+  const receiptPath = path.join(api, 'dist/domains/plugin/bundled-feature-archive-inputs.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  const github = receipt.packages.find((row) => row.pluginId === 'official.github-operations');
+  assert.equal(github.defaultEnabled, false);
+  github.defaultEnabled = true;
+  fs.writeFileSync(receiptPath, JSON.stringify(receipt));
+  const result = runVerifier(api, 'intern');
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}${result.stderr}`, /feature receipt differs|default|intern/i);
 });
 
 test('verify-bundled-feedback rejects a deployment carrying both feedback packages', (t) => {

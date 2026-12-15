@@ -39,6 +39,24 @@ const normalizeVariant = (value) =>
     .trim()
     .toLowerCase();
 
+/** Mirror the compiled selector: variant overrides change only the first-install default. */
+function applyVariantDefaults(row, variant, fail) {
+  if (row?.defaultEnabled !== undefined && typeof row.defaultEnabled !== 'boolean')
+    fail(`source feature ${row?.pluginId ?? 'unknown'} has an invalid defaultEnabled flag`);
+  const overrides = row?.defaultEnabledByVariant;
+  if (overrides === undefined) return row;
+  if (overrides === null || typeof overrides !== 'object' || Array.isArray(overrides)) {
+    fail(`source feature ${row?.pluginId ?? 'unknown'} has invalid defaultEnabledByVariant metadata`);
+    return row;
+  }
+  for (const [name, value] of Object.entries(overrides)) {
+    if ((name !== 'public' && name !== 'intern') || typeof value !== 'boolean')
+      fail(`source feature ${row?.pluginId ?? 'unknown'} has an invalid defaultEnabledByVariant entry`);
+  }
+  const override = overrides[variant];
+  return typeof override === 'boolean' ? { ...row, defaultEnabled: override } : row;
+}
+
 /** The intern build swaps only the single public feedback receipt; shared features stay put. */
 function selectFeedbackVariant(featureReceipt, variant, fail) {
   const packages = featureReceipt.packages;
@@ -53,9 +71,9 @@ function selectFeedbackVariant(featureReceipt, variant, fail) {
   if (publicFeedback.length !== 1)
     fail(`source feature receipt must contain exactly one public feedback package; found ${publicFeedback.length}`);
   if (!matches(intern, INTERN_FEEDBACK)) fail('source feedbackIntern receipt has an unexpected package identity');
-  if (variant === 'public') return packages;
+  if (variant === 'public') return packages.map((row) => applyVariantDefaults(row, variant, fail));
   if (publicFeedback.length !== 1 || !matches(intern, INTERN_FEEDBACK)) return undefined;
-  return packages.map((row) => (row === publicFeedback[0] ? intern : row));
+  return packages.map((row) => applyVariantDefaults(row === publicFeedback[0] ? intern : row, variant, fail));
 }
 
 /** Tracked source receipts are the origin of the bytes/SRI baked into a deployment. */

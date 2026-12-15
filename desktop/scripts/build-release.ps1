@@ -362,6 +362,16 @@ try {
         throw 'HEAD changed before the build started'
     }
 
+    # The optional deployment policy is untracked by design. Carry it into the
+    # isolated build input so a local policy cannot silently disappear in release builds.
+    $policySource = Join-Path $script:RepositoryRoot 'bundled/team-defaults-policy.json'
+    if (Test-Path -LiteralPath $policySource -PathType Leaf) {
+        $policyTarget = Join-Path (Join-Path $script:WorktreePath 'bundled') 'team-defaults-policy.json'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $policyTarget) -Force | Out-Null
+        Copy-Item -LiteralPath $policySource -Destination $policyTarget -Force
+        Write-ReleaseLog "Copied optional team defaults policy into the isolated build input."
+    }
+
     $buildScript = Join-Path $script:WorktreePath 'desktop\scripts\build-desktop.ps1'
     if (-not (Test-Path -LiteralPath $buildScript -PathType Leaf)) {
         throw "build-desktop.ps1 is missing at the frozen ref: $buildScript"
