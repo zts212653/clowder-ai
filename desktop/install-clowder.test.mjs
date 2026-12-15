@@ -235,6 +235,22 @@ function readShortcut(lnkPath) {
   return JSON.parse(result.stdout.trim());
 }
 
+function writeShortcut(lnkPath, targetPath, workingDirectory) {
+  ensureDir(dirname(lnkPath));
+  const command = [
+    '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK_PATH);',
+    '$s.TargetPath=$env:LNK_TARGET;',
+    '$s.WorkingDirectory=$env:LNK_WORKDIR;',
+    '$s.Save()',
+  ].join(' ');
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, LNK_PATH: lnkPath, LNK_TARGET: targetPath, LNK_WORKDIR: workingDirectory },
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+}
+
 function readJunction(linkPath) {
   const command = [
     '$i=Get-Item -LiteralPath $env:LINK_PATH -Force -ErrorAction Stop;',
@@ -574,6 +590,51 @@ test('scenario 4: installing the same ZIP twice reuses the verified slot idempot
   assert.equal(current.directory, target);
 });
 
+test('scenario 4b: reusing a verified slot still stops processes from a deferred old root', { skip: !windows, timeout: 180000 }, async (t) => {
+  const context = createIsolatedContext(t);
+  const artifact = createPortableZip(context.base, { version: '1.2.3', exeLabel: 'reuse-deferred' });
+  const sumsPath = join(context.base, 'SHA256SUMS.txt');
+  writeSums(sumsPath, [artifact]);
+
+  const first = invokeInstaller(context, { zipPath: artifact.zipPath, checksumPath: sumsPath });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const target = join(context.destination, 'v1.2.3');
+
+  // A different old root without its own stop script is referenced only by the
+  // desktop shortcut. Reusing the verified slot must still stop it via the
+  // reused target's stop-installed-desktop.ps1.
+  const oldRoot = join(context.base, 'legacy-other-root');
+  writeText(join(oldRoot, 'desktop-dist', 'Clowder AI.exe'), 'fixture legacy exe');
+  writeText(join(oldRoot, 'package.json'), '{"name":"clowder-ai","version":"0.0.1"}\n');
+  ensureDir(join(oldRoot, 'node'));
+  copyFileSync(realNodeExe, join(oldRoot, 'node', 'node.exe'));
+  writeText(join(oldRoot, 'hold.js'), 'setInterval(() => {}, 1000);\n');
+  const oldPid = await spawnDummyNode(join(oldRoot, 'node', 'node.exe'), join(oldRoot, 'hold.js'), oldRoot);
+  t.after(() => killPid(oldPid));
+  assert.equal(await waitForAlive(oldPid, true), true, 'deferred old root node did not start');
+  writeShortcut(
+    join(context.shortcutDir, 'Clowder AI.lnk'),
+    join(oldRoot, 'desktop-dist', 'Clowder AI.exe'),
+    oldRoot,
+  );
+
+  try {
+    const second = invokeInstaller(context, { zipPath: artifact.zipPath, checksumPath: sumsPath });
+    assert.equal(second.status, 0, second.stdout + second.stderr);
+    assert.equal(second.receipt.success, true);
+    assert.equal(second.receipt.reused, true);
+    assert.equal(second.receipt.directory, target);
+    assert.equal(await waitForAlive(oldPid, false, 3000), true, `deferred old root node (pid ${oldPid}) should have been stopped`);
+    const shortcut = readShortcut(join(context.shortcutDir, 'Clowder AI.lnk'));
+    assert.equal(normalizedPath(shortcut.TargetPath), normalizedPath(join(target, 'desktop-dist', 'Clowder AI.exe')));
+    assert.equal(existsSync(join(oldRoot, 'hold.js')), true, 'the old root files themselves are not deleted');
+    assertNoStaging(context.destination);
+  } finally {
+    killPid(oldPid);
+    await waitForAlive(oldPid, false, 5000);
+  }
+});
+
 test('scenario 5: upgrading v1 to v2 silently stops only owned old processes and preserves files/user data', { skip: !windows, timeout: 180000 }, async (t) => {
   const context = createIsolatedContext(t);
   const v1 = createPortableZip(context.base, { version: '1.0.0', exeLabel: 'v1' });
@@ -877,6 +938,7 @@ test('install-clowder.bat handles spaces, CJK and parentheses in its path and pr
   assert.notEqual(run.status, 0, run.stdout + run.stderr);
   const combined = run.stdout + run.stderr;
   assert.match(combined, /Clowder AI installation failed/i);
+  assert.match(combined, /Press any key to close\.\.\./);
   assert.match(combined, /请右键解压同目录的 ClowderAI-\*\.zip 到 D:\\ClowderAI（或 C:\\ClowderAI），再双击目录内的 start\.bat 即可直接运行/);
   const receipt = JSON.parse(readFileSync(join(context.base, 'bat-result.json'), 'utf8'));
   assert.equal(receipt.success, false);

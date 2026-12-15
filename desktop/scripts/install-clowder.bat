@@ -16,5 +16,6 @@ echo [ERROR] Clowder AI installation failed (exit code %EXIT_CODE%).
 echo If PowerShell was blocked by policy, use this manual fallback:
 echo 请右键解压同目录的 ClowderAI-*.zip 到 D:\ClowderAI（或 C:\ClowderAI），再双击目录内的 start.bat 即可直接运行
 echo.
+echo Press any key to close...
 pause >nul
 exit /b %EXIT_CODE%

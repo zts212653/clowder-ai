@@ -1214,6 +1214,16 @@ try {
 
     if ($reused) {
         Write-InstallerLog "Reusing verified installation slot: $target"
+        $reusedStopScript = Join-Path $target 'scripts\stop-installed-desktop.ps1'
+        foreach ($oldRoot in @($deferredRoots)) {
+            if (-not $oldRoot -or -not $oldRoot.Path) { continue }
+            if ($oldRoot.Path -ieq $target) { continue }
+            if (-not (Test-Path -LiteralPath $reusedStopScript -PathType Leaf)) {
+                throw "No stop-installed-desktop.ps1 is available to stop old installation '$($oldRoot.Path)'."
+            }
+            Write-InstallerLog "Stopping old Clowder AI processes under $($oldRoot.Path) ..."
+            Invoke-StopScriptForRoot -Root $oldRoot.Path -StopScript $reusedStopScript
+        }
         if ($discovery.DirectProcesses.Count -gt 0) {
             Stop-VerifiedDiscoveredProcesses -DirectProcesses @($discovery.DirectProcesses)
         }
