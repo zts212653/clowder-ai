@@ -362,14 +362,21 @@ try {
         throw 'HEAD changed before the build started'
     }
 
-    # The optional deployment policy is untracked by design. Carry it into the
-    # isolated build input so a local policy cannot silently disappear in release builds.
-    $policySource = Join-Path $script:RepositoryRoot 'bundled/team-defaults-policy.json'
-    if (Test-Path -LiteralPath $policySource -PathType Leaf) {
-        $policyTarget = Join-Path (Join-Path $script:WorktreePath 'bundled') 'team-defaults-policy.json'
+    # The optional deployment policy is recommended UNTRACKED (bundled/ is ignored).
+    # A committed policy in the frozen ref is also supported: use its committed bytes
+    # instead of overwriting it from the original worktree, so a policy commit cannot
+    # turn into post-build tracked-source drift and abort artifact archiving.
+    $policyRelative = 'bundled/team-defaults-policy.json'
+    $policySource = Join-Path $script:RepositoryRoot $policyRelative
+    $policyTarget = Join-Path $script:WorktreePath $policyRelative
+    $policyTrackedResult = Invoke-GitAt -Directory $script:WorktreePath -Arguments @('ls-files', '--error-unmatch', '--', $policyRelative) -AllowFailure
+    $policyTracked = ($policyTrackedResult.ExitCode -eq 0 -and $policyTrackedResult.StdOut.Trim())
+    if ($policyTracked) {
+        Write-ReleaseLog "Tracked optional team defaults policy present at frozen ref; using committed bytes (not overwriting from original worktree)."
+    } elseif (Test-Path -LiteralPath $policySource -PathType Leaf) {
         New-Item -ItemType Directory -Path (Split-Path -Parent $policyTarget) -Force | Out-Null
         Copy-Item -LiteralPath $policySource -Destination $policyTarget -Force
-        Write-ReleaseLog "Copied optional team defaults policy into the isolated build input."
+        Write-ReleaseLog "Copied optional untracked team defaults policy into the isolated build input."
     }
 
     $buildScript = Join-Path $script:WorktreePath 'desktop\scripts\build-desktop.ps1'
@@ -424,8 +431,14 @@ try {
         throw "build-desktop.ps1 failed with exit code $buildExitCode. See logs/$logName"
     }
     $cleanAfter = Invoke-GitAt -Directory $script:WorktreePath -Arguments @('status', '--porcelain', '--untracked-files=no')
-    if ($cleanAfter.StdOut.Trim()) {
-        throw "The build modified tracked source files:`n$($cleanAfter.StdOut.Trim())"
+    $cleanAfterLines = @($cleanAfter.StdOut -split "`r?`n" | Where-Object { $_.Trim() })
+    $policyDrift = @($cleanAfterLines | Where-Object { $_ -match '^.{1,2}\s+bundled/team-defaults-policy\.json$' })
+    $otherDrift = @($cleanAfterLines | Where-Object { $_ -notmatch '^.{1,2}\s+bundled/team-defaults-policy\.json$' })
+    if ($otherDrift.Count -gt 0) {
+        throw "The build modified tracked source files:`n$($otherDrift -join "`n")"
+    }
+    if ($policyDrift.Count -gt 0) {
+        Write-ReleaseLog "Tracked team defaults policy was normalized by the build; policy-only drift is allowed (artifacts remain valid)."
     }
     if ($tsconfigBefore) {
         $tsconfigAfter = Get-FileSha256 $tsconfigPath

@@ -145,7 +145,13 @@ Write-Host "Release artifacts verified: $($m.version)"
 
 1. 环境变量 `CLOWDER_TEAM_DEFAULTS_POLICY`：直接放 JSON 字符串（适合隔离构建或不便落文件的部署）。
 2. 环境变量 `CLOWDER_TEAM_DEFAULTS_POLICY_FILE`：显式指定 JSON 文件路径。
-3. 未设置环境变量时的可选只读文件：`<runtime-root>/bundled/team-defaults-policy.json`，其次 `<runtime-root>/packages/api/bundled/team-defaults-policy.json`（Windows 安装/便携布局中 runtime root 是安装根目录或 `CAT_CAFE_RUNTIME_ROOT`）。开发时也可把本地文件放在仓库根的 `bundled/team-defaults-policy.json`；`build-desktop.ps1` 会在存在时把它复制进冻结的 API 包，`build-release.ps1` 的隔离构建也会把它带入临时 worktree，便于安装包和便携 ZIP 一起携带。该目录被 `.gitignore` 忽略，不会进入公开提交。显式设置环境变量后不会回退读取另一个来源；显式来源缺失或非法时策略不启用。
+3. 未设置环境变量时的可选只读文件：`<runtime-root>/bundled/team-defaults-policy.json`，其次 `<runtime-root>/packages/api/bundled/team-defaults-policy.json`（Windows 安装/便携布局中 runtime root 是安装根目录或 `CAT_CAFE_RUNTIME_ROOT`）。开发/内网部署可把本地文件放在仓库根的 `bundled/team-defaults-policy.json`；`build-desktop.ps1` 会在存在时把它复制进冻结的 API 包，`build-release.ps1` 的隔离构建也会把它带入临时 worktree，便于安装包和便携 ZIP 一起携带。
+
+   **官方放置方式（按推荐顺序）**：
+   - **推荐：未跟踪（untracked）放置**——`bundled/` 被 `.gitignore` 忽略，把策略 JSON 放在原仓库根即可；不要 `git add -f`，不要推公开仓。`build-release.ps1` 会把它复制进临时 worktree（策略内容作为构建输入随包携带，原工作区与公开历史都不含私有策略）。
+   - **兼容：已跟踪（tracked）提交在 `intern-build` 分支**——构建封装器检测到冻结 ref 里已有该文件时直接使用已提交字节，不再用原工作区文件覆盖；若 `build-desktop.ps1` 对其做了规范化，仅允许 `bundled/team-defaults-policy.json` 单文件的 policy-only 漂移并记录日志，其它任意 tracked 改动仍 fail-closed。仍不建议把内网策略提交到公开分支。
+
+   显式设置环境变量后不会回退读取另一个来源；显式来源缺失或非法时策略不启用。
 
 策略 JSON 示例（全部使用中性合成名称）：
 
