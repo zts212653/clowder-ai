@@ -278,3 +278,90 @@ describe('POST /api/legacy-migration/start-session', () => {
     await app.close();
   });
 });
+
+describe('POST /api/legacy-migration/scan shadow temp root', () => {
+  function scanAppWithShadow(env: NodeJS.ProcessEnv) {
+    const { root, dataDir, projectRoot } = makeLegacyRoot();
+    const captured: Array<{ id: string; tempRoot?: string }> = [];
+    const app = Fastify();
+    return app
+      .register(legacyMigrationRoutes, {
+        ownerUserId: 'owner-user',
+        projectRoot,
+        dataDir,
+        uploadDir: join(dataDir, '..', 'uploads'),
+        threadStore: {} as never,
+        messageStore: {} as never,
+        env: {
+          CAT_CAFE_STORAGE_EPOCH: '2',
+          CAT_CAFE_LEGACY_STORAGE_ROOTS: JSON.stringify([{ id: 'epoch-v1', epoch: 1, root }]),
+          CAT_CAFE_DATA_DIR: dataDir,
+          CAT_CAFE_LEGACY_MIGRATION_STATE_DIR: dataDir,
+          ...env,
+        },
+        readLegacyRedisShadow: async (ref, opts) => {
+          captured.push({ id: String(ref.id), tempRoot: opts?.tempRoot });
+          return {
+            threads: [
+              {
+                id: 'thread-legacy-scan',
+                title: '旧会话',
+                createdAt: 1,
+                updatedAt: 2,
+                messageCount: 0,
+                participants: [],
+                messages: [],
+              },
+            ],
+            labels: [],
+            summaries: [],
+            readStates: [],
+            diagnostics: { sourceId: String(ref.id), warnings: [], skippedRecords: [] },
+            excluded: ['旧插件库存', '运行态锁', '旧日志'],
+          };
+        },
+      })
+      .then(() => ({ app, captured, dataDir }));
+  }
+
+  it('defaults to <options.dataDir>/legacy-migration/shadow-tmp when CAT_CAFE_LEGACY_MIGRATION_TMPDIR is unset', async () => {
+    const { app, captured, dataDir } = await scanAppWithShadow({});
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/legacy-migration/scan',
+      headers: { 'x-cat-cafe-user': 'owner-user' },
+      payload: { sourceId: 'epoch-v1' },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0]?.id, 'epoch-v1');
+    assert.equal(
+      captured[0]?.tempRoot,
+      join(dataDir, 'legacy-migration', 'shadow-tmp'),
+      'scan must keep the shadow Redis copy inside the active data slot by default',
+    );
+    const body = response.json() as {
+      sources: Array<{ id: string; threads: Array<{ title: string }> }>;
+    };
+    assert.equal(body.sources[0]?.id, 'epoch-v1');
+    assert.equal(body.sources[0]?.threads[0]?.title, '旧会话');
+    await app.close();
+  });
+
+  it('honors and trims an explicit CAT_CAFE_LEGACY_MIGRATION_TMPDIR override', async () => {
+    const custom = tempDir('cat-cafe-shadow-custom-');
+    const customRoot = join(custom, 'explicit-shadow-root');
+    const { app, captured } = await scanAppWithShadow({
+      CAT_CAFE_LEGACY_MIGRATION_TMPDIR: `  ${customRoot}  `,
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/legacy-migration/scan',
+      headers: { 'x-cat-cafe-user': 'owner-user' },
+      payload: { sourceId: 'epoch-v1' },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(captured[0]?.tempRoot, customRoot);
+    await app.close();
+  });
+});

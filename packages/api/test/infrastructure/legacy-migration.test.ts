@@ -22,6 +22,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,7 @@ import { LEGACY_EXCLUDED_LABELS } from '../../src/infrastructure/migration/legac
 import {
   applyLegacyAofLayoutOnCopy,
   LegacyRedisShadowError,
+  legacyRedisServerCandidates,
   readLegacyRedisShadow,
   resolveLegacyRedisServerPath,
 } from '../../src/infrastructure/migration/legacy-redis-shadow-reader.js';
@@ -1780,4 +1782,155 @@ test('content store appends atomically and dedupes by (sourceId, legacyId)', (t)
   const onDisk = JSON.parse(readFileSync(store.pathFor('memories'), 'utf8')) as { version: number; entries: unknown[] };
   assert.equal(onDisk.version, 1);
   assert.equal(onDisk.entries.length, 4);
+});
+
+// ── portable shadow Redis path resolution (packaged / macOS / external cwd) ──
+
+function platformRedisSegment(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string {
+  return platform === 'win32' ? 'windows' : `darwin-${arch === 'arm64' ? 'arm64' : 'x64'}`;
+}
+
+function platformRedisExe(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'redis-server.exe' : 'redis-server';
+}
+
+function writeDummyRedisBinary(root: string, relativePath: string): string {
+  const full = join(root, ...relativePath.split('/'));
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, '');
+  return full;
+}
+
+test('resolveLegacyRedisServerPath prefers explicit/env override, then CAT_CAFE_RUNTIME_ROOT over external cwd', (t) => {
+  const temp = makeTempDir('redis-resolve-runtime-');
+  t.after(() => removeDir(temp));
+  const install = join(temp, 'install');
+  const externalProject = join(temp, 'external-project');
+  const farModule = join(temp, 'somewhere', 'else', 'entry-dir');
+  mkdirSync(externalProject, { recursive: true });
+  mkdirSync(farModule, { recursive: true });
+  const seg = platformRedisSegment();
+  const exe = platformRedisExe();
+  const runtimeBinary = writeDummyRedisBinary(install, `.cat-cafe/redis/${seg}/${exe}`);
+  const explicitBinary = writeDummyRedisBinary(temp, `explicit/${exe}`);
+  const envBinary = writeDummyRedisBinary(temp, `env/${exe}`);
+
+  const lookedUp = { cwd: externalProject, moduleDir: farModule };
+  // CAT_CAFE_RUNTIME_ROOT is the primary runtime root candidate even when the
+  // process cwd is an unrelated project directory.
+  assert.equal(resolveLegacyRedisServerPath({ CAT_CAFE_RUNTIME_ROOT: install }, undefined, lookedUp), runtimeBinary);
+  // The candidate order also exposes <runtimeRoot>/bundled/redis/... .
+  const candidates = legacyRedisServerCandidates({ CAT_CAFE_RUNTIME_ROOT: install }, undefined, lookedUp);
+  assert.equal(candidates[0], runtimeBinary);
+  assert.ok(
+    candidates.includes(join(install, 'bundled', 'redis', exe)),
+    'bundled/redis candidate must be derived from CAT_CAFE_RUNTIME_ROOT',
+  );
+  assert.ok(candidates.includes(join(install, 'bundled', 'redis', seg, exe)));
+
+  // Env override beats the runtime-root binary …
+  assert.equal(
+    resolveLegacyRedisServerPath(
+      { CAT_CAFE_RUNTIME_ROOT: install, CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER: envBinary },
+      undefined,
+      lookedUp,
+    ),
+    envBinary,
+  );
+  // … and an explicit path argument beats both env values.
+  assert.equal(
+    resolveLegacyRedisServerPath(
+      { CAT_CAFE_RUNTIME_ROOT: install, CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER: envBinary },
+      explicitBinary,
+      lookedUp,
+    ),
+    explicitBinary,
+  );
+});
+
+test('resolveLegacyRedisServerPath resolves macOS darwin-arm64 / darwin-x64 and Windows layouts', (t) => {
+  const temp = makeTempDir('redis-resolve-platforms-');
+  t.after(() => removeDir(temp));
+  const isolated = join(temp, 'isolated-cwd');
+  const farModule = join(temp, 'isolated-module');
+  mkdirSync(isolated, { recursive: true });
+  mkdirSync(farModule, { recursive: true });
+
+  const macInstall = join(temp, 'mac-install');
+  const armPath = writeDummyRedisBinary(macInstall, '.cat-cafe/redis/darwin-arm64/redis-server');
+  const x64Path = writeDummyRedisBinary(macInstall, '.cat-cafe/redis/darwin-x64/redis-server');
+  const macLookup = {
+    platform: 'darwin' as NodeJS.Platform,
+    runtimeRoot: macInstall,
+    cwd: isolated,
+    moduleDir: farModule,
+  };
+  assert.equal(resolveLegacyRedisServerPath({}, undefined, { ...macLookup, arch: 'arm64' }), armPath);
+  assert.equal(resolveLegacyRedisServerPath({}, undefined, { ...macLookup, arch: 'x64' }), x64Path);
+  // Unknown arch falls back to x64 rather than inventing a directory.
+  assert.equal(resolveLegacyRedisServerPath({}, undefined, { ...macLookup, arch: 'ia32' }), x64Path);
+
+  const winInstall = join(temp, 'win-install');
+  const winPath = writeDummyRedisBinary(winInstall, '.cat-cafe/redis/windows/redis-server.exe');
+  assert.equal(
+    resolveLegacyRedisServerPath({}, undefined, {
+      platform: 'win32',
+      arch: 'x64',
+      runtimeRoot: winInstall,
+      cwd: isolated,
+      moduleDir: farModule,
+    }),
+    winPath,
+  );
+  // Windows bundled candidates (bundled/redis/redis-server.exe and
+  // bundled/redis/windows/redis-server.exe) are still discoverable.
+  const winBundledInstall = join(temp, 'win-bundled-install');
+  const bundledPath = writeDummyRedisBinary(winBundledInstall, 'bundled/redis/windows/redis-server.exe');
+  assert.equal(
+    resolveLegacyRedisServerPath({ CAT_CAFE_RUNTIME_ROOT: winBundledInstall }, undefined, {
+      platform: 'win32',
+      arch: 'x64',
+      cwd: isolated,
+      moduleDir: farModule,
+    }),
+    bundledPath,
+  );
+});
+
+test('resolveLegacyRedisServerPath finds <installRoot>/.cat-cafe/redis from 3- and 5-level packaged/source ancestors', (t) => {
+  const temp = makeTempDir('redis-resolve-ancestors-');
+  t.after(() => removeDir(temp));
+  const externalProject = join(temp, 'external-project');
+  mkdirSync(externalProject, { recursive: true });
+  const install = join(temp, 'desktop-install');
+  const seg = platformRedisSegment();
+  const exe = platformRedisExe();
+  const portable = writeDummyRedisBinary(install, `.cat-cafe/redis/${seg}/${exe}`);
+  // The esbuild-packed API entry lives at packages/api/dist/index.desktop.js:
+  // its module directory is 3 ancestors below the install root.
+  const packagedModuleDir = join(install, 'packages', 'api', 'dist');
+  mkdirSync(packagedModuleDir, { recursive: true });
+  assert.equal(
+    resolveLegacyRedisServerPath({}, undefined, { moduleDir: packagedModuleDir, cwd: externalProject }),
+    portable,
+    '3-level bundled entry must locate <installRoot>/.cat-cafe/redis/...',
+  );
+  // The unbundled source module lives 5 ancestors below the repo/install root.
+  const sourceModuleDir = join(install, 'packages', 'api', 'src', 'infrastructure', 'migration');
+  mkdirSync(sourceModuleDir, { recursive: true });
+  assert.equal(
+    resolveLegacyRedisServerPath({}, undefined, { moduleDir: sourceModuleDir, cwd: externalProject }),
+    portable,
+    '5-level src module must keep locating <installRoot>/.cat-cafe/redis/...',
+  );
+  // A module directory outside the install tree does not accidentally resolve
+  // the process cwd's unrelated project directory (use a scratch root outside
+  // the worktree so the repo's own bundled Redis is not an ancestor candidate).
+  const outside = mkdtempSync(join(tmpdir(), 'redis-resolve-unrelated-'));
+  t.after(() => removeDir(outside));
+  const unrelated = join(outside, 'unrelated', 'module');
+  const unrelatedCwd = join(outside, 'external-project');
+  mkdirSync(unrelated, { recursive: true });
+  mkdirSync(unrelatedCwd, { recursive: true });
+  assert.equal(resolveLegacyRedisServerPath({}, undefined, { moduleDir: unrelated, cwd: unrelatedCwd }), null);
 });

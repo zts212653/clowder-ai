@@ -644,6 +644,19 @@ class ServiceManager {
     return salt;
   }
 
+  /**
+   * Bundled portable Redis location shared by the launcher (`_startRedis`) and
+   * the API migration env (`_buildApiEnv`):
+   *   Windows: .cat-cafe/redis/windows/redis-server.exe
+   *   macOS:   .cat-cafe/redis/darwin-{arm64|x64}/redis-server
+   * The platform+arch segment matches what build-mac.sh / Inno Setup place on disk.
+   */
+  _portableRedisLocation() {
+    const platformSeg = IS_WIN ? 'windows' : `darwin-${ARCH_SEG}`;
+    const redisDir = path.join(this.root, '.cat-cafe', 'redis', platformSeg);
+    return { redisDir, portableRedis: path.join(redisDir, `redis-server${EXE_SUFFIX}`) };
+  }
+
   async _startApi(nodeExe, dataRoot, signal = this.startupAbort?.signal) {
     const desktopEntry = path.join(this.root, 'packages', 'api', 'dist', 'index.desktop.js');
     const apiEntry = fs.existsSync(desktopEntry)
@@ -695,6 +708,7 @@ class ServiceManager {
     const { instanceRoot, dataRoot: runtimeDataRoot } = resolveDesktopRuntime();
     const storageEpoch = this._storageEpochForEnv(dataRoot, userDataDir);
     const workspaceRoot = this._resolveWorkspaceRoot(dataRoot, instanceRoot, runtimeDataRoot);
+    const { portableRedis } = this._portableRedisLocation();
     return {
       ...(this.safeMode ? { CAT_CAFE_SAFE_MODE: '1' } : {}),
       // Binary lookup and runtime-path redirection are one API contract.
@@ -711,6 +725,14 @@ class ServiceManager {
       // API-owned migration state (dismissals, import counters, ledger) always
       // lives inside the active slot's data dir, in both normal and isolated modes.
       CAT_CAFE_LEGACY_MIGRATION_STATE_DIR: path.join(dataRoot, 'data'),
+      // Shadow Redis temp copies stay inside the active data slot: Windows %TEMP%
+      // may reject creating appendonlydir, and the slot is cleaned with the app data.
+      CAT_CAFE_LEGACY_MIGRATION_TMPDIR: path.join(dataRoot, 'data', 'legacy-migration', 'shadow-tmp'),
+      // Reuse the exact portable binary the launcher runs; an explicit operator
+      // override in process.env wins because the key is then left unset here.
+      ...(fs.existsSync(portableRedis) && !process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER?.trim()
+        ? { CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER: portableRedis }
+        : {}),
       ...(instanceRoot
         ? {
             CAT_CAFE_CONFIG_ROOT: path.join(dataRoot, 'project'),
@@ -868,12 +890,7 @@ class ServiceManager {
     // The owned Redis stop evidence follows whatever root this launch actually starts
     // Redis with, including direct callers that bypass _startAll.
     this.activeStorageRoot = userDataDir;
-    // Windows:   .cat-cafe/redis/windows/redis-server.exe
-    // macOS:     .cat-cafe/redis/darwin-{arm64|x64}/redis-server
-    // Platform+arch segment matches what build-mac.sh / Inno Setup place on disk.
-    const platformSeg = IS_WIN ? 'windows' : `darwin-${ARCH_SEG}`;
-    const redisDir = path.join(this.root, '.cat-cafe', 'redis', platformSeg);
-    const portableRedis = path.join(redisDir, `redis-server${EXE_SUFFIX}`);
+    const { redisDir, portableRedis } = this._portableRedisLocation();
     // An isolated instance can never degrade, so its failures must not advertise
     // the one-launch memory choice the dialog would otherwise offer.
     const isolated = Boolean(resolveDesktopRuntime().instanceRoot);

@@ -96,37 +96,102 @@ function parsePositiveNumber(value: unknown): number | undefined {
   return parsed !== undefined && parsed > 0 ? parsed : undefined;
 }
 
-function moduleWorktreeRoot(): string {
-  return resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
+const REDIS_SERVER_ANCESTOR_DEPTHS = 7;
+
+export interface LegacyRedisServerLookupOptions {
+  /** Test seam: directory containing the resolving module/entry (default: this module). */
+  moduleDir?: string;
+  /** Test seam: target platform (default: process.platform). */
+  platform?: NodeJS.Platform;
+  /** Test seam: target arch (default: process.arch). */
+  arch?: string;
+  /** Test seam: cwd fallback (default: process.cwd()). */
+  cwd?: string;
+  /** Test seam: runtime/install root override (default: env.CAT_CAFE_RUNTIME_ROOT). */
+  runtimeRoot?: string;
 }
 
 /**
- * Resolve the bundled/portable redis-server binary:
- *   1. `CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER`
- *   2. `<worktree>/bundled/redis/redis-server.exe` (or non-Windows name)
- *   3. `<worktree>/bundled/redis/windows/redis-server.exe`
- *   4. `<worktree>/.cat-cafe/redis/windows/redis-server.exe`
- * Returns null when no candidate exists.
+ * Walk from a module directory up to 7 ancestors (0..7). This finds the same
+ * install root from the unbundled `src/`/`dist/` tree (5 ancestors) and from the
+ * esbuild-packed `packages/api/dist/index.desktop.js` (3 ancestors).
+ */
+function moduleAncestorRoots(moduleDir: string, maxDepth = REDIS_SERVER_ANCESTOR_DEPTHS): string[] {
+  const roots: string[] = [];
+  let dir = resolve(moduleDir);
+  for (let depth = 0; depth <= maxDepth; depth += 1) {
+    if (roots.includes(dir)) break;
+    roots.push(dir);
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return roots;
+}
+
+/**
+ * Ordered candidate list for the portable redis-server binary:
+ *   1. explicitPath / `CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER`
+ *   2. `CAT_CAFE_RUNTIME_ROOT` (install root): `.cat-cafe/redis/<platformSeg>/...`
+ *      plus `bundled/redis/...`
+ *   3. the module's 0..7 ancestor directories (packaged and unbundled layouts)
+ *   4. `process.cwd()`
+ *
+ * platformSeg: Windows `windows`, macOS `darwin-${arch}`; the executable is
+ * `redis-server.exe` on Windows and `redis-server` elsewhere.
+ */
+export function legacyRedisServerCandidates(
+  env: Record<string, string | undefined> = process.env,
+  explicitPath?: string,
+  options: LegacyRedisServerLookupOptions = {},
+): string[] {
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const exeName = platform === 'win32' ? 'redis-server.exe' : 'redis-server';
+  const platformSeg = platform === 'win32' ? 'windows' : `darwin-${arch === 'arm64' ? 'arm64' : 'x64'}`;
+  const candidates: string[] = [];
+  const addCandidate = (candidate: string): void => {
+    if (!candidates.includes(candidate)) candidates.push(candidate);
+  };
+
+  const envPath = nonEmpty(explicitPath) ?? nonEmpty(env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER);
+  if (envPath) addCandidate(resolve(envPath));
+
+  const baseRoots: string[] = [];
+  const addBaseRoot = (base: string | undefined): void => {
+    if (!base) return;
+    const resolved = resolve(base);
+    if (!baseRoots.includes(resolved)) baseRoots.push(resolved);
+  };
+  // The runtime/install root comes before module ancestors: in a packaged
+  // desktop the entry module sits inside the install tree, but an explicit
+  // runtime root is the authoritative location.
+  addBaseRoot(nonEmpty(options.runtimeRoot) ?? nonEmpty(env.CAT_CAFE_RUNTIME_ROOT));
+  const moduleDir = options.moduleDir ?? dirname(fileURLToPath(import.meta.url));
+  for (const ancestor of moduleAncestorRoots(moduleDir)) addBaseRoot(ancestor);
+  addBaseRoot(options.cwd ?? process.cwd());
+
+  for (const base of baseRoots) {
+    addCandidate(join(base, '.cat-cafe', 'redis', platformSeg, exeName));
+    // Keep the historical Windows path as an explicit candidate.
+    if (platform === 'win32') addCandidate(join(base, '.cat-cafe', 'redis', 'windows', exeName));
+    addCandidate(join(base, 'bundled', 'redis', exeName));
+    addCandidate(join(base, 'bundled', 'redis', platformSeg, exeName));
+    if (platform === 'win32') addCandidate(join(base, 'bundled', 'redis', 'windows', exeName));
+  }
+  return candidates;
+}
+
+/**
+ * Resolve the bundled/portable redis-server binary. Returns null when no
+ * candidate exists.
  */
 export function resolveLegacyRedisServerPath(
   env: Record<string, string | undefined> = process.env,
   explicitPath?: string,
+  options: LegacyRedisServerLookupOptions = {},
 ): string | null {
-  const candidates: string[] = [];
-  const envPath = nonEmpty(explicitPath) ?? nonEmpty(env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER);
-  if (envPath) candidates.push(resolve(envPath));
-  const root = moduleWorktreeRoot();
-  const cwd = process.cwd();
-  const exeName = process.platform === 'win32' ? 'redis-server.exe' : 'redis-server';
-  const roots = [root, cwd];
-  for (const base of roots) {
-    candidates.push(
-      join(base, 'bundled', 'redis', exeName),
-      join(base, 'bundled', 'redis', 'windows', 'redis-server.exe'),
-      join(base, '.cat-cafe', 'redis', 'windows', 'redis-server.exe'),
-    );
-  }
-  for (const candidate of candidates) {
+  for (const candidate of legacyRedisServerCandidates(env, explicitPath, options)) {
     try {
       if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
     } catch {
@@ -958,7 +1023,10 @@ export async function readLegacyRedisShadow(
     ];
     log(`[legacy-shadow] spawning shadow redis on 127.0.0.1:${port} (temp copy only)`);
     proc = spawn(serverPath, args, {
-      cwd: redisCopyDir,
+      // argv already carries an absolute `--dir redisCopyDir`; use the binary's
+      // own directory as cwd so Windows DLL lookup does not depend on the
+      // caller's project directory (same convention as the desktop launcher).
+      cwd: dirname(serverPath),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

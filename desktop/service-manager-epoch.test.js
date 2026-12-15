@@ -228,3 +228,78 @@ test('_ensureUserDataDir materializes the epoch layout under the new slot and le
   assert.equal(fs.existsSync(path.join(userRoot, 'uploads')), false);
   assert.equal(fs.existsSync(path.join(userRoot, 'data', 'logs')), false);
 });
+
+test('_buildApiEnv points shadow Redis at the active slot temp dir and bundled portable binary', (t) => {
+  const installRoot = makeInstall(t);
+  const userRoot = makeRoot(t, 'service-manager-epoch-migration-env-');
+  const activeRoot = path.join(userRoot, 'epochs', 'v2');
+  const platformSeg = process.platform === 'win32' ? 'windows' : `darwin-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
+  const portableRedis = path.join(
+    installRoot,
+    '.cat-cafe',
+    'redis',
+    platformSeg,
+    process.platform === 'win32' ? 'redis-server.exe' : 'redis-server',
+  );
+  const manager = new ServiceManager(installRoot, { frontendPort: 5200, apiPort: 3200, redisPort: 6300 });
+  const previousExplicit = process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER;
+  delete process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER;
+  try {
+    const expectedTmp = path.join(activeRoot, 'data', 'legacy-migration', 'shadow-tmp');
+    // Without a bundled binary the env still gets the slot-local temp root but
+    // never advertises a redis-server path that does not exist.
+    const withoutBinary = manager._buildApiEnv(activeRoot);
+    assert.equal(withoutBinary.CAT_CAFE_LEGACY_MIGRATION_TMPDIR, expectedTmp);
+    assert.equal(
+      Object.hasOwn(withoutBinary, 'CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER'),
+      false,
+      'no bundled binary means no injected redis-server override',
+    );
+
+    fs.mkdirSync(path.dirname(portableRedis), { recursive: true });
+    fs.writeFileSync(portableRedis, '');
+    const withBinary = manager._buildApiEnv(activeRoot);
+    assert.equal(withBinary.CAT_CAFE_LEGACY_MIGRATION_TMPDIR, expectedTmp);
+    assert.equal(withBinary.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER, portableRedis);
+    assert.equal(manager._portableRedisLocation().portableRedis, portableRedis);
+    assert.equal(manager._portableRedisLocation().redisDir, path.dirname(portableRedis));
+
+    // An external explicit override wins: _buildApiEnv must not inject/replace it.
+    process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER = path.join(userRoot, 'custom-redis-server');
+    const overridden = manager._buildApiEnv(activeRoot);
+    assert.equal(Object.hasOwn(overridden, 'CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER'), false);
+    assert.equal(overridden.CAT_CAFE_LEGACY_MIGRATION_TMPDIR, expectedTmp);
+  } finally {
+    if (previousExplicit === undefined) delete process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER;
+    else process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER = previousExplicit;
+  }
+});
+
+test('_startRedis and _buildApiEnv resolve the same platform portable Redis location', (t) => {
+  const installRoot = makeInstall(t);
+  const userRoot = makeRoot(t, 'service-manager-epoch-redis-location-');
+  const manager = new ServiceManager(installRoot, { frontendPort: 5200, apiPort: 3200, redisPort: 6300 });
+  const { redisDir, portableRedis } = manager._portableRedisLocation();
+  const platformSeg = process.platform === 'win32' ? 'windows' : `darwin-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
+  assert.equal(redisDir, path.join(installRoot, '.cat-cafe', 'redis', platformSeg));
+  assert.equal(
+    portableRedis,
+    path.join(
+      installRoot,
+      '.cat-cafe',
+      'redis',
+      platformSeg,
+      process.platform === 'win32' ? 'redis-server.exe' : 'redis-server',
+    ),
+  );
+  fs.mkdirSync(redisDir, { recursive: true });
+  fs.writeFileSync(portableRedis, '');
+  const previousExplicit = process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER;
+  delete process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER;
+  try {
+    assert.equal(manager._buildApiEnv(userRoot).CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER, portableRedis);
+  } finally {
+    if (previousExplicit === undefined) delete process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER;
+    else process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER = previousExplicit;
+  }
+});

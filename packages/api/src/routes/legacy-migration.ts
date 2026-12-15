@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type { CatId } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -45,6 +46,8 @@ export interface LegacyMigrationRoutesOptions {
   resolveDefaultCatId?: () => string | null;
   /** Test seam: override reading the injected skill text. */
   readSkillText?: () => string | null;
+  /** Test seam: override the read-only shadow Redis scan. */
+  readLegacyRedisShadow?: typeof readLegacyRedisShadow;
 }
 
 type LegacySourceRef = {
@@ -174,6 +177,11 @@ export async function legacyMigrationRoutes(
     const availableModels = readAvailableModels(env);
     const summaries = await listLegacySourceSummaries(env);
     const summaryById = new Map(summaries.sources.map((source) => [source.id, source]));
+    // Keep shadow temp copies out of %TEMP% (Redis may hit EACCES creating
+    // appendonlydir on Windows). An explicit operator override still wins.
+    const shadowTempRoot =
+      env.CAT_CAFE_LEGACY_MIGRATION_TMPDIR?.trim() || join(options.dataDir, 'legacy-migration', 'shadow-tmp');
+    const readShadow = options.readLegacyRedisShadow ?? readLegacyRedisShadow;
     const sources = [];
     for (const ref of selected) {
       const summary = summaryById.get(ref.id);
@@ -185,7 +193,7 @@ export async function legacyMigrationRoutes(
         diagnostics.push({ kind: 'roles', reason: errorMessage(error) });
       }
       try {
-        const shadow = await readLegacyRedisShadow(ref, { env });
+        const shadow = await readShadow(ref, { env, tempRoot: shadowTempRoot });
         sources.push({
           id: ref.id,
           epoch: epochNumber(ref.epoch),
