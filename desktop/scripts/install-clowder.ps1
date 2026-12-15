@@ -655,6 +655,7 @@ function Get-Win32ProcessesByName {
     return @($items | ForEach-Object {
         [pscustomobject]@{
             ProcessId      = [int]$_.ProcessId
+            ParentProcessId = [int]$_.ParentProcessId
             Name           = [string]$_.Name
             ExecutablePath = if ($_.ExecutablePath) { [string]$_.ExecutablePath } else { $null }
             CommandLine    = if ($_.CommandLine) { [string]$_.CommandLine } else { $null }
@@ -723,7 +724,7 @@ function Get-CommandLineRootCandidates {
     # For each Clowder-owned directory boundary, take the nearest preceding
     # drive-letter path start. This handles spaces, multiple quoted arguments,
     # and unquoted node.exe <script> pairs without spanning into the exe path.
-    $segmentPattern = '(?i)\\(?:packages\\(?:api|web)|desktop-dist)(?=\\|["' + "'" + '\s]|$)'
+    $segmentPattern = '(?i)\\(?:packages\\(?:api|web)|desktop-dist|\.cat-cafe\\redis)(?=\\|["' + "'" + '\s]|$)'
     $drivePattern = '(?i)[A-Za-z]:\\'
     foreach ($segment in [regex]::Matches($normalized, $segmentPattern)) {
         $prefix = $normalized.Substring(0, $segment.Index)
@@ -806,7 +807,9 @@ function Discover-OldInstallations {
     if ($SystemDiscovery) {
         # 4. Running Clowder AI processes -> infer their installation roots.
         $clowderProcesses = @(Get-Win32ProcessesByName -Names @('Clowder AI.exe', 'Clowder AI Helper.exe'))
+        $clowderPids = New-Object System.Collections.Generic.HashSet[int]
         foreach ($process in $clowderProcesses) {
+            [void]$clowderPids.Add([int]$process.ProcessId)
             $inferred = Get-ClowderRootFromExecutable -ExecutablePath $process.ExecutablePath
             if ($inferred) { [void](& $addRoot $inferred 'running-process') }
             [void]$direct.Add([pscustomobject]@{
@@ -827,24 +830,29 @@ function Discover-OldInstallations {
             }
         }
 
-        # 6. Residual node.exe processes whose command line clearly targets a Clowder install tree.
+        # 6. Residual node.exe / redis-server.exe processes rooted in a Clowder
+        # install tree (or direct children of an old Clowder main process).
+        # Redis is included explicitly: an orphaned redis-server can keep the
+        # Redis port bound after the old Electron main process is gone.
         $knownRoots = @($rootOrder | ForEach-Object { $_.Path })
-        $nodeProcesses = @(Get-Win32ProcessesByName -Names @('node.exe'))
-        foreach ($process in $nodeProcesses) {
-            if ([string]::IsNullOrWhiteSpace($process.CommandLine)) { continue }
+        $residualProcesses = @(Get-Win32ProcessesByName -Names @('node.exe', 'redis-server.exe'))
+        foreach ($process in $residualProcesses) {
+            if ([string]::IsNullOrWhiteSpace($process.CommandLine) -and [string]::IsNullOrWhiteSpace($process.ExecutablePath)) { continue }
             $normalizedCommand = $process.CommandLine -replace '/', '\'
             $matchedRoot = $null
             foreach ($known in $knownRoots) {
                 $prefix = $known.TrimEnd('\') + '\'
-                foreach ($owned in @(($prefix + 'packages\api'), ($prefix + 'packages\web'), ($prefix + 'desktop-dist'))) {
-                    if ($normalizedCommand.IndexOf($owned, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                        $matchedRoot = $known
-                        break
-                    }
+                if ($process.ExecutablePath -and $process.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    $matchedRoot = $known
+                    break
+                }
+                if ($normalizedCommand -and $normalizedCommand.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $matchedRoot = $known
+                    break
                 }
                 if ($matchedRoot) { break }
             }
-            if (-not $matchedRoot) {
+            if (-not $matchedRoot -and -not [string]::IsNullOrWhiteSpace($process.CommandLine)) {
                 foreach ($candidate in @(Get-CommandLineRootCandidates -CommandLine $process.CommandLine)) {
                     if (Test-ClowderInstallRoot -Root $candidate) {
                         if (& $addRoot $candidate 'node-command-line') { $matchedRoot = $candidate }
@@ -852,13 +860,14 @@ function Discover-OldInstallations {
                     }
                 }
             }
-            if ($matchedRoot) {
+            $isDescendant = $clowderPids.Contains([int]$process.ParentProcessId)
+            if ($matchedRoot -or $isDescendant) {
                 [void]$direct.Add([pscustomobject]@{
                     ProcessId      = $process.ProcessId
                     Name           = $process.Name
                     ExecutablePath = $process.ExecutablePath
                     CommandLine    = $process.CommandLine
-                    Kind           = 'node'
+                    Kind           = if ($process.Name -ieq 'redis-server.exe') { 'redis' } else { 'node' }
                 })
             }
         }
@@ -939,6 +948,96 @@ function Stop-VerifiedDiscoveredProcesses {
         if ($remaining.Count -gt 0) {
             throw "Old Clowder AI processes are still running after bounded cleanup: $(($remaining | ForEach-Object { $_.ProcessId }) -join ', ')"
         }
+    }
+}
+
+function Get-ClowderPortList {
+    param([object[]]$Roots = @())
+    $ports = New-Object System.Collections.Generic.List[int]
+    foreach ($root in @($Roots)) {
+        if ([string]::IsNullOrWhiteSpace([string]$root)) { continue }
+        $envPath = Join-Path ([string]$root) '.env'
+        if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) { continue }
+        try {
+            foreach ($line in @(Get-Content -LiteralPath $envPath -ErrorAction Stop)) {
+                if ($line -match '^\s*(?:FRONTEND_PORT|API_SERVER_PORT|REDIS_PORT)\s*=\s*(\d{2,5})\s*$') {
+                    $value = [int]$Matches[1]
+                    if ($value -gt 0 -and $value -le 65535 -and -not $ports.Contains($value)) { [void]$ports.Add($value) }
+                }
+            }
+        } catch { continue }
+    }
+    return @($ports | Sort-Object)
+}
+
+function Stop-ClowderOwnedResidualProcesses {
+    param([object[]]$Roots = @())
+    $prefixes = @($Roots | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') + '\' })
+    if ($prefixes.Count -eq 0) { return }
+    $candidates = @(Get-Win32ProcessesByName -Names @('Clowder AI.exe', 'Clowder AI Helper.exe', 'node.exe', 'redis-server.exe'))
+    $owned = New-Object System.Collections.ArrayList
+    foreach ($process in $candidates) {
+        if ([int]$process.ProcessId -eq $PID) { continue }
+        $isUnder = $false
+        if ($process.ExecutablePath) {
+            foreach ($prefix in $prefixes) {
+                if ($process.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $isUnder = $true; break }
+            }
+        }
+        if (-not $isUnder -and $process.CommandLine) {
+            $normalized = $process.CommandLine -replace '/', '\'
+            foreach ($prefix in $prefixes) {
+                if ($normalized.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $isUnder = $true; break }
+            }
+        }
+        if ($isUnder) { [void]$owned.Add($process) }
+    }
+    if ($owned.Count -eq 0) { return }
+    foreach ($process in $owned) {
+        try {
+            Write-InstallerLog "Stopping residual Clowder-owned process $($process.Name) (pid $($process.ProcessId)) ..."
+            Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
+        } catch {
+            Write-InstallerWarning "Could not stop residual process $($process.ProcessId): $($_.Exception.Message)"
+        }
+    }
+    $deadline = (Get-Date).AddSeconds(4)
+    while ((Get-Date) -lt $deadline) {
+        $alive = @($owned | Where-Object { Get-Process -Id ([int]$_.ProcessId) -ErrorAction SilentlyContinue })
+        if ($alive.Count -eq 0) { return }
+        Start-Sleep -Milliseconds 150
+    }
+    $remaining = @($owned | Where-Object { Get-Process -Id ([int]$_.ProcessId) -ErrorAction SilentlyContinue })
+    if ($remaining.Count -gt 0) {
+        $remainingText = ($remaining | ForEach-Object { $_.Name + ' pid=' + $_.ProcessId }) -join ', '
+        throw ("Old Clowder AI-owned processes are still running after residual cleanup: " + $remainingText)
+    }
+}
+
+function Assert-ClowderPortsAvailable {
+    param([object[]]$Roots = @())
+    $ports = @(Get-ClowderPortList -Roots $Roots)
+    if ($ports.Count -eq 0) { return }
+    $occupiedLines = @()
+    foreach ($port in $ports) {
+        $connections = @(Get-NetTCPConnection -State Listen -LocalPort ([int]$port) -ErrorAction SilentlyContinue)
+        if ($connections.Count -eq 0) { continue }
+        foreach ($connection in $connections) {
+            $ownerPid = [int]$connection.OwningProcess
+            if ($ownerPid -le 0) { continue }
+            $procName = 'unknown'
+            $procPath = 'unknown'
+            $proc = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ownerPid" -ErrorAction SilentlyContinue
+            if ($proc) {
+                if ($proc.Name) { $procName = [string]$proc.Name }
+                if ($proc.ExecutablePath) { $procPath = [string]$proc.ExecutablePath }
+            }
+            $occupiedLines += ('port ' + $port + ' is held by PID ' + $ownerPid + ' ' + $procName + ' (' + $procPath + ')')
+        }
+    }
+    if ($occupiedLines.Count -gt 0) {
+        $detail = $occupiedLines -join '; '
+        throw "Clowder AI ports are still occupied after stopping old instances: $detail. Exit the listed process or close the program using the port, then rerun the installer."
     }
 }
 
@@ -1227,6 +1326,11 @@ try {
         if ($discovery.DirectProcesses.Count -gt 0) {
             Stop-VerifiedDiscoveredProcesses -DirectProcesses @($discovery.DirectProcesses)
         }
+        $knownRootsForStop = @($discovery.Roots | ForEach-Object { $_.Path })
+        Stop-ClowderOwnedResidualProcesses -Roots $knownRootsForStop
+        if ($script:SystemDiscoveryEnabled) {
+            Assert-ClowderPortsAvailable -Roots $knownRootsForStop
+        }
         $installRecord = Get-InstallationRecord -Directory $target
         if (-not $installRecord) { throw "Existing install receipt is missing: $(Join-Path $target 'installation.json')" }
         $sourceSha = if ($installRecord.PSObject.Properties['sourceSha']) { [string]$installRecord.sourceSha } else { $null }
@@ -1332,6 +1436,11 @@ try {
         }
         if ($discovery.DirectProcesses.Count -gt 0) {
             Stop-VerifiedDiscoveredProcesses -DirectProcesses @($discovery.DirectProcesses)
+        }
+        $knownRootsForStop = @($discovery.Roots | ForEach-Object { $_.Path })
+        Stop-ClowderOwnedResidualProcesses -Roots $knownRootsForStop
+        if ($script:SystemDiscoveryEnabled) {
+            Assert-ClowderPortsAvailable -Roots $knownRootsForStop
         }
 
         $executableSha256 = Get-Sha256Hex -Path (Join-Path $unpacked 'desktop-dist\Clowder AI.exe')

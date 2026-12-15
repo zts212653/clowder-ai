@@ -655,10 +655,18 @@ test('scenario 5: upgrading v1 to v2 silently stops only owned old processes and
 
   // Replace the placeholder with a real node.exe inside v1 and run a real
   // dummy process from the old slot. Also run an unrelated node outside it.
+  // Simulate an older slot whose bundled stop helper only knows the main
+  // process: the v2 installer must still stop node/redis orphans itself.
+  writeText(join(v1Target, 'scripts', 'stop-installed-desktop.ps1'), "Write-Output 'STOP|stage|fixture-main-only'\nexit 0\n");
   copyFileSync(realNodeExe, join(v1Target, 'node', 'node.exe'));
   const holdScript = "setInterval(() => {}, 1000);\n";
   writeText(join(v1Target, 'hold.js'), holdScript);
   const oldPid = await spawnDummyNode(join(v1Target, 'node', 'node.exe'), join(v1Target, 'hold.js'), v1Target);
+  // A real redis-server.exe-shaped process under the old slot's Redis tree:
+  // main-process discovery alone must not leave this orphan holding the Redis port.
+  const oldRedisExe = join(v1Target, '.cat-cafe', 'redis', 'windows', 'redis-server.exe');
+  copyFileSync(realNodeExe, oldRedisExe);
+  const oldRedisPid = await spawnDummyNode(oldRedisExe, join(v1Target, 'hold.js'), v1Target);
   const unrelatedDir = join(context.base, 'unrelated-node');
   ensureDir(join(unrelatedDir, 'node'));
   copyFileSync(realNodeExe, join(unrelatedDir, 'node', 'node.exe'));
@@ -666,9 +674,11 @@ test('scenario 5: upgrading v1 to v2 silently stops only owned old processes and
   const unrelatedPid = await spawnDummyNode(join(unrelatedDir, 'node', 'node.exe'), join(unrelatedDir, 'hold.js'), unrelatedDir);
   t.after(() => {
     if (oldPid) killPid(oldPid);
+    if (oldRedisPid) killPid(oldRedisPid);
     if (unrelatedPid) killPid(unrelatedPid);
   });
   assert.equal(await waitForAlive(oldPid, true), true, 'old dummy node did not start');
+  assert.equal(await waitForAlive(oldRedisPid, true), true, 'old dummy redis-server did not start');
   assert.equal(await waitForAlive(unrelatedPid, true), true, 'unrelated dummy node did not start');
 
   try {
@@ -687,6 +697,7 @@ test('scenario 5: upgrading v1 to v2 silently stops only owned old processes and
     assert.equal(second.receipt.directory, v2Target);
     assert.equal(existsSync(v2Target), true);
     assert.equal(await waitForAlive(oldPid, false, 3000), true, `old slot node.exe (pid ${oldPid}) should have been stopped`);
+    assert.equal(await waitForAlive(oldRedisPid, false, 3000), true, `old slot redis-server.exe (pid ${oldRedisPid}) should have been stopped`);
     assert.equal(isAlive(unrelatedPid), true, 'unrelated node.exe outside the installation must not be killed');
     for (const [relative, hash] of Object.entries(v1Hashes)) {
       assert.equal(sha256(join(v1Target, relative)), hash, `v1 file changed unexpectedly: ${relative}`);
@@ -719,6 +730,7 @@ test('scenario 5: upgrading v1 to v2 silently stops only owned old processes and
     // Kill the unrelated sentinel while the temp tree still exists so its
     // working directory cannot hold the teardown open.
     killPid(oldPid);
+    killPid(oldRedisPid);
     killPid(unrelatedPid);
     await waitForAlive(unrelatedPid, false, 5000);
   }
