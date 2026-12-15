@@ -206,23 +206,71 @@ if (Test-Path $skillsSource) {
         @{ Dir = "$skillProfileRoot\.gemini"; Link = "skills" },
         @{ Dir = "$skillProfileRoot\.kimi"; Link = "skills" }
     )
+    $expectedSkillsPath = [System.IO.Path]::GetFullPath($skillsSource).TrimEnd('\', '/')
     foreach ($t in $targets) {
         $linkPath = Join-Path $t.Dir $t.Link
-        if (-not (Test-Path $t.Dir)) {
+        if (-not (Test-Path -LiteralPath $t.Dir)) {
             New-Item -ItemType Directory -Path $t.Dir -Force | Out-Null
         }
-        if (-not (Test-Path $linkPath)) {
+
+        # Get-Item -Force still returns broken junctions/symlinks; Test-Path may not.
+        $existing = Get-Item -LiteralPath $linkPath -Force -ErrorAction SilentlyContinue
+        $createLink = $true
+        if ($null -ne $existing) {
+            $isReparsePoint = ([int]$existing.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0
+            $linkType = [string]$existing.LinkType
+            $isDirectoryLink = $isReparsePoint -and $existing.PSIsContainer -and (($linkType -eq 'Junction') -or ($linkType -eq 'SymbolicLink'))
+
+            $rawTarget = @($existing.Target) | Select-Object -First 1
+            $linkTarget = $null
+            if ($rawTarget) {
+                $linkTarget = [string]$rawTarget
+                if (-not [System.IO.Path]::IsPathRooted($linkTarget)) {
+                    $linkTarget = Join-Path (Split-Path -Parent $linkPath) $linkTarget
+                }
+                try {
+                    $linkTarget = [System.IO.Path]::GetFullPath($linkTarget).TrimEnd('\', '/')
+                } catch {
+                    $linkTarget = $null
+                }
+            }
+            $targetLeaf = if ($linkTarget) { [System.IO.Path]::GetFileName($linkTarget) } else { $null }
+            $isClowderLink = $isDirectoryLink -and $targetLeaf -and $targetLeaf.Equals('cat-cafe-skills', [System.StringComparison]::OrdinalIgnoreCase)
+
+            if ($isClowderLink) {
+                if ($linkTarget.Equals($expectedSkillsPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $createLink = $false
+                    Write-Ok "Skills link already current: $linkPath"
+                } else {
+                    # Remove only the stale Clowder link; its target contents are never touched.
+                    try {
+                        [System.IO.Directory]::Delete($linkPath, $false)
+                    } catch {
+                        cmd /c rmdir "$linkPath" 2>$null | Out-Null
+                    }
+                    if ($null -ne (Get-Item -LiteralPath $linkPath -Force -ErrorAction SilentlyContinue)) {
+                        Write-Warn "Could not remove stale skills link: $linkPath"
+                        $createLink = $false
+                    }
+                }
+            } else {
+                Write-Warn "Skills path exists and is not a Clowder link -- leaving it untouched: $linkPath"
+                $createLink = $false
+            }
+        }
+
+        if ($createLink) {
             $linked = $false
             # Try directory symlink first (needs admin or Developer Mode)
             try {
                 cmd /c mklink /D "$linkPath" "$skillsSource" 2>$null | Out-Null
-                if (Test-Path $linkPath) { $linked = $true }
+                if (Test-Path -LiteralPath $linkPath) { $linked = $true }
             } catch {}
             # Fallback to junction (no admin needed, local paths only)
             if (-not $linked) {
                 try {
                     cmd /c mklink /J "$linkPath" "$skillsSource" 2>$null | Out-Null
-                    if (Test-Path $linkPath) { $linked = $true }
+                    if (Test-Path -LiteralPath $linkPath) { $linked = $true }
                 } catch {}
             }
             if ($linked) {

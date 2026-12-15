@@ -323,6 +323,7 @@ app.on('ready', async () => {
     },
     dbg,
     userDataRoot,
+    projectRoot: PROJECT_ROOT,
     platform: process.platform,
     arch: process.arch,
   }));

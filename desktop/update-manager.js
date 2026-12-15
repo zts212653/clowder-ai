@@ -27,7 +27,7 @@ function releaseNotesForRenderer(releaseNotes) {
 }
 
 class UpdateManager {
-  /** @param {object} deps — injected Electron deps (app, net, showDialog, setProgressBar, openExternal, openPath, quitApp, stopServices, startServices, dbg, userDataRoot, platform, arch) */
+  /** @param {object} deps — injected Electron deps (app, net, showDialog, setProgressBar, openExternal, openPath, quitApp, stopServices, startServices, dbg, userDataRoot, projectRoot, platform, arch) */
   constructor(deps) {
     this._d = deps;
     this._updatesDir = dl.updatesDir(deps.userDataRoot);
@@ -36,6 +36,7 @@ class UpdateManager {
     this._setInterval = deps.setInterval || setInterval;
     this._clearInterval = deps.clearInterval || clearInterval;
     this._intervalTimer = null;
+    this._scheduleSuppressed = false;
     this._checkQueue = Promise.resolve();
     this._downloading = false;
   }
@@ -82,7 +83,16 @@ class UpdateManager {
 
   /** Check once at startup, then once daily while the app remains running. */
   startSchedule() {
-    if (this._intervalTimer !== null) return;
+    if (this._intervalTimer !== null || this._scheduleSuppressed) return;
+    const installType = dl.getInstallType(this._d.app.getAppPath(), this._d.userDataRoot, this._d.projectRoot);
+    const publicAutoUpdateDisabled =
+      installType === 'portable' || process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE === '1';
+    if (publicAutoUpdateDisabled) {
+      this._scheduleSuppressed = true;
+      const reason = installType === 'portable' ? 'portable install' : 'CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE=1';
+      this._d.dbg(`Public auto update disabled (${reason}); manual update checks remain available`);
+      return;
+    }
     const settings = checker.loadSettings(this._settingsPath);
     if (!settings.autoCheck) {
       this._d.dbg('Auto-check disabled');
@@ -228,7 +238,7 @@ class UpdateManager {
   /** Download, verify, then prompt install. */
   async downloadAndInstall(target) {
     if (this._downloading) return;
-    const installType = dl.getInstallType(this._d.app.getAppPath(), this._d.userDataRoot);
+    const installType = dl.getInstallType(this._d.app.getAppPath(), this._d.userDataRoot, this._d.projectRoot);
     if (this._d.platform === 'win32' && installType !== 'installer') {
       this._d.dbg('Non-installer — opening release page (skipping download)');
       await this._openReleasePage(target.version);

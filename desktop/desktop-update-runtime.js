@@ -18,6 +18,7 @@ function createDesktopUpdateRuntime({
   dbg,
   trustedOrigin,
   userDataRoot,
+  projectRoot,
   platform,
   arch,
   quitApp,
@@ -85,6 +86,7 @@ function createDesktopUpdateRuntime({
     startServices,
     dbg,
     userDataRoot,
+    projectRoot,
     platform,
     arch,
   });
