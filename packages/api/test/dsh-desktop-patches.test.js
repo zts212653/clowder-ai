@@ -10,7 +10,7 @@ import { DSH_DESKTOP_RUNTIME } from '../dist/routes/dsh-desktop-runtime.js';
 import { resolveDshDesktopLaunch } from '../dist/utils/dsh-desktop-launch.js';
 
 // Exercise the shipped inspector; only its native module boundary is a fixture.
-async function fixture(t, warnings = [], splitOptions = false) {
+async function fixture(t, warnings = [], splitOptions = false, options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'desktop-patch-boundary-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const nativeScope = join(root, 'modules');
@@ -23,7 +23,7 @@ async function fixture(t, warnings = [], splitOptions = false) {
   writeFileSync(join(nativeHome, '.credentials.yaml'), 'FIXTURE_REF: fixture-value\n', { mode: 0o600 });
   const state = {
     warnings,
-    rows: [
+    rows: options.rows ?? [
       { id: 'credentials', name: '@deepseek-ai/dsh-credentials-local', config: {} },
       {
         id: 'llm-deepseek',
@@ -79,7 +79,10 @@ export const resolveAdapterOptions = config => {
   return { models: config.models };
 };`;
   }
+  Object.assign(modules, options.modules ?? {});
+  const omitted = new Set(options.omit ?? []);
   Object.entries(modules).forEach(([name, code]) => {
+    if (omitted.has(name)) return;
     const directory = join(nativeScope, name, 'lib');
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, 'index.js'), code);
@@ -88,7 +91,7 @@ export const resolveAdapterOptions = config => {
   writeFileSync(bridge, DSH_DESKTOP_RUNTIME);
   const { inspect, apply } = await import(pathToFileURL(bridge).href);
   const source = { nativeScope, nativeHome, nativeCwd };
-  return { inspect: () => inspect(source), apply: (ctx) => apply(ctx, source), state, statePath };
+  return { inspect: () => inspect(source), apply: (ctx) => apply(ctx, source), state, statePath, bridge, source, root };
 }
 
 test('Desktop publishes the launch environment using the root key of its own Cordis version', async (t) => {
@@ -189,6 +192,78 @@ test('Desktop inspection keeps expression, ambiguity and provider identity check
   );
   writeFileSync(statePath, JSON.stringify(state));
   await assert.rejects(inspect, { message: 'dsh_config_manual' });
+});
+
+const customOnlyRows = [
+  { id: 'credentials', name: '@deepseek-ai/dsh-credentials-local', config: {} },
+  {
+    id: 'llm-pi-ai',
+    name: '@deepseek-ai/dsh-llm-pi-ai',
+    config: {
+      providers: {
+        fixture: {
+          api: 'openai-completions',
+          baseURL: 'http://127.0.0.1:1/v1',
+          apiKeyEnv: 'FIXTURE_REF',
+          models: [{ id: 'custom-model', name: 'Custom Model' }],
+        },
+      },
+    },
+  },
+];
+
+test('Desktop inspection succeeds for a custom-provider-only profile without official bundles', async (t) => {
+  const { inspect } = await fixture(t, [], false, {
+    rows: customOnlyRows,
+    omit: ['dsh-llm-deepseek-api-key', 'dsh-llm-deepseek'],
+  });
+  const result = await inspect();
+  assert.equal(result.provider, 'fixture');
+  assert.equal(result.model, 'custom-model');
+  assert.deepEqual(
+    result.providers.map(({ id, credential }) => [id, credential]),
+    [['fixture', 'configured']],
+  );
+  assert.deepEqual(result.officialFields, []);
+  assert.deepEqual(result.officialInject, []);
+  assert.deepEqual(result.customInject, ['credentials']);
+});
+
+test('Desktop inspection reports a missing custom-provider bundle instead of a generic failure', async (t) => {
+  const { inspect } = await fixture(t, [], false, {
+    rows: customOnlyRows,
+    omit: ['dsh-llm-deepseek-api-key', 'dsh-llm-deepseek', 'dsh-llm-pi-ai'],
+  });
+  await assert.rejects(inspect, { message: 'dsh_setup_pi_bundle_missing' });
+});
+
+test('Desktop inspection reports a missing official bundle when the profile still selects it', async (t) => {
+  const { inspect } = await fixture(t, [], false, {
+    omit: ['dsh-llm-deepseek-api-key', 'dsh-llm-deepseek'],
+  });
+  await assert.rejects(inspect, { message: 'dsh_setup_official_bundle_missing' });
+});
+
+test('Desktop inspector maps missing runtime modules and unknown crashes to distinct short codes', async (t) => {
+  const missing = await fixture(t, [], false, { omit: ['dsh-credentials'] });
+  await assert.rejects(missing.inspect, { message: 'dsh_setup_runtime_module_missing' });
+  const missingCli = await promisify(execFile)(
+    process.execPath,
+    [missing.bridge, 'inspect', JSON.stringify(missing.source)],
+    { cwd: missing.root, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 10_000 },
+  );
+  assert.deepEqual(JSON.parse(missingCli.stdout), { error: 'dsh_setup_runtime_module_missing' });
+
+  const crashed = await fixture(t, [], false, {
+    modules: { 'dsh-app-boot': "throw Error('fixture bootstrap crash');" },
+  });
+  await assert.rejects(crashed.inspect, { message: 'fixture bootstrap crash' });
+  const crashedCli = await promisify(execFile)(
+    process.execPath,
+    [crashed.bridge, 'inspect', JSON.stringify(crashed.source)],
+    { cwd: crashed.root, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 10_000 },
+  );
+  assert.deepEqual(JSON.parse(crashedCli.stdout), { error: 'dsh_setup_runtime_crashed' });
 });
 
 const desktopCommand = process.env.DSH_DESKTOP_TEST_COMMAND;

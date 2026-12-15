@@ -15,6 +15,39 @@ it.each([
   expect(message).not.toContain('模型和认证设置');
 });
 
+it.each([
+  ['dsh_selection_invalid', /路线|模型/],
+  ['dsh_setup_adapter_required', /适配器|重新检测/],
+  ['dsh_setup_adapter_unbound', /适配器|启用/],
+  ['dsh_setup_adapter_generation_mismatch', /适配器|重新检测/],
+  ['dsh_setup_plugin_source_untrusted', /官方|可信/],
+  ['dsh_setup_timeout', /超时|重试/],
+  ['dsh_setup_spawn_failed', /启动|重试/],
+  ['dsh_setup_runtime_crashed', /日志|重试/],
+  ['dsh_setup_runtime_output_too_large', /过大|重试/],
+  ['dsh_setup_runtime_module_missing', /模块|重新安装/],
+  ['dsh_setup_pi_bundle_missing', /组件|重新安装/],
+  ['dsh_setup_official_bundle_missing', /组件|重新安装/],
+  ['dsh_setup_start_failed', /启动|重试/],
+  ['dsh_setup_test_failed', /检查|重试/],
+  ['model_reply_unconfirmed', /回复|重试/],
+  ['tool_schema_rejected', /工具|重试/],
+  ['session_configuration_unavailable', /会话|重试/],
+  ['check_timed_out', /超时|重试/],
+] as const)('explains %s with a specific next step and no raw native detail', (code, reason) => {
+  const message = dshSetupError(new Error(code));
+  expect(message).toMatch(reason);
+  expect(message).not.toMatch(/PRIVATE_VALUE|private\.invalid|[A-Za-z]:\\|\/Users\/|\/home\//);
+  expect(message).not.toContain('dsh_setup_unavailable');
+});
+
+it('keeps dsh_setup_unavailable as a bounded generic fallback that names the code', () => {
+  const message = dshSetupError(new Error('dsh_setup_unavailable'));
+  expect(message).toContain('dsh_setup_unavailable');
+  expect(message).toMatch(/日志|错误码/);
+  expect(message).not.toContain('模型和认证设置');
+});
+
 it('keeps private native diagnostic text out of configuration error feedback', () => {
   expect(dshSetupError(new Error('PRIVATE_VALUE https://private.invalid'))).not.toMatch(
     /PRIVATE_VALUE|private.invalid/,

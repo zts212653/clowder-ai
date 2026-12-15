@@ -244,7 +244,7 @@ fixtures.forEach((authentication) =>
           payload: { id: prepared.id },
         });
         assert.equal(disabled.statusCode, 422);
-        assert.deepEqual(disabled.json(), { error: 'dsh_setup_unavailable' });
+        assert.deepEqual(disabled.json(), { error: 'dsh_setup_adapter_unbound' });
         assert.deepEqual(auditEvents, ['dsh-acp-preparation'], 'the receipt is rejected before Desktop inspection');
         assert.equal(customRequests.length, 0);
         assert.equal(officialRequests, 0);

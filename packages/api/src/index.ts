@@ -3153,6 +3153,7 @@ async function initializeApi(
     dshDesktopOnboardingOwned: (command) => dshDesktopOnboardingOwned(command),
     readAdapterModelCatalog: (...args) => pluginRuntime.agentAdaptersV2.modelCatalog(...args),
     readDshConnectionGeneration: () => readDshConnectionGeneration(),
+    readDshConnectionGenerationDetail: () => readDshConnectionGenerationDetail(),
     runDshConnectionDiagnostic: createDshConnectionDiagnostic((...args) =>
       pluginRuntime.agentAdaptersV2.openDiagnostic(...args),
     ),
@@ -4869,6 +4870,7 @@ async function initializeApi(
     readDshAdapterDesktop,
     dshDesktopOnboardingOwned,
     readDshConnectionGeneration,
+    readDshConnectionGenerationDetail,
   } = registerAgentAccessRoutes(app, {
     // F-first-run: readiness settles as soon as priority bundled adapters
     // finish activating, never blocked by deferred feature plugins or remote

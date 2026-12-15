@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -88,43 +88,143 @@ async function runtimeFile(source: DshDesktopSource) {
   return { directory, script, executable: plan.command, nativeScope: dirname(dirname(dirname(plan.args[1]))) };
 }
 
+export const DSH_RUNTIME_ERROR_EVENT = 'dsh_runtime_error' as const;
+
+export interface DshRuntimeDiagnosticEvent {
+  event: typeof DSH_RUNTIME_ERROR_EVENT;
+  code: string;
+  /** Bounded first 4096 bytes of stderr; larger output is never retained or dumped. */
+  stderr: string;
+  stderrTruncated?: boolean;
+}
+
+/** Receives a bounded runtime failure record; the default sink writes one structured JSON line. */
+export type DshRuntimeDiagnosticSink = (event: DshRuntimeDiagnosticEvent) => void;
+
+export const DSH_INSPECTOR_TIMEOUT_MS = 20_000;
+const DSH_INSPECTOR_OUTPUT_LIMIT = 4_000_000;
+const DSH_INSPECTOR_STDERR_LIMIT = 4_096;
+
+function defaultDshRuntimeDiagnostic(event: DshRuntimeDiagnosticEvent) {
+  console.warn(JSON.stringify(event));
+}
+
+export interface ReadDshInspectorReplyOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  onDiagnostic?: DshRuntimeDiagnosticSink;
+}
+
 /** Windows can delay the native process exit after the complete read-only reply has arrived. */
-export function readDshInspectorReply(
-  executable: string,
-  args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv },
-) {
+export function readDshInspectorReply(executable: string, args: string[], options: ReadDshInspectorReplyOptions) {
   return new Promise<string>((resolveReply, rejectReply) => {
-    const deadline = AbortSignal.timeout(20_000);
-    const child = spawn(executable, args, {
-      ...options,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      signal: deadline,
-    });
-    const unavailable = () => rejectReply(Error('dsh_setup_unavailable'));
-    deadline.addEventListener('abort', unavailable, { once: true });
-    child.once('error', unavailable);
-    child.once('close', unavailable);
+    const timeoutMs = options.timeoutMs ?? DSH_INSPECTOR_TIMEOUT_MS;
+    const onDiagnostic = options.onDiagnostic ?? defaultDshRuntimeDiagnostic;
+    let child: ChildProcess | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const stderrChunks: Buffer[] = [];
+    let stderrBytes = 0;
+    let stderrTruncated = false;
+
+    const releaseListeners = () => {
+      if (timer) clearTimeout(timer);
+      child?.stdout?.off('data', receive);
+      child?.stderr?.off('data', receiveStderr);
+      child?.off('close', handleClose);
+    };
+
+    const fail = (code: string, kill = true) => {
+      if (settled) return;
+      settled = true;
+      releaseListeners();
+      if (kill) {
+        try {
+          child?.kill();
+        } catch {
+          // The process already exited.
+        }
+      }
+      try {
+        onDiagnostic({
+          event: DSH_RUNTIME_ERROR_EVENT,
+          code,
+          stderr: Buffer.concat(stderrChunks).toString('utf8'),
+          ...(stderrTruncated ? { stderrTruncated: true } : {}),
+        });
+      } catch {
+        // A failing diagnostic sink must never replace the short failure code.
+      }
+      rejectReply(Error(code));
+    };
+
+    const receiveStderr = (chunk: Buffer | string) => {
+      if (settled) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const remaining = DSH_INSPECTOR_STDERR_LIMIT - stderrBytes;
+      if (remaining <= 0) {
+        stderrTruncated = true;
+        return;
+      }
+      if (buffer.length > remaining) {
+        stderrChunks.push(buffer.subarray(0, remaining));
+        stderrBytes = DSH_INSPECTOR_STDERR_LIMIT;
+        stderrTruncated = true;
+        return;
+      }
+      stderrChunks.push(buffer);
+      stderrBytes += buffer.length;
+    };
+
     let data = '';
-    child.stdout.setEncoding('utf8').on('data', function receive(chunk: string) {
+    const receive = (chunk: string) => {
+      if (settled) return;
       data += chunk;
-      if (Buffer.byteLength(data, 'utf8') > 4_000_000) {
-        child.stdout.off('data', receive);
-        unavailable();
-        child.kill();
+      if (Buffer.byteLength(data, 'utf8') > DSH_INSPECTOR_OUTPUT_LIMIT) {
+        fail('dsh_setup_runtime_output_too_large');
         return;
       }
       const end = data.indexOf('\n');
       if (end < 0) return;
-      child.stdout.off('data', receive);
-      deadline.removeEventListener('abort', unavailable);
+      settled = true;
+      releaseListeners();
       resolveReply(data.slice(0, end));
-    });
+    };
+
+    // Keep the error listener attached after settling so a kill-triggered error can never escape.
+    const handleError = () => {
+      if (!settled) fail('dsh_setup_spawn_failed');
+    };
+    const handleClose = () => fail('dsh_setup_runtime_crashed');
+
+    timer = setTimeout(() => fail('dsh_setup_timeout'), timeoutMs);
+    timer.unref?.();
+    try {
+      child = spawn(executable, args, {
+        cwd: options.cwd,
+        env: options.env,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch {
+      fail('dsh_setup_spawn_failed', false);
+      return;
+    }
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', receive);
+    child.stderr?.on('data', receiveStderr);
+    child.on('error', handleError);
+    child.once('close', handleClose);
   });
 }
 
-export async function readDshDesktopSetup(source: DshDesktopSource) {
+export type DshDesktopInspection = Awaited<ReturnType<typeof readDshDesktopSetup>>;
+
+export async function readDshDesktopSetup(
+  source: DshDesktopSource,
+  options: { onDiagnostic?: DshRuntimeDiagnosticSink } = {},
+) {
   const runtime = await runtimeFile(source);
   const stdout = await readDshInspectorReply(
     runtime.executable,
@@ -137,6 +237,7 @@ export async function readDshDesktopSetup(source: DshDesktopSource) {
     {
       cwd: source.nativeCwd,
       env: buildChildEnv({ ELECTRON_RUN_AS_NODE: '1' }, { workingDirectory: source.nativeCwd }),
+      ...(options.onDiagnostic ? { onDiagnostic: options.onDiagnostic } : {}),
     },
   );
   const result: unknown = JSON.parse(stdout);
@@ -144,6 +245,7 @@ export async function readDshDesktopSetup(source: DshDesktopSource) {
   if (failure.success) throw Error(failure.data.error);
   const state = stateSchema.parse(result);
   return {
+    source,
     state,
     runtime,
     view: {
@@ -156,6 +258,38 @@ export async function readDshDesktopSetup(source: DshDesktopSource) {
   };
 }
 
+export interface DshDesktopSetupOptions {
+  onDiagnostic?: DshRuntimeDiagnosticSink;
+  /** State from a recent inspection of the same source, so prepare does not spawn the inspector again. */
+  inspected?: DshDesktopInspection;
+}
+
+export function sameDshDesktopSource(left: DshDesktopSource, right: DshDesktopSource) {
+  return (
+    pathsEqual(left.command, right.command) &&
+    pathsEqual(left.cwd, right.cwd) &&
+    pathsEqual(left.nativeHome, right.nativeHome) &&
+    pathsEqual(left.nativeCwd, right.nativeCwd)
+  );
+}
+
+function inspectedSourceMatches(inspected: DshDesktopInspection, source: DshDesktopSource) {
+  return (
+    inspected.source !== undefined &&
+    sameDshDesktopSource(inspected.source, source) &&
+    inspected.state.source.nativeHome === source.nativeHome &&
+    inspected.state.source.nativeCwd === source.nativeCwd
+  );
+}
+
+function inspectionRuntimeUnchanged(inspected: DshDesktopInspection) {
+  try {
+    return readFileSync(inspected.runtime.script, 'utf8') === DSH_DESKTOP_RUNTIME;
+  } catch {
+    return false;
+  }
+}
+
 /** Persist only the selected route and source references; credentials remain owned by Desktop. */
 export async function prepareDshDesktopSetup(
   source: DshDesktopSource,
@@ -163,8 +297,19 @@ export async function prepareDshDesktopSetup(
   provider?: string,
   model?: string,
   existingHome?: string,
+  options: DshDesktopSetupOptions = {},
 ) {
-  const current = await readDshDesktopSetup(source);
+  const inspected = options.inspected;
+  let current: DshDesktopInspection;
+  if (inspected && inspectedSourceMatches(inspected, source)) {
+    // The caller's revision must describe the offered inspection; a mismatch means the draft is stale.
+    if (revision !== undefined && inspected.state.revision !== revision) throw Error('dsh_setup_changed');
+    // The managed bridge is content-addressed; a changed or missing script needs a fresh inspection.
+    if (!inspectionRuntimeUnchanged(inspected)) throw Error('dsh_setup_changed');
+    current = inspected;
+  } else {
+    current = await readDshDesktopSetup(source, { onDiagnostic: options.onDiagnostic });
+  }
   if (revision !== undefined && current.state.revision !== revision) throw Error('dsh_setup_changed');
   provider ??= current.view.provider;
   model ??= current.view.model;

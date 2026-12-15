@@ -24,6 +24,7 @@ import type { PluginInstanceRecord } from '../../domains/plugin/host-inventory/t
 import type { createInitialPluginWaiter } from '../../domains/plugin/manager/initial-plugin-installation.js';
 import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
 import { findDshAdapterDesktop } from '../../utils/dsh-desktop-launch.js';
+import type { DshConnectionGenerationDetail } from '../dsh-connection-generation.js';
 import { requestLifetime } from '../plugin/plugin-webhook-forwarding-routes.js';
 import { pluginAccessError, requirePluginReadAccess } from '../plugin-access-guards.js';
 import { readRegisteredAcpCandidates } from './registered-acp-discovery.js';
@@ -611,16 +612,19 @@ export function registerAgentAccessRoutes(
     }
   }
 
-  async function readDshConnectionGeneration() {
+  async function readDshConnectionGenerationDetail(): Promise<DshConnectionGenerationDetail> {
     const binding = (await agentAdaptersV2?.list())?.find(({ ref }) => ref === dshDesktopAdapterRef);
-    if (!binding) return;
+    if (!binding) return { code: 'dsh_setup_adapter_unbound' };
     const authority = await inventory.readCurrentAuthority(officialDshClient.pluginId);
-    if (
-      !adapterGenerationMatches(authority?.instance, binding) ||
-      !matchesInstalledOfficialSource(authority, officialDshClient)
-    )
-      return;
-    return [binding.pluginInstanceId, binding.packageDigest, binding.lifecycleRevision].join(':');
+    if (!adapterGenerationMatches(authority?.instance, binding))
+      return { code: 'dsh_setup_adapter_generation_mismatch' };
+    if (!matchesInstalledOfficialSource(authority, officialDshClient))
+      return { code: 'dsh_setup_plugin_source_untrusted' };
+    return { generation: [binding.pluginInstanceId, binding.packageDigest, binding.lifecycleRevision].join(':') };
+  }
+
+  async function readDshConnectionGeneration() {
+    return (await readDshConnectionGenerationDetail()).generation;
   }
 
   async function dshDesktopOnboardingOwned(command?: string) {
@@ -762,5 +766,6 @@ export function registerAgentAccessRoutes(
     readDshAdapterDesktop,
     dshDesktopOnboardingOwned,
     readDshConnectionGeneration,
+    readDshConnectionGenerationDetail,
   };
 }

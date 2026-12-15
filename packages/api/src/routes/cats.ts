@@ -1053,6 +1053,9 @@ interface CatsRoutesOptions {
   agentRoleRead?: AgentRoleRead;
   agentRoleWrite?: AgentRoleWrite;
   readDshConnectionGeneration?: () => Promise<string | undefined>;
+  readDshConnectionGenerationDetail?: () => Promise<
+    import('./dsh-connection-generation.js').DshConnectionGenerationDetail
+  >;
   runDshConnectionDiagnostic?: import('./agent-adapters/dsh-connection-diagnostic.js').RunDshConnectionDiagnostic;
   nativeRuntimeDiscovery?: ReturnType<typeof registerAgentAccessRoutes>['readLegacyNativeRuntimes'];
   agentAccessDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
@@ -1097,6 +1100,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   registerDshSetupRoutes(app, {
     runConnection: opts.runDshConnectionDiagnostic,
     readConnectionGeneration: opts.readDshConnectionGeneration,
+    readConnectionGenerationDetail: opts.readDshConnectionGenerationDetail,
     readDetection: opts.agentAccessDetection,
     readDshAdapterDesktop: opts.readDshAdapterDesktop,
     dshDesktopOnboardingOwned: opts.dshDesktopOnboardingOwned,
@@ -1107,6 +1111,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
     resolvePluginMcpView: opts.resolvePluginMcpView,
     runConnection: opts.runDshConnectionDiagnostic,
     readConnectionGeneration: opts.readDshConnectionGeneration,
+    readConnectionGenerationDetail: opts.readDshConnectionGenerationDetail,
   });
   app.get('/api/cats/native-runtimes', async (request, reply) => {
     const operator = resolveHeaderUserId(request);

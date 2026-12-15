@@ -7,9 +7,25 @@ import { pathToFileURL } from 'node:url';
 
 async function modules(scope) {
   const load = name => import(pathToFileURL(join(scope, name, 'lib/index.js')).href);
+  const missing = error => error && (error.code === 'ERR_MODULE_NOT_FOUND' || error.code === 'MODULE_NOT_FOUND');
+  const required = async name => {
+    try { return await load(name); } catch (error) {
+      if (missing(error)) throw Error('dsh_setup_runtime_module_missing');
+      throw error;
+    }
+  };
+  // Official and custom-provider LLM bundles are optional in a profile. Load
+  // them on demand and let inspect report a specific missing-bundle code only
+  // when the active profile actually references that bundle.
+  const optional = async name => {
+    try { return await load(name); } catch (error) {
+      if (missing(error)) return undefined;
+      throw error;
+    }
+  };
   const [boot, local, credentials, official, protocol, pi] = await Promise.all([
-    load('dsh-app-boot'), load('dsh-credentials-local'), load('dsh-credentials'), load('dsh-llm-deepseek-api-key'),
-    load('dsh-llm-deepseek'), load('dsh-llm-pi-ai'),
+    required('dsh-app-boot'), required('dsh-credentials-local'), required('dsh-credentials'),
+    optional('dsh-llm-deepseek-api-key'), optional('dsh-llm-deepseek'), optional('dsh-llm-pi-ai'),
   ]);
   return { boot, local, credentials, official, protocol, pi };
 }
@@ -121,6 +137,10 @@ export async function inspect(source) {
   const officialConfig = config('llm-deepseek');
   const llm = config('llm-pi-ai') ?? {};
   const selected = config('agent-default-model') ?? {};
+  const customProviders = Object.entries(llm.providers ?? {});
+  if (officialConfig !== undefined && (!api.official || !api.protocol))
+    throw Error('dsh_setup_official_bundle_missing');
+  if (customProviders.length && !api.pi) throw Error('dsh_setup_pi_bundle_missing');
   const inject = (id, declared) => {
     const extra = rows.find(row => row.id === id)?.inject ?? [];
     if (!Array.isArray(extra) || !extra.every(name => typeof name === 'string')) throw Error('dsh_config_manual');
@@ -134,7 +154,7 @@ export async function inspect(source) {
       models: connection.models.map(model => ({ id: model.id, label: model.name ?? model.id })),
     });
   }
-  for (const [id, value] of Object.entries(llm.providers ?? {})) {
+  for (const [id, value] of customProviders) {
     if (id === 'deepseek-official') throw Error('dsh_config_ambiguous');
     // Desktop may report both fields. The pi-ai configuration accepts only input.
     for (const model of value.models ?? []) {
@@ -154,9 +174,11 @@ export async function inspect(source) {
   files.push(credentialPath, join(source.nativeCwd, '.env'), join(source.nativeHome, '.env'));
   const revision = createHash('sha256').update(JSON.stringify(files.map(path => [path, read(path)]))).digest('hex');
   return { source, credentialPath, officialConfig, llm, providers, revision,
-    officialFields: [...Object.keys(api.protocol.deepSeekConfigFields), ...Object.keys(api.protocol.modelListingConfigFields), 'apiKeyEnv'],
-    officialInject: inject('llm-deepseek', api.official.inject),
-    customInject: inject('llm-pi-ai', api.pi.inject),
+    officialFields: api.protocol
+      ? [...Object.keys(api.protocol.deepSeekConfigFields ?? {}), ...Object.keys(api.protocol.modelListingConfigFields ?? {}), 'apiKeyEnv']
+      : [],
+    officialInject: api.official ? inject('llm-deepseek', api.official.inject ?? []) : [],
+    customInject: api.pi ? inject('llm-pi-ai', api.pi.inject ?? []) : [],
     provider: route?.id,
     model: route?.models.find(model => model.id === selected.model)?.id ?? route?.models[0]?.id,
   };
@@ -199,9 +221,15 @@ if (process.argv[2] === 'inspect') {
   const report = value => process.stdout.write(JSON.stringify(value) + '\n', error => process.exit(error ? 1 : 0));
   inspect(JSON.parse(process.argv[3])).then(
     report,
-    error => report({
-      error: /^dsh_[a-z_]+$/.test(error.message) ? error.message : 'dsh_setup_unavailable',
-    }),
+    error => {
+      const message = error && typeof error.message === 'string' ? error.message : '';
+      const code = /^dsh_[a-z_]+$/.test(message)
+        ? message
+        : error && (error.code === 'ERR_MODULE_NOT_FOUND' || error.code === 'MODULE_NOT_FOUND')
+          ? 'dsh_setup_runtime_module_missing'
+          : 'dsh_setup_runtime_crashed';
+      report({ error: code });
+    },
   );
 }
 `;

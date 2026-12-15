@@ -78,6 +78,7 @@ async function fixture(
       }),
     setSplitAuthority: (id, value) => splitAuthorities.set(id, value),
     readDshConnectionGeneration: routes.readDshConnectionGeneration,
+    readDshConnectionGenerationDetail: routes.readDshConnectionGenerationDetail,
     readDetection: routes.readDetection,
   };
 }
@@ -805,6 +806,7 @@ async function verifyDesktopOwnership(t, repacked) {
   const enabled = (await f.request()).json();
   if (repacked) {
     assert.equal(await f.readDshConnectionGeneration(), undefined);
+    assert.deepEqual(await f.readDshConnectionGenerationDetail(), { code: 'dsh_setup_plugin_source_untrusted' });
     assert.deepEqual(enabled.candidates, [saved]);
     assert.equal(enabled.partialFailures, undefined, 'an unavailable/repacked Desktop is a skip, not a probe failure');
     assert.equal((await f.request({ adapterRef: ref })).statusCode, 503);
@@ -847,6 +849,81 @@ async function verifyDesktopOwnership(t, repacked) {
 
 test('a compatible trusted DSH adapter owns Desktop onboarding across disable and enable', (t) =>
   verifyDesktopOwnership(t, false));
+
+test('DSH connection generation detail distinguishes unbound, mismatched and untrusted adapter states', async (t) => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const instance = {
+    pluginId: 'official.agent-dsh',
+    pluginInstanceId: 'detail-instance',
+    packageDigest: 'sha512-detail',
+    lifecycleState: 'installed',
+    lifecycleRevision: 1,
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+  };
+  const binding = {
+    ref,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  };
+  let listed = false;
+  const f = await fixture(t, {
+    list: async () => (listed ? [binding] : []),
+    detectWithBinding: async () => ({ status: 'ready', version: '1.2.3', binding }),
+    describe: async () => ({ title: 'DSH' }),
+  });
+  assert.deepEqual(await f.readDshConnectionGenerationDetail(), { code: 'dsh_setup_adapter_unbound' });
+  assert.equal(await f.readDshConnectionGeneration(), undefined);
+
+  listed = true;
+  assert.deepEqual(await f.readDshConnectionGenerationDetail(), { code: 'dsh_setup_adapter_generation_mismatch' });
+  assert.equal(await f.readDshConnectionGeneration(), undefined);
+
+  // A stale authority record is a generation mismatch even if it still looks installed.
+  f.setSplitAuthority(instance.pluginId, {
+    instance: { ...instance, lifecycleRevision: 2 },
+    packageRecord: {
+      packageDigest: instance.packageDigest,
+      packageState: 'installed',
+      provenance: {
+        kind: 'catalog',
+        catalogId: officialDshClient.catalogId,
+        packageName: officialDshClient.packageName,
+      },
+    },
+  });
+  assert.deepEqual(await f.readDshConnectionGenerationDetail(), { code: 'dsh_setup_adapter_generation_mismatch' });
+
+  // Matching generation but a locally repacked source is not trusted.
+  f.setSplitAuthority(instance.pluginId, {
+    instance,
+    packageRecord: {
+      packageDigest: instance.packageDigest,
+      packageState: 'installed',
+      provenance: { kind: 'local-archive' },
+    },
+  });
+  assert.deepEqual(await f.readDshConnectionGenerationDetail(), { code: 'dsh_setup_plugin_source_untrusted' });
+  assert.equal(await f.readDshConnectionGeneration(), undefined);
+
+  f.setSplitAuthority(instance.pluginId, {
+    instance,
+    packageRecord: {
+      packageDigest: instance.packageDigest,
+      packageState: 'installed',
+      provenance: {
+        kind: 'catalog',
+        catalogId: officialDshClient.catalogId,
+        packageName: officialDshClient.packageName,
+      },
+    },
+  });
+  const detail = await f.readDshConnectionGenerationDetail();
+  assert.equal(detail.code, undefined);
+  assert.equal(detail.generation, 'detail-instance:sha512-detail:1');
+  assert.equal(await f.readDshConnectionGeneration(), detail.generation);
+});
 
 test('default Desktop preparation uses the current trusted source without a stale selection receipt', async (t) => {
   const app = Fastify();

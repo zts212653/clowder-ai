@@ -11,7 +11,19 @@ import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import type { registerAgentAccessRoutes } from './agent-adapters/agent-access-routes.js';
 import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
-import { type DshDesktopSource, prepareDshDesktopSetup, readDshDesktopSetup } from './dsh-desktop-setup.js';
+import {
+  type DshConnectionGenerationDetail,
+  hasDshConnectionGenerationReader,
+  resolveDshConnectionGeneration,
+} from './dsh-connection-generation.js';
+import {
+  type DshDesktopInspection,
+  type DshDesktopSource,
+  type DshRuntimeDiagnosticEvent,
+  prepareDshDesktopSetup,
+  readDshDesktopSetup,
+  sameDshDesktopSource,
+} from './dsh-desktop-setup.js';
 import { type DshSetupLaunch, resolveDshSetupLaunch } from './dsh-setup-launch.js';
 import { type PreparedDshSetup, prepareDshSetup, readDshSetup, testDshSetup } from './dsh-setup-service.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
@@ -44,6 +56,13 @@ const preferences = z.object({
   effort: z.string().min(1).max(160).optional(),
 });
 const test = preferences.extend({ id: z.string().uuid() }).strict();
+// Diagnostic outcomes are not setup-availability failures; keep their distinct codes.
+const connectionTestReasonCodes = new Set([
+  'model_reply_unconfirmed',
+  'tool_schema_rejected',
+  'session_configuration_unavailable',
+  'check_timed_out',
+]);
 type DshSetupRequest = {
   request: FastifyRequest;
   reply: FastifyReply;
@@ -61,6 +80,7 @@ export interface DshSetupRouteOptions {
   audit?: (target: string, owner: string) => Promise<unknown>;
   runConnection?: RunDshConnectionDiagnostic;
   readConnectionGeneration?: () => Promise<string | undefined>;
+  readConnectionGenerationDetail?: () => Promise<DshConnectionGenerationDetail>;
   readDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
   readDshAdapterDesktop?: ReturnType<typeof registerAgentAccessRoutes>['readDshAdapterDesktop'];
   dshDesktopOnboardingOwned?: () => Promise<boolean>;
@@ -106,10 +126,49 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
         data: { target, operator: owner },
       }));
   const receipts = new Map<string, { owner: string; at: number; value: PreparedDshSetup; generation?: string }>();
+  // A successful inspect is reused by the following prepare for the same owner/runtime/revision.
+  // It is dropped whenever the binding generation or resolved Desktop source changes.
+  const inspections = new Map<
+    string,
+    {
+      owner: string;
+      runtimeId: string;
+      revision: string;
+      generation?: string;
+      source: DshDesktopSource;
+      value: DshDesktopInspection;
+      at: number;
+    }
+  >();
+  const inspectionKey = (owner: string, runtimeId: string) => `${owner}\u0000${runtimeId}`;
+  const rememberInspection = (key: string, entry: NonNullable<ReturnType<typeof inspections.get>>) => {
+    for (const [id, cached] of inspections) if (Date.now() - cached.at > 10 * 60_000) inspections.delete(id);
+    const oldest = inspections.keys().next().value;
+    if (inspections.size >= 64 && oldest) inspections.delete(oldest);
+    inspections.set(key, entry);
+  };
+  const runtimeDiagnostic =
+    (context: DshSetupRequest, action: 'inspect' | 'prepare', runtimeId: string) =>
+    (event: DshRuntimeDiagnosticEvent) => {
+      context.request.log.warn(
+        {
+          event: event.event,
+          action,
+          runtimeId,
+          operator: context.operator,
+          code: event.code,
+          stderr: event.stderr,
+          ...(event.stderrTruncated ? { stderrTruncated: true } : {}),
+        },
+        '[F118] DSH runtime error',
+      );
+    };
   const assertCurrent = async ({ signal, generation }: DshSetupRequest) => {
     signal.throwIfAborted();
-    if (options.readConnectionGeneration && (await options.readConnectionGeneration()) !== generation)
-      throw Error('dsh_setup_changed');
+    if (hasDshConnectionGenerationReader(options)) {
+      const current = await resolveDshConnectionGeneration(options);
+      if (current?.generation !== generation) throw Error('dsh_setup_changed');
+    }
     signal.throwIfAborted();
   };
   let busy = false;
@@ -136,8 +195,10 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       busy = true;
       const lifetime = requestLifetime(request, reply);
       try {
-        const generation = await options.readConnectionGeneration?.();
-        if (options.readConnectionGeneration && !generation) throw Error('dsh_setup_unavailable');
+        const resolvedGeneration = await resolveDshConnectionGeneration(options);
+        if (hasDshConnectionGenerationReader(options) && !resolvedGeneration?.generation)
+          throw Error(resolvedGeneration?.code ?? 'dsh_setup_adapter_unbound');
+        const generation = resolvedGeneration?.generation;
         for (const [id, receipt] of receipts) if (Date.now() - receipt.at > 10 * 60_000) receipts.delete(id);
         return await handler(parsed.data, {
           request,
@@ -147,8 +208,9 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
           generation,
         });
       } catch (error) {
+        const message = error instanceof Error ? error.message : '';
         const code =
-          error instanceof Error && /^dsh_[a-z_]+$/.test(error.message) ? error.message : 'dsh_setup_unavailable';
+          /^dsh_[a-z_]+$/.test(message) || connectionTestReasonCodes.has(message) ? message : 'dsh_setup_unavailable';
         request.log.warn(
           {
             event: 'dsh_setup_failed',
@@ -181,8 +243,20 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
     }
     const desktop = await resolveDesktop(data.runtimeId, context);
     await assertCurrent(context);
-    const { view } = await (options.readDesktop ?? readDshDesktopSetup)(desktop);
+    const inspection = await (options.readDesktop ?? readDshDesktopSetup)(desktop, {
+      onDiagnostic: runtimeDiagnostic(context, 'inspect', data.runtimeId),
+    });
     await assertCurrent(context);
+    rememberInspection(inspectionKey(context.operator, data.runtimeId), {
+      owner: context.operator,
+      runtimeId: data.runtimeId,
+      revision: inspection.view.revision,
+      generation: context.generation,
+      source: desktop,
+      value: inspection,
+      at: Date.now(),
+    });
+    const { view } = inspection;
     if (data.runtimeId !== dshDesktopAdapterRef || !options.readAdapterModelCatalog) return view;
     const providers = view.providers
       .filter(({ credential }) => credential !== 'missing')
@@ -231,12 +305,26 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       )
         throw Error('dsh_setup_changed');
       await assertCurrent(context);
+      const cached = selected?.revision ? inspections.get(inspectionKey(context.operator, input.runtimeId)) : undefined;
+      const inspected =
+        cached &&
+        cached.owner === context.operator &&
+        Date.now() - cached.at <= 10 * 60_000 &&
+        cached.revision === selected?.revision &&
+        cached.generation === context.generation &&
+        sameDshDesktopSource(cached.source, desktop)
+          ? cached.value
+          : undefined;
       value = await (options.prepareDesktop ?? prepareDshDesktopSetup)(
         desktop,
         selected?.revision,
         selected?.provider,
         selected?.model,
         existing?.env?.DSH_HOME,
+        {
+          ...(inspected ? { inspected } : {}),
+          onDiagnostic: runtimeDiagnostic(context, 'prepare', input.runtimeId),
+        },
       );
     }
     const oldest = receipts.keys().next().value;
