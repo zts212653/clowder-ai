@@ -1,7 +1,6 @@
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { HostBrokerError } from '../host-broker/types.js';
-import type { InventoryRecordSkippedWarning } from '../host-inventory/inventory-warnings.js';
 import { PluginInventoryError } from '../host-inventory/types.js';
 import type { StateDomain, StateOperation, StateRequest, StateResponse } from './protocol.js';
 
@@ -71,31 +70,20 @@ export class PluginStateClient {
     const extension = new URL(import.meta.url).pathname.endsWith('.ts') ? 'ts' : 'js';
     const worker = new Worker(new URL(`./bootstrap.${extension}`, import.meta.url), { execArgv: [] });
     worker.unref();
-    worker.on('message', (response: StateResponse | { warning: InventoryRecordSkippedWarning }) => {
-      const warning = (response as { warning?: InventoryRecordSkippedWarning }).warning;
-      if (warning) {
-        try {
-          // The Host's logger redirects console.warn into structured API logs.
-          console.warn(JSON.stringify(warning));
-        } catch {
-          // A skipped inventory record must not fail the worker request because logging failed.
-        }
-        return;
-      }
-      const message = response as StateResponse;
-      const callback = this.pending.get(message.id);
+    worker.on('message', (response: StateResponse) => {
+      const callback = this.pending.get(response.id);
       if (!callback) return;
-      this.pending.delete(message.id);
-      if ('error' in message) {
-        const { name, message: errorMessage, code } = message.error;
+      this.pending.delete(response.id);
+      if ('error' in response) {
+        const { name, message, code } = response.error;
         const error =
           name === 'PluginInventoryError'
-            ? new PluginInventoryError(code as PluginInventoryError['code'], errorMessage)
+            ? new PluginInventoryError(code as PluginInventoryError['code'], message)
             : name === 'HostBrokerError'
-              ? new HostBrokerError(code as HostBrokerError['code'], errorMessage)
-              : Object.assign(new Error(errorMessage), { name, ...(code ? { code } : {}) });
+              ? new HostBrokerError(code as HostBrokerError['code'], message)
+              : Object.assign(new Error(message), { name, ...(code ? { code } : {}) });
         callback.reject(error);
-      } else callback.resolve(message.value);
+      } else callback.resolve(response.value);
       if (!this.pending.size) worker.unref();
     });
     worker.on('error', (error) => {

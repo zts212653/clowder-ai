@@ -10,7 +10,11 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { createDesktopLogger, resolveDesktopRuntime } = require('./runtime-config');
 const { createDesktopLogRetentionPreference, createDesktopLogWriter } = require('./desktop-log-writer');
-const { prepareRedisAofLayout, probeRedisListener, waitForRedisReady } = require('./redis-listener-ownership');
+const {
+  prepareRedisAofLayout,
+  probeRedisListener,
+  waitForRedisReady,
+} = require('./redis-listener-ownership');
 const { requestOwnedServiceStop } = require('./owned-service-shutdown');
 const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
@@ -671,23 +675,7 @@ class ServiceManager {
   }
 
   async _checkRedisListener(port, dataDir, previousPort = false) {
-    const child = this.procs.redis;
-    const id = port === this.redisPort && startupIds.get(child);
-    // This desktop just spawned the Redis child and its startup marker is bound to that
-    // live process. Fresh Windows Redis 5 builds may not support the CONFIG GET
-    // syslog-ident capability probe, so do not let a missing capability turn our own
-    // child into a foreign listener. Pre-spawn external/previous-port checks still probe.
-    if (
-      !previousPort &&
-      id &&
-      child &&
-      child.exitCode === null &&
-      child.signalCode === null &&
-      port === this.redisPort
-    ) {
-      log(`Redis port ${port} owned by spawned child pid=${child.pid ?? 'unknown'} (startupId present, probe skipped)`);
-      return;
-    }
+    const id = port === this.redisPort && startupIds.get(this.procs.redis);
     const bundled = path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe');
     const disposition = await this._probeRedisListener(port, dataDir, this._protectedRedisDirectory, id, bundled, {
       signal: this.startupAbort?.signal,
@@ -707,9 +695,7 @@ class ServiceManager {
           ? 'Redis 正在使用另一个数据目录，其中可能保留此旧版桌面的历史。已暂停启动，请确认历史数据的位置与接续方式后再重启。'
           : disposition === 'protected'
             ? 'Redis 需要授权，无法确认其数据目录。请先核实占用端口的实例，再正常关闭或更改其端口。'
-            : disposition === 'probe-unavailable'
-              ? '当前 Redis 不支持 CONFIG GET dir 探测（旧版或受限构建），无法确认其数据目录和实例归属。已停止启动且未停止该监听，请手动确认占用端口的 Redis 后再重新启动。'
-              : 'Redis 探测超时或返回无法判定的协议响应，未能确认占用方的数据目录和实例归属。请先核实原服务，再重新启动。';
+            : '无法确认占用方的数据目录和实例归属。请先核实原服务，再重新启动。';
     this.onStartupService?.('Redis', 'failed', reason);
     throw Object.assign(new Error(`Redis · 端口 ${port}：${reason}`), { failedService: 'redis' });
   }
@@ -776,7 +762,9 @@ class ServiceManager {
       redisDataDir,
       // P97: repeat --save so Redis 5/7/8 parse identical multi-point policies; a single
       // multi-pair argv value is rejected or misparsed by some bundled builds.
-      ...(IS_WIN ? ['--save', '3600', '1', '--save', '300', '100', '--save', '60', '10000'] : ['--save', '60', '1']),
+      ...(IS_WIN
+        ? ['--save', '3600', '1', '--save', '300', '100', '--save', '60', '10000']
+        : ['--save', '60', '1']),
       '--appendonly',
       'yes',
       '--maxclients',

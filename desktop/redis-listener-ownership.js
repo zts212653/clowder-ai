@@ -81,7 +81,14 @@ function compareRedisDirectory(reported, expected) {
   }
 }
 
-async function probeRedisOnce(port, expected, protectedDirectory, startupId, bundledExecutable, signal) {
+async function probeRedisOnce(
+  port,
+  expected,
+  protectedDirectory,
+  startupId,
+  bundledExecutable,
+  signal,
+) {
   const result = await new Promise((resolve) => {
     const socket = net.createConnection({ port, host: '127.0.0.1' });
     let settled = false;
@@ -115,16 +122,7 @@ async function probeRedisOnce(port, expected, protectedDirectory, startupId, bun
       }
       if (/^-(?:NOAUTH|NOPERM|DENIED)\b/.test(text)) return finish({ kind: 'protected' });
       if (!field) return finish({ kind: /^HTTP\/1\.[01] \d{3}\b/.test(text) ? 'other' : 'unknown' });
-      // Redis 5 on Windows can omit syslog-ident. Once CONFIG GET dir has matched the
-      // expected data directory, an unsupported/empty identity query must degrade to
-      // `same` (never stop or take over an existing listener). A missing CONFIG GET dir
-      // capability is distinct from an unverified/external owner.
-      if (text.startsWith('-')) {
-        return finish({ kind: field === 'dir' ? 'probe-unavailable' : 'same' });
-      }
-      if (/^\*0\r\n/.test(text)) {
-        return finish({ kind: field === 'dir' ? 'probe-unavailable' : 'same' });
-      }
+      if (text.startsWith('-')) return finish({ kind: 'unknown' });
       const header = /^\*2\r\n\$\d{1,2}\r\n(dir|syslog-ident)\r\n\$(\d{1,4})\r\n/.exec(text);
       if (!header) return;
       if (header[1] !== field) return finish({ kind: 'unknown' });
@@ -172,7 +170,11 @@ async function probeRedisListener(
   bundledExecutable,
   options = {},
 ) {
-  const { signal, loadingAttempts = 3, loadingRetryDelayMs = 150 } = options || {};
+  const {
+    signal,
+    loadingAttempts = 3,
+    loadingRetryDelayMs = 150,
+  } = options || {};
   for (let attempt = 0; attempt < Math.max(1, loadingAttempts); attempt += 1) {
     if (signal?.aborted) return 'unknown';
     const kind = await probeRedisOnce(port, expected, protectedDirectory, startupId, bundledExecutable, signal);
@@ -235,10 +237,8 @@ async function waitForRedisReady(port, options = {}) {
       socket.once('close', () => finish({ state: 'unreachable' }));
     });
   while (Date.now() < deadline) {
-    if (signal?.aborted)
-      return { ready: false, reason: 'aborted', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
-    if (isChildExited?.())
-      return { ready: false, reason: 'child_exited', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    if (signal?.aborted) return { ready: false, reason: 'aborted', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
+    if (isChildExited?.()) return { ready: false, reason: 'child_exited', attempts, loadingSeen, elapsedMs: Date.now() - startedAt };
     attempts += 1;
     const result = await probeAttempt();
     if (result.state === 'ready')

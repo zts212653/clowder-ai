@@ -3,7 +3,6 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { emptyHostBrokerSnapshot, parseHostBrokerSnapshot } from '../host-broker/snapshot.js';
 import { emptyStaticFeatureLedger } from '../host-broker/static-feature-ledger.js';
-import { reportInventoryRecordSkipped } from '../host-inventory/inventory-warnings.js';
 import { emptyPluginInventorySnapshot, parsePluginInventorySnapshot } from '../host-inventory/snapshot.js';
 import { requireInventoryWriterLease } from '../host-inventory/writer-lease.js';
 import type { StateDomain, StateEntity } from './protocol.js';
@@ -61,10 +60,7 @@ export function importLegacyState(
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     }
     if (domain === 'inventory') {
-      const snapshot = parsePluginInventorySnapshot(value ?? emptyPluginInventorySnapshot(), cachedContract, {
-        skipInvalidRecords: true,
-        onRecordSkipped: reportInventoryRecordSkipped,
-      });
+      const snapshot = parsePluginInventorySnapshot(value ?? emptyPluginInventorySnapshot(), cachedContract);
       for (const record of snapshot.packages) write('package', record);
       for (const record of snapshot.instances) write('instance', record);
     } else {
