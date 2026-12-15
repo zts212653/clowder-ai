@@ -53,7 +53,7 @@ const REDIS_UNAVAILABLE_MESSAGES = Object.freeze({
   binary_unusable: '应用自带的 Redis 无法运行。请重新安装应用或修复 Redis 后重试。',
   start_failed: 'Redis 启动失败或未在预期时间内就绪。请查看日志后重试。',
   aof_layout_conflict:
-    'Redis 历史 AOF 布局存在冲突（根 appendonly.aof 与 appendonlydir 的写入时间过于接近，或归档重命名失败），已拒绝启动且未修改任何数据文件。请查看桌面日志中的 redis-aof 记录。',
+    'Redis 历史 AOF 布局存在冲突（根 appendonly.aof 与 appendonlydir 的写入时间相差不超过 1 秒，或归档重命名失败），已拒绝启动且未修改任何数据文件。请先完整备份 data/redis 目录，再按确认的较新历史二选一后重试：① 根 appendonly.aof 较新时，把 appendonlydir 重命名为 appendonlydir.manual.bak；② appendonlydir 较新时，把 appendonly.aof 重命名为 appendonly.aof.manual.bak。若日志提示重命名失败，请先正常关闭占用该数据目录的 Redis 进程。详见桌面日志中的 redis-aof 记录。',
 });
 class RedisUnavailableError extends Error {
   constructor(reason, port, { allowMemoryOnce = true } = {}) {
@@ -135,16 +135,14 @@ try {
   fs.mkdirSync(LOG_DIR_DESKTOP, { recursive: true });
 } catch {}
 const LOG_FILE = path.join(LOG_DIR_DESKTOP, 'desktop.log');
-const reportLogDiagnostic = IS_WIN ? createDesktopLogger(USER_DATA_DIR) : undefined;
-const logRetentionPreference = IS_WIN
-  ? createDesktopLogRetentionPreference(USER_DATA_DIR, reportLogDiagnostic)
-  : undefined;
-const appendLogFile = IS_WIN
-  ? createDesktopLogWriter(LOG_FILE, {
-      getRetentionDays: logRetentionPreference.getDays,
-      reportDiagnostic: reportLogDiagnostic,
-    })
-  : (line) => fs.appendFileSync(LOG_FILE, line);
+const reportLogDiagnostic = createDesktopLogger(USER_DATA_DIR);
+const logRetentionPreference = createDesktopLogRetentionPreference(USER_DATA_DIR, reportLogDiagnostic);
+// Every platform goes through the bounded writer: a raw append would let
+// desktop.log grow without limit (and skip rotation/retention).
+const appendLogFile = createDesktopLogWriter(LOG_FILE, {
+  getRetentionDays: logRetentionPreference.getDays,
+  reportDiagnostic: reportLogDiagnostic,
+});
 function log(msg) {
   const line = `[${new Date().toISOString()}] ${msg}\n`;
   process.stdout.write(line);
@@ -1384,14 +1382,12 @@ class ServiceManager {
 
 // Expose data root for main.js — single source of truth for userData path.
 ServiceManager.USER_DATA_DIR = USER_DATA_DIR;
-if (logRetentionPreference) {
-  ServiceManager.desktopLogRetention = {
-    getDays: logRetentionPreference.getDays,
-    setDays(days) {
-      if (!logRetentionPreference.setDays(days)) return false;
-      log(`[desktop] Log retention set to ${days} days`);
-      return true;
-    },
-  };
-}
+ServiceManager.desktopLogRetention = {
+  getDays: logRetentionPreference.getDays,
+  setDays(days) {
+    if (!logRetentionPreference.setDays(days)) return false;
+    log(`[desktop] Log retention set to ${days} days`);
+    return true;
+  },
+};
 module.exports = ServiceManager;

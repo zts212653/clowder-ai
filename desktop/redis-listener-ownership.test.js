@@ -399,10 +399,20 @@ test('AOF layout: ambiguous write times fail closed in both directions without t
   ]) {
     const { dataDir } = aofFixture(`aof-ambiguous-${label}`, { rootMtime, dirMtime });
     const before = listFiles(dataDir);
+    const logs = [];
     assert.throws(
-      () => prepareRedisAofLayout(dataDir),
-      (error) => error.code === 'AOF_LAYOUT_CONFLICT' && error.reason === 'ambiguous-mtimes',
+      () => prepareRedisAofLayout(dataDir, { log: (line) => logs.push(line) }),
+      (error) => {
+        assert.equal(error.code, 'AOF_LAYOUT_CONFLICT');
+        assert.equal(error.reason, 'ambiguous-mtimes');
+        // Actionable recovery: back up first, then rename exactly one side.
+        assert.match(error.message, /备份 data\/redis/);
+        assert.match(error.message, /appendonlydir\.manual\.bak/);
+        assert.match(error.message, /appendonly\.aof\.manual\.bak/);
+        return true;
+      },
     );
+    assert.ok(logs.some((line) => /layout=conflict reason=ambiguous-mtimes/.test(line) && /hint=/.test(line)));
     assert.deepEqual(listFiles(dataDir), before, `${label} must leave every file untouched`);
   }
 });

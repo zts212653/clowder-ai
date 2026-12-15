@@ -685,9 +685,11 @@ function prepareRedisAofLayout(dataDir, options = {}) {
     log(`[redis-aof] layout=multipart archived-stale-root=${backup} ${mtimeNote}`);
     return { layout: 'multipart', multipartDir, archivedRoot: backup };
   }
-  log(`[redis-aof] layout=conflict reason=ambiguous-mtimes root=${rootAof} dir=${multipartDir} ${mtimeNote}`);
+  log(
+    `[redis-aof] layout=conflict reason=ambiguous-mtimes root=${rootAof} dir=${multipartDir} hint="backup data/redis, then rename either appendonlydir or appendonly.aof to a .manual.bak name" ${mtimeNote}`,
+  );
   throw aofLayoutConflict(
-    'Redis 同时存在根 appendonly.aof 与 appendonlydir，且两者写入时间相差不超过 1 秒，无法安全判断哪份历史更新。已拒绝启动，未修改任何 AOF 文件。请先备份 data/redis 目录，再把其中一份历史手动归档到别处后重试。',
+    'Redis 同时存在根 appendonly.aof 与 appendonlydir，且两者写入时间相差不超过 1 秒，无法安全判断哪份历史更新。已拒绝启动，未修改任何 AOF 文件。请先完整备份 data/redis 目录，再按你确认的较新历史二选一后重新启动：① 若根 appendonly.aof 较新，把 appendonlydir 重命名为 appendonlydir.manual.bak；② 若 appendonlydir 较新，把 appendonly.aof 重命名为 appendonly.aof.manual.bak。',
     'ambiguous-mtimes',
   );
 }
