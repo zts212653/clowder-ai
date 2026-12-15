@@ -33,6 +33,40 @@ function normalizeArchiveEntry(entry) {
   return entry.replaceAll('\\', '/').replace(/^\/+/, '');
 }
 
+function matchesUnpackPattern(file, pattern) {
+  if (pattern === file || pattern === `**/${file}`) return true;
+  if (pattern.startsWith('**/') && !pattern.slice(3).includes('*')) return pattern.slice(3) === path.posix.basename(file);
+  return false;
+}
+
+/** Local JS closure of scripts electron-builder extracts to app.asar.unpacked. */
+function collectUnpackedScriptClosure(desktopDir, packageJson) {
+  const patterns = packageJson.build?.asarUnpack ?? [];
+  const pending = (packageJson.build?.files ?? []).filter(
+    (file) => /\.(?:c|m)?js$/.test(file) && patterns.some((pattern) => matchesUnpackPattern(file, pattern)),
+  );
+  const visited = new Set();
+  while (pending.length > 0) {
+    const relativeFile = pending.shift();
+    if (visited.has(relativeFile)) continue;
+    visited.add(relativeFile);
+    const source = fs.readFileSync(path.join(desktopDir, relativeFile), 'utf8');
+    for (const match of source.matchAll(/(?:require\(|from\s+|import\()\s*['"](\.[^'"]+)['"]/g)) {
+      let dependency = path.posix.normalize(
+        path.posix.join(path.posix.dirname(relativeFile.replaceAll('\\', '/')), match[1]),
+      );
+      if (!path.posix.extname(dependency)) dependency += '.js';
+      if (!patterns.some((pattern) => matchesUnpackPattern(dependency, pattern))) {
+        throw new Error(
+          `afterPack: desktop/package.json build.asarUnpack is missing ${dependency} required by unpacked ${relativeFile}`,
+        );
+      }
+      pending.push(dependency);
+    }
+  }
+  return [...visited];
+}
+
 /** Fail the Windows package when a runtime module main.js needs is absent from app.asar. */
 function verifyWindowsMainProcessClosure(appOutDir) {
   const desktopDir = __dirname;
@@ -60,6 +94,13 @@ function verifyWindowsMainProcessClosure(appOutDir) {
   }
   const externalShutdown = path.join(`${asarPath}.unpacked`, 'owned-service-shutdown.js');
   if (!fs.existsSync(externalShutdown)) throw new Error('afterPack: missing unpacked API/Web shutdown helper');
+  const unpackedClosure = collectUnpackedScriptClosure(desktopDir, packageJson);
+  const unpackedDir = `${asarPath}.unpacked`;
+  const missingUnpacked = unpackedClosure.filter((file) => !fs.existsSync(path.join(unpackedDir, file)));
+  if (missingUnpacked.length > 0) {
+    throw new Error(`afterPack: app.asar.unpacked is missing unpacked script dependencies: ${missingUnpacked.join(', ')}`);
+  }
+  console.log(`  afterPack: verified ${unpackedClosure.length} unpacked script modules`);
   console.log(`  afterPack: verified ${closure.length} main-process modules inside app.asar`);
 }
 

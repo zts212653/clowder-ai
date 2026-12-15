@@ -902,6 +902,16 @@ if (-not $SkipPortableZip) {
     $bundledRedisDir = Join-Path $ProjectRoot "bundled\redis"
     if (Test-Path $bundledRedisDir) {
         Copy-ToStaging $bundledRedisDir ".cat-cafe\redis\windows"
+        $stagedRedisBin = Join-Path $staging ".cat-cafe\redis\windows\redis-server.exe"
+        if (-not (Test-Path -LiteralPath $stagedRedisBin -PathType Leaf)) {
+            throw 'Staged portable Redis binary is missing; refusing to archive an incomplete runtime.'
+        }
+        $stagedRedisJson = (& node $middlewareGuardTool verify-binary --lock (Join-Path $ProjectRoot 'desktop\runtime-middleware.json') --binary $stagedRedisBin 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            throw "Staged portable Redis failed middleware verification: $stagedRedisJson"
+        }
+        $stagedRedisRecord = $stagedRedisJson | ConvertFrom-Json
+        Write-Ok "Staged portable Redis verified: $($stagedRedisRecord.version) ($($stagedRedisRecord.binarySha256))"
     }
 
     # start.bat - portable entry point

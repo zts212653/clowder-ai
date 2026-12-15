@@ -36,3 +36,41 @@ test('unpacks scripts executed by the standalone Node runtime', () => {
     );
   }
 });
+
+test('unpacked JavaScript keeps its local require/import closure unpacked', () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  const patterns = packageJson.build.asarUnpack ?? [];
+  const matchesUnpack = (file) =>
+    patterns.some((pattern) => {
+      if (pattern === file) return true;
+      if (pattern === `**/${file}`) return true;
+      if (pattern.startsWith('**/') && !pattern.slice(3).includes('*')) return pattern.slice(3) === path.basename(file);
+      return false;
+    });
+  const pending = (packageJson.build.files ?? []).filter(
+    (file) => /\.(?:c|m)?js$/.test(file) && matchesUnpack(file),
+  );
+  const visited = new Set();
+  const missing = [];
+  while (pending.length > 0) {
+    const relativeFile = pending.shift();
+    if (visited.has(relativeFile)) continue;
+    visited.add(relativeFile);
+    const source = fs.readFileSync(path.join(__dirname, relativeFile), 'utf8');
+    const specifiers = [
+      ...source.matchAll(/(?:require\(|from\s+|import\()\s*['"](\.[^'"]+)['"]/g),
+    ].map((match) => match[1]);
+    for (const specifier of specifiers) {
+      let dependency = path.posix.normalize(
+        path.posix.join(path.posix.dirname(relativeFile.replaceAll('\\', '/')), specifier),
+      );
+      if (!path.posix.extname(dependency)) dependency += '.js';
+      if (!matchesUnpack(dependency)) {
+        missing.push(`${relativeFile} -> ${dependency}`);
+        continue;
+      }
+      pending.push(dependency);
+    }
+  }
+  assert.deepEqual(missing, [], 'unpacked scripts must not require a sibling that stays inside app.asar');
+});
