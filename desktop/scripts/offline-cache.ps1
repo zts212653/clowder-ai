@@ -552,7 +552,8 @@ function Test-ClowderRceditCanCommit {
 function Invoke-ClowderOfflinePreflight {
     param(
         [Parameter(Mandatory)][string]$ProjectRoot,
-        [string]$OfflineCacheDir
+        [string]$OfflineCacheDir,
+        [switch]$SkipInstaller
     )
     $checks = New-Object System.Collections.ArrayList
     $addCheck = {
@@ -585,27 +586,33 @@ function Invoke-ClowderOfflinePreflight {
     }
     & $addCheck 'Locked pnpm + offline archive' $pnpmReady $pnpmDetail
 
-    $innoReady = $false
-    $innoDetail = ''
-    try {
-        $iscc = Find-ClowderInnoSetup
-        if (-not $iscc) { throw 'ISCC.exe was not found' }
-        $isccDir = Split-Path -Parent $iscc
-        $official = Join-Path (Join-Path $isccDir 'Languages') 'ChineseSimplified.isl'
-        $unofficial = Join-Path (Join-Path (Join-Path $isccDir 'Languages') 'Unofficial') 'ChineseSimplified.isl'
-        if (Test-Path -LiteralPath $official -PathType Leaf) {
-            $innoReady = $true
-            $innoDetail = "$iscc; ChineseSimplified.isl present"
-        } elseif (Test-Path -LiteralPath $unofficial -PathType Leaf) {
-            $innoReady = $true
-            $innoDetail = "$iscc; ChineseSimplified.isl available in Unofficial"
-        } else {
-            $innoDetail = "$iscc; ChineseSimplified.isl is missing"
+    if ($SkipInstaller) {
+        # Portable-only builds never run ISCC, so neither Inno Setup nor its
+        # Chinese language file is required. Keep the check visible as PASS.
+        & $addCheck 'Inno Setup + ChineseSimplified.isl' $true 'skipped (-SkipInstaller; portable ZIP does not use Inno Setup)'
+    } else {
+        $innoReady = $false
+        $innoDetail = ''
+        try {
+            $iscc = Find-ClowderInnoSetup
+            if (-not $iscc) { throw 'ISCC.exe was not found' }
+            $isccDir = Split-Path -Parent $iscc
+            $official = Join-Path (Join-Path $isccDir 'Languages') 'ChineseSimplified.isl'
+            $unofficial = Join-Path (Join-Path (Join-Path $isccDir 'Languages') 'Unofficial') 'ChineseSimplified.isl'
+            if (Test-Path -LiteralPath $official -PathType Leaf) {
+                $innoReady = $true
+                $innoDetail = "$iscc; ChineseSimplified.isl present"
+            } elseif (Test-Path -LiteralPath $unofficial -PathType Leaf) {
+                $innoReady = $true
+                $innoDetail = "$iscc; ChineseSimplified.isl available in Unofficial"
+            } else {
+                $innoDetail = "$iscc; ChineseSimplified.isl is missing"
+            }
+        } catch {
+            $innoDetail = $_.Exception.Message
         }
-    } catch {
-        $innoDetail = $_.Exception.Message
+        & $addCheck 'Inno Setup + ChineseSimplified.isl' $innoReady $innoDetail
     }
-    & $addCheck 'Inno Setup + ChineseSimplified.isl' $innoReady $innoDetail
 
     $tar = Get-ClowderTarCommand
     $tarDetail = 'tar.exe is not on PATH'

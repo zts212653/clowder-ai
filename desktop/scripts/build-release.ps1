@@ -27,6 +27,10 @@
 .PARAMETER SkipPortableZip
   Build only the installer EXE and record portableZip as null.
 
+.PARAMETER SkipInstaller
+  Build only the portable ZIP plus install-clowder scripts and SHA256SUMS.txt.
+  Requires a portable ZIP; cannot be combined with -SkipPortableZip.
+
 .PARAMETER OfflineCacheDir
   Flat offline cache passed to build-desktop.ps1.
 
@@ -47,6 +51,7 @@ param(
     [ValidateSet('public', 'intern')]
     [string]$FeedbackVariant = 'public',
     [switch]$SkipPortableZip,
+    [switch]$SkipInstaller,
     [string]$OfflineCacheDir,
     [string]$OutDir,
     [switch]$PreflightOnly,
@@ -183,6 +188,21 @@ function Resolve-Artifact {
     return [pscustomobject]@{ Path = $full; File = $name; SizeBytes = [long]$item.Length; Sha256 = $sha256 }
 }
 
+function Get-WorktreeFileArtifact {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Kind
+    )
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+    return [pscustomobject]@{
+        Path = $item.FullName
+        File = $item.Name
+        SizeBytes = [long]$item.Length
+        Sha256 = Get-FileSha256 $item.FullName
+    }
+}
+
 function Remove-CreatedWorktree {
     if (-not $script:WorktreeCreated -or -not $script:WorktreePath) { return }
     $full = [IO.Path]::GetFullPath($script:WorktreePath)
@@ -211,6 +231,9 @@ function Remove-CreatedWorktree {
 }
 
 try {
+    if ($SkipInstaller -and $SkipPortableZip) {
+        throw '-SkipInstaller and -SkipPortableZip cannot be used together; a portable ZIP is required when skipping the installer.'
+    }
     $gitCommand = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $gitCommand) { throw 'git.exe is required' }
     $script:GitExe = $gitCommand.Source
@@ -298,6 +321,7 @@ try {
     Write-ReleaseLog "Cherry-pick candidates: $($cherryCandidates -join ', ')"
     Write-ReleaseLog "Feedback variant: $FeedbackVariant"
     Write-ReleaseLog "Skip portable zip: $([bool]$SkipPortableZip)"
+    Write-ReleaseLog "Skip installer: $([bool]$SkipInstaller)"
     Write-ReleaseLog "Preflight only: $([bool]$PreflightOnly)"
 
     $tempRoot = [IO.Path]::GetTempPath()
@@ -388,6 +412,7 @@ try {
         '-FeedbackVariant', $FeedbackVariant
     )
     if ($SkipPortableZip) { $buildArguments += '-SkipPortableZip' }
+    if ($SkipInstaller) { $buildArguments += '-SkipInstaller' }
     if ($OfflineCacheDir) { $buildArguments += @('-OfflineCacheDir', $OfflineCacheDir) }
     if ($PreflightOnly) { $buildArguments += '-PreflightOnly' }
 
@@ -463,6 +488,7 @@ try {
             sourceRef = $Ref
             feedbackVariant = $FeedbackVariant
             skipPortableZip = [bool]$SkipPortableZip
+            skipInstaller = [bool]$SkipInstaller
             originalHeadBefore = $originalHeadBefore
             originalHeadAfter = $originalHeadAfter
             elapsedSeconds = [math]::Round($script:Stopwatch.Elapsed.TotalSeconds, 2)
@@ -493,7 +519,18 @@ try {
     if ([string]$manifest.sourceSha -ne $expectedHead) {
         throw "Manifest sourceSha '$($manifest.sourceSha)' does not match isolated HEAD '$expectedHead'"
     }
-    $installerArtifact = Resolve-Artifact -Record $manifest.installer -Worktree $script:WorktreePath -Kind 'installer'
+    $installerRecord = $manifest.installer
+    $installerIsNull = ($null -eq $installerRecord)
+    if ($SkipInstaller -and -not $installerIsNull) {
+        throw 'Expected manifest installer to be null when -SkipInstaller is supplied'
+    }
+    if (-not $SkipInstaller -and $installerIsNull) {
+        throw 'installer record is missing from build-manifest.json'
+    }
+    $installerArtifact = $null
+    if (-not $installerIsNull) {
+        $installerArtifact = Resolve-Artifact -Record $installerRecord -Worktree $script:WorktreePath -Kind 'installer'
+    }
     $portableRecord = $manifest.portableZip
     $portableIsNull = ($null -eq $portableRecord)
     if ($SkipPortableZip -and -not $portableIsNull) {
@@ -506,10 +543,34 @@ try {
     if (-not $portableIsNull) {
         $portableArtifact = Resolve-Artifact -Record $portableRecord -Worktree $script:WorktreePath -Kind 'portableZip'
     }
-    Write-ReleaseLog "Manifest verified: feedbackVariant=$FeedbackVariant; diagnosticOnly=false; portableZip=$($portableIsNull -eq $false)"
-    Write-ReleaseLog "Installer artifact verified: $($installerArtifact.File) $($installerArtifact.SizeBytes) bytes sha256=$($installerArtifact.Sha256)"
+
+    $portableInstallerArtifact = $null
+    $portableLauncherArtifact = $null
+    if ($portableArtifact) {
+        $portableInstallerArtifact = Get-WorktreeFileArtifact -Path (Join-Path $script:WorktreePath 'desktop\scripts\install-clowder.ps1') -Kind 'portableInstaller'
+        $portableLauncherArtifact = Get-WorktreeFileArtifact -Path (Join-Path $script:WorktreePath 'desktop\scripts\install-clowder.bat') -Kind 'portableLauncher'
+        if ($SkipInstaller) {
+            if (-not $portableInstallerArtifact) { throw 'Pure portable release requires desktop/scripts/install-clowder.ps1 in the isolated worktree' }
+            if (-not $portableLauncherArtifact) { throw 'Pure portable release requires desktop/scripts/install-clowder.bat in the isolated worktree' }
+        } elseif (-not $portableInstallerArtifact -or -not $portableLauncherArtifact) {
+            Write-ReleaseLog 'Portable installer scripts are not present at this ref; archiving the ZIP without them.'
+        }
+    }
+
+    Write-ReleaseLog "Manifest verified: feedbackVariant=$FeedbackVariant; diagnosticOnly=false; installer=$($installerIsNull -eq $false); portableZip=$($portableIsNull -eq $false)"
+    if ($installerArtifact) {
+        Write-ReleaseLog "Installer artifact verified: $($installerArtifact.File) $($installerArtifact.SizeBytes) bytes sha256=$($installerArtifact.Sha256)"
+    } else {
+        Write-ReleaseLog 'Installer artifact: null (skipped)'
+    }
     if ($portableArtifact) {
         Write-ReleaseLog "Portable artifact verified: $($portableArtifact.File) $($portableArtifact.SizeBytes) bytes sha256=$($portableArtifact.Sha256)"
+    }
+    if ($portableInstallerArtifact) {
+        Write-ReleaseLog "Portable installer verified: $($portableInstallerArtifact.File) $($portableInstallerArtifact.SizeBytes) bytes sha256=$($portableInstallerArtifact.Sha256)"
+    }
+    if ($portableLauncherArtifact) {
+        Write-ReleaseLog "Portable launcher verified: $($portableLauncherArtifact.File) $($portableLauncherArtifact.SizeBytes) bytes sha256=$($portableLauncherArtifact.Sha256)"
     }
 
     $feedbackVerifier = Join-Path $script:WorktreePath 'desktop\scripts\verify-bundled-feedback.mjs'
@@ -540,24 +601,147 @@ try {
     $archiveStage = Join-Path $OutDir ('.release-stage-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $archiveStage -Force | Out-Null
     try {
-        Copy-Item -LiteralPath $installerArtifact.Path -Destination (Join-Path $archiveStage $installerArtifact.File) -Force
+        if ($installerArtifact) {
+            Copy-Item -LiteralPath $installerArtifact.Path -Destination (Join-Path $archiveStage $installerArtifact.File) -Force
+        }
         if ($portableArtifact) {
             Copy-Item -LiteralPath $portableArtifact.Path -Destination (Join-Path $archiveStage $portableArtifact.File) -Force
         }
+        if ($portableInstallerArtifact) {
+            Copy-Item -LiteralPath $portableInstallerArtifact.Path -Destination (Join-Path $archiveStage $portableInstallerArtifact.File) -Force
+        }
+        if ($portableLauncherArtifact) {
+            Copy-Item -LiteralPath $portableLauncherArtifact.Path -Destination (Join-Path $archiveStage $portableLauncherArtifact.File) -Force
+        }
         Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $archiveStage 'build-manifest.json') -Force
 
-        $archivedInstaller = Join-Path $archiveStage $installerArtifact.File
-        $archivedInstallerSha = Get-FileSha256 $archivedInstaller
-        if ($archivedInstallerSha -ne $installerArtifact.Sha256) { throw 'Archived installer hash mismatch' }
-        $archivedPortable = $null
+        $archivedInstallerSha = $null
+        if ($installerArtifact) {
+            $archivedInstaller = Join-Path $archiveStage $installerArtifact.File
+            $archivedInstallerSha = Get-FileSha256 $archivedInstaller
+            if ($archivedInstallerSha -ne $installerArtifact.Sha256) { throw 'Archived installer hash mismatch' }
+        }
         $archivedPortableSha = $null
         if ($portableArtifact) {
             $archivedPortable = Join-Path $archiveStage $portableArtifact.File
             $archivedPortableSha = Get-FileSha256 $archivedPortable
             if ($archivedPortableSha -ne $portableArtifact.Sha256) { throw 'Archived portable zip hash mismatch' }
         }
+        $archivedPortableInstallerSha = $null
+        if ($portableInstallerArtifact) {
+            $archivedPortableInstaller = Join-Path $archiveStage $portableInstallerArtifact.File
+            $archivedPortableInstallerSha = Get-FileSha256 $archivedPortableInstaller
+            if ($archivedPortableInstallerSha -ne $portableInstallerArtifact.Sha256) { throw 'Archived portable installer hash mismatch' }
+        }
+        $archivedPortableLauncherSha = $null
+        if ($portableLauncherArtifact) {
+            $archivedPortableLauncher = Join-Path $archiveStage $portableLauncherArtifact.File
+            $archivedPortableLauncherSha = Get-FileSha256 $archivedPortableLauncher
+            if ($archivedPortableLauncherSha -ne $portableLauncherArtifact.Sha256) { throw 'Archived portable launcher hash mismatch' }
+        }
         $archivedManifest = Join-Path $archiveStage 'build-manifest.json'
         $archivedManifestSha = Get-FileSha256 $archivedManifest
+
+        $archivedNames = @()
+        if ($installerArtifact) { $archivedNames += $installerArtifact.File }
+        if ($portableArtifact) { $archivedNames += $portableArtifact.File }
+        if ($portableInstallerArtifact) { $archivedNames += $portableInstallerArtifact.File }
+        if ($portableLauncherArtifact) { $archivedNames += $portableLauncherArtifact.File }
+        $archivedNames += 'build-manifest.json'
+        foreach ($name in $archivedNames) {
+            $sourceFile = Join-Path $archiveStage $name
+            $destinationFile = Join-Path $OutDir $name
+            if (Test-Path -LiteralPath $destinationFile -PathType Container) {
+                throw "Output path is a directory: $destinationFile"
+            }
+            if (Test-Path -LiteralPath $destinationFile -PathType Leaf) {
+                Remove-Item -LiteralPath $destinationFile -Force
+            }
+            Move-Item -LiteralPath $sourceFile -Destination $destinationFile -ErrorAction Stop
+        }
+
+        $finalInstaller = $null
+        $finalInstallerSha = $null
+        if ($installerArtifact) {
+            $finalInstaller = Join-Path $OutDir $installerArtifact.File
+            $finalInstallerSha = Get-FileSha256 $finalInstaller
+            if ($finalInstallerSha -ne $installerArtifact.Sha256) { throw 'Final archived installer hash mismatch' }
+        }
+        if ($portableArtifact) {
+            $finalPortableSha = Get-FileSha256 (Join-Path $OutDir $portableArtifact.File)
+            if ($finalPortableSha -ne $portableArtifact.Sha256) { throw 'Final archived portable zip hash mismatch' }
+        }
+        if ($portableInstallerArtifact) {
+            $finalPortableInstallerSha = Get-FileSha256 (Join-Path $OutDir $portableInstallerArtifact.File)
+            if ($finalPortableInstallerSha -ne $portableInstallerArtifact.Sha256) { throw 'Final archived portable installer hash mismatch' }
+        }
+        if ($portableLauncherArtifact) {
+            $finalPortableLauncherSha = Get-FileSha256 (Join-Path $OutDir $portableLauncherArtifact.File)
+            if ($finalPortableLauncherSha -ne $portableLauncherArtifact.Sha256) { throw 'Final archived portable launcher hash mismatch' }
+        }
+        $finalManifestSha = Get-FileSha256 (Join-Path $OutDir 'build-manifest.json')
+        if ($finalManifestSha -ne $archivedManifestSha) { throw 'Final archived manifest hash mismatch' }
+
+        Write-ReleaseLog 'Artifact hash verification after archive: PASS'
+        if ($installerArtifact) {
+            Write-ReleaseLog "Archived installer: $($installerArtifact.File) ($($installerArtifact.SizeBytes) bytes, sha256=$finalInstallerSha)"
+        } else {
+            Write-ReleaseLog 'Archived installer: null (skipped)'
+        }
+        if ($portableArtifact) {
+            Write-ReleaseLog "Archived portable zip: $($portableArtifact.File) ($($portableArtifact.SizeBytes) bytes, sha256=$archivedPortableSha)"
+        } else {
+            Write-ReleaseLog 'Archived portable zip: null (skipped)'
+        }
+        if ($portableInstallerArtifact) {
+            Write-ReleaseLog "Archived portable installer: $($portableInstallerArtifact.File) ($($portableInstallerArtifact.SizeBytes) bytes, sha256=$archivedPortableInstallerSha)"
+        }
+        if ($portableLauncherArtifact) {
+            Write-ReleaseLog "Archived portable launcher: $($portableLauncherArtifact.File) ($($portableLauncherArtifact.SizeBytes) bytes, sha256=$archivedPortableLauncherSha)"
+        }
+
+        # Generate SHA-256 sums only after every archive file is in $OutDir, then
+        # read the file back and verify each listed file and the exact file set.
+        $checksumEntries = New-Object System.Collections.ArrayList
+        if ($installerArtifact) { [void]$checksumEntries.Add([ordered]@{ file = $installerArtifact.File; sha256 = $archivedInstallerSha }) }
+        if ($portableArtifact) { [void]$checksumEntries.Add([ordered]@{ file = $portableArtifact.File; sha256 = $archivedPortableSha }) }
+        if ($portableInstallerArtifact) { [void]$checksumEntries.Add([ordered]@{ file = $portableInstallerArtifact.File; sha256 = $archivedPortableInstallerSha }) }
+        if ($portableLauncherArtifact) { [void]$checksumEntries.Add([ordered]@{ file = $portableLauncherArtifact.File; sha256 = $archivedPortableLauncherSha }) }
+        [void]$checksumEntries.Add([ordered]@{ file = 'build-manifest.json'; sha256 = $archivedManifestSha })
+        $checksumText = ((@($checksumEntries | ForEach-Object { "$($_.sha256)  $($_.file)" })) -join "`n") + "`n"
+        $sumsPath = Join-Path $OutDir 'SHA256SUMS.txt'
+        $sumsTemp = Join-Path $OutDir ('.SHA256SUMS.' + [guid]::NewGuid().ToString('N') + '.tmp')
+        try {
+            [IO.File]::WriteAllText($sumsTemp, $checksumText, $script:Utf8NoBom)
+            if (Test-Path -LiteralPath $sumsPath -PathType Leaf) {
+                [IO.File]::Replace($sumsTemp, $sumsPath, [NullString]::Value)
+            } else {
+                [IO.File]::Move($sumsTemp, $sumsPath)
+            }
+        } finally {
+            if (Test-Path -LiteralPath $sumsTemp) { Remove-Item -LiteralPath $sumsTemp -Force -ErrorAction SilentlyContinue }
+        }
+        $verifiedSums = @([IO.File]::ReadAllLines($sumsPath, [Text.Encoding]::UTF8) | Where-Object { $_ -ne '' })
+        if ($verifiedSums.Count -ne $checksumEntries.Count) {
+            throw 'SHA256SUMS.txt read-back entry count mismatch'
+        }
+        $seenChecksumFiles = @{}
+        foreach ($line in $verifiedSums) {
+            if ($line -notmatch '^([0-9a-f]{64})  ([^\\/:]+)$') { throw "Invalid SHA256SUMS.txt line: $line" }
+            $expectedSha = [string]$Matches[1]
+            $fileName = [string]$Matches[2]
+            if ($seenChecksumFiles.ContainsKey($fileName)) { throw "Duplicate SHA256SUMS.txt entry: $fileName" }
+            $filePath = Join-Path $OutDir $fileName
+            if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { throw "SHA256SUMS.txt entry does not exist: $fileName" }
+            $actualSha = Get-FileSha256 $filePath
+            if ($actualSha -ne $expectedSha) { throw "SHA256SUMS.txt read-back hash mismatch: $fileName" }
+            $seenChecksumFiles[$fileName] = $true
+        }
+        foreach ($entry in $checksumEntries) {
+            if (-not $seenChecksumFiles.ContainsKey([string]$entry.file)) { throw "SHA256SUMS.txt is missing required entry: $($entry.file)" }
+        }
+        $finalSumsSha = Get-FileSha256 $sumsPath
+        Write-ReleaseLog "SHA256SUMS.txt verification after archive: PASS ($($checksumEntries.Count) entries, sha256=$finalSumsSha)"
 
         $summary = [ordered]@{
             schemaVersion = 1
@@ -569,17 +753,20 @@ try {
             sourceRef = $Ref
             feedbackVariant = $FeedbackVariant
             skipPortableZip = [bool]$SkipPortableZip
+            skipInstaller = [bool]$SkipInstaller
             diagnosticOnly = [bool]$manifest.diagnosticOnly
             version = [string]$manifest.version
             originalHeadBefore = $originalHeadBefore
             originalHeadAfter = $originalHeadAfter
             elapsedSeconds = [math]::Round($script:Stopwatch.Elapsed.TotalSeconds, 2)
             artifacts = [ordered]@{
-                installer = [ordered]@{
-                    file = $installerArtifact.File
-                    sizeBytes = $installerArtifact.SizeBytes
-                    sha256 = $archivedInstallerSha
-                }
+                installer = if ($installerArtifact) {
+                    [ordered]@{
+                        file = $installerArtifact.File
+                        sizeBytes = $installerArtifact.SizeBytes
+                        sha256 = $archivedInstallerSha
+                    }
+                } else { $null }
                 portableZip = if ($portableArtifact) {
                     [ordered]@{
                         file = $portableArtifact.File
@@ -587,6 +774,25 @@ try {
                         sha256 = $archivedPortableSha
                     }
                 } else { $null }
+                portableInstaller = if ($portableInstallerArtifact) {
+                    [ordered]@{
+                        file = $portableInstallerArtifact.File
+                        sizeBytes = $portableInstallerArtifact.SizeBytes
+                        sha256 = $archivedPortableInstallerSha
+                    }
+                } else { $null }
+                portableLauncher = if ($portableLauncherArtifact) {
+                    [ordered]@{
+                        file = $portableLauncherArtifact.File
+                        sizeBytes = $portableLauncherArtifact.SizeBytes
+                        sha256 = $archivedPortableLauncherSha
+                    }
+                } else { $null }
+            }
+            checksumManifest = [ordered]@{
+                file = 'SHA256SUMS.txt'
+                sha256 = $finalSumsSha
+                entries = $checksumEntries.Count
             }
             manifest = [ordered]@{
                 file = 'build-manifest.json'
@@ -602,59 +808,42 @@ try {
                 headStable = 'PASS'
                 trackedSourcesClean = 'PASS'
                 tsconfigUnchanged = 'PASS'
+                sha256Sums = 'PASS'
             }
             logs = [ordered]@{
                 build = "logs/$logName"
             }
             worktreeRetained = [bool]$KeepWorktree
         }
-        Write-ClowderUtf8NoBom -Path (Join-Path $archiveStage 'release-summary.json') -Text (($summary | ConvertTo-Json -Depth 10) + "`n")
+        $summaryStage = Join-Path $archiveStage 'release-summary.json'
+        Write-ClowderUtf8NoBom -Path $summaryStage -Text (($summary | ConvertTo-Json -Depth 10) + "`n")
+        $summaryPath = Join-Path $OutDir 'release-summary.json'
+        if (Test-Path -LiteralPath $summaryPath -PathType Leaf) { Remove-Item -LiteralPath $summaryPath -Force }
+        Move-Item -LiteralPath $summaryStage -Destination $summaryPath -ErrorAction Stop
 
-        $archivedNames = @($installerArtifact.File, 'build-manifest.json', 'release-summary.json')
-        if ($portableArtifact) { $archivedNames += $portableArtifact.File }
-        foreach ($name in $archivedNames) {
-            $sourceFile = Join-Path $archiveStage $name
-            $destinationFile = Join-Path $OutDir $name
-            if (Test-Path -LiteralPath $destinationFile -PathType Container) {
-                throw "Output path is a directory: $destinationFile"
-            }
-            if (Test-Path -LiteralPath $destinationFile -PathType Leaf) {
-                Remove-Item -LiteralPath $destinationFile -Force
-            }
-            Move-Item -LiteralPath $sourceFile -Destination $destinationFile -ErrorAction Stop
-        }
-
-        $finalInstaller = Join-Path $OutDir $installerArtifact.File
-        $finalInstallerSha = Get-FileSha256 $finalInstaller
-        if ($finalInstallerSha -ne $installerArtifact.Sha256) { throw 'Final archived installer hash mismatch' }
-        if ($portableArtifact) {
-            $finalPortableSha = Get-FileSha256 (Join-Path $OutDir $portableArtifact.File)
-            if ($finalPortableSha -ne $portableArtifact.Sha256) { throw 'Final archived portable zip hash mismatch' }
-        }
-        $finalManifestSha = Get-FileSha256 (Join-Path $OutDir 'build-manifest.json')
-        if ($finalManifestSha -ne $archivedManifestSha) { throw 'Final archived manifest hash mismatch' }
-
-        Write-ReleaseLog 'Artifact hash verification after archive: PASS'
-        Write-ReleaseLog "Archived installer: $($installerArtifact.File) ($($installerArtifact.SizeBytes) bytes, sha256=$finalInstallerSha)"
-        if ($portableArtifact) {
-            Write-ReleaseLog "Archived portable zip: $($portableArtifact.File) ($($portableArtifact.SizeBytes) bytes, sha256=$archivedPortableSha)"
-        } else {
-            Write-ReleaseLog 'Archived portable zip: null (skipped)'
-        }
         Write-ReleaseLog "Archived summary: release-summary.json"
         Write-ReleaseLog "Elapsed seconds: $([math]::Round($script:Stopwatch.Elapsed.TotalSeconds, 2))"
 
         Write-Host ''
         Write-Host 'Release artifacts verified' -ForegroundColor Green
-        Write-Host "  Installer: $finalInstaller"
-        Write-Host "  Size: $($installerArtifact.SizeBytes) bytes"
-        Write-Host "  SHA-256: $finalInstallerSha"
+        if ($installerArtifact) {
+            Write-Host "  Installer: $finalInstaller"
+            Write-Host "  Size: $($installerArtifact.SizeBytes) bytes"
+            Write-Host "  SHA-256: $finalInstallerSha"
+        } else {
+            Write-Host '  Installer: null (skipped)'
+        }
         if ($portableArtifact) {
             Write-Host "  Portable: $(Join-Path $OutDir $portableArtifact.File)"
             Write-Host "  Portable SHA-256: $archivedPortableSha"
         } else {
             Write-Host '  Portable ZIP: null (skipped)'
         }
+        if ($portableInstallerArtifact) {
+            Write-Host "  Portable installer: $(Join-Path $OutDir $portableInstallerArtifact.File)"
+            Write-Host "  Portable launcher: $(Join-Path $OutDir $portableLauncherArtifact.File)"
+        }
+        Write-Host "  SHA256SUMS: $sumsPath"
         Write-Host "  Manifest: $(Join-Path $OutDir 'build-manifest.json')"
         Write-Host "  Summary: $(Join-Path $OutDir 'release-summary.json')"
         Write-Host "  Log: $($script:ReleaseLogPath)"

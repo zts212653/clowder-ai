@@ -24,7 +24,10 @@
   Diagnostic-only: skip electron-builder and use unverified existing desktop-dist/.
 
 .PARAMETER SkipInstaller
-  Skip Inno Setup compilation.
+  Skip Inno Setup compilation and its installer-only runtime archives
+  (bundled/archives/*.tar.gz). Portable-only builds still validate API/Web
+  identities and deploy-api files, and the offline preflight does not require
+  Inno Setup/ChineseSimplified.isl.
 
 .PARAMETER SkipPortableZip
   Skip portable zip assembly.
@@ -116,7 +119,7 @@ if (-not (Test-Path -LiteralPath $versionPolicyTool)) { throw "Version policy he
 if (-not (Test-Path -LiteralPath $middlewareGate)) { throw "Middleware gate is missing: $middlewareGate" }
 if (-not (Test-Path -LiteralPath $middlewareGuardTool)) { throw "Middleware guard is missing: $middlewareGuardTool" }
 if ($PreflightOnly) {
-    $preflight = Invoke-ClowderOfflinePreflight -ProjectRoot $ProjectRoot -OfflineCacheDir $OfflineCacheDir
+    $preflight = Invoke-ClowderOfflinePreflight -ProjectRoot $ProjectRoot -OfflineCacheDir $OfflineCacheDir -SkipInstaller:$SkipInstaller
     Write-ClowderPreflightReport -Preflight $preflight
     if ($preflight.AllPassed) { exit 0 }
     exit 1
@@ -632,100 +635,128 @@ if (-not $SkipElectronBuild) {
     Write-Ok "Electron build skipped (using existing desktop-dist/)"
 }
 
-# Step 6: Archive bulky directories for fast Inno Setup extraction
+# Step 6: Validate runtime artifacts and archive bulky directories for fast
+# Inno Setup extraction. The tar.gz archives are consumed only by Inno Setup,
+# so -SkipInstaller skips their packaging; every mode still validates the
+# deploy-api identity and required files before Step 8 stages the portable ZIP.
 # Inno Setup per-file extraction of 30K+ node_modules files triggers per-file
 # NTFS metadata creation + Windows Defender real-time scan -> 10+ min install.
 # Shipping tar.gz archives and extracting post-install with Windows' built-in
 # tar.exe reduces Inno Setup [Files] count from ~30K to ~100.
-Write-Step "Step 6/9 - Archive for fast installer extraction"
+Write-Step "Step 6/9 - Validate release artifacts and archive for fast installer extraction"
 $releaseRevision = (git -C $ProjectRoot rev-parse HEAD).Trim()
 foreach ($stamp in @('api/dist/.build-commit', 'web/.next/.build-commit')) {
     $artifactRevision = (Get-Content -LiteralPath (Join-Path $deployRoot $stamp) -Raw).Trim()
     if ($artifactRevision -ne $releaseRevision) { throw "Stale release artifact: $stamp. Rebuild API and Web together." }
 }
-$archiveDir = Join-Path $bundledDir "archives"
-if (Test-Path $archiveDir) { Remove-Item $archiveDir -Recurse -Force }
-New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
-# Compression-only knob: identical file set, smaller archive, slower build.
-# Same scoping rule as the prune knobs: an explicit caller level wins.
-. (Join-Path $ProjectRoot 'desktop/scripts/invoke-with-process-env.ps1')
-Invoke-WithProcessEnv -Defaults @{ RUNTIME_ARCHIVE_GZIP_LEVEL = '9' } -Action {
-
-$archiveTargets = @(
-    @{ Name = "deploy-dependencies"; Src = Join-Path $deployRoot "dependencies" },
-    @{ Name = "deploy-api";        Src = Join-Path $deployRoot "api" },
-    @{ Name = "deploy-web";        Src = Join-Path $deployRoot "web" },
-    @{ Name = "deploy-mcp-server"; Src = Join-Path $deployRoot "mcp-server" },
-    @{ Name = "electron";          Src = Join-Path $desktopDist "win-unpacked" },
-    @{ Name = "node";              Src = Join-Path $bundledDir "node" }
+# These deploy-api files are required by both installer archives and the
+# portable ZIP, so the direct check runs even when -SkipInstaller omits the
+# Inno-only archive step. The archive branch below keeps its own entry check.
+$requiredDeployApiFiles = @(
+    'dist/index.desktop.js',
+    'dist/agent-hooks/index.desktop.js',
+    'dist/.startup-read-ahead.json',
+    'dist/scripts/agy-account-login.js',
+    'dist/scripts/kimi-account-login.js',
+    'dist/native/ClowderJobInterop.dll'
 )
-
-# Only Node itself needs a system tar. Runtime archives use the same bundled npm
-# tar implementation as installation and include integrity/progress manifests.
-$archiveTar = (Get-Command tar.exe).Source
-$archiveTarPrefix = @()
-$systemTar = Join-Path $env:WINDIR 'System32/tar.exe'
-$gitTar = Join-Path $env:ProgramFiles "Git/usr/bin/tar.exe"
-if (Test-Path -LiteralPath $systemTar) {
-    # Git's bundled tar can terminate with 0xC0000142 while archiving the
-    # portable Node tree on Windows. Prefer the inbox bsdtar for deterministic
-    # packaging; fall back to Git tar on older Windows images.
-    $archiveTar = $systemTar
-} elseif (Test-Path -LiteralPath $gitTar) {
-    $archiveTar = $gitTar
-    $archiveTarPrefix = @('--force-local')
-}
-Write-Host "  Archive tool: $archiveTar"
-
-foreach ($t in $archiveTargets) {
-    if (-not (Test-Path $t.Src)) {
-        Write-Warn "$($t.Src) not found - skipping $($t.Name).tar.gz"
-        continue
+foreach ($requiredDeployApiFile in $requiredDeployApiFiles) {
+    $requiredDeployApiPath = Join-Path (Join-Path $deployRoot 'api') $requiredDeployApiFile
+    if (-not (Test-Path -LiteralPath $requiredDeployApiPath -PathType Leaf)) {
+        throw "Desktop API bundle incomplete: missing $requiredDeployApiPath. Run frozen-runtime-deploy without -SkipBundleDeps."
     }
-    $archivePath = Join-Path $archiveDir "$($t.Name).tar.gz"
-    if ($t.Name -ne 'node') {
-        node (Join-Path $ProjectRoot 'desktop/scripts/create-runtime-archive.mjs') $t.Src $archivePath
-        if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
-        if ($t.Name -eq 'deploy-api') {
-            $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
-            $requiredApiEntries = @(
-                './dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json',
-                './dist/scripts/agy-account-login.js', './dist/scripts/kimi-account-login.js',
-                './dist/native/ClowderJobInterop.dll'
-            )
-            foreach ($requiredEntry in $requiredApiEntries) {
-                if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
-                    throw "deploy-api archive missing required entry: $requiredEntry"
-                }
-            }
-            Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest, Windows Job interop and native account launchers"
+    if ((Get-Item -LiteralPath $requiredDeployApiPath).Length -le 0) {
+        throw "Desktop API bundle incomplete: empty $requiredDeployApiPath."
+    }
+}
+Write-Ok "deploy-api required files present (optimized entry, startup manifest, account launchers, Windows Job interop)"
+if (-not $SkipInstaller) {
+    $archiveDir = Join-Path $bundledDir "archives"
+    if (Test-Path $archiveDir) { Remove-Item $archiveDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
+    # Compression-only knob: identical file set, smaller archive, slower build.
+    # Same scoping rule as the prune knobs: an explicit caller level wins.
+    . (Join-Path $ProjectRoot 'desktop/scripts/invoke-with-process-env.ps1')
+    Invoke-WithProcessEnv -Defaults @{ RUNTIME_ARCHIVE_GZIP_LEVEL = '9' } -Action {
+
+    $archiveTargets = @(
+        @{ Name = "deploy-dependencies"; Src = Join-Path $deployRoot "dependencies" },
+        @{ Name = "deploy-api";        Src = Join-Path $deployRoot "api" },
+        @{ Name = "deploy-web";        Src = Join-Path $deployRoot "web" },
+        @{ Name = "deploy-mcp-server"; Src = Join-Path $deployRoot "mcp-server" },
+        @{ Name = "electron";          Src = Join-Path $desktopDist "win-unpacked" },
+        @{ Name = "node";              Src = Join-Path $bundledDir "node" }
+    )
+
+    # Only Node itself needs a system tar. Runtime archives use the same bundled npm
+    # tar implementation as installation and include integrity/progress manifests.
+    $archiveTar = (Get-Command tar.exe).Source
+    $archiveTarPrefix = @()
+    $systemTar = Join-Path $env:WINDIR 'System32/tar.exe'
+    $gitTar = Join-Path $env:ProgramFiles "Git/usr/bin/tar.exe"
+    if (Test-Path -LiteralPath $systemTar) {
+        # Git's bundled tar can terminate with 0xC0000142 while archiving the
+        # portable Node tree on Windows. Prefer the inbox bsdtar for deterministic
+        # packaging; fall back to Git tar on older Windows images.
+        $archiveTar = $systemTar
+    } elseif (Test-Path -LiteralPath $gitTar) {
+        $archiveTar = $gitTar
+        $archiveTarPrefix = @('--force-local')
+    }
+    Write-Host "  Archive tool: $archiveTar"
+
+    foreach ($t in $archiveTargets) {
+        if (-not (Test-Path $t.Src)) {
+            Write-Warn "$($t.Src) not found - skipping $($t.Name).tar.gz"
+            continue
         }
-        continue
-    }
-    $oldErrorPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = "Continue"
-        $previousArchivePath = $env:PATH
+        $archivePath = Join-Path $archiveDir "$($t.Name).tar.gz"
+        if ($t.Name -ne 'node') {
+            node (Join-Path $ProjectRoot 'desktop/scripts/create-runtime-archive.mjs') $t.Src $archivePath
+            if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
+            if ($t.Name -eq 'deploy-api') {
+                $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
+                $requiredApiEntries = @(
+                    './dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json',
+                    './dist/scripts/agy-account-login.js', './dist/scripts/kimi-account-login.js',
+                    './dist/native/ClowderJobInterop.dll'
+                )
+                foreach ($requiredEntry in $requiredApiEntries) {
+                    if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
+                        throw "deploy-api archive missing required entry: $requiredEntry"
+                    }
+                }
+                Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest, Windows Job interop and native account launchers"
+            }
+            continue
+        }
+        $oldErrorPreference = $ErrorActionPreference
         try {
-            $env:PATH = "$(Split-Path -Parent $archiveTar);$env:PATH"
-            $tarOutput = & $archiveTar @archiveTarPrefix -czf $archivePath -C $t.Src . 2>&1
-        } finally { $env:PATH = $previousArchivePath }
-        $tarExit = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $oldErrorPreference }
-    $tarOutput | ForEach-Object { Write-Host $_ }
-    if ($tarExit -ne 0) { throw "tar failed for $($t.Name), exit=$tarExit, source=$($t.Src)" }
-    & (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath > $null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err "tar failed for $($t.Name)"
-        exit 1
+            $ErrorActionPreference = "Continue"
+            $previousArchivePath = $env:PATH
+            try {
+                $env:PATH = "$(Split-Path -Parent $archiveTar);$env:PATH"
+                $tarOutput = & $archiveTar @archiveTarPrefix -czf $archivePath -C $t.Src . 2>&1
+            } finally { $env:PATH = $previousArchivePath }
+            $tarExit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $oldErrorPreference }
+        $tarOutput | ForEach-Object { Write-Host $_ }
+        if ($tarExit -ne 0) { throw "tar failed for $($t.Name), exit=$tarExit, source=$($t.Src)" }
+        & (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath > $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "tar failed for $($t.Name)"
+            exit 1
+        }
+        $sizeMB = [math]::Round((Get-Item $archivePath).Length / 1MB, 2)
+        Write-Ok "$($t.Name).tar.gz ($sizeMB MB)"
     }
-    $sizeMB = [math]::Round((Get-Item $archivePath).Length / 1MB, 2)
-    Write-Ok "$($t.Name).tar.gz ($sizeMB MB)"
+    & node (Join-Path $ProjectRoot 'desktop/scripts/verify-runtime-archives.mjs') $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Runtime archive gate failed; no installer may be compiled.' }
+    }
+    Write-Ok "Archives ready under bundled/archives/"
+} else {
+    Write-Ok "Installer-only runtime archives skipped (-SkipInstaller; portable ZIP stages deployRoot directly)"
 }
-& node (Join-Path $ProjectRoot 'desktop/scripts/verify-runtime-archives.mjs') $ProjectRoot
-if ($LASTEXITCODE -ne 0) { throw 'Runtime archive gate failed; no installer may be compiled.' }
-}
-Write-Ok "Archives ready under bundled/archives/"
 
 # Step 7: Compile Inno Setup installer
 Write-Step "Step 7/9 - Compile installer"
@@ -832,6 +863,23 @@ if (-not $SkipPortableZip) {
     # Mirror the Inno Setup [Files] layout (see desktop/installer/cat-cafe.iss)
     # Deploy artifacts
     Copy-ToStaging (Join-Path $deployRoot "api")         "packages\api"
+    # Optional team defaults policy: Step 2 copies bundled/team-defaults-policy.json
+    # into deployRoot/api when present. Copying the whole api tree stages it at
+    # packages\api\bundled\team-defaults-policy.json; verify that exact path so
+    # a future layout change cannot silently drop the policy from the portable ZIP.
+    $deployApiPolicy = Join-Path (Join-Path (Join-Path $deployRoot "api") "bundled") "team-defaults-policy.json"
+    $stagedApiPolicy = Join-Path (Join-Path (Join-Path $staging "packages\api") "bundled") "team-defaults-policy.json"
+    if (Test-Path -LiteralPath $deployApiPolicy -PathType Leaf) {
+        if (-not (Test-Path -LiteralPath $stagedApiPolicy -PathType Leaf)) {
+            throw "Portable zip staging is missing packages\api\bundled\team-defaults-policy.json."
+        }
+        $deployApiPolicyHash = (Get-FileHash -LiteralPath $deployApiPolicy -Algorithm SHA256).Hash
+        $stagedApiPolicyHash = (Get-FileHash -LiteralPath $stagedApiPolicy -Algorithm SHA256).Hash
+        if ($deployApiPolicyHash -ne $stagedApiPolicyHash) {
+            throw "Portable zip staged packages\api\bundled\team-defaults-policy.json differs from deployRoot/api."
+        }
+        Write-Ok "Optional team defaults policy staged into packages\api\bundled\team-defaults-policy.json"
+    }
     Copy-ToStaging (Join-Path $deployRoot "web")         "packages\web"
     Copy-ToStaging (Join-Path $deployRoot "mcp-server")  "packages\mcp-server"
     Copy-ToStaging (Join-Path $deployRoot "dependencies") "node_modules"
@@ -878,10 +926,21 @@ if (-not $SkipPortableZip) {
     $pycache = Join-Path (Join-Path $staging "scripts") "__pycache__"
     if (Test-Path $pycache) { Remove-Item $pycache -Recurse -Force }
 
-    # Desktop scripts (post-install, desktop-config, hook sync) - added on top
-    # of the root scripts directory that was just copied above.
+    # Desktop scripts (post-install, desktop-config, hook sync, portable installer,
+    # instance lifecycle helpers) - added on top of the root scripts directory
+    # that was just copied above.
     $scriptsDir = Join-Path $staging "scripts"
-    foreach ($s in @("post-install-offline.ps1", "generate-desktop-config.ps1", "sync-agent-hooks-offline.mjs")) {
+    foreach ($s in @(
+        "post-install-offline.ps1",
+        "generate-desktop-config.ps1",
+        "sync-agent-hooks-offline.mjs",
+        "stop-installed-desktop.ps1",
+        "resolve-install-path.ps1",
+        "configure-desktop-instance.ps1",
+        "uninstall-cleanup.cjs",
+        "install-clowder.ps1",
+        "install-clowder.bat"
+    )) {
         $src = Join-Path (Join-Path (Join-Path $ProjectRoot "desktop") "scripts") $s
         if (Test-Path $src) { Copy-Item $src (Join-Path $scriptsDir $s) }
     }
@@ -1078,9 +1137,11 @@ if (-not $NoManifest) {
         $portableRecord = if ($portableZip) { Get-ArtifactRecord $portableZip.FullName } else { $null }
 
         # Each bulk archive and its serialized extraction manifest (sidecar).
+        # Archives exist only when this invocation compiled the installer; a
+        # portable-only (-SkipInstaller) build must not attribute stale files.
         $archives = @()
         $archiveDirManifest = Join-Path (Join-Path $ProjectRoot 'bundled') 'archives'
-        if (Test-Path -LiteralPath $archiveDirManifest) {
+        if (-not $SkipInstaller -and (Test-Path -LiteralPath $archiveDirManifest)) {
             foreach ($archive in (Get-ChildItem -LiteralPath $archiveDirManifest -Filter '*.tar.gz' -File | Sort-Object Name)) {
                 $archives += [ordered]@{
                     name     = $archive.Name

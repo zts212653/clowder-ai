@@ -41,6 +41,7 @@ function fakeBuildDesktop() {
     'param(',
     "    [ValidateSet('public', 'intern')][string]$FeedbackVariant = 'public',",
     '    [switch]$SkipPortableZip,',
+    '    [switch]$SkipInstaller,',
     '    [string]$OfflineCacheDir,',
     '    [switch]$PreflightOnly',
     ')',
@@ -60,6 +61,7 @@ function fakeBuildDesktop() {
     '    AdaptedContent = if (Test-Path -LiteralPath (Join-Path $worktree "adapted.txt")) { (Get-Content -LiteralPath (Join-Path $worktree "adapted.txt") -Raw).Trim() } else { "" }',
     '    PreflightOnly = [bool]$PreflightOnly',
     '    SkipPortableZip = [bool]$SkipPortableZip',
+    '    SkipInstaller = [bool]$SkipInstaller',
     '    FeedbackVariant = $FeedbackVariant',
     '    OfflineCacheDir = $OfflineCacheDir',
     '    PSVersion = $PSVersionTable.PSVersion.ToString()',
@@ -77,10 +79,13 @@ function fakeBuildDesktop() {
     'if ($PreflightOnly) { Write-Output "fixture preflight PASS"; exit 0 }',
     '$dist = Join-Path $worktree "dist"',
     'if (-not (Test-Path -LiteralPath $dist)) { New-Item -ItemType Directory -Path $dist -Force | Out-Null }',
-    '$installer = Join-Path $dist "ClowderAI-Setup-1.2.3.exe"',
-    '[IO.File]::WriteAllText($installer, ("fixture installer " + $head), [Text.UTF8Encoding]::new($false))',
-    '$installerItem = Get-Item -LiteralPath $installer',
-    '$installerRecord = [ordered]@{ path = "dist/ClowderAI-Setup-1.2.3.exe"; sizeBytes = $installerItem.Length; sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() }',
+    '$installerRecord = $null',
+    'if (-not $SkipInstaller) {',
+    '    $installer = Join-Path $dist "ClowderAI-Setup-1.2.3.exe"',
+    '    [IO.File]::WriteAllText($installer, ("fixture installer " + $head), [Text.UTF8Encoding]::new($false))',
+    '    $installerItem = Get-Item -LiteralPath $installer',
+    '    $installerRecord = [ordered]@{ path = "dist/ClowderAI-Setup-1.2.3.exe"; sizeBytes = $installerItem.Length; sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() }',
+    '}',
     '$portableRecord = $null',
     'if (-not $SkipPortableZip) {',
     '    $portable = Join-Path $dist "ClowderAI-1.2.3.zip"',
@@ -129,6 +134,8 @@ function createFixture(t) {
   writeFileSync(join(scripts, 'build-release.ps1'), readFileSync(buildReleaseScript));
   writeFileSync(join(scripts, 'build-desktop.ps1'), fakeBuildDesktop());
   writeFileSync(join(scripts, 'verify-bundled-feedback.mjs'), fakeVerifier());
+  writeFileSync(join(scripts, 'install-clowder.ps1'), '# fixture portable installer\n');
+  writeFileSync(join(scripts, 'install-clowder.bat'), '@echo off\nrem fixture portable launcher\n');
   writeFileSync(join(repo, 'tracked-local.txt'), 'base\n');
   writeFileSync(join(repo, 'package.json'), '{"name":"fixture","private":true}\n');
   git(repo, 'init', '-b', 'main');
@@ -252,6 +259,7 @@ test('build-release isolates dirty worktree, freezes Ref, cherry-picks and clean
   assert.equal(receipt.AdaptedContent, 'adapted local change');
   assert.equal(receipt.FeedbackVariant, 'intern');
   assert.equal(receipt.SkipPortableZip, true);
+  assert.equal(receipt.SkipInstaller, false, 'SkipInstaller must not be forwarded unless requested');
   assert.equal(receipt.PreflightOnly, false);
   assert.equal(receipt.PSEdition, 'Desktop');
   assert.match(receipt.PSVersion, /^5\.1\./);
@@ -370,5 +378,91 @@ test('build-release KeepWorktree retains the detached worktree for inspection', 
     windowsHide: true,
   });
   assert.equal(cleanup.status, 0, cleanup.stdout + cleanup.stderr);
+  assertOriginalUntouched(fixture);
+});
+
+test('build-release -SkipInstaller produces a portable-only release with installer scripts and SHA256SUMS.txt', { skip: !windows }, (t) => {
+  const fixture = createFixture(t);
+  const receiptPath = join(fixture.base, 'portable-only-receipt.json');
+  const result = invokeRelease(fixture, receiptPath, [
+    '-Ref',
+    fixture.baseSha,
+    '-SkipInstaller',
+    '-OutDir',
+    fixture.outDir,
+  ]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+
+  const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  const summary = JSON.parse(readFileSync(join(fixture.outDir, 'release-summary.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(join(fixture.outDir, 'build-manifest.json'), 'utf8'));
+  const zipPath = join(fixture.outDir, 'ClowderAI-1.2.3.zip');
+  const installerPath = join(fixture.outDir, 'install-clowder.ps1');
+  const launcherPath = join(fixture.outDir, 'install-clowder.bat');
+  const manifestPath = join(fixture.outDir, 'build-manifest.json');
+  const sumsPath = join(fixture.outDir, 'SHA256SUMS.txt');
+
+  assert.equal(receipt.SkipInstaller, true, 'build-release must forward -SkipInstaller to build-desktop.ps1');
+  assert.equal(receipt.SkipPortableZip, false);
+  assert.equal(manifest.installer, null);
+  assert.notEqual(manifest.portableZip, null);
+  assert.equal(summary.skipInstaller, true);
+  assert.equal(summary.skipPortableZip, false);
+  assert.equal(summary.artifacts.installer, null);
+  assert.notEqual(summary.artifacts.portableZip, null);
+  assert.equal(summary.artifacts.portableZip.sha256, sha256(zipPath));
+  assert.equal(summary.artifacts.portableInstaller.file, 'install-clowder.ps1');
+  assert.equal(summary.artifacts.portableInstaller.sha256, sha256(installerPath));
+  assert.equal(summary.artifacts.portableLauncher.file, 'install-clowder.bat');
+  assert.equal(summary.artifacts.portableLauncher.sha256, sha256(launcherPath));
+  assert.equal(summary.verification.sha256Sums, 'PASS');
+  assert.equal(existsSync(join(fixture.outDir, 'ClowderAI-Setup-1.2.3.exe')), false);
+  for (const file of [zipPath, installerPath, launcherPath, manifestPath, sumsPath, join(fixture.outDir, 'release-summary.json')]) {
+    assert.equal(existsSync(file), true, `missing portable release file: ${file}`);
+  }
+
+  const sumsRaw = readFileSync(sumsPath);
+  assert.equal(sumsRaw[0] === 0xef && sumsRaw[1] === 0xbb && sumsRaw[2] === 0xbf, false, 'SHA256SUMS.txt must be UTF-8 without BOM');
+  const sumsText = sumsRaw.toString('utf8');
+  assert.equal(sumsText.includes('\r'), false, 'SHA256SUMS.txt must use LF line endings');
+  const lines = sumsText.trim().split('\n');
+  assert.equal(lines.length, 4);
+  const entries = new Map();
+  for (const line of lines) {
+    const match = line.match(/^([0-9a-f]{64})  (.+)$/);
+    assert.ok(match, `non-standard SHA256SUMS line: ${line}`);
+    entries.set(match[2], match[1]);
+  }
+  assert.deepEqual(
+    [...entries.keys()].sort(),
+    ['ClowderAI-1.2.3.zip', 'build-manifest.json', 'install-clowder.bat', 'install-clowder.ps1'].sort(),
+  );
+  for (const [name, expected] of entries) {
+    assert.equal(sha256(join(fixture.outDir, name)), expected, `SHA256SUMS mismatch for ${name}`);
+  }
+  assert.equal(summary.checksumManifest.file, 'SHA256SUMS.txt');
+  assert.equal(summary.checksumManifest.sha256, sha256(sumsPath));
+  assert.equal(summary.checksumManifest.entries, 4);
+  const log = readFileSync(join(fixture.outDir, 'logs', 'build.log'), 'utf8');
+  assert.match(log, /Skip installer: True/);
+  assert.match(log, /SHA256SUMS\.txt verification after archive: PASS/);
+  assertOriginalUntouched(fixture);
+});
+
+test('build-release rejects -SkipInstaller together with -SkipPortableZip before touching the repository or output', { skip: !windows }, (t) => {
+  const fixture = createFixture(t);
+  const receiptPath = join(fixture.base, 'never-created-receipt.json');
+  const result = invokeRelease(fixture, receiptPath, [
+    '-Ref',
+    fixture.baseSha,
+    '-SkipInstaller',
+    '-SkipPortableZip',
+    '-OutDir',
+    fixture.outDir,
+  ]);
+  assert.notEqual(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout + result.stderr, /-SkipInstaller and -SkipPortableZip cannot be used together/);
+  assert.equal(existsSync(fixture.outDir), false, 'fail-closed check must run before creating OutDir');
+  assert.equal(existsSync(receiptPath), false, 'build-desktop.ps1 must not be invoked');
   assertOriginalUntouched(fixture);
 });
