@@ -1,10 +1,14 @@
 import { parentPort } from 'node:worker_threads';
+import { setInventoryWarningReporter } from '../host-inventory/inventory-warnings.js';
 import { verifyPackageAdmission } from '../host-inventory/manifest-verifier.js';
 import { PluginStateDatabase, readCommittedOutcome } from './database.js';
 import type { StateDomain, StateRequest, StateResponse } from './protocol.js';
 import { cachedContract } from './records.js';
 
 const databases = new Map<StateDomain, PluginStateDatabase>();
+setInventoryWarningReporter((warning) => {
+  parentPort?.postMessage({ warning });
+});
 parentPort?.on('message', (request: StateRequest) => {
   if (request === 'close') {
     for (const db of databases.values()) db.close();

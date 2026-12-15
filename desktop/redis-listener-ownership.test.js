@@ -57,6 +57,56 @@ test('a listener that becomes ready after a failed spawn still needs ownership v
   });
 });
 
+test('a freshly spawned live Redis child is accepted without an ownership probe', async (t) => {
+  const base = fs.mkdtempSync(path.join(root, 'spawned-'));
+  fs.mkdirSync(path.join(base, 'data'), { recursive: true });
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const manager = new ServiceManager(root, { frontendPort: 1, apiPort: 2, redisPort: 6399 });
+  const fakeChild = { pid: 43210, exitCode: null, signalCode: null, killed: false };
+  let probes = 0;
+  manager._isPortOpen = async () => false;
+  manager._commandExists = async () => true;
+  manager._probeRedisListener = async () => {
+    probes += 1;
+    return 'external';
+  };
+  manager._startProcess = () => {
+    manager.procs.redis = fakeChild;
+  };
+  manager._waitForPortWithFallback = async () => true;
+  manager._waitForRedisReady = async () => ({
+    ready: true,
+    reason: 'ready',
+    attempts: 1,
+    loadingSeen: false,
+    elapsedMs: 1,
+  });
+  await manager._startRedis(base);
+  assert.equal(probes, 0, 'the just-spawned child must not be probed as an external listener');
+  assert.equal(manager.procs.redis, fakeChild);
+});
+
+test('probe capability missing fails with a distinct message and does not claim or stop the listener', async () => {
+  const manager = new ServiceManager(root, { frontendPort: 1, apiPort: 2, redisPort: 6399 });
+  manager._isPortOpen = async () => true;
+  manager._probeRedisListener = async () => 'probe-unavailable';
+  const events = [];
+  manager.onStartupService = (...args) => events.push(args);
+  await assert.rejects(manager._startRedis(path.join(root, 'ours')), (error) => {
+    assert.equal(error.failedService, 'redis');
+    assert.equal(error.conflictingPorts, undefined);
+    assert.match(error.message, /CONFIG GET dir|探测/);
+    assert.match(error.message, /未停止/);
+    assert.doesNotMatch(error.message, /无法确认占用方/);
+    return true;
+  });
+  assert.equal(manager.procs.redis, undefined);
+  assert.equal(events.at(-1)[0], 'Redis');
+  assert.equal(events.at(-1)[1], 'failed');
+  assert.match(events.at(-1)[2], /CONFIG GET dir|探测/);
+  assert.doesNotMatch(events.at(-1)[2], /无法确认占用方/);
+});
+
 for (const [kind, dir, expected, explicitRoot] of [
   ['PONG external on a legacy profile', other, 'preserve'],
   ['PONG external on an explicitly isolated copy', other, 'move', true],
@@ -277,6 +327,84 @@ test('probeRedisListener retries -LOADING briefly and reports loading when it pe
     loadingRetryDelayMs: 20,
   });
   assert.equal(kind, 'loading');
+});
+
+test('probeRedisListener reports missing CONFIG GET dir capability as probe-unavailable', async (t) => {
+  for (const dirReply of ["-ERR unknown command 'CONFIG'\r\n", '*0\r\n']) {
+    const commands = [];
+    const server = net.createServer((socket) =>
+      socket.on('data', (chunk) => {
+        const command = chunk.toString().trim();
+        commands.push(command);
+        if (command === 'PING') socket.write('+PONG\r\n');
+        else if (command === 'CONFIG GET dir') socket.write(dirReply);
+      }),
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    const kind = await probeRedisListener(server.address().port, own, undefined, 'clowder-owned', undefined, {
+      loadingAttempts: 1,
+    });
+    assert.equal(kind, 'probe-unavailable');
+    assert.deepEqual(commands, ['PING', 'CONFIG GET dir']);
+  }
+});
+
+test('probeRedisListener degrades missing, empty or different syslog-ident after a same-dir match', async (t) => {
+  for (const identReply of [
+    "-ERR unknown command 'CONFIG'\r\n",
+    '*0\r\n',
+    '*2\r\n$12\r\nsyslog-ident\r\n$0\r\n\r\n',
+    '*2\r\n$12\r\nsyslog-ident\r\n$7\r\notherid\r\n',
+  ]) {
+    const commands = [];
+    const server = net.createServer((socket) =>
+      socket.on('data', (chunk) => {
+        const command = chunk.toString().trim();
+        commands.push(command);
+        if (command === 'PING') socket.write('+PONG\r\n');
+        else if (command === 'CONFIG GET dir') {
+          const dir = own;
+          socket.write('*2\r\n$3\r\ndir\r\n$' + Buffer.byteLength(dir) + '\r\n' + dir + '\r\n');
+        } else if (command === 'CONFIG GET syslog-ident') socket.write(identReply);
+      }),
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    const kind = await probeRedisListener(server.address().port, own, undefined, 'clowder-owned', undefined, {
+      loadingAttempts: 1,
+    });
+    assert.equal(kind, 'same', JSON.stringify(identReply));
+    assert.deepEqual(commands, ['PING', 'CONFIG GET dir', 'CONFIG GET syslog-ident']);
+  }
+});
+
+test('probeRedisListener reports owned only when the syslog-ident marker matches the startup id', async (t) => {
+  const commands = [];
+  const server = net.createServer((socket) =>
+    socket.on('data', (chunk) => {
+      const command = chunk.toString().trim();
+      commands.push(command);
+      if (command === 'PING') socket.write('+PONG\r\n');
+      else if (command === 'CONFIG GET dir') {
+        const dir = own;
+        socket.write('*2\r\n$3\r\ndir\r\n$' + Buffer.byteLength(dir) + '\r\n' + dir + '\r\n');
+      } else if (command === 'CONFIG GET syslog-ident') {
+        const id = 'clowder-owned';
+        socket.write('*2\r\n$12\r\nsyslog-ident\r\n$' + id.length + '\r\n' + id + '\r\n');
+      }
+    }),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const kind = await probeRedisListener(server.address().port, own, undefined, 'clowder-owned', undefined, {
+    loadingAttempts: 1,
+  });
+  assert.equal(kind, 'owned');
+  assert.deepEqual(commands, ['PING', 'CONFIG GET dir', 'CONFIG GET syslog-ident']);
 });
 
 test('P98 AOF layout: legacy root and multipart-only are detected and logged', () => {

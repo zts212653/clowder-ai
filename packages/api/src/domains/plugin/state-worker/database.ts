@@ -2,16 +2,19 @@ import Database from 'better-sqlite3';
 import { parseHostBrokerSnapshot } from '../host-broker/snapshot.js';
 import { parseStaticFeatureLedger, type StaticFeatureLedger } from '../host-broker/static-feature-ledger.js';
 import type { BrokerSessionRecord } from '../host-broker/types.js';
-import { parsePluginInventorySnapshot } from '../host-inventory/snapshot.js';
+import { migrateLegacyPackageRecord } from '../host-inventory/agent-client-metadata.js';
+import { reportInventoryRecordSkipped } from '../host-inventory/inventory-warnings.js';
+import { parsePackage, parsePluginInventorySnapshot } from '../host-inventory/snapshot.js';
 import { serializeInventoryPackage } from '../host-inventory/stored-manifest.js';
 import type { PluginInstanceRecord, PluginPackageRecord } from '../host-inventory/types.js';
+import { PluginInventoryError } from '../host-inventory/types.js';
 import { requireInventoryWriterLease } from '../host-inventory/writer-lease.js';
 import { importLegacyState, openStateDatabase } from './database-opening.js';
 import { readFeatureActivation, readFeatures } from './feature-records.js';
 import type { StateDomain, StateEntity, StateIndex, StateQuery } from './protocol.js';
 import { cachedContract, contentHash, decodeRecord, recordColumns } from './records.js';
 
-type Row = { kind: StateEntity; key: string; json: string; hash: string };
+type Row = { id: number; kind: StateEntity; key: string; json: string; hash: string };
 const columns: Record<StateIndex, string> = {
   key: 'key',
   pluginId: 'plugin_id',
@@ -25,19 +28,61 @@ const entities: Record<StateDomain, readonly StateEntity[]> = {
   broker: ['session', 'lease', 'call', 'epoch', 'preference', 'feature'],
 };
 
+/** Rewrite persisted legacy display metadata atomically, rehashing each changed row. */
+function migrateLegacyInventoryRows(writer: Database.Database, path: string): void {
+  const rows = writer.prepare("SELECT id, json, hash FROM records WHERE kind = 'package' ORDER BY id").all() as {
+    id: number;
+    json: string;
+    hash: string;
+  }[];
+  const updates: { id: number; json: string; hash: string }[] = [];
+  for (const row of rows) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(row.json);
+    } catch {
+      continue; // Malformed JSON is skipped with a warning by the tolerant read path.
+    }
+    const migrated = migrateLegacyPackageRecord(raw);
+    if (!migrated.changed) continue;
+    try {
+      const record = parsePackage(migrated.value, 0, cachedContract);
+      const json = JSON.stringify(serializeInventoryPackage(record));
+      const hash = contentHash(json);
+      if (json !== row.json || hash !== row.hash) updates.push({ id: row.id, json, hash });
+    } catch {
+      // Invalid records stay untouched for the tolerant read path to skip and report.
+    }
+  }
+  if (updates.length === 0) return;
+  const release = requireInventoryWriterLease(path);
+  try {
+    writer.exec('BEGIN IMMEDIATE');
+    const update = writer.prepare('UPDATE records SET json = ?, hash = ? WHERE id = ?');
+    for (const item of updates) update.run(item.json, item.hash, item.id);
+    writer.exec('COMMIT');
+  } catch (error) {
+    if (writer.inTransaction) writer.exec('ROLLBACK');
+    throw error;
+  } finally {
+    release();
+  }
+}
+
 /** Synchronous SQLite is deliberately confined to the dedicated worker. */
 export class PluginStateDatabase {
   private readonly writer: Database.Database;
   private readonly reader: Database.Database;
   private active?: string;
   private releaseWriter?: () => void;
-  private readonly changed = new Map<string, Row>();
+  private readonly changed = new Map<string, { kind: StateEntity; key: string; json: string; hash: string }>();
   constructor(
     readonly domain: StateDomain,
     readonly path: string,
   ) {
     this.writer = openStateDatabase(path);
     importLegacyState(domain, path, this.writer, (entity, value) => this.write(entity, value));
+    if (domain === 'inventory') migrateLegacyInventoryRows(this.writer, path);
     this.changed.clear();
     this.reader = new Database(`${path}.state.sqlite`, { readonly: true });
   }
@@ -89,6 +134,10 @@ export class PluginStateDatabase {
   }
 
   query(query: StateQuery, transaction?: string): unknown[] {
+    return this.decodeRows(this.selectRows(query, transaction), transaction);
+  }
+
+  private selectRows(query: StateQuery, transaction?: string): Row[] {
     if (!entities[this.domain].includes(query.entity)) throw new Error('Wrong plugin state domain');
     const parameters: (string | number)[] = [query.entity];
     let where = 'kind = ?';
@@ -110,17 +159,99 @@ export class PluginStateDatabase {
     }
     const rows = this.connection(transaction)
       .prepare(
-        `SELECT kind,key,json,hash FROM records WHERE ${where} ORDER BY id${query.limit === undefined ? '' : ' LIMIT ?'}`,
+        `SELECT id,kind,key,json,hash FROM records WHERE ${where} ORDER BY id${query.limit === undefined ? '' : ' LIMIT ?'}`,
       )
       .all(...(query.limit === undefined ? parameters : [...parameters, query.limit])) as Row[];
-    return rows.map((row) => decodeRecord(row.kind, row.json, row.hash));
+    return rows;
+  }
+
+  private decodeRows(rows: Row[], transaction?: string): unknown[] {
+    if (this.domain !== 'inventory') return rows.map((row) => decodeRecord(row.kind, row.json, row.hash));
+    const records: unknown[] = [];
+    const packageStatus = new Map<string, PluginPackageRecord | null>();
+    const resolvePackage = (digest: string): PluginPackageRecord | null => {
+      if (packageStatus.has(digest)) return packageStatus.get(digest) ?? null;
+      const row = this.connection(transaction)
+        .prepare("SELECT json, hash FROM records WHERE kind = 'package' AND key = ?")
+        .get(digest) as { json: string; hash: string } | undefined;
+      let record: PluginPackageRecord | null = null;
+      if (row) {
+        try {
+          record = decodeRecord('package', row.json, row.hash) as PluginPackageRecord;
+        } catch {
+          record = null;
+        }
+      }
+      packageStatus.set(digest, record);
+      return record;
+    };
+    for (const row of rows) {
+      try {
+        const record = decodeRecord(row.kind, row.json, row.hash);
+        if (row.kind === 'instance') {
+          const instance = record as PluginInstanceRecord;
+          const pkg = resolvePackage(instance.packageDigest);
+          if (!pkg) {
+            reportInventoryRecordSkipped({
+              kind: 'instance',
+              key: row.key,
+              reason: `DEPENDENCY_UNAVAILABLE: instance ${instance.pluginInstanceId} references a missing or invalid package`,
+            });
+            continue;
+          }
+          if (pkg.pluginId !== instance.pluginId) {
+            reportInventoryRecordSkipped({
+              kind: 'instance',
+              key: row.key,
+              reason: `DEPENDENCY_MISMATCH: instance ${instance.pluginInstanceId} package pluginId differs`,
+            });
+            continue;
+          }
+          if (
+            pkg.packageState === 'staged' ||
+            pkg.packageState === 'verified' ||
+            (instance.lifecycleState === 'installed' && pkg.packageState !== 'installed')
+          ) {
+            reportInventoryRecordSkipped({
+              kind: 'instance',
+              key: row.key,
+              reason: `DEPENDENCY_INELIGIBLE: instance ${instance.pluginInstanceId} references package state ${pkg.packageState}`,
+            });
+            continue;
+          }
+        }
+        records.push(record);
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : 'INVALID_RECORD';
+        const message = error instanceof Error ? error.message : String(error);
+        reportInventoryRecordSkipped({
+          kind: row.kind === 'instance' ? 'instance' : 'package',
+          key: row.key,
+          reason: `${code}: ${message}`,
+        });
+      }
+    }
+    return records;
+  }
+
+  /** Commit-time authority validation must fail closed on any corrupt neighborhood. */
+  private queryStrict(query: StateQuery, transaction?: string): unknown[] {
+    return this.selectRows(query, transaction).map((row) => decodeRecord(row.kind, row.json, row.hash));
   }
 
   page(query: StateQuery, transaction?: string) {
-    const records = this.query(query, transaction);
+    const rows = this.selectRows(query, transaction);
+    const records = this.decodeRows(rows, transaction);
     const last = records.at(-1);
     let afterRowid: number | undefined;
-    if (records.length === query.limit && last !== undefined) {
+    if (this.domain === 'inventory') {
+      // Skipped rows still advance the cursor, otherwise a page full of skips would
+      // end paging before later valid records are read.
+      if (query.limit !== undefined && rows.length === query.limit) afterRowid = rows.at(-1)?.id;
+    } else if (records.length === query.limit && last !== undefined) {
       const key = recordColumns(query.entity, last).key;
       const row = this.connection(transaction)
         .prepare('SELECT id FROM records WHERE kind=? AND key=?')
@@ -261,7 +392,7 @@ export class PluginStateDatabase {
       if (this.domain === 'inventory') {
         if (row.kind === 'instance') instances.add(String(r.pluginInstanceId));
         if (row.kind === 'package')
-          for (const instance of this.query(
+          for (const instance of this.queryStrict(
             { entity: 'instance', index: 'packageDigest', value: String(r.packageDigest) },
             this.active,
           ) as PluginInstanceRecord[])
@@ -273,11 +404,16 @@ export class PluginStateDatabase {
     }
     if (this.domain === 'inventory') {
       for (const id of instances) {
-        const instance = this.query(
+        const instance = this.queryStrict(
           { entity: 'instance', index: 'key', value: id },
           this.active,
         )[0] as PluginInstanceRecord;
-        const pkg = this.query({ entity: 'package', index: 'key', value: instance.packageDigest }, this.active)[0];
+        if (!instance)
+          throw new PluginInventoryError('CORRUPT_SNAPSHOT', `instance ${id} is unavailable for inventory validation`);
+        const pkg = this.queryStrict(
+          { entity: 'package', index: 'key', value: instance.packageDigest },
+          this.active,
+        )[0];
         parsePluginInventorySnapshot(
           { schemaVersion: 1, instances: [instance], packages: pkg ? [pkg] : [] },
           cachedContract,

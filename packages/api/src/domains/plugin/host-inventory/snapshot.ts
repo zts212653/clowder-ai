@@ -1,4 +1,4 @@
-import { agentClientMetadataSchema } from './agent-client-metadata.js';
+import { agentClientMetadataSchema, migrateLegacyAgentClientMetadata } from './agent-client-metadata.js';
 import { DEFAULT_PLUGIN_CONTRACT_RUNTIME, isManifestContractSupported } from './contract-policy.js';
 import type { PackageAdmissionContractRuntime } from './manifest-verifier.js';
 import { storedManifest } from './stored-manifest.js';
@@ -208,8 +208,10 @@ export function parsePackage(
   const validation = contract.validateManifest(persistedManifest);
   const compatible =
     validation.valid && isManifestContractSupported(stored.contractVersion, contract.manifestContractRange);
+  const migratedMetadata =
+    raw.agentClientMetadata === undefined ? undefined : migrateLegacyAgentClientMetadata(raw.agentClientMetadata).value;
   const clientMetadata =
-    raw.agentClientMetadata === undefined ? undefined : agentClientMetadataSchema.safeParse(raw.agentClientMetadata);
+    migratedMetadata === undefined ? undefined : agentClientMetadataSchema.safeParse(migratedMetadata);
   if (clientMetadata && !clientMetadata.success) corrupt(`packages[${index}].agentClientMetadata is invalid`);
   const record: PluginPackageRecord = {
     packageDigest: string(raw.packageDigest, `packages[${index}].packageDigest`),
@@ -352,15 +354,98 @@ function indexInstances(
   return instanceById;
 }
 
+export interface InventoryRecordSkip {
+  readonly kind: 'package' | 'instance';
+  readonly index: number;
+  readonly key?: string;
+  readonly reason: string;
+}
+
+export interface PluginInventoryParseOptions {
+  /** Legacy import/read recovery: skip a bad record (and its dependent instances) instead of
+   * failing the entire snapshot. Root schema failures still throw. Current writers stay strict. */
+  readonly skipInvalidRecords?: boolean;
+  readonly onRecordSkipped?: (record: InventoryRecordSkip) => void;
+}
+
+function boundedSkipReason(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : 'INVALID_RECORD';
+  const message = error instanceof Error ? error.message : String(error);
+  let sanitized = '';
+  for (const character of `${code}: ${message}`) {
+    const point = character.codePointAt(0) ?? 0;
+    sanitized += point < 0x20 || point === 0x7f ? ' ' : character;
+    if (sanitized.length >= 240) break;
+  }
+  return sanitized.slice(0, 240);
+}
+
+function recordKey(entry: unknown, field: 'pluginId' | 'pluginInstanceId'): string | undefined {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return undefined;
+  const value = (entry as Record<string, unknown>)[field];
+  return typeof value === 'string' && value.length > 0 ? value.slice(0, 160) : undefined;
+}
+
 export function parsePluginInventorySnapshot(
   value: unknown,
   contract: PackageAdmissionContractRuntime = DEFAULT_PLUGIN_CONTRACT_RUNTIME,
+  options: PluginInventoryParseOptions = {},
 ): PluginInventorySnapshot {
   const raw = object(value, 'inventory');
   requireSupportedCollections(raw);
-  const packages = raw.packages.map((entry, index) => parsePackage(entry, index, contract));
-  const packageByDigest = indexPackages(packages);
-  const instances = raw.instances.map((entry, index) => parseInstance(entry, index));
-  indexInstances(instances, packageByDigest);
+  if (!options.skipInvalidRecords) {
+    const packages = raw.packages.map((entry, index) => parsePackage(entry, index, contract));
+    const packageByDigest = indexPackages(packages);
+    const instances = raw.instances.map((entry, index) => parseInstance(entry, index));
+    indexInstances(instances, packageByDigest);
+    return { schemaVersion: 1, packages, instances };
+  }
+  // Recovery path: parse each record independently. Invalid packages (and instances that
+  // reference them) are reported and omitted; the remaining valid inventory stays usable.
+  const packages: PluginPackageRecord[] = [];
+  const packageByDigest = new Map<string, PluginPackageRecord>();
+  raw.packages.forEach((entry, index) => {
+    try {
+      const record = parsePackage(entry, index, contract);
+      if (packageByDigest.has(record.packageDigest)) corrupt(`duplicate package digest ${record.packageDigest}`);
+      packageByDigest.set(record.packageDigest, record);
+      packages.push(record);
+    } catch (error) {
+      const key = recordKey(entry, 'pluginId');
+      options.onRecordSkipped?.({
+        kind: 'package',
+        index,
+        ...(key === undefined ? {} : { key }),
+        reason: boundedSkipReason(error),
+      });
+    }
+  });
+  const instances: PluginInstanceRecord[] = [];
+  const instanceById = new Set<string>();
+  const currentByPlugin = new Set<string>();
+  raw.instances.forEach((entry, index) => {
+    try {
+      const record = parseInstance(entry, index);
+      if (instanceById.has(record.pluginInstanceId)) corrupt(`duplicate instance id ${record.pluginInstanceId}`);
+      assertInstancePackageEligibility(record, packageByDigest.get(record.packageDigest));
+      if (record.lifecycleState === 'installed') {
+        if (currentByPlugin.has(record.pluginId)) corrupt(`multiple installed instances for ${record.pluginId}`);
+        currentByPlugin.add(record.pluginId);
+      }
+      instanceById.add(record.pluginInstanceId);
+      instances.push(record);
+    } catch (error) {
+      const key = recordKey(entry, 'pluginInstanceId');
+      options.onRecordSkipped?.({
+        kind: 'instance',
+        index,
+        ...(key === undefined ? {} : { key }),
+        reason: boundedSkipReason(error),
+      });
+    }
+  });
   return { schemaVersion: 1, packages, instances };
 }
