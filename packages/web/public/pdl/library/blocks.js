@@ -96,7 +96,7 @@ Object.assign(PDL_SCHEMA, {
   _rowNo: { line: ['sub', 'meta', 'aside', 'subLines'], two: ['aside', 'subLines'], item: [], record: ['sub', 'meta', 'aside', 'subLines'] },
   app: { demo: 1, name: ['entry', 'stripe', 'handle'], region: 1, when: 1 },
   back: { act: 1, args: 1, label: 1, when: 1 },   /* 返回放在这里（引擎的返回）；act / args 是没有返回可回时的去处 */
-  box: { blocks: 1, faint: 1, fill: 1, follow: 1, note: 1, open: 1, tone: ['$', 'info', 'ok', 'warn', 'danger'], variant: R('box'), when: 1 },
+  box: { blocks: 1, faint: 1, fill: 1, follow: 1, note: 1, open: 1, tag: ['ul', 'li'], tone: ['$', 'info', 'ok', 'warn', 'danger'], variant: R('box'), when: 1 },
   jump: { act: 1, args: 1, icon: 1, label: 1, tip: 1, when: 1, hideWhileTyping: 1 },
   notices: { items: 1, key: 1, when: 1, hideWhileTyping: 1 },
   stack: { items: 1, when: 1 },
@@ -116,7 +116,7 @@ Object.assign(PDL_SCHEMA, {
   fold: { blocks: 1, height: ['m', 's'], key: 1, more: { act: 1, args: 1, when: 1 }, shape: ['$', 'bottom'], when: 1 },
   dialog: { pop: 1, title: 1, help: 1, wide: 1, layout: ['viewport', 'fill'], span: ['full'], rows: 1, form: 1, error: 1, actions: 1, footer: 1, blocks: 1, when: 1 },   /* footer：底部区域的块声明，与标题栏 actions 分开。 */
   form: { args: 1, blocks: 1, from: 1, htmlId: 1, id: 1, note: 1, when: 1 },
-  frame: { html: 1, src: 1, message: 1, on: 1, icon: 1, note: 1, plugin: 1, tall: 1, title: 1, what: 1, when: 1 },   /* html 自动量内容；src 填满视口。on.message 把框内消息交给动作，origin 的判断属于应用。 */
+  frame: { html: 1, src: 1, standalone: 1, message: 1, on: 1, icon: 1, note: 1, plugin: 1, tall: 1, title: 1, what: 1, when: 1 },   /* html 自动量内容；src 填满视口。standalone 用独立沙盒。on.message 把框内消息交给动作，origin 的判断属于应用。 */
   grow: { when: 1 },
   head: { actNote: 1, tools: 1, descAction: 1, actions: 1, close: 1, count: 1, desc: 1, eyebrow: 1, help: 1, label: 1, lead: 1, meta: 1, note: 1, sub: 1, title: 1, variant: R('head'), when: 1 },
   input: { change: 1, complete: 1, grow: 1, disabled: 1, id: 1, input: 1, on: 1, label: 1, rows: 1, code: 1, lead: 1, listFrom: 1, reload: 1, max: 1, mono: 1, num: 1, placeholder: 1, post: 1, ro: 1, invalid: 1, secret: 1, value: 1, curValue: 1, variant: R('input'), when: 1,
@@ -305,7 +305,8 @@ function pvPart(p, sc, root) {
   const t0 = pvText(p.text, sc, root);
   if (p.mark) return t0 ? '<mark>' + t0 + '</mark>' : '';
   if (p.strong) return '<b class="vw-strong">' + t0 + '</b>';
-  const tone = pv(p.tone, sc, root), tip = pv(p.tip, sc, root), cls = (p.variant ? PART_ROLE[p.variant] || '' : '') + (tone ? ' vw-t-' + tone : '');
+  const tone = pv(p.tone, sc, root), tip = pv(p.tip, sc, root),
+    cls = [p.class || '', p.variant ? PART_ROLE[p.variant] || '' : '', tone ? 'vw-t-' + tone : ''].filter(Boolean).join(' ');
   const t = cls.trim() || tip ? '<span' + (cls.trim() ? ' class="' + cls.trim() + '"' : '') + (tip ? ' data-tip="' + h(tip) + '"' : '') + '>' + t0 + '</span>' : t0;
   return pv(p.mono, sc, root) ? '<span class="mono">' + t + '</span>'  : p.num ? '<span class="num">' + t + '</span>' : t;
 }
@@ -385,7 +386,8 @@ function pvControl(c, sc, root) {
       const xs = [], draw = function (x, t) {
         const state = t ? pvParts(t.state, x, root) : x.state, showClock = t ? pv(t.clockWhen, x, root) : !!x.clock;
         const ticking = t ? pv(t.ticking, x, root) : !!x.tick, time = t ? clockText(pv(t.seconds, x, root)) : x.clock;
-        const st = state + (showClock ? ' · <span class="num"' + (ticking ? ' data-tick="run"' : '') + '>' + h(time) + '</span>' : ''), id = t ? pv(t.who, x, root) : x.who;
+        const since = x && x.startedAt != null ? ' data-since="' + h(String(x.startedAt)) + '"' : '';
+        const st = state + (showClock ? ' · <span class="num"' + (ticking ? ' data-tick="run"' + since : '') + '>' + h(time) + '</span>' : ''), id = t ? pv(t.who, x, root) : x.who;
         const cap = capWho({ who: id }, st, (t ? pv(t.cur, x, root) : x.cur) ? 'cur' : '', true, 'm');
         const opens = t ? t.open : x.open ? [x.open] : [], open = opens.find(function (o) { return pvOk(o.when, x, root); }) || {};
         /* 一位成员有几条在跑（回复 + 后台命令）：展开时胶囊往上长高——底下一行是头像 + 名字，上面一条一行（同一个状态模板、各自的去向、各自的 @ / 停止）；只有一条照旧横着展开 */
@@ -393,7 +395,8 @@ function pvControl(c, sc, root) {
         const multi = rows.length > 1;
         if (multi) {
           const line = function (e) { const o = (t.open || []).find(function (q) { return pvOk(q.when, e, root); }) || {}, sp = pvParts(t.state, e, root), clk = pv(t.clockWhen, e, root);
-            return '<span class="cap-line"><button type="button" class="cap-row" data-act="' + h(o.act || c.act || '') + '"' + argAttrs(Object.assign({ id: id }, pvArgsObj(o.args, e, root))) + '>' + sp + (clk ? ' · <span class="num"' + (pv(t.ticking, e, root) ? ' data-tick="run"' : '') + '>' + h(clockText(pv(t.seconds, e, root))) + '</span>' : '') + '</button>' + acts(e) + '</span>'; };
+            const since = e && e.startedAt != null ? ' data-since="' + h(String(e.startedAt)) + '"' : '';
+            return '<span class="cap-line"><button type="button" class="cap-row" data-act="' + h(o.act || c.act || '') + '"' + argAttrs(Object.assign({ id: id }, pvArgsObj(o.args, e, root))) + '>' + sp + (clk ? ' · <span class="num"' + (pv(t.ticking, e, root) ? ' data-tick="run"' + since : '') + '>' + h(clockText(pv(t.seconds, e, root))) + '</span>' : '') + '</button>' + acts(e) + '</span>'; };
           const w = whoInfo(id);
           cap.body = '<span class="cap-rows">' + rows.map(line).join('') + '<span class="cap-row-who"><b>' + h(w.name) + '</b>' + (w.handle ? ' <span class="faint">' + h(w.handle) + '</span>' : '') + '</span></span>'; cap.cls = (cap.cls ? cap.cls + ' ' : '') + 'cap-multi';
         }
@@ -426,20 +429,22 @@ function pvControl(c, sc, root) {
     }
     case 'input': {
       if (c.go) {   /* 表单里的一个输入（组件库的 goField）：回车提交、Esc / 失焦取消，提交是框里唯一的图标 */
-        const one = function (x) { return { id: P(x.id), value: P(x.value), placeholder: pvText(x.placeholder, sc, root), label: pvText(x.label || x.placeholder, sc, root), mono: !!P(x.mono) }; };
+        const one = function (x) { return { id: P(x.id), value: P(x.value), max: P(x.max), placeholder: pvText(x.placeholder, sc, root), label: pvText(x.label || x.placeholder, sc, root), mono: !!P(x.mono) }; };
         return goField(Object.assign(one(c), { go: c.go, add: !!P(c.add), data: data, icon: c.icon, goLabel: pvText(c.goLabel, sc, root), cancel: c.cancel, list: c.list ? P(c.list) : '', listFrom: pvList(c.listFrom, sc, root), input: c.input,
           more: (c.more || []).map(one), extra: c.tint ? colorCtl({ id: P(c.tint.id), value: P(c.tint.value), default: P(c.tint.default), input: c.tint.input, label: pvText(c.tint.label, sc, root) }) : '' }));   /* 框里的选色：组件库统一的取色器，值是固定的颜色 */
       }
       /* rows：多行输入（rows: true = 行数由所在的容器定，比如输入区的正文）；多行和单行是同一个输入框组件 */
       /* grow：按内容长高到上限再滚动；complete：同行补全的候选（组件自己按已输入的内容挑，见 widgets.js 的 taGhost） */
       if (c.rows && c.complete) { TA_COMPLETE[P(c.id)] = pvList(c.complete, sc, root); return '<div class="ta-wrap"><div class="ta-ghost" aria-hidden="true"><span class="ta-typed"></span><span class="ta-rest"></span></div>' + pvControl(Object.assign({}, c, { complete: null }), sc, root) + '</div>'; }
-      if (c.rows) return '<textarea class="input' + (P(c.mono) ? ' mono' : '') + '" id="' + h(P(c.id)) + '"' + data + (c.grow ? ' data-grow rows="1"' : c.rows !== true ? ' rows="' + P(c.rows) + '"' : '') + (c.input ? ' data-input="' + c.input + '"' : '') + (c.change ? ' data-change="' + c.change + '"' : '') + (P(c.invalid) ? ' aria-invalid="true"' : '') + (c.label ? ' aria-label="' + pvText(c.label, sc, root) + '"' : '') + (c.code ? ' spellcheck="false"' : '') + onAttrs(P(c.on)) + (P(c.disabled) ? ' disabled' : '') + ' placeholder="' + pvText(c.placeholder, sc, root) + '">' + pvText(c.value, sc, root) + '</textarea>';
       /* 输入框只有一个样子：值、占位、等宽、候选、只读、校验失败、密文都是声明；title 是就地改名的标题 */
       const id = P(c.id), combo = c.listFrom ? pvItems(c.listFrom, sc, root).map(function (x) { return typeof x === 'object' ? { v: x.v, label: x.label, sub: x.sub } : { v: x, label: x }; }) : null, val = c.value != null ? P(c.value) : null;
       if (c.variant === 'title') return '<label class="sr" for="' + h(id) + '">' + pvText(c.label, sc, root) + '</label><input class="input input-title" id="' + h(id) + '" maxlength="200" value="' + h(val == null ? '' : val) + '"' + (c.placeholder ? ' placeholder="' + pvText(c.placeholder, sc, root) + '"' : '') + (c.input ? ' data-input="' + c.input + '"' : '') + data + onAttrs(c.on) + (P(c.disabled) ? ' disabled' : '') + '>';
-      if (val == null && !c.input && !c.lead) return cafeFld(id, null, pvText(c.placeholder, sc, root), { mono: !!P(c.mono), max: c.max, type: P(c.secret) ? 'password' : '' });   /* 没有绑定值：草稿留在本地（提问卡、新建表单） */
+      if (!c.rows && val == null && !c.input && !c.lead) return cafeFld(id, null, pvText(c.placeholder, sc, root), { mono: !!P(c.mono), max: c.max, type: P(c.secret) ? 'password' : '' });   /* 没有绑定值：草稿留在本地（提问卡、新建表单） */
       const curV = c.curValue != null ? P(c.curValue) : null;   /* 显示值和当前选择值不同时，当前选择由 curValue 给 */
-      const inp = '<input class="input' + (P(c.mono) ? ' mono' : '') + '" id="' + h(id) + '" value="' + h(val == null ? '' : val) + '"' + (curV != null ? ' data-cur="' + h(curV) + '"' : '') + ' placeholder="' + pvText(c.placeholder, sc, root) + '"' + (c.input ? ' data-input="' + c.input + '"' : '') + (c.change ? ' data-change="' + c.change + '"' : '') + data + (P(c.num) ? ' inputmode="numeric"' : '') + (P(c.ro) ? ' readonly' : '') + (P(c.invalid) ? ' aria-invalid="true"' : '') + (P(c.secret) ? ' type="password"' : '') + (c.max ? ' maxlength="' + c.max + '"' : '') + (c.label || c.placeholder ? ' aria-label="' + pvText(c.label || c.placeholder, sc, root) + '"' : '') + (P(c.disabled) ? ' disabled' : '') + onAttrs(c.on) + '>' +
+      const curAttr = (curV != null ? ' data-cur="' + h(curV) + '"' : '');
+      const inp = c.rows
+        ? '<textarea class="input' + (P(c.mono) ? ' mono' : '') + '" id="' + h(id) + '"' + curAttr + data + (c.grow ? ' data-grow rows="1"' : c.rows !== true ? ' rows="' + P(c.rows) + '"' : '') + (c.input ? ' data-input="' + c.input + '"' : '') + (c.change ? ' data-change="' + c.change + '"' : '') + (P(c.invalid) ? ' aria-invalid="true"' : '') + (c.label ? ' aria-label="' + pvText(c.label, sc, root) + '"' : '') + (c.code ? ' spellcheck="false"' : '') + onAttrs(P(c.on)) + (P(c.disabled) ? ' disabled' : '') + ' placeholder="' + pvText(c.placeholder, sc, root) + '">' + pvText(c.value, sc, root) + '</textarea>'
+        : '<input class="input' + (P(c.mono) ? ' mono' : '') + '" id="' + h(id) + '" value="' + h(val == null ? '' : val) + '"' + curAttr + ' placeholder="' + pvText(c.placeholder, sc, root) + '"' + (c.input ? ' data-input="' + c.input + '"' : '') + (c.change ? ' data-change="' + c.change + '"' : '') + data + (P(c.num) ? ' inputmode="numeric"' : '') + (P(c.ro) ? ' readonly' : '') + (P(c.invalid) ? ' aria-invalid="true"' : '') + (P(c.secret) ? ' type="password"' : '') + (c.max ? ' maxlength="' + c.max + '"' : '') + (c.label || c.placeholder ? ' aria-label="' + pvText(c.label || c.placeholder, sc, root) + '"' : '') + (P(c.disabled) ? ' disabled' : '') + onAttrs(c.on) + '>' +
         (c.post ? ' <span class="vw-meta">' + pvText(c.post, sc, root) + '</span>' : '');   /* post：框后的单位 */
       /* listFrom：候选（字符串，或 { v, label, sub }）——框尾一个下拉按钮，点开组件库的菜单，选中的写回框里（inputs.js 的 comboOpen） */
       /* reload：候选是读来的，可以重读——框尾一直有一个刷新（{ act, args, busy, tip, why }，读的时候它自己转；why 有值 = 这次不能读，置灰、悬停说原因） */
@@ -453,7 +458,7 @@ function pvControl(c, sc, root) {
     case 'text': {   /* 一段文字：默认是正文墨色；meta 是次要信息；value 是一项设置的值；for 时是某个控件的名字（label 元素）。什么都不加时就是片段本身（不包一层） */
       const t = c.parts ? (typeof c.parts === 'string' ? pvLit(P(c.parts), sc, root) : pvJoin(c.parts, sc, root, '')) : pvText(c.text, sc, root), tone = P(c.tone), tip = P(c.tip);
       if (!t && !c.id) return '';
-      const cls = (c.variant === 'meta' ? 'vw-meta' : c.variant === 'value' ? 'sys-v' + (P(c.mono) ? ' mono' : '') + (P(c.faint) ? ' faint' : '') + (P(c.num) ? ' num' : '') : '') + (tone ? ' vw-t-' + tone : ''), tag = c.for ? 'label' : 'span';
+      const cls = (c.variant === 'meta' ? 'vw-meta' : c.variant === 'value' ? 'sys-v val' + (P(c.mono) ? ' mono' : '') + (P(c.faint) ? ' faint' : '') + (P(c.num) ? ' num' : '') : '') + (tone ? ' vw-t-' + tone : ''), tag = c.for ? 'label' : 'span';
       if (!cls.trim() && !c.for && !c.id && !tip) return t;
       return '<' + tag + (cls.trim() ? ' class="' + cls.trim() + '"' : '') + (c.for ? ' for="' + h(P(c.for)) + '"' : '') + (c.id ? ' id="' + c.id + '"' : '') + (tip ? ' data-tip="' + h(tip) + '"' : '') + '>' + t + '</' + tag + '>';
     }
@@ -624,7 +629,8 @@ function pvListBody(b, sc, root) {
     return b.inline ? (rows ? '<div class="lr-inline"' + lrCols(items.map(function (it) { return pvRow(b.row, it, root, null); })) + '>' + rows + '</div>' : emptyState({ text: pvText(b.empty, sc, root) || tc('list.empty') })) : '<div class="group lr-list"' + lrCols(items.map(function (it) { return pvRow(b.row, it, root, null); })) + '>' + (rows || emptyState({ html: pvText(b.empty, sc, root) || h(tc('list.empty')) })) + '</div>' + more;
   }
   if (b.inline) { const rs = items.map(function (it) { return pvRow(b.row, it, root, null); }); return rs.length ? '<div class="lr-inline"' + lrCols(rs) + '>' + rs.map(lrow).join('') + '</div>' : emptyState({ text: pvText(b.empty, sc, root) || tc('list.empty') }); }   /* 嵌在别处的紧凑列表：小行、不带框；各行的数据列和操作照样上下对齐（列轨，data-cols）；没有项也是空状态 */
-  const esc = b.searchable ? Object.assign({}, sc, { q: LIST_Q[id] || '' }) : sc;   /* 空列表的说明和操作读得到筛选词（@q）：筛不到时按它做下一步 */
+  const q = LIST_Q[id] || '';
+  const esc = b.searchable ? Object.assign({}, sc, { q: q, emptyQuery: !q }) : sc;   /* 空列表的说明和操作读得到筛选词（@q）：筛不到时按它做下一步 */
   return lrList(id, items.map(function (it) { return pvRow(b.row, it, root, id); }), { empty: pvText(b.empty, esc, root), emptyActs: b.emptyAction ? pvControl(b.emptyAction, esc, root) : '', rows: b.rows || 0, many: b.expand === 'many', order: b.order ? pv(b.order, sc, root) : null, cls: (b.scroll ? 'vw-scroll scroll' : '') }) + more;   /* rows：最多显示几行，更多在列表里滚动；order：拖动排序交给哪个动作 */
 }
 function pvMarkdown(b, sc, root) {
@@ -658,22 +664,25 @@ Object.assign(PDL_BLOCKS, {
   },
   /* 一排控件：items；或 left / right（右边的推到末尾），可以带片段 parts。角色见 PDL_ROLES.toolbar；什么都没有就不画 */
   toolbar: function (b, sc, root) {
-    const v = b.variant || '';
+    const v = b.variant || '', headToggles = v === 'head' && typeof integratedChatHeadControls === 'function' ? integratedChatHeadControls() : null;
+    /* integrated 的标题行自己带着两个面板开关：主题里原来的抽屉入口由这一行代替，不再画第二份 */
+    const items = !headToggles ? b.items : (b.items || []).filter(function (c) { return !(c && (c.variant === 'drawer' || c.variant === 'reveal')); });
     let inner;
     if ((b.ordered || b.kind === 'actions') && b.key) {   /* 操作组（kind: 'actions'）默认就是一排格子，用户可以在组内编排（不用逐个开启）。grow 之前的项默认从起始端排，之后的从结束端排；每项按种类占 span 个格子；固定的（locked，比如发送）不动 */
       let anchor = 'start';
       const bk = v === 'head' ? backTake('page') : '';   /* 作为容器头的工具条：返回是它最前面固定的一格 */
-      const items = (bk ? [{ key: 'back', html: bk, span: 's', anchor: 'start', locked: true }] : []).concat((b.items || []).map(function (c) {
+      const cells = (bk ? [{ key: 'back', html: bk, span: 's', anchor: 'start', locked: true }] : []).concat(headToggles ? headToggles.left.map(function (html, i) { return { key: 'panelHead' + i, html: html, span: 's', anchor: 'start', locked: true }; }) : []).concat((items || []).map(function (c) {
         if (c.type === 'grow') { anchor = 'end'; return null; }
         const html = pvControl(c, sc, root); if (!html) return null;
         return { key: c.key || c.variant || c.act || c.type, html: html, span: c.span || 's', anchor: anchor, locked: !!c.locked };   /* 没写 key 的项按它的动作认 */
-      })).filter(Boolean);
-      return cellsHtml({ key: b.key, axis: 'row', items: items, saved: pdlCells(b.key), edit: S.editLayout, cls: BAR[v] });
+      })).concat(headToggles ? headToggles.right.map(function (html, i) { return { key: 'panelWorkbench' + i, html: html, span: 's', anchor: 'end', locked: true }; }) : []).filter(Boolean);
+      return cellsHtml({ key: b.key, axis: 'row', items: cells, saved: pdlCells(b.key), edit: S.editLayout, cls: BAR[v] });
     }
     const hidden = b.hidden != null && pvOk(b.hidden, sc, root);
     const bk = v === 'head' && !b.key && !hidden ? backTake('page') : '';
-    if (b.left || b.right) { const right = pvControls(b.right, sc, root); inner = bk + pvControls(b.left, sc, root) + pvParts(b.parts, sc, root) + (right ? '<span class="grow"></span>' + right : ''); }
-    else inner = bk + pvControls(b.items, sc, root) + pvParts(b.parts, sc, root);
+    const leftToggles = headToggles ? headToggles.left.join('') : '', rightToggles = headToggles ? headToggles.right.join('') : '';
+    if (b.left || b.right) { const right = pvControls(b.right, sc, root); inner = bk + leftToggles + pvControls(b.left, sc, root) + pvParts(b.parts, sc, root) + (right ? '<span class="grow"></span>' + right : '') + rightToggles; }
+    else inner = bk + leftToggles + pvControls(items, sc, root) + pvParts(b.parts, sc, root) + rightToggles;
     if (!inner.replace(/<span class="grow"><\/span>/g, '') && b.id == null) return '';   /* 里面只剩撑开的空白（按钮都按条件藏了）：整条不画 */
     const tone = pv(b.tone, sc, root), tag = b.form ? 'form' : 'div', cls = BAR[v] + (tone ? ' vw-t-' + tone : '');
     /* id / hidden：保存栏这类由别处按 id 显示、隐藏的条 */
@@ -695,7 +704,7 @@ Object.assign(PDL_BLOCKS, {
   list: function (b, sc, root) {
     const n = b.groups ? pvList(b.groups, sc, root).filter(function (g) { return g.items.length || g.keep; }).length : pvList(b.from, sc, root).length;
     if (b.optional && !n) return '';
-    const pt = pv(b.partial, sc, root), q = b.searchable && n ? listQField(pv(b.id, sc, root)) : '';
+    const pt = pv(b.partial, sc, root), q = b.searchable ? listQField(pv(b.id, sc, root)) : '';   /* 可搜索的列表：没有行时也保留筛选 / 按 ID 核对的入口 */
     const acts = b.actions ? pvControls(b.actions, sc, root) : '';
     const lab = b.label ? lrSection(pvText(b.label, sc, root), q + acts, { count: b.count != null ? pv(b.count, sc, root) : null }) : q || acts ? '<div class="lr-section-label">' + q + acts + '</div>' : '';   /* 筛选框和列表的操作在列表自己的头里：有组标签时在它的行尾，没有时单独一行头 */
     return lab + (pt ? '<div class="lr-partial" data-tone="warn" role="status">' + icon('alert', 14) + h(pt) + '</div>' : '') + pvListBody(b, sc, root) + listNextHtml(b.next, sc, root);
@@ -818,7 +827,16 @@ Object.assign(PDL_BLOCKS, {
     if (html != null || src != null) {
       const message = pv(b.message, sc, root), receive = b.on && pv(b.on.message, sc, root), key = pv(b.key, sc, root);
       const popupFlags = src != null && typeof ENGINE_PARTS !== 'undefined' && ENGINE_PARTS.pluginFramePopupGranted?.(b) ? ' allow-popups allow-popups-to-escape-sandbox' : '';
-      const content = src != null ? ' data-island="frame:' + h(key != null ? key : src) + '" src="' + h(src) + '" sandbox="allow-scripts allow-forms allow-same-origin' + popupFlags + '"' : (b.tall ? '' : ' data-frame-size') + ' sandbox="allow-scripts" srcdoc="' + h(html + '<script>(' + frameSizeScript.toString() + ')();<\/script>') + '"';
+      let content;
+      if (b.standalone === true) {
+        /* 独立文档使用自身的地址或内嵌数据，不继承宿主页的基址与存储上下文。 */
+        const url = src != null ? src : 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+        content = ' sandbox="allow-scripts" referrerpolicy="no-referrer" src="' + h(url) + '"';
+      } else if (src != null) {
+        content = ' data-island="frame:' + h(key != null ? key : src) + '" src="' + h(src) + '" sandbox="allow-scripts allow-forms allow-same-origin' + popupFlags + '"';
+      } else {
+        content = (b.tall ? '' : ' data-frame-size') + ' sandbox="allow-scripts" srcdoc="' + h(html + '<script>(' + frameSizeScript.toString() + ')();<\/script>') + '"';
+      }
       return '<iframe class="vw-widget' + (b.tall ? ' tall' : '') + '"' + content + (b.name ? ' name="' + h(b.name) + '"' : '') + ' aria-label="' + pvText(b.title, sc, root) + '"' + (key != null ? ' data-frame-key="' + h(key) + '"' : '') + (receive ? ' data-frame-on-message="' + h(receive) + '"' : '') + (message != null ? ' data-frame-message="' + h(JSON.stringify(message)) + '"' : '') + '></iframe>';
     }
     if (b.plugin) return frame(pv(b.plugin, sc, root), pvText(b.what, sc, root), !!b.tall);
@@ -888,12 +906,21 @@ Object.assign(PDL_BLOCKS, {
     const it = pv(b.data, sc, root), node = pdlTyped(b.slot, pv(b.of, sc, root));
     if (!node) return pvBlocks(b.blocks, sc, root);
     const r = node.sources ? pdlSourceOf(node, it) : node.vm ? vmRead(node.vm, it) : it;
+    // A plugin template that reads its own request data is not ready on the first frame (or
+    // its subtree read failed). Draw the host fallback instead of an empty card, then let the
+    // next render replace it with the plugin template once its data arrives.
+    if (node.sources && (!r || r.load === 'loading' || r.load === 'error')) return pvBlocks(b.blocks, sc, root);
     return r ? pvBlocks(node.blocks, r, r) : node.vm && vmFailed(node.vm) ? viewState('error', { text: tc('common.viewError') }) : '';
   },
   component: function (b, sc, root) { const f = PDL_COMPONENTS[b.use]; return f ? f(pv(b.props, sc, root), sc, root) : ''; },
   /* 容器：给一组块套组件库里的一种角色（见 PDL_ROLES.box）；里面什么都没有就不画。tone：带状态色调的容器（告警卡片）；faint：被新的取代了（旧提议） */
   dialog: function (b, sc, root) { return dialogHtml({ key: pv(b.pop, sc, root), title: pv(b.title, sc, root), help: pv(b.help, sc, root), wide: pv(b.wide, sc, root), rows: pv(b.rows, sc, root), layout: pv(b.layout, sc, root), span: pv(b.span, sc, root), form: pv(b.form, sc, root), error: pv(b.error, sc, root), actions: pvControls(b.actions, sc, root), body: pvBlocks(b.blocks, sc, root), acts: pvBlocks(b.footer, sc, root) }); },
-  box: function (b, sc, root) { const body = pvBlocks(b.blocks, sc, root), cls = BOX[b.variant || ''] + (pv(b.follow, sc, root) ? ' scroll stick-end' : ''); if (!body) return ''; const tone = pv(b.tone, sc, root); return '<div class="' + cls + '"' + (b.key ? ' data-key="' + h(pv(b.key, sc, root)) + '"' : '') + (tone ? ' data-tone="' + h(tone) + '"' : '') + (pv(b.faint, sc, root) ? ' data-faint' : '') + (b.open != null ? ' data-open="' + !!pv(b.open, sc, root) + '"' : '') + (pv(b.fill, sc, root) ? ' data-fill' : '') + pvNote(pv(b.note, sc, root)) + '>' + (/\bstick-end\b/.test(cls) ? '<div>' + body + '</div>' : body) + '</div>'; },   /* 停在底部的容器（stick-end）里只放一个子元素 */
+  box: function (b, sc, root) {
+    const body = pvBlocks(b.blocks, sc, root), cls = BOX[b.variant || ''] + (pv(b.follow, sc, root) ? ' scroll stick-end' : '');
+    if (!body) return '';
+    const tone = pv(b.tone, sc, root), tag = b.tag === 'ul' || b.tag === 'li' ? b.tag : 'div';
+    return '<' + tag + ' class="' + cls + '"' + (b.key ? ' data-key="' + h(pv(b.key, sc, root)) + '"' : '') + (tone ? ' data-tone="' + h(tone) + '"' : '') + (pv(b.faint, sc, root) ? ' data-faint' : '') + (b.open != null ? ' data-open="' + !!pv(b.open, sc, root) + '"' : '') + (pv(b.fill, sc, root) ? ' data-fill' : '') + pvNote(pv(b.note, sc, root)) + '>' + (/\bstick-end\b/.test(cls) ? '<div>' + body + '</div>' : body) + '</' + tag + '>';
+  },   /* 停在底部的容器（stick-end）里只放一个子元素 */
   pre: function (b, sc, root) {   /* 原样的文字（代码、日志、原始记录）：一个样子；默认不在里面限高滚动——它在的页面 / 详情铺满容器，由页面滚动。
      rows：持续追加的文字（日志）在页面里只占几行，框里自己滚动，停在最新的一行（stick-end） */
     const t = pv(b.text, sc, root); if (!t) return '';
@@ -931,6 +958,17 @@ Object.assign(PDL_BLOCKS, {
 /* 一个节点（视图或块）在某个读取状态下的样子：文字是节点声明的；只有节点自己声明了 retry 才有重试（没有默认的原位重试：出错的说明里写着重新打开或刷新） */
 const LOAD_SHAPE = { cards: 'card', component: 'card' };
 function pvLoad(b, st, sc, root) {
+  // A list that is empty, loading or failed still needs its own header
+  // (refresh + filter / id field) and its empty-vs-no-match text. Rendering the
+  // generic state here would hide the only way to verify a session by id.
+  if (b.type === 'list' && PDL_BLOCKS.list) {
+    const state = st === 'empty' ? '' : pvText(b[st] || (st === 'error' ? b.error : b.empty), sc, root);
+    return PDL_BLOCKS.list(
+      Object.assign({}, b, { load: '' }, state ? { from: [], empty: state } : {}),
+      sc,
+      root,
+    );
+  }
   const r = b.retry ? { act: pv(b.retry.act, sc, root), data: pvArgs(b.retry.args, sc, root) } : null;
   return viewState(st, { text: pvText(b[st] || (st === 'empty' ? b.empty : ''), sc, root), retry: r, shape: LOAD_SHAPE[b.type] });
 }
@@ -1066,9 +1104,9 @@ function clearFullFloatStack(el) {
   el.style.removeProperty('--float-stack-y');
   el.style.removeProperty('--float-max-h');
 }
-function stackFullFloats() {
+function stackFullFloats(pages) {
   const pad = fullFloatPad();
-  document.querySelectorAll('.vw-page-full.page').forEach(function (vw) {
+  pages.forEach(function (vw) {
     const vr = vw.getBoundingClientRect(), W = vr.width, H = vr.height;
     const pageGap = parseFloat(getComputedStyle(vw).getPropertyValue('--page-gap')) || 16;
     const compact = H > 0 && H < 200;
@@ -1217,7 +1255,9 @@ function restoreFullFloat(el) {
   if (p) dragOffset(el, clampFullFloat(el, p));
 }
 function restoreFullFloatPos() {
-  stackFullFloats();
+  const pages = document.querySelectorAll('.vw-page-full.page');
+  if (!pages.length) return;
+  stackFullFloats(pages);
   document.querySelectorAll(FULL_FLOAT_SEL).forEach(restoreFullFloat);
 }
 onRender(restoreFullFloatPos);

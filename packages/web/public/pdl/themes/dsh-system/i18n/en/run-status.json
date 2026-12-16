@@ -1,0 +1,14 @@
+{
+  "chatMessage": {
+    "runtimeSlot": {
+      "b": "{0} tools · {1} subagents",
+      "now": "Stopping…",
+      "hint": "Tip"
+    }
+  },
+  "composer": {
+    "actions": {
+      "silentMinutes": "No activity for {0} min"
+    }
+  }
+}

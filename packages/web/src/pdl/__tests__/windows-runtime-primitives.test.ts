@@ -96,6 +96,17 @@ describe('Windows PDL primitives', () => {
     expect(host.querySelector('.lr-aside > .lr-aside-b')?.textContent).toBe('@co-creator');
     expect(host.querySelector('.lr-aside-swap > .lr-aside-t.swap-d')?.textContent).toBe('13:15');
     expect(host.querySelector('.lr-aside-swap > .lr-acts')?.textContent).toBe('More');
+    const style = document.createElement('style');
+    style.textContent = library('css/rows.css');
+    document.head.append(style);
+    document.body.append(host);
+    try {
+      expect(getComputedStyle(host.querySelector('.lr-aside-swap > .swap-d')!).pointerEvents).toBe('none');
+      expect(getComputedStyle(host.querySelector('.lr-aside-swap > .lr-acts')!).zIndex).toBe('1');
+    } finally {
+      host.remove();
+      style.remove();
+    }
   });
 
   it('preserves the visual number styles and exposes a plain collapse label and tooltip', () => {

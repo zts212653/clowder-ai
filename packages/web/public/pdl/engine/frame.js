@@ -282,6 +282,11 @@ treeMatch('[data-focus]', scrimSync, true);
    - 其余弹窗里的表单：打开时记下各字段的值（POP_SNAP），离开时比较；提交（submit）后重新记。搜索框里是查询，不算改动。 */
 const POP_SNAP = {};
 function popVals(host) { return Array.prototype.filter.call(host.querySelectorAll('form input, form textarea, form select'), function (el) { return !el.closest('.search'); }).map(function (el) { return el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value; }).join('\u0001'); }
+/* 异步初值在下一帧才出现时，只为仍未编辑的弹窗重新记录初值。 */
+function popLoadDefaults(k) {
+  const host = document.querySelector('.pop-host[data-pop="' + k + '"]');
+  if (host && !leaveDirty(host)) delete POP_SNAP[k];
+}
 function popSnap() {
   const live = {}; let focused = false;
   document.querySelectorAll(POP_SEL).forEach(function (host) { const k = host.dataset.pop; live[k] = 1; if (!(k in POP_SNAP)) { POP_SNAP[k] = popVals(host); focused = popFocus(host) || focused; } });
@@ -318,7 +323,13 @@ function leaveForms(els, then) {
 /* 关一个弹窗：离开检查之后执行它声明的 close；force = 不问（连带关闭、确认过放弃） */
 function popClose(k, force) {
   const host = document.querySelector('.pop-host[data-pop="' + k + '"]');
-  const shut = function () { delete POP_SNAP[k]; const act = (PDL_POPUPS[k] || {}).close; if (act && actFn(act)) actFn(act)(Object.assign({ k: k }, (PDL_POPUPS[k] || {}).closeArgs)); else render(true); };
+  const shut = function () {
+    const returnTo = k === 'menu' && S.menu?.selectId && host?.contains(document.activeElement) ? POP_TRIG[k] : null;
+    delete POP_SNAP[k];
+    const act = (PDL_POPUPS[k] || {}).close;
+    if (act && actFn(act)) actFn(act)(Object.assign({ k: k }, (PDL_POPUPS[k] || {}).closeArgs)); else render(true);
+    if (returnTo) anchorEl(returnTo)?.focus({ preventScroll: true });
+  };
   if (force) shut(); else leave(host, shut);
 }
 /* Esc：只关最上面一个弹窗，而且它要声明了 esc */
@@ -446,7 +457,35 @@ function patchEl(live, next) {
   if (next.hasAttribute('data-kept') && live.getAttribute('data-view') === next.getAttribute('data-view')) return true;   /* 这次没重画的子视图（ctLeaf 交回上一次的结果）：整棵留着，不往里比 */
   /* 输入框的值以渲染为准（和整页重画一样）：输入时值已经写进状态、渲染又画回来，所以不同就是应用改了它（发送后清空、换了对话的草稿）；值一样就不碰（光标不动） */
   if (live.tagName === 'TEXTAREA') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; const v = next.defaultValue; if (live.defaultValue !== v) live.defaultValue = v; if (live.value !== v) live.value = v; return true; }
-  if (live.tagName === 'INPUT') { syncAttrs(live, next); if (COMPOSING_FIELDS.has(live)) return true; if (live.type === 'checkbox' || live.type === 'radio') { if (live.checked !== next.hasAttribute('checked')) live.checked = next.hasAttribute('checked'); } else if (live.type !== 'file' && live.value !== (next.getAttribute('value') || '')) live.value = next.getAttribute('value') || ''; return true; }
+  if (live.tagName === 'INPUT') {
+    /* 展开的添加框直到确认才把值写回状态。后台重画时保留本地草稿，取消或确认由 fieldAddSet 清空。 */
+    const draft = live.id && live.id === next.id && !next.dataset.input && next.closest('.field-add[data-open="true"]');
+    syncAttrs(live, next);
+    if (draft || COMPOSING_FIELDS.has(live)) return true;
+    if (live.type === 'checkbox' || live.type === 'radio') { if (live.checked !== next.hasAttribute('checked')) live.checked = next.hasAttribute('checked'); }
+    else if (live.type !== 'file' && live.value !== (next.getAttribute('value') || '')) live.value = next.getAttribute('value') || '';
+    return true;
+  }
+  /* 下拉：孩子按顺序就地改完以后，选中项不会跟着新声明的 selected 回到位——已挂载的 select 插新 option 时
+     会顺延到最后一项（先缩成占位一项再恢复时尤其明显），于是界面停在末项而模型还是原来的值。这里显式把
+     live 的选中项对回 next 里带 selected 的那一项（没有就退回 next.value），全站下拉重画都以渲染为准。 */
+  if (live.tagName === 'SELECT') {
+    syncAttrs(live, next);
+    /* patchKids moves the option nodes out of next, so read the declared selection first. */
+    const marks = Array.prototype.filter.call(next.options || [], function (o) { return o.hasAttribute('selected'); });
+    const chosen = marks[marks.length - 1] || null;
+    const value = chosen ? chosen.value : next.value;
+    const wanted = chosen ? chosen.index : -1;
+    patchKids(live, next);
+    if (!live.multiple) {
+      const opts = live.options || [];
+      let index = wanted;
+      if (index < 0 || index >= opts.length || opts[index].value !== value)
+        index = Array.prototype.findIndex.call(opts, function (o) { return o.value === value; });
+      if (index >= 0 && live.selectedIndex !== index) live.selectedIndex = index;
+    }
+    return true;
+  }
   syncAttrs(live, next);
   patchKids(live, next);
   return true;
@@ -709,14 +748,14 @@ function renderAll(keep) {
 function renderPage(keep) {
   SETTLE.n++;
   const ae = document.activeElement, fid = ae && ae !== document.body && ae.id ? ae.id : null, fsel = fid && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;   /* 有 id 的元素重画后把焦点还给它（输入框连选区一起） */
-  const sc = {}, anchors = {};
+  const scrollNodes = {}, anchors = {};
   /* 重画前后保持每个滚动区（组件库的 .scroll）的位置：按 所在视图 + 类名 + id + 同类里的第几个 记（被盖住的层不算，它们自己记，见 navCapture）。
      视图里的滚动区：重画后这个视图还在（比如分栏左边的列表，选了一项换了详情），位置就留着；换成别的视图才从头开始 */
   const scKeys = function (sel) { const n = {}; return Array.prototype.filter.call(document.querySelectorAll(sel || '.scroll'), function (el) { return !el.closest('.layer-covered'); }).map(function (el) { const v = el.closest('[data-view]'), b = (v ? v.dataset.view + '|' : '') + el.className.split(' ')[0] + (el.id || ''); n[b] = (n[b] || 0) + 1; return [el, b + ':' + n[b]]; }); };
   const scrolls = scKeys();
   scrolls.forEach(function (x) {
     const el = x[0]; if (!keep && !el.closest(POP_SEL + ', [data-view]')) return;
-    sc[x[1]] = el.scrollTop;
+    scrollNodes[x[1]] = el;
     anchors[x[1]] = anchorTake(el);   /* 窗口的锚点：重画前取，重画后同一个滚动区按它还原 */
   });   /* 弹窗里的滚动位置任何重画都留住。 */
   const sxSel = function (el) { const c = el.querySelector(':scope > [aria-selected="true"]'); return c ? c.textContent : null; };
@@ -762,7 +801,14 @@ function renderPage(keep) {
   ANCHOR_CAPTURE_BATCH = pendingCaptures;
   try { treeFlush(); } finally { ANCHOR_CAPTURE_BATCH = previousCaptures; }
   const short = [];   /* 还原时内容还不够高（被截短）的滚动区：画完后的钩子补齐内容（读数、测量）后再还原一次 */
-  scKeys().forEach(function (x) { const el = x[0], k = x[1]; if (sc[k] != null) { el.scrollTop = sc[k]; if (el.scrollTop < sc[k] - 1) short.push([el, sc[k]]); } });   /* 新画出来的 stick-end 本来就在底部 */
+  scKeys().forEach(function (x) {
+    const el = x[0], k = x[1], a = anchors[k];
+    if (!a) return;
+    /* .scroll 关闭了浏览器滚动锚定。原节点停在自然边缘时，只有点击锚点或弹窗聚焦可能移动它。 */
+    if (a.st === 0 && scrollNodes[k] === el && !ANCHOR.get(el)?.refs && !popFocused && !pf) return;
+    el.scrollTop = a.st;
+    if (el.scrollTop < a.st - 1) short.push([el, a.st]);
+  });
   scKeys('.scroll-x').forEach(function (x) { const o = sx[x[1]]; if (!o || sxSel(x[0]) !== o.sel) return; x[0].scrollLeft = o.l; });
   back();   /* 新的层从头开始；重新露出来的层回到被盖住时的位置 */
   S.justAdded = null;
@@ -1044,7 +1090,7 @@ function navCapture() {
     const lc = el.dataset.lc, tab = lc && navTabOf(lc);
     if (hidden && !el._covered) {
       el._sc = layerScroll(el);
-      if (lc && !tab && navKeeps(lc)) el._v = layerVer(el);
+      if (lc && navKeeps(lc)) el._v = layerVer(el);
       el._covered = true;
     }
     ids.forEach(function (id) {

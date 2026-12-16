@@ -30,7 +30,15 @@ function pdlPanelEntries(r, others) {
 }
 function rtToolAttrs(k) { return ' data-k="' + h(k) + '"' + (S.editLayout ? ' data-edit="tool"' : ''); }
 /* 菜单里的一项：一行 lrow（小行），放在格子里；行尾一个图钉（固定这一项）。菜单和首页的“最近打开”画同一种行 */
-function rtToolRow(r, k) { const d = PANEL_VIEWS[k]; return lrow({ layout: 'record', hook: 'ws-tool' + (rtHas(r, k) ? ' open' : ''), rootAttrs: rtToolAttrs(k), act: 'wsTool', data: ' data-k="' + k + '"', headAttrs: ' data-tip="' + h(d[4]) + (rtHas(r, k) ? tc('frame.alreadyOpen') : '') + '"', cur: rtHas(r, k), lead: icon(d[1], 15), title: h(d[0]), actsHtml: rtItemPinBtn(r, k) }); }
+/* The subtitle may arrive on the entry's node even when PANEL_VIEWS was populated before PDL
+   could read it; fall back to the owning entry so a plugin-declared sub never disappears. */
+function rtToolSub(k) {
+  const d = PANEL_VIEWS[k];
+  if (d && d[5]) return d[5];
+  const owner = pdlNodeOwner(k), e = owner && pdlEntry(owner);
+  return (e && (e.sub || (e.node && e.node.sub))) || '';
+}
+function rtToolRow(r, k) { const d = PANEL_VIEWS[k]; return lrow({ layout: 'record', hook: 'ws-tool' + (rtHas(r, k) ? ' open' : ''), rootAttrs: rtToolAttrs(k), act: 'wsTool', data: ' data-k="' + k + '"', headAttrs: ' data-tip="' + h(d[4]) + (rtHas(r, k) ? tc('frame.alreadyOpen') : '') + '"', cur: rtHas(r, k), lead: icon(d[1], 15), title: h(d[0]), sub: rtToolSub(k) ? h(rtToolSub(k)) : '', actsHtml: rtItemPinBtn(r, k) }); }
 function wsLauncher() {
   const q = S.wsQ.trim().toLowerCase(), r = 'panel', menu = rtMenuItems(r), tool = function (k) { return rtToolRow(r, k); };   /* 菜单里的项和顺序（固定的在前，其余按分组、名字） */
   let body = '';
@@ -59,22 +67,27 @@ POPUPS['ws.launcher'] = function () { return rtWhen(rtCfg('panel').launcher, 'pa
 /* 工作台首页：最近打开的几项（还没有打开过时按菜单的顺序），下面接绑定方给首页的内容（比如最近的作品）。全部工具在 + 的菜单里 */
 const RT_HOME_RECENT = 6;
 function rtHomeRecent(r) {
-  const menu = rtMenuItems(r), seen = (rtMenuSt(r).recent || []).filter(function (k) { return menu.indexOf(k) >= 0; });   /* 旧的本地记录里没有 recent */
+  const menu = rtMenuItems(r), seen = (rtMenuSt(r).recent || []).filter(function (k, i, all) { return all.indexOf(k) === i && menu.indexOf(k) >= 0; });   /* 旧的本地记录里没有 recent，也可能留着同一项的重复记录：第一次出现的那一项保留 */
   const ks = (seen.length ? seen : menu).slice(0, RT_HOME_RECENT);
   return ks.length ? '<div class="ws-recent"' + rtToolsAttr(r) + '>' + section({ title: tc('frame.recentOpened'), body: '<div class="ws-grid">' + ks.map(function (k) { return rtToolRow(r, k); }).join('') + '</div>' }) + '</div>' : '';   /* 和下面的小节同一种标题 */
 }
 POPUPS['ws.pop'] = function () { return ctVisible('panel') && navTabs('panel').menu ? rtOverflow('panel') : ''; };   /* 全部标签：区域这一次画出来了才有（触发它的按钮在区域的头上） */
 function wsSnippet(body, q) { const i = body.toLowerCase().indexOf(q); const s = Math.max(0, i - 18); return (s ? '…' : '') + body.slice(s, i + q.length + 30).replace(/\n/g, ' ') + '…'; }
+/* 铺满的工作台盖住了标题行：开关统一在画完的头（含主题自己的头）闭合前放一次，别处不再画第二个 */
+function wsHeadWithWideToggle(html) {
+  const t = S.panelWide ? integratedPanelToggles() : null;
+  if (!html || !t || !t.workbenchExpanded || !t.workbench) return html;
+  const at = html.lastIndexOf('</div>');
+  return at < 0 ? html : html.slice(0, at) + t.workbench + html.slice(at);
+}
 function panelHtml() {
   const r = 'panel', b = REGION_TABS[r], ts = navTabs(r);
   if (!b.exists(navTabCur(r))) rtShow(r, rtHome(r));
   rtSplitSync(r);
   const cur = navTabCur(r); rtEnsure(r, cur);
   if (b.before) b.before();
-  const toggles = integratedPanelToggles(), head = wsHeadHtml();
-  const header = toggles?.workbenchExpanded ? head.replace(/<\/div>$/, function () { return toggles.workbench + '</div>'; }) : head;
   return '<aside class="panel ws" data-okey="panel" data-c="' + r + '"' + (S.editLayout ? ' data-edit="region"' : '') + ' aria-label="' + h(tc('frame.workbench')) + '">' + resizeHandle({ which: 'panel', side: pdlLayout().order.indexOf('panel') < pdlLayout().order.indexOf('main') ? 'end' : 'start', label: tc('frame.panelDivider'), tip: tc('frame.navResizeTip') }) +
-    header + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
+    wsHeadWithWideToggle(wsHeadHtml()) + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
 }
 /* 区域的框架提示（绑定方给 { tone, text, act }）：组件库的提示条，“知道了”执行 act */
 function rtNotice(n) { return n ? '<div class="ws-fnotice">' + notice({ tone: n.tone, text: n.text, action: btn(tc('common.gotIt'), { sm: true, act: n.act, data: ' data-v=""' }) }) + '</div>' : '';
@@ -207,8 +220,12 @@ function rtGroups() { const last = WS_GROUPS[WS_GROUPS.length - 1]; return WS_GR
 function rtMenuItems(r) {
   const b = REGION_TABS[r]; if (!b || !b.menu) return [];
   const available = b.menu(), pins = rtMenuSt(r).pins, gs = rtGroups().map(function (g) { return g[0]; });
-  const ks = pdlKids(rtCfg(r).tools).filter(function (id) { return id && id[0] !== '#'; }).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; });   /* kids 里未登记插件引用是 null、组头是 '#…'：菜单只要真实入口，就地跳过，登记后照常恢复 */
-  return pins.filter(function (k) { return ks.indexOf(k) >= 0; }).concat(ks.filter(function (k) { return pins.indexOf(k) < 0; }).sort(function (x, y) { return gs.indexOf(rtGroupOf(x)) - gs.indexOf(rtGroupOf(y)) || String(b.title(x)).localeCompare(String(b.title(y)), 'zh'); }));
+  /* 一个目标只占一项：几个入口可以指向同一个 node（内置项、动态项、异常重复的固定记录），菜单按第一次出现的顺序留一项；
+     标题相同但目标不同（pg.…）仍是不同的键，各自保留。 */
+  const once = function (list) { return list.filter(function (k, i) { return list.indexOf(k) === i; }); };
+  const ks = once(pdlKids(rtCfg(r).tools).filter(function (id) { return id && id[0] !== '#'; }).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; }));   /* kids 里未登记插件引用是 null、组头是 '#…'：菜单只要真实入口，就地跳过，登记后照常恢复 */
+  const pinned = once(pins.filter(function (k) { return ks.indexOf(k) >= 0; }));
+  return pinned.concat(ks.filter(function (k) { return pinned.indexOf(k) < 0; }).sort(function (x, y) { return gs.indexOf(rtGroupOf(x)) - gs.indexOf(rtGroupOf(y)) || String(b.title(x)).localeCompare(String(b.title(y)), 'zh'); }));
 }
 function rtMenuSave() { store.set('rtMenu', S.rtMenu); }
 /* 页面放进标签式容器（工具插槽 chrome.tools 里的页面入口、开到这个区域的页面入口）：变成一项 pg.<入口>——标题、图标来自入口，分组是布局声明的 chrome.pageGroup，内容就是那一页。
@@ -221,7 +238,7 @@ function rtPageEntry(r, k) { return pdlKids(rtCfg(r).tools).find(function (id) {
 function rtPage(r, id) {
   const e = pdlEntry(id), k = rtPageKey(r, id);
   if (e.open.node) return k;
-  PANEL_VIEWS[k] = [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, tc('frame.openInWorkbench', e.title)];   /* 入口自己声明分组（group）就用它，否则用布局的 pageGroup */
+  PANEL_VIEWS[k] = [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, tc('frame.openInWorkbench', e.title), e.sub || (e.node && e.node.sub) || ''];   /* 入口自己声明分组（group）就用它，否则用布局的 pageGroup；sub 是标题下的副标题 */
   PANELS[k] = function () { return '<div class="pdl-inpanel">' + PAGES[e.open.page]() + '</div>'; };
   return k;
 }

@@ -50,7 +50,7 @@ pdl:
               as: float
       popups:
         guide:
-          at: fill
+          at: center
           exit:
             - x
             - esc
@@ -71,9 +71,22 @@ pdl:
             - type: dialog
               pop: guide
               title: t:home.guide
-              layout: fill
-              span: full
               actions:
+                - type: button
+                  icon:
+                    of: $.player.playing
+                    map:
+                      "true": pause
+                      "false": play
+                  label:
+                    of: $.player.playing
+                    map:
+                      "true": t:guide.pause
+                      "false": t:guide.resume
+                  act: rpPlay
+                  when:
+                    - $.player
+                    - "!$.player.ended"
                 - type: button
                   icon: refresh
                   label: t:guide.replay
@@ -99,6 +112,7 @@ pdl:
                   right:
                     - type: frame
                       html: $.preview.html
+                      standalone: true
                       message: $.preview.message
                       title: t:guide.preview
                       tall: true
@@ -136,18 +150,19 @@ pdl:
                 - type: button
                   label: t:nativeSetup.skip
                   act: nativeSetupSkip
-                  disabled: $.busy
+                  disabled: $.creating
                 - type: button
                   primary: true
                   label: $.createLabel
                   act: nativeCreate
                   disabled: $.createDisabled
+                  busy: $.creating
                   when: "!$.canEnter"
                 - type: button
                   primary: true
                   label: t:nativeSetup.enter
                   act: nativeSetupDone
-                  disabled: $.busy
+                  disabled: $.anyBusy
                   when: $.canEnter
               blocks:
                 - type: box
@@ -163,6 +178,11 @@ pdl:
                             args:
                               - $.readyCount
                               - $.totalCount
+                        - type: text
+                          id: native-probe-live
+                          variant: meta
+                          when: $.initialScan
+                          text: t:nativeSetup.detectingDetail
                       right:
                         - type: button
                           label: t:home.guide
@@ -170,14 +190,20 @@ pdl:
                           args:
                             ref: guide
                           when: $.guide
-                          disabled: $.busy
+                          disabled: $.anyBusy
                         - type: button
                           icon: refresh
-                          label: t:nativeSetup.detect
+                          label: $.detectLabel
                           act: nativeDetect
-                          disabled: $.busy
+                          disabled: $.anyBusy
+                          busy: $.detecting
+                    - type: notice
+                      tone: warn
+                      text: t:nativeSetup.retryingDetail
+                      when: $.retrying
                     - type: box
                       variant: inline
+                      tag: ul
                       note: native-probe-status
                       blocks:
                         - type: each
@@ -185,6 +211,7 @@ pdl:
                           blocks:
                             - type: box
                               variant: inline
+                              tag: li
                               note: native-client
                               blocks:
                                 - type: text
@@ -207,15 +234,27 @@ pdl:
                                   when: "@loginCommand"
                                 - type: button
                                   size: xs
-                                  label: t:nativeSetup.openSettings
+                                  label: "@setupLabel"
                                   act: nativeReadinessAction
-                                  disabled: $.busy
+                                  disabled: $.anyBusy
+                                  args:
+                                    id: "@id"
+                                    target: "@setupTarget"
+                                    pluginId: "@pluginId"
                                   when:
                                     - "!@loginCommand"
                                     - of: "@state"
                                       map:
                                         ready: false
                                         _: true
+                                    - of: "@setupTarget"
+                                      map:
+                                        inline: false
+                                        _: true
+                                - type: text
+                                  variant: meta
+                                  text: "@setupHint"
+                                  when: "@setupHint"
                 - type: notice
                   tone: warn
                   text:
@@ -238,7 +277,7 @@ pdl:
                       act: nativeReadinessAction
                       args:
                         action: $.readiness.action
-                      disabled: $.busy
+                      disabled: $.anyBusy
                 - type: notice
                   tone: warn
                   text:
@@ -254,10 +293,6 @@ pdl:
                   tone: warn
                   text: t:nativeSetup.noClients
                   when: $.noClients
-                  action:
-                    - type: button
-                      label: t:nativeSetup.openSettings
-                      act: nativeReadinessAction
                 - type: box
                   note: native-role-list
                   blocks:
@@ -361,6 +396,10 @@ pdl:
                               tone: ok
                               text: t:nativeSetup.created
                               when: $.existingId
+                            - type: status
+                              tone: info
+                              text: t:nativeSetup.creatingRow
+                              when: $.creating
                         - type: text
                           variant: meta
                           text: $.form.roleDescription
@@ -377,7 +416,10 @@ pdl:
                     - type: input
                       id: $.fieldIds.model
                       label: t:runtime.model
+                      rows: 1
+                      grow: true
                       value: $.modelInput
+                      curValue: $.modelValue
                       placeholder: $.modelPlaceholder
                       listFrom: $.modelOptions
                       input: nativeModelInput
@@ -389,8 +431,13 @@ pdl:
                     - type: input
                       id: $.fieldIds.model
                       label: t:runtime.model
+                      rows: 1
+                      grow: true
                       value: $.modelInput
                       placeholder: $.modelPlaceholder
+                      input: nativeModelInput
+                      args:
+                        id: $.id
                       disabled: true
                       when: $.modelDisabled
                     - type: select
@@ -400,9 +447,14 @@ pdl:
                       from: $.effortOptions
                       change: nativePreference
                       disabled: $.effortDisabled
+                      when: "!$.effortManaged"
                       args:
                         k: effort
                         id: $.id
+                    - type: text
+                      variant: meta
+                      text: $.effortDisplay
+                      when: $.effortManaged
                     - type: button
                       label: t:nativeSetup.personality
                       act: nativeAdjust
@@ -411,21 +463,33 @@ pdl:
                       pressed: $.adjusting
                 - type: box
                   variant: inline
+                  note: native-probe-live
+                  when: $.loading
+                  blocks:
+                    - type: text
+                      variant: meta
+                      text: t:nativeSetup.loadingModels
+                - type: box
+                  variant: inline
                   note: native-role-extras
                   when: $.hasExtras
                   blocks:
                     - type: select
-                      id: $.fieldIds.account
-                      label: t:memberForm.fields.account
-                      prefix: t:memberForm.fields.account
-                      value: $.form.accountRef
-                      from: $.accountOptions
+                      id: $.fieldIds.carrier
+                      label: $.carrierLabel
+                      prefix: $.carrierLabel
+                      value: $.carrier
+                      from: $.carrierOptions
                       change: nativePreference
-                      disabled: $.accountDisabled
+                      disabled: $.carrierDisabled
                       args:
-                        k: accountRef
+                        k: carrier
                         id: $.id
-                      when: $.accountOptions
+                      when: $.carrierOptions
+                    - type: text
+                      variant: meta
+                      text: $.currentCarrier
+                      when: $.currentCarrier
                     - type: select
                       id: $.fieldIds.speed
                       label: t:nativeSetup.speed
@@ -438,22 +502,22 @@ pdl:
                         k: speed
                         id: $.id
                       when: $.speedOptions
+                    - type: select
+                      id: $.fieldIds.account
+                      label: t:memberForm.fields.account
+                      prefix: t:memberForm.fields.account
+                      value: $.form.accountRef
+                      from: $.accountOptions
+                      change: nativePreference
+                      disabled: $.accountDisabled
+                      args:
+                        k: accountRef
+                        id: $.id
+                      when: $.accountOptions
                     - type: text
                       variant: meta
                       text: t:nativeSetup.fastUnavailable
                       when: $.capabilities.speed.fastDisabledReason
-                    - type: select
-                      id: $.fieldIds.carrier
-                      label: t:nativeSetup.carrier
-                      prefix: t:nativeSetup.carrier
-                      value: $.carrier
-                      from: $.carrierOptions
-                      change: nativePreference
-                      disabled: $.carrierDisabled
-                      args:
-                        k: carrier
-                        id: $.id
-                      when: $.carrierOptions
                     - type: text
                       variant: meta
                       text: t:nativeSetup.modelRequired
@@ -463,8 +527,8 @@ pdl:
                       text:
                         t: nativeSetup.modelDefaultHint
                         args:
-                          - $.capabilities.defaultModelLabel
-                      when: $.capabilities.defaultModelLabel
+                          - $.modelDefaultLabel
+                      when: $.modelDefaultLabel
                     - type: text
                       variant: meta
                       text:
@@ -472,6 +536,10 @@ pdl:
                         args:
                           - $.capabilities.defaultEffortLabel
                       when: $.capabilities.defaultEffortLabel
+                    - type: text
+                      variant: meta
+                      text: $.effortHint
+                      when: $.effortHint
                 - type: box
                   variant: expand
                   note: native-role-personality
@@ -1499,7 +1567,7 @@ pdl:
             args:
               res: reject
           args:
-            id: id
+            id: decisionRef
           need: canDecide
         - id: ib.accept
           scope: row
@@ -1512,8 +1580,18 @@ pdl:
             args:
               res: accept
           args:
-            id: id
+            id: decisionRef
           need: canDecide
+        - id: ib.review
+          scope: row
+          move: cafe.inbox.decide
+          title: t:inboxRefresh.reviewMemory
+          icon: eye
+          open:
+            action: cafeIbReview
+          args:
+            id: decisionRef
+          need: canReview
         - id: ib.readback
           scope: row
           move: cafe.inbox.decide
@@ -2868,8 +2946,17 @@ pdl:
                 _: "@usageError"
         _: "@field"
     INBOX_DECISION:
-      act: fold
+      act:
+        of: "@ctx.canReview"
+        map:
+          "true": cafeIbReview
+          _:
+            of: "@ctx.triage"
+            map:
+              "true": cafeIbTriage
+              _: fold
       args:
+        id: "@ctx.decisionRef"
         path: cs.ib.open
         v: "@id"
       titleKind: decision
@@ -5820,6 +5907,7 @@ pdl:
         map:
           "": $.form.d.breed
           _: $.form.d.name
+      avatarPath: $.form.d.avatarPath
       tint: $.form.d.tint
       color: $.form.d.color
       fixedColor: $.form.d.fixedColor
@@ -6827,7 +6915,7 @@ pdl:
       voice:
         type: section
         id: ms-voice
-        title: t:voice.title
+        title: t:memberForm.voiceSection
         keep: true
         blocks:
           - type: settings
@@ -8066,6 +8154,9 @@ pdl:
                     map:
                       typing: "@meta.roll"
                       _: true
+              - text: "@meta.roll.s"
+                class: roll-lived
+                when: "@meta.roll.s"
               - text: t:chatMessage.runtimeSlot.now
                 when: "@meta.stopping"
               - text:
@@ -8697,15 +8788,20 @@ pdl:
     CARD_TITLE:
       type: text
       variant: title
-      text:
-        t: chat.cardTitle
-        args:
-          - of: "@kind"
-            map:
-              cbauth: cbauth
-              cloudRecovery: cloudRecovery
-              _: "@card.titleType"
-          - "@card.title"
+      parts:
+        - icon: "@card.titleIcon"
+          size: s
+          tone: "@card.titleTone"
+          when: "@card.titleIcon"
+        - text:
+            t: chat.cardTitle
+            args:
+              - of: "@kind"
+                map:
+                  cbauth: cbauth
+                  cloudRecovery: cloudRecovery
+                  _: "@card.titleType"
+              - "@card.title"
       help: "@card.help"
       label:
         text:
@@ -8765,7 +8861,9 @@ pdl:
           shape: bottom
           key: "@card.firstKey"
           height: s
-          when: "@card.first"
+          when:
+            - "@card.first"
+            - "!@card.directHint"
           blocks:
             - type: label
               text:
@@ -8777,6 +8875,25 @@ pdl:
               html:
                 of: "@card.first"
                 fmt: markdown
+        # Frustration cards show the hint on the first screen and fold only the
+        # diagnostics (reason code / logs / recent messages) into one quiet row.
+        - type: box
+          when: "@card.directHint"
+          blocks:
+            - type: content
+              html:
+                of: "@card.first"
+                fmt: markdown
+              when: "@card.first"
+            - type: disclosure
+              key: "@card.detailsKey"
+              title: "@card.detailsTitle"
+              when: "@card.details"
+              blocks:
+                - type: content
+                  html:
+                    of: "@card.details"
+                    fmt: markdown
         - type: disclosure
           key: "@card.firstKey"
           title: t:chatCards.originalQuotes
@@ -9008,7 +9125,6 @@ pdl:
         when: "!@card.result"
         items:
           - $frag: CARD_STATUS
-          - type: grow
           - type: each
             from: "@card.decisions"
             control:
@@ -9018,7 +9134,7 @@ pdl:
                 map:
                   confirm: t:placement.frustrationConfirm
                   false-positive: t:placement.falsePositive
-                  skip: t:chatCards.skip
+                  skip: t:chatCards.frustrationSkip
                   accept: t:common.accept
                   refuse: t:common.reject
                   _: "@v"
@@ -9033,40 +9149,17 @@ pdl:
                 map:
                   confirm: false
                   _: true
-          - type: each
-            from: "@card.decisions"
-            control:
-              type: input
-              add: true
-              id: "@id"
-              label:
-                of: "@v"
-                map:
-                  confirm: t:placement.frustrationConfirm
-                  false-positive: t:placement.falsePositive
-                  skip: t:chatCards.skip
-                  accept: t:common.accept
-                  refuse: t:common.reject
-                  _: "@v"
-              placeholder: t:hub.importProject.description
-              go: proposalOwnerDecide
-              args:
-                mid: "@mid"
-                op: "@v"
-              goLabel:
-                of: "@v"
-                map:
-                  confirm: t:placement.frustrationConfirm
-                  false-positive: t:placement.falsePositive
-                  skip: t:chatCards.skip
-                  accept: t:common.accept
-                  refuse: t:common.reject
-                  _: "@v"
-              when:
-                of: "@v"
-                map:
-                  confirm: true
-                  _: false
+          - type: grow
+          # The primary action is a plain button. The old `input add:true` slot
+          # rendered its label as an icon-only "+" and silently opened an input.
+          - type: button
+            primary: true
+            label: "@card.confirmLabel"
+            act: proposalOwnerDecide
+            args:
+              mid: "@mid"
+              op: confirm
+            when: "@card.canConfirm"
           - type: button
             label: t:common.reject
             act: cardDecide
@@ -9105,6 +9198,11 @@ pdl:
               of: "@card.okLabel"
               map:
                 "": t:common.approve
+                approve:
+                  of: "@card.titleType"
+                  map:
+                    profile: t:inboxRefresh.approveMemory
+                    _: t:common.approve
                 _: "@card.okLabel"
             act: cardDecide
             args:
@@ -9312,6 +9410,10 @@ pdl:
               items:
                 - type: slot
                   slot: home.actions
+                - type: button
+                  label: t:quickStart.showcase.welcome
+                  act: nativeWelcome
+                  when: $.showWelcome
                 - type: button
                   icon: link
                   label: t:home.importSession
@@ -10792,7 +10894,13 @@ pdl:
                             of: $.library.evidence.edges_count
                             fmt: num
                         - l: t:memory.updatedAt
-                          v: $.library.evidence.x_demo.rebuildClock
+                          when: $.library.evidence.last_document_updated_at
+                          v:
+                            of: $.library.evidence.last_document_updated_at
+                            fmt: ago
+                        - l: t:memory.updatedAt
+                          when: "!$.library.evidence.last_document_updated_at"
+                          v: "—"
                     - type: list
                       id: cafeMemHealth
                       from:
@@ -11269,9 +11377,14 @@ pdl:
                             - $.status.collectionCount
                             - $.status.archivedCount
                         hitRate:
-                          t: memoryOwners.health.hitRate
-                          args:
-                            - $.status.hitRate
+                          of: $.status.readyRate
+                          map:
+                            "true":
+                              t: memoryOwners.health.hitRateWindow
+                              args:
+                                - $.status.hitRate
+                                - $.status.windowDays
+                            _: "—"
                         drift:
                           text: $.status.replayDrift
                         warning:
@@ -11282,19 +11395,17 @@ pdl:
                               args:
                                 - $.status.staleAnchors
                         usage:
-                          parts:
-                            - text:
-                                t: memoryOwners.health.value
-                                args:
-                                  - $.status.searches
-                                  - $.status.reflections
-                            - when: $.status.windowDays
-                              text:
-                                t: memoryOwners.health.recallWindow
-                                args:
-                                  - $.status.recallCount
-                                  - $.status.windowDays
-                          sep: " · "
+                          of: $.status.readyUsage
+                          map:
+                            "true":
+                              t: memoryOwners.health.value
+                              args:
+                                - of: $.status.searches
+                                  fmt: num
+                                - of: $.status.reflections
+                                  fmt: num
+                                - $.status.windowDays
+                            _: "—"
             - type: head
               variant: detail
               when: $.sdoc
@@ -11479,6 +11590,8 @@ pdl:
                   args:
                     path: cs.ib.view
                     v: approvals
+                - label: t:inboxRefresh.openDuty
+                  act: cafeIbDuty
                 - label: t:inbox.historyMenu.ignoreTimeSpan
                   act: modal
                   args:
@@ -11502,24 +11615,19 @@ pdl:
           blocks:
             - type: label
               text: t:inbox.decide
-            - type: fold
-              shape: bottom
-              height: s
-              key: ib-decide
-              blocks:
-                - type: list
-                  id: ib-decide
-                  from: $.main.decide
-                  item:
-                    $frag: INBOX_DECISION
-                  row: inbox.item
-                  empty: t:inbox.decideEmpty
-                  partial:
-                    of: $.main.partial
-                    map:
-                      "true": t:inbox.error.partial
-                      "false": ""
-                      _: $.main.partial
+            - type: list
+              id: ib-decide
+              from: $.main.decide
+              item:
+                $frag: INBOX_DECISION
+              row: inbox.item
+              empty: t:inbox.decideEmpty
+              partial:
+                of: $.main.partial
+                map:
+                  "true": t:inbox.error.partial
+                  "false": ""
+                  _: $.main.partial
             - type: fold
               shape: bottom
               height: s
@@ -11679,7 +11787,7 @@ pdl:
           when: $.ap.pending
           from: $.ap.pendingItems
           item:
-            pickable: true
+            pickable: "@ctx.canBatch"
             titleKind: decision
             name:
               of: "@from"
@@ -11714,6 +11822,8 @@ pdl:
               options:
                 - - all
                   - t:inbox.allTypes
+                - - memory
+                  - t:common.memory
                 - - write
                   - t:inbox.writePerm
                 - - thread
@@ -11736,6 +11846,11 @@ pdl:
           id: ib-hist
           when: $.ap.history
           from: $.ap.histItems
+          next:
+            key: ib-hist
+            act: cafeIbMoreHistory
+            when: $.ap.moreHistory
+            auto: false
           item:
             history: true
             name:
@@ -14582,7 +14697,7 @@ pdl:
               icon: panel
               label: 工作台
               act: wsReopen
-              when: "!$.panelOpen"
+              when: $.showWorkbenchButton
     memory.matters:
       vm: memoryMatters
       error: t:memoryOwners.matter.readError
@@ -15462,24 +15577,21 @@ pdl:
                   span: l
                   icon: folder
                   label:
-                    of: $.proj.name
+                    of: $.proj.isDefault
                     map:
-                      "":
-                        of: $.proj.home
+                      "true":
+                        t: chat.defaultWorkspace
+                        args:
+                          - $.proj.name
+                      _:
+                        of: $.proj.name
                         map:
-                          "true": t:chat.projectEmpty.true
-                          "false": t:chat.projectPath.
-                          _: $.proj.home
-                      _: $.proj.name
+                          "": t:chat.projectEmpty.true
+                          _: $.proj.name
                   tip:
                     t: composer.actions.projectTip
                     args:
-                      - t: chat.projectPath
-                        args:
-                          - of: $.home
-                            map:
-                              "true": $.proj.path
-                              _: $.proj.name
+                      - $.proj.path
                   act: popOpen
                   args:
                     pop:
@@ -15489,6 +15601,16 @@ pdl:
                         _: projView
                     up: "1"
                   disabled: $.locked
+                - type: button
+                  key: bar.projectRetry
+                  when: $.preflight.unavailable
+                  icon: refresh
+                  label: t:work.sourceNotFound
+                  tip: t:common.retry
+                  act: cafeProjectPrepare
+                  args:
+                    path: $.preflight.path
+                    op: refresh
                 - type: button
                   key: bar.git
                   when: $.preflight.git
@@ -15927,6 +16049,10 @@ pdl:
                               succeeded: t:common.status.completed
                               running: t:memoryOwners.stateNote.approving
                               failed: t:chat.deliveryState.failed
+                              response_failed: t:delivery.response_failed
+                              response_stopped: t:delivery.response_stopped
+                              response_replied: t:delivery.response_replied
+                              response_empty: t:delivery.response_empty
                               unavailable: t:delivery.recovery.unavailable
                               unknown: t:wsTrace.event.result.
                               _: "@state"
@@ -15938,6 +16064,8 @@ pdl:
                                 of: "@state"
                                 map:
                                   failed: danger
+                                  response_failed: danger
+                                  response_replied: ok
                                   succeeded: ok
                                   read: ok
                                   unavailable: warn
@@ -16269,7 +16397,11 @@ pdl:
                       path: ""
                       icon: home
                       sub:
-                        - text: t:composerPop.options.unboundDirectory
+                        - text:
+                            of: $.workspace.path
+                            map:
+                              "": t:composerPop.options.unboundDirectory
+                              _: $.workspace.path
                       cur: $.noHomeProject
                       act: set
                       args:
@@ -16603,9 +16735,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: pick
                             args:
@@ -16625,9 +16756,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: pick
                             args:
@@ -16881,9 +17011,8 @@ pdl:
                           item:
                             lead:
                               who: "@id"
-                            title:
-                              of: "@id"
-                              fmt: identityHandle
+                            title: "@full"
+                            tip: "@full"
                             cur: "@selected"
                             act: set
                             args:
@@ -16903,7 +17032,7 @@ pdl:
                             title:
                               of: "@kind"
                               map:
-                                member: "@name"
+                                member: "@full"
                                 thread: "@name"
                                 all: "@name"
                                 breed:
@@ -17214,11 +17343,7 @@ pdl:
               items:
                 - type: button
                   primary: true
-                  label:
-                    of: $.browse.linking
-                    map:
-                      "true": t:wsFiles.addFolder
-                      _: t:composerPop.useFolder
+                  label: $.browse.useLabel
                   act: cafeUseFolder
                   disabled: $.browse.noPick
                   tip:
@@ -17812,6 +17937,11 @@ pdl:
                   args:
                     v: org
                     id: "@id"
+                - label: t:wsStatus.copySessionId
+                  act: copy
+                  when: "@id"
+                  args:
+                    v: "@id"
                 - label: 导出对话…
                   act: dialog
                   args:
@@ -18169,12 +18299,44 @@ pdl:
                 - type: each
                   from: $.relay
                   blocks:
-                    - type: text
-                      variant: value
-                      text: "@label"
+                    - type: box
+                      variant: inline
+                      note: quick-start-relay-member
+                      blocks:
+                        - type: avatar
+                          lead: "@id"
+                          size: s
+                        - type: text
+                          variant: value
+                          text: "@name"
+            - type: box
+              variant: inline
+              note: quick-start-workspace
+              blocks:
+                - type: text
+                  variant: meta
+                  text: t:quickStart.showcase.workspace
                 - type: text
                   variant: value
-                  text: t:quickStart.showcase.preview
+                  text: $.workspacePath
+                  when: $.workspacePath
+                - type: text
+                  variant: meta
+                  text: t:quickStart.showcase.connected
+                  when: $.workspaceConnected
+                - type: button
+                  label: t:quickStart.showcase.useWorkspace
+                  act: qsSelectWorkspace
+                  args:
+                    path: $.workspacePath
+                  disabled: $.busy
+                  when: $.workspaceNeedsConnection
+                - type: button
+                  label: t:quickStart.showcase.browse
+                  act: qsBrowseWorkspace
+                  args:
+                    path: $.workspacePath
+                  disabled: $.busy
             - type: notice
               tone: warn
               text: $.error
@@ -19438,7 +19600,23 @@ pdl:
       wide: true
       submitLabel: t:importSession.notifications.foot
       blocks:
+        - type: notice
+          tone: info
+          when: "!$.tools"
+          text: t:importSession.noMembers
+          action:
+            - type: button
+              label: t:importSession.createTeam
+              act: open
+              args:
+                ref: members.detect
+            - type: button
+              label: t:importSession.addCat
+              act: open
+              args:
+                page: memberNew
         - type: settings
+          when: $.tools
           rows:
             - kind: field
               label: t:importSession.sessionFrom
@@ -19474,6 +19652,7 @@ pdl:
                     page: memberNew
         - type: list
           id: im-sess
+          when: $.cats
           label: t:importSession.recentSessions
           searchable: true
           actions:
@@ -19483,6 +19662,7 @@ pdl:
               label: t:importSession.refreshList
               act: cafeImRefresh
           load: $.sessLoad
+          loading: t:importSession.sessionsLoading
           error: t:importSession.sessionsError
           retry:
             act: cafeImRefresh
@@ -19499,7 +19679,7 @@ pdl:
             act: cafeImVerify
             args:
               v: "@q"
-            when: "@q"
+            disabled: "@emptyQuery"
           row:
             layout: two
             title: "@first"
@@ -19633,6 +19813,7 @@ pdl:
               args:
                 i: $.i
             - type: more
+              when: "!$.widget.load"
               items:
                 - label: t:common.download
                   act: download
@@ -19822,7 +20003,8 @@ pdl:
                     _: true
             - type: frame
               title: $.title
-              html: $.htmlPreview.document
+              src: $.htmlPreview.document
+              standalone: true
               tall: true
               when: $.htmlPreview.document
             - type: notice
@@ -19854,30 +20036,37 @@ pdl:
               when:
                 - $.media
                 - "!$.review"
-            - type: frame
-              icon: globe
-              title: $.title
-              note: t:work.view.previewExample
-              when:
-                of: $.kind
-                map:
-                  html: false
-                  text: false
-                  image: false
-                  video: false
-                  audio: false
-                  pr: false
-                  bin: false
-                  nosrc: false
-                  widget: false
-                  _: true
             - type: view
               id: media.review
               when: $.review
+            - type: toolbar
+              when: $.widget.html
+              items:
+                - type: seg
+                  value: $.widgetMode
+                  options:
+                    - v: render
+                      label: t:media.preview
+                    - v: src
+                      label: t:work.view.source
+                  act: set
+                  args:
+                    path: cs.widgetModes.{i}
+                    i: $.i
+                - type: button
+                  label: t:common.download
+                  act: cafeWidgetDownload
+                  args:
+                    i: $.i
+            - type: pre
+              text: $.widgetSource
+              when: $.widgetSource
             - type: frame
               html: $.widget.html
               title: $.title
-              when: $.widget
+              when:
+                - $.widget
+                - "!$.widgetSource"
               load: $.widget.load
               error: t:work.widgetFailed
               empty: t:work.widgetGone
@@ -22114,6 +22303,11 @@ pdl:
           actions:
             - type: slot
               slot: members.actions
+            - type: button
+              label: t:quickStart.showcase.welcome
+              act: nativeWelcome
+              when: $.showWelcome
+              disabled: $.enteringWelcome
         - type: section
           title: t:members.defaults
           note: "3"
@@ -22128,6 +22322,7 @@ pdl:
                       id: um-default
                       options: $.onOpts
                       value: $.defaultCat
+                      none: $.defaultHint
                       label: t:members.defaultCat
                       change: umDefault
                 - label: t:members.dispatchPrefs
@@ -22230,10 +22425,10 @@ pdl:
                         - "@cloud"
                 sub:
                   lit:
-                    - text: "@model"
-                      when: "@model"
-                    - text: t:members.page.model
-                      when: "!@model"
+                    - text: "@modelLine"
+                      when: "@modelLine"
+                    - text: t:nativeSetup.followNative
+                      when: "!@modelLine"
                 ctl:
                   lit:
                     - type: switch
@@ -24655,10 +24850,9 @@ pdl:
           label: $.handle
           meta:
             parts:
-              - text: $.breed
+              - text: $.full
               - text: $.id
                 mono: true
-              - text: $.modelLabel
               - control:
                   type: status
                   tone: warn
@@ -26120,7 +26314,12 @@ pdl:
                     op: $.actions.openAction
                     worktreeId: $.worktreeId
                     path: $.filePath
-                  when: $.actions.canOpen
+                  # Once a document preview frame exists the file is already rendered in the
+                  # panel; keep the default-application action in the ⋯ menu instead of showing
+                  # a fallback-looking button beside the live preview.
+                  when:
+                    - $.actions.canOpen
+                    - "!$.documentFrame"
                 - type: more
                   items:
                     - label: t:entryLayout.rowSlot.quoteInChat
@@ -26137,6 +26336,15 @@ pdl:
                         map:
                           "true": t:workbench.file.outsideWorkspace
                           _: ""
+                    - label: $.actions.openLabel
+                      act: fileAction
+                      args:
+                        op: $.actions.openAction
+                        worktreeId: $.worktreeId
+                        path: $.filePath
+                      when:
+                        - $.actions.canOpen
+                        - $.documentFrame
                     - label: $.actions.revealLabel
                       act: fileAction
                       args:
@@ -26212,10 +26420,35 @@ pdl:
                   when: $.documentEditing
             - type: frame
               title: $.name
+              src: $.documentFrame
+              standalone: true
+              tall: true
+              when:
+                - $.htmlPreview
+                - $.documentFrame
+            - type: notice
+              when:
+                of: $.htmlLoad
+                map:
+                  loading: true
+                  _: false
+              text: t:common.loading
+            - type: notice
+              when:
+                of: $.htmlLoad
+                map:
+                  error: true
+                  _: false
+              tone: warn
+              text: t:work.htmlPreviewFailed
+            - type: frame
+              title: $.name
               key: $.documentFrame
               src: $.documentFrame
               tall: true
-              when: $.documentFrame
+              when:
+                - "!$.htmlPreview"
+                - $.documentFrame
             - type: component
               use: workspaceXlsxPreview
               props:
@@ -26701,9 +26934,10 @@ pdl:
               from: $.items
               row: works.item
               empty:
-                of: $.hasMore
+                of: $.emptyState
                 map:
-                  "true": t:works.paging.partial
+                  partial: t:works.paging.partial
+                  unpublished: t:works.emptyCatalogue
                   _: t:works.noMatch
               next:
                 key: works-panel
@@ -26726,9 +26960,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   key: works-panel
@@ -26798,9 +27033,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   of: "@last"
@@ -27011,9 +27247,10 @@ pdl:
               from: $.items
               row: works.item
               empty:
-                of: $.hasMore
+                of: $.emptyState
                 map:
-                  "true": t:works.paging.partial
+                  partial: t:works.paging.partial
+                  unpublished: t:works.emptyCatalogue
                   _: t:works.noMatch
               next:
                 key: works-page
@@ -27036,9 +27273,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   key: works-page
@@ -27108,9 +27346,10 @@ pdl:
                 item:
                   $frag: WORK_CARD
                 empty:
-                  of: $.hasMore
+                  of: $.emptyState
                   map:
-                    "true": t:works.paging.partial
+                    partial: t:works.paging.partial
+                    unpublished: t:works.emptyCatalogue
                     _: t:works.noMatch
                 next:
                   of: "@last"
@@ -27206,7 +27445,10 @@ pdl:
           items:
             - type: picker
               icon: folder
-              label: $.rootLabel
+              label:
+                t: wsFiles.folderRoot
+                args:
+                  - $.rootLabel
               tip: $.rootTip
               items:
                 - scope: t:wsGit.worktrees
@@ -27991,22 +28233,7 @@ pdl:
                   value:
                     of: $.page
                     map:
-                      "true":
-                        of:
-                          - 0
-                          - 1
-                          - 2
-                        item:
-                          of: "@"
-                          map:
-                            "0": "localhost:"
-                            "1": $.port
-                            "2":
-                              of: $.path
-                              map:
-                                /: ""
-                                _: $.path
-                        sep: ""
+                      "true": $.address
                       _: ""
                   placeholder: localhost:5173
                   label: t:wsPreview.address
@@ -28108,21 +28335,10 @@ pdl:
                   key: preview
                   src: $.src
                   title:
-                    of:
-                      - 0
-                      - 1
-                      - 2
-                    item:
-                      of: "@"
-                      map:
-                        "0": "localhost:"
-                        "1": $.port
-                        "2":
-                          of: $.path
-                          map:
-                            /: ""
-                            _: $.path
-                    sep: ""
+                    of: $.page
+                    map:
+                      "true": $.address
+                      _: ""
                   on:
                     message: pvFrameMessage
                   when: $.src
@@ -29741,6 +29957,14 @@ pdl:
       retry:
         act: pluginsReadRetry
       blocks:
+        - type: notice
+          tone: warn
+          text: t:frame.stale
+          when: $.catalogStale
+          action:
+            type: button
+            label: t:common.retry
+            act: pluginsCatalogRetry
         - type: split
           picked: $.picked
           left:
@@ -29766,9 +29990,13 @@ pdl:
                   - $.setup.completed
                   - $.setup.total
             - type: notice
+              when: $.setup.notice
+              tone: info
+              text: $.setup.notice
+            - type: notice
               when: $.setup.needsRetry
               tone: warn
-              text: t:pluginInitialSetup.failed
+              text: $.setup.failureText
               action:
                 - type: button
                   sm: true
@@ -29790,6 +30018,7 @@ pdl:
                   label: t:pluginTaxonomy.category.all
                 - v: bundled
                   label: t:pluginTaxonomy.category.bundled
+                  count: $.counts.bundled
                 - v: core
                   label: t:pluginTaxonomy.category.core
                 - v: workspace
@@ -32763,7 +32992,7 @@ pdl:
               label: t:inbox.submitAnswer
               act: cafeAskSubmit
               args:
-                mid: "@id"
+                mid: "@ctx.id"
                 p: ibq
           when: "@ask"
         - type: kv
@@ -35500,6 +35729,40 @@ pdl:
           each:
             chip: "@"
           when: "@taxonomyBadges"
+        - control:
+            type: button
+            label:
+              t: ext.installNamed
+              args:
+                - "@name"
+            act: install
+            args:
+              k: "@key"
+            busy: "@installing"
+          when:
+            - "@plugin"
+            - "@canInstall"
+        - control:
+            type: button
+            label:
+              t: ext.installNamed
+              args:
+                - "@name"
+            disabled: true
+          when: "@platformBlocked"
+        - control:
+            type: button
+            label:
+              t: ext.updateNamed
+              args:
+                - "@name"
+            act: capUpdate
+            args:
+              k: "@key"
+            busy: "@updating"
+          when:
+            - "@plugin"
+            - "@update"
       tone:
         - when: "@selected"
           value: selected
@@ -35521,32 +35784,7 @@ pdl:
       args:
         page: "@to"
       aside:
-        - - control:
-              type: button
-              label: t:common.install
-              act: install
-              args:
-                k: "@key"
-              busy: "@installing"
-            when:
-              - "@plugin"
-              - "@canInstall"
-          - control:
-              type: button
-              label: t:common.install
-              disabled: true
-            when: "@platformBlocked"
-          - control:
-              type: button
-              label: t:ext.needAct.update
-              act: capUpdate
-              args:
-                k: "@key"
-              busy: "@updating"
-            when:
-              - "@plugin"
-              - "@update"
-          - control: "@ctl"
+        - - control: "@ctl"
             when: "@ctl"
           - control:
               type: switch
@@ -36780,6 +37018,7 @@ pdl:
       body:
         - type: box
           variant: card
+          tone: "@card.tone"
           faint: "@card.newer"
           load: "@card.load"
           error: t:runtime.readError

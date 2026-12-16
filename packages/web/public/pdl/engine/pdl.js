@@ -46,6 +46,7 @@ const PDL_PAGES = {};
    被打开的东西是 views 里的一个节点：PDL 视图，或 type: 'frame' 的独立页面（src、route、bridge、focus）；panel 是它在标签式容器里那一项的标题和图标 */
 const PDL_PLUGINS = [];        /* 已注册（已安装）的插件，按安装顺序 */
 const PDL_PLUGIN_REQ = {};   /* 插件 → 它登记的请求（名字 → { path 插件内相对路径, method, query }）；读写都走宿主的通用转发 /api/plugins/<id>/<path> */
+const PDL_PLUGIN_INTENTS = {};   /* 插件 → 它声明的前端意图（名字 → { open: { node, as } }）；宿主只按名字找，不认识具体意图或插件 id */
 const PDL_INSERT_SKIPS = {};   /* 插件 → 没插进去的插入（[{ id, reason }]，插件详情里可见） */
 const PDL_PLUGIN_FRAGS = {};   /* 插件 → 它登记的 PDL 片段（生效的描述里列出它提供了什么） */     /* 插件 → 它对宿主的操作（和用户层同一种格式） */
 /* ═════════════ 插槽基数：keyed / chain / single ═════════════
@@ -117,6 +118,7 @@ function pdlRegisterNodes(frag, pk, inserts) {
   const owner = pk ? { plugin: pk } : {};
   Object.keys(frag.views || {}).forEach(function (id) { const v = frag.views[id]; if (pk) { v.plugin = pk; pdlTagActs(v, pk); } if (v.panel) v.panel = v.panel.map(pdlText); PDL_VIEWS[id] = v; });
   if (pk && frag.requests) PDL_PLUGIN_REQ[pk] = frag.requests;
+  if (pk && frag.intents) PDL_PLUGIN_INTENTS[pk] = frag.intents;
   Object.keys(frag.popups || {}).forEach(function (k) {
     const d = frag.popups[k], f = Object.keys(PDL_VIEWS).find(function (id) { return PDL_VIEWS[id].popup === k; });
     const ins = (inserts || []).find(function (x) { return ((x.node || {}).open || {}).node === f; }), entry = ins ? (pk ? 'plugin:' + pk + '/' : '') + ins.id : null;
@@ -129,6 +131,7 @@ function pdlRegisterNodes(frag, pk, inserts) {
    子树（视图的内容、弹窗、请求）在它第一次投影时取回：画到它插进来的节点、它的模板，或者打开它的节点。取回后登记、再画。
    没有加载口时登记的就是整个片段。插件撤掉时一起忘掉 */
 const PDL_PLUGIN_LOADED = {};
+const PDL_PLUGIN_LOAD_RETRY = {};
 function pdlPluginNeed(pk) {
   if (!ENGINE_PARTS.pluginLoad || !PDL_PLUGIN_FRAGS[pk] || PDL_PLUGIN_LOADED[pk]) return;
   const at = PDL_PLUGIN_LOADED[pk] = ENGINE_PARTS.pluginLoad(pk).then(function (sub) {
@@ -138,7 +141,20 @@ function pdlPluginNeed(pk) {
     pdlRegisterNodes(sub, pk, frag.inserts);
     PDL_PLUGIN_FRAGS[pk] = Object.assign({}, frag, { views: Object.assign({}, frag.views, sub.views), popups: sub.popups, requests: sub.requests, loaded: true });
     if (frag.inserts) pdlTreeChanged(); else renderForget();   /* 插入可能锚在刚取回的子树里：从头再插一遍 */
+    if (ENGINE_PARTS.pluginRender) return ENGINE_PARTS.pluginRender();   /* 声明立即可用，同一帧到达的索引和子树由宿主合画 */
     render(true);
+  }).catch(function () {
+    // A transient subtree read failure must not blank the plugin's template for the whole
+    // session: drop the rejected promise and retry once the host renders again.
+    if (PDL_PLUGIN_LOADED[pk] !== at) return;
+    delete PDL_PLUGIN_LOADED[pk];
+    if (PDL_PLUGIN_LOAD_RETRY[pk] !== undefined) return;
+    PDL_PLUGIN_LOAD_RETRY[pk] = setTimeout(function () {
+      delete PDL_PLUGIN_LOAD_RETRY[pk];
+      if (!PDL_PLUGIN_FRAGS[pk] || PDL_PLUGIN_LOADED[pk]) return;
+      pdlPluginNeed(pk);
+      render(true);
+    }, 5000);
   });
 }
 treeMatch('[data-entry^="plugin:"]', function (el) { const id = el.dataset.entry; pdlPluginNeed(id.slice(7, id.indexOf('/'))); });   /* 插件插进来的节点进了文档（进树通知） */
@@ -210,7 +226,7 @@ function pdlReplaceConflict(pk) {
   for (const t of Object.keys(own)) { const by = (PDL_REPLACES[t] || []).find(function (x) { return x.pk !== pk && plugOn(x.pk); }); if (by) return { type: t, by: by.pk }; }
   return null;
 }
-function pdlRegister(frag, pk, plug) {
+function pdlRegister(frag, pk, plug, treeChanged) {
   if (pk) delete PDL_SLOT_REJECTS[pk];
   if (pk) { const rejects = pdlPluginRejects(frag); if (rejects.length) { PDL_SLOT_REJECTS[pk] = rejects; return; } }
   const big = pk && pdlLimitWhy(frag); if (big) { PDL_SLOT_REJECTS[pk] = [{ key: pk, slot: '', reason: big }]; return; }
@@ -263,12 +279,12 @@ function pdlRegister(frag, pk, plug) {
   if (pk) {
     PDL_PLUGIN_FRAGS[pk] = Object.assign({}, frag, { inserts: inserts });
     PDL_PLUGINS.push(pk);
-    if (frag.inserts) pdlTreeChanged(); else renderForget();   /* 定义变了：上一次画的都作废 */
+    if (frag.inserts) (treeChanged || pdlTreeChanged)(); else renderForget();   /* 定义变了：上一次画的都作废 */
   }
 }
 /* 插件装上、更新、卸下时应用重读片段：先撤掉它登记过的（按它登记的片段逐项撤），再按新片段登记。
    图标和文案在插件自己的命名空间里，留着不会被引用，重新登记时覆盖 */
-function pdlUnregister(pk) {
+function pdlUnregister(pk, treeChanged) {
   const frag = PDL_PLUGIN_FRAGS[pk]; if (!frag) return;
   Object.keys(frag.views || {}).forEach(function (id) { if (PDL_VIEWS[id] && PDL_VIEWS[id].plugin === pk) delete PDL_VIEWS[id]; });
   Object.keys(frag.rows || {}).forEach(function (id) { delete PDL_ROWS[id]; });
@@ -276,11 +292,79 @@ function pdlUnregister(pk) {
   Object.keys(PDL_REPLACES).forEach(function (t) { PDL_REPLACES[t] = PDL_REPLACES[t].filter(function (x) { return x.pk !== pk; }); });
   Object.keys(frag.popups || {}).forEach(function (k) { delete PDL_POPUPS[k]; delete POPUPS[k]; delete S.popOn[k]; });
   Object.keys(PDL_SLOT_ITEMS).forEach(function (slot) { PDL_SLOT_ITEMS[slot] = PDL_SLOT_ITEMS[slot].filter(function (x) { return x.plugin !== pk; }); });
-  [PDL_PLUGIN_REQ, PDL_PLUGIN_FRAGS, PDL_SLOT_REJECTS].forEach(function (m) { delete m[pk]; });
+  [PDL_PLUGIN_REQ, PDL_PLUGIN_INTENTS, PDL_PLUGIN_FRAGS, PDL_SLOT_REJECTS].forEach(function (m) { delete m[pk]; });
   delete WHEN['plugin.' + pk]; delete PDL_PLUGIN_LOADED[pk];
   PDL_PLUGINS.splice(PDL_PLUGINS.indexOf(pk), 1);
-  if (frag.inserts) pdlTreeChanged(); else renderForget();   /* 从主题文档重算一遍（用户放过的插件节点还是引用，插件回来时回到原处） */
+  if (frag.inserts) (treeChanged || pdlTreeChanged)(); else renderForget();   /* 从主题文档重算一遍（用户放过的插件节点还是引用，插件回来时回到原处） */
 }
+/* ───────── 中立的前端意图（插件声明，宿主只按名字分发）─────────
+   插件在 console/pdl.yaml 里写 intents: { <名字>: { open: { node, as } } }。宿主不认识意图名和插件 id：分发只按名字
+   在已启用、已登记的插件里找；预填对象按扁平安全上限裁剪后放进该插件的 plug state，面板通过 frame bridge 领取一次即删。 */
+function pdlIntentDecl(name) {
+  const key = String(name || '');
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key)) return null;
+  for (const pk of PDL_PLUGINS) {
+    const decl = (PDL_PLUGIN_INTENTS[pk] || {})[key];
+    if (!decl || !decl.open || !decl.open.node || !plugOn(pk)) continue;
+    const view = PDL_VIEWS[decl.open.node];
+    if (!view || view.plugin !== pk) continue;
+    return { plugin: pk, name: key, decl: decl };
+  }
+  return null;
+}
+function pdlIntentAvailable(name) { return !!pdlIntentDecl(name); }
+const PDL_INTENT_LIMITS = { keys: 24, string: 4000, total: 16000 };
+const PDL_INTENT_TTL_MS = 5 * 60 * 1000;
+/* 预填只带扁平值：字符串 / 有限数字 / 布尔；超长截断，未知类型丢弃。插件拿到的是数据，不是 HTML。 */
+function pdlIntentPayload(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out = {}; let total = 0, count = 0;
+  for (const k of Object.keys(value)) {
+    if (count >= PDL_INTENT_LIMITS.keys) break;
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k)) continue;
+    const v = value[k];
+    if (typeof v === 'string') {
+      const s = v.length > PDL_INTENT_LIMITS.string ? v.slice(0, PDL_INTENT_LIMITS.string) : v;
+      if (total + s.length > PDL_INTENT_LIMITS.total) continue;
+      total += s.length; out[k] = s; count += 1;
+    } else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
+      out[k] = v; count += 1;
+    }
+  }
+  return out;
+}
+/* 领取一次：面板通过 bridge 声明自己处理这个 intent，拿到预填后就删，下次手动打开不重复带旧数据。 */
+function pdlIntentClaim(plugin, name) {
+  const key = String(name || '');
+  if (!PDL_PLUGIN_INTENTS[plugin] || !PDL_PLUGIN_INTENTS[plugin][key]) return null;
+  const held = S.plug && S.plug[plugin], slot = 'intent.' + key;
+  if (!held || !Object.prototype.hasOwnProperty.call(held, slot)) return null;
+  const value = held[slot];
+  const at = held[slot + '.at'];
+  delete held[slot + '.at'];
+  delete held[slot];
+  // A prefill that was never claimed before the panel closed is stale, not a
+  // surprise for a much later manual open.
+  if (typeof at === 'number' && Date.now() - at > PDL_INTENT_TTL_MS) return null;
+  return value;
+}
+/* 分发：找声明了这个 intent 的已启用插件，把预填放进它的 state，再从它自己的声明打开（默认浮窗）。 */
+function pdlIntentOpen(name, payload) {
+  const hit = pdlIntentDecl(name);
+  if (!hit) return false;
+  S.plug = S.plug || {};
+  S.plug[hit.plugin] = S.plug[hit.plugin] || {};
+  S.plug[hit.plugin]['intent.' + hit.name] = pdlIntentPayload(payload);
+  S.plug[hit.plugin]['intent.' + hit.name + '.at'] = Date.now();
+  pdlPluginNeed(hit.plugin);
+  const view = PDL_VIEWS[hit.decl.open.node], as = hit.decl.open.as || 'float';
+  if (as === 'float' && view.popup) {
+    S.popOn[view.popup] = true;
+    render(true);
+  } else pdlOpenNode({ node: hit.decl.open.node, as: as }, null);
+  return true;
+}
+A.openPluginIntent = function (d) { return d && typeof d === 'object' ? pdlIntentOpen(d.name, d.payload) : false; };
 /* ═════════════ 插入点═════════════
    插件把自己的节点插进这棵树（容器树、内容容器、视图、消息模板、行模板；按树算，和屏幕上画没画出来无关）。
    定位：anchor 是一个公开的节点 id——容器 id、入口 id、块的字面 key、动作名 act；with 是一组条件（都要成立），每条
@@ -292,16 +376,20 @@ function pdlUnregister(pk) {
 const PDL_INS_LISTS = ['kids', 'blocks', 'items', 'rows', 'ctls', 'body', 'side', 'lanes'];
 /* 树的索引：每个节点 { node, list（它所在的数组；经对象属性挂着的为 null）, up（它的容器）, rid（登记表里的根：它的登记 id） }。
    共用的模板对象在每个用到它的地方各算一次；一条祖先链上同一个对象只走一次 */
-function pdlTreeIndex() {
+function pdlTreeIndex(branch) {
   const all = [], roots = new Set();
   const walk = function (x, up, path) {
-    Object.keys(x).forEach(function (k) {
-      const v = x[k], one = function (y, list) { if (path.has(y)) return; const e = { node: y, list: list, up: up }; all.push(e); path.add(y); walk(y, e, path); path.delete(y); };
-      if (Array.isArray(v)) v.forEach(function (y) { if (y && typeof y === 'object' && !Array.isArray(y)) one(y, v); });
+    const one = function (y, list) { if (path.has(y)) return; const e = { node: y, list: list, up: up }; all.push(e); path.add(y); walk(y, e, path); path.delete(y); };
+    for (const k of Object.keys(x)) {
+      const v = x[k];
+      if (Array.isArray(v)) {
+        for (const y of v) if (y && typeof y === 'object' && !Array.isArray(y)) one(y, v);
+      }
       else if (v && typeof v === 'object' && !path.has(v)) { if (v.type) one(v, null); else { path.add(v); walk(v, up, path); path.delete(v); } }
-    });
+    }
   };
   const root = function (n, rid) { if (!n || typeof n !== 'object' || roots.has(n)) return; roots.add(n); const e = { node: n, list: null, up: null, rid: rid }; all.push(e); walk(n, e, new Set([n])); };
+  if (branch) { root(branch, null); return all; }
   root(pdlTree(), null);
   [PDL_SLOTS, PDL_VIEWS, PDL_NODES, PDL_ROWS].forEach(function (reg) { Object.keys(reg).forEach(function (id) { if (!reg[id].cardinality) root(reg[id], id); }); });   /* 带基数的是模板登记（按类型取模板），不是树上的容器 */
   return all;
@@ -323,7 +411,12 @@ function pdlWithOk(all, e, cond) {
   });
 }
 function pdlAnchorFind(all, spec) {
-  return all.filter(function (e) { return pdlNamed(e, [spec.anchor]) && (spec.with || []).every(function (c) { return pdlWithOk(all, e, c); }); });
+  const anchor = spec.anchor;
+  return all.filter(function (e) {
+    /* 先排除不可能命中的节点，避免为整棵树逐个分配名字数组。候选仍由 pdlNamed 处理动态值。 */
+    if (typeof anchor === 'string' && e.node.key !== anchor && e.node.act !== anchor && e.node.id !== anchor && e.rid !== anchor) return false;
+    return pdlNamed(e, [anchor]) && (spec.with || []).every(function (c) { return pdlWithOk(all, e, c); });
+  });
 }
 function pdlInsertOne(all, ins, node) {
   const hits = pdlAnchorFind(all, ins), done = new Set();
@@ -338,18 +431,33 @@ function pdlInsertOne(all, ins, node) {
   return done.size;
 }
 function pdlInsertsApply() {
-  pdlTreeIndex().forEach(function (e) { const i = e.node.ins && e.list ? e.list.indexOf(e.node) : -1; if (i >= 0) e.list.splice(i, 1); });
+  let tree = pdlTreeIndex();
+  tree.forEach(function (e) {
+    const i = e.node.ins && e.list ? e.list.indexOf(e.node) : -1;
+    if (i >= 0) { e.list.splice(i, 1); tree = null; }
+  });
   Object.keys(PDL_INSERT_SKIPS).forEach(function (pk) { delete PDL_INSERT_SKIPS[pk]; });
   const all = PDL_PLUGINS.slice().sort().reduce(function (a, pk) {
     return a.concat((PDL_PLUGIN_FRAGS[pk].inserts || []).map(function (x) { return { pk: pk, ins: x }; }));
   }, []).sort(function (a, b) { return (a.ins.priority || 100) - (b.ins.priority || 100); });
+  /* 独立入口共用树索引（list 仍指向原数组）。新增节点可能成为后续锚点、条件或用户引用时才重建。 */
+  const anchors = new Set();
+  all.forEach(function ({ ins }) {
+    [ins, ins.fallback].filter(Boolean).forEach(function (spec) {
+      anchors.add(spec.anchor);
+      (spec.with || []).forEach(function (c) { [].concat(c.anchors || []).forEach(function (name) { anchors.add(name); }); });
+    });
+  });
   all.forEach(function (x) {
     const pk = x.pk, ins = x.ins, ref = 'plugin:' + pk + '/' + ins.id;
     const node = Object.assign({}, ins.node, { ins: ref, key: ref, id: ref, plugin: pk });
-    const tree = pdlTreeIndex(), mine = tree.filter(function (e) { return e.node.ref === ref && e.list; });
-    if (mine.length) { mine.forEach(function (e) { const own = Object.assign({}, e.node); delete own.ref; e.list.splice(e.list.indexOf(e.node), 1, Object.assign(pdlClone(node), own)); }); return; }   /* 用户放过它：放在用户放的地方，用户改的属性（隐藏、格子、名字、开到哪）照旧 */
-    if (pdlInsertOne(tree, ins, node)) return;
-    if (ins.fallback && pdlInsertOne(tree, Object.assign({ id: ins.id }, ins.fallback), node)) return;
+    if (!tree) tree = pdlTreeIndex();
+    const mine = tree.filter(function (e) { return e.node.ref === ref && e.list; });
+    if (mine.length) { tree = null; mine.forEach(function (e) { const own = Object.assign({}, e.node); delete own.ref; e.list.splice(e.list.indexOf(e.node), 1, Object.assign(pdlClone(node), own)); }); return; }   /* 用户放过它：放在用户放的地方，用户改的属性（隐藏、格子、名字、开到哪）照旧 */
+    if (pdlInsertOne(tree, ins, node) || (ins.fallback && pdlInsertOne(tree, Object.assign({ id: ins.id }, ins.fallback), node))) {
+      if (pdlTreeIndex(node).some(function (e) { return e.node.ref || pdlLeafName(e.node).some(function (name) { return anchors.has(name); }); })) tree = null;
+      return;
+    }
     if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return;   /* 锚点可能在它还没取回的子树里：取回后重算，在那之前不算找不到 */
     (PDL_INSERT_SKIPS[pk] = PDL_INSERT_SKIPS[pk] || []).push({ id: ins.id, anchor: ins.anchor, reason: 'missing' });
   });
@@ -560,7 +668,12 @@ function pdlOpenTarget(spec, el) {
 }
 function pdlOpenOf(id, el, read) {
   const e = pdlEntry(id); if (!e || !e.open) return null;
-  const data = read && e.sources ? VM.plugin(e.plugin, e.sources) : {};
+  const data = read && e.sources ? pdlSourceOf(e) : {};
+  /* 角标可以晚于静态入口就绪；打开动作本身绑定了来源时，不能拿缺失的值或默认分支去执行。 */
+  if (data.load && (function bound(x) {
+    if (typeof x === 'string') return x[0] === '@' || x.indexOf('$.') === 0;
+    return x && typeof x === 'object' && x.lit == null && Object.values(x).some(bound);
+  })(e.open)) return null;
   let o = read ? pvDeep(e.open, data, data) : Object.assign({}, e.open), owner = id;
   if (o.ref) { const t = pdlEntry(o.ref); if (!t || !t.open) return null; owner = o.ref; o = Object.assign({}, t.open, o.args ? { args: Object.assign({}, t.open.args, o.args) } : {}); }   /* 引用：照真声明打开，参数可以覆盖 */
   if (o.action || o.space) return o;
@@ -615,7 +728,13 @@ function pdlPanelSync() {
     pdlEntryIds().forEach(function (id) {
       const e = pdlEntry(id), n = e && e.open && !e.open.ref && e.open.node, nd = n && PDL_VIEWS[n]; if (!nd || !pdlWhen(e.when) || pdlNodeHidden(id)) return;
       const o = pdlOpenOf(id); if (!o || o.target !== r) return;
-      now[n] = true; if (!PANEL_VIEWS[n]) PANEL_VIEWS[n] = nd.panel || [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, ''];
+      now[n] = true;
+      // Slot 5 is the optional subtitle a plugin entry can declare beside its title.
+      if (!PANEL_VIEWS[n]) {
+        // `sub` is declared on the inserted node; older entries only carry it there.
+        const sub = e.sub || (e.node && e.node.sub) || '';
+        PANEL_VIEWS[n] = nd.panel || [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, '', sub];
+      }
     });
     Object.keys(PANEL_FRAMES[r] || {}).forEach(function (vk) { if (!now[vk]) { delete PANEL_VIEWS[vk]; if (rtCur(r) === vk) navTabs(r).open = false; } });
     PANEL_FRAMES[r] = now;
@@ -673,7 +792,10 @@ function pdlOpenNode(o, el, id) {
 function spaceOpen(v) {
   const t = v !== S.space && navSpaceTarget(v);
   if (!t) { go((PDL_SPACES[v] || {}).home || S.route); return; }
-  navSwitchC(ctPages(), t.f, t.a, null, false, function () { S.space = v; });
+  navSwitchC(ctPages(), t.f, t.a, null, false, function () {
+    if (ENGINE_PARTS.switchSpace?.(v, t.f)) return false;
+    S.space = v;
+  });
 };
 /* 关掉一个打开的节点（close { node }）：在栈里就返回一层，在栈底就关掉它所在的覆盖 */
 function nodeClose(k) {
@@ -692,7 +814,7 @@ DIALOGS.pdl = function () {
   return { title: tc('entryLayout.visibility.title'), text: tc('entryLayout.visibility.text'), doc: { json: true, text: JSON.stringify(pdlEffective(), null, 2) }, ok: tc('common.copy'), wide: true, on: function () { copyText(JSON.stringify(pdlEffective(), null, 2)); } };
 };
 /* 恢复默认布局：能撤回 */
-RESETS.layout = { get: function () { return pdlThemes().active; }, set: function (v) { const t = pdlThemes(); t.active = v; pdlThemesSave(t); pdlThemeSync(); }, def: function () { return PDL_SYS_THEMES[0].id; }, text: function () { return tc('entryLayout.reset.toast'); } };
+RESETS.layout = { get: function () { return pdlThemes().active; }, set: function (v) { const t = pdlThemes(); t.active = v; pdlThemesSave(t); pdlThemeSync(); }, def: function () { return typeof pdlDefaultActive === 'function' ? pdlDefaultActive() : PDL_SYS_THEMES[0].id; }, text: function () { return tc('entryLayout.reset.toast'); } };
 
 /* ═════════════ 编辑布局 ═════════════
    入口在对话侧栏标题的 ⋯ 菜单里。平时什么都不能拖；进入编辑后，所有看得见的导航容器一起进入编辑（窄栏、侧栏、设置菜单、工作台启动面板），

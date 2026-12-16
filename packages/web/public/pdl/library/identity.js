@@ -25,7 +25,7 @@ function glyphSrc(n) { return n && typeof n === 'object' ? n.src : /^(https?:|da
 const GLYPH_LOADED = new Set();
 function glyph(n, cls) { const src = glyphSrc(n); return '<span class="glyph' + (cls ? ' ' + cls : '') + '">' + (src ? '<img src="' + h(src) + '" alt=""' + (GLYPH_LOADED.has(src) ? ' data-loaded' : '') + '>' : icon(n, 18)) + '</span>'; }
 ['load', 'error'].forEach(function (type) {
-  document.addEventListener(type, function (e) { const img = e.target; if (img.tagName !== 'IMG' || !img.parentNode || !img.parentNode.classList.contains('glyph')) return; GLYPH_LOADED.add(img.getAttribute('src')); img.setAttribute('data-loaded', ''); }, true);
+  document.addEventListener(type, function (e) { const img = e.target; if (img.tagName !== 'IMG' || !img.parentNode || !img.parentNode.classList.contains('glyph')) return; if (type === 'load' && !img.src.startsWith('blob:')) GLYPH_LOADED.add(img.getAttribute('src')); img.setAttribute('data-loaded', ''); }, true);
 });
 /* 身份的数据经引擎的 WHO_DATA 读（应用登记：成员、你、插件的身份贡献、连接器、执行状态、回调授权健康） */
 
