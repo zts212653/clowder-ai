@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { packageDirectoryName } from '../../external-runtime/filesystem-package-locator.js';
 import type { PluginManifestValidator } from '../../external-runtime/package-staging.js';
 import { stageVerifiedPackageArchive } from '../../external-runtime/package-staging.js';
 import type { PluginDependencyClosure, PluginPackageProvenance } from '../../host-inventory/types.js';
+import { removePackageDirectory } from '../../package-directory-publish.js';
+import { packageArchiveIdentity, RetainedPackageStageCache } from '../../package-resolution/retained-package-stage.js';
 import { resolveNpmInvocation } from '../npm-invocation.js';
 
 import type {
@@ -322,6 +324,7 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
   private readonly materializationsRoot: string;
   private readonly tarBin: string;
   private readonly installDependencies: BuiltinDependencyInstaller;
+  private readonly retainedStages = new RetainedPackageStageCache<MaterializedBuiltinPluginPackage>();
 
   constructor(private readonly options: FilesystemBuiltinPluginPackageMaterializerOptions) {
     this.packagesRoot = resolve(options.packagesRoot);
@@ -336,6 +339,41 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
   }
 
   async resolve(input: {
+    readonly pluginInstanceId: string;
+    readonly pluginId: string;
+    readonly packageDigest: string;
+    readonly packageName?: string;
+    readonly sourceKind: PluginPackageProvenance['kind'];
+    readonly dependencyClosure?: PluginDependencyClosure;
+    readonly retain?: boolean;
+  }): Promise<MaterializedBuiltinPluginPackage> {
+    if (!input.retain) return this.#materialize(input);
+    const archiveIdentity = await packageArchiveIdentity(this.packagesRoot, input.packageDigest).catch(() => undefined);
+    // Missing/replaced archive: let the normal materialization path produce its canonical error.
+    if (archiveIdentity === undefined) return this.#materialize(input);
+    const key = JSON.stringify([
+      input.pluginInstanceId,
+      input.packageDigest,
+      input.packageName ?? '',
+      input.sourceKind,
+      input.dependencyClosure ?? '',
+    ]);
+    return this.retainedStages.acquire(key, archiveIdentity, () => this.#materialize(input));
+  }
+
+  /** Uninstall/update hook: a removed archive must not revive its retained stage. */
+  async invalidateRetained(pluginInstanceId: string, packageDigest: string): Promise<void> {
+    await this.retainedStages.invalidatePrefix(
+      `[${JSON.stringify(pluginInstanceId)},${JSON.stringify(packageDigest)},`,
+    );
+  }
+
+  /** Host shutdown: remove every idle retained materialization before the process exits. */
+  async clearRetained(): Promise<void> {
+    await this.retainedStages.clear();
+  }
+
+  async #materialize(input: {
     readonly pluginInstanceId: string;
     readonly pluginId: string;
     readonly packageDigest: string;
@@ -406,7 +444,8 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
       };
     } catch (error) {
       await located?.release().catch(() => undefined);
-      await rm(root, { recursive: true, force: true });
+      // Cleanup must not mask the original staging failure or its retry classification.
+      await removePackageDirectory(root).catch(() => undefined);
       throw error;
     }
   }
