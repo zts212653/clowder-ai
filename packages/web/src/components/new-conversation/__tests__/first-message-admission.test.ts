@@ -151,6 +151,31 @@ describe('F322 new-conversation first-message admission', () => {
     expect(h.phases).toEqual(['creating', 'create_rejected']);
   });
 
+  it('allows a fresh attempt after a definitive 409 pre-create rejection', async () => {
+    const h = harness();
+    h.createThread
+      .mockRejectedValueOnce(Object.assign(new Error('thread creation failed: 409'), { optionsMayChange: true }))
+      .mockResolvedValueOnce({ id: 'after-409' });
+
+    await expect(h.controller.send({ content: '409 后重试' })).resolves.toBe(false);
+    expect(h.current()).toMatchObject({ creationStarted: false });
+    expect(h.current().createdThreadId).toBeUndefined();
+    expect(h.sendMessage).not.toHaveBeenCalled();
+    expect(h.phases).toEqual(['creating', 'create_rejected']);
+
+    await expect(h.controller.send({ content: '409 后重试' })).resolves.toBe(true);
+    expect(h.createThread).toHaveBeenCalledTimes(2);
+    expect(h.createThread.mock.calls.map((call) => call[0].createIdempotencyKey)).toEqual([
+      '11111111-1111-4111-8111-111111111111',
+      '11111111-1111-4111-8111-111111111111',
+    ]);
+    expect(h.sendMessage).toHaveBeenCalledWith(
+      { content: '409 后重试' },
+      'after-409',
+      '22222222-2222-4222-8222-222222222222',
+    );
+  });
+
   it('reports truthful create and send phases without completing a failed admission', async () => {
     const createFailure = harness();
     createFailure.createThread.mockRejectedValueOnce(new Error('offline'));

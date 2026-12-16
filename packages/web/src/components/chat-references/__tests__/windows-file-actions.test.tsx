@@ -143,6 +143,23 @@ const menuButton = (text: string) =>
     node.textContent?.includes(text),
   );
 
+it('never acknowledges an empty location from an owner without a link', async () => {
+  await act(async () => root.render(<FileActions source={{ kind: 'owner', key: 'snapshot' }} filename="report.md" />));
+  expect(menuTrigger()).toBeNull();
+  expect(transport.copy).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('Link copied');
+});
+
+it('shows a failed copy when Windows denies the clipboard', async () => {
+  transport.copy.mockRejectedValueOnce(new DOMException('Clipboard denied', 'NotAllowedError'));
+  await act(async () => root.render(<FileActions source={source} filename="report.md" />));
+  await openFileMenu();
+  await act(async () => menuButton('Copy path')!.click());
+  expect(transport.copy).toHaveBeenCalledWith(windowsPath);
+  expect(host.textContent).toContain('Action failed');
+  expect(host.textContent).not.toContain('Path copied');
+});
+
 it.each(['failure', 'success'])('keeps newer metadata when an older read finishes with %s', async (olderResult) => {
   let finishOlder!: (response: Response) => void;
   let failOlder!: (error: Error) => void;

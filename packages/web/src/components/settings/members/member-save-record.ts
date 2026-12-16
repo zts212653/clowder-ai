@@ -28,7 +28,10 @@ export async function saveMemberRecord(input: {
     return body.cats.find((member) => member.id === id);
   };
   const adopted = (member: CatData, intent: NonNullable<MemberDraft['pendingWrite']>) => {
-    const native = standaloneMemberRuntime(intent.form.acpAgentProvider);
+    const native = standaloneMemberRuntime(intent.form.acpAgentProvider, {
+      ...intent.form,
+      adapter: intent.context.adapter,
+    });
     if (
       native?.clientId === intent.form.clientId &&
       native.carrier === intent.form.carrier &&
@@ -48,7 +51,7 @@ export async function saveMemberRecord(input: {
   if (snapshot.pendingWrite) {
     const pending = snapshot.pendingWrite;
     const member = await read(pending.catId);
-    if (standaloneMemberRuntime(pending.form.acpAgentProvider)) {
+    if (standaloneMemberRuntime(pending.form.acpAgentProvider, { ...pending.form, adapter: pending.context.adapter })) {
       // Older drafts could encode a native plugin as ACP or lose its reference or Read consent.
       try {
         const expected = baseline
@@ -97,6 +100,14 @@ export async function saveMemberRecord(input: {
     snapshot.pendingWrite?.payload ??
     (baseline ? buildMemberPatchPayload(finalForm, baseline, context) : buildCatPayload(finalForm, null, context));
   if (baseline && !Object.keys(payload).length && !snapshot.pendingWrite) return baseline;
+  // Check the normalized write so a partial edit can leave legacy or protected fields untouched.
+  if (payload.name === '' || payload.displayName === '') throw new Error('成员名称不能为空');
+  if (payload.roleDescription === '') throw new Error('角色描述不能为空');
+  if (Array.isArray(payload.mentionPatterns) && !payload.mentionPatterns.length)
+    throw new Error('至少添加 1 个 @ 名字。');
+  if (payload.color && (!finalForm.colorPrimary.trim() || !finalForm.colorSecondary.trim()))
+    throw new Error('代表色不能为空');
+  if (baseline && payload.avatar === '') throw new Error('头像路径不能为空');
   if (baseline?.configurationRevision) Object.assign(payload, { expectedRevision: baseline.configurationRevision });
   if (!baseline && input.onBeforeCreate) await trace.phase('onboarding.entry', input.onBeforeCreate);
   const pendingWrite = snapshot.pendingWrite ?? { catId, create: !baseline, form: finalForm, payload, context };

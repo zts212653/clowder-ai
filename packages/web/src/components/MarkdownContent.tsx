@@ -10,6 +10,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -125,25 +126,34 @@ function withMentions(children: ReactNode): ReactNode {
 
 /* ── Code block with copy button ───────────────────────────── */
 function CodeBlock({ children }: { children: ReactNode }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState('复制');
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
   const preRef = useRef<HTMLPreElement>(null);
 
-  const handleCopy = useCallback(() => {
-    const text = preRef.current?.textContent ?? '';
-    void navigator.clipboard.writeText(text);
-    setCopied(true);
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+  const handleCopy = useCallback(async () => {
+    const text = preRef.current?.textContent;
     clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setCopied(false), 1500);
+    setCopyState('复制中');
+    try {
+      if (!text) throw new Error('empty_code_block');
+      await navigator.clipboard.writeText(text);
+      setCopyState('已复制');
+    } catch {
+      setCopyState('复制失败，请手动复制');
+    }
+    timerRef.current = setTimeout(() => setCopyState('复制'), 2500);
   }, []);
 
   return (
     <div className="relative group my-2">
       <button
         onClick={handleCopy}
+        disabled={copyState === '复制中'}
+        aria-live="polite"
         className="absolute top-2 right-2 z-10 px-1.5 py-0.5 rounded text-micro bg-cafe-surface-sunken text-cafe-muted md:opacity-0 md:group-hover:opacity-100 hover:bg-[var(--console-hover-bg)] transition-opacity"
       >
-        {copied ? '已复制' : '复制'}
+        {copyState}
       </button>
       <pre
         ref={preRef}
