@@ -97,12 +97,33 @@ export function createMcpSurfaceSnapshot(
     implementationCatalog: ResolvedImplementationCatalog;
   },
 ): McpSurfaceSnapshot {
+  const tools = projectMcpSurfaceEntries(definitions, (definition) => {
+    const implementation = options.implementationCatalog.get(definition.implementation.ref);
+    if (!implementation) throw new Error(`Missing implementation evidence for ${definition.name}`);
+    return {
+      implementationRef: definition.implementation.ref,
+      protectedImplementationDigest: implementation.moduleDigest,
+    };
+  });
+  return {
+    schemaVersion: 2,
+    protectedBaseSha: options.protectedBaseSha,
+    comparisonEncoding: 'cl100k_base',
+    tools,
+  };
+}
+
+/** Shared wire projection. Host modules and reviewed bundles have distinct implementation evidence. */
+export function projectMcpSurfaceEntries(
+  definitions: readonly FamilyToolDefinition[],
+  resolveBinding: (
+    definition: FamilyToolDefinition,
+  ) => Pick<McpSurfaceSnapshotEntry, 'implementationRef' | 'protectedImplementationDigest'>,
+): McpSurfaceSnapshotEntry[] {
   const encoding = getEncoding('cl100k_base');
-  const tools = [...definitions]
+  return [...definitions]
     .sort((left, right) => left.name.localeCompare(right.name))
     .map((definition): McpSurfaceSnapshotEntry => {
-      const implementation = options.implementationCatalog.get(definition.implementation.ref);
-      if (!implementation) throw new Error(`Missing implementation evidence for ${definition.name}`);
       const inputSchema = normalizeMcpInputSchema(definition.inputSchema);
       const selectors = deriveClosedSelectors(definition, inputSchema);
       return {
@@ -121,16 +142,9 @@ export function createMcpSurfaceSnapshot(
         annotations: normalizeMcpAnnotations(definition.annotations),
         runtimeProfiles: [...definition.policy.runtimeProfiles].sort(),
         schemaDelivery: stable(definition.policy.schemaDelivery) as McpSchemaDeliveryPolicy,
-        implementationRef: definition.implementation.ref,
-        protectedImplementationDigest: implementation.moduleDigest,
+        ...resolveBinding(definition),
       };
     });
-  return {
-    schemaVersion: 2,
-    protectedBaseSha: options.protectedBaseSha,
-    comparisonEncoding: 'cl100k_base',
-    tools,
-  };
 }
 
 function setDelta(before: ReadonlySet<string>, after: ReadonlySet<string>): readonly string[] {

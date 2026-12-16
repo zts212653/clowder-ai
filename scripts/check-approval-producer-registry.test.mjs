@@ -38,6 +38,28 @@ describe('F246 approval producer parity checker', () => {
     assert.deepEqual(validateApprovalProducerRegistrySources(valid), []);
   });
 
+  it('counts verified producers only at the registry spread, preserving duplicate and missing diagnostics', () => {
+    const spread = valid.apiCompositionSource.replace('F225: { adapter: f225 },', '...contributions.approvals(),');
+    const check = (apiCompositionSource, reviewedBindingIds) =>
+      validateApprovalProducerRegistrySources({ ...valid, apiCompositionSource, reviewedBindingIds });
+    assert.deepEqual(check(spread, ['F225']), []);
+    assert.ok(check(spread, []).includes('missing API binding: F225'));
+    assert.ok(check(spread, ['F225', 'F128']).includes('duplicate API binding: F128'));
+    assert.ok(check(spread, ['F225', 'F999']).includes('extra API binding: F999'));
+    assert.ok(
+      check(spread.replace('...contributions', '// ...contributions'), ['F225']).includes('missing API binding: F225'),
+    );
+    assert.ok(
+      check(
+        spread.replace(
+          '...contributions.approvals(),',
+          '...contributions.approvals(),\n    ...contributions.approvals(),',
+        ),
+        ['F225'],
+      ).includes('duplicate API binding: F225'),
+    );
+  });
+
   it('keeps scanning bindings after an adapter-owned callback closes', () => {
     const violations = validateApprovalProducerRegistrySources({
       ...valid,

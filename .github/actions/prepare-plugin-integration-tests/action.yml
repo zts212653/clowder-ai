@@ -1,0 +1,15 @@
+name: Prepare paired plugin tests
+description: Compile only the integration test inputs from the reviewed plugin revision after the Host build.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: zts212653/clowder-ai-plugins
+        ref: 759d445b9407e3b8514904568c565dbaf0ff8450
+        path: .tmp/paired
+        persist-credentials: false
+        sparse-checkout: packages/memory-plugin/integration
+        sparse-checkout-cone-mode: false
+    - shell: bash
+      run: node scripts/prepare-plugin-integration-tests.mjs .tmp/paired/packages/memory-plugin/integration

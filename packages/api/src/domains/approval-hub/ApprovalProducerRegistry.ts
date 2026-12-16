@@ -73,7 +73,9 @@ export class ApprovalProducerRegistry {
 
   get(id: ApprovalProducerId): ApprovalProducerRuntimeBinding {
     const binding = this.bindings[id];
-    if (!binding) throw new Error(`Approval producer ${id} is not registered`);
+    if (!binding || binding.available?.() === false) {
+      throw Object.assign(new Error(`Approval producer ${id} is not registered`), { statusCode: 404 });
+    }
     return binding;
   }
 

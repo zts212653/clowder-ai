@@ -374,11 +374,13 @@ jobs:
           name: public-test-plan-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/public-test/plan.json
           if-no-files-found: error
+      - uses: ./.github/actions/prepare-plugin-integration-tests
+        if: steps.contract.outputs.mode == 'sharded'
       - name: Archive exact public-test build outputs
         if: steps.contract.outputs.mode == 'sharded'
         run: |
           mkdir -p "$RUNNER_TEMP/public-test-build"
-          tar -cf "$RUNNER_TEMP/public-test-build/build-dist.tar" packages/shared/dist packages/agent-contract/dist packages/mcp-server/dist packages/api/dist
+          tar -cf "$RUNNER_TEMP/public-test-build/build-dist.tar" packages/shared/dist packages/agent-contract/dist packages/mcp-server/dist packages/api/dist packages/api/.tmp/integration-tests packages/mcp-server/.tmp/integration-tests
       - name: Upload exact public-test build outputs
         id: build_artifact
         if: steps.contract.outputs.mode == 'sharded'
@@ -601,8 +603,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @cat-cafe/api build
+      - uses: ./.github/actions/prepare-plugin-integration-tests
       - name: Run complete serial public-test suite until the exact shard contract lands
-        run: pnpm --filter @cat-cafe/api run test:public
+        run: pnpm --filter @cat-cafe/api run test:public:prepared
         env:
           GIT_AUTHOR_NAME: CI Runner
           GIT_AUTHOR_EMAIL: ci@clowder-ai.dev
