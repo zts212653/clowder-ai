@@ -7,7 +7,7 @@
  */
 
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { resolveCliCommandOrBare } from './cli-resolve.js';
 import { resolveDshDesktopLaunch } from './dsh-desktop-launch.js';
@@ -15,7 +15,8 @@ import { resolveDshDesktopLaunch } from './dsh-desktop-launch.js';
 /**
  * Cache for resolved shim scripts to avoid repeated filesystem lookups.
  */
-const resolvedShimCache = new Map<string, string | null>();
+type ShimTarget = { path: string; args: string[] };
+const resolvedShimCache = new Map<string, ShimTarget | null>();
 
 function buildShimCacheKey(command: string): string {
   if (/[/\\]/.test(command)) return `path:${command}`;
@@ -31,6 +32,40 @@ function buildShimCacheKey(command: string): string {
  * Cache for system Node.js path lookup (null = not found).
  */
 let cachedSystemNodePath: string | undefined | null;
+
+const WINDOWS_PATH_EXTENSIONS = (): string[] =>
+  (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+
+function windowsPathEntries(): string[] {
+  return (process.env.PATH ?? '')
+    .split(';')
+    .map((entry) => entry.trim().replace(/^"+|"+$/g, ''))
+    .filter((entry) => entry.length > 0);
+}
+
+/**
+ * Case-insensitive PATH lookup without spawning a `where.exe` child. Windows cold-start and
+ * detect paths call this synchronously; a child process here would block the API event loop.
+ */
+function resolveOnWindowsPath(command: string, extensions = WINDOWS_PATH_EXTENSIONS()): string | null {
+  const entries = windowsPathEntries();
+  const hasExtension = /\.\w+$/.test(command);
+  for (const directory of entries) {
+    if (hasExtension) {
+      const candidate = join(directory, command);
+      if (existsSync(candidate)) return candidate;
+      continue;
+    }
+    for (const extension of extensions) {
+      const candidate = join(directory, `${command}${extension}`);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
 
 /**
  * Find the system Node.js executable (cross-platform).
@@ -51,6 +86,15 @@ let cachedSystemNodePath: string | undefined | null;
  */
 export function findSystemNode(): string | null {
   if (cachedSystemNodePath !== undefined) return cachedSystemNodePath ?? null;
+  // Windows: read PATH directly. `where.exe` is a child process and this helper runs on
+  // synchronous launch/detect paths, so spawning it would starve the API event loop.
+  if (process.platform === 'win32') {
+    const onPath = resolveOnWindowsPath('node.exe', ['.exe']);
+    if (onPath) {
+      cachedSystemNodePath = onPath;
+      return onPath;
+    }
+  }
   // Try both Windows and Unix commands. Each command uses an explicit shell
   // to avoid Node.js selecting cmd.exe when process.platform is patched to
   // 'win32' in tests — on macOS/Linux cmd.exe doesn't exist (ENOENT).
@@ -131,59 +175,103 @@ export function extractBareName(command: string): string {
 }
 
 /**
- * Try to extract an entry script from a .cmd shim file by parsing its content.
+ * Extract the static target of a Windows command shim without invoking the wrapper.
  * Handles both relative (%~dp0, %dp0, %dp0%) and absolute (%APPDATA%, etc.) paths.
  * Prefers .js matches, falls back to extensionless entrypoints, then native .exe entrypoints.
  */
-export function parseShimFile(cmdPath: string): string | null {
+export function parseShimTarget(cmdPath: string): ShimTarget | null {
   if (!existsSync(cmdPath)) return null;
   const shimContent = readFileSync(cmdPath, 'utf-8');
   const shimDir = dirname(cmdPath);
-
-  const candidates: string[] = [];
-
-  // Relative paths: %~dp0\..., %dp0\..., %dp0%\...
-  for (const match of shimContent.matchAll(/%~?dp0%?\\([^"\r\n]+)/gi)) {
-    const raw = match[1].replace(/\\/g, '/').replace(/\s+%\*.*$/, '');
-    candidates.push(join(shimDir, raw));
+  if (/\.ps1$/i.test(cmdPath)) {
+    // npm emits a literal invocation relative to $basedir. Never evaluate arbitrary PowerShell.
+    const entry = shimContent.match(
+      /^\s*&\s+(?:"(?:\$basedir[\\/])?node(?:\$exe|\.exe)?"\s+)?"\$basedir[\\/](node_modules[\\/][^"$\r\n]+\.(?:[cm]?js|exe))"\s+\$args\s*$/im,
+    )?.[1];
+    if (!entry || entry.split(/[\\/]/).includes('..')) return null;
+    const target = join(shimDir, entry);
+    return existsSync(target) ? { path: target, args: [] } : null;
   }
 
-  // Absolute paths via environment variables (#284): %APPDATA%\..., %LOCALAPPDATA%\..., etc.
-  for (const match of shimContent.matchAll(/%([A-Z_][A-Z0-9_]*)%\\([^"\r\n]+)/gi)) {
-    if (/^~?dp0$/i.test(match[1])) continue;
-    const envValue = process.env[match[1]];
-    if (!envValue) continue;
-    const raw = match[2].replace(/\\/g, '/').replace(/\s+%\*.*$/, '');
-    candidates.push(join(envValue, raw));
+  const candidates: ShimTarget[] = [];
+  // Resolve local literal path aliases in order. Do not select a SET target
+  // that never reaches the launch line, or run the wrapper to discover it.
+  const paths = new Map<string, string>();
+  const lines = shimContent.split(/\r?\n/).filter((line) => !/^\s*@?(?:rem\b|::|echo\b)/i.test(line));
+  let workingDir = '';
+  for (const line of lines) {
+    let expanded = line.replace(/%([a-z_]\w*)%/gi, (token, key: string) => paths.get(key.toUpperCase()) ?? token);
+    const assignment = expanded.match(/^\s*@?set\s+"?(\w+)=([^"]*)"?\s*$/i);
+    if (assignment) {
+      const key = assignment[1].toUpperCase();
+      const value = assignment[2].trim();
+      if (/^(?:%~dp0|%dp0%?)?[\w .@\\/-]*$/i.test(value)) paths.set(key, value);
+      else paths.delete(key);
+      continue;
+    }
+    const cd = expanded.match(/^\s*@?(?:cd(?:\s+\/d)?|pushd)\s+"?((?:%~dp0|%dp0%?)[\w .@\\/-]*)"?\s*(?:&&\s*(.+))?$/i);
+    if (cd) {
+      workingDir = join(
+        shimDir,
+        cd[1]
+          .trim()
+          .replace(/^%~?dp0%?/i, '')
+          .replace(/\\/g, '/'),
+      );
+      if (!cd[2]) continue;
+      expanded = cd[2];
+    }
+
+    // Keep the literal argv between this entry and %*. Never evaluate batch expressions.
+    if (!/\s%\*\s*$/.test(expanded)) continue;
+    const invocation = expanded.trim().replace(/^@/, '');
+    const words = (invocation.match(/(?:[^"\s]|"[^"]*")+/g) ?? []).slice(0, -1).map((word) => word.replaceAll('"', ''));
+    const targets = words.map((word) => {
+      const local = word.match(/^(?:%~dp0[\\/]?|%dp0%?[\\/])(.+)$/i);
+      if (local) return join(shimDir, local[1].replace(/\\/g, '/'));
+      const env = word.match(/^%([A-Z_]\w*)%\\(.+)$/i);
+      const root = env && process.env[env[1]];
+      if (env && root && win32.isAbsolute(root)) return join(root, env[2].replace(/\\/g, '/'));
+      if (/^[A-Z]:[\\/]/i.test(word)) return word;
+      if (workingDir && /^[\w .@\\/-]+\.[cm]?js$/i.test(word)) return join(workingDir, word.replace(/\\/g, '/'));
+      return null;
+    });
+    for (const [i, path] of targets.entries()) {
+      if (!path) continue;
+      const args = words.slice(i + 1).map((word, j) => targets[i + 1 + j] ?? word);
+      if (args.some((arg) => /[%!^|&<>]/.test(arg))) continue;
+      candidates.push({ path, args });
+    }
   }
 
-  // Absolute quoted paths, e.g. "\"C:\...\node.exe\" \"C:\...\cli.cjs\" %*".
-  // Some installers and generated shims pin both the runtime and entry script
-  // by full path instead of using %~dp0, so resolve those literals directly.
-  for (const match of shimContent.matchAll(/"([A-Za-z]:[\\/][^"\r\n]+)"/g)) {
-    candidates.push(match[1]);
+  for (const target of candidates) {
+    if (/\.(?:c|m)?js$/i.test(target.path) && existsSync(target.path)) return target;
   }
 
-  for (const scriptPath of candidates) {
-    if (/\.(?:c|m)?js$/i.test(scriptPath) && existsSync(scriptPath)) return scriptPath;
-  }
-
-  for (const scriptPath of candidates) {
-    const tail = scriptPath.split(/[/\\]/).pop() ?? '';
-    if (!/\.\w+$/i.test(tail) && !/^node(\.exe)?$/i.test(tail) && existsSync(scriptPath)) {
-      return scriptPath;
+  for (const target of candidates) {
+    const tail = target.path.split(/[/\\]/).pop() ?? '';
+    if (
+      !/\.\w+$/i.test(tail) &&
+      !/^node(\.exe)?$/i.test(tail) &&
+      statSync(target.path, { throwIfNoEntry: false })?.isFile()
+    ) {
+      return target;
     }
   }
 
   // Third pass: native .exe entrypoints (e.g. claude.exe in Claude Code 2.1+)
-  for (const scriptPath of candidates) {
-    const tail = scriptPath.split(/[/\\]/).pop() ?? '';
-    if (/\.exe$/i.test(tail) && !/^node(\.exe)?$/i.test(tail) && existsSync(scriptPath)) {
-      return scriptPath;
+  for (const target of candidates) {
+    const tail = target.path.split(/[/\\]/).pop() ?? '';
+    if (/\.exe$/i.test(tail) && !/^node(\.exe)?$/i.test(tail) && existsSync(target.path)) {
+      return target;
     }
   }
 
   return null;
+}
+
+export function parseShimFile(cmdPath: string): string | null {
+  return parseShimTarget(cmdPath)?.path ?? null;
 }
 
 /**
@@ -201,21 +289,21 @@ export function parseShimFile(cmdPath: string): string | null {
  * Important: when a full path is provided, we do NOT fall back to bare-name
  * `where` lookup — this avoids silently resolving to a different CLI version.
  */
-export function resolveCmdShimScript(command: string): string | null {
+function resolveCmdShim(command: string): ShimTarget | null {
   const cacheKey = buildShimCacheKey(command);
   const cached = resolvedShimCache.get(cacheKey);
   if (cached !== undefined) {
     if (cached === null) return null;
-    if (existsSync(cached)) return cached;
+    if (existsSync(cached.path)) return cached;
     resolvedShimCache.delete(cacheKey);
   }
 
   const bareName = extractBareName(command);
   const isFullPath = /[/\\]/.test(command);
 
-  // Strategy 1a: command is already a full .cmd path — parse it directly
-  if (isFullPath && /\.cmd$/i.test(command)) {
-    const result = parseShimFile(command);
+  // Strategy 1a: command is already a full batch path — parse it directly
+  if (isFullPath && /\.(cmd|bat)$/i.test(command)) {
+    const result = parseShimTarget(command);
     if (result) {
       resolvedShimCache.set(cacheKey, result);
       return result;
@@ -224,7 +312,18 @@ export function resolveCmdShimScript(command: string): string | null {
     // to avoid resolving to a different CLI version on PATH.
   }
 
-  // Strategy 1b: bare command name — locate via `where`
+  // Strategy 1b: bare command name — on Windows read PATH directly to avoid `where.exe`.
+  if (!isFullPath && process.platform === 'win32') {
+    const onPath = resolveOnWindowsPath(command);
+    if (onPath && /\.(cmd|bat|ps1)$/i.test(onPath)) {
+      const result = parseShimTarget(onPath);
+      if (result) {
+        resolvedShimCache.set(cacheKey, result);
+        return result;
+      }
+    }
+  }
+  // Strategy 1c: bare command name — locate via `where` (Unix and compatibility paths)
   if (!isFullPath) {
     try {
       const whereOutput = execSync(`where "${command}.cmd"`, {
@@ -232,7 +331,7 @@ export function resolveCmdShimScript(command: string): string | null {
         timeout: 5000,
       }).trim();
       for (const cmdPath of whereOutput.split(/\r?\n/)) {
-        const result = parseShimFile(cmdPath.trim());
+        const result = parseShimTarget(cmdPath.trim());
         if (result) {
           resolvedShimCache.set(cacheKey, result);
           return result;
@@ -251,8 +350,9 @@ export function resolveCmdShimScript(command: string): string | null {
     for (const relPath of knownPaths) {
       const candidate = join(appData, 'npm', 'node_modules', relPath);
       if (existsSync(candidate)) {
-        resolvedShimCache.set(cacheKey, candidate);
-        return candidate;
+        const result = { path: candidate, args: [] };
+        resolvedShimCache.set(cacheKey, result);
+        return result;
       }
     }
   }
@@ -261,17 +361,21 @@ export function resolveCmdShimScript(command: string): string | null {
   return null;
 }
 
+export function resolveCmdShimScript(command: string): string | null {
+  return resolveCmdShim(command)?.path ?? null;
+}
+
 export function resolveWindowsShimSpawn(
   command: string,
   args: readonly string[],
   shimScriptOverride?: string,
 ): WindowsShimSpawn | null {
-  const shimScript = shimScriptOverride ?? resolveCmdShimScript(command);
-  if (!shimScript) return null;
-  if (/\.exe$/i.test(shimScript)) {
+  const target = shimScriptOverride ? { path: shimScriptOverride, args: [] } : resolveCmdShim(command);
+  if (!target) return null;
+  if (/\.exe$/i.test(target.path)) {
     return {
-      command: shimScript,
-      args: [...args],
+      command: target.path,
+      args: [...target.args, ...args],
     };
   }
   // External CLI shim scripts belong to the user's system, not to us.
@@ -281,7 +385,7 @@ export function resolveWindowsShimSpawn(
   if (!systemNode) return null; // Fall through to shell mode
   return {
     command: systemNode,
-    args: [shimScript, ...args],
+    args: [target.path, ...target.args, ...args],
   };
 }
 
@@ -441,6 +545,17 @@ export function findGitBashPath(): string | undefined {
   if (existsSync(standardPath)) {
     cachedGitBashPath = standardPath;
     return standardPath;
+  }
+
+  // Windows: resolve `bash.exe` from PATH without spawning `where.exe` on the launch path.
+  for (const directory of windowsPathEntries()) {
+    for (const name of ['bash.exe', 'bash']) {
+      const candidate = join(directory, name);
+      if (!isWindowsSystemBash(candidate) && existsSync(candidate)) {
+        cachedGitBashPath = candidate;
+        return candidate;
+      }
+    }
   }
 
   try {

@@ -385,6 +385,90 @@ test('parseShimFile extracts script path from %dp0 shim', () => {
   }
 });
 
+test('parseShimFile keeps a batch launcher’s literal script argument ahead of the runtime executable', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'cli-launch-script-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const file = join(bin, 'launch.cmd');
+  const script = join(bin, 'run.mjs');
+  writeFileSync(script, '');
+  writeFileSync(join(bin, 'runtime.exe'), '');
+  writeFileSync(file, '@echo off\r\nset "APP=run.mjs"\r\n"%~dp0runtime.exe" "%~dp0%app%" %*\r\n');
+  assert.equal(parseShimFile(file), script);
+  mkdirSync(join(bin, 'app'));
+  writeFileSync(file, 'set ROOT=%~dp0app\r\n"%~dp0runtime.exe" %*\r\n');
+  assert.equal(parseShimFile(file), join(bin, 'runtime.exe'));
+});
+
+test('batch resolution follows forwarded arguments instead of a helper referenced by setup or a file check', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cli forward-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'bin'));
+  const cli = join(root, 'bin', 'client.exe');
+  writeFileSync(cli, '');
+  writeFileSync(join(root, 'helper.exe'), '');
+  writeFileSync(join(root, 'prepare.js'), '');
+  writeFileSync(join(root, 'client'), '#!/bin/sh\n');
+  for (const extension of ['bat', 'cmd']) {
+    const shim = join(root, `client.${extension}`);
+    const steps = [
+      '@echo off',
+      'rem "%~dp0helper.exe" %*',
+      'if exist "%~dp0helper.exe" goto ready',
+      ...(extension === 'cmd' ? ['node "%~dp0prepare.js"'] : []),
+      ':ready',
+      'set "BASE=%~dp0bin"',
+      'set "TARGET=%BASE%\\client.exe"',
+    ];
+    writeFileSync(shim, [...steps, '"%TARGET%" %*'].join('\r\n'));
+    assert.equal(parseShimFile(shim), cli);
+    writeFileSync(shim, [...steps, 'call "%~dp0missing.exe" %*'].join('\r\n'));
+    assert.equal(parseShimFile(shim), null);
+  }
+});
+
+test('Windows launchers keep the actual script after a local root variable or a change of directory', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'cli local root-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const file = join(bin, 'launch.cmd');
+  const script = join(bin, 'app', 'start.cjs');
+  mkdirSync(join(bin, 'app'));
+  writeFileSync(script, '');
+  writeFileSync(join(bin, 'runtime.exe'), '');
+  for (const invocation of [
+    'set "BIN=%~dp0"\r\n"%~dp0runtime.exe" "%bin%app\\start.cjs" %*',
+    'set "BASE=%~dp0app"\r\nset "MAIN=%BASE%\\start.cjs"\r\n"%~dp0runtime.exe" "%MAIN%" %*',
+    'cd /d "%~dp0"\r\n"%~dp0runtime.exe" ".\\app\\start.cjs" %*',
+    '@pushd "%~dp0" && node app\\start.cjs %*',
+    '@cd /d "%~dp0app" && node ".\\start.cjs" %*',
+    'set "APP=app\\start.cjs"\r\n"%~dp0runtime.exe" "%~dp0%APP%" %*',
+  ]) {
+    writeFileSync(file, invocation);
+    assert.equal(parseShimFile(file), script);
+  }
+});
+
+test('Windows shims keep fixed arguments before the caller arguments for scripts and executables', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'cli launch flags-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const entry = join(bin, 'client.mjs');
+  writeFileSync(entry, '');
+  const native = join(bin, 'client.exe');
+  writeFileSync(native, '');
+  const flags = '--launcher-mode "two words" --profile=local %*';
+  const args = ['--launcher-mode', 'two words', '--profile=local', 'models', '-v'];
+  for (const [name, command] of [
+    ['direct.cmd', '@node "%~dp0client.mjs"'],
+    ['relative.bat', '@pushd "%~dp0" && node client.mjs'],
+    ['native.bat', '@set "PROGRAM=%~dp0client.exe"\r\n"%PROGRAM%"'],
+  ]) {
+    const shim = join(bin, name);
+    writeFileSync(shim, `${command} ${flags}`);
+    const expected = name === 'native.bat' ? args : [entry, ...args];
+    assert.deepEqual(resolveWindowsShimSpawn(shim, ['models', '-v'])?.args, expected, name);
+    assert.deepEqual(resolveWindowsShimSpawn(shim, ['--version'])?.args, [...expected.slice(0, -2), '--version'], name);
+  }
+});
+
 test('parseShimFile extracts script path from %~dp0 shim', () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'cli-spawn-win-parse-tilde-'));
   mkdirSync(join(tempRoot, 'node_modules', 'pkg'), { recursive: true });

@@ -284,14 +284,25 @@ export function jobOwnerScript(input: {
     `$OwnerRecordPath = ${psLiteral(input.ownerRecordPath)}`,
     `$ControllerPid = ${input.controllerPid ?? 0}`,
   ].join('\n');
-  return `${POWERSHELL_PREAMBLE}Write-Output 'JOB_STAGE interop'
+  return `${POWERSHELL_PREAMBLE}$ProgressPreference = 'SilentlyContinue'
+Write-Output 'JOB_STAGE interop'
 ${interopFailureWrapper(JOB_INTEROP)}
 ${parameters}
 ${String.raw`
 # Only adopt the exact process this deployment started: exact pid, and the script file name (the
 # recorded CommandLine keeps whatever path form the process was launched with).
 Write-Output 'JOB_STAGE target_identity'
-$targetRow = Get-CimInstance Win32_Process -Filter "ProcessId = $TargetProcessId" -ErrorAction Stop
+# Query both identities once. Under concurrent cold starts a second full CIM request can exhaust
+# the helper's deadline even after its first request has found the right host.
+$filter = "ProcessId = $TargetProcessId"
+if ($ControllerPid -ne 0) { $filter += " OR ProcessId = $ControllerPid" }
+$rows = Get-CimInstance Win32_Process -Filter $filter -Property ProcessId,ParentProcessId,CommandLine,CreationDate -ErrorAction Stop
+$targetRow = $null
+$controllerRow = $null
+foreach ($row in $rows) {
+  if ($row.ProcessId -eq $TargetProcessId) { $targetRow = $row }
+  if ($row.ProcessId -eq $ControllerPid) { $controllerRow = $row }
+}
 if (!$targetRow -or !$targetRow.CommandLine.Contains($ExpectedScript)) { Write-Output 'JOB_FAILED_NOT_OUR_PROCESS'; exit 4 }
 
 # A provider host's job outlives nothing but the host, so its record also names the API that can
@@ -300,7 +311,6 @@ $controller = $null
 if ($ControllerPid -ne 0) {
   if ($targetRow.ParentProcessId -ne $ControllerPid) { Write-Output 'JOB_FAILED_CONTROLLER_NOT_PARENT'; exit 11 }
   Write-Output 'JOB_STAGE controller_identity'
-  $controllerRow = Get-CimInstance Win32_Process -Filter "ProcessId = $ControllerPid" -ErrorAction Stop
   if (!$controllerRow -or !$controllerRow.CreationDate) { Write-Output 'JOB_FAILED_CONTROLLER_IDENTITY'; exit 11 }
   $controller = [ordered]@{
     pid       = $ControllerPid
