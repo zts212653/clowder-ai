@@ -23,10 +23,18 @@ function resolveThreadTtlSeconds(): number | undefined {
   return Math.trunc(parsed);
 }
 
-export function createThreadStore(redis?: RedisClient): IThreadStore {
+export interface CreateThreadStoreOptions {
+  onRecoveryWrite?: () => void;
+}
+
+export function createThreadStore(redis?: RedisClient, options?: CreateThreadStoreOptions): IThreadStore {
   if (redis) {
     const ttlSeconds = resolveThreadTtlSeconds();
-    return new RedisThreadStore(redis, ttlSeconds !== undefined ? { ttlSeconds } : undefined);
+    const redisOptions = {
+      ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
+      ...(options?.onRecoveryWrite ? { onRecoveryWrite: options.onRecoveryWrite } : {}),
+    };
+    return new RedisThreadStore(redis, Object.keys(redisOptions).length > 0 ? redisOptions : undefined);
   }
-  return new ThreadStore();
+  return new ThreadStore(options?.onRecoveryWrite ? { onRecoveryWrite: options.onRecoveryWrite } : undefined);
 }

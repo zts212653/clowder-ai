@@ -1027,6 +1027,8 @@ export interface IThreadStore {
   updateThreadKind(threadId: string, kind: ThreadKind | null): void | Promise<void>;
   /** Repair sparse/missing per-user thread indexes from authoritative thread detail hashes. */
   repairIndex?(userId?: string): Promise<{ repairedUsers: number; repairedMembers: number }>;
+  /** Subscribe to read-path recovery writes (e.g. lazy default creation, legacy thread resurrection, index repair). */
+  onRecoveryWrite?(listener: () => void): () => void;
 }
 
 const MAX_THREADS = 100;
@@ -1047,9 +1049,22 @@ export class ThreadStore implements IThreadStore {
   /** F192 cloud P1: extra user→threadId index for system threads surfaced via indexForUser */
   private userThreadIndex: Map<string, Set<string>> = new Map();
   private readonly maxThreads: number;
+  private readonly recoveryWriteListeners = new Set<() => void>();
 
-  constructor(options?: { maxThreads?: number }) {
+  constructor(options?: { maxThreads?: number; onRecoveryWrite?: () => void }) {
     this.maxThreads = options?.maxThreads ?? MAX_THREADS;
+    if (options?.onRecoveryWrite) this.recoveryWriteListeners.add(options.onRecoveryWrite);
+  }
+
+  onRecoveryWrite(listener: () => void): () => void {
+    this.recoveryWriteListeners.add(listener);
+    return () => {
+      this.recoveryWriteListeners.delete(listener);
+    };
+  }
+
+  private notifyRecoveryWrite(): void {
+    for (const listener of this.recoveryWriteListeners) listener();
   }
 
   /** F032 Phase C: Generate activity key */
@@ -1202,7 +1217,12 @@ export class ThreadStore implements IThreadStore {
         lastActiveAt: Date.now(),
         createdAt: Date.now(),
       };
-      this.threads.set(DEFAULT_THREAD_ID, defaultThread);
+      this.notifyRecoveryWrite();
+      try {
+        this.threads.set(DEFAULT_THREAD_ID, defaultThread);
+      } finally {
+        this.notifyRecoveryWrite();
+      }
     }
 
     return this.threads.get(threadId) ?? null;

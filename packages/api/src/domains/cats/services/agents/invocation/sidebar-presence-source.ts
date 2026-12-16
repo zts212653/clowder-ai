@@ -25,6 +25,11 @@ export interface SidebarPresenceValue {
   readonly activeSince?: number;
 }
 
+export interface SidebarPresenceReadResult {
+  readonly presence: Map<string, SidebarPresenceValue>;
+  readonly degraded: boolean;
+}
+
 /** 一次请求的 owner-truth 物化视图（domain 侧 `ActiveExecutionSnapshot` 的结构性契约）。 */
 export interface SidebarActiveExecutionSnapshot {
   readonly threadIds: readonly string[];
@@ -70,96 +75,106 @@ export function createSidebarPresenceSource<TSnapshot extends SidebarActiveExecu
   deps: SidebarPresenceSourceDeps<TSnapshot>,
 ): {
   getPresence(threadIds: readonly string[], userId: string): Promise<Map<string, SidebarPresenceValue>>;
+  getPresenceWithStatus(threadIds: readonly string[], userId: string): Promise<SidebarPresenceReadResult>;
 } {
+  const computePresence = async (threadIds: readonly string[], userId: string): Promise<SidebarPresenceReadResult> => {
+    const presence = new Map<string, SidebarPresenceValue>();
+    if (threadIds.length === 0) return { presence, degraded: false };
+
+    let degraded = false;
+    const requested = new Set(threadIds);
+    // 每请求一次：候选发现 + owner truth 都在这一次读里。
+    // 整体失败 = 对"谁在跑"零知识。fail-closed：全部标 idle，调用方进不了终态投影，
+    // 绝不可能把 working 谎报成 done/error。
+    const discovery = await deps.buildSnapshot(userId).catch(() => null);
+    if (!discovery) {
+      for (const threadId of threadIds) presence.set(threadId, { status: 'idle' });
+      return { presence, degraded: true };
+    }
+    if (!discovery.complete) degraded = true;
+    const candidates = discovery.threadIds.filter((threadId) => requested.has(threadId));
+
+    /**
+     * R3 P1-3 fail-closed：知识不完整时，"不在 union 里"**不等于**"没在跑"。
+     * 显式把其余行标成 idle，调用方就进不了 InvocationRecord 终态投影。
+     * 宁可少显示，绝不谎报终态。
+     */
+    const sealed = new Set<string>();
+    const sealAll = (complete: boolean) => {
+      if (complete) return;
+      for (const threadId of threadIds) {
+        if (!presence.has(threadId) && !sealed.has(threadId)) presence.set(threadId, { status: 'idle' });
+      }
+    };
+
+    if (candidates.length === 0 && !discovery.complete) {
+      sealAll(false);
+      return { presence, degraded: true };
+    }
+
+    const classified = await Promise.all(
+      candidates.map(async (threadId) => {
+        try {
+          return { threadId, working: await deps.resolveWorkingPresence(threadId, userId, discovery) };
+        } catch {
+          // 定性抛错 = 对**这个已被提名的候选** 零知识。它恰恰是最可能真在跑的行，
+          // 放它去走终态投影就是 false terminal。按同一条铁律封成 idle。
+          return { threadId, working: { catIds: [] as readonly string[], complete: false } };
+        }
+      }),
+    );
+
+    for (const { threadId, working } of classified) {
+      if (!working.complete) degraded = true;
+      if (working.catIds.length > 0) {
+        presence.set(threadId, {
+          status: 'working',
+          cats: [...new Set(working.catIds)],
+          ...('finalizingCats' in working && working.finalizingCats?.length
+            ? { finalizingCats: working.finalizingCats }
+            : {}),
+          ...(working.activeSince !== undefined ? { activeSince: working.activeSince } : {}),
+        });
+        continue;
+      }
+      // 定性不完整且没拿到任何 cat：不知道它在不在跑 → 封成 idle，不交给终态投影。
+      if (!working.complete) {
+        presence.set(threadId, { status: 'idle' });
+        sealed.add(threadId);
+      }
+    }
+    sealAll(discovery.complete);
+    if (!discovery.complete) return { presence, degraded: true };
+
+    const terminalNeeded = threadIds.filter((threadId) => !presence.has(threadId));
+    let terminal = new Map<string, SidebarTerminalExecution>();
+    if (terminalNeeded.length > 0) {
+      try {
+        terminal = await deps.listLatestTerminalExecutions(terminalNeeded, userId);
+      } catch {
+        // Unknown terminal evidence is idle.  It must never fall back to conversation activity.
+        degraded = true;
+      }
+    }
+
+    for (const threadId of terminalNeeded) {
+      const execution = terminal.get(threadId);
+      if (execution?.status === 'succeeded' && (execution.successfulCatIds?.length ?? 0) > 0) {
+        presence.set(threadId, {
+          status: 'done',
+          cats: [...new Set(execution.successfulCatIds)],
+        });
+      } else if (execution?.status === 'failed') {
+        presence.set(threadId, { status: 'error' });
+      }
+    }
+    return { presence, degraded };
+  };
+
   return {
     async getPresence(threadIds, userId) {
-      const presence = new Map<string, SidebarPresenceValue>();
-      if (threadIds.length === 0) return presence;
-
-      const requested = new Set(threadIds);
-      // 每请求一次：候选发现 + owner truth 都在这一次读里。
-      // 整体失败 = 对"谁在跑"零知识。fail-closed：全部标 idle，调用方进不了终态投影，
-      // 绝不可能把 working 谎报成 done/error。
-      const discovery = await deps.buildSnapshot(userId).catch(() => null);
-      if (!discovery) {
-        for (const threadId of threadIds) presence.set(threadId, { status: 'idle' });
-        return presence;
-      }
-      const candidates = discovery.threadIds.filter((threadId) => requested.has(threadId));
-
-      /**
-       * R3 P1-3 fail-closed：知识不完整时，"不在 union 里"**不等于**"没在跑"。
-       * 显式把其余行标成 idle，调用方就进不了 InvocationRecord 终态投影。
-       * 宁可少显示，绝不谎报终态。
-       */
-      const sealed = new Set<string>();
-      const sealAll = (complete: boolean) => {
-        if (complete) return;
-        for (const threadId of threadIds) {
-          if (!presence.has(threadId) && !sealed.has(threadId)) presence.set(threadId, { status: 'idle' });
-        }
-      };
-
-      if (candidates.length === 0 && !discovery.complete) {
-        sealAll(false);
-        return presence;
-      }
-
-      const classified = await Promise.all(
-        candidates.map(async (threadId) => {
-          try {
-            return { threadId, working: await deps.resolveWorkingPresence(threadId, userId, discovery) };
-          } catch {
-            // 定性抛错 = 对**这个已被提名的候选** 零知识。它恰恰是最可能真在跑的行，
-            // 放它去走终态投影就是 false terminal。按同一条铁律封成 idle。
-            return { threadId, working: { catIds: [] as readonly string[], complete: false } };
-          }
-        }),
-      );
-
-      for (const { threadId, working } of classified) {
-        if (working.catIds.length > 0) {
-          presence.set(threadId, {
-            status: 'working',
-            cats: [...new Set(working.catIds)],
-            ...('finalizingCats' in working && working.finalizingCats?.length
-              ? { finalizingCats: working.finalizingCats }
-              : {}),
-            ...(working.activeSince !== undefined ? { activeSince: working.activeSince } : {}),
-          });
-          continue;
-        }
-        // 定性不完整且没拿到任何 cat：不知道它在不在跑 → 封成 idle，不交给终态投影。
-        if (!working.complete) {
-          presence.set(threadId, { status: 'idle' });
-          sealed.add(threadId);
-        }
-      }
-      sealAll(discovery.complete);
-      if (!discovery.complete) return presence;
-
-      const terminalNeeded = threadIds.filter((threadId) => !presence.has(threadId));
-      let terminal = new Map<string, SidebarTerminalExecution>();
-      if (terminalNeeded.length > 0) {
-        try {
-          terminal = await deps.listLatestTerminalExecutions(terminalNeeded, userId);
-        } catch {
-          // Unknown terminal evidence is idle.  It must never fall back to conversation activity.
-        }
-      }
-
-      for (const threadId of terminalNeeded) {
-        const execution = terminal.get(threadId);
-        if (execution?.status === 'succeeded' && (execution.successfulCatIds?.length ?? 0) > 0) {
-          presence.set(threadId, {
-            status: 'done',
-            cats: [...new Set(execution.successfulCatIds)],
-          });
-        } else if (execution?.status === 'failed') {
-          presence.set(threadId, { status: 'error' });
-        }
-      }
-      return presence;
+      return (await computePresence(threadIds, userId)).presence;
     },
+    getPresenceWithStatus: computePresence,
   };
 }
