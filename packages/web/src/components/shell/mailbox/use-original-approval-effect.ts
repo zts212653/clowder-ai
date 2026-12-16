@@ -1,4 +1,3 @@
-import { correctionEffectConfirmed } from './correction-effect';
 import { readScheduleSource, scheduleEffect } from '@/components/rich/read-schedule-approval';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
@@ -7,6 +6,7 @@ import { useApprovalResult } from '@/lib/use-approval-result';
 import { canonicalDomainEffect, type DomainApprovalEffect, domainAttemptEffect } from '@/stores/approval-domain-effect';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import type { ApprovalSession } from './approval-sessions';
+import { correctionEffectConfirmed } from './correction-effect';
 
 export type OriginalApprovalEffect =
   | 'handoff-started'

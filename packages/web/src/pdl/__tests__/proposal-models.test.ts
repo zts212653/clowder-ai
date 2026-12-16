@@ -149,8 +149,7 @@ describe('uncertain proposal approval recovery', () => {
       actions: [{ label: 'Approve', action: 'handoff:approve', payload: { proposalId: id } }],
     };
     const handoffTarget = proposalTarget(block, 'thread-1', 'message-1')!;
-    const response = (status: string) =>
-      ({ proposal: { proposalId: id, status, sealedSessionId: 'sealed' } });
+    const response = (status: string) => ({ proposal: { proposalId: id, status, sealedSessionId: 'sealed' } });
     const item = storeItem({ proposalId: id, sourceFeatureId: feature });
     const source = (resolution: typeof item.resolution) => ({
       kind: 'matched' as const,

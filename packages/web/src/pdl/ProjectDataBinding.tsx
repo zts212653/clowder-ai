@@ -194,17 +194,7 @@ export function ProjectDataBinding({
         return false;
       },
     });
-  }, [
-    rawData,
-    sidebar.data,
-    sidebar.error,
-    ui,
-    changed,
-    voice.state,
-    workbench.state,
-    preview.state,
-    reviews.state,
-  ]);
+  }, [rawData, sidebar.data, sidebar.error, ui, changed, voice.state, workbench.state, preview.state, reviews.state]);
   return (
     <>
       {board.ownerView}

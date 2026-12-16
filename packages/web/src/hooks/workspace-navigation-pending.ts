@@ -36,9 +36,7 @@ function isNavigateEvent(value: unknown): value is NavigateEvent {
   const event = value as Partial<NavigateEvent>;
   return (
     typeof event.path === 'string' &&
-    (event.action === undefined ||
-      event.action === 'open' ||
-      event.action === 'reveal') &&
+    (event.action === undefined || event.action === 'open' || event.action === 'reveal') &&
     (event.threadId === undefined || typeof event.threadId === 'string') &&
     (event.eventId === undefined || typeof event.eventId === 'string')
   );

@@ -4,9 +4,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
 import {
+  type ArtifactReviewView,
   pluginPdlSchema,
   pluginPdlSplit,
-  type ArtifactReviewView,
   type RuntimeInteractionRecord,
   videoProjectDocumentSchema,
   workspaceContentReviewSchema,
@@ -3481,7 +3481,6 @@ describe('unmodified runtime and project chat bindings', () => {
         expect(w.eval('S.route')).toBe(target);
         expect(currentPage()).toBe(page);
 
-
         if (target === 'works') document.querySelector<HTMLElement>('[data-entry="home"]')!.click();
         else await w.eval('A.newConversation()');
         await vi.waitFor(() => {
@@ -5280,29 +5279,40 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it.each(['#memory', '#memoryPlugin', '#plug-memory', 'memory?matter=legacy'])(
-    'does not recreate a retired Memory surface at %s without a plugin',
-    async (address) => {
-      const requested: string[] = [];
-      const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+  it.each([
+    '#memory',
+    '#memoryPlugin',
+    '#plug-memory',
+    'memory?matter=legacy',
+  ])('does not recreate a retired Memory surface at %s without a plugin', async (address) => {
+    const requested: string[] = [];
+    const { dom, w, errors } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
         const get = port.get;
         port.get = async (path, params) => {
           requested.push(path);
           if (path === '/api/plugin-manager/plugins') return { plugins: [] };
           return get(path, params);
         };
-      }, {}, ownerData(), address);
-      try {
-        expect(w.eval("PAGES.memory || PAGES.memoryPlugin || PAGES['plug-memory']")).toBeUndefined();
-        expect(w.document.querySelector('official-memory-workspace, [data-view="cafe.memory"]')).toBeNull();
-        expect(w.document.querySelector('[data-entry="plugin:official.memory/workbench"]')).toBeNull();
-        expect(requested.some(path => /^\/api\/(memory|plugins\/official\.memory)\b/.test(path))).toBe(false);
-        expect(errors).not.toHaveBeenCalled();
-      } finally {
-        dom.window.close();
-      }
-    },
-  );
+      },
+      {},
+      ownerData(),
+      address,
+    );
+    try {
+      expect(w.eval("PAGES.memory || PAGES.memoryPlugin || PAGES['plug-memory']")).toBeUndefined();
+      expect(w.document.querySelector('official-memory-workspace, [data-view="cafe.memory"]')).toBeNull();
+      expect(w.document.querySelector('[data-entry="plugin:official.memory/workbench"]')).toBeNull();
+      expect(requested.some((path) => /^\/api\/(memory|plugins\/official\.memory)\b/.test(path))).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it.each(['enabled', 'disabled', 'uninstalled'])('keeps the official Memory sidebar safe when %s', async (state) => {
     const plugin = {
       pluginId: 'official.memory',
@@ -5313,13 +5323,27 @@ describe('unmodified runtime and project chat bindings', () => {
       source: { kind: 'catalog' },
     };
     const fixture = {
-      id: 'memory', ns: 'memory',
-      inserts: [{ id: 'workbench', anchor: 'nav.cafe', at: 'inside', part: 'kids',
-        node: { title: 'Plugin', icon: 'puzzle', open: { node: 'memory.workspace', page: 'plug-memory', anchor: 'main', as: 'cover' } } }],
+      id: 'memory',
+      ns: 'memory',
+      inserts: [
+        {
+          id: 'workbench',
+          anchor: 'nav.cafe',
+          at: 'inside',
+          part: 'kids',
+          node: {
+            title: 'Plugin',
+            icon: 'puzzle',
+            open: { node: 'memory.workspace', page: 'plug-memory', anchor: 'main', as: 'cover' },
+          },
+        },
+      ],
       views: { 'memory.workspace': { route: 'plug-memory', page: true, blocks: [] } },
     };
     const paired = process.env.TEST_PDL_FRAGMENT;
-    const { index: fragment, subtree } = pluginPdlSplit(pluginPdlSchema.parse(paired ? JSON.parse(readFileSync(paired, 'utf8')) : fixture));
+    const { index: fragment, subtree } = pluginPdlSplit(
+      pluginPdlSchema.parse(paired ? JSON.parse(readFileSync(paired, 'utf8')) : fixture),
+    );
     const owners = ownerData();
     let workbenchLoads = 0;
     let pendingMessageId = '';
@@ -5327,10 +5351,20 @@ describe('unmodified runtime and project chat bindings', () => {
       undefined,
       (data) => {
         pendingMessageId = data.messages[1].id;
-        data.messages[1].extra = { rich: { v: 1, blocks: [{
-          v: 1, id: 'synthetic-block', kind: 'card', title: 'Synthetic proposal',
-          meta: { approval: { producerId: 'F231', canonicalProposalId: 'pending01' } },
-        }] } };
+        data.messages[1].extra = {
+          rich: {
+            v: 1,
+            blocks: [
+              {
+                v: 1,
+                id: 'synthetic-block',
+                kind: 'card',
+                title: 'Synthetic proposal',
+                meta: { approval: { producerId: 'F231', canonicalProposalId: 'pending01' } },
+              },
+            ],
+          },
+        };
       },
       undefined,
       {},
@@ -5344,23 +5378,51 @@ describe('unmodified runtime and project chat bindings', () => {
           }
           if (path === '/api/plugin-manager/pdl/' + plugin.pluginId) return subtree;
           if (path === '/api/plugins/official.memory/kv') return { entries: [] };
-          if (path === '/api/plugins/official.memory/profile') return { readStatus: 'ready', entries: [{
-            layer: 'primer', content: 'before', revision: 'revision-1', proposals: [{
-              status: 'pending', proposalId: 'pending01', expectedRevision: 'revision-1', suggestedContent: 'after',
-              rationale: 'Fixture', sourceCatId: 'clerk', approvalState: 'anchored',
-              approvalCardRef: { threadId: 'pdl-test', messageId: pendingMessageId },
-            }],
-          }] };
-          if (path === '/api/approval-hub/pending') return {
-            identity: { ownerUserId: 'sample' },
-            items: [{
-              sourceFeatureId: 'F231', proposalId: 'pending01', ownerUserId: 'sample',
-              summary: 'Synthetic proposal', inlineApprovable: false, resolution: 'open',
-              requesterCatId: 'clerk', detail: { targetLayer: 'primer', rationale: 'Fixture' },
-              materialization: { state: 'not_started' }, decisionMode: 'binary',
-              navigation: { state: 'anchored', approvalCardRef: { threadId: 'pdl-test', messageId: pendingMessageId } },
-            }],
-          };
+          if (path === '/api/plugins/official.memory/profile')
+            return {
+              readStatus: 'ready',
+              entries: [
+                {
+                  layer: 'primer',
+                  content: 'before',
+                  revision: 'revision-1',
+                  proposals: [
+                    {
+                      status: 'pending',
+                      proposalId: 'pending01',
+                      expectedRevision: 'revision-1',
+                      suggestedContent: 'after',
+                      rationale: 'Fixture',
+                      sourceCatId: 'clerk',
+                      approvalState: 'anchored',
+                      approvalCardRef: { threadId: 'pdl-test', messageId: pendingMessageId },
+                    },
+                  ],
+                },
+              ],
+            };
+          if (path === '/api/approval-hub/pending')
+            return {
+              identity: { ownerUserId: 'sample' },
+              items: [
+                {
+                  sourceFeatureId: 'F231',
+                  proposalId: 'pending01',
+                  ownerUserId: 'sample',
+                  summary: 'Synthetic proposal',
+                  inlineApprovable: false,
+                  resolution: 'open',
+                  requesterCatId: 'clerk',
+                  detail: { targetLayer: 'primer', rationale: 'Fixture' },
+                  materialization: { state: 'not_started' },
+                  decisionMode: 'binary',
+                  navigation: {
+                    state: 'anchored',
+                    approvalCardRef: { threadId: 'pdl-test', messageId: pendingMessageId },
+                  },
+                },
+              ],
+            };
           return original(path, params);
         };
       },
@@ -5375,12 +5437,14 @@ describe('unmodified runtime and project chat bindings', () => {
       if (paired) {
         const receipts = w.document.querySelectorAll('official-memory-receipt');
         expect(receipts.length).toBe(state === 'enabled' ? 1 : 0);
-        if(state === 'enabled') {
+        if (state === 'enabled') {
           expect(receipts[0].dataset.proposal).toBe('pending01');
           expect(receipts[0].dataset.thread).toBe('pdl-test');
         }
       }
-      expect(w.document.querySelectorAll('[data-entry="plugin:official.memory/workbench"]').length).toBe(state === 'enabled' ? 1 : 0);
+      expect(w.document.querySelectorAll('[data-entry="plugin:official.memory/workbench"]').length).toBe(
+        state === 'enabled' ? 1 : 0,
+      );
       const pluginEntry = w.document.querySelector(
         '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
       );
@@ -5397,7 +5461,8 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.location.hash).toBe('#plug-memory');
       expect(w.document.querySelector('[data-view="cafe.memory"]')).toBeNull();
-      if (paired) expect(w.document.querySelector('official-memory-workspace')?.shadowRoot?.querySelector('form')).toBeTruthy();
+      if (paired)
+        expect(w.document.querySelector('official-memory-workspace')?.shadowRoot?.querySelector('form')).toBeTruthy();
       expect(w.document.querySelector('[data-view="page.ext"]')).toBeNull();
       expect(w.eval("routeSpace('plug-memory')")).toBe('cafe');
       if (paired) expect(w.clowderChat.emit('plugins:commands')).toContain('/remember');
@@ -5408,7 +5473,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval("PAGES['plug-memory']")).toBeUndefined();
       expect(w.clowderChat.emit('plugins:commands')).toEqual([]);
       expect(w.location.hash).not.toBe('#plug-memory');
-      expect(w.eval("PAGES.memory || PAGES.memoryPlugin")).toBeUndefined();
+      expect(w.eval('PAGES.memory || PAGES.memoryPlugin')).toBeUndefined();
       plugin.intent = 'enabled';
       w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
       await w.__settled();
@@ -5419,7 +5484,9 @@ describe('unmodified runtime and project chat bindings', () => {
         expect(receipt?.dataset.mid).toBe(pendingMessageId);
         receipt.querySelector('button').click();
         await w.__settled();
-        expect(w.document.querySelector('official-memory-workspace')?.shadowRoot?.querySelector('[data-decision=approve]')).toBeTruthy();
+        expect(
+          w.document.querySelector('official-memory-workspace')?.shadowRoot?.querySelector('[data-decision=approve]'),
+        ).toBeTruthy();
       }
       expect(errors).not.toHaveBeenCalled();
     } finally {
@@ -8926,15 +8993,7 @@ it('uses Mission Hub suggestion fields through the copied popup shells', async (
     sop: { id: '', value: null, load: '' },
     dialog: null,
   };
-  const { dom, w, action, errors } = await boot(
-    undefined,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    {},
-    { board },
-  );
+  const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, undefined, {}, { board });
   try {
     const suggest = w.document.createElement('form');
     suggest.id = 'suggest-form';

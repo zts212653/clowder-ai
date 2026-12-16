@@ -3816,11 +3816,21 @@ async function initializeApi(
     runtimeSessionStore,
     proposalStore,
     handoffProposalStore,
-    registerContributions: (scope) => contributions.callbacks(scope, {
-      provider: memoryProvider, registry, agentKeyRegistry, socketManager, messageStore, threadStore,
-      profileRelationshipKey, profileMemory, messageSearchAnswerService, messageSearchService, cloudReturnGrantStore,
-      ownerDisplayName: (userId: string) => userId === privateUserId ? getCoCreatorConfig().name || userId : userId,
-    }),
+    registerContributions: (scope) =>
+      contributions.callbacks(scope, {
+        provider: memoryProvider,
+        registry,
+        agentKeyRegistry,
+        socketManager,
+        messageStore,
+        threadStore,
+        profileRelationshipKey,
+        profileMemory,
+        messageSearchAnswerService,
+        messageSearchService,
+        cloudReturnGrantStore,
+        ownerDisplayName: (userId: string) => (userId === privateUserId ? getCoCreatorConfig().name || userId : userId),
+      }),
     namedCatContentHolder,
     skillConsumptionDeps: {
       receipts: skillConsumptionReceipts,
@@ -6346,9 +6356,20 @@ async function initializeApi(
   registerMessageSearchRoute(app, messageSearchService);
   registerMessageNavigationSourceRoute(app, createMessageNavigationPluginReader(memoryProvider));
   await contributions.browser(app, {
-    provider: memoryProvider, ownerUserId: privateUserId, threadStore, messageStore,
-    profileMemory, messageSearchService, socketManager, invocationRecordStore, turnExecutionStore,
-    registry, agentKeyRegistry, redisClient, operationsThreadId, documentEmbeddingClient,
+    provider: memoryProvider,
+    ownerUserId: privateUserId,
+    threadStore,
+    messageStore,
+    profileMemory,
+    messageSearchService,
+    socketManager,
+    invocationRecordStore,
+    turnExecutionStore,
+    registry,
+    agentKeyRegistry,
+    redisClient,
+    operationsThreadId,
+    documentEmbeddingClient,
   });
 
   // F142-B: Build unified command registry at startup (AC-B5)

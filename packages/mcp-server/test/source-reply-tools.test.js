@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, test } from 'node:test';
-import { callbackTools, handleCreateRichBlock, handlePostMessage } from '../dist/tools/callback-tools.js';
 import { evidenceTools, handleSearchEvidence } from '../.tmp/integration-tests/tools/evidence-tools.mjs';
+import { callbackTools, handleCreateRichBlock, handlePostMessage } from '../dist/tools/callback-tools.js';
 
 let savedEnv, savedFetch, calls;
 const selections = [

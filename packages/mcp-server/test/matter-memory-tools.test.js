@@ -29,7 +29,9 @@ afterEach(() => {
   }
 });
 test('matter tools carry source selections and exact retries through the shared callback routes', async () => {
-  const { handleListMemoryMatters, handleReadMemoryMatter } = await import('../.tmp/integration-tests/tools/matter-memory-tools.mjs');
+  const { handleListMemoryMatters, handleReadMemoryMatter } = await import(
+    '../.tmp/integration-tests/tools/matter-memory-tools.mjs'
+  );
   await handleListMemoryMatters({ query: '设置入口', cursor: 'next-page', limit: 2 });
   await handleReadMemoryMatter({ matterId: 'matter/one', cursor: 'entry-page', limit: 3, history: true });
   const change = {

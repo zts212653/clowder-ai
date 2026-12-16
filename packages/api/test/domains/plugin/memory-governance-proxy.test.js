@@ -39,9 +39,18 @@ test('Library graph and recent use the plugin projection and retain local read a
   assert.equal((await app.inject({ url: graph, headers: { host: 'untrusted.example' } })).statusCode, 403);
   assert.equal((await app.inject({ url: graph, remoteAddress: '192.0.2.12' })).statusCode, 403);
   assert.deepEqual((await app.inject(graph)).json(), { nodes: [], edges: [], depth: 0 });
-  assert.equal((await app.inject('/api/plugins/official.memory/library/graph/resolve?query=foo&relations=bad')).statusCode, 400);
-  assert.equal((await app.inject('/api/plugins/official.memory/library/graph/resolve?query=foo&relations=wikilink')).statusCode, 200);
-  assert.deepEqual((await app.inject('/api/plugins/official.memory/library/recent?scope=docs&since=1d&limit=2')).json(), { items: [] });
+  assert.equal(
+    (await app.inject('/api/plugins/official.memory/library/graph/resolve?query=foo&relations=bad')).statusCode,
+    400,
+  );
+  assert.equal(
+    (await app.inject('/api/plugins/official.memory/library/graph/resolve?query=foo&relations=wikilink')).statusCode,
+    200,
+  );
+  assert.deepEqual(
+    (await app.inject('/api/plugins/official.memory/library/recent?scope=docs&since=1d&limit=2')).json(),
+    { items: [] },
+  );
   assert.deepEqual(
     calls.map(({ operation }) => operation),
     ['library.graph', 'library.graph.resolve', 'library.recent'],
@@ -140,7 +149,12 @@ test('Knowledge Feed routes dispatch owner reads and writes and survive plugin d
   assert.equal((await app.inject(approve)).statusCode, 401);
   assert.equal((await app.inject({ ...approve, headers: { 'x-fixture-owner': 'other-user' } })).statusCode, 403);
   assert.equal(
-    (await app.inject({ url: '/api/plugins/official.memory/knowledge/stats', headers: { 'x-forwarded-for': '192.0.2.12' } })).statusCode,
+    (
+      await app.inject({
+        url: '/api/plugins/official.memory/knowledge/stats',
+        headers: { 'x-forwarded-for': '192.0.2.12' },
+      })
+    ).statusCode,
     401,
   );
   assert.equal(calls.length, 0);

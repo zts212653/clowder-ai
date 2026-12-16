@@ -89,8 +89,7 @@ export async function diagnosticFetch(
       const localTimeout =
         errorKind === 'timeout' &&
         method === 'GET' &&
-        (path === '/api/plugin-manager/pdl' ||
-          (pathname === '/api/artifacts' && query.get('view') === 'recent-works'));
+        (path === '/api/plugin-manager/pdl' || (pathname === '/api/artifacts' && query.get('view') === 'recent-works'));
       // The home window registers and releases its connection lease automatically.
       const homeLeaseMaintenance =
         (method === 'POST' && pathname === '/api/concierge/home/clients') ||

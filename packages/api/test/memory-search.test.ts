@@ -110,7 +110,12 @@ async function setup(t: TestContext) {
     },
   } satisfies MemorySearchSources;
   await app.register(memoryPageReadRoutes, { ownerUserId: owner, searchSources });
-  return { app, calls, modes, get: (query = '?q=搜索') => app.inject({ url: '/api/plugins/official.memory/search' + query, headers }) };
+  return {
+    app,
+    calls,
+    modes,
+    get: (query = '?q=搜索') => app.inject({ url: '/api/plugins/official.memory/search' + query, headers }),
+  };
 }
 
 test('requires session owner and rejects malformed or authority-granting query filters before dispatch', async (t) => {
@@ -158,7 +163,11 @@ test('forwards exact document options and binds private access to local owner re
   const f = await setup(t);
   const query = '?q=搜索&type=documents&depth=raw&limit=20';
   assert.equal((await f.get(query)).statusCode, 200);
-  const remote = await f.app.inject({ url: '/api/plugins/official.memory/search' + query, headers, remoteAddress: '192.0.2.2' });
+  const remote = await f.app.inject({
+    url: '/api/plugins/official.memory/search' + query,
+    headers,
+    remoteAddress: '192.0.2.2',
+  });
   assert.equal(remote.statusCode, 200);
   const command = { operation: 'library.page_search_documents', input: { q: '搜索', depth: 'raw', limit: 20 } };
   assert.deepEqual(f.calls, [

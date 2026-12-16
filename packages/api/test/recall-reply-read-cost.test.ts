@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import type { IThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { RedisMessageStore } from '../src/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { recallMetricsRoutes } from '../.tmp/integration-tests/routes/recall-metrics.mjs';
 import { projectRecallReplies } from '../.tmp/integration-tests/routes/recall-reply-index.mjs';
+import type { IThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { RedisMessageStore } from '../src/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { fixtureRedis, hash } from './helpers/recall-reply-fixture.js';
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
 

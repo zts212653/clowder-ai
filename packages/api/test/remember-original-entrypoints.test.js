@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { registerCallbackRememberRoutes } from '../.tmp/integration-tests/routes/callback-remember-routes.mjs';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { registerCallbackAuthHook, requireCallbackAuth } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackRememberRoutes } from '../.tmp/integration-tests/routes/callback-remember-routes.mjs';
 
 test('remember forwards all original targets with a stable authenticated receipt key', async (t) => {
   const app = Fastify();

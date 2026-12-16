@@ -69,7 +69,9 @@ describe('F287 memory cue MCP tools', () => {
   });
 
   it('preparation carries only activity and query into the authenticated owner callback', async () => {
-    const { createMemoryCueTools, prepareMemoryContextInputSchema } = await import('../.tmp/integration-tests/tools/memory-cue-tools.mjs');
+    const { createMemoryCueTools, prepareMemoryContextInputSchema } = await import(
+      '../.tmp/integration-tests/tools/memory-cue-tools.mjs'
+    );
     const calls = [];
     const tools = createMemoryCueTools(async (path, body) => {
       calls.push({ path, body });

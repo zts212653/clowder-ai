@@ -111,23 +111,30 @@ describe('processCommand overrideThreadId (P1-2 R2)', () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([['split-pane', 'split-pane'], [undefined, 'store-current-thread']])(
-    'sends a plugin command to the captured thread when the override is %s', async (overrideThreadId, expected) => {
-      const emit = vi.fn(async () => true);
-      vi.stubGlobal('clowderChat', { emit });
-      const result = vi.fn();
-      await act(async () => {
-        root.render(React.createElement(CommandRunner, {
-          input: '/remember key value', overrideThreadId, onDone: result,
-        }));
-      });
-      expect(emit).toHaveBeenCalledWith('plugins:commands', {
-        name: '/remember', args: 'key value', threadId: expected,
-      });
-      expect(result).toHaveBeenCalledWith(true);
-      expect(mockApiFetch).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ['split-pane', 'split-pane'],
+    [undefined, 'store-current-thread'],
+  ])('sends a plugin command to the captured thread when the override is %s', async (overrideThreadId, expected) => {
+    const emit = vi.fn(async () => true);
+    vi.stubGlobal('clowderChat', { emit });
+    const result = vi.fn();
+    await act(async () => {
+      root.render(
+        React.createElement(CommandRunner, {
+          input: '/remember key value',
+          overrideThreadId,
+          onDone: result,
+        }),
+      );
+    });
+    expect(emit).toHaveBeenCalledWith('plugins:commands', {
+      name: '/remember',
+      args: 'key value',
+      threadId: expected,
+    });
+    expect(result).toHaveBeenCalledWith(true);
+    expect(mockApiFetch).not.toHaveBeenCalled();
+  });
 
   it('has no built-in handler or write when the contribution is absent', async () => {
     const result = vi.fn();
@@ -140,16 +147,24 @@ describe('processCommand overrideThreadId (P1-2 R2)', () => {
 
   it('keeps the command error on the original split thread across a selection change', async () => {
     let fail!: (err: Error) => void;
-    const pending = new Promise<boolean>((_, reject) => { fail = reject; });
+    const pending = new Promise<boolean>((_, reject) => {
+      fail = reject;
+    });
     vi.stubGlobal('clowderChat', { emit: () => pending });
     const state = useChatStore.getState();
     await act(async () => {
-      root.render(React.createElement(CommandRunner, {
-        input: '/remember key value', overrideThreadId: 'thread-A', onDone: vi.fn(),
-      }));
+      root.render(
+        React.createElement(CommandRunner, {
+          input: '/remember key value',
+          overrideThreadId: 'thread-A',
+          onDone: vi.fn(),
+        }),
+      );
     });
     state.currentThreadId = 'thread-B';
-    await act(async () => { fail(new Error('sample')); });
+    await act(async () => {
+      fail(new Error('sample'));
+    });
     expect(state.addMessageToThread).toHaveBeenCalledWith('thread-A', expect.objectContaining({ type: 'system' }));
     expect(state.addMessage).not.toHaveBeenCalled();
     expect(mockApiFetch).not.toHaveBeenCalled();

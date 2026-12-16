@@ -61,11 +61,7 @@ export const CANONICAL_TOOL_SOURCES = {
     ...shellTools,
     ...pluginManagementTools,
   ],
-  memory: [
-    ...externalRuntimeSessionReadTools,
-    ...fileSliceTools,
-    ...sessionChainTools,
-  ],
+  memory: [...externalRuntimeSessionReadTools, ...fileSliceTools, ...sessionChainTools],
   signals: [...signalsTools, ...signalStudyTools],
   limb: [...limbTools],
   audio: [...audioTools, ...realtimeCompanionTools],

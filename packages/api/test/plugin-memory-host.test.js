@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { memoryDescriptor } from '@clowder-ai/plugin-memory-contract';
 import Fastify from 'fastify';
+import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
+import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
+import { createMatterRouteProvider } from '../.tmp/integration-tests/routes/memory-matter-provider.mjs';
+import { registerCallbackMatterMemoryRoutes } from '../.tmp/integration-tests/routes/memory-matter-routes.mjs';
+import { createMemoryRouteProvider } from '../.tmp/integration-tests/routes/memory-route-provider.mjs';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { currentPluginCallContext, withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
@@ -14,11 +19,6 @@ import {
   createProjectBootstrapProvider,
   createProjectIndexProvider,
 } from '../dist/domains/plugin/host-surface/memory/project-index-provider.js';
-import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
-import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
-import { createMatterRouteProvider } from '../.tmp/integration-tests/routes/memory-matter-provider.mjs';
-import { registerCallbackMatterMemoryRoutes } from '../.tmp/integration-tests/routes/memory-matter-routes.mjs';
-import { createMemoryRouteProvider } from '../.tmp/integration-tests/routes/memory-route-provider.mjs';
 
 const supportedDescriptor = () => ({ ...memoryDescriptor(), operations: [...MEMORY_HOST_REQUIRED_OPERATIONS] });
 const pluginInstanceId = 'approved-memory-instance';

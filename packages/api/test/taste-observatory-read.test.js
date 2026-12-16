@@ -91,7 +91,8 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
   });
   assert.equal((await app.inject('/api/plugins/official.memory/taste')).statusCode, 401);
   assert.equal(
-    (await app.inject({ url: '/api/plugins/official.memory/taste', headers: { 'x-fixture-session': 'foreign' } })).statusCode,
+    (await app.inject({ url: '/api/plugins/official.memory/taste', headers: { 'x-fixture-session': 'foreign' } }))
+      .statusCode,
     403,
   );
   assert.equal((await app.inject({ url: entry + '/source', headers })).statusCode, 400);

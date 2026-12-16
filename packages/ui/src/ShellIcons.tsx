@@ -1,6 +1,5 @@
 import { useId } from 'react';
 
-
 /**
  * F322 shell icons. Every concept has exactly one definition here so a re-drawn icon is a one-place change:
  *  - 作品  (WorksIcon)      two offset cards — sidebar "全部作品" and header "作品 N" share it.

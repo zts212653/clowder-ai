@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { handleGetThreadContext } from '../../mcp-server/dist/tools/callback-tools.js';
 import { handleSearchEvidence } from '../../mcp-server/.tmp/integration-tests/tools/evidence-tools.mjs';
+import { handleGetThreadContext } from '../../mcp-server/dist/tools/callback-tools.js';
+import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
 import { AgentKeyRegistry } from '../dist/domains/cats/services/agents/agent-key/AgentKeyRegistry.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { messageContentRevision } from '../dist/domains/cats/services/stores/message-content-projection.js';
@@ -16,7 +17,6 @@ import {
 import { withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
 import { readScopedPluginTimeline } from '../dist/domains/plugin/host-surface/conversation/plugin-thread-timeline.js';
 import { callbacksRoutes } from '../dist/routes/callbacks.js';
-import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
 import { createMessageSearchPluginProvider } from '../dist/routes/memory/message-search-provider.js';
 import { ownedRedisFixture } from './helpers/owned-redis-fixture.js';
 
@@ -184,9 +184,12 @@ async function runMessageSearchJourney() {
     assert.equal(cat.meta.sort, 'relevance');
     assert.equal(cat.meta.timeWindow, undefined);
     assert.deepEqual(cat.results[0].matchEvidence, { kind: 'literal', terms: [query] });
-    const humanResponse = await fetch(`${address}/api/plugins/official.memory/evidence/search?q=${query}&resultUnit=message`, {
-      headers: { 'x-cat-cafe-user': 'owner' },
-    });
+    const humanResponse = await fetch(
+      `${address}/api/plugins/official.memory/evidence/search?q=${query}&resultUnit=message`,
+      {
+        headers: { 'x-cat-cafe-user': 'owner' },
+      },
+    );
     assert.equal(humanResponse.status, 200);
     const human = await humanResponse.json();
     assert.equal(human.meta.sort, 'relevance');

@@ -123,7 +123,10 @@ test('owner read works outside loopback; unauthenticated and other sessions fail
 test('approved candidate is not called collected; private orphan candidate is withheld; source refs are not exported', async () => {
   const { app } = await setup();
   try {
-    const result = await app.inject({ url: '/api/plugins/official.memory/library-feed', headers: { 'x-test-session': 'owner' } });
+    const result = await app.inject({
+      url: '/api/plugins/official.memory/library-feed',
+      headers: { 'x-test-session': 'owner' },
+    });
     assert.equal(result.json().pending.length, 0);
     assert.equal(result.json().processed[0].state, '已批准 · 收录结果没有记录');
     assert.equal(result.body.includes('外人私有'), false);
@@ -135,7 +138,10 @@ test('approved candidate is not called collected; private orphan candidate is wi
 test('maintenance forwards the authenticated owner and returns the plugin categories', async () => {
   const { app, maintenanceCalls } = await setup();
   try {
-    const response = await app.inject({ url: '/api/plugins/official.memory/maintenance', headers: { 'x-test-session': 'owner' } });
+    const response = await app.inject({
+      url: '/api/plugins/official.memory/maintenance',
+      headers: { 'x-test-session': 'owner' },
+    });
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().checks.length, 6);
     assert.equal(response.json().pendingChecks, 1);
@@ -152,7 +158,8 @@ test('disabled maintenance returns 503', async () => {
   try {
     disableMaintenance();
     assert.equal(
-      (await app.inject({ url: '/api/plugins/official.memory/maintenance', headers: { 'x-test-session': 'owner' } })).statusCode,
+      (await app.inject({ url: '/api/plugins/official.memory/maintenance', headers: { 'x-test-session': 'owner' } }))
+        .statusCode,
       503,
     );
   } finally {

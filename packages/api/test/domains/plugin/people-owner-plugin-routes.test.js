@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
 import { peopleOwnerPluginRoutes } from '../../../.tmp/integration-tests/routes/memory/people-owner-plugin-routes.mjs';
+import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
 
 const owner = 'fixture-owner';
 const origin = 'http://localhost:3003';
@@ -167,7 +167,10 @@ test('owner People reads, proposal forget and deferred actions use one provider 
   assert.equal((await f.get(personPath)).statusCode, 404);
   assert.equal((await f.get(personPath + '/usage?revision=' + revision)).statusCode, 409);
   assert.deepEqual((await f.get(personPath + '/source?kind=person')).json(), { status: 'unavailable', sources: [] });
-  assert.deepEqual((await f.get('/api/plugins/official.memory/people/deferred')).json(), { entries: [], nextCursor: null });
+  assert.deepEqual((await f.get('/api/plugins/official.memory/people/deferred')).json(), {
+    entries: [],
+    nextCursor: null,
+  });
   assert.deepEqual((await f.post(deferredPath, deferredForget)).json(), { action: 'forget', outcome: 'applied' });
   assert.equal(f.calls.at(-1).caller.browserAuthority, 'confirmed');
   const preview = await f.get(proposalPath);

@@ -42,7 +42,13 @@ test('owner writes cannot target or mutate private collections outside the read 
       assert.equal(res.statusCode, 404, markerId);
     }
     assert.equal(
-      (await app.inject({ method: 'POST', url: '/api/plugins/official.memory/knowledge/reject', payload: { markerId: 'other' } })).statusCode,
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/plugins/official.memory/knowledge/reject',
+          payload: { markerId: 'other' },
+        })
+      ).statusCode,
       404,
     );
     assert.equal(
@@ -57,7 +63,13 @@ test('owner writes cannot target or mutate private collections outside the read 
     );
     assert.equal(transitions, 0);
     assert.equal(
-      (await app.inject({ method: 'POST', url: '/api/plugins/official.memory/knowledge/reject', payload: { markerId: 'mine' } })).statusCode,
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/plugins/official.memory/knowledge/reject',
+          payload: { markerId: 'mine' },
+        })
+      ).statusCode,
       200,
     );
     assert.equal(transitions, 1);

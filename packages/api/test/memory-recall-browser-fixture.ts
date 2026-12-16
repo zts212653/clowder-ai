@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { RECALL_RESOLVER_FAMILIES } from '@cat-cafe/shared';
 import { type CueRecallPageResult, cueRecallPageDispatchSchema } from '@clowder-ai/plugin-memory-contract/cue';
 import Fastify from 'fastify';
-import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
+import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 
 type SampleKind = 'ready' | 'empty' | 'error' | 'partial' | 'pagination';
 type Routes = Record<string, { status: number; body: unknown }>;

@@ -55,7 +55,8 @@ test('Distillation keeps its four authenticated plugin routes and disabled statu
   assert.equal(submitted.statusCode, 200, submitted.body);
   assert.equal(submitted.json().status, 'pending');
   assert.equal(
-    (await app.inject({ url: '/api/plugins/official.memory/distillation/candidates', headers })).json().candidates[0].id,
+    (await app.inject({ url: '/api/plugins/official.memory/distillation/candidates', headers })).json().candidates[0]
+      .id,
     candidateId,
   );
   const review = await app.inject({
@@ -78,5 +79,8 @@ test('Distillation keeps its four authenticated plugin routes and disabled statu
     ],
   );
   enabled = false;
-  assert.equal((await app.inject({ url: '/api/plugins/official.memory/distillation/candidates', headers })).statusCode, 503);
+  assert.equal(
+    (await app.inject({ url: '/api/plugins/official.memory/distillation/candidates', headers })).statusCode,
+    503,
+  );
 });

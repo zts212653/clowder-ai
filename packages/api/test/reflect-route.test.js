@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { reflectRoutes } from '../.tmp/integration-tests/routes/reflect.mjs';
+import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 
 describe('POST /api/plugins/official.memory/reflect', () => {
   const ownerId = 'reflect-route-owner';

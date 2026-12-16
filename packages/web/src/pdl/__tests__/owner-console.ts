@@ -251,8 +251,6 @@ export function projectOwner(
     context.CS.voice = binding.state;
     context.chatDataSnapshot.chat.threadId = (binding.data as { threadId: string }).threadId;
   }
-  context.receiveProjectData(
-    { [name]: binding.data },
-  );
+  context.receiveProjectData({ [name]: binding.data });
   return context['project' + ownerFunctions[name]]();
 }

@@ -1,8 +1,8 @@
-import type { ApprovalProducerRuntimeBindings } from './domains/approval-hub/ApprovalProducerRegistry.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { ToolsetEnv } from '@cat-cafe/mcp-server/dist/member-gateway.js';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import type { ApprovalProducerRuntimeBindings } from './domains/approval-hub/ApprovalProducerRegistry.js';
 
 // Host release inputs. Never read an executable adapter, hash or path from the runtime plugin catalog.
 // Each review covers a separate pair of deterministic artifacts. Missing either half fails closed.
@@ -21,13 +21,13 @@ type Adapters = {
 };
 
 async function verified(name: keyof typeof pins): Promise<string> {
-  const bytes = await readFile(new URL('../../../../integrations/'+name+'.mjs', import.meta.url));
+  const bytes = await readFile(new URL('../../../../integrations/' + name + '.mjs', import.meta.url));
   if (createHash('sha256').update(bytes).digest('hex') !== pins[name]) throw new Error('Unreviewed contribution');
   // Resolve peer imports from the Host installation, never from a user-writable plugin directory.
   // Import precisely the bytes checked above so replacement after verification cannot change the code.
   const source = bytes.toString('utf8').replace(/"paired:([^"]+)"/g, (_token, key: string) => {
     const url = key.startsWith('./')
-      ? new URL('../../'+name+'/dist/'+key.slice(2), import.meta.url).href
+      ? new URL('../../' + name + '/dist/' + key.slice(2), import.meta.url).href
       : import.meta.resolve(key);
     return JSON.stringify(url);
   });
@@ -38,39 +38,46 @@ export async function loadReviewedContributions(owner: Owner, log: Pick<FastifyB
   let bundle: Adapters | undefined;
   try {
     const pair = await Promise.all([verified('api'), verified('mcp-server')]);
-    const [http, tools] = await Promise.all(pair.map(url=>import(url)));
-    bundle = { approvals:http.approvals, registerBrowser:http.registerBrowser, registerCallbacks:http.registerCallbacks, tools };
+    const [http, tools] = await Promise.all(pair.map((url) => import(url)));
+    bundle = {
+      approvals: http.approvals,
+      registerBrowser: http.registerBrowser,
+      registerCallbacks: http.registerCallbacks,
+      tools,
+    };
   } catch (error) {
-    const failure=error as Error & {code?: string};
-    log.warn({code:failure.code ?? failure.name},'Optional adapters unavailable');
+    const failure = error as Error & { code?: string };
+    log.warn({ code: failure.code ?? failure.name }, 'Optional adapters unavailable');
   }
-  const mount = (key: 'registerBrowser' | 'registerCallbacks'): Register => async (app,ports)=>{
-    if (!bundle) return;
-    const register = bundle[key];
-    await app.register(async scoped=>{
-      // Capture one activation per request. A previous instance can never write through a replacement.
-      const requests = new WeakMap<object,AbortSignal>();
-      scoped.addHook('onRequest',async (request,reply)=>{
-        const signal=owner.activationSignal();
-        if (!signal || signal.aborted) return reply.code(404).send({ error:'Not Found' });
-        requests.set(request,signal);
+  const mount =
+    (key: 'registerBrowser' | 'registerCallbacks'): Register =>
+    async (app, ports) => {
+      if (!bundle) return;
+      const register = bundle[key];
+      await app.register(async (scoped) => {
+        // Capture one activation per request. A previous instance can never write through a replacement.
+        const requests = new WeakMap<object, AbortSignal>();
+        scoped.addHook('onRequest', async (request, reply) => {
+          const signal = owner.activationSignal();
+          if (!signal || signal.aborted) return reply.code(404).send({ error: 'Not Found' });
+          requests.set(request, signal);
+        });
+        scoped.addHook('preHandler', async (request, reply) => {
+          const signal = requests.get(request);
+          if (!signal || signal.aborted || signal !== owner.activationSignal())
+            return reply.code(404).send({ error: 'Not Found' });
+        });
+        await register(scoped, ports);
       });
-      scoped.addHook('preHandler',async (request,reply)=>{
-        const signal=requests.get(request);
-        if (!signal || signal.aborted || signal!==owner.activationSignal())
-          return reply.code(404).send({ error:'Not Found' });
-      });
-      await register(scoped,ports);
-    });
-  };
+    };
   return {
     approvals: () => bundle?.approvals(owner) ?? {},
-    browser:mount('registerBrowser'),
-    callbacks:mount('registerCallbacks'),
+    browser: mount('registerBrowser'),
+    callbacks: mount('registerCallbacks'),
     tools(): Tools | undefined {
-      const signal=owner.activationSignal();
+      const signal = owner.activationSignal();
       if (!bundle || !signal || signal.aborted) return undefined;
-      return {...bundle.tools,current:()=> !signal.aborted && signal===owner.activationSignal()};
+      return { ...bundle.tools, current: () => !signal.aborted && signal === owner.activationSignal() };
     },
   };
 }

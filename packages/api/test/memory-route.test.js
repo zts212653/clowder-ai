@@ -6,8 +6,8 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
-import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
+import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { createThreadMemoryFixture } from './helpers/thread-memory-fixture.js';
 
 describe('Memory API Routes', () => {
@@ -19,12 +19,18 @@ describe('Memory API Routes', () => {
 
   beforeEach(async () => {
     app = Fastify();
-    app.addHook('onRequest',async req=>{ req.sessionUserId=req.headers['x-test-session']; });
+    app.addHook('onRequest', async (req) => {
+      req.sessionUserId = req.headers['x-test-session'];
+    });
     memoryStore = createThreadMemoryFixture();
     threadStore = new ThreadStore();
     ownThreadId = threadStore.create('test-user', 'Own thread').id;
     otherThreadId = threadStore.create('other-user', 'Other thread').id;
-    await app.register(memoryRoutes, { memoryStore: () => memoryStore, threadStore, deploymentOwnerUserId: 'test-user' });
+    await app.register(memoryRoutes, {
+      memoryStore: () => memoryStore,
+      threadStore,
+      deploymentOwnerUserId: 'test-user',
+    });
     await app.ready();
   });
 

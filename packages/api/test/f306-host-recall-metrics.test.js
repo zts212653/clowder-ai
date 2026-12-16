@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { CANONICAL_TOOL_REGISTRY } from '../../mcp-server/dist/canonical-server-tools.js';
 import { createServer } from '../../mcp-server/dist/index.js';
 import { useInvocationAuth } from '../../mcp-server/test/helpers/invocation-auth.js';
-import { createApiServer } from '../dist/infrastructure/api-server.js';
-import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
 import { recallMetricsRoutes } from '../.tmp/integration-tests/routes/recall-metrics.mjs';
+import { createApiServer } from '../dist/infrastructure/api-server.js';
+import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 
 describe('F306 named Host recall metrics', () => {
   let app;
@@ -114,7 +114,9 @@ describe('F306 named Host recall metrics', () => {
     });
     assert.equal(result.statusCode, 200);
     assert.deepEqual(result.json(), original.json());
-    assert.deepEqual(observed, [{ method: 'GET', url: '/api/plugins/official.memory/recall/metrics?days=30', actor: 'default-user' }]);
+    assert.deepEqual(observed, [
+      { method: 'GET', url: '/api/plugins/official.memory/recall/metrics?days=30', actor: 'default-user' },
+    ]);
     assert.equal(JSON.stringify(result.json()).includes('private query'), false);
   });
 
@@ -170,7 +172,9 @@ describe('F306 named Host recall metrics', () => {
       headers: credentials,
     });
     assert.equal(admitted.statusCode, 200);
-    assert.deepEqual(observed, [{ method: 'GET', url: '/api/plugins/official.memory/recall/metrics?days=30', actor: 'default-user' }]);
+    assert.deepEqual(observed, [
+      { method: 'GET', url: '/api/plugins/official.memory/recall/metrics?days=30', actor: 'default-user' },
+    ]);
   });
 
   it('runs the registered MCP handler over HTTP to the same canonical aggregate', async (t) => {

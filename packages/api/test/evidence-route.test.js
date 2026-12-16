@@ -914,7 +914,13 @@ describe('POST /api/plugins/official.memory/evidence/reindex', () => {
       },
     });
     const call = (headers, remoteAddress = '127.0.0.1', payload = { paths }) =>
-      app.inject({ method: 'POST', url: '/api/plugins/official.memory/evidence/reindex', payload, remoteAddress, headers });
+      app.inject({
+        method: 'POST',
+        url: '/api/plugins/official.memory/evidence/reindex',
+        payload,
+        remoteAddress,
+        headers,
+      });
 
     assert.equal((await call({})).statusCode, 403);
     assert.equal((await call({ 'x-cat-cafe-user': 'other-owner' })).statusCode, 403);

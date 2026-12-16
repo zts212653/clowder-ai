@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { registerCallbackMemoryRoutes } from '../../../.tmp/integration-tests/routes/callback-memory-routes.mjs';
+import { evidenceRoutes } from '../../../.tmp/integration-tests/routes/evidence.mjs';
+import { registerMemorySearchRoutes } from '../../../.tmp/integration-tests/routes/memory-search.mjs';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { buildConciergeMessageSearchContext } from '../../../dist/domains/concierge/concierge-message-search.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackMemoryRoutes } from '../../../.tmp/integration-tests/routes/callback-memory-routes.mjs';
-import { evidenceRoutes } from '../../../.tmp/integration-tests/routes/evidence.mjs';
 import {
   createMessageSearchPluginProvider,
   MessageSearchAccessError,
   MessageSearchProviderUnavailable,
 } from '../../../dist/routes/memory/message-search-provider.js';
-import { registerMemorySearchRoutes } from '../../../.tmp/integration-tests/routes/memory-search.mjs';
 
 const owner = 'message-owner';
 const threadId = 'owned';

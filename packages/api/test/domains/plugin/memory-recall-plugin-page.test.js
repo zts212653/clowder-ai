@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
 import { memoryPageReadRoutes } from '../../../.tmp/integration-tests/routes/memory-page-read.mjs';
+import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
 
 test('owner Recall proxies shared records with signed pagination and no fallback on plugin disable', async (t) => {
   const app = Fastify();

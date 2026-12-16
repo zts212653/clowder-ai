@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+import { recallMetricsRoutes } from '../../../.tmp/integration-tests/routes/recall-metrics.mjs';
 import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../../../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { recallMetricsRoutes } from '../../../.tmp/integration-tests/routes/recall-metrics.mjs';
 
 const owner = 'recall-owner';
 const anchor = 'taste-vignette:private/taste/recall.md';

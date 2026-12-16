@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
 import { test } from 'node:test';
+import { handleGetRecallMetrics } from '../.tmp/integration-tests/tools/recall-metrics-tool.mjs';
 import { createServer } from '../dist/index.js';
 import { callbackGet } from '../dist/tools/callback-tools.js';
-import { handleGetRecallMetrics } from '../.tmp/integration-tests/tools/recall-metrics-tool.mjs';
 import { useInvocationAuth } from './helpers/invocation-auth.js';
 
 async function endpoint(t, handler) {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
-import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
 import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
+import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 
 describe('HTTP/callback common message search contract', () => {
   let app;
@@ -88,7 +88,10 @@ describe('HTTP/callback common message search contract', () => {
 
   it('uses the same validated input for human HTTP and invocation-bound callback', async () => {
     const query = 'q=piano&resultUnit=message&scope=threads&threadId=visible&messageSort=relevance&mode=hybrid&limit=3';
-    const human = await app.inject({ url: `/api/plugins/official.memory/evidence/search?${query}`, headers: { 'x-cat-cafe-user': 'owner' } });
+    const human = await app.inject({
+      url: `/api/plugins/official.memory/evidence/search?${query}`,
+      headers: { 'x-cat-cafe-user': 'owner' },
+    });
     const cat = await app.inject({ url: `/api/callbacks/search-evidence?${query}`, headers });
     assert.equal(human.statusCode, 200);
     assert.equal(cat.statusCode, 200);

@@ -611,9 +611,13 @@ export function useChatCommands() {
       const name = trimmed.split(/\s/, 1)[0];
       if (name.startsWith('/') && !CORE_COMMANDS.some((c) => c.name === name) && typeof window !== 'undefined') {
         try {
-          return (await window.clowderChat?.emit?.('plugins:commands', {
-            name, args: trimmed.slice(name.length).trim(), threadId,
-          })) === true;
+          return (
+            (await window.clowderChat?.emit?.('plugins:commands', {
+              name,
+              args: trimmed.slice(name.length).trim(),
+              threadId,
+            })) === true
+          );
         } catch (error) {
           addSystemError(error instanceof Error ? error.message : '插件命令未完成');
           return true;

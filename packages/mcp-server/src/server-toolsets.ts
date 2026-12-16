@@ -52,7 +52,7 @@ export function availableTools(env: ToolsetEnv): readonly FamilyToolDefinition[]
   const contribution = env.contribution;
   if (!contribution?.current()) return CANONICAL_TOOL_REGISTRY;
   const expanded = [...CANONICAL_TOOL_REGISTRY, ...contribution.tools];
-  if (new Set(expanded.map(tool=>tool.name)).size !== expanded.length) throw new Error('Duplicate tool');
+  if (new Set(expanded.map((tool) => tool.name)).size !== expanded.length) throw new Error('Duplicate tool');
   return expanded;
 }
 

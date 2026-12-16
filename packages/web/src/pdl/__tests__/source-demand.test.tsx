@@ -426,9 +426,7 @@ it.each(['unlisted', 'nogit'])('does not issue Git reads for a %s worktree', asy
     loading: false,
     error: null,
   } as unknown as ReturnType<typeof useWorkspace>;
-  renderHook(() =>
-    useWorkbenchBindings(fixtureData(), workspace, { git: true, native: false, execution: false }),
-  );
+  renderHook(() => useWorkbenchBindings(fixtureData(), workspace, { git: true, native: false, execution: false }));
   await act(async () => {});
   expect(apiFetch).not.toHaveBeenCalled();
 });

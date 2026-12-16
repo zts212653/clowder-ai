@@ -46,9 +46,7 @@ export function useRecentWorks(data: ChatData, needed: boolean | number = false)
     [projectId],
   );
   const read =
-    result?.session === session && result.read.projectId === projectId
-      ? result.read
-      : (cached?.read ?? loading);
+    result?.session === session && result.read.projectId === projectId ? result.read : (cached?.read ?? loading);
   useEffect(() => {
     const scope = needed ? projectId : undefined;
     if (autoReads.current.projectId !== scope) autoReads.current = { projectId: scope, count: 0 };

@@ -135,7 +135,8 @@ describe('F332 unified find: messages, graph and recent groups', () => {
     globalThis.fetch = originalFetch;
   });
 
-  const find = async (input) => (await import('../.tmp/integration-tests/tools/evidence-tools.mjs')).handleSearchEvidence(input);
+  const find = async (input) =>
+    (await import('../.tmp/integration-tests/tools/evidence-tools.mjs')).handleSearchEvidence(input);
   const text = (result) => result.content.map((block) => block.text ?? '').join('\n');
   const block = (result, group) => {
     const found = result.content.find((entry) => entry.text?.startsWith(`{"group":"${group}"`));
@@ -388,7 +389,9 @@ describe('F332 unified find: messages, graph and recent groups', () => {
   });
 
   test('beside a near-full coverage page, every docs row stays and each group is inline or deferred within 24k', async () => {
-    const { renderCoverageToolResponse } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
+    const { renderCoverageToolResponse } = await import(
+      '../.tmp/integration-tests/tools/evidence-coverage-response.mjs'
+    );
     const coverage = {
       totalHits: 20,
       bySource: { docs: { count: 20, cap: 20 } },

@@ -149,7 +149,12 @@ test('Library register, rebuild, sensitivity and bind preview use only the priva
     { method: 'POST', path: 'bind-dry-run', payload: { root: register.root }, status: 200, body: report },
   ];
   for (const { method, path, payload, status, body } of actions) {
-    const response = await app.inject({ method, url: '/api/plugins/official.memory/library/' + path, headers, payload });
+    const response = await app.inject({
+      method,
+      url: '/api/plugins/official.memory/library/' + path,
+      headers,
+      payload,
+    });
     assert.equal(response.statusCode, status, response.body);
     assert.deepEqual(response.json(), body);
   }
@@ -167,7 +172,10 @@ test('Library register, rebuild, sensitivity and bind preview use only the priva
   assert.equal(invalid.statusCode, 400);
   enabled = false;
   for (const { method, path, payload } of actions) {
-    assert.equal((await app.inject({ method, url: '/api/plugins/official.memory/library/' + path, headers, payload })).statusCode, 503);
+    assert.equal(
+      (await app.inject({ method, url: '/api/plugins/official.memory/library/' + path, headers, payload })).statusCode,
+      503,
+    );
   }
 });
 

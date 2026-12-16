@@ -57,7 +57,11 @@ await app.register(memoryPageReadRoutes, {
 });
 try {
   const samples: Record<string, { status: number; body: unknown }> = {};
-  for (const url of ['/api/plugins/official.memory/maintenance', '/api/plugins/official.memory/catalog', '/api/plugins/official.memory/library-feed']) {
+  for (const url of [
+    '/api/plugins/official.memory/maintenance',
+    '/api/plugins/official.memory/catalog',
+    '/api/plugins/official.memory/library-feed',
+  ]) {
     const response = await app.inject({
       url,
       remoteAddress: '192.0.2.2',

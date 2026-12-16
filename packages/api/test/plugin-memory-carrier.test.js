@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { memoryDescriptor } from '@clowder-ai/plugin-memory-contract';
 import Fastify from 'fastify';
+import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
+import { createMemoryRouteProvider } from '../.tmp/integration-tests/routes/memory-route-provider.mjs';
 import { resolveMemoryDataLocations } from '../dist/config/memory-data-locations.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
@@ -18,8 +20,6 @@ import {
   createPluginManagerRuntimeComposition,
 } from '../dist/domains/plugin/index.js';
 import { prepareHostInitialPlugins } from '../dist/domains/plugin/manager/initial-plugin-installation.js';
-import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
-import { createMemoryRouteProvider } from '../.tmp/integration-tests/routes/memory-route-provider.mjs';
 import { registerPluginManagerRoutes } from '../dist/routes/plugin-manager-routes.js';
 import { catalogEntry, manifest, packageArchive } from './plugin-official-package-installer.fixture.js';
 

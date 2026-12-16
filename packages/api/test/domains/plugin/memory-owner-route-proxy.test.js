@@ -184,7 +184,10 @@ test('entity list and detail routes use the plugin-backed owner store', async (t
   assert.equal(detail.statusCode, 200);
   assert.equal(calls[1].command.operation, 'entity.get');
   assert.equal(calls[1].command.input.entityId, 'concept:owner-proxy');
-  const wrongOwner = await app.inject({ url: '/api/plugins/official.memory/entities', headers: { 'x-fixture-owner': 'other-user' } });
+  const wrongOwner = await app.inject({
+    url: '/api/plugins/official.memory/entities',
+    headers: { 'x-fixture-owner': 'other-user' },
+  });
   assert.equal(wrongOwner.statusCode, 403);
 });
 

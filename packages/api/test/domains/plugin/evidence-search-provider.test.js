@@ -129,7 +129,10 @@ test('canonical evidence routes use the owning Plugin for document and Coverage 
   assert.equal(coverage.statusCode, 200);
   assert.equal(coverage.json().contract.requested.offset, 4);
   assert.equal(calls[1].input.operation, 'search.evidence_coverage');
-  const exact = await app.inject({ url: '/api/plugins/official.memory/evidence/search?q=Alias&threadId=other', headers });
+  const exact = await app.inject({
+    url: '/api/plugins/official.memory/evidence/search?q=Alias&threadId=other',
+    headers,
+  });
   assert.deepEqual(exact.json().results, []);
   assert.equal(exact.json().filterExecution.outcome, 'authoritative_empty');
 
@@ -137,7 +140,10 @@ test('canonical evidence routes use the owning Plugin for document and Coverage 
   const disabled = await app.inject({ url: '/api/plugins/official.memory/evidence/search?q=Alias', headers });
   assert.equal(disabled.statusCode, 200);
   assert.equal(disabled.json().degradeReason, 'memory_unavailable');
-  const unavailableCoverage = await app.inject({ url: '/api/plugins/official.memory/evidence/search?q=Alias&intent=coverage', headers });
+  const unavailableCoverage = await app.inject({
+    url: '/api/plugins/official.memory/evidence/search?q=Alias&intent=coverage',
+    headers,
+  });
   assert.equal(unavailableCoverage.statusCode, 503);
   assert.equal(unavailableCoverage.json().error, 'memory_unavailable');
 });
@@ -188,13 +194,19 @@ test('legacy memory search group and document preview preserve URL and unavailab
       return { title: 'Document', content: 'Preserved', truncated: false };
     },
   });
-  const grouped = await app.inject({ url: '/api/plugins/official.memory/search?q=Alias&type=documents&depth=raw', headers });
+  const grouped = await app.inject({
+    url: '/api/plugins/official.memory/search?q=Alias&type=documents&depth=raw',
+    headers,
+  });
   assert.equal(grouped.statusCode, 200);
   assert.equal(grouped.json().groups[0].results[0].snippet, 'Preserved');
   assert.deepEqual(calls, [
     { operation: 'library.page_search_documents', input: { q: 'Alias', depth: 'raw', limit: 10 } },
   ]);
-  const preview = await app.inject({ url: '/api/plugins/official.memory/search/document?collection=project&anchor=note', headers });
+  const preview = await app.inject({
+    url: '/api/plugins/official.memory/search/document?collection=project&anchor=note',
+    headers,
+  });
   assert.equal(preview.statusCode, 200);
   assert.equal(preview.json().content, 'Preserved');
   enabled = false;

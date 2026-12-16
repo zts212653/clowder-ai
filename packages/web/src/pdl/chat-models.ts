@@ -717,23 +717,23 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             ? 'workref'
             : cloud
               ? 'cloudRecovery'
-                : scheduleRecord
+              : scheduleRecord
+                ? 'proposal'
+                : proposal
                   ? 'proposal'
-                  : proposal
-                    ? 'proposal'
-                    : ask
-                      ? 'ask'
-                      : message.summary
-                        ? 'summary'
-                        : message.type === 'user'
-                          ? 'user'
-                          : frame
-                            ? 'typing'
-                            : message.type === 'system'
-                              ? 'sys'
-                              : replying(message) && !body
-                                ? 'typing'
-                                : 'cat',
+                  : ask
+                    ? 'ask'
+                    : message.summary
+                      ? 'summary'
+                      : message.type === 'user'
+                        ? 'user'
+                        : frame
+                          ? 'typing'
+                          : message.type === 'system'
+                            ? 'sys'
+                            : replying(message) && !body
+                              ? 'typing'
+                              : 'cat',
         picking: ui.multi,
         picked: ui.picked[message.id] ? (wholeSelected(message, ui.picked[message.id]) ? true : 'mixed') : false,
         key: message.id,
@@ -776,83 +776,82 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           })() ??
           (cloud
             ? cloudRecoveryView(cloud)
-              : scheduleRecord
-                ? (() => {
-                    const task = scheduleTask(scheduleRecord);
-                    const language = ui.lang === 'en' ? 'en' : 'zh';
-                    const threadTitle = task.deliveryThreadId
-                      ? (data.threads.find((entry) => entry.id === task.deliveryThreadId)?.title ?? undefined)
-                      : undefined;
-                    const fields = formatScheduleFields(scheduleRecord, {
-                      language,
-                      threadTitle,
-                    });
-                    return {
-                      title: task.display.label,
-                      schedule: scheduleRecord,
-                      task,
-                      ...(fields ? { fields } : {}),
-                      load: schedule!.current || scheduleSettled ? '' : 'loading',
-                      canApproveSchedule: !scheduleSettled && !schedule!.blocked && !schedule!.drifted,
-                      changes: (() => {
-                        const mutation = scheduleRecord.mutation;
-                        if (mutation.kind !== 'update') return [];
-                        const template = schedule!.templates?.find(
-                          (entry) => entry.templateId === mutation.taskSnapshot.templateId,
-                        );
-                        return Object.keys({ ...mutation.taskSnapshot.params, ...mutation.params })
-                          .filter(
-                            (key) =>
-                              JSON.stringify(mutation.taskSnapshot.params[key]) !==
-                              JSON.stringify(mutation.params[key]),
-                          )
-                          .map((key) => ({
-                            key,
-                            description: template?.paramSchema[key]?.description,
-                            before: mutation.taskSnapshot.params[key],
-                            after: mutation.params[key],
-                          }));
-                      })(),
-                      effect: scheduleEffect(scheduleRecord) !== null,
-                      scheduleError: schedule!.error || schedule!.templateError,
-                      canEditInPlace: false,
-                      canRequestChange: false,
-                      decided: scheduleSettled,
-                      result: scheduleSettled
-                        ? {
-                            key: scheduleRecord.proposalId,
-                            status: scheduleRecord.status,
-                            reason: scheduleRecord.status,
-                          }
-                        : null,
-                    };
-                  })()
-                : proposal
-                  ? proposalView(
-                      proposal,
-                      !!ui.editing?.[message.id],
-                      !!ui.asking?.[message.id],
-                      ui.f,
-                      messageRichBlocks(message).find((b) => b.id === proposal.target.blockId),
-                    )
-                  : ask
-                    ? runtimeAskView(
-                        bound
-                          ? record
-                          : record
-                            ? { ...record, record: undefined, failed: record.failed || !!record.record }
-                            : undefined,
-                        message.id,
-                        ui.f,
-                        ui.runtime?.drafts[ask.interactionId]?.values,
-                      )
-                    : message.summary
+            : scheduleRecord
+              ? (() => {
+                  const task = scheduleTask(scheduleRecord);
+                  const language = ui.lang === 'en' ? 'en' : 'zh';
+                  const threadTitle = task.deliveryThreadId
+                    ? (data.threads.find((entry) => entry.id === task.deliveryThreadId)?.title ?? undefined)
+                    : undefined;
+                  const fields = formatScheduleFields(scheduleRecord, {
+                    language,
+                    threadTitle,
+                  });
+                  return {
+                    title: task.display.label,
+                    schedule: scheduleRecord,
+                    task,
+                    ...(fields ? { fields } : {}),
+                    load: schedule!.current || scheduleSettled ? '' : 'loading',
+                    canApproveSchedule: !scheduleSettled && !schedule!.blocked && !schedule!.drifted,
+                    changes: (() => {
+                      const mutation = scheduleRecord.mutation;
+                      if (mutation.kind !== 'update') return [];
+                      const template = schedule!.templates?.find(
+                        (entry) => entry.templateId === mutation.taskSnapshot.templateId,
+                      );
+                      return Object.keys({ ...mutation.taskSnapshot.params, ...mutation.params })
+                        .filter(
+                          (key) =>
+                            JSON.stringify(mutation.taskSnapshot.params[key]) !== JSON.stringify(mutation.params[key]),
+                        )
+                        .map((key) => ({
+                          key,
+                          description: template?.paramSchema[key]?.description,
+                          before: mutation.taskSnapshot.params[key],
+                          after: mutation.params[key],
+                        }));
+                    })(),
+                    effect: scheduleEffect(scheduleRecord) !== null,
+                    scheduleError: schedule!.error || schedule!.templateError,
+                    canEditInPlace: false,
+                    canRequestChange: false,
+                    decided: scheduleSettled,
+                    result: scheduleSettled
                       ? {
-                          title: message.summary.topic,
-                          conclusions: message.summary.conclusions,
-                          openQuestions: message.summary.openQuestions,
+                          key: scheduleRecord.proposalId,
+                          status: scheduleRecord.status,
+                          reason: scheduleRecord.status,
                         }
-                      : null),
+                      : null,
+                  };
+                })()
+              : proposal
+                ? proposalView(
+                    proposal,
+                    !!ui.editing?.[message.id],
+                    !!ui.asking?.[message.id],
+                    ui.f,
+                    messageRichBlocks(message).find((b) => b.id === proposal.target.blockId),
+                  )
+                : ask
+                  ? runtimeAskView(
+                      bound
+                        ? record
+                        : record
+                          ? { ...record, record: undefined, failed: record.failed || !!record.record }
+                          : undefined,
+                      message.id,
+                      ui.f,
+                      ui.runtime?.drafts[ask.interactionId]?.values,
+                    )
+                  : message.summary
+                    ? {
+                        title: message.summary.topic,
+                        conclusions: message.summary.conclusions,
+                        openQuestions: message.summary.openQuestions,
+                      }
+                    : null),
         quote:
           message.replyTo && message.replyPreview
             ? {
@@ -1576,8 +1575,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       if (kind === 'slash') {
         const offered = typeof window !== 'undefined' ? window.clowderChat?.emit?.('plugins:commands', undefined) : [];
         const extensions = Array.isArray(offered)
-          ? offered.filter((name): name is string => typeof name === 'string' && !CORE_COMMANDS.some((c) => c.name === name))
-            .map((name) => ({ name, category: 'knowledge', surface: 'web' }))
+          ? offered
+              .filter((name): name is string => typeof name === 'string' && !CORE_COMMANDS.some((c) => c.name === name))
+              .map((name) => ({ name, category: 'knowledge', surface: 'web' }))
           : [];
         const commands = [...CORE_COMMANDS, ...extensions].filter(
           (c) => c.surface !== 'connector' && c.name.slice(1).startsWith(pop()?.q ?? ''),

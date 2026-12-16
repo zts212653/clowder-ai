@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
 import { entityMemoryOwnerRoutes } from '../../../.tmp/integration-tests/routes/entity-memory-owner.mjs';
+import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
 
 test('Entity hard-forget reaches the plugin only for the confirmed owner and never falls back after failure', async (t) => {
   const app = Fastify();

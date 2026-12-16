@@ -42,10 +42,7 @@ export interface WorkspaceNavigateBody {
 
 export type WorkspaceNavigateBodyParseResult = { ok: true; body: WorkspaceNavigateBody } | { ok: false; error: string };
 
-const WORKSPACE_NAVIGATE_ACTIONS = new Set<NonNullable<WorkspaceNavigateBody['action']>>([
-  'reveal',
-  'open',
-]);
+const WORKSPACE_NAVIGATE_ACTIONS = new Set<NonNullable<WorkspaceNavigateBody['action']>>(['reveal', 'open']);
 
 function validateOptionalStringFields(candidate: Record<string, unknown>): string | null {
   for (const field of ['worktreeId', 'path', 'threadId', 'catId', 'skillConsumptionHandle'] as const) {

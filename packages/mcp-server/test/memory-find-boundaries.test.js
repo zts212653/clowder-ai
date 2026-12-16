@@ -122,7 +122,8 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
     process.env.CAT_CAFE_AGENT_KEY_FILES = JSON.stringify(files);
   };
 
-  const find = async (input) => (await import('../.tmp/integration-tests/tools/evidence-tools.mjs')).handleSearchEvidence(input);
+  const find = async (input) =>
+    (await import('../.tmp/integration-tests/tools/evidence-tools.mjs')).handleSearchEvidence(input);
   const text = (result) => result.content.map((block) => block.text ?? '').join('\n');
   const block = (result, group) => {
     const found = result.content.find((entry) => entry.text?.startsWith(`{"group":"${group}"`));

@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import type { PageDocumentRow } from '@clowder-ai/plugin-memory-contract/library';
 import Fastify from 'fastify';
+import { libraryRoutes } from '../.tmp/integration-tests/routes/library.mjs';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
+import { tastePluginBrowserRoutes } from '../.tmp/integration-tests/routes/memory/taste-browser-plugin-routes.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { createTasteBrowseProvider } from '../src/domains/plugin/host-surface/memory/taste-browse-provider.js';
-import { libraryRoutes } from '../.tmp/integration-tests/routes/library.mjs';
-import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
 import type { MessageSearchReader } from '../src/routes/memory/message-search-provider.js';
-import { tastePluginBrowserRoutes } from '../.tmp/integration-tests/routes/memory/taste-browser-plugin-routes.mjs';
-import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 import { registerMessageNavigationSourceRoute } from '../src/routes/message-navigation-source-route.js';
 
 const owner = 'owner';

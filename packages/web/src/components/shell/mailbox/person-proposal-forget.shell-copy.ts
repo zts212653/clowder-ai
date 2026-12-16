@@ -48,8 +48,7 @@ export const personProposalForgetCopy = defineShellCopy(
         `Permanently delete ${count} proposal record(s) and the decision history. This cannot be undone.`,
       retained: 'Original chat messages stay. A cat may propose remembering this person again.',
       confirmation: 'I confirm permanent removal of this proposal',
-      bound:
-        'This proposal is bound to an existing person and cannot be removed separately.',
+      bound: 'This proposal is bound to an existing person and cannot be removed separately.',
       conflict: 'These proposals cannot be deleted yet. Read again to check for unresolved proposals.',
       absent: 'This proposal is no longer in the records.',
       unknown: 'We have not confirmed whether it was removed. Retrying checks the same operation.',

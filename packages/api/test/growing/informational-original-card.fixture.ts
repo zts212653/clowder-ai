@@ -8,6 +8,7 @@ import {
   type TasteProposal,
 } from '@cat-cafe/shared';
 import Fastify from 'fastify';
+import { createMemoryApprovalAdapter } from '../../.tmp/integration-tests/domains/approval-hub/adapters/memory-approval-adapter.mjs';
 import { ApprovalIngress } from '../../src/domains/approval-hub/ApprovalIngress.js';
 import {
   ApprovalProducerRegistry,
@@ -15,7 +16,6 @@ import {
   bindLegacyApprovalProducer,
 } from '../../src/domains/approval-hub/ApprovalProducerRegistry.js';
 import { F193ApprovalAdapter } from '../../src/domains/approval-hub/adapters/F193ApprovalAdapter.js';
-import { createMemoryApprovalAdapter } from '../../.tmp/integration-tests/domains/approval-hub/adapters/memory-approval-adapter.mjs';
 import { InMemoryDispatchProposalStore } from '../../src/domains/approval-hub/stores/ports/IDispatchProposalStore.js';
 import { MessageStore, type StoredMessage } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { readCompanionDecisionProjection } from '../../src/routes/companion-decision-read-service.js';

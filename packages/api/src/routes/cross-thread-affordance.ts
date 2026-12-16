@@ -1,5 +1,6 @@
 import type { SuggestedCrossPostAction, SuggestedCrossPostActionSource } from '@cat-cafe/shared';
 import type { EvidenceSearchItem } from '@clowder-ai/plugin-memory-contract/search';
+
 type EvidenceDrillDown = NonNullable<EvidenceSearchItem['drillDown']>;
 
 export function buildThreadCrossPostSuggestion(

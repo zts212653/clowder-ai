@@ -1,6 +1,6 @@
-import { availableTools } from './server-toolsets.js';
 import { projectServerFamily } from './canonical-tool-registry.js';
 import type { MemberGatewayCredentialContext, MemberGatewayDeps, MemberToolFamily } from './member-gateway.js';
+import { availableTools } from './server-toolsets.js';
 import { parseSharedInvocationContext, type SharedInvocationContext } from './shared-invocation-context.js';
 
 /** Re-read the original owner before protected work; schema caches never grant authority. */

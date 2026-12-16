@@ -1,7 +1,7 @@
-import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 import { DEFAULT_MESSAGE_SEARCH_SORT, type MessageSearchInput } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 import {
   MessageSearchAccessError,
   type MessageSearchCaller,
@@ -141,8 +141,13 @@ export function registerMessageSearchRoute(app: FastifyInstance, service: Messag
     if (!query.success || query.data.resultUnit !== 'message')
       return reply.code(400).send({ error: 'Invalid message search parameters' });
     return executeMessageSearch(
-      service, toMessageSearchInput(query.data),
-      { userId, viewer: { type: 'user' }, authority: { ownerAuthProvenance: 'strict', assertCurrent: async () => request.assertSessionCurrent?.() } },
+      service,
+      toMessageSearchInput(query.data),
+      {
+        userId,
+        viewer: { type: 'user' },
+        authority: { ownerAuthProvenance: 'strict', assertCurrent: async () => request.assertSessionCurrent?.() },
+      },
       reply,
     );
   });

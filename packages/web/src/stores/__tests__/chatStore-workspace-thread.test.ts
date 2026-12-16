@@ -293,7 +293,13 @@ describe('presentation lock (AC-PL1~PL5)', () => {
     expect(actions.setWorkspaceOpenFile).not.toHaveBeenCalled();
 
     // Stale clients cannot bypass the presentation lock.
-    const result3 = handleNavigateEvent({ path: '', action: 'knowledge-feed' as never }, 'wt-main', actions, null, true);
+    const result3 = handleNavigateEvent(
+      { path: '', action: 'knowledge-feed' as never },
+      'wt-main',
+      actions,
+      null,
+      true,
+    );
     expect(result3).toBe(false);
     expect(actions.setWorkspaceMode).not.toHaveBeenCalledWith('recall');
   });

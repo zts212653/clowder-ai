@@ -771,7 +771,9 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F263: tool description explicitly declares coverage limit and response budget', async () => {
-    const { evidenceTools, searchEvidenceInputSchema } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
+    const { evidenceTools, searchEvidenceInputSchema } = await import(
+      '../.tmp/integration-tests/tools/evidence-tools.mjs'
+    );
     const description = evidenceTools[0].description;
 
     assert.match(description, /coverage[^.]*limit[^.]*max 20/i);
@@ -787,7 +789,9 @@ describe('MCP Evidence Tools', () => {
 
   test('F263: rendered coverage tool output stays within its declared context budget', async () => {
     const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
-    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
+    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import(
+      '../.tmp/integration-tests/tools/evidence-coverage-response.mjs'
+    );
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -819,7 +823,9 @@ describe('MCP Evidence Tools', () => {
 
   test('F263: final MCP footer is included in the response budget fixed point', async () => {
     const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
-    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
+    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import(
+      '../.tmp/integration-tests/tools/evidence-coverage-response.mjs'
+    );
     const query = 'q'.repeat(2_000);
     globalThis.fetch = async () => ({
       ok: true,

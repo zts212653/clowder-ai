@@ -66,10 +66,14 @@ export function richBlockView(
 ): RichView | null {
   const view = kindView(block, mid, file, draft, siblings);
   // Producer coordinates select a template only. They never grant access or authorize a decision.
-  const producer = block.kind === 'card' ? (block.meta?.approval as { producerId?: unknown } | undefined)?.producerId : undefined;
-  const subtype = typeof producer === 'string' && /^F[0-9]+$/.test(producer)
-    ? '.approval.' + producer
-    : block.kind === 'card' && typeof block.meta?.kind === 'string' ? '.' + block.meta.kind : '';
+  const producer =
+    block.kind === 'card' ? (block.meta?.approval as { producerId?: unknown } | undefined)?.producerId : undefined;
+  const subtype =
+    typeof producer === 'string' && /^F[0-9]+$/.test(producer)
+      ? '.approval.' + producer
+      : block.kind === 'card' && typeof block.meta?.kind === 'string'
+        ? '.' + block.meta.kind
+        : '';
   return view && { ...view, type: block.kind + subtype, mid, block };
 }
 

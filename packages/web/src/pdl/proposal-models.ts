@@ -38,10 +38,7 @@ export function proposalTarget(block: RichCardBlock, threadId: string, mid: stri
     : null;
 }
 export function proposalPath(target: ProposalTarget) {
-  const base =
-    target.feature === 'F128'
-      ? '/api/proposals/'
-        : '/api/session-handoff/';
+  const base = target.feature === 'F128' ? '/api/proposals/' : '/api/session-handoff/';
   return `${base}${encodeURIComponent(target.id)}`;
 }
 /** The approval read keeps the original response body; this is the one place that turns it into the card's proposal. */
@@ -290,10 +287,7 @@ export function proposalView(
   };
 }
 
-export async function requestProposalRevision(
-  binding: ProposalBinding,
-  instruction: string,
-) {
+export async function requestProposalRevision(binding: ProposalBinding, instruction: string) {
   const recovery = proposalRecoveryState(binding.target) ?? binding.recovery;
   if (recovery?.reading || (recovery?.phase && recovery.phase !== 'retryable'))
     throw new Error('proposalRecovery.blocked');

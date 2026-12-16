@@ -2952,15 +2952,16 @@ export function ProposalRecordBinding({
     target.feature,
     target.id,
     'native',
-    (signal) => fetchApprovalProducerBody(
-            {
-              owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '',
-              producer: target.feature,
-              proposalId: target.id,
-            },
-            proposalPath(target),
-            signal,
-          ),
+    (signal) =>
+      fetchApprovalProducerBody(
+        {
+          owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '',
+          producer: target.feature,
+          proposalId: target.id,
+        },
+        proposalPath(target),
+        signal,
+      ),
     undefined,
     false,
   );

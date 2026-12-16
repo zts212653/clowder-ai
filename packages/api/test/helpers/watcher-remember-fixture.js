@@ -1,8 +1,8 @@
 import Fastify from 'fastify';
+import { registerCallbackRememberRoutes } from '../../.tmp/integration-tests/routes/callback-remember-routes.mjs';
 import { InvocationRegistry } from '../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { registerCallbackAuthHook, requireCallbackAuth } from '../../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackRememberRoutes } from '../../.tmp/integration-tests/routes/callback-remember-routes.mjs';
 
 export const paths = {
   profile: '/api/callbacks/propose-profile-update',
