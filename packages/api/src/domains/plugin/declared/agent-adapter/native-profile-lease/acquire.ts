@@ -22,6 +22,23 @@ import {
 import { isWin32NativeTurnRetired, readWin32ProcessIdentity } from './win32-process-identity.js';
 
 let ownIdentity: UnixProcessIdentity | undefined;
+let pendingIdentity: Promise<void> | undefined;
+
+async function probeOwnIdentity(): Promise<void> {
+  ownIdentity =
+    process.platform === 'win32'
+      ? ((await readWin32ProcessIdentity(process.pid)) ?? undefined)
+      : (await readUnixProcessSnapshot({ pids: [process.pid] }))?.get(process.pid);
+}
+
+function ensureOwnIdentity(): Promise<void> {
+  // Concurrent cold starts must not race to overwrite the same process identity.
+  pendingIdentity ??= probeOwnIdentity().finally(() => {
+    pendingIdentity = undefined;
+  });
+  return pendingIdentity;
+}
+
 function sqliteBusy(error: unknown): boolean {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   return code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED';
@@ -53,10 +70,7 @@ export async function acquireNativeProfileTurnAsync(
   signal?: AbortSignal,
 ): Promise<NativeTurnRelease> {
   signal?.throwIfAborted();
-  ownIdentity ??=
-    process.platform === 'win32'
-      ? ((await readWin32ProcessIdentity(process.pid)) ?? undefined)
-      : (await readUnixProcessSnapshot({ pids: [process.pid] }))?.get(process.pid);
+  if (!ownIdentity) await ensureOwnIdentity();
   if (!ownIdentity) throw new Error('Native profile ownership requires a verified process birth identity');
   const identity = ownIdentity;
   let store: ReturnType<typeof openNativeTurnStore>;
