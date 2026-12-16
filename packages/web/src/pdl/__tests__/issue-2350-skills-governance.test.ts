@@ -534,4 +534,169 @@ describe('issue #2350: Skill mount counts, external project scope/drift, and Gov
       dom.window.close();
     }
   });
+
+  it('localizes MCP drift issue types (global-new, project-orphan, config-mismatch) in zh and en while preserving raw issue values for actions', async () => {
+    const baseThread = fixtureData().threads[0];
+    const { dom, w, get, post, errors } = await bootPdl({
+      threads: [{ ...baseThread, id: 't-mcp', projectPath: '/external/mcp-repo' }],
+      projectNames: new Map([['/external/mcp-repo', 'MCP Repo']]),
+    });
+    const baseGet = get.getMockImplementation()!;
+    get.mockImplementation(async (name, params) => {
+      if (name === '/api/capabilities') return makeBoard(['/workspace/main', '/external/mcp-repo']);
+      if (name === '/api/skills') return { skills: [] };
+      if (name === '/api/mount-rules')
+        return { rules: makeStandardRules({ claude: true, codex: true, gemini: true, kimi: true }) };
+      return baseGet(name, params);
+    });
+
+    const rawIssues = [
+      { id: 'mcp-added', issueType: 'global-new', message: '全局新增了 MCP「mcp-added」，项目尚未同步' },
+      { id: 'mcp-orphan', issueType: 'project-orphan', message: 'MCP「mcp-orphan」在全局已不存在，疑似残留配置' },
+      {
+        id: 'mcp-diff',
+        issueType: 'config-mismatch',
+        message: 'MCP「mcp-diff」项目配置与全局不一致',
+        hasOverride: true,
+      },
+    ];
+    const resolveCalls: Array<Record<string, unknown>> = [];
+    post.mockImplementation(async (name, _params, body) => {
+      const payload = body as { type: string; projectPath?: string };
+      if (name === '/api/drift/check') {
+        return {
+          projectRoot: payload.projectPath || '/workspace/main',
+          result: {
+            issues: payload.type === 'mcp' && payload.projectPath === '/external/mcp-repo' ? rawIssues : [],
+          },
+        };
+      }
+      if (name === '/api/drift/resolve') {
+        resolveCalls.push(payload as Record<string, unknown>);
+        return { action: 'sync' };
+      }
+      return {};
+    });
+
+    try {
+      w.eval("go('mcp')");
+      await w.__settled();
+
+      // Open MCP drift dialog in Chinese (default)
+      await w.eval("A.capSync({k:'mcp',all:'1'})");
+      await w.__settled();
+
+      const modalText = () => w.document.querySelector('[data-pop="dialog"]')?.textContent || '';
+      const zhText = modalText();
+      expect(zhText).toContain('全局新增 · 全局新增了 MCP「mcp-added」，项目尚未同步');
+      expect(zhText).toContain('残留配置 · MCP「mcp-orphan」在全局已不存在，疑似残留配置');
+      expect(zhText).toContain('配置不一致 · MCP「mcp-diff」项目配置与全局不一致');
+      expect(zhText).not.toContain('global-new');
+      expect(zhText).not.toContain('project-orphan');
+      expect(zhText).not.toContain('config-mismatch');
+
+      // Switch to English and re-render the open dialog
+      w.eval("S.lang='en';render(true)");
+      const enText = modalText();
+      expect(enText).toContain('Added globally · 全局新增了 MCP「mcp-added」，项目尚未同步');
+      expect(enText).toContain('Residual configuration · MCP「mcp-orphan」在全局已不存在，疑似残留配置');
+      expect(enText).toContain('Configuration mismatch · MCP「mcp-diff」项目配置与全局不一致');
+      expect(enText).not.toContain('global-new');
+      expect(enText).not.toContain('project-orphan');
+      expect(enText).not.toContain('config-mismatch');
+
+      // Drift model normalizes `type` for localization while preserving raw `issue` types and raw issue objects
+      const dialogItems = w.eval("S.dialog.args.nodes['/external/mcp-repo']");
+      expect(dialogItems).toEqual([
+        {
+          dir: false,
+          name: 'mcp-added',
+          type: 'global_added',
+          issue: 'global-new',
+          text: '全局新增了 MCP「mcp-added」，项目尚未同步',
+          ov: false,
+        },
+        {
+          dir: false,
+          name: 'mcp-orphan',
+          type: 'residual_config',
+          issue: 'project-orphan',
+          text: 'MCP「mcp-orphan」在全局已不存在，疑似残留配置',
+          ov: false,
+        },
+        {
+          dir: false,
+          name: 'mcp-diff',
+          type: 'config_mismatch',
+          issue: 'config-mismatch',
+          text: 'MCP「mcp-diff」项目配置与全局不一致',
+          ov: true,
+        },
+      ]);
+      // Original raw issue objects from API must remain unmutated
+      expect(rawIssues.map((i) => i.issueType)).toEqual(['global-new', 'project-orphan', 'config-mismatch']);
+      // Sync VM also exposes normalized `type` + preserved raw `issue`
+      expect(w.eval("VM.mcp().sync.nodes['/external/mcp-repo']")).toEqual(dialogItems);
+
+      // Confirming the dialog still resolves the project via /api/drift/resolve
+      await w.eval('dialogSubmit()');
+      await w.__settled();
+      expect(resolveCalls).toEqual([
+        {
+          type: 'mcp',
+          projectPath: '/external/mcp-repo',
+          action: 'sync',
+          conflictPolicy: 'use-global',
+        },
+      ]);
+
+      // Adversarial/unknown or Object.prototype property names pass through normalizeDriftIssueType safely
+      post.mockImplementation(async (name, _params, body) => {
+        const payload = body as { type: string; projectPath?: string };
+        if (name === '/api/drift/check') {
+          return {
+            projectRoot: payload.projectPath || '/workspace/main',
+            result: {
+              issues:
+                payload.type === 'mcp' && payload.projectPath === '/external/mcp-repo'
+                  ? [
+                      { id: 'mcp-proto', issueType: 'toString', message: 'proto key' },
+                      { id: 'mcp-unknown', issueType: 'custom-unknown', message: 'unknown kind' },
+                    ]
+                  : [],
+            },
+          };
+        }
+        return {};
+      });
+      await w.eval("A.capSync({k:'mcp',s:'/external/mcp-repo'})");
+      await w.__settled();
+      const edgeItems = w.eval("S.dialog.args.nodes['/external/mcp-repo']");
+      expect(edgeItems).toEqual([
+        {
+          dir: false,
+          name: 'mcp-proto',
+          type: 'toString',
+          issue: 'toString',
+          text: 'proto key',
+          ov: false,
+        },
+        {
+          dir: false,
+          name: 'mcp-unknown',
+          type: 'custom-unknown',
+          issue: 'custom-unknown',
+          text: 'unknown kind',
+          ov: false,
+        },
+      ]);
+      expect(typeof edgeItems[0].type).toBe('string');
+      expect(modalText()).toContain('custom-unknown · unknown kind');
+
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
 });

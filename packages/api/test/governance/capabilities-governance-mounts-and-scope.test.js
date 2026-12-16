@@ -1,4 +1,4 @@
-import './helpers/setup-cat-registry.js';
+import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,9 +8,9 @@ import Fastify from 'fastify';
 
 const AUTH = { 'x-cat-cafe-user': 'test-user' };
 
-describe('issue #2350 API contracts: zero-write external capability read and projectSkills-only governance confirm', () => {
+describe('capabilities readOnly external project scope and projectSkills-only governance confirm', () => {
   it('reads an unconfigured external project via GET /api/capabilities?readOnly=1 with zero writes and absent status', async () => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), 'issue-2350-api-')));
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'capabilities-governance-')));
     const main = join(dir, 'main');
     const external = join(dir, 'external-unconfigured');
     const configured = join(dir, 'external-configured');
@@ -60,7 +60,7 @@ describe('issue #2350 API contracts: zero-write external capability read and pro
       });
       process.chdir(main);
 
-      const { capabilitiesRoutes } = await import(`../dist/routes/capabilities.js?i2350=${dir}`);
+      const { capabilitiesRoutes } = await import(`../../dist/routes/capabilities.js?gov=${dir}`);
       app = Fastify();
       await app.register(capabilitiesRoutes);
       await app.ready();

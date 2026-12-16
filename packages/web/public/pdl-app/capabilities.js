@@ -147,8 +147,11 @@ function bindCapabilities() {
       'config-new': 'new_config',
       'config-orphan': 'config_residue',
       phantom: 'ghost',
+      'global-new': 'global_added',
+      'project-orphan': 'residual_config',
+      'config-mismatch': 'config_mismatch',
     };
-    return map[issueType] || issueType;
+    return Object.prototype.hasOwnProperty.call(map, issueType) ? map[issueType] : issueType;
   }
   const items = function (type) {
     return board && Array.isArray(board.items)
