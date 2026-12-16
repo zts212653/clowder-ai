@@ -6,6 +6,7 @@ import { readCorrectionResult } from '@/components/memory/page/read-correction-r
 import { readPersonMemorySource } from '@/components/rich/person-memory-proposal-source';
 import { readDomainApprovalResult } from '@/components/rich/read-domain-approval-result';
 import { readDomainApprovalSource } from '@/components/rich/read-domain-approval-source';
+import { approvalResolutionForStatus } from '@/components/shell/mailbox/approval-match';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { useApprovalResult } from '@/lib/use-approval-result';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
@@ -68,11 +69,20 @@ export async function readMemoryMessage(target: MemoryMessageTarget, signal: Abo
       { owner: source.ownerUserId, producer: target.feature, proposalId: target.id },
       '/api/taste-proposals/' + encodeURIComponent(target.id),
       { signal, fresh },
-    )) as { proposal: TasteProposal };
-    const proposal = body.proposal;
-    if (proposal.id !== target.id || proposal.threadId !== target.threadId || proposal.userId !== source.ownerUserId)
+    )) as { proposalId?: unknown; status?: unknown } | null;
+    if (
+      body?.proposalId !== target.id ||
+      typeof body.status !== 'string' ||
+      approvalResolutionForStatus(body.status) !== source.item.resolution
+    )
       throw new Error('提议来源已变化');
-    return { item: source.item, status: proposal.status, evidence: proposal, effect: false };
+    const status = body.status as TasteProposal['status'];
+    return {
+      item: source.item,
+      status,
+      evidence: { proposalId: target.id, status, detail: source.item.detail },
+      effect: false,
+    };
   }
   const result = await readDomainApprovalResult(target.block, coordinate, undefined, !fresh);
   return result
@@ -229,11 +239,11 @@ export function MemoryMessageOwnerBinding({
     'message-native',
     (signal, fresh) => readMemoryMessage(target, signal, fresh),
     undefined,
-    false,
+    target.feature === 'F221',
   );
   useEffect(() => {
-    void source.refresh();
-  }, [generation, source.refresh]);
+    if (target.feature !== 'F221' || generation > 1) void source.refresh();
+  }, [generation, source.refresh, target.feature]);
   useLayoutEffect(() => {
     changed({
       target,

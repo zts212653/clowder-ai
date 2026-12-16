@@ -606,6 +606,35 @@ describe('agent hook routes', () => {
     await assert.rejects(readFile(join(targetRoot, '.codex', 'hooks.json'), 'utf8'));
   });
 
+  it('resolves hook templates from the runtime install root when the API cwd is a clean state directory', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), `agent-hooks-state-${randomUUID()}-`));
+    const home = await mkdtemp(join(tmpdir(), `agent-hooks-home-${randomUUID()}-`));
+    const previous = process.cwd();
+    const implicitApp = Fastify();
+    addSessionTestHook(implicitApp);
+    process.chdir(stateDir);
+    try {
+      await implicitApp.register(agentHooksRoutes, { targetRoot: home });
+      await implicitApp.ready();
+      const res = await implicitApp.inject({
+        method: 'GET',
+        url: '/api/agent-hooks/status',
+        headers: SESSION_HEADERS,
+      });
+      assert.equal(res.statusCode, 200);
+      const body = JSON.parse(res.payload);
+      const start = body.targets.find((target) => target.name === 'hooks/session-start');
+      assert.equal(start?.status, 'missing');
+      assert.notEqual(start?.status, 'error');
+      assert.equal(existsSync(join(stateDir, '.claude', 'hooks', 'user-level')), false);
+    } finally {
+      process.chdir(previous);
+      await implicitApp.close();
+      await rm(stateDir, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('does not fall back to the API process home for non-local peers', async () => {
     const implicitApp = Fastify();
     addSessionTestHook(implicitApp);

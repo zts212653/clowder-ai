@@ -5,6 +5,7 @@ function bindMembers() {
   let meta = null,
     failed = false, // the member list could not be read: its place says so instead of loading forever
     pending = null,
+    refreshQueued = false,
     page = '',
     editor = null,
     access = 'all',
@@ -32,9 +33,10 @@ function bindMembers() {
   function read() {
     if (pending) return pending;
     const target = page,
-      id = page.slice(8);
+      id = page.slice(8),
+      readArgs = target === 'members:list' ? { includeRuntimeDetection: 'false' } : {};
     pending = settleHold(
-      act('membersRead', {})
+      act('membersRead', readArgs)
         .then(async function (data) {
           if (id && id !== 'new' && id !== 'list') {
             const values = await Promise.all([
@@ -67,7 +69,10 @@ function bindMembers() {
         })
         .finally(function () {
           pending = null;
-          if (target !== page && page) read();
+          if ((target !== page && page) || refreshQueued) {
+            refreshQueued = false;
+            read();
+          }
           return chatDataRender();
         }),
     );
@@ -82,7 +87,11 @@ function bindMembers() {
   });
   api.on('cat-cafe:plugin-operation-changed', function (event) {
     if (!page || !event?.pluginId) return;
-    settleHold(Promise.resolve(pending).then(read));
+    if (pending) {
+      refreshQueued = true;
+      return;
+    }
+    settleHold(read());
   });
   // A comma list on the member form (the @ names, the specialty tags) as its items.
   function splitList(text) {
@@ -2039,12 +2048,12 @@ function bindMembers() {
     nativeRetryTimer = undefined;
     const setup = (S.nativeSetup = {
       route: S.route,
-      retryCount: data.startupRetry ? previous.retryCount + 1 : 0,
+      retryCount: data.retry ? previous.retryCount + 1 : 0,
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
-      detectedRuntimes: [],
-      readiness: previous?.readiness?.state === 'starting' ? previous.readiness : null,
-      partialFailures: [],
+      detectedRuntimes: data.retry && previous ? previous.detectedRuntimes : [],
+      readiness: data.retry && previous ? previous.readiness : null,
+      partialFailures: data.retry && previous ? previous.partialFailures : [],
       busy: true,
       submitError: '',
       failedPartner: null,
@@ -2053,10 +2062,17 @@ function bindMembers() {
       act('nativeDetect', { journeyId: setup.journeyId, refresh: String(data.refresh !== false) })
         .then(async function (result) {
           if (S.nativeSetup !== setup) return;
-          setup.detectedRuntimes = result.detectedRuntimes;
+          const starting = result.readiness?.state === 'starting';
+          const answered = result.detectedRuntimes || [];
+          setup.detectedRuntimes =
+            starting && previous?.detectedRuntimes?.length
+              ? answered.concat(
+                  previous.detectedRuntimes.filter((runtime) => !answered.some((next) => next.id === runtime.id)),
+                )
+              : answered;
           setup.readiness = result.readiness;
-          setup.occupiedAliases = result.occupiedAliases || [];
-          setup.partialFailures = result.partialFailures;
+          setup.occupiedAliases = result.occupiedAliases || (starting && previous?.occupiedAliases) || [];
+          setup.partialFailures = result.partialFailures || [];
           setup.singleClientReuseMode = result.singleClientReuseMode;
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
@@ -2097,7 +2113,19 @@ function bindMembers() {
             };
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
+          const preserved =
+            starting && previous?.rows?.length
+              ? previous.rows.filter(
+                  (row) =>
+                    !row.created &&
+                    !row.slot.creationForm &&
+                    !refreshedIds.has(row.slot.id) &&
+                    row.slot.runtime &&
+                    setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime.id),
+                )
+              : [];
           setup.rows = refreshed.concat(
+            preserved,
             setup.rows.filter((row) => (row.created || row.slot.creationForm) && !refreshedIds.has(row.slot.id)),
           );
           await Promise.all(
@@ -2117,19 +2145,24 @@ function bindMembers() {
         })
         .finally(function () {
           setup.busy = false;
+          const readyCount = setup.detectedRuntimes.filter((runtime) => runtime.selectable).length;
+          const retryable =
+            setup.readiness?.state === 'starting' ||
+            (setup.readiness?.state === 'ready' && (setup.partialFailures || []).length > 0 && readyCount === 0);
           if (
             S.nativeSetup === setup &&
             S.popOn.nativeSetup &&
             S.route === setup.route &&
-            setup.readiness?.state === 'starting' &&
             !setup.submitError &&
-            setup.retryCount < 15
+            retryable &&
+            setup.retryCount < 3
           ) {
+            const retryDelayMs = 500 * 3 ** setup.retryCount;
             nativeRetryTimer = setTimeout(function () {
               nativeRetryTimer = undefined;
               if (S.nativeSetup === setup && S.popOn.nativeSetup && S.route === setup.route)
-                return A.nativeDetect({ refresh: false, startupRetry: true });
-            }, 1500);
+                return A.nativeDetect({ refresh: false, retry: true });
+            }, retryDelayMs);
           }
           return chatDataRender();
         }),
