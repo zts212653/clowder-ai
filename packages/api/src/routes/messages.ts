@@ -159,7 +159,7 @@ export interface MessagesRoutesOptions {
     messageStore?: IMessageStore;
     socketManager?: SocketManager;
   };
-  inputAdmissions?: { active(): boolean; committed(entry: MessageAdmission): void };
+  inputAdmissions?: { committed(entry: MessageAdmission): void };
 }
 
 const log = createModuleLogger('routes/messages');
@@ -692,7 +692,8 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
 
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
-      if (opts.inputAdmissions?.active()) sourceMessageInput.recordAdmission = true;
+      // Journal at Host admission. Only delivery depends on a live, authorized reader.
+      if (opts.inputAdmissions) sourceMessageInput.recordAdmission = true;
       return observeMessageSend(
         request.log,
         reply.raw,

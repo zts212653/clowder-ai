@@ -169,3 +169,45 @@ test('disabling a consumer aborts dispatch and restart replays the exact owner s
     db.close();
   }
 });
+
+test('Host records before a reader exists and rechecks the current source when a reader appears', async () => {
+  const db = new Database(':memory:');
+  const registry = new LifecycleHookRegistry();
+  const journal = createMessageAdmissionJournal(db);
+  const observed = [];
+  const errors = [];
+  const messages = {
+    getById: async (id) => ({
+      id,
+      threadId: coordinate.threadId,
+      userId: id === 'other' ? 'another-owner' : coordinate.ownerUserId,
+      catId: null,
+      content: 'latest content',
+      ...(id === 'withdrawn' && { recall: { version: 1 } }),
+    }),
+  };
+  const delivery = createMessageAdmissionDelivery({ registry, messages, journal, onError: (err) => errors.push(err) });
+  try {
+    for (const messageId of ['withdrawn', 'other', coordinate.messageId]) {
+      delivery.committed({ ...coordinate, messageId });
+    }
+    await delivery.flush();
+    const pending = journal.pending(Date.now());
+    assert.equal(pending.length, 3);
+    assert.ok(pending.every((text) => !text.includes('content')));
+    registry.register(
+      { pluginId: 'listener', pluginInstanceId: 'reader' },
+      [declare],
+      async (_id, _method, payload) => observed.push(payload),
+      new AbortController().signal,
+    );
+    await delivery.flush();
+    await delivery.flush();
+    assert.deepEqual(observed, [{ ...coordinate, content: 'latest content' }]);
+    assert.deepEqual(journal.pending(Date.now()), []);
+    assert.deepEqual(errors, []);
+  } finally {
+    await delivery.close();
+    db.close();
+  }
+});
