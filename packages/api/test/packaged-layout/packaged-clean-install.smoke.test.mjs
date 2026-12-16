@@ -19,7 +19,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -29,6 +30,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 /** Repo (worktree) root: packages/api/test/packaged-layout -> ../../../.. */
 const REPO_ROOT = resolve(HERE, '../../../..');
 const BUILTIN_THEMES_ROOT = join(REPO_ROOT, 'packages', 'web', 'public', 'pdl', 'themes');
+const { initializeDesktopTemplate } = createRequire(import.meta.url)('../../../../desktop/desktop-template.js');
 
 const OWNER_USER_ID = 'owner-user';
 
@@ -97,6 +99,10 @@ async function makeLayout(prefix = 'packaged-layout-smoke-') {
   await mkdir(outsideWorkspace, { recursive: true });
   await mkdir(insideWorkspace, { recursive: true });
   await mkdir(logsRoot, { recursive: true });
+  // The packaged installer ships cat-template.json at the program root, then
+  // seeds the writable project with the clean-install template derived from it.
+  await copyFile(join(REPO_ROOT, 'cat-template.json'), join(installRoot, 'cat-template.json'));
+  initializeDesktopTemplate(installRoot, stateRoot);
   // The packaged installer seeds the state root as a pnpm workspace boundary.
   await writeFile(join(stateRoot, 'pnpm-workspace.yaml'), 'packages: []\n');
 
