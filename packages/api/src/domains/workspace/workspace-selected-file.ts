@@ -35,6 +35,7 @@ export async function resolveSelectedWorkspaceFile(
   selectionEpoch?: number,
   connectionSource: RootConnectionSource = { kind: 'directory-selection' },
   roots = createWorkspaceRootRead(),
+  probe = false,
 ) {
   if (!isAbsolute(selectedRoot)) throw new WorkspaceSecurityError('Expected an absolute selected root', 'DENIED');
   const root = await realpath(selectedRoot).catch(missingSelectedPath);
@@ -47,8 +48,12 @@ export async function resolveSelectedWorkspaceFile(
   const intendedPath = resolve(root, path);
   if (!contains(root, intendedPath)) throw new WorkspaceSecurityError('File escapes the selected root', 'TRAVERSAL');
   const file = await resolveWorkspaceFilesystemPath(ancestor?.root ?? root, intendedPath);
-  if (!(await stat(file).catch(missingSelectedPath)).isFile())
-    throw new WorkspaceSecurityError('Expected a file', 'NOT_FOUND');
+  const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
+    if (probe && ancestor && error.code === 'ENOENT') return null;
+    return missingSelectedPath(error);
+  });
+  if (!info) return { kind: 'missing' as const };
+  if (!info.isFile()) throw new WorkspaceSecurityError('Expected a file', 'NOT_FOUND');
   if (!ancestor) {
     if (inventory.inventory !== 'available')
       throw new WorkspaceLocationInventoryUnavailable(

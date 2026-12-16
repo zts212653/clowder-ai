@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { digestWritebackBytes, WorkspaceWritebackError, type WritebackRecord } from './journal.js';
 
 export async function syncDirectory(path: string): Promise<void> {
+  // Windows cannot flush a directory handle. Keep the file sync and same-directory rename.
+  if (process.platform === 'win32') return;
   const handle = await open(path, 'r');
   try {
     await handle.sync();
