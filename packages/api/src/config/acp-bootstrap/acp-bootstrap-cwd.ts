@@ -1,12 +1,18 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { chmod, lstat, mkdir, realpath } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, type PlatformPath, posix, relative, resolve, win32 } from 'node:path';
-import { ensureWindowsAcpBootstrapDirectories } from './acp-bootstrap-windows-directory.js';
+import {
+  ensureWindowsAcpBootstrapDirectories,
+  ensureWindowsAcpBootstrapDirectoriesAsync,
+} from './acp-bootstrap-windows-directory.js';
 import {
   ensureWindowsAcpBootstrapRoot,
+  ensureWindowsAcpBootstrapRootAsync,
   type WindowsAcpRootOptions,
   type WindowsBootstrapEnsurer,
+  type WindowsBootstrapEnsurerAsync,
 } from './acp-bootstrap-windows-roots.js';
 
 const SAFE_SEGMENT_RE = /[^a-zA-Z0-9._-]+/g;
@@ -189,6 +195,106 @@ export function resolveAcpBootstrapCwd(
   assertRealDirectory(dir, 'ACP bootstrap cwd');
   const realBootstrapRoot = realpathSync(root);
   const realDir = realpathSync(dir);
+  if (!isPathWithinRoot(realBootstrapRoot, realDir, { relative, isAbsolute })) {
+    throw new Error(`ACP bootstrap cwd escaped bootstrap root: ${realDir}`);
+  }
+  return dir;
+}
+
+async function assertRealDirectoryAsync(path: string, kind: string): Promise<void> {
+  const info = await lstat(path);
+  if (info.isSymbolicLink()) throw new Error(`${kind} must not be a symlink: ${path}`);
+  if (!info.isDirectory()) throw new Error(`${kind} must be a directory: ${path}`);
+}
+
+async function enforceOwnerOnlyPermissionsAsync(path: string): Promise<void> {
+  try {
+    await chmod(path, OWNER_ONLY_MODE);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOSYS' && code !== 'EPERM') throw err;
+  }
+}
+
+async function ensurePrivatePosixDirectoryAsync(path: string): Promise<void> {
+  await mkdir(path, { mode: OWNER_ONLY_MODE }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EEXIST') throw error;
+  });
+  await assertRealDirectoryAsync(path, 'ACP bootstrap directory');
+  const info = await lstat(path);
+  if (
+    typeof process.getuid !== 'function' ||
+    info.uid !== process.getuid() ||
+    (info.mode & 0o7777) !== OWNER_ONLY_MODE
+  ) {
+    throw new Error(`ACP bootstrap directory must already be owned by the current user with mode 0700: ${path}`);
+  }
+}
+
+async function assertTrustedPosixAncestorsAsync(path: string, visited = new Set<string>()): Promise<void> {
+  if (visited.has(path)) return;
+  visited.add(path);
+  const info = await lstat(path);
+  if (typeof process.getuid !== 'function' || (info.uid !== 0 && info.uid !== process.getuid())) {
+    throw new Error(`ACP bootstrap ancestor has an untrusted owner: ${path}`);
+  }
+  if (info.isSymbolicLink()) {
+    await assertTrustedPosixAncestorsAsync(await realpath(path), visited);
+  } else if (!info.isDirectory() || ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0)) {
+    throw new Error(`ACP bootstrap ancestor allows unsafe directory replacement: ${path}`);
+  }
+  const parent = dirname(path);
+  if (parent !== path) await assertTrustedPosixAncestorsAsync(parent, visited);
+}
+
+/**
+ * Non-blocking counterpart of `resolveAcpBootstrapCwd` for launch-time callers. Windows ACL
+ * admission and the POSIX ownership walk both run off the API event loop.
+ */
+export async function resolveAcpBootstrapCwdAsync(
+  projectRoot: string,
+  providerProfile: string,
+  bootstrapRoot: string = resolveAcpBootstrapRoot(),
+  windowsEnsure: WindowsBootstrapEnsurerAsync = ensureWindowsAcpBootstrapDirectoriesAsync,
+  windowsFallbackRoot: string | undefined = resolveWindowsAcpBootstrapFallbackRoot(),
+  allowWindowsFallback = bootstrapRoot === resolveAcpBootstrapRoot(),
+  options: AcpBootstrapDirectoryOptions = {},
+): Promise<string> {
+  const normalizedProjectRoot = resolve(projectRoot);
+  const projectSlug = sanitizeSegment(basename(normalizedProjectRoot), 'project');
+  const providerSlug = sanitizeSegment(providerProfile, 'profile');
+  const digest = createHash('sha1').update(`${normalizedProjectRoot}::${providerProfile}`).digest('hex').slice(0, 12);
+  const leaf = `${projectSlug}-${providerSlug}-${digest}`;
+  let root = bootstrapRoot;
+  let dir = join(root, leaf);
+  if (process.platform === 'win32') {
+    root = await ensureWindowsAcpBootstrapRootAsync(
+      root,
+      leaf,
+      windowsEnsure,
+      windowsFallbackRoot,
+      allowWindowsFallback,
+      options,
+    );
+    dir = join(root, leaf);
+  } else if (options.preserveExistingPermissions) {
+    await assertTrustedPosixAncestorsAsync(dirname(root));
+    await ensurePrivatePosixDirectoryAsync(root);
+    await ensurePrivatePosixDirectoryAsync(dir);
+  } else {
+    await mkdir(root, { recursive: true, mode: OWNER_ONLY_MODE });
+    await assertRealDirectoryAsync(root, 'ACP bootstrap root');
+    await enforceOwnerOnlyPermissionsAsync(root);
+    await mkdir(dir, { recursive: false, mode: OWNER_ONLY_MODE }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    await assertRealDirectoryAsync(dir, 'ACP bootstrap cwd');
+    await enforceOwnerOnlyPermissionsAsync(dir);
+  }
+  await assertRealDirectoryAsync(root, 'ACP bootstrap root');
+  await assertRealDirectoryAsync(dir, 'ACP bootstrap cwd');
+  const realBootstrapRoot = await realpath(root);
+  const realDir = await realpath(dir);
   if (!isPathWithinRoot(realBootstrapRoot, realDir, { relative, isAbsolute })) {
     throw new Error(`ACP bootstrap cwd escaped bootstrap root: ${realDir}`);
   }

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
 import { WINDOWS_VOLUME_INTEROP } from '../../utils/windows-job-native.js';
 import { isTrustedHostCompatibilityEnabled } from '../trusted-host-compatibility.js';
@@ -215,4 +215,66 @@ export function ensureWindowsAcpBootstrapDirectories(
       cause instanceof Error && 'stderr' in cause ? String(cause.stderr ?? '').trim() : 'verification unavailable';
     throw windowsAcpBootstrapError(detail);
   }
+}
+
+function windowsAcpBootstrapArgs(): string[] {
+  return [
+    '-NoLogo',
+    '-NoProfile',
+    '-NonInteractive',
+    '-EncodedCommand',
+    Buffer.from(PRIVATE_DIRECTORY_SCRIPT, 'utf16le').toString('base64'),
+  ];
+}
+
+function windowsAcpBootstrapEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PSMODULEPATH'));
+}
+
+/**
+ * Non-blocking ACP bootstrap directory admission. The private-DACL verifier is a child process;
+ * running it through `execFile` keeps the API event loop free during cold start and detect.
+ */
+export function ensureWindowsAcpBootstrapDirectoriesAsync(
+  root: string,
+  cwd: string,
+  options: WindowsAcpBootstrapOptions = {},
+): Promise<void> {
+  if (!isAbsolute(root) || !isAbsolute(cwd))
+    return Promise.reject(new Error('Windows ACP bootstrap requires absolute paths'));
+  const powershell = join(
+    process.env.SystemRoot ?? 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  return new Promise<void>((resolvePromise, rejectPromise) => {
+    execFile(
+      powershell,
+      windowsAcpBootstrapArgs(),
+      {
+        env: windowsAcpBootstrapEnv(),
+        encoding: 'utf8',
+        timeout: 20_000,
+        maxBuffer: 256 * 1024,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (!error && stdout.trim() === 'acp-private-directory-v1') {
+          resolvePromise();
+          return;
+        }
+        const detail = error && stderr?.trim() ? stderr.trim() : 'verification unavailable';
+        rejectPromise(windowsAcpBootstrapError(detail));
+      },
+    ).stdin?.end(
+      JSON.stringify({
+        root,
+        cwd,
+        allowVolumeRootDelete: options.allowVolumeRootDelete === true,
+        trustedHostCompatibility: isTrustedHostCompatibilityEnabled(),
+      }),
+    );
+  });
 }
