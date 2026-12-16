@@ -1486,6 +1486,30 @@ skills:
     sop_step: null
     feature: "F167"
 
+  # ── 旧版数据迁移 ──
+  legacy-data-migration:
+    category: "工具"
+    description: >
+      旧版数据迁移助手：只读盘点封存的旧数据空间，向用户确认模型映射与会话范围，再受控导入角色、会话和附件。
+      Use when: 启用新数据空间后需要查看/迁回旧版封存数据、旧会话、旧角色，或用户点击“让默认助手帮我迁移旧数据”。
+      Not for: 新建普通会话、直接编辑旧 Redis/旧文件、数据空间开发实现。
+      Output: 旧源盘点与模型映射确认 + 按 LegacyImportBundle 受控导入后的 imported/skipped/duplicates/skippedItems 报告。
+    triggers:
+      - "迁移旧数据"
+      - "旧版数据迁移"
+      - "legacy migration"
+      - "旧数据迁移"
+      - "把旧会话迁回来"
+      - "封存的旧数据"
+    not_for:
+      - "新建普通会话"
+      - "直接编辑旧 Redis 或旧文件"
+      - "数据空间开发实现"
+    output: "旧源盘点、映射确认与受控导入报告（imported/skipped/duplicates/skippedItems）"
+    next: []
+    sop_step: null
+    merged_from: null
+
 # ─── 降级为 refs/（不再是独立 skill） ─────────────────
 refs:
   mcp-callbacks:

@@ -7,6 +7,13 @@ import { describe, it } from 'node:test';
 
 import { SHARED_SKILL_REFS_ALIAS, scanSkillReferenceGraph } from './check-skill-reference-integrity.mjs';
 
+const DIRECTORY_LINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir';
+
+function linkDirectory(target, linkPath) {
+  const linkTarget = process.platform === 'win32' ? resolve(dirname(linkPath), target) : target;
+  symlinkSync(linkTarget, linkPath, DIRECTORY_LINK_TYPE);
+}
+
 function fixture(reference) {
   const repoRoot = mkdtempSync(join(tmpdir(), 'skill-ref-integrity-'));
   const skillsRoot = join(repoRoot, 'cat-cafe-skills');
@@ -26,17 +33,17 @@ describe('check-skill-reference-integrity', () => {
 
   it('accepts the reserved shared refs coordinate when it resolves to the canonical directory', () => {
     const { repoRoot, skillsRoot } = fixture(`[guide](../${SHARED_SKILL_REFS_ALIAS}/guide.md)`);
-    symlinkSync('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
+    linkDirectory('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
     assert.deepEqual(scanSkillReferenceGraph(repoRoot), { findings: [], sharedReferenceCount: 1 });
   });
 
   it('resolves the same declaration from a runtime per-skill entry', () => {
     const { repoRoot, skillsRoot } = fixture(`[guide](../${SHARED_SKILL_REFS_ALIAS}/guide.md)`);
-    symlinkSync('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
+    linkDirectory('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
     const runtimeSkills = join(repoRoot, '.codex', 'skills');
     mkdirSync(runtimeSkills, { recursive: true });
-    symlinkSync(resolve(skillsRoot, 'sample'), join(runtimeSkills, 'sample'));
-    symlinkSync(resolve(skillsRoot, 'refs'), join(runtimeSkills, SHARED_SKILL_REFS_ALIAS));
+    linkDirectory(resolve(skillsRoot, 'sample'), join(runtimeSkills, 'sample'));
+    linkDirectory(resolve(skillsRoot, 'refs'), join(runtimeSkills, SHARED_SKILL_REFS_ALIAS));
 
     const runtimeSkillFile = join(runtimeSkills, 'sample', 'SKILL.md');
     const runtimeTarget = resolve(dirname(runtimeSkillFile), `../${SHARED_SKILL_REFS_ALIAS}/guide.md`);
@@ -76,7 +83,7 @@ describe('check-skill-reference-integrity', () => {
 
   it('rejects a stable coordinate whose target file is missing', () => {
     const { repoRoot, skillsRoot } = fixture(`[missing](../${SHARED_SKILL_REFS_ALIAS}/missing.md)`);
-    symlinkSync('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
+    linkDirectory('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
     const result = scanSkillReferenceGraph(repoRoot);
     assert.ok(result.findings.some((finding) => finding.code === 'missing-shared-reference'));
   });
@@ -85,13 +92,13 @@ describe('check-skill-reference-integrity', () => {
     const { repoRoot, skillsRoot } = fixture('[local](refs/local.md)');
     mkdirSync(join(skillsRoot, 'sample', 'refs'));
     writeFileSync(join(skillsRoot, 'sample', 'refs', 'local.md'), '# local\n');
-    symlinkSync('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
+    linkDirectory('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
     assert.deepEqual(scanSkillReferenceGraph(repoRoot), { findings: [], sharedReferenceCount: 0 });
   });
 
   it('detects inline-code declarations that name a shared ref from the wrong coordinate', () => {
     const { repoRoot, skillsRoot } = fixture('`refs/guide.md`');
-    symlinkSync('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
+    linkDirectory('refs', join(skillsRoot, SHARED_SKILL_REFS_ALIAS));
     const result = scanSkillReferenceGraph(repoRoot);
     assert.ok(result.findings.some((finding) => finding.code === 'unstable-shared-reference'));
   });

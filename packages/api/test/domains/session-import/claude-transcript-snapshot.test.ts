@@ -6,9 +6,24 @@ import { test } from 'node:test';
 import { type CatConfig, createCatId } from '@cat-cafe/shared';
 import {
   captureDeclaredHistoryFile,
+  nativeHistoryImportIssue,
   prepareDeclaredHistoryImport,
   publishAgentHistorySnapshot,
 } from '../../../src/domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js';
+
+test('Windows native history reports the declared account and MCP requirements before creating a thread', () => {
+  const policy = { home: { directory: 'fixture' }, accountType: 'api_key', requiresMcpDisabled: true } as const;
+  const managed = { configurationSource: 'managed_account', mcpSupport: false } as const;
+  const native = { configurationSource: 'native_tool', mcpSupport: true } as const;
+  assert.match(nativeHistoryImportIssue(policy, native, undefined) ?? '', /API Key.*MCP/);
+  assert.match(nativeHistoryImportIssue(policy, managed, 'oauth') ?? '', /API Key/);
+  assert.match(nativeHistoryImportIssue(policy, { ...managed, mcpSupport: true }, 'api_key') ?? '', /MCP/);
+  assert.equal(nativeHistoryImportIssue(policy, managed, 'api_key'), undefined);
+  assert.equal(
+    nativeHistoryImportIssue({ home: policy.home, accountType: 'oauth' }, { ...managed, mcpSupport: true }, 'oauth'),
+    undefined,
+  );
+});
 
 test('a staged native history file requires the same admitted member and managed account', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'native-history-binding-'));

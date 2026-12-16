@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { type AgentAdapterSessionIdPattern, agentAdapterSessionIdPatternSchema } from '@clowder-ai/agent-contract';
@@ -56,6 +57,41 @@ test('local history uses the active adapter operations and native session ID gra
   assert.equal((await listing()).statusCode, 400);
   assert.equal((await inspect(session.sessionId)).statusCode, 400);
   assert.equal(nativeReads, 1);
+});
+
+test('native session lookup reports an unauthorized project before selecting it for import', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const original = process.env;
+  process.env = {
+    ...original,
+    PROJECT_ALLOWED_ROOTS: join(process.cwd(), 'test'),
+    PROJECT_ALLOWED_ROOTS_APPEND: 'false',
+  };
+  t.after(() => {
+    process.env = original;
+  });
+  const headers = { 'x-cat-cafe-user': process.env.DEFAULT_OWNER_USER_ID || 'default-user' };
+  registerLocalSessionImportRoutes(app, {
+    threadStore: new ThreadStore(),
+    sessionChainStore: new SessionChainStore(),
+    supportsLocalSessionRead: () => true,
+    inspectLocalSession: async (_catId, sessionId) => ({
+      sessionId,
+      clientId: 'openai',
+      projectPath: process.cwd(),
+      firstPrompt: 'Private history',
+      lastActivityAt: 1,
+      turnCount: 1,
+    }),
+  });
+  const inspect = () => app.inject({ url: '/api/local-sessions/codex/native_receipt', headers });
+  const rejected = await inspect();
+  assert.equal(rejected.statusCode, 403);
+  assert.equal(rejected.json().code, 'SESSION_PROJECT_DENIED');
+  assert.equal(rejected.json().session, undefined);
+  process.env.PROJECT_ALLOWED_ROOTS = process.cwd();
+  assert.equal((await inspect()).statusCode, 200);
 });
 
 test('an active ACP adapter without a grammar keeps bounded opaque IDs', async (t) => {
