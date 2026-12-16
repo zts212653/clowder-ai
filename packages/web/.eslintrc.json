@@ -5,6 +5,21 @@
   "rules": {
     "cafe/no-hardcoded-colors": "warn"
   },
+  "overrides": [
+    {
+      "files": [
+        "**/__tests__/**/*.ts",
+        "**/__tests__/**/*.tsx",
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/*.spec.tsx"
+      ],
+      "rules": {
+        "@typescript-eslint/no-unused-vars": "warn"
+      }
+    }
+  ],
   "settings": {
     "cafe": {
       "note": "F056 Phase A-0: Design system governance. See docs/features/F056-cat-cafe-design-language.md"
