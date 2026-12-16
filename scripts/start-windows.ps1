@@ -85,6 +85,7 @@ if ($env:CAT_CAFE_STRICT_PROFILE_DEFAULTS -eq "1" -and $Profile_) {
 }
 
 # -- Load .env -----------------------------------------------
+$workspaceOverride = $env:CAT_CAFE_WORKSPACE_ROOT
 $envFile = Join-Path $ProjectRoot ".env"
 if (Test-Path $envFile) {
     Get-Content $envFile | ForEach-Object {
@@ -375,7 +376,11 @@ if ($useRedis) {
                         "--bind", "127.0.0.1",
                         "--dir", (Quote-WindowsProcessArgument -Value $redisLayout.Data),
                         "--logfile", (Quote-WindowsProcessArgument -Value $redisLogFile),
-                        "--pidfile", (Quote-WindowsProcessArgument -Value $redisPidFile)
+                        "--pidfile", (Quote-WindowsProcessArgument -Value $redisPidFile),
+                        # Session history must survive a forced stop: the managed Redis uses its
+                        # own data dir, so enable AOF here instead of relying on default RDB snapshots.
+                        "--appendonly", "yes",
+                        "--appendfsync", "everysec"
                     ) + $redisServerAuthArgs
                     Write-Host "  Starting Redis on port $RedisPort ($redisSource)..."
                     $redisJob = Start-Job -Name "redis-bootstrap" -ScriptBlock {
@@ -484,10 +489,15 @@ try {
     $apiNodeEnv = if ($Dev) { 'development' } else { 'production' }
     $globalSidecarOwner = if ($useRedis -and -not $Dev) { "1" } else { $null }
     $runtimeRootMarker = if (-not $Dev) { $ProjectRoot } else { $null }
-    $workspaceRootMarker = if (-not $Dev) {
-        if ($env:CAT_CAFE_WORKSPACE_ROOT) { $env:CAT_CAFE_WORKSPACE_ROOT } else { $ProjectRoot }
-    } else {
-        $env:CAT_CAFE_WORKSPACE_ROOT
+    $workspaceRootMarker = $env:CAT_CAFE_WORKSPACE_ROOT
+    if (-not $Dev) {
+        # Source checkouts are disposable. Keep default conversations in a persistent user directory.
+        if (-not [string]::IsNullOrWhiteSpace($workspaceOverride)) {
+            $workspaceRootMarker = $workspaceOverride
+        } elseif ([string]::IsNullOrWhiteSpace($workspaceRootMarker)) {
+            $workspaceRootMarker = Join-Path $env:USERPROFILE 'clowder-workspace'
+            [void][System.IO.Directory]::CreateDirectory($workspaceRootMarker)
+        }
     }
     $runtimeEnvOverrides = @{
         REDIS_URL = $env:REDIS_URL
