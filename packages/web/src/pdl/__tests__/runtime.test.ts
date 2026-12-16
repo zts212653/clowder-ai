@@ -13275,3 +13275,48 @@ it('pushes semantic host theme tokens to plugin frames across palette and dark-m
     dom.window.close();
   }
 });
+
+it('renders member dropdown picker for dialog fields with members and submits selected member id', async () => {
+  const { dom, w, errors } = await boot();
+  try {
+    w.eval(`
+      WHO_DATA.member = function (id) {
+        if (id === 'cat-alpha') return { id: 'cat-alpha', name: '金哥', handle: '@jinge', color: '#4f8' };
+        if (id === 'cat-beta') return { id: 'cat-beta', name: '银哥', handle: '@yinge', color: '#84f' };
+        return { id: id, name: id, handle: '' };
+      };
+      PDL_VIEWS['dlg.testMemberPick'] = {
+        title: 'Pick Assignee',
+        ok: 'Save',
+        fields: [
+          {
+            id: 'dlg-test-assignee',
+            arg: 'assignee',
+            label: 'Assignee',
+            members: '$.memberIds',
+            none: 'Unassigned',
+            value: '$.assignee',
+          },
+        ],
+        okAct: 'testMemberPickSave',
+      };
+      A.testMemberPickSave = function (d) { window.submittedAssignee = d.assignee; };
+      A.dialog({ kind: 'testMemberPick', memberIds: ['cat-alpha', 'cat-beta'], assignee: 'cat-alpha' });
+    `);
+    const select = w.document.getElementById('dlg-test-assignee') as HTMLSelectElement | null;
+    expect(select).not.toBeNull();
+    expect(select?.tagName).toBe('SELECT');
+    expect(Array.from(select?.options ?? []).map((o) => [o.value, o.textContent])).toEqual([
+      ['', 'Unassigned'],
+      ['cat-alpha', '金哥 @jinge'],
+      ['cat-beta', '银哥 @yinge'],
+    ]);
+    expect(select?.value).toBe('cat-alpha');
+    w.eval(`A.selPick({ for: 'dlg-test-assignee', v: 'cat-beta' });`);
+    await w.eval('dialogSubmit()');
+    expect((w as unknown as { submittedAssignee?: string }).submittedAssignee).toBe('cat-beta');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
