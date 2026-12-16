@@ -48,7 +48,19 @@ ownership of user or provider account state.
 ## New and existing repositories
 
 - Existing repository: no setup prompt and no target-repository write. Cats can
-  work immediately with runtime-provided instructions, Skills, and MCPs.
+  work immediately with runtime-provided instructions and MCPs. Native Skill
+  loading in a zero-write external repository depends on either project-level
+  Skill mounts or opt-in HOME-level mounts:
+  - **Project-level opt-in** (Governance → Project detail → `Project Skills`,
+    preview `dryRun: true` then explicit confirmation): use when you want only
+    specific Skills linked into one external repository for chosen clients
+    (Claude `.claude/skills/`, Codex `.codex/skills/`, Gemini `.gemini/skills/`,
+    Kimi `.kimi-code/skills/`, plus `.cat-cafe-shared-refs`).
+  - **HOME-level opt-in** (`pnpm sync:skills --user`): use when you want all
+    Clowder AI Skills natively available across external repositories without
+    per-project symlinks; mounts `~/.claude/skills/`, `~/.codex/skills/`,
+    `~/.gemini/skills/`, and `~/.kimi-code/skills/` (plus shared refs) for
+    Claude, Codex, Gemini, and Kimi.
 - Blank repository: an optional Git setup card may appear. After that choice,
   minimal governance can be previewed separately; every group remains optional.
 - Headless and background operation: no automatic governance materialization.

@@ -1436,7 +1436,19 @@
     if (source.governance) {
       const selected = source.governance.find((p) => p.projectPath === ui.govPath),
         g = ui.gov || {},
-        prev = raw.governance?.path === ui.govPath ? raw.governance : null;
+        prev = raw.governance?.path === ui.govPath ? raw.governance : null,
+        skillIds = [
+          ...new Set(
+            String(g.sk || '')
+              .split(/[\s,]+/)
+              .filter((id) => /^[a-z0-9][a-z0-9._-]*$/.test(id)),
+          ),
+        ].sort(),
+        skillProviders = ['claude', 'codex', 'gemini', 'kimi'].filter((id) => !!g['pv-' + id]),
+        hasAnyGroup = !!g.guide || !!g.skills || !!g.docs,
+        skillsIncomplete = !!g.skills && (skillIds.length === 0 || skillProviders.length === 0),
+        previewDisabled = !hasAnyGroup || skillsIncomplete,
+        previewDisabledReason = !hasAnyGroup ? 'none' : skillsIncomplete ? 'skills' : '';
       return {
         opsBrakeSettings: source.brake,
         cafeWsOps: {
@@ -1459,7 +1471,7 @@
                   status: selected.status,
                   uninstalled: selected.status === 'never-synced',
                   install: g,
-                  skillIds: g.sk,
+                  skillIds: g.sk || '',
                   rows: [
                     {
                       key: 'guide',
@@ -1467,7 +1479,7 @@
                       providers: ['claude', 'gemini'].map((id) => ({ id, key: id, checked: !!g[id] })),
                     },
                     {
-                      key: 'sk',
+                      key: 'skills',
                       checked: !!g.skills,
                       providers: ['claude', 'codex', 'gemini', 'kimi'].map((id) => ({
                         id,
@@ -1477,7 +1489,8 @@
                     },
                     { key: 'docs', checked: !!g.docs },
                   ],
-                  noneChecked: !g.guide && !g.skills && !g.docs,
+                  noneChecked: previewDisabled,
+                  previewDisabledReason,
                   prev: prev
                     ? {
                         undo: prev.operation === 'cleanup',

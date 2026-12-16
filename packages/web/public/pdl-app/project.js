@@ -984,7 +984,7 @@ function bindProject() {
     return chatAction('opsGovSelection');
   };
   INPUTS.opsGovSkills = function (e) {
-    S.ws.gov.sk = e.target.value;
+    (S.ws.gov ||= {}).sk = e.target.value;
     return chatAction('opsGovSelection');
   };
   CHANGES.wsBrakeMin = function (e) {

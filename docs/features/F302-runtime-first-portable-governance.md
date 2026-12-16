@@ -63,7 +63,10 @@ F302 不建新平台，只对 F070 做六个动作：
 | Gemini | compiled L0 + shared staging → 现有 prompt carrier | 默认读取 `GEMINI.md`；薄文件用 `@AGENTS.md` 导入，或由用户自行配置 `context.fileName` |
 | Kimi | compiled L0 + shared staging → 现有 prompt carrier；legacy CLI 走既有 prepend | 原生读取项目 `AGENTS.md` 链；F302 不生成非原生 `KIMI.md` |
 
-Skills 继续由 F228/F301 的 HOME/project mount 决定，MCP 继续由 F249 在 invocation 时解析；F302 不复制它们的配置或状态。
+Skills 在外部项目零写入时不会由 runtime 隐式落盘，客户端原生加载 Skill 取决于项目级挂载或显式 HOME 级挂载；MCP 继续由 F249 在 invocation 时解析；F302 不复制它们的配置或状态：
+
+- **项目级按需挂载**（运维 → 治理 → 项目详情勾选 `Project Skills`，先 `dryRun: true` 预览再显式确认）：适用于只向单个外部仓链接指定 Skill 与指定客户端的场景，按所选客户端写入 `.claude/skills/`（Claude）、`.codex/skills/`（Codex）、`.gemini/skills/`（Gemini）、`.kimi-code/skills/`（Kimi）及 `.cat-cafe-shared-refs`。
+- **HOME 级显式挂载**（`pnpm sync:skills --user`）：适用于不向外部仓写入项目级 symlink、希望在跨项目零写入时原生加载全部 Clowder AI Skills 的场景，面向 Claude、Codex、Gemini、Kimi 四个客户端写入 `~/.claude/skills/`、`~/.codex/skills/`、`~/.gemini/skills/`、`~/.kimi-code/skills/` 及共享引用别名。
 
 ## Product Contract
 

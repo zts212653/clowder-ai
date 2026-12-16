@@ -4,9 +4,12 @@ function bindCapabilities() {
     skills = [],
     rules = null,
     load = 'loading',
+    projectError = '',
+    mainProjectRoot = '',
     skillDoc = null,
     preview = null,
     original = null;
+  const knownProjects = [];
   const syncReads = {};
   S.project = 'default';
   S.skillCat = 'all';
@@ -24,8 +27,134 @@ function bindCapabilities() {
   const query = function () {
     return isDef() ? {} : { projectPath: S.project };
   };
+  function normalizeProjectPath(path) {
+    if (typeof path !== 'string') return '';
+    const trimmed = path.trim();
+    if (!trimmed || trimmed === 'default' || trimmed.startsWith('games/')) return '';
+    const stripped = trimmed.replace(/[\\/]+$/, '');
+    return stripped || trimmed;
+  }
+  function projectDedupeKey(path) {
+    const normalized = normalizeProjectPath(path);
+    if (!normalized) return '';
+    return /^[a-zA-Z]:[\\/]/.test(normalized) ? normalized.replace(/\\/g, '/').toLowerCase() : normalized;
+  }
+  function rememberKnownProject(path) {
+    const normalized = normalizeProjectPath(path);
+    const key = projectDedupeKey(normalized);
+    if (!key) return;
+    if (!knownProjects.some((existing) => projectDedupeKey(existing) === key)) {
+      knownProjects.push(normalized);
+    }
+  }
+  function isMainRoot(path) {
+    const key = projectDedupeKey(path);
+    return !!key && !!mainProjectRoot && key === projectDedupeKey(mainProjectRoot);
+  }
+  function sidebarProjectNames() {
+    const sb = typeof sidebarData === 'function' ? sidebarData() : null;
+    return new Map((sb && sb.projectNames) || []);
+  }
+  function visibleThreadProjectPaths() {
+    const sb = typeof sidebarData === 'function' ? sidebarData() : null;
+    const threads = sb && Array.isArray(sb.threads) ? sb.threads : [];
+    const out = [];
+    threads.forEach(function (t) {
+      if (!t || t.deletedAt || t.systemKind) return;
+      const normalized = normalizeProjectPath(t.projectPath);
+      if (normalized) out.push(normalized);
+    });
+    return out;
+  }
+  function projectPaths() {
+    const merged = [];
+    const seen = new Set();
+    const pushPath = function (raw) {
+      const normalized = normalizeProjectPath(raw);
+      const key = projectDedupeKey(normalized);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      merged.push(normalized);
+    };
+    knownProjects.forEach(pushPath);
+    if (board && Array.isArray(board.knownProjectPaths)) board.knownProjectPaths.forEach(pushPath);
+    visibleThreadProjectPaths().forEach(pushPath);
+    if (!isDef()) pushPath(S.project);
+    return merged;
+  }
+  function projectDisplayEntry(path, namesMap) {
+    const clean = String(path || '').replace(/[\\/]+$/, '');
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    const customName = namesMap.get(path) || namesMap.get(clean);
+    const baseName = parts.length ? parts[parts.length - 1] : path;
+    const parent = parts.length >= 2 ? parts[parts.length - 2] : '';
+    return {
+      id: path,
+      path: path,
+      name: customName || baseName || path,
+      parent: parent,
+      duplicate: false,
+    };
+  }
+  function projectEntries() {
+    const namesMap = sidebarProjectNames();
+    const entries = projectPaths().map(function (path) {
+      return projectDisplayEntry(path, namesMap);
+    });
+    const counts = new Map();
+    entries.forEach(function (entry) {
+      counts.set(entry.name, (counts.get(entry.name) || 0) + 1);
+    });
+    entries.forEach(function (entry) {
+      entry.duplicate = (counts.get(entry.name) || 0) > 1 && !!entry.parent;
+    });
+    return entries;
+  }
+  function standardMountCounts() {
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return null;
+    const hasMountPoints =
+      rules.mountPoints &&
+      typeof rules.mountPoints === 'object' &&
+      !Array.isArray(rules.mountPoints) &&
+      Object.keys(rules.mountPoints).length > 0;
+    const points = hasMountPoints
+      ? rules.mountPoints
+      : rules.mounts && typeof rules.mounts === 'object' && !Array.isArray(rules.mounts)
+        ? rules.mounts
+        : null;
+    if (!points) return null;
+    const values = Object.values(points).filter(function (entry) {
+      return entry !== null && entry !== undefined;
+    });
+    if (!values.length) return null;
+    const enabled = values.filter(function (entry) {
+      return typeof entry === 'boolean' ? entry : entry.enabled === true;
+    }).length;
+    return { enabled: enabled, total: values.length };
+  }
+  function mountPointsSummary() {
+    const counts = standardMountCounts();
+    return {
+      known: !!counts,
+      n: counts ? counts.enabled : null,
+      total: counts ? counts.total : null,
+    };
+  }
+  function normalizeDriftIssueType(issueType) {
+    const map = {
+      'mount-missing': 'mount_missing',
+      'stale-mount': 'stale_mount',
+      'config-new': 'new_config',
+      'config-orphan': 'config_residue',
+      phantom: 'ghost',
+      'global-new': 'global_added',
+      'project-orphan': 'residual_config',
+      'config-mismatch': 'config_mismatch',
+    };
+    return Object.prototype.hasOwnProperty.call(map, issueType) ? map[issueType] : issueType;
+  }
   const items = function (type) {
-    return board
+    return board && Array.isArray(board.items)
       ? board.items.filter(function (item) {
           return item.type === type;
         })
@@ -35,16 +164,32 @@ function bindCapabilities() {
     return items(type)[+S.param];
   }
   async function read() {
+    const reqProject = S.project;
     load = 'loading';
+    projectError = '';
+    const capQuery = isDef() ? {} : { projectPath: S.project, readOnly: '1' };
     // Each list is read on its own: one that fails is only missing; the page fails only without its board.
     const [b, s, r] = await Promise.allSettled([
-      api.get('/api/capabilities', query()),
+      api.get('/api/capabilities', capQuery),
       api.get('/api/skills', query()),
       api.get('/api/mount-rules', Object.assign({}, query(), isDef() ? { scope: 'default' } : {})),
     ]);
-    if (b.status === 'fulfilled') board = b.value;
-    if (s.status === 'fulfilled') skills = s.value.skills;
-    if (r.status === 'fulfilled') rules = r.value.rules;
+    if (reqProject !== S.project) return;
+    if (b.status === 'fulfilled') {
+      const raw = b.value;
+      board = raw && raw.status === 'present' && raw.board ? raw.board : raw;
+      if (board && Array.isArray(board.knownProjectPaths)) {
+        if ((isDef() || !mainProjectRoot) && board.knownProjectPaths[0]) {
+          mainProjectRoot = normalizeProjectPath(board.knownProjectPaths[0]);
+        }
+        board.knownProjectPaths.forEach(rememberKnownProject);
+      }
+    } else {
+      board = null;
+      projectError = (b.reason && b.reason.message) || String(b.reason || '');
+    }
+    skills = s.status === 'fulfilled' && s.value && Array.isArray(s.value.skills) ? s.value.skills : [];
+    rules = r.status === 'fulfilled' && r.value ? r.value.rules : null;
     load = board ? '' : 'error';
     await Promise.all(
       Object.keys(syncReads)
@@ -79,14 +224,18 @@ function bindCapabilities() {
   });
   function scopeVM() {
     if (projectionNeeded) projectionNeeded.add('capabilities:' + S.project);
+    const projects = projectEntries();
+    const unconfigured = !isDef() && !!board && board.status === 'absent';
     return {
       global: isDef(),
       readState: load,
-      projectScope: isDef() ? board && (board.knownProjectPaths || [])[0] : S.project,
+      projectScope: isDef() ? projects[0] && projects[0].id : S.project,
       scopeV: S.project,
-      projects: (board ? board.knownProjectPaths : []).map(function (path) {
-        return { id: path, path: path, name: new Map(sidebarData().projectNames).get(path) || path };
-      }),
+      projects: projects,
+      unconfigured: unconfigured,
+      canOpenGovernance: unconfigured && !isMainRoot(S.project),
+      projectUnavailable: !isDef() && !board && load === 'error',
+      projectError: projectError,
     };
   }
   function issues(item) {
@@ -145,50 +294,137 @@ function bindCapabilities() {
       });
   }
   function syncKey(kind) {
+    if (S.project === 'default') return 'capDrift:' + kind + ':default\0' + projectPaths().join('\n');
     return 'capDrift:' + kind + ':' + S.project;
   }
   async function checkDrift(kind, scope) {
-    const scopes = scope === 'default' ? ['default'].concat(board.knownProjectPaths || []) : [scope];
-    const results = await Promise.all(
+    const scopes = scope === 'default' ? ['default'].concat(projectPaths()) : [scope];
+    const settled = await Promise.all(
       scopes.map(async (path) => {
         const params = Object.assign({ type: kind }, path === 'default' ? {} : { projectPath: path });
-        return { scope: path, params, result: await api.post('/api/drift/check', {}, params) };
+        try {
+          return { scope: path, params, result: await api.post('/api/drift/check', {}, params), failed: false };
+        } catch (error) {
+          return {
+            scope: path,
+            params,
+            result: null,
+            failed: true,
+            error: (error && error.message) || String(error || ''),
+          };
+        }
       }),
     );
-    return results.filter(
-      (row, i) => results.findLastIndex((r) => r.result.projectRoot === row.result.projectRoot) === i,
-    );
+    const lastSuccessByRoot = new Map();
+    settled.forEach((row, i) => {
+      if (!row.failed && row.result && row.result.projectRoot) {
+        lastSuccessByRoot.set(projectDedupeKey(row.result.projectRoot) || row.result.projectRoot, i);
+      }
+    });
+    const seenFailed = new Set();
+    return settled.filter((row, i) => {
+      if (row.failed) {
+        const key = projectDedupeKey(row.scope) || row.scope;
+        if (seenFailed.has(key)) return false;
+        seenFailed.add(key);
+        return true;
+      }
+      const rootKey =
+        row.result && row.result.projectRoot ? projectDedupeKey(row.result.projectRoot) || row.result.projectRoot : '';
+      return !rootKey || lastSuccessByRoot.get(rootKey) === i;
+    });
   }
   function driftModel(kind, scope, results) {
-    const projects = results.filter((r) => r.result.result.issues.length),
+    const projects = results.filter((r) => !r.failed && r.result && r.result.result && r.result.result.issues.length),
+      inaccessible = results.filter((r) => r.failed),
+      entriesByPath = new Map(projectEntries().map((entry) => [entry.id, entry])),
+      namesMap = sidebarProjectNames(),
       nodes = { '': [] };
     projects.forEach((row) => {
-      const children = row.result.result.issues.map((i) => ({ name: i.id, issue: i.issueType, text: i.message }));
+      const info = entriesByPath.get(row.scope) || projectDisplayEntry(row.scope, namesMap);
+      const children = row.result.result.issues.map((i) => ({
+        dir: false,
+        name: i.id,
+        type: normalizeDriftIssueType(i.issueType),
+        issue: i.issueType,
+        text: i.message,
+        ov: !!i.hasOverride,
+      }));
       nodes[''].push({
+        dir: true,
         id: row.scope,
-        name: row.scope,
+        name: info.name,
+        parent: info.parent,
+        duplicate: !!info.duplicate,
         path: row.result.projectRoot,
-        home: row.scope === 'default',
+        projectPath: row.result.projectRoot,
+        home: row.scope === 'default' || isMainRoot(row.scope),
+        items: children,
         children,
       });
       nodes[row.result.projectRoot] = children;
     });
+    inaccessible.forEach((row) => {
+      const info = entriesByPath.get(row.scope) || projectDisplayEntry(row.scope, namesMap);
+      const nodeKey = 'unavailable:' + row.scope;
+      const children = [
+        {
+          dir: false,
+          name: '',
+          type: 'detect_failed',
+          issue: 'detect_failed',
+          text: row.error,
+          unavailable: true,
+        },
+      ];
+      nodes[''].push({
+        dir: true,
+        id: row.scope,
+        name: info.name,
+        parent: info.parent,
+        duplicate: !!info.duplicate,
+        path: nodeKey,
+        projectPath: row.scope,
+        home: false,
+        unavailable: true,
+        error: row.error,
+        items: children,
+        children,
+      });
+      nodes[nodeKey] = children;
+    });
+    const scopeInfo =
+      scope === 'default'
+        ? { home: true, name: 'default', parent: '', duplicate: false }
+        : Object.assign({ home: false }, entriesByPath.get(scope) || projectDisplayEntry(scope, namesMap));
     return {
       k: kind,
       tree: 'capDrift-' + kind,
       scoped: scope !== 'default',
-      project: { home: scope === 'default', name: scope },
+      project: scopeInfo,
       projectCount: projects.length,
+      inaccessibleCount: inaccessible.length,
+      inaccessibleProjects: inaccessible.map((row) => {
+        const info = entriesByPath.get(row.scope) || projectDisplayEntry(row.scope, namesMap);
+        return { id: row.scope, path: row.scope, name: info.name, error: row.error };
+      }),
+      hasEntries: projects.length + inaccessible.length > 0,
       nodes,
     };
   }
   async function readSync(key) {
-    const [, kind, ...parts] = key.split(':'),
-      scope = parts.join(':');
+    const firstSep = key.indexOf(':'),
+      secondSep = key.indexOf(':', firstSep + 1),
+      kind = key.slice(firstSep + 1, secondSep),
+      scope = key.slice(secondSep + 1).split('\0')[0];
     syncReads[key] = { load: 'loading' };
     try {
       const results = await checkDrift(kind, scope);
-      syncReads[key] = { load: '', results, model: driftModel(kind, scope, results) };
+      if (scope === 'default' && results.length > 0 && results.every((row) => row.failed)) {
+        syncReads[key] = { load: 'error' };
+      } else {
+        syncReads[key] = { load: '', results, model: driftModel(kind, scope, results) };
+      }
     } catch {
       syncReads[key] = { load: 'error' };
     }
@@ -209,7 +445,7 @@ function bindCapabilities() {
       mountTotal: item.mountHealth && item.mountHealth.requiredCount,
     };
     if (read && read.results) {
-      const projects = read.results.filter((r) => r.scope !== 'default');
+      const projects = read.results.filter((r) => !r.failed && r.scope !== 'default');
       const different = projects.filter((r) => r.result.result.issues.some((i) => i.id === item.id));
       fields.projectSync = different.length
         ? { same: projects.length - different.length, total: projects.length }
@@ -220,9 +456,23 @@ function bindCapabilities() {
   VM.skills = function () {
     const scope = scopeVM(),
       sync = syncVM('skill'),
-      rows = list('skill');
+      rows = list('skill'),
+      mountSummary = mountPointsSummary(),
+      inaccessibleProjects = (sync && sync.inaccessibleProjects) || [];
     return Object.assign(scope, {
-      totalProjects: board && (board.knownProjectPaths || []).length,
+      totalProjects: scope.projects.length,
+      inaccessibleProjects: inaccessibleProjects,
+      inaccessibleNotice:
+        isDef() && inaccessibleProjects.length
+          ? {
+              count: inaccessibleProjects.length,
+              names: inaccessibleProjects
+                .map(function (p) {
+                  return p.name;
+                })
+                .join('、'),
+            }
+          : null,
       total: items('skill').length,
       batchEnabled: rows.filter((r) => r.on).length > rows.length / 2,
       summary: board && board.skillHealth,
@@ -243,14 +493,13 @@ function bindCapabilities() {
       ].map(function (v) {
         return { v: v };
       }),
-      items: list('skill'),
-      count: list('skill').length,
+      items: rows,
+      count: rows.length,
       cardsLoad: load,
       bad: null,
-      mount: {
-        n: rules ? Object.values(rules.mounts || {}).filter(Boolean).length : 0,
+      mount: Object.assign(mountSummary, {
         scope: isDef() ? 'global' : 'project',
-      },
+      }),
     });
   };
   VM.mcp = function () {
@@ -284,7 +533,8 @@ function bindCapabilities() {
     if (!item) return null;
     if (projectionNeeded) projectionNeeded.add('skillDoc:' + item.id);
     const dependencies = issues(item),
-      src = item.pluginId ? 'plugin' : item.source === 'market' ? 'market' : 'builtin';
+      src = item.pluginId ? 'plugin' : item.source === 'market' ? 'market' : 'builtin',
+      mountSummary = mountPointsSummary();
     return {
       name: item.id,
       desc: item.description,
@@ -321,7 +571,10 @@ function bindCapabilities() {
       resetScope: item.hasOverride ? 'skill.' + item.id : '',
       path: skillDoc ? skillDoc.path : '',
       doc: { missing: !skillDoc, md: skillDoc && skillDoc.content },
-      mounted: rules ? Object.values(rules.mounts || {}).filter(Boolean).length : 0,
+      mount: mountSummary,
+      mounted: mountSummary.n,
+      mountTotal: mountSummary.total,
+      mountHealth: item.mountHealth || null,
     };
   };
   async function toggle(item, enabled, mountPointId) {
@@ -374,7 +627,8 @@ function bindCapabilities() {
       return read();
     }
     if (d.entity === 'mount' || d.entity === 'mountPoint') {
-      const rule = rules.mountPoints[d.id];
+      const rule = rules && rules.mountPoints && rules.mountPoints[d.id];
+      if (!rule) return;
       rule.enabled = d.v == null ? !rule.enabled : String(d.v) === 'true';
       return saveRules();
     }
@@ -428,27 +682,27 @@ function bindCapabilities() {
   }
   VM.mountRules = function () {
     if (projectionNeeded) projectionNeeded.add('capabilities:' + S.project);
+    const hasPoints = !!(rules && rules.mountPoints && typeof rules.mountPoints === 'object');
+    const customPaths = rules && Array.isArray(rules.customPaths) ? rules.customPaths : [];
     return {
       scope: isDef() ? 'global' : 'project',
       projectName: isDef() ? '' : S.project,
       adding: !!(S.dialog && S.dialog.adding),
-      std: rules
+      std: hasPoints
         ? Object.keys(rules.mountPoints).map(function (name) {
             return mountRow(name, rules.mountPoints[name], 'mountPoint');
           })
         : [],
-      custom: rules
-        ? rules.customPaths.map(function (r) {
-            return { name: r.alias, path: r.path, custom: true, i: r.alias };
-          })
-        : [],
+      custom: customPaths.map(function (r) {
+        return { name: r.alias, path: r.path, custom: true, i: r.alias };
+      }),
     };
   };
   function mountTargets(item) {
     return item.mountPaths || (item.mountHealth && item.mountHealth.enabledMountPoints);
   }
   function skillMountRows(item) {
-    if (!rules) return undefined;
+    if (!rules || !rules.mountPoints || typeof rules.mountPoints !== 'object') return undefined;
     const targets = mountTargets(item);
     if (!targets) return undefined;
     return Object.entries(rules.mountPoints)
@@ -461,7 +715,7 @@ function bindCapabilities() {
         };
       })
       .concat(
-        rules.customPaths.map((r) => ({
+        (Array.isArray(rules.customPaths) ? rules.customPaths : []).map((r) => ({
           ...mountRow(r.alias, { path: r.path + '/' + item.id, enabled: targets.includes(r.alias) }, 'skillMount'),
           skill: item.id,
           broken: targets.includes(r.alias) && item.mounts && item.mounts[r.alias] === false,
@@ -515,12 +769,15 @@ function bindCapabilities() {
   };
   async function drift(d) {
     const scope = d.all ? 'default' : d.s || S.project,
-      projects = await checkDrift(d.k, scope);
+      projects = await checkDrift(d.k, scope),
+      syncable = projects.filter(
+        (row) => !row.failed && row.result && row.result.result && row.result.result.issues.length > 0,
+      );
     dialog({
       kind: 'drift',
       args: driftModel(d.k, scope, projects),
       on: async function () {
-        for (const row of projects)
+        for (const row of syncable)
           await api.post(
             '/api/drift/resolve',
             {},
@@ -530,6 +787,20 @@ function bindCapabilities() {
       },
     });
   }
+  A.capOpenGov = function (d) {
+    const targetPath = (d && d.path) || (isDef() ? '' : S.project);
+    if (!targetPath) return;
+    S.ws.opsView = 'gov';
+    S.ws.govPath = targetPath;
+    S.ws.gov = {};
+    if (space() !== 'cafe') go(chatPort.threadId === 'default' ? 'home' : 'chat', { address: true });
+    ENGINE_PARTS.openTab('panel', 'ops');
+    const panelKey = navTabKey('panel', 'ops');
+    return chatAction('opsGovSelection').then(function () {
+      navOpen({ f: 'ops', a: { gov: targetPath }, into: panelKey, push: true });
+      return chatAction('opsBrowse');
+    });
+  };
   A.capSync = function (d) {
     return settleHold(
       drift(d).catch(function (error) {

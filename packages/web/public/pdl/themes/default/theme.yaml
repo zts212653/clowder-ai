@@ -13109,11 +13109,11 @@ pdl:
                 v: add
               disabled: $.gov.d.noneChecked
               tip:
-                of: $.gov.d.noneChecked
+                of: $.gov.d.previewDisabledReason
                 map:
-                  "true": t:workbench.governDisabled.true
-                  "false": ""
-                  _: $.gov.d.noneChecked
+                  none: t:workbench.governDisabled.true
+                  skills: t:workbench.governDisabled.skills
+                  _: ""
             - type: button
               label: t:wsOps.previewUndo
               act: wsGovPrev
@@ -23849,9 +23849,14 @@ pdl:
                 - type: button
                   icon: layers
                   label:
-                    t: capabilities.skills.label
-                    args:
-                      - $.mount.n
+                    of: $.mount.known
+                    map:
+                      "true":
+                        t: capabilities.skills.label
+                        args:
+                          - $.mount.n
+                          - $.mount.total
+                      "false": t:capabilities.skills.labelUnknown
                   tip:
                     of: $.mount.scope
                     map:
@@ -23861,12 +23866,46 @@ pdl:
                   act: dialog
                   args:
                     kind: mountRules
+            - type: notice
+              when: $.projectUnavailable
+              tone: warn
+              strong: t:capabilities.project.unavailableTitle
+              text: $.projectError
+            - type: notice
+              when: $.unconfigured
+              strong: t:capabilities.project.unconfiguredTitle
+              text: t:capabilities.project.unconfiguredText
+              action:
+                type: button
+                label: t:capabilities.project.openGovernance
+                act: capOpenGov
+                args:
+                  path: $.scopeV
+                when: $.canOpenGovernance
+            - type: notice
+              when: $.inaccessibleNotice
+              tone: warn
+              strong: t:capabilities.project.inaccessibleTitle
+              parts:
+                - text:
+                    t: capabilities.project.inaccessibleText
+                    args:
+                      - $.inaccessibleNotice.count
+                      - $.inaccessibleNotice.names
+              action:
+                type: button
+                label: t:mcpItem.actions.viewProjects
+                act: driftOpen
+                args:
+                  kind: drift
+                  k: skill
             - type: list
               id: sk
               scroll: true
               from: $.items
               row: cap.item
               load: $.cardsLoad
+              when: "!$.unconfigured"
               empty: t:skills.noMatch
               emptyAction:
                 type: button
@@ -24039,12 +24078,29 @@ pdl:
                     path: s.mcpFilter
                     values: all|bad
                   when: $.bad
+            - type: notice
+              when: $.projectUnavailable
+              tone: warn
+              strong: t:capabilities.project.unavailableTitle
+              text: $.projectError
+            - type: notice
+              when: $.unconfigured
+              strong: t:capabilities.project.unconfiguredTitle
+              text: t:capabilities.project.unconfiguredText
+              action:
+                type: button
+                label: t:capabilities.project.openGovernance
+                act: capOpenGov
+                args:
+                  path: $.scopeV
+                when: $.canOpenGovernance
             - type: list
               id: mc
               scroll: true
               from: $.items
               row: cap.item
               load: $.cardsLoad
+              when: "!$.unconfigured"
               empty: t:mcp.noMatch
           right:
             - type: empty
@@ -24132,9 +24188,14 @@ pdl:
             - type: button
               icon: layers
               label:
-                t: capabilities.skills.label
-                args:
-                  - $.mounted
+                of: $.mount.known
+                map:
+                  "true":
+                    t: capabilities.skills.label
+                    args:
+                      - $.mount.n
+                      - $.mount.total
+                  "false": t:capabilities.skills.labelUnknown
               tip: t:capabilities.skills.projectMountRules
               act: dialog
               args:
@@ -25399,14 +25460,14 @@ pdl:
                       map:
                         "true": t:capabilities.drift.details.currentProject
                         "false": t:capabilities.drift.details.allProjects
-                when: "!$.projectCount"
+                when: "!$.hasEntries"
               - type: tree
                 id: $.tree
                 nodes: $.nodes
                 row: drift.row
                 ready: true
                 divider: true
-                when: $.projectCount
+                when: $.hasEntries
     dlg.mcpOrphans:
       title:
         t: capabilities.drift.sync.title
@@ -33326,11 +33387,13 @@ pdl:
                   id: ws-gov-sk
                   mono: true
                   value: $.gov.d.skillIds
+                  input: opsGovSkills
                   placeholder: tdd, worktree
                   label: Skill ID
                   when:
                     of: "@key"
                     map:
+                      skills: true
                       sk: true
                       _: false
               - parts: "@providers"
@@ -34664,7 +34727,9 @@ pdl:
                 args:
                   k: $.k
                   s: "@id"
-              when: "@dir"
+              when:
+                - "@dir"
+                - "!@unavailable"
             - icon: pen
               size: s
               when:
