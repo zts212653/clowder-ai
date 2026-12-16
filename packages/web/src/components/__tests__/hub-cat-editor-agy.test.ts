@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { CatData } from '@/hooks/useCatData';
 import { buildAgyProfilePatch } from '../hub-cat-editor.agy';
 import { initialState } from '../hub-cat-editor.model';
 import { buildCatPayload } from '../hub-cat-editor.payload';
@@ -87,5 +88,44 @@ describe('hub-cat-editor AGY Native Neon & Windows paths', () => {
       agyProfile: { carrier: 'acp', profileId: 'gemini4', model: 'gemini-4-neon-high' },
       accountRef: 'gemini',
     });
+  });
+
+  it('clears saved ACP for a native AGY member without changing the ACP carrier branch', () => {
+    const cat: CatData = {
+      id: 'gemini-saved',
+      displayName: 'Gemini',
+      color: { primary: '#000000', secondary: '#ffffff' },
+      mentionPatterns: [],
+      clientId: 'google',
+      carrier: 'acp',
+      defaultModel: 'gemini-4-neon-high',
+      avatar: '',
+      roleDescription: '',
+      personality: '',
+      acp: { command: 'C:/fixture/agy.exe', startupArgs: ['acp'] },
+    };
+    const form = {
+      ...initialState(cat),
+      clientId: 'google' as const,
+      carrier: 'cli' as const,
+      configurationSource: 'native_tool' as const,
+      agyNativeEnabled: true,
+      agyProfileEnabled: true,
+      agyProfileId: 'gemini-saved',
+      agyTrustedWorkspaces: 'C:/fixture/workspace',
+      defaultModel: 'gemini-4-neon-high',
+    };
+    expect(buildCatPayload(form, cat, { accountAuthType: 'oauth' })).toMatchObject({ acp: null });
+    expect(
+      buildCatPayload(
+        {
+          ...form,
+          clientId: 'openai',
+          carrier: 'cli',
+          agyNativeEnabled: true,
+        },
+        cat,
+      ),
+    ).not.toHaveProperty('acp');
   });
 });

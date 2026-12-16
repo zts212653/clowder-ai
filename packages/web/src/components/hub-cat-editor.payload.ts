@@ -12,6 +12,7 @@ import {
   initialState,
   isManagedStandaloneClaudeSdkRole,
   normalizeMentionPattern,
+  type StandaloneMemberDeclaration,
   splitCommandArgs,
   splitMentionPatterns,
   splitStrengthTags,
@@ -107,6 +108,13 @@ function buildAcpTransportConfig(form: HubCatEditorFormState, cat: CatData | nul
     isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs));
   const entered = trimText(form.acpCommand);
   const workerOwnedOpenCode = official && form.clientId === 'opencode' && entered === 'plugin-agent';
+  const workerOwnedAgy =
+    form.clientId === 'google' &&
+    form.acpAgentProvider === agyAdapterRef &&
+    !officialAgy &&
+    form.configurationSource === 'native_tool' &&
+    !form.accountRef &&
+    entered === 'plugin-agent';
   const savedTransport =
     cat?.acp &&
     form.acpAgentProvider === (cat.agentProvider ?? cat.acp.agentProvider) &&
@@ -122,12 +130,16 @@ function buildAcpTransportConfig(form: HubCatEditorFormState, cat: CatData | nul
     return { command: 'plugin-agent', startupArgs: [] };
   const transport = form.acpTransport ?? 'stdio';
   const command =
-    (official && entered === 'plugin-agent' ? '' : entered) ||
+    (official && entered === 'plugin-agent' && !workerOwnedAgy ? '' : entered) ||
     (usesSavedAgyAdapter ? 'agy' : officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
   if (!command) throw new Error('ACP Command 不能为空');
   const startupArgs = splitCommandArgs(
     trimText(form.acpStartupArgs) ||
-      (usesSavedAgyAdapter ? 'acp' : officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
+      (usesSavedAgyAdapter
+        ? 'acp'
+        : officialAgy || workerOwnedAgy
+          ? ''
+          : defaultAcpStartupArgsForClient(form.clientId, transport)),
   );
   const maxLiveProcesses = optionalPositiveInteger(form.acpMaxLiveProcesses, 'ACP Max Processes');
   const idleTtlMinutes = optionalPositiveInteger(form.acpIdleTtlMinutes, 'ACP Idle TTL');
@@ -165,7 +177,7 @@ function buildAcpPatch(
   official: boolean,
 ): Record<string, unknown> {
   if (form.carrier === 'acp') return { acp: buildAcpTransportConfig(form, cat, official) };
-  if (form.clientId === 'google' && form.agyNativeEnabled && cat?.acp) return { acp: null };
+  if (usesAgyNative(form) && cat?.acp) return { acp: null };
   return {};
 }
 
@@ -196,19 +208,26 @@ export interface CatPayloadContext {
   forceServiceTier?: boolean;
 }
 
-function switchingClaudeSdkToNative(form: HubCatEditorFormState, cat?: CatData | null): boolean {
+function switchingClaudeSdkToNative(
+  form: HubCatEditorFormState,
+  cat?: CatData | null,
+  adapter?: StandaloneMemberDeclaration | null,
+): boolean {
   return (
-    isManagedStandaloneClaudeSdkRole(cat) &&
+    isManagedStandaloneClaudeSdkRole(cat, adapter) &&
     form.clientId === 'anthropic' &&
     form.carrier === 'sdk' &&
-    standaloneMemberRuntime(form.acpAgentProvider)?.carrier === 'sdk' &&
+    standaloneMemberRuntime(form.acpAgentProvider, { ...form, adapter })?.carrier === 'sdk' &&
     form.configurationSource === 'native_tool' &&
     !resolveFormAccountRef(form)
   );
 }
 
 export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | null, context: CatPayloadContext = {}) {
-  const savedStandalone = standaloneMemberRuntime(cat?.agentProvider);
+  const savedStandalone = standaloneMemberRuntime(
+    cat?.agentProvider,
+    cat ? { ...cat, adapter: context.adapter } : null,
+  );
   const leavingSavedStandalone =
     savedStandalone &&
     cat?.agentProvider === form.acpAgentProvider &&
@@ -216,11 +235,11 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
     cat.carrier === savedStandalone.carrier &&
     (form.clientId !== savedStandalone.clientId || form.carrier !== savedStandalone.carrier);
   let draft = leavingSavedStandalone ? { ...form, acpAgentProvider: null } : form;
-  if (switchingClaudeSdkToNative(draft, cat)) {
+  if (switchingClaudeSdkToNative(draft, cat, context.adapter)) {
     if (draft.nativeClaudeSdkApproval !== 'auto') throw new Error('切换到本机 Claude SDK 前，请明确选择自动审批。');
     draft = { ...draft, executionApproval: draft.nativeClaudeSdkApproval };
   }
-  validateStandaloneMemberRuntime(draft, context.accountAuthType);
+  validateStandaloneMemberRuntime(draft, context.accountAuthType, context.adapter);
   return projectCatPayload(draft, cat, context);
 }
 
@@ -243,13 +262,17 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
         (form.acpCommand.trim() !== cat.acp.command ||
           JSON.stringify(splitCommandArgs(form.acpStartupArgs)) !== JSON.stringify(cat.acp.startupArgs) ||
           form.acpTransport !== (cat.acp.transport ?? 'stdio'))));
-  const savedClaudeSdk = isManagedStandaloneClaudeSdkRole(cat);
+  const savedClaudeSdk = isManagedStandaloneClaudeSdkRole(cat, context.adapter);
   const keepClaudeSdk = savedClaudeSdk && !nativeTool && form.clientId === 'anthropic' && form.carrier === 'sdk';
-  const standalone = standaloneMemberRuntime(form.acpAgentProvider);
+  const standalone = standaloneMemberRuntime(form.acpAgentProvider, { ...form, adapter: context.adapter });
   const matchesStandalone = standalone?.clientId === form.clientId && standalone.carrier === form.carrier;
   const adapter = context.adapter?.ref === form.acpAgentProvider ? context.adapter : undefined;
   const matchesOfficial =
-    adapter?.isFirstParty === true && adapter.clientId === form.clientId && !!adapter.carriers?.includes(form.carrier);
+    adapter?.isFirstParty === true &&
+    typeof adapter.clientId === 'string' &&
+    adapter.clientId === form.clientId &&
+    Array.isArray(adapter.carriers) &&
+    adapter.carriers.includes(form.carrier);
   const savedProvider = cat?.agentProvider ?? cat?.acp?.agentProvider;
   const agentProvider =
     savedProvider && savedProvider === form.acpAgentProvider

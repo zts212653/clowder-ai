@@ -24,6 +24,8 @@ test('an enabled adapter publishes its setup and runtime choices, which disappea
     configurationMode: 'custom',
     requiresSetup: true,
     requiresExplicitModel: true,
+    defaultCarrier: 'cli',
+    supportedCarriers: ['cli'],
     capabilities: {
       carriers: ['cli'],
       serviceTiers: ['standard'],
@@ -58,7 +60,8 @@ test('an enabled adapter publishes its setup and runtime choices, which disappea
     },
     readCustomAcp: () => [],
   });
-  const detect = () => app.inject({ method: 'POST', url: '/api/agent-access/v1/detect', payload: {} });
+  const detect = (refresh = false) =>
+    app.inject({ method: 'POST', url: '/api/agent-access/v1/detect', payload: { refresh } });
   const response = await detect();
   assert.equal(response.statusCode, 200, response.body);
   assert.deepEqual(agentAccessDetectionSchema.parse(response.json()).candidates, [
@@ -73,7 +76,7 @@ test('an enabled adapter publishes its setup and runtime choices, which disappea
     },
   ]);
   enabled = false;
-  assert.deepEqual((await detect()).json().candidates, []);
+  assert.deepEqual((await detect(true)).json().candidates, []);
 });
 
 test('an empty catalog can auto-open the first-run entry', async (t) => {

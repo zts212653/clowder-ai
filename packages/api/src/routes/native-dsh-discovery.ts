@@ -4,11 +4,12 @@ import { findDshDesktopCommands } from '../utils/dsh-desktop-launch.js';
 
 interface DiscoveryOptions {
   desktopRoots?: string[];
+  refresh?: boolean;
 }
 
 /** Automatic onboarding supports Desktop only. Its Host ACP home is prepared explicitly later. */
 export async function discoverDshRuntimes(options: DiscoveryOptions = {}) {
-  const commands = await findDshDesktopCommands(options.desktopRoots);
+  const commands = await findDshDesktopCommands(options.desktopRoots, { refresh: options.refresh });
   return (commands.length ? commands : [undefined]).map((command) => ({
     id:
       commands.length > 1 && command
