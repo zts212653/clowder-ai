@@ -1,6 +1,6 @@
 import { INDEX_THREADS_OBSERVE } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { z } from 'zod';
-import { createTimelineChanges } from '../../../cats/services/stores/timeline-changes.js';
+import { createTimelineChanges } from '../../../cats/services/stores/shared/timeline-changes.js';
 import { callMemoryOwner, type MemoryPluginHost } from './memory-plugin-host.js';
 
 export type ThreadIndexObserver = (input: {

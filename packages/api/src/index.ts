@@ -1465,7 +1465,7 @@ async function initializeApi(
   });
 
   const { createThreadIndexObserver } = await import('./domains/plugin/host-surface/memory/thread-index-observer.js');
-  const { createTimelineChanges } = await import('./domains/cats/services/stores/timeline-changes.js');
+  const { createTimelineChanges } = await import('./domains/cats/services/stores/shared/timeline-changes.js');
   const timelineChanges = createTimelineChanges(privateUserId, redis);
   const observeThreadIndex = createThreadIndexObserver(memoryProvider, privateUserId, timelineChanges);
   appendListener = (message) => {
