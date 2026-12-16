@@ -47,7 +47,7 @@ describe('GET /api/plugins/official.memory/evidence/status — backward-compat s
   let evidenceRoutes;
 
   before(async () => {
-    ({ evidenceRoutes } = await import('../../../../../integrations/test/api/routes/evidence.mjs'));
+    ({ evidenceRoutes } = await import('../../.tmp/integration-tests/routes/evidence.mjs'));
   });
 
   it('healthy=true path: pre-Phase-K fields preserved + Phase K fields added (not replacing)', async () => {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { evidenceRoutes } from '../../../../../../integrations/test/api/routes/evidence.mjs';
-import { registerMemorySearchRoutes } from '../../../../../../integrations/test/api/routes/memory-search.mjs';
+import { evidenceRoutes } from '../../../.tmp/integration-tests/routes/evidence.mjs';
+import { registerMemorySearchRoutes } from '../../../.tmp/integration-tests/routes/memory-search.mjs';
 
 const owner = 'evidence-owner';
 const headers = { 'x-cat-cafe-user': owner };

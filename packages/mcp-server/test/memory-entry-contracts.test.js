@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CANONICAL_TOOL_REGISTRY } from '../dist/canonical-server-tools.js';
 import { projectRegistrationContract } from '../dist/tool-registration-contract.js';
-import { createPersonMemoryLifecycleTools } from '../../../../integrations/test/mcp-server/tools/person-memory-lifecycle-tools.mjs';
+import { createPersonMemoryLifecycleTools } from '../.tmp/integration-tests/tools/person-memory-lifecycle-tools.mjs';
 
 const retiredNames = [
   'cat_cafe_correct_person_claim', // mcp-cutover-negative-reference: absence

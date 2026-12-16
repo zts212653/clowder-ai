@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import type { Thread } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
-import type { RecallStatsReader } from '../../../../integrations/test/api/routes/memory-recall-stats.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
+import type { RecallStatsReader } from '../.tmp/integration-tests/routes/memory-recall-stats.mjs';
 
 test('Recall stats passes only canonically revalidated threads and the exact requested window to memory', async (t) => {
   const app = Fastify();

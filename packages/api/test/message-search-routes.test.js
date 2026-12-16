@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackMemoryRoutes } from '../../../../integrations/test/api/routes/callback-memory-routes.mjs';
-import { evidenceRoutes } from '../../../../integrations/test/api/routes/evidence.mjs';
+import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
+import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
 
 describe('HTTP/callback common message search contract', () => {
   let app;

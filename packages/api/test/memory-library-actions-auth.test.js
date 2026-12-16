@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../../../../integrations/test/api/routes/library.mjs';
-import { knowledgePluginRoutes } from '../../../../integrations/test/api/routes/memory/knowledge-plugin-routes.mjs';
-import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
-import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
+import { libraryRoutes } from '../.tmp/integration-tests/routes/library.mjs';
+import { knowledgePluginRoutes } from '../.tmp/integration-tests/routes/memory/knowledge-plugin-routes.mjs';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 
 test('owner writes cannot target or mutate private collections outside the read principal', async () => {
   const app = Fastify();

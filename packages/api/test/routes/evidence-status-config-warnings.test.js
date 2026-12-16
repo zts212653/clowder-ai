@@ -20,7 +20,7 @@ describe('GET /api/plugins/official.memory/evidence/status — F188 Phase K conf
   let evidenceRoutes;
 
   before(async () => {
-    ({ evidenceRoutes } = await import('../../../../../integrations/test/api/routes/evidence.mjs'));
+    ({ evidenceRoutes } = await import('../../.tmp/integration-tests/routes/evidence.mjs'));
   });
 
   const counts = {

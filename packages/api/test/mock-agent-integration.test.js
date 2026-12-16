@@ -335,7 +335,7 @@ describe('F32-a Mock Agent Integration', () => {
   describe('memory-publish accepts mock-cat as actor', () => {
     test('POST /api/plugins/official.memory/publish accepts mock-cat actor', async () => {
       const Fastify = (await import('fastify')).default;
-      const { memoryPublishRoutes } = await import('../../../../integrations/test/api/routes/memory-publish.mjs');
+      const { memoryPublishRoutes } = await import('../.tmp/integration-tests/routes/memory-publish.mjs');
 
       // Minimal in-memory governance store mock
       const entries = new Map();
@@ -373,7 +373,7 @@ describe('F32-a Mock Agent Integration', () => {
 
     test('POST /api/plugins/official.memory/publish rejects unregistered cat as actor', async () => {
       const Fastify = (await import('fastify')).default;
-      const { memoryPublishRoutes } = await import('../../../../integrations/test/api/routes/memory-publish.mjs');
+      const { memoryPublishRoutes } = await import('../.tmp/integration-tests/routes/memory-publish.mjs');
 
       const governanceStore = {
         get: () => undefined,

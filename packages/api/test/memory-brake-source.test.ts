@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 
 test('brake source calls only the admitted plugin with exact authenticated owner and event', async (t) => {
   const app = Fastify();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
-import { evidenceRoutes } from '../../../../integrations/test/api/routes/evidence.mjs';
+import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
 import { createMessageNavigationPluginReader } from '../dist/routes/message-navigation-source-route.js';
 
 describe('click-time source navigation through the installed Memory owner', () => {

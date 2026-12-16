@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { memoryCueSourceSummaryRoutes } from '../../../../integrations/test/api/routes/memory-cue-source-summary.mjs';
+import { memoryCueSourceSummaryRoutes } from '../.tmp/integration-tests/routes/memory-cue-source-summary.mjs';
 
 test('source summary remains direct-local, owner-scoped and content-free', async (t) => {
   const app = Fastify();

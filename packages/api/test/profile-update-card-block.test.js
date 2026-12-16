@@ -19,7 +19,7 @@ describe('buildProfileUpdateCardBlock', () => {
   };
 
   it('renders a card with before/after + approve/reject actions targeting profile-update', async () => {
-    const mod = await import('../../../../integrations/test/api/routes/profile-update-card-block.mjs');
+    const mod = await import('../.tmp/integration-tests/routes/profile-update-card-block.mjs');
     const card = mod.buildProfileUpdateCardBlock(proposal);
     assert.equal(card.kind, 'card');
     assert.equal(card.v, 1);
@@ -38,7 +38,7 @@ describe('buildProfileUpdateCardBlock', () => {
   });
 
   it('surfaces signal provenance (whitelist source — KD-9)', async () => {
-    const mod = await import('../../../../integrations/test/api/routes/profile-update-card-block.mjs');
+    const mod = await import('../.tmp/integration-tests/routes/profile-update-card-block.mjs');
     const card = mod.buildProfileUpdateCardBlock(proposal);
     const provField = card.fields.find((f) => /来源|source/i.test(f.label));
     assert.ok(provField, 'has a provenance field');
@@ -48,14 +48,14 @@ describe('buildProfileUpdateCardBlock', () => {
   // --- T8: Phase E layer-aware labels ---
 
   it('primer proposal → title mentions cat + primer', async () => {
-    const mod = await import('../../../../integrations/test/api/routes/profile-update-card-block.mjs');
+    const mod = await import('../.tmp/integration-tests/routes/profile-update-card-block.mjs');
     const card = mod.buildProfileUpdateCardBlock(proposal);
     assert.match(card.title, /primer/);
     assert.match(card.title, /codex/);
   });
 
   it('corpus proposal → title mentions corpus, not cat persona', async () => {
-    const mod = await import('../../../../integrations/test/api/routes/profile-update-card-block.mjs');
+    const mod = await import('../.tmp/integration-tests/routes/profile-update-card-block.mjs');
     const card = mod.buildProfileUpdateCardBlock({
       ...proposal,
       targetLayer: 'corpus',
@@ -66,7 +66,7 @@ describe('buildProfileUpdateCardBlock', () => {
   });
 
   it('P2: lengthens Markdown fences when primer content contains backticks', async () => {
-    const mod = await import('../../../../integrations/test/api/routes/profile-update-card-block.mjs');
+    const mod = await import('../.tmp/integration-tests/routes/profile-update-card-block.mjs');
     const card = mod.buildProfileUpdateCardBlock({
       ...proposal,
       beforeContent: 'OLD note with ``` inline fence',

@@ -95,7 +95,7 @@ describe('F332 unified find: docs + matters groups', () => {
     globalThis.fetch = originalFetch;
   });
 
-  const load = () => import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+  const load = () => import('../.tmp/integration-tests/tools/evidence-tools.mjs');
   const text = (result) => result.content.map((block) => block.text ?? '').join('\n');
   const mattersBlock = (result) =>
     JSON.parse(result.content.find((block) => block.text?.startsWith('{"group":"matters"')).text);
@@ -341,7 +341,7 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('watcher keeps only its original directory route: docs never run, even with a query', async () => {
-    const { withMemoryReadPolicy } = await import('../../../../integrations/test/mcp-server/tools/memory-read-access.mjs');
+    const { withMemoryReadPolicy } = await import('../.tmp/integration-tests/tools/memory-read-access.mjs');
     const { handleSearchEvidence } = await load();
     const result = await withMemoryReadPolicy({ watcher: true, readonly: false }, () =>
       handleSearchEvidence({ query: '守望猫' }),
@@ -436,7 +436,7 @@ describe('F332 unified find: docs + matters groups', () => {
   const joined = (result) => result.content.map((block) => block.text ?? '').join('\n');
 
   test('a zero-hit matters group leaves a near-full coverage page exactly as docs alone render it', async () => {
-    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
+    const { renderCoverageToolResponse } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
     const coverage = coveragePage(85);
     routes['/api/plugins/official.memory/evidence/search'] = () => coverage;
     routes['/api/callbacks/memory-matters'] = () => ({ items: [] });
@@ -475,7 +475,7 @@ describe('F332 unified find: docs + matters groups', () => {
   };
 
   test('reviewer R2 boundary pages: zero-hit, failed and one-hit directories keep every original coverage row', async () => {
-    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
+    const { renderCoverageToolResponse } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
     const { handleSearchEvidence } = await load();
     const hit = matter(1, { title: '线索相关事情' });
     for (const [name, padding, route, status] of [
@@ -516,7 +516,7 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('across page sizes and matters outcomes, the original coverage rows are always kept, without an extra page', async () => {
-    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
+    const { renderCoverageToolResponse } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
     const { handleSearchEvidence } = await load();
     const outcomes = {
       empty: () => ({ items: [] }),
@@ -554,7 +554,7 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('a docs-only page that fits beside the matters status is byte-identical in the find response', async () => {
-    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
+    const { renderCoverageToolResponse } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
     const coverage = coveragePage(70);
     routes['/api/plugins/official.memory/evidence/search'] = () => coverage;
     routes['/api/callbacks/memory-matters'] = () => ({ items: [] });
@@ -591,7 +591,7 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('docs keep their original coverage page; a directory page that does not fit is deferred, not squeezed in', async () => {
-    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
+    const { renderCoverageToolResponse } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
     const coverage = {
       totalHits: 20,
       bySource: { docs: { count: 20, cap: 20 } },
@@ -659,7 +659,7 @@ describe('F332 unified find: docs + matters groups', () => {
   ]) {
     test(`a ${name} directory as the only group is an error result, never a successful read`, async () => {
       routes['/api/callbacks/memory-matters'] = route;
-      const { withMemoryReadPolicy } = await import('../../../../integrations/test/mcp-server/tools/memory-read-access.mjs');
+      const { withMemoryReadPolicy } = await import('../.tmp/integration-tests/tools/memory-read-access.mjs');
       const { handleSearchEvidence } = await load();
       const result = await withMemoryReadPolicy({ watcher: true, readonly: false }, () => handleSearchEvidence(input));
       assert.equal(result.isError, true);

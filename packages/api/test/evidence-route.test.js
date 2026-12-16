@@ -7,8 +7,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
-import { evidenceRoutes } from '../../../../integrations/test/api/routes/evidence.mjs';
-import { blockedExpansionHealth } from '../../../../integrations/test/api/routes/evidence-helpers.mjs';
+import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
+import { blockedExpansionHealth } from '../.tmp/integration-tests/routes/evidence-helpers.mjs';
 
 describe('GET /api/plugins/official.memory/evidence/search', () => {
   let app;

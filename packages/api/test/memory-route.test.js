@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { memoryRoutes } from '../../../../integrations/test/api/routes/memory.mjs';
+import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
 import { createThreadMemoryFixture } from './helpers/thread-memory-fixture.js';
 
 describe('Memory API Routes', () => {

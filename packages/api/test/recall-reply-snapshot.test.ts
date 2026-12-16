@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { projectRecallReplies } from '../../../../integrations/test/api/routes/recall-reply-index.mjs';
+import { projectRecallReplies } from '../.tmp/integration-tests/routes/recall-reply-index.mjs';
 import { fixtureRedis, hash, type MessageHash } from './helpers/recall-reply-fixture.js';
 
 test('reply index snapshot survives a head append, removal, or rescore before metadata hydration', async () => {

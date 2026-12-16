@@ -3,7 +3,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { test } from 'node:test';
 import { createServer } from '../dist/index.js';
 import { callbackGet } from '../dist/tools/callback-tools.js';
-import { handleGetRecallMetrics } from '../../../../integrations/test/mcp-server/tools/recall-metrics-tool.mjs';
+import { handleGetRecallMetrics } from '../.tmp/integration-tests/tools/recall-metrics-tool.mjs';
 import { useInvocationAuth } from './helpers/invocation-auth.js';
 
 async function endpoint(t, handler) {

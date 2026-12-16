@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { rememberGroupRow } from '../../../../integrations/test/api/routes/remember-original-submission.mjs';
+import { rememberGroupRow } from '../.tmp/integration-tests/routes/remember-original-submission.mjs';
 
 test('person revisions retain the owner subject needed to read their actual result, without copying its content', () => {
   for (const kind of ['claim', 'event']) {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCuePluginCallbacks } from '../../../../integrations/test/api/routes/memory/cue-callback-routes.mjs';
+import { registerCuePluginCallbacks } from '../.tmp/integration-tests/routes/memory/cue-callback-routes.mjs';
 
 test('pending drill work keeps Host requests live and checks the invitation again before publication', async (t) => {
   const app = Fastify();

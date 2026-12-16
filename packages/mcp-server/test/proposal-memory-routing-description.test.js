@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 describe('Profile and Taste proposal descriptions have mutually exclusive semantic ownership', () => {
   test('remember routes by semantic content and keeps the entity lane narrow', async () => {
     const { z } = await import('zod');
-    const { rememberTools } = await import('../../../../integrations/test/mcp-server/tools/remember-tool.mjs');
+    const { rememberTools } = await import('../.tmp/integration-tests/tools/remember-tool.mjs');
     const tool = rememberTools[0];
     assert.match(tool.description, /semantic content/i);
     assert.match(tool.description, /correction, praise or Magic Word does not choose/i);

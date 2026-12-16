@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { evidenceRoutes } from '../../../../integrations/test/api/routes/evidence.mjs';
+import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
 
 test('evidence HTTP status preserves separate document and rebuild clocks from the owning plugin', async () => {
   const app = Fastify();

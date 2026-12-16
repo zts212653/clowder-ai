@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackMemoryRoutes } from '../../../../../../integrations/test/api/routes/callback-memory-routes.mjs';
+import { registerCallbackMemoryRoutes } from '../../../.tmp/integration-tests/routes/callback-memory-routes.mjs';
 
 test('document callbacks use the installed Plugin and preserve the degraded response when it stops', async (t) => {
   const app = Fastify();

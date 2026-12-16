@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { evidenceRoutes } from '../../../../../../integrations/test/api/routes/evidence.mjs';
+import { evidenceRoutes } from '../../../.tmp/integration-tests/routes/evidence.mjs';
 
 test('document evidence verifies exact invocation headers and preserves unsigned owner reads', async (t) => {
   const app = Fastify();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { distillationPluginRoutes } from '../../../../../integrations/test/api/routes/memory/distillation-plugin-routes.mjs';
+import { distillationPluginRoutes } from '../../.tmp/integration-tests/routes/memory/distillation-plugin-routes.mjs';
 
 test('Distillation keeps its four authenticated plugin routes and disabled status', async (t) => {
   const app = Fastify();

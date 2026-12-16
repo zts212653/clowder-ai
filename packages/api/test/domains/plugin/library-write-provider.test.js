@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../../../../../../integrations/test/api/routes/library.mjs';
+import { libraryRoutes } from '../../../.tmp/integration-tests/routes/library.mjs';
 
 test('Library archive HTTP requests enforce the owner and only call the selected plugin writer', async (t) => {
   const app = Fastify();

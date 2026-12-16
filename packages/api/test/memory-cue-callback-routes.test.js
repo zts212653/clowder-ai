@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCuePluginCallbacks } from '../../../../integrations/test/api/routes/memory/cue-callback-routes.mjs';
+import { registerCuePluginCallbacks } from '../.tmp/integration-tests/routes/memory/cue-callback-routes.mjs';
 
 test('Cue maps current plugin outcomes and never retries mutation with the former Host issuer', async (t) => {
   const app = Fastify();

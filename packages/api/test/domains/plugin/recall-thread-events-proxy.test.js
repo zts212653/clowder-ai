@@ -5,7 +5,7 @@ import Fastify from 'fastify';
 import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../../../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { recallMetricsRoutes } from '../../../../../../integrations/test/api/routes/recall-metrics.mjs';
+import { recallMetricsRoutes } from '../../../.tmp/integration-tests/routes/recall-metrics.mjs';
 
 const owner = 'recall-owner';
 const anchor = 'taste-vignette:private/taste/recall.md';

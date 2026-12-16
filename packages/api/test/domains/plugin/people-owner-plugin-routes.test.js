@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { peopleOwnerPluginRoutes } from '../../../../../../integrations/test/api/routes/memory/people-owner-plugin-routes.mjs';
+import { peopleOwnerPluginRoutes } from '../../../.tmp/integration-tests/routes/memory/people-owner-plugin-routes.mjs';
 
 const owner = 'fixture-owner';
 const origin = 'http://localhost:3003';

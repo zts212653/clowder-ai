@@ -4,7 +4,7 @@ import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
-import { profileMemoryOwnerRoutes } from '../../../../integrations/test/api/routes/profile-memory-owner.mjs';
+import { profileMemoryOwnerRoutes } from '../.tmp/integration-tests/routes/profile-memory-owner.mjs';
 
 const ownerUserId = 'profile-owner';
 const origin = 'http://localhost:3003';

@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../../../../../../integrations/test/api/routes/library.mjs';
-import { f163GovernanceRoutes } from '../../../../../../integrations/test/api/routes/memory/f163-governance-routes.mjs';
-import { knowledgePluginRoutes } from '../../../../../../integrations/test/api/routes/memory/knowledge-plugin-routes.mjs';
-import { libraryReadProvider } from '../../../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
-import { perspectivesPluginRoutes } from '../../../../../../integrations/test/api/routes/memory/perspectives-plugin-routes.mjs';
+import { libraryRoutes } from '../../../.tmp/integration-tests/routes/library.mjs';
+import { f163GovernanceRoutes } from '../../../.tmp/integration-tests/routes/memory/f163-governance-routes.mjs';
+import { knowledgePluginRoutes } from '../../../.tmp/integration-tests/routes/memory/knowledge-plugin-routes.mjs';
+import { libraryReadProvider } from '../../../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
+import { perspectivesPluginRoutes } from '../../../.tmp/integration-tests/routes/memory/perspectives-plugin-routes.mjs';
 import {
   registerProfileProposalPluginCapture,
   registerProfileProposalPluginDecisions,
-} from '../../../../../../integrations/test/api/routes/memory/profile-proposal-plugin-routes.mjs';
+} from '../../../.tmp/integration-tests/routes/memory/profile-proposal-plugin-routes.mjs';
 
 test('Library graph and recent use the plugin projection and retain local read authority', async (t) => {
   const app = Fastify();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { eventsRoutes } from '../../../../integrations/test/api/routes/events.mjs';
+import { eventsRoutes } from '../.tmp/integration-tests/routes/events.mjs';
 
 it('uses the verified callback principal and validated filters for Event list and detail reads', async (t) => {
   const app = Fastify();

@@ -1276,7 +1276,7 @@ describe('Thread soft-delete preserves data (Phase D)', () => {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
     const { TaskStore } = await import('../dist/domains/cats/services/stores/ports/TaskStore.js');
     const { createThreadMemoryFixture } = await import('./helpers/thread-memory-fixture.js');
-    const { memoryRoutes } = await import('../../../../integrations/test/api/routes/memory.mjs');
+    const { memoryRoutes } = await import('../.tmp/integration-tests/routes/memory.mjs');
     const { threadsRoutes } = await import('../dist/routes/threads.js');
 
     threadStore = new ThreadStore();

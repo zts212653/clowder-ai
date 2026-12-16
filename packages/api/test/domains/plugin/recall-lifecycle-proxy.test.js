@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { recallMetricsRoutes } from '../../../../../../integrations/test/api/routes/recall-metrics.mjs';
+import { recallMetricsRoutes } from '../../../.tmp/integration-tests/routes/recall-metrics.mjs';
 
 test('Recall lifecycle and trajectory diagnostics forward the authenticated owner without falling back to Host storage', async (t) => {
   const app = Fastify();

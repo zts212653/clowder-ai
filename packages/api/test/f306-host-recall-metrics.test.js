@@ -5,8 +5,8 @@ import { createServer } from '../../mcp-server/dist/index.js';
 import { useInvocationAuth } from '../../mcp-server/test/helpers/invocation-auth.js';
 import { createApiServer } from '../dist/infrastructure/api-server.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackMemoryRoutes } from '../../../../integrations/test/api/routes/callback-memory-routes.mjs';
-import { recallMetricsRoutes } from '../../../../integrations/test/api/routes/recall-metrics.mjs';
+import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
+import { recallMetricsRoutes } from '../.tmp/integration-tests/routes/recall-metrics.mjs';
 
 describe('F306 named Host recall metrics', () => {
   let app;

@@ -18,8 +18,8 @@ import {
   createPluginManagerRuntimeComposition,
 } from '../dist/domains/plugin/index.js';
 import { prepareHostInitialPlugins } from '../dist/domains/plugin/manager/initial-plugin-installation.js';
-import { memoryRoutes } from '../../../../integrations/test/api/routes/memory.mjs';
-import { createMemoryRouteProvider } from '../../../../integrations/test/api/routes/memory-route-provider.mjs';
+import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
+import { createMemoryRouteProvider } from '../.tmp/integration-tests/routes/memory-route-provider.mjs';
 import { registerPluginManagerRoutes } from '../dist/routes/plugin-manager-routes.js';
 import { catalogEntry, manifest, packageArchive } from './plugin-official-package-installer.fixture.js';
 

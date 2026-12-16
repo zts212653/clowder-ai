@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 test('F324: canonical Event Memory tool exposes exact giant-record continuation', async () => {
-  const { eventMemoryTools, handleListEvents } = await import('../../../../integrations/test/mcp-server/tools/event-memory-tools.mjs');
+  const { eventMemoryTools, handleListEvents } = await import('../.tmp/integration-tests/tools/event-memory-tools.mjs');
   const tool = eventMemoryTools.find((item) => item.name === 'cat_cafe_list_events');
   assert.ok(tool.inputSchema.eventId, 'MCP caller needs an eventId detail input');
   assert.ok(tool.inputSchema.charOffset, 'MCP caller needs an exact offset input');
@@ -69,7 +69,7 @@ test('F324: canonical Event Memory tool exposes exact giant-record continuation'
 });
 
 test('Event list ref projection preserves all source data and the same page in one callback', async () => {
-  const { handleListEvents } = await import('../../../../integrations/test/mcp-server/tools/event-memory-tools.mjs');
+  const { handleListEvents } = await import('../.tmp/integration-tests/tools/event-memory-tools.mjs');
   const events = Array.from({ length: 50 }, (_, index) => ({
     eventId: `event-${index}`,
     ownerUserId: 'default-user',
@@ -106,7 +106,7 @@ test('Event list ref projection preserves all source data and the same page in o
 });
 
 test('F324: Event detail and list filters are mutually exclusive at the MCP boundary', async () => {
-  const { handleListEvents } = await import('../../../../integrations/test/mcp-server/tools/event-memory-tools.mjs');
+  const { handleListEvents } = await import('../.tmp/integration-tests/tools/event-memory-tools.mjs');
   globalThis.fetch = async () => {
     throw new Error('invalid mode must not reach API');
   };
@@ -119,7 +119,7 @@ test('F324: Event detail and list filters are mutually exclusive at the MCP boun
 });
 
 test('F324: Event detail keeps foreign-owner 404 opaque through the MCP tool', async () => {
-  const { handleListEvents } = await import('../../../../integrations/test/mcp-server/tools/event-memory-tools.mjs');
+  const { handleListEvents } = await import('../.tmp/integration-tests/tools/event-memory-tools.mjs');
   globalThis.fetch = async () => ({
     ok: false,
     status: 404,

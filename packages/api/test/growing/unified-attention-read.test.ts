@@ -116,7 +116,7 @@ test('successful legacy sources without exhaustive coverage cannot certify a tot
 test('plugin approval source preserves all pending proposals before unified paging', async (t) => {
   const { emptyCollectiveSource } = await import('./informational-original-card.fixture.js');
   const { createMemoryApprovalAdapter } = await import(
-    '../../../../../integrations/test/api/domains/approval-hub/adapters/memory-approval-adapter.mjs'
+    '../../.tmp/integration-tests/domains/approval-hub/adapters/memory-approval-adapter.mjs'
   );
   const { approvalHubRoutes } = await import('../../src/routes/approval-hub-routes.js');
   const { readCompanionDecisionProjection } = await import('../../src/routes/companion-decision-read-service.js');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { z } from 'zod';
-import { handleRemember, rememberTools } from '../../../../integrations/test/mcp-server/tools/remember-tool.mjs';
+import { handleRemember, rememberTools } from '../.tmp/integration-tests/tools/remember-tool.mjs';
 
 const keys = ['CAT_CAFE_API_URL', 'CAT_CAFE_INVOCATION_ID', 'CAT_CAFE_CALLBACK_TOKEN', 'CAT_CAFE_CREDENTIAL_FILE'];
 let saved, originalFetch, requests;
@@ -56,7 +56,7 @@ test('remember makes one authenticated callback with original payloads and retur
 // 2026-11-13 You：旧写工具从猫的工具面撤掉，全走 remember。
 test('remember is the only memory write entry and requires the enabled contribution', async () => {
   const { availableTools } = await import('../dist/server-toolsets.js');
-  const extension = await import('../../../../integrations/test/mcp-server/index.mjs');
+  const extension = await import('../.tmp/integration-tests/index.mjs');
   assert.equal(availableTools({}).some(t => t.name==='cat_cafe_remember'),false);
   const CANONICAL_TOOL_REGISTRY = availableTools({contribution:{...extension,current:()=>true}});
   const { projectCanonicalToolRegistry } = await import('../dist/canonical-tool-registry.js');
@@ -220,7 +220,7 @@ test('tools/list projects the person temporal union inline inside remember', asy
   const [{ McpServer }, { registerSessionToolset }, contribution, { Client }, { InMemoryTransport }] = await Promise.all([
     import('@modelcontextprotocol/sdk/server/mcp.js'),
     import('../dist/server-toolsets.js'),
-    import('../../../../integrations/test/mcp-server/index.mjs'),
+    import('../.tmp/integration-tests/index.mjs'),
     import('@modelcontextprotocol/sdk/client/index.js'),
     import('@modelcontextprotocol/sdk/inMemory.js'),
   ]);

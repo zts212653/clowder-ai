@@ -31,7 +31,7 @@ describe('MCP Evidence Tools', () => {
   // Tests share the same CAT_CAFE_API_URL from beforeEach, so this works.
   // If future tests need different URLs, refactor to a factory or re-export a setter.
   test('handleSearchEvidence encodes query and optional params into URL', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     process.env.CAT_CAFE_USER_ID = 'owner-1';
 
     /** @type {string | URL | undefined} */
@@ -66,7 +66,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('document GET carries only the current verified invocation pair in HTTP headers', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const { withInvocationCredentials } = await import('../dist/tools/invocation-auth.js');
     globalThis.fetch = async (url, init) => {
       assert.equal(new URL(String(url)).pathname, '/api/plugins/official.memory/evidence/search');
@@ -89,7 +89,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('sends x-cat-cafe-thread-id header from CAT_CAFE_THREAD_ID env (F192 trusted origin channel)', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     process.env.CAT_CAFE_USER_ID = 'owner-1';
     process.env.CAT_CAFE_THREAD_ID = 'thread_eval_memory';
 
@@ -111,7 +111,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('renders an authoritative empty result for an executed exact thread filter', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -138,7 +138,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('handleSearchEvidence forwards current thread and renders suggested cross-post action', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     process.env.CAT_CAFE_THREAD_ID = 'thread-current';
 
     /** @type {string | URL | undefined} */
@@ -182,7 +182,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('handleSearchEvidence preserves explicit dimension overrides', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     /** @type {string | URL | undefined} */
     let capturedUrl;
@@ -204,7 +204,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('handleSearchEvidence renders raw_lexical_only as graceful degradation, not store error', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -235,7 +235,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('HW-4 根因②b: renders sourcePath machine line for path-based consumption match', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -263,7 +263,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('renders status machine line for temporal result cards', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -288,7 +288,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('renders entity match explanations returned by search_evidence API', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -336,7 +336,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F324: topk entire rendered envelope stays bounded with 2456 entity matches', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const entityMatches = Array.from({ length: 2_456 }, (_, index) => ({
       entityId: 'person:sol',
       surface: `mention-${index}`,
@@ -378,7 +378,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('renders typed drillDown hints returned by search_evidence API', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -409,7 +409,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('Hook F-1: appends Read reminder when textual evidence supports document candidates', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -467,7 +467,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('Hook F-1: no reminder when only thread/low match-rank results', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -499,7 +499,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('search results do not impose the retired search-count nudge', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -525,7 +525,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('empty results retain their evidence marker without a search-count nudge', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -548,7 +548,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('handleSearchEvidence includes query in error output for frontend correlation', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => {
       throw new Error('connection refused');
@@ -568,7 +568,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('coverage fetch carries an abort signal so an outer client timeout cancels the API request', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     let fetchSignal;
     globalThis.fetch = async (_url, options) => {
       fetchSignal = options?.signal;
@@ -593,7 +593,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('outer HTTP 408 returns a specific actionable coverage error', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: false,
       status: 408,
@@ -615,7 +615,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('intent=coverage formats CoverageSearchResult matrix instead of crashing (P1-2)', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -681,7 +681,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F263: topk main line renders match, authority, and updated axes without legacy [high]', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -724,7 +724,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F263: coverage output renders explicit response truncation and continuation pointer', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -771,7 +771,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F263: tool description explicitly declares coverage limit and response budget', async () => {
-    const { evidenceTools, searchEvidenceInputSchema } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { evidenceTools, searchEvidenceInputSchema } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const description = evidenceTools[0].description;
 
     assert.match(description, /coverage[^.]*limit[^.]*max 20/i);
@@ -786,8 +786,8 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F263: rendered coverage tool output stays within its declared context budget', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
-    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
+    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -818,8 +818,8 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F263: final MCP footer is included in the response budget fixed point', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
-    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
+    const { COVERAGE_TOOL_RESPONSE_CHAR_BUDGET } = await import('../.tmp/integration-tests/tools/evidence-coverage-response.mjs');
     const query = 'q'.repeat(2_000);
     globalThis.fetch = async () => ({
       ok: true,
@@ -870,7 +870,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F263: rendered oversize placeholders expose callable or unavailable drill state', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -927,7 +927,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('search_evidence description warns coverage tasks are not single-query exhaustive', async () => {
-    const { evidenceTools } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { evidenceTools } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const description = evidenceTools[0].description;
 
     assert.ok(description.includes('coverage'), 'description should name coverage/source-map intent');
@@ -937,7 +937,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('search_evidence carries the canonical F286 governance certificate', async () => {
-    const { evidenceTools } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { evidenceTools } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const [tool] = evidenceTools;
 
     assert.equal(tool.policy.resourceFamily, 'evidence-navigation');
@@ -961,7 +961,7 @@ describe('MCP Evidence Tools', () => {
   // ── F256 Phase B: expansion hints formatting ──────────────────────────
 
   test('F256 Phase B: renders "📎 Related directions" block when expansionHints present', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -1018,7 +1018,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F256 Phase B: no "📎 Related directions" block when expansionHints absent', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -1044,7 +1044,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F256 Wave 1b: preserves a no-results gate in the recall sidecar', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -1076,7 +1076,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F256 Phase B: include_expansion=false sends param to API', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     /** @type {string | URL | undefined} */
     let capturedUrl;
@@ -1096,7 +1096,7 @@ describe('MCP Evidence Tools', () => {
   });
 
   test('F256 Phase B: include_expansion=true does NOT send param to API (default)', async () => {
-    const { handleSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
 
     /** @type {string | URL | undefined} */
     let capturedUrl;

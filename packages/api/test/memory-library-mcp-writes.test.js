@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../../../../integrations/test/api/routes/library.mjs';
-import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
+import { libraryRoutes } from '../.tmp/integration-tests/routes/library.mjs';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
 
 test('real MCP lifecycle writers reach owner-configured library routes without browser cookies', async () => {
   const content = '/fixture-library/source';
@@ -35,7 +35,7 @@ test('real MCP lifecycle writers reach owner-configured library routes without b
     await app.listen({ host: '127.0.0.1', port: 0 });
     process.env.CAT_CAFE_API_URL = app.listeningOrigin;
     process.env.CAT_CAFE_USER_ID = 'owner';
-    const tools = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
+    const tools = await import('../../mcp-server/.tmp/integration-tests/tools/library-lifecycle-tools.mjs');
     // Creating a collection moved to the owner library page (2026-11-10); register it through the same route here.
     const registered = await fetch(`${app.listeningOrigin}/api/plugins/official.memory/library/register`, {
       method: 'POST',

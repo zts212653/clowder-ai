@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
-import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 
 async function setup() {
   const app = Fastify();

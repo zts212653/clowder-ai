@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackRememberRoutes } from '../../../../integrations/test/api/routes/callback-remember-routes.mjs';
-import { registerProfileProposalPluginCapture } from '../../../../integrations/test/api/routes/memory/profile-proposal-plugin-routes.mjs';
-import { tasteProposalPluginRoutes } from '../../../../integrations/test/api/routes/memory/taste-proposal-plugin-routes.mjs';
-import { registerCallbackMatterMemoryRoutes } from '../../../../integrations/test/api/routes/memory-matter-routes.mjs';
+import { registerCallbackRememberRoutes } from '../.tmp/integration-tests/routes/callback-remember-routes.mjs';
+import { registerProfileProposalPluginCapture } from '../.tmp/integration-tests/routes/memory/profile-proposal-plugin-routes.mjs';
+import { tasteProposalPluginRoutes } from '../.tmp/integration-tests/routes/memory/taste-proposal-plugin-routes.mjs';
+import { registerCallbackMatterMemoryRoutes } from '../.tmp/integration-tests/routes/memory-matter-routes.mjs';
 import { nativeWatcherAvailable, watcherNativeFixture } from './helpers/watcher-native-fixture.js';
 import { watcherWorld } from './helpers/watcher-world.js';
 

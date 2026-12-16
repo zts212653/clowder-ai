@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 
-const { f163GovernanceRoutes } = await import('../../../../integrations/test/api/routes/memory/f163-governance-routes.mjs');
+const { f163GovernanceRoutes } = await import('../.tmp/integration-tests/routes/memory/f163-governance-routes.mjs');
 const { promptCaptureRoutes } = await import('../dist/routes/prompt-captures.js');
 
 const ORIGINAL_OWNER_ID = process.env.DEFAULT_OWNER_USER_ID;

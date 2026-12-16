@@ -1,8 +1,8 @@
 /** Owner maintenance samples from the mounted routes and bounded Plugin DTOs. */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
-import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 
 const app = Fastify();
 const owner = 'owner';

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { tastePluginBrowserRoutes } from '../../../../integrations/test/api/routes/memory/taste-browser-plugin-routes.mjs';
+import { tastePluginBrowserRoutes } from '../.tmp/integration-tests/routes/memory/taste-browser-plugin-routes.mjs';
 
 test('Taste Observatory only dispatches direct owner reads and keeps its disabled endpoint', async (t) => {
   const app = Fastify();

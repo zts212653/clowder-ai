@@ -6,7 +6,7 @@ import {
   ApprovalProducerRegistry,
   bindLegacyApprovalProducer,
 } from '../../src/domains/approval-hub/ApprovalProducerRegistry.js';
-import { createMemoryApprovalAdapter } from '../../../../../integrations/test/api/domains/approval-hub/adapters/memory-approval-adapter.mjs';
+import { createMemoryApprovalAdapter } from '../../.tmp/integration-tests/domains/approval-hub/adapters/memory-approval-adapter.mjs';
 import { readApprovalHistoryPage } from '../../src/domains/approval-hub/approval-history-page.js';
 import type { IApprovalAdapter } from '../../src/domains/approval-hub/ports/IApprovalAdapter.js';
 import { approvalHubRoutes } from '../../src/routes/approval-hub-routes.js';

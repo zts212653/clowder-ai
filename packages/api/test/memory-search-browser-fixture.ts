@@ -5,11 +5,11 @@ import Fastify from 'fastify';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { createTasteBrowseProvider } from '../src/domains/plugin/host-surface/memory/taste-browse-provider.js';
-import { libraryRoutes } from '../../../../integrations/test/api/routes/library.mjs';
-import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
+import { libraryRoutes } from '../.tmp/integration-tests/routes/library.mjs';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
 import type { MessageSearchReader } from '../src/routes/memory/message-search-provider.js';
-import { tastePluginBrowserRoutes } from '../../../../integrations/test/api/routes/memory/taste-browser-plugin-routes.mjs';
-import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
+import { tastePluginBrowserRoutes } from '../.tmp/integration-tests/routes/memory/taste-browser-plugin-routes.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 import { registerMessageNavigationSourceRoute } from '../src/routes/message-navigation-source-route.js';
 
 const owner = 'owner';

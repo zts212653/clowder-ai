@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { tasteProposalPluginRoutes } from '../../../../../../integrations/test/api/routes/memory/taste-proposal-plugin-routes.mjs';
+import { tasteProposalPluginRoutes } from '../../../.tmp/integration-tests/routes/memory/taste-proposal-plugin-routes.mjs';
 
 test('Taste approval forwards the plugin projection to the confirmed owner and keeps the route when disabled', async (t) => {
   const app = Fastify();

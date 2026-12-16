@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { handleSearchEvidence } from '../../../../integrations/test/mcp-server/tools/evidence-tools.mjs';
+import { handleSearchEvidence } from '../.tmp/integration-tests/tools/evidence-tools.mjs';
 
 test('rank alone neither calls unrelated results high matches nor suppresses alternate navigation', async () => {
   const saved = globalThis.fetch;

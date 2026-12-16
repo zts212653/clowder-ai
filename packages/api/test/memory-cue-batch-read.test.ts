@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
 import type { MemoryCueInvocationEntry } from '@clowder-ai/plugin-memory-contract/recall';
 import Fastify from 'fastify';
-import { memoryCueInvocationReadRoutes } from '../../../../integrations/test/api/routes/memory-cue-invocation-read.mjs';
+import { memoryCueInvocationReadRoutes } from '../.tmp/integration-tests/routes/memory-cue-invocation-read.mjs';
 
 const OWNER = 'cue-owner';
 const OTHER = 'other-owner';

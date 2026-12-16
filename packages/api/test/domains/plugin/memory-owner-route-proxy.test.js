@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { entityMemoryOwnerRoutes } from '../../../../../../integrations/test/api/routes/entity-memory-owner.mjs';
-import { eventsRoutes } from '../../../../../../integrations/test/api/routes/events.mjs';
-import { peopleOwnerPluginRoutes } from '../../../../../../integrations/test/api/routes/memory/people-owner-plugin-routes.mjs';
+import { entityMemoryOwnerRoutes } from '../../../.tmp/integration-tests/routes/entity-memory-owner.mjs';
+import { eventsRoutes } from '../../../.tmp/integration-tests/routes/events.mjs';
+import { peopleOwnerPluginRoutes } from '../../../.tmp/integration-tests/routes/memory/people-owner-plugin-routes.mjs';
 
 const ownerUserId = 'memory-owner-proxy';
 

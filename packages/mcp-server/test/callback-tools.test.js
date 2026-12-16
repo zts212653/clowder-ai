@@ -1390,7 +1390,7 @@ describe('MCP Callback Tools', () => {
   });
 
   test('handleSearchEvidence calls callback endpoint with encoded query params', async () => {
-    const { handleCallbackSearchEvidence } = await import('../../../../integrations/test/mcp-server/tools/callback-memory-tools.mjs');
+    const { handleCallbackSearchEvidence } = await import('../.tmp/integration-tests/tools/callback-memory-tools.mjs');
 
     let capturedUrl;
     globalThis.fetch = async (url) => {
@@ -1417,7 +1417,7 @@ describe('MCP Callback Tools', () => {
   });
 
   test('handleReflectProject posts query to callback reflect endpoint', async () => {
-    const { handleCallbackReflect } = await import('../../../../integrations/test/mcp-server/tools/callback-memory-tools.mjs');
+    const { handleCallbackReflect } = await import('../.tmp/integration-tests/tools/callback-memory-tools.mjs');
 
     let capturedUrl, capturedOptions;
     globalThis.fetch = async (url, options) => {
