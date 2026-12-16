@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
-import { ManagedJobService } from '../../domains/managed-job/ManagedJobService.js';
-import { resolveCliProcessOwnerDirectory } from '../../utils/cli-process-ownership.js';
+import { hasUnmonitoredManagedJobExecutions } from '../../domains/managed-job/managed-job-ledger.js';
+import { resolveCatCafeDataRoot, resolveCliProcessOwnerDirectory } from '../../utils/cli-process-ownership.js';
 import type { PreparedSidebarSnapshot } from '../sidebar-snapshot-http.js';
 
 export interface SidebarSnapshotGenerationContext {
@@ -24,7 +24,7 @@ export interface SidebarSnapshotGenerationSource {
 
 const READ_ONLY_METHOD_RE =
   /^(?:get|list|has|find|count|is|read|scan|search|query|check|settled|peek|exists)(?:$|[A-Z_])/;
-const NON_MUTATOR_NAMES = new Set(['constructor', 'toString', 'valueOf', 'toJSON']);
+const NON_MUTATOR_NAMES = new Set(['constructor', 'toString', 'valueOf', 'toJSON', 'onRecoveryWrite']);
 
 /**
  * Wrap a store/service with a fail-closed write observer using double-bump
@@ -67,7 +67,10 @@ export function observeStoreMutations<T extends object>(
  * external managed jobs) is active and could retire asynchronously without
  * invoking an in-process store write.
  */
-export async function hasUnmonitoredSidebarExecutions(dataDir?: string): Promise<boolean> {
+export async function hasUnmonitoredSidebarExecutions(
+  dataDir?: string,
+  options?: { probeManagedJobLedger?: (dbPath: string) => boolean },
+): Promise<boolean> {
   try {
     const entries = await readdir(resolveCliProcessOwnerDirectory(dataDir));
     if (entries.some((name) => name.endsWith('.json'))) return true;
@@ -75,11 +78,13 @@ export async function hasUnmonitoredSidebarExecutions(dataDir?: string): Promise
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') return true;
   }
   try {
-    if (new ManagedJobService().activeExecutions().length > 0) return true;
+    return await hasUnmonitoredManagedJobExecutions(
+      resolveCatCafeDataRoot(dataDir),
+      options?.probeManagedJobLedger ? { probeLedger: options.probeManagedJobLedger } : undefined,
+    );
   } catch {
     return true;
   }
-  return false;
 }
 
 export interface SidebarSnapshotGenerationTracker {
@@ -145,7 +150,15 @@ export function createSidebarSnapshotGenerationTracker(): SidebarSnapshotGenerat
   };
 
   return {
-    observeThreads: (store, options) => observeStoreMutations(store, bumpThreads, options),
+    observeThreads: (store, options) => {
+      if (
+        'onRecoveryWrite' in store &&
+        typeof (store as { onRecoveryWrite?: unknown }).onRecoveryWrite === 'function'
+      ) {
+        (store as { onRecoveryWrite: (listener: () => void) => unknown }).onRecoveryWrite(bumpThreads);
+      }
+      return observeStoreMutations(store, bumpThreads, options);
+    },
     observeUnread: (store, options) => observeStoreMutations(store, bumpUnread, options),
     observePresence: (store, options) => observeStoreMutations(store, bumpPresence, options),
     bumpThreads,
@@ -250,7 +263,7 @@ export class SidebarSnapshotCoordinator {
         const snapshot = await build(controller.signal);
         if (!snapshot || controller.signal.aborted) return undefined;
         const genAfter = await readGenerationAfter(controller.signal);
-        if (!controller.signal.aborted && genAfter === generation) {
+        if (!controller.signal.aborted && !snapshot.degraded && genAfter === generation) {
           this.setCached(key, generation, snapshot);
         }
         return snapshot;

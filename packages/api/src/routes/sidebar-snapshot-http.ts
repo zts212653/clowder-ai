@@ -88,6 +88,8 @@ export interface PreparedSidebarSnapshot {
   readonly serialized: string;
   readonly serializedBytes: number;
   readonly etag: string;
+  /** True when an upstream presence/status source degraded to a fail-closed fallback. */
+  readonly degraded?: boolean;
   readonly compositionDurationMs: number;
   readonly serializeDurationMs: number;
   readonly phases?: ReturnType<typeof createSidebarCompositionTimer>['phases'];
@@ -101,6 +103,7 @@ export function serializeCanonicalSidebarSnapshot(
   payload: unknown,
   compositionStartedAt: number,
   timing?: ReturnType<typeof createSidebarCompositionTimer>,
+  options?: { degraded?: boolean },
 ): PreparedSidebarSnapshot {
   const compositionElapsedMs = performance.now() - compositionStartedAt;
   const compositionDurationMs = Math.round(compositionElapsedMs * 1_000) / 1_000;
@@ -113,6 +116,7 @@ export function serializeCanonicalSidebarSnapshot(
     serialized,
     serializedBytes,
     etag,
+    ...(options?.degraded ? { degraded: true } : {}),
     compositionDurationMs,
     serializeDurationMs,
     ...(timing && { phases: timing.phases }),
@@ -148,7 +152,8 @@ export function sendPreparedSidebarSnapshot(
     ...(reused ? { reused } : {}),
   });
 
-  const notModified = ifNoneMatchIncludes(request.headers['if-none-match'], prepared.etag);
+  const degraded = prepared.degraded === true;
+  const notModified = !degraded && ifNoneMatchIncludes(request.headers['if-none-match'], prepared.etag);
   const responseStatus = notModified ? 304 : 200;
   traceSidebarSnapshotStage(request, 'response', {
     responseStatus,
@@ -158,7 +163,7 @@ export function sendPreparedSidebarSnapshot(
   });
 
   reply.header('etag', prepared.etag);
-  reply.header('cache-control', 'private, no-cache');
+  reply.header('cache-control', degraded ? 'private, no-store' : 'private, no-cache');
   reply.header(
     'server-timing',
     `sidebar-compose;dur=${compositionDurationMs}, sidebar-serialize;dur=${serializeDurationMs}`,
@@ -177,7 +182,8 @@ export function sendCanonicalSidebarSnapshot(
   payload: unknown,
   compositionStartedAt: number,
   timing?: ReturnType<typeof createSidebarCompositionTimer>,
+  options?: { degraded?: boolean },
 ): FastifyReply {
-  const prepared = serializeCanonicalSidebarSnapshot(payload, compositionStartedAt, timing);
+  const prepared = serializeCanonicalSidebarSnapshot(payload, compositionStartedAt, timing, options);
   return sendPreparedSidebarSnapshot(request, reply, prepared, compositionStartedAt);
 }

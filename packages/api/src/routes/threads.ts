@@ -92,6 +92,7 @@ import { invalidateRecentWorksViewCache, readRecentWorksView, recentWorkReadGene
 import { SidebarSnapshotCoordinator, type SidebarSnapshotGenerationSource } from './sidebar/sidebar-snapshot-cache.js';
 import {
   composeSidebarPresence,
+  composeSidebarPresenceWithStatus,
   type SidebarPresence,
   type SidebarPresenceSource,
 } from './sidebar-presence-projection.js';
@@ -1221,7 +1222,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       buildTiming?.mark('filterMs');
       if (startup && details === 'deferred') {
         const directory = threads.map(({ threadMemory: _memory, ...summary }) => summary);
-        return { threads: directory, ...startupCounts, detailsDeferred: true };
+        return { payload: { threads: directory, ...startupCounts, detailsDeferred: true }, degraded: false };
       }
       const readStateStore = opts.readStateStore;
       if (readStateStore && messageStore && threads.length > 0) {
@@ -1248,20 +1249,22 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         });
         buildTiming?.mark('unreadProjectMs');
       }
-      const presenceByThread =
+      const presenceResult =
         threads.length > 0
           ? await trackStage(buildStages, 'sidebar_presence', () =>
-              composeSidebarPresence(threads, userId, opts.presenceSource),
+              composeSidebarPresenceWithStatus(threads, userId, opts.presenceSource),
             )
           : undefined;
       buildTiming?.mark('presenceMs');
       if (buildSignal?.aborted) return undefined;
       const response = {
-        threads: threads.map((thread) => projectThreadForListView(thread, 'sidebar', presenceByThread?.get(thread.id))),
+        threads: threads.map((thread) =>
+          projectThreadForListView(thread, 'sidebar', presenceResult?.presence.get(thread.id)),
+        ),
         ...startupCounts,
       };
       buildTiming?.mark('dtoProjectMs');
-      return response;
+      return { payload: response, degraded: presenceResult?.degraded === true };
     };
 
     if (isCanonicalSidebarSnapshot && sidebarCompositionStartedAt !== null && sidebarSignal) {
@@ -1295,9 +1298,11 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           build: async (buildSignal) => {
             const buildStartedAt = performance.now();
             const buildTiming = createSidebarCompositionTimer();
-            const payload = await buildCanonicalSidebarPayload(buildSignal, buildTiming, sidebarStages);
-            if (!payload || buildSignal.aborted) return undefined;
-            return serializeCanonicalSidebarSnapshot(payload, buildStartedAt, buildTiming);
+            const built = await buildCanonicalSidebarPayload(buildSignal, buildTiming, sidebarStages);
+            if (!built || buildSignal.aborted) return undefined;
+            return serializeCanonicalSidebarSnapshot(built.payload, buildStartedAt, buildTiming, {
+              degraded: built.degraded,
+            });
           },
         });
         if (!resolved || sidebarSignal.aborted) return reply.hijack();
@@ -1305,9 +1310,11 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           reused: resolved.reused,
         });
       }
-      const payload = await buildCanonicalSidebarPayload(sidebarSignal, sidebarTiming, sidebarStages);
-      if (!payload || sidebarSignal.aborted) return reply.hijack();
-      return sendCanonicalSidebarSnapshot(request, reply, payload, sidebarCompositionStartedAt, sidebarTiming);
+      const built = await buildCanonicalSidebarPayload(sidebarSignal, sidebarTiming, sidebarStages);
+      if (!built || sidebarSignal.aborted) return reply.hijack();
+      return sendCanonicalSidebarSnapshot(request, reply, built.payload, sidebarCompositionStartedAt, sidebarTiming, {
+        degraded: built.degraded,
+      });
     }
 
     const sidebarReadOptions = sidebarSignal ? { signal: sidebarSignal } : undefined;

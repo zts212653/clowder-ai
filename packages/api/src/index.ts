@@ -1124,7 +1124,9 @@ async function initializeApi(
     ? (msgId: string, threadId: string) => Promise.resolve(messageStore.canonicalizeCursor!(msgId, threadId))
     : undefined;
   const deliveryCursorStore = new DeliveryCursorStore(sessionStore, cursorCanonicalizer);
-  const threadStore = sidebarGeneration.observeThreads(createThreadStore(redis));
+  const threadStore = sidebarGeneration.observeThreads(
+    createThreadStore(redis, { onRecoveryWrite: sidebarGeneration.bumpThreads }),
+  );
   ownerRoomThreads = threadStore;
   const proposalStore = createProposalStore(redis);
   const handoffProposalStore = createSessionHandoffProposalStore(redis);

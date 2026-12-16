@@ -262,15 +262,28 @@ export class RedisThreadStore implements IThreadStore {
   private readonly ttlSeconds: number | null;
   /** Avoid re-scanning every request when a user genuinely only has one thread. */
   private readonly lastListRepairAt = new Map<string, number>();
+  private readonly recoveryWriteListeners = new Set<() => void>();
 
-  constructor(redis: RedisClient, options?: { ttlSeconds?: number }) {
+  constructor(redis: RedisClient, options?: { ttlSeconds?: number; onRecoveryWrite?: () => void }) {
     this.redis = redis;
+    if (options?.onRecoveryWrite) this.recoveryWriteListeners.add(options.onRecoveryWrite);
     const raw = options?.ttlSeconds ?? DEFAULT_TTL;
     if (!Number.isFinite(raw) || raw <= 0) {
       this.ttlSeconds = null;
     } else {
       this.ttlSeconds = Math.floor(raw);
     }
+  }
+
+  onRecoveryWrite(listener: () => void): () => void {
+    this.recoveryWriteListeners.add(listener);
+    return () => {
+      this.recoveryWriteListeners.delete(listener);
+    };
+  }
+
+  private notifyRecoveryWrite(): void {
+    for (const listener of this.recoveryWriteListeners) listener();
   }
 
   async create(
@@ -559,18 +572,23 @@ export class RedisThreadStore implements IThreadStore {
         zaddArgs.push(String(score), threadId);
       }
 
-      await backfillThreadProjectMembers(
-        this.redis,
-        missing.map(([id]) => id),
-      );
-      const pipeline = this.redis.multi();
-      pipeline.zadd(userListKey, ...zaddArgs);
-      if (this.ttlSeconds === null) {
-        pipeline.persist(userListKey);
-      } else {
-        pipeline.expire(userListKey, this.ttlSeconds);
+      this.notifyRecoveryWrite();
+      try {
+        await backfillThreadProjectMembers(
+          this.redis,
+          missing.map(([id]) => id),
+        );
+        const pipeline = this.redis.multi();
+        pipeline.zadd(userListKey, ...zaddArgs);
+        if (this.ttlSeconds === null) {
+          pipeline.persist(userListKey);
+        } else {
+          pipeline.expire(userListKey, this.ttlSeconds);
+        }
+        await awaitStoreRead(pipeline.exec(), options);
+      } finally {
+        this.notifyRecoveryWrite();
       }
-      await awaitStoreRead(pipeline.exec(), options);
 
       repairedUsers += 1;
       repairedMembers += missing.length;
@@ -1275,9 +1293,14 @@ export class RedisThreadStore implements IThreadStore {
     };
 
     const key = ThreadKeys.detail(DEFAULT_THREAD_ID);
-    await awaitStoreRead(this.redis.hset(key, this.serializeThread(thread)), options);
-    if (this.ttlSeconds !== null) {
-      await awaitStoreRead(this.redis.expire(key, this.ttlSeconds), options);
+    this.notifyRecoveryWrite();
+    try {
+      await awaitStoreRead(this.redis.hset(key, this.serializeThread(thread)), options);
+      if (this.ttlSeconds !== null) {
+        await awaitStoreRead(this.redis.expire(key, this.ttlSeconds), options);
+      }
+    } finally {
+      this.notifyRecoveryWrite();
     }
     return thread;
   }
@@ -1401,8 +1424,13 @@ export class RedisThreadStore implements IThreadStore {
     if (participants.length > 0) {
       pipeline.sadd(participantsKey, ...participants);
     }
-    await awaitStoreRead(pipeline.exec(), options);
-    await this.applyKeyRetention([detailKey, participantsKey, userListKey], options);
+    this.notifyRecoveryWrite();
+    try {
+      await awaitStoreRead(pipeline.exec(), options);
+      await this.applyKeyRetention([detailKey, participantsKey, userListKey], options);
+    } finally {
+      this.notifyRecoveryWrite();
+    }
     return recovered;
   }
 

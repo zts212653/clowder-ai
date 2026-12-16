@@ -37,6 +37,19 @@ export interface SidebarPresence {
  */
 export interface SidebarPresenceSource {
   getPresence(threadIds: readonly string[], userId: string): Promise<Map<string, SidebarPresence>>;
+  /** Optional rich read indicating whether upstream sources degraded to fail-closed idle. */
+  getPresenceWithStatus?(
+    threadIds: readonly string[],
+    userId: string,
+  ): Promise<{
+    readonly presence: Map<string, SidebarPresence>;
+    readonly degraded: boolean;
+  }>;
+}
+
+export interface SidebarPresenceCompositionResult {
+  readonly presence: Map<string, SidebarPresence>;
+  readonly degraded: boolean;
 }
 
 /**
@@ -45,22 +58,31 @@ export interface SidebarPresenceSource {
  * InvocationRecord 回答“真的结束了吗”；unread/mention 回答“用户还需要看吗”。
  * 用户进入 thread 并读取后，终态标记消失，但持久 lifecycle 证据仍保留。
  */
-export async function composeSidebarPresence(
+export async function composeSidebarPresenceWithStatus(
   threads: readonly SidebarThreadProjectionInput[],
   userId: string,
   presenceSource: SidebarPresenceSource | undefined,
-): Promise<Map<string, SidebarPresence>> {
+): Promise<SidebarPresenceCompositionResult> {
   const composed = new Map<string, SidebarPresence>();
   let authoritative = new Map<string, SidebarPresence>();
+  let degraded = false;
   try {
-    authoritative = presenceSource
-      ? await presenceSource.getPresence(
-          threads.map((thread) => thread.id),
-          userId,
-        )
-      : authoritative;
+    if (presenceSource?.getPresenceWithStatus) {
+      const result = await presenceSource.getPresenceWithStatus(
+        threads.map((thread) => thread.id),
+        userId,
+      );
+      authoritative = result.presence;
+      degraded = result.degraded;
+    } else if (presenceSource) {
+      authoritative = await presenceSource.getPresence(
+        threads.map((thread) => thread.id),
+        userId,
+      );
+    }
   } catch {
     // 生命周期读故障不能 500 整个 Sidebar，也不能推断终态。
+    degraded = true;
   }
 
   for (const thread of threads) {
@@ -72,5 +94,13 @@ export async function composeSidebarPresence(
     const needsAttention = (thread.unreadCount ?? 0) > 0 || thread.hasUserMention === true;
     composed.set(thread.id, needsAttention ? presence : { status: 'idle' });
   }
-  return composed;
+  return { presence: composed, degraded };
+}
+
+export async function composeSidebarPresence(
+  threads: readonly SidebarThreadProjectionInput[],
+  userId: string,
+  presenceSource: SidebarPresenceSource | undefined,
+): Promise<Map<string, SidebarPresence>> {
+  return (await composeSidebarPresenceWithStatus(threads, userId, presenceSource)).presence;
 }

@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import type { RedisClient } from '@cat-cafe/shared/utils';
 import Fastify from 'fastify';
 import { InvocationTracker } from '../../src/domains/cats/services/agents/invocation/InvocationTracker.js';
+import { createSidebarPresenceSource } from '../../src/domains/cats/services/agents/invocation/sidebar-presence-source.js';
 import { InvocationRecordStore } from '../../src/domains/cats/services/stores/ports/InvocationRecordStore.js';
 import { ThreadStore } from '../../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { RedisThreadStore } from '../../src/domains/cats/services/stores/redis/RedisThreadStore.js';
+import type { DurableManagedGateJob } from '../../src/domains/managed-job/durable-managed-gate-job.js';
+import { terminalResult } from '../../src/domains/managed-job/durable-managed-gate-job-store.js';
+import { CURRENT_DURABLE_GATE_SUPERVISOR_EPOCH } from '../../src/domains/managed-job/durable-managed-gate-supervisor.js';
+import { ManagedJobService } from '../../src/domains/managed-job/ManagedJobService.js';
+import {
+  closeSupervisorStore,
+  openSupervisorStore,
+  transaction,
+} from '../../src/domains/managed-job/managed-job-database.js';
+import {
+  hasNonTerminalManagedJobInLedger,
+  writeManagedJobLedger,
+} from '../../src/domains/managed-job/managed-job-ledger.js';
 import {
   createSidebarSnapshotGenerationTracker,
+  hasUnmonitoredSidebarExecutions,
   SidebarSnapshotCoordinator,
 } from '../../src/routes/sidebar/sidebar-snapshot-cache.js';
 import { serializeCanonicalSidebarSnapshot } from '../../src/routes/sidebar-snapshot-http.js';
@@ -611,5 +631,648 @@ describe('canonical sidebar snapshot cache and coalescing (#2317)', () => {
     assert.equal(await pA, undefined);
     assert.equal(await pB, undefined);
     bothGate.resolve();
+  });
+
+  it('invalidates sidebar cache when RedisThreadStore.get recovers a legacy thread from messages without bumping on normal reads', async (t) => {
+    const now = Date.now();
+    const hashes = new Map<string, Record<string, string>>([
+      [
+        'thread:default',
+        {
+          id: 'default',
+          projectPath: 'default',
+          title: '',
+          createdBy: 'system',
+          lastActiveAt: String(now - 5_000),
+          createdAt: String(now - 10_000),
+        },
+      ],
+      [
+        'thread:thread_existing',
+        {
+          id: 'thread_existing',
+          projectPath: '/projects/app',
+          title: 'Existing thread',
+          createdBy: 'alice',
+          lastActiveAt: String(now - 2_000),
+          createdAt: String(now - 8_000),
+        },
+      ],
+      [
+        'msg:msg_legacy_1',
+        {
+          id: 'msg_legacy_1',
+          userId: 'alice',
+          catId: 'codex-sol',
+          content: 'Recovered legacy thread hello',
+          timestamp: String(now - 1_000),
+        },
+      ],
+    ]);
+    const sets = new Map<string, Set<string>>();
+    const zsets = new Map<string, Map<string, number>>([
+      ['threads:user:alice', new Map([['thread_existing', now - 2_000]])],
+      ['msg:thread:thread_legacy_msgs', new Map([['msg_legacy_1', now - 1_000]])],
+    ]);
+    const strings = new Map<string, string>();
+
+    const zsorted = (key: string, rev: boolean, start: number, stop: number): string[] => {
+      const entries = [...(zsets.get(key)?.entries() ?? [])].sort((a, b) => (rev ? b[1] - a[1] : a[1] - b[1]));
+      const end = stop < 0 ? entries.length + stop + 1 : stop + 1;
+      return entries.slice(start, end).map(([member]) => member);
+    };
+
+    let listZrevrangeCalls = 0;
+    const fakeRedis = {
+      options: { keyPrefix: '' },
+      async get(key: string) {
+        return strings.get(key) ?? null;
+      },
+      async hgetall(key: string) {
+        return { ...(hashes.get(key) ?? {}) };
+      },
+      async smembers(key: string) {
+        return [...(sets.get(key) ?? [])];
+      },
+      async zrange(key: string, start: number, stop: number) {
+        return zsorted(key, false, start, stop);
+      },
+      async zrevrange(key: string, start: number, stop: number) {
+        if (key === 'threads:user:alice') listZrevrangeCalls += 1;
+        return zsorted(key, true, start, stop);
+      },
+      async scan() {
+        return ['0', []];
+      },
+      multi() {
+        const ops: Array<() => unknown> = [];
+        const batch = {
+          hgetall(key: string) {
+            ops.push(() => ({ ...(hashes.get(key) ?? {}) }));
+            return batch;
+          },
+          smembers(key: string) {
+            ops.push(() => [...(sets.get(key) ?? [])]);
+            return batch;
+          },
+          hset(key: string, fields: Record<string, string>) {
+            ops.push(() => {
+              hashes.set(key, { ...(hashes.get(key) ?? {}), ...fields });
+              return Object.keys(fields).length;
+            });
+            return batch;
+          },
+          zadd(key: string, ...args: string[]) {
+            ops.push(() => {
+              const zset = zsets.get(key) ?? new Map<string, number>();
+              for (let i = 0; i < args.length; i += 2) {
+                zset.set(args[i + 1], Number(args[i]));
+              }
+              zsets.set(key, zset);
+              return args.length / 2;
+            });
+            return batch;
+          },
+          sadd(key: string, ...members: string[]) {
+            ops.push(() => {
+              const set = sets.get(key) ?? new Set<string>();
+              for (const member of members) set.add(member);
+              sets.set(key, set);
+              return members.length;
+            });
+            return batch;
+          },
+          persist() {
+            ops.push(() => 1);
+            return batch;
+          },
+          expire() {
+            ops.push(() => 1);
+            return batch;
+          },
+          async exec() {
+            return ops.map((op) => [null, op()] as [null, unknown]);
+          },
+        };
+        return batch;
+      },
+    };
+
+    const tracker = createSidebarSnapshotGenerationTracker();
+    const rawRedisStore = new RedisThreadStore(fakeRedis as unknown as RedisClient, { ttlSeconds: 0 });
+    const threadStore = tracker.observeThreads(rawRedisStore);
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(threadsRoutes, {
+      threadStore,
+      messageStore: {} as never,
+      presenceSource: {
+        async getPresence() {
+          return new Map();
+        },
+      },
+      sidebarSnapshotGeneration: tracker.createSource(),
+    });
+
+    // 1. Prime sidebar cache before legacy thread is recovered.
+    const initial = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    assert.equal(initial.statusCode, 200);
+    const initialEtag = initial.headers.etag as string;
+    assert.equal(
+      JSON.parse(initial.body).threads.some((row: { id: string }) => row.id === 'thread_legacy_msgs'),
+      false,
+    );
+
+    // 2. Normal read-only get() calls (existing thread + truly absent thread) must NOT invalidate cache.
+    listZrevrangeCalls = 0;
+    const existingRead = await app.inject({
+      method: 'GET',
+      url: '/api/threads/thread_existing',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    assert.equal(existingRead.statusCode, 200);
+    const missingRead = await app.inject({
+      method: 'GET',
+      url: '/api/threads/thread_truly_missing',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    assert.equal(missingRead.statusCode, 404);
+    const stillCached = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': initialEtag },
+    });
+    assert.equal(stillCached.statusCode, 304);
+    assert.equal(listZrevrangeCalls, 0, 'normal get() reads must not bump sidebar generation');
+
+    // 3. Opening the legacy thread triggers RedisThreadStore.recoverThreadFromMessages() write.
+    const recoveredDetail = await app.inject({
+      method: 'GET',
+      url: '/api/threads/thread_legacy_msgs',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    assert.equal(recoveredDetail.statusCode, 200);
+
+    // 4. Re-reading sidebar with the pre-recovery ETag must return 200 (not 304) with the recovered thread.
+    const afterRecovery = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': initialEtag },
+    });
+    assert.equal(afterRecovery.statusCode, 200, 'legacy thread recovery write must invalidate cached sidebar snapshot');
+    assert.notEqual(afterRecovery.headers.etag, initialEtag);
+    assert.equal(
+      JSON.parse(afterRecovery.body).threads.some((row: { id: string }) => row.id === 'thread_legacy_msgs'),
+      true,
+      'recovered legacy thread must appear in sidebar snapshot',
+    );
+
+    // 5. Tombstoned legacy thread get() returns null without writing and must NOT invalidate cache.
+    const postRecoveryEtag = afterRecovery.headers.etag as string;
+    strings.set('thread:thread_tombstoned:tombstone', '1');
+    zsets.set('msg:thread:thread_tombstoned', new Map([['msg_legacy_1', now - 500]]));
+    listZrevrangeCalls = 0;
+    assert.equal(await threadStore.get('thread_tombstoned'), null);
+    const afterTombstone = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': postRecoveryEtag },
+    });
+    assert.equal(afterTombstone.statusCode, 304);
+    assert.equal(listZrevrangeCalls, 0, 'tombstoned get() with no write must not invalidate cache');
+
+    // 6. getMany() internally calling this.get() to recover a second legacy thread MUST invalidate cache.
+    hashes.set('msg:msg_legacy_2', {
+      id: 'msg_legacy_2',
+      userId: 'alice',
+      catId: 'opus5',
+      content: 'Second recovered legacy thread',
+      timestamp: String(now),
+    });
+    zsets.set('msg:thread:thread_legacy_many', new Map([['msg_legacy_2', now]]));
+    const batchResult = await threadStore.getMany?.(['thread_legacy_many']);
+    assert.equal(batchResult?.get('thread_legacy_many')?.id, 'thread_legacy_many');
+    const afterBatchRecovery = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': postRecoveryEtag },
+    });
+    assert.equal(afterBatchRecovery.statusCode, 200);
+    assert.equal(
+      JSON.parse(afterBatchRecovery.body).threads.some((row: { id: string }) => row.id === 'thread_legacy_many'),
+      true,
+    );
+  });
+
+  it('does not cache degraded presence fallback snapshots and recovers at the same generation', async (t) => {
+    const fixture = createSyntheticFixture(8);
+    let throwOnPresence = true;
+    let presenceCalls = 0;
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(threadsRoutes, {
+      threadStore: fixture.instrumentedThreadStore,
+      messageStore: {} as never,
+      readStateStore: fixture.readStateStore,
+      presenceSource: {
+        async getPresence(threadIds) {
+          presenceCalls += 1;
+          if (throwOnPresence) throw new Error('transient redis presence timeout');
+          return new Map(
+            threadIds.includes(fixture.aliceThreads[0].id)
+              ? [[fixture.aliceThreads[0].id, { status: 'working' as const, cats: ['codex-sol'] }]]
+              : [],
+          );
+        },
+      },
+      sidebarSnapshotGeneration: fixture.sidebarSnapshotGeneration,
+    });
+
+    // 1. Transient error during first read returns degraded idle fallback (200) and must not be cached.
+    const degraded = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    assert.equal(degraded.statusCode, 200);
+    assert.equal(JSON.parse(degraded.body).threads[0].presence.status, 'idle');
+
+    // 1b. Repeated read while STILL degraded with If-None-Match must NOT answer 304 against degraded snapshot.
+    const stillDegraded = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: {
+        'x-cat-cafe-user': 'alice',
+        ...(degraded.headers.etag ? { 'if-none-match': degraded.headers.etag as string } : {}),
+      },
+    });
+    assert.equal(stillDegraded.statusCode, 200, 'degraded snapshot must never return 304');
+    assert.equal(stillDegraded.headers['cache-control'], 'private, no-store');
+
+    // 2. Presence source recovers with NO write (same generation). Next read must return 200 working.
+    throwOnPresence = false;
+    const recovered = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: {
+        'x-cat-cafe-user': 'alice',
+        ...(degraded.headers.etag ? { 'if-none-match': degraded.headers.etag as string } : {}),
+      },
+    });
+    assert.equal(recovered.statusCode, 200, 'recovered presence at same generation must not hit stale degraded cache');
+    assert.equal(JSON.parse(recovered.body).threads[0].presence.status, 'working');
+    assert.equal(degraded.headers['cache-control'], 'private, no-store');
+    assert.equal(recovered.headers['cache-control'], 'private, no-cache');
+    assert.equal(presenceCalls, 3);
+
+    // 3. Subsequent read with the healthy ETag hits cache and returns 304 without rebuilding.
+    const cached = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': recovered.headers.etag as string },
+    });
+    assert.equal(cached.statusCode, 304);
+    assert.equal(presenceCalls, 3);
+
+    // 3b. Concurrent coalesced requests during degradation must not poison cache.
+    const fixtureCoalesce = createSyntheticFixture(8);
+    let coalesceThrow = true;
+    const appCoalesce = Fastify();
+    t.after(() => appCoalesce.close());
+    await appCoalesce.register(threadsRoutes, {
+      threadStore: fixtureCoalesce.instrumentedThreadStore,
+      messageStore: {} as never,
+      readStateStore: fixtureCoalesce.readStateStore,
+      presenceSource: {
+        async getPresence(threadIds) {
+          if (coalesceThrow) throw new Error('transient concurrent failure');
+          return new Map(
+            threadIds.includes(fixtureCoalesce.aliceThreads[0].id)
+              ? [[fixtureCoalesce.aliceThreads[0].id, { status: 'working' as const, cats: ['codex-sol'] }]]
+              : [],
+          );
+        },
+      },
+      sidebarSnapshotGeneration: fixtureCoalesce.sidebarSnapshotGeneration,
+    });
+    const hold = fixtureCoalesce.holdNextList();
+    const c1 = appCoalesce.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    await hold.entered;
+    const c2 = appCoalesce.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    hold.release();
+    const [cr1, cr2] = await Promise.all([c1, c2]);
+    assert.equal(cr1.statusCode, 200);
+    assert.equal(cr2.statusCode, 200);
+    assert.equal(cr1.headers['cache-control'], 'private, no-store');
+    assert.equal(cr2.headers['cache-control'], 'private, no-store');
+    coalesceThrow = false;
+    const afterCoalesce = await appCoalesce.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: {
+        'x-cat-cafe-user': 'alice',
+        ...(cr1.headers.etag ? { 'if-none-match': cr1.headers.etag as string } : {}),
+      },
+    });
+    assert.equal(afterCoalesce.statusCode, 200);
+    assert.equal(JSON.parse(afterCoalesce.body).threads[0].presence.status, 'working');
+
+    // 4. Also verify real createSidebarPresenceSource internal degradation (buildSnapshot failure & terminal failure).
+    const fixture2 = createSyntheticFixture(4);
+    let snapshotMode: 'throw' | 'incomplete' | 'terminal-throw' | 'healthy' = 'throw';
+    const realPresenceSource = createSidebarPresenceSource({
+      async buildSnapshot() {
+        if (snapshotMode === 'throw') throw new Error('redis discovery failure');
+        if (snapshotMode === 'incomplete') return { threadIds: [], complete: false };
+        return { threadIds: [fixture2.aliceThreads[0].id], complete: true };
+      },
+      async resolveWorkingPresence(threadId) {
+        if (snapshotMode === 'terminal-throw') return { catIds: [], complete: true };
+        return {
+          catIds: threadId === fixture2.aliceThreads[0].id ? ['opus5'] : [],
+          complete: true,
+        };
+      },
+      listLatestTerminalExecutions() {
+        if (snapshotMode === 'terminal-throw') throw new Error('terminal index unavailable');
+        return new Map();
+      },
+    });
+    const app2 = Fastify();
+    t.after(() => app2.close());
+    await app2.register(threadsRoutes, {
+      threadStore: fixture2.instrumentedThreadStore,
+      messageStore: {} as never,
+      readStateStore: fixture2.readStateStore,
+      presenceSource: realPresenceSource,
+      sidebarSnapshotGeneration: fixture2.sidebarSnapshotGeneration,
+    });
+
+    for (const mode of ['throw', 'incomplete', 'terminal-throw'] as const) {
+      snapshotMode = mode;
+      const deg = await app2.inject({
+        method: 'GET',
+        url: '/api/threads?view=sidebar',
+        headers: { 'x-cat-cafe-user': 'alice' },
+      });
+      assert.equal(deg.statusCode, 200);
+      assert.equal(JSON.parse(deg.body).threads[0].presence.status, 'idle');
+      assert.equal(deg.headers['cache-control'], 'private, no-store', `mode=${mode} must be marked uncacheable`);
+    }
+
+    snapshotMode = 'healthy';
+    const recovered2 = await app2.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    assert.equal(recovered2.statusCode, 200);
+    assert.equal(JSON.parse(recovered2.body).threads[0].presence.status, 'working');
+    assert.equal(recovered2.headers['cache-control'], 'private, no-cache');
+  });
+
+  it('avoids synchronous ManagedJobService.activeExecutions ledger scans on warm full-sidebar cache hits while still detecting active managed jobs', async (t) => {
+    const tempDataDir = mkdtempSync(join(tmpdir(), 'sidebar-managed-job-cache-'));
+    t.after(() => rmSync(tempDataDir, { recursive: true, force: true }));
+
+    const makeJob = (suffix: string): DurableManagedGateJob => {
+      const jobId = `managed-job-${suffix.padStart(40, '0')}`;
+      return {
+        kind: 'command',
+        recordStorage: 'sqlite_v1',
+        jobId,
+        originTaskId: `task-${suffix}`,
+        supervisorEpoch: CURRENT_DURABLE_GATE_SUPERVISOR_EPOCH,
+        recordPath: join(tempDataDir, 'managed-jobs', `${jobId}.json`),
+        gateReceiptPath: join(tempDataDir, 'managed-jobs', `${jobId}.gate.json`),
+        logPath: join(tempDataDir, 'managed-jobs', `${jobId}.log`),
+        executionSlaMs: 60_000,
+        wallSlaMs: 60_000,
+        wakeTarget: { userId: 'alice', threadId: 'thread-1', catId: 'codex-sol' },
+        definition: {
+          principal: { userId: 'alice', threadId: 'thread-1', catId: 'codex-sol' },
+          command: 'echo ok',
+          cwd: tempDataDir,
+          idempotencyKey: `idem-${suffix}`,
+          retryPolicy: 'never',
+          retryEpoch: 0,
+          maxConcurrent: 4,
+        },
+      };
+    };
+
+    const writeLedgerRow = (job: DurableManagedGateJob, record: Record<string, unknown>, exclusive: boolean) => {
+      const db = openSupervisorStore(job);
+      try {
+        transaction(db, () => writeManagedJobLedger(db, job, record, exclusive));
+      } finally {
+        closeSupervisorStore(db);
+      }
+    };
+
+    // Missing ledger returns false with 0 SQLite probes.
+    let probeCalls = 0;
+    const countingProbe = (dbPath: string) => {
+      probeCalls += 1;
+      return hasNonTerminalManagedJobInLedger(dbPath);
+    };
+    assert.equal(await hasUnmonitoredSidebarExecutions(tempDataDir, { probeManagedJobLedger: countingProbe }), false);
+    assert.equal(probeCalls, 0);
+
+    // Populate supervisor.sqlite with terminal jobs so the ledger exists on disk with 0 active jobs.
+    const now = Date.now();
+    for (let i = 1; i <= 10; i++) {
+      const job = makeJob(String(i));
+      writeLedgerRow(
+        job,
+        {
+          version: 1,
+          kind: job.kind,
+          jobId: job.jobId,
+          originTaskId: job.originTaskId,
+          supervisorEpoch: job.supervisorEpoch,
+          supervisorFence: 1,
+          state: 'terminal',
+          terminalStatus: 'green',
+          result: terminalResult('green'),
+          createdAt: now - 10_000 + i,
+          updatedAt: now - 5_000 + i,
+        },
+        true,
+      );
+    }
+
+    const activeExecutionsSpy = t.mock.method(ManagedJobService.prototype, 'activeExecutions');
+
+    const fixture = createSyntheticFixture(32);
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(threadsRoutes, {
+      threadStore: fixture.instrumentedThreadStore,
+      messageStore: {} as never,
+      readStateStore: fixture.readStateStore,
+      presenceSource: fixture.presenceSource,
+      sidebarSnapshotGeneration: fixture.tracker.createSource({
+        hasUnmonitoredActiveExecutions: () =>
+          hasUnmonitoredSidebarExecutions(tempDataDir, { probeManagedJobLedger: countingProbe }),
+      }),
+    });
+
+    // Cold read opens SQLite once (to seed fingerprint); 20 warm 304 cache hits open SQLite 0 additional times.
+    const cold = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice' },
+    });
+    assert.equal(cold.statusCode, 200);
+    assert.equal(probeCalls, 1, 'cold read should run at most 1 bounded SQLite existence check');
+    const etag = cold.headers.etag as string;
+    fixture.resetCounters();
+
+    for (let i = 0; i < 20; i++) {
+      const hit = await app.inject({
+        method: 'GET',
+        url: '/api/threads?view=sidebar',
+        headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': etag },
+      });
+      assert.equal(hit.statusCode, 304);
+    }
+    assert.deepEqual(fixture.counters, { list: 0, unread: 0, presence: 0, stringify: 0 });
+    assert.equal(probeCalls, 1, 'warm full-sidebar cache hits must perform 0 SQLite ledger opens when unchanged');
+    assert.equal(
+      activeExecutionsSpy.mock.callCount(),
+      0,
+      'full-sidebar cache hits must not call synchronous ManagedJobService.activeExecutions()',
+    );
+
+    // Insert a new active managed job AND restore mtime/atime to prove SQLite change counter catches
+    // same-millisecond / same-size mutations without relying on mtime alone.
+    const dbPath = join(tempDataDir, 'managed-jobs', 'supervisor.sqlite');
+    const statBefore = statSync(dbPath);
+    const activeJob = makeJob('99');
+    writeLedgerRow(
+      activeJob,
+      {
+        version: 1,
+        kind: activeJob.kind,
+        jobId: activeJob.jobId,
+        originTaskId: activeJob.originTaskId,
+        supervisorEpoch: activeJob.supervisorEpoch,
+        supervisorFence: 1,
+        admissionMessageId: 'msg-admit-99',
+        state: 'running',
+        terminalStatus: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+      true,
+    );
+    utimesSync(dbPath, statBefore.atime, statBefore.mtime);
+
+    assert.equal(
+      await hasUnmonitoredSidebarExecutions(tempDataDir, { probeManagedJobLedger: countingProbe }),
+      true,
+      'must immediately detect newly active managed job in ledger even when mtime is unchanged',
+    );
+    assert.equal(probeCalls, 2);
+    fixture.resetCounters();
+    const bypassed = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': etag },
+    });
+    assert.equal(bypassed.statusCode, 304);
+    assert.equal(fixture.counters.list, 1, 'active managed job must bypass sidebar cache');
+
+    // Once that job reaches terminal, quiet ledger detection recovers and caching resumes with 0 warm probes.
+    writeLedgerRow(
+      activeJob,
+      {
+        state: 'terminal',
+        terminalStatus: 'green',
+        result: terminalResult('green'),
+        updatedAt: Date.now(),
+      },
+      false,
+    );
+    assert.equal(await hasUnmonitoredSidebarExecutions(tempDataDir, { probeManagedJobLedger: countingProbe }), false);
+    const probesAfterSettle = probeCalls;
+    fixture.resetCounters();
+    const afterSettle = await app.inject({
+      method: 'GET',
+      url: '/api/threads?view=sidebar',
+      headers: { 'x-cat-cafe-user': 'alice', 'if-none-match': etag },
+    });
+    assert.equal(afterSettle.statusCode, 304);
+    assert.equal(fixture.counters.list, 0, 'sidebar cache must resume after managed job settles to terminal');
+    assert.equal(probeCalls, probesAfterSettle, 'warm hit after settle must not re-open SQLite');
+
+    // Adversarial: WAL-mode database bypasses page-1 header cache and detects uncheckpointed active job.
+    const walDb = openSupervisorStore(activeJob);
+    try {
+      walDb.pragma('journal_mode = WAL');
+      const walJob = makeJob('100');
+      transaction(walDb, () =>
+        writeManagedJobLedger(
+          walDb,
+          walJob,
+          {
+            version: 1,
+            kind: walJob.kind,
+            jobId: walJob.jobId,
+            originTaskId: walJob.originTaskId,
+            supervisorEpoch: walJob.supervisorEpoch,
+            supervisorFence: 1,
+            admissionMessageId: 'msg-admit-100',
+            state: 'running',
+            terminalStatus: null,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          },
+          true,
+        ),
+      );
+    } finally {
+      closeSupervisorStore(walDb);
+    }
+    assert.equal(
+      await hasUnmonitoredSidebarExecutions(tempDataDir),
+      true,
+      'WAL-mode ledger with active row must fail closed without relying on page-1 header cache',
+    );
+
+    // Adversarial: corrupt 0-byte ledger fails closed, and CLI manifest short-circuits without touching ledger.
+    const corruptDir = mkdtempSync(join(tmpdir(), 'sidebar-corrupt-ledger-'));
+    t.after(() => rmSync(corruptDir, { recursive: true, force: true }));
+    mkdirSync(join(corruptDir, 'managed-jobs'), { recursive: true });
+    writeFileSync(join(corruptDir, 'managed-jobs', 'supervisor.sqlite'), '');
+    assert.equal(await hasUnmonitoredSidebarExecutions(corruptDir), true, 'corrupt 0-byte ledger must fail closed');
+
+    mkdirSync(join(corruptDir, 'cli-process-owners'), { recursive: true });
+    writeFileSync(join(corruptDir, 'cli-process-owners', 'owner.json'), '{}');
+    let shortCircuitProbes = 0;
+    assert.equal(
+      await hasUnmonitoredSidebarExecutions(corruptDir, {
+        probeManagedJobLedger: () => {
+          shortCircuitProbes += 1;
+          return false;
+        },
+      }),
+      true,
+    );
+    assert.equal(shortCircuitProbes, 0, 'active CLI owner manifest must short-circuit before probing ledger');
   });
 });
