@@ -5313,10 +5313,18 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it.each(['enabled', 'disabled', 'uninstalled'])('keeps the official Memory sidebar safe when %s', async (state) => {
+  it.each(['enabled', 'disabled', 'uninstalled'])('shows plugin tools only in the workbench when %s', async (state) => {
     const plugin = {
       pluginId: 'official.memory',
       displayName: 'Memory',
+      artifact: 'installed',
+      intent: state === 'enabled' ? 'enabled' : 'disabled',
+      actions: {},
+      source: { kind: 'catalog' },
+    };
+    const storagePlugin = {
+      pluginId: 'official.storage-governance',
+      displayName: '存储空间治理',
       artifact: 'installed',
       intent: state === 'enabled' ? 'enabled' : 'disabled',
       actions: {},
@@ -5328,21 +5336,57 @@ describe('unmodified runtime and project chat bindings', () => {
       inserts: [
         {
           id: 'workbench',
-          anchor: 'nav.cafe',
+          anchor: 'panel.tools',
           at: 'inside',
-          part: 'kids',
           node: {
-            title: 'Plugin',
+            title: '记忆',
+            description: '事情、资料库与偏好',
+            group: 'yn-home',
             icon: 'puzzle',
-            open: { node: 'memory.workspace', page: 'plug-memory', anchor: 'main', as: 'cover' },
+            open: { node: 'memory.workspace', page: 'plug-memory' },
           },
         },
       ],
-      views: { 'memory.workspace': { route: 'plug-memory', page: true, blocks: [] } },
+      views: {
+        'memory.workspace': {
+          route: 'plug-memory',
+          page: true,
+          panel: ['记忆', 'puzzle', '', 'yn-home', '事情、资料库与偏好'],
+          blocks: [],
+        },
+      },
+    };
+    const storageFixture = {
+      ns: 'storageGovernance',
+      inserts: [
+        {
+          id: 'storage-governance',
+          anchor: 'panel.tools',
+          at: 'inside',
+          node: {
+            title: '存储空间治理',
+            description: '磁盘、会话与工位占用',
+            group: 'yn-home',
+            icon: 'box',
+            open: { node: 'storageGovernance.page' },
+          },
+        },
+      ],
+      views: {
+        'storageGovernance.page': {
+          route: 'plug-storage-governance',
+          panel: ['存储空间治理', 'box', '', 'yn-home', '磁盘、会话与工位占用'],
+          blocks: [],
+        },
+      },
     };
     const paired = process.env.TEST_PDL_FRAGMENT;
+    const pairedStorage = process.env.TEST_STORAGE_PDL_FRAGMENT;
     const { index: fragment, subtree } = pluginPdlSplit(
       pluginPdlSchema.parse(paired ? JSON.parse(readFileSync(paired, 'utf8')) : fixture),
+    );
+    const { index: storageFragment, subtree: storageSubtree } = pluginPdlSplit(
+      pluginPdlSchema.parse(pairedStorage ? JSON.parse(readFileSync(pairedStorage, 'utf8')) : storageFixture),
     );
     const owners = ownerData();
     let workbenchLoads = 0;
@@ -5371,12 +5415,19 @@ describe('unmodified runtime and project chat bindings', () => {
       (port) => {
         const original = port.get;
         port.get = async (path, params) => {
-          if (path === '/api/plugin-manager/plugins') return { plugins: state === 'uninstalled' ? [] : [plugin] };
-          if (path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index') {
+          if (path === '/api/plugin-manager/plugins')
+            return { plugins: state === 'uninstalled' ? [] : [plugin, storagePlugin] };
+          if (path === `/api/plugin-manager/pdl/${plugin.pluginId}/index`) {
             workbenchLoads++;
             return { fragment };
           }
-          if (path === '/api/plugin-manager/pdl/' + plugin.pluginId) return subtree;
+          if (path === `/api/plugin-manager/pdl/${plugin.pluginId}`) return subtree;
+          if (path === `/api/plugin-manager/pdl/${storagePlugin.pluginId}/index`) return { fragment: storageFragment };
+          if (path === `/api/plugin-manager/pdl/${storagePlugin.pluginId}`) return storageSubtree;
+          if (path.startsWith('/api/plugins/official.storage-governance/scan'))
+            return { activity: { kind: 'busy', label: '正在扫描' } };
+          if (path.startsWith('/api/plugins/official.storage-governance/panel'))
+            return '<!doctype html><html lang="zh-CN"><title>存储空间治理</title><body><h1>存储空间治理</h1></body></html>';
           if (path === '/api/plugins/official.memory/kv') return { entries: [] };
           if (path === '/api/plugins/official.memory/profile')
             return {
@@ -5432,8 +5483,9 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       const conversationHash = w.location.hash;
       const sidebar = w.document.querySelector('[data-slot="nav.cafe"]');
-      const memoryEntry = sidebar.querySelector('[data-act="open"][data-entry="memory"]');
-      expect(memoryEntry).toBeNull();
+      expect(sidebar.querySelector('[data-act="open"][data-entry="memory"]')).toBeNull();
+      expect(sidebar.querySelector('[data-entry="plugin:official.memory/workbench"]')).toBeNull();
+      expect(sidebar.querySelector('[data-entry="plugin:official.storage-governance/storage-governance"]')).toBeNull();
       if (paired) {
         const receipts = w.document.querySelectorAll('official-memory-receipt');
         expect(receipts.length).toBe(state === 'enabled' ? 1 : 0);
@@ -5442,14 +5494,17 @@ describe('unmodified runtime and project chat bindings', () => {
           expect(receipts[0].dataset.thread).toBe('pdl-test');
         }
       }
-      expect(w.document.querySelectorAll('[data-entry="plugin:official.memory/workbench"]').length).toBe(
-        state === 'enabled' ? 1 : 0,
-      );
+      w.eval("ENGINE_PARTS.openTab('panel', 'home')");
+      await w.__settled();
       const pluginEntry = w.document.querySelector(
-        '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
+        'aside.panel.ws [data-act="open"][data-entry="plugin:official.memory/workbench"]',
+      );
+      const storageEntry = w.document.querySelector(
+        'aside.panel.ws [data-act="open"][data-entry="plugin:official.storage-governance/storage-governance"]',
       );
       if (state !== 'enabled') {
         expect(pluginEntry).toBeNull();
+        expect(storageEntry).toBeNull();
         expect(workbenchLoads).toBe(0);
         expect(w.location.hash).toBe(conversationHash);
         expect(errors).not.toHaveBeenCalled();
@@ -5457,37 +5512,187 @@ describe('unmodified runtime and project chat bindings', () => {
       }
       expect(workbenchLoads).toBe(1);
       expect(pluginEntry).not.toBeNull();
+      expect(storageEntry).not.toBeNull();
+      if (pairedStorage) {
+        expect(storageEntry.querySelector('[data-rail-activity="busy"]')).not.toBeNull();
+        expect(storageEntry.getAttribute('aria-label')).toContain('正在扫描');
+      }
+      expect(storageEntry.querySelector('.yn-empty-title')?.textContent?.trim()).toBe('存储空间治理');
+      expect(storageEntry.querySelector('.yn-empty-desc')?.textContent?.trim()).toBe('磁盘、会话与工位占用');
+      if (paired) expect(w.clowderChat.emit('plugins:commands')).toContain('/remember');
       pluginEntry.click();
       await w.__settled();
-      expect(w.location.hash).toBe('#plug-memory');
+      expect(w.location.hash).toBe(conversationHash);
       expect(w.document.querySelector('[data-view="cafe.memory"]')).toBeNull();
       if (paired)
-        expect(w.document.querySelector('official-memory-workspace')?.shadowRoot?.querySelector('form')).toBeTruthy();
+        expect(
+          w.document.querySelector('aside.panel.ws official-memory-workspace')?.shadowRoot?.querySelector('form'),
+        ).toBeTruthy();
       expect(w.document.querySelector('[data-view="page.ext"]')).toBeNull();
       expect(w.eval("routeSpace('plug-memory')")).toBe('cafe');
-      if (paired) expect(w.clowderChat.emit('plugins:commands')).toContain('/remember');
+      w.eval("ENGINE_PARTS.openTab('panel', 'home')");
+      await w.__settled();
+      w.document
+        .querySelector('aside.panel.ws [data-entry="plugin:official.storage-governance/storage-governance"]')
+        .click();
+      await w.__settled();
+      if (pairedStorage) expect(w.document.querySelector('aside.panel.ws iframe.vw-widget')).not.toBeNull();
       plugin.intent = 'disabled';
+      storagePlugin.intent = 'disabled';
       w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
       await w.__settled();
       expect(w.document.querySelector('official-memory-workspace')).toBeNull();
+      expect(w.document.querySelector('aside.panel.ws iframe.vw-widget')).toBeNull();
       expect(w.eval("PAGES['plug-memory']")).toBeUndefined();
       expect(w.clowderChat.emit('plugins:commands')).toEqual([]);
-      expect(w.location.hash).not.toBe('#plug-memory');
       expect(w.eval('PAGES.memory || PAGES.memoryPlugin')).toBeUndefined();
       plugin.intent = 'enabled';
+      storagePlugin.intent = 'enabled';
       w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
       await w.__settled();
+      w.eval("ENGINE_PARTS.openTab('panel', 'home')");
+      await w.__settled();
       expect(w.document.querySelectorAll('[data-entry="plugin:official.memory/workbench"]').length).toBe(1);
+      expect(
+        w.document.querySelectorAll('[data-entry="plugin:official.storage-governance/storage-governance"]').length,
+      ).toBe(1);
       expect(workbenchLoads).toBe(2);
       if (paired) {
-        const receipt = w.document.querySelector('official-memory-receipt');
-        expect(receipt?.dataset.mid).toBe(pendingMessageId);
-        receipt.querySelector('button').click();
+        w.eval("A.close({ path: 's.panel' })");
         await w.__settled();
-        expect(
-          w.document.querySelector('official-memory-workspace')?.shadowRoot?.querySelector('[data-decision=approve]'),
-        ).toBeTruthy();
+        expect(w.document.querySelector('aside.panel.ws')).toBeNull();
+        expect(w.document.querySelector('official-memory-receipt')?.dataset.mid).toBe(pendingMessageId);
+        // The second click has no connectedCallback to consume a deferred request.
+        for (const mounted of [false, true]) {
+          if (mounted) {
+            const workspace = w.document.querySelector('official-memory-workspace').shadowRoot;
+            workspace.querySelector('[data-tab=thread]').click();
+            await w.__settled();
+            expect(workspace.querySelector('[data-decision=approve]')).toBeNull();
+          }
+          w.document.querySelector('official-memory-receipt button').click();
+          await w.__settled();
+          expect(
+            w.document
+              .querySelector('aside.panel.ws official-memory-workspace')
+              ?.shadowRoot?.querySelector('[data-decision=approve]'),
+          ).toBeTruthy();
+          expect(w.document.querySelectorAll('official-memory-workspace')).toHaveLength(1);
+        }
       }
+      // Existing layout overrides predate the Host-only conversation sidebar.
+      w.eval(`(() => {
+        const nav = pdlClone(PDL_SLOTS['nav.cafe']);
+        delete nav.pluginSlot;
+        nav.kids.push({ ref: 'plugin:official.memory/workbench' }, { ref: 'plugin:official.storage-governance/storage-governance' });
+        S.pdlDoc = {full: {slots: {'nav.cafe': nav}}};
+        pdlTreeChanged();
+        pdlTreeChanged();
+        ENGINE_PARTS.openTab('panel', 'home');
+      })()`);
+      await w.__settled();
+      for (const id of ['plugin:official.memory/workbench', 'plugin:official.storage-governance/storage-governance']) {
+        expect(w.eval(`pdlSlotOf('${id}')`)).toBe('panel.tools');
+        expect(w.eval(`pdlMoveOk('${id}', 'nav.cafe')`)).toBe(false);
+        expect(w.document.querySelectorAll(`aside.panel.ws [data-entry="${id}"]`)).toHaveLength(1);
+        expect(w.document.querySelector(`[data-slot="nav.cafe"] [data-entry="${id}"]`)).toBeNull();
+      }
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps legacy nav.cafe tools in the workbench across saved layouts and a cold open by ref', async () => {
+    const plugin = {
+      pluginId: 'official.storage-governance',
+      displayName: '存储空间治理',
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'catalog' },
+    };
+    // The older package declares a shell cover and a status source, with no panel metadata.
+    const { index, subtree } = pluginPdlSplit(
+      pluginPdlSchema.parse({
+        ns: 'storageGovernance',
+        inserts: [
+          {
+            id: 'storage-governance',
+            anchor: 'nav.cafe',
+            at: 'inside',
+            node: {
+              title: '存储空间治理',
+              icon: 'box',
+              sources: { scanStatus: 'scanStatus' },
+              activity: '@scanStatus.activity',
+              open: { node: 'storageGovernance.page', anchor: 'shell', as: 'cover', backLabel: true },
+            },
+          },
+        ],
+        views: {
+          'storageGovernance.page': {
+            title: '存储空间治理',
+            blocks: [{ type: 'text', variant: 'para', text: { lit: 'legacy storage panel' } }],
+          },
+        },
+        requests: { scanStatus: { path: 'scan', query: { view: 'status' }, refreshMs: 5000 } },
+      }),
+    );
+    let loads = 0;
+    const { dom, w, errors } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
+        const original = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/plugin-manager/plugins') return { plugins: [plugin] };
+          if (path === '/api/plugin-manager/pdl/official.storage-governance/index') return { fragment: index };
+          if (path === '/api/plugin-manager/pdl/official.storage-governance') {
+            loads++;
+            return subtree;
+          }
+          if (path === '/api/plugins/official.storage-governance/scan') return { activity: null };
+          return original(path, params);
+        };
+      },
+      {},
+      ownerData(),
+    );
+    try {
+      const id = 'plugin:official.storage-governance/storage-governance';
+      const hash = w.location.hash;
+      expect(w.eval(`pdlSlotOf('${id}')`)).toBe('panel.tools');
+      // Legacy themes can open by ref without ever mounting a data-entry element.
+      expect(loads).toBe(0);
+      w.eval(`A.open({ ref: '${id}' })`);
+      await w.__settled();
+      expect(loads).toBe(1);
+      expect(w.document.querySelector('aside.panel.ws')?.textContent).toContain('legacy storage panel');
+      const saved = w.eval(`(() => {
+        const nav = pdlClone(PDL_SLOTS['nav.cafe']);
+        delete nav.pluginSlot;
+        nav.kids.push({ ref: '${id}' });
+        S.pdlDoc = { full: { slots: { 'nav.cafe': nav } } };
+        const original = JSON.stringify(S.pdlDoc);
+        pdlTreeChanged();
+        pdlTreeChanged();
+        ENGINE_PARTS.openTab('panel', 'home');
+        return original;
+      })()`);
+      await w.__settled();
+      expect(w.eval(`pdlMoveOk('${id}', 'nav.cafe')`)).toBe(false);
+      expect(w.document.querySelector(`[data-slot="nav.cafe"] [data-entry="${id}"]`)).toBeNull();
+      const cards = w.document.querySelectorAll(`aside.panel.ws .yn-empty-item[data-ref="${id}"]`);
+      expect(cards).toHaveLength(1);
+      expect(cards[0].textContent).toContain('存储空间治理');
+      cards[0].click();
+      await w.__settled();
+      expect(w.location.hash).toBe(hash);
+      expect(w.document.querySelector('aside.panel.ws')?.textContent).toContain('legacy storage panel');
+      expect(w.eval('JSON.stringify(S.pdlDoc)')).toBe(saved);
+      expect(loads).toBe(1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();

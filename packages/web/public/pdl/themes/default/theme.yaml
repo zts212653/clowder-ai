@@ -833,6 +833,7 @@ pdl:
       display: row
       label: t:entryLayout.slot.conversationSidebar
       accepts: "*"
+      pluginSlot: panel.tools
       kids:
         - id: home
           title: t:workbench.route.new

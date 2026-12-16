@@ -1331,7 +1331,16 @@ VM.ynBrowsePop = function () {
     const group = function (label, keys) {
       const shown = keys.filter(available);
       return shown.length ? '<div class="yn-empty-sec"><div class="yn-empty-label">' + h(label) + '</div><div class="yn-empty-list">' + shown.map(function (k) {
-        return '<button type="button" class="yn-empty-item" data-act="open"' + argAttrs(visitArgs(k)) + ' aria-label="' + h(title(k)) + '" aria-description="' + h(PANEL_VIEWS[k][4]) + '"><span class="yn-empty-ic">' + icon(PANEL_VIEWS[k][1], 15) + '</span><span class="yn-empty-main"><span class="yn-empty-title">' + h(title(k)) + '</span><span class="yn-empty-desc">' + h(PANEL_VIEWS[k][4]) + '</span></span></button>';
+        const id = entry(k), e = id && pdlEntry(id);
+        const attrs = e && e.plugin ? ' data-entry="' + h(id) + '"' : '';
+        const activity = e && e.plugin && e.badge && BADGES[e.badge] && railActivity(BADGES[e.badge]());
+        const name = title(k), desc = PANEL_VIEWS[k][4];
+        const label = activity && activity.label ? name + ' · ' + activity.label : name;
+        return '<button type="button" class="yn-empty-item" data-act="open"' + attrs + argAttrs(visitArgs(k)) +
+          ' aria-label="' + h(label) + '" aria-description="' + h(desc) + '"><span class="yn-empty-ic">' +
+          icon(PANEL_VIEWS[k][1], 15) + (activity ? activity.html : '') +
+          '</span><span class="yn-empty-main"><span class="yn-empty-title">' + h(name) +
+          '</span><span class="yn-empty-desc">' + h(desc) + '</span></span></button>';
       }).join('') + '</div></div>' : '';
     };
     const extra = Object.keys(PANEL_VIEWS).filter(function (k) { return PANEL_VIEWS[k][3] && threadTools.indexOf(k) < 0 && codeTools.indexOf(k) < 0 && k !== 'board'; });

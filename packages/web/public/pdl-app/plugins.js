@@ -497,6 +497,9 @@ function bindPluginSpaces() {
       const fragment = JSON.stringify(fragments[id]);
       pdlRegister(JSON.parse(fragment), id, plugin); // registration tags what it reads: keep the read fragment as read
       registered[id] = { fragment, releaseFrames: frames(id) };
+      if ((fragments[id].inserts || []).some((insert) => Array.isArray(insert.commands) && insert.commands.length)) {
+        pdlPluginNeed(id);
+      }
       changed = true;
     });
     if (changed) {

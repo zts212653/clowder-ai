@@ -353,6 +353,20 @@ function pdlInsertsApply() {
     if (ENGINE_PARTS.pluginLoad && !PDL_PLUGIN_FRAGS[pk].loaded) return;   /* 锚点可能在它还没取回的子树里：取回后重算，在那之前不算找不到 */
     (PDL_INSERT_SKIPS[pk] = PDL_INSERT_SKIPS[pk] || []).push({ id: ins.id, anchor: ins.anchor, reason: 'missing' });
   });
+  // Resolve old plugin anchors and user layout references first. Only move live contributions,
+  // leaving the saved layout and the Host's own entries intact.
+  Object.keys(PDL_BASE.slots || {}).forEach(function (key) {
+    const target = PDL_BASE.slots[key].pluginSlot;
+    if (!target || key === target) return;
+    const from = PDL_SLOTS[key].kids, to = PDL_SLOTS[target]?.kids;
+    if (!from || !to || from === to) return;
+    for (let i = 0; i < from.length;) {
+      const item = from[i];
+      if (!item.ins || !item.plugin) { i++; continue; }
+      from.splice(i, 1);
+      if (!to.some(function (other) { return other.ins === item.ins; })) to.push(item);
+    }
+  });
   pdlEntryReset();
   PV_LOC.lang = null;   /* 本地化的副本按节点缓存：树变了重新取 */
 }
@@ -560,7 +574,8 @@ function pdlOpenTarget(spec, el) {
 }
 function pdlOpenOf(id, el, read) {
   const e = pdlEntry(id); if (!e || !e.open) return null;
-  const data = read && e.sources ? VM.plugin(e.plugin, e.sources) : {};
+  // A theme may open a tool by ref before mounting data-entry or projecting its badge.
+  const data = read && e.sources ? pdlSourceOf(e) : {};
   let o = read ? pvDeep(e.open, data, data) : Object.assign({}, e.open), owner = id;
   if (o.ref) { const t = pdlEntry(o.ref); if (!t || !t.open) return null; owner = o.ref; o = Object.assign({}, t.open, o.args ? { args: Object.assign({}, t.open.args, o.args) } : {}); }   /* 引用：照真声明打开，参数可以覆盖 */
   if (o.action || o.space) return o;
@@ -610,12 +625,19 @@ function pdlPanelSync() {
     const slot = rtCfg(r).tools; if (!slot) return;
     const list = pdlKids(slot), now = {};
     ENGINE_PARTS.rtPagePrune(r, pdlEntryIds().filter(function (id) { const o = pdlOpenOf(id); return o && o.target === r && !pdlNodeHidden(id); }));   /* 不再开到这里的入口：它的项收起 */
-    list.forEach(function (id) { const e = pdlEntry(id); if (e && e.open && e.open.page && pdlWhen(e.when) && !pdlNodeHidden(id)) ENGINE_PARTS.rtPage(r, id); });
+    list.forEach(function (id) {
+      const e = pdlEntry(id);
+      if (!e || !e.open || !pdlWhen(e.when) || pdlNodeHidden(id)) return;
+      if (e.open.page && (!e.plugin || e.open.node || typeof PAGES[e.open.page] === 'function')) ENGINE_PARTS.rtPage(r, id);
+      // An action opens through its existing ref. It has no new page or tab to register.
+      else if (e.plugin && e.open.action) PANEL_VIEWS[ENGINE_PARTS.rtPageKey(r, id)] =
+        [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, e.description || ''];
+    });
     /* 开到这个容器的节点（入口放在哪都一样：开到哪由入口决定）：登记成一项，键是节点 id */
     pdlEntryIds().forEach(function (id) {
       const e = pdlEntry(id), n = e && e.open && !e.open.ref && e.open.node, nd = n && PDL_VIEWS[n]; if (!nd || !pdlWhen(e.when) || pdlNodeHidden(id)) return;
       const o = pdlOpenOf(id); if (!o || o.target !== r) return;
-      now[n] = true; if (!PANEL_VIEWS[n]) PANEL_VIEWS[n] = nd.panel || [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, ''];
+      now[n] = true; if (!PANEL_VIEWS[n]) PANEL_VIEWS[n] = nd.panel || [e.title, e.icon, '', e.group || rtCfg(r).pageGroup, e.description || ''];
     });
     Object.keys(PANEL_FRAMES[r] || {}).forEach(function (vk) { if (!now[vk]) { delete PANEL_VIEWS[vk]; if (rtCur(r) === vk) navTabs(r).open = false; } });
     PANEL_FRAMES[r] = now;

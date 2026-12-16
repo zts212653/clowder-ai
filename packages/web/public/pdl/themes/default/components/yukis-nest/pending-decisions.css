@@ -1806,6 +1806,7 @@ aside.panel.ws .panel-body:has(.yn-empty) .section-head {
 
 /* ── 5. 卡片左上角图标徽章与底部双层文案 ────────────────────────────────────── */
 .yn-empty-ic {
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: 8px;
