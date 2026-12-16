@@ -1199,7 +1199,7 @@ it('keeps memory corrections read only and opens only a verified original approv
   expect(vi.mocked(apiFetch).mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
 });
 
-it('opens a project recent work in the existing work owner with shared Office metadata and its actual binary source', async () => {
+it('opens a recent Office work at its verified workspace source without a duplicate lightbox', async () => {
   const office = {
     type: 'file',
     name: 'owner.pptx',
@@ -1245,17 +1245,15 @@ it('opens a project recent work in the existing work owner with shared Office me
   await waitFor(() => expect(result.current.recent.project().recentWorks.rw.load).toBe(''));
   const row = result.current.recent.project().recentWorks.rw.works.items[0];
   expect(row).toMatchObject({ args: { id: row.id } });
-  await act(() => result.current.review.action('workOpen', row.args));
-  expect(result.current.review.project().work).toMatchObject({
-    title: 'owner.pptx',
-    bin: { source: 'https://api.test/api/workspace/file/raw?worktreeId=source-wt&path=owner.pptx' },
-    fileInfo: {
-      pageCount: 12,
-      pageUnit: 'slides',
-      mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    },
+  const preview = await act(() => result.current.review.action('workOpen', row.args));
+  expect(preview).toEqual({
+    kind: 'workspace-office',
+    worktreeId: 'source-wt',
+    path: 'owner.pptx',
+    allowOpen: expect.any(Function),
   });
-  expect(ui.lb).not.toBeNull();
+  expect(result.current.review.project().work).toBeNull();
+  expect(ui.lb).toBeNull();
 });
 
 it('projects full knowledge health and library tool sample quality through the existing status rows (#076/#092)', async () => {

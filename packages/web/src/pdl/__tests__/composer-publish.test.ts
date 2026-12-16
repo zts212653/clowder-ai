@@ -25,7 +25,16 @@ it('keeps host draft edits out of published sources and still pushes changed sou
     lastInput = {},
     project = { current: { data: {} } };
   const reply = { current: { preference: { mode: 'whole', status: 'ready', error: null } } };
-  const read = () => snapshot(current, {}, lastInput, reply, project, undefined, {}, {}) as Record<string, unknown>;
+  const admission = {
+    current: {
+      ready: true,
+      optionsLocked: false,
+      phase: 'idle',
+      intent: undefined as { preferredCats: string[]; title: string } | undefined,
+    },
+  };
+  const read = () =>
+    snapshot(current, {}, lastInput, reply, project, undefined, {}, admission) as Record<string, unknown>;
   const first = read(),
     sidebar = fixtureSidebar(current.current),
     port = { current: { data: first, sidebarData: sidebar } };
@@ -52,6 +61,21 @@ it('keeps host draft edits out of published sources and still pushes changed sou
   publish(read, () => sidebar, lastSidebar, current, port, project);
   expect(update).toHaveBeenCalledTimes(1);
   expect(port.current.data.chat).not.toBe(first.chat);
+  admission.current.phase = 'creating';
+  publish(read, () => sidebar, lastSidebar, current, port, project);
+  expect(update).toHaveBeenCalledTimes(2);
+  admission.current.intent = { preferredCats: ['cat-a', 'cat-b'], title: '' };
+  publish(read, () => sidebar, lastSidebar, current, port, project);
+  expect(update).toHaveBeenCalledTimes(3);
+  admission.current.intent = { preferredCats: ['cat-a', 'cat-b'], title: '' };
+  publish(read, () => sidebar, lastSidebar, current, port, project);
+  expect(update).toHaveBeenCalledTimes(3);
+  admission.current.intent = { preferredCats: ['cat-b', 'cat-a'], title: '' };
+  publish(read, () => sidebar, lastSidebar, current, port, project);
+  expect(update).toHaveBeenCalledTimes(4);
+  admission.current.intent.title = 'New title';
+  publish(read, () => sidebar, lastSidebar, current, port, project);
+  expect(update).toHaveBeenCalledTimes(5);
 });
 
 it('restores recalled files with their descriptor, rejects truncated bytes, and retains the file insert', async () => {

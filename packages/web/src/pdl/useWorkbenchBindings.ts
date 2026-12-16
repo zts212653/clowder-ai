@@ -7,6 +7,7 @@ import {
   contentFileInfo,
   runContentFileAction,
 } from '@/components/content-review/file-action-client';
+import { workspaceFileSourceFromUrl } from '@/components/content-review/file-source';
 import { useFileEditing } from '@/hooks/useFileEditing';
 import type { GitHealthResult } from '@/hooks/useGitHealth';
 import type { CommitDetail, GitCommit, GitStatusResult } from '@/hooks/useGitPanel';
@@ -19,11 +20,13 @@ import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
 import { refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import type { FetchSourceResult } from '@/utils/signals-api';
+import { resolveListedWorktreeId } from '@/utils/worktree-id-alias';
 import type { ChatData } from './chat-models';
 import { readQuickStartRoleModels } from './member-actions';
 import { request, write } from './owner-api';
 import { useExecutionBindings } from './useExecutionBindings';
 import { useRecallBindings } from './useRecallBindings';
+import { useWorkspaceHtmlPreview } from './useWorkspaceHtmlPreview';
 
 interface WorkspacePatch {
   changedFiles: { path: string; status: string }[];
@@ -338,7 +341,11 @@ export function useWorkbenchBindings(
     if (!needed.git || !worktree) return;
     const id = worktree.id;
     if (worktree.head === 'nogit') {
-      setGit({ id, load: '' });
+      setGit({
+        id,
+        load: '',
+        errors: { status: 'git_unavailable', log: 'git_unavailable', health: 'git_unavailable' },
+      });
       return;
     }
     setGit({ id, load: 'loading', loads: { status: 'loading', log: 'loading', health: 'loading' } });
@@ -410,6 +417,11 @@ export function useWorkbenchBindings(
     );
     return () => abort.abort();
   }, [needed.git, workspace.worktreeId, patchTarget, generation]);
+  const htmlTarget =
+    needed.file && opened && !opened.file.binary && !opened.file.truncated && /\.html?$/i.test(opened.file.path)
+      ? { worktreeId: opened.worktreeId, path: opened.file.path }
+      : null;
+  const htmlPreview = useWorkspaceHtmlPreview(htmlTarget, opened?.file.content ?? null);
   const fileScope = JSON.stringify([opened?.worktreeId, opened?.file.path]);
   useEffect(() => {
     const file = opened?.file,
@@ -428,6 +440,12 @@ export function useWorkbenchBindings(
       current = false;
     };
   }, [needed.file, fileScope, opened?.file.sha256]);
+  // A relative file belongs to this conversation's authorized worktrees; an id left in the global store by
+  // another thread is not sufficient. Owners supply the fresh-list resolver; older projections fall back to
+  // the list they passed.
+  const resolveUsableWorktreeId =
+    workspace.resolveWorktreeId ??
+    ((id: string | null | undefined) => resolveListedWorktreeId(workspace.worktrees, id));
   const action = async (name: string, args: Record<string, string>) => {
     if (name === 'qsRuntimeModels') return readQuickStartRoleModels(args.value);
     if (name === 'qsCreateThread') {
@@ -440,44 +458,52 @@ export function useWorkbenchBindings(
       await refreshSidebarThreadSnapshot();
       return thread;
     }
-    if (name === 'qsPickDirectory') {
-      const selected = await write<{ path: string }>('/api/projects/pick-directory', {});
-      if (!selected.path) return { path: '' };
-      const { linked } = await write<{ linked: { root: string } }>('/api/workspace/linked-roots', {
+    if (name === 'qsConnectWorkspace') {
+      const directory = await readDirectory(args.path);
+      if (directory.projectRestriction) return { path: '' };
+      return write<{ linked: { root: string } }>('/api/workspace/linked-roots', {
         name: 'first-show-' + crypto.randomUUID().slice(0, 8),
-        path: selected.path,
-      });
-      return { path: linked.root };
+        path: directory.current,
+      }).then(({ linked }) => ({ path: linked.root }));
     }
-    if (name === 'qsWorkspace' || name === 'qsFileSource') {
+    if (name === 'qsFileSource') {
       const project = data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
-      if (!project || project === 'default') return { project: '' };
-      if (name === 'qsFileSource') {
-        if (project !== args.project || !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path))
-          return { project: '' };
-        return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
-          selectedRoot: project,
-          path: args.path,
-        }).then(
-          (result) => (result.kind === 'file' ? result : false),
-          () => false,
-        );
-      }
-      const { locations } = await request<{
-        locations: { root: string; status: string; connection: string }[];
-      }>('/api/workspace/file-locations');
+      if (
+        !project ||
+        project === 'default' ||
+        project !== args.project ||
+        !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path)
+      )
+        return false;
+      return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
+        selectedRoot: project,
+        probe: true,
+        path: args.path,
+      }).then(
+        (result) => (result.kind === 'file' ? result : false),
+        () => false,
+      );
+    }
+    if (name === 'qsWorkspace') {
+      const activeProject = data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
+      const chosen = args.project || activeProject;
+      const explicit = chosen && chosen !== 'default' ? chosen : '';
+      const [{ path: recommended }, { locations }] = await Promise.all([
+        explicit ? { path: explicit } : request<{ path: string }>('/api/projects/cwd'),
+        request<{ locations: { root: string; status: string; connection: string }[] }>('/api/workspace/file-locations'),
+      ]);
       const normalize = (path: string) => {
         const slashes = path.replaceAll('\\', '/').replace(/\/+$/, '');
         return /^(?:[a-z]:|\/\/)/i.test(slashes) ? slashes.toLowerCase() : slashes;
       };
-      const path = normalize(project);
+      const path = normalize(recommended);
+      const connected = locations.some(({ root, status, connection }) => {
+        const base = normalize(root);
+        return status === 'available' && connection === 'connected' && (path === base || path.startsWith(base + '/'));
+      });
       return {
-        project: locations.some(({ root, status, connection }) => {
-          const base = normalize(root);
-          return status === 'available' && connection === 'connected' && (path === base || path.startsWith(base + '/'));
-        })
-          ? project
-          : '',
+        project: connected ? recommended : '',
+        recommended,
       };
     }
     if (name === 'projectBrowse') {
@@ -599,19 +625,42 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileOpen': {
-        const worktreeId = args.w || workspace.worktreeId,
-          path = args.p;
+        const path = args.p;
         if (!path) throw new Error('缺少文件路径');
-        if (!worktreeId) throw new Error('请先选择工作区');
+        // An explicit id is the caller's owner coordinate and is preserved as given.
+        let worktreeId: string | null = args.w || null;
+        if (!worktreeId) {
+          // A relative file belongs to this conversation's usable worktrees. Never trust a non-empty global id
+          // merely because another thread left it there: it must be found in, or discovered with, this thread.
+          worktreeId = resolveUsableWorktreeId(workspace.worktreeId);
+          if (!worktreeId) {
+            // Chat links can be the first interaction that needs the conversation's workspace.
+            let discovered = false;
+            try {
+              discovered = await workspace.fetchWorktrees();
+            } catch {
+              discovered = false;
+            }
+            if (!discovered) throw new Error('请先选择工作区');
+            worktreeId = resolveUsableWorktreeId(useChatStore.getState().workspaceWorktreeId);
+            if (!worktreeId) throw new Error('请先选择工作区');
+          }
+        }
         // A file location outside the registered workspaces (opened by full path) does not change the conversation's workspace.
         if (worktreeId !== workspace.worktreeId && workspace.worktrees.some((w) => w.id === worktreeId)) {
-          const { useChatStore } = await import('@/stores/chatStore');
           useChatStore.getState().setWorkspaceWorktreeId(worktreeId);
         }
         setFileTarget({ worktreeId, path });
-        return true;
+        return { w: worktreeId };
       }
       case 'fileOpenPath': {
+        if (args.p.startsWith('/api/workspace/file/')) {
+          const source = workspaceFileSourceFromUrl(args.p);
+          if (!source) return { code: 'not_found' };
+          const { worktreeId, path } = source;
+          setFileTarget({ worktreeId, path });
+          return { w: worktreeId, p: path };
+        }
         // A full path outside the registered workspaces: the host resolves its folder as a file location and the file
         // opens there without changing the conversation's workspace. A folder that must be connected first is reported.
         try {
@@ -788,6 +837,9 @@ export function useWorkbenchBindings(
           return true;
         }
         if (args.k === 'git') {
+          if (workspace.worktrees.some((entry) => entry.id === workspace.worktreeId && entry.head === 'nogit')) {
+            return workspace.fetchWorktrees();
+          }
           refresh();
           return true;
         }
@@ -801,6 +853,7 @@ export function useWorkbenchBindings(
       projectPicker: picker.current,
       opened,
       openFailed,
+      htmlPreview,
       fileInfo,
       fileEdits: fileEdits.current,
       editing: {
@@ -831,6 +884,7 @@ export function useWorkbenchBindings(
       picker.current,
       opened,
       openFailed,
+      htmlPreview,
       fileInfo,
       fileEdits.current,
       editing.editMode,

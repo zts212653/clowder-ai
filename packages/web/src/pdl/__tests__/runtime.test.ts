@@ -388,6 +388,7 @@ async function boot(
     models: buildModels,
     action: action as FixtureApi['action'],
     get: vi.fn<FixtureApi['get']>(async (path: string) => {
+      if (path === '/api/agent-providers') return { libraries: [] };
       if (path === '/api/accounts') return { providers: [] };
       if (/^\/api\/accounts\/(codex|claude|agy)\/members$/.test(path)) return { selection: { members: [] } };
       return path === '/api/config/env-summary?surface=system'
@@ -395,7 +396,12 @@ async function boot(
         : path === '/api/config/env-summary'
           ? environmentSummaryFixture()
           : path === '/api/concierge/work/decisions'
-            ? { status: 'available', items: [], page: { offset: 0, limit: 20, hasMore: false } }
+            ? {
+                status: 'available',
+                identity: { ownerUserId: 'owner' },
+                items: [],
+                page: { offset: 0, limit: 20, hasMore: false },
+              }
             : path === '/api/concierge/confirmations'
               ? { confirmations: [] }
               : path === '/api/concierge/thread'
@@ -472,13 +478,14 @@ async function boot(
         return true;
       }
       if (args[0] === 'settingsPluginsRead') {
-        const plugins = await port.get('/api/plugin-manager/plugins');
+        const plugins = (await port.get('/api/plugin-manager/plugins')) as { plugins: unknown[] };
         const project = port.data.project as Record<string, object>;
         port.data = {
           ...port.data,
           project: { ...project, settings: { ...project.settings, plugins } },
         };
-        return true;
+        // The settings binding returns the rows for an inventory-only read, exactly as the host does.
+        return plugins.plugins;
       }
       if (args[0] === 'settingsPluginDetailRead') {
         const id = args[1].id,
@@ -512,6 +519,19 @@ async function boot(
   if (!richRenderer) await w.__settled();
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
+
+it('binds to the current chat root when the engine loads before the host mounts', async () => {
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (_, win) => {
+    const mount = win.document.createElement('div');
+    mount.id = 'app';
+    win.document.getElementById('app')?.replaceWith(mount);
+  });
+  try {
+    expect(w.document.getElementById('app').childElementCount).toBeGreaterThan(0);
+  } finally {
+    dom.window.close();
+  }
+});
 
 it.each(['sys:1', 'pkg:test-overlay'])('keeps a normal sidebar refresh quiet in %s', async (active) => {
   const { dom, w, action, port } = await boot(undefined, undefined, undefined, {}, (fixture) => {
@@ -1058,8 +1078,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
       await w.eval("A.personDeferredProposal({id:'person-proposal',section:'history'})");
       expect(reads).toEqual([
-        { producer: 'F276', limit: 100, cursor: undefined },
-        { producer: 'F276', limit: 100, cursor: 'older-person-proposals' },
+        { producer: 'F276', limit: 60 },
+        { producer: 'F276', limit: 60, cursor: 'older-person-proposals' },
       ]);
       expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
       expect(errors).not.toHaveBeenCalled();
@@ -1187,13 +1207,22 @@ describe('unmodified runtime and project chat bindings', () => {
       });
       health();
 
-      publish({ ...reads, maintenance, healthReport: reads.healthReport });
+      const metrics = { docs_count: 2, passages_count: 3, edges_count: 0 };
+      publish({ ...reads, maintenance, index: read({ ...metrics, last_document_updated_at: null }) });
       w.eval("CS.m.view='library';render(true)");
       await w.__settled();
       expect(w.eval('VM.cafeMemory().library.maintenance.staleAnchors')).toBe(7);
       expect(w.document.querySelector('[data-view="cafe.memory"]')?.textContent).toContain(
         w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
       );
+      const updated = () =>
+        (Array.from(w.document.querySelectorAll('[data-view="cafe.memory"] .kv span')) as Element[]).find(
+          (label) => label.textContent === w.eval("tc('memory.updatedAt')"),
+        )?.previousElementSibling?.textContent;
+      expect(updated()).toBe('—');
+      publish({ ...reads, maintenance, index: read({ ...metrics, last_document_updated_at: generatedAt }) });
+      await w.__settled();
+      expect(updated()).toBe(w.eval(`ENGINE_PARTS.format('ago', '${generatedAt}')`));
 
       publish(reads);
       w.eval("CS.m.view='status';render(true)");
@@ -1277,7 +1306,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('downloads bounded text from an enabled plugin frame', async () => {
+  it('replies to frame clipboard writes only after completion and permits bounded text downloads', async () => {
     const { dom, w } = await boot();
     try {
       const download = vi.fn();
@@ -1296,11 +1325,27 @@ describe('unmodified runtime and project chat bindings', () => {
         document.body.append(downloadFrame);
         const downloadNonce = VM.pluginFrame('test-download',{request:'frame'},{},'test.download').name;
         PLATFORM.download = window.testDownload;
+        window.sendTestCopy = () => A.pluginFrameMessage(
+          { channel:'clowder-plugin-ui/v1', nonce:downloadNonce, type:'clipboard.text', value:'https://example.invalid/thread', requestId:2 },
+          downloadFrame, { origin:'null', source:{postMessage:window.testReply} },
+        );
         window.sendTestDownload = value => A.pluginFrameMessage(
           { channel:'clowder-plugin-ui/v1', nonce:downloadNonce, type:'download', value, requestId:1 },
           downloadFrame, { origin:'null', source:{postMessage:window.testReply} },
         );
       `);
+      const copy = vi.fn().mockRejectedValueOnce(new Error('clipboard denied')).mockResolvedValue(undefined);
+      w.eval('PLATFORM').clipboard = copy;
+      w.eval('sendTestCopy()');
+      await vi.waitFor(() =>
+        expect(reply).toHaveBeenCalledWith(expect.objectContaining({ error: 'clipboard denied' }), '*'),
+      );
+      expect(copy).toHaveBeenCalledWith('https://example.invalid/thread');
+      expect(reply).toHaveBeenCalledTimes(1);
+      reply.mockClear();
+      w.eval('sendTestCopy()');
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ result: true }), '*'));
+      reply.mockClear();
       w.eval("sendTestDownload({filename:'voucher.html',text:'<p>Export</p>'})");
       await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ result: true }), '*'));
       expect(download).toHaveBeenCalledExactlyOnceWith('voucher.html', '<p>Export</p>', 'text/html; charset=utf-8');
@@ -2227,6 +2272,32 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('preserves multiline dialog text without changing required checks or single-line trimming', async () => {
+    const { dom, w } = await boot();
+    const saved = vi.fn();
+    try {
+      w.saveFields = saved;
+      w.eval(`
+        PDL_VIEWS['dlg.textFields'] = {
+          title: 'Edit', ok: 'Save', okArgs: {},
+          fields: [
+            { id: 'edit-name', arg: 'name', label: 'Name', value: '  Title  ' },
+            { id: 'edit-text', arg: 'text', label: 'Text', req: true, area: true },
+          ],
+        };
+        dialog({ kind: 'textFields', on: window.saveFields });
+      `);
+      w.document.getElementById('edit-text').value = '  \n';
+      await w.eval('dialogSubmit()');
+      expect(saved).not.toHaveBeenCalled();
+      const text = '  first line\n    second line\n';
+      w.document.getElementById('edit-text').value = text;
+      await w.eval('dialogSubmit()');
+      expect(saved).toHaveBeenCalledWith({ name: 'Title', text });
+    } finally {
+      dom.window.close();
+    }
+  });
   it('r3b36 vote validates the declared form and waits for the real vote owner without a fake message', async () => {
     const { dom, w, port, errors } = await boot();
     try {
@@ -2765,6 +2836,23 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('keeps first-run guidance closed when only one onboarding receipt is known', async () => {
+    const { dom, w, port, errors } = await boot();
+    try {
+      port.data.project = {
+        chatOwners: {
+          ...chatPlacementData(),
+          onboarding: { demo: { status: 'completed', autoEligible: false } },
+        },
+      };
+      w.clowderChat.update(port);
+      expect(errors).not.toHaveBeenCalled();
+      expect(w.eval('S.popOn.nativeSetup')).toBeUndefined();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('restores the backend inbox undo receipt and rechecks batch-ignore coverage before saving', async () => {
     let receipt: { undoId: string; remaining: number } | null = { undoId: 'undo-1', remaining: 2 };
     let revision = 3;
@@ -2826,6 +2914,281 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('shows the default workspace in the picker without a persistent sidebar path or a selected project', async () => {
+    const { dom, w } = await boot(undefined, (data) => {
+      data.threadId = 'default';
+      data.defaultWorkspace = { path: '/workspace/example', name: 'example' };
+    });
+    try {
+      expect(w.eval('VM.chatComposer().proj')).toMatchObject({
+        name: 'example',
+        path: '/workspace/example',
+        isDefault: true,
+      });
+      expect(w.eval('VM.navThreads().workspace.path')).toBe('/workspace/example');
+      expect(w.document.querySelectorAll('[data-note="default-workspace"]')).toHaveLength(0);
+      expect(w.document.body.textContent).not.toContain('/workspace/example');
+      const picker = w.document.querySelector('[data-act="popOpen"][data-pop="projPick"]');
+      expect(picker?.textContent).toContain('默认工作区 · example');
+      expect(picker?.getAttribute('data-tip')).toContain('/workspace/example');
+      w.eval("CS.pop={kind:'projPick'};render(true)");
+      expect(w.eval('VM.chatPop().noHomeProject')).toBe(true);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('binds a relative chat file tab to the lazily discovered worktree', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      w.eval("S.ws.wt = ''");
+      action.mockResolvedValueOnce({ w: 'project' });
+      await w.eval("A.fileOpen({v:'./reports/note.md:12-16'})");
+      expect(action).toHaveBeenCalledWith('fileOpen', { p: 'reports/note.md', w: '' }, undefined);
+      expect(w.eval('projectFiles[S.panel]')).toEqual({ p: 'reports/note.md', w: 'project' });
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('shows the permitted reason for rejected file links without echoing the path or raw error', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      for (const [code, text] of [
+        ['not_found', '文件不存在。'],
+        ['access_denied', '没有权限读取文件。'],
+        ['unsupported_text', '这种文件不能在这里预览'],
+        ['file_required', '这种文件不能在这里预览'],
+        [
+          'source_resolution_unavailable',
+          '暂时无法确认文件对应的工作区目录。请检查已连接的目录是否可访问，然后重试打开此文件。',
+        ],
+      ]) {
+        action.mockRejectedValueOnce(Object.assign(new Error('raw details'), { code }));
+        await w.eval("A.wsFile({p:'/outside/entry.md'})");
+        expect(w.eval('S.toast')).toBe(text);
+      }
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).not.toContain('raw details');
+      action.mockResolvedValueOnce({ code: 'connection_required' });
+      await w.eval("A.wsFile({p:'D:/outside/entry.md'})");
+      expect(w.eval('S.toast')).toContain('先连接');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  // A browser runs execCommand('copy') by firing a copy event whose clipboardData the page fills.
+  const realCopyCommand = (
+    w: Window & typeof globalThis,
+    expected: string,
+    handedOver: Record<string, string>,
+    onField?: (field: HTMLTextAreaElement, connected: boolean) => void,
+  ) =>
+    vi.fn(() => {
+      const focused = w.document.activeElement as HTMLTextAreaElement | null;
+      const active =
+        focused?.value === expected
+          ? focused
+          : Array.from(w.document.querySelectorAll('textarea')).find((el) => el.value === expected);
+      if (!active) return false;
+      onField?.(active, active.isConnected);
+      const event = new w.Event('copy', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          setData: (type: string, value: string) => {
+            handedOver[type] = value;
+          },
+        },
+      });
+      active.dispatchEvent(event);
+      return true;
+    });
+  it('does not confirm a failed clipboard write and can copy via the document fallback', async () => {
+    const { dom, w } = await boot();
+    try {
+      Object.defineProperty(w.navigator, 'clipboard', {
+        value: { writeText: () => Promise.reject(new Error('not allowed')) },
+      });
+      const handedOver: Record<string, string> = {};
+      const copy = realCopyCommand(w, 'sample text', handedOver);
+      w.document.execCommand = copy;
+      const copied = vi.fn();
+      w.eval('ENGINE_PARTS').copied = copied;
+      await w.eval("copyText('sample text', document.body)");
+      expect(copy).toHaveBeenCalledWith('copy');
+      expect(handedOver['text/plain']).toBe('sample text');
+      expect(copied).toHaveBeenCalledTimes(1);
+      copy.mockReturnValue(false);
+      await w.eval("copyText('sample text', document.body)");
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
+      await expect(w.eval("PLATFORM.clipboard('sample text')")).rejects.toThrow('复制失败');
+      // Returning true without firing a copy event hands over no data and must not confirm.
+      const silentTrue = vi.fn(() => true);
+      w.document.execCommand = silentTrue;
+      await w.eval("copyText('sample text', document.body)");
+      expect(silentTrue).toHaveBeenCalledWith('copy');
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('waits for file copies and checks silent no-ops only when clipboard read access is already granted', async () => {
+    const { dom, w } = await boot();
+    try {
+      let clipboard = '';
+      const copied = vi.fn();
+      w.eval('ENGINE_PARTS').copied = copied;
+      const readText = vi.fn(async () => clipboard);
+      const query = vi.fn(async () => ({ state: 'granted' }));
+      Object.defineProperty(w.navigator, 'permissions', { value: { query } });
+      Object.defineProperty(w.navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async () => {}, readText },
+      });
+      const button = w.document.createElement('button');
+      button.dataset.act = 'copy';
+      button.dataset.v = 'docs/交付 样本.md';
+      w.document.body.appendChild(button);
+      const firstHandedOver: Record<string, string> = {};
+      const copy = realCopyCommand(w, 'docs/交付 样本.md', firstHandedOver);
+      w.document.execCommand = copy;
+      button.click();
+      expect(w.eval('SETTLE.hold')).toBeGreaterThan(0);
+      await w.__settled();
+      expect(copy).toHaveBeenCalledWith('copy');
+      expect(firstHandedOver['text/plain']).toBe('docs/交付 样本.md');
+      expect(copied).not.toHaveBeenCalled();
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
+      expect(query).toHaveBeenCalledWith({ name: 'clipboard-read' });
+
+      const handedOver: Record<string, string> = {};
+      w.document.execCommand = realCopyCommand(w, 'feedback/initial-thread', handedOver, (field) => {
+        clipboard = field.value;
+      });
+      await w.eval("PLATFORM.clipboard('feedback/initial-thread')");
+      expect(handedOver['text/plain']).toBe('feedback/initial-thread');
+      expect(clipboard).toBe('feedback/initial-thread');
+
+      query.mockResolvedValue({ state: 'prompt' });
+      readText.mockClear();
+      await w.eval("PLATFORM.clipboard('ordinary text')");
+      expect(readText).not.toHaveBeenCalled();
+
+      // Without a secure-context clipboard API the selected-field copy runs synchronously in the gesture stack.
+      Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+      const offlineHandedOver: Record<string, string> = {};
+      w.document.execCommand = realCopyCommand(w, 'offline sync', offlineHandedOver);
+      const pending = w.eval("PLATFORM.clipboard('offline sync')");
+      expect(offlineHandedOver['text/plain']).toBe('offline sync');
+      await pending;
+      expect(readText).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('copies through a real copy event on the temporary field when the clipboard write is denied', async () => {
+    const { dom, w } = await boot();
+    try {
+      const writeText = vi.fn().mockRejectedValue(new Error('not allowed'));
+      const readText = vi.fn(async () => '');
+      const query = vi.fn(async () => ({ state: 'prompt' }));
+      Object.defineProperty(w.navigator, 'permissions', { value: { query } });
+      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText, readText } });
+      const copied = vi.fn();
+      w.eval('ENGINE_PARTS').copied = copied;
+      // A browser fires the copy event while running execCommand('copy'); the page must fill text/plain itself.
+      const handedOver: Record<string, string> = {};
+      const fields: HTMLTextAreaElement[] = [];
+      let connectedDuringCopy = false;
+      const text = 'feedback/初始 thread';
+      w.document.execCommand = realCopyCommand(w, text, handedOver, (field, connected) => {
+        fields.push(field);
+        connectedDuringCopy = connected;
+      });
+      const interfered = vi.fn();
+      w.document.addEventListener('copy', (event: ClipboardEvent) => {
+        interfered();
+        event.clipboardData?.setData('text/plain', 'interfered');
+      });
+
+      const button = w.document.createElement('button');
+      button.dataset.act = 'copy';
+      button.dataset.v = text;
+      w.document.body.appendChild(button);
+      button.focus();
+      button.click();
+      expect(w.eval('SETTLE.hold')).toBeGreaterThan(0);
+      await w.__settled();
+
+      expect(writeText).toHaveBeenCalledWith(text);
+      expect(fields).toHaveLength(1);
+      const field = fields[0]!;
+      expect(field.tagName).toBe('TEXTAREA');
+      expect(field.value).toBe(text);
+      expect(connectedDuringCopy).toBe(true);
+      expect(handedOver['text/plain']).toBe(text);
+      expect(interfered).not.toHaveBeenCalled();
+      expect(field.isConnected).toBe(false);
+      expect(w.document.activeElement).not.toBe(field);
+      // The read permission was never granted: the fallback must not ask the clipboard for its content.
+      expect(readText).not.toHaveBeenCalled();
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).not.toContain('复制失败');
+
+      // Granted but the readback is still empty: the silent no-op still fails instead of confirming.
+      query.mockResolvedValue({ state: 'granted' });
+      readText.mockResolvedValue('');
+      button.click();
+      await w.__settled();
+      expect(fields).toHaveLength(2);
+      expect(fields[1]!.isConnected).toBe(false);
+      expect(readText).toHaveBeenCalledTimes(1);
+      expect(copied).toHaveBeenCalledTimes(1);
+      expect(w.eval('JSON.stringify(TOAST_LOG)')).toContain('复制失败');
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps a declared required dialog argument open until it contains text', async () => {
+    const { dom, w } = await boot();
+    try {
+      const submit = vi.fn();
+      w.eval("dialog({ title: 'Add', ok: 'Save', fields: [{ id: 'entry', arg: 'text', req: true }] })");
+      w.eval('S.dialog').on = submit;
+      const field = w.document.getElementById('entry');
+      field.value = '   ';
+      await w.eval('dialogSubmit()');
+      expect(submit).not.toHaveBeenCalled();
+      expect(w.eval('S.dialog.error')).toBeTruthy();
+      w.document.getElementById('entry').value = 'sample';
+      await w.eval('dialogSubmit()');
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('copies the sidebar conversation ID from the chosen row without switching conversations', async () => {
+    const { dom, w } = await boot(undefined, (data) => {
+      data.threads = [...data.threads, { ...data.threads[0], id: 'other-thread', title: 'Other thread' }];
+    });
+    try {
+      const writeText = vi.fn();
+      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText } });
+      for (const id of ['other-thread', 'pdl-test']) {
+        declaredMenu(w, 'copy', '[data-tid="' + id + '"] ');
+        const copy = w.document.querySelector('#menu [data-act="copy"]');
+        expect(copy.textContent).toContain('复制会话 ID');
+        copy.click();
+        await w.__settled();
+        expect(writeText).toHaveBeenLastCalledWith(id);
+        expect(w.eval('chatPort.threadId')).toBe('pdl-test');
+      }
+    } finally {
+      dom.window.close();
+    }
+  });
   it('the message toolbar quote names the message it quotes', async () => {
     const { dom, w, action } = await boot();
     try {
@@ -2865,6 +3228,85 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('registers the rail entry and rich-card template of an installed plugin whose inventory arrives during boot', async () => {
+    // The _local projection can report `consolePdl: unknown` before a package console is readable, and the
+    // host publishes the inventory through the coalesced startup snapshot. The PDL phase must still register
+    // the fragment: the sidebar entry comes from its inserts and the card from its chat.rich template.
+    const plugin = {
+      pluginId: 'official.feedback',
+      displayName: 'Feedback',
+      packageDigest: 'feedback-bundled',
+      artifact: 'installed',
+      intent: 'enabled',
+      consolePdl: 'unknown',
+      actions: {},
+      source: { kind: 'local-archive' },
+    };
+    const fragment = {
+      id: plugin.pluginId,
+      inserts: [
+        {
+          id: 'feedback',
+          anchor: 'inbox',
+          at: 'before',
+          node: {
+            title: '问题反馈',
+            icon: 'box',
+            open: { node: 'feedback.panel' },
+          },
+        },
+        {
+          id: 'feedback-tool',
+          anchor: 'panel.tools',
+          at: 'inside',
+          node: {
+            title: '反馈工具',
+            icon: 'box',
+            sub: '副标题测试',
+            open: { node: 'feedback.panel', anchor: 'panel', as: 'beside' },
+          },
+        },
+      ],
+      templates: [
+        {
+          slot: 'chat.rich',
+          id: 'sample-card',
+          keys: ['card.sample_card'],
+          node: { blocks: [{ type: 'text', text: '示例卡片' }] },
+        },
+      ],
+      views: {
+        'feedback.panel': { type: 'frame', route: 'plug-feedback', src: 'https://plugin.test/feedback' },
+      },
+    };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) =>
+        path === '/api/plugin-manager/plugins'
+          ? { plugins: [plugin] }
+          : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+            ? { fragment }
+            : original(path, params);
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(w.document.querySelector('[data-entry="plugin:official.feedback/feedback"]')).not.toBeNull(),
+      );
+      // The built-in entries still render next to the plugin one (the insert sits before the inbox entry).
+      expect(w.document.querySelector('[data-entry="inbox"]')).not.toBeNull();
+      const pluginEntries = Array.from<Element>(w.document.querySelectorAll('[data-entry^="plugin:"]')).map(
+        (element: Element) => element.getAttribute('data-entry'),
+      );
+      expect(pluginEntries).toContain('plugin:official.feedback/feedback');
+      expect(w.eval("!!pdlTyped('chat.rich','card.sample_card')")).toBe(true);
+      expect(w.eval("!!pdlTyped('chat.rich','card.unknown_card')")).toBe(false);
+      expect(w.eval("PANEL_VIEWS['feedback.panel'] && PANEL_VIEWS['feedback.panel'][5]")).toBe('副标题测试');
+      expect(w.eval('PDL_INSERT_SKIPS')).toEqual({});
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it.each([
     'messages',
     'queue',
@@ -3424,6 +3866,43 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('opens a resolved Office work in the workspace preview on the first activation', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      w.eval('CS.lb=null');
+      action.mockResolvedValueOnce({
+        kind: 'workspace-office',
+        worktreeId: 'w1',
+        path: 'report.docx',
+        allowOpen: () => true,
+      });
+      await w.eval("A.workOpen({id:'report'})");
+      expect(action).toHaveBeenCalledWith('fileOpen', { w: 'w1', p: 'report.docx' }, undefined);
+      expect(w.eval('CS.lb')).toBeNull();
+      expect(w.eval("rtTab('panel',rtCur('panel')).preview")).toBe(true);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('opens a resolved Office work only while the authorized request still owns the preview', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      const preview = { kind: 'workspace-office', worktreeId: 'w1', path: 'report.docx' };
+      action.mockResolvedValueOnce({ ...preview, allowOpen: () => false });
+      w.eval("CS.lb={kind:'denied'}");
+      expect(await w.eval("A.workOpen({id:'report'})")).toBe(false);
+      expect(w.eval('CS.lb.kind')).toBe('denied');
+      expect(action).not.toHaveBeenCalledWith('fileOpen', expect.anything(), undefined);
+      const allowOpen = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+      action.mockResolvedValueOnce({ ...preview, allowOpen });
+      expect(await w.eval("A.workOpen({id:'report'})")).toBe(false);
+      expect(allowOpen).toHaveBeenCalledTimes(2);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('dispatches the copied discovered-service row and story annotation input with r141 coordinates', async () => {
     const preview = {
       gateway: { load: '', port: 4111 },
@@ -3934,7 +4413,7 @@ describe('unmodified runtime and project chat bindings', () => {
     };
   };
 
-  it('places integrated panel toggles in expanded headers and a shared main header when collapsed', async () => {
+  it('keeps integrated panel toggles on the chat header row and only fullscreen moves the workspace switch', async () => {
     const { dom, w } = await boot(
       undefined,
       undefined,
@@ -3947,27 +4426,140 @@ describe('unmodified runtime and project chat bindings', () => {
     );
     try {
       const document: Document = w.document;
+      const visible = (selector: string) =>
+        Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+          (element) => !element.closest('.layer-covered, [inert]'),
+        );
+      const chatHead = () => document.querySelector<HTMLElement>('.chat-head[data-cells="chat.header.bar"]');
+      const homeHead = () => document.querySelector<HTMLElement>('[data-view="cafe.home"] .chat-head');
+      const toggle = (head: HTMLElement, kind: 'nav' | 'workbench') =>
+        head.querySelector<HTMLButtonElement>(`[data-panel-toggle="${kind}"]`);
+      const workbenchToggle = () => {
+        const head = chatHead();
+        expect(head).not.toBeNull();
+        return toggle(head!, 'workbench');
+      };
+      // The works page repaints continuously in this environment, so the engine's global
+      // settle signal never observes a quiet frame; a bounded frame wait is enough for its DOM.
+      const nextFrame = () =>
+        new Promise<void>((resolve) => w.requestAnimationFrame(() => w.requestAnimationFrame(() => resolve())));
+
       expect(document.querySelector('.app')?.classList.contains('app-integrated')).toBe(true);
       expect(document.querySelector('.app > .app-topbar')).toBeNull();
-      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
-      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')).not.toBeNull();
-      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
-      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(document.querySelector('.main-col > .panel-toggle-head')).toBeNull();
 
-      document
-        .querySelector<HTMLButtonElement>('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')!
-        .click();
+      const head = chatHead();
+      expect(head).not.toBeNull();
+      // Expanded sidebar: the nav switch stays in .nav-head; the chat row already owns the workspace switch.
+      expect(toggle(head!, 'nav')).toBeNull();
       expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
-      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
-      expect(document.querySelector('.panel-toggle-head')).toBeNull();
+      expect(document.querySelectorAll('.chat-head [data-nav-collapsed-search]')).toHaveLength(0);
 
+      const workbench = toggle(head!, 'workbench');
+      expect(workbench).not.toBeNull();
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      // The workspace switch is the rightmost action on the chat header row.
+      expect(Array.from(head!.querySelectorAll<HTMLButtonElement>('button')).at(-1)).toBe(workbench);
+      expect(workbench!.getAttribute('aria-pressed')).toBe('false');
+
+      // Collapsed sidebar: the nav switch and the same search entry share the chat row, once each.
       document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
-      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
-      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
-      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      await w.__settled();
+      const collapsedNav = chatHead()!.querySelector<HTMLButtonElement>('[data-panel-toggle="nav"]');
+      const collapsedSearch = chatHead()!.querySelector<HTMLButtonElement>('[data-nav-collapsed-search="1"]');
+      expect(collapsedNav).not.toBeNull();
+      expect(collapsedSearch).not.toBeNull();
+      expect(chatHead()!.contains(collapsedNav!)).toBe(true);
+      expect(chatHead()!.contains(collapsedSearch!)).toBe(true);
+      expect(collapsedNav!.compareDocumentPosition(collapsedSearch!) & w.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(collapsedNav!.getAttribute('aria-pressed')).toBe('false');
+      expect(collapsedSearch!.getAttribute('aria-keyshortcuts')).toBe('Control+K Meta+K');
       expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
-      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
-      expect(document.querySelector('.panel-head.ws-head [data-path="s.panel"]')).toBeNull();
+      expect(document.querySelectorAll('[data-nav-collapsed-search]')).toHaveLength(1);
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
+
+      // Split open: the switch stays on the chat row and the workbench head does not get a second one.
+      workbenchToggle()!.click();
+      await w.__settled();
+      expect(document.querySelector('.split.has-panel')).not.toBeNull();
+      expect(document.querySelector('.panel.ws')).not.toBeNull();
+      expect(chatHead()!.querySelector('[data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).toBeNull();
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(workbenchToggle()!.getAttribute('aria-pressed')).toBe('true');
+
+      // Fullscreen through the declared toggle: only now does the workbench head carry the switch.
+      document
+        .querySelector<HTMLButtonElement>('.panel-head.ws-head [data-act="toggle"][data-path="s.panelWide"]')!
+        .click();
+      await w.__settled();
+      expect(w.eval('S.panelWide')).toBe(true);
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(visible('.chat-head [data-panel-toggle="workbench"]')).toHaveLength(0);
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      // Leaving fullscreen restores it to the chat row, still pressed, without a duplicate.
+      document
+        .querySelector<HTMLButtonElement>('.panel-head.ws-head [data-act="toggle"][data-path="s.panelWide"]')!
+        .click();
+      await w.__settled();
+      expect(w.eval('S.panelWide')).toBe(false);
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).toBeNull();
+      expect(workbenchToggle()!.getAttribute('aria-pressed')).toBe('true');
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      // Expanding again returns the nav switch to .nav-head and drops the collapsed search entry.
+      chatHead()!.querySelector<HTMLButtonElement>('[data-panel-toggle="nav"]')!.click();
+      await w.__settled();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')?.getAttribute('aria-pressed')).toBe(
+        'true',
+      );
+      expect(chatHead()!.querySelector('[data-panel-toggle="nav"]')).toBeNull();
+      expect(document.querySelectorAll('[data-nav-collapsed-search]')).toHaveLength(0);
+      expect(visible('[data-panel-toggle="nav"]')).toHaveLength(1);
+
+      // Collapse again and close the split before checking the other header rows.
+      document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
+      await w.__settled();
+      workbenchToggle()!.click();
+      await w.__settled();
+      expect(workbenchToggle()!.getAttribute('aria-pressed')).toBe('false');
+
+      // The home page keeps the same controls on its own head row.
+      w.eval("go('home')");
+      await w.__settled();
+      const home = homeHead();
+      expect(home).not.toBeNull();
+      expect(toggle(home!, 'nav')).not.toBeNull();
+      expect(home!.querySelector('[data-nav-collapsed-search="1"]')).not.toBeNull();
+      const homeWorkbench = toggle(home!, 'workbench');
+      expect(homeWorkbench).not.toBeNull();
+      expect(Array.from(home!.querySelectorAll<HTMLButtonElement>('button')).at(-1)).toBe(homeWorkbench);
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      // A headerless long page still gets the single shared fallback row.
+      w.eval("go('works')");
+      await nextFrame();
+      const fallback = document.querySelector<HTMLElement>('.main-col > .panel-toggle-head');
+      expect(fallback).not.toBeNull();
+      expect(fallback!.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(fallback!.querySelectorAll('[data-nav-collapsed-search="1"]')).toHaveLength(1);
+      expect(fallback!.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(visible('.chat-head')).toHaveLength(0);
+
+      // Opening the split on the long page keeps the single workspace switch on its fallback row.
+      fallback!.querySelector<HTMLButtonElement>('[data-panel-toggle="workbench"]')!.click();
+      await nextFrame();
+      expect(document.querySelector('.split.has-panel')).not.toBeNull();
+      expect(document.querySelector('.panel.ws')).not.toBeNull();
+      expect(document.querySelector('.panel-head.ws-head [data-panel-toggle="workbench"]')).toBeNull();
+      expect(document.querySelector('.main-col > .panel-toggle-head [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(visible('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(
+        document
+          .querySelector('.main-col > .panel-toggle-head [data-panel-toggle="workbench"]')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
     } finally {
       await closeUxFixture(dom);
     }
@@ -4145,7 +4737,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(model().rootLabel).toBe('current-project');
       w.eval("A.wsTool({k:'files'})");
       const trigger = w.document.querySelector('#workspace-roots button.target[data-menu]');
-      expect(trigger?.textContent).toBe('current-project');
+      expect(trigger?.textContent).toBe(w.eval("tc('wsFiles.folderRoot', 'current-project')"));
       expect(trigger?.getAttribute('data-tip')).toBe('C:/projects/current-project');
       trigger.click();
       const choose = w.document.querySelector('[data-act="wsRootChoose"][data-id="suggestion"]');
@@ -4166,13 +4758,14 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('submits the selected inbox decisions through their existing native writer without local history mutations', async () => {
+  it('requires current native card permissions before submitting selected inbox decisions', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
       port.get = async (path, params) =>
         path === '/api/concierge/work/decisions'
           ? {
               status: 'available',
+              identity: { ownerUserId: 'owner' },
               attentionCount: 2,
               page: { hasMore: false },
               items:
@@ -4189,6 +4782,18 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       action.mockClear();
       w.eval('CS.ib.apPick={one:true,two:true};');
+      await w.eval("A.cafeIbBatch({res:'accept'})");
+      expect(action).not.toHaveBeenCalled();
+      w.eval(`const originalInboxRead = chatRead;
+        chatRead = function (name, ...args) {
+          return name === 'chatStream'
+            ? {items:[{mid:'one',card:{canApprove:true}},{mid:'two',card:{canApproveSchedule:true}}]}
+            : originalInboxRead(name, ...args);
+        };
+        CS.ib.view='approvals';
+        A.inboxToggle({},document.getElementById('app'));`);
+      await w.__settled();
+      expect(w.document.querySelectorAll('[data-act="pick"][data-path="cs.ib.apPick"]')).toHaveLength(2);
       await w.eval("A.cafeIbBatch({res:'accept'})");
       expect(action.mock.calls).toEqual([
         ['cardDecide', { mid: 'one', v: 'ok' }],
@@ -4237,6 +4842,345 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it.each(['sys:1', 'pkg:dsh-system'])('opens pending decisions from %s after history', async (active) => {
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active, customs: [] } };
+        if (path !== '/api/concierge/work/decisions') return get(path, params);
+        const cardRef = { threadId: 'pdl-test', messageId: 'pending-mid', blockId: 'card' };
+        const item = { decisionRef: 'pending', summary: 'Pending decision', originalApprovalCard: { cardRef } };
+        return {
+          status: 'available',
+          identity: { ownerUserId: 'owner' },
+          page: { hasMore: false },
+          items: params?.mentionPeriod === 'handled' ? [] : [item],
+        };
+      };
+    });
+    try {
+      const selector = active === 'sys:1' ? '.yn-pending-bar' : '.dsh-pending-steps:not([hidden])';
+      await vi.waitFor(() => expect(w.eval("inboxPendingCount('pdl-test')")).toBe(1));
+      await vi.waitFor(() => expect(w.document.querySelector(selector)).not.toBeNull());
+      for (const view of ['handled', 'ignored', 'approvals']) {
+        w.eval(`CS.ib.view='${view}'; CS.ib.apTab='history'; S.inboxOpen=false; render(true)`);
+        await w.__settled();
+        const button = w.document.querySelector(selector + ' [data-act="inboxToggle"]');
+        expect(button, view).not.toBeNull();
+        button.click();
+        await w.__settled();
+        expect(w.eval('CS.ib.view')).toBe('main');
+        expect(w.document.querySelector('.cafe-inbox')?.textContent).toContain('Pending decision');
+      }
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reviews a pending profile card outside chat before an explicit decision and fails closed without proof', async () => {
+    const cardRef = { threadId: 'pdl-test', messageId: 'old-card', blockId: 'profile-update-corpus' };
+    const block = {
+      id: cardRef.blockId,
+      kind: 'card',
+      v: 1,
+      title: 'Corpus update',
+      bodyMarkdown: 'Before: —\nAfter: tea',
+      fields: [{ label: 'Profile', value: 'taste' }],
+      meta: { approval: { producerId: 'F231', canonicalProposalId: 'corpus' } },
+    };
+    let proof = true;
+    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) =>
+        path === '/api/concierge/work/decisions'
+          ? {
+              status: 'available',
+              identity: { ownerUserId: 'owner' },
+              page: { offset: 0, limit: 20, hasMore: false },
+              items:
+                params?.mentionPeriod === 'handled'
+                  ? []
+                  : [
+                      {
+                        decisionRef: 'approval:corpus',
+                        summary: 'Corpus update',
+                        approval: {
+                          proposalId: 'corpus',
+                          requesterCatId: 'codex',
+                          createdAt: 1797101401000,
+                          sourceFeatureId: 'F231',
+                          resolution: 'open',
+                          inlineApprovable: false,
+                          navigation: { state: 'anchored', approvalCardRef: cardRef },
+                        },
+                        originalApprovalCard: proof ? { cardRef, block } : undefined,
+                      },
+                    ],
+            }
+          : get(path, params);
+    });
+    try {
+      action.mockClear();
+      expect(w.eval('VM.cafeInbox().main.decide[0]')).toMatchObject({
+        act: 'cafeIbReview',
+        args: { id: 'approval:corpus' },
+        ctx: { canDecide: false, canReview: true, decisionRef: 'approval:corpus' },
+      });
+      await w.eval("A.ynPendingGo({t:'pdl-test'})");
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('After: tea');
+      expect(w.document.body.textContent).toContain('taste');
+      expect(w.document.querySelectorAll('[data-act="cafeIbVerdict"]')).toHaveLength(2);
+      expect(w.document.querySelector('[data-act="cafeIbVerdict"][data-res="accept"]')?.textContent).toContain(
+        '批准并写入',
+      );
+      await w.eval('dialogSubmit()');
+      expect(action).not.toHaveBeenCalled();
+      await w.eval("A.cafeIbVerdict({res:'reject'})");
+      expect(action).toHaveBeenCalledExactlyOnceWith('inboxReviewDecision', {
+        id: 'corpus',
+        owner: 'owner',
+        res: 'reject',
+        block: JSON.stringify(block),
+      });
+      w.document.querySelector('[data-act="open"][aria-label="待办"]').click();
+      await w.__settled();
+      await vi.waitFor(() => expect(w.document.querySelector('.lr-head[data-act="cafeIbReview"]')).not.toBeNull());
+      const review = w.document.querySelector('.lr-head[data-act="cafeIbReview"]');
+      expect(review?.getAttribute('data-id')).toBe('approval:corpus');
+      proof = false;
+      review.click();
+      await w.__settled();
+      expect(w.document.querySelector('[data-act="cafeIbVerdict"]')).toBeNull();
+      expect(action).toHaveBeenCalledTimes(1);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  const pendingThemes = [
+    { theme: 'sys:1', button: '.yn-pending-bar [data-act="ynPendingGo"]' },
+    { theme: 'pkg:dsh-system', button: '#dsh-pending-jump' },
+  ];
+  it.each(pendingThemes)('reviews duty triage from the pending bar before any decision in $theme', async ({
+    theme,
+    button,
+  }) => {
+    const plan = {
+      id: 'triage:proposal:confirm',
+      userId: 'owner',
+      messageId: 'reply-1',
+      status: 'rendered',
+      triageTarget: { query: 'Start a new investigation' },
+      action: {
+        kind: 'concierge_triage_confirm',
+        planId: 'proposal',
+        intent: 'propose_thread',
+        summary: 'Review this',
+      },
+      createdAt: 1,
+    };
+    const post = vi.fn<FixtureApi['post']>(async () => {
+      plan.status = 'cancelled';
+      return { planId: 'proposal', status: 'cancelled' };
+    });
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/concierge/thread') return { threadId: 'pdl-test' };
+        if (path === '/api/concierge/confirmations') return { confirmations: [structuredClone(plan)] };
+        return get(path, params);
+      };
+      port.post = post;
+    });
+    try {
+      const jump = vi.spyOn(w.eval('A'), 'msgJump');
+      const review = vi.spyOn(w.eval('A'), 'cafeIbTriage');
+      expect(w.eval('VM.cafeInbox().main.decide[0]')).toMatchObject({ act: 'cafeIbTriage', args: { id: plan.id } });
+      w.eval("CS.ib.view='approvals'; CS.ib.apTab='history'; S.inboxOpen=false; render(true)");
+      await w.__settled();
+      const trigger = w.document.querySelector(button);
+      expect(trigger).not.toBeNull();
+      expect(trigger.closest('[hidden]') === null, 'The duty review trigger must be visible').toBe(true);
+      trigger.click();
+      await w.__settled();
+      expect(jump).not.toHaveBeenCalled();
+      expect(review).toHaveBeenCalledExactlyOnceWith({ id: plan.id });
+      expect(trigger.textContent).toContain('查看并决定');
+      expect(w.document.querySelector('.dialog')?.textContent).toContain(plan.triageTarget.query);
+      expect(w.document.querySelectorAll('[data-act="cafeIbVerdict"]')).toHaveLength(2);
+      expect(post).not.toHaveBeenCalled();
+      plan.triageTarget.query = 'Changed after opening';
+      await w.eval("A.cafeIbVerdict({res:'accept'})");
+      expect(w.eval('S.dialog.error')).toBe(w.eval("tc('inboxRefresh.retained')"));
+      expect(post).not.toHaveBeenCalled();
+      plan.triageTarget.query = 'Start a new investigation';
+      await w.eval("A.cafeIbVerdict({res:'reject'})");
+      await w.__settled();
+      expect(post).toHaveBeenCalledExactlyOnceWith('/api/concierge/triage/proposal/cancel', {}, {});
+      expect(w.eval("inboxPendingCount('pdl-test')")).toBe(0);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each(pendingThemes)('keeps ordinary anchors and missing-card fallbacks separate from triage in $theme', async ({
+    theme,
+    button,
+  }) => {
+    const threadId = 'pdl-test';
+    let source = 'F221';
+    const { dom, w, port, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+        if (path === '/api/concierge/thread') return { threadId };
+        if (path === '/api/concierge/confirmations' && source === 'unverified') {
+          return {
+            confirmations: [
+              {
+                id: 'triage:missing:confirm',
+                userId: 'owner',
+                messageId: 'unverified-mid',
+                status: 'rendered',
+                action: {
+                  kind: 'concierge_triage_confirm',
+                  planId: 'missing',
+                  intent: 'propose_thread',
+                  summary: 'No target',
+                },
+              },
+            ],
+          };
+        }
+        if (path !== '/api/concierge/work/decisions') return get(path, params);
+        const page = await get(path, params);
+        if (params?.mentionPeriod === 'handled' || source === 'unverified') return page;
+        const navigation =
+          source === 'legacy'
+            ? { state: 'legacy_unanchored', legacyThreadId: threadId }
+            : { state: 'anchored', approvalCardRef: { threadId, messageId: source + '-mid' } };
+        return Object.assign({}, page, {
+          items: [
+            {
+              decisionRef: 'approval:' + source,
+              summary: source,
+              approval: {
+                proposalId: source,
+                sourceFeatureId: source === 'legacy' ? 'F128' : source,
+                resolution: 'open',
+                requesterCatId: 'codex',
+                createdAt: 1,
+                navigation,
+              },
+            },
+          ],
+        });
+      };
+    });
+    try {
+      const jump = vi.spyOn(w.eval('A'), 'msgJump').mockResolvedValue(true);
+      const triage = vi.spyOn(w.eval('A'), 'cafeIbTriage');
+      for (const kind of ['F221', 'F128', 'unverified']) {
+        source = kind;
+        await w.eval("A.refresh({k:'ib-approvals'})");
+        await w.__settled();
+        const trigger = w.document.querySelector(button);
+        expect(trigger.closest('[hidden]') === null).toBe(true);
+        trigger.click();
+        await w.__settled();
+        expect(jump).toHaveBeenCalledExactlyOnceWith({ t: threadId, mid: kind + '-mid' });
+        jump.mockClear();
+      }
+      source = 'legacy';
+      await w.eval("A.refresh({k:'ib-approvals'})");
+      await w.__settled();
+      const trigger = w.document.querySelector(button);
+      if (theme === 'sys:1') {
+        expect(trigger.textContent).toContain('查看待决');
+        trigger.click();
+        await w.__settled();
+        expect(w.eval('S.inboxOpen')).toBe(true);
+      } else {
+        expect(trigger.closest('[hidden]') !== null).toBe(true);
+      }
+      expect(jump).not.toHaveBeenCalled();
+      expect(triage).not.toHaveBeenCalled();
+      expect(port.post).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps the pending bar and Inbox aligned as proposals and concierge confirmations leave the same thread', async () => {
+    const threadId = 'pdl-test';
+    const pending = new Set(['taste', 'entity']);
+    let rendered = true;
+    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const get = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/concierge/thread') return { threadId };
+        if (path === '/api/concierge/confirmations') {
+          const confirmation = {
+            id: 'receipt',
+            messageId: 'guard-mid',
+            status: 'rendered',
+            action: { title: 'Guard proposal', kind: 'propose_thread' },
+            from: { kind: 'agent', catId: 'codex' },
+            createdAt: 1,
+          };
+          return { confirmations: rendered ? [confirmation] : [] };
+        }
+        if (path !== '/api/concierge/work/decisions') return get(path, params);
+        const items = [...pending].map((id) => ({
+          decisionRef: id,
+          summary: id,
+          approval: {
+            proposalId: id,
+            sourceFeatureId: id === 'taste' ? 'F221' : 'F260',
+            requesterCatId: 'codex',
+            createdAt: 2,
+            resolution: 'open',
+            inlineApprovable: true,
+            detail: {},
+            navigation: { state: 'anchored', approvalCardRef: { threadId, messageId: id + '-mid' } },
+          },
+        }));
+        return {
+          status: 'available',
+          identity: { ownerUserId: 'owner' },
+          page: { hasMore: false },
+          items: params?.mentionPeriod === 'handled' ? [] : items,
+        };
+      };
+    });
+    try {
+      const bar = () => w.document.querySelector('.yn-pending-bar')?.textContent;
+      expect.soft(bar()).toContain('1/3');
+      expect.soft(w.eval('VM.cafeInbox().main.decide[2]')).toMatchObject({
+        args: { t: threadId, mid: 'guard-mid' },
+        ctx: { thread: threadId, id: 'guard-mid', noLoc: false },
+      });
+      action.mockImplementation((name, args) => name === 'inboxDecide' && pending.delete(args.id));
+      await w.eval("A.cafeIbDone({id:'taste',res:'accept'})");
+      await w.__settled();
+      expect.soft(bar()).toContain('entity');
+      expect.soft(bar()).not.toContain('taste');
+      await w.eval("A.cafeIbDone({id:'entity',res:'reject'})");
+      await w.__settled();
+      expect.soft(bar()).toContain('Guard proposal');
+      expect(w.eval('VM.cafeInbox().main.decide')).toHaveLength(1);
+      rendered = false;
+      await w.eval("A.refresh({k:'ib-approvals'})");
+      await w.__settled();
+      expect(bar()).toBeUndefined();
+      expect(w.eval('VM.cafeInbox().main.decide')).toHaveLength(0);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('uses inbox producer coordinates for selected approvals that are outside the current message stream', async () => {
     const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const previous = vi.mocked(port.get).getMockImplementation()!;
@@ -4270,7 +5214,7 @@ describe('unmodified runtime and project chat bindings', () => {
     });
     try {
       action.mockClear();
-      w.eval("CS.ib.apPick={'remote-card':true}; CS.ib.view='approvals'");
+      w.eval("CS.ib.apPick={'approval:remote':true}; CS.ib.view='approvals'");
       expect(w.eval('VM.cafeInbox().ap.pendingItems[0].ctx.canDecide')).toBe(true);
       await w.eval("A.cafeIbBatch({res:'reject'})");
       expect(action).toHaveBeenCalledWith('inboxDecide', { id: 'remote', owner: 'owner', res: 'reject' }, undefined);
@@ -4989,8 +5933,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(host.style.getPropertyValue('--u-anchor')).not.toBe('');
       expect(popup.style.getPropertyValue('--u-w')).toBe('var(--span-5)');
       expect(popup.textContent).toContain('召唤猫猫');
-      expect(popup.textContent).toContain('Codex @codex');
-      expect(popup.textContent).toContain('缅因猫 · GPT');
+      expect(popup.textContent).toContain('缅因猫 · Codex · GPT @codex');
+      expect(popup.textContent).toContain('Codex · GPT');
       expect(popup.textContent).toContain('@全体缅因猫');
       expect(popup.textContent).toContain('3 只缅因猫');
       expect(popup.querySelectorAll('[data-act="cafeTypedPick"]')).toHaveLength(7);
@@ -5621,6 +6565,44 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('rebuilds the layout once for a batch of plugin removals and retains live anchors', async () => {
+    const entries = ['first', 'second', 'third'].map((id) => ({
+      pluginId: 'dev.' + id,
+      displayName: id,
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'local-archive' },
+    }));
+    let installed = entries;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) => {
+        if (path === '/api/plugin-manager/plugins') return { plugins: installed };
+        const match = /^\/api\/plugin-manager\/pdl\/dev\.(\w+)\/index$/.exec(path);
+        if (!match) return original(path, params);
+        const node = { title: match[1], icon: 'code', open: { node: 'fixture.panel' } };
+        return { fragment: { id: match[1], inserts: [{ id: 'tool', anchor: 'panel.tools', at: 'inside', node }] } };
+      };
+    });
+    const present = () => entries.map(({ pluginId }) => w.eval(`!!pdlEntry("plugin:${pluginId}/tool")`));
+    try {
+      expect(present()).toEqual([true, true, true]);
+      const syncs = vi.spyOn(w.eval('globalThis'), 'pdlTreeChanged');
+      installed = entries.slice(1, 2);
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      expect(present()).toEqual([false, true, false]);
+      expect(syncs).toHaveBeenCalledTimes(1);
+      installed = entries;
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      expect(present()).toEqual([true, true, true]);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('inserts a plugin node next to a public leaf of the theme and lists an insert that found no anchor', async () => {
     const plugin = {
       pluginId: 'dev.pdl-insert',
@@ -5636,6 +6618,13 @@ describe('unmodified runtime and project chat bindings', () => {
       id: 'pdl-insert',
       inserts: [
         { id: 'beside-send', anchor: 'bar.send', at: 'before', node: button },
+        ...Array.from({ length: 5 }, (_, i) => ({ id: 'action-' + i, anchor: 'bar.send', at: 'after', node: button })),
+        {
+          id: 'dependent',
+          anchor: 'missing',
+          fallback: { anchor: 'plugin:dev.pdl-insert/beside-send', at: 'before' },
+          node: button,
+        },
         { id: 'nowhere', anchor: 'no.such.leaf', at: 'after', node: button },
       ],
     };
@@ -5654,10 +6643,52 @@ describe('unmodified runtime and project chat bindings', () => {
           "(function () { var e = pdlAnchorFind(pdlTreeIndex(), { anchor: 'bar.send' })[0], i = e.list.indexOf(e.node); return e.list[i - 1].ins; })()",
         ),
       ).toBe('plugin:dev.pdl-insert/beside-send');
+      // Independent actions can reuse the same theme traversal. A later action can still target an inserted node.
+      expect(
+        w.eval(`(() => {
+          const index = pdlTreeIndex;
+          let scans = 0;
+          pdlTreeIndex = (...args) => { if (!args.length) scans++; return index(...args); };
+          try { pdlInsertsApply(); } finally { pdlTreeIndex = index; }
+          return scans;
+        })()`),
+      ).toBeLessThanOrEqual(3);
+      expect(
+        w.eval(`(() => {
+          const e = pdlAnchorFind(pdlTreeIndex(), { anchor: 'bar.send' })[0];
+          return e.list[e.list.indexOf(e.node) - 2].ins;
+        })()`),
+      ).toBe('plugin:dev.pdl-insert/dependent');
       expect(w.eval('JSON.stringify(PDL_INSERT_SKIPS["dev.pdl-insert"])')).toBe(
         JSON.stringify([{ id: 'nowhere', anchor: 'no.such.leaf', reason: 'missing' }]),
       );
       expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('skips unrelated plugin anchor names while preserving literals, registry ids and with conditions', async () => {
+    const { dom, w } = await boot();
+    try {
+      expect(
+        w.eval(`(() => {
+          const tree = pdlTreeIndex({ kids: [
+            { key: 'target', kids: [{ act: 'child' }] }, { id: 'target' }, { act: 'target' },
+            { key: '@value', act: '$action' }
+          ] });
+          tree[0].rid = 'target';
+          const names = pdlEName;
+          let misses = 0;
+          pdlEName = e => { misses++; return names(e); };
+          try { pdlAnchorFind(pdlTreeIndex(), { anchor: 'no.such.leaf' }); } finally { pdlEName = names; }
+          return [
+            pdlAnchorFind(tree, { anchor: 'target' }).length,
+            pdlAnchorFind(tree, { anchor: 'target', with: [{ anchors: ['child'], direction: 'down' }] }).length,
+            pdlAnchorFind(tree, { anchor: '@value' }).length, pdlAnchorFind(tree, { anchor: '$action' }).length,
+            misses
+          ];
+        })()`),
+      ).toEqual([4, 1, 0, 0, 0]);
     } finally {
       dom.window.close();
     }
@@ -5708,21 +6739,22 @@ describe('unmodified runtime and project chat bindings', () => {
       const conversationHash = w.location.hash;
       const sidebar = w.document.querySelector('[data-slot="nav.cafe"]');
       const memoryEntry = sidebar.querySelector('[data-act="open"][data-entry="memory"]');
-      expect(memoryEntry).not.toBeNull();
-      memoryEntry.click();
-      await w.__settled();
-      expect(w.location.hash).toBe(conversationHash);
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
       const pluginEntry = w.document.querySelector(
         '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
       );
       if (state !== 'enabled') {
+        expect(memoryEntry).not.toBeNull();
+        memoryEntry.click();
+        await w.__settled();
+        expect(w.location.hash).toBe(conversationHash);
+        expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
         expect(pluginEntry).toBeNull();
         expect(workbenchLoads).toBe(0);
         expect(w.location.hash).toBe(conversationHash);
         expect(errors).not.toHaveBeenCalled();
         return;
       }
+      expect(memoryEntry).toBeNull();
       expect(workbenchLoads).toBe(1);
       expect(pluginEntry).not.toBeNull();
       pluginEntry.click();
@@ -6732,6 +7764,30 @@ describe('unmodified runtime and project chat bindings', () => {
       next.dom.window.close();
     }
   });
+
+  it('groups a historical default-workspace path with the default sentinel', async () => {
+    const defaultPath = '/project/default-workspace';
+    const first = await boot(undefined, (data, ui) => {
+      ui.group = 'project';
+      data.defaultWorkspace = { name: '默认工作区', path: defaultPath };
+      data.threads[0].projectPath = 'default';
+      data.threads.push({
+        ...data.threads[0],
+        id: 'legacy-default-path',
+        labels: [],
+        projectPath: defaultPath,
+        title: 'Legacy default',
+      });
+    });
+    try {
+      const sections = () => first.w.eval('VM.navThreads().sections') as Array<{ head: { id: string; n: number } }>;
+      expect(sections().map((section) => [section.head.id, section.head.n])).toEqual([['default', 2]]);
+      expect(first.errors).not.toHaveBeenCalled();
+    } finally {
+      first.dom.window.close();
+    }
+  });
+
   it('reads project pins and display names from the real preference snapshot and dispatches their existing writers', async () => {
     const first = '/project/unpinned.owner',
       pinned = '/project/pinned.owner';
@@ -7506,6 +8562,11 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(section.querySelectorAll('#ws-works-toolbar > .btn-icon')).toHaveLength(2);
       expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).not.toBeNull();
       expect(section.textContent).toContain('这条对话还没有作品。');
+      expect(section.textContent).toContain('请让成员保存为作品');
+      for (const kind of ['html', 'text', 'office', 'image', 'audio', 'video']) {
+        const filter = ['image', 'audio', 'video'].includes(kind) ? kind : 'file';
+        expect(w.eval(`workMatch({type:'file',sourceFacts:{content:{kind:'${kind}'}}},'${filter}')`)).toBe(true);
+      }
       expect(section.querySelector('[data-act="worksResetFilters"]')).toBeNull();
 
       w.eval("S.wkQ='no matching works'");
@@ -8763,6 +9824,42 @@ it.each([
   }
 });
 
+it('keeps an empty member name in the editor until a real name is supplied', async () => {
+  const meta = advancedMemberMetadata();
+  const { dom, w, action } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const previous = port.action;
+    port.action = (name, args, element) => (name === 'membersRead' ? meta : previous(name, args, element));
+  });
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const editName = (value: string) => {
+      const name = w.document.querySelector('input[data-k="breed"]');
+      name.value = value;
+      name.dispatchEvent(new w.Event('input', { bubbles: true }));
+      expect(w.eval('VM.member().form.d.breed')).toBe(value);
+    };
+    for (const value of ['', '   ']) {
+      editName(value);
+      await w.eval('FORMS.member()');
+      expect(action).not.toHaveBeenCalledWith('memberSave', expect.anything(), undefined);
+      expect(w.document.getElementById('savebar')?.textContent).toContain(
+        w.eval("tc('settings.notifications.nameRequired')"),
+      );
+    }
+    editName('New name');
+    expect(w.eval('VM.member().form.save.error')).toBeFalsy();
+    await w.eval('FORMS.member()');
+    expect(action).toHaveBeenCalledWith(
+      'memberSave',
+      expect.objectContaining({ value: expect.stringContaining('"name":"New name"') }),
+      undefined,
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('keeps the member save error and uncertain write in the declared save bar and checks before retrying', async () => {
   const meta = advancedMemberMetadata(),
     form = initialState(fixtureData().cats[0]);
@@ -8980,6 +10077,8 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
         if (name === 'membersRead') return meta;
         if (name === 'nativeDetect')
           return { roleSlots: [structuredClone(partner)], detectedRuntimes: [partner.runtime] };
+        if (name === 'nativePrepare')
+          return { ...JSON.parse(args.value).form, acpStartupArgs: savedArgs.join(' '), env: savedEnv };
         if (name === 'nativeCreate') return { id: 'new-dsh' };
         if (name === 'memberRuntimeModels' || name === 'qsRuntimeModels') {
           const quick = name === 'qsRuntimeModels' ? JSON.parse(args.value || '{}') : undefined;
@@ -9062,7 +10161,12 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
     create.click();
     await w.__settled();
     const creation = calls.mock.calls.find(([name]) => name === 'nativeCreate')?.[1];
-    expect(JSON.parse(creation?.value ?? '{}').creationForm).toMatchObject({ clientId: 'acp', acpCommand: command });
+    expect(JSON.parse(creation?.value ?? '{}').form).toMatchObject({
+      clientId: 'acp',
+      acpCommand: command,
+      acpStartupArgs: savedArgs.join(' '),
+      env: savedEnv,
+    });
   } finally {
     dom.window.close();
   }
@@ -9153,6 +10257,17 @@ it.each([
         : Response.json({ readiness: { state: 'ready' }, candidates: adapterReady ? [adapterCandidate] : [native] });
     }
     if (path === '/api/cats/native-runtimes') return Response.json({ runtimes: [native] });
+    // The model catalog never opens the privileged Desktop inspector: plugin-backed clients use
+    // the plugin contract, a legacy native Desktop uses the runtime catalog route.
+    if (path === '/api/agent-providers/models' || path === '/api/cats/runtime-models') {
+      return Response.json({
+        status: 'configured',
+        models: [
+          { value: JSON.stringify([fleetDefault.provider, fleetDefault.model]), label: 'Flash · deepseek-official' },
+          { value: route, label: 'Alternate · other-provider' },
+        ],
+      });
+    }
     if (path === '/api/cats/dsh-setup/inspect') {
       const { runtimeId } = JSON.parse(String(init?.body));
       inspectionTargets.push(runtimeId);
@@ -9223,9 +10338,20 @@ it.each([
     expect(model().value).toBe('Alternate · other-provider');
     model().dispatchEvent(new w.Event('change', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'committing typed input keeps the route').toBe(route);
+    if (adapterReady) {
+      // A committed model opens a new plugin catalog. Wait for its choices before opening the menu.
+      await w.__settled();
+      const catalogs = vi
+        .mocked(apiFetch)
+        .mock.calls.flatMap(([path, init]) =>
+          path === '/api/agent-providers/models' ? [JSON.parse(String(init?.body))] : [],
+        );
+      expect(catalogs).toContainEqual(expect.objectContaining({ ref: adapter, model: route }));
+    }
     model().value = '';
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
     expect.soft(w.eval('VM.member().form.d.model'), 'typing can clear the previous choice').toBe('');
+    await w.__settled();
     (w.document.querySelector('[data-act="comboOpen"][data-for="f-model"]') as HTMLElement).click();
     const item = (Array.from(w.document.querySelectorAll('[data-act="comboPick"]')) as HTMLElement[]).find(
       (item) => item.dataset.v === route,
@@ -9470,7 +10596,9 @@ it('renders names, model defaults and runtime details in the first-show receipt'
     content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { cats: [
       { name: '<Architect & Co>', model: 'gpt-5.4', effort: 'high', speed: 'Fast' },
       { name: 'Reviewer', effort: 'medium' },
-    ] })`);
+    ], relay: [{ id: 'codex', name: '<Architect & Co>' }, { id: 'opus', name: 'Reviewer' }],
+      workspacePath: 'G:/isolated', workspaceConnected: true,
+    })`);
     const receipt = content.content.querySelector('[data-note="quick-start-team"]');
     expect(Array.from(receipt?.querySelectorAll('.vw-strong') ?? [], (name) => name.textContent)).toEqual([
       '<Architect & Co>',
@@ -9478,6 +10606,17 @@ it('renders names, model defaults and runtime details in the first-show receipt'
     ]);
     expect(receipt?.textContent).toContain('<Architect & Co> · gpt-5.4 · high · Fast');
     expect(receipt?.textContent).toContain(`Reviewer · ${w.eval("tc('memberForm.runtime.follow')")} · medium`);
+    const relay = content.content.querySelector('[data-note="quick-start-relay"]');
+    expect(relay?.querySelectorAll('.avatar')).toHaveLength(2);
+    expect(
+      Array.from(
+        relay?.querySelectorAll('[data-note="quick-start-relay-member"] .lr-text') ?? [],
+        (name) => name.textContent,
+      ),
+    ).toEqual(['<Architect & Co>', 'Reviewer']);
+    const workspace = content.content.querySelector('[data-note="quick-start-workspace"]');
+    expect(workspace?.textContent).toContain('G:/isolated');
+    expect(workspace?.querySelector('[data-act="qsBrowseWorkspace"]')).toBeTruthy();
   } finally {
     dom.window.close();
   }
@@ -9489,6 +10628,9 @@ it('uses the first-show launch readiness boolean to enable or disable its button
     const content = w.document.createElement('template') as HTMLTemplateElement;
     for (const startDisabled of [false, true]) {
       content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { startDisabled: ${startDisabled} })`);
+      const heading = content.content.querySelector('h1[data-title]');
+      expect(heading?.getAttribute('aria-label')).toBe('一起做出第一个 HTML 作品');
+      expect(heading?.querySelector('.help-q')?.getAttribute('aria-label')).toBeTruthy();
       const launch = content.content.querySelector<HTMLButtonElement>('[data-act="qsStartCollab"]');
       expect(launch?.disabled).toBe(startDisabled);
     }
@@ -9497,7 +10639,40 @@ it('uses the first-show launch readiness boolean to enable or disable its button
   }
 });
 
-it('keeps first-run local defaults as hints and submits custom models and account switches', async () => {
+it('opens the first-show HTML when it appears between assistant messages', async () => {
+  const { dom, w } = await boot();
+  try {
+    await w.eval(`
+      S.thread = 'first-show';
+      S.quickStartShowcase = {
+        threadId: S.thread, launched: true, project: 'G:/isolated',
+        output: 'clowder-first-show-deadbeef.html', previewUntil: Date.now() + 10_000,
+      };
+      window.__previewTest = { sourceChecks: 0, output: undefined };
+      chatAction = async (name, {path}) => {
+        if (name === 'qsFileSource' && ++window.__previewTest.sourceChecks === 2) return { worktreeId: 'local', path };
+        return false;
+      };
+      A.wsFile = async ({p, w, renderHtml}) => {
+        window.__previewTest.output = { path: p, worktreeId: w, renderHtml };
+        return true;
+      };
+      syncQuickStartPreview();
+    `);
+    expect(w.eval('window.__previewTest.output')).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 4200));
+    expect(w.eval('window.__previewTest.sourceChecks')).toBe(2);
+    expect(w.eval('window.__previewTest.output')).toEqual({
+      path: 'clowder-first-show-deadbeef.html',
+      worktreeId: 'local',
+      renderHtml: true,
+    });
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('renders an inherited model as an active value and persists carrier, account and model selections', async () => {
   const runtime = { id: 'cli', label: 'Local CLI', installed: true, selectable: true };
   const slot = {
     id: 'architect',
@@ -9528,6 +10703,7 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
           customModel: request.model === undefined ? previous.customModel : request.customModel,
           form: {
             ...previous.form,
+            carrier: request.carrier ?? previous.form.carrier,
             defaultModel,
             accountRef: request.accountRef ?? previous.form.accountRef,
           },
@@ -9537,10 +10713,12 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
             { value: '', label: 'Default' },
             { value: 'listed-model', label: 'Listed model' },
           ],
-          effortOptions: [
-            { value: '', label: 'Default' },
-            { value: 'high', label: 'High' },
-          ],
+          effortOptions: request.customModel
+            ? null
+            : [
+                { value: '', label: 'Default' },
+                { value: 'high', label: 'High' },
+              ],
           accountOptions: onlyAccount
             ? [{ value: 'saved', label: 'Saved' }]
             : [
@@ -9550,6 +10728,10 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
               ],
           defaultModelLabel: 'detected-model',
           defaultEffortLabel: 'medium',
+          carrierOptions: [
+            { value: 'cli', label: 'CLI' },
+            { value: 'sdk', label: 'SDK' },
+          ],
         },
       };
     };
@@ -9559,19 +10741,41 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     await w.__settled();
     w.eval('A.open({ref:"members.detect"})');
     await w.__settled();
-    const model = () => w.document.getElementById('native-architect-model') as HTMLInputElement;
+    const model = () => w.document.getElementById('native-architect-model') as HTMLTextAreaElement;
     const effort = w.document.getElementById('native-architect-effort') as HTMLSelectElement;
     const account = () => w.document.getElementById('native-architect-account') as HTMLSelectElement;
     const role = w.document.querySelector('[data-note="native-role"]');
-    expect(model().tagName).toBe('INPUT');
-    expect(model().value).toBe('');
-    expect(model().placeholder).toBe('跟随本机默认');
+    expect(model().matches('.combo > textarea[data-grow]')).toBe(true);
+    expect(model().value).toBe('detected-model（跟随本机）');
+    expect(model().dataset.cur).toBe('');
+    model().click();
+    expect(w.eval('S.menu.sel')).toBe('native-architect-model');
+    w.eval('S.menu = null; render(true)');
     expect(effort.value).toBe('');
-    expect(effort.selectedOptions[0].textContent).toBe('跟随本机默认');
+    expect(w.document.querySelector('button[data-for="native-architect-effort"]').disabled).toBe(false);
+    expect(effort.selectedOptions[0].textContent).toBe('medium（跟随本机）');
     expect(account().value).toBe('saved');
+    expect(account().disabled).toBe(false);
     expect(role?.textContent).toContain('本机默认模型 detected-model');
     expect(role?.textContent).toContain('本机默认思考强度 medium');
     expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
+    const carrier = () => w.document.querySelector('button[data-for="native-architect-carrier"]');
+    expect(role?.textContent).not.toContain('当前接入载体');
+    expect(carrier().getAttribute('aria-label')).toBe('接入载体 · Local CLI');
+    for (const expanded of [true, false, true]) {
+      carrier().click();
+      expect(carrier().getAttribute('aria-expanded')).toBe(String(expanded));
+      expect(w.document.querySelectorAll('#menu').length).toBe(Number(expanded));
+    }
+    const sdk = w.document.querySelector('#menu button[data-v="sdk"]');
+    sdk.focus();
+    sdk.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    expect(w.document.activeElement).toBe(carrier());
+    carrier().click();
+    w.document.querySelector('#menu button[data-v="sdk"]').click();
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ carrier: 'sdk' });
+    expect(carrier().getAttribute('aria-expanded')).toBe('false');
     w.eval('A.selPick({for:"native-architect-account",v:"work"})');
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ accountRef: 'work' });
@@ -9581,13 +10785,22 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     expect(preferences.at(-1)).toMatchObject({ model: 'listed-model' });
     expect(preferences.at(-1)).not.toHaveProperty('customModel');
 
-    model().value = '  my/custom-model  ';
+    model().value = '  my/custom-\nmodel  ';
     model().dispatchEvent(new w.Event('input', { bubbles: true }));
     w.eval('render(true)');
     expect(model().value).toBe('  my/custom-model  ');
     model().dispatchEvent(new w.Event('change', { bubbles: true }));
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ model: 'my/custom-model', customModel: true });
+    for (const choices of [null, [], [{ value: '', label: 'Default' }]]) {
+      w.eval('S.nativeSetup.rows[0].capabilities.effortOptions = ' + JSON.stringify(choices) + '; render(true)');
+      expect(w.document.querySelector('button[data-for="native-architect-effort"]')).toBeNull();
+      expect(w.document.querySelector('[data-note="native-role-grid"]').textContent).toContain('medium（跟随本机）');
+      expect(w.document.querySelector('[data-note="native-role"]').textContent).toContain(
+        '当前模型未提供可选的思考强度',
+      );
+      expect(model().disabled).toBe(false);
+    }
 
     w.eval('A.selPick({for:"native-architect-account",v:"saved"})');
     await w.__settled();
@@ -9600,12 +10813,63 @@ it('keeps first-run local defaults as hints and submits custom models and accoun
     expect(model().value).toBe('my/custom-model');
     expect(account().value).toBe('saved');
     expect(w.document.querySelector('button[data-for="native-architect-account"]').disabled).toBe(true);
+    expect(account().disabled).toBe(true);
+    expect(w.eval('val("native-architect-account")')).toBe('saved');
 
     w.eval('A.comboPick({for:"native-architect-model",v:""})');
     await w.__settled();
     expect(preferences.at(-1)).toMatchObject({ model: '' });
     expect(preferences.at(-1)).not.toHaveProperty('customModel');
-    expect(model().value).toBe('');
+    expect(model().value).toBe('detected-model（跟随本机）');
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('shows the saved breed, client, resolved model and effort in the recipient picker', async () => {
+  const ref = 'plugin:test.agent/local';
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        name: '缅因猫',
+        nickname: '砚砚',
+        displayName: '砚砚',
+        breedDisplayName: '砚砚',
+        clientId: 'native',
+        carrier: 'app_server',
+        agentProvider: ref,
+        configurationSource: 'native_tool',
+        defaultModel: '',
+        cli: { effort: 'xhigh' },
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const act = port.action,
+        read = port.get;
+      port.get = (path, params) =>
+        path === '/api/agent-providers'
+          ? Promise.resolve({ libraries: [{ clients: [{ name: 'Local Agent', ref }] }] })
+          : read(path, params);
+      port.action = (name, args, element) =>
+        name === 'memberRuntimeModels'
+          ? Promise.resolve({
+              status: 'live',
+              models: [{ value: 'native-model', label: 'Native model' }],
+              defaultModel: 'native-model',
+              defaultModelLabel: 'Native model',
+            })
+          : act(name, args, element);
+    },
+  );
+  try {
+    w.eval('CS.pop={kind:"target"}; render(true)');
+    await w.__settled();
+    expect(w.document.querySelector('[data-pop="chat.pop"]').textContent).toContain(
+      '缅因猫 · 砚砚 · Local Agent / app_server · Native model · xhigh',
+    );
   } finally {
     dom.window.close();
   }
@@ -9620,11 +10884,17 @@ it('creates only pending selected native partners and retains adjusted preferenc
     creationRequestKey: 'request-' + id,
     roleLabel: 'Architect',
     supplemental: false,
-    form: { ...initialState(), displayName: id, mentionPatterns: '@' + id },
+    form: {
+      ...initialState(),
+      displayName: id,
+      mentionPatterns: '@' + id,
+      carrier: id === 'first' ? 'app_server' : 'cli',
+    },
     runtime: { id, installed: true, selectable: true, acpMaxDefault: 20, label: id, readiness: { status: 'unknown' } },
   }));
   let reject = true;
   const creates: Record<string, string>[] = [];
+  const preparations: string[] = [];
   const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
     const previous = port.action;
     port.action = (name, args, element) => {
@@ -9650,6 +10920,11 @@ it('creates only pending selected native partners and retains adjusted preferenc
         if (partner.id === 'second' && reject) return Promise.reject(new Error('native owner rejected'));
         return { id: partner.id };
       }
+      if (name === 'nativePrepare') {
+        const { id, form } = JSON.parse(args.value);
+        preparations.push(id);
+        return form;
+      }
       return previous(name, args, element);
     };
   });
@@ -9659,25 +10934,33 @@ it('creates only pending selected native partners and retains adjusted preferenc
     w.eval('A.open({ref:"members.detect"})');
     await w.__settled();
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").runtime.readiness.status')).toBe('unknown');
+    const carriers = w.document.querySelectorAll('[data-note="native-role-extras"]');
+    expect(carriers[0].textContent).toContain('当前接入载体 · app_server');
+    expect(carriers[1].textContent).toContain('当前接入载体 · cli');
+    expect(w.document.querySelector('button[data-for="native-second-carrier"]')).toBeNull();
     w.eval("A.nativeAdjust({id:'second'})");
     const model = w.document.getElementById('native-second-model');
     model.value = 'chosen-model';
     model.dispatchEvent(new w.Event('change', { bubbles: true }));
     await w.__settled();
     const effort = w.document.getElementById('native-second-effort');
+    expect(Array.from(effort.options, (option: HTMLOptionElement) => option.value)).toEqual(['', 'high']);
     effort.value = 'high';
     effort.dispatchEvent(new w.Event('change', { bubbles: true }));
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").form.defaultModel')).toBe('chosen-model');
     await w.eval('A.nativeCreate()');
     expect(w.document.body.textContent).toContain('native owner rejected');
     expect(w.eval('VM.nativeSetup().failedPartner')).toEqual({ name: 'second', client: 'second' });
-    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second']);
+    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'third']);
+    expect(w.eval('VM.nativeSetup().items.map(row => row.existingId)')).toEqual(['first', undefined, 'third']);
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(false);
     reject = false;
     await w.eval('A.nativeCreate()');
-    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'second', 'third']);
-    expect(creates[2]).toEqual(creates[1]);
-    expect(JSON.parse(creates[2].value).form.defaultModel).toBe('chosen-model');
-    expect(JSON.parse(creates[2].value).form.cliEffort).toBe('high');
+    expect(creates.map((args) => JSON.parse(args.value).id)).toEqual(['first', 'second', 'third', 'second']);
+    expect(preparations).toEqual(['first', 'second', 'third']);
+    expect(creates[3]).toEqual(creates[1]);
+    expect(JSON.parse(creates[3].value).form.defaultModel).toBe('chosen-model');
+    expect(JSON.parse(creates[3].value).form.cliEffort).toBe('high');
     expect(w.eval('S.popOn.nativeSetup')).toBe(false);
   } finally {
     dom.window.close();
@@ -10477,6 +11760,7 @@ it('reads inbox confirmations and uses native mention revision coordinates for r
       if (path === '/api/concierge/work/decisions')
         return {
           status: 'available',
+          identity: { ownerUserId: 'owner' },
           observedAt: 1793664000000,
           page: { offset: 0, limit: 20, hasMore: false },
           items:
@@ -10736,7 +12020,7 @@ describe('Agent Access detection readiness', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true, setupTarget: 'plugin' }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
@@ -10768,6 +12052,8 @@ describe('Agent Access detection readiness', () => {
         second,
       ]);
       expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, false, true]);
+      const summary = w.document.querySelector('[data-note="native-probe"] .toolbar .val');
+      expect(summary?.textContent).toContain('3');
       expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(1);
 
       enabled = false;
@@ -10993,6 +12279,91 @@ describe('Agent Access detection readiness', () => {
     }
   });
 
+  it('keeps missing commands and failed probes separate from configuration actions', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      roleSlots: [],
+      detectedRuntimes: [
+        {
+          id: 'plugin:example.client/main',
+          label: 'Local Agent',
+          installed: false,
+          selectable: false,
+          setupTarget: 'inline',
+          setupHint: 'sample-cli',
+          readiness: { status: 'not_installed', loginCommand: 'stale login' },
+        },
+        {
+          id: 'plugin:example.unknown/probe',
+          label: 'Unknown',
+          installed: false,
+          selectable: false,
+          setupHint: 'other-cli --version',
+          setupTarget: 'inline',
+          readiness: { status: 'unknown' },
+        },
+      ],
+      partialFailures: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const probe = w.document.querySelector('[data-note="native-probe"]');
+      const clients = probe?.querySelectorAll('ul[data-note="native-probe-status"] > li[data-note="native-client"]');
+      expect(clients).toHaveLength(2);
+      expect(clients?.[0]?.textContent).toContain('Local Agent');
+      expect(clients?.[1]?.textContent).toContain('Unknown');
+      expect(probe?.textContent).toContain('sample-cli');
+      expect(probe?.textContent).toContain('PATH');
+      expect(probe?.textContent).toContain('探测失败');
+      const failure = probe?.querySelectorAll('[data-note="native-client"]')[1];
+      expect(failure?.textContent).toContain('other-cli --version');
+      expect(failure?.textContent).toContain('PATH');
+      expect(probe?.textContent).not.toContain('复制登录命令');
+      expect(probe?.textContent).not.toContain('选择模型');
+      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.document.querySelector('[data-act="nativeCopyLogin"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('respects a custom provider account setup target before team creation', async () => {
+    const { dom, w } = await detectBoot(() => ({
+      readiness: { state: 'ready' },
+      roleSlots: [],
+      detectedRuntimes: [
+        {
+          id: 'plugin:example.client/custom',
+          label: 'Custom provider',
+          installed: true,
+          selectable: false,
+          setupTarget: 'accounts',
+          setupHint: 'Choose an independent account',
+          readiness: { status: 'login_required' },
+        },
+      ],
+      partialFailures: [],
+    }));
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const probe = w.document.querySelector('[data-note="native-probe"]');
+      expect(probe?.textContent).toContain('Choose an independent account');
+      const action = probe?.querySelector('[data-act="nativeReadinessAction"]');
+      expect(action?.textContent).toContain('打开账户设置');
+      action?.click();
+      await w.__settled();
+      expect(w.eval('S.route')).toBe('accounts');
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('shows sign-in-required and failed candidates instead of a single unavailable state', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'ready' },
@@ -11009,6 +12380,7 @@ describe('Agent Access detection readiness', () => {
         {
           id: 'needs-settings',
           label: 'Needs settings',
+          setupTarget: 'plugin',
           installed: true,
           selectable: false,
           readiness: { status: 'login_required' },
@@ -12379,7 +13751,7 @@ describe('member detect entry', () => {
           readiness: { state: 'ready' },
           candidates: [
             desktop,
-            ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
+            ...(enabled ? [{ ...splitCandidate(kimi, 'Kimi Code'), requiresSetup: true, setupTarget: 'plugin' }] : []),
             { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
@@ -12912,6 +14284,20 @@ describe('declared plugin ACP runtime picker', () => {
       await w.__settled();
       expect(w.eval('VM.memberNew().form.fromPlugin')).toBe('plugin:acme/agent');
       const handleInput = w.document.querySelector('#mc-aliases-in') as HTMLInputElement;
+      (
+        w.document.querySelector('[data-act="fieldAddToggle"][data-field="mc-aliases-in"]') as HTMLButtonElement
+      ).click();
+      handleInput.value = 'first-alias';
+      handleInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+      w.eval('render(true)');
+      await w.__settled();
+      expect(handleInput.value).toBe('first-alias');
+      expect(w.document.activeElement).toBe(handleInput);
+      const enter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      handleInput.dispatchEvent(enter);
+      await w.__settled();
+      expect(enter.defaultPrevented).toBe(true);
+      expect(w.eval('VM.memberNew().form.d.aliases')).toContain('@first-alias');
       handleInput.value = 'declared-agent';
       const addHandle = w.document.querySelector('[data-for="mc-aliases"] [data-act="fieldGo"]') as HTMLButtonElement;
       addHandle.click();
@@ -13112,11 +14498,54 @@ it.each([
     dom.window.close();
   }
 }, 60_000);
+it('selects the built-in DSH package on first boot and keeps sidebar home entry stable across plugin entry loads', async () => {
+  const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = (url, params) => {
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: null });
+      return get(url, params);
+    };
+  });
+  try {
+    expect(w.eval('PDL_THEME.id')).toBe('dsh-system');
+    expect(w.eval('pdlThemes().active')).toBe('pkg:dsh-system');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
+    const nav = w.document.querySelector('aside.nav');
+    const scroll = w.document.getElementById('cafe-nav-scroll');
+    const homeBtn = scroll?.querySelector('.dsh-shortcuts [data-entry="home"]');
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(homeBtn).not.toBeNull();
+    expect(scroll?.textContent).not.toContain('这个标签下没有对话。');
+
+    // Simulate plugin entry loading banner toggling via renderLocal / render without shifting #cafe-nav-scroll or dropping data-c/data-layer.
+    const initialLayer = nav?.getAttribute('data-layer');
+    w.eval(
+      "window.__testEntryLoad = 'loading'; VM.pluginEntriesLoad = function () { return window.__testEntryLoad; }; render(true);",
+    );
+    await w.__settled();
+    const statusEl = nav?.querySelector('.nav-plugin-status');
+    expect(statusEl).not.toBeNull();
+    expect(scroll).not.toBeNull();
+    expect((scroll!.compareDocumentPosition(statusEl!) & w.Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(nav?.getAttribute('data-layer')).toBe(initialLayer);
+    expect(w.document.querySelector('#cafe-nav-scroll [data-entry="home"]')).toBe(homeBtn);
+
+    w.eval("window.__testEntryLoad = ''; render(true);");
+    await w.__settled();
+    expect(nav?.querySelector('.nav-plugin-status')).toBeNull();
+    expect(nav?.getAttribute('data-c')).toBe('nav');
+    expect(nav?.getAttribute('data-layer')).toBe(initialLayer);
+    expect(w.document.querySelector('#cafe-nav-scroll [data-entry="home"]')).toBe(homeBtn);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
 it.each([
-  null,
   { active: 'sys:1', customs: [] },
   { active: 'pkg:v2', customs: [] },
-])('opens the bundled release for a new or retired-default choice %j', async (themes) => {
+])('opens the bundled release for an explicit base or retired-default choice %j', async (themes) => {
   const saved = {
     ...themes,
     customs: [{ id: 'owner-copy', name: 'Owner copy', full: {}, base: { v: 4, views: {}, slots: {} } }],
@@ -13124,7 +14553,7 @@ it.each([
   const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
     const get = port.get;
     port.get = (url, params) => {
-      if (url === '/api/config/console-themes') return Promise.resolve({ themes: themes ? saved : null });
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: saved });
       if (url === '/api/console-themes/packages/v2')
         return Promise.reject(Object.assign(new Error('Theme package not found'), { status: 404 }));
       return get(url, params);
@@ -13135,7 +14564,7 @@ it.each([
     expect(w.eval('PDL_THEME.version')).toBe('release-0.0.1');
     expect(w.eval('pdlThemes().active')).toBe('sys:1');
     expect(w.document.getElementById('chat-input')).not.toBeNull();
-    if (themes) expect(w.eval('pdlThemes().customs[0].id')).toBe('owner-copy');
+    expect(w.eval('pdlThemes().customs[0].id')).toBe('owner-copy');
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
@@ -13339,4 +14768,601 @@ it('pushes semantic host theme tokens to plugin frames across palette and dark-m
   } finally {
     dom.window.close();
   }
+});
+
+describe('first-run detection and local session import feedback', () => {
+  it('renders the detection busy state synchronously before the request settles', async () => {
+    let detections = 0;
+    let release: ((value: unknown) => void) | undefined;
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          if (detections === 1) {
+            return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' }, partialFailures: [] };
+          }
+          return new Promise((resolve) => {
+            release = resolve;
+          });
+        }
+        if (name === 'qsRuntimeModels') {
+          const { slot, runtime } = JSON.parse(args.value);
+          return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      const idle = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(idle.disabled).toBe(false);
+      idle.click();
+      const busy = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(busy.disabled).toBe(true);
+      expect(busy.getAttribute('aria-busy')).toBe('true');
+      expect(busy.textContent).toContain('检测中…');
+      expect(w.document.body.textContent).toContain('正在检测本地客户端…');
+      release?.({ roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' }, partialFailures: [] });
+      await w.__settled();
+      const settled = w.document.querySelector('[data-act="nativeDetect"]') as HTMLButtonElement;
+      expect(settled.disabled).toBe(false);
+      expect(settled.textContent).toContain('重新检测');
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('retries an empty detection even when readiness still says ready', async () => {
+    let detections = 0;
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          return {
+            roleSlots: [],
+            detectedRuntimes: [],
+            readiness: { state: 'ready' },
+            partialFailures: [{ id: 'candidate-' + detections }],
+          };
+        }
+        if (name === 'qsRuntimeModels') {
+          const { slot, runtime } = JSON.parse(args.value);
+          return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.detecting')).toBe(false);
+      expect(w.eval('S.popOn.nativeSetup')).toBe(true);
+      expect(w.eval('S.nativeSetup.readiness')).toEqual({ state: 'ready' });
+      expect(w.eval('S.nativeSetup.partialFailures')).toEqual([{ id: 'candidate-1' }]);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(true);
+      expect(w.document.body.textContent).toContain('正在自动恢复检测');
+      await new Promise((resolve) => setTimeout(resolve, 1700));
+      await w.__settled();
+      expect(detections).toBe(2);
+      expect(w.eval('S.nativeSetup.retryCount')).toBe(1);
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('keeps ready rows and stops retrying when partial probe timeouts leave usable clients', async () => {
+    let detections = 0;
+    const runtimes = Array.from({ length: 7 }, (_, index) => ({
+      id: `ready-${index}`,
+      label: `Ready ${index}`,
+      clientId: 'openai',
+      installed: true,
+      selectable: true,
+      models: [],
+      readiness: { status: 'configured', checkedAt: 1 },
+    }));
+    const slot = {
+      id: 'architect',
+      roleLabel: 'Architect',
+      supplemental: false,
+      selected: true,
+      selectable: true,
+      runtime: runtimes[0],
+      form: { ...initialState(), displayName: 'Architect', mentionPatterns: '@architect' },
+    };
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const action = port.action;
+      port.action = (name, args, element) => {
+        if (name === 'membersRead') return advancedMemberMetadata();
+        if (name === 'nativeDetect') {
+          detections += 1;
+          return {
+            roleSlots: [structuredClone(slot)],
+            detectedRuntimes: runtimes,
+            readiness: { state: 'ready' },
+            partialFailures: [
+              { id: 'slow-0', reason: 'timeout' },
+              { id: 'slow-1', reason: 'timeout' },
+              { id: 'slow-2', reason: 'timeout' },
+            ],
+          };
+        }
+        if (name === 'qsRuntimeModels') {
+          const { slot: requested, runtime: requestedRuntime } = JSON.parse(args.value);
+          return {
+            slot: { ...requested, runtime: requestedRuntime },
+            capabilities: { modelOptions: [], effortOptions: null },
+          };
+        }
+        return action(name, args, element);
+      };
+    });
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.readiness')).toEqual({ state: 'ready' });
+      expect(w.eval('S.nativeSetup.detectedRuntimes.length')).toBe(7);
+      expect(w.eval('S.nativeSetup.partialFailures.length')).toBe(3);
+      expect(w.eval('S.nativeSetup.partialFailures.every((failure) => failure.reason === "timeout")')).toBe(true);
+      expect(w.eval('S.nativeSetup.rows.length')).toBeGreaterThan(0);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(false);
+      expect(w.eval('VM.nativeSetup().readyRuntimes.length')).toBe(7);
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.retryCount')).toBe(0);
+      expect(w.eval('VM.nativeSetup().createDisabled')).toBe(false);
+      expect(w.document.querySelector('[data-act="nativeCreate"]')).not.toBeNull();
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('locks creation and retries a starting scan with selectable runtimes and partial failures until ready', async () => {
+    let detections = 0;
+    const runtime = {
+      id: 'ready-0',
+      label: 'Ready 0',
+      clientId: 'openai',
+      installed: true,
+      selectable: true,
+      models: [],
+      readiness: { status: 'configured', checkedAt: 1 },
+    };
+    const slot = {
+      id: 'architect',
+      roleLabel: 'Architect',
+      supplemental: false,
+      selected: true,
+      selectable: true,
+      runtime,
+      form: { ...initialState(), displayName: 'Architect', mentionPatterns: '@architect' },
+    };
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const action = port.action;
+        port.action = (name, args, element) => {
+          if (name === 'membersRead') return advancedMemberMetadata();
+          if (name === 'nativeDetect') {
+            detections += 1;
+            return detections === 1
+              ? {
+                  roleSlots: [structuredClone(slot)],
+                  detectedRuntimes: [runtime],
+                  readiness: { state: 'starting', action: 'retry' },
+                  partialFailures: [{ id: 'slow-0', reason: 'timeout' }],
+                }
+              : {
+                  roleSlots: [structuredClone(slot)],
+                  detectedRuntimes: [runtime],
+                  readiness: { state: 'ready' },
+                  partialFailures: [],
+                };
+          }
+          if (name === 'qsRuntimeModels') {
+            const { slot: requested, runtime: requestedRuntime } = JSON.parse(args.value);
+            return {
+              slot: { ...requested, runtime: requestedRuntime },
+              capabilities: { modelOptions: [], effortOptions: null },
+            };
+          }
+          return action(name, args, element);
+        };
+      },
+    );
+    try {
+      w.eval('go("members")');
+      await w.__settled();
+      w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(detections).toBe(1);
+      expect(w.eval('S.nativeSetup.readiness')).toEqual({ state: 'starting', action: 'retry' });
+      expect(w.eval('S.nativeSetup.detectedRuntimes.some((item) => item.selectable)')).toBe(true);
+      expect(w.eval('S.nativeSetup.partialFailures')).toEqual([{ id: 'slow-0', reason: 'timeout' }]);
+      expect(w.eval('S.nativeSetup.rows.length')).toBe(0);
+      expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 1700));
+      await w.__settled();
+      expect(detections).toBe(2);
+      expect(w.eval('S.nativeSetup.readiness')).toEqual({ state: 'ready' });
+      expect(w.eval('S.nativeSetup.partialFailures')).toEqual([]);
+      expect(w.eval('S.nativeSetup.rows.map((row) => row.slot.runtime.id)')).toEqual(['ready-0']);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(false);
+      expect(w.eval('VM.nativeSetup().createDisabled')).toBe(false);
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('refreshes a partially ready first-run roster before offering team creation', async () => {
+    let detections = 0;
+    const desktop = {
+      id: 'desktop',
+      label: 'DSH Desktop',
+      clientId: 'acp',
+      installed: true,
+      selectable: true,
+      models: [],
+    };
+    const runtime = { ...desktop, id: 'native-client', label: 'Native client', clientId: 'openai' };
+    const slot = {
+      id: 'architect',
+      roleLabel: 'Architect',
+      supplemental: false,
+      selected: true,
+      selectable: true,
+      runtime: desktop,
+      form: { ...initialState(), displayName: 'Architect', mentionPatterns: '@architect' },
+    };
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const action = port.action;
+        port.action = (name, args, element) => {
+          if (name === 'membersRead') return advancedMemberMetadata();
+          if (name === 'nativeDetect') {
+            detections += 1;
+            return detections === 1
+              ? { roleSlots: [slot], detectedRuntimes: [desktop], readiness: { state: 'starting', action: 'retry' } }
+              : {
+                  roleSlots: [
+                    { ...slot, runtime },
+                    { ...slot, id: 'reviewer', runtime: desktop },
+                  ],
+                  detectedRuntimes: [desktop, runtime],
+                  readiness: { state: 'ready' },
+                };
+          }
+          return action(name, args, element);
+        };
+      },
+    );
+    try {
+      if (!w.eval('S.popOn.nativeSetup')) w.eval('A.open({ref:"members.detect"})');
+      await w.__settled();
+      expect(w.eval('S.nativeSetup.firstRun')).toBe(true);
+      expect(w.eval('S.nativeSetup.rows.length')).toBe(0);
+      expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 1700));
+      await w.__settled();
+      expect(detections).toBe(2);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map((row) => row.id)')).toContain('native-client');
+      expect(w.eval('S.nativeSetup.rows.map((row) => row.slot.runtime.id)')).toEqual(['native-client', 'desktop']);
+      expect(w.eval('VM.nativeSetup().retrying')).toBe(false);
+    } finally {
+      w.eval('S.popOn.nativeSetup=false');
+      dom.window.close();
+    }
+  });
+
+  it('shows a usable empty state instead of a blank tool select when there are no members', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: [] };
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      await w.__settled();
+      expect(w.document.getElementById('im-tool')).toBeNull();
+      expect(w.document.body.textContent).toContain('暂无可用成员');
+      expect(w.document.body.textContent).toContain('去组建猫猫小队');
+      expect(w.document.body.textContent).toContain('加一只猫');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('accepts asynchronous import defaults on Escape but still protects a typed name', async () => {
+    const { dom, w, ui } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [] };
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      const pressEscape = () =>
+        w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await w.eval('A.importOpen()');
+      expect(w.document.getElementById('im-tool')).not.toBeNull();
+      pressEscape();
+      expect(ui.modal).toBeNull();
+      const loading = w.eval('A.importOpen()');
+      const title = w.document.getElementById('im-title') as HTMLInputElement;
+      title.value = 'Keep this name';
+      title.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await loading;
+      pressEscape();
+      expect(ui.modal).not.toBeNull();
+      expect(w.document.querySelector('[data-pop="confirm"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the session-id verifier available when a member has zero recent sessions', async () => {
+    const verified: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [] };
+          if (path === '/api/local-sessions/codex/abc') {
+            verified.push('abc');
+            return {
+              session: {
+                sessionId: 'abc',
+                firstPrompt: 'Verified by id',
+                projectPath: '/project',
+                lastActivityAt: 1793664000000,
+              },
+            };
+          }
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      await w.__settled();
+      const tool = w.document.getElementById('im-tool') as HTMLSelectElement | null;
+      expect(tool).not.toBeNull();
+      expect(tool?.options).toHaveLength(1);
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement | null;
+      expect(filter).not.toBeNull();
+      expect(w.document.body.textContent).toContain('没有找到最近的会话');
+      const verify = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement | null;
+      expect(verify).not.toBeNull();
+      expect(verify?.disabled).toBe(true);
+
+      filter!.value = 'abc';
+      filter!.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('最近会话里没有匹配的，可以按 ID 核对');
+      const enabled = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement;
+      expect(enabled.disabled).toBe(false);
+      enabled.click();
+      await w.__settled();
+      expect(verified).toEqual(['abc']);
+      expect(w.document.body.textContent).toContain('Verified by id');
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('shows native import requirements on recent and verified sessions without creating a thread', async () => {
+    const issue = '请改选使用托管 API Key 且已关闭 MCP 的成员';
+    const imported: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        const cat = { ...data.cats[0], clientId: 'anthropic', carrier: 'cli' } as const;
+        data.cats = [cat, { ...cat, id: 'other', displayName: 'Other' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const { get, action } = port;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex', 'other'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [{ sessionId: 'recent' }], importIssue: issue };
+          if (path === '/api/local-sessions/codex/check')
+            return { session: { sessionId: 'check', importIssue: issue } };
+          if (path === '/api/local-sessions/other') return { sessions: [{ sessionId: 'allowed' }] };
+          return get(path, params);
+        };
+        port.action = (name, args, el) => {
+          if (name === 'sessionImport') return imported.push(args.value);
+          return action(name, args, el);
+        };
+      },
+    );
+    try {
+      await w.eval('A.importOpen()');
+      expect(w.document.body.textContent).toContain(issue);
+      w.eval("CS.modal.sel='recent'");
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      await w.eval("A.cafeImVerify({v:'check'})");
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported).toEqual([]);
+      await w.eval("CHANGES.cafeSel({target:{id:'im-cat',value:'other'}})");
+      w.eval("CS.modal.sel='allowed'");
+      expect(w.document.body.textContent).not.toContain(issue);
+      expect(w.eval('VM.chatModal().submission.disabled')).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('imports only the latest verified session for the selected member after an unavailable project', async () => {
+    const denied = Promise.withResolvers<unknown>();
+    const previousId = Promise.withResolvers<unknown>();
+    const previousMember = Promise.withResolvers<unknown>();
+    const imported: string[] = [];
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        const cat = { ...data.cats[0], clientId: 'openai', carrier: 'cli' } as const;
+        data.cats = [cat, { ...cat, id: 'other', displayName: 'Other' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const { get, action } = port;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex', 'other'] };
+          if (path === '/api/local-sessions/codex') return { sessions: [{ sessionId: 'recent' }] };
+          if (path === '/api/local-sessions/other') return { sessions: [] };
+          if (path === '/api/local-sessions/codex/denied') return denied.promise;
+          if (path === '/api/local-sessions/codex/slow') return previousId.promise;
+          if (path === '/api/local-sessions/codex/switch') return previousMember.promise;
+          if (path === '/api/local-sessions/other/new') return { session: { sessionId: 'new', projectPath: '/work' } };
+          return get(path, params);
+        };
+        port.action = (name, args, el) => {
+          if (name === 'sessionImport') return imported.push(args.value);
+          return action(name, args, el);
+        };
+      },
+    );
+    try {
+      await w.eval('A.importOpen()');
+      w.eval("CS.modal.sel='recent'");
+      const disabled = () => w.eval('VM.chatModal().submission.disabled');
+      expect(disabled()).toBe(false);
+      const check = w.eval("A.cafeImVerify({v:'denied'})");
+      expect(disabled()).toBe(true);
+      denied.reject(new Error('Project not authorized'));
+      await check;
+      expect(w.document.body.textContent).toContain('Project not authorized');
+      expect(disabled()).toBe(true);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported).toEqual([]);
+      const slow = w.eval("A.cafeImVerify({v:'slow'})");
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement;
+      filter.value = 'switch';
+      filter.dispatchEvent(new w.Event('input', { bubbles: true }));
+      previousId.resolve({ session: { sessionId: 'slow' } });
+      await slow;
+      expect(disabled()).toBe(true);
+      const switching = w.eval("A.cafeImVerify({v:'switch'})");
+      await w.eval("CHANGES.cafeSel({target:{id:'im-cat',value:'other'}})");
+      await w.eval("A.cafeImVerify({v:'new'})");
+      previousMember.reject(new Error('Old member'));
+      await switching;
+      expect(disabled()).toBe(false);
+      await w.eval('FORMS.cafeModal()');
+      expect(imported.map((value) => JSON.parse(value))).toEqual([
+        { catId: 'other', sessionId: 'new', projectPath: '/work' },
+      ]);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('keeps the session-id verifier mounted while zero-session members are still loading', async () => {
+    let releaseSessions!: () => void;
+    const pendingSessions = new Promise<void>((resolve) => {
+      releaseSessions = resolve;
+    });
+    const { dom, w } = await boot(
+      undefined,
+      (data) => {
+        data.cats = [{ ...data.cats[0], clientId: 'anthropic', carrier: 'cli' }];
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/local-sessions') return { catIds: ['codex'] };
+          if (path === '/api/local-sessions/codex') {
+            await pendingSessions;
+            return { sessions: [] };
+          }
+          return get(path, params);
+        };
+      },
+    );
+    try {
+      w.eval('A.importOpen()');
+      // Wait only for the member list, deliberately before the recent-session request settles.
+      for (let attempt = 0; attempt < 50 && !w.document.getElementById('im-tool'); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(w.document.getElementById('im-tool')).not.toBeNull();
+      expect(w.document.body.textContent).toContain('正在读取最近会话');
+      const filter = w.document.getElementById('lq-im-sess') as HTMLInputElement | null;
+      expect(filter).not.toBeNull();
+      const verify = w.document.querySelector('[data-act="cafeImVerify"]') as HTMLButtonElement | null;
+      expect(verify).not.toBeNull();
+
+      releaseSessions();
+      await w.__settled();
+      expect(w.document.body.textContent).toContain('没有找到最近的会话');
+      expect(w.document.getElementById('lq-im-sess')).not.toBeNull();
+      expect(w.document.querySelector('[data-act="cafeImVerify"]')).not.toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
 });

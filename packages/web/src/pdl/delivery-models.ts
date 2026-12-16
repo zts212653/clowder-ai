@@ -40,13 +40,24 @@ export function deliveryView(
       };
     }
     const response = timeline.find((m) => m.id === projection.statusMessageId);
+    const lifecycle = response?.lifecycle;
+    const responseStates = {
+      processing: undefined,
+      completed:
+        response?.content.trim() || response?.contentBlocks?.length || response?.extra?.rich?.blocks?.length
+          ? 'response_replied'
+          : 'response_empty',
+      failed: 'response_failed',
+      canceled: 'response_stopped',
+      interrupted: 'response_stopped',
+    } as const;
     return {
       cloud: false,
       canRepeat: read.state === 'unconfirmed_delivery',
       who: projection.targetId,
       processing: projection.phase === 'processing',
       state:
-        response?.lifecycle?.kind === 'delivery_failure'
+        lifecycle?.kind === 'delivery_failure'
           ? 'failed'
           : read.state === 'read'
             ? 'read'
@@ -59,6 +70,8 @@ export function deliveryView(
                   : read.state === 'unconfirmed_delivery'
                     ? 'unconfirmed'
                     : 'delivered',
+      responseState:
+        projection.phase === 'settled' && lifecycle?.kind === 'response' ? responseStates[lifecycle.status] : undefined,
       time: read.time,
       detail: [],
       mid: projection.statusMessageId ?? '',
