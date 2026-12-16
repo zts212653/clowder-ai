@@ -258,7 +258,13 @@ function bindPluginSpaces() {
     const previous = S.plugins;
     const next = Object.fromEntries(
       rows.map(function (plugin) {
-        return [plugin.pluginId, { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' && (!plugin.live || ['running', 'degraded'].includes(plugin.live)) }];
+        return [
+          plugin.pluginId,
+          {
+            installed: plugin.artifact === 'installed',
+            on: plugin.intent === 'enabled' && (!plugin.live || ['running', 'degraded'].includes(plugin.live)),
+          },
+        ];
       }),
     );
     if (
@@ -449,8 +455,7 @@ function bindPluginSpaces() {
       changed = true;
     }
     for (const plugin of installed.values()) {
-      if (plugOn(plugin.pluginId) && queueIndex(plugin, startupAttempt === undefined ? undefined : 0))
-        changed = true;
+      if (plugOn(plugin.pluginId) && queueIndex(plugin, startupAttempt === undefined ? undefined : 0)) changed = true;
     }
     loaded = true;
     load = '';

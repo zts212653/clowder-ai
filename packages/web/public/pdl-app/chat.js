@@ -147,15 +147,7 @@ function receiveChat(next) {
   Object.keys(Object.assign({}, previous, next)).forEach(function (key) {
     if (previous && previous[key] === next[key]) return;
     const array = CHAT_ROW_KEYS.includes(key),
-      record = [
-        'questions',
-        'proposals',
-        'schedules',
-        'cloudRecoveries',
-        'outputs',
-        'live',
-        'drafts',
-      ].includes(key);
+      record = ['questions', 'proposals', 'schedules', 'cloudRecoveries', 'outputs', 'live', 'drafts'].includes(key);
     if ((array || record) && next[key]) {
       const idFor = function (row) {
         return chatRowId(key, row);
