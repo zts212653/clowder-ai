@@ -617,12 +617,38 @@ export function projectEnvelope(msg: StoredMessage, options: ProjectEnvelopeOpti
   };
 }
 
+/**
+ * A rich block's human-readable copy for the plain-text column. A card's title,
+ * body and fields are the user's content; a debug placeholder is never shown.
+ */
+function richBlockText(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return '';
+  const block = payload as Record<string, unknown>;
+  const lines: string[] = [];
+  if (typeof block.title === 'string' && block.title.trim()) lines.push(block.title.trim());
+  if (typeof block.bodyMarkdown === 'string' && block.bodyMarkdown.trim()) lines.push(block.bodyMarkdown.trim());
+  if (Array.isArray(block.fields)) {
+    for (const field of block.fields) {
+      if (!field || typeof field !== 'object') continue;
+      const { label, value } = field as Record<string, unknown>;
+      if (typeof label === 'string' && typeof value === 'string' && label.trim() && value.trim()) {
+        lines.push(`${label.trim()}：${value.trim()}`);
+      }
+    }
+  }
+  if (typeof block.text === 'string' && block.text.trim()) lines.push(block.text.trim());
+  return lines.join('\n');
+}
+
 /** Render draft elements to the plain-text content column (Hub display, D-1). */
 export function renderElementsText(elements: readonly MessageElement[]): string {
   const parts: string[] = [];
   for (const el of elements) {
     if (el.kind === 'text' && typeof el.payload.text === 'string') {
       parts.push(el.payload.text);
+    } else if (el.kind === 'rich_block') {
+      const text = richBlockText(el.payload);
+      if (text) parts.push(text);
     } else {
       parts.push(`[${el.kind}:${el.elementId}]`);
     }

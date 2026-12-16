@@ -234,3 +234,43 @@ test('distinguishes a merged PR from one that closed without a merge', async () 
     }
   }
 });
+
+test('resolves an omitted worktree coordinate from the registered repository instead of rejecting the target', async () => {
+  const f = await fixture({ resolvedWorktreeId: 'resolved-root' });
+  try {
+    const key = JSON.stringify(['github-pr', 1, 'owner/repo', 7, null, null]);
+    const response = await f.read(undefined, key);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().target.worktreeId, 'resolved-root');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a local read without a resolvable worktree fails precisely without contacting GitHub', async () => {
+  const f = await fixture({ resolvedWorktreeId: null });
+  try {
+    const key = JSON.stringify(['github-pr', 1, 'owner/repo', 7, '', null]);
+    const response = await f.read(undefined, key);
+    assert.equal(response.statusCode, 404, response.body);
+    assert.deepEqual(response.json(), { error: { code: 'root_unavailable' } });
+    assert.equal(f.calls.length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an omitted PR base resolves the repository default branch instead of assuming main', async () => {
+  const f = await fixture({
+    defaultBranch: 'next',
+    pull: { ...metadata(), base: { repo: { full_name: 'owner/repo' } } },
+  });
+  try {
+    const response = await f.read();
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().pullRequest.baseRef, 'next');
+    assert.equal(response.json().comparison.baseSha, baseSha);
+  } finally {
+    await f.close();
+  }
+});

@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
@@ -64,6 +64,41 @@ describe('project-aware workspace worktrees', () => {
     const data = JSON.parse(res.body);
     assert.ok(Array.isArray(data.worktrees), 'worktrees should be an array');
     assert.ok(data.worktrees.length > 0, 'should have at least one worktree');
+    const { resolveDefaultThreadWorkspace } = await import(
+      '../dist/domains/cats/services/agents/invocation/default-thread-workspace.js'
+    );
+    const workspace = await resolveDefaultThreadWorkspace();
+    assert.equal(workspace.ok, true);
+    const root = await realpath(workspace.path);
+    const defaultEntry = data.worktrees.find((item) => item.resolvedRoot === root);
+    assert.ok(defaultEntry, 'the default workspace root is labeled in the default listing');
+    assert.ok(defaultEntry.legacyAliases?.includes('default'));
+  });
+
+  it('includes the exact authorized default workspace root with a readable durable identity', async () => {
+    const previous = process.env.CAT_CAFE_WORKSPACE_ROOT;
+    process.env.CAT_CAFE_WORKSPACE_ROOT = TEMP_REPO;
+    try {
+      const { durableIdForCanonicalRoot } = await import('../dist/domains/workspace/workspace-worktree-identity.js');
+      const root = await realpath(TEMP_REPO);
+      const rootIdentity = durableIdForCanonicalRoot(root);
+      const res = await app.inject({ method: 'GET', url: '/api/workspace/worktrees' });
+      assert.equal(res.statusCode, 200);
+      const entry = res.json().worktrees.find((item) => item.resolvedRoot === root);
+      assert.ok(entry, 'the default request includes its authorized default root');
+      assert.equal(entry.rootIdentity, rootIdentity);
+      assert.deepEqual(entry.legacyAliases, ['default']);
+
+      const file = await app.inject({
+        method: 'GET',
+        url: `/api/workspace/file?${new URLSearchParams({ worktreeId: entry.id, path: 'README.md' })}`,
+      });
+      assert.equal(file.statusCode, 200, file.body);
+      assert.match(file.json().content, /# temp/);
+    } finally {
+      if (previous === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+      else process.env.CAT_CAFE_WORKSPACE_ROOT = previous;
+    }
   });
 
   it('returns worktrees for a different repo when repoRoot is given', async () => {
@@ -123,6 +158,31 @@ describe('project-aware workspace worktrees', () => {
     // Should contain README.md we created in before()
     const readme = treeData.tree.find((n) => n.name === 'README.md');
     assert.ok(readme, 'should find README.md in foreign repo tree');
+  });
+
+  it('omits denied paths from nested and lazy listings and distinguishes denied from missing', async () => {
+    const folder = join(TEMP_REPO, 'deliveries');
+    await mkdir(join(folder, 'secrets'), { recursive: true });
+    await writeFile(join(folder, 'secrets', 'note.md'), 'test');
+    await writeFile(join(folder, 'restricted.key'), 'test');
+    await writeFile(join(folder, 'viewer.html'), '<h1>Visible</h1>');
+    const list = await app.inject('/api/workspace/worktrees?' + new URLSearchParams({ repoRoot: TEMP_REPO }));
+    const worktreeId = list.json().worktrees.find((w) => !w.id.startsWith('linked_')).id;
+    const tree = async (path) =>
+      (await app.inject('/api/workspace/tree?' + new URLSearchParams({ worktreeId, path }))).json().tree;
+    const file = (path) => app.inject('/api/workspace/file?' + new URLSearchParams({ worktreeId, path }));
+    const nested = (await tree('')).find((node) => node.name === 'deliveries').children;
+    for (const entries of [nested, await tree('deliveries')]) {
+      assert.deepEqual(
+        entries.map((node) => node.path),
+        ['deliveries/viewer.html'],
+      );
+      assert.equal((await file(entries[0].path)).statusCode, 200);
+    }
+    assert.equal((await file('deliveries/restricted.key')).statusCode, 403);
+    assert.equal((await file('deliveries/secrets/note.md')).statusCode, 403);
+    assert.equal((await file('deliveries/absent.md')).statusCode, 404);
+    assert.equal((await file('deliveries/viewer.html/absent.md')).statusCode, 404);
   });
 
   it('answers 404 for a tree path that does not exist, so a caller can say it is missing', async () => {

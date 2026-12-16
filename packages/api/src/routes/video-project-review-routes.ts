@@ -2,7 +2,7 @@ import { videoProjectReviewActionSchema } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { VideoProjectMessageImporter } from '../domains/collaborative-content/workspace-review/project-message/import.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { replyWorkspaceContentReviewError } from './workspace-content-review-error.js';
 import { workspaceDirectHuman } from './workspace-direct-human.js';
@@ -89,6 +89,6 @@ export function registerVideoProjectReviewRoutes(app: FastifyInstance, importer:
   });
 }
 function human(request: FastifyRequest) {
-  const userId = isDirectLoopbackRequest(request) ? workspaceDirectHuman(request, resolveSessionUserId) : null;
+  const userId = isTrustedLocalConsoleRequest(request) ? workspaceDirectHuman(request, resolveSessionUserId) : null;
   return userId ? { userId, actor: { kind: 'human' as const, actorId: userId } } : null;
 }

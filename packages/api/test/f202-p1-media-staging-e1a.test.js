@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import fs, { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -499,6 +500,56 @@ test('file staging survives service reconstruction; uninstall finalizes an unava
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'Windows media staging retries a shared snapshot without replacing it on permanent failure',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'media-stage-share-'));
+    const path = join(root, 'staging.json');
+    const rename = fs.rename;
+    let attempts = 0;
+    let failure = 'EPERM';
+    const replace = t.mock.method(fs, 'rename', async (from, to) => {
+      if (to !== path) return rename(from, to);
+      attempts++;
+      if (attempts === 1 || failure !== 'EPERM') {
+        throw Object.assign(new Error('staging unavailable'), { code: failure });
+      }
+      return rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      const store = new FileMediaStagingStore(path);
+      const h = await harness({ staging: store });
+      const receipt = await h.service.send(ctx, h.draft, { source });
+      const [row] = await store.list();
+      assert.equal(row.receipt.messageId, receipt.messageId);
+      assert.equal(attempts, 2);
+      failure = 'EBUSY';
+      attempts = 0;
+      await assert.rejects(
+        store.update(row.key, (current) => ({ ...current, published: true })),
+        { code: failure },
+      );
+      assert.equal(attempts, 4);
+      assert.deepEqual(await store.get(row.key), row);
+      failure = 'EIO';
+      attempts = 0;
+      await assert.rejects(
+        store.update(row.key, (current) => current),
+        { code: failure },
+      );
+      assert.equal(attempts, 1);
+    } finally {
+      replace.mock.restore();
+      syncBuiltinESMExports();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('file staging resumes an unfinished import under the same reserved message id', async () => {
   const root = await mkdtemp(join(tmpdir(), 'media-stage-recover-'));
