@@ -17,7 +17,7 @@ import type {
   SuggestionResult,
   SuggestionService,
 } from '../domains/suggestions/SuggestionService.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import {
@@ -125,7 +125,7 @@ export function registerSuggestionRoutes(app: FastifyInstance, options: Suggesti
       reply.send(gate.response);
       return null;
     }
-    if (local && !isDirectLoopbackRequest(request)) {
+    if (local && !isTrustedLocalConsoleRequest(request)) {
       reply.status(403).send({ error: 'Apply and undo are available on this machine only', code: 'local_only' });
       return null;
     }

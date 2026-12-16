@@ -165,6 +165,10 @@ test(
     const account = installSelectedAccount(f, baseUrl);
     const catId = registerFixtureRole(t, account);
     const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+    assert.equal(declaration.id, 'codex');
+    assert.deepEqual([...declaration.carriers].sort(), ['app_server', 'cli']);
+    assert.ok(declaration.legacyRefs?.includes('plugin:official.agent-codex/codex-app-server'));
+    assert.ok(declaration.legacyRefs?.includes('plugin:local.agent-codex-app-server-candidate/codex-app-server'));
     const bundled = await executionFixture(t, '// fixture', { manifest: admission.packageRecord.manifest });
     const archive = join(
       import.meta.dirname,
@@ -191,10 +195,15 @@ test(
               throw error;
             });
         }
-        return bundled.runtime.invoke('instance', `codex-app-server.${action}`, params, {
-          signal,
-          nativeRuntime: ports,
-        });
+        return bundled.runtime.invoke(
+          'instance',
+          `codex.${action}`,
+          { ...params, carrier: 'app_server' },
+          {
+            signal,
+            nativeRuntime: ports,
+          },
+        );
       },
       bundled.root,
     );

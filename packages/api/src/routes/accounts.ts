@@ -87,6 +87,16 @@ export const accountsRoutes: FastifyPluginAsync<{
   const viewOptions = options.agyKeychainIdentityInspector
     ? { agyKeychainIdentityInspector: options.agyKeychainIdentityInspector }
     : undefined;
+  // The account catalog (providers, bindings, quotas) is an owner surface. A
+  // session minted for a remote/forwarded caller is never the local owner and
+  // must not read it; header-only local CLI callers (no session) keep working.
+  app.addHook('onRequest', async (request, reply) => {
+    const sessionUserId = request.sessionUserId;
+    if (!sessionUserId || request.sessionIsLocalOwner === true) return;
+    const configuredOwnerId = process.env.DEFAULT_OWNER_USER_ID?.trim();
+    if (configuredOwnerId && configuredOwnerId !== 'default-user' && configuredOwnerId === sessionUserId) return;
+    return reply.code(403).send({ error: 'Owner session required', code: 'OWNER_SESSION_REQUIRED' });
+  });
   registerCodexLoginRoutes(app, loginManager);
   registerCodexBindingRoutes(app, options.agentRoleWrite);
   registerCodexQuotaRoutes(app, options.quotaFetcher, undefined, options.agentQuotaAccess);

@@ -114,10 +114,55 @@ test('the owner catalog does not probe an aggregate detection route', async (t) 
   assert.equal(routeProbe.mock.callCount(), 0);
 });
 
+test('model discovery waits for its restoring adapter and rechecks registration before returning options', async (t) => {
+  const { packages, registry } = await fixture(t, { count: 0 });
+  const inventory = new MemoryPluginInventoryStore();
+  const { admission } = officialAgentArchiveFixture('official.agent-codex', 'codex');
+  const baseline = await inventory.snapshot();
+  let registered = false;
+  const waits: string[] = [];
+  t.mock.method(registry, 'has', () => registered);
+  t.mock.method(inventory, 'snapshot', async () => ({
+    ...baseline,
+    packages: [admission.packageRecord],
+    instances: registered ? [{ ...admission.instance, configReadiness: 'ready' }] : [],
+  }));
+  const app = Fastify();
+  t.after(() => app.close());
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
+  });
+  registerAgentClientLibraryRoutes(app, {
+    inventory,
+    packages,
+    registry,
+    configuration: { readConfig: async () => undefined },
+    waitForPlugin: async (pluginId) => {
+      waits.push(pluginId);
+      registered = waits.length === 1;
+    },
+  });
+  const query = () =>
+    app.inject({
+      method: 'POST',
+      url: '/api/agent-providers/models',
+      headers: { host: 'localhost:4312' },
+      payload: { ref: 'plugin:official.agent-codex/codex', customStartup: true },
+    });
+  const restored = await query();
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.equal(restored.json().message, 'custom_startup');
+  assert.equal((await query()).statusCode, 200);
+  assert.deepEqual(waits, ['official.agent-codex']);
+  registered = false;
+  assert.equal((await query()).statusCode, 409);
+  assert.equal(waits.length, 2);
+});
+
 test('identical local adapter metadata cannot claim a trusted implicit role', async (t) => {
   const { packages, registry } = await fixture(t, { count: 0 });
   const inventory = new MemoryPluginInventoryStore();
-  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex');
   const baseline = await inventory.snapshot();
   let source = admission.packageRecord.provenance;
   t.mock.method(inventory, 'snapshot', async () => ({
@@ -145,16 +190,14 @@ test('identical local adapter metadata cannot claim a trusted implicit role', as
   const official = await read();
   assert.equal(official.statusCode, 200, official.body);
   assert.ok(
-    official
-      .json()
-      .implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex-app-server'),
+    official.json().implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex'),
   );
   const agyRef = 'plugin:official.agent-agy/agy';
   assert.deepEqual(
     official.json().implicitBindings.filter(({ ref }: { ref: string }) => ref === agyRef),
     [
-      { clientId: 'google', carrier: 'cli', ref: agyRef },
       { clientId: 'google', carrier: 'acp', ref: agyRef },
+      { clientId: 'google', carrier: 'cli', ref: agyRef },
     ],
   );
   const row = official.json().libraries[0].clients[0];
@@ -162,7 +205,7 @@ test('identical local adapter metadata cannot claim a trusted implicit role', as
     { clientId: row.clientId, carriers: row.carriers, isFirstParty: row.isFirstParty },
     {
       clientId: 'openai',
-      carriers: ['app_server'],
+      carriers: ['app_server', 'cli'],
       isFirstParty: true,
     },
   );
@@ -298,14 +341,16 @@ test('legacy inventory is prepared once at restart and the metadata survives a s
   assert.deepEqual((await restarted.snapshot()).packages[0]?.agentClientMetadata, {
     catalog: { configurationKey: 'clients', presets: [], clients: [] },
   });
-  assert.throws(
-    () =>
-      new MemoryPluginInventoryStore({
-        ...persisted,
-        packages: [{ ...persisted.packages[0], agentClientMetadata: { catalog: 'invalid persisted metadata' } }],
-      }),
-    { code: 'CORRUPT_SNAPSHOT' },
-  );
+  // An unusable display value is never authority: it degrades that single record
+  // instead of corrupting the whole stored snapshot.
+  const degradedPersisted = new MemoryPluginInventoryStore({
+    ...persisted,
+    packages: [{ ...persisted.packages[0], agentClientMetadata: { catalog: 'invalid persisted metadata' } }],
+  });
+  const degradedMetadata = (await degradedPersisted.snapshot()).packages[0]?.agentClientMetadata;
+  assert.ok(degradedMetadata !== null && degradedMetadata !== undefined);
+  assert.equal('error' in degradedMetadata, true);
+  assert.equal('catalog' in degradedMetadata, false);
   assert.equal((await h.read()).json().libraries[0].configurationKey, 'clients');
   assert.equal(scanned.mock.callCount(), 1, 'opening the editor does not repeat recovery');
 });

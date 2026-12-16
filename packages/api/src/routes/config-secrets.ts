@@ -12,7 +12,7 @@ import { applyHostSecretUpdates } from '../config/host-secret-updater.js';
 import { requireOwnerWrite, resolveSessionUserId, validateHostSecretUpdate } from '../config/owner-write-guards.js';
 import { AuditEventTypes, getEventAuditLog } from '../domains/cats/services/orchestration/EventAuditLog.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 
 const secretsPatchSchema = z.object({
   updates: z
@@ -43,9 +43,10 @@ export async function configSecretsRoutes(app: FastifyInstance, opts: ConfigSecr
   const envFilePath = opts.envFilePath ?? resolve(projectRoot, '.env');
 
   app.post('/api/config/secrets', async (request, reply) => {
-    // Loopback guard — reject proxied requests where request.ip is loopback
-    // but the actual client is remote (reverse proxy / Tailscale sidecar).
-    if (!opts.skipLoopbackCheck && !isDirectLoopbackRequest(request)) {
+    // Loopback guard — reject proxied requests whose forwarded client is remote
+    // (reverse proxy / Tailscale sidecar). A same-machine page-server proxy keeps
+    // the loopback boundary, so Settings still works in the packaged desktop.
+    if (!opts.skipLoopbackCheck && !isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Secrets endpoint is loopback-only' };
     }

@@ -192,10 +192,18 @@ export async function planOrdinaryCodexProcess(
   const nativePolicy = { sandbox: policy.sandboxMode, approvalPolicy: policy.approvalPolicy };
   const mcp = role.mcpSupport === false ? undefined : ordinary.mcp;
   const callback = ordinary.callbackEnv;
-  const legacy = mcp?.servers.find((server) => server.enabled && server.name === 'node_repl');
+  const nodeRepl = mcp?.servers.find((server) => server.enabled && server.name === 'node_repl');
   const projection = readCodexLaunchProjection(profile.credentialHome, cwd, [], { nativeHome: inherited.HOME });
   if (profile.nativeMcpDefinitionDigest !== projection.nativeMcpDefinitionDigest)
     rejected('ordinary Codex native MCP inventory changed');
+  // A passive native discovery is part of the ambient inventory. Only stored legacy configurations
+  // are eligible for the separately verified, owner-approved migration path.
+  const passiveNodeRepl =
+    nodeRepl?.passiveCodexDiscovery &&
+    projection.nativeMcpDefinitions.some(
+      ({ name, verifiedDesktopNodeRepl }) => name === nodeRepl.name && verifiedDesktopNodeRepl,
+    );
+  const legacy = passiveNodeRepl ? undefined : nodeRepl;
   const nativeMcp =
     profile.hasConfiguredMcp || legacy
       ? { legacy: Boolean(legacy), definitions: projection.nativeMcpDefinitions }
@@ -245,13 +253,20 @@ export async function planOrdinaryCodexProcess(
       assertCurrent: assertLegacyCurrent,
     });
   }
+  const nativeServerNames = new Set(projection.nativeMcpServerNames);
   const {
     servers,
     policy: mcpPolicy,
     credentials,
   } = mcp?.available && callback
     ? await prepareMemberSharedHttpMcp(
-        { ...mcp, servers: mcp.servers.filter((server) => server !== legacy) },
+        {
+          ...mcp,
+          // The native launch policy owns these names. A CLI observation cannot submit a second Host gateway launch.
+          servers: mcp.servers.filter(
+            (server) => server !== nodeRepl && !(server.memberNativeDiscovery && nativeServerNames.has(server.name)),
+          ),
+        },
         callback,
         scope.execution.invocationId,
         signal,

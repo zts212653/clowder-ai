@@ -69,6 +69,16 @@ async function harness({
         catalog: { status: 'loading', refreshedAt: null },
       };
     },
+    // Mirrors PluginManagerService.getInstalled: local projection first, online catalog only when
+    // the local projection does not know the plugin.
+    getInstalled: async (pluginId) => {
+      try {
+        return await manager.getLocal(pluginId);
+      } catch (error) {
+        if (!(error instanceof PluginManagerServiceError) || error.code !== 'PLUGIN_NOT_FOUND') throw error;
+        return manager.get(pluginId);
+      }
+    },
     list: async () => {
       calls.push(['list']);
       return listed;
@@ -139,6 +149,7 @@ test('detail and crafted disconnect preserve Host-reserved binding while ordinar
   store.bind('official.video', 'room', 'external-thread', ownerUserId);
   const { app } = await harness({
     overrides: {
+      getLocal: async () => ({ plugin: { ...listed.plugins[0], artifact: 'installed' }, catalog: listed.catalog }),
       get: async () => ({ plugin: { ...listed.plugins[0], artifact: 'installed' }, catalog: listed.catalog }),
     },
     bindings: new PluginManagerBindings(store, { get: async (id) => ({ createdBy: ownerUserId, title: id }) }),
@@ -188,6 +199,7 @@ test('binding projection is owner-scoped and disconnect rejects missing confirma
   const shown = { key: 'room/1', threadId: 'thread-1', createdAt: 42 };
   const { app } = await harness({
     overrides: {
+      getLocal: async () => ({ plugin: { ...listed.plugins[0], artifact: 'installed' }, catalog: listed.catalog }),
       get: async () => ({ plugin: { ...listed.plugins[0], artifact: 'installed' }, catalog: listed.catalog }),
     },
     bindings: {
@@ -460,7 +472,7 @@ test('exposes canonical Manager state/lifecycle operations and version update th
       headers: readHeaders,
     });
     assert.equal(pluginNamedLocal.statusCode, 200, pluginNamedLocal.payload);
-    assert.ok(calls.some((call) => call[0] === 'get' && call[1] === 'local'));
+    assert.ok(calls.some((call) => call[0] === 'get-local' && call[1] === 'local'));
 
     const search = await app.inject({
       method: 'GET',
@@ -511,9 +523,9 @@ test('exposes canonical Manager state/lifecycle operations and version update th
       ['list'],
       ['list-local'],
       ['get-local', 'official.video'],
-      ['get', 'local'],
+      ['get-local', 'local'],
       ['search', 'scene'],
-      ['get', 'official.video'],
+      ['get-local', 'official.video'],
       [
         'install',
         {

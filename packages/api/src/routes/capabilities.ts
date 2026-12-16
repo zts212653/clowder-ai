@@ -56,6 +56,7 @@ import { pathsEqual } from '../utils/project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveMainRepoPath } from '../utils/skill-mount.js';
 import { resolveCatCafeSkillsSource } from '../utils/skill-source.js';
+import { resolvePersistentStateRoot } from '../utils/state/state-root.js';
 import { probeMcpCapability } from './mcp-probe.js';
 
 // Read-side parts moved to the capability domain (F300 2.1); re-exported for
@@ -225,8 +226,12 @@ export interface CapabilitiesRoutesOptions {
 }
 
 export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> = async (app, options) => {
-  const persistentProjectRoot = await resolveInvokeCapabilityRoot(PROJECT_ROOT);
-  if (!persistentProjectRoot) throw new Error('Unable to resolve persistent global capabilities root');
+  let persistentProjectRoot: string;
+  try {
+    persistentProjectRoot = await resolveInvokeCapabilityRoot(PROJECT_ROOT);
+  } catch {
+    persistentProjectRoot = await resolvePersistentStateRoot();
+  }
   const getProjectRoot = (): string => persistentProjectRoot;
 
   // ── GET /api/capabilities ──

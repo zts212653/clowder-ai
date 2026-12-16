@@ -11,7 +11,7 @@
 
 import type { FastifyRequest } from 'fastify';
 import { isOriginAllowed, PRIVATE_NETWORK_ORIGIN, resolveFrontendCorsOrigins } from '../config/frontend-origin.js';
-import { isDirectLoopbackRequest } from './loopback-request.js';
+import { isTrustedLocalConsoleRequest } from './loopback-request.js';
 
 export interface ResolveUserIdOptions {
   /** Optional explicit fallback (e.g., legacy body/form field). */
@@ -69,14 +69,17 @@ export function resolveSessionUserId(request: FastifyRequest): string | null {
  *
  * The current session issuer creates `default-user` sessions without remote
  * pairing, so neither a session nor the legacy explicit identity header is an
- * authorization principal outside a direct loopback request. The header also
- * remains unavailable to browser-originated requests.
+ * authorization principal outside a trusted local request. The supported desktop
+ * topology proxies /api from the local page server, so loopback peer/host/origin
+ * with loopback forwarded clients counts as local; remote or forwarded-remote
+ * callers still do not. The header also remains unavailable to browser-originated
+ * requests.
  */
 export function resolveDirectLocalAuthorizationUserId(
   request: FastifyRequest,
   options?: { requireOwnerSession?: boolean },
 ): string | null {
-  if (!isDirectLoopbackRequest(request)) return null;
+  if (!isTrustedLocalConsoleRequest(request)) return null;
   const fromSession = resolveSessionUserId(request);
   if (fromSession) {
     // Owner-binding writes need issuance authority, not merely a current local peer.

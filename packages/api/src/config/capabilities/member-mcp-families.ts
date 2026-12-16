@@ -36,7 +36,8 @@ export async function resolveConfiguredMemberMcpFamilies(
     });
     names = servers.map((server) => server.name);
   } else {
-    names = config
+    // Match resolveMemberMcp() when a clean document contains only skills.
+    names = config?.capabilities.some((capability) => capability.type === 'mcp')
       ? resolveServersForCat(config, catId, { accessScope })
           .filter((server) => server.enabled && isManagedCatCafeSplit(server))
           .map((server) => server.name)

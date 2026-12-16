@@ -131,9 +131,13 @@ test(
     );
     if (windows) await writeFile(join(commandHome, 'codex.cmd'), '@node "%~dp0\\app-server.js" %*\r\n');
 
-    const adapter = manifest.adapters.find(({ id }) => id === 'codex-app-server');
+    const adapter = manifest.adapters.find(({ id }) => id === 'codex');
+    assert.ok(adapter);
+    assert.deepEqual([...adapter.carriers].sort(), ['app_server', 'cli']);
+    assert.ok(adapter.legacyRefs?.includes('plugin:official.agent-codex/codex-app-server'));
     const plans = adapter.launchPlan;
-    const plan = plans.find(({ action }) => action === 'openSession');
+    const plan = plans.find(({ action, carrier }) => action === 'openSession' && carrier === 'app_server');
+    assert.ok(plan);
     const lease = await new ModuleExecutionWorker().lease('declared-codex-app-server');
     t.after(() => lease.close());
     const worker = await (await lease.call('definition', join(packageRoot, 'src', 'index.mjs'), {})).start();
@@ -146,14 +150,24 @@ test(
       assertCurrent: async () => {},
       run(params, ports) {
         const openProcess = projectAgentAdapterProcess(ports.openProcess, t.signal, t.signal);
-        return worker.actions['codex-app-server.detect'](params, { signal: t.signal, nativeRuntime: { openProcess } });
+        return worker.actions['codex.detect'](
+          { ...params, carrier: 'app_server' },
+          { signal: t.signal, nativeRuntime: { openProcess } },
+        );
       },
     });
     assert.deepEqual(version, {
       status: 'login-required',
       version: '0.173.0',
+      defaultCarrier: 'app_server',
+      supportedCarriers: ['app_server', 'cli'],
+      supportsNativeTool: { app_server: true, cli: true },
+      defaultServiceTier: 'standard',
+      defaultServiceTierLabel: '标准',
       configurationMode: 'native',
       requiresSetup: true,
+      setupTarget: 'inline',
+      setupHint: '请在本机完成 Codex 登录（codex login），或在 ~/.codex/config.toml 配置可用的 provider 与模型。',
     });
     const invocationId = 'fixture-app-server';
     const opening = createAgentOpeningProcess({
@@ -206,10 +220,11 @@ test(
       { profile: nativeHome },
       async () => {},
     );
-    const native = await worker.actions['codex-app-server.openSession'](
+    const native = await worker.actions['codex.openSession'](
       {
         sessionId: invocationId,
         processPlanId: plan.id,
+        carrier: 'app_server',
         cwd: commandHome,
         instructions: 'fixture identity',
         gatewayProfile: { workspace: commandHome, endpoint: 'http://127.0.0.1:9/v1', direct: true, imported: false },
@@ -232,16 +247,17 @@ test(
         () => t.signal.throwIfAborted(),
       ),
     });
-    const stream = await worker.actions['codex-app-server.startTurn'](
+    const stream = await worker.actions['codex.startTurn'](
       {
         sessionId: invocationId,
         invocationId,
         prompt: 'frozen App Server prompt',
+        carrier: 'app_server',
       },
       { signal: t.signal, nativeRuntime },
     );
     const frames = await Array.fromAsync(stream);
-    await worker.actions['codex-app-server.release']({ sessionId: invocationId }, { signal: t.signal });
+    await worker.actions['codex.release']({ sessionId: invocationId, carrier: 'app_server' }, { signal: t.signal });
     assert.deepEqual(frames.at(-1), {
       type: 'done',
       outcome: 'completed',
@@ -279,8 +295,8 @@ test(
     assert.match(observed.argv.join(' '), /--disable apps/);
     assert.throws(() => process.kill(observed.pid, 0), /ESRCH/);
 
-    const control = await worker.actions['codex-app-server.goal'](
-      { sessionId: thread, request: { action: 'get' } },
+    const control = await worker.actions['codex.goal'](
+      { sessionId: thread, request: { action: 'get' }, carrier: 'app_server' },
       {
         signal: t.signal,
         nativeRuntime: {
@@ -363,7 +379,20 @@ test(
         return worker.actions['codex.detect'](params, { signal: t.signal, nativeRuntime: { openProcess } });
       },
     });
-    assert.deepEqual(cliVersion, { status: 'login-required', version: '0.173.0', configurationMode: 'custom' });
+    assert.deepEqual(cliVersion, {
+      status: 'login-required',
+      version: '0.173.0',
+      defaultCarrier: 'app_server',
+      supportedCarriers: ['app_server', 'cli'],
+      supportsNativeTool: { app_server: true, cli: true },
+      defaultServiceTier: 'standard',
+      defaultServiceTierLabel: '标准',
+      configurationMode: 'custom',
+      requiresSetup: true,
+      setupTarget: 'accounts',
+      setupHint:
+        '本机 Codex 使用自定义提供方，无法直接用于内置登录成员。请在成员设置中选择独立 API 账号，或恢复官方登录配置后重新检测。',
+    });
     const historyPlan = cli.launchPlan.find(({ action }) => action === 'listLocalSessions');
     assert.equal(historyPlan.executable.nativeInput.accountHistoryControl, true);
     const history = await worker.actions['codex.listLocalSessions'](
@@ -421,8 +450,8 @@ test(
     assert.equal(gatewayNative.hasPrivateSlots, false);
     assert.throws(() => process.kill(gatewayNative.pid, 0), /ESRCH/);
 
-    const privateKeyControl = await worker.actions['codex-app-server.goal'](
-      { sessionId: thread, request: { action: 'get' } },
+    const privateKeyControl = await worker.actions['codex.goal'](
+      { sessionId: thread, request: { action: 'get' }, carrier: 'app_server' },
       {
         signal: t.signal,
         nativeRuntime: {

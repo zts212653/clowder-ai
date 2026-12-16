@@ -1,5 +1,5 @@
 /** Account roots only: no general data-root migration, copy or cutover. */
-import { realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
@@ -21,6 +21,34 @@ function directory(path: string): string {
     // Only the configuration path is included; no account or credential payload.
   }
   throw new AccountStoreVerdictError(`accounts root unresolvable: invalid directory ${path}`);
+}
+
+/**
+ * F136 startup guard: the default packaged workspace lives at
+ * `<home>/clowder-workspace` and may not exist on a fresh account/profile
+ * (or when the installer root is not the default location). Create the
+ * env-selected account root before any credential/catalog read, and turn
+ * permission failures into an actionable diagnostic instead of F136.
+ */
+export function ensureAccountStoreRoot(): string | undefined {
+  const override = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT?.trim();
+  const runtime = process.env.CAT_CAFE_RUNTIME_ROOT?.trim();
+  const workspace = process.env.CAT_CAFE_WORKSPACE_ROOT?.trim();
+  const candidate = override ? resolve(override) : runtime && workspace ? resolve(workspace) : undefined;
+  if (!candidate) return undefined;
+  try {
+    mkdirSync(candidate, { recursive: true });
+    const canonical = realpathSync.native(candidate);
+    if (!statSync(canonical).isDirectory()) throw new Error('path is not a directory');
+    accessSync(canonical, constants.W_OK);
+    return canonical;
+  } catch (error) {
+    throw new AccountStoreVerdictError(
+      `accounts root unavailable: ${candidate} could not be created or written (${
+        error instanceof Error ? error.message : String(error)
+      }). Check permissions for this directory or set CAT_CAFE_WORKSPACE_ROOT to a writable folder, then restart.`,
+    );
+  }
 }
 
 export function resolveAccountStoreTopology(projectRoot?: string): AccountStoreTopology {

@@ -7,9 +7,17 @@ import { join } from 'node:path';
 import { afterEach, mock, test } from 'node:test';
 import { promisify } from 'node:util';
 import { validateManifest } from '@clowder-ai/plugin-contract';
+import Fastify, { type FastifyRequest } from 'fastify';
 import { FilesystemVerifiedPluginPackageLocator } from '../src/domains/plugin/external-runtime/filesystem-package-locator.js';
 import type { PluginInventorySnapshot } from '../src/domains/plugin/host-inventory/types.js';
-import { PluginManagerPackageAssetService } from '../src/domains/plugin/manager/plugin-package-assets.js';
+import {
+  type PluginManagerInstalledIcon,
+  type PluginManagerPackageAsset,
+  PluginManagerPackageAssetError,
+  PluginManagerPackageAssetService,
+} from '../src/domains/plugin/manager/plugin-package-assets.js';
+import { registerPluginManagerReadRoutes } from '../src/routes/plugin-manager-read-routes.js';
+import type { PluginManagerRouteOptions } from '../src/routes/plugin-manager-routes.js';
 
 const roots: string[] = [];
 const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8H0z"/></svg>');
@@ -91,10 +99,13 @@ async function fixture({ catalog = false, duplicate = false, missing = false, ov
           },
         ],
   };
+  const inventory = { snapshot: async () => structuredClone(snapshot) };
+  const repository = { readIcon: async () => undefined, readReadme: async () => undefined };
   const assets = new PluginManagerPackageAssetService({
-    inventory: { snapshot: async () => structuredClone(snapshot) },
+    inventory,
     packages: locator,
     packagesRoot: cache,
+    repositoryAssets: repository,
     catalog: {
       snapshot: async () => ({
         status: 'fresh',
@@ -118,6 +129,8 @@ async function fixture({ catalog = false, duplicate = false, missing = false, ov
   });
   return {
     assets,
+    inventory,
+    repository,
     locator,
     cache,
     snapshot,
@@ -200,4 +213,214 @@ test('returned image buffers do not carry mutable bytes into a later read', asyn
   const first = await assets.readIcon(id);
   first.bytes.fill(0);
   assert.deepEqual((await assets.readIcon(id)).bytes, svg);
+});
+
+test('a listing reuses one verified icon read per package instead of one per image request', async () => {
+  const { assets, id, locator } = await fixture();
+  const reads = mock.method(locator, 'readInstalledStaticFile');
+  const [first, second] = await Promise.all([assets.readIcon(id), assets.readIcon(id)]);
+  assert.deepEqual(first.bytes, svg);
+  assert.deepEqual(second.bytes, svg);
+  await assets.readIcon(id);
+  assert.equal(reads.mock.callCount(), 1, 'an immutable package digest is read once');
+});
+
+test('a missing icon keeps its 404 answer without retrying the archive read', async () => {
+  const { assets, id, locator } = await fixture({ missing: true });
+  const reads = mock.method(locator, 'readInstalledStaticFile');
+  await assert.rejects(assets.readIcon(id), { code: 'ASSET_NOT_FOUND' });
+  await assert.rejects(assets.readIcon(id), { code: 'ASSET_NOT_FOUND' });
+  assert.equal(reads.mock.callCount(), 1, 'a definitive missing placeholder must not be retried');
+});
+
+test('a transient icon read failure is evicted so the next request can recover', async () => {
+  const { assets, id, locator } = await fixture();
+  const readStatic = locator.readInstalledStaticFile?.bind(locator);
+  assert.ok(readStatic);
+  let attempts = 0;
+  mock.method(locator, 'readInstalledStaticFile', async (...args: Parameters<typeof readStatic>) => {
+    attempts += 1;
+    if (attempts === 1) throw new Error('transient archive read');
+    return readStatic(...args);
+  });
+  await assert.rejects(assets.readIcon(id), { code: 'INVALID_ASSET' });
+  assert.deepEqual((await assets.readIcon(id)).bytes, svg);
+  assert.equal(attempts, 2, 'only definitive answers stay cached');
+});
+
+test('a batch icon read uses one inventory snapshot and omits ids that are not installed', async () => {
+  const { assets, inventory, id, snapshot } = await fixture();
+  const snapshots = mock.method(inventory, 'snapshot');
+  const icons = await assets.readInstalledIcons([id, 'official.unknown']);
+  assert.equal(snapshots.mock.callCount(), 1, 'a batch resolves installed truth from one snapshot');
+  assert.equal(icons.length, 1);
+  assert.equal(icons[0]?.pluginId, id);
+  assert.equal(icons[0]?.packageDigest, snapshot.packages[0]?.packageDigest);
+  assert.deepEqual(icons[0]?.asset.bytes, svg);
+});
+
+test('a missing batch icon is dropped and its definitive miss is not retried', async () => {
+  const { assets, id, locator } = await fixture({ missing: true });
+  const reads = mock.method(locator, 'readInstalledStaticFile');
+  assert.deepEqual(await assets.readInstalledIcons([id]), []);
+  assert.deepEqual(await assets.readInstalledIcons([id]), []);
+  assert.equal(reads.mock.callCount(), 1, 'a missing icon must not be retried by later batches');
+});
+
+test('a changed inventory identity invalidates the cached icon instead of serving a stale digest entry', async () => {
+  const { assets, id, snapshot, locator } = await fixture();
+  const reads = mock.method(locator, 'readInstalledStaticFile');
+  await assets.readInstalledIcons([id]);
+  const record = snapshot.packages[0];
+  assert.ok(record?.manifest);
+  Object.assign(record.manifest, { version: '0.1.1' });
+  await assert.rejects(assets.readInstalledIcons([id]), { code: 'INVALID_ASSET' });
+  assert.equal(reads.mock.callCount(), 2, 'the identity must be re-verified when the inventory changes');
+});
+
+test('an unknown plugin id is not retained in the bounded icon cache', async () => {
+  const { assets, repository } = await fixture();
+  const reads = mock.method(repository, 'readIcon');
+  await assert.rejects(assets.readIcon('official.missing'), { code: 'PLUGIN_NOT_FOUND' });
+  await assert.rejects(assets.readIcon('official.missing'), { code: 'PLUGIN_NOT_FOUND' });
+  assert.equal(reads.mock.callCount(), 2, 'arbitrary unknown ids must not grow the cache');
+});
+
+const readHeaders = { 'x-test-session-user': 'owner-user' };
+
+function batchRouteApp(
+  readInstalledIcons: (ids: readonly string[]) => Promise<readonly PluginManagerInstalledIcon[]>,
+  calls: string[][] = [],
+) {
+  const app = Fastify();
+  app.addHook('preHandler', async (request) => {
+    const raw = request.headers['x-test-session-user'];
+    if (typeof raw === 'string' && raw.trim())
+      (request as FastifyRequest & { sessionUserId?: string }).sessionUserId = raw.trim();
+  });
+  registerPluginManagerReadRoutes(app, {
+    manager: {} as PluginManagerRouteOptions['manager'],
+    asset: {
+      readIcon: async () => {
+        throw new Error('the batch route must not read a single icon');
+      },
+      readInstalledIcons: async (ids) => {
+        calls.push([...ids]);
+        return readInstalledIcons(ids);
+      },
+    },
+  });
+  return app;
+}
+
+const iconPath = '/api/plugin-manager/plugins/_local/icons';
+
+test('the batch icon route requires read access before reading any asset', async () => {
+  const calls: string[][] = [];
+  const app = batchRouteApp(async () => [], calls);
+  try {
+    const response = await app.inject({ method: 'GET', url: `${iconPath}?ids=official.static-icon` });
+    assert.equal(response.statusCode, 401);
+    assert.deepEqual(calls, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the batch icon route accepts at most 32 valid plugin ids', async () => {
+  const calls: string[][] = [];
+  const app = batchRouteApp(async () => [], calls);
+  const ids = Array.from({ length: 33 }, (_, index) => `official.p${index}`);
+  try {
+    assert.equal(
+      (await app.inject({ method: 'GET', url: `${iconPath}?ids=${ids.join(',')}`, headers: readHeaders })).statusCode,
+      400,
+    );
+    assert.equal(
+      (await app.inject({ method: 'GET', url: `${iconPath}?ids=official.ok,Bad.Id`, headers: readHeaders })).statusCode,
+      400,
+    );
+    assert.equal((await app.inject({ method: 'GET', url: iconPath, headers: readHeaders })).statusCode, 400);
+    assert.deepEqual(calls, []);
+    const accepted = ids.slice(0, 32);
+    const response = await app.inject({
+      method: 'GET',
+      url: `${iconPath}?ids=${accepted.join(',')}`,
+      headers: readHeaders,
+    });
+    assert.equal(response.statusCode, 200, response.payload);
+    assert.deepEqual(response.json(), { icons: [] });
+    assert.deepEqual(calls, [accepted]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the batch icon route returns verified PNG/SVG data URLs and omits absent icons', async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const asset = (bytes: Buffer, contentType: PluginManagerPackageAsset['contentType']): PluginManagerPackageAsset => ({
+    bytes,
+    contentType,
+    etag: '"etag"',
+  });
+  const app = batchRouteApp(async (ids) => {
+    assert.deepEqual(ids, ['official.png', 'official.svg']);
+    return [
+      { pluginId: 'official.png', packageDigest: 'sha512-png', asset: asset(png, 'image/png') },
+      { pluginId: 'official.svg', packageDigest: 'sha512-svg', asset: asset(svgBytes, 'image/svg+xml') },
+    ];
+  });
+  try {
+    const response = await app.inject({
+      method: 'GET',
+      url: `${iconPath}?ids=official.png,official.svg`,
+      headers: readHeaders,
+    });
+    assert.equal(response.statusCode, 200, response.payload);
+    assert.deepEqual(response.json(), {
+      icons: [
+        {
+          pluginId: 'official.png',
+          packageDigest: 'sha512-png',
+          src: `data:image/png;base64,${png.toString('base64')}`,
+        },
+        {
+          pluginId: 'official.svg',
+          packageDigest: 'sha512-svg',
+          src: `data:image/svg+xml;base64,${svgBytes.toString('base64')}`,
+        },
+      ],
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+test('the batch icon route does not disguise unexpected or tampered failures as healthy', async () => {
+  const unexpected = batchRouteApp(async () => {
+    throw new Error('inventory unavailable');
+  });
+  const tampered = batchRouteApp(async () => {
+    throw new PluginManagerPackageAssetError('INVALID_ASSET', 'package digest does not match');
+  });
+  try {
+    const failed = await unexpected.inject({
+      method: 'GET',
+      url: `${iconPath}?ids=official.one`,
+      headers: readHeaders,
+    });
+    assert.equal(failed.statusCode, 500);
+    assert.deepEqual(failed.json(), { error: 'Plugin package asset failed', code: 'ASSET_FAILED' });
+    const invalid = await tampered.inject({
+      method: 'GET',
+      url: `${iconPath}?ids=official.one`,
+      headers: readHeaders,
+    });
+    assert.equal(invalid.statusCode, 422);
+    assert.equal(invalid.json().code, 'INVALID_ASSET');
+  } finally {
+    await unexpected.close();
+    await tampered.close();
+  }
 });

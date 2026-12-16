@@ -80,9 +80,13 @@ export async function prepareMemberSharedHttpMcp(
     ...prepareNativeMemberMcpSources(plan, callback),
   };
   // Only the verified activation projection may nominate a plugin for shared HTTP admission.
-  const approvedPluginPaths = invocationPluginMcpHttpPaths(sources);
-  const servers = await materializeMemberHttpMcp(sources, callback);
   const disabledPluginNames = new Set<string>();
+  const approvedPluginPaths = invocationPluginMcpHttpPaths(sources, (name, reason) => {
+    // A verified optional activation can lose its shared factory. Never forward its stdio fallback to this client.
+    disabledPluginNames.add(name);
+    recordInvocationPluginMcpIssue(name, reason);
+  });
+  const servers = await materializeMemberHttpMcp(sources, callback);
   const policy: { name: string; approvalMode: string; scopedGateway: boolean; toolNames?: string[] }[] = [];
   const credentials: string[] = [];
   const plugins: Promise<void>[] = [];
@@ -91,7 +95,7 @@ export async function prepareMemberSharedHttpMcp(
   // entry never leaves another server's discovery running past the launch decision.
   const admitted: { name: string; target: URL; headers: Record<string, string>; isPlugin: boolean }[] = [];
   for (const [name, server] of Object.entries(servers)) {
-    if (server.enabled === false) continue;
+    if (server.enabled === false || disabledPluginNames.has(name)) continue;
     const origin = new URL(callback.CAT_CAFE_API_URL ?? '');
     const target = typeof server.url === 'string' ? new URL(server.url) : undefined;
     const headers = server.headers as Record<string, unknown> | undefined;

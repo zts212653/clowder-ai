@@ -1,6 +1,7 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
@@ -73,5 +74,50 @@ test('Console and member HTTP snapshots observe the same owner-enabled local plu
     else process.env.CAT_CAFE_CONFIG_ROOT = previousRoot;
     if (previousDeployment === undefined) delete process.env.CAT_CAFE_DEPLOYMENT_ID;
     else process.env.CAT_CAFE_DEPLOYMENT_ID = previousDeployment;
+  }
+});
+
+test('a clean desktop install registers the snapshot route without a fatal capability root', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'capability-snapshot-clean-'));
+  const runtime = join(root, 'runtime');
+  const project = join(runtime, 'user-state', 'sid-1', 'data', 'project');
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, 'pnpm-workspace.yaml'), 'packages: []\n');
+  const previousCwd = process.cwd();
+  const previousRuntime = process.env.CAT_CAFE_RUNTIME_ROOT;
+  const previousConfig = process.env.CAT_CAFE_CONFIG_ROOT;
+  process.chdir(project);
+  process.env.CAT_CAFE_RUNTIME_ROOT = runtime;
+  const app = Fastify();
+  t.after(async () => {
+    process.chdir(previousCwd);
+    if (previousRuntime === undefined) delete process.env.CAT_CAFE_RUNTIME_ROOT;
+    else process.env.CAT_CAFE_RUNTIME_ROOT = previousRuntime;
+    if (previousConfig === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+    else process.env.CAT_CAFE_CONFIG_ROOT = previousConfig;
+    await app.close().catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  });
+  try {
+    // The desktop instance declares its writable project dir as the capability root.
+    process.env.CAT_CAFE_CONFIG_ROOT = project;
+    await app.register(capabilitySnapshotRoutes, {});
+    const declared = await app.inject({ url: '/api/capabilities/snapshot' });
+    assert.notEqual(declared.statusCode, 500, declared.body);
+    assert.notEqual(declared.statusCode, 503, declared.body);
+
+    // Without a declared root the redirect cannot map a clean-install directory; registration
+    // must still fall back to the project dir instead of throwing during app.register().
+    delete process.env.CAT_CAFE_CONFIG_ROOT;
+    const fallbackApp = Fastify();
+    try {
+      await fallbackApp.register(capabilitySnapshotRoutes, {});
+      const fallback = await fallbackApp.inject({ url: '/api/capabilities/snapshot' });
+      assert.notEqual(fallback.statusCode, 500, fallback.body);
+    } finally {
+      await fallbackApp.close();
+    }
+  } catch (error) {
+    assert.fail(`route registration threw on a clean install: ${error}`);
   }
 });

@@ -12,6 +12,7 @@ import Fastify from 'fastify';
 
 const { SessionStore: LocalSessionStore } = await import('../../dist/infrastructure/session-auth.js');
 const { sessionAuthPlugin, sessionRoute } = await import('../../dist/infrastructure/session-auth.js');
+const { resolveDirectLocalAuthorizationUserId } = await import('../../dist/utils/request-identity.js');
 
 describe('F156 D-1: LocalSessionStore', () => {
   it('create returns a token and stores userId', () => {
@@ -271,5 +272,56 @@ describe('F156 D-1: GET /api/session — session establishment', () => {
     assert.equal(res.statusCode, 200);
     assert.equal(res.json().userId, 'unpaired-user');
     assert.notEqual(res.json().userId, 'default-user');
+  });
+
+  it('mints a local-owner session behind the local page-server proxy', async () => {
+    const configuredApp = Fastify();
+    await configuredApp.register(cookie);
+    await configuredApp.register(sessionAuthPlugin);
+    await configuredApp.register(sessionRoute, { ownerUserId: 'private-owner' });
+    configuredApp.get('/api/owner-probe', async (request) => ({
+      sessionIsLocalOwner: request.sessionIsLocalOwner === true,
+      strictUser: resolveDirectLocalAuthorizationUserId(request, { requireOwnerSession: true }),
+    }));
+    await configuredApp.ready();
+
+    try {
+      const proxyHeaders = {
+        host: 'localhost:3103',
+        origin: 'http://localhost:3103',
+        'x-forwarded-for': '127.0.0.1',
+        'x-forwarded-host': 'localhost:3103',
+        'x-forwarded-proto': 'http',
+      };
+      const pair = await configuredApp.inject({ method: 'GET', url: '/api/session', headers: proxyHeaders });
+      assert.equal(pair.statusCode, 200);
+      assert.equal(pair.json().userId, 'private-owner');
+      const token = pair.headers['set-cookie'].match(/cat_cafe_session=([^;]+)/)?.[1];
+      assert.ok(token);
+
+      const probe = await configuredApp.inject({
+        method: 'GET',
+        url: '/api/owner-probe',
+        headers: { ...proxyHeaders, cookie: `cat_cafe_session=${token}` },
+      });
+      assert.equal(probe.statusCode, 200, probe.body);
+      assert.equal(probe.json().sessionIsLocalOwner, true);
+      assert.equal(probe.json().strictUser, 'private-owner');
+
+      // A loopback proxy forwarding a remote client still does not become the local owner.
+      const remoteHeaders = { ...proxyHeaders, 'x-forwarded-for': '192.168.1.50' };
+      const remotePair = await configuredApp.inject({ method: 'GET', url: '/api/session', headers: remoteHeaders });
+      assert.equal(remotePair.json().userId, 'default-user');
+      const remoteToken = remotePair.headers['set-cookie'].match(/cat_cafe_session=([^;]+)/)?.[1];
+      const remoteProbe = await configuredApp.inject({
+        method: 'GET',
+        url: '/api/owner-probe',
+        headers: { ...remoteHeaders, cookie: `cat_cafe_session=${remoteToken}` },
+      });
+      assert.equal(remoteProbe.json().sessionIsLocalOwner, false);
+      assert.equal(remoteProbe.json().strictUser, null);
+    } finally {
+      await configuredApp.close();
+    }
   });
 });
