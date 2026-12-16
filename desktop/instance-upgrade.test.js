@@ -110,6 +110,8 @@ test(
         Buffer.from(fs.realpathSync.native(data)).toString('base64'),
         sid,
         sid,
+        // -InspectOnly reports the owned-process set as [] when nothing is running.
+        '[]',
       ]);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

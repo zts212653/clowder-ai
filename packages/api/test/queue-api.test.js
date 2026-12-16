@@ -220,6 +220,22 @@ describe('Queue Management API', () => {
     if (app) await app.close();
   });
 
+  it('projects the active retry time only on the matching pending entry after reconnect', async () => {
+    const first = enqueueEntry(deps.invocationQueue);
+    enqueueEntry(deps.invocationQueue);
+    deps.queueProcessor.queueRetryAt = (id) => (id === first.entry.id ? 12345 : undefined);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/threads/t1/queue',
+      headers: { 'x-cat-cafe-user': 'user-a' },
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(
+      response.json().queue.map((entry) => entry.retryAt),
+      [12345, undefined],
+    );
+  });
+
   it('HTTP queue reconciliation carries presentation from a real persisted plugin message', async () => {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
     const store = new MessageStore();

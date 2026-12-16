@@ -17,7 +17,7 @@ import {
   type MemoryPluginHost,
   MemoryProviderCallError,
 } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
-import { isDirectLoopbackRequest, isTrustedLocalApiRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
 
 export interface LibraryRoutesOptions {
@@ -122,8 +122,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     }
   }
   app.get('/api/library/catalog', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -131,8 +130,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.get<{ Params: { collectionId: string } }>('/api/library/:collectionId', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -141,8 +139,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.post('/api/library/register', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -160,8 +157,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       },
     },
     async (request, reply) => {
-      const ip = request.ip;
-      if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+      if (!isTrustedLocalConsoleRequest(request)) {
         reply.status(403);
         return { error: 'Forbidden: localhost only' };
       }
@@ -175,8 +171,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   );
 
   app.post<{ Params: { collectionId: string } }>('/api/library/:collectionId/rebuild', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -190,8 +185,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.post('/api/library/bind-dry-run', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -211,8 +205,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.post<{ Params: { collectionId: string } }>('/api/library/:collectionId/archive', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -221,8 +214,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.post<{ Params: { collectionId: string } }>('/api/library/:collectionId/unarchive', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -231,8 +223,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.put<{ Params: { collectionId: string } }>('/api/library/:collectionId/sensitivity', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -251,7 +242,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.get('/api/library/graph', async (request, reply) => {
-    if (!isDirectLoopbackRequest(request) || !isTrustedLocalApiRequest(request)) {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -273,7 +264,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.get('/api/library/graph/resolve', async (request, reply) => {
-    if (!isDirectLoopbackRequest(request) || !isTrustedLocalApiRequest(request)) {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -309,8 +300,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
   });
 
   app.get('/api/library/tool-usage-metrics', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -350,7 +340,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
 
   // F188 Phase F AC-F2: time-based browse for cold-start / scan-recent use case
   app.get('/api/library/recent', async (request, reply) => {
-    if (!isDirectLoopbackRequest(request) || !isTrustedLocalApiRequest(request)) {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }

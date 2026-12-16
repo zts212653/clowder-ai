@@ -125,7 +125,7 @@ test('frames are read only from a stack that verifiably starts with the error, a
 
   const named = safeErrorProjection(new Error('x'));
   assert.ok(
-    named.at.every((location) => /^(?:file:\/\/|\/|node:).*:\d+:\d+$/u.test(location)),
+    named.at.every((location) => /^(?:file:\/\/|\/|node:|[A-Za-z]:[\\/]).*:\d+:\d+$/u.test(location)),
     named.at.join(),
   );
   assert.ok(named.at.length <= 8);

@@ -6,7 +6,7 @@ function msgDelivery(list, dir) {
   const people = list.filter(function (d) { return !d.thread; }), threads = list.filter(function (d) { return d.thread; });
   return '<div class="msg-deliv' + (dir === 'left' ? ' end' : '') + '" aria-label="' + h(tc('delivery.label')) + '">' +
     /* 投递头像的执行状态由应用随投递数据给出（live）：组件只按它闪 / 停 */
-    capStack(people.map(function (d) { const st = tcOr('delivery.' + d.state, 'delivery.delivered'), c = capWho(d, st, d.state); if (d.detail) c.tip += ' · ' + d.detail; if (d.open) { c.act = d.open.act; c.data = argAttrs(d.open.args); } return c; }), { dir: dir, label: tc('delivery.members') }) +
+    capStack(people.map(function (d) { const state = d.responseState || d.state, st = tcOr('delivery.' + state, 'delivery.unknown'), c = capWho(d, st, state); if (d.detail) c.tip += ' · ' + d.detail; if (d.open) { c.act = d.open.act; c.data = argAttrs(d.open.args); } return c; }), { dir: dir, label: tc('delivery.members') }) +
     '</div>';
 }
 /* 接收提示（B 的回复里，显示 A 的头像）：已收到 A · 时间 / 已读 A · 时间；悬停保留收到的正文，点一下跳到 A 的那条消息 */

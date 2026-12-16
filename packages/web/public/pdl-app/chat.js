@@ -598,6 +598,28 @@ RUN_TICK.push(function () {
   CS.clock = at;
   chatDataRender();
 });
+/* While a run is active the running line counts seconds. Only a live run pays for the 1s redraw. */
+RUN_TICK.push(function () {
+  const runs = chatDataSnapshot.chat.activeRuns;
+  const executions = chatDataSnapshot.chat.executions;
+  if ((!runs || !runs.length) && (!executions || !executions.length)) {
+    CS.liveSecond = undefined;
+    return;
+  }
+  const second = Math.floor(Date.now() / 1000);
+  if (CS.liveSecond === second) return;
+  CS.liveSecond = second;
+  chatDataRender();
+});
+/* Ticking clock text: the frame diff intentionally treats [data-tick] content as volatile, so the
+   per-second update must be local (data-since carries the run's stable start time). */
+if (typeof TICK_TEXT === 'object' && TICK_TEXT) {
+  TICK_TEXT.run = function (el) {
+    const since = Number(el && el.dataset && el.dataset.since) || 0;
+    const sec = since > 0 ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : 0;
+    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  };
+}
 function chatLive(id, turn, threadId) {
   const source = chatDataSnapshot.chat.live && chatDataSnapshot.chat.live[threadId];
   if (!source || (turn != null && !chatReplying(turn))) return '';
@@ -621,6 +643,7 @@ function chatAction(name, d, el) {
       });
     })
     .catch(function (error) {
+      if (name === 'fileOpenPath') return { code: error.code };
       if (error.name !== 'PdlReadError') toast(error.message);
       return false;
     });
@@ -645,11 +668,21 @@ function sidebarThreadRouteChanged(event) {
 }
 window.addEventListener(THREAD_ROUTE_EVENT, sidebarThreadRouteChanged);
 window.addEventListener('popstate', sidebarThreadRouteChanged);
+/* The engine scripts may already be in the document (server-rendered tags), so React can publish
+   data during start(). Until the boot phase can draw, only remember that the live port changed:
+   start() and the boot flush read it once instead of diffing every intermediate snapshot. */
+let CHAT_STARTED = false;
+let bootDataPending = false;
 function chatUpdate(port) {
+  if (!chatPort) return;
   let streamOnly = false;
   if (port) {
     chatPort = port;
     CS = pdlTrack(port.state, 'CS');
+    if (!CHAT_STARTED) {
+      bootDataPending = true;
+      return;
+    }
     const previousMessages = chatMessageIndex;
     const sidebar = receiveSidebar(port.sidebarData),
       changed = receiveChatData(port.data),
@@ -663,6 +696,7 @@ function chatUpdate(port) {
     if (sidebarChanged) navStale();
     streamOnly = !sidebarChanged && changed.length === 1 && changed[0] === 'chat' && streamTextAppend(previousMessages);
   }
+  if (!CHAT_STARTED) return;
   const changed = S.thread !== chatPort.threadId;
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
@@ -682,16 +716,7 @@ function chatUpdate(port) {
       chatDataRender();
       return;
     }
-    const priorFill = ENGINE_PARTS.deferUnitsFill;
-    if (target === 'chat')
-      ENGINE_PARTS.deferUnitsFill = function (id) {
-        return id === 'stream:chat' || id === 'stream:theater';
-      };
-    try {
-      go(target, openNewConversation ? { address: true } : undefined);
-    } finally {
-      ENGINE_PARTS.deferUnitsFill = priorFill;
-    }
+    go(target, openNewConversation ? { address: true } : undefined);
     const timing = sidebarThreadRouteChanged();
     if (timing && timing.id === S.thread && S.route === target) {
       requestAnimationFrame(function () {
@@ -706,6 +731,12 @@ function chatUpdate(port) {
     return;
   }
   chatDataRender(streamOnly);
+}
+function flushBootData() {
+  if (!bootDataPending) return;
+  bootDataPending = false;
+  receiveSidebar(chatPort.sidebarData);
+  receiveChatData(chatPort.data);
 }
 window.clowderChat = {
   get messageJumpPending() {
@@ -740,6 +771,9 @@ window.clowderChat = {
     });
   },
   start: async function (port, projections, readDefaultTheme) {
+    // The preloaded engine can run before React commits the chat host.
+    root = document.getElementById('app');
+    if (!root) throw new Error('Chat host is not mounted');
     projectChat = projections;
     chatPort = port;
     THEME_PACKS.readDefault = readDefaultTheme;
@@ -748,6 +782,16 @@ window.clowderChat = {
     if (!CS.draft) CS.draft = { 'chat-input': '' };
     receiveSidebar(port.sidebarData);
     receiveChatData(port.data);
+    bootDataPending = false;
+    // A thread can open with an empty shell. Defer the first history batch even if it arrives after navigation.
+    let paintedHistoryThread;
+    ENGINE_PARTS.deferUnitsFill = function (id) {
+      return (
+        (id === 'stream:chat' || id === 'stream:theater') &&
+        paintedHistoryThread !== chatPort.threadId &&
+        !window.clowderChat.messageJumpPending
+      );
+    };
     // Register first: beforeRender runs last, onRender runs first, so only the
     // projection is recorded, not the other bindings' post-render effects.
     beforeRender(function () {
@@ -770,6 +814,7 @@ window.clowderChat = {
         });
         return;
       }
+      paintedHistoryThread = chatMessageIndex.size ? chatPort.threadId : undefined;
       const added = Array.from(next).filter(function (key) {
           return !heldNeeded.has(key);
         }),
@@ -868,7 +913,7 @@ window.clowderChat = {
       }
     });
     A.scheduleDecide = function (d) {
-      return chatAction('cardDecide', { mid: d.mid, v: d.decision === 'approve' ? 'ok' : 'no' });
+      return A.cardDecide({ mid: d.mid, v: d.decision === 'approve' ? 'ok' : 'no' });
     };
     ['chatHeader', 'chatPage', 'chatComposer', 'chatPop', 'chatWelcome', 'runtimeConnection'].forEach(function (name) {
       VM[name] = function () {
@@ -886,10 +931,14 @@ window.clowderChat = {
     };
     VM.chatHeader = function () {
       const held = {};
-      return {
+      const layout = pdlLayout();
+      const shellToggle =
+        (layout.panelToggles === 'integrated' || layout.shellHeader === 'panels.topbar') && VM.panelToggles().shown;
+      return chatThreadHeader({
         ...chatRead('chatHeader'),
         editing: !!S.renaming,
         panelOpen: !!S.panel,
+        showWorkbenchButton: !S.panel && !shellToggle,
         get tasksOpen() {
           if (!('tasksOpen' in held)) {
             const source = projectData('workbench');
@@ -918,7 +967,7 @@ window.clowderChat = {
           }
           return held.running;
         },
-      };
+      });
     };
     VM.chatComposer = function () {
       const base = chatRead('chatComposer');
@@ -1012,6 +1061,26 @@ window.clowderChat = {
     };
     ENGINE_PARTS.navRestore = function (x) {
       if (x.thread) chatAction('thread', { id: x.thread });
+    };
+    // Settings release the host's current thread. Retain only the return target for this signed-in session.
+    let settingsThread;
+    ENGINE_PARTS.switchSpace = function (next, target) {
+      const session = chatPort.themeReadScope?.snapshot();
+      const previous = settingsThread;
+      settingsThread = undefined;
+      if (next === 'settings' && S.route === 'chat' && chatPort.threadId !== 'default' && session?.ownerUserId) {
+        settingsThread = { id: chatPort.threadId, session };
+      } else if (
+        S.space === 'settings' &&
+        target === 'chat' &&
+        chatPort.threadId === 'default' &&
+        previous &&
+        previous.session === session &&
+        sidebarData().threads.some((thread) => thread.id === previous.id && !thread.deletedAt)
+      ) {
+        void A.thread({ id: previous.id });
+        return true;
+      }
     };
     ENGINE_PARTS.normalizePage = function (route, id) {
       return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
@@ -1232,6 +1301,77 @@ window.clowderChat = {
     WHEN['voice.input'] = function () {
       return chatRead('chatComposer').voiceAvailable;
     };
+    /* DEF-023: the shell must show the chosen conversation before the heavy read starts. These helpers only move the
+       sidebar's selected id, its row and the header's title; the message list still arrives through the host push. */
+    function chatThreadSelection(id) {
+      const data = typeof sidebarData === 'function' ? sidebarData() : null;
+      if (!data || !id || !Array.isArray(data.threads) || data.threadId === id) return null;
+      const thread = data.threads.find(function (t) {
+        return t.id === id;
+      });
+      return thread ? { id: id, thread: thread, previous: data.threadId } : null;
+    }
+    let threadSelectionVersion = 0;
+    function chatSelectThread(pending) {
+      const data = typeof sidebarData === 'function' ? sidebarData() : null;
+      if (!data || !pending || data.threadId !== pending.previous) return false;
+      pending.version = ++threadSelectionVersion;
+      data.threadId = pending.id;
+      return true;
+    }
+    function chatRestoreThread(pending) {
+      const data = typeof sidebarData === 'function' ? sidebarData() : null;
+      if (!data || !pending || pending.version !== threadSelectionVersion || data.threadId !== pending.id) return false;
+      data.threadId = pending.previous;
+      return true;
+    }
+    /* The shell is two existing nodes: the row that carries aria-current and the header title button. Move only those
+       (the next host push redraws them from the same held state), so showing the choice costs no full render. */
+    function chatShowThreadShell(pending, el) {
+      if (!pending) return;
+      const rows = document.querySelectorAll('#cafe-nav-scroll [data-act="thread"]');
+      let row = el && el.closest ? el.closest('[data-act="thread"]') : null;
+      if (!row) row = Array.from(rows).find(function (x) { return x.dataset.id === pending.id; }) || null;
+      pending.row = row;
+      pending.selected = Array.from(rows).find(function (x) {
+        const current = x.getAttribute('aria-current');
+        return !!current && current !== 'false';
+      }) || null;
+      Array.from(rows).forEach(function (x) {
+        const current = x.getAttribute('aria-current');
+        if (current && current !== 'false') x.removeAttribute('aria-current');
+      });
+      if (row) row.setAttribute('aria-current', 'page');
+      const title = document.querySelector('[data-act="rename"][data-entity="title"]');
+      pending.title = title ? title.querySelector('.cafe-ellip') || title : null;
+      pending.titleText = pending.title ? pending.title.textContent : null;
+      if (pending.title) pending.title.textContent = pending.thread.title || '';
+    }
+    function chatRestoreThreadShell(pending) {
+      if (!pending) return;
+      const rows = document.querySelectorAll('#cafe-nav-scroll [data-act="thread"]');
+      Array.from(rows).forEach(function (x) {
+        const current = x.getAttribute('aria-current');
+        if (current && current !== 'false') x.removeAttribute('aria-current');
+      });
+      if (pending.selected?.isConnected) pending.selected.setAttribute('aria-current', 'page');
+      if (pending.title?.isConnected && pending.titleText != null) pending.title.textContent = pending.titleText;
+    }
+    function chatThreadHeader(base) {
+      const data = typeof sidebarData === 'function' ? sidebarData() : null;
+      if (!base || !data || !Array.isArray(data.threads) || data.threadId === base.id) return base;
+      const thread = data.threads.find(function (t) {
+        return t.id === data.threadId;
+      });
+      if (!thread) return base;
+      base.id = thread.id;
+      base.title = thread.title;
+      base.pinned = !!thread.pinned;
+      base.fav = !!thread.favorited;
+      base.people = thread.participants || [];
+      base.peopleCount = base.people.length;
+      return base;
+    }
     A.thread = function (d, el) {
       const id = d?.id;
       if (id && id !== S.thread && el?.isConnected && el.closest('#cafe-nav-scroll')) {
@@ -1244,7 +1384,23 @@ window.clowderChat = {
       } else if (sidebarThreadTiming?.id !== id) {
         sidebarThreadTiming = null;
       }
-      return chatAction('thread', d);
+      const pending = chatThreadSelection(id);
+      if (!pending || !chatSelectThread(pending)) return chatAction('thread', d);
+      chatShowThreadShell(pending, el);
+      const run = function () {
+        return Promise.resolve(chatAction('thread', d)).then(
+          function (result) {
+            if (result === false && chatRestoreThread(pending)) chatRestoreThreadShell(pending);
+            return result;
+          },
+          function (error) {
+            if (chatRestoreThread(pending)) chatRestoreThreadShell(pending);
+            throw error;
+          },
+        );
+      };
+      // The selected row and title are already in place. Notify the host before the next frame can be busy painting history.
+      return Promise.resolve().then(run);
     };
     A.threadOpen = A.thread;
     A.newConversation = function () {
@@ -1845,8 +2001,16 @@ window.clowderChat = {
     bindSetup();
     bindChatOwners();
     bindPlacement();
+    // Startup snapshots are coalesced until the boot flush, but plugin fragments register in the PDL phase and
+    // resolve their row from the held projection. Receive the newest snapshot at the phase boundary so the
+    // inventory this boot already read is present when those fragments register; the boot flush stays for later
+    // pushes, and the plugin bind keeps the inventory it read directly for a row that is still in flight.
+    onStart('early', function () {
+      flushBootData();
+    });
     onStart('pdl', pdlNodeSlots);
     onStart('boot', async function () {
+      flushBootData();
       settleHold(chatPort.exportReady);
       S.exportMids = chatPort.exportMids;
       applyThemeVals();
@@ -1875,5 +2039,6 @@ window.clowderChat = {
       } else go(threadPage);
     });
     await pdlStart();
+    CHAT_STARTED = true;
   },
 };

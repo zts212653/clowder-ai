@@ -20,7 +20,7 @@ test('lost open-connection commit reply returns its sole committed connection an
   const client = new PluginStateClient();
   const path = join(f.directory, 'broker.json');
   const store = new SqliteHostBrokerStore(path, client);
-  t.after(() => client.close());
+  f.onClose(() => client.close());
   await store.initialize();
   const send = client.request.bind(client);
   let interrupt = true;
@@ -120,7 +120,7 @@ test('data-directory admission reads current instances without transferring reti
   await writeFile(f.file, JSON.stringify(snapshot));
   const client = new PluginStateClient();
   const inventory = new SqlitePluginInventoryStore(f.file, { client });
-  t.after(() => client.close());
+  f.onClose(() => client.close());
   await inventory.initialize();
   const send = client.request.bind(client);
   const queries = [];
@@ -177,7 +177,7 @@ test('connection admission and restart do not transfer closed session or lease h
   const inventory = f.open();
   const client = new PluginStateClient();
   const store = new SqliteHostBrokerStore(path, client);
-  t.after(() => client.close());
+  f.onClose(() => client.close());
   await store.initialize();
   const send = client.request.bind(client);
   let closedRows = 0;

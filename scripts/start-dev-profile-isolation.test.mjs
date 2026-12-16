@@ -1069,21 +1069,60 @@ guard_fn=guard_port_kill_ownership
       'runtimeEnvOverrides must pass CAT_CAFE_RUNTIME_ROOT into the API job after dotenv reload',
     );
     assert.match(
-      ps1,
-      /\$workspaceRootMarker\s*=\s*if\s*\(-not\s*\$Dev\)\s*\{\s*[\s\S]*\$ProjectRoot[\s\S]*\}\s*else\s*\{\s*\$env:CAT_CAFE_WORKSPACE_ROOT\s*\}/,
-      'Windows production starts must default CAT_CAFE_WORKSPACE_ROOT to $ProjectRoot while preserving explicit env overrides',
-    );
-    assert.match(
-      ps1,
-      /\$workspaceRootMarker\s*=\s*if\s*\(-not\s*\$Dev\)\s*\{\s*if\s*\(\$env:CAT_CAFE_WORKSPACE_ROOT\)\s*\{\s*\$env:CAT_CAFE_WORKSPACE_ROOT\s*\}\s*else\s*\{\s*\$ProjectRoot\s*\}\s*\}/,
-      'Windows production CAT_CAFE_WORKSPACE_ROOT must prefer explicit $env override before falling back to $ProjectRoot (guards against accidental override-stripping refactors)',
-    );
-    assert.match(
       overridesBlock,
       /CAT_CAFE_WORKSPACE_ROOT\s*=\s*\$workspaceRootMarker/,
       'runtimeEnvOverrides must pass CAT_CAFE_WORKSPACE_ROOT into the API job after dotenv reload',
     );
   });
+
+  it(
+    'start-windows.ps1 keeps the production workspace outside the runtime and respects overrides',
+    {
+      skip: process.platform !== 'win32',
+    },
+    (t) => {
+      const ps1 = readFileSync(resolve(ROOT, 'scripts/start-windows.ps1'), 'utf8');
+      const markers = ps1.match(/\$runtimeRootMarker\s*=[\s\S]*?(?=\$runtimeEnvOverrides\s*=)/)?.[0];
+      assert.ok(markers);
+      const home = mkdtempSync(join(tmpdir(), 'cc-workspace-'));
+      t.after(() => rmSync(home, { recursive: true, force: true }));
+      const project = join(home, 'runtime');
+      mkdirSync(project);
+      const explicit = join(home, 'chosen');
+      mkdirSync(explicit);
+      for (const [dev, configured, expected] of [
+        [false, '', join(home, 'clowder-workspace')],
+        [false, explicit, explicit],
+        [true, '', null],
+        [true, explicit, explicit],
+      ]) {
+        const result = spawnSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            [
+              '$ErrorActionPreference = "Stop"',
+              '$ProjectRoot = $env:TEST_PROJECT',
+              dev ? '$Dev = $true' : '$Dev = $false',
+              markers,
+              'ConvertTo-Json -Compress -InputObject @($runtimeRootMarker, $workspaceRootMarker)',
+            ].join('\n'),
+          ],
+          {
+            env: { ...process.env, USERPROFILE: home, TEST_PROJECT: project, CAT_CAFE_WORKSPACE_ROOT: configured },
+            encoding: 'utf8',
+          },
+        );
+        assert.equal(result.status, 0, result.stderr);
+        const [runtime, workspace] = JSON.parse(result.stdout);
+        assert.equal(runtime, dev ? null : project);
+        assert.equal(workspace || null, expected);
+        if (expected) assert.ok(existsSync(expected));
+      }
+    },
+  );
 
   it('start-windows.ps1 assigns NODE_ENV inside the API Start-Job', () => {
     const ps1 = readFileSync(resolve(ROOT, 'scripts/start-windows.ps1'), 'utf8');

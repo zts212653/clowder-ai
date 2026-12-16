@@ -178,6 +178,48 @@ for (const mode of [undefined, 'plugin'])
     await h.runtime.deactivateAll();
   });
 
+test('only a verified absent ACP declaration avoids a second executable package stage', async () => {
+  const manifest = { pluginId: 'dev.test.reader', runtime: { transport: 'builtin', entrypoint: 'dist/plugin.js' } };
+  const admission = {
+    packageRecord: { pluginId: manifest.pluginId, manifest, packageDigest: 'digest', agentClientMetadata: null },
+  };
+  const stageError = new Error('executable stage required');
+  const activate = (readInstalledStaticFile) =>
+    declaredAgentSessionProviders({
+      settings: { mode: 'plugin' },
+      packages: {
+        readInstalledStaticFile,
+        resolveInstalledPackage: async () => {
+          throw stageError;
+        },
+      },
+    }).activate(admission);
+  assert.equal(
+    await activate(async (digest, select) => {
+      assert.equal(digest, 'digest');
+      assert.equal(select(manifest), 'agent-provider.json');
+      return { manifest, bytes: undefined };
+    }),
+    undefined,
+  );
+  await assert.rejects(activate(), stageError);
+  await assert.rejects(
+    activate(async () => ({ manifest, bytes: Buffer.alloc(0) })),
+    stageError,
+  );
+  await assert.rejects(
+    activate(async () => ({ manifest: {}, bytes: undefined })),
+    /authority mismatch/,
+  );
+  const readError = new Error('archive unavailable');
+  await assert.rejects(
+    activate(async () => {
+      throw readError;
+    }),
+    readError,
+  );
+});
+
 test('off never accesses package declaration or package locator', async () => {
   const host = declaredAgentSessionProviders({
     settings: { mode: 'off' },

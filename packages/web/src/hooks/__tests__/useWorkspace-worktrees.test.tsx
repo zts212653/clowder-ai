@@ -290,6 +290,129 @@ describe('useWorkspace worktree refresh', () => {
     expect(useChatStore.getState().workspaceWorktreeId).toBe('230809_cat-cafe-current');
   });
 
+  it.each([
+    null,
+    'stale-thread',
+  ])('fails closed for the default project instead of adopting another root worktree (current id: %s)', async (currentId) => {
+    useChatStore.setState({
+      currentProjectPath: 'default',
+      workspaceWorktreeId: currentId,
+      workspaceOpenFilePath: null,
+      workspaceOpenFileLine: null,
+      workspaceOpenTabs: [],
+    });
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === '/api/workspace/worktrees') {
+        return {
+          ok: true,
+          json: async () => ({
+            worktrees: [{ id: 'other-thread', root: '/tmp/other-project', branch: 'main', head: 'abc1234' }],
+          }),
+        } as Response;
+      }
+      if (path.startsWith('/api/workspace/tree')) {
+        return { ok: true, json: async () => ({ tree: [] }) } as Response;
+      }
+      return { ok: false, json: async () => ({ error: 'unexpected url' }) } as Response;
+    });
+
+    await act(async () => {
+      root.render(React.createElement(HookHost));
+    });
+    await flushEffects();
+
+    expect(useChatStore.getState().workspaceWorktreeId).toBeNull();
+    const urls = apiFetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url === '/api/workspace/worktrees')).toHaveLength(1);
+    expect(urls.some((url) => url.startsWith('/api/workspace/tree') && url.includes('worktreeId=other-thread'))).toBe(
+      false,
+    );
+  });
+
+  it('selects the owner-labeled default root instead of another listed worktree', async () => {
+    useChatStore.setState({
+      currentProjectPath: 'default',
+      workspaceWorktreeId: null,
+      workspaceOpenFilePath: null,
+      workspaceOpenFileLine: null,
+      workspaceOpenTabs: [],
+    });
+    const rootIdentity = `f063_root_v1_${'a'.repeat(64)}`;
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === '/api/workspace/worktrees') {
+        return {
+          ok: true,
+          json: async () => ({
+            worktrees: [
+              { id: 'other-thread', root: '/tmp/other-project', branch: 'main', head: 'abc1234' },
+              {
+                id: rootIdentity,
+                root: '/tmp/default-project',
+                branch: 'main',
+                head: 'def5678',
+                rootIdentity,
+                legacyAliases: ['default'],
+              },
+            ],
+          }),
+        } as Response;
+      }
+      if (path.startsWith('/api/workspace/tree')) {
+        return { ok: true, json: async () => ({ tree: [] }) } as Response;
+      }
+      return { ok: false, json: async () => ({ error: 'unexpected url' }) } as Response;
+    });
+
+    await act(async () => {
+      root.render(React.createElement(HookHost));
+    });
+    await flushEffects();
+
+    expect(useChatStore.getState().workspaceWorktreeId).toBe(rootIdentity);
+    const urls = apiFetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.some((url) => url.startsWith('/api/workspace/tree') && url.includes(`worktreeId=${rootIdentity}`))).toBe(
+      true,
+    );
+  });
+
+  it('keeps a default-project worktree that the current inventory lists', async () => {
+    useChatStore.setState({
+      currentProjectPath: 'default',
+      workspaceWorktreeId: 'listed-root',
+      workspaceOpenFilePath: null,
+      workspaceOpenFileLine: null,
+      workspaceOpenTabs: [],
+    });
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === '/api/workspace/worktrees') {
+        return {
+          ok: true,
+          json: async () => ({
+            worktrees: [{ id: 'listed-root', root: '/tmp/listed-project', branch: 'main', head: 'abc1234' }],
+          }),
+        } as Response;
+      }
+      if (path.startsWith('/api/workspace/tree')) {
+        return { ok: true, json: async () => ({ tree: [] }) } as Response;
+      }
+      return { ok: false, json: async () => ({ error: 'unexpected url' }) } as Response;
+    });
+
+    await act(async () => {
+      root.render(React.createElement(HookHost));
+    });
+    await flushEffects();
+
+    expect(useChatStore.getState().workspaceWorktreeId).toBe('listed-root');
+    const urls = apiFetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.some((url) => url.startsWith('/api/workspace/tree') && url.includes('worktreeId=listed-root'))).toBe(
+      true,
+    );
+  });
+
   it('does not duplicate tree or file reads when F307 content owners are mounted', async () => {
     await act(async () => {
       root.render(React.createElement(NavigationHost));

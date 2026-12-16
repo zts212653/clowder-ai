@@ -28,6 +28,10 @@ import {
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
 import { openDeclaredAgentConnection } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-discovery-process.js';
+import {
+  captureDeclaredReadonlyOutput,
+  resolveDeclaredReadonlyLaunch,
+} from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-readonly-process.js';
 import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 import { readWindowsJobNamesLinkedToSync } from '../../../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../../dist/utils/windows-job-owner.js';
@@ -484,6 +488,110 @@ test('native profiles normalize the data root and reject linked profile director
   await assert.rejects(openAgentNativeProfile(['linked-profile-fixture'], { directory: 'linked-profiles' }), /linked/);
 });
 
+test('Windows shim and batch input checks', { skip: process.platform !== 'win32' }, async (t) => {
+  const bin = await realpath(await mkdtemp(join(tmpdir(), 'adapter shims ')));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const previous = process.env.PATH;
+  process.env.PATH = [bin, dirname(process.execPath), previous].join(delimiter);
+  t.after(() => { process.env.PATH = previous; });
+  const previousExtensions = process.env.PATHEXT;
+  process.env.PATHEXT = '.EXE';
+  t.after(() => {
+    if (previousExtensions === undefined) delete process.env.PATHEXT;
+    else process.env.PATHEXT = previousExtensions;
+  });
+  const script = join(bin, 'node_modules', 'example', 'cli.mjs');
+  await mkdir(dirname(script), { recursive: true });
+  await writeFile(script, '');
+  const npmShim = '& "$basedir/node$exe" "$basedir/node_modules/example/cli.mjs" $args';
+  await writeFile(join(bin, 'fixture-batch.bat'), '@node "%~dp0node_modules\\example\\cli.mjs" %*');
+  await writeFile(join(bin, 'fixture-ps'), '#!/bin/sh');
+  await writeFile(join(bin, 'fixture-ps.ps1'), npmShim);
+  await writeFile(join(bin, 'fixture-pair.ps1'), npmShim);
+  await writeFile(join(bin, 'fixture-pair.cmd'), '@node "%dp0%\\node_modules\\example\\cli.mjs" %*');
+  for (const command of ['fixture-batch', 'fixture-ps', 'fixture-pair']) {
+    const selected = await verifyPlanExecutable({ source: 'path', command });
+    assert.equal(selected?.script?.path, script, command);
+    assert.equal(selected?.executable.path, await realpath(process.execPath));
+    if (command === 'fixture-pair') assert.match(selected.declared.path, /\.cmd$/i);
+  }
+  // The installer selects its active entry at run time. Only a package helper may receive the file as data.
+  const batch = join(bin, 'fixture-versioned.cmd');
+  await writeFile(batch, '@set /p "ENTRY="<"%~dp0active.txt"\r\n@node "%~dp0%ENTRY%" %*\r\n');
+  const target = { source: 'path' as const, command: 'fixture-versioned' };
+  await assert.rejects(verifyPlanExecutable(target), /direct executable/);
+  const helper = await verifyPlanExecutable(target, undefined, undefined, 'nativeInput');
+  assert.equal(helper?.declared.path, batch);
+  assert.equal(helper?.executable.path, batch);
+  assert.equal(helper?.script, undefined);
+  await assert.rejects(verifyPlanExecutable(target), /direct executable/);
+  const bare = join(bin, 'empty-entry.cmd');
+  await writeFile(bare, '@node %*');
+  await assert.rejects(verifyPlanExecutable(target, undefined, bare, 'nativeInput'), /direct executable/);
+  const unknown = join(bin, 'other.ps1');
+  await writeFile(unknown, 'Write-Output "not a launcher"');
+  await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown));
+  await assert.rejects(verifyPlanExecutable({ source: 'path', command: 'other' }, undefined, unknown, 'nativeInput'));
+});
+
+test('Windows CLI-only discovery and turns use the same flags', { skip: process.platform !== 'win32' }, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'adapter launch flags ')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const previous = process.env.PATH;
+  process.env.PATH = [root, dirname(process.execPath), previous].join(delimiter);
+  t.after(() => {
+    process.env.PATH = previous;
+  });
+  const script = join(root, 'client.mjs');
+  await writeFile(script, 'console.log(JSON.stringify(process.argv.slice(2)))');
+  await writeFile(join(root, 'helper.mjs'), '');
+  for (const extension of ['cmd', 'bat']) {
+    const command = `fixture-cli-${extension}`;
+    const wrapper = join(root, `${command}.${extension}`);
+    await writeFile(join(root, command), '#!/bin/sh\nexit 1\n');
+    const entry = extension === 'cmd' ? '@node "%~dp0client.mjs"' : '@pushd "%~dp0" && node client.mjs';
+    await writeFile(wrapper, `${entry} --launcher-mode "two words" %*`);
+    const flags = ['--launcher-mode', 'two words'];
+    const helper = { source: 'packageNode', command: 'helper.mjs', nativeInput: { command } };
+    for (const args of [['--version'], ['--help'], ['models', '-v']]) {
+      const output = await captureDeclaredReadonlyOutput({ command: wrapper, args }, AbortSignal.timeout(15_000));
+      assert.deepEqual(JSON.parse(output), [...flags, ...args]);
+    }
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      ...node,
+      action: 'catalog',
+      cwd: 'privateHome',
+      args: [],
+      executable: helper,
+    });
+    const catalog = await resolveDeclaredReadonlyLaunch(plan, undefined, root);
+    assert.deepEqual(catalog?.helper?.args, [script, ...flags]);
+    const turn = agentAdapterLaunchPlanSchema.parse({ ...plan, action: 'startTurn' });
+    const scope = {
+      plans: [turn],
+      action: turn.action,
+      workspace: root,
+      packageRoot: root,
+      sessionId: 'local',
+      activation: new AbortController().signal,
+      assertCurrent: async () => {},
+    };
+    const frozen = await captureAgentLaunchInput(turn, scope);
+    assert.deepEqual(frozen.helperCommand?.args, catalog?.helper?.args);
+    assert.equal(frozen.helperCommand?.script?.path, script);
+    const direct = await captureAgentLaunchInput(
+      { ...turn, executable: { source: 'path', command }, args: ['--print'] },
+      scope,
+    );
+    assert.equal(direct.script, script);
+    assert.deepEqual(direct.args, [...flags, '--print']);
+    await writeFile(wrapper, `${entry} --new-flag %*`);
+    const refreshed = await captureAgentLaunchInput(turn, scope);
+    assert.deepEqual(refreshed.helperCommand?.args, [script, '--new-flag']);
+    assert.notEqual(refreshed.fingerprint, frozen.fingerprint);
+  }
+});
+
 test('external PATH executables pin through an administrator symlink while package scripts stay symlink-strict', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-symlink-executable-')));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -561,6 +669,30 @@ test('the registered ACP helper command stays symlink-strict inside a package-so
     },
   });
   assert.equal(accepted.helperCommand?.executable.path, physicalCommand);
+  await t.test('uses private helper storage when the verified native CWD is outside Host writes', async (t) => {
+    const original = Object.getOwnPropertyDescriptor(process, 'permission');
+    Object.defineProperty(process, 'permission', {
+      configurable: true,
+      value: { has: (scope: string, path: string) => scope !== 'fs.write' || path !== workspace },
+    });
+    t.after(() => {
+      if (original) Object.defineProperty(process, 'permission', original);
+      else Reflect.deleteProperty(process, 'permission');
+    });
+    const stop = new Error('helper input location verified');
+    const launch = createAgentLaunchProcess({
+      ...scope,
+      action: plan.action,
+      plans: [plan],
+      registeredAcpLaunch: { command: physicalCommand, args: [], cwd: workspace },
+      prepareHelperInput: async (_input, helperHome) => {
+        assert.notEqual(dirname(helperHome), workspace);
+        throw stop;
+      },
+    });
+    await assert.rejects(launch({ hostSessionId: scope.sessionId, planId: plan.id }, t.signal), stop);
+    assert.deepEqual(await readdir(workspace), []);
+  });
   // The host resolves this CLI before handing it over; a link reaching this point is not admitted.
   await assert.rejects(
     captureAgentLaunchInput(plan, {
@@ -1540,6 +1672,42 @@ test('declared detect excludes ambient runtime options and observes caller abort
   await assert.rejects(pending, { name: 'AbortError' });
 });
 
+test(
+  'cold concurrent detect probes converge inside the detection budget',
+  { timeout: 30_000 },
+  async (t) => {
+    const plans = [1, 2, 3].map((index) =>
+      agentAdapterLaunchPlanSchema.parse({
+        ...node,
+        id: `fixture-cold-detect-${index}`,
+        action: 'detect',
+        cwd: 'privateHome',
+        args: ['-p', JSON.stringify(`ready-${index}`)],
+      }),
+    );
+    const detect = (plan: (typeof plans)[number]) =>
+      declaredDiscoveryProcess({
+        action: 'detect',
+        plans: [plan],
+        signal: t.signal,
+        lifetime: t.signal,
+        async assertCurrent() {},
+        async run({ requestId, planId }, { openProcess }) {
+          assert.ok(openProcess);
+          const child = await openProcess({ hostSessionId: requestId, planId }, t.signal);
+          await child.endInput();
+          const [stdout, [exit]] = await Promise.all([Array.fromAsync(child.stdout), Array.fromAsync(child.exit)]);
+          assert.deepEqual(exit, { code: 0, signal: null });
+          return Buffer.concat(stdout).toString().trim();
+        },
+      });
+    const started = performance.now();
+    const detected = await Promise.all(plans.map((plan) => detect(plan)));
+    const elapsed = performance.now() - started;
+    assert.deepEqual(detected, ['ready-1', 'ready-2', 'ready-3']);
+    assert.ok(elapsed <= 4_500, `cold concurrent detection took ${Math.round(elapsed)}ms`);
+  },
+);
 test(
   'a retired Windows diagnostic launch clears its unlinked Job owner record',
   { skip: process.platform !== 'win32', timeout: 45_000 },

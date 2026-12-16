@@ -176,7 +176,7 @@ function dialogOf(d) {
   if (v.blocks) out.body = v.vm ? { type: 'view', id: 'dlg.' + d.kind } : { type: 'view', id: 'dlg.' + d.kind, data: '$.args' };   /* 没有自己的 VM 的对话框视图：数据就是打开时的参数 */
   /* okAct / okArgs：确定就执行这个动作（打开时没给 on 的时候），返回值照 on 处理（false 留着、promise 等着）；
      打开时给了 on 而主题声明了 okArgs（默认名字这类）：确定时把解析好的 okArgs 交给 on */
-  const okArgs = function () { const o = pvArgsObj(v.okArgs || {}, root, root); (out.fields || []).forEach(function (f) { if (f.arg) o[f.arg] = val(f.id); }); return o; }, given = d.on;   /* 字段写了 arg 的：确定时按这个名字带上它的值（字段每次打开都是新的） */
+  const okArgs = function () { const o = pvArgsObj(v.okArgs || {}, root, root); (out.fields || []).forEach(function (f) { if (f.arg) o[f.arg] = val(f.id, f.area === true); }); return o; }, given = d.on;   /* 字段写了 arg 的：确定时按这个名字带上它的值（字段每次打开都是新的） */
   if (v.okAct && !given) out.on = function () { return A[v.okAct](okArgs()); };
   else if (v.okArgs && given) out.on = function () { return given(okArgs()); };
   return out;
@@ -214,7 +214,7 @@ function undoable(fn) { return function (d, el) { const r = fn(d, el); if (r && 
 function undoDrop() { UNDO.cur = null; clearTimeout(undoTimer); }
 
 /* ───────────── Render ───────────── */
-const root = document.getElementById('app');
+let root = document.getElementById('app');
 /* 提示：组件库里唯一的悬停提示。所有组件把提示文字写进 data-tip（不用原生 title）；
    悬停或键盘聚焦 --tip-delay（0.7s）后出现在目标下方（放不下就在上方），离开、按下、滚动、按键立刻消失 */
 const TIP = { el: null, t: 0, at: null };
@@ -453,7 +453,7 @@ const ANCHOR_SELF = new WeakMap();
 function anchorKeep(sc, pendingCaptures) {
   if (!sc || !sc.isConnected) return;
   const a = ANCHOR.get(sc);
-  if (a && Math.abs(sc.scrollTop - a.st) <= 1) anchorApply(sc, a);
+  if (a?.refs && Math.abs(sc.scrollTop - a.st) <= 1) anchorApply(sc, a);
   if (pendingCaptures) pendingCaptures.add(sc);
   else ANCHOR.set(sc, anchorTake(sc));
 }
@@ -665,19 +665,24 @@ function pagesOpen(route, a, t, o) {
   if (tc0.lc && navIsPage(route) && !ENGINE_PARTS.mainPage?.(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
   navSwitchC(ctPages(), route, a, after, !t && !o.ask, sp ? function () { S.space = sp; } : null);   /* 程序里的跳转不问；动作（导航）总要过离开检查 */
 }
+/* 弹窗外壳的选择器。core.js 先于 frame.js 执行（见 pdl/load-order.json），这里不能读 frame.js 里的 POP_SEL 常量；
+   两边同名的全局常量会重复声明。返回同一个选择器，调用点只在用到时取值 */
+function popHostSel() { return '.pop-host[data-pop]'; }
 const ROUTE_ANCHOR = {};
 /* 时长 token（毫秒）：组件和交互里用到的等待都从 CSS 的时长 token 读，不在脚本里写数字 */
 const MS_CACHE = {};
 function ms(name) { if (MS_CACHE[name] == null) { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); if (!v) return 0;   /* 样式表在脚本之前加载（脚本等样式表），这里总能读到 */ MS_CACHE[name] = (parseFloat(v) || 0) * (/ms$/.test(v) ? 1 : 1000); } return MS_CACHE[name]; }
 let toastTimer = null;
 /* 提示条；act 可选：一个文字操作（比如转发后的“查看”） */
-/* 复制：唯一的一处。真的写进剪贴板（不可用时静默），不弹提示：点的那个图标原地变成勾，--hold-copied 后变回（菜单里的复制项随菜单关掉，闪的是打开菜单的 ⋯） */
-function copyText(text, el) {
-  PLATFORM.clipboard(String(text == null ? '' : text));   /* 平台口（engine/platform.js）：剪贴板不可用时静默 */
+/* 复制成功后再将按钮切换为勾。菜单关闭前记住打开菜单的按钮。 */
+async function copyText(text, el) {
   el = el && el.nodeType ? el : ACT_FROM;
-  const host = el && el.closest && el.closest(POP_SEL), closes = host && popExits(host.dataset.pop, 'pick') && !el.closest('[data-stay]');   /* 只有选了就关的弹窗才闪它的触发元素 */
+  const host = el && el.closest && el.closest(popHostSel()), closes = host && popExits(host.dataset.pop, 'pick') && !el.closest('[data-stay]');   /* 只有选了就关的弹窗才闪它的触发元素 */
   const trig = closes && POP_TRIG[host.dataset.pop] ? anchorEl(POP_TRIG[host.dataset.pop]) : null;
+  try { await PLATFORM.clipboard(String(text ?? '')); }
+  catch { toast(tc('platform.clipboardFailed'), null, 'danger'); return false; }
   ENGINE_PARTS.copied(trig || el);
+  return true;
 }
 /* 弹过的提示条按顺序记下（检查用：代表性的操作之后这里不该有新的） */
 const TOAST_LOG = [];
@@ -736,10 +741,10 @@ EDGE_DRAG.push({ find: function (t) { return popFrameOf(t); }, start: function (
 /* 把偏移交给框架（组件库按弹窗的身决定怎么挪：一般用 translate；page 层的身用相对定位，因为带变换时按视口铺的底图会失效） */
 function dragOffset(el, p) { el.setAttribute('data-dragged', ''); el.style.setProperty('--drag-x', p.x + 'px'); el.style.setProperty('--drag-y', p.y + 'px'); }
 /* 鼠标下面的弹窗框架：[data-pop] 的第一个子元素；没声明 drag 的不拖 */
-function popFrameOf(t) { const host = t && t.closest && t.closest(POP_SEL), pp = host && PDL_POPUPS[host.dataset.pop]; if (!pp || !pp.drag) return null; const f = host.firstElementChild; return f && f.contains(t) ? f : null; }
+function popFrameOf(t) { const host = t && t.closest && t.closest(popHostSel()), pp = host && PDL_POPUPS[host.dataset.pop]; if (!pp || !pp.drag) return null; const f = host.firstElementChild; return f && f.contains(t) ? f : null; }
 function restoreDragPos() {
   const seen = {};
-  document.querySelectorAll(':is(' + POP_SEL + ') > :first-child').forEach(function (el) { const k = el.parentElement.dataset.pop, q = S.dragPos[k]; seen[k] = 1; if (q && !el.hasAttribute('data-dragged')) dragOffset(el, q); });
+  document.querySelectorAll(':is(' + popHostSel() + ') > :first-child').forEach(function (el) { const k = el.parentElement.dataset.pop, q = S.dragPos[k]; seen[k] = 1; if (q && !el.hasAttribute('data-dragged')) dragOffset(el, q); });
   Object.keys(S.dragPos).forEach(function (k) { if (!seen[k]) delete S.dragPos[k]; });
 }
 onRender(restoreDragPos);
@@ -868,7 +873,13 @@ Object.assign(A, {
   },
   back: function (d) { navBack(d.c); },
   forward: function (d) { navForward(d.c); },
-  copy: function (d, el) { copyText(d.v, el); },
+  copy: function (d, el) {
+    const result = copyText(d.v, el).then(function (ok) {
+      if (ok) toast(tc('platform.clipboardCopied'), null, 'ok');
+      return ok;
+    });
+    return typeof settleHold === 'function' ? settleHold(result) : result;
+  },
   download: function (d) { PLATFORM.download(d.name, d.text != null ? d.text : { url: d.source }); },   /* 下载 / 导出：唯一的一处。source 是视图模型给的真实地址，或 text 是要导出的内容；name 是保存的文件名；怎么存由平台层决定 */
   /* 改名：实体声明 name（字段名，默认 name）和 title（对话框标题）；inline 时在原处变成输入框（S.renaming），提交带 v */
   rename: function (d) {
@@ -1000,7 +1011,12 @@ document.addEventListener('submit', function (e) {
 function dialogSubmit() {
   const d = S.dialog;
   if (!d || !d.ok) return;
-  dlgSync(); d.error = ''; S.dialog = null;
+  dlgSync();
+  if ((d.fields || []).some((f) => f.req && f.arg && typeof f.value === 'string' && !f.value.trim())) {
+    dlgError(tc('common.required'));
+    return false;
+  }
+  d.error = ''; S.dialog = null;
   let result;
   try { result = d.on && d.on(); }
   catch (error) { S.dialog = d; dlgError(error.message || String(error)); return; }
@@ -1018,8 +1034,13 @@ function dialogSubmit() {
    会走的字是一种通用节点：画的时候标 data-tick="名字"，字由 TICK_TEXT[名字]() 给（应用登记）；tickSync() 只改这些节点的字。
    层的版本（frame.js layerVer）不算这些字——它们每拍都变，不是界面状态 */
 const RUN_TICK = [], TICK_TEXT = {};
-function tickSync() { document.querySelectorAll('[data-tick]').forEach(function (n) { const f = TICK_TEXT[n.dataset.tick]; if (f) n.textContent = f(); }); }
-onStart('boot', function () { setInterval(function () { RUN_TICK.forEach(function (f) { f(); }); }, ms('--beat')); });
+function tickSync() { document.querySelectorAll('[data-tick]').forEach(function (n) { const f = TICK_TEXT[n.dataset.tick]; if (f) n.textContent = f(n); }); }
+onStart('boot', function () {
+  setInterval(function () {
+    RUN_TICK.forEach(function (f) { f(); });
+    tickSync();
+  }, ms('--beat'));
+});
 
 
 /* 重画后提示的目标不在了，提示跟着消失 */
@@ -1106,7 +1127,9 @@ function fieldErr(id, msg) { FIELD_ERR[id] = msg; ENGINE_PARTS.fieldErr(); const
 function fieldOf(el) { return el && el.closest ? el.closest('.ifield') : null; }
 function fieldVals(f) { return Array.prototype.map.call(f.querySelectorAll('input.input'), function (x) { return x.value.trim(); }); }
 Object.assign(A, {
-  fieldGo: function (d, el) { const f = fieldOf(el), fn = f && actFn(f.dataset.go); if (!fn) return false; const vals = fieldVals(f), i = f.querySelector('input.input[id]'); if (i && !String(vals[0] || '').trim()) return fieldErr(i.id, tc('common.required'));   /* 空着提交：必填写在框下面，不是点了没反应 */
+  fieldGo: function (d, el, e) { const f = fieldOf(el), fn = f && actFn(f.dataset.go); if (!fn) return false;
+    if (e && e.key === 'Enter') e.preventDefault();   /* 字段校验不通过也不能提交外层表单 */
+    const vals = fieldVals(f), i = f.querySelector('input.input[id]'); if (i && !String(vals[0] || '').trim()) return fieldErr(i.id, tc('common.required'));   /* 空着提交：必填写在框下面，不是点了没反应 */
     return fn(Object.assign(actionArgs(f), { v: vals[0], vals: vals }), el); },
   fieldEsc: function (d, el) { const f = fieldOf(el); if (!f) return false; if (f.dataset.cancel && actFn(f.dataset.cancel)) return actFn(f.dataset.cancel)(actionArgs(f), el); f.querySelectorAll('input.input').forEach(function (x) { x.value = ''; }); },
   /* 失焦：焦点还在同一个框里（点了框里的提交图标、换到框里另一个输入）不算离开 */

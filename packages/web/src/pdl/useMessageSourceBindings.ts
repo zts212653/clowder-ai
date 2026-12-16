@@ -31,6 +31,7 @@ import {
   decideProposal,
   type ProposalBinding,
   proposalRecoveryState,
+  proposalTarget,
   readProposal,
   recheckProposal,
 } from './proposal-models';
@@ -520,23 +521,40 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
         await recheckProposal(binding);
         return true;
       }
-      if (name !== 'inboxDecide') return false;
+      const review = name === 'inboxReviewDecision';
+      if (name !== 'inboxDecide' && !review) return false;
       await useApprovalHubStore.getState().ensurePending(args.owner);
       const store = useApprovalHubStore.getState(),
-        item = store.items.find((item) => item.proposalId === args.id);
-      if (!item || item.ownerUserId !== args.owner || !isApprovalItemBatchDecidable(item))
+        owner = apiSessionIdentity.getSnapshot().ownerUserId;
+      // A refused or backoff-gated pending read returns at once and keeps cached cards. They are not a
+      // canonical basis for a write, and another owner's card is not ours to decide.
+      if (
+        !store.pendingReadAvailable ||
+        store.isLoading ||
+        store.pendingOwnerUserId !== args.owner ||
+        (owner !== null && owner !== args.owner)
+      )
+        throw new Error('proposalRecovery.blocked');
+      const item = store.items.find(
+        (item) => item.proposalId === args.id && (!review || item.sourceFeatureId === 'F231'),
+      );
+      if (
+        !item ||
+        item.ownerUserId !== args.owner ||
+        (args.res !== 'accept' && args.res !== 'reject') ||
+        (review ? data.readonly || item.resolution !== 'open' : !isApprovalItemBatchDecidable(item))
+      )
         throw new Error('请重新读取提议');
-      if (item.sourceFeatureId === 'F128') {
+      if (item.sourceFeatureId === 'F128' || review) {
         if (item.navigation.state !== 'anchored' || item.ownerUserId !== apiSessionIdentity.getSnapshot().ownerUserId)
           throw new Error('proposalRecovery.blocked');
         const ref = item.navigation.approvalCardRef;
-        const target = {
-          feature: 'F128' as const,
-          id: item.proposalId,
-          threadId: ref.threadId,
-          mid: ref.messageId,
-          blockId: '',
-        };
+        const block: unknown = review ? JSON.parse(args.block) : null;
+        const target = review
+          ? isValidRichBlock(block) && block.kind === 'card' && proposalTarget(block, ref.threadId, ref.messageId)
+          : { feature: 'F128' as const, id: item.proposalId, threadId: ref.threadId, mid: ref.messageId, blockId: '' };
+        if (!target || target.feature !== item.sourceFeatureId || target.id !== item.proposalId)
+          throw new Error('提议来源不可用');
         const binding: ProposalBinding = {
           target,
           owner: item.ownerUserId,

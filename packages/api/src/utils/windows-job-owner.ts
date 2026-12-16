@@ -233,16 +233,21 @@ export async function adoptWindowsApiJob(
     stderr = (stderr + stderrDecoder.write(chunk)).slice(-2_000);
   });
   const outcome = await new Promise<string>((resolve) => {
-    const timer = setTimeout(() => {
-      const lastStage = [...stdout.matchAll(/^JOB_STAGE ([a-z_]+)\r?$/gm)].at(-1)?.[1] ?? 'startup';
-      resolve(`${HELPER_TIMEOUT}:stage=${lastStage}`);
-    }, HELPER_TIMEOUT_MS);
+    let lastStage = 'startup';
+    const timer = setTimeout(() => resolve(`${HELPER_TIMEOUT}:stage=${lastStage}`), HELPER_TIMEOUT_MS);
     const finish = (value: string): void => {
       clearTimeout(timer);
       resolve(value);
     };
     helper.stdout?.on('data', (chunk: Buffer) => {
       stdout += stdoutDecoder.write(chunk);
+      const stage = [...stdout.matchAll(/^JOB_STAGE ([a-z_]+)\r?\n/gm)].at(-1)?.[1];
+      if (stage && stage !== lastStage) {
+        lastStage = stage;
+        // Only the provider surrogate has an outer readiness deadline. A progressing handshake
+        // must not spend its entire identity/persistence budget on cold PowerShell startup.
+        if (options.controllerPid) timer.refresh();
+      }
       if (stdout.includes(HELPER_READY)) finish(HELPER_READY);
       else if (stdout.includes('JOB_FAILED')) finish(stdout.trim().split('\n').pop() ?? 'JOB_FAILED');
     });

@@ -29,6 +29,7 @@ import { dshModelLabel } from '@/lib/dsh-model-label';
 import type { ChatMessage, QueueEntry, Thread, ToolEvent } from '@/stores/chat-types';
 import { type CloudRecoveryBinding, cloudRecoveryView } from './cloud-models';
 import { deliveryView, supplementView } from './delivery-models';
+import { memberFullName } from './member-display';
 import { type MemoryMessageBinding, memoryMessageView } from './memory-message-proposals';
 import { guessAndRenderCardType, type MessageCard } from './message-cards';
 import { wholeSelected } from './message-selection';
@@ -52,6 +53,7 @@ function watcherSentence(content: string, target: string | undefined, threadId: 
 export interface ChatData {
   threadId: string;
   newProjectId?: string;
+  defaultWorkspace?: { name: string; path: string };
   threads: Thread[];
   /** The thread list's first read is still running. */
   threadsLoading?: boolean;
@@ -118,22 +120,41 @@ function replySlot(
   subagents: number,
   bodyless: boolean,
   now: number,
+  startedAt: number = message.timestamp,
 ) {
   const events = message.toolEvents ?? [];
+  // Elapsed time is data for the running line: a 70s turn with no body otherwise looks frozen.
+  // `message.timestamp` advances with stream chunks (timeline activity), so the reply clock must
+  // use the run's stable start time instead of the latest activity time.
+  const elapsedSeconds = Math.max(0, Math.floor((now - startedAt) / 1000));
   if (status === 'alive_but_silent' || status === 'suspected_stall')
     return {
       quiet: true,
-      minutes: Math.floor((now - Math.max(message.timestamp, ...events.map((e) => e.timestamp))) / 60_000),
+      elapsedSeconds,
+      minutes: Math.floor((now - Math.max(startedAt, ...events.map((e) => e.timestamp))) / 60_000),
     };
   const act = events.findLast((e) => e.type === 'tool_use');
-  if (act) return { roll: { a: act.label || act.toolName, tools: toolCount, subs: subagents, at: act.timestamp } };
-  if (!bodyless) return {};
+  if (act)
+    return {
+      elapsedSeconds,
+      roll: {
+        a: act.label || act.toolName,
+        tools: toolCount,
+        subs: subagents,
+        at: act.timestamp,
+        startedAt,
+        s: `${elapsedSeconds}s`,
+      },
+    };
+  if (!bodyless) return { elapsedSeconds };
   const tip = selectCapabilityTip(replyTips, {
     contexts: ['thinking', 'long_running'],
     audience: 'cvo',
-    rotationKey: Math.floor((now - message.timestamp) / 30_000),
+    rotationKey: Math.floor((now - startedAt) / 30_000),
   });
-  return tip ? { tip: { tipId: tip.id, context: 'thinking', surface: 'pending_bubble' }, tipText: tip.body } : {};
+  return tip
+    ? { tip: { tipId: tip.id, context: 'thinking', surface: 'pending_bubble' }, tipText: tip.body, elapsedSeconds }
+    : { elapsedSeconds };
 }
 
 const executionViews = new WeakMap<
@@ -486,6 +507,13 @@ export function memberRunners(rows: ReturnType<typeof activeExecutionRows>) {
     return { ...ordered[0], entries: ordered.length > 1 ? ordered : null };
   });
 }
+export function isQueueRetryWaiting(entry: QueueEntry) {
+  return (
+    entry.status === 'queued' &&
+    (entry.retryAt !== undefined || !!entry.recoveryActions?.some((action) => action.kind === 'retry_target'))
+  );
+}
+
 export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjectionInput) {
   const raw = data,
     project = input?.project;
@@ -561,19 +589,41 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       handles: [`@${target.alias}`],
     })),
   ];
-  const memberCatalog = () =>
-    data.cats.map((cat) => ({
-      id: cat.id,
-      name: cat.nickname || cat.displayName,
-      handle: cat.mentionPatterns[0] ?? '',
-      avatarPath: cat.avatar,
-      color: cat.color,
-      model: cat.defaultModel,
-      // A DSH member stores an opaque [provider, model] ACP route; the card must not print that tuple.
-      modelLabel: dshModelLabel(cat.defaultModel),
-      role: cat.roleDescription,
-      breed: cat.breedDisplayName ?? '',
-    }));
+  const memberCatalog = () => {
+    const followDefault = ui.lang === 'en' ? 'Use local default' : '跟随本机默认';
+    const followSuffix = ui.lang === 'en' ? 'follows local' : '跟随本机';
+    return data.cats.map((cat) => {
+      const modelLabel = dshModelLabel(cat.defaultModel);
+      const followsLocal = cat.configurationSource === 'native_tool' && !cat.defaultModel;
+      const effort = cat.cli?.effort ?? '';
+      const name = cat.nickname || cat.displayName;
+      const breed = (cat.breedDisplayName === name ? cat.name : cat.breedDisplayName) ?? '';
+      return {
+        id: cat.id,
+        name,
+        handle: cat.mentionPatterns[0] ?? '',
+        avatarPath: cat.avatar,
+        color: cat.color,
+        model: cat.defaultModel,
+        // A DSH member stores an opaque [provider, model] ACP route; the card must not print that tuple.
+        modelLabel,
+        effort,
+        followsLocal,
+        full: memberFullName({
+          breed,
+          name,
+          model: cat.defaultModel,
+          modelLabel,
+          effort,
+          followsLocal,
+          followDefault,
+          followSuffix,
+        }),
+        role: cat.roleDescription,
+        breed,
+      };
+    });
+  };
   const members = () => {
     const rows = [...memberCatalog()];
     for (const id of new Set(messages().flatMap((m) => (m.catId ? [m.catId] : []))))
@@ -586,6 +636,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           color: { primary: '', secondary: '' },
           model: '',
           modelLabel: '',
+          effort: '',
+          followsLocal: false,
+          full: id,
           role: '',
           breed: '',
         });
@@ -626,16 +679,25 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         return {
           id: member.id,
           name: member.name,
+          full: member.full,
           handle: member.handle,
           executing: !!execution,
           state: execution ? (execution.kind === 'live_invocation' ? 'reply' : 'command') : 'idle',
           selected: selected.includes(member.id),
         };
       });
+  // A restored input can already be in local History. Only the same undelivered source belongs in Queue.
+  const pendingRetry = (message: ChatMessage) =>
+    message.type === 'user' &&
+    !message.lifecycle?.dispatchRefs?.length &&
+    data.queue.some(
+      (q) =>
+        q.threadId === data.threadId && q.messageId === message.id && q.status === 'queued' && q.retryAt !== undefined,
+    );
   // A plugin's reply carrier is the reply's typing row until the reply arrives; a result without content shows nothing.
   const sourceMessages = (timeline = messages()) =>
     timeline
-      .filter((m) => !m.queuedEntryId && m.extra?.systemKind !== 'context_briefing')
+      .filter((m) => !m.queuedEntryId && !pendingRetry(m) && m.extra?.systemKind !== 'context_briefing')
       .filter((m) => !(m.from?.kind === 'plugin' && m.extra?.targetResponseResult && !hasAssistantBody(m)))
       .filter((m) => !pluginDeliveryReceipt(m) || isPluginReplying(m, timeline))
       .filter((m) => !viewCat() || m.type === 'user' || m.catId === viewCat());
@@ -717,6 +779,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         message.type === 'assistant' && !message.isStreaming && !frame ? message.metadata?.usage : undefined;
       const execution = executionVM(message, output, stdout, data.threadId);
       const toolCount = execution?.groups[2].items.filter((row) => row.kind === 'tool').length ?? 0;
+      const replyStartedAt =
+        data.activeRuns?.find((run) => run.responseMessageId === message.id)?.startedAt ?? message.timestamp;
       const slot = replying(message)
         ? replySlot(
             message,
@@ -724,7 +788,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             toolCount,
             execution?.groups[1].items.length ?? 0,
             !body,
-            ui.clock,
+            Date.now(),
+            replyStartedAt,
           )
         : null;
       // A reply is the author row plus either the tip or the message card: with nothing yet but a tip, only the tip.
@@ -955,6 +1020,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             live:
               (item.state === 'busy' || item.state === 'delivered' || item.processing) &&
               !item.cloud &&
+              !item.responseState &&
               member !== 'done'
                 ? (member ?? '')
                 : '',
@@ -1103,6 +1169,9 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   };
   const chosen = () => sourceMessages().filter((item) => ui.picked[item.id]);
   const notices = () => [
+    ...(data.threadId === 'default' && input?.admission?.homeState?.state === 'send_failed'
+      ? [{ id: 'first-send', text: '发送未成功，草稿已保留。请手动重试。' }]
+      : []),
     ...(data.legacyDraft &&
     !locked() &&
     !data.input.trim() &&
@@ -1134,13 +1203,23 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       };
     }),
   ];
+  // The first-message admission keeps `creationStarted` on its persisted intent after the thread exists, so a refused
+  // first send (409) used to leave `optionsLocked` true for good, including after a reload. What actually locks the
+  // composer is the admission being busy, not the history of that intent: once creating/sending settles the input is
+  // usable again and the stable idempotency key makes the retry safe.
+  const admissionBusy = () =>
+    input?.admission?.homeState
+      ? !!input.admission.homeState.busy ||
+        input.admission.homeState.state === 'creating' ||
+        input.admission.homeState.state === 'sending'
+      : !!input?.admission?.optionsLocked;
   const locked = () =>
     !!data.readonly ||
     !!data.composerOwnerPending ||
     !!data.sending ||
     data.preparingImages ||
     data.uploadStatus === 'uploading' ||
-    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || !!input.admission.optionsLocked));
+    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || admissionBusy()));
   const reply = () =>
     data.reply
       ? {
@@ -1196,6 +1275,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         who: member.id,
         kind: 'member',
         meta: [member.breed, member.model],
+        full: member.full,
         ins: member.handle,
         key: `${member.name}${member.breed}${mentionables()
           .find((m) => m.who.kind === 'agent' && m.who.catId === member.id)!
@@ -1209,6 +1289,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           kind: 'member',
           meta: [],
           name: m.name,
+          full: m.name,
           handle: m.handles[0],
           ins: m.handles[0],
           key: `${m.name}${m.handles[0]}`.toLowerCase(),
@@ -1450,6 +1531,11 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     get cafeHome() {
       return {
         navHidden: ui.navHidden,
+        showWelcome:
+          !data.readonly &&
+          !data.threadsLoading &&
+          data.cats.some((cat) => cat.roster?.available !== false) &&
+          !data.threads.some((thread) => thread.id !== 'default'),
         state: data.connected === false ? 'disconnected' : '',
       };
     },
@@ -1459,6 +1545,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     get chatComposer() {
       const draftReply = reply();
       const home = data.threadId === 'default';
+      const project = home ? data.newProjectId : thread()?.projectPath;
+      const bound = project && project !== 'default' ? project : '';
       const auto = !ui.target && !ui.whisper;
       const preview = data.routingPreview;
       const requiresConfirmation = home && auto && preview.status === 'ready' && preview.requiresConfirmation;
@@ -1466,6 +1554,65 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const names = targets.map((member) => member.name);
       const single = targets.length === 1 ? targets[0] : undefined;
       const status = preview.status === 'idle' ? 'loading' : preview.status;
+      const queueDelivery = (q: QueueEntry) => {
+        const source = data.messages.find((message) => message.id === q.messageId);
+        const lifecycle = source?.lifecycle?.kind === 'input' ? source.lifecycle : null;
+        const refs = lifecycle?.dispatchRefs ?? [],
+          failures = lifecycle?.appendFailures ?? [];
+        return [
+          ...new Set([
+            ...q.targetCats,
+            ...refs.map((ref) => ref.targetId),
+            ...failures.map((failure) => failure.targetId),
+          ]),
+        ].map((id) => {
+          const ref = refs.find((entry) => entry.targetId === id),
+            response = ref && data.messages.find((message) => message.id === ref.statusMessageId);
+          const delivered =
+            response?.lifecycle?.kind === 'response' &&
+            response.lifecycle.targetId === id &&
+            response.lifecycle.inputMessageIds.includes(q.messageId!);
+          return {
+            id,
+            queued: q.targetCats.includes(id),
+            dispatch: delivered ? ref : null,
+            failure: failures.find(
+              (entry) => entry.targetId === id && (!ref || entry.responseMessageId === ref.statusMessageId),
+            ),
+          };
+        });
+      };
+      // A queue row must never double an already-rendered stream message, and a terminal failure leaves
+      // the queue (its error card owns retry). Only a transient retry wait stays visible, labelled.
+      const queueItems = data.queue
+        .filter((q) => {
+          const source = q.messageId ? data.messages.find((message) => message.id === q.messageId) : undefined;
+          if (source && !source.queuedEntryId && !pendingRetry(source)) return false;
+          const lifecycle = source?.lifecycle as { kind?: string; status?: string } | undefined;
+          const retrying = isQueueRetryWaiting(q);
+          const terminal = !retrying && (lifecycle?.kind === 'delivery_failure' || lifecycle?.status === 'failed');
+          return !terminal;
+        })
+        .map((q, index) => ({
+          key: q.id,
+          index,
+          text: q.content,
+          to: q.targetCats,
+          taskHandoff: q.taskHandoff,
+          taskHandoffWait: q.taskHandoffWait
+            ? {
+                ...q.taskHandoffWait,
+                ownerName:
+                  members().find((m) => m.id === q.taskHandoffWait?.ownerCatId)?.name ?? q.taskHandoffWait.ownerCatId,
+              }
+            : undefined,
+          delivery: queueDelivery(q),
+          processing: q.status === 'processing',
+          retryWaiting: isQueueRetryWaiting(q),
+          queued: q.status === 'queued',
+          recallable: q.status === 'queued' && (!q.from || q.from.kind === 'user'),
+          orderable: q.status === 'queued',
+        }));
       return {
         spot: false,
         home,
@@ -1476,56 +1623,10 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         top: true,
         notices: notices(),
         runners: memberRunners(activeExecutionRows(data, ui).filter((x) => x.actions.thread === data.threadId)),
-        queue: data.queue.length
+        queue: queueItems.length
           ? {
               key: data.threadId,
-              items: data.queue.map((q, index) => ({
-                key: q.id,
-                index,
-                text: q.content,
-                to: q.targetCats,
-                taskHandoff: q.taskHandoff,
-                taskHandoffWait: q.taskHandoffWait
-                  ? {
-                      ...q.taskHandoffWait,
-                      ownerName:
-                        members().find((m) => m.id === q.taskHandoffWait?.ownerCatId)?.name ??
-                        q.taskHandoffWait.ownerCatId,
-                    }
-                  : undefined,
-                delivery: (() => {
-                  const source = data.messages.find((message) => message.id === q.messageId);
-                  const lifecycle = source?.lifecycle?.kind === 'input' ? source.lifecycle : null;
-                  const refs = lifecycle?.dispatchRefs ?? [],
-                    failures = lifecycle?.appendFailures ?? [];
-                  return [
-                    ...new Set([
-                      ...q.targetCats,
-                      ...refs.map((ref) => ref.targetId),
-                      ...failures.map((failure) => failure.targetId),
-                    ]),
-                  ].map((id) => {
-                    const ref = refs.find((entry) => entry.targetId === id),
-                      response = ref && data.messages.find((message) => message.id === ref.statusMessageId);
-                    const delivered =
-                      response?.lifecycle?.kind === 'response' &&
-                      response.lifecycle.targetId === id &&
-                      response.lifecycle.inputMessageIds.includes(q.messageId!);
-                    return {
-                      id,
-                      queued: q.targetCats.includes(id),
-                      dispatch: delivered ? ref : null,
-                      failure: failures.find(
-                        (entry) => entry.targetId === id && (!ref || entry.responseMessageId === ref.statusMessageId),
-                      ),
-                    };
-                  });
-                })(),
-                processing: q.status === 'processing',
-                queued: q.status === 'queued',
-                recallable: q.status === 'queued' && (!q.from || q.from.kind === 'user'),
-                orderable: q.status === 'queued',
-              })),
+              items: queueItems,
             }
           : null,
         input: {
@@ -1563,12 +1664,12 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           },
         },
         proj: {
-          home: data.threadId === 'default',
-          name: (data.threadId === 'default' ? data.newProjectId : thread()?.projectPath)
-            ? (data.projectNames?.get((data.threadId === 'default' ? data.newProjectId : thread()?.projectPath)!) ??
-              projectDisplayName((data.threadId === 'default' ? data.newProjectId : thread()?.projectPath)!))
-            : '',
-          path: (data.threadId === 'default' ? data.newProjectId : thread()?.projectPath) ?? '',
+          home,
+          isDefault: !bound && !!data.defaultWorkspace,
+          name: bound
+            ? (data.projectNames?.get(bound) ?? projectDisplayName(bound))
+            : (data.defaultWorkspace?.name ?? ''),
+          path: bound || data.defaultWorkspace?.path || '',
         },
         target: {
           who: single ? target() : null,
@@ -1588,7 +1689,13 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         voiceAvailable: services() ? available('voice-input') : (data.voice?.available ?? false),
         send: (() => {
           const empty = !data.input.trim() && !ctx().length,
-            stop = empty && !attachments().length && data.executions.some((e) => e.threadId === data.threadId);
+            stop =
+              empty &&
+              !attachments().length &&
+              (data.executions.some((e) => e.threadId === data.threadId) ||
+                data.queue.some(
+                  (q) => q.threadId === data.threadId && (q.status === 'processing' || isQueueRetryWaiting(q)),
+                ));
           return {
             stop,
             stopping: false,
@@ -1710,16 +1817,20 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           attachments: attachments(),
           sendScope: ui.sendScope,
         };
-      if (kind === 'projView')
-        return { ...base, noProject: !thread()?.projectPath, pathCopy: thread()?.projectPath ?? '' };
+      if (kind === 'projView') {
+        const project = thread()?.projectPath;
+        const path = project && project !== 'default' ? project : data.defaultWorkspace?.path;
+        return { ...base, noProject: !path, pathCopy: path ?? '' };
+      }
       if (kind === 'projPick')
         return {
           ...base,
           noHomeProject: !data.newProjectId,
+          workspace: data.defaultWorkspace,
           projects: [
             ...new Set([...data.threads.map((t) => t.projectPath), ...(data.newProjectId ? [data.newProjectId] : [])]),
           ]
-            .filter(Boolean)
+            .filter((path) => !!path && path !== 'default')
             .map((path) => ({
               id: path,
               path,

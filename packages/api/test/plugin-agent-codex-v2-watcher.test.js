@@ -10,15 +10,22 @@ import {
   watcherPanelTurnPort,
   watcherTurnPort,
 } from '../dist/domains/concierge/watcher/agent/watcher-adapter-ports.js';
-import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import {
+  codexAdapter,
+  hasCodexAppServerBinding,
+} from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 test('App Server consumes the same implicit role binding and rejects null or different carriers', () => {
   const role = { clientId: 'openai', carrier: 'app_server' };
+  const canonical = `plugin:${codexAdapter.pluginId}/${codexAdapter.contributionId}`;
   const official = 'plugin:official.agent-codex/codex-app-server';
   assert.equal(hasCodexAppServerBinding(role), true);
+  assert.equal(hasCodexAppServerBinding({ ...role, agentProvider: canonical }), true);
   assert.equal(hasCodexAppServerBinding({ ...role, agentProvider: official }), true);
   assert.equal(hasCodexAppServerBinding({ ...role, agentProvider: null }), false);
+  assert.equal(hasCodexAppServerBinding({ ...role, carrier: 'cli' }), false);
+  assert.equal(hasCodexAppServerBinding({ ...role, carrier: 'cli', agentProvider: canonical }), false);
   assert.equal(hasCodexAppServerBinding({ ...role, carrier: 'cli', agentProvider: official }), false);
   assert.equal(hasCodexAppServerBinding({ ...role, clientId: 'anthropic', agentProvider: official }), false);
 });
@@ -28,8 +35,7 @@ test(
   { skip: process.platform !== 'win32' },
   async () => {
     const select = createCodexAppServerTransport();
-    const pluginId = 'official.agent-codex';
-    const { admission, declaration } = officialAgentArchiveFixture(pluginId, 'codex-app-server');
+    const { admission, declaration } = officialAgentArchiveFixture(codexAdapter.pluginId, codexAdapter.contributionId);
     const inherited = toAllCatConfigs(
       loadResolvedCatConfig(resolve(import.meta.dirname, '../../../cat-template.json'), { persistMigrations: false }),
     ).codex;
@@ -57,6 +63,7 @@ test(
       ],
     ]) {
       const transport = select(candidate, adapter, () => assert.fail('denied action reached the Worker'));
+      assert.equal(transport?.memberCarrier, candidate === admission ? 'app_server' : undefined);
       assert.deepEqual(transport?.watcherModesFor?.(catId), expected);
       assert.equal(transport?.watcherModesFor?.('missing-member'), undefined);
       assert.equal(transport?.watcherPanelFor?.(catId), candidate === admission ? true : undefined);
@@ -68,6 +75,8 @@ test(
           /invocation mismatch/,
         );
     }
+    const cliOnlyPlans = declaration.launchPlan.filter(({ carrier }) => carrier !== 'app_server');
+    assert.equal(select(admission, { ...declaration, launchPlan: cliOnlyPlans }, assert.fail), undefined);
   },
 );
 

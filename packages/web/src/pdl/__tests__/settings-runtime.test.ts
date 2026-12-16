@@ -751,7 +751,7 @@ it.each([
   let manifests = 0;
   let startupSignal: AbortSignal | null | undefined;
   vi.mocked(apiFetch).mockImplementation(async (url, options) => {
-    if (url === '/api/plugin-manager/plugins') {
+    if (url === (lists === 0 ? '/api/plugin-manager/plugins/_local' : '/api/plugin-manager/plugins')) {
       return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
     }
     if (url === '/api/plugin-manager/pdl/race.healthy/index')
@@ -845,7 +845,7 @@ it('ignores a late startup list after a newer install projection disables a plug
   const keptFragments = { [healthy.pluginId]: fragment('healthy-install', healthy.displayName) };
   let lists = 0;
   vi.mocked(apiFetch).mockImplementation(async (url) => {
-    if (url === '/api/plugin-manager/plugins') {
+    if (url === (lists === 0 ? '/api/plugin-manager/plugins/_local' : '/api/plugin-manager/plugins')) {
       lists += 1;
       return lists === 1 ? olderList.promise : Response.json({ plugins: [disabled, healthy] });
     }
@@ -949,7 +949,24 @@ it('projects the inherited member model and its source from the requested catalo
       accounts: [],
     })),
   };
-  Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '' });
+  Object.assign(data.cats[0], { defaultModel: '', configurationSource: 'native_tool', accountRef: '', isDefaultResponder: false });
+  w.sessionStorage.setItem(
+    'clowder:team-models',
+    JSON.stringify({
+      at: Date.now(),
+      models: [
+        { catId: 'codex', ref: 'other', carrier: 'app_server', defaultModel: 'wrong-client' },
+        {
+          catId: 'codex',
+          ref: 'openai',
+          carrier: 'app_server',
+          defaultModel: 'neon-high',
+          defaultModelLabel: 'Neon',
+          defaultEffortLabel: 'high',
+        },
+      ],
+    }),
+  );
   port.data = { ...port.data, chat: fixtureInput(data).chat };
   w.clowderChat.update(port);
   action.mockImplementation(async (name) => {
@@ -961,6 +978,7 @@ it('projects the inherited member model and its source from the requested catalo
         models: [{ value: 'gpt-tool', label: 'GPT tool' }],
         defaultModel: 'gpt-tool',
         defaultModelLabel: 'GPT tool',
+        defaultEffort: 'high',
         defaultModelSource: 'client_report',
         defaultModelStatus: 'reported',
       };
@@ -968,19 +986,57 @@ it('projects the inherited member model and its source from the requested catalo
   try {
     expect(action.mock.calls.filter(([name]) => name === 'memberRuntimeModels')).toHaveLength(0);
     w.eval("go('members')");
+    expect(w.eval('VM.members().rows[0].modelLine')).toContain('Neon (High) · neon-high high');
+    const snapshot = JSON.parse(w.sessionStorage.getItem('clowder:team-models'));
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify({ ...snapshot, owner: 'other' }));
+    expect(w.eval('VM.members().rows[0].modelLine')).not.toContain('Neon');
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify({ ...snapshot, at: Date.now() - 60_001 }));
+    expect(w.eval('VM.members().rows[0].modelLine')).not.toContain('Neon');
+    w.sessionStorage.setItem('clowder:team-models', JSON.stringify(snapshot));
+    const pendingRow = (defaultModel: string, effort?: string) => {
+      Object.assign(data.cats[0], { defaultModel, cli: effort ? { effort } : undefined });
+      port.data = { ...port.data, chat: fixtureInput(data).chat };
+      w.clowderChat.update(port);
+      return w.eval('VM.members().rows[0]');
+    };
+    expect(pendingRow('neon-high')).toMatchObject({
+      model: 'neon-high',
+      modelLabel: 'neon-high',
+      modelSource: 'member',
+      modelLine: expect.stringContaining('neon-high high'),
+    });
+    const pendingMention = w.eval('CS.pop={kind:"mention",q:"",i:0}; VM.chatPop()');
+    expect(pendingMention.mentions.find((row: { id: string }) => row.id === 'codex')?.meta).toContain(
+      'neon-high · high',
+    );
+    w.eval('CS.pop=null');
+    expect(pendingRow('other').modelLine).not.toContain('high');
+    expect(pendingRow('neon-high', 'low').modelLine).toContain('neon-high low');
+    pendingRow('');
     await w.__settled();
     expect(w.eval('VM.members().rows[0]')).toMatchObject({
       model: 'gpt-tool',
       modelLabel: 'GPT tool',
+      modelLine: expect.stringContaining('GPT tool · gpt-tool'),
       modelSource: 'client_report',
       modelStatus: 'reported',
       client: 'openai',
       via: 'app_server',
       accountName: '',
     });
+    expect(w.eval('VM.members().defaultCat')).toBe('');
+    expect(w.document.querySelector('[data-view="page.members"]').textContent).toContain('未生效');
     expect(w.eval('VM.members().defaultCatOptions')).toEqual([{ id: 'codex', name: 'Codex', model: 'gpt-tool' }]);
     expect(w.eval('VM.members().preferences')).toEqual([]);
-    expect(w.document.querySelector('[data-view="page.members"]').textContent).toContain('gpt-tool');
+    const memberList = w.document.querySelector('[data-view="page.members"]').textContent;
+    expect(memberList).toContain('gpt-tool');
+    expect(memberList).toContain('GPT tool · gpt-tool');
+    const mention = w.eval('CS.pop={kind:"mention",q:"",i:0}; VM.chatPop()');
+    expect(mention.mentions.find((row: { id: string }) => row.id === 'codex')?.meta).toContain(
+      'GPT tool · high · gpt-tool',
+    );
+    expect(mention.mention.items).toEqual(mention.mentions);
+    w.eval('CS.pop=null');
     const reads = action.mock.calls.filter(([name]) => name === 'memberRuntimeModels');
     expect(reads).toHaveLength(1);
     expect(JSON.parse(reads[0][1].value)).toEqual({
@@ -1048,6 +1104,17 @@ describe('r3b36 member menus through copied controls', () => {
     await w.__settled();
     return env;
   }
+  it('distinguishes the member voice section from global Voice settings in navigation', async () => {
+    const { dom, w } = await memberEditor();
+    try {
+      const section = w.document.querySelector('nav.mtoc [data-act="anchorScroll"][data-id="ms-voice"]');
+      expect(section?.textContent.trim()).toBe('成员声线');
+      expect(w.eval("tc('voice.title')")).toBe('语音');
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it.each([
     'sys:1',
     'pkg:test-overlay',
@@ -1422,6 +1489,14 @@ describe('r8 missing settings binding families', () => {
       accountBindingMode: 'override',
       configurationSource: 'managed_account',
     });
+    const tool: RuntimeChoice = {
+      id: 'native-claude',
+      label: 'Claude',
+      clientId: 'anthropic',
+      installed: true,
+      memberCarrier: 'cli',
+      models: [],
+    };
     const metadata = {
       accounts: [
         { id: 'prior', clientId: 'openai', displayName: 'Prior', authType: 'api_key', models: [] },
@@ -1431,7 +1506,7 @@ describe('r8 missing settings binding families', () => {
       blank: initialState(),
       codex: { sandboxMode: 'workspace-write', approvalPolicy: 'on-request' },
       strategies: [],
-      runtimes: [{ id: 'native-claude', form: { ...initialState(), clientId: 'anthropic', carrier: 'cli' } }],
+      runtimes: [{ ...tool, form: runtimeDefaults(tool) }],
       libraries: [],
       clients: CLIENT_OPTIONS.map((c) => ({
         id: c.value,
@@ -1466,8 +1541,12 @@ describe('r8 missing settings binding families', () => {
       expect(action.mock.calls.filter(([name]) => name === 'memberSave')).toHaveLength(0);
       expect(post).not.toHaveBeenCalled();
       if (transition !== 'save') {
-        if (transition === 'runtime') w.eval("CHANGES.memberRuntime({target:{value:'native-claude'}})");
-        else {
+        if (transition === 'runtime') {
+          const name = w.eval('VM.member().form.d.breed');
+          expect(name).toBeTruthy();
+          w.eval("CHANGES.memberRuntime({target:{value:'native-claude'}})");
+          expect(w.eval('VM.member().form.d.breed')).toBe(name);
+        } else {
           const field = { clear: 'acc', client: 'client', carrier: 'via' }[transition];
           const value = { clear: '', client: 'anthropic', carrier: 'acp' }[transition];
           w.eval(
@@ -2168,6 +2247,70 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('shows the actual text work without an extra sample preview', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      for (const kind of ['markdown', 'text', 'jsx']) {
+        host.innerHTML = w.eval(
+          `pdlViewOf('work.body', { kind:'${kind}', title:'example', text:{ mode:'src', md:'Actual content' }, htmlPreview:null })`,
+        );
+        expect(host.textContent).toContain('Actual content');
+        expect(host.textContent).not.toContain('页面预览（示意）');
+      }
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('isolates standalone document URLs from the host and omits the referrer', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      host.innerHTML = w.eval("PDL_BLOCKS.frame({title: 'Preview', src:'/grant/read', standalone:true}, {}, {})");
+      const frame = host.querySelector('iframe');
+      expect(frame?.getAttribute('src')).toBe('/grant/read');
+      expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(frame?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(frame?.hasAttribute('srcdoc')).toBe(false);
+      host.innerHTML = w.eval(
+        "pdlViewOf('file.body', { name: 'preview.html', htmlPreview: true, documentFrame: '/grant/read', actions: {} })",
+      );
+      const reader = host.querySelector('iframe[src="/grant/read"]');
+      expect(reader?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(reader?.hasAttribute('data-frame-key')).toBe(false);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('waits for the demo document before accessing its window and sends the latest stage on load', async () => {
+    const { dom, w } = await boot();
+    try {
+      const host = w.document.createElement('div');
+      host.innerHTML = w.eval(
+        "PDL_BLOCKS.frame({title:'Demo', standalone:true, html:'<!doctype html>', message:{stage:'design'}}, {}, {})",
+      );
+      const frame = host.querySelector('iframe');
+      const postMessage = vi.fn();
+      const access = vi.fn(() => ({ postMessage }));
+      Object.defineProperty(frame, 'contentWindow', { get: access });
+      w.document.body.append(host);
+      w.frameMessages();
+      frame.dataset.frameMessage = JSON.stringify({ stage: 'review' });
+      w.frameMessages();
+      expect(access).not.toHaveBeenCalled();
+      frame.dispatchEvent(new w.Event('load'));
+      w.frameMessages();
+      expect(postMessage.mock.calls).toEqual([[{ stage: 'review' }, '*']]);
+      frame.dataset.frameMessage = JSON.stringify({ stage: 'final' });
+      w.frameMessages();
+      expect(postMessage).toHaveBeenLastCalledWith({ stage: 'final' }, '*');
+      host.remove();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('opens the declared guide window, replays through its owner and hands off to the existing native setup', async () => {
     const { dom, w, action, post, errors } = await boot();
     action.mockImplementation(async (name) =>
@@ -2204,6 +2347,11 @@ describe('r136 setting owners through copied views', () => {
       w.eval("A.open({ref:'guide'})");
       await w.__settled();
       expect(w.document.querySelector('[data-pop="guide"]')).not.toBeNull();
+      const preview = w.document.querySelector('[data-pop="guide"] iframe[data-frame-message]');
+      expect(preview?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(preview?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(preview?.getAttribute('src')).toBe('data:text/html;charset=utf-8,' + encodeURIComponent(replay.guideHtml));
+      expect(preview?.hasAttribute('srcdoc')).toBe(false);
       expect(action.mock.calls.some((c) => c[0] === 'guideOpen')).toBe(true);
       await w.eval('A.guideReplay()');
       expect(action).toHaveBeenLastCalledWith('guideOpen', { language: 'zh' }, undefined);
@@ -2276,6 +2424,39 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('keeps a disconnected history project visible and checks it again only on user retry', async () => {
+    const { dom, w, data, port, action } = await boot();
+    const path = '/unavailable-history';
+    try {
+      Object.assign(data.threads[0], { projectPath: path, projectUnavailable: true });
+      port.sidebarData = fixtureSidebar(data);
+      w.clowderChat.pushSidebar(port.sidebarData);
+      await w.__settled();
+      expect(w.eval('VM.chatComposer().preflight')).toMatchObject({ path, load: 'error' });
+      expect(action.mock.calls.some(([name]) => name === 'cafeProjectPrepare')).toBe(false);
+      const retry = w.document.querySelector('[data-act="cafeProjectPrepare"][data-op="refresh"]');
+      expect(retry.textContent).toContain('原文件或目录未连接');
+      retry.click();
+      await w.__settled();
+      expect(action).toHaveBeenCalledWith(
+        'cafeProjectPrepare',
+        expect.objectContaining({ path, op: 'refresh' }),
+        undefined,
+      );
+      expect(action.mock.calls.filter(([name]) => name === 'cafeProjectPrepare')).toHaveLength(1);
+      const workbench = fixtureWorkbenchSource();
+      workbench.projectPicker.setup = {
+        [path]: { load: '', directory: { isEmptyDir: false }, index: { status: 'ready' } },
+      };
+      w.clowderChat.pushProject({ workbench });
+      await w.__settled();
+      expect(w.eval('VM.chatComposer().preflight')).toBeNull();
+      expect(w.document.querySelector('[data-act="cafeProjectPrepare"][data-op="refresh"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('browses actual directory entries and drive roots and creates a folder only on explicit confirmation', async () => {
     const { dom, w, get, post, action, errors } = await boot(),
       original = get.getMockImplementation()!;
@@ -2574,6 +2755,28 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('preserves each inline field length limit without turning a range maximum into a text limit', async () => {
+    const { dom, w } = await boot();
+    try {
+      const fields = w.document.createElement('div') as HTMLDivElement;
+      fields.innerHTML = w.eval(`pvControls([
+        { type: 'input', id: 'primary', go: 'rename', max: 120,
+          more: [{ id: 'detail', max: 32 }, { id: 'unlimited' }] },
+        { type: 'input', id: 'optional', go: 'add', add: true, max: 50 },
+        { type: 'range', id: 'span', min: 0, max: 90, value: 5 }
+      ], {}, {})`);
+      expect(Array.from(fields.querySelectorAll('input'), (field) => field.getAttribute('maxlength'))).toEqual([
+        '120',
+        '32',
+        null,
+        '50',
+        null,
+      ]);
+      expect(fields.querySelector('#span')?.getAttribute('max')).toBe('90');
+    } finally {
+      dom.window.close();
+    }
+  });
   it('projects native and goal observations, and targets effort/speed writes at the opened thread', async () => {
     const { dom, w, get, post, action, data, errors } = await boot(),
       original = get.getMockImplementation()!;
@@ -2640,6 +2843,7 @@ describe('r136 setting owners through copied views', () => {
       declaredMenu(w, 'modal', '[data-view="nav.threads"] ');
       w.document.querySelector('[data-pop="menu"] [data-v="tset"]').click();
       await w.__settled();
+      expect(w.document.getElementById('ts-name').maxLength).toBe(200);
       for (const endpoint of ['goal', 'native-status', 'members/effort', 'members/speed'])
         expect(get).toHaveBeenCalledWith('/api/threads/' + id + '/' + endpoint, undefined);
       expect(action).not.toHaveBeenCalled();
@@ -3482,6 +3686,102 @@ it('clears a set optional secret field via pcfOp clear and saves null without ex
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('distinguishes an earlier installation from the current bundle without hiding or removing it', async () => {
+  const installed = {
+    pluginId: 'fixture.previous',
+    displayName: 'Previous plugin',
+    source: { kind: 'catalog', trust: 'official' },
+    artifact: 'installed',
+    intent: 'disabled',
+    installedVersion: '1.0.0',
+    actions: { install: false, setEnabled: true, uninstall: true, blockingReasons: [] },
+    configFields: [],
+    contributions: [],
+  };
+  const bundled = { ...installed, pluginId: 'fixture.current', displayName: 'Current plugin', bundled: true };
+  const { dom, w, errors } = await boot([installed, bundled]);
+  try {
+    w.eval("S.lang = 'zh'; go('ext')");
+    await w.__settled();
+    const page = () => w.document.querySelector('[data-view="page.ext"]') as HTMLElement;
+    const filter = page().querySelector<HTMLButtonElement>('[data-path="s.extCategory"][data-v="bundled"]')!;
+    expect(filter.textContent).toMatch(/^已内置\s*1$/);
+    expect(page().querySelector('[data-page="extItem-fixture.current"]')?.closest('.lr')?.textContent).toContain(
+      '已内置 · 未启用',
+    );
+    expect(page().querySelector('[data-page="extItem-fixture.previous"]')?.closest('.lr')?.textContent).not.toContain(
+      '已内置 · 未启用',
+    );
+    expect(page().querySelector('[data-page="extItem-fixture.previous"]')?.closest('.lr')?.textContent).toContain(
+      '本版未预装',
+    );
+    filter.click();
+    await w.__settled();
+    expect(page().querySelector('[data-page="extItem-fixture.previous"]')).toBeNull();
+    expect(page().querySelector('[data-page="extItem-fixture.current"]')).toBeTruthy();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each([
+  ['sys:1', 'zh', '安装', '更新'],
+  ['pkg:v2', 'en', 'Install', 'Update'],
+])('names the plugin on each marketplace action in %s / %s', async (theme, lang, install, update) => {
+  const plugins = ['Calendar', 'Notes', 'Preview', 'Translate'].map((displayName, i) => ({
+    pluginId: `fixture.${displayName.toLowerCase()}`,
+    displayName,
+    source: { kind: 'catalog', catalogId: displayName, trust: 'official' },
+    artifact: i < 2 ? 'absent' : 'installed',
+    intent: 'disabled',
+    live: 'stopped',
+    config: 'ready',
+    auth: 'not-required',
+    installedVersion: i < 2 ? null : '1.0.0',
+    availableVersion: '1.1.0',
+    actions: { install: true, setEnabled: true, uninstall: true, blockingReasons: [] },
+    configFields: [],
+    contributions: [],
+  }));
+  const { dom, w, get, post, action, errors } = await boot(plugins, undefined, undefined, undefined, undefined, theme);
+  const previous = get.getMockImplementation();
+  if (!previous) throw new Error('Missing settings read fixture');
+  get.mockImplementation((path, params) => {
+    const plugin = plugins.find((row) => path === `/api/plugin-manager/plugins/${row.pluginId}`);
+    return plugin ? Promise.resolve({ plugin }) : previous(path, params);
+  });
+  try {
+    w.eval(`S.lang = '${lang}'; go('ext')`);
+    await w.__settled();
+    const doc: Document = w.document;
+    expect(action.mock.calls.some(([name]) => name === 'settingsPluginInstall')).toBe(false);
+    expect(post.mock.calls.some(([path]) => path.endsWith('/update'))).toBe(false);
+    for (const plugin of plugins) {
+      const buttons = doc.querySelectorAll<HTMLButtonElement>(
+        `[data-page="extItem-${plugin.pluginId}"] button:is([data-act="install"], [data-act="capUpdate"])`,
+      );
+      expect(buttons).toHaveLength(1);
+      const isNew = plugin.artifact === 'absent';
+      expect(buttons[0].getAttribute('data-act')).toBe(isNew ? 'install' : 'capUpdate');
+      expect(buttons[0].getAttribute('data-k')).toBe(plugin.pluginId);
+      expect(buttons[0].textContent?.trim()).toBe(`${isNew ? install : update} ${plugin.displayName}`);
+      buttons[0].click();
+      await w.__settled();
+    }
+    const installs = action.mock.calls.filter(([name]) => name === 'settingsPluginInstall');
+    expect(installs.map(([, args]) => JSON.parse(args.value).source.catalogId)).toEqual(['Calendar', 'Notes']);
+    const updates = post.mock.calls.filter(([path]) => path.endsWith('/update'));
+    expect(updates.map(([path]) => path)).toEqual([
+      '/api/plugin-manager/plugins/fixture.preview/update',
+      '/api/plugin-manager/plugins/fixture.translate/update',
+    ]);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
     dom.window.close();
   }
 });

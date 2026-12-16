@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgyProfileConfig } from '@cat-cafe/shared';
 import type { AcpVariantConfig } from '@clowder-ai/agent-contract';
 import { resolveCliCommand } from '../../utils/cli-resolve.js';
+import { instanceNativeProfileRoot } from './instance-native-profile-root.js';
 
 function physicalIfPresent(path: string): string | undefined {
   try {
@@ -25,7 +26,10 @@ export function resolveAgyProfileHome(catId: string, profile: AgyProfileConfig |
   if (!profile.model?.trim()) throw new Error('Explicit AGY profile model label is required.');
 
   const home = homedir();
-  const selected = profile.homeRoot ?? process.env.CAT_CAFE_AGY_PROFILE_ROOT ?? join(home, '.cat-cafe', 'agy-profiles');
+  const selected =
+    profile.homeRoot ??
+    process.env.CAT_CAFE_AGY_PROFILE_ROOT ??
+    instanceNativeProfileRoot(home, '.cat-cafe/agy-profiles', id);
   const root = resolve(
     selected === '~' ? home : selected.startsWith('~' + sep) ? join(home, selected.slice(2)) : selected,
   );

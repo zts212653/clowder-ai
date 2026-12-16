@@ -12,6 +12,12 @@ function fixture(
   firstInventoryFailures: number,
   indexFailure: (id: string, attempt: number) => Error | undefined,
   disabled: string[] = [],
+  options: {
+    /** Return the inventory rows from the settings action, as the host's inventory-only read does. */
+    returnInventoryRows?: boolean;
+    /** Keep the pushed settings projection empty, as a coalesced startup snapshot does before boot. */
+    projectionLags?: boolean;
+  } = {},
 ) {
   const plugins = ['late', 'denied', 'healthy', 'later'].map((pluginId) => ({
     pluginId,
@@ -35,9 +41,14 @@ function fixture(
   const actions: Record<string, () => void> = {};
   const vm: Record<string, () => string> = {};
   let inventoryReads = 0;
+  const inventories: string[] = [];
+  const renderHooks: Array<() => void> = [];
   let nextTimer = 0;
+  // What the host pushed for the settings projection. The real binding publishes the rows (and the online
+  // catalog status) as its read settles; the coalescing gap is modeled by leaving it behind on demand.
+  let pushed = { plugins: [] as typeof plugins, catalog: { status: 'fresh' } };
   const context = createContext({
-    S: {},
+    S: { route: 'chat' },
     AbortController,
     A: actions,
     VM: vm,
@@ -53,13 +64,13 @@ function fixture(
     PDL_REPLACES: {},
     PDL_SLOT_ITEMS: {},
     pdlReads: () => ({}),
-    placementData: () => ({ plugins: { plugins } }),
+    placementData: () => ({ plugins: pushed }),
     plugOn: (id: string) =>
       plugins.some(
         (plugin) => plugin.pluginId === id && plugin.artifact === 'installed' && plugin.intent === 'enabled',
       ),
     chatPort: {
-      async action(name: string, args: { id: string }) {
+      async action(name: string, args: { id: string; local?: string }) {
         if (name === 'settingsPluginDetailRead') {
           details.push(args.id);
           if (!plugins.some((plugin) => plugin.pluginId === args.id && plugin.artifact === 'installed')) {
@@ -69,7 +80,16 @@ function fixture(
           return;
         }
         inventoryReads++;
+        const local = args.local === 'true';
+        inventories.push(local ? 'local' : 'full');
         if (inventoryReads <= firstInventoryFailures) throw timeout;
+        const rows = options.returnInventoryRows
+          ? plugins.map((plugin) =>
+            plugin.artifact === 'installed' ? { ...plugin, consolePdl: 'unknown', packageDigest: 'fixture' } : plugin,
+            )
+          : plugins;
+        if (!options.projectionLags) pushed = local ? { plugins: rows, catalog: pushed.catalog } : { plugins: rows, catalog: { status: 'fresh' } };
+        return options.returnInventoryRows ? rows : undefined;
       },
     },
     api: {
@@ -91,10 +111,14 @@ function fixture(
         return { fragment: { views: { [`plugin:${id}/panel`]: { type: 'frame', route: `fixture-${id}` } } } };
       },
     },
-    onRender: () => {},
+    onRender: (hook: () => void) => renderHooks.push(hook),
     onStart: (phase: string, callback: () => void) => phases.set(phase, callback),
     settleHold: (promise: Promise<unknown>) => promise,
     chatDataRender: async () => {},
+    navStale: () => {},
+    REGION_TABS: {},
+    navForgetFrames: () => {},
+    navHash: () => {},
     pdlRegister: (fragment: { views: typeof views }, id: string) => {
       registered.push(id);
       anchors.add(id);
@@ -115,6 +139,12 @@ function fixture(
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   return {
     calls,
+    inventories,
+    async visit(route: string) {
+      context.S.route = route;
+      for (const render of renderHooks) render();
+      await flush();
+    },
     fragment: (id: string) => engine.pluginLoad?.(id),
     registered,
     anchors,
@@ -149,11 +179,15 @@ function fixture(
       return inventoryReads;
     },
     status: () => vm.pluginEntriesLoad(),
-    async start() {
-      const read = phases.get('data');
+    async start(whileThemeLoads?: () => void) {
+      const read = phases.get('theme');
       const register = phases.get('pdl');
       if (!read || !register) throw new Error('Plugin startup callbacks are missing');
       expect(read()).toBeUndefined();
+      if (whileThemeLoads) {
+        await flush();
+        whileThemeLoads();
+      }
       register();
       await flush();
     },
@@ -171,6 +205,41 @@ function fixture(
     },
   };
 }
+
+it('overlaps inventory and index reads with the theme, registering only in the PDL phase', async () => {
+  const f = fixture(0, () => undefined);
+  await f.start(() => {
+    expect(f.inventoryReads).toBe(1);
+    expect(f.calls).toEqual({ late: 1, denied: 1, healthy: 1, later: 1 });
+    expect(f.registered).toEqual([]);
+  });
+  expect(f.registered).toEqual(['late', 'denied', 'healthy', 'later']);
+  expect(f.inventoryReads).toBe(1);
+});
+
+it('registers fragments from the inventory it read while the pushed projection still lags', async () => {
+  // The host publishes the settings projection on its own schedule (coalesced startup snapshots), but the
+  // inventory-only action already returned these installed rows, including `consolePdl: unknown`. Registration
+  // must use those rows instead of dropping every fragment until the projection arrives.
+  const f = fixture(0, () => undefined, [], { returnInventoryRows: true, projectionLags: true });
+  await f.start();
+  expect(f.registered).toEqual(['late', 'denied', 'healthy', 'later']);
+  expect(f.inventories).toEqual(['local']);
+  expect(f.status()).toBe('');
+});
+
+it('uses local inventory for chat and reads the full catalog on entry to the marketplace', async () => {
+  const f = fixture(0, () => undefined);
+  await f.start();
+  await f.visit('chat');
+  expect(f.inventories).toEqual(['local']);
+  await f.visit('market');
+  await f.visit('marketItem');
+  await f.visit('chat');
+  await f.visit('market');
+  expect(f.inventories).toEqual(['local', 'full']);
+  expect(f.calls).toEqual({ late: 1, denied: 1, healthy: 1, later: 1 });
+});
 
 it('recovers a late startup index without retrying healthy or denied entries', async () => {
   const f = fixture(0, (id, attempt) => {

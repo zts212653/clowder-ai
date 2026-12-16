@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import featureReceipt from '../../../dist/domains/plugin/bundled-feature-archive-inputs.json' with { type: 'json' };
 import { createHostOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/host-official-catalog.js';
 import {
   parseInitialPluginSelection,
@@ -23,6 +26,120 @@ const entry = {
   version: '1.0.0',
   packageDigest: 'test-digest',
 };
+
+const bundledAgentIds = [
+  'official.agent-a2a',
+  'official.agent-agy',
+  'official.agent-claude-code',
+  'official.agent-codeagent',
+  'official.agent-codex',
+  'official.agent-dsh',
+  'official.agent-kimi',
+  'official.agent-opencode',
+];
+const publicFeatureIds = [
+  'official.feedback',
+  'dev.clowder.genoffice-docx',
+  'official.github-operations',
+  'official.memory',
+  'official.quick-phrases',
+  'official.storage-governance',
+  'official.paas-easter-egg',
+];
+const internFeatureIds = ['official.feedback-intern', ...publicFeatureIds.slice(1)];
+const apiRoot = fileURLToPath(new URL('../../..', import.meta.url));
+const sourceDefinitionsUrl = new URL('../../../src/domains/plugin/bundled-plugin-definitions.ts', import.meta.url).href;
+const sourceDefinitionsProbe = `
+const { BUNDLED_PLUGIN_DEFINITIONS } = await import(${JSON.stringify(sourceDefinitionsUrl)});
+process.stdout.write(JSON.stringify(BUNDLED_PLUGIN_DEFINITIONS.map(({ catalogId, manifest, prebuilt, defaultEnabled }) => ({
+  catalogId,
+  pluginId: manifest.pluginId,
+  version: manifest.version,
+  defaultEnabled,
+  sha256: prebuilt?.sha256,
+  sri: prebuilt?.sri,
+}))));
+`;
+
+function probeSourceDefinitions(variant) {
+  const env = { ...process.env };
+  if (variant === undefined) delete env.CLOWDER_FEEDBACK_VARIANT;
+  else env.CLOWDER_FEEDBACK_VARIANT = variant;
+  return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', sourceDefinitionsProbe], {
+    cwd: apiRoot,
+    encoding: 'utf8',
+    env,
+    windowsHide: true,
+  });
+}
+
+test('source feedback variant selects exactly one public or intern 15-package set', () => {
+  const read = (variant) => {
+    const result = probeSourceDefinitions(variant);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const publicDefinitions = read(undefined);
+  const internDefinitions = read('intern');
+  for (const [variant, definitions, featureIds, excludedFeedback, includedFeedback] of [
+    ['public', publicDefinitions, publicFeatureIds, 'official.feedback-intern', 'official.feedback'],
+    ['intern', internDefinitions, internFeatureIds, 'official.feedback', 'official.feedback-intern'],
+  ]) {
+    const ids = definitions.map(({ pluginId }) => pluginId);
+    assert.equal(definitions.length, 15);
+    assert.deepEqual(ids.filter((id) => bundledAgentIds.includes(id)).sort(), [...bundledAgentIds].sort());
+    assert.deepEqual(ids.filter((id) => !bundledAgentIds.includes(id)).sort(), [...featureIds].sort());
+    assert.equal(ids.includes(excludedFeedback), false);
+    assert.equal(ids.filter((id) => id === includedFeedback).length, 1);
+    assert.equal(ids.includes('official.rsi-lab-portal'), false);
+    for (const { pluginId, defaultEnabled } of definitions) {
+      assert.equal(typeof defaultEnabled, 'boolean', `${pluginId} must declare defaultEnabled in source metadata`);
+    }
+    const enabledFeatures = ['dev.clowder.genoffice-docx', 'official.paas-easter-egg', 'official.quick-phrases'];
+    if (variant === 'public') enabledFeatures.push('official.github-operations');
+    assert.deepEqual(
+      definitions
+        .filter(({ defaultEnabled }) => defaultEnabled)
+        .map(({ pluginId }) => pluginId)
+        .sort(),
+      [...enabledFeatures, 'official.agent-codeagent', includedFeedback].sort(),
+    );
+    const disabledFeatures = ['official.memory', 'official.storage-governance'];
+    if (variant === 'intern') disabledFeatures.push('official.github-operations');
+    assert.deepEqual(
+      definitions
+        .filter(({ defaultEnabled }) => !defaultEnabled)
+        .map(({ pluginId }) => pluginId)
+        .sort(),
+      [
+        'official.agent-a2a',
+        'official.agent-agy',
+        'official.agent-claude-code',
+        'official.agent-codex',
+        'official.agent-dsh',
+        'official.agent-kimi',
+        'official.agent-opencode',
+        ...disabledFeatures,
+      ].sort(),
+    );
+    for (const { sha256, sri } of definitions) {
+      assert.match(sha256, /^[a-f0-9]{64}$/);
+      assert.match(sri, /^sha512-[A-Za-z0-9+/]{86}==$/);
+    }
+  }
+  const feedbackFreeIds = (definitions) =>
+    definitions
+      .map(({ pluginId }) => pluginId)
+      .filter((id) => !id.startsWith('official.feedback'))
+      .sort();
+  assert.deepEqual(feedbackFreeIds(publicDefinitions), feedbackFreeIds(internDefinitions));
+  const invalid = probeSourceDefinitions('enterprise');
+  assert.notEqual(invalid.status, 0);
+  assert.match(
+    `${invalid.stderr}${invalid.stdout}`,
+    /CLOWDER_FEEDBACK_VARIANT|enterprise|feedback|variant|unsupported|invalid/i,
+  );
+});
 
 for (const platform of ['win32', 'darwin', 'linux']) {
   test(`initial installation filters by ${platform} before looking up the release`, async (t) => {
@@ -151,7 +268,7 @@ test('taxonomy enriches bundled and registry discovery without authorizing relea
   assert.ok(snapshot.entries.every((item) => item.taxonomy === undefined));
 });
 
-test('official cold start and failed catalog refresh keep seven Agent entries after taxonomy returns 404', async () => {
+test('official cold start and failed catalog refresh classify all platform bundles after taxonomy returns 404', async () => {
   const catalog = createHostOfficialPluginCatalog(
     async () => {
       throw new Error('Offline catalog');
@@ -163,7 +280,36 @@ test('official cold start and failed catalog refresh keep seven Agent entries af
   );
   const cold = catalog.localSnapshot();
   assert.equal(cold.status, 'bootstrap');
-  assert.equal(cold.entries.filter((entry) => entry.taxonomy?.category === 'agent').length, 7);
+  const bundled = cold.entries.filter((entry) => entry.bundledFormat === 'archive');
+  const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
+  assert.equal(bundled.length, windowsX64 ? 15 : 8);
+  assert.equal(
+    bundled.some((entry) => entry.pluginId === 'official.rsi-lab-portal'),
+    false,
+  );
+  assert.deepEqual(
+    bundled.filter((entry) => !entry.taxonomy).map((entry) => entry.pluginId),
+    [],
+  );
+  const engines = bundled.filter((entry) => entry.taxonomy?.category === 'agent');
+  assert.equal(engines.length, 8);
+  assert.deepEqual(engines.map((entry) => entry.pluginId).sort(), [...bundledAgentIds].sort());
+  assert.equal(bundled.length - engines.length, windowsX64 ? 7 : 0);
+  if (windowsX64) {
+    const intern = featureReceipt.packages.some(({ pluginId }) => pluginId === 'official.feedback-intern');
+    const expected = intern ? 'official.feedback-intern' : 'official.feedback';
+    const feedback = bundled.find((entry) => entry.pluginId === expected);
+    assert.ok(feedback);
+    assert.equal(feedback.distribution, 'bundled');
+    assert.deepEqual(feedback.taxonomy, {
+      category: 'core',
+      setupLevel: 'zero-config',
+      capabilityTags: ['panel'],
+      platforms: ['win32', 'darwin', 'linux'],
+      summaryZh: intern ? '整理脱敏报告并打开 CodeHub 建议单' : '整理截图与诊断信息并生成脱敏反馈',
+    });
+    assert.equal(bundled.filter((entry) => entry.pluginId.startsWith('official.feedback')).length, 1);
+  }
   const offline = await catalog.snapshot();
   assert.equal(offline.status, 'degraded');
   assert.deepEqual(offline.entries, cold.entries);

@@ -8,7 +8,7 @@ import { deploymentDefaults } from '@cat-cafe/shared';
  * Plugin skills use classifyMountPath for lightweight mount/unmount.
  */
 
-import { lstat, mkdir, rm } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { STANDARD_MOUNT_POINT_IDS } from '@cat-cafe/shared';
@@ -20,11 +20,12 @@ import { readMountRules } from '../config/mount/mount-rules-store.js';
 import { classifyMountPath, syncProject } from '../skills/skill-sync-engine.js';
 import { resolveMountBoundaryEscape } from '../utils/mount-path-boundary.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
-import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolvePluginSkillSourcesForProject } from '../utils/plugin-skill-source.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
-import { buildSkillMountTargets, createSkillSymlink } from '../utils/skill-mount.js';
+import { buildSkillMountTargets, createSkillSymlink, removeManagedSkillMount } from '../utils/skill-mount.js';
 import { listSourceSkillNames } from '../utils/skill-source.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolveSkillsSourceDir } from './skills.js';
 
 function requireSkillsWriteAccess(request: FastifyRequest, reply: FastifyReply): { error?: string } {
@@ -54,8 +55,7 @@ interface SkillsWriteRouteOptions {
 export const skillsWriteRoutes: FastifyPluginAsync<SkillsWriteRouteOptions> = async (app, opts) => {
   const CAT_CAFE_SKILLS_SRC = opts.skillsSourceDir ?? resolveSkillsSourceDir();
   const skillsRepoRoot = dirname(CAT_CAFE_SKILLS_SRC);
-  const globalProjectRoot = await redirectRuntimeProjectPath(opts.mainProjectRoot ?? skillsRepoRoot);
-  if (!globalProjectRoot) throw new Error('Unable to resolve persistent global project root for skill writes');
+  const globalProjectRoot = await resolvePersistentStateRoot(opts.mainProjectRoot);
 
   app.post('/api/skills/sync', async (request, reply) => {
     const access = requireSkillsWriteAccess(request, reply);
@@ -143,7 +143,7 @@ export const skillsWriteRoutes: FastifyPluginAsync<SkillsWriteRouteOptions> = as
               await createSkillSymlink(rel, linkPath);
               pluginMounted.push(ps.skillName);
             } else if (!shouldMount && status === 'managed') {
-              await rm(linkPath);
+              await removeManagedSkillMount(linkPath);
               pluginUnmounted.push(ps.skillName);
             }
           }
@@ -161,7 +161,7 @@ export const skillsWriteRoutes: FastifyPluginAsync<SkillsWriteRouteOptions> = as
           }
           const linkPath = join(dir, ps.skillName);
           if ((await classifyMountPath(linkPath, ps.skillsSource, ps.skillName)) === 'managed') {
-            await rm(linkPath);
+            await removeManagedSkillMount(linkPath);
             pluginUnmounted.push(ps.skillName);
           }
         }

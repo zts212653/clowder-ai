@@ -422,6 +422,7 @@ async function guardThreadOwnership(
 
 export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, opts) => {
   const { threadStore, invocationQueue, queueProcessor, invocationTracker, socketManager, messageStore } = opts;
+  const enrichQueue = (entries: QueueEntry[]) => enrichQueueEntries(entries, messageStore, queueProcessor.queueRetryAt);
   registerCollectiveReplyRecovery(app, opts, (request, reply, threadId) =>
     guardThreadOwnership(request, reply, threadStore, threadId),
   );
@@ -562,9 +563,17 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       if (!cancelResult.cancelled && invocationTracker.has(threadId, steerCatId)) {
         return { ok: false, status: 409, error: '当前调用无法取消，无法立即执行', code: 'INVOCATION_CANCEL_FAILED' };
       }
-      // The old Queue producer releases its own reservation after teardown and
-      // drains the saved replacement. Other owners keep the existing path.
-      if (waitForProducer) return { ok: true, deferred: true };
+      if (waitForProducer) {
+        // Register before yielding, so the exact producer hands off even during the durable restore.
+        const deferred = await queueProcessor.deferClaimedSteer(
+          threadId,
+          userId,
+          reservedEntryId,
+          steerCatId,
+          previousExecutionId,
+        );
+        return { ok: true, deferred };
+      }
       queueProcessor.releaseSlot(threadId, steerCatId);
       return { ok: true, deferred: false };
     }
@@ -1433,7 +1442,12 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
                 turn.catId === catId
               ) {
                 // The original child can win its terminal write while the Stop is in flight.
-                if (turn.status !== 'running') return { cancelled: false };
+                // A terminal turn whose provider teardown is unconfirmed is not settled: its
+                // exact provider may still occupy this thread/role, so the Stop stays pending.
+                if (turn.status !== 'running')
+                  return hasUnconfirmedProviderTeardown(turn)
+                    ? { cancelled: false, cancellationRequested: true }
+                    : { cancelled: false };
                 child = turn;
                 // Record the request before handing it to the provider: teardown can outlive this Host.
                 if (!(await turns.recordUserStopRequested(childId, Date.now()))) return { cancelled: false };
@@ -1555,7 +1569,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     }));
     const queueEntries = invocationQueue.list(threadId, guard.userId);
     const queueRevision = invocationQueue.snapshotRevision(threadId, guard.userId);
-    const enrichedQueue = await enrichQueueEntries(queueEntries, messageStore);
+    const enrichedQueue = await enrichQueue(queueEntries);
     return {
       queue: await Promise.all(
         enrichedQueue.map(async (entry) => {
@@ -1606,7 +1620,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         const queueRevision = invocationQueue.snapshotRevision(threadId, guard.userId);
         return {
           ...result,
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
           queueRevision,
         };
       }
@@ -1615,7 +1629,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return {
           outcome: 'recovered',
           recovery: result.recovery,
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
           queueRevision: invocationQueue.snapshotRevision(threadId, guard.userId),
         };
       }
@@ -1736,7 +1750,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return {
           error: '撤出未完成，消息仍保留在待处理队列中',
           code: 'QUEUE_WITHDRAWAL_FAILED',
-          queue: await enrichQueueEntries(invocationQueue.list(threadId, guard.userId), messageStore),
+          queue: await enrichQueue(invocationQueue.list(threadId, guard.userId)),
         };
       }
       if (removed) {
@@ -1914,7 +1928,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { status: preemption.status, result: { error: preemption.error, code: preemption.code } };
       }
 
-      if (preemption.deferred && (await invocationQueue.restoreClaimedEntries(threadId, [entryId]))) {
+      if (preemption.deferred) {
         handedOff = true;
         await emitQueueUpdated(
           socketManager,
@@ -1923,7 +1937,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           invocationQueue.list(threadId, userId),
           'steer_deferred_prior_turn',
         );
-        // Completion can have drained while this exact source was still claimed.
+        // Other recipients of the restored row can still run during teardown.
         void queueProcessor
           .requestDrain(threadId)
           .catch((error) =>
@@ -2529,7 +2543,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
               : '撤出未完成，消息仍保留在待处理队列中',
           code: cleared.length > 0 ? 'QUEUE_WITHDRAWAL_PARTIAL' : 'QUEUE_WITHDRAWAL_FAILED',
           cleared: cleared.map(projectPublicQueueEntry),
-          queue: await enrichQueueEntries(remaining, messageStore),
+          queue: await enrichQueue(remaining),
         };
       }
 
@@ -2548,7 +2562,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       cleared.push(claimed);
     }
     const remaining = invocationQueue.list(threadId, guard.userId);
-    const queue = await enrichQueueEntries(remaining, messageStore);
+    const queue = await enrichQueue(remaining);
     await emitQueueUpdated(
       socketManager,
       guard.userId,
@@ -2575,6 +2589,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       const { threadId, catId } = request.params;
       const guard = await guardThreadOwnership(request, reply, threadStore, threadId);
       if (!guard) return;
+
+      // A Stop ends this member's backoff window too: no timer may revive the
+      // work the user just stopped.
+      queueProcessor.forgetRetryDeferrals?.(threadId, catId);
 
       // A claimed entry that has not produced its first child is "preparing": it may own a
       // tracker slot but no provider turn yet. Stopping it through the ordinary cancel path
@@ -2846,6 +2864,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       reply.status(409);
       return { error: '启动中的队列状态已变化，请重试', code: 'PRESTART_STATE_CHANGED' };
     }
+    // Force-reset means stop, not "retry in ten seconds": clear every backoff
+    // timer this thread still holds so no drain revives canceled work.
+    queueProcessor.forgetRetryDeferrals?.(threadId);
     await retirePending();
     if (prestartRetirement.retiredCatIds.length > 0) {
       await emitQueueUpdated(

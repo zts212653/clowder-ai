@@ -345,7 +345,7 @@ test(
         assert.equal(businessCalls, 0);
         generation = undefined;
         const disabled = (await app.inject({ method: 'POST', url, payload: { attemptId: randomUUID() } })).json();
-        assert.deepEqual(disabled, { state: 'unknown', reasonCode: 'dsh_setup_unavailable' });
+        assert.deepEqual(disabled, { state: 'unknown', reasonCode: 'dsh_setup_adapter_unbound' });
         assert.equal(requests.length, count, 'a disabled plugin must never launch the saved member check');
         generation = 'dsh-fixture:2';
         const replaced = (await app.inject({ method: 'GET', url })).json();

@@ -17,11 +17,15 @@ export function canUseDefaultThreadWorkspace(thread: WorkspaceThread, threadId: 
 export async function resolveDefaultThreadWorkspace(
   env: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
-): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; path: string } | { ok: false; error: string; code: DefaultWorkspaceFailureCode }> {
   const configured = env.CAT_CAFE_WORKSPACE_ROOT?.trim();
   const runtime = env.CAT_CAFE_RUNTIME_ROOT?.trim();
   if (runtime && !configured) {
-    return { ok: false, error: 'Default workspace is not configured; refusing to use the runtime working directory.' };
+    return {
+      ok: false,
+      code: 'workspace_unconfigured',
+      error: 'Default workspace is not configured; refusing to use the runtime working directory.',
+    };
   }
   const workspace = await resolvePersistentProjectPathDetailed(configured || findMonorepoRoot(cwd), {
     runtimeRoot: runtime ?? '',
@@ -30,17 +34,34 @@ export async function resolveDefaultThreadWorkspace(
   if (!workspace.ok) {
     return {
       ok: false,
+      code: 'workspace_unavailable',
       error: `Default workspace is unavailable (${workspace.reason}). Check the configured workspace.`,
     };
   }
   if (runtime) {
     try {
       if (isPathUnderRoots(workspace.path, [await realpath(runtime)])) {
-        return { ok: false, error: 'Default workspace must be outside the disposable runtime directory.' };
+        return {
+          ok: false,
+          code: 'workspace_inside_runtime',
+          error:
+            'Default workspace must be outside the disposable runtime directory. Set CAT_CAFE_WORKSPACE_ROOT to an existing folder outside CAT_CAFE_RUNTIME_ROOT.',
+        };
       }
     } catch {
-      return { ok: false, error: 'Unable to validate the runtime boundary for the default workspace.' };
+      return {
+        ok: false,
+        code: 'workspace_validation_failed',
+        error: 'Unable to validate the runtime boundary for the default workspace.',
+      };
     }
   }
   return { ok: true, path: workspace.path };
 }
+
+/** Deterministic configuration failures; callers must surface them instead of retrying delivery. */
+export type DefaultWorkspaceFailureCode =
+  | 'workspace_unconfigured'
+  | 'workspace_unavailable'
+  | 'workspace_inside_runtime'
+  | 'workspace_validation_failed';

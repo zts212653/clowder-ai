@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
 import { request } from 'node:http';
 import { test } from 'node:test';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
@@ -45,6 +46,14 @@ test('real Host composition installs, enables and revokes a static editor throug
   const handle = await runtime.contentEditors.resolve(installed.pluginInstanceId, 'docx');
   assert.ok(handle);
   assert.match(handle.executionLease, /^feature_/);
+  if (process.platform === 'win32') {
+    const entries = await readdir(runtime.paths.packagesRoot);
+    assert.deepEqual(
+      entries.filter((name) => name.startsWith('.runtime-stage-')),
+      [],
+      'the active editor must survive Windows workspace metadata changes outside its sealed tree',
+    );
+  }
   assert.equal((await runtime.brokerStore.snapshot()).staticFeatures?.leases[0].state, 'active');
   const served = await fetchSurface(handle.rendererOrigin, handle.entrypointPath);
   assert.equal(served.status, 200);

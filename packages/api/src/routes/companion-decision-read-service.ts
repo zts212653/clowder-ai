@@ -45,6 +45,7 @@ export async function readCompanionDecisionProjection(
   personalPreferences?: DecisionPersonalPreferenceReadOptions,
   sourceMessageStore?: OriginalApprovalCardMessageStore,
   readCollectiveAccountability?: CollectiveAccountabilitySource,
+  isMemoryPublisher?: (instanceId: string) => boolean,
 ) {
   const config = {
     approvals: {
@@ -107,6 +108,7 @@ export async function readCompanionDecisionProjection(
         approvalBody.items,
         userId,
         sourceMessageStore ?? originalCardStoreFromMentionStore(messageStore),
+        isMemoryPublisher,
       )
     : undefined;
   if (originalApprovalCards) approvals.state.observedAt = Date.now();

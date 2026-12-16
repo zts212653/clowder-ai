@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile, stat, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, realpath, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
 import { ContentEditorPluginRuntime } from '../src/domains/plugin/content-editor-runtime/runtime.js';
@@ -134,6 +135,25 @@ async function integrityFixture(t: TestContext, { sealed = true, rejectStartup =
     },
   };
 }
+
+test('a temporary editor generation stays outside the project, fails closed and is released', async (t) => {
+  const f = await staticEditorFixture(staticEditorManifest());
+  t.after(f.cleanup);
+  await f.install();
+  const locator = new FilesystemVerifiedPluginPackageLocator(join(f.root, 'cache'), { temporaryEditorStage: true });
+  const pkg = await locator.resolveInstalledPackage(f.entry.packageDigest);
+  t.after(() => pkg.release());
+  const stage = dirname(pkg.rootDir);
+  assert.equal(dirname(stage), await realpath(tmpdir()));
+  assert.notEqual(stage, await realpath(f.root));
+  const verify = pkg.verifyStaticIntegrity;
+  assert.ok(verify);
+  await verify();
+  await writeFile(join(pkg.rootDir, 'renderer/index.html'), 'changed');
+  await assert.rejects(verify(), /generation changed/);
+  await pkg.release();
+  await assert.rejects(stat(stage), { code: 'ENOENT' });
+});
 
 test('ready editor authority uses a fresh static seal while startup still verifies complete bytes', async (t) => {
   const f = await integrityFixture(t);

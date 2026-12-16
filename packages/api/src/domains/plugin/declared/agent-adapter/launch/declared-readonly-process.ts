@@ -10,7 +10,8 @@ import type {
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
-import { verifyPlanExecutable } from './agent-launch-gatekeeper.js';
+import { verifiedLaunchArguments, verifyPlanExecutable } from './agent-launch-gatekeeper.js';
+import { windowsHomeEnvironment } from './host-launch-environment.js';
 
 export type DeclaredDiscoveryAction = 'detect' | 'catalog';
 
@@ -40,7 +41,11 @@ type HelperInput = {
   metadata: Readonly<Record<string, unknown>>;
 };
 
-export type DeclaredReadonlyLaunch = { command: string; args: readonly string[] };
+export type DeclaredReadonlyLaunch = {
+  command: string;
+  args: readonly string[];
+  helper?: { command: string; args: readonly string[] };
+};
 
 export type DeclaredReadonlyProcessScope = {
   action: DeclaredDiscoveryAction;
@@ -139,6 +144,11 @@ function discoveryEnvironment(
     env[name] = value;
   }
   Object.assign(env, {
+    // Windows derives some profile variables from the parent block even under an explicit env.
+    // Project the neutral home and blank the identity so a probe never discovers the real profile.
+    ...(process.platform === 'win32'
+      ? { ...windowsHomeEnvironment(homeDir), USERNAME: '', USERDOMAIN: '' }
+      : {}),
     GIT_TERMINAL_PROMPT: '0',
     HOME: homeDir,
     USERPROFILE: homeDir,
@@ -263,7 +273,8 @@ export async function resolveDeclaredReadonlyLaunch(
   plan: AgentAdapterLaunchPlan,
   model: string | undefined,
   packageRoot?: string,
-): Promise<DeclaredReadonlyLaunch> {
+  selectedPath?: string,
+): Promise<DeclaredReadonlyLaunch | undefined> {
   if (plan.action === 'detect' && plan.cwd !== 'privateHome') {
     refuse('Agent discovery plan requires a neutral private home');
   }
@@ -271,21 +282,30 @@ export async function resolveDeclaredReadonlyLaunch(
     refuse('Agent discovery plan requires an admitted working directory');
   }
   const resolved = await verifyPlanExecutable(plan.executable, packageRoot);
-  if (!resolved) refuse('Agent discovery executable is unavailable');
+  if (!resolved) return;
+  const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
+  const helper = await resolveNativeHelper(nativeInput, selectedPath);
+  if (nativeInput?.command && !helper) return;
   return {
+    helper,
     command: resolved.executable.path,
-    args: [...(resolved.script ? [resolved.script.path] : []), ...materializeDiscoveryArguments(plan, model)],
+    args: [...verifiedLaunchArguments(resolved), ...materializeDiscoveryArguments(plan, model)],
   };
 }
 
 async function resolveNativeHelper(nativeInput: NativeInput | undefined, selectedPath?: string) {
   if (!nativeInput?.command) return;
   const selection = selectedPath !== undefined && isAbsolute(selectedPath) ? selectedPath : undefined;
-  const resolved = await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, selection);
-  if (!resolved) refuse('Agent discovery native helper is unavailable');
+  const resolved = await verifyPlanExecutable(
+    { source: 'path', command: nativeInput.command },
+    undefined,
+    selection,
+    'nativeInput',
+  );
+  if (!resolved) return;
   return {
     command: resolved.executable.path,
-    args: resolved.script ? [resolved.script.path] : [],
+    args: verifiedLaunchArguments(resolved),
   };
 }
 
@@ -300,7 +320,10 @@ export function createDeclaredReadonlyProcess(
     const signal = AbortSignal.any([scope.lifetime, scope.signal, requested]);
     signal.throwIfAborted();
     await scope.assertCurrent();
-    const launch = scope.launch ?? (await resolveDeclaredReadonlyLaunch(scope.plan, scope.model, scope.packageRoot));
+    const launch =
+      scope.launch ?? (await resolveDeclaredReadonlyLaunch(scope.plan, scope.model, scope.packageRoot, scope.command));
+    if (!launch) refuse('Agent discovery executable is unavailable');
+    const { helper } = launch;
     const nativeInput = scope.plan.executable.source === 'packageNode' ? scope.plan.executable.nativeInput : undefined;
     const packageNode = scope.plan.executable.source === 'packageNode';
     const useWorkspaceCwd = scope.action === 'catalog' && scope.plan.cwd === 'workspace';
@@ -311,12 +334,6 @@ export function createDeclaredReadonlyProcess(
     const spawnCwd = useWorkspaceCwd ? scope.workspace! : directory;
     const inputWorkspace = scope.action === 'catalog' && scope.workspace ? scope.workspace : directory;
     const inputFile = packageNode ? join(directory, 'input.json') : undefined;
-    const helper = packageNode
-      ? await resolveNativeHelper(nativeInput, scope.command).catch(async (error) => {
-          await rm(directory, { recursive: true, force: true });
-          throw error;
-        })
-      : undefined;
     try {
       if (inputFile) {
         const prepared = nativeInput
@@ -376,7 +393,7 @@ export async function captureDeclaredReadonlyOutput(
   const process = await startReadonlyChild(
     {
       command: resolved.executable.path,
-      args: [...(resolved.script ? [resolved.script.path] : []), ...target.args],
+      args: [...verifiedLaunchArguments(resolved), ...target.args],
       cwd: target.cwd ?? neutralDir,
       env,
       maxOutputBytes: OUTPUT_LIMIT_BYTES.catalog,

@@ -26,6 +26,17 @@ test('generator prefers desktop/package.json and has a complete fallback', () =>
   assert.match(ps1, /\$Version\s*=\s*"unknown"/);
 });
 
+test('installer and portable distributions use a staged root package version', () => {
+  const iss = readFileSync(path.join(INSTALLER_DIR, 'cat-cafe.iss'), 'utf8');
+  const buildScript = readFileSync(path.join(SCRIPTS_DIR, 'build-desktop.ps1'), 'utf8');
+  assert.match(iss, /#ifndef PackageJsonPath/);
+  assert.match(iss, /Source: "\{#PackageJsonPath\}"\s*;\s+DestDir: "\{app\}"/);
+  assert.match(buildScript, /release-version-policy\.mjs/);
+  assert.match(buildScript, /stage-package/);
+  assert.match(buildScript, /\/DPackageJsonPath/);
+  assert.match(buildScript, /Copy-Item -LiteralPath \$script:StagedRootPackage/);
+});
+
 test('portable staging bakes zipVersion into BOM-free desktop/package.json', () => {
   const buildScript = readFileSync(path.join(SCRIPTS_DIR, 'build-desktop.ps1'), 'utf8');
   const stagedPackageWrite =

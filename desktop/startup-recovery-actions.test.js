@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const { once } = require('node:events');
 const net = require('node:net');
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
@@ -10,8 +11,9 @@ const { unzipSync, strFromU8 } = require('fflate');
 const { createWindowRecoveryController } = require('./window-recovery');
 const { createStartupDiagnostics } = require('./startup-diagnostic-archive');
 const { chooseRecoveryPorts, withRecoveryPorts } = require('./startup-port-recovery');
-const { createNativeStartupRecovery } = require('./startup-state');
+const { createNativeStartupRecovery, showStartupFailure } = require('./startup-state');
 const { createShutdownController } = require('./shutdown-controller');
+const { consumeSafeModeConsent, safeModeConsentPath } = require('./safe-mode-consent');
 
 test('same verified installation can request a graceful restart once; a different install can only focus', async () => {
   const events = [];
@@ -63,10 +65,13 @@ test('only occupied endpoints move for one launch; unrelated listeners and durab
 
 test('only a positively identified external service permits moving a durable Redis endpoint', async (t) => {
   const { probeRedisListener } = require('./redis-listener-ownership');
+  // "probe-limited" is the deliberate replacement for the old bare "unknown": a listener
+  // that never answers CONFIG GET dir has not proven anything about its owner, so it must
+  // stay distinct from "external" and never enable automatic endpoint replacement.
   for (const [reply, expected] of [
-    ['+PONG\r\n', 'unknown'],
+    ['+PONG\r\n', 'probe-limited'],
     ['-NOAUTH Authentication required.\r\n', 'protected'],
-    ['', 'unknown'],
+    ['', 'probe-limited'],
     ['HTTP/1.1 400 Bad Request\r\n', 'other'],
   ]) {
     const listener = net.createServer((socket) => socket.once('data', () => socket.end(reply)));
@@ -335,18 +340,29 @@ test('a generic retry flag keeps the pre-existing restart path distinct from typ
   });
   const error = Object.assign(new Error('Redis failed'), { failedService: 'redis' });
   assert.equal(await recovery.showFailure('Redis failed', error, true, true), 'relaunch');
-  assert.deepEqual(prompts[0].buttons, ['重新启动', '导出脱敏诊断 ZIP', '打开日志目录', '退出']);
+  assert.deepEqual(prompts[0].buttons, [
+    '重新启动',
+    '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）',
+    '导出脱敏诊断 ZIP',
+    '打开日志目录',
+    '退出',
+  ]);
   assert.equal(prompts[0].defaultId, 0);
-  assert.equal(prompts[0].cancelId, 3);
+  assert.equal(prompts[0].cancelId, 4);
   assert.match(prompts[0].detail, /启动诊断：Redis failed/);
   assert.deepEqual(events, ['relaunch', 'exit']);
 
   prompts.length = 0;
   events.length = 0;
   await recovery.showFailure('Redis failed', error, true, false);
-  assert.deepEqual(prompts[0].buttons, ['导出脱敏诊断 ZIP', '打开日志目录', '退出']);
-  assert.equal(prompts[0].defaultId, 0);
-  assert.equal(prompts[0].cancelId, 2);
+  assert.deepEqual(prompts[0].buttons, [
+    '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）',
+    '导出脱敏诊断 ZIP',
+    '打开日志目录',
+    '退出',
+  ]);
+  assert.equal(prompts[0].defaultId, 1, 'with no retry the diagnostic export stays the default, not the new epoch');
+  assert.equal(prompts[0].cancelId, 3);
   assert.deepEqual(events, []);
 });
 
@@ -413,5 +429,232 @@ test('coordinated restart waits for confirmed owned-process exit and never relau
     finish(stopped);
     await completion;
     assert.deepEqual(actions, stopped ? ['stop', 'relaunch', 'quit'] : ['stop', 'refused']);
+  }
+});
+
+const SAFE_MODE_LABEL = '以安全模式启动（仅本次，保留数据）';
+const FRESH_EPOCH_LABEL = '保留旧数据，以全新数据空间启动（可稍后由 AI 迁移）';
+
+test('API startup failure offers a one-launch safe-mode relaunch that writes only the consent marker', async () => {
+  for (const readiness of [
+    { state: 'timed-out', port: 38852, waitMs: 120_000 },
+    { state: 'exited', exit: 1, port: 38852 },
+  ]) {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'startup-safe-mode-'));
+    const events = [];
+    let supplied;
+    try {
+      const error = Object.assign(new Error('API did not start'), {
+        failedService: 'api',
+        startupReadiness: { service: 'api', ...readiness },
+      });
+      const outcome = await showStartupFailure({
+        app: { relaunch: () => events.push('relaunch'), exit: (code) => events.push(`exit:${code}`) },
+        dialog: {
+          showMessageBox: async (options) => {
+            supplied = options;
+            return { response: options.buttons.indexOf(SAFE_MODE_LABEL) };
+          },
+        },
+        shell: { openPath: async () => {} },
+        message: 'API did not start',
+        userDataRoot: root,
+        exportDiagnostics: async () => {},
+        error,
+      });
+      assert.equal(outcome, 'relaunch');
+      assert.deepEqual(events, ['relaunch', 'exit:0']);
+      assert.deepEqual(supplied.buttons, [
+        '重新启动桌面版',
+        SAFE_MODE_LABEL,
+        FRESH_EPOCH_LABEL,
+        '导出脱敏诊断 ZIP',
+        '打开日志目录',
+        '退出',
+      ]);
+      assert.equal(supplied.defaultId, 0, 'the ordinary recovery action stays the default');
+      assert.equal(supplied.cancelId, supplied.buttons.length - 1);
+      assert.match(supplied.detail, /安全模式仅本次生效/);
+      assert.match(supplied.detail, /不改动、不删除历史数据/);
+      assert.match(supplied.detail, /跳过插件与启动恢复/);
+      assert.equal(fsSync.existsSync(safeModeConsentPath(root)), true, 'the chosen recovery records one relaunch');
+      assert.equal(consumeSafeModeConsent(root), true);
+      assert.equal(consumeSafeModeConsent(root), false, 'the next ordinary launch is not safe mode');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('API identity from failedService or an explicit API code still offers safe mode', async () => {
+  for (const error of [
+    Object.assign(new Error('API stopped'), { failedService: 'api' }),
+    Object.assign(new Error('API boot failed'), { code: 'API_STARTUP_FAILED' }),
+  ]) {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'startup-safe-mode-identity-'));
+    const events = [];
+    let supplied;
+    try {
+      const outcome = await showStartupFailure({
+        app: { relaunch: () => events.push('relaunch'), exit: (code) => events.push(`exit:${code}`) },
+        dialog: {
+          showMessageBox: async (options) => {
+            supplied = options;
+            return { response: options.buttons.indexOf(SAFE_MODE_LABEL) };
+          },
+        },
+        shell: { openPath: async () => {} },
+        message: 'API stopped',
+        userDataRoot: root,
+        error,
+      });
+      assert.equal(outcome, 'relaunch');
+      assert.deepEqual(events, ['relaunch', 'exit:0']);
+      assert.deepEqual(supplied.buttons, [SAFE_MODE_LABEL, FRESH_EPOCH_LABEL, '打开日志目录', '退出']);
+      assert.equal(supplied.defaultId, supplied.buttons.length - 1, 'recovery choices are never the default');
+      assert.equal(supplied.cancelId, 3);
+      assert.equal(fsSync.existsSync(safeModeConsentPath(root)), true);
+      assert.equal(consumeSafeModeConsent(root), true);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('safe mode already active never offers the safe-mode button again', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'startup-safe-mode-active-'));
+  const events = [];
+  let active = true;
+  let supplied;
+  try {
+    const recovery = createNativeStartupRecovery({
+      runtime: { frontendPort: 38851, apiPort: 38852, redisPort: 38853 },
+      userDataRoot: root,
+      app: { relaunch: () => events.push('relaunch'), exit: () => events.push('exit') },
+      shell: {},
+      safeMode: () => active,
+      dialog: {
+        showMessageBox: async (options) => {
+          supplied = options;
+          return { response: options.cancelId };
+        },
+      },
+    });
+    const error = Object.assign(new Error('API did not start'), {
+      failedService: 'api',
+      startupReadiness: { service: 'api', state: 'timed-out', port: 38852, waitMs: 120_000 },
+    });
+    assert.equal(await recovery.showFailure('API did not start', error, true), 'quit');
+    assert.deepEqual(supplied.buttons, [
+      '重新启动桌面版',
+      FRESH_EPOCH_LABEL,
+      '导出脱敏诊断 ZIP',
+      '打开日志目录',
+      '退出',
+    ]);
+    assert.equal(supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.equal(supplied.buttons.includes(FRESH_EPOCH_LABEL), true);
+    assert.doesNotMatch(supplied.detail, /安全模式仅本次生效/);
+    assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
+    assert.deepEqual(events, []);
+
+    active = false;
+    await recovery.showFailure('API did not start', error, true);
+    assert.ok(supplied.buttons.includes(SAFE_MODE_LABEL), 'a getter lets the launch consume safe mode before showing');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('port conflicts and non-API failures never offer safe mode', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'startup-safe-mode-excluded-'));
+  try {
+    const app = { relaunch: () => {}, exit: () => {} };
+    const show = async (error) => {
+      let supplied;
+      const outcome = await showStartupFailure({
+        app,
+        dialog: {
+          showMessageBox: async (options) => {
+            supplied = options;
+            return { response: options.buttons.indexOf(SAFE_MODE_LABEL) };
+          },
+        },
+        shell: { openPath: async () => {} },
+        message: 'startup failed',
+        userDataRoot: root,
+        error,
+      });
+      return { supplied, outcome };
+    };
+
+    const conflict = await show(
+      Object.assign(new Error('port occupied'), {
+        code: 'DESKTOP_PORT_CONFLICT',
+        conflictingPorts: ['apiPort'],
+        failedService: 'api',
+        startupReadiness: { service: 'api', state: 'exited', exit: 1, port: 38852 },
+      }),
+    );
+    assert.deepEqual(conflict.supplied.buttons, ['已关闭占用方，重启桌面版', '打开日志目录', '退出桌面版，保留原服务']);
+    assert.equal(conflict.supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.equal(conflict.supplied.buttons.includes(FRESH_EPOCH_LABEL), false);
+    assert.doesNotMatch(conflict.supplied.detail, /安全模式仅本次生效/);
+    assert.equal(conflict.outcome, 'quit');
+    assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
+
+    const redis = await show(
+      Object.assign(new Error('Redis failed'), { failedService: 'redis', recovery: { allowMemoryOnce: true } }),
+    );
+    assert.equal(redis.supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.deepEqual(redis.supplied.buttons, [
+      '仅本次使用内存存储并重启',
+      FRESH_EPOCH_LABEL,
+      '打开日志目录',
+      '退出',
+    ]);
+
+    const web = await show(
+      Object.assign(new Error('Web failed'), {
+        failedService: 'web',
+        startupReadiness: { service: 'web', state: 'exited', exit: 1, port: 38851 },
+      }),
+    );
+    assert.equal(web.supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.deepEqual(web.supplied.buttons, ['重新启动桌面版', FRESH_EPOCH_LABEL, '打开日志目录', '退出']);
+    assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a safe-mode failure without a usable relaunch target does not offer the button', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'startup-safe-mode-no-app-'));
+  try {
+    let supplied;
+    const error = Object.assign(new Error('API did not start'), {
+      failedService: 'api',
+      startupReadiness: { service: 'api', state: 'exited', exit: 1, port: 38852 },
+    });
+    const outcome = await showStartupFailure({
+      app: {},
+      dialog: {
+        showMessageBox: async (options) => {
+          supplied = options;
+          return { response: options.cancelId };
+        },
+      },
+      shell: { openPath: async () => {} },
+      message: 'API did not start',
+      userDataRoot: root,
+      error,
+    });
+    assert.equal(outcome, 'quit');
+    assert.deepEqual(supplied.buttons, ['重新启动桌面版', '打开日志目录', '退出']);
+    assert.equal(supplied.buttons.includes(SAFE_MODE_LABEL), false);
+    assert.equal(supplied.buttons.includes(FRESH_EPOCH_LABEL), false);
+    assert.equal(fsSync.existsSync(safeModeConsentPath(root)), false);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
   }
 });

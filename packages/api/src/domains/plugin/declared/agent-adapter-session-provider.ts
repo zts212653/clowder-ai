@@ -34,6 +34,7 @@ import { HostProviderLaunchRejected } from '../../cats/services/agents/session-c
 import type { AgentMessage, LocalSessionReadInput } from '../../cats/services/types.js';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import { logNativeExitDiagnostic } from './agent-adapter/agent-adapter-exit-diagnostics.js';
 import { createActiveWorkContinuationRecorder } from './agent-adapter/agent-continuation-recorder.js';
 import { projectNativeLaunch } from './agent-adapter/launch/project-agent-native-launch.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
@@ -580,6 +581,15 @@ export function createAgentAdapterSessionProvider(
         if (event.messageUsage || authoritativeUsage)
           event = { ...event, messageUsage: { ...usage, ...authoritativeUsage } };
       }
+      if (completed && currentEvidence && 'runtimeModel' in currentEvidence) {
+        yield {
+          type: 'context',
+          model: currentEvidence.runtimeModel,
+          scope: 'session',
+          sessionId,
+          seq: ++seq,
+        };
+      }
       const nativeServedModel = completed
         ? currentEvidence && 'servedModel' in currentEvidence
           ? currentEvidence.servedModel
@@ -838,6 +848,11 @@ export function createAgentAdapterSessionProvider(
       let verifiedBinding: NativeSessionBinding | undefined;
       let nativeExitDiagnostic: NativeExitDiagnostic | undefined;
       let nativeExitDetail: NativeExitDetail | undefined;
+      let nativeExitLogged = false;
+      const logNativeExitOnce = (detail: NativeExitDetail) => {
+        if (nativeExitLogged || signal.aborted) return;
+        nativeExitLogged = logNativeExitDiagnostic(detail);
+      };
       let nativeUsage: NativeContextUsage | undefined;
       let nativeServedModel: NativeServedModel | undefined;
       let acpResumeFallback: { from: string; to: string } | undefined;
@@ -1095,6 +1110,7 @@ export function createAgentAdapterSessionProvider(
               generatedImageUploadDir: hostOptions?.uploadDir,
               recordNativeExitDetail(detail) {
                 if (!nativeExitDetail?.cliDiagnostics || detail.cliDiagnostics) nativeExitDetail = detail;
+                logNativeExitOnce(detail);
               },
               ...(nativeLaunch ? { nativeLaunch } : {}),
             },
@@ -1113,6 +1129,7 @@ export function createAgentAdapterSessionProvider(
             },
             recordNativeExitDetail(detail) {
               nativeExitDetail = detail;
+              logNativeExitOnce(detail);
             },
             ...(options.nativeContextUsage
               ? {

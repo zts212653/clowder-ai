@@ -452,11 +452,15 @@ async function startTurn(
 
 /** The package owns App Server RPC; this resolver binds the Host transport to the admitted package. */
 export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport {
-  return (admission, declaration, invokeModule, packageRoot) => {
+  return (admission, declaration, invoke, packageRoot) => {
     if (!('clientId' in declaration) || !isVerifiedAgentArchive(admission, declaration, memberRef)) return;
-    const processPlan = declaration.launchPlan?.find(({ action }) => action === 'openSession');
+    const processPlan = declaration.launchPlan?.find(
+      ({ action, carrier }) => action === 'openSession' && carrier === 'app_server',
+    );
     if (!processPlan?.carrier) return;
     const { carrier } = processPlan;
+    const invokeModule: ModuleInvoke = (action, params, signal, ports) =>
+      invoke(action, { ...params, carrier }, signal, ports);
     const declared = packageRoot
       ? { plan: processPlan, packageRoot, files: declaration.nativeFileResources }
       : undefined;
@@ -504,6 +508,7 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
         run,
       );
     return Object.assign(transport, {
+      memberCarrier: carrier,
       contextIdentity: { provider: declaration.clientId, carrier },
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,

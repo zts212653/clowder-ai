@@ -1,0 +1,101 @@
+/* @layer: visual
+ * @host-contract: PDL workbench panels, tabs, recent cards and launcher
+ * @shim-until: n/a; retain as DSH workbench styling. */
+
+.panel.ws .panel-body :is(.group.lr-list, .kvg-group):not(:has(.g-wrap, .bars, .frame, iframe, .workspace-xlsx-preview)) {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  border-block: 1px solid var(--line);
+  padding-inline: 0;
+}
+.panel.ws .panel-body .group.lr-list > * {
+  --hl-in: 0;
+}
+.panel.ws .panel-body .kv {
+  gap: 0 var(--sp-s);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+}
+.panel.ws .panel-body .kv > div {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  border-block-end: 1px solid var(--line);
+  padding-inline: var(--sp-xs);
+}
+.app-integrated aside.panel.ws > .panel-head.ws-head { block-size: 44px; min-block-size: 44px; }
+.app-integrated .panel.ws > .ws-head > [data-panel-toggle="workbench"] { flex: none; }
+.app-integrated :is(.main, .main-col) > .panel-toggle-head { block-size: 44px; }
+.panel.ws [data-view="ws.works"] .toolbar:has(#wk-q),
+.panel.ws [data-view="ws.works"] .toolbar:has(#wk-group) {
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+}
+.panel.ws [data-view="ws.works"] .toolbar:has(#wk-q) > .search {
+  flex: 1 1 0;
+  min-inline-size: 48px;
+}
+.panel.ws [data-view="ws.works"] .toolbar:has(#wk-group) > .seg { flex: 1 1 0; }
+.panel.ws [data-view="ws.works"] .cgrid-prev { aspect-ratio: 16 / 10; }
+.panel.ws [data-view="ws.works"] .cgrid-prev :is(img, video) { object-fit: cover; }
+.panel.ws [data-view="ws.works"] .cgrid-s { overflow-wrap: anywhere; }
+.panel.ws .ws-strip .ws-chip { flex-shrink: 0; }
+.ws-launcher .float-body { max-block-size: min(460px, calc(100dvh - 96px)); }
+
+.panel.ws .panel-body :is(.seg, .ctabs) {
+  flex-wrap: nowrap;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-x: auto;
+  background: transparent;
+  border-radius: 0;
+  border-block-end: 1px solid var(--line);
+  padding: 0;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .panel.ws .panel-body :is(.seg, .ctabs) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar { width: 6px; height: 6px; }
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar-track { background: transparent; }
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar-button { display: none; }
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 6px;
+}
+.panel.ws .panel-body :is(.seg, .ctabs) > button {
+  flex: none;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.panel.ws .panel-body :is(.seg, .ctabs) > button[aria-pressed="true"] {
+  border-block-end-color: var(--fg-strong);
+  color: var(--fg-strong);
+}
+.panel.ws .panel-body :is(.seg, .ctabs) > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+:is(.panel.ws .ws-recent, .ws-launcher) {
+  container: dsh-workbench-tools / inline-size;
+}
+:is(.panel.ws .ws-recent, .ws-launcher) .ws-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container dsh-workbench-tools (260px <= width < 560px) {
+  :is(.panel.ws .ws-recent, .ws-launcher) .ws-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container dsh-workbench-tools (width >= 560px) {
+  :is(.panel.ws .ws-recent, .ws-launcher) .ws-grid {
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  }
+}

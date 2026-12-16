@@ -22,6 +22,7 @@ import {
   type PluginMessageDelivery,
 } from '@clowder-ai/plugin-contract';
 import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
+import { BUNDLED_FEEDBACK_PLUGIN_ID, isSupersededBundledFeedbackPlugin } from '../bundled-plugin-definitions.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
 import { MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
@@ -106,7 +107,12 @@ export interface PluginManagerServiceOptions {
     pluginId: string,
     stage?: RequestStageTracker,
   ) => Promise<{ pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>>;
-  readonly consolePdl?: (digest: string) => Promise<NonNullable<PluginManagerListItem['consolePdl']>>;
+  readonly consolePdl?: (
+    digest: string,
+    declared?: boolean,
+  ) => Promise<NonNullable<PluginManagerListItem['consolePdl']>>;
+  /** Build-time declaration that the installed package ships Host console files. */
+  readonly consolePdlDeclared?: (pluginId: string) => boolean | undefined;
   readonly delivery?: { deliver(instanceId: string, input: PluginMessageDelivery): Promise<PluginDeliveryReceipt> };
   readonly catalog: PluginManagerCatalogPort;
   readonly inventory: Pick<PluginInventoryStore, 'snapshot'>;
@@ -288,8 +294,12 @@ interface ProjectedPluginEntry {
   readonly installedSourceCandidate?: PluginManagerCatalogCandidate;
 }
 
+/** Short-lived reuse for the expensive installed-package console read behind `pdl/*`. */
+const PDL_FRAGMENT_CACHE_TTL_MS = 15_000;
+
 export class PluginManagerService {
   private readonly operations = new Map<string, PluginManagerOperation>();
+  private readonly pdlFragments = new Map<string, { identity: string; at: number; fragment: PluginPdlFragment }>();
 
   constructor(private readonly options: PluginManagerServiceOptions) {}
 
@@ -324,11 +334,13 @@ export class PluginManagerService {
     const read = this.options.consolePdl;
     if (!read) return response;
     const plugins = await Promise.all(
-      response.plugins.map(async (plugin) =>
-        plugin.artifact === 'installed' && plugin.packageDigest
-          ? { ...plugin, consolePdl: await read(plugin.packageDigest) }
-          : plugin,
-      ),
+      response.plugins.map(async (plugin) => {
+        if (plugin.artifact !== 'installed' || !plugin.packageDigest) return plugin;
+        return {
+          ...plugin,
+          consolePdl: await read(plugin.packageDigest, this.options.consolePdlDeclared?.(plugin.pluginId)),
+        };
+      }),
     );
     return { ...response, plugins };
   }
@@ -354,7 +366,10 @@ export class PluginManagerService {
     return { ...index, subtree: createHash('sha256').update(JSON.stringify(subtree)).digest('hex') };
   }
 
-  async pdlSubtree(pluginId: string): Promise<PluginPdlSubtree> {
+  async pdlSubtree(pluginId: string, beforeRequests?: () => Promise<void>): Promise<PluginPdlSubtree> {
+    // The projected index is only a scheduling hint. Read the current package after any wait.
+    const requests = this.pdlFragments.get(pluginId)?.fragment.requests;
+    if (requests && Object.keys(requests).length) await beforeRequests?.();
     const fragment = (await this.installedFragments(pluginId)).get(pluginId);
     if (!fragment) throw new PluginManagerServiceError('PLUGIN_NOT_FOUND', `Unknown plugin ${pluginId}`);
     return pluginPdlSplit(fragment).subtree;
@@ -367,26 +382,51 @@ export class PluginManagerService {
     const inventory = await trackStage(stage, 'inventory_snapshot', () =>
       this.options.inventory.snapshot(pluginId === undefined ? undefined : { pluginId }),
     );
-    const eligible = inventory.instances.filter((instance) => {
+    const eligible = inventory.instances.flatMap((instance) => {
       if (instance.lifecycleState !== 'installed' || (pluginId !== undefined && instance.pluginId !== pluginId))
-        return false;
+        return [];
+      // The baked variant is the only feedback console this distribution registers.
+      if (isSupersededBundledFeedbackPlugin(instance.pluginId, BUNDLED_FEEDBACK_PLUGIN_ID)) return [];
       const pkg = inventory.packages.find((item) => item.packageDigest === instance.packageDigest);
-      return pkg?.packageState === 'installed' && Boolean(pkg.manifest);
+      return pkg?.packageState === 'installed' && pkg.manifest ? [instance] : [];
     });
     const out = new Map<string, PluginPdlFragment>();
+    // A full scan also drops fragments for plugins that were uninstalled or replaced.
+    if (pluginId === undefined) {
+      const eligibleIds = new Set(eligible.map((instance) => instance.pluginId));
+      for (const id of this.pdlFragments.keys()) {
+        if (!eligibleIds.has(id)) this.pdlFragments.delete(id);
+      }
+    }
     // Package staging can spawn tar. Overlap just one pair and consume it in inventory order.
     for (let index = 0; index < eligible.length; index += 2) {
-      const pending = eligible.slice(index, index + 2).map(({ pluginId: id }) => {
+      const pending = eligible.slice(index, index + 2).map((instance) => {
+        const id = instance.pluginId;
+        // Content-addressed digest plus lifecycle revision invalidates the cache on install,
+        // update, enable/disable and uninstall; the TTL only bounds incidental staleness.
+        const identity = `${instance.packageDigest}:${instance.lifecycleRevision}`;
+        const cached = this.pdlFragments.get(id);
+        if (cached && cached.identity === identity && Date.now() - cached.at < PDL_FRAGMENT_CACHE_TTL_MS) {
+          return {
+            id,
+            identity,
+            cached: true as const,
+            result: Promise.resolve({ pdl: structuredClone(cached.fragment) }),
+          };
+        }
         const read = (scope?: RequestStageTracker) =>
           trackStage(scope, 'console_read', () => this.options.consoleFiles?.(id, scope));
         const result = stage ? stage.branch(read) : read();
         // A later read can fail before the earlier result is consumed.
         void result.catch(() => undefined);
-        return { id, result };
+        return { id, identity, cached: false as const, result };
       });
-      for (const { id, result } of pending) {
+      for (const { id, identity, cached, result } of pending) {
         const { pdl, ...files } = (await result) ?? {};
-        if (pdl) out.set(id, { ...pdl, ...files });
+        if (!pdl) continue;
+        const fragment = { ...pdl, ...files };
+        if (!cached) this.pdlFragments.set(id, { identity, at: Date.now(), fragment: structuredClone(fragment) });
+        out.set(id, fragment);
       }
     }
     return out;
@@ -449,7 +489,12 @@ export class PluginManagerService {
     };
   }
 
-  private async getInstalled(pluginId: string): Promise<PluginManagerDetailResponse> {
+  /**
+   * Read/mutate path for one plugin: installed packages resolve from the local projection, so a
+   * slow or unreachable online directory cannot delay or fail them. Only a plugin the local
+   * projection does not know falls back to the online-catalog projection (catalog-only candidates).
+   */
+  async getInstalled(pluginId: string): Promise<PluginManagerDetailResponse> {
     try {
       return await this.getLocal(pluginId);
     } catch (error) {
@@ -805,9 +850,12 @@ export class PluginManagerService {
       .sort((left, right) => left.plugin.displayName.localeCompare(right.plugin.displayName));
     return {
       response: {
-        plugins: entries.map(({ plugin }) => {
+        // A display list shows only the feedback variant baked into this build.
+        // Details and entries keep the superseded install so its state stays intact.
+        plugins: entries.flatMap(({ plugin }) => {
+          if (isSupersededBundledFeedbackPlugin(plugin.pluginId, BUNDLED_FEEDBACK_PLUGIN_ID)) return [];
           const operation = this.operations.get(plugin.pluginId);
-          return operation ? { ...plugin, operation } : plugin;
+          return [operation ? { ...plugin, operation } : plugin];
         }),
         catalog: catalogProjection(catalog),
       },

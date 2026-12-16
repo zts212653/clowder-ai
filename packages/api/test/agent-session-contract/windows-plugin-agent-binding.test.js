@@ -43,6 +43,8 @@ test('Windows first-party members bind implicitly, and unproved generic ACP laun
   const { agents, calls, select } = fixture();
   for (const [clientId, carrier, pluginId] of [
     ['openai', 'app_server', 'official.agent-codex'],
+    ['codeagent', 'app_server', 'official.agent-codeagent'],
+    ['codeagent', 'cli', 'official.agent-codeagent'],
     ['anthropic', 'sdk', 'official.agent-claude-code'],
     ['google', 'cli', 'official.agent-agy'],
     ['opencode', 'cli', 'official.agent-opencode'],
@@ -143,7 +145,7 @@ test('generic ACP preserves independent launchers and an explicitly selected thi
 
 test('Unavailable, registered, and stopped plugin selections all use the real shared registry', async () => {
   const { registry, agents, calls, select } = fixture();
-  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex' };
   const member = {
     clientId: 'openai',
     carrier: 'app_server',

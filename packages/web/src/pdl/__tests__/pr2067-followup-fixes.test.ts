@@ -845,3 +845,157 @@ describe('#2067 follow-up fixes in the default theme', () => {
     });
   }
 });
+
+it('keeps same-title pending jumps distinct, dedupes a thread, and preserves other groups/peek', async () => {
+  const now = Date.now();
+  const longTitle = '无空白长标题' + '甲乙丙丁戊己庚辛'.repeat(5);
+  const titles: Record<string, string> = {
+    'A-123456': '同名会话',
+    'B-123456': '同名会话',
+    'thread.654321': '标点同名',
+    'thread-654321': '标点同名',
+    'blank-pending': '   ',
+    'dup-1': '重复会话',
+    'long-pending': longTitle,
+    'peek-1': '折叠预览会话',
+    'other-1': '另一组会话',
+  };
+  const ids = Object.keys(titles);
+  const decisions = ids.map((threadId) => ({
+    decisionRef: 'runtime:' + threadId,
+    kind: 'approval',
+    summary: '请确认',
+    runtimeInteraction: {
+      interactionId: 'decision-' + threadId,
+      revision: 1,
+      requesterCatId: 'momo',
+      createdAt: now,
+      title: '请确认',
+      kind: 'conversation_decision',
+      cardRef: { threadId, messageId: 'm-' + threadId, blockId: 'b-' + threadId },
+    },
+    linkedNeedsMe: [],
+  }));
+  const { dom, w, evalIn } = await bootConsole({
+    decisions: () => decisions,
+    configure: (data, sidebar) => {
+      data.threads.push(
+        ...ids.map((id, i) => ({
+          ...data.threads[0],
+          id,
+          title: titles[id],
+          pinned: false,
+          lastActiveAt: now - i * 1000,
+        })),
+      );
+      sidebar.threads = [...data.threads];
+      sidebar.attention.push(
+        ...ids.map((id) => ({
+          id,
+          unreadCount: 0,
+          hasUserMention: false,
+          presence: { status: 'idle' as const },
+          lastWho: '',
+        })),
+      );
+      sidebar.owner = {
+        preferences: {
+          groups: [
+            {
+              id: 'grp-main',
+              name: '主组',
+              threadIds: [
+                'A-123456',
+                'B-123456',
+                'thread.654321',
+                'thread-654321',
+                'blank-pending',
+                'dup-1',
+                'dup-1',
+                'long-pending',
+              ],
+            },
+            { id: 'grp-other', name: '另一组', threadIds: ['other-1'] },
+            { id: 'grp-peek', name: '折叠组', threadIds: ['peek-1'] },
+          ],
+          open: { 'group:grp-peek': false },
+          collapsedPeek: { 'group:grp-peek': true },
+          memberSort: {},
+        },
+        labels: [],
+      };
+    },
+  });
+  try {
+    for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    const main = w.document.querySelector('[data-sec="grp:grp-main"]');
+    expect(main).not.toBeNull();
+    const rows = main!.querySelector('.gsec-rows')!;
+
+    // A duplicate thread input in the same group mounts one usable target only.
+    expect(rows.querySelectorAll('[data-tid="dup-1"]').length).toBe(1);
+    expect(rows.querySelectorAll('[data-tid]').length).toBe(7);
+    // A different valid target keeps its own group entry, and a collapsed peek keeps its row.
+    const other = w.document.querySelector('[data-sec="grp:grp-other"]');
+    expect(other?.querySelectorAll('[data-tid="other-1"]').length).toBe(1);
+    expect(w.document.querySelector('[data-sec="grp:grp-peek"] .gsec-peek [data-tid="peek-1"]')).not.toBeNull();
+
+    type NavModel = {
+      sections: Array<{ key: string; head: { n: number }; rows: Array<{ id: string }> }>;
+    };
+    const model = evalIn('VM.navThreads()') as NavModel;
+    expect(model.sections.find((s) => s.key === 'grp:grp-main')?.head.n).toBe(7);
+
+    const jump = (root: Element, id: string) =>
+      root.querySelector<HTMLElement>('[data-tid="' + id + '"] .yn-trow-pending');
+    const jumpA = jump(rows, 'A-123456');
+    const jumpB = jump(rows, 'B-123456');
+    expect(jumpA).not.toBeNull();
+    expect(jumpB).not.toBeNull();
+    const label = (el: Element | null) => (el?.textContent || '').replace(/\s+/g, ' ').trim();
+    const ctx = (el: Element | null) => label(el?.querySelector('.yn-trow-pending-ctx') ?? null);
+
+    // Same title and the same last six id characters (A-123456 / B-123456) fall back to the
+    // real full id, and the distinguishing token leads the title so ellipsis keeps it.
+    for (const [id, el] of [
+      ['A-123456', jumpA],
+      ['B-123456', jumpB],
+    ] as const) {
+      expect(ctx(el)).toMatch(/^#/);
+      expect(ctx(el)).toContain('同名会话');
+      expect(ctx(el)).toContain(id);
+      expect(el!.getAttribute('role')).toBe('button');
+      expect(el!.getAttribute('tabindex')).toBe('0');
+      expect(el!.getAttribute('data-act')).toBe('ynPendingJump');
+      expect(el!.getAttribute('data-id')).toBe(id);
+    }
+    expect(ctx(jumpA)).not.toBe(ctx(jumpB));
+
+    // Ids that differ only by punctuation keep their real tail instead of a sanitized one.
+    expect(ctx(jump(rows, 'thread.654321'))).toContain('thread.654321');
+    expect(ctx(jump(rows, 'thread-654321'))).toContain('thread-654321');
+
+    // A blank title still carries a stable reference instead of an empty context.
+    const blankCtx = jump(rows, 'blank-pending')?.querySelector('.yn-trow-pending-ctx');
+    expect((blankCtx?.textContent || '').trim()).toMatch(/^#[A-Za-z0-9_-]+$/);
+
+    // A long unbroken title is bounded so it cannot push the row body out.
+    const longText = ctx(jump(rows, 'long-pending'));
+    expect(Array.from(longText).length).toBeLessThanOrEqual(21);
+    expect(longText.endsWith('…')).toBe(true);
+
+    evalIn(
+      'globalThis.__ynJumped=[];globalThis.__ynOpened=[];' +
+        'A.ynPendingJump=function(d){globalThis.__ynJumped.push(d&&d.id)};' +
+        'A.thread=function(d){globalThis.__ynOpened.push(d&&d.id)};',
+    );
+    jumpA!.click();
+    jumpB!.click();
+    jump(other!, 'other-1')!.click();
+    expect(evalIn('globalThis.__ynJumped.slice()')).toEqual(['A-123456', 'B-123456', 'other-1']);
+    expect(evalIn('globalThis.__ynOpened.slice()')).toEqual([]);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});

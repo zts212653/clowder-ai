@@ -66,6 +66,24 @@ export async function prepareNativeMember(
       sources.find((runtime) => runtime.acp?.command === form.acpCommand) ??
       (!form.acpAgentProvider && form.acpCommand === 'dsh' && sources.length === 1 ? sources[0] : undefined);
     if (!source) throw Error(sources.length > 1 ? 'dsh_setup_desktop_ambiguous' : 'dsh_setup_custom_startup');
+    const applyPreparation = (prepared: PreparedDshConnection) => ({
+      ...form,
+      acpCommand: prepared.command,
+      acpStartupArgs: serializeCommandArgs(prepared.startupArgs),
+      env: { ...form.env, ...prepared.env },
+      defaultModel: JSON.stringify([prepared.provider, prepared.model]),
+    });
+    if (
+      !baseline &&
+      runtime?.id === source.id &&
+      source.id === 'plugin:official.agent-dsh/dsh' &&
+      !form.defaultModel.startsWith('[')
+    ) {
+      // The default team has no selected route to confirm in a second native read.
+      return applyPreparation(
+        await dshSetupRequest<PreparedDshConnection>('prepare', { runtimeId: source.id, useCurrentDesktop: true }),
+      );
+    }
     const inspection = await dshSetupRequest<DshInspection>('inspect', { runtimeId: source.id });
     const choices = inspection.providers.flatMap((provider) =>
       provider.credential === 'missing'
@@ -88,13 +106,7 @@ export async function prepareNativeMember(
         ? { memberId: baseline.id }
         : {}),
     });
-    return {
-      ...form,
-      acpCommand: prepared.command,
-      acpStartupArgs: serializeCommandArgs(prepared.startupArgs),
-      env: { ...form.env, ...prepared.env },
-      defaultModel: JSON.stringify([prepared.provider, prepared.model]),
-    };
+    return applyPreparation(prepared);
   })().catch((error: unknown) => {
     throw Error(dshSetupError(error));
   });

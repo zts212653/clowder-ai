@@ -6,6 +6,9 @@ import { apiFetch } from '@/utils/api-client';
 import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { readProfileMessageProposal } from '../profile-message-proposal';
 import { proposalTarget } from '../proposal-models';
+import { useMessageSourceBindings } from '../useMessageSourceBindings';
+import { fixtureData } from './chat-fixture';
+import { act, cleanup, renderHook } from './hook-host';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 const block: RichCardBlock = {
@@ -20,6 +23,7 @@ const target = proposalTarget(block, 'thread', 'message')!;
 const item = storeItem({
   proposalId: 'profile',
   sourceFeatureId: 'F231',
+  inlineApprovable: false,
   ownerUserId: 'owner',
   requesterCatId: 'codex',
   navigation: {
@@ -262,4 +266,39 @@ it.each([
   expect(vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).includes('/concierge/'))).toHaveLength(
     failure === 'later-page-failure' ? 2 : 1,
   );
+});
+
+it('uses the original published profile decision from the inbox and never batch-approves it', async () => {
+  fixture({ present: true, status: 'approved' });
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const posted: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init, opt) => {
+    if (String(path) === '/api/profile-updates/profile') {
+      return Response.json({ proposalId: 'profile', status: posted.length ? 'approved' : 'pending' });
+    }
+    if (init?.method === 'POST') {
+      posted.push(String(path));
+      return Response.json({ status: 'approved' });
+    }
+    if (posted.length && String(path).includes('/work/decisions')) {
+      const empty = okRead([], { identity: { ownerUserId: 'owner' } });
+      return Response.json(empty.kind === 'ok' ? empty.read : null);
+    }
+    return original(path, init, opt);
+  });
+  const data = fixtureData();
+  const hook = renderHook(() => useMessageSourceBindings(data, 1));
+  const args = { id: 'profile', owner: 'owner', res: 'accept', block: JSON.stringify(block) };
+  const decide = (name: string, request = args) => act(() => hook.result.current.action(name, request));
+  try {
+    await expect(decide('inboxDecide')).rejects.toThrow();
+    await expect(
+      decide('inboxReviewDecision', { ...args, block: JSON.stringify({ ...block, bodyMarkdown: 'different' }) }),
+    ).rejects.toThrow();
+    expect(posted).toEqual([]);
+    await expect(decide('inboxReviewDecision')).resolves.toBe(true);
+    expect(posted).toEqual(['/api/profile-updates/profile/approve']);
+  } finally {
+    await cleanup();
+  }
 });

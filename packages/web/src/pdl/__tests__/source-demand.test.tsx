@@ -421,16 +421,28 @@ it.each(['unlisted', 'nogit'])('does not issue Git reads for a %s worktree', asy
   vi.mocked(apiFetch).mockClear();
   const workspace = {
     worktreeId: 'wt',
+    fetchWorktrees: vi.fn().mockResolvedValue(true),
     worktrees: kind === 'nogit' ? [{ id: 'wt', root: '/project', head: 'nogit', branch: 'exported' }] : [],
     tree: [],
     file: null,
     loading: false,
     error: null,
   } as unknown as ReturnType<typeof useWorkspace>;
-  renderHook(() =>
+  const hook = renderHook(() =>
     useWorkbenchBindings(fixtureData(), workspace, { git: true, native: false, execution: false, recall: false }),
   );
   await act(async () => {});
+  if (kind === 'nogit') {
+    expect(hook.result.current.data.git.errors).toEqual({
+      status: 'git_unavailable',
+      log: 'git_unavailable',
+      health: 'git_unavailable',
+    });
+    await act(async () => {
+      await hook.result.current.action('refresh', { k: 'git' });
+    });
+    expect(workspace.fetchWorktrees).toHaveBeenCalledOnce();
+  }
   expect(apiFetch).not.toHaveBeenCalled();
 });
 

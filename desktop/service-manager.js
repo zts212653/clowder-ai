@@ -10,7 +10,12 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { createDesktopLogger, resolveDesktopRuntime } = require('./runtime-config');
 const { createDesktopLogRetentionPreference, createDesktopLogWriter } = require('./desktop-log-writer');
-const { probeRedisListener } = require('./redis-listener-ownership');
+const {
+  PROBE_DISPOSITIONS,
+  prepareRedisAofLayout,
+  probeRedisOwnership,
+  waitForRedisReady,
+} = require('./redis-listener-ownership');
 const { requestOwnedServiceStop } = require('./owned-service-shutdown');
 const { initializeDesktopTemplate } = require('./desktop-template');
 const { prepareProjectMirrors } = require('./project-mirrors');
@@ -33,6 +38,8 @@ const {
   discardMemoryFallbackConsent,
   consentPath,
 } = require('./memory-fallback-consent');
+const { consumeSafeModeRequest } = require('./safe-mode-consent');
+const { resolveActiveEpochRoot, buildStorageEpochEnv } = require('./storage-epoch');
 
 const POLL_INTERVAL_MS = 500;
 const MAX_WAIT_MS = 120_000;
@@ -47,6 +54,8 @@ const REDIS_UNAVAILABLE_MESSAGES = Object.freeze({
   binary_missing: '未找到可用的 Redis（应用自带与系统 redis-server 均不可用）。请重新安装应用或恢复 Redis 后重试。',
   binary_unusable: '应用自带的 Redis 无法运行。请重新安装应用或修复 Redis 后重试。',
   start_failed: 'Redis 启动失败或未在预期时间内就绪。请查看日志后重试。',
+  aof_layout_conflict:
+    'Redis 历史 AOF 布局存在冲突（根 appendonly.aof 与 appendonlydir 的写入时间相差不超过 1 秒，或归档重命名失败），已拒绝启动且未修改任何数据文件。请先完整备份 data/redis 目录，再按确认的较新历史二选一后重试：① 根 appendonly.aof 较新时，把 appendonlydir 重命名为 appendonlydir.manual.bak；② appendonlydir 较新时，把 appendonly.aof 重命名为 appendonly.aof.manual.bak。若日志提示重命名失败，请先正常关闭占用该数据目录的 Redis 进程。详见桌面日志中的 redis-aof 记录。',
 });
 class RedisUnavailableError extends Error {
   constructor(reason, port, { allowMemoryOnce = true } = {}) {
@@ -57,6 +66,39 @@ class RedisUnavailableError extends Error {
     this.port = port;
     this.recovery = { allowMemoryOnce };
   }
+}
+
+// A capability-limited or timed-out ownership probe is NOT evidence of a foreign occupant:
+// old Redis builds cannot report the --syslog-ident marker, and a cold AOF load can outlast
+// the probe. Keep this copy and code separate from REDIS_UNAVAILABLE/DESKTOP_PORT_CONFLICT
+// so the user is never told to free a port that our own child already holds.
+const REDIS_OWNERSHIP_UNVERIFIED_MESSAGES = Object.freeze({
+  'probe-limited':
+    '未能完成 Redis 端口归属探测（该 Redis 版本可能不支持 CONFIG GET syslog-ident，或探测超时）。尚未得出外部监听者的结论：如上一次桌面实例仍在运行，请先正常关闭它，再重新启动桌面版，或查看桌面日志。',
+  loading: '端口上的 Redis 正在加载历史数据，暂时无法完成归属探测。请稍后重新启动桌面版，或查看桌面日志。',
+  'owned-unverified': 'Redis 归属探测受限于该 Redis 版本或已超时，已按本次启动的自有子进程继续运行（未终止任何进程）。',
+});
+class RedisOwnershipUnverifiedError extends Error {
+  constructor(port, { disposition = 'probe-limited', reason } = {}) {
+    const copy =
+      REDIS_OWNERSHIP_UNVERIFIED_MESSAGES[disposition] ?? REDIS_OWNERSHIP_UNVERIFIED_MESSAGES['probe-limited'];
+    super(`Redis · 端口 ${port}：${copy}`);
+    this.name = 'RedisOwnershipUnverifiedError';
+    this.code = 'REDIS_OWNERSHIP_UNVERIFIED';
+    this.failedService = 'redis';
+    this.disposition = disposition;
+    this.reason = reason || disposition;
+    this.port = port;
+  }
+}
+
+// Tests and specialized builds may inject either the rich probe result or the legacy string
+// disposition; both are normalized to { disposition, reason }.
+function normalizeRedisProbe(result) {
+  if (typeof result === 'string') return { disposition: result, reason: undefined };
+  if (result && typeof result === 'object')
+    return { disposition: result.disposition ?? result.kind, reason: result.reason };
+  return { disposition: PROBE_DISPOSITIONS.UNKNOWN };
 }
 
 const IS_WIN = process.platform === 'win32';
@@ -95,16 +137,14 @@ try {
   fs.mkdirSync(LOG_DIR_DESKTOP, { recursive: true });
 } catch {}
 const LOG_FILE = path.join(LOG_DIR_DESKTOP, 'desktop.log');
-const reportLogDiagnostic = IS_WIN ? createDesktopLogger(USER_DATA_DIR) : undefined;
-const logRetentionPreference = IS_WIN
-  ? createDesktopLogRetentionPreference(USER_DATA_DIR, reportLogDiagnostic)
-  : undefined;
-const appendLogFile = IS_WIN
-  ? createDesktopLogWriter(LOG_FILE, {
-      getRetentionDays: logRetentionPreference.getDays,
-      reportDiagnostic: reportLogDiagnostic,
-    })
-  : (line) => fs.appendFileSync(LOG_FILE, line);
+const reportLogDiagnostic = createDesktopLogger(USER_DATA_DIR);
+const logRetentionPreference = createDesktopLogRetentionPreference(USER_DATA_DIR, reportLogDiagnostic);
+// Every platform goes through the bounded writer: a raw append would let
+// desktop.log grow without limit (and skip rotation/retention).
+const appendLogFile = createDesktopLogWriter(LOG_FILE, {
+  getRetentionDays: logRetentionPreference.getDays,
+  reportDiagnostic: reportLogDiagnostic,
+});
 function log(msg) {
   const line = `[${new Date().toISOString()}] ${msg}\n`;
   process.stdout.write(line);
@@ -165,6 +205,7 @@ class ServiceManager {
       previousRedisPort,
       recoveredPorts = false,
       allowMemoryFallback = false,
+      safeMode = false,
       pluginNetworkFetch,
     },
   ) {
@@ -178,13 +219,18 @@ class ServiceManager {
     this.onUnexpectedExit = onUnexpectedExit || (() => {});
     this.startupDiagnostics = startupDiagnostics;
     this.previousRedisPort = previousRedisPort;
-    this._probeRedisListener = probeRedisListener;
+    // The default probe returns a rich { disposition, reason } result; injected probes may
+    // still return the legacy string disposition and are normalized by _checkRedisListener.
+    this._probeRedisListener = probeRedisOwnership;
+    this._waitForRedisReady = waitForRedisReady;
     this.recoveredPorts = recoveredPorts;
     this.running = false;
     this.procs = {};
     this.memoryMode = false;
     // Explicit consent only: constructor option or startAll({ allowMemoryFallback }).
     this.allowMemoryFallback = allowMemoryFallback === true;
+    // Explicit one-launch decision only: constructor option, marker file, or --safe-mode.
+    this.safeMode = safeMode === true;
     this.timeline = createStartupTimeline({
       component: 'services',
       emit: (entry) => {
@@ -238,6 +284,7 @@ class ServiceManager {
       ? windowsUserPath.readWindowsPath(this.startupAbort.signal).catch(() => null)
       : Promise.resolve(null);
     log(`=== ServiceManager.startAll() ===`);
+    this._consumeSafeModeRequest(this._getUserDataDir());
     log(`projectRoot: ${this.root}`);
     const endpoints = [
       ['API', this.apiPort],
@@ -272,9 +319,22 @@ class ServiceManager {
         conflicts,
       );
     }
+    // ---- Active storage epoch ----
+    // Resolve the epoch before any data layout, Redis probe or API env is touched:
+    // a pending "start fresh" request and CAT_CAFE_TARGET_STORAGE_EPOCH are consumed
+    // here exactly once per launch. Old roots are never renamed: a fresh slot lives
+    // in <userDataDir>/epochs/v<N> with the same child layout as the old root, and
+    // the old root is only registered as a read-only legacy source.
+    const userDataDir = this._getUserDataDir();
+    this.storageEpoch = null;
+    this.activeStorageRoot = null;
+    const storageEpoch = this._resolveActiveStorageEpoch(userDataDir);
+    const activeRoot = storageEpoch.activeRoot;
+    this.storageEpoch = storageEpoch;
+    this.activeStorageRoot = activeRoot;
     const { instanceRoot, dataRoot, rejectExistingRedis } = resolveDesktopRuntime();
     if ((instanceRoot || dataRoot || rejectExistingRedis) && (await this._isPortOpen(this.redisPort)))
-      await this._checkRedisListener(this.redisPort, path.join(this._getUserDataDir(), 'data', 'redis'));
+      await this._checkRedisListener(this.redisPort, path.join(activeRoot, 'data', 'redis'));
 
     // ---- Pre-flight checks ----
     const nodeExe = resolveNode(this.root);
@@ -298,9 +358,11 @@ class ServiceManager {
     log(`API node_modules exists: ${apiNmDir}`);
 
     // ---- User data directory (writable, outside Program Files) ----
-    const userDataDir = this._getUserDataDir();
-    this._ensureUserDataDir(userDataDir);
     log(`User data dir: ${userDataDir}`);
+    if (activeRoot !== userDataDir) log(`Active storage epoch v${storageEpoch.activeEpoch}: ${activeRoot}`);
+    // Layout, workspace marker and project mirrors belong to the active epoch root only;
+    // a sealed legacy root must not be written to (even by mirror recovery).
+    this._ensureUserDataDir(activeRoot, userDataDir);
     this._consumeMemoryConsent(userDataDir);
     this.timeline.mark('preflight-complete');
     this.startupAbort.signal.throwIfAborted();
@@ -312,13 +374,13 @@ class ServiceManager {
     // first traversal still returns ENOENT. Do not spawn API/Web in that
     // window: the API reads bundled docs and skills during bootstrap and would
     // otherwise bind its port, then exit later with an opaque startup failure.
-    await this._waitForProjectMirrors(userDataDir, undefined, nodeExe);
+    await this._waitForProjectMirrors(activeRoot, undefined, nodeExe);
 
     // ---- Redis ----
     this.onStartupStage?.('storage');
     this.onStatus('Starting Redis...');
     await this._runStartupService('Redis', 'redis-ready', async () => {
-      await this._startRedis(userDataDir);
+      await this._startRedis(activeRoot);
       if (resolveDesktopRuntime().instanceRoot && this.memoryMode)
         throw new Error('Isolated desktop requires its own persistent Redis');
     });
@@ -333,9 +395,7 @@ class ServiceManager {
     await prepareStartupServices({
       controller: this.startupAbort,
       api: (signal) =>
-        this._runStartupService('API', 'api-port-ready', () =>
-          this._startApiWithFallback(nodeExe, userDataDir, signal),
-        ),
+        this._runStartupService('API', 'api-port-ready', () => this._startApiWithFallback(nodeExe, activeRoot, signal)),
       web: (signal) =>
         this._runStartupService('Web', 'web-http-ready', async () => {
           this._startNextJs();
@@ -385,9 +445,9 @@ class ServiceManager {
     return id;
   }
 
-  async _startApiWithFallback(nodeExe, userDataDir, signal) {
+  async _startApiWithFallback(nodeExe, dataRoot, signal) {
     try {
-      await this._startApi(nodeExe, userDataDir, signal);
+      await this._startApi(nodeExe, dataRoot, signal);
     } catch (err) {
       signal.throwIfAborted();
       if (err.code === 'DESKTOP_PORT_CONFLICT') throw err;
@@ -408,7 +468,7 @@ class ServiceManager {
         log('Retrying API with MEMORY_STORE=1');
         this._useMemoryStore('api_failed');
         try {
-          await this._startApi(nodeExe, userDataDir, signal);
+          await this._startApi(nodeExe, dataRoot, signal);
         } catch (err2) {
           log(`API retry also failed: ${err2.message}`);
           throw err2;
@@ -423,14 +483,14 @@ class ServiceManager {
     return resolveUserDataDir();
   }
 
-  _ensureUserDataDir(baseDir) {
+  _ensureUserDataDir(baseDir, userDataDir = baseDir) {
     const dirs = [
       baseDir,
       ...(resolveDesktopRuntime().instanceRoot
         ? [
-            path.join(baseDir, 'home', 'AppData', 'Local'),
-            path.join(baseDir, 'home', 'AppData', 'Roaming'),
-            path.join(baseDir, 'temp'),
+            path.join(userDataDir, 'home', 'AppData', 'Local'),
+            path.join(userDataDir, 'home', 'AppData', 'Roaming'),
+            path.join(userDataDir, 'temp'),
           ]
         : []),
       path.join(baseDir, 'data', 'transcripts'),
@@ -518,6 +578,56 @@ class ServiceManager {
     });
   }
 
+  _resolveActiveStorageEpoch(userDataDir) {
+    return resolveActiveEpochRoot(userDataDir, {
+      env: process.env,
+      log: (message) => log(message),
+    });
+  }
+
+  /**
+   * Epoch context for the API env. `startAll` caches the resolved state, so the
+   * normal `_buildApiEnv(activeRoot)` path uses exactly what was activated. Direct
+   * callers (tests/diagnostics) only read the pointer: they never consume a pending
+   * fresh request or apply CAT_CAFE_TARGET_STORAGE_EPOCH.
+   */
+  _storageEpochForEnv(dataRoot, userDataDir = dataRoot) {
+    const resolvedDataRoot = path.resolve(dataRoot);
+    const cached = this.storageEpoch;
+    if (cached && path.resolve(cached.activeRoot) === resolvedDataRoot) return cached;
+    const ownerCandidate = path.resolve(userDataDir);
+    const candidates = [ownerCandidate];
+    // An epoch slot always lives at <userDataDir>/epochs/v<N>; recover the pointer
+    // owner when the caller only passes the active root.
+    if (path.basename(path.dirname(resolvedDataRoot)) === 'epochs') {
+      const owner = path.dirname(path.dirname(resolvedDataRoot));
+      if (!candidates.includes(owner)) candidates.unshift(owner);
+    }
+    let resolved = null;
+    for (const candidate of candidates) {
+      try {
+        const state = resolveActiveEpochRoot(candidate, { env: process.env, readOnly: true });
+        resolved = state;
+        if (path.resolve(state.activeRoot) === resolvedDataRoot) return state;
+      } catch (error) {
+        log(`Warning: failed to read storage-epoch pointer in ${candidate}: ${error.message}`);
+      }
+    }
+    // Caller selected a working root that is not the pointer's active slot (for
+    // example a direct `_buildApiEnv(legacyRoot)`): describe it as a genesis space
+    // instead of advertising the pointer's epoch for a different directory.
+    return {
+      userDataDir: ownerCandidate,
+      pointerFile: resolved?.pointerFile ?? path.join(ownerCandidate, 'storage-epoch.json'),
+      activeEpoch: 1,
+      activeRelativeRoot: '.',
+      activeRoot: resolvedDataRoot,
+      pointer: null,
+      legacySources: [],
+      warnings: resolved?.warnings ?? [],
+    };
+  }
+
   _getOrCreateTelemetrySalt(userDataDir) {
     const saltFile = path.join(userDataDir, 'telemetry-salt.txt');
     try {
@@ -534,7 +644,20 @@ class ServiceManager {
     return salt;
   }
 
-  async _startApi(nodeExe, userDataDir, signal = this.startupAbort?.signal) {
+  /**
+   * Bundled portable Redis location shared by the launcher (`_startRedis`) and
+   * the API migration env (`_buildApiEnv`):
+   *   Windows: .cat-cafe/redis/windows/redis-server.exe
+   *   macOS:   .cat-cafe/redis/darwin-{arm64|x64}/redis-server
+   * The platform+arch segment matches what build-mac.sh / Inno Setup place on disk.
+   */
+  _portableRedisLocation() {
+    const platformSeg = IS_WIN ? 'windows' : `darwin-${ARCH_SEG}`;
+    const redisDir = path.join(this.root, '.cat-cafe', 'redis', platformSeg);
+    return { redisDir, portableRedis: path.join(redisDir, `redis-server${EXE_SUFFIX}`) };
+  }
+
+  async _startApi(nodeExe, dataRoot, signal = this.startupAbort?.signal) {
     const desktopEntry = path.join(this.root, 'packages', 'api', 'dist', 'index.desktop.js');
     const apiEntry = fs.existsSync(desktopEntry)
       ? desktopEntry
@@ -544,7 +667,7 @@ class ServiceManager {
     // API's cat-config-loader derives projectRoot=dirname(templatePath) from
     // the install location and tries to bootstrap .cat-cafe/cat-catalog.json
     // inside Program Files → EPERM → fallback to placeholder model names.
-    const userProjectDir = path.join(userDataDir, 'project');
+    const userProjectDir = path.join(dataRoot, 'project');
     const templateDst = path.join(userProjectDir, 'cat-template.json');
     try {
       initializeDesktopTemplate(this.root, userProjectDir);
@@ -554,7 +677,8 @@ class ServiceManager {
       log(`Warning: failed to mirror cat-template.json: ${err.message}`);
     }
 
-    const envOverrides = this._buildApiEnv(userDataDir);
+    const envOverrides = this._buildApiEnv(dataRoot);
+    this._ensureWorkspaceRoot(envOverrides.CAT_CAFE_WORKSPACE_ROOT);
     if (fs.existsSync(templateDst)) {
       envOverrides.CAT_TEMPLATE_PATH = templateDst;
     }
@@ -579,36 +703,56 @@ class ServiceManager {
     await this._waitForHttpReady(this.apiPort, 'API', signal);
   }
 
-  _buildApiEnv(userDataDir) {
-    const salt = this._getOrCreateTelemetrySalt(userDataDir);
-    const { instanceRoot, dataRoot } = resolveDesktopRuntime();
+  _buildApiEnv(dataRoot, userDataDir = dataRoot) {
+    const salt = this._getOrCreateTelemetrySalt(dataRoot);
+    const { instanceRoot, dataRoot: runtimeDataRoot } = resolveDesktopRuntime();
+    const storageEpoch = this._storageEpochForEnv(dataRoot, userDataDir);
+    const workspaceRoot = this._resolveWorkspaceRoot(dataRoot, instanceRoot, runtimeDataRoot);
+    const { portableRedis } = this._portableRedisLocation();
     return {
+      ...(this.safeMode ? { CAT_CAFE_SAFE_MODE: '1' } : {}),
       // Binary lookup and runtime-path redirection are one API contract.
       // Keep writable project data outside the installation and respect an
       // ordinary deployment's existing explicit workspace selection.
       CAT_CAFE_RUNTIME_ROOT: this.root,
-      CAT_CAFE_WORKSPACE_ROOT:
-        (!dataRoot && process.env.CAT_CAFE_WORKSPACE_ROOT?.trim()) || path.join(userDataDir, 'project'),
+      CAT_CAFE_WORKSPACE_ROOT: workspaceRoot,
+      // The API state root is independent of the (possibly external) default
+      // workspace. Passing it explicitly keeps route registration alive when a
+      // clean install cannot map the runtime path to an external target.
+      CAT_CAFE_STATE_ROOT: path.join(dataRoot, 'project'),
+      // Epoch identity and read-only legacy roots for the migration routes.
+      ...buildStorageEpochEnv(storageEpoch),
+      // API-owned migration state (dismissals, import counters, ledger) always
+      // lives inside the active slot's data dir, in both normal and isolated modes.
+      CAT_CAFE_LEGACY_MIGRATION_STATE_DIR: path.join(dataRoot, 'data'),
+      // Shadow Redis temp copies stay inside the active data slot: Windows %TEMP%
+      // may reject creating appendonlydir, and the slot is cleaned with the app data.
+      CAT_CAFE_LEGACY_MIGRATION_TMPDIR: path.join(dataRoot, 'data', 'legacy-migration', 'shadow-tmp'),
+      // Reuse the exact portable binary the launcher runs; an explicit operator
+      // override in process.env wins because the key is then left unset here.
+      ...(fs.existsSync(portableRedis) && !process.env.CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER?.trim()
+        ? { CAT_CAFE_LEGACY_MIGRATION_REDIS_SERVER: portableRedis }
+        : {}),
       ...(instanceRoot
         ? {
-            CAT_CAFE_CONFIG_ROOT: path.join(userDataDir, 'project'),
-            CAT_CAFE_WORKSPACE_ROOT: path.join(userDataDir, 'project'),
-            CAT_CAFE_GLOBAL_CONFIG_ROOT: path.join(userDataDir, 'global'),
-            CAT_CAFE_DATA_DIR: path.join(userDataDir, 'data'),
+            CAT_CAFE_CONFIG_ROOT: path.join(dataRoot, 'project'),
+            CAT_CAFE_WORKSPACE_ROOT: workspaceRoot,
+            CAT_CAFE_GLOBAL_CONFIG_ROOT: path.join(dataRoot, 'global'),
+            CAT_CAFE_DATA_DIR: path.join(dataRoot, 'data'),
             PREVIEW_GATEWAY_PORT: '0',
             CAT_CAFE_SKIP_HOMEDIR_MIGRATION: '1',
-            CAT_CAFE_SESSION_COOKIE_NAME: `cat_cafe_desktop_${crypto.createHash('sha256').update(userDataDir).digest('hex').slice(0, 12)}`,
+            CAT_CAFE_SESSION_COOKIE_NAME: `cat_cafe_desktop_${crypto.createHash('sha256').update(dataRoot).digest('hex').slice(0, 12)}`,
           }
         : {}),
       TELEMETRY_HMAC_SALT: salt,
-      EVIDENCE_DB: path.join(userDataDir, 'evidence.sqlite'),
-      TRANSCRIPT_DATA_DIR: path.join(userDataDir, 'data', 'transcripts'),
-      LOG_DIR: path.join(userDataDir, 'data', 'logs', 'api'),
-      UPLOAD_DIR: path.join(userDataDir, 'uploads'),
-      CONNECTOR_MEDIA_DIR: path.join(userDataDir, 'data', 'connector-media'),
-      TTS_CACHE_DIR: path.join(userDataDir, 'data', 'tts-cache'),
-      AUDIT_LOG_DIR: path.join(userDataDir, 'data', 'audit-logs'),
-      CLI_RAW_ARCHIVE_DIR: path.join(userDataDir, 'data', 'cli-raw-archive'),
+      EVIDENCE_DB: path.join(dataRoot, 'evidence.sqlite'),
+      TRANSCRIPT_DATA_DIR: path.join(dataRoot, 'data', 'transcripts'),
+      LOG_DIR: path.join(dataRoot, 'data', 'logs', 'api'),
+      UPLOAD_DIR: path.join(dataRoot, 'uploads'),
+      CONNECTOR_MEDIA_DIR: path.join(dataRoot, 'data', 'connector-media'),
+      TTS_CACHE_DIR: path.join(dataRoot, 'data', 'tts-cache'),
+      AUDIT_LOG_DIR: path.join(dataRoot, 'data', 'audit-logs'),
+      CLI_RAW_ARCHIVE_DIR: path.join(dataRoot, 'data', 'cli-raw-archive'),
       ...(this.pluginNetworkBinding
         ? {
             CAT_CAFE_PLUGIN_NETWORK_BRIDGE_URL: this.pluginNetworkBinding.endpoint,
@@ -616,6 +760,47 @@ class ServiceManager {
           }
         : {}),
     };
+  }
+
+  _ensureWorkspaceRoot(workspaceRoot) {
+    if (!workspaceRoot) return;
+    try {
+      fs.mkdirSync(workspaceRoot, { recursive: true });
+      fs.accessSync(workspaceRoot, fs.constants.W_OK);
+    } catch (err) {
+      throw new Error(
+        `无法创建或写入用户工作区目录 ${workspaceRoot}：${err.message}。请检查该目录权限，或设置 CAT_CAFE_WORKSPACE_ROOT 指向可写目录后重新启动。`,
+      );
+    }
+  }
+
+  /**
+   * API's default-thread workspace guard refuses any workspace under CAT_CAFE_RUNTIME_ROOT.
+   * A packaged install keeps its per-user data root under the install tree, so the legacy
+   * `<userData>/project` choice would be inside the runtime and every task would be refused.
+   * Prefer an explicit ordinary-deployment choice, then the profile folder, and fall back to a
+   * user-owned folder whose identity is derived from the isolated instance root.
+   */
+  _resolveWorkspaceRoot(userDataDir, instanceRoot, dataRoot) {
+    const runtimeRoot = path.resolve(this.root);
+    const insideRuntime = (candidate) => {
+      const relativePath = path.relative(runtimeRoot, path.resolve(candidate));
+      return !!relativePath && !relativePath.startsWith('..') && !path.isAbsolute(relativePath);
+    };
+    // A packaged per-user data root or isolated instance owns its workspace choice; inherited
+    // host-shell values belong to a different installation/profile and are not trusted.
+    const explicitWorkspace = instanceRoot || dataRoot ? undefined : process.env.CAT_CAFE_WORKSPACE_ROOT?.trim();
+    if (explicitWorkspace && !insideRuntime(explicitWorkspace)) return path.resolve(explicitWorkspace);
+    const legacyWorkspace = path.join(userDataDir, 'project');
+    if (!insideRuntime(legacyWorkspace)) return legacyWorkspace;
+    return instanceRoot
+      ? path.join(
+          os.homedir(),
+          '.clowder-instances',
+          crypto.createHash('sha256').update(path.resolve(instanceRoot)).digest('hex').slice(0, 12),
+          'project',
+        )
+      : path.join(os.homedir(), 'clowder-workspace');
   }
 
   async _startPluginNetworkBridge() {
@@ -634,43 +819,90 @@ class ServiceManager {
     if (bridge) await bridge.close();
   }
 
+  /**
+   * Options that let the probe attribute the listening socket to the Redis child this
+   * process spawned. Only a live child of ours is eligible: an old Redis build cannot
+   * report --syslog-ident, so the OS listener table and the spawn tree are the fallback
+   * evidence instead of a bare "unknown" disposition.
+   */
+  _redisOwnershipProbeOptions(child, startupId) {
+    const alive = Boolean(child?.pid) && !child.killed && child.exitCode === null && child.signalCode === null;
+    return {
+      signal: this.startupAbort?.signal,
+      ownedChildPid: alive && startupId ? child.pid : undefined,
+    };
+  }
+
   async _checkRedisListener(port, dataDir, previousPort = false) {
-    const id = port === this.redisPort && startupIds.get(this.procs.redis);
+    const child = this.procs.redis;
+    const id = port === this.redisPort ? startupIds.get(child) : undefined;
     const bundled = path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe');
-    const disposition = await this._probeRedisListener(port, dataDir, this._protectedRedisDirectory, id, bundled);
-    if (disposition === 'owned') return;
+    const probe = await this._probeRedisListener(
+      port,
+      dataDir,
+      this._protectedRedisDirectory,
+      id,
+      bundled,
+      this._redisOwnershipProbeOptions(child, id),
+    );
+    const { disposition, reason } = normalizeRedisProbe(probe);
+    if (disposition === PROBE_DISPOSITIONS.OWNED) return;
+    if (disposition === PROBE_DISPOSITIONS.OWNED_UNVERIFIED) {
+      // Our own live child holds the port; this Redis build just cannot attest the marker.
+      // Killing or refusing it here would abandon a healthy instance this launch started.
+      log(
+        `Redis ${port} ownership=owned-unverified reason=${reason || 'probe-limited'} pid=${child?.pid ?? 'unknown'}: ${REDIS_OWNERSHIP_UNVERIFIED_MESSAGES['owned-unverified']}`,
+      );
+      return;
+    }
+    if (disposition === PROBE_DISPOSITIONS.LIMITED || disposition === PROBE_DISPOSITIONS.LOADING) {
+      // Inconclusive, not foreign: never claim an external occupant and never offer the
+      // automatic port replacement reserved for a positively identified foreign owner.
+      const copy =
+        REDIS_OWNERSHIP_UNVERIFIED_MESSAGES[disposition === PROBE_DISPOSITIONS.LOADING ? 'loading' : 'probe-limited'];
+      log(`Redis ${port} ownership=${disposition} reason=${reason || 'unknown'}: ${copy}`);
+      this.onStartupService?.('Redis', 'failed', '未能完成 Redis 归属探测');
+      throw new RedisOwnershipUnverifiedError(port, {
+        disposition: disposition === PROBE_DISPOSITIONS.LOADING ? 'loading' : 'probe-limited',
+        reason,
+      });
+    }
     // A legacy, unbound profile may have kept its history in a Redis using a different directory.
-    const runtime = disposition === 'external' ? resolveDesktopRuntime() : undefined;
-    if (disposition === 'other' || runtime?.instanceRoot || runtime?.dataRoot) {
+    const runtime = disposition === PROBE_DISPOSITIONS.EXTERNAL ? resolveDesktopRuntime() : undefined;
+    if (disposition === PROBE_DISPOSITIONS.OTHER || runtime?.instanceRoot || runtime?.dataRoot) {
       if (previousPort) return;
       this.onStartupService?.('Redis', 'failed', '端口由其他程序或其他数据目录的 Redis 使用');
       throw occupiedDesktopPorts(`Redis ${port}`, ['redisPort']);
     }
-    const reason =
-      disposition === 'same'
+    const blockReason =
+      disposition === PROBE_DISPOSITIONS.SAME
         ? '已有 Redis 正在使用本实例数据目录，无法确认由当前桌面管理。请切换到已有窗口，或正常关闭原实例后再重启。'
-        : disposition === 'external'
+        : disposition === PROBE_DISPOSITIONS.EXTERNAL
           ? 'Redis 正在使用另一个数据目录，其中可能保留此旧版桌面的历史。已暂停启动，请确认历史数据的位置与接续方式后再重启。'
-          : disposition === 'protected'
+          : disposition === PROBE_DISPOSITIONS.PROTECTED
             ? 'Redis 需要授权，无法确认其数据目录。请先核实占用端口的实例，再正常关闭或更改其端口。'
             : '无法确认占用方的数据目录和实例归属。请先核实原服务，再重新启动。';
-    this.onStartupService?.('Redis', 'failed', reason);
-    throw Object.assign(new Error(`Redis · 端口 ${port}：${reason}`), { failedService: 'redis' });
+    this.onStartupService?.('Redis', 'failed', blockReason);
+    throw Object.assign(new Error(`Redis · 端口 ${port}：${blockReason}`), { failedService: 'redis' });
   }
 
   async _startRedis(userDataDir) {
-    // Windows:   .cat-cafe/redis/windows/redis-server.exe
-    // macOS:     .cat-cafe/redis/darwin-{arm64|x64}/redis-server
-    // Platform+arch segment matches what build-mac.sh / Inno Setup place on disk.
-    const platformSeg = IS_WIN ? 'windows' : `darwin-${ARCH_SEG}`;
-    const redisDir = path.join(this.root, '.cat-cafe', 'redis', platformSeg);
-    const portableRedis = path.join(redisDir, `redis-server${EXE_SUFFIX}`);
+    // The owned Redis stop evidence follows whatever root this launch actually starts
+    // Redis with, including direct callers that bypass _startAll.
+    this.activeStorageRoot = userDataDir;
+    const { redisDir, portableRedis } = this._portableRedisLocation();
     // An isolated instance can never degrade, so its failures must not advertise
     // the one-launch memory choice the dialog would otherwise offer.
     const isolated = Boolean(resolveDesktopRuntime().instanceRoot);
     const fail = (reason) => new RedisUnavailableError(reason, this.redisPort, { allowMemoryOnce: !isolated });
 
     const redisDataDir = path.join(userDataDir, 'data', 'redis');
+    try {
+      prepareRedisAofLayout(redisDataDir, { log });
+    } catch (error) {
+      log(`Redis AOF layout check failed: ${error.message}`);
+      throw fail('aof_layout_conflict');
+    }
     const lastEndpoint = path.join(userDataDir, 'data', 'desktop-redis-port');
     const previousPorts = new Set(this.previousRedisPort ? [this.previousRedisPort] : []);
     if (fs.existsSync(lastEndpoint)) {
@@ -712,8 +944,9 @@ class ServiceManager {
       String(this.redisPort),
       '--dir',
       redisDataDir,
-      '--save',
-      IS_WIN ? '3600 1 300 100 60 10000' : '60 1',
+      // P97: repeat --save so Redis 5/7/8 parse identical multi-point policies; a single
+      // multi-pair argv value is rejected or misparsed by some bundled builds.
+      ...(IS_WIN ? ['--save', '3600', '1', '--save', '300', '100', '--save', '60', '10000'] : ['--save', '60', '1']),
       '--appendonly',
       'yes',
       '--maxclients',
@@ -745,12 +978,44 @@ class ServiceManager {
       fs.writeFileSync(pending, String(this.redisPort));
       fs.renameSync(pending, lastEndpoint);
     }
-    const redisReady = await this._waitForPortWithFallback(this.redisPort, 'Redis', 'redis');
+    let redisReady = await this._waitForPortWithFallback(this.redisPort, 'Redis', 'redis');
+    let readiness;
+    if (redisReady && this.procs.redis) {
+      // Covers both cold-load paths: a -LOADING reply and a large AOF blocking the socket
+      // beyond the probe timeout. The listener is open before loading finishes; only our own
+      // child is waited here, and the ownership check below still fails closed afterwards.
+      readiness = await this._waitForRedisReady(this.redisPort, {
+        deadlineMs: 30_000,
+        attemptTimeoutMs: 1_500,
+        retryDelayMs: 150,
+        signal: this.startupAbort?.signal,
+        isChildExited: () => {
+          const child = this.procs.redis;
+          return !child || child.exitCode !== null || child.signalCode !== null;
+        },
+        onLoading: () => this.onStatus('正在加载本地历史数据（Redis）...'),
+      });
+      log(
+        `Redis readiness: ${readiness.ready ? 'ready' : readiness.reason} after ${readiness.elapsedMs}ms (attempts=${readiness.attempts}, loadingSeen=${readiness.loadingSeen})`,
+      );
+      redisReady = readiness.ready;
+    }
     if (!redisReady) {
       log('Redis failed to start');
-      if (this.procs.redis && !this.procs.redis.killed) {
+      const child = this.procs.redis;
+      const childAlive = Boolean(child?.pid) && !child.killed && child.exitCode === null && child.signalCode === null;
+      // A readiness timeout is inconclusive: an old Redis build may still be loading a large
+      // AOF. Keep the live child's handle so the coordinated shutdown path disposes it
+      // instead of killing it here on evidence that does not prove a foreign occupant.
+      if (childAlive && readiness?.reason === 'timeout' && !this._memoryFallbackAllowed()) {
+        log(
+          `Redis readiness inconclusive (timeout) while pid=${child.pid} is alive; keeping the owned child for the shutdown path`,
+        );
+        throw fail('start_failed');
+      }
+      if (child && !child.killed) {
         try {
-          this.procs.redis.kill();
+          child.kill();
         } catch {}
       }
       delete this.procs.redis;
@@ -766,6 +1031,19 @@ class ServiceManager {
   /** Memory store is reachable only through an explicit decision, never through a failure branch. */
   _memoryFallbackAllowed() {
     return this.allowMemoryFallback && !resolveDesktopRuntime().instanceRoot;
+  }
+
+  /**
+   * Evidence the graceful stop path may use when an old Redis build cannot report the
+   * spawn marker: the expected data directory plus the bundled executable name. The
+   * listener is only stopped after `CONFIG GET dir` and the OS listener table agree, so
+   * a foreign listener never receives SHUTDOWN SAVE.
+   */
+  _ownedRedisStopContext() {
+    return {
+      expectedDataDir: path.join(this.activeStorageRoot || this._getUserDataDir(), 'data', 'redis'),
+      childExecutable: path.join(this.root, '.cat-cafe', 'redis', 'windows', 'redis-server.exe'),
+    };
   }
 
   /** A consent file written by the startup-failure dialog authorizes exactly one launch. */
@@ -788,6 +1066,20 @@ class ServiceManager {
     this.allowMemoryFallback = true;
     log('Consumed one-launch memory-store consent');
     return true;
+  }
+
+  /**
+   * Safe mode is single-launch consent (marker file) or an explicit
+   * `--safe-mode` argument. It only skips optional API work via env; the
+   * ordinary Redis/port startup path and memory-store consent stay unchanged.
+   */
+  _consumeSafeModeRequest(userDataDir) {
+    const requested = consumeSafeModeRequest(userDataDir, process.argv);
+    if (requested) this.safeMode = true;
+    if (this.safeMode) {
+      log('Desktop safe mode enabled: safeMode=true (one launch only; historical data preserved)');
+    }
+    return requested;
   }
 
   _useMemoryStore(reason) {
@@ -876,8 +1168,8 @@ class ServiceManager {
             CODEX_HOME: path.join(instanceRoot, 'home', '.codex'),
             CLAUDE_CONFIG_DIR: path.join(instanceRoot, 'home', '.claude'),
             DSH_HOME: path.join(instanceRoot, 'home', '.dsh'),
-            CAT_CAFE_WORKSPACE_ROOT: path.join(instanceRoot, 'project'),
-            ALLOWED_WORKSPACE_DIRS: path.join(instanceRoot, 'project'),
+            CAT_CAFE_WORKSPACE_ROOT: this._resolveWorkspaceRoot(instanceRoot, instanceRoot, undefined),
+            ALLOWED_WORKSPACE_DIRS: this._resolveWorkspaceRoot(instanceRoot, instanceRoot, undefined),
             REDIS_PORT: String(this.redisPort),
             API_SERVER_HOST: '127.0.0.1',
             NODE_ENV: 'production',
@@ -954,6 +1246,9 @@ class ServiceManager {
     } else {
       env.REDIS_URL = `redis://localhost:${this.redisPort}`;
     }
+    // Safe mode is an explicit per-launch contract; never inherit a stray value
+    // from the parent shell when this launch did not ask for it.
+    if (!this.safeMode) delete env.CAT_CAFE_SAFE_MODE;
 
     // Apply API-specific env overrides (writable paths, telemetry salt, etc.)
     if (opts.envOverrides) {
@@ -1116,7 +1411,15 @@ class ServiceManager {
         }
         if (graceful) {
           closing.push(proc);
-          killPromises.push(requestOwnedServiceStop(name, proc, startupIds.get(proc), this.redisPort));
+          killPromises.push(
+            requestOwnedServiceStop(
+              name,
+              proc,
+              startupIds.get(proc),
+              this.redisPort,
+              name === 'redis' ? this._ownedRedisStopContext() : undefined,
+            ),
+          );
           continue;
         }
         // killed records a sent signal, not a completed exit. Observe an
@@ -1205,14 +1508,12 @@ class ServiceManager {
 
 // Expose data root for main.js — single source of truth for userData path.
 ServiceManager.USER_DATA_DIR = USER_DATA_DIR;
-if (logRetentionPreference) {
-  ServiceManager.desktopLogRetention = {
-    getDays: logRetentionPreference.getDays,
-    setDays(days) {
-      if (!logRetentionPreference.setDays(days)) return false;
-      log(`[desktop] Log retention set to ${days} days`);
-      return true;
-    },
-  };
-}
+ServiceManager.desktopLogRetention = {
+  getDays: logRetentionPreference.getDays,
+  setDays(days) {
+    if (!logRetentionPreference.setDays(days)) return false;
+    log(`[desktop] Log retention set to ${days} days`);
+    return true;
+  },
+};
 module.exports = ServiceManager;

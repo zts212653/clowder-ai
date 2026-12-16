@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { HostBrokerError } from '../host-broker/types.js';
 import { PluginInventoryError } from '../host-inventory/types.js';
@@ -48,9 +49,21 @@ export class PluginStateClient {
   }
 
   async close(): Promise<void> {
+    const { worker, closed } = this;
     this.closed = true;
-    await this.worker?.terminate();
-    this.worker = undefined;
+    if (!worker) return;
+    if (process.platform !== 'win32' || this.pending.size) {
+      await worker.terminate();
+      return;
+    }
+    // On Windows terminating an idle SQLite worker can crash the process during native cleanup.
+    const exited = once(worker, 'exit');
+    if (!closed) {
+      worker.ref();
+      worker.postMessage('close' satisfies StateRequest);
+    }
+    const [code] = await exited;
+    if (code !== 0) throw new PluginStateWorkerExit(`Plugin state worker exited (${code})`);
   }
 
   private start(): Worker {

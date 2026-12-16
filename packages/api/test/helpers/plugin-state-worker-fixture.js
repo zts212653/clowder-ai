@@ -22,15 +22,17 @@ export const candidate = {
 export async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'task229-state-recovery-'));
   const file = join(directory, 'inventory.json');
-  const stores = [];
+  // Windows cannot remove the fixture until every inventory and broker handle has closed.
+  const closers = [];
+  const onClose = (close) => closers.push(close);
   t.after(async () => {
-    for (const store of stores) await store.close();
+    for (const close of closers) await close();
     await rm(directory, { recursive: true, force: true });
   });
   const open = () => {
     const store = new SqlitePluginInventoryStore(file);
-    stores.push(store);
+    onClose(() => store.close());
     return store;
   };
-  return { directory, file, open };
+  return { directory, file, open, onClose };
 }

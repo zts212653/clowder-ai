@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -7,6 +7,7 @@ import { EditorBridgeError, EditorBridgeService } from '../dist/domains/collabor
 import { EditorSessionService } from '../dist/domains/collaborative-content/editor-session-service.js';
 import { CollaborativePatchService } from '../dist/domains/collaborative-content/patch-service.js';
 import { OfficeProviderBindingStore } from '../dist/domains/collaborative-content/provider-binding-store.js';
+import { WorkspaceEditorService } from '../dist/domains/collaborative-content/workspace-editor-service.js';
 import { ProjectContentOwnerService } from '../dist/domains/content-owner/service.js';
 
 const roots = new Set();
@@ -66,7 +67,9 @@ async function createHarness({ bytes = Buffer.from('base-docx'), maxContentBytes
   });
   const bridge = new EditorBridgeService({ sessions, owner, patches, maxContentBytes });
   return {
+    bindings,
     bridge,
+    dataDir,
     owner,
     sessions,
     disableAuthority: () => {
@@ -93,6 +96,58 @@ afterEach(async () => {
 });
 
 describe('EditorBridgeService', () => {
+  it('keeps only the workspace DOCX basename through session resume and keeps old opaque sessions anonymous', async () => {
+    const { bindings, bridge, dataDir, owner, sessions } = await createHarness();
+    const principal = { kind: 'human', subjectId: 'operator' };
+    const instance = {
+      lifecycleState: 'installed',
+      activationState: 'enabled',
+      pluginInstanceId: 'plugin-instance-1',
+      packageDigest: 'sha512-package-1',
+    };
+    const manifest = {
+      runtime: { transport: 'builtin' },
+      features: [],
+      contributions: [{ type: 'content-editor-provider', id: 'genoffice-docx', mediaTypes: [DOCX] }],
+    };
+    const workspace = new WorkspaceEditorService({
+      owner,
+      ownerUserId: principal.subjectId,
+      bindings,
+      sessions,
+      inventory: {
+        snapshot: async () => ({
+          instances: [instance],
+          packages: [{ packageDigest: instance.packageDigest, version: '0.8.1039', manifest }],
+        }),
+      },
+      runtime: { resolve: async () => instance },
+      readSource: async () => Buffer.from('workspace-docx'),
+    });
+    const load = async ({ sessionRef }) => {
+      const active = await sessions.resume({ sessionRef, principal, surfaceIntegrity: 'sha256-renderer-1' });
+      return bridge.load({ sessionToken: active.sessionToken, principal });
+    };
+    const open = (folder) => workspace.open({ worktreeId: 'tree', path: `${folder}/提案.DocX`, principal });
+    const first = await open('restricted-folder');
+    const loaded = await load(first);
+    assert.equal(loaded.fileName, '提案.DocX');
+    assert.match(first.contentRef, /^workspace-docx:[0-9a-f]{64}$/);
+    assert.notEqual((await load(await open('other-folder'))).contentIdentity, loaded.contentIdentity);
+    const snapshot = await readFile(
+      join(dataDir, 'projects', 'collaborative-content-v1', 'editor-sessions.json'),
+      'utf8',
+    );
+    assert.equal(snapshot.includes('restricted-folder'), false);
+    const legacy = await load(await sessions.issue({ contentRef: first.contentRef, principal }));
+    assert.equal(legacy.fileName, 'document.docx');
+    assert.equal(legacy.contentIdentity, loaded.contentIdentity);
+    await assert.rejects(
+      sessions.issue({ contentRef: first.contentRef, principal, workspaceFileName: 'private\\提案.DocX' }),
+      /Invalid editor session workspaceFileName/,
+    );
+  });
+
   it('loads only the content and actor bound by the Host-issued session', async () => {
     const harness = await createHarness();
     const human = await issueActive(harness, 'human', 'operator');

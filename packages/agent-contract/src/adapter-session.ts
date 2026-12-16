@@ -7,6 +7,13 @@ const nativeId = z
   .max(512)
   // biome-ignore lint/suspicious/noControlCharactersInRegex: Native identifiers cannot contain control characters.
   .regex(/^[^\s\x00-\x1f]+$/);
+const runtimeModel = nativeId
+  .refine((value) => !/[\u007f-\u009f]/.test(value), {
+    message: 'Runtime model must not contain control characters',
+  })
+  .refine((value) => value.toLowerCase() !== 'unknown', {
+    message: 'Runtime model must not be an unknown placeholder',
+  });
 const message = z.string().max(8_192);
 
 const continuityEvidence = z.discriminatedUnion('kind', [
@@ -83,6 +90,10 @@ const nativeTurnEvidence = z.union([
         .regex(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i)
         .optional(),
     }),
+  }),
+  z.strictObject({
+    nativeSessionId: nativeId,
+    runtimeModel,
   }),
   z.strictObject({
     nativeSessionId: nativeId,

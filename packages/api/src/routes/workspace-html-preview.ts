@@ -12,6 +12,7 @@ export function registerWorkspaceHtmlPreviewRoutes(
 ) {
   app.addHook('onClose', async () => previews.clear());
   const principal = (request: FastifyRequest) => workspaceDirectHuman(request, resolveUserId);
+  const frameBases = new WeakMap<FastifyRequest, string>();
   const failure = (error: unknown) => {
     if (
       (error instanceof WorkspaceSecurityError && error.code === 'NOT_FOUND') ||
@@ -25,12 +26,26 @@ export function registerWorkspaceHtmlPreviewRoutes(
     const userId = principal(request);
     if (!userId) return reply.code(401).send({ error: 'identity_required' });
     const query = z
-      .object({ worktreeId: z.string().min(1).max(256), path: z.string().min(1).max(4096) })
+      .object({
+        worktreeId: z.string().min(1).max(256),
+        path: z.string().min(1).max(4096),
+        document: z.boolean().optional(),
+      })
       .strict()
       .safeParse(request.body);
     if (!query.success) return reply.code(400).send({ error: 'invalid_html_target' });
     try {
-      return await previews.prepare(userId, query.data.worktreeId, query.data.path, request.assertSessionCurrent);
+      const origin = request.headers.origin ?? `${request.protocol}://${request.headers.host}`;
+      if (query.data.document && (!/^https?:\/\//.test(origin) || new URL(origin).origin !== origin)) {
+        return reply.code(403).send({ error: 'invalid_preview_origin' });
+      }
+      return await previews.prepare(
+        userId,
+        query.data.worktreeId,
+        query.data.path,
+        request.assertSessionCurrent,
+        query.data.document ? origin : undefined,
+      );
     } catch (error) {
       return reply.code(failure(error)).send({ error: 'html_preview_unavailable' });
     }
@@ -45,12 +60,37 @@ export function registerWorkspaceHtmlPreviewRoutes(
     '/api/workspace/html-preview/:id/*',
     {
       // Applied after global security/CORS hooks. A direct navigation to SVG or JS never gains a page principal.
-      onSend: async (_request, reply, payload) => {
-        reply.header('Content-Security-Policy', "sandbox; default-src 'none'");
+      onSend: async (request, reply, payload) => {
+        const base = frameBases.get(request);
+        if (base) {
+          reply.header('X-Frame-Options', 'SAMEORIGIN');
+          reply.header(
+            'Content-Security-Policy',
+            [
+              'sandbox allow-scripts',
+              "default-src 'none'",
+              "frame-ancestors 'self'",
+              `img-src ${base} data: blob:`,
+              `style-src ${base} 'unsafe-inline'`,
+              `script-src ${base} 'unsafe-inline'`,
+              `font-src ${base} data:`,
+              `media-src ${base} blob:`,
+              "connect-src 'none'",
+              "frame-src 'none'",
+              "worker-src 'none'",
+              "object-src 'none'",
+              "form-action 'none'",
+              "base-uri 'none'",
+            ].join('; '),
+          );
+          reply.removeHeader('Access-Control-Allow-Origin');
+        } else {
+          reply.header('Content-Security-Policy', "sandbox; default-src 'none'");
+          reply.header('Access-Control-Allow-Origin', 'null');
+        }
         reply.header('X-Content-Type-Options', 'nosniff');
         reply.header('Referrer-Policy', 'no-referrer');
         reply.header('Cache-Control', 'private, no-store');
-        reply.header('Access-Control-Allow-Origin', 'null');
         reply.removeHeader('Access-Control-Allow-Credentials');
         return payload;
       },
@@ -58,7 +98,9 @@ export function registerWorkspaceHtmlPreviewRoutes(
     },
     async (request, reply) => {
       try {
-        const asset = await previews.openAsset(request.params.id, request.params['*']);
+        const frame = request.headers['sec-fetch-dest'] === 'iframe' && request.headers['sec-fetch-site'] === 'same-origin';
+        const asset = await previews.openAsset(request.params.id, request.params['*'], frame);
+        if (asset.assetBase) frameBases.set(request, asset.assetBase);
         reply.type(asset.mime).header('Content-Length', asset.size);
         if (asset.size === 0) {
           await asset.handle.close();

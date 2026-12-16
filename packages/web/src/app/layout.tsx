@@ -3,7 +3,7 @@ import type { Metadata, Viewport } from 'next';
 import { META_THEME_COLOR } from '@/lib/color-defaults';
 import { buildPwaRetirementScript } from '@/lib/pwa-retirement-script';
 import { runtimeApiOriginFromPort } from '@/lib/runtime-api-origin';
-import { ServiceWorkerRegistration } from './service-worker-registration';
+import { PwaRegistration } from './PwaRegistration';
 
 // The document must carry this process's API port, never a statically baked build port.
 export const dynamic = 'force-dynamic';
@@ -58,7 +58,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             dangerouslySetInnerHTML={{ __html: pwaRetirementScript }}
           />
         ) : null}
-        {pwaEnabled ? <ServiceWorkerRegistration /> : null}
+        {pwaEnabled ? <PwaRegistration /> : null}
         {children}
       </body>
     </html>

@@ -81,7 +81,10 @@ export async function setupBundledA2AMember(
     catalogProvider: catalog,
     catalogManifests: OFFICIAL_BUNDLED_MANIFESTS,
   });
-  const bundledDefaults = OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => pluginId === ref.pluginId);
+  // This fixture explicitly activates the requested Agent; bypass the default-disabled policy.
+  const bundledDefaults = OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => pluginId === ref.pluginId).map(
+    (entry) => ({ ...entry, defaultEnabled: true }),
+  );
   assert.equal(bundledDefaults.length, 1);
   const prepared = await prepareHostInitialPlugins({
     hostListening: Promise.resolve(),

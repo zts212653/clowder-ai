@@ -5,6 +5,7 @@ import {
   entityProposalDecisionDispatchSchema,
   entityProposalDecisionResultSchema,
 } from '@clowder-ai/plugin-memory-contract/proposals';
+import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { InvocationRegistry } from '../../domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -72,21 +73,39 @@ export const entityProposalPluginRoutes: FastifyPluginAsync<{
       });
       if (!input.success) return reply.code(400).send({ error: 'Invalid request body', details: input.error.issues });
 
-      const result = await provider.attempt(input.data, {
+      const actor = {
         userId,
         threadId: 'default',
         catId: 'user',
         invocationId: randomUUID(),
-        ownerAuthProvenance: 'strict',
+        ownerAuthProvenance: 'strict' as const,
         assertCurrent: async () => {
           if (request.raw.aborted || reply.raw.destroyed) throw new Error('Proposal request is no longer current');
         },
-      });
+      };
+      const result = await provider.attempt(input.data, actor);
       if (result.status === 'failed') return reply.code(503).send(unavailable);
       const value = entityProposalDecisionResultSchema.parse(result.value);
       if (typeof value.status === 'number') {
         const { status, proposalStatus, ...body } = value;
         return reply.code(status).send(proposalStatus === undefined ? body : { ...body, status: proposalStatus });
+      }
+      // A decided approval is only reported as success once the entity directory
+      // actually contains the entity. Without this read-back a plugin success
+      // receipt whose write never reached storage lets the Hub drop the card and
+      // decrement the count while the approved entity stays invisible (P24).
+      if (value.status === 'approved') {
+        const readBack = await provider.attempt(
+          { operation: 'entity.get', input: { entityId: value.entityId } },
+          actor,
+        );
+        const stored =
+          readBack.status === 'returned'
+            ? entityOutputSchemas['entity.get'].safeParse(readBack.value)
+            : { success: false as const };
+        if (!stored.success || !stored.data) {
+          return reply.code(500).send({ error: 'entity_approval_not_persisted' });
+        }
       }
       if (!('deduped' in value)) notifyDecision?.(userId, { proposalId: value.proposalId, status: value.status });
       return value;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -129,10 +129,14 @@ describe('F293 chat Workspace path links', () => {
     }
   });
 
-  it('treats an existing path ending in a numeric colon suffix as a literal filename', async () => {
-    const href = resolve(repoRoot, 'packages/api/test/__chat-link-colon-name.txt:42');
-    await writeFile(href, 'fixture');
+  it('prefers a literal colon filename on POSIX and a line reference over a Windows stream', async () => {
+    const directory = await mkdtemp(join(repoRoot, 'packages/api/test/__chat-link-colon-'));
+    const path = `packages/api/test/${basename(directory)}/sample.txt`;
+    const href = `${resolve(repoRoot, path)}:42`;
+    const windows = process.platform === 'win32';
     try {
+      await writeFile(resolve(repoRoot, path), 'source');
+      await writeFile(href, 'fixture');
       const res = await app.inject({
         method: 'POST',
         url: '/api/workspace/resolve-document-link',
@@ -143,8 +147,8 @@ describe('F293 chat Workspace path links', () => {
       assert.equal(res.statusCode, 200);
       assert.deepEqual(JSON.parse(res.body), {
         worktreeId: canonicalWorktreeId,
-        path: 'packages/api/test/__chat-link-colon-name.txt:42',
-        line: null,
+        path: windows ? path : `${path}:42`,
+        line: windows ? 42 : null,
         kind: 'file',
       });
 
@@ -158,12 +162,12 @@ describe('F293 chat Workspace path links', () => {
       assert.equal(lineRes.statusCode, 200);
       assert.deepEqual(JSON.parse(lineRes.body), {
         worktreeId: canonicalWorktreeId,
-        path: 'packages/api/test/__chat-link-colon-name.txt:42',
-        line: 1,
+        path: windows ? path : `${path}:42`,
+        line: windows ? 42 : 1,
         kind: 'file',
       });
     } finally {
-      await unlink(href);
+      await rm(directory, { recursive: true, force: true });
     }
   });
 

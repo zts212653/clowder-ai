@@ -44,6 +44,77 @@ beforeEach(() => {
     throw Error(`Unexpected request: ${url}`);
   });
 });
+it('prepares the default quick-start Desktop route with one native request', async () => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const adapter = { ...runtime, id: ref, acp: { ...runtime.acp, agentProvider: ref } };
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ readiness: { state: 'ready' }, candidates: [adapter] }));
+  const form = {
+    ...initialState(),
+    clientId: 'acp' as const,
+    carrier: 'acp' as const,
+    configurationSource: 'native_tool' as const,
+    acpCommand: adapter.acp.command,
+    acpStartupArgs: '--profile acp',
+    acpAgentProvider: ref,
+  };
+  await expect(prepareNativeMember(form, undefined, adapter)).resolves.toMatchObject({
+    defaultModel: '["custom","selected"]',
+    env: { DSH_HOME: '/private/home' },
+  });
+  const requests = vi.mocked(apiFetch).mock.calls.filter(([url]) => url.includes('/dsh-setup/'));
+  expect(requests.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+    ['/api/cats/dsh-setup/prepare', { runtimeId: ref, useCurrentDesktop: true }],
+  ]);
+});
+
+it('prepares the three selected Desktop routes independently on a single-flight Host', async () => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const adapter = { ...runtime, id: ref, acp: { ...runtime.acp, agentProvider: ref } };
+  const routes = [
+    { provider: 'official', model: 'flash', cliEffort: 'high' },
+    { provider: 'local', model: 'flash', cliEffort: 'low' },
+    { provider: 'local', model: 'pro', cliEffort: '' },
+  ];
+  let busy = false;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+    if (url.endsWith('/detect')) return Response.json({ readiness: { state: 'ready' }, candidates: [adapter] });
+    if (busy) return Response.json({ error: 'dsh_setup_busy' }, { status: 409 });
+    busy = true;
+    await Promise.resolve();
+    busy = false;
+    if (url.endsWith('/inspect'))
+      return Response.json({
+        revision: 'r',
+        providers: [
+          { id: 'official', credential: 'configured', models: [{ id: 'flash' }] },
+          { id: 'local', credential: 'configured', models: [{ id: 'flash' }, { id: 'pro' }] },
+        ],
+      });
+    const { provider, model } = JSON.parse(String(init?.body));
+    return Response.json({ command: adapter.acp.command, startupArgs: ['--profile', 'acp'], provider, model });
+  });
+  const forms = routes.map(({ provider, model, cliEffort }) => ({
+    ...initialState(),
+    clientId: 'acp' as const,
+    carrier: 'acp' as const,
+    configurationSource: 'native_tool' as const,
+    acpCommand: adapter.acp.command,
+    acpStartupArgs: '--profile acp',
+    acpAgentProvider: ref,
+    defaultModel: JSON.stringify([provider, model]),
+    cliEffort,
+  }));
+  const saved = await Promise.all(forms.map((form) => prepareNativeMember(form, undefined, adapter)));
+  expect(saved.map((form) => [form.defaultModel, form.cliEffort])).toEqual(
+    forms.map((form) => [form.defaultModel, form.cliEffort]),
+  );
+  const calls = vi.mocked(apiFetch).mock.calls;
+  expect(calls.filter(([url]) => url.endsWith('/inspect'))).toHaveLength(1);
+  expect(calls.filter(([url]) => url.endsWith('/prepare')).map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
+    routes.map(({ provider, model }) => ({ runtimeId: ref, revision: 'r', provider, model })),
+  );
+});
+
 it('prepares the selected route into the final save form without testing the model', async () => {
   const form = {
     ...initialState(),

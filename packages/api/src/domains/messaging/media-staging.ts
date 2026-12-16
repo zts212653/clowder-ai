@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { MessageDraft, MessageElement, PluginManifest, SendReceipt } from '@clowder-ai/plugin-contract';
 import type { AppendMessageInput } from '../cats/services/stores/ports/MessageStore.js';
 
@@ -169,7 +170,17 @@ export class FileMediaStagingStore implements MediaStagingStore {
     } finally {
       await file.close();
     }
-    await rename(temporary, this.path);
+    // During recovery another reader can briefly hold the previous Windows snapshot open.
+    for (let retries = 0; ; retries++) {
+      try {
+        await rename(temporary, this.path);
+        break;
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        if (process.platform !== 'win32' || retries >= 3 || (code !== 'EPERM' && code !== 'EBUSY')) throw error;
+        await delay(10 * (retries + 1));
+      }
+    }
     if (process.platform !== 'win32') {
       const directory = await open(dirname(this.path), 'r');
       try {

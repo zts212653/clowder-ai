@@ -49,6 +49,7 @@ export class EditorSessionService {
   async issue(input: {
     readonly contentRef: string;
     readonly principal: HostAuthenticatedPrincipalV1;
+    readonly workspaceFileName?: string;
   }): Promise<EditorSessionRecordV1> {
     validatePrincipal(input.principal);
     const binding = await this.options.bindings.get(input.contentRef);
@@ -66,6 +67,7 @@ export class EditorSessionService {
       sessionToken,
       state: 'issued',
       contentRef: input.contentRef,
+      ...(input.workspaceFileName === undefined ? {} : { workspaceFileName: input.workspaceFileName }),
       actor: { kind: input.principal.kind, actorId: input.principal.subjectId },
       ownerRevision: content.ownerRevision,
       bindingRevision: binding.bindingRevision,

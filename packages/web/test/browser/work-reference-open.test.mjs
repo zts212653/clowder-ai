@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -37,10 +37,12 @@ test(
     try {
       const roots = themeRoots(env.distDirPath, path.join(web, 'public/pdl/themes'));
       const packages = await listPackages(roots);
-      const themes = new Map(await Promise.all(['default'].map(async (id) => [id, await readPackage(roots, id)])));
+      const themes = new Map(
+        await Promise.all(['default', 'dsh-system'].map(async (id) => [id, await readPackage(roots, id)])),
+      );
       await waitForPage(`${origin}/thread/${CURRENT_THREAD}`, server, output, { timeoutMs: 180_000 });
       browser = await chromium.launch({ headless: true });
-      for (const active of ['sys:1'])
+      for (const active of ['sys:1', 'pkg:dsh-system'])
         await t.test(active, async () => {
           const context = await browser.newContext({
             viewport: { width: 1440, height: 1000 },
@@ -145,11 +147,29 @@ test(
             await button.waitFor({ timeout: 90_000 });
             await button.click();
             const frame = page.locator('iframe[srcdoc*="Original fixed version"]');
-            await frame.waitFor({ timeout: 15_000 });
-            assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts');
-            await frame.contentFrame().getByText('Original fixed version', { exact: true }).waitFor();
-            await frame.contentFrame().getByRole('button', { name: 'Expand node', exact: true }).click();
-            await frame.contentFrame().getByText('Original node detail', { exact: true }).waitFor();
+            const expandNode = async () => {
+              await frame.waitFor({ timeout: 15_000 });
+              assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts');
+              const content = frame.contentFrame();
+              await content.getByText('Original fixed version', { exact: true }).waitFor();
+              // Wait for the host to apply the sandbox frame's measured height before targeting its contents.
+              await page.evaluate(() => window.__settled());
+              await content.getByRole('button', { name: 'Expand node', exact: true }).click();
+              await content.getByText('Original node detail', { exact: true }).waitFor();
+            };
+            await expandNode();
+            const panel = page.locator('[data-view="page.work"]:visible');
+            const preview = panel.getByRole('button', { name: '预览', exact: true });
+            const source = panel.getByRole('button', { name: '源码', exact: true });
+            const save = panel.getByRole('button', { name: '下载', exact: true });
+            assert.equal(await preview.getAttribute('aria-pressed', { timeout: 5000 }), 'true');
+            await source.click();
+            assert.equal(await panel.locator('pre').textContent(), html);
+            assert.equal(await panel.locator('pre script').count(), 0);
+            const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
+            assert.equal(await readFile(await download.path(), 'utf8'), html);
+            await preview.click();
+            await expandNode();
             assert.deepEqual(reads.slice(-2), ['read', 'read-body']);
             if (process.env.WORK_OPEN_EVIDENCE_DIR) {
               await mkdir(process.env.WORK_OPEN_EVIDENCE_DIR, { recursive: true });
@@ -166,11 +186,14 @@ test(
             failure = 0;
             await page.locator('[data-act="cafeWidgetRetry"]').click();
             await frame.contentFrame().getByText('Original fixed version', { exact: true }).waitFor({ timeout: 5000 });
+            await source.click();
             failure = 403;
             const deniedReadStart = reads.length;
             await button.click();
             await page.getByText('这个小组件已经读不到了').waitFor({ timeout: 5000 });
             assert.equal(await frame.count(), 0);
+            assert.equal(await panel.locator('pre').count(), 0);
+            assert.equal(await save.count(), 0);
             assert.deepEqual(reads.slice(deniedReadStart), ['resolve-file']);
             assert.deepEqual(errors, []);
             if (process.env.WORK_OPEN_EVIDENCE_DIR)

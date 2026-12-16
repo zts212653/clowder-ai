@@ -69,7 +69,7 @@ export async function* invokeDetachedProvider(
       (process.platform === 'win32' ? createWindowsProviderHostScope : createUnixProviderHostScope);
     scope = await createScope({ execution: audit });
     const job = scope;
-    if (options.signal) disconnect = addAbortListener(options.signal, () => void job.close().catch(() => undefined));
+    if (options.signal && job) disconnect = addAbortListener(options.signal, () => void job.close().catch(() => undefined));
     await assertBindingCurrent();
     options.signal?.throwIfAborted();
     if (!(await executions.markProviderStarted(invocationId, Date.now())))

@@ -12,6 +12,23 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+it('reads installed plugin entries locally without waiting for discovery or fetching aggregate indexes', async () => {
+  const local = { pluginId: 'fixture.local', artifact: 'installed', intent: 'enabled' };
+  const online = { pluginId: 'fixture.online', artifact: 'absent' };
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    Response.json({ plugins: path.endsWith('/_local') ? [local] : [local, online] }),
+  );
+  const { result } = renderHook(useSettingsBindings);
+  await act(() => result.current.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'true' }));
+  expect(result.current.data.plugins?.plugins).toEqual([local]);
+  await act(() => result.current.action('settingsPluginsRead', { inventoryOnly: 'true' }));
+  expect(result.current.data.plugins?.plugins).toEqual([local, online]);
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([
+    '/api/plugin-manager/plugins/_local',
+    '/api/plugin-manager/plugins',
+  ]);
+});
+
 it('reads package documentation with its detail and contribution tools only when requested by the projection', async () => {
   const plugin = {
       pluginId: 'fixture.plugin',

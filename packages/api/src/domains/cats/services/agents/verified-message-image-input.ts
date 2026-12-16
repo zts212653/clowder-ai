@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open, realpath, rm, writeFile } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { MessageContent } from '@cat-cafe/shared';
-import { hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
+import { hardenWin32PrivateDirectoryAclAsync } from '../../../../config/win32-fs-security.js';
 import { detectImageMime } from '../../../../utils/image-mime.js';
 import { MAX_IMAGE_FILE_SIZE, mimeToImageExt, type SupportedImageMime } from '../../../../utils/image-storage.js';
 import { getDefaultConnectorMediaDir, getDefaultUploadDir } from '../../../../utils/upload-paths.js';
@@ -168,7 +168,7 @@ export async function launchWithVerifiedMessageImages<T>(
         signal.throwIfAborted();
         const dir = await createDirectory();
         directory = dir;
-        hardenWin32PrivateDirectoryAcl(dir);
+        await hardenWin32PrivateDirectoryAclAsync(dir);
         return { dir, paths: await writeVerifiedMessageImages(dir, verified, signal) };
       });
     } catch (error) {

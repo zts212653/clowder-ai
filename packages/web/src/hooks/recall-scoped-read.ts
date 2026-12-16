@@ -1,6 +1,7 @@
 import { apiFetch } from '@/utils/api-client';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { waitForPromiseWithSignal } from '@/utils/bounded-fetch';
+import { waitForInitialMemory } from '@/utils/memory-startup';
 
 interface PendingRead {
   controller: AbortController;
@@ -13,6 +14,11 @@ const pending = new Map<string, PendingRead>();
 /** Share only an active exact-scope read; no response survives as an authority cache. */
 export async function readScopedRecallJson(path: string, version: string, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
+  const startup = waitForInitialMemory(path, signal);
+  if (startup) {
+    await startup;
+    signal.throwIfAborted();
+  }
   const identity = apiSessionIdentity.getSnapshot();
   const key = JSON.stringify([identity.ownerUserId, identity.generation, version, path]);
   let entry = pending.get(key);

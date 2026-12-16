@@ -109,7 +109,17 @@ export function initTelemetry(config?: TelemetryConfig): TelemetryHandle {
   try {
     validateSalt();
   } catch (err) {
-    log.error({ err }, 'OTel SDK disabled: HMAC salt validation failed');
+    const configured =
+      cfg.otlpEnabled ||
+      debugRequested ||
+      config?.prometheusPort !== undefined ||
+      process.env.PROMETHEUS_PORT ||
+      process.env.OTEL_SDK_DISABLED === 'false';
+    if (configured || process.env.TELEMETRY_HMAC_SALT) {
+      log.error({ err }, 'OTel SDK disabled: HMAC salt validation failed');
+    } else {
+      log.warn('OTel SDK inactive: TELEMETRY_HMAC_SALT is not configured for this instance');
+    }
     return { shutdown: async () => {}, traceStore: null, getMetricsText: null, metricsSnapshotStore: null };
   }
 

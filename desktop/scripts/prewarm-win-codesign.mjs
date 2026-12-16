@@ -1,6 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -181,6 +191,7 @@ function extractWith7za({ sevenZipPath, archivePath, outputDir }) {
 
 export async function ensurePrewarmedWinCodeSign({
   cacheRoot = resolveCacheRoot(),
+  offlineCacheDir,
   sevenZipPath = defaultSevenZip,
   fetchImpl = fetch,
   log = console.log,
@@ -206,10 +217,6 @@ export async function ensurePrewarmedWinCodeSign({
     return { skipped: true, target };
   }
 
-  if (!existsSync(sevenZipPath)) {
-    throw new Error(`7za.exe not found: ${sevenZipPath}; run npm ci in desktop/ first`);
-  }
-
   const cacheDir = join(cacheRoot, 'winCodeSign');
   mkdirSync(cacheDir, { recursive: true });
   const releaseLock = await acquirePublishLock(cacheDir, { timeoutMs: lockTimeoutMs });
@@ -220,7 +227,31 @@ export async function ensurePrewarmedWinCodeSign({
       return { skipped: true, target };
     }
 
+    const offlineSource = offlineCacheDir ? join(resolve(offlineCacheDir), RELEASE) : null;
+    if (offlineSource && isPrewarmed(offlineSource, expectedSha512)) {
+      temp = join(cacheDir, `.extract-${process.pid}-${Date.now()}`);
+      cpSync(offlineSource, temp, { recursive: true });
+      if (!isPrewarmed(temp, expectedSha512)) {
+        throw new Error(`offline winCodeSign directory failed validation: ${offlineSource}`);
+      }
+      if (isPrewarmed(target, expectedSha512) || hasWindowsTools(target)) {
+        log(`winCodeSign already published by another process: ${target}`);
+        return { skipped: true, target };
+      }
+      if (existsSync(target)) rmSync(target, { recursive: true, force: true });
+      renameSync(temp, target);
+      log(`winCodeSign copied from verified offline directory: ${target}`);
+      return { skipped: false, target, reusedOfflineDirectory: true };
+    }
+
     let archivePath = selectTrustedArchive(cacheRoot, expectedSha512);
+    if (!archivePath && offlineCacheDir) {
+      const offlineArchive = join(resolve(offlineCacheDir), `${RELEASE}.7z`);
+      if (existsSync(offlineArchive) && sha512OfFile(offlineArchive) === expectedSha512) {
+        archivePath = offlineArchive;
+        log(`using verified offline winCodeSign archive: ${archivePath}`);
+      }
+    }
     if (archivePath) {
       log(`using verified winCodeSign archive: ${archivePath}`);
     } else {
@@ -230,6 +261,9 @@ export async function ensurePrewarmedWinCodeSign({
       await downloadVerified(url, archivePath, { fetchImpl, expectedSha512 });
     }
 
+    if (!existsSync(sevenZipPath)) {
+      throw new Error(`7za.exe not found: ${sevenZipPath}; run npm ci in desktop/ first`);
+    }
     temp = join(cacheDir, `.extract-${process.pid}-${Date.now()}`);
     mkdirSync(temp, { recursive: true });
     await extract({ sevenZipPath, archivePath, outputDir: temp });
@@ -255,5 +289,18 @@ export async function ensurePrewarmedWinCodeSign({
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  await ensurePrewarmedWinCodeSign();
+  const args = process.argv.slice(2);
+  const checkIndex = args.indexOf('--check-dir');
+  if (checkIndex >= 0) {
+    const directory = args[checkIndex + 1];
+    if (!directory || !isPrewarmed(directory)) {
+      console.error('winCodeSign directory is missing tools or a valid prewarm marker');
+      process.exit(1);
+    }
+    console.log('winCodeSign directory verified');
+  } else {
+    const offlineIndex = args.indexOf('--offline-cache-dir');
+    const offlineCacheDir = offlineIndex >= 0 ? args[offlineIndex + 1] : undefined;
+    await ensurePrewarmedWinCodeSign({ offlineCacheDir });
+  }
 }

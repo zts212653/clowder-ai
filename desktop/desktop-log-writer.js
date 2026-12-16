@@ -8,6 +8,9 @@ const SEGMENT_RECORD = new RegExp(
   `^\\[[^\\]\\r\\n]{24}\\] \\[desktop\\] ${SEGMENT_LABEL.replace('.', '\\.')}(${UUID})\\n`,
 );
 const ARCHIVE_SUFFIX = new RegExp(`^([1-9]\\d{0,14})\\.(${UUID})\\.log$`);
+const LEGACY_ARCHIVE_PREFIX = 'legacy-';
+const LEGACY_ARCHIVE_SUFFIX = '.bak';
+const TRUNCATION_MARKER = '… [truncated]\n';
 const RETRY_DELAY_MS = 5_000;
 const DESKTOP_LOG_RETENTION_DAYS = Object.freeze([7, 10, 30, 90]);
 const DEFAULT_RETENTION_DAYS = DESKTOP_LOG_RETENTION_DAYS[0];
@@ -97,6 +100,25 @@ function removeExpiredArchives(directory, archives, cutoff) {
   return cleanupIssue;
 }
 
+// Truncate on a UTF-8 code point boundary so a bounded active log never ends
+// inside a multi-byte sequence and still carries a visible truncation marker.
+function truncateUtf8(text, maxBytes) {
+  if (maxBytes <= 0) return '';
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const markerBytes = Buffer.byteLength(TRUNCATION_MARKER);
+  const contentBudget = maxBytes - markerBytes;
+  const limit = contentBudget > 0 ? contentBudget : maxBytes;
+  let prefix = '';
+  let used = 0;
+  for (const character of text) {
+    const size = Buffer.byteLength(character);
+    if (used + size > limit) break;
+    prefix += character;
+    used += size;
+  }
+  return contentBudget > 0 ? prefix + TRUNCATION_MARKER : prefix;
+}
+
 function createDesktopLogWriter(
   filename,
   {
@@ -110,6 +132,7 @@ function createDesktopLogWriter(
   let retryAt = 0;
   let rotationIssue;
   let writeIssue;
+  let unmanagedIssue;
   let lastRetentionDays;
   let nextCleanupAt = 0;
   const listArchives = () =>
@@ -138,21 +161,109 @@ function createDesktopLogWriter(
     if (cleanupIssue) reportDiagnostic(`Warning: desktop.log archive cleanup deferred (${cleanupIssue})`);
   };
 
-  const prepareNewSegment = (line, now, deferRotation) => {
-    const active = fs.lstatSync(filename, { throwIfNoEntry: false });
-    if (!active || (active.isFile() && active.size === 0)) return { archives: undefined };
-    if (now < retryAt || active.size + Buffer.byteLength(line) <= maxBytes) return;
-    const id = active.isFile() && readSegmentId(filename);
-    if (!id) {
-      deferRotation('unmanaged active log; preserve it during a stopped maintenance window');
-      return;
+  // Preserve an unmanaged (legacy or otherwise unrecognized) active log by
+  // renaming it to a clearly non-managed archive. The bytes stay intact and
+  // this name is never matched by listArchives, so retention cannot delete it.
+  const archiveUnmanagedActive = (now) => {
+    const timestamp = new Date(now).toISOString().replace(/[:.]/g, '-');
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const name = `${archivePrefix}${LEGACY_ARCHIVE_PREFIX}${timestamp}-${randomUUID()}${LEGACY_ARCHIVE_SUFFIX}`;
+      const destination = path.join(directory, name);
+      if (fs.lstatSync(destination, { throwIfNoEntry: false })) continue;
+      fs.renameSync(filename, destination);
+      return name;
     }
-    const archives = listArchives();
-    const sequence = (archives[0]?.sequence ?? 0) + 1;
-    const name = `${archivePrefix}${sequence}.${id}.log`;
-    fs.renameSync(filename, path.join(directory, name));
-    archives.unshift({ name, sequence, id });
-    return { archives };
+    throw Object.assign(new Error('legacy desktop.log archive name unavailable'), { code: 'EEXIST' });
+  };
+
+  const classifyWrite = (lineBytes, now) => {
+    const active = fs.lstatSync(filename, { throwIfNoEntry: false });
+    if (!active) return { kind: 'new' };
+    if (!active.isFile()) return { kind: 'non-regular' };
+    if (active.size === 0) return { kind: 'new' };
+    if (active.size + lineBytes <= maxBytes) return { kind: 'append' };
+    let id;
+    try {
+      id = readSegmentId(filename);
+    } catch {
+      id = undefined;
+    }
+    // A regular active file without a readable managed header is pre-existing
+    // history from an older build (or a restored file). Adopt it on rotation
+    // instead of deferring forever and appending without a bound.
+    if (!id) return { kind: 'adopt' };
+    if (now < retryAt) return { kind: 'append' };
+    return { kind: 'rotate', id };
+  };
+
+  const reportUnmanagedIssue = (key, message) => {
+    if (key === unmanagedIssue) return;
+    unmanagedIssue = key;
+    reportDiagnostic(message);
+  };
+
+  // Returns { segment } for a fresh segment, { dropped: true } when the
+  // unmanaged active file could not be preserved, or { deferral } when a
+  // managed rotation failed and the caller should record the deferred state.
+  const prepareSegment = (plan, now, record) => {
+    if (plan.kind === 'new') {
+      unmanagedIssue = undefined;
+      return { segment: { warnings: [] } };
+    }
+    if (plan.kind === 'adopt') {
+      let archivedName;
+      try {
+        archivedName = archiveUnmanagedActive(now);
+      } catch (error) {
+        const reason = error.code ?? error.message;
+        reportUnmanagedIssue(
+          `unmanaged:${reason}`,
+          `Warning: desktop.log rotation blocked (${reason}); unmanaged active log preserved, incoming line skipped`,
+        );
+        return { dropped: true };
+      }
+      unmanagedIssue = undefined;
+      const adopted = `Warning: desktop.log rotation adopted unmanaged history (archived as ${archivedName})`;
+      reportDiagnostic(adopted);
+      return { segment: { warnings: [record(adopted)] } };
+    }
+    unmanagedIssue = undefined;
+    if (plan.kind !== 'rotate') return {};
+    try {
+      const archives = listArchives();
+      const sequence = (archives[0]?.sequence ?? 0) + 1;
+      const name = `${archivePrefix}${sequence}.${plan.id}.log`;
+      fs.renameSync(filename, path.join(directory, name));
+      archives.unshift({ name, sequence, id: plan.id });
+      return { segment: { archives, warnings: [] } };
+    } catch (error) {
+      return { deferral: error.code ?? error.message };
+    }
+  };
+
+  const composeSegmentPayload = (record, line, warnings) => {
+    // A new segment identifies itself on disk before the first service record.
+    const header = record(`${SEGMENT_LABEL}${randomUUID()}`);
+    const warningText = warnings.join('');
+    const budget = Math.max(0, maxBytes - Buffer.byteLength(header));
+    const warningBytes = Buffer.byteLength(warningText);
+    if (Buffer.byteLength(warningText + line) <= budget) return header + warningText + line;
+    if (warningBytes < budget) return header + warningText + truncateUtf8(line, budget - warningBytes);
+    // Tiny budgets cannot fit advisory lines; reportDiagnostic carries them.
+    return header + truncateUtf8(line, budget);
+  };
+
+  const appendPayload = (payload) => {
+    try {
+      fs.appendFileSync(filename, payload);
+      writeIssue = undefined;
+      return true;
+    } catch (error) {
+      const reason = error.code ?? error.message;
+      if (reason !== writeIssue) reportDiagnostic(`Warning: desktop.log append failed (${reason})`);
+      writeIssue = reason;
+      return false;
+    }
   };
 
   return (line) => {
@@ -165,29 +276,35 @@ function createDesktopLogWriter(
       rotationIssue = reason;
     };
 
-    let segment;
+    let plan;
     try {
-      segment = prepareNewSegment(line, now, deferRotation);
-    } catch (error) {
-      deferRotation(error.code ?? error.message);
-    }
-
-    // A new segment identifies itself on disk before the first service record.
-    const header = segment ? record(`${SEGMENT_LABEL}${randomUUID()}`) : '';
-    try {
-      fs.appendFileSync(filename, header + warning + line);
-      writeIssue = undefined;
+      plan = classifyWrite(Buffer.byteLength(line), now);
     } catch (error) {
       const reason = error.code ?? error.message;
-      if (reason !== writeIssue) reportDiagnostic(`Warning: desktop.log append failed (${reason})`);
-      writeIssue = reason;
+      reportUnmanagedIssue(
+        `inspect:${reason}`,
+        `Warning: desktop.log append skipped (active log could not be inspected: ${reason})`,
+      );
       return;
     }
-    if (segment) {
+    if (plan.kind === 'non-regular') {
+      reportUnmanagedIssue(
+        'non-regular',
+        'Warning: desktop.log rotation blocked (active path is not a regular file); logging paused',
+      );
+      return;
+    }
+
+    const prepared = prepareSegment(plan, now, record);
+    if (prepared.dropped) return;
+    if (prepared.deferral !== undefined) deferRotation(prepared.deferral);
+    const payload = prepared.segment ? composeSegmentPayload(record, line, prepared.segment.warnings) : warning + line;
+    if (!appendPayload(payload)) return;
+    if (prepared.segment) {
       retryAt = 0;
       rotationIssue = undefined;
     }
-    pruneArchivesIfDue(now, segment?.archives);
+    pruneArchivesIfDue(now, prepared.segment?.archives);
   };
 }
 

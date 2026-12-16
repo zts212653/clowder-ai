@@ -43,6 +43,9 @@ export async function fixture(
     failure?: Error;
     missingRoot?: boolean;
     boundedComparison?: boolean;
+    /** Present to inject the generic repository->worktree resolver; null models no local clone. */
+    resolvedWorktreeId?: string | null;
+    defaultBranch?: string;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'workspace-pr-changes-'));
@@ -57,6 +60,14 @@ export async function fixture(
         if (options.missingRoot || id !== 'registered-root') throw new WorkspaceSecurityError('missing', 'NOT_FOUND');
         return dir;
       },
+      ...(options.resolvedWorktreeId === undefined
+        ? {}
+        : {
+            resolveWorktreeForRepository: async () =>
+              options.resolvedWorktreeId
+                ? { root: dir, worktreeId: options.resolvedWorktreeId }
+                : null,
+          }),
       execute: async (command, args, processOptions) => {
         calls.push({ command, args });
         if (command === 'git') {
@@ -66,6 +77,10 @@ export async function fixture(
         assert.equal(command, 'gh');
         assert.equal(args[0], 'api');
         if (options.failure) throw options.failure;
+        if (args[1] === 'repos/owner/repo')
+          return { stdout: JSON.stringify({ default_branch: options.defaultBranch ?? 'next' }) };
+        if (args[1] === `repos/owner/repo/branches/${encodeURIComponent(options.defaultBranch ?? 'next')}`)
+          return { stdout: JSON.stringify({ commit: { sha: baseSha } }) };
         if (args[1] === 'repos/owner/repo/pulls/7') return { stdout: JSON.stringify(options.pull ?? metadata()) };
         assert.equal(args[1], `repos/owner/repo/compare/${baseSha}...${headSha}?per_page=100&page=1`);
         if (options.boundedComparison)

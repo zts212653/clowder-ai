@@ -21,7 +21,7 @@
 
 | 平台 | 推荐路径 | 说明 |
 |------|----------|------|
-| Windows | 从 [Releases](https://github.com/zts212653/clowder-ai/releases) 下载 `.exe` 安装包 | 自带运行时、便携 Node.js、Redis、桌面快捷方式和首次启动配置生成 |
+| Windows | **主推**：从 [Releases](https://github.com/zts212653/clowder-ai/releases) 下载便携 ZIP + `install-clowder.ps1`/`install-clowder.bat` + `SHA256SUMS.txt`，放在同一目录后双击 `install-clowder.bat` | 免管理员、无商业签名可用；校验 SHA-256 后解压并安装到 `%LOCALAPPDATA%\ClowderAI`，自带运行时、便携 Node.js、Redis、桌面/开始菜单快捷方式和首次启动配置生成；用户数据保留在 `%LOCALAPPDATA%\Clowder AI`。已配置代码签名的 `.exe` 安装版仍可从 Releases 使用 |
 | macOS | 从 [Releases](https://github.com/zts212653/clowder-ai/releases) 下载 `.dmg` | 拖到 Applications；如果未签名应用被拦截，右键 → **打开** |
 | Linux | 源码安装或 `bash scripts/install.sh` | 暂时没有桌面 AppImage |
 
@@ -29,7 +29,7 @@
 
 ### Windows 桌面数据目录
 
-使用支持自定义数据位置的 Windows 安装包时，按下面的情形选择操作。
+以下 `/DesktopDataRoot` 等自定义数据位置流程**仅适用于已配置代码签名的 Inno Setup `.exe` 安装版**。主推的免管理员便携安装器不接受 `/DIR` 或 `/DesktopDataRoot`：它默认安装到 `%LOCALAPPDATA%\ClowderAI`，始终把用户数据保留在 `%LOCALAPPDATA%\Clowder AI`，升级只切换版本槽，不触碰用户数据。使用带自定义数据位置的 Windows EXE 安装包时，按下面的情形选择操作。
 
 - **普通新装**：在向导中选择安装目录，Clowder 管理的 Redis、会话、转录、附件和桌面状态将写入该目录下的 `user-state\<Windows 用户 SID>`。Windows 的临时文件、系统记录和原生客户端的登录数据可能仍在系统盘。
 - **同目录升级**：继续使用现有数据位置。原来使用 Windows 默认用户目录的安装保持原位，已配置外置数据根的安装沿用原配置。

@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { useEffect } from 'react';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useMemoryRead } from '@/components/memory/page/use-memory-read';
 import { useApprovalStatus } from '@/components/rich/use-approval-status';
 import { approvalRow, okRead, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
+import { readScopedRecallJson } from '@/hooks/recall-scoped-read';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
@@ -87,6 +89,105 @@ it('keeps the shared native body intact and projects the proposal binding from t
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
 
+it('shares one activation check across initial memory reads and leaves later reads on the fast path', async () => {
+  observeApiSessionOwner('memory-owner');
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/memory/status?wait=initial') await ready;
+    return Response.json({ state: 'ready' });
+  });
+  const reads = [request('/api/memory/recall?days=0'), request('/api/projects/index-state?projectPath=work')];
+  const abort = new AbortController();
+  const cancelled = request('/api/memory/catalog', { signal: abort.signal });
+  abort.abort();
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual(['/api/memory/status?wait=initial']);
+  release();
+  await Promise.all(reads);
+  await request('/api/memory/catalog');
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([
+    '/api/memory/status?wait=initial',
+    '/api/memory/recall?days=0',
+    '/api/projects/index-state?projectPath=work',
+    '/api/memory/catalog',
+  ]);
+});
+
+it('does not release owner reads after HTTP 200 while a cold memory install is still starting', async () => {
+  observeApiSessionOwner('slow-memory-owner');
+  const status = '/api/memory/status?wait=initial';
+  const paths = ['/api/memory/catalog', '/api/memory/recall?days=0', '/api/projects/index-state?projectPath=work'];
+  let checks = 0;
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === status && ++checks < 3) return Response.json({ state: 'starting', retryable: true });
+    return Response.json({ state: 'ready', retryable: false });
+  });
+  await Promise.all(paths.map((path) => request(path)));
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, status, status, ...paths]);
+});
+
+it('shares restart across the memory workbench and drops recall reads for departed threads', async () => {
+  observeApiSessionOwner('restarting-memory-owner');
+  const status = '/api/memory/status?wait=initial';
+  const ready = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch).mockImplementation(async (path) => (path === status ? ready.promise : Response.json({})));
+  const paths = [
+    '/api/memory/people?limit=20',
+    '/api/memory/profile',
+    '/api/memory/events?limit=20',
+    '/api/memory/entities',
+    '/api/memory/taste',
+    '/api/memory/library-feed',
+    '/api/memory/maintenance',
+    '/api/memory/catalog',
+    '/api/evidence/status',
+    '/api/f163/health-report',
+  ];
+  const reads = paths.map((path) => request(path));
+  let visible = true;
+  const closed = renderHook(() => useMemoryRead('/api/memory/taste?limit=1', undefined, visible));
+  visible = false;
+  await act(closed.rerender);
+  const previous = new AbortController();
+  const departed = request('/api/memory/recall?threadId=previous', { signal: previous.signal });
+  const current = '/api/memory/recall?days=7&source=all';
+  const recall = readScopedRecallJson(current, 'v1', new AbortController().signal);
+  previous.abort();
+  await expect(departed).rejects.toMatchObject({ name: 'AbortError' });
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status]);
+  ready.resolve(Response.json({ state: 'ready' }));
+  await Promise.all([...reads, recall]);
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, ...paths, current]);
+});
+
+it('leaves a disabled memory provider unavailable without retrying its status', async () => {
+  observeApiSessionOwner('disabled-memory-owner');
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(Response.json({ state: 'unavailable', retryable: false }))
+    .mockResolvedValueOnce(Response.json({ error: 'memory_unavailable' }, { status: 503 }));
+  await expect(request('/api/memory/catalog')).rejects.toMatchObject({ status: 503 });
+  expect(apiFetch).toHaveBeenCalledTimes(2);
+});
+
+it('bounds a stalled activation once for all consumers and lets the next owner read check again', async () => {
+  observeApiSessionOwner('stalled-memory-owner');
+  const status = '/api/memory/status?wait=initial';
+  vi.mocked(apiFetch).mockImplementation(async () => Response.json({ state: 'starting', retryable: true }));
+  await Promise.all([
+    expect(request('/api/memory/catalog')).rejects.toThrow('still starting'),
+    expect(request('/api/memory/taste')).rejects.toThrow('still starting'),
+  ]);
+  expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toEqual([status, status, status]);
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ state: 'ready', retryable: false }));
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ collections: [] }));
+  await expect(request('/api/memory/catalog')).resolves.toEqual({ collections: [] });
+  const retried = vi.mocked(apiFetch).mock.calls.slice(3);
+  expect(retried.map(([path]) => path)).toEqual([status, '/api/memory/catalog']);
+});
+
 it('pulls recall once on entry and uses message increments without re-reading when history or a final reply arrives', async () => {
   vi.mocked(apiFetch).mockImplementation(async () =>
     Response.json({
@@ -113,7 +214,8 @@ it('pulls recall once on entry and uses message increments without re-reading wh
   needed = 1;
   await act(hook.rerender);
   await waitFor(() => expect(hook.result.current.data.load).toBe(''));
-  expect(apiFetch).toHaveBeenCalledTimes(1);
+  expect(apiFetch).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(apiFetch).mock.calls[0]?.[0]).toBe('/api/memory/status?wait=initial');
   expect(apiFetch).toHaveBeenLastCalledWith(
     '/api/memory/recall?days=0&threadId=pdl-test&limit=100',
     expect.anything(),
@@ -121,7 +223,7 @@ it('pulls recall once on entry and uses message increments without re-reading wh
   );
   data = { ...data, messages: fixtureData().messages };
   await act(hook.rerender);
-  expect(apiFetch).toHaveBeenCalledTimes(1);
+  expect(apiFetch).toHaveBeenCalledTimes(2);
   const streaming = {
     ...data.messages[1],
     id: 'streaming',
@@ -168,17 +270,17 @@ it('pulls recall once on entry and uses message increments without re-reading wh
   };
   await act(hook.rerender);
   expect(hook.result.current.data.events.find((event) => event.id === 'live-search')).toMatchObject({ resultCount: 2 });
-  expect(apiFetch).toHaveBeenCalledTimes(1);
+  expect(apiFetch).toHaveBeenCalledTimes(2);
   needed = false;
   await act(hook.rerender);
   needed = 1;
   await act(hook.rerender);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
-  await act(() => hook.result.current.action('refresh', { k: 'recall' }));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
+  await act(() => hook.result.current.action('refresh', { k: 'recall' }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(4));
   needed = 2;
   await act(hook.rerender);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(5));
 });
 
 function readReceiptHarness() {
@@ -341,6 +443,11 @@ it('shares uncertain approval and explicit readback between inbox and native car
         createdAt: 1,
       },
     ],
+    pendingOwnerUserId: 'owner',
+    pendingReadAvailable: true,
+    pendingReadFailureCode: null,
+    pendingReadRetryAt: null,
+    isLoading: false,
   });
   try {
     let native!: ProposalBinding;
@@ -385,6 +492,80 @@ it('shares uncertain approval and explicit readback between inbox and native car
     expect(attempts).toBe(2);
   } finally {
     useApprovalHubStore.setState(oldHub);
+  }
+});
+
+it('does not decide a cached F128 card while the pending read is unavailable', async () => {
+  const target: ProposalTarget = {
+    feature: 'F128',
+    id: 'stale-cache',
+    threadId: 'source',
+    mid: 'card',
+    blockId: 'block',
+  };
+  const previous = useApprovalHubStore.getState();
+  useApprovalHubStore.setState({
+    ensurePending: vi.fn(async () => {}),
+    items: [
+      storeItem({
+        proposalId: target.id,
+        sourceFeatureId: 'F128',
+        ownerUserId: 'owner',
+        navigation: anchoredApprovalNavigation('source', { cardMessageId: target.mid }),
+      }),
+    ],
+    pendingOwnerUserId: 'owner',
+    // The exact post-503 shape: ensurePending returns at once and leaves the last cards behind.
+    pendingReadAvailable: false,
+    pendingReadFailureCode: 'APPROVAL_HISTORY_PREPARING',
+    pendingReadRetryAt: Date.now() + 4_000,
+    isLoading: false,
+  });
+  vi.mocked(apiFetch).mockRejectedValue(new Error('a stale cache must not decide'));
+  try {
+    const inbox = renderHook(() => useMessageSourceBindings(fixtureData()));
+    await act(async () => {
+      await expect(
+        inbox.result.current.action('inboxDecide', { id: target.id, owner: 'owner', res: 'accept' }),
+      ).rejects.toThrow('proposalRecovery.blocked');
+    });
+    expect(apiFetch).not.toHaveBeenCalled();
+  } finally {
+    useApprovalHubStore.setState(previous);
+  }
+});
+
+it("does not decide another owner's cached approval after the session owner changes", async () => {
+  const target = { id: 'other-owner', mid: 'card' };
+  observeApiSessionOwner('another-owner');
+  const previous = useApprovalHubStore.getState();
+  useApprovalHubStore.setState({
+    ensurePending: vi.fn(async () => {}),
+    items: [
+      storeItem({
+        proposalId: target.id,
+        sourceFeatureId: 'F193',
+        ownerUserId: 'owner',
+        navigation: anchoredApprovalNavigation('source', { cardMessageId: target.mid }),
+      }),
+    ],
+    pendingOwnerUserId: 'owner',
+    pendingReadAvailable: true,
+    pendingReadFailureCode: null,
+    pendingReadRetryAt: null,
+    isLoading: false,
+  });
+  vi.mocked(apiFetch).mockRejectedValue(new Error("another owner's card must not decide"));
+  try {
+    const inbox = renderHook(() => useMessageSourceBindings(fixtureData()));
+    await act(async () => {
+      await expect(
+        inbox.result.current.action('inboxDecide', { id: target.id, owner: 'owner', res: 'accept' }),
+      ).rejects.toThrow('proposalRecovery.blocked');
+    });
+    expect(apiFetch).not.toHaveBeenCalled();
+  } finally {
+    useApprovalHubStore.setState(previous);
   }
 });
 

@@ -1308,11 +1308,6 @@ packages:
     version: 0.3.1-candidate.0
     engines: {node: '>=20.0.0'}
 
-  '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.3.3-candidate.1-f202-2c14f0f2fda7.tgz':
-    resolution: {integrity: sha512-3q7ydtREX9jeMwm6rBWBqUgpRVcNwF60+TiiAzIJc9GGCf6oqrBb3+0ap0lJmCz5I/7jvEvibmkTtcdO/P85uQ==, tarball: file:packages/api/vendor/clowder-ai-plugin-contract-0.3.3-candidate.1-f202-2c14f0f2fda7.tgz}
-    version: 0.3.3-candidate.1
-    engines: {node: '>=20.0.0'}
-
   '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz':
     resolution: {integrity: sha512-J0OwGiULqF/uUvyTRiQTK6Thvb3Y8KiPbmPtGXr+GVk1tZ5bD25Bol1zamklH9FE5hQfOzk7k5Sq1fzzM6zXgg==, tarball: file:packages/api/vendor/clowder-ai-plugin-contract-0.4.0-candidate.13.tgz}
     version: 0.4.0-candidate.13
@@ -7822,11 +7817,6 @@ snapshots:
       ajv-formats: 3.0.1(ajv@8.17.1)
 
   '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.3.1-candidate.0-f327-3edd45d1c7ba.tgz':
-    dependencies:
-      ajv: 8.17.1
-      ajv-formats: 3.0.1(ajv@8.17.1)
-
-  '@clowder-ai/plugin-contract@file:packages/api/vendor/clowder-ai-plugin-contract-0.3.3-candidate.1-f202-2c14f0f2fda7.tgz':
     dependencies:
       ajv: 8.17.1
       ajv-formats: 3.0.1(ajv@8.17.1)

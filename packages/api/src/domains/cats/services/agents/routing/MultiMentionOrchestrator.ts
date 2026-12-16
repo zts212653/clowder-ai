@@ -100,7 +100,12 @@ export class MultiMentionOrchestrator {
     this.transition(requestId, 'running');
   }
 
-  recordResponse(requestId: string, catId: CatId, content: string): MultiMentionStatus {
+  recordResponse(
+    requestId: string,
+    catId: CatId,
+    content: string,
+    status: 'received' | 'failed' = 'received',
+  ): MultiMentionStatus {
     const entry = this.entries.get(requestId);
     if (!entry) throw new Error(`Multi-mention request not found: ${requestId}`);
 
@@ -121,18 +126,18 @@ export class MultiMentionOrchestrator {
 
     entry.responses.set(catId, {
       catId,
-      content,
+      content: status === 'received' ? content : '',
       timestamp: Date.now(),
-      status: 'received',
+      status,
     });
 
     // Check completion
-    const receivedCount = entry.responses.size;
+    const hasAnswer = [...entry.responses.values()].some((response) => response.status === 'received');
     const targetCount = entry.request.targets.length;
 
-    if (receivedCount >= targetCount) {
-      this.transition(requestId, 'done');
-    } else if (entry.request.status === 'running') {
+    if (entry.responses.size >= targetCount) {
+      this.transition(requestId, hasAnswer ? 'done' : 'failed');
+    } else if (hasAnswer && entry.request.status === 'running') {
       this.transition(requestId, 'partial');
     }
 

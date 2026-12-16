@@ -14,15 +14,41 @@ function mdInline(t) {
   s = mdLinks(s, ph);
   s = s.replace(/\*\*([^*]+?)\*\*/g, '<b>$1</b>').replace(/(^|[^\w])__([^_]+?)__(?!\w)/g, '$1<b>$2</b>')
     .replace(/(^|[^\w*])\*(?![\s*])([^*]+?)\*(?![\w*])/g, '$1<i>$2</i>').replace(/(^|[^\w])_(?![\s_])([^_]+?)_(?!\w)/g, '$1<i>$2</i>');
+  // GFM 删除线：只认成对的 ~~…~~；单个 / 数字之间的 ~（10~20、600~900）保持原文。
+  s = s.replace(/(^|[^~])~~([^~\s](?:[^~]*?[^~\s])?)~~(?!~)/g, '$1<del>$2</del>');
   s = s.replace(/(^|[^\w@])(@[\w\u4e00-\u9fff-]+)/g, function (m, p, hd) { const w = WHO_DATA.handleWho(hd), c = w ? whoInfo(w).color : null; return w ? p + '<span class="mention"' + (c ? ' style="--mention-c:' + c + '"' : '') + '>' + hd + '</span>' : m; });   /* 有效的 @（成员、你、插件）用那个身份的颜色（和作者名同一处取） */
   return s.replace(/\u0000(\d+)\u0000/g, function (m, i) { return keep[+i]; });
 }
 /* 链接 [文字](地址)：地址按括号配对扫描（路径里可以有括号，可以带 :行号）。
    http(s) 在外部打开；thread:id 和控制台自己的对话地址 /thread/id（?message= 带上消息就跳到那条，&block= 再落到消息里的那张卡片）跳到对话；
    file:路径、绝对 / 相对路径（/ ./ ../ ~/ 或带扩展名）打开文件预览；其它保持原文 */
-function mdLinkTarget(u) {
+/* file: 地址（file:///G:/…、file://G:/…、#L1-L3）：去掉协议和片段，盘符统一成 /G:/…，行号并进路径末尾的 :1-3。
+   原生路径 / 相对路径不经过这里；URI 编码留给 mdHrefTarget 只解一次。 */
+function mdFileHref(value) {
+  let rest = String(value == null ? '' : value), line = '';
+  const fragment = /#L(\d+)(?:-L?(\d+))?$/i.exec(rest);
+  if (fragment) {
+    line = ':' + fragment[1] + (fragment[2] ? '-' + fragment[2] : '');
+    rest = rest.slice(0, fragment.index);
+  } else {
+    const hash = rest.indexOf('#');
+    if (hash >= 0) rest = rest.slice(0, hash);
+  }
+  const query = rest.indexOf('?');
+  if (query >= 0) rest = rest.slice(0, query);
+  if (/^\/\/[^/]/.test(rest)) {
+    const after = rest.slice(2);
+    rest = /^[a-z]:[/\\]/i.test(after) ? '/' + after : '//' + after;   /* 盘符主机 vs UNC 主机 */
+  } else {
+    rest = rest.replace(/^\/+/, '/');
+    if (/^[a-z]:[/\\]/i.test(rest)) rest = '/' + rest;
+    else if (!/^\//.test(rest)) rest = '/' + rest;
+  }
+  return rest + line;
+}
+function mdLinkTarget(u, markdown = false) {
   const m = /^(file|thread):(.+)$/.exec(u);
-  if (m) return { k: m[1], v: m[2] };
+  if (m) return { k: m[1], v: m[1] === 'file' ? mdFileHref(m[2]) : m[2] };
   if (/^\/thread\/[^/?#]+\/?([?#]|$)/.test(u)) {
     const a = new URL(u, 'https://pdl.invalid');
     let v;
@@ -30,7 +56,17 @@ function mdLinkTarget(u) {
     return { k: 'thread', v: v, mid: a.searchParams.get('message') || a.searchParams.get('messageId') || '', block: a.searchParams.get('block') || '' };
   }
   if (/^https?:\/\//.test(u)) return { k: 'url', v: u };
-  if (/^(\/|\.{1,2}\/|~\/|[a-z]:[/\\])/i.test(u) || /^[^:/\\<>]+(\/[^:/\\<>]+)*\.\w+(:\d+(-\d+)?)?$/.test(u)) return { k: 'file', v: u };
+  // A same-origin plugin page (for example a PaaS credential) is a workbench page
+  // preview, never a workspace file and never a separate Electron window. It keeps
+  // the Host origin and owner session, and the frame can show its real headers.
+  if (/^\/api\/plugins\//.test(u)) return { k: 'preview', v: u };
+  // Same-origin API/page routes are navigation targets, not workspace files. A plugin
+  // card may link to its own generated HTML route (for example a PaaS credential);
+  // sending that URL through fileOpen resolves it as a file and always 404s.
+  if (/^\/(?:api\/|_next\/|assets\/|workspace-document(?:[/?#]|$))/.test(u)) return { k: 'url', v: u };
+  // 仅解析 Markdown 文件链接的行号，解码前保留文件名中的 %23 和查询参数。
+  if (markdown && !u.includes('?')) u = u.replace(/#L(\d+)(?:-L?(\d+))?$/i, (_, line, end) => ':' + line + (end ? '-' + end : ''));
+  if (/^(\/|\.{1,2}\/|~\/|[a-z]:[/\\])/i.test(u) || /^[^:/\\<>]+(\/[^:/\\<>]+)*\.\w+(:\d+([:-]\d+)?)?$/.test(u)) return { k: 'file', v: u };
   return null;
 }
 
@@ -50,10 +86,10 @@ function mdLinkDestination(s, start) {
   return null;
 }
 function mdHrefTarget(url) {
-  const target = mdLinkTarget(mdUnesc(url));
+  const target = mdLinkTarget(mdUnesc(url), true);
   if (target?.k !== 'file') return target;
-  // Only Markdown hrefs are URL-encoded. Other locators are already native paths.
-  try { target.v = decodeURIComponent(target.v); } catch { /* Keep a literal percent sign. */ }
+  // Decode the path once. Query values belong to the URL parser (notably +, %2B and %26).
+  try { target.v = target.v.replace(/^[^?]+/, decodeURIComponent); } catch { /* Keep a literal percent sign. */ }
   if (/^\/?[a-z]:[/\\]/i.test(target.v)) target.v = '/' + target.v.replace(/^\//, '').replace(/\\/g, '/');
   return target;
 }
@@ -71,8 +107,8 @@ function mdLinks(s, ph) {
     out += s.slice(i, a);
     const chip = mdRef(url); if (chip) { out += ph(chip); i = j; continue; }
     t.v = h(t.v);
-    out += t.k === 'url' ? ph('<a class="md-ext" href="' + url + '" target="_blank" rel="noopener noreferrer">') + tx + ph('</a>')
-      : ph(t.k === 'file' ? '<button type="button" class="cafe-link" data-act="fileOpen" data-v="' + t.v + '" data-tip="' + t.v + '">' : t.mid ? '<button type="button" class="cafe-link mono" data-act="msgJump"' + argAttrs(Object.assign({ t: t.v, mid: t.mid }, t.block ? { block: t.block } : {})) + '>' : '<button type="button" class="cafe-link mono" data-act="thread" data-id="' + t.v + '">') + tx + ph('</button>');
+    out += t.k === 'url' ? ph('<a class="md-ext" href="' + t.v + '" target="_blank" rel="noopener noreferrer">') + tx + ph('</a>')
+      : ph(t.k === 'preview' ? '<button type="button" class="cafe-link" data-act="previewUrl" data-v="' + t.v + '" data-tip="' + t.v + '">' : t.k === 'file' ? '<button type="button" class="cafe-link" data-act="fileOpen" data-v="' + t.v + '" data-tip="' + t.v + '">' : t.mid ? '<button type="button" class="cafe-link mono" data-act="msgJump"' + argAttrs(Object.assign({ t: t.v, mid: t.mid }, t.block ? { block: t.block } : {})) + '>' : '<button type="button" class="cafe-link mono" data-act="thread" data-id="' + t.v + '">') + tx + ph('</button>');
     i = j;
   }
   return out + s.slice(i);
@@ -101,6 +137,14 @@ function annotationHtml(html, annotations, markdown) {
   });
   return root.innerHTML;
 }
+/* 代码块（一个组件）：正文 + 右上角的一键复制。复制走引擎唯一的 copyText，按钮原地变勾（--hold-copied 后变回），
+   深浅主题都读同一组按钮 / 图标 token。保持 <pre> 是正文容器的直接子元素（消息复用按它认节点）。 */
+function mdCodeBlock(src, lang) {
+  return '<pre style="position:relative"><code>' + (lang ? mdCode(src, lang) : h(src)) + '</code>' +
+    '<span class="md-copy-wrap" style="position:absolute;top:var(--sp-xs);right:var(--sp-xs);z-index:1">' +
+    btn(tc('common.copy'), { iconOnly: true, icon: 'copy', sm: true, act: 'copyCode', cls: 'md-copy', aria: tc('common.copy'), tip: tc('common.copy') }) +
+    '</span></pre>';
+}
 function mdLite(src, progress) {
   let fm = '', body = String(src == null ? '' : src);
   if (!body.trim()) return '';   /* 没有正文就什么都不画（调用方据此不画空的正文块） */
@@ -124,7 +168,7 @@ function mdLite(src, progress) {
     const start = offset, ended = index < lines.length - 1;
     offset += line.length + (ended ? 1 : 0);
     if (math) { if (/^\s*\$\$\s*$/.test(line)) { out.push(mdRich('math', math.join('\n'))); math = null; if (ended) seal(offset); } else math.push(line); return; }
-    if (code) { if (/^\s*```/.test(line)) { out.push(code.lang === 'mermaid' ? mdRich('mermaid', code.join('\n')) : '<pre><code>' + mdCode(code.join('\n'), code.lang) + '</code></pre>'); code = null; if (ended) seal(offset); } else code.push(line); return; }
+    if (code) { if (/^\s*```/.test(line)) { out.push(code.lang === 'mermaid' ? mdRich('mermaid', code.join('\n')) : mdCodeBlock(code.join('\n'), code.lang)); code = null; if (ended) seal(offset); } else code.push(line); return; }
     if (/^\s*```/.test(line)) { flush(); code = []; code.lang = line.replace(/^\s*```/, '').trim(); return; }
     if (/^\s*\$\$\s*$/.test(line)) { flush(); math = []; return; }   /* 块公式：$$ 单独成行开始、结束 */
     if (/^\s*\|.*\|\s*$/.test(line)) { if (list) { const t = table; table = null; flush(); table = t; } table = table || []; table.push(line); return; }
@@ -140,7 +184,7 @@ function mdLite(src, progress) {
     else if (line.trim()) out.push('<p>' + mdInline(line) + '</p>');
     if (ended && !quote) seal(offset);
   });
-  if (code) out.push('<pre><code>' + h(code.join('\n')) + '</code></pre>');
+  if (code) out.push(mdCodeBlock(code.join('\n')));
   if (math) out.push(mdRich('math', math.join('\n')));
   flush();
   return fm + '<div class="md">' + out.join('') + '</div>';
@@ -241,3 +285,9 @@ function mdCode(src, lang) {
   s = lang === 'css' ? s.replace(/(^|\n)(\s+)([\w-]+)(?=:)/g, function (m, a, b, c) { return a + b + ph('k', c); }) : s.replace(MD_KW, function (m) { return ph('k', m); });
   return s.replace(/\u0000(\d+)\u0000/g, function (m, i) { return keep[+i]; });
 }
+/* 代码块的复制按钮：从同一个代码块里取原文（看到的字就是复制的字），闪的是按下的按钮。 */
+A.copyCode = function (d, el) {
+  const block = el && el.closest ? el.closest('pre') : null;
+  const code = block && block.querySelector('code');
+  if (code) copyText(code.textContent, el);
+};

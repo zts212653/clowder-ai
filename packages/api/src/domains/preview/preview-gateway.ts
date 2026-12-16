@@ -39,7 +39,10 @@ export class PreviewGateway {
   private host: string;
   private runtimePorts: number[];
   private allowedOrigins: (string | RegExp)[];
-  actualPort = 0;
+  get actualPort(): number {
+    const address = this.server.address();
+    return address && typeof address !== 'string' ? address.port : 0;
+  }
 
   constructor(opts: PreviewGatewayOptions) {
     this.port = opts.port;
@@ -275,7 +278,14 @@ export class PreviewGateway {
     return { port: queryPort, host };
   }
 
-  async start(): Promise<void> {
+  async start({ allowPortFallback = false } = {}): Promise<void> {
+    return this.listen(this.port).catch((error: NodeJS.ErrnoException) => {
+      if (!allowPortFallback || error.code !== 'EADDRINUSE') throw error;
+      return this.listen(0);
+    });
+  }
+
+  private listen(port: number): Promise<void> {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         this.server.off('error', handleError);
@@ -289,14 +299,12 @@ export class PreviewGateway {
 
       const handleListening = () => {
         cleanup();
-        const addr = this.server.address() as { port: number } | null;
-        this.actualPort = addr?.port ?? 0;
         resolve();
       };
 
       this.server.once('error', handleError);
       this.server.once('listening', handleListening);
-      this.server.listen(this.port, this.host);
+      this.server.listen(port, this.host);
     });
   }
 

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from 'vitest';
 
-test('chat retains the Windows file target and decodes its href exactly once', () => {
+function renderChat(text: string) {
   const read = (path: string) => readFileSync(resolve(process.cwd(), 'public/pdl', path), 'utf8');
   const escapeHtml = read('engine/core.js')
     .split('\n')
@@ -16,11 +16,17 @@ test('chat retains the Windows file target and decodes its href exactly once', (
       '\nreturn mdInline;',
   )();
   const host = document.createElement('div');
-  host.innerHTML = markdown(
+  host.innerHTML = markdown(text);
+  return host;
+}
+
+test('chat retains the Windows file target and decodes its href exactly once', () => {
+  const host = renderChat(
     '[architecture](/G:/AIwork/docs/agent-access-architecture.html) ' +
       '[encoded](/G:/AIwork/My%20File%2520%26%22.html) ' +
       '[native](<G:/AIwork/My File.html>) [relative](docs/My%20File.md) ' +
-      '[external](https://example.com/My%20File.md)',
+      '[external](https://example.com/My%20File.md) ' +
+      '[delivery](/api/workspace/file/download?worktreeId=wt&path=docs%2FA+B%2B%2520%26C.md)',
   );
   expect(
     Array.from(host.querySelectorAll<HTMLButtonElement>('button[data-act="fileOpen"]'), (link) => link.dataset.v),
@@ -29,8 +35,61 @@ test('chat retains the Windows file target and decodes its href exactly once', (
     '/G:/AIwork/My File%20&".html',
     '/G:/AIwork/My File.html',
     'docs/My File.md',
+    '/api/workspace/file/download?worktreeId=wt&path=docs%2FA+B%2B%2520%26C.md',
   ]);
   expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.com/My%20File.md');
+});
+
+test('Markdown file locations keep the line hint without passing it as part of a filename', async () => {
+  const raw = '/api/workspace/file/raw?worktreeId=wt&path=a%23L4%2Bb%2520.md&hint=12:7';
+  const url = 'https://example.com/report.html:12:7#L12-L13';
+  const host = renderChat(
+    '[bare](report.md:12:7) [range](docs/report.md:12-13) [relative](./report.docx#L12-L13) ' +
+      '[drive](G:/demo/chart.png:12:7) [root](/G:/demo/report.html#L12) [uri](file:///G:/demo/report.html#L1-L3) ' +
+      `[fragment](note.md#L7) [literal](./a%23L12) [encoded](./b%2523L12) [raw](${raw}) [external](${url})`,
+  );
+  expect(host.querySelector('a')?.getAttribute('href')).toBe(url);
+  const links = Array.from(host.querySelectorAll<HTMLButtonElement>('button[data-act="fileOpen"]'), (b) => b.dataset.v);
+  expect(links).toEqual([
+    'report.md:12:7',
+    'docs/report.md:12-13',
+    './report.docx:12-13',
+    '/G:/demo/chart.png:12:7',
+    '/G:/demo/report.html:12',
+    '/G:/demo/report.html:1-3',
+    'note.md:7',
+    './a#L12',
+    './b%23L12',
+    raw,
+  ]);
+
+  const script = readFileSync(resolve(process.cwd(), 'public/pdl-app/project.js'), 'utf8');
+  const requests: string[] = [];
+  const actions = new Function(
+    'chatAction',
+    'const A={}, S={ws:{wt:"root"}}, workbenchModels=()=>({worktrees:[]}), inlineXlsx=()=>false; ' +
+      'const toast=()=>{}, tc=x=>x; let editingOfficeFile;\n' +
+      script.slice(script.indexOf('  A.wsFile ='), script.indexOf('  REGION_TABS.panel.afterSwitch =')) +
+      '\nreturn A;',
+  )(async (_name: string, data: { p: string }) => {
+    requests.push(data.p);
+    return false;
+  });
+  for (const v of links) await actions.fileOpen({ v });
+  await actions.wsFile({ p: 'tree/literal#L12' });
+  expect(requests).toEqual([
+    'report.md',
+    'docs/report.md',
+    'report.docx',
+    '/G:/demo/chart.png',
+    '/G:/demo/report.html',
+    '/G:/demo/report.html',
+    'note.md',
+    'a#L12',
+    'b%23L12',
+    raw,
+    'tree/literal#L12',
+  ]);
 });
 
 test('one workspace file model keeps the same local actions through HTML, source and Office tabs', () => {
@@ -39,6 +98,7 @@ test('one workspace file model keeps the same local actions through HTML, source
   const file = { path: 'design/My File%20.html', content: '<h1>Document</h1>', binary: false, mime: 'text/html' };
   const snapshot = {
     opened: { worktreeId: 'tree', file },
+    htmlPreview: { load: '', document: '/api/workspace/html-preview/grant/document.html' },
     workspace: { worktrees: [{ id: 'tree' }] },
     fileEdits: {},
     editing: {},
@@ -59,7 +119,7 @@ test('one workspace file model keeps the same local actions through HTML, source
   const model = new Function('projectData', 'S', 'api', scripts + '\nreturn workbenchModels();')(() => snapshot, root, {
     file: (path: string) => path,
   });
-  const expected = '/workspace-html?worktreeId=tree&path=design%2FMy+File%2520.html';
+  const expected = snapshot.htmlPreview.document;
   expect(model.filePage).toMatchObject({
     documentFrame: expected,
     htmlPreview: true,

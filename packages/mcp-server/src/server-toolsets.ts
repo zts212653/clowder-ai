@@ -209,6 +209,7 @@ type RegisterToolConfig = {
     destructiveHint: boolean;
     openWorldHint: boolean;
   };
+  _meta?: Record<string, unknown>;
 };
 
 function resolvePostMessageRegistrationPrincipal(env: ToolsetEnv): PostMessageRegistrationPrincipal {
@@ -246,6 +247,12 @@ function registerTools(server: McpServer, tools: readonly ToolDef[], env: Toolse
           ? searchEvidenceWatcherContract
           : projectRegistrationContract(tool, principal)),
         annotations,
+        // The SDK's native deferred discovery (`ToolSearch`) only indexes deferred tools.
+        // A policy-marked always-visible tool must also be marked always-load so the host
+        // never hides the canonical entry point behind a search that cannot return it.
+        ...(tool.policy.schemaDelivery.policy === 'always-visible'
+          ? { _meta: { 'anthropic/alwaysLoad': true } }
+          : {}),
       },
       async (args: never, extra: { signal: AbortSignal; _meta?: unknown; requestId?: string | number }) => {
         const scopedSignal = resolveInvocationRequestSignal();

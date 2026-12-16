@@ -243,3 +243,21 @@ OWN.stream = unitsOwn(streamNodeKey, {
 /* 消息导航：一格一个单元，按消息 id */
 OWN.ticks = unitsOwn(function (n) { return n.nodeType === 1 ? n.dataset.mid || null : null; });
 Object.assign(PV.units, { stream: 1, ticks: 1 });
+/* 有界窗口（组件库唯一的流窗口机制）：一条流可以只画最近的一段单元。回放（播放器模型带 rp）把
+   “加载更早”不断读到的消息加在数据里，但画出来的始终只有最近 REPLAY_STREAM_WINDOW 条——更早的
+   仍在数据里，回放走到那一步时照常出现，DOM 不会随加载次数线性增长。普通消息流没有 player / rp，
+   全部照画；块也可以自己声明 window 用同一个机制。 */
+const REPLAY_STREAM_WINDOW = 12;
+function streamWindowOf(b, sc, root) {
+  const declared = Math.floor(Number(pv(b.window, sc, root)));
+  if (declared > 0) return declared;
+  return sc && sc.player && sc.rp ? REPLAY_STREAM_WINDOW : 0;
+}
+const drawStreamBlock = PDL_BLOCKS.stream;
+PDL_BLOCKS.stream = function (b, sc, root) {
+  const limit = streamWindowOf(b, sc, root), items = limit ? pvList(b.from, sc, root) : null;
+  if (!items || items.length <= limit) return drawStreamBlock(b, sc, root);
+  const html = drawStreamBlock(Object.assign({}, b, { from: items.slice(-limit) }), sc, root),
+    start = items.length - limit;
+  return html.replace('<div class="stream-list"', '<div class="stream-list" data-window="' + limit + '" data-window-start="' + start + '"');
+};

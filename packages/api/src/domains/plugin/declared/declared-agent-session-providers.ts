@@ -53,7 +53,7 @@ export function declaredAgentSessionProviders(input: {
   return {
     async activate(admission) {
       if (input.settings.mode === 'off') return;
-      const { manifest, provenance } = admission.packageRecord;
+      const { manifest, provenance, packageDigest, agentClientMetadata } = admission.packageRecord;
       // Historical Host-bundled packages have no admitted archive to discover providers in.
       // Archive-admitted packages and executable modules still require full verification.
       if (
@@ -62,6 +62,12 @@ export function declaredAgentSessionProviders(input: {
         manifest.runtime.entrypoint === undefined
       )
         return;
+      // Metadata is only a hint. Verify absence in the admitted archive before skipping a second executable stage.
+      if (agentClientMetadata === null && input.packages.readInstalledStaticFile) {
+        const file = await input.packages.readInstalledStaticFile(packageDigest, () => AGENT_PROVIDER_DECLARATION_FILE);
+        if (!isDeepStrictEqual(file.manifest, manifest)) throw new Error('Agent provider package authority mismatch');
+        if (file.bytes === undefined) return;
+      }
       const pluginId = admission.packageRecord.pluginId;
       let providerId = 'unknown';
       const log = (result: string, reason?: string) =>
@@ -69,7 +75,7 @@ export function declaredAgentSessionProviders(input: {
           { pluginId, providerId, protocol: 'acp', result, ...(reason ? { reason } : {}) },
           `[session-contract] agent-provider ${result}`,
         );
-      const located = await input.packages.resolveInstalledPackage(admission.packageRecord.packageDigest);
+      const located = await input.packages.resolveInstalledPackage(packageDigest);
       try {
         if (!isDeepStrictEqual(located.manifest, admission.packageRecord.manifest))
           throw new Error('Agent provider package authority mismatch');

@@ -170,7 +170,7 @@ test('an unavailable source fails the page closed after sibling reads finish', a
 test('an unavailable canonical Memory producer never returns a complete empty history', async () => {
   const adapter = createMemoryApprovalAdapter('F276', {
     isReady: () => true,
-    attempt: async () => ({ status: 'failed', effect: 'not_started', error: new Error('unavailable') }),
+    attempt: async () => ({ status: 'failed', effect: 'unknown', error: new Error('unavailable') }),
   });
   assert.ok(adapter.listSettledPage);
   await assert.rejects(adapter.listSettledPage('owner', { limit: 30 }), {

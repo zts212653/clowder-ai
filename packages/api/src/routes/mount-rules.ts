@@ -32,7 +32,7 @@ import { syncAll } from '../skills/skill-sync-all.js';
 import { classifyMountPath, syncProject } from '../skills/skill-sync-engine.js';
 import { resolveMountBoundaryEscape } from '../utils/mount-path-boundary.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
-import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolvePluginSkillSourcesForProject } from '../utils/plugin-skill-source.js';
 import { resolveSessionUserId, resolveUserId } from '../utils/request-identity.js';
 import {
@@ -42,6 +42,7 @@ import {
   symlinkTargetFor,
 } from '../utils/skill-mount.js';
 import { resolveStartupProjectRoot } from '../utils/startup-root.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { resolveSkillsSourceDir } from './skills.js';
 
 const STARTUP_PROJECT_ROOT = resolveStartupProjectRoot();
@@ -73,8 +74,7 @@ interface MountRulesRouteOptions {
 }
 
 export const mountRulesRoutes: FastifyPluginAsync<MountRulesRouteOptions> = async (app, opts) => {
-  const globalRoot = await redirectRuntimeProjectPath(opts.mainProjectRoot ?? STARTUP_PROJECT_ROOT);
-  if (!globalRoot) throw new Error('Unable to resolve persistent global project root for mount rules');
+  const globalRoot = await resolvePersistentStateRoot(opts.mainProjectRoot);
 
   async function resolveTargetProjectRoot(projectPath?: string): Promise<string | null> {
     if (!projectPath) return globalRoot;

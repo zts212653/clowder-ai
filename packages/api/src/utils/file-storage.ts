@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
@@ -46,6 +47,9 @@ const ALLOWED_FILE_MIME_LIST = [
 export type SupportedFileMime = (typeof ALLOWED_FILE_MIME_LIST)[number];
 export const ALLOWED_FILE_MIMES: ReadonlySet<string> = new Set(ALLOWED_FILE_MIME_LIST);
 export const MAX_FILE_UPLOAD_SIZE = MAX_FILE_SIZE;
+export const INLINE_TEXT_UPLOAD_BYTES = 16 * 1024;
+/** Only Host message storage serializes this value. Public file cards stay metadata-only. */
+export const uploadedText = Symbol('uploadedText');
 
 export interface SavedFileAsset {
   absPath: string;
@@ -183,18 +187,30 @@ export interface UploadFileEntry {
 
 export async function saveUploadedFiles(files: UploadFileEntry[], uploadDir: string): Promise<SavedFileAsset[]> {
   const saved: SavedFileAsset[] = [];
+  let remainingTextBytes = INLINE_TEXT_UPLOAD_BYTES;
   for (const file of files) {
     if (isImageMime(file.mimetype)) continue;
     const buffer = await file.toBuffer();
-    saved.push(
-      await saveFileBufferToUploadDir({
-        buffer,
-        mimeType: file.mimetype,
-        originalFilename: file.filename ?? `upload-${Date.now()}`,
-        uploadDir,
-        filenameStem: `${Date.now()}-${randomUUID().slice(0, 8)}`,
-      }),
-    );
+    const asset = await saveFileBufferToUploadDir({
+      buffer,
+      mimeType: file.mimetype,
+      originalFilename: file.filename ?? `upload-${Date.now()}`,
+      uploadDir,
+      filenameStem: `${Date.now()}-${randomUUID().slice(0, 8)}`,
+    });
+    // Use only bytes received in this request. A file card or URL alone grants no read access.
+    if (
+      file.mimetype === 'text/plain' &&
+      asset.content.fileName.toLowerCase().endsWith('.txt') &&
+      buffer.length > 0 &&
+      buffer.length <= remainingTextBytes &&
+      !buffer.includes(0) &&
+      isUtf8(buffer)
+    ) {
+      Object.assign(asset.content, { [uploadedText]: buffer.toString('utf8') });
+      remainingTextBytes -= buffer.length;
+    }
+    saved.push(asset);
   }
   return saved;
 }

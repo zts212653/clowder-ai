@@ -50,6 +50,7 @@ const adapterRef = z
 const modelRequest = z
   .object({
     ref: adapterRef,
+    catId: z.string().min(1).max(160).optional(),
     model: z.string().max(512).optional(),
     accountRef: z.string().max(160).optional(),
     customStartup: z.boolean().optional(),
@@ -65,6 +66,7 @@ export function registerAgentClientLibraryRoutes(
     configuration: Pick<PluginRuntimeConfigurationPort, 'readConfig'>;
     registry: SessionImplementationRegistry;
     agentAdaptersV2?: ReturnType<typeof createAgentAdapterV2Access>;
+    waitForPlugin?: (pluginId: string) => Promise<void>;
     projectRoot?: () => string;
     probe?: (target: CatalogTarget) => Promise<RuntimeModelCatalog>;
   },
@@ -75,7 +77,9 @@ export function registerAgentClientLibraryRoutes(
     if ('error' in access) return pluginAccessError(reply, access);
     const parsed = modelRequest.safeParse(request.body);
     if (!parsed.success || !parsed.data.ref) return reply.code(400).send({ error: '插件模型查询参数无效' });
-    const { ref, model, accountRef, refresh } = parsed.data;
+    const { ref, model, accountRef, refresh, catId } = parsed.data;
+    // A restored member can be visible before its adapter has registered. Read fresh authority after startup.
+    if (input.waitForPlugin && !input.registry.has(ref)) await input.waitForPlugin(ref.pluginId);
     const snapshot = await input.inventory.snapshot();
     const instance = snapshot.instances.find(
       (item) => item.pluginId === ref.pluginId && item.lifecycleState === 'installed',
@@ -105,14 +109,81 @@ export function registerAgentClientLibraryRoutes(
               account: { operator: access.operator, ref: accountRef, dataRoot: resolveCatCafeDataRoot() },
             }),
           });
-          if (value) return { status: 'live', ...value };
+          if (value) {
+            const { configuredModel, configuredEffort } = value;
+            const localEffort =
+              !accountRef && configuredEffort && (!model || model === configuredModel)
+                ? {
+                    defaultEffort: configuredEffort,
+                    defaultEffortLabel: configuredEffort,
+                    defaultEffortSource: 'tool_config' as const,
+                  }
+                : {};
+            const result = {
+              status: 'live' as const,
+              ...value,
+              ...localEffort,
+              // Keep the first-run catalog shape identical across catalog-only and
+              // options-only adapters: a reported default model is always present
+              // when the adapter knows one.
+              ...(configuredModel
+                ? {
+                    defaultModel: configuredModel,
+                    defaultModelLabel: configuredModel,
+                    defaultModelStatus: 'reported' as const,
+                    defaultModelSource: 'tool_config' as const,
+                  }
+                : {}),
+            };
+            // An options declaration may know only the configured entry while the same
+            // contribution declares a catalog that can enumerate every available model.
+            // Upgrade only when the catalog actually adds choices; any probe failure keeps
+            // the already-usable options result.
+            if (!accountRef && value.models.length <= 1 && adapter.operations.includes('catalog')) {
+              try {
+                const catalog = await adapters.catalog(ref, { cwd: root, model, ...(catId && { catId }) });
+                if (catalog && catalog.status !== 'unavailable' && catalog.models.length > value.models.length) {
+                  const sameDefault = !catalog.defaultModel || catalog.defaultModel === configuredModel;
+                  return {
+                    ...catalog,
+                    ...(value.defaultServiceTier && !catalog.defaultServiceTier
+                      ? { defaultServiceTier: value.defaultServiceTier }
+                      : {}),
+                    ...(value.defaultServiceTierLabel && !catalog.defaultServiceTierLabel
+                      ? { defaultServiceTierLabel: value.defaultServiceTierLabel }
+                      : {}),
+                    ...(value.serviceTiers && { serviceTiers: value.serviceTiers }),
+                    ...(value.effortOptions && !catalog.effortOptions
+                      ? { effortOptions: value.effortOptions }
+                      : {}),
+                    ...(sameDefault && !catalog.defaultEffort && !catalog.defaultEffortLabel ? localEffort : {}),
+                    ...(configuredModel && !catalog.defaultModel
+                      ? {
+                          defaultModel: configuredModel,
+                          defaultModelLabel: configuredModel,
+                          defaultModelStatus: 'reported' as const,
+                          defaultModelSource: 'tool_config' as const,
+                        }
+                      : {}),
+                  };
+                }
+              } catch {
+                // The options result remains the truthful fallback.
+              }
+            }
+            return result;
+          }
         }
         if (!accountRef && adapter.operations.includes('catalog')) {
-          const catalog = await adapters.catalog(ref, { cwd: root, model });
+          const catalog = await adapters.catalog(ref, { cwd: root, model, ...(catId && { catId }) });
           if (catalog) return catalog;
         }
         return { status: 'unavailable', models: [], message: 'options_unavailable' };
-      } catch {
+      } catch (err) {
+        request.log.warn(
+          { err, pluginId: ref.pluginId, contributionId: ref.contributionId },
+          'agent_provider_models_unavailable',
+        );
         return reply.code(409).send({ error: '插件模型选项暂不可用' });
       }
     }

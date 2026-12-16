@@ -154,15 +154,13 @@ export async function resolveWorkspacePathLinkHref(
   repoRoot?: string,
   entries?: WorktreeEntry[],
 ): Promise<WorkspacePathLinkTarget> {
-  const candidates: Array<{ href: string; line: number | null }> = [{ href, line: null }];
-  for (const match of [href.match(WORKSPACE_PATH_LINE_COLUMN_SUFFIX_RE), href.match(WORKSPACE_PATH_LINE_SUFFIX_RE)]) {
-    if (match?.[1]) {
-      candidates.push({
-        href: match[1],
-        line: Number.parseInt(match[2], 10),
-      });
-    }
-  }
+  const suffixes = [
+    href.match(WORKSPACE_PATH_LINE_COLUMN_SUFFIX_RE),
+    href.match(WORKSPACE_PATH_LINE_SUFFIX_RE),
+  ].flatMap((match) => (match?.[1] ? [{ href: match[1], line: Number.parseInt(match[2], 10) }] : []));
+  // A colon suffix is a line reference on Windows, never a literal filename or an NTFS stream.
+  const literal = { href, line: null };
+  const candidates = process.platform === 'win32' ? [suffixes[0] ?? literal] : [literal, ...suffixes];
 
   let lastCandidateError: WorkspacePathNotFoundError | WorkspacePathNotRegisteredError | null = null;
   for (const candidate of candidates) {

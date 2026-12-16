@@ -7,6 +7,7 @@ const enablePwaInDev = process.env.ENABLE_PWA_IN_DEV === '1';
 const pwaDisabled = process.env.NODE_ENV === 'development' && !enablePwaInDev;
 const testDistDir = process.env.CAT_CAFE_WEB_TEST_DIST_DIR;
 const testTsconfigPath = process.env.CAT_CAFE_WEB_TEST_TSCONFIG;
+const atomicBuildDistDir = process.env.CAT_CAFE_WEB_ATOMIC_DIST_DIR;
 
 if (testDistDir && !/^\.next-test-[A-Za-z0-9_-]+$/.test(testDistDir)) {
   throw new Error('CAT_CAFE_WEB_TEST_DIST_DIR must name an isolated .next-test-* directory');
@@ -16,6 +17,14 @@ if (testTsconfigPath && !/^tsconfig\.next-test-[A-Za-z0-9_-]+\.json$/.test(testT
 }
 if (Boolean(testDistDir) !== Boolean(testTsconfigPath)) {
   throw new Error('CAT_CAFE_WEB_TEST_DIST_DIR and CAT_CAFE_WEB_TEST_TSCONFIG must be provided together');
+}
+// The atomic build wrapper points next build at a staging directory so a failed
+// build cannot damage the live .next that `next start` is serving.
+if (atomicBuildDistDir && atomicBuildDistDir !== '.next-build-staging') {
+  throw new Error('CAT_CAFE_WEB_ATOMIC_DIST_DIR must name .next-build-staging');
+}
+if (atomicBuildDistDir && testDistDir) {
+  throw new Error('CAT_CAFE_WEB_ATOMIC_DIST_DIR cannot be combined with the browser test dist dir');
 }
 
 // Resolved through the shared helper so the revision embedded in the browser
@@ -67,6 +76,7 @@ const nextConfig = {
   images: { unoptimized: process.env.CAT_CAFE_DESKTOP_WEB_BUILD === '1' },
   transpilePackages: ['@cat-cafe/ui'],
   ...(testDistDir ? { distDir: testDistDir } : {}),
+  ...(atomicBuildDistDir ? { distDir: atomicBuildDistDir } : {}),
   ...(testTsconfigPath ? { typescript: { tsconfigPath: testTsconfigPath } } : {}),
   // Keep same-origin API rewrites alive beyond the panel's 180s server / 185s client deadlines.
   experimental: { proxyTimeout: 190_000 },
@@ -166,6 +176,7 @@ const runtimeCaching = [
 
 module.exports = withPWA({
   dest: 'public',
+  register: false,
   disable: pwaDisabled,
   register: false,
   reloadOnOnline: false,

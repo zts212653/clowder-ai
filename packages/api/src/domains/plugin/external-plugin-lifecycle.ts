@@ -15,7 +15,7 @@ import {
   type PluginMaintenanceResult,
   type PluginMaintenanceResumeFailureCode,
 } from './external-plugin-lifecycle-types.js';
-import { isPluginStartupInterruption } from './external-runtime/types.js';
+import { isPackageStageBusy, isPluginStartupInterruption } from './external-runtime/types.js';
 import type { PluginInventoryTransaction } from './host-inventory/ports.js';
 import { normalizePluginInstanceAfterRestart } from './host-inventory/restart-recovery.js';
 import { withoutRuntimeFailure, withRuntimeFailure } from './host-inventory/runtime-failure-record.js';
@@ -61,7 +61,7 @@ export class ExternalPluginLifecycleService {
   private readonly queue = new InstanceOperationQueue();
   private readonly now: () => number;
   private restartRecoveryStopped = false;
-  private readonly pendingRestartResumes = new Set<Promise<void>>();
+  private readonly pendingRestartResumes = new Map<string, Promise<void>>();
 
   constructor(private readonly options: ExternalPluginLifecycleServiceOptions) {
     this.now = options.now ?? Date.now;
@@ -72,8 +72,13 @@ export class ExternalPluginLifecycleService {
   }
 
   async drainRestartRecovery(): Promise<void> {
-    await Promise.all([...this.pendingRestartResumes]);
+    await Promise.all(this.pendingRestartResumes.values());
   }
+
+  pendingRestartResume(pluginId: string) {
+    return this.pendingRestartResumes.get(pluginId);
+  }
+
   prepare(instanceId: string, expectedRevision: number): Promise<PluginInstanceRecord> {
     return this.queue.run(instanceId, async () => {
       const current = await this.readCurrent(instanceId);
@@ -310,9 +315,12 @@ export class ExternalPluginLifecycleService {
       resumeRequested += 1;
       const resume = () => {
         if (this.restartRecoveryStopped) return;
-        const pending = this.resumeAfterRestart(instance.pluginInstanceId).catch(() => undefined);
-        this.pendingRestartResumes.add(pending);
-        void pending.then(() => this.pendingRestartResumes.delete(pending));
+        const { pluginId, pluginInstanceId } = instance;
+        const pending = this.resumeAfterRestart(pluginInstanceId).catch(() => undefined);
+        this.pendingRestartResumes.set(pluginId, pending);
+        void pending.then(() => {
+          if (this.pendingRestartResumes.get(pluginId) === pending) this.pendingRestartResumes.delete(pluginId);
+        });
       };
       if (gate === undefined) void resume();
       else void Promise.resolve(gate).then(resume, () => undefined);
@@ -459,7 +467,9 @@ export class ExternalPluginLifecycleService {
       await this.advance(
         instanceId,
         enabled.lifecycleRevision,
-        { activationState: 'error', runtimeState: 'stopped' },
+        // Restart recovery only resumes an enabled, stopped instance. Preserve
+        // that intent for a transient publish lock, never for a failed verification.
+        { activationState: isPackageStageBusy(error) ? 'enabled' : 'error', runtimeState: 'stopped' },
         { failure, at: failedAt },
       );
       throw new PluginLifecycleError('START_FAILED', 'official plugin runtime failed to start');

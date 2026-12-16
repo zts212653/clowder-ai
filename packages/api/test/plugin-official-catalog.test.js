@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
+import {
+  BUNDLED_AGENT_DEFINITIONS,
+  BUNDLED_PLUGIN_DEFINITIONS,
+} from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { HostInventoryControlPlane } from '../dist/domains/plugin/host-inventory/control-plane.js';
 import { MemoryPluginInventoryStore } from '../dist/domains/plugin/host-inventory/stores.js';
 import { compareOfficialPluginVersions } from '../dist/domains/plugin/manager/official-catalog-provider.js';
@@ -29,14 +32,29 @@ test('compares arbitrarily large SemVer numeric identifiers without precision lo
   assert.equal(compareOfficialPluginVersions('9007199254740993.0.0', '9007199254740992.0.0'), 1);
 });
 
-test('seven canonical Agent releases install through the exact offline bundled catalog', async (t) => {
+test('eight canonical Agent releases install through the exact offline bundled catalog', async (t) => {
+  const { packages } = JSON.parse(
+    await readFile(new URL('../src/domains/plugin/bundled-agent-archive-inputs.json', import.meta.url), 'utf8'),
+  );
+  const index = JSON.parse(
+    await readFile(new URL('../dist/domains/plugin/bundled-packages/index.json', import.meta.url), 'utf8'),
+  );
   const agentIds = new Set(BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId));
   const entries = OFFICIAL_BUNDLED_DEFAULTS.filter((entry) => agentIds.has(entry.pluginId));
   const pluginIds = entries.map(({ pluginId }) => pluginId).sort();
+  assert.deepEqual(packages.map(({ pluginId }) => pluginId).sort(), pluginIds);
+  assert.deepEqual(
+    Object.keys(index)
+      .filter((id) => id.startsWith('official.agent-'))
+      .sort(),
+    pluginIds,
+  );
+  for (const { pluginId, sri } of packages) assert.equal(index[pluginId].packageDigest, sri, pluginId);
   assert.deepEqual(pluginIds, [
     'official.agent-a2a',
     'official.agent-agy',
     'official.agent-claude-code',
+    'official.agent-codeagent',
     'official.agent-codex',
     'official.agent-dsh',
     'official.agent-kimi',
@@ -65,4 +83,46 @@ test('seven canonical Agent releases install through the exact offline bundled c
     assert.equal(record.provenance.catalogId, entry.catalogId);
   }
   assert.deepEqual((await store.read.instances.list()).map(({ pluginId }) => pluginId).sort(), pluginIds);
+});
+
+test('bundled metadata enables only CodeAgent and the non-storage features by default', () => {
+  assert.equal(BUNDLED_PLUGIN_DEFINITIONS.length, 15);
+  const intern = BUNDLED_PLUGIN_DEFINITIONS.some(({ manifest }) => manifest.pluginId === 'official.feedback-intern');
+  for (const definition of BUNDLED_PLUGIN_DEFINITIONS) {
+    assert.equal(
+      typeof definition.defaultEnabled,
+      'boolean',
+      `${definition.manifest.pluginId} must declare its bundled defaultEnabled policy`,
+    );
+    const entry = OFFICIAL_BUNDLED_DEFAULTS.find(({ pluginId }) => pluginId === definition.manifest.pluginId);
+    if (entry !== undefined) assert.equal(entry.defaultEnabled, definition.defaultEnabled, entry.pluginId);
+  }
+  const enabled = BUNDLED_PLUGIN_DEFINITIONS.filter((definition) => definition.defaultEnabled).map(
+    ({ manifest }) => manifest.pluginId,
+  );
+  const disabled = BUNDLED_PLUGIN_DEFINITIONS.filter((definition) => !definition.defaultEnabled).map(
+    ({ manifest }) => manifest.pluginId,
+  );
+  const feedback = enabled.filter((pluginId) => pluginId.startsWith('official.feedback'));
+  assert.equal(feedback.length, 1);
+  assert.ok(feedback[0] === 'official.feedback' || feedback[0] === 'official.feedback-intern');
+  assert.deepEqual(enabled.filter((pluginId) => !pluginId.startsWith('official.feedback')).sort(), [
+    'dev.clowder.genoffice-docx',
+    'official.agent-codeagent',
+    ...(intern ? [] : ['official.github-operations']),
+    'official.paas-easter-egg',
+    'official.quick-phrases',
+  ]);
+  assert.deepEqual(disabled.sort(), [
+    'official.agent-a2a',
+    'official.agent-agy',
+    'official.agent-claude-code',
+    'official.agent-codex',
+    'official.agent-dsh',
+    'official.agent-kimi',
+    'official.agent-opencode',
+    ...(intern ? ['official.github-operations'] : []),
+    'official.memory',
+    'official.storage-governance',
+  ]);
 });

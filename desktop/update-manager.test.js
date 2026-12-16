@@ -1181,6 +1181,138 @@ describe('automatic update schedule', () => {
     assert.deepEqual(calls, [undefined, undefined], 're-enabling must check immediately');
     assert.equal(intervalHandles.length, 2, 're-enabling must create one new daily timer');
   });
+
+  test('portable install skips public auto-update schedule but keeps manual checks reachable', async () => {
+    const projectDir = path.join(td, 'an', 'install');
+    const userDataRoot = path.join(td, 'instance');
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(userDataRoot, { recursive: true });
+    setupInstallType(projectDir, 'portable');
+    const previousDisabled = process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE;
+    delete process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE;
+    const logs = [];
+    const intervalCalls = [];
+    const runChecks = [];
+    let checkCalls = 0;
+    const m = new UpdateManager(
+      baseDeps(userDataRoot, {
+        app: { getVersion: () => '0.11.0', getAppPath: () => path.join(projectDir, 'app.asar') },
+        projectRoot: projectDir,
+        dbg: (line) => logs.push(line),
+        setInterval: (...args) => {
+          intervalCalls.push(args);
+          return { kind: 'unexpected-portable-timer' };
+        },
+      }),
+    );
+    const originalCheckForUpdates = m.checkForUpdates.bind(m);
+    m.checkForUpdates = (opts) => {
+      checkCalls += 1;
+      return originalCheckForUpdates(opts);
+    };
+    m._runUpdateCheck = async (opts) => {
+      runChecks.push(opts);
+    };
+    try {
+      assert.equal(
+        dl.getInstallType(path.join(projectDir, 'app.asar'), userDataRoot),
+        'unknown',
+        'without projectRoot the legacy candidates must not see the portable config',
+      );
+      assert.equal(
+        dl.getInstallType(path.join(projectDir, 'app.asar'), userDataRoot, projectDir),
+        'portable',
+        'projectRoot must resolve <PROJECT_ROOT>/.cat-cafe/desktop-config.json first',
+      );
+
+      m.startSchedule();
+      m.startSchedule();
+
+      assert.equal(checkCalls, 0, 'startSchedule must not call checkForUpdates for portable installs');
+      assert.deepEqual(intervalCalls, [], 'portable installs must not schedule the daily public check');
+      assert.equal(m._intervalTimer, null, 'portable installs must not retain an interval timer');
+      assert.deepEqual(runChecks, [], 'portable startup must not reach _runUpdateCheck');
+      const disabledLogs = logs.filter(
+        (line) =>
+          /public auto[- ]update disabled/i.test(line) &&
+          /portable/i.test(line) &&
+          /manual update checks remain available/i.test(line),
+      );
+      assert.equal(
+        disabledLogs.length,
+        1,
+        `expected one clear portable auto-update disabled log line, got: ${JSON.stringify(logs)}`,
+      );
+
+      assert.deepEqual(m.setAutoCheck(true), { autoCheck: true }, 'setAutoCheck must remain callable');
+      assert.equal(m._intervalTimer, null);
+      assert.equal(checkCalls, 0);
+
+      await m.checkForUpdates({ manual: true });
+      assert.equal(checkCalls, 1);
+      assert.deepEqual(runChecks, [{ manual: true }], 'manual checks must still reach _runUpdateCheck');
+    } finally {
+      if (previousDisabled === undefined) delete process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE;
+      else process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE = previousDisabled;
+    }
+  });
+
+  test('CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE=1 suppresses the schedule but keeps manual checks', async () => {
+    const previousDisabled = process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE;
+    process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE = '1';
+    const logs = [];
+    const intervalCalls = [];
+    const runChecks = [];
+    let checkCalls = 0;
+    const m = new UpdateManager(
+      baseDeps(td, {
+        dbg: (line) => logs.push(line),
+        setInterval: (...args) => {
+          intervalCalls.push(args);
+          return { kind: 'unexpected-env-timer' };
+        },
+      }),
+    );
+    const originalCheckForUpdates = m.checkForUpdates.bind(m);
+    m.checkForUpdates = (opts) => {
+      checkCalls += 1;
+      return originalCheckForUpdates(opts);
+    };
+    m._runUpdateCheck = async (opts) => {
+      runChecks.push(opts);
+    };
+    try {
+      m.startSchedule();
+      m.startSchedule();
+
+      assert.equal(checkCalls, 0, 'the env switch must suppress the startup check');
+      assert.deepEqual(intervalCalls, [], 'the env switch must suppress the daily timer');
+      assert.equal(m._intervalTimer, null);
+      assert.deepEqual(runChecks, []);
+      const disabledLogs = logs.filter(
+        (line) =>
+          /public auto[- ]update disabled/i.test(line) &&
+          /CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE=1/.test(line) &&
+          /manual update checks remain available/i.test(line),
+      );
+      assert.equal(
+        disabledLogs.length,
+        1,
+        `expected one clear env auto-update disabled log line, got: ${JSON.stringify(logs)}`,
+      );
+
+      assert.deepEqual(m.setAutoCheck(true), { autoCheck: true }, 'setAutoCheck must remain callable');
+      assert.equal(m._intervalTimer, null);
+      assert.equal(checkCalls, 0);
+
+      await m.checkForUpdates({ manual: true });
+      assert.equal(checkCalls, 1);
+      assert.deepEqual(runChecks, [{ manual: true }], 'manual checks must still reach _runUpdateCheck');
+    } finally {
+      if (previousDisabled === undefined) delete process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE;
+      else process.env.CAT_CAFE_DISABLE_PUBLIC_AUTO_UPDATE = previousDisabled;
+    }
+  });
 });
 
 describe('overlapping update checks', () => {

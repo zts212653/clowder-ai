@@ -169,6 +169,8 @@ export class FileMessagingMediaLedger {
       await handle.close();
     }
     await rename(temporary, target);
+    // Windows rejects fsync on directory handles. Both files have already been synced before the rename.
+    if (process.platform === 'win32') return hmrId;
     const recordsDirectory = await open(recordsRoot, 'r');
     try {
       await recordsDirectory.sync();

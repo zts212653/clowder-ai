@@ -115,7 +115,9 @@
 .lr-aside-t { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lr-aside-swap { display: grid; align-items: center; justify-items: end; min-height: 1lh; }
 .lr-aside-swap > :is(.lr-aside-t, .lr-acts.swap) { grid-area: 1 / 1; }
-.lr-aside-swap > .lr-acts.swap { position: static; transform: none; }
+.lr-aside-swap:is(:hover, :focus-within) { --reveal-delay: 0s; }
+.lr-aside-swap > .lr-aside-t.swap-d { pointer-events: none; }
+.lr-aside-swap > .lr-acts.swap { position: static; transform: none; z-index: 1; }
 .nav .cafe-trow[data-swap] { container: sidebar-thread / inline-size; }
 .nav .cafe-trow > .lr-head { min-height: var(--row-h); padding-block: var(--sp-hair); }
 /* 窄行的徽标和右端操作分两层，给标题留出宽度。 */

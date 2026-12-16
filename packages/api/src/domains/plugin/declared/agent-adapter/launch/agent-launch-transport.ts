@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open as openFile, readFile, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, parse, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
 import type {
@@ -13,7 +13,10 @@ import type {
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef } from '../../../../../config/account-resolver.js';
-import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../../config/acp-bootstrap/acp-bootstrap-context.js';
+import {
+  resolveAcpBootstrap,
+  verifyAcpBootstrapAsync,
+} from '../../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
@@ -24,11 +27,13 @@ import {
   materializeProviderMcpConfig,
 } from '../../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
 import { resolveInvokeCapabilityRoot } from '../../../../../config/capabilities/invoke-capability-root.js';
+import { isInstalledManagedMcpServer } from '../../../../../config/capabilities/managed-mcp-config.js';
 import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-mcp-environment.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { readEffectiveMountRules } from '../../../../../config/mount/mount-rules-store.js';
-import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
+import { instanceNativeProfileRoot } from '../../../../../config/native-accounts/instance-native-profile-root.js';
+import { createWin32PrivateDirectoryAsync } from '../../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
@@ -55,7 +60,7 @@ import { readAgentOriginalPreferences } from '../agent-original-preferences.js';
 import { admitNativeHistoryFiles } from '../history/admit-native-history-files.js';
 import { captureAgentSessionFileAppend } from '../history/agent-session-file-append.js';
 import { acquireNativeProcessLease } from '../native-profile-lease/acquire.js';
-import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
+import { isPrivateDirectorySecureAsync } from './agent-adapter-platform-process.js';
 import { inspectAgentExistingProfile } from './agent-existing-profile-acl.js';
 import {
   createAgentLaunchHome,
@@ -69,6 +74,7 @@ import {
   requirePrivateLaunchDirectory,
 } from './agent-launch-gatekeeper.js';
 import { captureDeclaredWorkspaceMcp, stageDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
+import type { NativeProfileAuthority } from './native-profile-authority.js';
 
 type Invoke = (
   action: AgentAdapterOperation,
@@ -77,8 +83,8 @@ type Invoke = (
   ports?: AgentAdapterNativeRuntime,
   context?: AgentAdapterV2HostContext,
 ) => Promise<unknown>;
-type LaunchAuthority = {
-  instance: Pick<PluginInstanceRecord, 'packageDigest' | 'lifecycleRevision'>;
+type LaunchAuthority = NativeProfileAuthority & {
+  instance: NativeProfileAuthority['instance'] & Pick<PluginInstanceRecord, 'lifecycleRevision'>;
   lifetime: AbortSignal;
 };
 
@@ -150,12 +156,12 @@ export function createAgentLaunchTransport({
     { once: true },
   );
 
-  async function currentRevision() {
+  async function currentAuthority() {
     const authority = await readAuthority();
     activation.throwIfAborted();
     if (authority?.lifetime !== activation || authority.instance.packageDigest !== packageDigest)
       throw new HostProviderLaunchRejected('Agent launch activation changed');
-    return authority.instance.lifecycleRevision;
+    return authority;
   }
 
   return async (
@@ -210,7 +216,8 @@ export function createAgentLaunchTransport({
     if (!canLaunch && !hasProfile && !fileResources?.length) return invoke(action, params, signal);
     if (context?.action !== action || !context.cwd || typeof sessionId !== 'string')
       throw new HostProviderLaunchRejected('Agent launch session scope is unavailable');
-    const revision = await currentRevision();
+    const authority = await currentAuthority();
+    const revision = authority.instance.lifecycleRevision;
     const workspace = await validateProjectPath(context.cwd);
     if (!workspace || !pathsEqual(context.cwd, workspace))
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
@@ -230,7 +237,7 @@ export function createAgentLaunchTransport({
       (!scopedMemberLaunch ||
         !pathsEqual(scopedMemberLaunch.sandbox.workspaceRoot, workspace) ||
         !scopedAccountAllowed ||
-        (isolatedProfile && !isPrivateDirectorySecure([workspace])) ||
+        (isolatedProfile && !(await isPrivateDirectorySecureAsync([workspace]))) ||
         context.nativePreferences?.requiredTools?.length ||
         (context.action === 'openSession' && context.requestedNativeSessionId) ||
         (context.action === 'startTurn' && context.nativeSessionId))
@@ -239,7 +246,7 @@ export function createAgentLaunchTransport({
     const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
     const configuredProfile = launchInput?.configuredProfile;
     async function assertCurrent() {
-      if ((await currentRevision()) !== revision)
+      if ((await currentAuthority()).instance.lifecycleRevision !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
       assertMember(context);
       if (useFrozenAccount) context?.nativeAccountHome?.assertCurrent?.();
@@ -285,7 +292,7 @@ export function createAgentLaunchTransport({
           PATH: process.env.PATH,
         };
         const selected = await realpath(launch.command);
-        const verified = verifyAcpBootstrap(
+        const verified = await verifyAcpBootstrapAsync(
           boot,
           roleId,
           config.bootstrapRoot,
@@ -387,17 +394,17 @@ export function createAgentLaunchTransport({
       } else if (configuredProfile && roleId) {
         const { rootField, rootEnvironment, defaultRoot, nameField, directory } = configuredProfile;
         const baseHome = await realpath(homedir());
-        const selectedRoot = readAgentRoleSetting(role, rootField);
-        const rootInput =
-          (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
-          (rootEnvironment ? process.env[rootEnvironment] : undefined) ??
-          join(baseHome, defaultRoot);
-        const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
         const suffix = readAgentRoleSetting(role, nameField);
         const name = (typeof suffix === 'string' ? suffix : roleId)
           .trim()
           .replace(/[^A-Za-z0-9._-]/g, '-')
           .replace(/^-+|-+$/g, '');
+        const selectedRoot = readAgentRoleSetting(role, rootField);
+        const rootInput =
+          (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
+          (rootEnvironment ? process.env[rootEnvironment] : undefined) ??
+          instanceNativeProfileRoot(baseHome, defaultRoot, name);
+        const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
         const candidate = join(root, name, directory);
         if (
           !name ||
@@ -428,7 +435,7 @@ export function createAgentLaunchTransport({
           if (history && !present) throw new HostProviderLaunchRejected('Configured agent history is unavailable');
           await ensureAgentProfileDirectory(root, [name, ...directory.split('/').slice(0, -1)].join('/'));
           if (!present) {
-            if (process.platform === 'win32') createWin32PrivateDirectory(candidate);
+            if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(candidate);
             else await mkdir(candidate, { mode: 0o700 });
           }
           return requirePrivateLaunchDirectory(candidate, 'Configured agent profile is not private');
@@ -484,6 +491,10 @@ export function createAgentLaunchTransport({
       });
     }
     const sessionHome = await profile;
+    // A real member home is the only launch that may project Host identity and network keys; an
+    // isolated or session-scoped profile keeps the neutral launch environment.
+    const nativeProfileAuthority =
+      managedProfile?.scope === 'member' && !isolatedProfile ? authority : undefined;
     const filePorts =
       fileResources &&
       createAgentFilePorts(
@@ -593,6 +604,7 @@ export function createAgentLaunchTransport({
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
       sessionHome,
+      nativeProfileAuthority,
       accountEnv: managedProfile ? (accountLaunch?.env ?? context.accountEnv) : undefined,
       accountSlots:
         savedAccount?.authType === 'api_key'
@@ -729,10 +741,21 @@ export function createAgentLaunchTransport({
               }));
               suppressedServers = plan.suppressed;
             }
-            const acpMcpServers =
+            const selectedAcpMcpServers =
               acpMcpConfiguration && context.nativeMcp
-                ? await materializeSessionMcpServers(currentAcpMcpServers(context.nativeMcp) ?? [], fileBackedCallback)
+                ? (currentAcpMcpServers(context.nativeMcp) ?? [])
                 : undefined;
+            const acpMcpServers =
+              selectedAcpMcpServers && (await materializeSessionMcpServers(selectedAcpMcpServers, fileBackedCallback));
+            const collabSources = fileBackedCallback
+              ? selectedAcpMcpServers?.filter(({ name }) => name === 'cat-cafe-collab')
+              : undefined;
+            const collab = collabSources?.length === 1 ? collabSources[0] : undefined;
+            const hostManagedCollab =
+              collab &&
+              'command' in collab &&
+              basename(collab.args[0] ?? '') === 'collab.js' &&
+              isInstalledManagedMcpServer({ command: collab.command, args: collab.args });
             let legacyHistoryDirectory: string | undefined;
             if (resumeBinding && context.nativeHistory) {
               const { authority, hostSessionId } = context.nativeHistory;
@@ -876,7 +899,7 @@ export function createAgentLaunchTransport({
                 throw new HostProviderLaunchRejected(`Agent existing profile inspection rejected launch (${policy})`);
               const stateRoot = await realpath(resolveCatCafeDataRoot());
               const ownership = join(stateRoot, existingProfile.stateDirectory);
-              if (process.platform === 'win32') createWin32PrivateDirectory(ownership);
+              if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(ownership);
               else await mkdir(ownership, { recursive: true, mode: 0o700 });
               await requirePrivateLaunchDirectory(ownership, 'Agent existing profile ownership directory is unsafe');
               const lockedWorkspace = policy === 'user_locked' ? windowsWorkingDirectory(workspace) : undefined;
@@ -1035,6 +1058,7 @@ export function createAgentLaunchTransport({
               ...(hook && { compactionHook: hook, credentialFile }),
               ...(acpMcpConfiguration && {
                 acpMcpServers,
+                ...(hostManagedCollab && { hostManagedCollab }),
                 ...(credentialFile && { credentialFile }),
                 systemPrompt: context.nativeSettings?.systemPrompt,
               }),
@@ -1164,6 +1188,7 @@ export function createAgentLaunchTransport({
                 model: executionPreferences.model,
                 effort: context.nativeSettings?.nativeReasoningEffort,
               },
+              acceptsRuntimeModelEvidence: true,
             }
           : params,
         signal,

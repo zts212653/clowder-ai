@@ -24,6 +24,7 @@ import {
 } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { resolveAssetUrl } from '@/components/artifacts/artifact-view';
+import { BootStatusBanner } from '@/components/BootStatusBanner';
 import { type ContextFileHit, searchWorkspaceContextFiles } from '@/components/chat-context-file-search';
 import {
   createFileContextAttachment,
@@ -39,6 +40,7 @@ import {
 } from '@/components/content-review/media-chat-selection';
 import { uploadAvatarAsset, uploadRefAudioAsset } from '@/components/hub-cat-editor.client';
 import { initialState } from '@/components/hub-cat-editor.model';
+import { LegacyArchiveCard, LegacyMigrationBanner } from '@/components/legacy-migration';
 import {
   createForwardIdempotencyKey,
   forwardPayloadFingerprint,
@@ -117,7 +119,7 @@ import {
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
 import { composerInsertFromRecall, requestTrueRecall } from '@/utils/true-recall';
 import { getUserId } from '@/utils/userId';
-import { type ChatData, composerTrigger } from './chat-models';
+import { type ChatData, composerTrigger, isQueueRetryWaiting } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
@@ -156,7 +158,7 @@ import {
   selectedItems,
   wholeSelection,
 } from './message-selection';
-import { request, write } from './owner-api';
+import { recoverPluginIcon, request, write } from './owner-api';
 import { PdlStartupFailure, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
@@ -371,7 +373,10 @@ export function PdlAppHost() {
   const [startup, setStartup] = useState<'loading' | 'ready' | 'failed'>('loading');
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
+      <BootStatusBanner />
+      <LegacyMigrationBanner />
       <div id="app" hidden={startup === 'failed'} />
+      <LegacyArchiveCard />
       {startup === 'loading' && <PdlStartupStatus />}
       {inBrowser && (
         <ChatBinding
@@ -487,7 +492,7 @@ function ChatBinding({
     need('chat.readonly') || need('chat.forwardingBlocked') || need('chat.updateRequired'),
   );
   const [messageWindow, setMessageWindow] = useState<{ id: string; count: number }>();
-  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 10;
+  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 30;
   const clipped = exportMids === undefined && history.messages.length > windowSize;
   const viewportMessages = useMemo(
     () => (clipped ? history.messages.slice(-windowSize) : history.messages),
@@ -495,7 +500,7 @@ function ChatBinding({
   );
   const loadEarlier = useCallback(() => {
     if (!clipped) return history.loadEarlier();
-    setMessageWindow({ id: threadId, count: windowSize + 20 });
+    setMessageWindow({ id: threadId, count: windowSize + 30 });
     return Promise.resolve(true);
   }, [clipped, history.loadEarlier, threadId, windowSize]);
   const surfaceMessages = useMemo(
@@ -955,6 +960,18 @@ function ChatBinding({
   ]);
   const project = useRef<ProjectBindings>();
   const [newProjectId, setNewProjectId] = useState<string>();
+  const [defaultWorkspace, setDefaultWorkspace] = useState<ChatData['defaultWorkspace']>();
+  useEffect(() => {
+    setDefaultWorkspace(undefined);
+    if (!session.ownerUserId) return;
+    const controller = new AbortController();
+    void request<NonNullable<ChatData['defaultWorkspace']>>('/api/projects/cwd', { signal: controller.signal })
+      .then((workspace) => {
+        if (!controller.signal.aborted && workspace.path) setDefaultWorkspace(workspace);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [session.ownerUserId]);
   const prospectivePreview = useRef<RoutingPreviewState>({ status: 'idle', targetCats: [], reason: null });
   const routingPreview = useRef<RoutingPreviewState>({ status: 'idle', targetCats: [], reason: null });
   const recoveryData = useMemo(
@@ -983,6 +1000,7 @@ function ChatBinding({
     () => ({
       threadId,
       newProjectId,
+      defaultWorkspace,
       // A new conversation's routing comes from its admission binding, which reports after this render.
       get routingPreview() {
         return threadId === 'default' ? prospectivePreview.current : routingPreview.current;
@@ -1034,6 +1052,7 @@ function ChatBinding({
     [
       threadId,
       newProjectId,
+      defaultWorkspace,
       store.threads,
       store.threadsLoading,
       viewportMessages,
@@ -1456,6 +1475,7 @@ function ChatBinding({
           body: JSON.stringify({ catId: args.id }),
         });
         await refreshCatsNow();
+        window.dispatchEvent(new Event('default-responder-changed'));
         return;
       case 'memberSave': {
         const baseline = args.id ? current.current.cats.find((cat) => cat.id === args.id) : null;
@@ -1627,8 +1647,13 @@ function ChatBinding({
         ui.current.pop = null;
         pushThreadRouteWithHistory(args.id, window);
         return;
+      case 'qsSend':
       case 'send': {
         if (!session.ownerUserId || apiSessionIdentity.getSnapshot() !== session) return false;
+        const showcase = name === 'qsSend';
+        if (showcase && (!args.target || args.threadId !== threadId || current.current.threadId !== threadId))
+          return false;
+        const target = showcase ? args.target : ui.current.target;
         const input = ui.current.draft!['chat-input'];
         if (runtimeAnswerContext.current) {
           const id = runtimeAnswerContext.current,
@@ -1674,7 +1699,7 @@ function ChatBinding({
             images.map((file) => [file.name, file.size, file.lastModified]),
             contexts,
             state.replyToMessage?.id ?? null,
-            ui.current.target,
+            target,
             ui.current.whisper ? ui.current.whisperTo : null,
           ]),
           keyed: sentThread !== 'default',
@@ -1684,7 +1709,7 @@ function ChatBinding({
                   content: input.trim(),
                   images,
                   contextAttachments: contexts,
-                  ...(ui.current.target ? { explicitTargetCats: [ui.current.target] } : {}),
+                  ...(target ? { explicitTargetCats: [target] } : {}),
                   ...(ui.current.whisper
                     ? { whisper: { visibility: 'whisper', whisperTo: ui.current.whisperTo } }
                     : {}),
@@ -1698,7 +1723,7 @@ function ChatBinding({
                     ui.current.whisper ? { visibility: 'whisper', whisperTo: ui.current.whisperTo } : undefined,
                     state.replyToMessage?.id,
                     contexts.length ? contexts : undefined,
-                    ui.current.target ? [ui.current.target] : undefined,
+                    target ? [target] : undefined,
                     {
                       idempotencyKey: attemptKey,
                       composerDraftRevision,
@@ -1733,7 +1758,21 @@ function ChatBinding({
             (!args.executionId || e.executionId === args.executionId) &&
             e.cancelability.state === 'cancelable',
         );
+        // Snapshot the composer's waits before cancellation. A per-run stop must leave other waits alone.
+        const retrying =
+          name === 'stop' && !args.id && !args.executionId
+            ? current.current.queue.filter((entry) => entry.threadId === threadId && isQueueRetryWaiting(entry))
+            : [];
         await Promise.all(runs.map((run) => cancelProjectedExecution(run)));
+        if (retrying.length) {
+          await Promise.all(
+            retrying.map((entry) =>
+              request(`/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(entry.id)}`, {
+                method: 'DELETE',
+              }),
+            ),
+          ).finally(() => reconcileThreadWithServer(threadId, () => false, 'PdlQueueStop'));
+        }
         return;
       }
       case 'rename':
@@ -2430,6 +2469,7 @@ function ChatBinding({
       executions: current.current.executions,
       projectPins: [...(current.current.projectPins ?? [])],
       projectNames: [...(current.current.projectNames ?? [])],
+      defaultWorkspace: current.current.defaultWorkspace,
       timeZone: current.current.me.timeZone,
     };
   };
@@ -2588,9 +2628,17 @@ function ChatBinding({
       if (
         old &&
         value &&
-        Object.keys(value).every((field) =>
-          Object.is((old as Record<string, unknown>)[field], (value as Record<string, unknown>)[field]),
-        )
+        Object.keys(value).every((field) => {
+          const before = (old as Record<string, unknown>)[field];
+          const after = (value as Record<string, unknown>)[field];
+          if (Object.is(before, after)) return true;
+          // The admission snapshot recreates its small state record and ordered list of member IDs.
+          return (
+            key === 'admission' &&
+            (field === 'homeState' || field === 'preferredCats') &&
+            JSON.stringify(before) === JSON.stringify(after)
+          );
+        })
       )
         next[key] = old;
     }
@@ -2659,6 +2707,10 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
+    const onImageError = (event: Event) => {
+      if (event.target instanceof HTMLImageElement) void recoverPluginIcon(event.target);
+    };
+    document.addEventListener('error', onImageError, true);
     void mountChat(port.current)
       .then(() => {
         if (!active) return;
@@ -2676,6 +2728,7 @@ function ChatBinding({
       });
     return () => {
       active = false;
+      document.removeEventListener('error', onImageError, true);
     };
   }, [onStartup]);
   const projectChanged = useCallback(
@@ -2688,7 +2741,7 @@ function ChatBinding({
   const firstMessageChanged = useCallback(
     (admission: NewConversationAdmission, preview: RoutingPreviewState) => {
       admissionRef.current = admission;
-      if (admission.intent && !admission.intent.creationStarted) {
+      if (admission.intent && !admission.optionsLocked) {
         if (homeDirtyRef.current.title && (admission.intent.title ?? '') !== (ui.current.homeTitle ?? '')) {
           admission.updateTitle(ui.current.homeTitle ?? '');
         } else if (!homeDirtyRef.current.title) {
@@ -2735,10 +2788,12 @@ function ChatBinding({
         refreshKey={JSON.stringify([
           history.messages.at(-1)?.id,
           store.threads.find((t) => t.id === threadId)?.preferredCats,
+          cats.map(({ id, roster }) => [id, roster?.available, roster?.lead]),
         ])}
         changed={routingPreviewChanged}
         firstMessage={threadId === 'default' && drafting && !!need('chat.input')}
         firstMessageChanged={firstMessageChanged}
+        restoreFirstFiles={setImages}
       />
       {exportMids === undefined && <WorkspaceXlsxPreviews ref={xlsxPreviews} />}
       {exportMids === undefined ? (
@@ -2833,6 +2888,7 @@ export function ComposerInputBinding({
   changed,
   firstMessage,
   firstMessageChanged,
+  restoreFirstFiles,
 }: {
   threadId: string;
   enabled: boolean;
@@ -2850,6 +2906,7 @@ export function ComposerInputBinding({
   changed: (preview: RoutingPreviewState) => void;
   firstMessage: boolean;
   firstMessageChanged: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
+  restoreFirstFiles?: (files: File[]) => void;
 }) {
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -2894,7 +2951,14 @@ export function ComposerInputBinding({
   useLayoutEffect(() => {
     if (threadId !== 'default') changed(preview);
   }, [threadId, changed, preview]);
-  return firstMessage ? <FirstMessageBinding content={input} onChange={firstMessageChanged} /> : null;
+  return firstMessage ? (
+    <FirstMessageBinding
+      content={input}
+      onChange={firstMessageChanged}
+      restoreFiles={restoreFirstFiles}
+      refreshKey={refreshKey}
+    />
+  ) : null;
 }
 
 function CloudRecoveryOwnerBinding({
@@ -2939,10 +3003,14 @@ const openCreatedThread = (id: string) => pushThreadRouteWithHistory(id, window)
 
 export const FirstMessageBinding = memo(function FirstMessageBinding({
   content,
+  refreshKey,
   onChange,
+  restoreFiles,
 }: {
   content: string;
+  refreshKey?: string;
   onChange: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
+  restoreFiles?: (files: File[]) => void;
 }) {
   const admission = useNewConversationAdmission(openCreatedThread, confirmRouting);
   const session = useSyncExternalStore(
@@ -2950,11 +3018,18 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
     apiSessionIdentity.getSnapshot,
     apiSessionIdentity.getSnapshot,
   );
+  const ready = admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId;
+  // The owner-scoped file cache is hydrated from IndexedDB after the composer has mounted.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const files = threadImageDrafts.get('default');
+    if (files?.length) restoreFiles?.(files);
+  }, [ready, restoreFiles]);
   const preview = useRoutingPreview({
-    enabled: admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId,
+    enabled: ready,
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
-    refreshKey: admission.intent?.projectPath,
+    refreshKey: JSON.stringify([admission.intent?.projectPath, refreshKey]),
     suspended: admission.optionsLocked,
     sessionIdentity: session,
   });

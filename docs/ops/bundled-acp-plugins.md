@@ -8,11 +8,15 @@ tips_exempt: 修复既有插件安装准入，不新增用户入口；使用与�
 
 # 安装与恢复发行版预置的 ACP 插件
 
-ACP 插件是启动配置声明；Host 负责校验包、托管生命周期并启动客户端。发行版可以预置 CodeAgent、RelayAgent 等声明包，原生客户端程序和认证仍由使用电脑提供。公共 Host 的支持不代表每个发行版都已预置这些插件。
+本分支的 CodeAgent 由内置 Agent 插件 `official.agent-codeagent` 提供。先在运行 Host 的电脑上安装原生客户端并完成配置，然后在成员的工具选择中使用 serve（`plugin:official.agent-codeagent/codeagent`）或 CLI（`plugin:official.agent-codeagent/codeagent-cli`）。两种模式共用同一份随包归档，无需另行下载插件。
 
-## 用户操作
+若工具列表缺少 CodeAgent，请核对当前提交、`packages/api/src/domains/plugin/bundled-agent-archive-inputs.json` 和构建出的 `packages/api/dist/domains/plugin/bundled-packages/index.json`。两份清单中的插件 ID 和归档摘要应一致。旧版固定 ACP 插件的成员需重新选择新版工具，已有角色和历史不会自动迁移。
 
-1. 在运行 Host 的电脑上安装、配置原生客户端。CodeAgent 通常使用 `codeagent --acp`；RelayAgent 的示例入口是 `python -m relay_acp`，实际以收到的插件声明和企业安装说明为准。
+以下步骤仅适用于以 ACP 声明连接的固定客户端插件。
+
+## 固定 ACP 客户端的安装与配置
+
+1. 在运行 Host 的电脑上安装、配置原生客户端。以 RelayAgent 为例，入口为 `python -m relay_acp`，以插件声明为准。
 2. 打开设置中的插件入口。发行版已预置时，从内置目录选择安装；另行获得合法 `.tgz` 时，可从本地压缩包上传安装。相同包应获得相同 ACP 能力，来源仍按各自的摘要和身份规则校验。
 3. 安装成功后启用插件。在成员配置的使用工具中选择该插件提供的客户端，再设置角色身份。一个客户端可以服务多个独立角色，不要按角色名字复制多个客户端。
 4. 默认命令能在 Host 的 PATH 找到且已配置时，通常无需修改连接。特殊路径或参数在插件已有配置字段中保存；该配置属于 Host 机器，远程浏览器电脑的路径不能代替它。
@@ -21,14 +25,14 @@ ACP 插件是启动配置声明；Host 负责校验包、托管生命周期并�
 
 ```json
 {
-  "command": "D:/Tools/CodeAgent/codeagent.exe",
-  "startupArgs": ["--acp"]
+  "command": "python",
+  "startupArgs": ["-m", "relay_acp"]
 }
 ```
 
 RelayAgent 选择正确的 Python 环境，例如 command 为该环境的 python.exe，startupArgs 为 `["-m", "relay_acp"]`。不要把账号、密钥和认证文件复制到插件归档或命令参数。
 
-保存一次后，后续使用和重启沿用已保存的配置。连接变更不重建工具 ID；例如 CodeAgent 引用保持 `plugin:official.codeagent/codeagent`。已有本地安装、角色及历史不自动迁移到内置来源。
+保存连接后，后续使用和重启沿用已保存的配置。变更连接不改变工具 ID。
 
 ## ACP 执行确认
 

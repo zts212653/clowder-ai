@@ -114,6 +114,14 @@ import { compareOfficialPluginVersions } from '../../manager/official-catalog-pr
 
 export const MEMORY_PLUGIN_ID = 'official.memory';
 export const MEMORY_PACKAGE_NAME = '@clowder-ai/memory-plugin';
+export type MemoryProviderState = 'ready' | 'starting' | 'unavailable';
+
+/** One honest 503 projection: retryable only while an admitted plugin is still activating. */
+export function memoryProviderUnavailableBody(state: MemoryProviderState) {
+  return state === 'starting'
+    ? { error: 'Memory plugin is starting', code: 'memory_plugin_starting', retryable: true }
+    : { error: 'Memory plugin is unavailable', code: 'memory_plugin_unavailable', retryable: false };
+}
 const FIRST_ANONYMOUS_MATTER_PROJECTION = '0.1.0-candidate.43';
 export const MEMORY_HOST_REQUIRED_OPERATIONS = [
   ...MEMORY_REQUIRED_OPERATIONS,
@@ -331,6 +339,7 @@ export class MemoryPluginHost {
     identity: { pluginInstanceId: string; pluginVersion: string; packageDigest: string; memoryActivation: number };
     actions: DeclaredActionSurface;
     abort: AbortController;
+    approvalsRead: boolean;
     capsuleApproval: boolean;
     corpusApproval: boolean;
     primerApproval: boolean;
@@ -395,6 +404,7 @@ export class MemoryPluginHost {
         memoryActivation: ++this.#nextActivation,
       },
       actions,
+      approvalsRead: offered.operations.includes('approvals.read'),
       capsuleApproval: offered.operations.includes(CAPSULE_APPROVAL_OPERATION),
       corpusApproval: offered.operations.includes(CORPUS_APPROVAL_OPERATION),
       primerApproval: offered.operations.includes(PRIMER_APPROVAL_OPERATION),
@@ -461,8 +471,26 @@ export class MemoryPluginHost {
     return this.#binding?.ready === true && this.#binding.searchAnswerWrite;
   }
 
+  /** Whether the admitted package advertised the owner-scoped approval projection. */
+  canReadApprovals() {
+    return this.#binding?.ready === true && this.#binding.approvalsRead;
+  }
+
   isReady() {
     return this.#binding?.ready === true;
+  }
+
+  isCurrentPublisher(instanceId: string) {
+    return this.#binding?.ready === true && this.#binding.identity.pluginInstanceId === instanceId;
+  }
+
+  /**
+   * Truthful route-surface state. `starting` is a live admission that has not finished
+   * activating; it is the only state a client may safely retry.
+   */
+  state(): 'ready' | 'starting' | 'unavailable' {
+    if (!this.#binding) return 'unavailable';
+    return this.#binding.ready ? 'ready' : 'starting';
   }
 
   hasProjectIndexWriter() {
@@ -656,6 +684,7 @@ export class MemoryPluginHost {
     const binding = this.#binding;
     if (
       !binding?.ready ||
+      (request.operation === 'approvals.read' && !binding.approvalsRead) ||
       (request.operation === CAPSULE_APPROVAL_OPERATION && !binding.capsuleApproval) ||
       (request.operation === CORPUS_APPROVAL_OPERATION && !binding.corpusApproval) ||
       (request.operation === PRIMER_APPROVAL_OPERATION && !binding.primerApproval) ||

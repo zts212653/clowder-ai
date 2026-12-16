@@ -175,6 +175,33 @@ describe('F202 W2-5b — outbound media for Host messages', () => {
     assert.deepEqual(failures, []);
   });
 
+  test('a generated Markdown file following a work card publishes a readable reference on the first attempt', async () => {
+    const bytes = Buffer.from('generated document');
+    await writeFile(join(root, 'uploads', 'doc-sample.md'), bytes);
+    const stored = await appendAndSettle(
+      catReply([
+        { id: 'work', kind: 'card', v: 1, title: 'work' },
+        {
+          id: 'doc',
+          kind: 'file',
+          v: 1,
+          url: '/uploads/doc-sample.md',
+          fileName: 'sample.md',
+          mimeType: 'text/markdown',
+        },
+      ]),
+    );
+    const events = await published();
+    assert.equal(events.length, 1);
+    const file = events[0].envelope.payload.elements[2];
+    assert.equal(file.kind, 'media_ref');
+    assert.equal(file.payload.fileName, 'sample.md');
+    const reopened = new FileMessagingMediaLedger(join(root, 'media'));
+    assert.equal(await reopened.findByImportKey(`${stored.id}:${file.elementId}`), file.payload.reference);
+    const chunk = await reopened.readChunk(file.payload.reference, 0, bytes.length);
+    assert.deepEqual(Buffer.from(chunk.dataBase64, 'base64'), bytes);
+  });
+
   test('(2) re-materializing the same block yields the same hmr', async () => {
     const stored = await appendAndSettle(
       catReply([{ id: 'doc', kind: 'file', v: 1, url: '/uploads/report.pdf', fileName: 'report.pdf' }]),

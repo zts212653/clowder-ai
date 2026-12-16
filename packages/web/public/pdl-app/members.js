@@ -17,6 +17,78 @@ function bindMembers() {
   const cats = function () {
     return model().cats;
   };
+  const chatPop = VM.chatPop;
+  let recipientClients = new Map();
+  // `heldNeeded` belongs to the shared PDL chat scope; an isolated members context (a unit test or a
+  // page that never loaded chat.js) has no demand set, so nothing is held there.
+  function catalogHeld(source) {
+    return typeof heldNeeded !== 'undefined' && heldNeeded.has(source);
+  }
+  // A model catalog is a Host probe, so only a surface that prints a model may demand one. The settings
+  // pages keep the previously shown member page (and the composer's member picker) alive in the
+  // projection; evaluating such a retained surface on an unrelated route must not ask the Host for
+  // every member's catalog. A catalog already in hand still labels whatever is drawn.
+  const memberModelRoutes = ['members', 'member', 'memberNew'];
+  function memberModelsShown() {
+    return memberModelRoutes.indexOf(S.route) >= 0;
+  }
+  // The composer popup is a member-selection surface only while the cafe space owns the screen. A
+  // target/mention state retained across navigation is not a visible picker.
+  function memberPickerShown(kind) {
+    return (
+      (kind === 'target' || kind === 'mention') &&
+      typeof routeSpace === 'function' &&
+      routeSpace(S.route) === 'cafe'
+    );
+  }
+  VM.chatPop = function () {
+    const pop = chatPop?.();
+    const rows = pop?.kind === 'target' ? pop.members : pop?.kind === 'mention' ? pop.mentions : null;
+    if (!rows?.length) return pop;
+    const showsModels = memberPickerShown(pop.kind);
+    if (pop.kind === 'target' && projectionNeeded) projectionNeeded.add('memberRecipientClients');
+    const roster = new Map(cats().map((cat) => [cat.id, cat]));
+    const items = rows.map(function (member) {
+      const cat = roster.get(member.id);
+      if (!cat) return member;
+      const form = cat.form;
+      const ref = form.acpAgentProvider;
+      const state = ref
+        ? catalogReadState({
+            ref,
+            catId: cat.id,
+            accountRef: form.accountRef || undefined,
+            model: form.defaultModel || undefined,
+            customStartup: !!(form.cliConfigArgs || []).length,
+            refresh: false,
+          }, showsModels, catalogLaunch(form))
+        : meta && runtimeCatalogState(form, cat.id, undefined, showsModels);
+      const preferences = memberDisplayPreferences(form, state);
+      const breed = cat.breedDisplayName === member.name ? cat.name : cat.breedDisplayName;
+      const modelStatus = state?.load === 'loading'
+        ? 'loading'
+        : state?.load === 'error' || preferences.catalog?.defaultModelStatus === 'unavailable'
+          ? 'unavailable'
+          : 'unreported';
+      const label = modelCaption(
+        preferences.model,
+        preferences.modelLabel || preferences.model || tc('composerPop.memberModel.' + (preferences.catalog?.message === 'model_catalog_not_configured' ? 'notConfigured' : modelStatus)),
+        preferences.effortLabel || preferences.effort,
+      );
+      if (pop.kind === 'mention') return { ...member, meta: [breed, label] };
+      const client = recipientClients.get(ref) || cat.clientId;
+      const carrier = cat.carrier && cat.carrier.toLowerCase() !== client?.toLowerCase() ? cat.carrier : '';
+      return {
+        ...member,
+        full: [breed !== member.name && breed, member.name, [client, carrier].filter(Boolean).join(' / '), label]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    });
+    return pop.kind === 'mention'
+      ? { ...pop, mentions: items, mention: { ...pop.mention, items } }
+      : { ...pop, members: items };
+  };
   async function act(name, args, element) {
     try {
       return await chatPort.action(name, args, element);
@@ -86,7 +158,10 @@ function bindMembers() {
     });
   });
   api.on('cat-cafe:plugin-operation-changed', function (event) {
-    if (!page || !event?.pluginId) return;
+    if (!event?.pluginId) return;
+    invalidatePluginCatalogs(event.pluginId);
+    if (CS.pop?.kind === 'target') readRecipientClients();
+    if (!page) return;
     if (pending) {
       refreshQueued = true;
       return;
@@ -189,15 +264,53 @@ function bindMembers() {
       }
     },
   };
+  // A reload can interrupt the hand-off after the API has already saved the first members.
+  // Reopen the welcome flow from the committed roster without replaying any member writes.
+  let enteringWelcome = false;
+  A.nativeWelcome = async function () {
+    if (enteringWelcome) return;
+    const members = cats().filter((cat) => !cat.roster || cat.roster.available);
+    if (!members.length) return;
+    enteringWelcome = true;
+    render(true);
+    try {
+      await A.qsEnter({
+        firstRun: true,
+        from: 'members',
+        cats: members.map((cat) => ({
+          id: cat.id,
+          name: cat.nickname || cat.displayName || cat.name,
+          handle: cat.mentionPatterns?.[0],
+          model: readableMemberModelLabel(cat.defaultModel),
+          effort: cat.cli?.effort,
+          speed: cat.cli?.serviceTier,
+          carrier: cat.carrier,
+          roleLabel: cat.roleDescription,
+        })),
+      });
+    } finally {
+      enteringWelcome = false;
+      render(true);
+    }
+  };
   VM.members = function () {
     if (projectionNeeded) projectionNeeded.add('members:list');
     const source = model();
     if (!source) return null;
+    // The member list is the settings landing screen. A plugin-backed catalog is one Host probe per
+    // member, so the landing list names those members from stored data (or a catalog already in hand)
+    // and never starts the probe; only the editor reads it. A runtime-backed row keeps its lightweight
+    // runtime read. Off-route retained projections demand nothing.
+    const showsModels = memberModelsShown();
+    const projectsCatalog = function (form) {
+      return showsModels && !form.acpAgentProvider;
+    };
     const all = source.cats,
       enabled = function (c) {
         return !c.roster || c.roster.available;
       },
       on = all.filter(enabled),
+      defaultCat = on.find((c) => c.isDefaultResponder)?.id || '',
       carrier = function (c) {
         return c.identityProtection && c.identityProtection.kind === 'builtin-cloud'
           ? 'cloud'
@@ -209,12 +322,17 @@ function bindMembers() {
         return p.lifecycle === 'active';
       });
     return {
+      showWelcome: chatRead('cafeHome').showWelcome,
+      enteringWelcome,
       onOpts: on.map(function (c) {
         return c.id;
       }),
       load: meta ? '' : failed ? 'error' : 'loading',
       defaultCatOptions: on.map(function (c) {
-        const { model } = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null);
+        const { model } = memberPreferences(
+          c.form,
+          meta ? runtimeCatalogState(c.form, c.id, undefined, projectsCatalog(c.form)) : null,
+        );
         return {
           id: c.id,
           name: c.nickname || c.displayName,
@@ -247,11 +365,8 @@ function bindMembers() {
           stale: p.reviewAfter != null && p.reviewAfter <= Date.now(),
         };
       }),
-      defaultCat: (
-        all.find(function (c) {
-          return c.isDefaultResponder;
-        }) || {}
-      ).id,
+      defaultCat,
+      defaultHint: defaultCat ? '' : tc('members.defaultMissing'),
       counts: { all: all.length, on: on.length, off: all.length - on.length },
       filter: S.memberFilter,
       owner: { name: source.owner.name, tags: source.owner.mentionPatterns },
@@ -268,7 +383,11 @@ function bindMembers() {
           );
         })
         .map(function (c) {
-          const preferences = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+          const preferences = memberDisplayPreferences(
+            c.form,
+            meta ? runtimeCatalogState(c.form, c.id, undefined, projectsCatalog(c.form)) : null,
+          ),
+            breed = c.breedDisplayName === (c.nickname || c.displayName) ? c.name : c.breedDisplayName,
             dsh = savedDshMember(c.form, c.id),
             account =
               meta &&
@@ -286,11 +405,17 @@ function bindMembers() {
             handle: c.mentionPatterns[0],
             // A stored DSH route is an opaque tuple; the card shows its readable form. `savedModel` keeps the
             // exact value the member stores, and the catalog label belongs to the hover card and settings page.
-            model: dsh ? dshRouteLabel(preferences.model) : projectMemberModelLabel(preferences.model),
+            model: dsh ? dshRouteLabel(preferences.model) : readableMemberModelLabel(preferences.model),
             savedModel: preferences.model,
-            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : projectMemberModelLabel(preferences.modelLabel),
+            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : readableMemberModelLabel(preferences.modelLabel),
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
+            modelLine: [breed, memberDisplayLine(preferences, c.form)].filter(Boolean).join(' · '),
+            full: memberFullLabel(
+              breed,
+              c.nickname || c.displayName,
+              memberDisplayLine(preferences, c.form),
+            ),
             ...memberTuning(preferences, savedDshMember(c.form, c.id), c.form),
             on: enabled(c),
             availability: projectMemberAvailability(c.id),
@@ -304,6 +429,7 @@ function bindMembers() {
     render(true);
   };
   CHANGES.umDefault = async function (e) {
+    if (!e.target.value) return;
     try {
       await act('memberDefault', { id: e.target.value });
       render(true);
@@ -425,7 +551,7 @@ function bindMembers() {
   // A stored DSH route is an opaque ACP [provider, model] tuple. The page reads `模型 · provider` — the order the
   // settings fixture and every picker use — and the raw tuple never reaches a person. Must stay identical to
   // packages/web/src/lib/dsh-model-label.ts, which the React surfaces use; this runtime cannot import it.
-  function dshRouteLabel(value) {
+  function dshRouteLabel(value, showPath = false) {
     if (value == null || value === '') return '';
     let route = value;
     if (typeof value === 'string') {
@@ -440,8 +566,85 @@ function bindMembers() {
     return Array.isArray(route) &&
       route.length === 2 &&
       route.every((part) => typeof part === 'string' && part.trim() && !/^[{\[]/.test(part.trimStart()))
-      ? route[1] + ' · ' + route[0]
+      ? (showPath ? route.join('/') : route[1] + ' · ' + route[0])
       : tc('memberForm.runtime.savedModel');
+  }
+  // Keep the catalog name and the actual route together. Never print an opaque ACP tuple.
+  function modelCaption(id, label, effort) {
+    const route = dshRouteLabel(id, true);
+    const name = dshRouteLabel(label) || route;
+    return [name, effort, route && !name.includes(route) && route].filter(Boolean).join(' · ');
+  }
+  // A catalog can group several native IDs under one display family. Show the actual local
+  // variant in the caption and keep the selector's stored value unchanged.
+  function nativeDefaultLabel(catalog, showRoute = false) {
+    const id = catalog.defaultModel || '';
+    let label = dshRouteLabel(catalog.defaultModelLabel || id);
+    const effort = catalog.defaultEffortLabel;
+    if (id.startsWith('[')) return modelCaption(id, label);
+    if (effort && id.endsWith('-' + effort) && !label.endsWith('-' + effort)) {
+      const variant = ' (' + effort[0].toUpperCase() + effort.slice(1) + ')';
+      if (!label.toLowerCase().endsWith(variant.toLowerCase())) label += variant;
+    }
+    return showRoute ? modelCaption(id, label) : label;
+  }
+  // One display formatter for every member surface: `品种 · 名字 · 模型 思考强度`. A native_tool
+  // member that stores no model still shows the resolved local default (or "follows local" when the
+  // catalog has not arrived yet), never "未设置模型".
+  // `projectMemberModelLabel` is installed by owner-projections.js in the app; keep a readable
+  // fallback so the projection still works in isolation (tests / early boot) instead of throwing.
+  function readableMemberModelLabel(value) {
+    return typeof projectMemberModelLabel === 'function'
+      ? projectMemberModelLabel(value)
+      : dshRouteLabel(value) || value || '';
+  }
+  // A reload can land between the first write and its response. Keep only the team's reported
+  // local defaults while the fresh catalog is loading. Never feed this caption into the editor or a save.
+  function usesLocalDefaults(form) {
+    return form.configurationSource === 'native_tool' && !form.accountRef && (!form.defaultModel || !form.cliEffort) &&
+      !form.cliConfigArgs?.length && !Object.keys(form.env || {}).length &&
+      (form.carrier !== 'acp' || (!form.acpStartupArgs && form.acpCommand === 'plugin-agent'));
+  }
+  function memberDisplayPreferences(form, state) {
+    const preferences = memberPreferences(form, state);
+    const loading = state ? state.load === 'loading' : !meta && !failed;
+    if (!loading || preferences.catalog || !usesLocalDefaults(form)) return preferences;
+    let snapshot;
+    try {
+      snapshot = JSON.parse(sessionStorage.getItem('clowder:team-models'));
+    } catch {
+      return preferences;
+    }
+    if (!Array.isArray(snapshot?.models) || typeof snapshot.at !== 'number' ||
+        snapshot.owner !== chatPort.themeReadScope?.snapshot().ownerUserId) return preferences;
+    const age = Date.now() - snapshot.at;
+    if (age < 0 || age >= NATIVE_MODEL_CACHE_TTL) return preferences;
+    const hint = snapshot.models.find((item) =>
+      item?.catId === form.catId && item.ref === (form.acpAgentProvider || form.clientId) && item.carrier === form.carrier,
+    );
+    if (!hint || typeof hint.defaultModel !== 'string' || typeof hint.defaultModelLabel !== 'string' ||
+        typeof hint.defaultEffortLabel !== 'string') return preferences;
+    // Some clients require a saved model ID even when the user follows that model's local effort.
+    if (form.defaultModel)
+      return form.defaultModel === hint.defaultModel && hint.defaultEffortLabel
+        ? { ...preferences, effortLabel: hint.defaultEffortLabel }
+        : preferences;
+    return {
+      ...preferences,
+      model: hint.defaultModel,
+      modelLabel: nativeDefaultLabel(hint),
+      effortLabel: preferences.effortLabel || hint.defaultEffortLabel,
+    };
+  }
+  function memberDisplayLine(preferences, f) {
+    const follows = f?.configurationSource === 'native_tool' && !f?.defaultModel;
+    const model = modelCaption(preferences?.model, preferences?.modelLabel);
+    const effort = preferences?.effortLabel || preferences?.effort || '';
+    const line = [model || (follows ? tc('nativeSetup.followNative') : ''), effort].filter(Boolean).join(' ');
+    return line && follows && model ? line + ' · ' + tc('nativeSetup.followsLocal') : line;
+  }
+  function memberFullLabel(breed, name, line) {
+    return [breed !== name && breed, name, line].filter(Boolean).join(' · ');
   }
   function preferencesVM(cloud, f, catalogState, poolDefault, id, isDsh) {
     if (cloud) return null;
@@ -528,6 +731,16 @@ function bindMembers() {
         f.acpAgentProvider = ref;
     }
     if (f.clientId === 'google' && f.carrier === 'acp' && f.acpAgentProvider === officialAgyAdapter) {
+      // The native plugin owns its read-only launcher. A personal profile requires a bound OAuth account.
+      if (
+        !f.agyAcpEnabled &&
+        f.configurationSource === 'native_tool' &&
+        !f.accountRef &&
+        (!f.acpCommand || f.acpCommand === 'plugin-agent')
+      ) {
+        f.acpCommand = 'plugin-agent';
+        return;
+      }
       f.agyAcpEnabled = true;
       if (!f.acpCommand || f.acpCommand === 'plugin-agent') {
         f.acpCommand = 'agy';
@@ -547,7 +760,7 @@ function bindMembers() {
       f.carrier === 'acp'
     );
   }
-  function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {
+  function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f), project = true) {
     const state = id && draft();
     const saved = state && f === state.form && savedDshBinding(state);
     const pluginBound = !!f.acpAgentProvider;
@@ -588,66 +801,148 @@ function bindMembers() {
     if (!pluginBound && /^(manual|draft):/.test(runtime?.id)) return null;
     if (!catalogModels.has(f)) commitModel(f);
     const memberDsh = !desktop && savedDshMember(f, id);
+    // A plugin-backed Desktop adapter reads the same plugin catalog/options contract as the
+    // settings page; only a native Desktop without a plugin ref falls back to the runtime probe.
+    const desktopRef =
+      desktop && (desktop.acp?.agentProvider || (desktop.id.startsWith('plugin:') ? desktop.id : ''));
     const request = desktop
-      ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
+      ? desktopRef
+        ? {
+            ref: desktopRef,
+            catId: id || undefined,
+            accountRef: f.accountRef || undefined,
+            model: catalogModels.get(f) || undefined,
+            refresh: false,
+          }
+        : { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
       : Object.assign(
           f.acpAgentProvider
-            ? { ref: f.acpAgentProvider }
+            ? { ref: f.acpAgentProvider, catId: id || undefined }
             : { runtimeId: memberDsh ? 'acp:' + id : runtime.id, catId: id || undefined },
           {
             accountRef: f.accountRef || undefined,
             model: catalogModels.get(f) || undefined,
             // A DSH member's launch args are managed by the Desktop patch, not typed by hand: never "custom".
-            customStartup: memberDsh ? false : !!f.cliConfigArgs.length,
+            customStartup: memberDsh ? false : !!(f.cliConfigArgs || []).length,
             refresh: false,
           },
         );
-    const key = JSON.stringify(request);
-    if (!catalogs.has(key)) catalogs.set(key, { request: request, load: 'loading', value: null });
-    if (projectionNeeded) projectionNeeded.add('memberCatalog:' + key);
+    return catalogReadState(request, project, catalogLaunch(f));
+  }
+  // A catalog answer belongs to one owner, adapter, account, member, model and launch context. A
+  // recent success is reused while switching surfaces; any context change, an explicit recheck or a
+  // plugin operation on that adapter is a new Host probe. Failures are never cached and the map is
+  // bounded, so a long-lived page cannot accumulate catalog states.
+  const CATALOG_TTL_MS = 30_000;
+  const CATALOG_LIMIT = 32;
+  let catalogOwner = null;
+  function catalogLaunch(f) {
+    return [f.carrier || '', f.acpCommand || '', f.acpStartupArgs || '', (f.cliConfigArgs || []).join('\u0000')].join(
+      '\u0001',
+    );
+  }
+  // The owner and launch args are local scope only: they are not part of the Host request body.
+  function catalogKey(request, launch) {
+    return JSON.stringify([catalogOwner, launch || '', request]);
+  }
+  function pruneCatalogs() {
+    // A visible row may be waiting for sources:needed even before its request starts.
+    const now = Date.now();
+    catalogs.forEach(function (state, key) {
+      const source = 'memberCatalog:' + key;
+      if (state.pending || catalogHeld(source) || projectionNeeded?.has(source)) return;
+      if (catalogs.size >= CATALOG_LIMIT || now - state.at >= CATALOG_TTL_MS) catalogs.delete(key);
+    });
+  }
+  function readCatalog(state, refresh) {
+    // An explicit recheck always reaches the Host, even past a plain read still in flight.
+    if (state.pending && !refresh) return;
+    const seq = ++state.seq;
+    state.pending = true;
+    if (refresh || !state.value) state.load = 'loading';
+    settleHold(
+      act('memberRuntimeModels', {
+        value: JSON.stringify(refresh ? Object.assign({}, state.request, { refresh: true }) : state.request),
+      })
+        .then(
+          function (value) {
+            // A late plain read must not overwrite a newer explicit recheck.
+            if (state.seq !== seq) return;
+            state.value = value;
+            state.at = Date.now();
+            state.load = '';
+          },
+          function () {
+            if (state.seq !== seq) return;
+            // A failed probe is never a cached answer; a previous success stays on screen.
+            state.load = state.value ? '' : 'error';
+          },
+        )
+        .finally(function () {
+          if (state.seq === seq) state.pending = false;
+          return chatDataRender();
+        }),
+    );
+  }
+  function catalogReadState(request, project, launch) {
+    const owner =
+      typeof chatPort === 'undefined' ? '' : chatPort.themeReadScope?.snapshot?.()?.ownerUserId || '';
+    if (owner !== catalogOwner) {
+      catalogOwner = owner;
+      catalogs.clear();
+    }
+    const key = catalogKey(request, launch);
+    if (!catalogs.has(key)) {
+      if (project === false) return null;
+      pruneCatalogs();
+      catalogs.set(key, {
+        request: request,
+        load: 'loading',
+        value: null,
+        at: 0,
+        seq: 0,
+        pending: false,
+      });
+    }
+    if (project !== false && projectionNeeded) projectionNeeded.add('memberCatalog:' + key);
     return catalogs.get(key);
+  }
+  // A changed/installed plugin invalidates only the catalogs read for that adapter.
+  function invalidatePluginCatalogs(pluginId) {
+    catalogs.forEach(function (state, key) {
+      const ref = state.request && state.request.ref;
+      if (typeof ref === 'string' && (ref === 'plugin:' + pluginId || ref.indexOf('plugin:' + pluginId + '/') === 0)) {
+        catalogs.delete(key);
+        if (typeof heldNeeded !== 'undefined') heldNeeded.delete('memberCatalog:' + key);
+      }
+    });
+  }
+  function readRecipientClients() {
+    settleHold(api.get('/api/agent-providers').then(function ({ libraries }) {
+      recipientClients = new Map(libraries.flatMap((library) => library.clients.map(({ ref, name }) => [ref, name])));
+    }, function () {
+      recipientClients = new Map();
+    }).finally(chatDataRender));
   }
   // Refresh: read the current catalog again past the server's cache; the list on screen stays until it arrives.
   A.memberCatalogRefresh = function () {
     const state = runtimeCatalogState();
     if (!state) return read();
-    state.load = 'loading';
+    readCatalog(state, true);
     render(true);
-    settleHold(
-      act('memberRuntimeModels', { value: JSON.stringify(Object.assign({}, state.request, { refresh: true })) })
-        .then(
-          function (value) {
-            state.value = value;
-            state.load = '';
-          },
-          function () {
-            state.load = 'error';
-          },
-        )
-        .finally(chatDataRender),
-    );
   };
   api.on('sources:needed', function (diff) {
+    if (diff.added.includes('memberRecipientClients')) readRecipientClients();
     diff.added
       .filter(function (key) {
         return key.indexOf('memberCatalog:') === 0;
       })
       .forEach(function (key) {
         const state = catalogs.get(key.slice('memberCatalog:'.length));
-        settleHold(
-          act('memberRuntimeModels', { value: JSON.stringify(state.request) })
-            .then(
-              function (value) {
-                if (!heldNeeded.has(key)) return;
-                state.value = value;
-                state.load = '';
-              },
-              function () {
-                state.load = 'error';
-              },
-            )
-            .finally(chatDataRender),
-        );
+        if (!state || state.pending) return;
+        // A recent success is reused; a different context or an explicit recheck still reaches the Host.
+        if (state.value && state.load === '' && Date.now() - state.at < CATALOG_TTL_MS) return;
+        readCatalog(state, false);
       });
   });
   function memberPreferences(f, catalogState, poolDefault) {
@@ -685,11 +980,12 @@ function bindMembers() {
         effortLabel: f.cliEffort || undefined,
         effortSource: f.cliEffort ? 'member' : undefined,
       };
-    const selected = catalog.models.find(function (m) {
-      return m.value === f.defaultModel;
-    });
-    const selectedEffort = catalog.selectedEffort !== undefined && catalog.selectedModel === f.defaultModel;
-    const efforts = catalog.effortOptions || (selected && selected.efforts);
+    const model = f.defaultModel || catalog.defaultModel;
+    const selected = catalog.models.find((m) => m.value === model);
+    const selectedEffort = catalog.selectedEffort !== undefined && catalog.selectedModel === model;
+    const catalogModel = catalog.selectedModel || catalog.defaultModel;
+    const choices = selected?.efforts ?? (!catalogModel || catalogModel === model ? catalog.effortOptions : undefined);
+    const efforts = choices?.length ? choices : undefined;
     const effortOption =
       efforts &&
       efforts.find(function (e) {
@@ -707,7 +1003,7 @@ function bindMembers() {
         ? selected.label
         : f.defaultModel
           ? dshRouteLabel(f.defaultModel)
-          : catalog.defaultModelLabel || dshRouteLabel(catalog.defaultModel),
+          : nativeDefaultLabel(catalog),
       effortLabel: effortOption
         ? effortOption.label
         : f.cliEffort ||
@@ -899,7 +1195,7 @@ function bindMembers() {
           return cat && c.id === cat.id;
         }) || cat,
       cloud = !!(current && current.identityProtection && current.identityProtection.kind === 'builtin-cloud'),
-      catalogState = runtimeCatalogState(),
+      catalogState = runtimeCatalogState(undefined, undefined, undefined, memberModelsShown()),
       runtime = selectedRuntime(f),
       desktop = dshRuntime(),
       isDsh = isDshDraft(state, runtime),
@@ -1077,7 +1373,11 @@ function bindMembers() {
           ...(client?.carriers ?? []).map(([carrier]) => carrier),
           ...(state.id && state.original.clientId === f.clientId ? [state.original.carrier] : []),
         ]),
-      ].map((carrier) => ({ value: carrier, name: carrier, type: 'name', why: '' })),
+      ].map((carrier) => {
+        const verified = client?.carriers.some(([value]) => value === carrier);
+        const why = verified ? '' : tc('runtime.savedCarrierUnavailable');
+        return { value: carrier, name: why || carrier, type: 'name', why };
+      }),
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {
@@ -1098,9 +1398,11 @@ function bindMembers() {
       // `d.model` stays the exact value a save writes; this is what the control shows the person.
       modelDisplay: cloud ? cat && cat.defaultModel : preferences.modelLabel,
       dshSetupError:
-        catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
-          ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
-          : '',
+        catalogState?.value?.message === 'model_catalog_not_configured'
+          ? tc('composerPop.memberModel.notConfigured')
+          : catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
+            ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
+            : '',
       identityProtection: cat && cat.identityProtection,
       follow: canFollowAccount(f) && f.accountBindingMode === 'follow',
       overrideAccount: canFollowAccount(f) && f.accountBindingMode === 'override',
@@ -1147,7 +1449,7 @@ function bindMembers() {
       routing: null,
       save: {
         state: state.saveState,
-        error: state.saveError,
+        error: state.saveError === 'member_name_required' ? tc('settings.notifications.nameRequired') : state.saveError,
         pendingWrite: state.pendingWrite,
         n: n,
         missing: missing.map(function (k) {
@@ -1163,6 +1465,10 @@ function bindMembers() {
     if (!state) return null;
     const cat = state.member;
     const memberForm = form();
+    const displayPreferences = memberForm.cloud
+      ? { model: cat.defaultModel, modelLabel: cat.defaultModel, effortLabel: cat.cli?.effort }
+      : memberForm.preferences;
+    const modelLine = memberDisplayLine(displayPreferences, cat);
     return {
       id: cat.id,
       load: memberLoad(),
@@ -1172,6 +1478,9 @@ function bindMembers() {
       model: memberForm.cloud ? cat.defaultModel : memberForm.preferences.model,
       modelLabel: memberForm.cloud ? cat.defaultModel : memberForm.preferences.modelLabel,
       modelSource: memberForm.cloud ? undefined : memberForm.preferences.modelSource,
+      effortLabel: displayPreferences?.effortLabel,
+      modelLine,
+      full: memberFullLabel(cat.name, cat.nickname || cat.displayName, modelLine),
       on: !cat.roster || cat.roster.available,
       is: { ok: !cat.roster || cat.roster.available },
       note: cat.roster && cat.roster.reason,
@@ -1194,6 +1503,7 @@ function bindMembers() {
     const state = draft(),
       key = memberFields[e.target.dataset.k] || e.target.dataset.k;
     if (!state) return;
+    if (key === 'name' && state.saveError === 'member_name_required') state.saveError = '';
     const changesRuntime = key === 'clientId' || key === 'carrier';
     if (changesRuntime || key === 'accountRef') delete state.form.nativeClaudeSdkApproval;
     if (changesRuntime) {
@@ -1298,9 +1608,21 @@ function bindMembers() {
     if (key === 'name') state.form.displayName = e.target.value;
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
+      if (state.form.acpAgentProvider === officialAgyAdapter) bindPreferredPlugin(state.form);
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
     } else if (key === 'accountRef') {
-      state.form.configurationSource = 'native_tool';
+      const f = state.form;
+      f.configurationSource = 'native_tool';
+      // Undo the launcher generated for a temporary account selection, never a saved profile or a custom command.
+      if (
+        f.acpAgentProvider === officialAgyAdapter &&
+        f.carrier === 'acp' &&
+        f.agyAcpEnabled &&
+        !state.original.agyAcpEnabled &&
+        f.acpCommand === 'agy' &&
+        f.acpStartupArgs === 'acp'
+      )
+        Object.assign(f, { agyAcpEnabled: false, acpCommand: 'plugin-agent', acpStartupArgs: '' });
     }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
@@ -1636,7 +1958,7 @@ function bindMembers() {
         settleHold(
           act('memberPluginRead', { id: key })
             .then(function (plugin) {
-              if (!heldNeeded.has(source) || editor !== state) return;
+              if (!catalogHeld(source) || editor !== state) return;
               const field = plugin.configFields.find(function (row) {
                 return row.key === library.configurationKey;
               });
@@ -1837,6 +2159,11 @@ function bindMembers() {
   FORMS.member = async function () {
     const state = draft();
     if (state.saveState !== 'idle') return;
+    if (state.id && !state.pendingWrite && !state.form.name?.trim()) {
+      state.saveError = 'member_name_required';
+      render(true);
+      return;
+    }
     if (form().preferences && form().preferences.invalidEffort) return;
     if (
       !state.pendingWrite &&
@@ -1990,7 +2317,25 @@ function bindMembers() {
   };
   S.nativeSetup = null;
   S.nativeSetupFrom = null;
+  S.nativeSetupResume = null;
+  // A first-run team is decided by the workspace it was built from, not by which page the user
+  // happened to open the builder from: a detour through Settings → Members must still land in the
+  // welcome showcase after the first cats exist.
+  function nativeFirstRun() {
+    let onboarding;
+    try {
+      onboarding =
+        typeof chatDataSnapshot !== 'undefined'
+          ? chatDataSnapshot?.project?.chatOwners?.onboarding?.entry
+          : undefined;
+    } catch {
+      onboarding = undefined;
+    }
+    if (!cats().length) return true;
+    return !!onboarding && ['not_started', 'pending'].includes(onboarding.status);
+  }
   let nativeRetryTimer;
+  let nativeDetectDuringRender = false;
   beforeRender(function () {
     const setup = S.nativeSetup;
     if (setup && (!S.popOn.nativeSetup || S.route !== setup.route)) {
@@ -1998,12 +2343,24 @@ function bindMembers() {
       nativeRetryTimer = undefined;
       if (setup.readiness?.state === 'starting') S.popOn.nativeSetup = false;
     }
+    if (S.nativeSetupResume && S.route === S.nativeSetupResume.route && !S.popOn.nativeSetup) {
+      S.nativeSetupFrom = S.nativeSetupResume.from;
+      S.nativeSetupResume = null;
+      S.popOn.nativeSetup = true;
+    }
     if (S.popOn.nativeSetup && !S.nativeSetup) {
-      if (!S.nativeSetupFrom) S.nativeSetupFrom = S.route === 'members' ? 'members' : 'guide';
-      A.nativeDetect({ refresh: false });
+      // Only an explicit click enters from the guide. Automatic first-run detection must never
+      // look like a user dismissing the guide when its popup closes.
+      if (!S.nativeSetupFrom) S.nativeSetupFrom = S.route === 'members' ? 'members' : 'auto';
+      nativeDetectDuringRender = true;
+      try {
+        A.nativeDetect({ refresh: false });
+      } finally {
+        nativeDetectDuringRender = false;
+      }
     }
     if (!S.popOn.nativeSetup && S.nativeSetup && !S.nativeSetup.entering) {
-      if (S.nativeSetup.busy && S.nativeSetup.readiness?.state !== 'starting') {
+      if (S.nativeSetup.creating) {
         S.popOn.nativeSetup = true;
         return;
       }
@@ -2015,49 +2372,102 @@ function bindMembers() {
   });
 
   function nativeRuntimeState(runtime) {
-    if (runtime.selectable) return runtime.readyForQuickStart === false ? 'needsConfig' : 'ready';
-    if (runtime.readiness?.status === 'login_required') return 'loginRequired';
-    if (runtime.readiness?.status === 'error') return 'partialFailure';
+    if (runtime.selectable) {
+      const capability = runtime.supportsNativeTool;
+      const defaultSupport =
+        capability && typeof capability === 'object' ? capability[runtime.defaultCarrier] : capability;
+      return runtime.readyForQuickStart === false || defaultSupport === false ? 'needsConfig' : 'ready';
+    }
+    if (runtime.readiness?.status === 'not_installed') return 'unavailable';
+    if (runtime.readiness?.status === 'login_required' && runtime.installed !== false) return 'loginRequired';
+    if (runtime.readiness?.status === 'error' || (runtime.readiness?.status === 'unknown' && !runtime.installed))
+      return 'partialFailure';
     if (runtime.discoveryStatus === 'adapter_missing') return 'unsupported';
     if (runtime.installed === false) return 'unavailable';
     return 'needsConfig';
   }
 
-  async function nativeRuntimePreferences(row, runtime, changes) {
-    row.loading = true;
+  // The model catalog includes selectable carriers. A new probe can narrow them under the same client id.
+  const nativeModelCache = new Map();
+  const NATIVE_MODEL_CACHE_TTL = 60_000;
+  function nativeModelCacheKey(runtime, form, changes) {
+    const carrier = changes && changes.carrier !== undefined ? changes.carrier : form.carrier;
+    const account = changes && changes.accountRef !== undefined ? changes.accountRef : form.accountRef;
+    return JSON.stringify([
+      runtime.id,
+      carrier,
+      account,
+      form.defaultModel,
+      runtime.capabilities?.carriers,
+      runtime.supportedCarriers,
+      runtime.memberCarriers,
+      runtime.carrierRefs,
+      runtime.selectable,
+    ]);
+  }
+  async function nativeRuntimePreferences(row, runtime, changes = {}, force = false) {
+    // Cache only the plain "load this binding" call. A user-visible switch (runtime/carrier/account/
+    // model/effort) must always revalidate, so its request and revision semantics stay unchanged.
+    // Only the capability catalog is cached, never the slot: row identity (catId/name/...) stays local.
+    const cacheable = !force && row.slot.initialModelIndex === undefined && !Object.keys(changes).length;
+    const key = cacheable ? nativeModelCacheKey(runtime, row.slot.form, changes) : '';
+    const cached = key ? nativeModelCache.get(key) : null;
     row.error = '';
+    if (cached && Date.now() - cached.at < NATIVE_MODEL_CACHE_TTL) {
+      row.runtime = runtime;
+      row.capabilities = cached.capabilities;
+      row.modelInput = undefined;
+      row.loading = false;
+      return;
+    }
+    const setup = S.nativeSetup;
+    row.loading = true;
+    row.pendingRuntime = runtime;
     try {
       const reply = await act('qsRuntimeModels', {
         value: JSON.stringify({ slot: row.slot, runtime, ...changes }),
       });
+      if (S.nativeSetup !== setup) return;
       row.slot = reply.slot;
       row.runtime = reply.slot.runtime;
       row.capabilities = reply.capabilities;
       row.modelInput = undefined;
+      if (key) nativeModelCache.set(key, { at: Date.now(), capabilities: reply.capabilities });
     } catch (error) {
       row.error = error.message;
     } finally {
       row.loading = false;
+      row.pendingRuntime = undefined;
     }
   }
 
   A.nativeDetect = function (data) {
     const previous = S.nativeSetup;
-    if (previous?.busy || previous?.rows.some((row) => row.loading)) return;
+    if (previous?.detecting || previous?.creating || previous?.rows.some((row) => row.loading)) return;
+    if (data.refresh !== false) nativeModelCache.clear();
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
+    const retrying = data.startupRetry && previous;
     const setup = (S.nativeSetup = {
       route: S.route,
-      retryCount: data.retry ? previous.retryCount + 1 : 0,
+      retryCount: retrying ? previous.retryCount + 1 : 0,
       journeyId: previous?.journeyId || PLATFORM.uuid(),
       rows: previous?.rows || [],
-      detectedRuntimes: data.retry && previous ? previous.detectedRuntimes : [],
-      readiness: data.retry && previous ? previous.readiness : null,
-      partialFailures: data.retry && previous ? previous.partialFailures : [],
-      busy: true,
+      firstRun: previous?.firstRun ?? nativeFirstRun(),
+      detectedRuntimes: previous?.detectedRuntimes || [],
+      readiness: previous?.readiness || null,
+      partialFailures: previous?.partialFailures || [],
+      occupiedAliases: previous?.occupiedAliases,
+      singleClientReuseMode: previous?.singleClientReuseMode,
+      detecting: true,
+      creating: false,
+      createdProgress: { done: 0, total: 0 },
       submitError: '',
       failedPartner: null,
     });
+    // Paint the busy state before the request starts. Without this the whole
+    // re-detect window looks frozen and the button stays clickable.
+    if (!nativeDetectDuringRender) render(true);
     return settleHold(
       act('nativeDetect', { journeyId: setup.journeyId, refresh: String(data.refresh !== false) })
         .then(async function (result) {
@@ -2067,17 +2477,55 @@ function bindMembers() {
           setup.detectedRuntimes =
             starting && previous?.detectedRuntimes?.length
               ? answered.concat(
-                  previous.detectedRuntimes.filter((runtime) => !answered.some((next) => next.id === runtime.id)),
+                  previous.detectedRuntimes
+                    .filter((runtime) => !answered.some((next) => next.id === runtime.id))
+                    .map((runtime) => ({ ...runtime, selectable: false })),
                 )
               : answered;
           setup.readiness = result.readiness;
           setup.occupiedAliases = result.occupiedAliases || (starting && previous?.occupiedAliases) || [];
           setup.partialFailures = result.partialFailures || [];
           setup.singleClientReuseMode = result.singleClientReuseMode;
+          // On a provisional scan, answered clients are progress, not a final team: keep the
+          // builder empty (or the previous rows) until the host finishes, on every run.
+          if (setup.readiness?.state === 'starting' && !setup.rows.length) return chatDataRender();
+          const hasSelectableRuntime = setup.detectedRuntimes.some(function (runtime) {
+            return runtime.selectable;
+          });
+          // A host that answers with usable clients must keep its ready rows even if it
+          // omitted roleSlots; never blank the builder while a selectable runtime exists.
+          if (!hasSelectableRuntime || result.roleSlots.length === 0) {
+            // A failed re-detect must not throw away cats that were already created (their receipts
+            // are what "continue creating" resumes from); only an empty workspace truly resets.
+            const hasSaved = (previous?.rows || []).some((row) => row.created);
+            if (!hasSelectableRuntime && !hasSaved && !starting) setup.rows = [];
+            return chatDataRender();
+          }
           const refreshed = result.roleSlots.map(function (slot) {
             const old = previous?.rows.find((row) => row.slot.id === slot.id);
             if (old?.created || old?.slot.creationForm) return old;
-            const runtime = setup.detectedRuntimes.find((item) => item.selectable && item.id === old?.slot.runtime?.id);
+            // A re-detect must never wash an already-chosen local client into the host's fallback
+            // (often a remote, unconfigured adapter): keep the row's runtime while it still exists in
+            // the snapshot, and never pick a non-selectable runtime when a usable client is available.
+            const oldRuntime = old?.slot.runtime || old?.runtime;
+            const anySelectable = setup.detectedRuntimes.some(function (item) {
+              return item.selectable;
+            });
+            const keptRuntime = oldRuntime
+              ? setup.detectedRuntimes.find(function (item) {
+                  return item.id === oldRuntime.id;
+                })
+              : null;
+            const runtime =
+              keptRuntime && (keptRuntime.selectable || anySelectable)
+                ? keptRuntime
+                : setup.detectedRuntimes.find(function (item) {
+                    return item.selectable && item.id === slot.runtime?.id;
+                  }) ||
+                  setup.detectedRuntimes.find(function (item) {
+                    return item.selectable;
+                  }) ||
+                  slot.runtime;
             return {
               slot: old
                 ? {
@@ -2086,26 +2534,27 @@ function bindMembers() {
                     initialModelIndex: undefined,
                     ...(runtime
                       ? {
-                          runtime: old.slot.runtime,
+                          runtime,
                           customModel: old.slot.customModel,
                           serviceTier: old.slot.serviceTier,
                         }
                       : {}),
-                    form: runtime
-                      ? old.slot.form
-                      : {
-                          ...slot.form,
-                          ...Object.fromEntries(
-                            [
-                              'name',
-                              'displayName',
-                              'nickname',
-                              'mentionPatterns',
-                              'roleDescription',
-                              'personality',
-                            ].map((key) => [key, old.slot.form[key]]),
-                          ),
-                        },
+                    form:
+                      runtime && oldRuntime && runtime.id === oldRuntime.id
+                        ? old.slot.form
+                        : {
+                            ...slot.form,
+                            ...Object.fromEntries(
+                              [
+                                'name',
+                                'displayName',
+                                'nickname',
+                                'mentionPatterns',
+                                'roleDescription',
+                                'personality',
+                              ].map((key) => [key, old.slot.form[key]]),
+                            ),
+                          },
                   }
                 : slot,
               adjusting: old?.adjusting,
@@ -2113,56 +2562,78 @@ function bindMembers() {
             };
           });
           const refreshedIds = new Set(refreshed.map((row) => row.slot.id));
-          const preserved =
-            starting && previous?.rows?.length
-              ? previous.rows.filter(
-                  (row) =>
-                    !row.created &&
-                    !row.slot.creationForm &&
-                    !refreshedIds.has(row.slot.id) &&
-                    row.slot.runtime &&
-                    setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime.id),
-                )
-              : [];
-          setup.rows = refreshed.concat(
-            preserved,
-            setup.rows.filter((row) => (row.created || row.slot.creationForm) && !refreshedIds.has(row.slot.id)),
+          const rows = refreshed.concat(
+            setup.rows.filter(
+              (row) =>
+                !refreshedIds.has(row.slot.id) &&
+                (row.created || row.slot.creationForm ||
+                  (starting && setup.detectedRuntimes.some((runtime) => runtime.id === row.slot.runtime?.id))),
+            ),
           );
-          await Promise.all(
-            setup.rows
-              .filter(
-                (row) =>
-                  row.runtime &&
-                  !row.created &&
-                  !row.slot.creationForm &&
-                  (row.slot.selected || !row.slot.supplemental),
-              )
-              .map((row) => nativeRuntimePreferences(row, row.runtime)),
-          );
+          const initialReady = !setup.rows.length && setup.readiness?.state === 'ready';
+          const firstReady = setup.firstRun && initialReady;
+          const catalogs = rows
+            .filter((row) => row.runtime && !row.created && (row.slot.selected || !row.slot.supplemental))
+            .map((row) => {
+              const catalog = nativeRuntimePreferences(row, row.runtime);
+              if (!firstReady || !row.loading) return catalog;
+              return catalog.then(() => {
+                if (S.nativeSetup === setup && rows.some((item) => item.loading)) chatDataRender();
+              });
+            });
+          // The first confirmed team can be shown once pending rows have their own loading locks.
+          // A re-detect keeps the previous choices locked until the entire replacement is ready.
+          if (firstReady) {
+            setup.rows = rows;
+            setup.detecting = false;
+          }
+          if (initialReady) chatDataRender();
+          await Promise.all(catalogs);
+          if (!firstReady) setup.rows = rows;
         })
         .catch(function (error) {
-          if (S.nativeSetup === setup) setup.submitError = error.message;
+          if (S.nativeSetup !== setup) return;
+          setup.detectedRuntimes = [];
+          setup.readiness = { state: 'failed', action: 'retry' };
+          setup.submitError = error.message;
         })
         .finally(function () {
-          setup.busy = false;
-          const readyCount = setup.detectedRuntimes.filter((runtime) => runtime.selectable).length;
-          const retryable =
-            setup.readiness?.state === 'starting' ||
-            (setup.readiness?.state === 'ready' && (setup.partialFailures || []).length > 0 && readyCount === 0);
+          if (S.nativeSetup !== setup) return;
+          setup.detecting = false;
+          // Readiness alone is not trustworthy: older hosts still report
+          // "ready" after every probe timed out. Keep retrying while the
+          // snapshot is empty or explicitly asks for a retry, bounded by
+          // retryCount so a genuinely empty machine eventually settles.
+          const detectedRuntimes = setup.detectedRuntimes || [];
+          const partialFailures = setup.partialFailures || [];
+          const hasSelectableRuntime = detectedRuntimes.some(function (runtime) {
+            return runtime.selectable;
+          });
+          const incompleteProbe = !hasSelectableRuntime && partialFailures.length > 0;
+          // Creation stays locked whenever the host reports 'starting', so the bounded
+          // recheck must follow that same lock. Answered clients and partial failures are
+          // progress, not a reason to stop rechecking; only a ready team with partial
+          // failures is a usable final state.
+          const waitingForBundled = setup.readiness?.state === 'starting';
+          const retryableProbe =
+            waitingForBundled ||
+            setup.readiness?.action === 'retry' ||
+            (!!setup.readiness && setup.readiness.state !== 'ready') ||
+            incompleteProbe;
           if (
             S.nativeSetup === setup &&
             S.popOn.nativeSetup &&
             S.route === setup.route &&
+            (waitingForBundled || !hasSelectableRuntime) &&
+            retryableProbe &&
             !setup.submitError &&
-            retryable &&
-            setup.retryCount < 3
+            setup.retryCount < 6
           ) {
-            const retryDelayMs = 500 * 3 ** setup.retryCount;
             nativeRetryTimer = setTimeout(function () {
               nativeRetryTimer = undefined;
               if (S.nativeSetup === setup && S.popOn.nativeSetup && S.route === setup.route)
-                return A.nativeDetect({ refresh: false, retry: true });
-            }, retryDelayMs);
+                return A.nativeDetect({ refresh: false, startupRetry: true });
+            }, Math.min(1500 + setup.retryCount * 125, 2000));
           }
           return chatDataRender();
         }),
@@ -2173,16 +2644,63 @@ function bindMembers() {
     const g = S.nativeSetup;
     if (!g) return null;
     const readyRuntimes = g.detectedRuntimes.filter((runtime) => runtime.selectable);
-    const busy = g.busy || g.rows.some((row) => row.loading);
+    // A starting host answers with partial clients; they may be shown as progress but must not
+    // become selectable rows or unlock creation before the final scan arrives.
+    const provisional = g.readiness?.state === 'starting';
+    // Three orthogonal async states: detecting (nativeDetect), creating (nativeCreate), and each row's
+    // own model catalog load. `anyBusy` is only the re-entry lock; it never drives copy or progress.
+    const anyBusy = !!(g.detecting || g.creating || g.rows.some((row) => row.loading));
+    // Where "configure this client" can actually go, from generic contract fields only (never a named
+    // plugin/vendor). `inline` means there is no page to send the user to: the row itself carries the
+    // model picker / login command, so we show guidance instead of a dead-end button.
+    function nativeSetupDestination(runtime, state) {
+      const pluginId =
+        runtime.pluginId ||
+        (typeof runtime.id === 'string' && runtime.id.startsWith('plugin:')
+          ? runtime.id.slice('plugin:'.length).split('/')[0]
+          : '');
+      if (state === 'ready' || state === 'unavailable' || state === 'partialFailure' || runtime.readiness?.loginCommand)
+        return { target: 'inline', pluginId };
+      if (runtime.setupTarget === 'accounts' || runtime.setupTarget === 'inline')
+        return { target: runtime.setupTarget, pluginId };
+      const detail = pluginId && placementData().pluginDetails?.[pluginId];
+      if (runtime.setupTarget === 'plugin' || detail?.configFields?.length)
+        return { target: pluginId ? 'plugin' : 'pluginList', pluginId };
+      if (runtime.clientId && meta?.accounts?.some((account) => account.clientId === runtime.clientId))
+        return { target: 'accounts', pluginId };
+      return { target: 'inline', pluginId };
+    }
     const detectedRuntimes = g.detectedRuntimes.map(function (runtime) {
       const state = nativeRuntimeState(runtime);
+      const destination = nativeSetupDestination(runtime, state);
+      const loginCommand = state === 'loginRequired' ? runtime.readiness?.loginCommand : undefined;
+      let setupHint = state === 'ready' ? '' : runtime.setupHint;
+      if (state === 'unavailable') {
+        const command = runtime.readiness?.status === 'not_installed' && runtime.setupHint;
+        setupHint = tc('nativeSetup.missingCommand', command || runtime.label);
+      } else if (state === 'partialFailure') {
+        setupHint = tc('nativeSetup.probeFailed', runtime.setupHint || runtime.label);
+      } else if (state === 'loginRequired' && !loginCommand && destination.target === 'inline') {
+        setupHint = tc('nativeSetup.signInHint', setupHint || runtime.label);
+      } else if (state === 'needsConfig' && !setupHint && destination.target === 'inline') {
+        setupHint = tc('nativeSetup.inlineSetupHint');
+      }
       return {
         id: runtime.id,
         label: runtime.label,
         state,
         selectable: runtime.selectable,
         statusLabel: tc('nativeSetup.' + state),
-        loginCommand: runtime.readiness?.loginCommand,
+        loginCommand,
+        setupTarget: destination.target,
+        pluginId: destination.pluginId,
+        setupLabel:
+          destination.target === 'accounts'
+            ? tc('nativeSetup.openAccounts')
+            : destination.target === 'plugin' || destination.target === 'pluginList'
+              ? tc('nativeSetup.openSettings')
+              : '',
+        setupHint,
       };
     });
     const runtimeOptions = [
@@ -2216,10 +2734,20 @@ function bindMembers() {
     const rows = g.rows.map(function (row, index) {
       const p = row.slot;
       const form = p.form;
-      const caps = row.capabilities;
+      const switching = row.pendingRuntime && row.pendingRuntime.id !== p.runtime?.id;
+      // Keep pending edits and created receipts during a retry, without offering a stale catalog.
+      const unconfirmed = !row.created && (!readyRuntimes.length || provisional);
+      const caps = switching || unconfirmed ? undefined : row.capabilities;
+      // `default` is a follow-local sentinel some clients persist as a model id. Normalize it at both
+      // the input and the stored form so no surface can render the raw sentinel.
+      const sentinelModel = (value) => (value === 'default' ? '' : value);
+      const formDefault = sentinelModel(form.defaultModel);
+      const modelInput = switching ? '' : sentinelModel(row.modelInput !== undefined ? row.modelInput : form.defaultModel);
       const existingId = row.created?.id || p.existingId;
-      const selectable = p.selectable && !existingId && !p.identityConflict;
-      const locked = g.busy || row.loading || !!existingId || !!p.creationForm;
+      const selectable = !unconfirmed && p.selectable && !existingId && !p.identityConflict;
+      // A failed creation request leaves no snapshot lock. A failed probe needs a live catalog before retry.
+      const creating = !!row.creating;
+      const locked = !!(g.detecting || row.loading || creating || existingId || unconfirmed);
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
         [
@@ -2237,18 +2765,68 @@ function bindMembers() {
       );
       const unavailable = tc('nativeSetup.needsConfig');
       const follow = tc('nativeSetup.followNative');
-      const modelOptions = options(caps?.modelOptions, caps ? follow : unavailable);
-      if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: follow });
+      // The default row keeps the empty value ('' means "follow the local default") but says which
+      // default it follows, so the control itself answers "which model will actually run".
+      const defaultModelStatus = caps?.defaultModelStatus;
+      const concreteDefaultModel = caps?.defaultModel && caps.defaultModel !== 'default' ? caps.defaultModel : '';
+      const concreteDefaultLabel =
+        caps?.defaultModelLabel && caps.defaultModelLabel !== 'default' ? caps.defaultModelLabel : '';
+      let modelDefaultLabel = concreteDefaultLabel
+        ? nativeDefaultLabel({ ...caps, defaultModel: concreteDefaultModel || caps.defaultModel, defaultModelLabel: concreteDefaultLabel }, true)
+        : concreteDefaultModel
+          ? nativeDefaultLabel({ ...caps, defaultModelLabel: '' }, true)
+          : '';
+      const defaultUnreported = defaultModelStatus === 'unreported' || defaultModelStatus === 'unavailable';
+      let followModel = modelDefaultLabel
+        ? tc('nativeSetup.followNativeModel', modelDefaultLabel)
+        : defaultUnreported
+          ? tc('composerPop.memberModel.' + defaultModelStatus)
+          : follow;
+      // An empty value means inheritance, never a selectable reasoning level by itself.
+      const levels = caps?.effortOptions?.filter(({ value }) => value.trim()) || [];
+      const effortManaged = !levels.length;
+      const followEffort = caps?.defaultEffortLabel
+        ? tc('nativeSetup.followNativeEffort', caps.defaultEffortLabel)
+        : effortManaged ? tc('nativeSetup.managedEffort') : follow;
+      const effortHint =
+        !row.loading && caps && effortManaged
+          ? tc(caps.defaultModelStatus === 'unavailable' ? 'nativeSetup.effortUnavailable' : 'nativeSetup.effortNotReported')
+          : '';
+      const modelOptions = options(caps?.modelOptions, caps ? followModel : unavailable);
+      if (caps && !modelOptions.some(({ v }) => v === '')) modelOptions.unshift({ v: '', label: followModel });
+      // A probed model list outranks the "not reported" fallback: preselect the first concrete model
+      // instead of telling the user the client's model is unknown.
+      const concreteOption = modelOptions.find((option) => option.v && option.v !== 'default');
+      if (!modelDefaultLabel && defaultUnreported && concreteOption) {
+        modelDefaultLabel = concreteOption.label || concreteOption.v;
+        followModel = tc('nativeSetup.followNativeModel', modelDefaultLabel);
+        for (const option of modelOptions) if (option.v === '' || option.v === 'default') option.label = followModel;
+      }
+      // A stale option carrying the `default` sentinel is the same follow-local choice: show the
+      // resolved local model in the same format as Codex/Kimi/DSH instead of a bare "default".
+      for (const option of modelOptions) if (option.v === 'default') option.label = followModel;
+      const carrierOptions = caps?.carrierOptions?.length > 1 ? options(caps.carrierOptions) : null;
+      const currentCarrier = caps && !row.loading && !row.error && !carrierOptions && form.carrier &&
+        (p.runtime?.installed !== false || form.configurationSource === 'managed_account')
+        ? tc('nativeSetup.currentCarrier', form.carrier)
+        : '';
       const accountOptions = caps?.accountOptions?.some(({ value }) => !!value)
         ? options(caps.accountOptions, follow)
         : null;
       const speed = caps?.speed;
       const fastUnavailable = speed?.fastDisabledReason ? tc('nativeSetup.fastUnavailable') : '';
+      const tierLabel = (tier) =>
+        tier === 'standard' ? tc('nativeSetup.standard') : tier === 'fast' ? tc('nativeSetup.fast') : '';
+      // The empty option means "follow the local default": name that default tier instead of a
+      // vague label, e.g. `标准（跟随本机）` or `极速（跟随本机）`.
+      const defaultSpeedLabel = caps?.defaultServiceTierLabel || tierLabel(caps?.defaultServiceTier);
+      const followSpeed = defaultSpeedLabel ? tc('nativeSetup.followNativeSpeed', defaultSpeedLabel) : follow;
       const speedOptions =
         speed &&
-        options(speed.options, follow).map((option) =>
-          option.v === 'standard' ? { ...option, label: tc('nativeSetup.standard') } : option,
-        );
+        options(speed.options, followSpeed).map((option) => {
+          const label = tierLabel(option.v);
+          return label ? { ...option, label } : option;
+        });
       if (fastUnavailable) speedOptions.push({ v: 'fast', label: tc('nativeSetup.fast'), why: fastUnavailable });
       return {
         id: p.id,
@@ -2259,32 +2837,49 @@ function bindMembers() {
         form,
         handle: form.mentionPatterns,
         runtimeOptions,
-        modelInput: row.modelInput ?? form.defaultModel,
-        modelPlaceholder: caps ? follow : unavailable,
+        modelInput: switching
+          ? ''
+          : modelInput !== ''
+            ? modelInput
+            : modelDefaultLabel
+              ? ''
+              : concreteOption?.v || formDefault || '',
+        modelDefaultLabel,
+        modelValue: switching
+          ? ''
+          : modelInput !== ''
+            ? modelInput
+            : modelDefaultLabel
+              ? ''
+              : concreteOption?.v || formDefault || '',
+        modelPlaceholder: row.loading ? tc('nativeSetup.loadingModels') : caps ? followModel : unavailable,
         modelOptions,
-        effortOptions: options(
-          caps?.effortOptions,
-          caps?.effortOptions?.length ? follow : caps ? tc('nativeSetup.managedEffort') : unavailable,
-        ),
+        effortOptions: [{ v: '', label: followEffort }, ...levels.map(({ value, label }) => ({ v: value, label }))],
+        effortManaged,
+        effortDisplay: switching ? '' : caps ? followEffort : unavailable,
         accountOptions,
         accountDisabled: locked || !p.runtime?.selectable || (accountOptions?.length ?? 0) < 2,
         runtimeDisabled: locked || !readyRuntimes.length,
         selectionDisabled: locked || (!p.selected && !selectable),
         modelDisabled: locked || !p.runtime?.selectable || !caps,
-        effortDisabled: disabled || !caps?.effortOptions?.length,
+        effortDisabled: locked || row.loading || !p.runtime?.selectable,
         speedOptions,
         serviceTier: p.serviceTier || '',
         hasExtras: !!(
           speed ||
-          caps?.carrierOptions?.length ||
+          carrierOptions ||
+          currentCarrier ||
           accountOptions ||
           caps?.modelRequired ||
+          effortHint ||
           caps?.defaultModelLabel ||
           caps?.defaultEffortLabel
         ),
         carrier: form.carrier,
         carrierDisabled: locked || !p.runtime?.selectable,
-        carrierOptions: caps?.carrierOptions?.length ? options(caps.carrierOptions) : null,
+        carrierLabel: [tc('nativeSetup.carrier'), p.runtime?.label].filter(Boolean).join(' · '),
+        carrierOptions,
+        currentCarrier,
         identityConflict: p.identityConflict,
         aliasConflict: !existingId && conflicts.has(p.id),
         identityFields: ['nickname', 'mentionPatterns', 'roleDescription', 'personality'].map((key) => ({
@@ -2295,14 +2890,15 @@ function bindMembers() {
           rows: key === 'personality' ? 3 : 0,
           disabled,
         })),
-        runtime: p.runtime,
+        runtime: row.pendingRuntime || p.runtime,
         selected: p.selected,
         existingId,
         selectable,
         disabled,
         loading: row.loading,
+        creating,
         capabilities: caps,
-        effortManaged: !!caps && caps.effortOptions === null,
+        effortHint,
         adjusting: !!row.adjusting,
         error: row.error,
         fieldIds,
@@ -2311,25 +2907,39 @@ function bindMembers() {
     const selected = rows.filter((row) => row.selected && !row.existingId);
     const guide = S.nativeSetupFrom === 'guide';
     const hasCreated = g.rows.some((row) => row.created);
+    const initialScan = g.detecting && !rows.length && !(g.readiness?.state === 'ready' && detectedRuntimes.length);
     return {
       items: rows.filter((row) => !row.supplemental || row.selected || row.existingId),
       supplemental: rows.filter((row) => row.supplemental && !row.selected && !row.existingId),
       detectedRuntimes,
-      showDetectionSummary: !g.busy && (!g.readiness || g.readiness.state === 'ready'),
-      noClients: !g.busy && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
+      showDetectionSummary: !initialScan && (!g.readiness || g.readiness.state === 'ready'),
+      initialScan,
+      noClients: !g.detecting && !readyRuntimes.length && (!g.readiness || g.readiness.state === 'ready'),
       showSupplemental: rows.some((row) => row.supplemental && !row.selected && !row.existingId),
       readyRuntimes,
-      readyCount: readyRuntimes.filter((runtime) => runtime.readyForQuickStart !== false).length,
+      readyCount: detectedRuntimes.filter((runtime) => runtime.state === 'ready').length,
       totalCount: g.detectedRuntimes.length,
       singleClientReuseMode: g.singleClientReuseMode,
-      createLabel: tc(
-        hasCreated ? 'nativeSetup.continue' : guide ? 'nativeSetup.createGuide' : 'nativeSetup.create',
-        selected.length,
-      ),
-      busy,
+      createLabel: g.creating
+        ? tc(
+            'nativeSetup.creating',
+            g.createdProgress?.done || 0,
+            g.createdProgress?.total || selected.length,
+          )
+        : tc(
+            hasCreated ? 'nativeSetup.continue' : guide ? 'nativeSetup.createGuide' : 'nativeSetup.create',
+            selected.length,
+          ),
+      busy: anyBusy,
+      anyBusy,
+      detecting: !!g.detecting,
+      creating: !!g.creating,
+      retrying: !!nativeRetryTimer,
+      detectLabel: g.detecting ? tc('nativeSetup.detecting') : tc('nativeSetup.detect'),
       guide,
       createDisabled:
-        busy ||
+        anyBusy ||
+        provisional ||
         !selected.length ||
         selected.some((row) => !row.selectable || !row.capabilities || row.error || row.aliasConflict),
       canEnter: !selected.length && hasCreated,
@@ -2349,10 +2959,10 @@ function bindMembers() {
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === data.id);
     if (
-      setup.busy ||
+      setup.detecting ||
+      row.creating ||
       row.loading ||
       row.created ||
-      row.slot.creationForm ||
       (!row.slot.selected && !row.slot.selectable)
     )
       return;
@@ -2374,7 +2984,7 @@ function bindMembers() {
   INPUTS.nativeIdentity = function (e) {
     const { id, k } = e.target.dataset;
     const row = S.nativeSetup.rows.find((item) => item.slot.id === id);
-    if (S.nativeSetup.busy || row.loading || row.created || row.slot.creationForm) return;
+    if (S.nativeSetup.detecting || row.creating || row.loading || row.created) return;
     row.slot.form[k] = e.target.value;
     if (k === 'nickname') row.slot.form.displayName = e.target.value;
   };
@@ -2385,6 +2995,8 @@ function bindMembers() {
 
   INPUTS.nativeModelInput = function (e) {
     const row = S.nativeSetup.rows.find((item) => item.slot.id === e.target.dataset.id);
+    // The model field can wrap visually, but the model identifier is still a single line.
+    if (e.target.value.includes('\n')) e.target.value = e.target.value.replaceAll('\n', '');
     row.modelInput = e.target.value;
   };
 
@@ -2394,7 +3006,7 @@ function bindMembers() {
     const value = picked ?? e.target.value;
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === id);
-    if (setup.busy || row.loading || row.created || row.slot.creationForm) return;
+    if (setup.detecting || row.creating || row.loading || row.created) return;
     if (k === 'effort') {
       row.slot.form.cliEffort = value;
     } else if (k === 'speed') {
@@ -2407,7 +3019,7 @@ function bindMembers() {
         changes.model = value.trim();
         if (picked === undefined && changes.model) changes.customModel = true;
       }
-      const update = nativeRuntimePreferences(row, runtime, changes);
+      const update = nativeRuntimePreferences(row, runtime, changes, k === 'runtime');
       render(true);
       await update;
     }
@@ -2417,57 +3029,144 @@ function bindMembers() {
   A.nativeCreate = async function () {
     const setup = S.nativeSetup;
     if (VM.nativeSetup().createDisabled) return;
-    setup.busy = true;
+    setup.creating = true;
     setup.submitError = '';
     setup.failedPartner = null;
+    const targets = setup.rows.filter(
+      ({ slot, created }) =>
+        slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
+    );
+    setup.createdProgress = { done: 0, total: targets.length };
+    targets.forEach((row) => {
+      row.creating = true;
+    });
     render(true);
-    let active;
     try {
-      for (const row of setup.rows.filter(
-        ({ slot, created }) =>
-          slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
-      )) {
-        active = row.slot;
-        active.creationForm ||= pdlClone(active.form);
-        row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: JSON.stringify(active) });
+      // Complete slow client preparation before any successful write can prompt a reload.
+      const prepared = await Promise.allSettled(
+        targets.map(async (row) => {
+          const { slot, capabilities } = row;
+          const { form } = slot;
+          // Desktop freezes a route in the member patch. Validate the displayed native tuple through
+          // the same inspection as an explicit choice, keeping the editor's follow-local value empty.
+          const followDesktop =
+            slot.runtime?.id === officialDshAdapter &&
+            form.configurationSource === 'native_tool' &&
+            !form.accountRef &&
+            !form.defaultModel &&
+            capabilities?.defaultModelStatus === 'reported' &&
+            capabilities.defaultModel?.startsWith('[');
+          const input = JSON.stringify(
+            followDesktop ? { ...slot, form: { ...form, defaultModel: capabilities.defaultModel } } : slot,
+          );
+          if (row.prepared?.input !== input) {
+            const preparedForm = await act('nativePrepare', { value: input });
+            row.prepared = { input, value: JSON.stringify({ ...slot, form: preparedForm }) };
+          }
+          return row.prepared.value;
+        }),
+      );
+      const models = targets.flatMap(({ slot: { form }, capabilities }, index) => {
+        if (prepared[index].status !== 'fulfilled' || !usesLocalDefaults(form) || !capabilities?.defaultModel ||
+            capabilities.defaultModelStatus === 'unavailable') return [];
+        if (form.defaultModel && (form.defaultModel !== capabilities.defaultModel || !capabilities.defaultEffortLabel))
+          return [];
+        return [{
+          catId: form.catId,
+          ref: form.acpAgentProvider || form.clientId,
+          carrier: form.carrier,
+          defaultModel: capabilities.defaultModel,
+          defaultModelLabel: capabilities.defaultModelLabel || capabilities.defaultModel,
+          defaultEffortLabel: capabilities.defaultEffortLabel || '',
+        }];
+      });
+      if (models.length) {
+        try {
+          const owner = chatPort.themeReadScope?.snapshot().ownerUserId;
+          sessionStorage.setItem('clowder:team-models', JSON.stringify({ at: Date.now(), owner, models }));
+        } catch {
+          // Storage may be disabled. The normal live read remains authoritative.
+        }
+      }
+      // Submit all prepared roles together and keep successful receipts independent of sibling failures.
+      const results = await Promise.allSettled(
+        prepared.map(async (result, index) => {
+          if (result.status === 'rejected') throw result.reason;
+          const row = targets[index];
+          row.created = await act('nativeCreate', { journeyId: setup.journeyId, value: result.value });
+          setup.createdProgress.done += 1;
+          row.creating = false;
+          render(true);
+        }),
+      );
+      const failed = results.findIndex((result) => result.status === 'rejected');
+      if (failed !== -1) {
+        const active = targets[failed].slot;
+        setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
+        setup.submitError = results[failed].reason.message;
+        return;
       }
       await finishNativeSetup(setup);
     } catch (error) {
       setup.submitError = error.message;
-      if (active) setup.failedPartner = { name: active.form.displayName, client: active.runtime.label };
     } finally {
-      setup.busy = false;
+      setup.creating = false;
+      targets.forEach((row) => {
+        row.creating = false;
+      });
       render(true);
     }
   };
 
   A.nativeReadinessAction = function (data) {
     if (data?.action === 'retry') return A.nativeDetect({ refresh: true });
-    if (S.nativeSetup.busy) return;
+    if (S.nativeSetup.detecting || S.nativeSetup.creating) return;
+    const target = data?.target || 'pluginList';
+    const pluginId = data?.pluginId || '';
+    // No settings page for this client: keep the builder open and let the row's own model picker /
+    // login command do the job instead of bouncing the user into an empty plugin detail page.
+    if (target === 'inline' && data?.id) {
+      S.nativeSetup.inlineHint = true;
+      render(true);
+      return;
+    }
+    if (target === 'plugin' && !pluginId) {
+      S.nativeSetup.inlineHint = true;
+      render(true);
+      return;
+    }
+    // Remember where the builder was so coming back from settings reopens it (the guide or the
+    // members page never strands the user mid-setup).
+    S.nativeSetupResume = { route: S.route, from: S.nativeSetupFrom };
     S.popOn.nativeSetup = false;
     S.nativeSetup = null;
     S.nativeSetupFrom = null;
-    go('ext');
+    if (target === 'accounts') go('accounts');
+    else if (target === 'plugin') go('extItem-' + pluginId);
+    else go('ext');
     render(true);
   };
 
   async function finishNativeSetup(setup) {
-    if (S.nativeSetupFrom === 'guide') {
+    // From the guide, or a first-run workspace reached through Settings → Members: both enter the
+    // welcome group chat. Adding cats to an existing roster keeps the user where they were.
+    const enterWelcome = setup.firstRun === true || S.nativeSetupFrom === 'guide';
+    if (enterWelcome && typeof A.qsEnter === 'function') {
       const cats = setup.rows
         .filter((row) => row.created)
         .map(({ created, slot, capabilities }) => ({
           id: created.id,
           name: created.nickname || created.displayName || created.name || slot.form.displayName,
           handle: created.mentionPatterns?.[0] || slot.form.mentionPatterns,
-          model: created.defaultModel || capabilities.defaultModelLabel,
-          effort: created.cli?.effort || capabilities.defaultEffortLabel,
+          model: dshRouteLabel(created.defaultModel, true) || (capabilities && nativeDefaultLabel(capabilities)),
+          effort: created.cli?.effort || capabilities?.defaultEffortLabel,
           speed: created.cli?.serviceTier,
           carrier: slot.form.carrier,
           roleLabel: slot.roleLabel,
         }));
       setup.entering = true;
       try {
-        if (!(await A.qsEnter({ cats, from: 'guide' }))) {
+        if (!(await A.qsEnter({ cats, from: S.nativeSetupFrom || 'guide', firstRun: setup.firstRun === true }))) {
           S.popOn.nativeSetup = true;
           return;
         }
@@ -2483,25 +3182,26 @@ function bindMembers() {
   }
 
   A.nativeSetupSkip = function () {
-    if (S.nativeSetup.busy && S.nativeSetup.readiness?.state !== 'starting') return;
+    if (S.nativeSetup.creating) return;
     if (nativeRetryTimer !== undefined) clearTimeout(nativeRetryTimer);
     nativeRetryTimer = undefined;
     const from = S.nativeSetupFrom;
     S.nativeSetup = null;
     S.nativeSetupFrom = null;
     S.popOn.nativeSetup = false;
-    if (from === 'guide') settleHold(chatAction('guideEntryDismiss'));
+    if (from === 'guide') {
+      S.guideDismissedThisSession = true;
+      settleHold(chatAction('guideEntryDismiss'));
+    }
     render(true);
   };
 
   A.nativeSetupDone = async function () {
     const setup = S.nativeSetup;
-    if (setup.busy) return;
-    setup.busy = true;
+    if (!setup || setup.detecting || setup.creating) return;
     try {
       await finishNativeSetup(setup);
     } finally {
-      setup.busy = false;
       render(true);
     }
   };

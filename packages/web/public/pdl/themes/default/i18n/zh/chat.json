@@ -2,17 +2,21 @@
   "quickStart": {
     "showcase": {
       "threadTitle": "猫猫小队的首秀",
+      "welcome": "欢迎群聊",
       "title": "一起做出第一个 HTML 作品",
       "subtitle": "选一个任务或改写提示词。猫猫会在本会话接力，作品就绪后在右侧工作台预览。",
       "joined": "已加入本会话",
       "skip": "跳过，直接自由对话",
       "busy": "正在发起协作",
       "start": "发起协作首秀",
-      "connect": "选择并连接工作区",
+      "workspace": "保存到",
+      "connected": "工作区已连接",
+      "useWorkspace": "使用此工作区",
+      "browse": "选择其他位置",
       "prompt": "协作任务",
       "relay": "本次协作接力",
-      "preview": "右侧栏预览",
-      "handoff": "请按下列顺序接力，后一位检查上一位的结果并在会话中交接。使用下方指定的文件名，把最终作品保存为一个自包含的 HTML 文件，CSS 和 JavaScript 内联。完成后用 Markdown 链接回复工作区相对路径。",
+      "deliverable": "将作品保存为一个自包含的 HTML 文件 {0}，内联 CSS 和 JavaScript。完成后用 Markdown 链接回复工作区相对路径。",
+      "handoff": "保存并验证文件后，请在交接回复的末尾单独一行写 {0}，请这位队友打开同一文件并复核作品。复核员报告结果即可。",
       "preset": {
         "cafe": {
           "label": "猫猫咖啡馆 · 今日特调菜单",
@@ -28,14 +32,18 @@
         }
       },
       "error": {
-        "workspace": "请先选择并连接一个文件夹，作为本会话保存和预览 HTML 的工作区。",
+        "workspace": "这个位置还不能用于保存作品。使用推荐位置，或选择其他已授权的文件夹。",
+        "workspaceRead": "暂时无法读取工作区。可以重试，或选择其他位置。",
+        "connect": "未能连接该文件夹。请检查目录是否可访问，或选择其他位置。",
+        "browse": "暂时无法打开此文件夹。请在目录选择器中输入其他路径。",
         "send": "首秀消息未能发送，请重试。",
         "thread": "未能创建或打开小队会话，请重试。"
       }
     }
   },
   "works": {
-    "emptyThread": "这条对话还没有作品。",
+    "emptyThread": "这条对话还没有作品。请让成员保存为作品并发回作品卡，或分享可访问的工作区文件链接。",
+    "emptyCatalogue": "还没有已登记的作品。请让成员发回网页作品卡，或分享可访问的 Markdown、DOCX、图片等工作区文件链接。",
     "showAllThreads": "查看所有对话的作品",
     "resetFilters": "重置筛选",
     "compactThread": "本对话",
@@ -131,7 +139,7 @@
       },
       "tags": {
         "search": "搜索标签",
-        "unclassifiedCount": "未分类 ({0})",
+        "unclassifiedCount": "未加标签 ({0})",
         "manageTags": "管理标签…"
       },
       "moreActions": "对话栏更多操作",
@@ -349,8 +357,9 @@
     "contextSection": {
       "FILE": "工作区文件"
     },
+    "defaultWorkspace": "默认工作区 · {0}",
     "projectEmpty": {
-      "true": "大厅（无项目）"
+      "true": "大厅（未绑定项目）"
     },
     "projectPath": {
       "": "无项目"
@@ -360,7 +369,7 @@
       "loading": "待确认",
       "confirmation": "需确认",
       "error": "读取失败",
-      "empty": "未分配"
+      "empty": "未分配，请选择回复成员"
     },
     "routeReason": {
       "auto": "自动：{0} {1}",
@@ -645,11 +654,13 @@
       "librarySummary": "{0} 个库，{1} 个已归档",
       "searchQuality": "搜索质量",
       "hitRate": "命中率 {0}",
+      "hitRateWindow": "命中率 {0} · {1} 天",
       "replayDrift": "重放相似度",
       "label": "失效链接",
-      "value": "检索 {0} 次 · 反思 {1} 次",
-      "recallWindow": "召回 {0} 次 / {1} 天",
+      "value": "检索 {0} 次 · 反思 {1} 次 / {2} 天",
       "indexUnavailable": "记忆索引服务暂时不可用。",
+      "driftSimilarity": "{0} 条样本 · 相似度 {1}%",
+      "driftSamples": "{0} 条样本",
       "knowledgeDistribution": "知识分布"
     },
     "graph": {
@@ -1146,6 +1157,12 @@
     "voiceMode": "语音模式"
   },
   "composerPop": {
+    "memberModel": {
+      "notConfigured": "当前配置没有可用模型。请检查成员使用的配置文件及提供方的模型列表，再刷新。",
+      "loading": "正在读取模型",
+      "unreported": "模型由工具选择 · 暂未报告",
+      "unavailable": "模型目录读取失败"
+    },
     "mention": {
       "key": "全体{0}"
     },
@@ -1225,9 +1242,12 @@
     "sessionFrom": "会话来自",
     "assignTo": "交给哪只猫",
     "noMembersForTool": "还没有用这个工具的成员",
+    "noMembers": "暂无可用成员，请先组建猫猫小队或添加成员",
+    "createTeam": "去组建猫猫小队",
     "addCat": "加一只猫",
     "recentSessions": "最近会话",
     "refreshList": "刷新列表",
+    "sessionsLoading": "正在读取最近会话…",
     "sessionsError": "最近会话暂时读不到。",
     "sessionsEmpty": "没有找到最近的会话",
     "verify": "核对会话",
@@ -1241,8 +1261,7 @@
       "meta": "{0} · {1} 做的 · 第 {2} 版 · {3}{4}",
       "rendered": "渲染",
       "source": "源码",
-      "note": "图片预览（示意）",
-      "previewExample": "页面预览（示意）"
+      "note": "图片预览（示意）"
     },
     "widgetGone": "这个小组件已经读不到了",
     "widgetFailed": "小组件没读出来",
@@ -1293,6 +1312,10 @@
     },
     "edit": "修改",
     "skip": "跳过",
+    "frustrationSkip": "忽略",
+    "frustrationFeedback": "去反馈",
+    "frustrationContext": "查看上下文（{0} 条）",
+    "frustrationDetails": "查看诊断详情",
     "proposal": {
       "toNewer": "看新提议",
       "requestChange": "请成员改",
@@ -1364,7 +1387,7 @@
     "timeout": "时限（秒）",
     "audit": "变更记录",
     "hideSimilar": "隐藏同类",
-    "frustrationConfirm": "确认提交",
+    "frustrationConfirm": "记录问题",
     "falsePositive": "误报",
     "messageBundle": "消息包",
     "sources": "市场来源",
@@ -1403,7 +1426,7 @@
     "greeting": "今天想一起做点什么？",
     "reconnect": "重新连接",
     "importSession": "接上 Claude Code / Codex 里已有的会话",
-    "guide": "协作引导",
+    "guide": "多 Agent 协作演示",
     "recentWorks": "最近的作品",
     "allWorks": "全部作品",
     "recentWorksError": "最近的作品暂时没有读到。",
@@ -1423,6 +1446,8 @@
   },
   "guide": {
     "replay": "重新观看",
+    "pause": "暂停",
+    "resume": "继续播放",
     "preview": "作品预览",
     "next": "下一步",
     "demoStep": "协作演示",
@@ -1439,6 +1464,7 @@
     }
   },
   "runtime": {
+    "savedCarrierUnavailable": "上次保存的载体未通过本次探测",
     "sourceUnavailable": "原消息不可读取",
     "downloadProgress": "下载进度",
     "chooseConversation": "选择云端会话",
@@ -1571,6 +1597,17 @@
     "blocked": "请先读取当前状态"
   },
   "inboxRefresh": {
+    "openDuty": "打开值班会话",
+    "manageMembers": "管理成员",
+    "reviewMemory": "查看并决定记忆变更",
+    "relay": "传话给指定成员",
+    "go": "打开目标会话",
+    "propose_thread": "新建调查会话",
+    "investigate": "发起调查",
+    "chooseRecipient": "请先选择一位接收成员。",
+    "unconfirmed": "暂时无法核对执行结果，请刷新待办并查看原会话。",
+    "approveMemory": "批准并写入",
+    "cardUnavailable": "暂时无法核对这条记忆的原始变更，请刷新待办后再试。",
     "retained": "刷新尚未确认，保留内容仅供查看"
   },
   "holdNotice": {

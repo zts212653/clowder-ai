@@ -12,6 +12,13 @@ vi.mock('@/components/content-review/FileActions', () => ({
 }));
 
 const origin = 'http://editor-00000000000000000000000000000000.localhost:56123';
+const validPreview = {
+  rendererOrigin: origin,
+  entrypointPath: '/packages/1a2b/assets/preview/index.html',
+  bridgeVersion: '1.0.0',
+  fileName: 'sample.pdf',
+  mediaType: 'application/pdf',
+} as const;
 
 describe('WorkspacePluginFilePreview', () => {
   let container: HTMLDivElement;
@@ -28,18 +35,7 @@ describe('WorkspacePluginFilePreview', () => {
         port2 = port2;
       },
     );
-    vi.mocked(apiFetch).mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          rendererOrigin: origin,
-          entrypointPath: '/packages/1a2b/assets/preview/index.html',
-          bridgeVersion: '1.0.0',
-          fileName: 'sample.pdf',
-          mediaType: 'application/pdf',
-          bytesBase64: 'cGRm',
-        }),
-      ),
-    );
+    vi.mocked(apiFetch).mockResolvedValue(new Response(JSON.stringify({ ...validPreview, bytesBase64: 'cGRm' })));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -69,8 +65,7 @@ describe('WorkspacePluginFilePreview', () => {
     });
   }
 
-  async function open(path?: string, onBack?: () => void) {
-    await renderPreview(path, true, onBack);
+  function renderer() {
     const frame = container.querySelector('iframe');
     if (!frame?.contentWindow) throw new Error('Renderer iframe missing');
     const source = frame.contentWindow;
@@ -90,6 +85,15 @@ describe('WorkspacePluginFilePreview', () => {
       );
     };
     return { ready, handshakeNonce, postMessage };
+  }
+
+  async function open(path?: string, onBack?: () => void) {
+    await renderPreview(path, true, onBack);
+    return renderer();
+  }
+
+  function retryButton() {
+    return [...container.querySelectorAll('button')].find((button) => button.textContent === '重试预览');
   }
 
   it('delivers one snapshot only after an exact renderer and protocol match', async () => {
@@ -160,14 +164,91 @@ describe('WorkspacePluginFilePreview', () => {
     }
   });
 
-  it.each([undefined, '2.0.0'])('falls back before transfer for renderer version %s', async (version) => {
+  it.each([undefined, '2.0.0'])('classifies renderer protocol version %s before transfer', async (version) => {
     const { ready, postMessage } = await open();
     ready(version);
     expect(postMessage).not.toHaveBeenCalled();
     expect(port1.postMessage).not.toHaveBeenCalled();
     expect(container.querySelector('iframe')).toBeNull();
-    expect(container.textContent).toContain('无法加载文件预览');
+    expect(container.textContent).toContain('预览插件协议不兼容');
     expect(container.textContent).not.toContain('System application fallback');
+    expect(retryButton()).toBeDefined();
+  });
+
+  it('classifies an invalid entry and keeps the native application action', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ...validPreview, entrypointPath: '/private/secret.html' })),
+    );
+    await renderPreview('docs/deck.pptx');
+    expect(container.textContent).toContain('预览入口无效');
+    expect(container.textContent).not.toContain('/private/secret.html');
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('[data-file-appearance="preview-fallback"]')?.getAttribute('data-file-path')).toBe(
+      'docs/deck.pptx',
+    );
+  });
+
+  it('classifies a failed preview response without exposing its error code', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: 'preview_provider_selection_required' } }), { status: 409 }),
+    );
+    await renderPreview('docs/deck.pptx');
+    expect(container.textContent).toContain('预览服务响应无效');
+    expect(container.textContent).not.toContain('preview_provider_selection_required');
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it('classifies an unreadable XLSX descriptor as an invalid response', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(
+      new Response(null, { headers: { 'x-clowder-workspace-preview': 'not-json' } }),
+    );
+    await renderPreview('docs/report.xlsx');
+    expect(container.textContent).toContain('预览服务响应无效');
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it('retries an invalid snapshot to recovery', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ...validPreview, bytesBase64: undefined })),
+    );
+    await renderPreview('docs/deck.pptx');
+    expect(container.textContent).toContain('预览快照无效');
+    expect(container.textContent).not.toContain('bytesBase64');
+
+    await act(async () => retryButton()?.click());
+    await vi.waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    const { ready, postMessage } = renderer();
+    ready('1.0.0');
+    const connectCalls = postMessage.mock.calls.filter(
+      ([message]) => (message as { kind?: string }).kind === 'cat-cafe-content-preview-connect',
+    );
+    expect(connectCalls).toHaveLength(1);
+    expect(port1.postMessage).toHaveBeenCalledOnce();
+    expect(port1.postMessage.mock.calls[0]?.[0]).toMatchObject({ kind: 'cat-cafe-content-preview-snapshot' });
+    expect(container.textContent).not.toContain('预览快照无效');
+  });
+
+  it('classifies a renderer handshake timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      await open('docs/deck.pptx');
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(container.textContent).toContain('等待预览连接超时');
+      expect(container.textContent).not.toContain('正在打开预览');
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(retryButton()).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the generic failure and hides a rejected request error', async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('private transport detail'));
+    await renderPreview('docs/deck.pptx');
+    expect(container.textContent).toContain('无法加载文件预览');
+    expect(container.textContent).not.toContain('private transport detail');
+    expect(retryButton()).toBeDefined();
   });
 
   it.each([
@@ -221,7 +302,7 @@ describe('WorkspacePluginFilePreview', () => {
     await act(async () => body.resolve({ ...preview, fileName, bytesBase64: 'AAEC' }));
     expect(port1.postMessage).toHaveBeenCalledTimes(outcome === 'deliver' ? 1 : 0);
     if (outcome === 'deliver') expect(container.textContent).not.toContain('正在打开预览');
-    if (outcome === 'mismatch') expect(container.textContent).toContain('无法加载文件预览');
+    if (outcome === 'mismatch') expect(container.textContent).toContain('预览快照无效');
   });
 
   it('shows the preview limit and points to the default application', async () => {

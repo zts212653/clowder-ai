@@ -17,7 +17,24 @@ function fixture(t, script) {
   fs.mkdirSync(path.dirname(entry), { recursive: true });
   fs.mkdirSync(bin);
   fs.copyFileSync(path.join(__dirname, 'scripts', script), entry);
-  fs.writeFileSync(path.join(root, 'package.json'), '{}\n');
+  if (script === 'build-desktop.ps1') {
+    for (const helper of [
+      'release-version-policy.mjs',
+      'build-middleware-gate.ps1',
+      'runtime-middleware-guard.mjs',
+      'offline-cache.ps1',
+    ])
+      fs.copyFileSync(path.join(__dirname, 'scripts', helper), path.join(root, 'desktop', 'scripts', helper));
+    fs.copyFileSync(
+      path.join(__dirname, 'runtime-middleware.json'),
+      path.join(root, 'desktop', 'runtime-middleware.json'),
+    );
+    fs.writeFileSync(
+      path.join(root, 'desktop', 'package.json'),
+      JSON.stringify({ version: '0.14.0', devDependencies: { electron: '35.7.5' } }),
+    );
+  }
+  fs.writeFileSync(path.join(root, 'package.json'), '{"packageManager":"pnpm@9.15.4"}\n');
   fs.writeFileSync(path.join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
   for (const args of [
     ['init', '--quiet'],
@@ -34,11 +51,14 @@ function fixture(t, script) {
   );
   fs.writeFileSync(
     path.join(bin, 'pnpm.cmd'),
-    '@echo off\r\necho %* | findstr /C:"run build" >nul\r\nif not errorlevel 1 (\r\n >"%F330_BUILD_FLAG_RECEIPT%" echo %CAT_CAFE_DESKTOP_WEB_BUILD%\r\n exit /b 42\r\n)\r\nexit /b 0\r\n',
+    '@echo off\r\necho %* | findstr /C:"--version" >nul\r\nif not errorlevel 1 (\r\n echo 9.15.4\r\n exit /b 0\r\n)\r\necho %* | findstr /C:"run build" >nul\r\nif not errorlevel 1 (\r\n >"%F330_BUILD_FLAG_RECEIPT%" echo %CAT_CAFE_DESKTOP_WEB_BUILD%\r\n exit /b 42\r\n)\r\nexit /b 0\r\n',
   );
+  const localAppData = path.join(base, 'localappdata');
+  fs.mkdirSync(localAppData);
   const env = {
     ...process.env,
     PATH: bin + path.delimiter + process.env.PATH,
+    LOCALAPPDATA: localAppData,
     F330_BUILD_FLAG_RECEIPT: receipt,
     CAT_CAFE_DESKTOP_WEB_BUILD: '0',
   };

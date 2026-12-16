@@ -12,6 +12,25 @@ export interface StaticSurfaceServer {
   close(): Promise<void>;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1']);
+
+/**
+ * The frontend base URL is resolved to one loopback spelling (`localhost` by
+ * default), but a browser may open the same web app via `127.0.0.1` or `[::1]`
+ * — or `FRONTEND_URL` may name a different alias than the page. Browsers compare
+ * `frame-ancestors` against the real ancestor origin, so a single spelling
+ * silently blocks the renderer iframe (P41: the preview handshake then times out
+ * and the workbench falls back to the default application). List every loopback
+ * alias of the configured frontend port; never widen a non-loopback origin.
+ */
+export function editorFrameAncestorOrigins(parent: URL): string[] {
+  // CSP frame-ancestors rejects IPv6 literal sources, so only the two textual
+  // loopback spellings a browser can compare are listed. Both resolve to either
+  // loopback family, so the transport family does not matter here.
+  const hosts = LOOPBACK_HOSTNAMES.has(parent.hostname) ? ['localhost', '127.0.0.1'] : [parent.hostname];
+  return hosts.map((hostname) => `${parent.protocol}//${hostname}${parent.port ? `:${parent.port}` : ''}`);
+}
+
 const MIME_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -53,6 +72,7 @@ export async function startStaticSurfaceServer(options: {
   const files = await snapshotPluginSurfaceAssets(options.package, options.contributions);
   const hostname = `${parent ? 'editor' : 'companion'}-${randomUUID().replaceAll('-', '')}.localhost`;
   const pathPrefix = `/packages/${randomUUID()}/assets/`;
+  const frameAncestorOrigins = parent ? editorFrameAncestorOrigins(parent) : [];
   const policy = [
     "default-src 'none'",
     "script-src 'self'",
@@ -66,7 +86,7 @@ export async function startStaticSurfaceServer(options: {
     "base-uri 'none'",
     "form-action 'none'",
     ...(parent ? [] : ["media-src 'self' blob:"]),
-    `frame-ancestors ${parent?.origin ?? "'none'"}`,
+    `frame-ancestors ${frameAncestorOrigins.length > 0 ? frameAncestorOrigins.join(' ') : "'none'"}`,
   ].join('; ');
   let origin = '';
   const serve: RequestListener = (req, res) => {

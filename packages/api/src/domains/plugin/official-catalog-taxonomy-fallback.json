@@ -51,6 +51,13 @@
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "接入 Claude Code 命令行与原生会话"
     },
+    "official.agent-codeagent": {
+      "category": "agent",
+      "setupLevel": "requires-cli",
+      "capabilityTags": ["agent-tools"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "接入 CodeAgent 服务与命令行会话"
+    },
     "official.agent-codex": {
       "category": "agent",
       "setupLevel": "requires-cli",
@@ -163,6 +170,13 @@
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "整理截图与诊断信息并生成脱敏反馈"
     },
+    "official.feedback-intern": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": ["panel"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "整理脱敏报告并打开 CodeHub 建议单"
+    },
     "official.feishu-meeting-intake": {
       "category": "workspace",
       "setupLevel": "requires-config",
@@ -184,12 +198,26 @@
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "保存并检索会话、证据和个人记忆"
     },
+    "official.paas-easter-egg": {
+      "category": "core",
+      "setupLevel": "zero-config",
+      "capabilityTags": ["panel", "agent-tools"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "与团队联签并下载离线 HTML 凭证"
+    },
     "official.quick-phrases": {
       "category": "core",
       "setupLevel": "zero-config",
       "capabilityTags": ["panel"],
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "在聊天输入框保存并复用常用用语"
+    },
+    "official.rsi-lab-portal": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": ["panel", "agent-tools"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "访问 RSI Lab 与站点的 MCP 工具"
     },
     "official.storage-governance": {
       "category": "core",

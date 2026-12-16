@@ -14,10 +14,11 @@
 import type { CapabilityReadScope, CapabilitySnapshotResponse } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { readCapabilitiesConfigState } from '../config/capabilities/capability-orchestrator.js';
+import { resolveDeclaredCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
+import { resolvePersistentStateRoot } from '../utils/state-root.js';
 import { readCapabilitySnapshot } from '../domains/capabilities/capability-read-service.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
-import { findMonorepoRoot } from '../utils/monorepo-root.js';
-import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
+import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import {
   type AgentKeyAuthRegistry,
   type CallbackAuthRegistry,
@@ -49,7 +50,7 @@ type AuthenticatedRequest = FastifyRequest & { callbackPrincipal?: { catId?: str
 function resolveScope(request: AuthenticatedRequest, reply: FastifyReply): CapabilityReadScope | undefined {
   const catId = request.callbackPrincipal?.catId;
   if (catId) return { kind: 'member', catId };
-  if (isDirectLoopbackRequest(request)) {
+  if (isTrustedLocalConsoleRequest(request)) {
     const named = (request.query as { catId?: string }).catId;
     return named ? { kind: 'member', catId: named } : { kind: 'console' };
   }
@@ -66,8 +67,25 @@ export const capabilitySnapshotRoutes: FastifyPluginAsync<CapabilitySnapshotRout
       ...(options.agentKeyRegistry ? { agentKeyRegistry: options.agentKeyRegistry } : {}),
     });
   }
-  const mainRoot = options.mainRoot ?? (await redirectRuntimeProjectPath(findMonorepoRoot()));
-  if (!mainRoot) throw new Error('Unable to resolve persistent global capabilities root');
+  let declaredRoot: string | undefined;
+  try {
+    declaredRoot = resolveDeclaredCapabilityRoot();
+  } catch {
+    // An invalid explicit root must not abort route registration; request-time reads fail closed.
+  }
+  // A packaged desktop passes CAT_CAFE_CONFIG_ROOT for its writable project directory. That
+  // directory sits under the runtime root, so redirectRuntimeProjectPath() cannot map it to an
+  // existing external path on a clean install and returns null. The declared root is the
+  // persistent authority; a read-only snapshot must never take the whole API down.
+  const mainRoot =
+    options.mainRoot ?? declaredRoot ?? (await resolvePersistentStateRoot());
+  if (!mainRoot) {
+    app.log.warn(
+      { event: 'capability_snapshot_root_unresolved' },
+      '[api] capability snapshot root unresolved; snapshot disabled without failing startup',
+    );
+    return;
+  }
 
   app.get(
     '/api/capabilities/snapshot',

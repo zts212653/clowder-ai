@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
 const {
   resolveCliCommand,
   resolveCliCommandOrBare,
+  formatCliVersionIncompatibleError,
   formatCliNotFoundError,
+  getCliResolutionDiagnostics,
   invalidateCliCommand,
+  parseWindowsRegistryPathQuery,
+  readWindowsRegistryPath,
   selectWindowsPathEntry,
 } = await import('../dist/utils/cli-resolve.js');
 
@@ -21,7 +25,7 @@ test('formatCliNotFoundError returns install hint for known CLI', () => {
 });
 
 test('formatCliNotFoundError returns native installer hint for agy', () => {
-  const msg = formatCliNotFoundError('agy');
+  const msg = formatCliNotFoundError('agy', 'linux');
   assert.match(msg, /agy CLI 未找到/);
   assert.match(msg, /https:\/\/antigravity\.google\/cli\/install\.sh/);
 });
@@ -102,7 +106,7 @@ test(
       invalidateCliCommand(cmdName);
 
       const result = resolveCliCommand(cmdName);
-      assert.equal(result, exePath, 'Windows resolver must prefer the native .exe over extensionless PATH hits');
+      assert.equal(result?.toLowerCase(), exePath.toLowerCase(), 'Windows resolver must prefer the native .exe over extensionless PATH hits');
     } finally {
       invalidateCliCommand(cmdName);
       if (originalPath === undefined) delete process.env.PATH;
@@ -193,7 +197,7 @@ test(
       process.env.APPDATA = join(tempRoot, 'roaming');
       process.env.LOCALAPPDATA = join(tempRoot, 'local');
       invalidateCliCommand('agy');
-      const result = resolveCliCommand('agy');
+      const result = resolveCliCommand('agy', { skipPathProbe: true });
       assert.equal(result, fakeAgy, 'should find official Windows AGY native binary path');
     } finally {
       invalidateCliCommand('agy');
@@ -201,6 +205,128 @@ test(
       else process.env.APPDATA = originalAppData;
       if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA;
       else process.env.LOCALAPPDATA = originalLocalAppData;
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'resolveCliCommand finds codeagent in ProgramFiles/CodeAgentCLI when it is not on PATH',
+  { skip: process.platform !== 'win32' && 'Windows-only (CodeAgentCLI ProgramFiles fallback)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-codeagent-pf-'));
+    const installDir = join(tempRoot, 'Program Files', 'CodeAgentCLI');
+    mkdirSync(installDir, { recursive: true });
+    const fakeBat = join(installDir, 'codeagent.bat');
+    writeFileSync(fakeBat, '@echo off\r\n', 'utf8');
+    const originalProgramFiles = process.env.ProgramFiles;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    try {
+      process.env.ProgramFiles = join(tempRoot, 'Program Files');
+      process.env.APPDATA = join(tempRoot, 'roaming');
+      process.env.LOCALAPPDATA = join(tempRoot, 'local');
+      invalidateCliCommand('codeagent');
+      const result = resolveCliCommand('codeagent', { skipPathProbe: true });
+      assert.equal(result, fakeBat, 'should find codeagent.bat in ProgramFiles/CodeAgentCLI');
+    } finally {
+      invalidateCliCommand('codeagent');
+      for (const [key, value] of [
+        ['ProgramFiles', originalProgramFiles],
+        ['APPDATA', originalAppData],
+        ['LOCALAPPDATA', originalLocalAppData],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'resolveCliCommand finds per-user codeagent in LOCALAPPDATA/Programs/CodeAgentCLI',
+  { skip: process.platform !== 'win32' && 'Windows-only (CodeAgentCLI per-user fallback)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-codeagent-local-'));
+    const installDir = join(tempRoot, 'local', 'Programs', 'CodeAgentCLI');
+    mkdirSync(installDir, { recursive: true });
+    const fakeBat = join(installDir, 'codeagent.bat');
+    writeFileSync(fakeBat, '@echo off\r\n', 'utf8');
+    const originalProgramFiles = process.env.ProgramFiles;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    try {
+      process.env.ProgramFiles = join(tempRoot, 'Program Files');
+      process.env.APPDATA = join(tempRoot, 'roaming');
+      process.env.LOCALAPPDATA = join(tempRoot, 'local');
+      invalidateCliCommand('codeagent');
+      const result = resolveCliCommand('codeagent', { skipPathProbe: true });
+      assert.equal(result, fakeBat, 'should find codeagent.bat in LOCALAPPDATA/Programs/CodeAgentCLI');
+    } finally {
+      invalidateCliCommand('codeagent');
+      for (const [key, value] of [
+        ['ProgramFiles', originalProgramFiles],
+        ['APPDATA', originalAppData],
+        ['LOCALAPPDATA', originalLocalAppData],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'resolveCliCommand records attempted fallback paths and warns once when codeagent is missing',
+  { skip: process.platform !== 'win32' && 'Windows-only (CodeAgentCLI diagnostics)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-codeagent-diag-'));
+    const originalProgramFiles = process.env.ProgramFiles;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    const originalWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      process.env.ProgramFiles = join(tempRoot, 'Program Files');
+      process.env.APPDATA = join(tempRoot, 'roaming');
+      process.env.LOCALAPPDATA = join(tempRoot, 'local');
+      invalidateCliCommand('codeagent');
+      assert.equal(resolveCliCommand('codeagent', { skipPathProbe: true }), null);
+      const diagnostics = getCliResolutionDiagnostics('codeagent');
+      assert.equal(diagnostics.found, null);
+      assert.ok(
+        diagnostics.attempted.includes(join(tempRoot, 'Program Files', 'CodeAgentCLI', 'codeagent.cmd')),
+        'attempted list should contain ProgramFiles CodeAgentCLI .cmd candidate',
+      );
+      assert.ok(
+        diagnostics.attempted.includes(join(tempRoot, 'local', 'Programs', 'CodeAgentCLI', 'codeagent.bat')),
+        'attempted list should contain per-user CodeAgentCLI .bat candidate',
+      );
+      assert.equal(warnings.length, 1, 'missing command logs one structured warning');
+      assert.match(warnings[0], /cli_resolution_failed/);
+      assert.match(warnings[0], /codeagent\.bat/);
+      // Missing == not-found copy mentions installed-but-not-on-PATH / metadata cases.
+      assert.match(formatCliNotFoundError('codeagent'), /未在 PATH 或 CodeAgentCLI 安装目录/);
+      assert.match(formatCliNotFoundError('codeagent'), /已安装但不在 PATH/);
+      assert.match(formatCliVersionIncompatibleError('codeagent', 'schema v1'), /已安装，但版本或元数据不兼容/);
+      // A second failure in the same process is not spammed.
+      invalidateCliCommand('codeagent');
+      assert.equal(resolveCliCommand('codeagent', { skipPathProbe: true }), null);
+      assert.equal(warnings.length, 1);
+    } finally {
+      console.warn = originalWarn;
+      invalidateCliCommand('codeagent');
+      for (const [key, value] of [
+        ['ProgramFiles', originalProgramFiles],
+        ['APPDATA', originalAppData],
+        ['LOCALAPPDATA', originalLocalAppData],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
       rmSync(tempRoot, { recursive: true, force: true });
     }
   },
@@ -527,3 +653,119 @@ test(
     }
   },
 );
+
+test(
+  'Windows PATH skips extensionless bare files and prefers .exe > .cmd > .bat within a directory',
+  { skip: process.platform !== 'win32' && 'Windows-only (where.exe precedence)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-win-precedence-'));
+    const binDir = join(tempRoot, 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const cmdName = `fake-win-precedence-${process.pid}-${Date.now()}`;
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = binDir;
+      writeFileSync(join(binDir, cmdName), 'bare', 'utf8');
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), null, 'extensionless bare file alone is not runnable');
+      writeFileSync(join(binDir, `${cmdName}.bat`), '@echo off\r\n');
+      writeFileSync(join(binDir, `${cmdName}.cmd`), '@echo off\r\n');
+      writeFileSync(join(binDir, `${cmdName}.exe`), 'MZ');
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.exe`));
+      rmSync(join(binDir, `${cmdName}.exe`));
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.cmd`));
+      rmSync(join(binDir, `${cmdName}.cmd`));
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.bat`));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand(cmdName);
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'Windows PATH directory order wins over a later directory with a higher-priority extension',
+  { skip: process.platform !== 'win32' && 'Windows-only (PATH directory order)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-win-dir-order-'));
+    const firstDir = join(tempRoot, 'first');
+    const secondDir = join(tempRoot, 'second');
+    mkdirSync(firstDir, { recursive: true });
+    mkdirSync(secondDir, { recursive: true });
+    const cmdName = `fake-win-dir-order-${process.pid}-${Date.now()}`;
+    writeFileSync(join(firstDir, `${cmdName}.bat`), '@echo off\r\n');
+    writeFileSync(join(secondDir, `${cmdName}.exe`), 'MZ');
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = `${firstDir}${delimiter}${secondDir}`;
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(firstDir, `${cmdName}.bat`));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand(cmdName);
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'Windows registry PATH fallback resolves codeagent only after the process PATH misses',
+  { skip: process.platform !== 'win32' && 'Windows-only (registry PATH fallback)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-registry-'));
+    const emptyPath = join(tempRoot, 'empty-path');
+    const registryDir = join(tempRoot, 'registry-bin');
+    mkdirSync(emptyPath, { recursive: true });
+    mkdirSync(registryDir, { recursive: true });
+    writeFileSync(join(registryDir, 'codeagent.bat'), '@echo off\r\n');
+    const otherDir = join(tempRoot, 'other-registry');
+    mkdirSync(otherDir, { recursive: true });
+    writeFileSync(join(otherDir, 'unrelated-tool.bat'), '@echo off\r\n');
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = emptyPath;
+      invalidateCliCommand('codeagent');
+      assert.equal(
+        resolveCliCommand('codeagent', { readRegistryPath: () => [registryDir] }),
+        join(registryDir, 'codeagent.bat'),
+      );
+      // The registry fallback is command-specific; unrelated tools are never widened.
+      const other = `unrelated-tool-${process.pid}-${Date.now()}`;
+      writeFileSync(join(otherDir, `${other}.bat`), '@echo off\r\n');
+      invalidateCliCommand(other);
+      assert.equal(resolveCliCommand(other, { readRegistryPath: () => [otherDir] }), null);
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand('codeagent');
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test('registry PATH parsing expands only supplied env values and preserves user-before-machine order', () => {
+  const parsed = parseWindowsRegistryPathQuery(
+    'HKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\bin;"C:\\Tools";%MISSING%\r\n',
+  );
+  assert.equal(parsed, '%USERPROFILE%\\bin;"C:\\Tools";%MISSING%');
+  const env = { USERPROFILE: 'C:\\Users\\me', CODEAGENT_DISABLE_REGISTRY_PATH: '', CAT_CAFE_DISABLE_REGISTRY_PATH: '' };
+  const future = Date.now() + 120_000;
+  const dirs = readWindowsRegistryPath(env, {
+    now: future,
+    readValue: (key) =>
+      key.startsWith('HKCU')
+        ? '%USERPROFILE%\\bin;"C:\\Tools"'
+        : 'C:\\Windows\\System32;C:\\Tools',
+  });
+  assert.deepEqual(dirs, ['C:\\Users\\me\\bin', 'C:\\Tools', 'C:\\Windows\\System32']);
+  assert.deepEqual(
+    readWindowsRegistryPath({ ...env, CODEAGENT_DISABLE_REGISTRY_PATH: '1' }, { now: future + 1, readValue: () => 'C:\\x' }),
+    [],
+  );
+});

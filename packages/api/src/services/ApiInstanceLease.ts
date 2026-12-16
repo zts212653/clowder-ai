@@ -67,6 +67,62 @@ export interface AcquireLeaseResult {
   holder?: ApiInstanceLeaseHolder;
 }
 
+/** Public, token-free summary of the process that currently owns the lease. */
+export interface ApiInstanceLeaseHolderSummary {
+  instanceId: string;
+  pid: number;
+  hostname: string;
+  apiPort: number;
+  startedAt: number;
+  startedAtIso?: string;
+  acquiredAt?: number;
+}
+
+/**
+ * Structured refusal for a second API instance on the same Redis namespace.
+ * Desktop diagnostics can key on the stable code and show the holder PID/start
+ * time instead of misreporting every startup error as a port conflict.
+ */
+export class ApiInstanceLeaseError extends Error {
+  readonly code = 'API_INSTANCE_LEASE_HELD' as const;
+  readonly holder?: ApiInstanceLeaseHolderSummary;
+  readonly pid?: number;
+  readonly startedAt?: number;
+
+  constructor(holder?: ApiInstanceLeaseHolder) {
+    const startedAtIso = holder ? formatLeaseTimestamp(holder.startedAt) : undefined;
+    const summary = holder
+      ? `holder=${holder.instanceId} pid=${holder.pid} host=${holder.hostname} port=${holder.apiPort} startedAt=${startedAtIso ?? 'unknown'}`
+      : 'holder=unknown';
+    super(
+      `[api] API_INSTANCE_LEASE_HELD: Redis namespace already has a live API instance; refusing to start. ${summary}`,
+    );
+    this.name = 'ApiInstanceLeaseError';
+    if (holder) {
+      this.holder = {
+        instanceId: holder.instanceId,
+        pid: holder.pid,
+        hostname: holder.hostname,
+        apiPort: holder.apiPort,
+        startedAt: holder.startedAt,
+        ...(startedAtIso ? { startedAtIso } : {}),
+        acquiredAt: holder.acquiredAt,
+      };
+      this.pid = holder.pid;
+      this.startedAt = holder.startedAt;
+    }
+  }
+}
+
+function formatLeaseTimestamp(value: number): string | undefined {
+  if (!Number.isFinite(value)) return undefined;
+  try {
+    return new Date(value).toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
 function defaultIsPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);

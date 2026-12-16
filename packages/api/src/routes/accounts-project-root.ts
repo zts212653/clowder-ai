@@ -2,11 +2,18 @@ import { realpath, stat } from 'node:fs/promises';
 import { relative, resolve, win32 } from 'node:path';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
-import { redirectRuntimeProjectPath, resolvePersistentProjectPathDetailed } from '../utils/persistent-project-path.js';
+import { resolvePersistentProjectPathDetailed } from '../utils/persistent-project-path.js';
+import { resolvePersistentStateRootFor } from '../utils/state-root.js';
 
 const MONOREPO_ROOT = findMonorepoRoot();
 export async function resolveAccountProjectRoot(projectPath?: string): Promise<string | null> {
-  if (!projectPath) return redirectRuntimeProjectPath(resolveActiveProjectRoot());
+  if (!projectPath) {
+    // Prefer the active project (for example CAT_TEMPLATE_PATH's directory) when it maps
+    // or is already persistent. On a clean desktop install the active project sits in
+    // the runtime root, where the declared state root is the persistent authority; it
+    // never resolves to null, so account routes cannot 401/400 on a fresh install.
+    return resolvePersistentStateRootFor(resolveActiveProjectRoot());
+  }
   const persistent = await resolvePersistentProjectPathDetailed(projectPath);
   if (persistent.ok) return persistent.path;
   if (['runtime_root_invalid', 'runtime_workspace_missing', 'runtime_target_unmappable'].includes(persistent.reason)) {

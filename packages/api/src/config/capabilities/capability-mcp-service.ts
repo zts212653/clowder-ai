@@ -72,6 +72,48 @@ export interface McpServiceOpts {
   catCafeRepoRoot?: string;
   /** User/actor id recorded in the audit log. */
   userId?: string;
+  /**
+   * How long an owning-project mutation waits for the cross-project MCP cascade before
+   * reporting success. The cascade continues in the background; a slow registry of many
+   * projects must never stretch a plugin activation past its lifecycle budget.
+   */
+  cascadeWaitMs?: number;
+}
+
+/** Plugin activation must converge fast; a slow cross-project cascade is not activation work. */
+const DEFAULT_PROJECT_CASCADE_WAIT_MS = 2_000;
+
+/**
+ * Await the cross-project MCP cascade briefly. The projection continues in the background on
+ * timeout, so consumers converge without holding plugin lifecycle on an unrelated project fan-out.
+ */
+async function awaitProjectCascade(
+  io: McpConfigIO,
+  waitMs = DEFAULT_PROJECT_CASCADE_WAIT_MS,
+): Promise<void> {
+  if (!io.syncProjects) return;
+  const cascade = io.syncProjects().catch((error: unknown) => {
+    console.warn('[mcp] cross-project capability cascade failed', error instanceof Error ? error.message : error);
+  });
+  if (waitMs <= 0) {
+    await cascade;
+    return;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), waitMs);
+    timer.unref?.();
+  });
+  try {
+    const settled = await Promise.race([cascade.then(() => true), timedOut]);
+    if (!settled) {
+      console.warn(
+        `[mcp] cross-project capability cascade is still running after ${waitMs}ms; continuing in background`,
+      );
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export interface McpRemoveOpts extends McpServiceOpts {
@@ -145,12 +187,12 @@ export async function installMcpCapability(
 
     try {
       await io.writeAndRegenCli(config);
-      await io.syncProjects?.();
+      await awaitProjectCascade(io, opts?.cascadeWaitMs);
     } catch (err) {
       // Rollback to pre-mutation state on write/CLI failure
       try {
         await io.writeAndRegenCli(snapshot);
-        await io.syncProjects?.();
+        await awaitProjectCascade(io, opts?.cascadeWaitMs);
       } catch {
         /* best-effort rollback */
       }
@@ -226,11 +268,11 @@ export async function removeMcpCapability(
       }
 
       await io.writeAndRegenCli(nextConfig);
-      await io.syncProjects?.();
+      await awaitProjectCascade(io, opts?.cascadeWaitMs);
     } catch (err) {
       try {
         await io.writeAndRegenCli(snapshot);
-        await io.syncProjects?.();
+        await awaitProjectCascade(io, opts?.cascadeWaitMs);
       } catch {
         /* best-effort rollback */
       }

@@ -35,6 +35,7 @@ export function registerProfileProposalPluginCapture(
   provider: Provider,
   registry: Pick<InvocationRegistry, 'verify' | 'isLatest'>,
   notify: (owner: string, proposal: { proposalId: string }) => void,
+  waitForMemory?: () => Promise<void>,
 ) {
   app.post('/api/callbacks/propose-profile-update', async (request, reply) => {
     const caller = requireCallbackAuth(request, reply);
@@ -54,6 +55,7 @@ export function registerProfileProposalPluginCapture(
         );
     }
     const { userId, threadId, catId, invocationId, callbackToken, ownerAuthProvenance } = caller;
+    await waitForMemory?.();
     if (!(await registry.isLatest(invocationId))) return { status: 'stale_ignored' };
     const outcome = await provider.attempt(command.data, {
       userId,

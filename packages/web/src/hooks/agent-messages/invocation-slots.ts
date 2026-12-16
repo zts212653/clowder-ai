@@ -33,6 +33,9 @@ export function clearTerminalInvocationIdentity(
   if (turnInvocationId && direct.turnInvocationId && direct.turnInvocationId !== turnInvocationId) return;
   const patch: Partial<CatInvocationInfo> = {
     invocationId: undefined,
+    // A finished/stopped turn no longer owns a live run; keeping it would leave chat.activeRuns
+    // non-empty and keep the 1s RUN_TICK redraw alive after the visible runner is gone.
+    activeRun: undefined,
     ...(turnInvocationId ? { turnInvocationId: undefined } : {}),
   };
   if (isOpen) store.setCatInvocation(catId, patch);

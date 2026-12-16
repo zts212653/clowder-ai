@@ -78,6 +78,9 @@ function isAbsoluteLocalWorkspacePathHref(href: string | undefined): href is str
   const { pathname, isWindowsUnc } = parseMarkdownHrefPathname(href);
   if (isWindowsUnc) return true;
   if (pathname.startsWith('//')) return false;
+  // Same-origin API routes (e.g. plugin-generated HTML/credential links) are normal
+  // navigation targets and must never enter the workspace file resolver.
+  if (pathname === '/api' || pathname.startsWith('/api/')) return false;
   return pathname.startsWith('/') || WINDOWS_ABSOLUTE_PATH_RE.test(pathname);
 }
 
@@ -185,6 +188,7 @@ export function resolveChatWorkspaceDocumentHref(
   if (!href || !projectRoot || projectRoot === 'default' || projectRoot === 'lobby') return null;
 
   const { pathname: withoutFragment } = parseMarkdownHrefPathname(href);
+  if (withoutFragment === '/api' || withoutFragment.startsWith('/api/')) return null;
   const match = withoutFragment.match(MARKDOWN_FILE_HREF_RE);
   if (!match) return null;
 

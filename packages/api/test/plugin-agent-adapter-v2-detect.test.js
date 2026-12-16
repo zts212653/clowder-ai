@@ -282,7 +282,13 @@ test('V2 detection exposes admitted readiness and refuses unavailable or unregis
 
   state = { status: 'unavailable' };
   assert.equal((await post({ adapterRef })).statusCode, 503);
-  assert.deepEqual((await post({})).json().partialFailures, [{ id: adapterRef }]);
+  const unavailableAggregate = (await post({})).json();
+  assert.equal(unavailableAggregate.partialFailures, undefined, 'unavailable is a candidate state, not a probe failure');
+  assert.equal(
+    unavailableAggregate.candidates.find(({ id }) => id === adapterRef)?.installed,
+    false,
+    'the unavailable adapter is still projected truthfully',
+  );
   unregister();
   assert.equal((await post({ adapterRef })).statusCode, 503);
   instance.activationState = 'disabled';

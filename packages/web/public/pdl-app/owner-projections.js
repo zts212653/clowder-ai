@@ -1311,25 +1311,21 @@
             today: read.stats?.todayCount,
             unread: read.stats?.unreadCount,
             week: read.stats?.weekCount,
-            items: read.articles.map((a) => {
-              const source =
-                String(read.sources.find((s) => s.id === a.source)?.name ?? '').trim() || String(a.source ?? '').trim();
-              return {
-                ...a,
-                id: a.id,
-                checked: !!ui.sigSel[a.id],
-                selected: !!ui.sigSel[a.id],
-                sourceName: source,
-                starred: a.status === 'starred',
-                sum: a.summary,
-                st: a.status,
-                study: a.studyCount,
-                source,
-                time: a.publishedAt,
-                year: new Date(a.publishedAt).getFullYear(),
-                state: a.status,
-              };
-            }),
+            items: read.articles.map((a) => ({
+              ...a,
+              id: a.id,
+              checked: !!ui.sigSel[a.id],
+              selected: !!ui.sigSel[a.id],
+              sourceName: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
+              starred: a.status === 'starred',
+              sum: a.summary,
+              st: a.status,
+              study: a.studyCount,
+              source: read.sources.find((s) => s.id === a.source)?.name ?? a.source,
+              time: a.publishedAt,
+              year: new Date(a.publishedAt).getFullYear(),
+              state: a.status,
+            })),
           },
         },
       };
@@ -2451,17 +2447,19 @@
       const stats = index.data?.healthy ? parseIndexStatus(index.data) : null,
         report = healthReport.data,
         health = maintenanceCounts(report),
+        activeCollections = collections.filter((c) => c.status !== 'archived'),
+        total = activeCollections.reduce((n, c) => n + (c.docCount ?? 0), 0),
         hasHealthCounts = !!(maintenance.data?.checks?.length || report || maintenance.data?.health),
         searchQuality = report?.searchQuality,
         contentSearches = searchQuality
           ? searchQuality.observedSearches - searchQuality.identifierProbeZeroHitCount
           : 0,
-        drift = report?.replayDrift,
         recallStats = toolUsage.data?.recallEventStats,
-        total = collections.filter((c) => c.status !== 'archived').reduce((n, c) => n + (c.docCount ?? 0), 0),
         unavailable = '—';
+      const drift = report?.replayDrift;
       const percent = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
-      const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : unavailable);
+      const getMetric = (value) => (Number.isFinite(value) ? value : '—');
+      const countText = (value) => (Number.isFinite(value) ? value.toLocaleString() : '—');
       result.status = {
         healthReport: report,
         healthUnavailable,
@@ -2476,6 +2474,7 @@
           stale: countText(hasHealthCounts ? health.stale : undefined),
           unverified: countText(hasHealthCounts ? health.unverified : undefined),
         },
+        totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         readyRate: contentSearches > 0,
         readyUsage: recallStats != null,
         toolUsage: toolUsage.data,
@@ -2519,20 +2518,23 @@
         totalDocs: index.data?.docs_count ?? report?.totalDocs ?? 0,
         maintenance: health,
         environment: projectData('settings') ? projectData('settings').env : null,
-        distribution: collections
-          .filter((c) => c.status !== 'archived')
-          .map((c) => ({ type: c.kind, pct: total ? ((c.docCount ?? 0) / total) * 100 : 0 })),
-        staleAnchors: health.staleAnchors,
+        distribution: activeCollections.map((c) => ({
+          type: c.name && !activeCollections.some((other) => other !== c && other.name === c.name) ? c.name : c.id,
+          pct: total ? Math.round(((c.docCount ?? 0) / total) * 100) : 0,
+        })),
+        staleAnchors: getMetric(report?.staleAnchors?.count),
         collectionCount: collections.length,
         archivedCount: collections.filter((c) => c.status === 'archived').length,
         hitRate:
-          contentSearches > 0 ? percent((contentSearches - searchQuality.zeroHitCount) / contentSearches) : unavailable,
-        // recall.tool_usage counts recall events over a rolling 24 hours.
+          contentSearches > 0
+            ? percent((contentSearches - searchQuality.zeroHitCount) / contentSearches)
+            : unavailable,
         windowDays: recallStats ? 1 : null,
-        recallCount: recallStats?.total.toLocaleString() ?? unavailable,
-        replayDrift: drift?.available && drift.avgSimilarity != null ? percent(drift.avgSimilarity) : unavailable,
+        replayDrift:
+          drift?.available && drift.avgSimilarity != null ? percent(drift.avgSimilarity) : unavailable,
         searches: searchQuality?.totalSearches.toLocaleString() ?? unavailable,
         reflections: unavailable,
+        recallCount: recallStats?.total.toLocaleString() ?? unavailable,
         flags: flags.data
           ? [
               {

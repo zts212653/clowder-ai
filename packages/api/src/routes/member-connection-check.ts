@@ -11,9 +11,14 @@ import {
 } from '../config/capabilities/invocation-plugin-mcp-view.js';
 import { RedisDshMemberConnectionCheckStore } from '../domains/cats/services/stores/redis/RedisDshMemberConnectionCheckStore.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
+import {
+  type DshConnectionGenerationDetail,
+  hasDshConnectionGenerationReader,
+  resolveDshConnectionGeneration,
+} from './dsh-connection-generation.js';
 
 interface DshConnectionTarget {
   configurationRevision: string;
@@ -31,7 +36,7 @@ export function dshConnectionFailureReason(error: unknown) {
   if (/Invalid schema for function|is not a \\?"regex\\?"/i.test(diagnostic)) return 'tool_schema_rejected';
   if (/dsh_desktop_auth_read_only|Credential store modify failed/.test(diagnostic))
     return 'dsh_setup_auth_refresh_required';
-  if (message === 'session_implementation_unavailable') return 'dsh_setup_unavailable';
+  if (message === 'session_implementation_unavailable') return 'dsh_setup_adapter_unbound';
   return /^dsh_[a-z_]+$/.test(message) ? message : 'check_result_unknown';
 }
 
@@ -42,15 +47,19 @@ async function resolveDshConnectionTarget(
   options: {
     runConnection?: RunDshConnectionDiagnostic;
     readConnectionGeneration?: () => Promise<string | undefined>;
+    readConnectionGenerationDetail?: () => Promise<DshConnectionGenerationDetail>;
   },
 ): Promise<DshConnectionTarget> {
-  const generation = await options.readConnectionGeneration?.();
-  if (options.readConnectionGeneration && !generation) throw Error('dsh_setup_unavailable');
+  const resolvedGeneration = await resolveDshConnectionGeneration(options);
+  if (hasDshConnectionGenerationReader(options) && !resolvedGeneration?.generation)
+    throw Error(resolvedGeneration?.code ?? 'dsh_setup_adapter_unbound');
+  const generation = resolvedGeneration?.generation;
   const runConnection = options.runConnection;
   if (!runConnection) throw Error('dsh_setup_unavailable');
   const assertCurrent = async () => {
-    if (options.readConnectionGeneration && (await options.readConnectionGeneration()) !== generation)
-      throw Error('dsh_setup_changed');
+    if (!hasDshConnectionGenerationReader(options)) return;
+    const current = await resolveDshConnectionGeneration(options);
+    if (current?.generation !== generation) throw Error('dsh_setup_changed');
   };
   const [
     { getResolvedCats },
@@ -142,6 +151,7 @@ export function registerDshMemberConnectionChecks(
     resolvePluginMcpView?: () => Promise<InvocationPluginMcpView | undefined>;
     runConnection?: RunDshConnectionDiagnostic;
     readConnectionGeneration?: () => Promise<string | undefined>;
+    readConnectionGenerationDetail?: () => Promise<DshConnectionGenerationDetail>;
     resolveTarget?: (catId: string, root: string, owner: string) => Promise<DshConnectionTarget>;
   } = {},
 ) {
@@ -192,7 +202,7 @@ export function registerDshMemberConnectionChecks(
     method: ['GET', 'POST'],
     url: '/api/cats/:id/connection-check',
     handler: async (request, reply) => {
-      if (!isDirectLoopbackRequest(request)) return reply.code(403).send({ error: 'dsh_setup_local_only' });
+      if (!isTrustedLocalConsoleRequest(request)) return reply.code(403).send({ error: 'dsh_setup_local_only' });
       const identity = requirePrivilegedRouteOwner(request, reply, { surface: 'DSH connection check' });
       if (!identity.ok) return identity.response;
       const input = request.method === 'POST' ? body.safeParse(request.body) : undefined;

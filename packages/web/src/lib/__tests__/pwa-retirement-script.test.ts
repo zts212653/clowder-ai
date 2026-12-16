@@ -60,6 +60,20 @@ function fixture(options: {
 }
 
 describe('PWA retirement script', () => {
+  it('does not touch storage or reject in a frame with an inaccessible service worker', async () => {
+    const test = fixture({});
+    Object.defineProperty(test.context.navigator, 'serviceWorker', {
+      get() {
+        throw new DOMException('Sandboxed frame', 'SecurityError');
+      },
+    });
+    await runInNewContext(buildPwaRetirementScript({ enabled: false }), test.context);
+    expect(test.status.dataset.pwaCleanupState).toBe('unavailable');
+    expect(test.getCacheNames).not.toHaveBeenCalled();
+    expect(test.reload).not.toHaveBeenCalled();
+    expect(test.logFailure).not.toHaveBeenCalled();
+  });
+
   it('unregisters only the legacy Clowder AI worker, deletes owned caches, then reloads once', async () => {
     const catCafeWorker = registration('http://127.0.0.1:3011/sw.js');
     const unrelatedWorker = registration('http://127.0.0.1:3011/other-sw.js');

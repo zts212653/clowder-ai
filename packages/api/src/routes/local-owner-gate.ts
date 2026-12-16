@@ -4,9 +4,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
 /**
- * Direct loopback with either a session minted for the local owner, or (non-browser callers only) an
- * explicit identity header. Anything forwarded — including by the web server — is refused, so pages
- * load workspace files from the API itself.
+ * Trusted local request with either a session minted for the local owner, or (non-browser callers
+ * only) an explicit identity header. The local page server's loopback proxy is accepted; remote
+ * or forwarded-remote requests are refused.
  */
 export function resolveLocalOwnerUserId(request: FastifyRequest): string | null {
   return resolveDirectLocalAuthorizationUserId(request, { requireOwnerSession: true });

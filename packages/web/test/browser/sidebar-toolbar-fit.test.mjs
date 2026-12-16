@@ -18,11 +18,15 @@ const LOAD_ORDER = JSON.parse(readFileSync(join(ROOT, 'public/pdl/load-order.jso
 function themeTokens() {
   const readTheme = (name) =>
     parse(readFileSync(join(ROOT, `public/pdl/themes/${name}/theme.yaml`), 'utf8')).pdl?.tokens?.base ?? {};
-  return readTheme('default');
+  return { ...readTheme('default'), ...readTheme('dsh-system') };
 }
 
 function pdlCss() {
-  return LOAD_ORDER.styles.map((path) => readFileSync(join(ROOT, 'public/pdl', path), 'utf8')).join('\n');
+  const styles = LOAD_ORDER.styles.map((path) => readFileSync(join(ROOT, 'public/pdl', path), 'utf8'));
+  styles.push(
+    readFileSync(join(ROOT, 'public/pdl/themes/dsh-system/components/dsh-system/sidebar.css'), 'utf8'),
+  );
+  return styles.join('\n');
 }
 
 function fixtureHtml() {

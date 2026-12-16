@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { isDirectLoopbackRequest } from './loopback-request.js';
+import { isTrustedLocalConsoleRequest } from './loopback-request.js';
 import { resolveOwnerGate } from './owner-gate.js';
 
 export type PrivilegedRouteGuardResult = { ok: true; userId: string } | { ok: false; response: { error: string } };
@@ -31,7 +31,10 @@ export function requirePrivilegedRouteOwner(
   }
 
   const configuredOwnerId = resolveConfiguredOwnerUserId();
-  if (!isDirectLoopbackRequest(request) && (!configuredOwnerId || configuredOwnerId === 'default-user')) {
+  // The supported topology proxies /api from the local Web app, so forwarding headers are
+  // expected. Trusted-local means a loopback peer/host/origin whose forwarded client is also
+  // loopback; a remote or forwarded-remote request still needs an explicit non-default owner.
+  if (!isTrustedLocalConsoleRequest(request) && (!configuredOwnerId || configuredOwnerId === 'default-user')) {
     reply.status(403);
     return {
       ok: false,

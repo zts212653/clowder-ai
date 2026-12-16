@@ -1187,6 +1187,7 @@
   },
   "wsFiles": {
     "addFolder": "Add or browse for another folder…",
+    "folderRoot": "File root · {0}",
     "removeFolder": "Remove linked folder {0}",
     "create": {
       "uploadFile": "Upload file",

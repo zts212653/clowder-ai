@@ -1,9 +1,44 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/utils/api-client';
-import { request } from '../owner-api';
+import { recoverPluginIcon, request } from '../owner-api';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 afterEach(() => vi.resetAllMocks());
+
+it('recovers a failed plugin glyph through the owner API without accepting arbitrary images', async () => {
+  const path = '/api/plugin-manager/plugins/example.agent/icon';
+  const glyph = document.createElement('span');
+  glyph.className = 'glyph';
+  const image = document.createElement('img');
+  image.src = path;
+  glyph.append(image);
+  document.body.append(glyph);
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:verified-icon';
+    static revokeObjectURL = revoke;
+  });
+  try {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response('<svg/>', { headers: { 'Content-Type': 'image/svg+xml' } }));
+    image.decode = vi.fn().mockResolvedValue(undefined);
+    await recoverPluginIcon(image);
+    expect(apiFetch).toHaveBeenCalledWith(path);
+    expect(image.getAttribute('src')).toBe('blob:verified-icon');
+    expect(revoke).toHaveBeenCalledWith('blob:verified-icon');
+    await recoverPluginIcon(image);
+    image.src = '/api/other/icon';
+    await recoverPluginIcon(image);
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    image.src = path;
+    glyph.insertAdjacentHTML('afterbegin', '<span class="img-fallback">?</span>');
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response('not an icon', { status: 404 }));
+    await recoverPluginIcon(image);
+    expect(glyph.textContent).toBe('A');
+  } finally {
+    glyph.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('preserves the raw status and error code through the read boundary and mutation result', async () => {
   vi.mocked(apiFetch).mockImplementation(async () =>

@@ -260,8 +260,14 @@ function checkForStaleActiveInvocations(): void {
   }
 
   if (currentThreadId && canProbe(currentThreadId)) {
-    // Active thread: read directly from flat state.
-    if (state.hasActiveInvocation) {
+    // A first delivery may have a Queue preview and even a processing slot
+    // before there is any History for the watchdog to inspect.
+    const awaitingDelivery = state.queue.some(
+      (entry) => entry.messageId && entry.from.kind === 'user' && !state.messages.some((m) => m.id === entry.messageId),
+    );
+    if (awaitingDelivery) {
+      toProbe.add(currentThreadId);
+    } else if (state.hasActiveInvocation) {
       // Direction 1 on active: derive staleness from oldest invocation.startedAt, since
       // snapshotActive.lastActivity is always Date.now() while streaming.
       const starts = Object.values(state.activeInvocations ?? {})
@@ -920,6 +926,7 @@ export function useSocket(
         return sameSource
           ? {
               ...entry,
+              retryAt: entry.status === 'queued' ? (entry.retryAt ?? previous.retryAt) : undefined,
               messagePreview: entry.messagePreview ?? previous.messagePreview,
               taskHandoff: entry.taskHandoff ?? previous.taskHandoff,
               taskHandoffWait:
@@ -946,12 +953,11 @@ export function useSocket(
         // stale slots before raising the coarse marker; preserve uncorrelated
         // slots until canonical `/queue` supplies the new exact identity.
         store.setThreadHasActiveInvocation(data.threadId, true);
-        // Actual Queue processing happens after the source entered History. A
-        // freshly-created thread can receive `messages_delivered` between its
-        // route change and the first live projection render; when that one-shot
-        // event is missed, liveness appears over an empty timeline until F5.
-        // Reconcile only the contradictory empty projection. Plain `enqueued`
-        // work remains Queue-only and therefore must not trigger publication.
+      }
+      if (data.action === 'processing' || data.action === 'pre_admission_failed') {
+        // Both events follow a committed History write. A new thread can miss
+        // that write during navigation. Only processing has an active slot;
+        // plain enqueues and withdrawals carry no such History guarantee.
         const projectedMessages =
           data.threadId === store.currentThreadId ? store.messages : store.threadStates[data.threadId]?.messages;
         if (!projectedMessages || projectedMessages.length === 0) {

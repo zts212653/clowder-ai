@@ -66,10 +66,7 @@ export type StateOperation =
       readonly value: unknown;
       readonly transaction: string;
     };
-export interface StateRequest {
-  readonly id: number;
-  readonly operation: StateOperation;
-}
+export type StateRequest = 'close' | { readonly id: number; readonly operation: StateOperation };
 export type StateResponse =
   | { readonly id: number; readonly value: unknown }
   | {

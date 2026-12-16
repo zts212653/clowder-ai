@@ -38,7 +38,9 @@ export function settledTerminal(row: Record<string, unknown>): Terminal | null {
   return {
     resolution,
     ...(domainEffect ? { domainEffect } : {}),
-    ...(resolution === 'accepted' && (row.sourceFeatureId === 'F193' || row.sourceFeatureId === 'F260') && !domainEffect
+    ...(resolution === 'accepted' &&
+    (row.sourceFeatureId === 'F193' || row.sourceFeatureId === 'F221' || row.sourceFeatureId === 'F260') &&
+    !domainEffect
       ? { effectUnknown: true }
       : {}),
     ...(resolution === 'closed_without_decision' && (row.closedReason === 'expired' || row.closedReason === 'withdrawn')
