@@ -10,7 +10,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { z } from 'zod';
 import type { InvocationRegistry } from '../../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { PluginCallContext } from '../../domains/plugin/carrier/plugin-call-context.js';
-import { isDirectLoopbackRequest } from '../../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../../utils/privileged-route-guard.js';
 import { registerCallbackAuthHook } from '../callback-auth-prehandler.js';
 
@@ -44,7 +44,7 @@ export const f163GovernanceRoutes: FastifyPluginAsync<F163GovernanceRoutesOption
       method,
       url,
       async handler(request, reply) {
-        if (access === 'local' && !isDirectLoopbackRequest(request)) {
+        if (access === 'local' && !isTrustedLocalConsoleRequest(request)) {
           return reply.status(403).send({ error: 'only allowed from localhost' });
         }
         const replay = operation === 'f163.query_replay';

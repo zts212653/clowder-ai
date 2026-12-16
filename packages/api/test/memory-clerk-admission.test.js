@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
 import { AgentRegistry } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
@@ -30,17 +31,24 @@ function fixture() {
 }
 
 describe('memory clerk execution admission', () => {
-  for (const [pluginId, contributionId, carrier, replacementCarrier, expected] of [
-    ['official.agent-codex', 'codex', 'cli', 'app_server', true],
-    ['official.agent-codex', 'codex-app-server', 'app_server', 'cli', true],
-    ['official.agent-claude-code', 'claude-code', 'cli', 'sdk', true],
-    ['official.agent-claude-code', 'claude-sdk', 'sdk', 'cli', true],
-    ['official.agent-agy', 'agy', 'cli', 'acp', false],
-    ['official.agent-agy', 'agy', 'acp', 'cli', false],
+  for (const [pluginId, contributionId, carrier, replacementCarrier, legacyRef, expected] of [
+    ['official.agent-codex', 'codex', 'cli', 'app_server', 'plugin:official.agent-codex/codex-app-server', true],
+    ['official.agent-codex', 'codex', 'app_server', 'cli', 'plugin:official.agent-codex/codex-app-server', true],
+    ['official.agent-claude-code', 'claude-code', 'cli', 'sdk', 'plugin:official.agent-claude-code/claude-sdk', true],
+    ['official.agent-claude-code', 'claude-code', 'sdk', 'cli', 'plugin:official.agent-claude-code/claude-sdk', true],
+    ['official.agent-agy', 'agy', 'cli', 'acp', undefined, false],
+    ['official.agent-agy', 'agy', 'acp', 'cli', undefined, false],
   ]) {
-    it(`qualifies the current official registration for ${contributionId}/${carrier} without launching it`, async () => {
+    it(`qualifies the current official registration for ${contributionId}/${carrier} without launching it`, async (t) => {
       const { manifest, producer } = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === pluginId);
       const declaration = producer.adapterDeclaration.adapters.find(({ id }) => id === contributionId);
+      assert.ok(declaration);
+      assert.ok(declaration.carriers.includes(carrier));
+      if (legacyRef) assert.ok(declaration.legacyRefs?.includes(legacyRef));
+      if (contributionId === 'codex')
+        assert.ok(declaration.legacyRefs?.includes('plugin:local.agent-codex-app-server-candidate/codex-app-server'));
+      if (contributionId === 'claude-code')
+        assert.ok(declaration.legacyRefs?.includes('plugin:local.agent-claude-code-sdk-candidate/claude-sdk'));
       const { packageDigest } = BUNDLED_PACKAGE_ARCHIVES[pluginId];
       const lifetime = new AbortController();
       let launches = 0;
@@ -88,7 +96,7 @@ describe('memory clerk execution admission', () => {
       );
       const ref = { pluginId, contributionId };
       assert.ok(sessions.has(ref));
-      const catId = 'official-test-member';
+      const catId = `official-test-member-${contributionId}-${carrier}`;
       const service = new RegisteredSessionAgentService({
         catId,
         ref,
@@ -97,6 +105,10 @@ describe('memory clerk execution admission', () => {
       });
       const f = fixture();
       const config = { id: catId, clientId: declaration.clientId, carrier };
+      const originalTryGet = catRegistry.tryGet.bind(catRegistry);
+      t.mock.method(catRegistry, 'tryGet', (id) =>
+        id === catId ? { config: f.configs.get(catId) } : originalTryGet(id),
+      );
       f.configs.set(catId, config);
       f.registry.register(catId, service);
       const context = service.contextCapability?.();
@@ -109,6 +121,14 @@ describe('memory clerk execution admission', () => {
       }
       assert.equal(f.eligible(catId), expected);
       f.configs.set(catId, { ...config, carrier: replacementCarrier });
+      assert.equal(
+        f.eligible(catId),
+        expected,
+        'both declared carriers remain valid for the same canonical contribution',
+      );
+      f.configs.set(catId, { ...config, carrier: 'undeclared-carrier' });
+      assert.equal(f.eligible(catId), false, 'do not act with an undeclared carrier binding');
+      f.configs.set(catId, { ...config, clientId: 'other-client' });
       assert.equal(f.eligible(catId), false, 'do not act with a stale role binding');
       f.configs.set(catId, config);
       lifetime.abort();

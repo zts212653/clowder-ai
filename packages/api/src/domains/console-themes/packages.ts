@@ -11,6 +11,7 @@ const themeSchema = z
     name: z.string().min(1),
     version: z.string().min(1),
     contractVersion: z.string().min(1),
+    defaultSelected: z.boolean().optional(),
     uses: z.array(z.string().min(1)).optional(),
     pdl: z.record(z.unknown()),
   })
@@ -200,9 +201,15 @@ export async function installPackage(roots: ThemeRoots, zip: Buffer): Promise<{ 
   return { id: theme.id };
 }
 
-function identity(theme: Theme) {
-  const { id, name, version, contractVersion } = theme;
-  return { id, name, version, contractVersion };
+function identity(theme: Theme, builtin = false) {
+  const { id, name, version, contractVersion, defaultSelected } = theme;
+  return {
+    id,
+    name,
+    version,
+    contractVersion,
+    ...(builtin && defaultSelected === true ? { defaultSelected: true } : {}),
+  };
 }
 
 /** Trusted worker entry point for the CPU-bound part of a theme read. */
@@ -249,7 +256,9 @@ function readManifest(dir: string, cache: ManifestCache, builtin: boolean, sourc
   return parsed;
 }
 
-const identitySchema = themeSchema.pick({ id: true, name: true, version: true, contractVersion: true }).strip();
+const identitySchema = themeSchema
+  .pick({ id: true, name: true, version: true, contractVersion: true, defaultSelected: true })
+  .strip();
 
 async function readIdentity(roots: ThemeRoots, dir: string, builtin: boolean) {
   const cache = await manifestCache(roots, dir);
@@ -264,12 +273,14 @@ async function readIdentity(roots: ThemeRoots, dir: string, builtin: boolean) {
     if (pdl > 0) {
       try {
         const header = identitySchema.safeParse(parse(source.slice(0, pdl)));
-        if (header.success) return header.data;
+        if (header.success) return identity({ ...header.data, pdl: {} }, builtin);
       } catch {
         // A split inside YAML syntax needs the full manifest parser.
       }
     }
-    return readManifest(dir, cache, builtin, bytesRead === cache.size ? source : undefined).then(identity);
+    return readManifest(dir, cache, builtin, bytesRead === cache.size ? source : undefined).then((parsed) =>
+      identity(parsed, builtin),
+    );
   });
   cache.metadata = metadata;
   void metadata.catch(() => {
@@ -346,7 +357,7 @@ export async function readPackage(roots: ThemeRoots, id: string) {
     }
   }
   return {
-    ...identity(theme),
+    ...identity(theme, builtin),
     ...(builtin ? { builtin: true } : {}),
     uses,
     pdl: theme.pdl,
