@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { parse, stringify } from 'yaml';
+import { dshDesktopAdapterRef } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 import { registerDshSetupRoutes } from '../src/routes/dsh-setup-route.js';
 import { nativeDshDiagnosticFixture } from './helpers/native-dsh-diagnostic.js';
 
@@ -162,6 +164,15 @@ fixtures.forEach((authentication) =>
       const auditEvents: string[] = [];
       registerDshSetupRoutes(app, {
         runConnection: await nativeDshDiagnosticFixture(),
+        readDshAdapterDesktop: async () => ({
+          id: dshDesktopAdapterRef,
+          label: 'DeepSeek Desktop',
+          clientId: 'acp',
+          models: [],
+          installed: true,
+          dshDesktop: true,
+          command,
+        }),
         resolveDesktopLaunch: () => ({ command, cwd, nativeHome: home, nativeCwd: desktop }),
         readConnectionGeneration: async () => (available ? 'dsh-desktop-fixture' : undefined),
         audit: async (target) => {
@@ -172,7 +183,7 @@ fixtures.forEach((authentication) =>
       const inspection = await app.inject({
         method: 'POST',
         url: '/api/cats/dsh-setup/inspect',
-        payload: { runtimeId: 'dsh' },
+        payload: { runtimeId: dshDesktopAdapterRef },
       });
       if (authentication === 'invalid') {
         assert.equal(inspection.statusCode, 422);
@@ -190,7 +201,12 @@ fixtures.forEach((authentication) =>
           const rejected = await app.inject({
             method: 'POST',
             url: '/api/cats/dsh-setup/prepare',
-            payload: { runtimeId: 'dsh', revision: view.revision, provider: 'custom', model: 'only-custom-model' },
+            payload: {
+              runtimeId: dshDesktopAdapterRef,
+              revision: view.revision,
+              provider: 'custom',
+              model: 'only-custom-model',
+            },
           });
           assert.equal(rejected.statusCode, 422);
           assert.equal(rejected.json().error, 'dsh_setup_credential_missing');
@@ -208,7 +224,12 @@ fixtures.forEach((authentication) =>
       const preparedResponse = await app.inject({
         method: 'POST',
         url: '/api/cats/dsh-setup/prepare',
-        payload: { runtimeId: 'dsh', revision: view.revision, provider: view.provider, model: view.model },
+        payload: {
+          runtimeId: dshDesktopAdapterRef,
+          revision: view.revision,
+          provider: view.provider,
+          model: view.model,
+        },
       });
       assert.equal(preparedResponse.statusCode, 200, preparedResponse.body);
       const prepared = preparedResponse.json();
@@ -223,7 +244,7 @@ fixtures.forEach((authentication) =>
           payload: { id: prepared.id },
         });
         assert.equal(disabled.statusCode, 422);
-        assert.deepEqual(disabled.json(), { error: 'dsh_setup_unavailable' });
+        assert.deepEqual(disabled.json(), { error: 'dsh_setup_adapter_unbound' });
         assert.deepEqual(auditEvents, ['dsh-acp-preparation'], 'the receipt is rejected before Desktop inspection');
         assert.equal(customRequests.length, 0);
         assert.equal(officialRequests, 0);
@@ -250,13 +271,11 @@ fixtures.forEach((authentication) =>
       const { getRegisteredAcpConfig, _resetCachedConfig } = await import('../src/config/cat-config-loader.js');
       const { openRegisteredNativeMemberRuntime } = await import('../scripts/helpers/registered-native-member.mjs');
       const members = Fastify();
-      const { readAcpModelCatalog } = await import('../src/routes/runtime-catalog-probe.js');
       await members.register(catsRoutes, {
         runtimeCatalog: {
           modelCatalogGeneration: async () => 'desktop-onboarding-fixture',
-          async discoverModelCatalog(target) {
-            assert.equal(target.kind, 'acp');
-            return readAcpModelCatalog(target);
+          async discoverModelCatalog() {
+            assert.fail('Desktop routes are discovered by the plugin inspector');
           },
         },
       });
@@ -270,6 +289,7 @@ fixtures.forEach((authentication) =>
           name: 'Desktop fixture',
           displayName: 'Desktop fixture',
           clientId: 'acp',
+          agentProvider: dshDesktopAdapterRef,
           carrier: 'acp',
           configurationSource: 'native_tool',
           defaultModel: JSON.stringify(['custom', 'only-custom-model']),
@@ -283,6 +303,7 @@ fixtures.forEach((authentication) =>
       });
       assert.equal(created.statusCode, 201, created.body);
       const saved = created.json().cat;
+      assert.equal(saved.agentProvider, dshDesktopAdapterRef);
       assert.deepEqual(saved.env, prepared.env);
       const catalog = await members.inject({
         method: 'POST',
@@ -291,19 +312,21 @@ fixtures.forEach((authentication) =>
         payload: { runtimeId: `acp:${saved.id}`, catId: saved.id },
       });
       assert.equal(catalog.statusCode, 200, catalog.body);
-      assert.equal(catalog.json().defaultModel, JSON.stringify(['custom', 'only-custom-model']), catalog.body);
+      assert.equal(catalog.json().message, 'plugin_catalog_required');
+      assert.equal(catalog.json().selectedModel, JSON.stringify(['custom', 'only-custom-model']), catalog.body);
       assert.equal(customRequests.length, 1, 'catalog discovery sends no model prompt');
       let sessionId: string | undefined;
       for (let restart = 0; restart < 2; restart += 1) {
         if (restart === 1) {
           const oldPatch = readFileSync(prepared.startupArgs.at(-1), 'utf8');
           const marker = join(prepared.env.DSH_HOME, 'session-preservation-marker');
-          writeFileSync(marker, sessionId!);
+          assert.ok(sessionId);
+          writeFileSync(marker, sessionId);
           const updated = await app.inject({
             method: 'POST',
             url: '/api/cats/dsh-setup/prepare',
             payload: {
-              runtimeId: 'dsh',
+              runtimeId: dshDesktopAdapterRef,
               memberId: saved.id,
               revision: view.revision,
               provider: 'custom',
@@ -334,6 +357,8 @@ fixtures.forEach((authentication) =>
           });
           assert.equal(patched.statusCode, 200, patched.body);
         }
+        // Recreate the process-local registry from the saved member on each cold start.
+        catRegistry.reset();
         _resetCachedConfig();
         const config = getResolvedCats(cwd)[saved.id];
         assert.ok(config);
@@ -371,23 +396,37 @@ fixtures.forEach((authentication) =>
               executionPreferences: { clientId: 'acp', carrier: 'acp', model: config.defaultModel, effort: '' },
               signal: t.signal,
             };
-            for await (const event of service.invoke(prompt, options)) events.push(event);
+            const recorded = [];
+            for await (const event of service.invoke(prompt, {
+              ...options,
+              async beforeProviderLaunch(input) {
+                assert.ok(input.nativeInstructions.some(({ body }) => body.includes('clowder-l0:')));
+                recorded.push(input.message.body);
+              },
+            }))
+              events.push(event);
             assert.equal(
               events.some((event) => event.type === 'error'),
               false,
               JSON.stringify(events),
             );
             assert.ok(JSON.stringify(events).includes('DSH_CONNECTION_OK'));
+            assert.deepEqual(recorded, [prompt]);
             {
               const request = customRequests.at(-1);
               assert.ok(request?.system.includes(config.roleDescription), 'L0 reaches the provider as system');
               assert.ok(!request?.user.includes(config.roleDescription), 'L0 is absent from the current user message');
               if (restart === 1) assert.ok(!request?.system.includes('Isolated acceptance fixture'));
             }
-            const initializedSession = events.find((event) => event.type === 'session_init')?.sessionId;
-            if (restart === 1)
-              assert.equal(initializedSession, previousSession, 'the model edit resumes the same ACP session');
-            sessionId = initializedSession ?? sessionId;
+            const initializedSession = events.at(-1)?.metadata?.sessionId;
+            assert.ok(initializedSession);
+            if (previousSession)
+              assert.equal(
+                initializedSession,
+                previousSession,
+                'follow-ups and model edits resume the same ACP session',
+              );
+            sessionId = initializedSession;
           }
         } finally {
           await runtime.close();

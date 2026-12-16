@@ -62,7 +62,7 @@ test('invocation preserves the registered SDK transport while allowing tmux for 
     },
   });
   const sdk = await host.tryGetService(catId);
-  assert.equal(sdk?.implementationKey, 'plugin:official.agent-claude-code/claude-sdk');
+  assert.equal(sdk?.implementationKey, 'plugin:official.agent-claude-code/claude-code');
   assert.ok(sdk);
   for (const ownsTransport of [true, false]) {
     const routeOptions: import('../src/domains/cats/services/types.js').AgentServiceOptions[] = [];

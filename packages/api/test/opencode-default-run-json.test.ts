@@ -13,7 +13,7 @@ const member = {
   configurationSource: 'native_tool',
   mcpSupport: false,
 } as const;
-const archive = { pluginId: 'official.agent-opencode', contributionId: 'opencode-run-json' };
+const archive = { pluginId: 'official.agent-opencode', contributionId: 'opencode' };
 
 for (const [settings, description] of [
   [member, 'no saved model'],
@@ -35,7 +35,7 @@ for (const [settings, description] of [
     assert.throws(() => service.implementationSnapshot(), /session_implementation_unavailable/);
     const stop = registry.register(archive, () => ({}) as never);
     const pinned = service.forInvocation();
-    assert.equal(pinned.implementationSnapshot?.().key, 'plugin:official.agent-opencode/opencode-run-json');
+    assert.equal(pinned.implementationSnapshot?.().key, 'plugin:official.agent-opencode/opencode');
     stop();
     assert.throws(() => pinned.implementationSnapshot?.(), /session_implementation_unavailable/);
     assert.throws(() => service.forInvocation().implementationSnapshot?.(), /session_implementation_unavailable/);
@@ -55,10 +55,21 @@ test('explicit carriers, unsafe configuration and unavailable choices stay on th
     }),
     archive,
   );
+  assert.deepEqual(
+    resolveRuntimeMemberSessionRef({
+      ...member,
+      agentProvider: 'plugin:official.agent-opencode/opencode-run-json',
+    }),
+    archive,
+  );
   assert.equal(resolveRuntimeMemberSessionRef({ ...member, agentProvider: null }), undefined);
   assert.equal(resolveRuntimeMemberSessionRef({ ...member, agentProvider: null }, acp), undefined);
   assert.deepEqual(resolveRuntimeMemberSessionRef({ ...member, carrier: 'acp' }, acp), acp);
-  assert.deepEqual(resolveRuntimeMemberSessionRef(member, acp), { pluginId: '!invalid', contributionId: '!invalid' });
+  assert.deepEqual(resolveRuntimeMemberSessionRef(member, acp), archive);
+  assert.deepEqual(resolveRuntimeMemberSessionRef({ ...member, carrier: 'sdk' }, acp), {
+    pluginId: '!invalid',
+    contributionId: '!invalid',
+  });
   const unsupported = { ...member, mcpSupport: true };
   assert.deepEqual(resolveRuntimeMemberSessionRef(unsupported), archive);
 });

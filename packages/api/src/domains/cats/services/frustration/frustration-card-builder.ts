@@ -1,114 +1,174 @@
 /**
  * F222: Rich block builders for frustration auto-issue cards.
  *
- * Produces a card (context display) + interactive block (confirm/skip actions)
- * following the F128 propose-thread pattern.
+ * The card is one screen of information: a short, precise headline, the
+ * actionable hint, and the diagnostics (reason code / logs / recent messages)
+ * folded into a secondary disclosure. Raw emoji role labels are gone; empty
+ * messages never reach the card.
  */
 
 import type { FrustrationIssue, RichCardBlock } from '@cat-cafe/shared';
 
-// ── Field builders (extracted to reduce main function complexity) ──
+// ── Signal vocabulary ────────────────────────────────────────────
 
-const SIGNAL_LABELS: Record<string, string> = {
-  cli_error: 'CLI 错误',
-  cancel_burst: '操作频繁中断',
-  text_frustration: '用户反馈异常',
-  a2a_timeout: '猫猫响应超时',
-  retry_burst: '重复操作',
-  user_report: '用户主动反馈',
+/** Short, human labels for the CLI error codes that auto-file an issue. */
+const REASON_LABELS: Record<string, string> = {
+  auth_failed: '登录状态失效',
+  quota_exceeded: 'API 配额超限',
+  network_error: '网络连接异常',
+  context_window_exceeded: '上下文超出上限',
+  tool_call_parse_failed: '工具调用解析失败',
+  spawn_failed: '客户端启动失败',
+  invalid_config: '配置无效',
+  incompatible_cli_arguments: 'CLI 参数不兼容',
 };
 
-function buildSignalFields(issue: FrustrationIssue): Array<{ label: string; value: string }> {
-  const signalLabel = SIGNAL_LABELS[issue.signalType] ?? issue.signalType;
-  const fields: Array<{ label: string; value: string }> = [{ label: '触发类型', value: signalLabel }];
+/** Headline for non-CLI signals (CLI errors carry their reason code in the title). */
+const SIGNAL_TITLES: Record<string, string> = {
+  cancel_burst: '操作被反复中断',
+  text_frustration: '检测到重复的负面反馈',
+  a2a_timeout: '成员响应超时',
+  retry_burst: '检测到重复发送',
+  user_report: '记录这次问题',
+};
 
-  if (issue.signalType === 'cli_error') {
-    if (issue.signalDetail.reasonCode) {
-      fields.push({ label: '错误类型', value: String(issue.signalDetail.reasonCode) });
-    }
-    if (issue.signalDetail.publicHint) {
-      fields.push({ label: '建议', value: String(issue.signalDetail.publicHint) });
-    }
-  } else if (issue.signalType === 'cancel_burst') {
-    const count = issue.signalDetail.cancelCount ?? '?';
-    const windowSec = Math.round(Number(issue.signalDetail.windowMs ?? 60000) / 1000);
-    fields.push({ label: '中断次数', value: `${count} 次（${windowSec}s 内）` });
-  } else if (issue.signalType === 'text_frustration') {
-    const keywords = issue.signalDetail.matchedKeywords;
-    if (Array.isArray(keywords) && keywords.length > 0) {
-      fields.push({ label: '检测关键词', value: keywords.map(String).join('、') });
-    }
-    if (issue.signalDetail.matchCount) {
-      fields.push({ label: '匹配消息数', value: `${issue.signalDetail.matchCount} 条` });
-    }
-  } else if (issue.signalType === 'a2a_timeout') {
-    if (issue.signalDetail.targetCatId) {
-      fields.push({ label: '目标猫', value: String(issue.signalDetail.targetCatId) });
-    }
-    if (issue.signalDetail.elapsedMs) {
-      fields.push({ label: '等待时间', value: `${Math.round(Number(issue.signalDetail.elapsedMs) / 1000)}s` });
-    }
-  } else if (issue.signalType === 'retry_burst') {
-    if (issue.signalDetail.matchCount) {
-      fields.push({ label: '重复次数', value: `${issue.signalDetail.matchCount} 次` });
-    }
-  } else if (issue.signalType === 'user_report') {
-    if (issue.signalDetail.toolName) {
-      fields.push({ label: '被拒绝的操作', value: String(issue.signalDetail.toolName) });
-    }
-  }
+/** Next step shown on the first screen when the runtime did not provide a hint. */
+const DEFAULT_HINTS: Record<string, string> = {
+  auth_failed: '重新登录对应的账号后再试。',
+  quota_exceeded: '等额度重置，或在 设置 › 账户 里切换到其它账号。',
+  network_error: '检查网络连接后重试。',
+  context_window_exceeded: '把任务拆小，或新建一个对话继续。',
+};
 
-  return fields;
+const FALLBACK_HINT = '可以重试一次；如果仍然失败，记录问题后我们会继续跟进。';
+
+const ROLE_LABELS: Record<string, string> = { user: '你', cat: '成员', system: '系统' };
+
+const MAX_CONTEXT_MESSAGES = 3;
+const MAX_MESSAGE_CHARS = 120;
+const MAX_LOG_CHARS = 600;
+
+// ── Text helpers ─────────────────────────────────────────────────
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : value == null ? '' : String(value).trim();
 }
 
-const ROLE_EMOJI: Record<string, string> = { user: '👤', cat: '🐱', system: '⚙️' };
+function oneLine(value: unknown): string {
+  return text(value).replace(/\s+/gu, ' ');
+}
 
-function buildBodyMarkdown(issue: FrustrationIssue): string {
-  const parts: string[] = [];
+function clip(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max).trimEnd()}…` : value;
+}
 
-  if (issue.signalType === 'cli_error' && issue.signalDetail.publicSummary) {
-    parts.push(`**问题**: ${issue.signalDetail.publicSummary}`);
+// ── Card sections ────────────────────────────────────────────────
+
+function buildTitle(issue: FrustrationIssue): string {
+  if (issue.signalType === 'cli_error') {
+    const reason = text(issue.signalDetail.reasonCode);
+    return reason ? `检测到异常 · ${REASON_LABELS[reason] ?? '运行异常'}` : '检测到异常';
+  }
+  return SIGNAL_TITLES[issue.signalType] ?? '检测到异常';
+}
+
+function buildHint(issue: FrustrationIssue): string {
+  const hint = oneLine(issue.signalDetail.publicHint);
+  if (hint) return hint;
+
+  if (issue.signalType === 'cli_error') {
+    const reason = text(issue.signalDetail.reasonCode);
+    return DEFAULT_HINTS[reason] ?? FALLBACK_HINT;
+  }
+  if (issue.signalType === 'cancel_burst') {
+    const count = Number(issue.signalDetail.cancelCount);
+    const windowSec = Math.round(Number(issue.signalDetail.windowMs ?? 60_000) / 1000);
+    return Number.isFinite(count) && count > 0
+      ? `${count} 次操作在 ${windowSec} 秒内被拒绝。检查权限设置后重试。`
+      : '连续多次操作被拒绝。检查权限设置后重试。';
+  }
+  if (issue.signalType === 'a2a_timeout') return '对方可能正忙或连接中断。可以重试，或稍后再 @ 一次。';
+  if (issue.signalType === 'user_report')
+    return '已采集当前对话作为上下文。确认后会记录到反馈池，成员可以据此继续排查。';
+  if (issue.signalType === 'text_frustration' || issue.signalType === 'retry_burst')
+    return '这是历史记录，聊天内容不再自动触发这类卡片。';
+  return FALLBACK_HINT;
+}
+
+/** Diagnostics shown behind the "view context" disclosure. */
+function buildDetails(issue: FrustrationIssue): { markdown: string; contextCount: number } {
+  const sections: string[] = [];
+  const signal = issue.signalDetail;
+
+  if (issue.signalType === 'cli_error') {
+    const reason = text(signal.reasonCode);
+    const summary = oneLine(signal.publicSummary);
+    if (reason) sections.push(`**错误码**：\`${reason}\``);
+    if (summary && summary !== oneLine(signal.publicHint))
+      sections.push(`**摘要**：${clip(summary, MAX_MESSAGE_CHARS)}`);
+  } else if (issue.signalType === 'cancel_burst') {
+    const count = Number(signal.cancelCount);
+    const windowSec = Math.round(Number(signal.windowMs ?? 60_000) / 1000);
+    if (Number.isFinite(count) && count > 0) sections.push(`**触发条件**：${count} 次拒绝 / ${windowSec} 秒`);
   } else if (issue.signalType === 'text_frustration') {
-    parts.push('**检测到重复的负面反馈**，你可能遇到了问题。');
+    const keywords = Array.isArray(signal.matchedKeywords) ? signal.matchedKeywords.map(text).filter(Boolean) : [];
+    if (keywords.length > 0) sections.push(`**检测关键词**：${keywords.join('、')}`);
   } else if (issue.signalType === 'a2a_timeout') {
-    parts.push('**猫猫没有及时响应**，可能遇到了问题。');
+    const target = text(signal.targetCatId);
+    const elapsed = Math.round(Number(signal.elapsedMs ?? 0) / 1000);
+    const rows = [target ? `目标成员 ${target}` : '', elapsed > 0 ? `等待 ${elapsed} 秒` : ''].filter(Boolean);
+    if (rows.length > 0) sections.push(`**触发条件**：${rows.join(' · ')}`);
   } else if (issue.signalType === 'retry_burst') {
-    parts.push('**检测到重复发送相同消息**，之前的请求可能没有被正确处理。');
+    const count = Number(signal.matchCount);
+    if (Number.isFinite(count) && count > 0) sections.push(`**触发条件**：重复 ${count} 次`);
   } else if (issue.signalType === 'user_report') {
-    parts.push('**你主动发起了问题反馈**，已采集当前上下文。请补充描述后确认记录到反馈池。');
-  }
-  if (issue.context.errorLogs) {
-    parts.push(`**日志摘要**:\n\`\`\`\n${issue.context.errorLogs.slice(0, 300)}\n\`\`\``);
-  }
-  if (issue.context.recentMessages.length > 0) {
-    const lines = [`**最近对话** (${issue.context.recentMessages.length} 条)`];
-    for (const msg of issue.context.recentMessages.slice(-3)) {
-      const emoji = ROLE_EMOJI[msg.role] ?? '❓';
-      const truncated = msg.content.length > 100 ? `${msg.content.slice(0, 100)}...` : msg.content;
-      lines.push(`${emoji} ${truncated}`);
-    }
-    parts.push(lines.join('\n'));
+    const tool = text(signal.toolName);
+    if (tool) sections.push(`**被拒绝的操作**：\`${tool}\``);
   }
 
-  return parts.join('\n\n') || '已自动采集上下文信息。';
+  const logs = text(issue.context.errorLogs);
+  if (logs) {
+    const clipped = clip(logs, MAX_LOG_CHARS);
+    sections.push(`**日志摘要**\n\`\`\`\n${clipped}\n\`\`\``);
+  }
+
+  // Only messages with real text belong in the card: an empty content row used
+  // to render as a bare emoji line (the "zombie" rows).
+  const lines: string[] = [];
+  for (const message of issue.context.recentMessages) {
+    const content = oneLine(message.content);
+    if (!content) continue;
+    lines.push(`- ${ROLE_LABELS[message.role] ?? '系统'}：${clip(content, MAX_MESSAGE_CHARS)}`);
+    if (lines.length >= MAX_CONTEXT_MESSAGES) break;
+  }
+  if (lines.length > 0) sections.push(`**最近对话**\n${lines.join('\n')}`);
+
+  return { markdown: sections.join('\n\n'), contextCount: lines.length };
 }
 
 // ── Public builders ──────────────────────────────────────────────
 
 /**
- * Build the info card showing collected issue context.
+ * Build the info card showing the collected issue context.
+ *
+ * First screen: headline + actionable hint. The diagnostics travel in
+ * `meta.detailsMarkdown` so the PDL card can fold them into a disclosure.
  */
 export function buildFrustrationIssueCard(issue: FrustrationIssue): RichCardBlock {
+  const details = buildDetails(issue);
   return {
     id: `frustration-${issue.issueId}`,
     kind: 'card',
     v: 1,
-    // F225 猫猫化: title 去掉 emoji 前缀（前端按 meta.signalType 渲染 megaphone/search SVG）。
-    title: issue.signalType === 'user_report' ? '你的问题反馈' : '我注意到刚才可能出了问题',
-    bodyMarkdown: buildBodyMarkdown(issue),
+    title: buildTitle(issue),
+    bodyMarkdown: buildHint(issue),
     tone: 'warning',
-    fields: buildSignalFields(issue),
-    // signalType 透传给前端选 icon：user_report → megaphone，其余 → search。
-    meta: { kind: 'frustration_auto_issue', issueId: issue.issueId, signalType: issue.signalType },
+    meta: {
+      kind: 'frustration_auto_issue',
+      issueId: issue.issueId,
+      signalType: issue.signalType,
+      contextCount: details.contextCount,
+      detailsMarkdown: details.markdown,
+    },
   };
 }

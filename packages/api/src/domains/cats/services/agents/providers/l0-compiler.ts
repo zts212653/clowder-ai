@@ -115,7 +115,10 @@ function deriveInstallRoot(): string | undefined {
  * install root may not yet be traversable on first boot (#802).
  */
 export function resolveL0CompilerScriptPath(cwd: string = process.cwd()): string | undefined {
+  // Desktop runs in a writable mirror. Its scripts junction can lose the installed module lookup path.
+  const runtimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT?.trim();
   const candidates = [
+    ...(runtimeRoot ? [resolve(runtimeRoot, 'scripts', SCRIPT_BASENAME)] : []),
     resolve(cwd, 'scripts', SCRIPT_BASENAME), // cwd = repo root
     resolve(cwd, '../../scripts', SCRIPT_BASENAME), // cwd = packages/api
     resolve(cwd, '../scripts', SCRIPT_BASENAME), // cwd = packages/* (best-effort fallback)

@@ -24,7 +24,7 @@ const profile = {
 const headers = { 'x-cat-cafe-user': 'default-user' };
 const officialAgyProvider = 'plugin:official.agent-agy/agy';
 
-async function fixture(initialProfile, variant = {}) {
+async function fixture(initialProfile, variant = {}, options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'f325-cats-native-'));
   const bin = join(root, 'bin');
   const agyCommand = join(bin, process.platform === 'win32' ? 'agy.exe' : 'agy');
@@ -91,6 +91,7 @@ async function fixture(initialProfile, variant = {}) {
   const app = Fastify();
   await app.register(catsRoutes, {
     isAgentProviderRegistered: (ref) => ref === officialAgyProvider || ref === 'plugin:official.agent-codex/codex',
+    ...options,
   });
   const storedCatalog = () => readFileSync(join(root, '.cat-cafe/cat-catalog.json'));
   return {
@@ -138,6 +139,124 @@ test('member PATCH persists, exposes and reconciles an explicit AGY Native profi
     assert.equal(catRegistry.tryGet('gemini38').config.agyProfile, undefined);
   } finally {
     await f.close();
+  }
+});
+
+test('member PATCH accepts the same registered, read-only native AGY binding as POST', async () => {
+  const acp = { command: 'plugin-agent', startupArgs: [] };
+  const binding = {
+    clientId: 'google',
+    carrier: 'acp',
+    configurationSource: 'native_tool',
+    agentProvider: officialAgyProvider,
+    defaultModel: '',
+    acp,
+  };
+  let registered = true;
+  let ready = true;
+  const f = await fixture(
+    undefined,
+    {
+      clientId: 'openai',
+      carrier: 'app_server',
+      configurationSource: 'native_tool',
+      accountRef: undefined,
+      defaultModel: 'gpt-5',
+      cli: { command: 'codex', outputFormat: 'stream-json' },
+    },
+    {
+      isAgentProviderRegistered: (ref) => registered && ref === officialAgyProvider,
+      readAgentAdapterCapability: async () => ({
+        clientId: 'google',
+        status: ready ? 'ready' : 'login-required',
+        supportsNativeTool: { acp: true },
+      }),
+    },
+  );
+  try {
+    const created = await f.app.inject({
+      method: 'POST',
+      url: '/api/cats',
+      headers,
+      payload: {
+        catId: 'new-agy',
+        name: 'New AGY',
+        displayName: 'New AGY',
+        color: { primary: '#123456', secondary: '#abcdef' },
+        mentionPatterns: ['@new-agy'],
+        roleDescription: 'test',
+        ...binding,
+      },
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const updated = await f.patch(binding);
+    assert.equal(updated.statusCode, 200, updated.body);
+    for (const cat of [created.json().cat, updated.json().cat, f.persisted()]) {
+      assert.equal(cat.agentProvider, officialAgyProvider);
+      assert.deepEqual(cat.acp, acp);
+      assert.equal(cat.configurationSource, 'native_tool');
+      assert.equal(cat.accountRef ?? null, null);
+      assert.equal(cat.agyProfile, undefined);
+    }
+    const pool = await f.patch({ acp: { ...acp, pool: { maxLiveProcesses: 2 } } });
+    assert.equal(pool.statusCode, 200, pool.body);
+    const before = f.storedCatalog();
+    for (const patch of [
+      { acp: { ...acp, command: 'agy' } },
+      { acp: { ...acp, startupArgs: ['acp'] } },
+      { acp: { ...acp, protocolAdapter: 'icode' } },
+      { agentProvider: officialAgyProvider, acp: { ...acp, agentProvider: 'plugin:example.agent/other' } },
+      { acp, env: { OTHER: 'override' } },
+      { acp, cliConfigArgs: ['--custom'] },
+      { acp, cli: { command: 'other' } },
+      { acp, accountRef: 'gemini' },
+    ]) {
+      const rejected = await f.patch(patch);
+      assert.ok(rejected.statusCode >= 400, JSON.stringify(patch));
+      assert.deepEqual(f.storedCatalog(), before);
+    }
+    registered = false;
+    assert.equal((await f.patch({ acp })).statusCode, 409);
+    registered = true;
+    ready = false;
+    assert.ok((await f.patch({ acp })).statusCode >= 400);
+    assert.deepEqual(f.storedCatalog(), before);
+  } finally {
+    await f.close();
+  }
+});
+
+test('member PATCH never adopts a saved account, profile or launch override as plugin-owned AGY', async () => {
+  for (const current of [
+    { accountRef: 'gemini' },
+    { agyProfile: { ...profile, carrier: 'acp' }, carrier: 'acp', acp: { command: 'agy', startupArgs: ['acp'] } },
+    { cli: { command: 'custom', outputFormat: 'plainText' } },
+    { cli: { command: 'agy', outputFormat: 'plainText', defaultArgs: ['--custom'] } },
+    { env: { OTHER: 'previous' } },
+    { carrier: 'acp', acp: { command: 'custom', startupArgs: [] } },
+  ]) {
+    const f = await fixture(
+      current.agyProfile,
+      { accountRef: undefined, ...current },
+      { readAgentAdapterCapability: async () => ({ status: 'ready', supportsNativeTool: { acp: true } }) },
+    );
+    try {
+      const before = f.storedCatalog();
+      const response = await f.patch({
+        agentProvider: officialAgyProvider,
+        carrier: 'acp',
+        configurationSource: 'native_tool',
+        accountRef: null,
+        env: null,
+        agyProfile: null,
+        acp: { command: 'plugin-agent', startupArgs: [] },
+      });
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(response.json().code, 'agy_acp_launch_unsupported');
+      assert.deepEqual(f.storedCatalog(), before);
+    } finally {
+      await f.close();
+    }
   }
 });
 

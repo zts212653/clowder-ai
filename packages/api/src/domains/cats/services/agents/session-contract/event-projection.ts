@@ -23,7 +23,8 @@ export function projectSessionEvent(
       break;
     case 'context':
       if (Object.hasOwn(event, 'usage')) metadata.usage = event.usage;
-      metadata.model = event.model ?? metadata.model;
+      // A blank runtime observation is not evidence that the requested model disappeared.
+      if (event.model?.trim()) metadata.model = event.model;
       return [];
     case 'continuity':
     case 'input_read':

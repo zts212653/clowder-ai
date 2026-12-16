@@ -18,6 +18,17 @@ test('invalidates recent works on cat publications and explicit workspace links'
   assert.equal(hasRecentWorkPublication({ ...message, content: `\`${message.content}\`` }), false);
   assert.equal(hasRecentWorkPublication({ ...message, content: `[report](https://elsewhere.invalid${url})` }), false);
   assert.equal(hasRecentWorkPublication({ ...message, catId: null }), false);
+  assert.equal(hasRecentWorkPublication({ ...message, content: '[page](./report.html)' }), true);
+  assert.equal(hasRecentWorkPublication({ ...message, content: '![chart](./charts/plot.png)' }), true);
+  for (const content of [
+    'report.html',
+    '[up](../report.html)',
+    '[quoted](data:text/plain,report.html)',
+    '[dir](docs/)',
+    '[docs](docs/README.md)',
+  ]) {
+    assert.equal(hasRecentWorkPublication({ ...message, content }), false, content);
+  }
   assert.equal(hasRecentWorkPublication(publication), true);
   assert.equal(hasRecentWorkPublication({ ...publication, catId: null }), false);
 });

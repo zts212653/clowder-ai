@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { resolveRuntimeMemberSessionRef } from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { bindWindowsProviderHostScope } from '../../dist/utils/windows-provider-host.js';
 import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
 
-const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-sdk' };
+const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
+const legacyClaudeSdkRef = 'plugin:official.agent-claude-code/claude-sdk';
 const invocationId = 'append-sdk-invocation';
 const catId = 'append-sdk-fixture';
 const fixture = String.raw`
@@ -49,6 +52,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });`;
 
+test('the legacy Claude SDK official alias resolves to the canonical SDK-capable contribution', () => {
+  assert.deepEqual(
+    resolveRuntimeMemberSessionRef({ clientId: 'anthropic', carrier: 'sdk', agentProvider: legacyClaudeSdkRef }),
+    ref,
+  );
+});
+
 for (const [mode, name] of [
   [
     'success',
@@ -76,11 +86,24 @@ for (const [mode, name] of [
     let child;
     let dispatcher;
     let appendReads = 0;
+    let prepareCalls = 0;
+    let preparedHostSessionId;
+    const describeParams = [];
+    const previousRoles = catRegistry.getAllConfigs();
+    catRegistry.register(catId, {
+      id: catId,
+      clientId: 'anthropic',
+      carrier: 'sdk',
+      configurationSource: 'managed_account',
+      agentProvider: legacyClaudeSdkRef,
+    });
     t.after(async () => {
       presentation.resolve();
       allowAppendWrite.resolve();
       child?.kill();
       await processClosed;
+      catRegistry.reset();
+      for (const [id, config] of Object.entries(previousRoles)) catRegistry.register(id, config);
     });
 
     const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
@@ -89,7 +112,25 @@ for (const [mode, name] of [
           ? Object.assign(
               async (action, params, signal) => {
                 if (action === 'release' && declaration.id === ref.contributionId) lifecycle.push('worker-release');
-                if (action === 'describe') return invokeModule(action, { initialReadReceipt: true }, signal);
+                if (action === 'describe') {
+                  describeParams.push(params);
+                  return invokeModule(action, params, signal);
+                }
+                if (action === 'openSession') {
+                  return invokeModule(action, params, signal, {
+                    async prepare({ hostSessionId }) {
+                      prepareCalls += 1;
+                      preparedHostSessionId = hostSessionId;
+                      assert.equal(hostSessionId, invocationId);
+                      const member = catRegistry.tryGet(catId)?.config;
+                      assert.ok(member, 'registered fixture member must exist');
+                      assert.equal(member.clientId, 'anthropic');
+                      assert.equal(member.carrier, 'sdk');
+                      assert.deepEqual(resolveRuntimeMemberSessionRef(member), ref);
+                      return { carrier: member.carrier };
+                    },
+                  });
+                }
                 if (action !== 'startTurn') return invokeModule(action, params, signal);
                 return invokeModule(action, params, signal, {
                   async openProcess({ hostSessionId }) {
@@ -224,6 +265,9 @@ for (const [mode, name] of [
       assert.notEqual(next.value.type, 'done', JSON.stringify(next.value));
     }
     assert.deepEqual(dispatcher?.capabilities, { append: true, steer: true, inputReadReceipt: true });
+    assert.deepEqual(describeParams, [{ carrier: 'sdk' }]);
+    assert.equal(prepareCalls, 1);
+    assert.equal(preparedHostSessionId, invocationId);
     assert.ok(
       dispatcher.initialInputRead instanceof Promise,
       'the verified carrier supports exact primary input receipts',

@@ -262,7 +262,9 @@ export class RegisteredSessionAgentService implements AgentService {
     if (failure || !binding.generation)
       throw new ExecutionAdmissionConflict(
         failure ?? 'session_implementation_unavailable',
-        failure === 'session_host_generation_changed',
+        // A declared Agent plugin can still be activating when a member is already
+        // routable; that is a retryable admission state, not a terminal conflict.
+        failure === 'session_host_generation_changed' || failure === 'session_implementation_unavailable',
       );
     const implementation = binding.service?.implementationSnapshot?.();
     const clientId = binding.service ? implementation?.clientId : binding.source?.contextIdentity?.provider;

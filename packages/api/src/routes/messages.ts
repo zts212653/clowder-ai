@@ -27,6 +27,7 @@ import {
 import multipart from '@fastify/multipart';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { resolveDefaultThreadWorkspace } from '../domains/cats/services/agents/invocation/default-thread-workspace.js';
 import {
   type InvocationQueue,
   queueEntryTargetCats,
@@ -436,6 +437,8 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     resetStreak(resolvedThreadId);
 
     let userTitleRevisionAtRequest: number | undefined;
+    // 'default' and default-project threads execute in the platform default workspace.
+    let usesDefaultProject = resolvedThreadId === 'default';
     // Ensure thread exists and auto-title on first message
     if (resolvedThreadId !== 'default' && opts.threadStore) {
       const thread = await opts.threadStore.get(resolvedThreadId);
@@ -459,6 +462,36 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             title: autoTitle,
           });
       }
+      if (!thread.deletedAt && (thread.projectPath === 'default' || !thread.projectPath)) usesDefaultProject = true;
+    }
+
+    // A deterministic workspace configuration failure must reach the sender before the message is
+    // enqueued. Otherwise it becomes a generic delivery retry ("消息未送达") and the real cause
+    // (for example a packaged layout with the workspace inside the runtime root) stays invisible.
+    if (usesDefaultProject) {
+      const workspace = await resolveDefaultThreadWorkspace();
+      if (!workspace.ok) {
+        reply.status(409);
+        return {
+          error: '默认工作区不可用，消息未发送',
+          detail: workspace.error,
+          code: 'DEFAULT_WORKSPACE_UNAVAILABLE',
+          reason: workspace.code,
+        };
+      }
+    }
+
+    // A corrupt capabilities registry is a deterministic configuration failure. Return it
+    // before enqueue and keep the API online instead of letting the background invocation fail.
+    const { readInvokeCapabilitySourceState } = await import('../config/capabilities/invoke-capability-root.js');
+    const { resolveRuntimeAssetRoot } = await import('../utils/monorepo-root.js');
+    if ((await readInvokeCapabilitySourceState(resolveRuntimeAssetRoot())) === 'unreadable') {
+      reply.status(409);
+      return {
+        error: '持久能力配置不可读，消息未发送',
+        detail: 'capabilities.json 不是有效 JSON 或不可读取。请修复配置后重试，不要删除其他会话数据。',
+        code: 'CAPABILITIES_SOURCE_INVALID',
+      };
     }
 
     // Delete guard check (read-only, no side effects — safe before idempotency check)
@@ -688,8 +721,6 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     // succeeds, so validation/queue-capacity failures leave no false sidebar state.
     // Participants follow the winning committed targets, including a conversation fallback.
 
-    log.debug({ threadId: resolvedThreadId, targetCats, intent: intent.intent }, 'Queue ingress accepted');
-
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
       if (opts.inputAdmissions?.active()) sourceMessageInput.recordAdmission = true;
@@ -783,6 +814,17 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
           }
           const storedUserMessageId = enqueueResult.message?.id ?? null;
           const admittedEntries = enqueueResult.entries ?? (enqueueResult.entry ? [enqueueResult.entry] : []);
+          // A preview may be targetless until Queue resolves the conversation default.
+          // Log the committed receipt, separately from the later 'Delivery admission timing'.
+          request.log.info(
+            {
+              event: 'message_queue_admitted',
+              entryId: enqueueResult.entry?.id,
+              targetCount: admittedEntries.reduce((count, entry) => count + queueEntryTargetCats(entry).length, 0),
+              deduped: !!enqueueResult.deduped,
+            },
+            'Message queue admission',
+          );
           if (sourceMessageInput.recordAdmission && !enqueueResult.deduped && storedUserMessageId) {
             const winner = admittedEntries[0];
             opts.inputAdmissions?.committed({

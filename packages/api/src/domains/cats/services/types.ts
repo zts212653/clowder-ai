@@ -144,6 +144,9 @@ export interface MessageMetadata {
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
   provider: string;
   model: string;
+  /** Public client and carrier selected by the Host for this turn, independent of usage or model attestation. */
+  clientId?: string;
+  carrier?: string;
   /** Host-observed carrier for the invocation that reported usage. */
   usageCarrier?: string;
   sessionId?: string;
@@ -1052,6 +1055,7 @@ export type ClaudeCompactionHooksFactory = (identity: {
 
 export interface LocalSessionMetadata {
   sessionId: string;
+  importIssue?: string;
   clientId: import('@clowder-ai/agent-contract').AgentAdapterLocalSession['clientId'];
   firstPrompt: string;
   projectPath: string;
@@ -1062,6 +1066,7 @@ export interface LocalSessionMetadata {
 export interface LocalSessionList {
   sessions: import('@clowder-ai/agent-contract').AgentAdapterLocalSessionList['sessions'];
   limited: boolean;
+  importIssue?: string;
 }
 
 export interface LocalSessionReadInput {

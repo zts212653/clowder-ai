@@ -1666,6 +1666,26 @@ export class InvocationQueue {
     }
   }
 
+  /** An accepted Steer binds a formerly targetless message even while its recipient is stopping. */
+  async requeueDeferredSteer(threadId: string, userId: string, entryId: string, targetCatId: string): Promise<boolean> {
+    const entry = this.getEntrySnapshot(threadId, userId, entryId);
+    if (
+      !entry?.claimId ||
+      this.ledgerClaimIds.get(entryId) !== entry.claimId ||
+      entry.claimedTargetIds?.length !== 1 ||
+      entry.claimedTargetIds[0] !== targetCatId
+    )
+      return false;
+    if (!entry.claimedFromTargetless) return this.restoreClaimedEntries(threadId, [entryId]);
+    // Restore would undo this binding and let ordinary routing pick a different recipient.
+    delete entry.delivery.steerRequestedAt;
+    const queued = await this.ledgerStore.commit(threadId, entryId, entry.claimId, 'queued', Date.now(), entry);
+    if (queued.outcome !== 'updated') return false;
+    this.ledgerClaimIds.delete(entryId);
+    this.cacheLedgerEntries([queued.entry]);
+    return true;
+  }
+
   async restoreClaimedEntries(threadId: string, entryIds: readonly string[]): Promise<boolean> {
     let restoredAll = true;
     for (const entryId of entryIds) {

@@ -14,7 +14,7 @@ import {
   type DreamDiaryEntryRecord,
 } from '../domains/auto-dream/AutoDreamStore.js';
 import type { CatLifeSettingsService } from '../domains/auto-dream/CatLifeSettingsService.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 
 const BROWSER_SESSION_SENTINEL = 'default-user';
@@ -52,7 +52,9 @@ function requireSessionOwner(
     return null;
   }
   if (sessionUserId !== BROWSER_SESSION_SENTINEL) return sessionUserId;
-  if (isDirectLoopbackRequest(request)) return configuredOwnerUserId;
+  // The supported desktop topology reaches the API through the local page server,
+  // so its loopback forwarding headers must not demote a same-machine owner session.
+  if (isTrustedLocalConsoleRequest(request)) return configuredOwnerUserId;
 
   reply.status(403).send({ error: 'Private auto-dream routes require an authenticated owner session' });
   return null;

@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import o200kBase from 'js-tiktoken/ranks/o200k_base';
 
 interface Merge {
@@ -95,31 +96,49 @@ interface Vocabulary {
   maxTokenBytes: number;
 }
 
-let vocabulary: Vocabulary | undefined;
-
-function getVocabulary(): Vocabulary {
-  if (vocabulary) return vocabulary;
+function* buildVocabulary(): Generator<void, Vocabulary> {
   const ranks = new Map<string, number>();
   let maxTokenBytes = 0;
   // Public compressed vocabulary format used by js-tiktoken's constructor:
   // marker, starting rank, then consecutive base64-encoded byte tokens.
   for (const line of o200kBase.bpe_ranks.split('\n')) {
     if (!line) continue;
-    const [, offset, ...tokens] = line.split(' ');
-    const firstRank = Number.parseInt(offset, 10);
-    for (let i = 0; i < tokens.length; i++) {
-      const bytes = Buffer.from(tokens[i], 'base64').toString('latin1');
+    const fields = line.split(' ');
+    const firstRank = Number.parseInt(fields[1], 10);
+    for (let i = 0; i < fields.length - 2; i++) {
+      const bytes = Buffer.from(fields[i + 2], 'base64').toString('latin1');
       ranks.set(bytes, firstRank + i);
       maxTokenBytes = Math.max(maxTokenBytes, bytes.length);
+      if ((i + 1) % 4096 === 0) yield;
     }
   }
-  vocabulary = { ranks, maxTokenBytes };
+  return { ranks, maxTokenBytes };
+}
+
+const batches = buildVocabulary();
+let vocabulary: Vocabulary | undefined;
+let preparing: Promise<void> | undefined;
+
+// Async audits and synchronous prompt budgets share one cursor. Only publish the completed table.
+function advanceVocabulary() {
+  if (vocabulary) return vocabulary;
+  const step = batches.next();
+  if (step.done) vocabulary = step.value;
   return vocabulary;
+}
+
+export function prepareOrdinaryTokenCounter(): Promise<void> {
+  preparing ??= (async () => {
+    while (!advanceVocabulary()) await setImmediate();
+  })();
+  return preparing;
 }
 
 /** Exact o200k_base count with no special tokens allowed or disallowed. */
 export function countOrdinaryTokens(text: string): number {
-  const { ranks, maxTokenBytes } = getVocabulary();
+  let ready = advanceVocabulary();
+  while (!ready) ready = advanceVocabulary();
+  const { ranks, maxTokenBytes } = ready;
   // Same regex and UTF-8 conversion as encodingForModel('gpt-4o').encode(..., [],
   // []). With allowedSpecial=[], control-token literals are just ordinary text.
   // A fresh regex prevents lastIndex state leaking between calls.
