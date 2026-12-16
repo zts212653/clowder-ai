@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { pluginStartFailureReport } from '../../../dist/domains/plugin/diagnostics/plugin-start-failure.js';
 import { ExternalPluginLifecycleService } from '../../../dist/domains/plugin/external-plugin-lifecycle.js';
 import {
   stageVerifiedPackageArchive,
@@ -103,6 +104,83 @@ for (const name of ['TimeoutError', 'AbortError']) {
     assert.equal(completed, true);
   });
 }
+
+test(
+  'a busy stage is retried without publishing partial bytes and a failed enable can resume',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (context) => {
+    const input = await archiveFixture(context);
+    const rename = fs.rename;
+    let attempts = 0;
+    let failures = ['EPERM', 'EACCES', 'EBUSY'];
+    const spy = context.mock.method(fs, 'rename', async (source, target) => {
+      if (source.endsWith('partial')) {
+        attempts++;
+        assert.equal(target, join(source, '..', 'ready'));
+        const code = failures.shift();
+        if (code) throw Object.assign(new Error('locked'), { code, syscall: 'rename', path: source, dest: target });
+      }
+      return rename(source, target);
+    });
+    syncBuiltinESMExports();
+    context.after(() => {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    });
+    const staged = await stageVerifiedPackageArchive(input);
+    assert.equal(attempts, 4);
+    await staged.verifyIntegrity();
+    await staged.release();
+    failures = Array(4).fill('EPERM');
+    let failure;
+    const { store, lifecycle } = await enabledOnDisk(input.packageDigest, async () => {
+      const next = await stageVerifiedPackageArchive(input).catch((err) => {
+        failure = err;
+        throw err;
+      });
+      await next.release();
+    });
+    const current = (await store.snapshot()).instances[0];
+    const disabled = await lifecycle.disable(current.pluginInstanceId, current.lifecycleRevision);
+    await assert.rejects(lifecycle.enable(current.pluginInstanceId, disabled.lifecycleRevision), {
+      code: 'START_FAILED',
+    });
+    assert.equal(attempts, 8);
+    assert.equal(failure.code, 'PACKAGE_STAGE_BUSY');
+    assert.equal(failure.cause.code, 'EPERM');
+    const report = pluginStartFailureReport({ ...current, phase: 'enable', occurredAt: 1, error: failure });
+    assert.equal(report.stagingPhase, 'tree');
+    assert.equal(report.category.code, 'PACKAGE_STAGE_BUSY');
+    assert.deepEqual(report.stageRename, { from: 'partial', to: 'ready', retries: 3, code: 'EPERM' });
+    assert.deepEqual(await readdir(input.packagesRoot), []);
+    const failed = (await store.snapshot()).instances[0];
+    assert.equal(failed.activationState, 'enabled');
+    assert.equal(failed.runtimeState, 'stopped');
+    assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+    await lifecycle.drainRestartRecovery();
+    assert.equal(attempts, 9);
+    failures = ['ENOENT'];
+    await assert.rejects(stageVerifiedPackageArchive(input), { code: 'PACKAGE_AUTHORITY_MISMATCH' });
+    assert.equal(attempts, 10);
+    assert.deepEqual(await readdir(input.packagesRoot), []);
+  },
+);
+
+test('restart retains the enabled intent when staging is temporarily locked', async () => {
+  const digest = `sha512-${Buffer.alloc(64).toString('base64')}`;
+  let attempts = 0;
+  const { store, lifecycle } = await enabledOnDisk(digest, async () => {
+    if (++attempts === 1) throw new ExternalPluginRuntimeError('PACKAGE_STAGE_BUSY', 'locked');
+  });
+  await lifecycle.recoverAfterRestart();
+  await lifecycle.drainRestartRecovery();
+  assert.equal((await store.snapshot()).instances[0].activationState, 'enabled');
+  assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+  await lifecycle.drainRestartRecovery();
+  assert.equal(attempts, 2);
+});
 
 test('restart retains the enabled intent when the runtime handshake times out', async () => {
   let attempts = 0;

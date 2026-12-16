@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { CapabilitiesConfig, CapabilityEntry, MountRules } from '@cat-cafe/shared';
@@ -16,6 +16,7 @@ import { packageDirectoryName } from '../external-runtime/filesystem-package-loc
 import { ExternalPluginRuntimeError, type VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { BuiltinPluginPackageMaterializer } from '../manager/package-assets/builtin-package-materializer.js';
 import type { PluginRuntimeConfigurationPort } from '../manifest-configuration-projection.js';
+import { publishPackageDirectory } from '../package-directory-publish.js';
 import { resolveDeclaredPackage } from '../package-resolution/declared-package-resolution.js';
 import { activateDeclaredMcp, removeDeclaredMcp } from './declared-mcp-resources.js';
 import { pluginResourceRoot } from './declared-resource-paths.js';
@@ -302,7 +303,7 @@ async function materializeSkills(
       { encoding: 'utf8', flag: 'wx', mode: 0o600 },
     );
     try {
-      await rename(temporary, stableRoot);
+      await publishPackageDirectory(temporary, stableRoot);
     } catch (error) {
       if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       if (!(await validMaterialization(stableRoot, admission, names))) throw error;

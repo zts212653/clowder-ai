@@ -134,7 +134,6 @@ import {
   waitForWindowsProviderFinalization,
 } from '../../../../../utils/windows-provider-host.js';
 import { resolveEntrustedWorkTaskRefFromSource } from '../../../../growing/EntrustedWorkRuntimeInteractionBinding.js';
-import { parseProviderUpstreamError } from './provider-upstream-error.js';
 import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import {
   classifyRoutingDispatchFailure,
@@ -205,6 +204,7 @@ import { projectNativeGoalMessage } from './native-goal-observation.js';
 import { isActiveWorkContinuation } from './native-session/provider-continuation.js';
 import { appendTranscriptPathHints } from './native-session/transcript-path-hints.js';
 import { promptGenerationId } from './provider-presentation-delivery.js';
+import { parseProviderUpstreamError, providerModelDiagnostics } from './provider-upstream-error.js';
 import { createRequestGenerationRecorder } from './request-generation-recorder.js';
 import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-member-launch.js';
 import { resolveManagedSessionPolicySnapshot } from './session-policy-snapshot.js';
@@ -1686,7 +1686,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           : '';
     const parsed = parseProviderUpstreamError(raw, out.errorCode);
     const metadata = (out as { metadata?: Record<string, unknown> }).metadata;
-    const providerModel = typeof metadata?.model === 'string' ? metadata.model : undefined;
+    const preferences = frozenExecutionBinding.executionPreferences;
+    const member = frozenExecutionBinding.catConfig;
     log.warn(
       {
         event: 'provider_upstream_error',
@@ -1695,7 +1696,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         catId,
         userId,
         ...parsed,
-        ...(providerModel ? { providerModel } : {}),
+        ...providerModelDiagnostics(metadata?.model, preferences?.model, member?.defaultModel),
+        configurationSource: preferences?.configurationSource ?? member?.configurationSource,
         errorDisposition: 'terminal',
         elapsedMs: Date.now() - startTime,
         ...(firstProviderMessageAt !== undefined ? { firstResponseMs: firstProviderMessageAt - startTime } : {}),

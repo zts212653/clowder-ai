@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { packageDirectoryName } from '../../external-runtime/filesystem-package-locator.js';
 import type { PluginManifestValidator } from '../../external-runtime/package-staging.js';
 import { stageVerifiedPackageArchive } from '../../external-runtime/package-staging.js';
 import type { PluginDependencyClosure, PluginPackageProvenance } from '../../host-inventory/types.js';
+import { removePackageDirectory } from '../../package-directory-publish.js';
 import { packageArchiveIdentity, RetainedPackageStageCache } from '../../package-resolution/retained-package-stage.js';
 import { resolveNpmInvocation } from '../npm-invocation.js';
 
@@ -443,7 +444,8 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
       };
     } catch (error) {
       await located?.release().catch(() => undefined);
-      await rm(root, { recursive: true, force: true });
+      // Cleanup must not mask the original staging failure or its retry classification.
+      await removePackageDirectory(root).catch(() => undefined);
       throw error;
     }
   }

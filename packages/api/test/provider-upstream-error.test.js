@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { parseProviderUpstreamError } = await import(
+const { parseProviderUpstreamError, providerModelDiagnostics } = await import(
   '../dist/domains/cats/services/agents/invocation/provider-upstream-error.js'
 );
 
@@ -28,4 +28,30 @@ test('uses a fallback error code while keeping parsed HTTP status and trace id',
 
 test('returns no parsed fields for an opaque provider error', () => {
   assert.deepEqual(parseProviderUpstreamError('provider exited unexpectedly'), {});
+});
+
+test('diagnostics separate a native default from unresolved or overridden model metadata', () => {
+  assert.deepEqual(providerModelDiagnostics('unknown', '', 'original'), {
+    providerModelSource: 'native_default',
+    configuredModel: 'original',
+  });
+  assert.deepEqual(providerModelDiagnostics('unknown', ' unknown '), { providerModelSource: 'unresolved' });
+  assert.deepEqual(providerModelDiagnostics(undefined, undefined, 'base'), {
+    providerModelSource: 'member',
+    providerModel: 'base',
+    requestedModel: 'base',
+    configuredModel: 'base',
+  });
+  assert.deepEqual(providerModelDiagnostics('unknown', 'selected', 'base'), {
+    providerModelSource: 'execution_preference',
+    providerModel: 'selected',
+    requestedModel: 'selected',
+    configuredModel: 'base',
+  });
+  assert.deepEqual(providerModelDiagnostics('reported', 'selected', 'base'), {
+    providerModelSource: 'metadata',
+    providerModel: 'reported',
+    requestedModel: 'selected',
+    configuredModel: 'base',
+  });
 });

@@ -149,6 +149,8 @@ test('eight Agents and seven staged features verify both digests before building
       platform: 'win32',
       statePath: join(fixture.root, mode + '.json'),
       bundledDefaults: bundled,
+      // Exercise the startup pool used by the Host, including optional discovery after local admission.
+      priorityBundledIds: new Set(agents.map(({ pluginId }) => pluginId)),
       inventory: {
         read: {
           instances: {
@@ -196,7 +198,7 @@ test('eight Agents and seven staged features verify both digests before building
     await ready.activate();
     assert.equal(installedFrom.local.length, mode === 'source' ? 8 : 15);
     assert.equal(installedFrom.remote.length, mode === 'source' ? 7 : 0);
-    assert.equal(enabled.length, 15);
+    assert.deepEqual(enabled.sort(), Object.keys(index).sort());
   }
 
   const [feature] = features;

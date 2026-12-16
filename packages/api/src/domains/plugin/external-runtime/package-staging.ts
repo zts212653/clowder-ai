@@ -12,6 +12,7 @@ import { parse as parseYaml } from 'yaml';
 import { createModuleLogger } from '../../../infrastructure/logger.js';
 import { validateHostPluginManifest as validateManifest } from '../desktop-window-runtime/presentation-manifest.js';
 import type { SealReadDiagnostics } from '../diagnostics/observation-work.js';
+import { publishPackageDirectory, removePackageDirectory } from '../package-directory-publish.js';
 import { PLUGIN_ARCHIVE_BUDGET } from './archive-preflight.js';
 import { preflightStagedPluginArchive } from './archive-preflight-worker.js';
 import {
@@ -54,7 +55,7 @@ async function reapRetiredNativeStages(parent: string): Promise<void> {
 
 async function removeReleasedPackage(root: string): Promise<void> {
   try {
-    await rm(root, { recursive: true, force: true });
+    await removePackageDirectory(root);
   } catch (error) {
     const { code, syscall, path } = error as NodeJS.ErrnoException;
     if (
@@ -117,13 +118,10 @@ function runtimeError(message: string, cause?: unknown): ExternalPluginRuntimeEr
 }
 
 async function sha512File(path: string): Promise<Buffer> {
-  return new Promise((resolveDigest, reject) => {
-    const hash = createHash('sha512');
-    const stream = createReadStream(path);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.once('error', reject);
-    stream.once('end', () => resolveDigest(hash.digest()));
-  });
+  // Readable 'end' can precede the Windows file handle closing.
+  const hash = createHash('sha512');
+  await pipeline(createReadStream(path), hash);
+  return hash.read() as Buffer;
 }
 
 export async function sealArchive(source: string, destination: string, signal?: AbortSignal): Promise<void> {
@@ -359,7 +357,7 @@ export async function stageVerifiedPackageContent(
     const size = input.onTreeProgress ? { directoriesVisited: 0, filesHashed: 0, bytesHashed: 0 } : undefined;
     if (size) input.onTreeProgress?.(size);
     const admittedSnapshot = await snapshotPackageTree(partialRoot, size);
-    await rename(partialRoot, readyRoot);
+    await publishPackageDirectory(partialRoot, readyRoot, input.signal);
 
     const verifyIntegrity = async () => {
       if (released) throw runtimeError('staged package was released');

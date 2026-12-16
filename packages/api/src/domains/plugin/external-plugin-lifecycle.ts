@@ -15,7 +15,7 @@ import {
   type PluginMaintenanceResult,
   type PluginMaintenanceResumeFailureCode,
 } from './external-plugin-lifecycle-types.js';
-import { isPluginStartupInterruption } from './external-runtime/types.js';
+import { isPackageStageBusy, isPluginStartupInterruption } from './external-runtime/types.js';
 import type { PluginInventoryTransaction } from './host-inventory/ports.js';
 import { normalizePluginInstanceAfterRestart } from './host-inventory/restart-recovery.js';
 import { withoutRuntimeFailure, withRuntimeFailure } from './host-inventory/runtime-failure-record.js';
@@ -467,7 +467,9 @@ export class ExternalPluginLifecycleService {
       await this.advance(
         instanceId,
         enabled.lifecycleRevision,
-        { activationState: 'error', runtimeState: 'stopped' },
+        // Restart recovery only resumes an enabled, stopped instance. Preserve
+        // that intent for a transient publish lock, never for a failed verification.
+        { activationState: isPackageStageBusy(error) ? 'enabled' : 'error', runtimeState: 'stopped' },
         { failure, at: failedAt },
       );
       throw new PluginLifecycleError('START_FAILED', 'official plugin runtime failed to start');

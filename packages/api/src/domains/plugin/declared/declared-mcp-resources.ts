@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, resolve, toNamespacedPath } from 'node:path';
 import process from 'node:process';
 import type { CapabilityEntry } from '@cat-cafe/shared';
@@ -13,6 +13,7 @@ import {
 import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { effectivePluginConfigurationValue } from '../manager/plugin-configuration-values.js';
+import { publishPackageDirectory } from '../package-directory-publish.js';
 import { resolveDeclaredPackage } from '../package-resolution/declared-package-resolution.js';
 import { pluginResourceRoot, resolvePackageFile } from './declared-resource-paths.js';
 import type { DeclaredStaticResourceHost } from './declared-static-resources.js';
@@ -187,7 +188,7 @@ async function materializeMcpPackage(
       await resolvePackageFile(target, contribution.runtime.entrypoint, 'MCP entrypoint');
     }
     try {
-      await rename(target, stableRoot);
+      await publishPackageDirectory(target, stableRoot);
     } catch (error) {
       if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       if (!(await validMcpMaterialization(stableRoot, admission, contributions))) throw error;

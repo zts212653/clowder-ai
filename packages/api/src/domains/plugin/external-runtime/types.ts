@@ -12,6 +12,7 @@ export type ExternalPluginRuntimeErrorCode =
   | 'RUNTIME_ALREADY_ACTIVE'
   | 'UNSUPPORTED_TRANSPORT'
   | 'PACKAGE_AUTHORITY_MISMATCH'
+  | 'PACKAGE_STAGE_BUSY'
   | 'PACKAGE_STAGING_INTERRUPTED'
   | 'INVALID_PACKAGE_ROOT'
   | 'INVALID_ENTRYPOINT'
@@ -36,9 +37,13 @@ export class ExternalPluginRuntimeError extends Error {
   }
 }
 
+export function isPackageStageBusy(error: unknown): error is ExternalPluginRuntimeError {
+  return error instanceof ExternalPluginRuntimeError && error.code === 'PACKAGE_STAGE_BUSY';
+}
+
 export function isPluginStartupInterruption(error: unknown): boolean {
   return error instanceof ExternalPluginRuntimeError
-    ? error.code === 'PACKAGE_STAGING_INTERRUPTED' || error.code === 'HANDSHAKE_TIMEOUT'
+    ? error.code === 'PACKAGE_STAGING_INTERRUPTED' || error.code === 'HANDSHAKE_TIMEOUT' || isPackageStageBusy(error)
     : error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 
