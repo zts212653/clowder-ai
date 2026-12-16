@@ -96,7 +96,7 @@ test('a lost commit reply is resolved from the durable outcome before deciding c
   const { PluginStateClient } = await import('../dist/domains/plugin/state-worker/client.js');
   const client = new PluginStateClient();
   const store = new SqlitePluginInventoryStore(f.file, { client });
-  t.after(() => store.close());
+  f.onClose(() => store.close());
   await new HostInventoryControlPlane(store, { createInstanceId: () => 'pi_worker' }).installPackage(candidate);
   const send = client.request.bind(client);
   let interrupt = true;
@@ -142,7 +142,7 @@ test('worker exit before commit rolls back and compensates without reviving the 
   const { PluginStateClient } = await import('../dist/domains/plugin/state-worker/client.js');
   const client = new PluginStateClient();
   const store = new SqlitePluginInventoryStore(f.file, { client });
-  t.after(() => store.close());
+  f.onClose(() => store.close());
   await new HostInventoryControlPlane(store, { createInstanceId: () => 'pi_worker' }).installPackage(candidate);
   const worker = client.worker;
   const post = worker.postMessage.bind(worker);

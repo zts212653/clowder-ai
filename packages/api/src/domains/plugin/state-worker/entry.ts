@@ -5,7 +5,13 @@ import type { StateDomain, StateRequest, StateResponse } from './protocol.js';
 import { cachedContract } from './records.js';
 
 const databases = new Map<StateDomain, PluginStateDatabase>();
-parentPort?.on('message', ({ id, operation }: StateRequest) => {
+parentPort?.on('message', (request: StateRequest) => {
+  if (request === 'close') {
+    for (const db of databases.values()) db.close();
+    parentPort?.close();
+    return;
+  }
+  const { id, operation } = request;
   try {
     let value: unknown;
     if (operation.op === 'outcome') {
