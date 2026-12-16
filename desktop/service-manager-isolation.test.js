@@ -313,15 +313,19 @@ test('explicit client homes reach the real API child while persistence and ordin
       opencode: realClient,
     }),
   );
+  const parentXdgDataHome = path.join(base, 'parent-xdg-data');
+  fs.mkdirSync(parentXdgDataHome);
   const input = {
     CAT_CAFE_DESKTOP_INSTANCE_ROOT: base,
     FRONTEND_PORT: '5158',
     API_SERVER_PORT: '3158',
     REDIS_PORT: '6367',
+    XDG_DATA_HOME: parentXdgDataHome,
   };
   const previous = Object.fromEntries(Object.keys(input).map((key) => [key, process.env[key]]));
   try {
     Object.assign(process.env, input);
+    assert.equal(process.env.XDG_DATA_HOME, parentXdgDataHome, 'parent XDG_DATA_HOME must be a non-empty temp path');
     const manager = new ServiceManager(base, { frontendPort: 5158, apiPort: 3158, redisPort: 6367 });
     for (const name of ['api', 'probe']) {
       const result = path.join(base, `${name}.json`);
@@ -349,7 +353,7 @@ test('explicit client homes reach the real API child while persistence and ordin
       await new Promise((resolve) => manager.procs[name].once('exit', resolve));
       const env = JSON.parse(fs.readFileSync(result, 'utf8'));
       assert.equal(env.HOME, path.join(base, 'home'));
-      assert.equal(env.XDG_DATA_HOME, process.env.XDG_DATA_HOME);
+      assert.equal(env.XDG_DATA_HOME, undefined, 'isolated child must not inherit parent XDG_DATA_HOME');
       assert.equal(env.REDIS_URL, 'redis://localhost:6367');
       assert.equal(env.CAT_CAFE_DATA_DIR, path.join(base, 'data'));
       assert.equal(
