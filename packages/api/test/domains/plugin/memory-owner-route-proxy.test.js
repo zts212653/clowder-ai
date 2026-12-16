@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { entityMemoryOwnerRoutes } from '../../../dist/routes/entity-memory-owner.js';
-import { eventsRoutes } from '../../../dist/routes/events.js';
-import { peopleOwnerPluginRoutes } from '../../../dist/routes/memory/people-owner-plugin-routes.js';
+import { entityMemoryOwnerRoutes } from '../../../../../../integrations/test/api/routes/entity-memory-owner.mjs';
+import { eventsRoutes } from '../../../../../../integrations/test/api/routes/events.mjs';
+import { peopleOwnerPluginRoutes } from '../../../../../../integrations/test/api/routes/memory/people-owner-plugin-routes.mjs';
 
 const ownerUserId = 'memory-owner-proxy';
 
@@ -52,7 +52,7 @@ test('event source route dispatches the plugin operation with owner scope and ma
   await app.ready();
 
   const response = await app.inject({
-    url: '/api/memory/events/event-1/source?revision=sha256:' + 'a'.repeat(64),
+    url: '/api/plugins/official.memory/events/event-1/source?revision=sha256:' + 'a'.repeat(64),
     headers: { 'x-fixture-owner': ownerUserId },
   });
   assert.equal(response.statusCode, 200);
@@ -62,14 +62,14 @@ test('event source route dispatches the plugin operation with owner scope and ma
 
   enabled = false;
   const unavailable = await app.inject({
-    url: '/api/memory/events/event-1/source?revision=sha256:' + 'a'.repeat(64),
+    url: '/api/plugins/official.memory/events/event-1/source?revision=sha256:' + 'a'.repeat(64),
     headers: { 'x-fixture-owner': ownerUserId },
   });
   assert.equal(unavailable.statusCode, 503);
   assert.equal(
     (
       await app.inject({
-        url: '/api/memory/events/event-1/source?revision=sha256:' + 'a'.repeat(64),
+        url: '/api/plugins/official.memory/events/event-1/source?revision=sha256:' + 'a'.repeat(64),
       })
     ).statusCode,
     401,
@@ -116,7 +116,7 @@ test('Event teleport validates the owner-scoped stored coordinate and disables w
   const send = (user) =>
     app.inject({
       method: 'POST',
-      url: '/api/memory/teleport',
+      url: '/api/plugins/official.memory/teleport',
       headers: user ? { 'x-fixture-owner': user } : {},
       payload: { threadId: 'thread-1', messageId: 'message-1' },
     });
@@ -175,16 +175,16 @@ test('entity list and detail routes use the plugin-backed owner store', async (t
   await app.ready();
 
   const headers = { 'x-fixture-owner': ownerUserId };
-  const list = await app.inject({ url: '/api/memory/entities', headers });
+  const list = await app.inject({ url: '/api/plugins/official.memory/entities', headers });
   assert.equal(list.statusCode, 200);
   assert.equal(calls[0].command.operation, 'entity.list');
   assert.equal(calls[0].caller.userId, ownerUserId);
   assert.equal(calls[0].caller.memoryPrivateOwnerAccess, true);
-  const detail = await app.inject({ url: '/api/memory/entities/concept%3Aowner-proxy', headers });
+  const detail = await app.inject({ url: '/api/plugins/official.memory/entities/concept%3Aowner-proxy', headers });
   assert.equal(detail.statusCode, 200);
   assert.equal(calls[1].command.operation, 'entity.get');
   assert.equal(calls[1].command.input.entityId, 'concept:owner-proxy');
-  const wrongOwner = await app.inject({ url: '/api/memory/entities', headers: { 'x-fixture-owner': 'other-user' } });
+  const wrongOwner = await app.inject({ url: '/api/plugins/official.memory/entities', headers: { 'x-fixture-owner': 'other-user' } });
   assert.equal(wrongOwner.statusCode, 403);
 });
 
@@ -213,7 +213,7 @@ test('the Entity mutation proxy preserves browser confirmation and forwards one 
   });
   const request = {
     method: 'POST',
-    url: '/api/memory/entities/concept%3Afixture/actions',
+    url: '/api/plugins/official.memory/entities/concept%3Afixture/actions',
     payload: {
       action: 'correct',
       requestId: 'entity-correct-on-isolated-fixture-0001',
@@ -269,7 +269,7 @@ test('Event owner mutation keeps authentication, idempotency conflicts and unava
   });
   const request = {
     method: 'POST',
-    url: '/api/memory/events/event-owner/actions',
+    url: '/api/plugins/official.memory/events/event-owner/actions',
     payload: {
       action: 'retire',
       requestId: 'event-direct-owner-action-fixture-001',
@@ -328,7 +328,7 @@ test('People routes preserve owner checks and unavailable responses through plug
     },
   });
   const headers = { 'x-fixture-owner': ownerUserId };
-  const people = '/api/memory/people';
+  const people = '/api/plugins/official.memory/people';
   const person = people + '/person_owner_read';
   assert.equal((await app.inject({ url: people })).statusCode, 401);
   assert.equal((await app.inject({ url: people, headers: { 'x-fixture-owner': 'other-user' } })).statusCode, 403);

@@ -50,11 +50,11 @@ const MESSAGES_EMPTY = {
   },
 };
 const GRAPH_NO_MATCH = { status: 'no_match', queryKind: 'search', query: 'q', message: 'no node', examples: [] };
-const DOCS = '/api/evidence/search';
-const GRAPH = '/api/library/graph/resolve';
+const DOCS = '/api/plugins/official.memory/evidence/search';
+const GRAPH = '/api/plugins/official.memory/library/graph/resolve';
 const MATTERS = '/api/callbacks/memory-matters';
 const MESSAGES = '/api/callbacks/search-evidence';
-const RECENT = '/api/library/recent';
+const RECENT = '/api/plugins/official.memory/library/recent';
 const sorted = (...list) => [...list].sort();
 
 describe('F332 unified find: docs + matters groups', () => {
@@ -72,7 +72,7 @@ describe('F332 unified find: docs + matters groups', () => {
     originalFetch = globalThis.fetch;
     requests = [];
     routes = {
-      '/api/evidence/search': () => ({ results: [docsHit(0)], degraded: false }),
+      '/api/plugins/official.memory/evidence/search': () => ({ results: [docsHit(0)], degraded: false }),
       '/api/callbacks/memory-matters': () => ({ items: [matter(1)] }),
       [GRAPH]: () => GRAPH_NO_MATCH,
       [MESSAGES]: () => MESSAGES_EMPTY,
@@ -95,7 +95,7 @@ describe('F332 unified find: docs + matters groups', () => {
     globalThis.fetch = originalFetch;
   });
 
-  const load = () => import('../dist/tools/evidence-tools.js');
+  const load = () => import('../../../../integrations/test/mcp-server/tools/evidence-tools.mjs');
   const text = (result) => result.content.map((block) => block.text ?? '').join('\n');
   const mattersBlock = (result) =>
     JSON.parse(result.content.find((block) => block.text?.startsWith('{"group":"matters"')).text);
@@ -109,7 +109,7 @@ describe('F332 unified find: docs + matters groups', () => {
     const matterRequest = requests.find((r) => r.path === '/api/callbacks/memory-matters');
     assert.equal(matterRequest.params.get('query'), '守望猫');
     assert.equal(matterRequest.params.get('limit'), '5');
-    assert.equal(requests.find((r) => r.path === '/api/evidence/search').params.get('q'), '守望猫');
+    assert.equal(requests.find((r) => r.path === '/api/plugins/official.memory/evidence/search').params.get('q'), '守望猫');
 
     assert.match(
       result.content[0].text,
@@ -341,7 +341,7 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('watcher keeps only its original directory route: docs never run, even with a query', async () => {
-    const { withMemoryReadPolicy } = await import('../dist/tools/memory-read-access.js');
+    const { withMemoryReadPolicy } = await import('../../../../integrations/test/mcp-server/tools/memory-read-access.mjs');
     const { handleSearchEvidence } = await load();
     const result = await withMemoryReadPolicy({ watcher: true, readonly: false }, () =>
       handleSearchEvidence({ query: '守望猫' }),
@@ -436,9 +436,9 @@ describe('F332 unified find: docs + matters groups', () => {
   const joined = (result) => result.content.map((block) => block.text ?? '').join('\n');
 
   test('a zero-hit matters group leaves a near-full coverage page exactly as docs alone render it', async () => {
-    const { renderCoverageToolResponse } = await import('../dist/tools/evidence-coverage-response.js');
+    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
     const coverage = coveragePage(85);
-    routes['/api/evidence/search'] = () => coverage;
+    routes['/api/plugins/official.memory/evidence/search'] = () => coverage;
     routes['/api/callbacks/memory-matters'] = () => ({ items: [] });
     const original = text(
       renderCoverageToolResponse(coverage, { query: '线索', limit: 20, intent: 'coverage' }, '"线索"'),
@@ -475,7 +475,7 @@ describe('F332 unified find: docs + matters groups', () => {
   };
 
   test('reviewer R2 boundary pages: zero-hit, failed and one-hit directories keep every original coverage row', async () => {
-    const { renderCoverageToolResponse } = await import('../dist/tools/evidence-coverage-response.js');
+    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
     const { handleSearchEvidence } = await load();
     const hit = matter(1, { title: '线索相关事情' });
     for (const [name, padding, route, status] of [
@@ -484,7 +484,7 @@ describe('F332 unified find: docs + matters groups', () => {
       ['one_matter_23929', 100, () => ({ items: [hit] }), 'ok'],
     ]) {
       const coverage = paddedPage(85, padding);
-      routes['/api/evidence/search'] = () => coverage;
+      routes['/api/plugins/official.memory/evidence/search'] = () => coverage;
       routes['/api/callbacks/memory-matters'] = route;
       const original = text(
         renderCoverageToolResponse(coverage, { query: '线索', limit: 20, intent: 'coverage' }, '"线索"'),
@@ -516,7 +516,7 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('across page sizes and matters outcomes, the original coverage rows are always kept, without an extra page', async () => {
-    const { renderCoverageToolResponse } = await import('../dist/tools/evidence-coverage-response.js');
+    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
     const { handleSearchEvidence } = await load();
     const outcomes = {
       empty: () => ({ items: [] }),
@@ -539,7 +539,7 @@ describe('F332 unified find: docs + matters groups', () => {
         );
         if (original.length > 23_800) tight++;
         for (const [name, route] of Object.entries(outcomes)) {
-          routes['/api/evidence/search'] = () => coverage;
+          routes['/api/plugins/official.memory/evidence/search'] = () => coverage;
           routes['/api/callbacks/memory-matters'] = route;
           const unified = await handleSearchEvidence({ query: '线索', intent: 'coverage', limit: 20 });
           const label = `${name} path×${pathRepeat} pad${padding}`;
@@ -554,9 +554,9 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('a docs-only page that fits beside the matters status is byte-identical in the find response', async () => {
-    const { renderCoverageToolResponse } = await import('../dist/tools/evidence-coverage-response.js');
+    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
     const coverage = coveragePage(70);
-    routes['/api/evidence/search'] = () => coverage;
+    routes['/api/plugins/official.memory/evidence/search'] = () => coverage;
     routes['/api/callbacks/memory-matters'] = () => ({ items: [] });
     const original = text(
       renderCoverageToolResponse(coverage, { query: '线索', limit: 20, intent: 'coverage' }, '"线索"'),
@@ -576,7 +576,7 @@ describe('F332 unified find: docs + matters groups', () => {
         why: 'w'.repeat(i === 0 && j === 0 ? 120 : 80),
       })),
     }));
-    routes['/api/evidence/search'] = () => ({ results, degraded: false });
+    routes['/api/plugins/official.memory/evidence/search'] = () => ({ results, degraded: false });
     routes['/api/callbacks/memory-matters'] = () => ({ items: [] });
     const { handleSearchEvidence } = await load();
     const alone = text(await handleSearchEvidence({ query: '守望猫', limit: 20, resultUnit: 'document' }));
@@ -591,7 +591,7 @@ describe('F332 unified find: docs + matters groups', () => {
   });
 
   test('docs keep their original coverage page; a directory page that does not fit is deferred, not squeezed in', async () => {
-    const { renderCoverageToolResponse } = await import('../dist/tools/evidence-coverage-response.js');
+    const { renderCoverageToolResponse } = await import('../../../../integrations/test/mcp-server/tools/evidence-coverage-response.mjs');
     const coverage = {
       totalHits: 20,
       bySource: { docs: { count: 20, cap: 20 } },
@@ -604,7 +604,7 @@ describe('F332 unified find: docs + matters groups', () => {
         source: 'docs',
       })),
     };
-    routes['/api/evidence/search'] = () => coverage;
+    routes['/api/plugins/official.memory/evidence/search'] = () => coverage;
     routes['/api/callbacks/memory-matters'] = () => ({
       items: Array.from({ length: 20 }, (_, i) => uuidMatter(i, { title: `线索${'题'.repeat(158)}` })),
     });
@@ -634,7 +634,7 @@ describe('F332 unified find: docs + matters groups', () => {
 
   test('docs just inside the old budget keep every ranked source reference beside matters', async () => {
     const snippet = 's'.repeat(190);
-    routes['/api/evidence/search'] = () => ({
+    routes['/api/plugins/official.memory/evidence/search'] = () => ({
       results: Array.from({ length: 20 }, (_, i) => ({
         ...docsHit(i, snippet),
         // 7 explanations: docs alone render 23,946 characters, inside the original budget.
@@ -659,7 +659,7 @@ describe('F332 unified find: docs + matters groups', () => {
   ]) {
     test(`a ${name} directory as the only group is an error result, never a successful read`, async () => {
       routes['/api/callbacks/memory-matters'] = route;
-      const { withMemoryReadPolicy } = await import('../dist/tools/memory-read-access.js');
+      const { withMemoryReadPolicy } = await import('../../../../integrations/test/mcp-server/tools/memory-read-access.mjs');
       const { handleSearchEvidence } = await load();
       const result = await withMemoryReadPolicy({ watcher: true, readonly: false }, () => handleSearchEvidence(input));
       assert.equal(result.isError, true);

@@ -1,15 +1,9 @@
 import { useId } from 'react';
-import {
-  MEMORY_BOOK_STAR_INNER_TRANSFORM,
-  MEMORY_BOOK_STAR_OUTER_TRANSFORM,
-  MEMORY_BOOK_STAR_PATH,
-  MEMORY_BOOK_STAR_VIEWBOX,
-} from './memory-book-star-path';
+
 
 /**
  * F322 shell icons. Every concept has exactly one definition here so a re-drawn icon is a one-place change:
  *  - 作品  (WorksIcon)      two offset cards — sidebar "全部作品" and header "作品 N" share it.
- *  - 记忆  (MemoryBookStarIcon) D「星落书页」 — sidebar 记忆 and the Workspace 记忆 entry share it.
  *  - 猫猫球 (CatBallImage)   E 布偶本人 — a coloured character image, never tinted by the UI colour.
  * Stroke glyphs use the mock's 24-grid, 1.75 stroke, round caps (docs/evidence/…/home-northstar).
  */
@@ -54,25 +48,6 @@ export function WorksIcon({ className = 'h-4 w-4' }: IconProps) {
         mask={`url(#${maskId})`}
       />
       <rect x="9.4" y="5.2" width="10.4" height="13.4" rx="2.6" transform="rotate(9 14.6 11.9)" />
-    </svg>
-  );
-}
-
-/** 记忆 — Sol6.1's traced outline, filled, follows the text colour. */
-export function MemoryBookStarIcon({ className = 'h-4 w-4' }: IconProps) {
-  return (
-    <svg
-      viewBox={MEMORY_BOOK_STAR_VIEWBOX}
-      fill="currentColor"
-      className={className}
-      aria-hidden="true"
-      focusable="false"
-    >
-      <g transform={MEMORY_BOOK_STAR_OUTER_TRANSFORM}>
-        <g transform={MEMORY_BOOK_STAR_INNER_TRANSFORM}>
-          <path d={MEMORY_BOOK_STAR_PATH} />
-        </g>
-      </g>
     </svg>
   );
 }

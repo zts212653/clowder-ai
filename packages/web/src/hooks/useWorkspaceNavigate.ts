@@ -33,7 +33,7 @@ import {
 export interface NavigateEvent {
   path: string;
   worktreeId?: string;
-  action?: 'reveal' | 'open' | 'knowledge-feed';
+  action?: 'reveal' | 'open';
   line?: number;
   threadId?: string;
   eventId?: string;
@@ -142,18 +142,13 @@ export function handleNavigateEvent(
       targetWorktreeId?: string | null,
       originThreadId?: string,
     ) => void;
-    setWorkspaceMode?: (mode: 'dev' | 'recall') => void;
+    setWorkspaceMode?: (mode: 'dev') => void;
   },
   recentOpen?: { path: string; worktreeId?: string; ts: number } | null,
   presentationLocked?: boolean,
   worktreeAliases?: WorktreeAliasMap,
 ): boolean {
-  // Phase H: Switch workspace to knowledge feed mode (allowed even when locked)
-  if (data.action === 'knowledge-feed') {
-    actions.setWorkspaceMode?.('recall');
-    return true;
-  }
-
+  if (data.action !== undefined && data.action !== 'open' && data.action !== 'reveal') return false;
   // F063 Presentation Lock: suppress file-oriented auto-navigation (AC-PL5)
   if (presentationLocked) return false;
 

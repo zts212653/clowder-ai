@@ -4,7 +4,7 @@ import Fastify from 'fastify';
 import { AgentKeyRegistry } from '../../../dist/domains/cats/services/agents/agent-key/AgentKeyRegistry.js';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
-import { registerPeopleCallbackReadRoutes } from '../../../dist/routes/memory/people-callback-read-routes.js';
+import { registerPeopleCallbackReadRoutes } from '../../../../../../integrations/test/api/routes/memory/people-callback-read-routes.mjs';
 
 test('People callback reads retain both authenticated consumer types and keep raw credentials in Host', async (t) => {
   const app = Fastify();

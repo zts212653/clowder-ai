@@ -32,7 +32,7 @@ describe('F276 recall and lifecycle MCP tools', () => {
   });
 
   test('registers live status, owner-derived recall, drill and revision tools', async () => {
-    const { callbackTools } = await import('../dist/tools/callback-tools.js');
+    const { collab: callbackTools } = await import('../../../../integrations/test/mcp-server/tools/authoring.mjs');
     const names = [
       'cat_cafe_get_person_memory_proposal_status',
       'cat_cafe_recall_person_relationship',
@@ -54,7 +54,7 @@ describe('F276 recall and lifecycle MCP tools', () => {
   });
 
   test('resolves proposal status through the callback-authenticated live read', async () => {
-    const { handleGetPersonMemoryProposalStatus } = await import('../dist/tools/callback-tools.js');
+    const { handleGetPersonMemoryProposalStatus } = await import('../../../../integrations/test/mcp-server/tools/authoring.mjs');
     await handleGetPersonMemoryProposalStatus({
       proposalId: 'person_candidate_live_status',
     });
@@ -64,7 +64,7 @@ describe('F276 recall and lifecycle MCP tools', () => {
   });
 
   test('routes recall without accepting caller-selected ownership', async () => {
-    const { handleRecallPersonRelationship } = await import('../dist/tools/callback-tools.js');
+    const { handleRecallPersonRelationship } = await import('../../../../integrations/test/mcp-server/tools/authoring.mjs');
     await handleRecallPersonRelationship({ alias: '黄挺' });
     assert.match(requests[0].url, /\/api\/callbacks\/person-memory\/recall$/);
     assert.deepEqual(requests[0].body.alias, '黄挺');

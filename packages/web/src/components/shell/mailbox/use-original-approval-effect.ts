@@ -1,4 +1,4 @@
-import { correctionEffectConfirmed } from '@/components/memory/page/read-correction-result';
+import { correctionEffectConfirmed } from './correction-effect';
 import { readScheduleSource, scheduleEffect } from '@/components/rich/read-schedule-approval';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';

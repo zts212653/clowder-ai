@@ -4,7 +4,7 @@ import { RECALL_RESOLVER_FAMILIES } from '@cat-cafe/shared';
 import { type CueRecallPageResult, cueRecallPageDispatchSchema } from '@clowder-ai/plugin-memory-contract/cue';
 import Fastify from 'fastify';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
+import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
 
 type SampleKind = 'ready' | 'empty' | 'error' | 'partial' | 'pagination';
 type Routes = Record<string, { status: number; body: unknown }>;
@@ -164,7 +164,7 @@ async function fixture(kind: SampleKind) {
   });
   return {
     app,
-    get: (query: string) => app.inject({ url: '/api/memory/recall' + query, headers }),
+    get: (query: string) => app.inject({ url: '/api/plugins/official.memory/recall' + query, headers }),
     close: () => app.close(),
   };
 }
@@ -176,7 +176,7 @@ async function readPages(f: Fixture, routes: Routes, query: string) {
     if (++pages > 3) throw new Error('Fixture cursor failed to advance');
     const response = await f.get(suffix);
     const body = response.json();
-    routes[`/api/memory/recall${suffix}`] = { status: response.statusCode, body };
+    routes[`/api/plugins/official.memory/recall${suffix}`] = { status: response.statusCode, body };
     if (response.statusCode !== 200 || !body.nextCursor) return;
     suffix = `${query}&cursor=${encodeURIComponent(body.nextCursor)}`;
   }
@@ -185,10 +185,10 @@ async function readRoutes(f: Fixture): Promise<Routes> {
   const routes: Routes = {};
   for (const days of [7, 14, 30]) {
     const stats = await f.app.inject({
-      url: `/api/memory/recall/stats?days=${days}`,
+      url: `/api/plugins/official.memory/recall/stats?days=${days}`,
       headers: { 'x-test-session': 'owner' },
     });
-    routes[`/api/memory/recall/stats?days=${days}`] = { status: stats.statusCode, body: stats.json() };
+    routes[`/api/plugins/official.memory/recall/stats?days=${days}`] = { status: stats.statusCode, body: stats.json() };
     for (const source of ['all', 'pull', 'push'])
       for (const catId of ['', 'sonnet', 'codex61-sol'])
         await readPages(f, routes, `?days=${days}&source=${source}${catId ? `&catId=${catId}` : ''}`);

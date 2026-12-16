@@ -231,11 +231,34 @@ function bindPluginSpaces() {
     };
   }
   S.plugins = {};
+  // Derive commands from each live insert on demand. No permanent registration or privileged Host action.
+  api.on('plugins:commands', function (request) {
+    const commands = new Map();
+    for (const id of Object.keys(registered)) {
+      const owner = PDL_PLUGIN_FRAGS[id];
+      if (!plugOn(id) || !owner?.loaded) continue;
+      const handle = PDL_COMPONENTS['plugin:' + id + '/command'];
+      if (typeof handle !== 'function') continue;
+      for (const insert of owner.inserts || []) {
+        if (!Array.isArray(insert.commands)) continue;
+        const entry = 'plugin:' + id + '/' + insert.id;
+        if (pdlEntry(entry)?.plugin !== id) continue;
+        for (const name of insert.commands) {
+          if (typeof name !== 'string' || !/^\/[a-z][a-z0-9_-]{0,39}$/.test(name)) continue;
+          commands.set(name, commands.has(name) ? null : { entry, handle });
+        }
+      }
+    }
+    if (!request) return Array.from(commands.keys()).filter((key) => commands.get(key));
+    const command = commands.get(request.name);
+    if (!command || request.threadId !== chatDataSnapshot.chat.threadId) return false;
+    return command.handle(request, command.entry);
+  });
   function receivePlugins(rows) {
     const previous = S.plugins;
     const next = Object.fromEntries(
       rows.map(function (plugin) {
-        return [plugin.pluginId, { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' }];
+        return [plugin.pluginId, { installed: plugin.artifact === 'installed', on: plugin.intent === 'enabled' && (!plugin.live || ['running', 'degraded'].includes(plugin.live)) }];
       }),
     );
     if (
@@ -413,6 +436,7 @@ function bindPluginSpaces() {
       const plugin = installed.get(id);
       if (
         plugin &&
+        plugOn(id) &&
         plugin.consolePdl !== 'none' &&
         plugin.packageDigest === entry.digest &&
         plugin.intent === entry.intent
@@ -425,7 +449,7 @@ function bindPluginSpaces() {
       changed = true;
     }
     for (const plugin of installed.values()) {
-      if (plugin.intent === 'enabled' && queueIndex(plugin, startupAttempt === undefined ? undefined : 0))
+      if (plugOn(plugin.pluginId) && queueIndex(plugin, startupAttempt === undefined ? undefined : 0))
         changed = true;
     }
     loaded = true;
@@ -455,6 +479,7 @@ function bindPluginSpaces() {
     Object.keys(registered).forEach(function (id) {
       if (plugOn(id) && registered[id].fragment === JSON.stringify(fragments[id])) return;
       registered[id].releaseFrames();
+      delete S.plug[id];
       pdlUnregister(id);
       delete registered[id];
       changed = true;
@@ -505,7 +530,9 @@ function bindPluginSpaces() {
     }
     Object.keys(fragments[id].views || {}).forEach(function (key) {
       const frame = PDL_VIEWS[key];
-      if (frame?.type !== 'frame') return;
+      if (!frame || frame.plugin !== id) return;
+      // A routed PDL view owns its history entry just like a frame. Never replace a Host or peer route.
+      if (frame.type !== 'frame' && (!/^plug-[a-z0-9-]+$/.test(frame.route || '') || frame.route in PAGES)) return;
       const view = typeof frame.src === 'string' ? 'page.plug' : key;
       // Whether it opens as a tab is decided by the entry that opens it (pdlOpenOf); this only gives the content
       bind(PANELS, key, function () {
@@ -518,7 +545,7 @@ function bindPluginSpaces() {
       });
     });
     return function () {
-      if (!plugOn(id)) {
+      if (!plugOn(id) || !fragments[id] || registered[id]?.fragment !== JSON.stringify(fragments[id])) {
         const nodes = bindings.filter(({ registry }) => registry === PANELS).map(({ key }) => key);
         const retired = new Set(nodes.map((key) => 'node:' + key));
         bindings.filter(({ registry }) => registry === PAGES).forEach(({ key }) => retired.add(key));

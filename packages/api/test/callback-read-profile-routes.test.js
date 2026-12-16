@@ -4,7 +4,7 @@ import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackReadProfileRoutes } from '../dist/routes/callback-read-profile-routes.js';
+import { registerCallbackReadProfileRoutes } from '../../../../integrations/test/api/routes/callback-read-profile-routes.mjs';
 
 const layers = [
   ['primer', 'primer:maine-coon', 'cat-cafe-profile://relationship/current'],

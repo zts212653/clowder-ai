@@ -21,8 +21,6 @@
       "threadTasks": "本对话的任务",
       "activeWork": "所有正在进行的工作",
       "executionHelp": "猫、会话和每次运行",
-      "recall": "召回",
-      "recallHelp": "一轮回复前召回的记忆",
       "replay": "回放",
       "replayHelp": "从头回放当前对话",
       "schedule": "日程",
@@ -35,7 +33,6 @@
       "terminalHelp": "命令与输出记录",
       "preview": "页面预览",
       "previewHelp": "预览本地页面",
-      "memoryHelp": "当前对话用到的记忆",
       "voice": "语音与会议",
       "voiceHelp": "语音转写、会议记录",
       "clips": "片子",
@@ -190,12 +187,9 @@
       "viewHelp": "查看帮助",
       "viewConfiguration": "查看配置",
       "editConfiguration": "修改配置",
-      "remember": "记住一件事",
-      "recall": "回想",
       "approveMemory": "批准待入库的记忆",
       "knowledgeLibrary": "知识库",
       "findEvidence": "查证据",
-      "reflect": "反思",
       "findSignals": "查信号",
       "games": "游戏",
       "startWerewolf": "开一局狼人杀",
@@ -415,22 +409,12 @@
       "true": "暂停项目",
       "false": "恢复项目"
     },
-    "recallTool": {
-      "graph_resolve": "关系查询"
-    },
     "pageActionState": {
       "ready": "待预检",
       "inspecting": "预检中",
       "awaiting_consent": "待确认"
     },
-    "recallToolDefault": {
-      "false": "检索"
-    },
     "memberName": "{0} {1}",
-    "recallGroupTitle": {
-      "true": "{0} · {1}",
-      "false": "{2} · {0}"
-    },
     "dailyUsageTitle": "{0} · {1}",
     "toolGroup": {
       "tools": "用得最多的工具",
@@ -879,49 +863,6 @@
       "higher": "越高越好",
       "lower": "越低越好",
       "neutral": "观察项"
-    }
-  },
-  "wsRecall": {
-    "partial": "部分读到：有些记录或回复的对应关系暂时读不到。",
-    "reread": "重读",
-    "summary": {
-      "count": "召回 {0}"
-    },
-    "help": "每次回复前，从记忆里检索、按关系查询、或被递送进来的条目；一次回复一组，新的在前",
-    "empty": "这个对话还没有召回记忆。",
-    "replies": "{0} 次回复用到了记忆",
-    "result": {
-      "error": "检索失败",
-      "timeout": "检索超时",
-      "cancelled": "检索已取消",
-      "parser_miss": "无法读取检索结果",
-      "no_results": "没有命中",
-      "unrecorded": "结果没有记录下来",
-      "read": "已读取",
-      "presented_unreported": "已递送·未回报",
-      "drilled": "点开看过",
-      "applied": "采用",
-      "dismissed": "明确不用",
-      "invalidated": "递送已失效",
-      "hits": "命中 {0} 条 · {1}",
-      "afterRead": "之后读了 {0} 条",
-      "noRead": "之后没看到读取"
-    },
-    "emptyReason": {
-      "error": "工具调用失败",
-      "timeout": "工具调用超时",
-      "cancelled": "检索在返回结果前取消",
-      "parser_miss": "工具已返回，结果未能解析",
-      "result_unmerged": "这次检索的结果尚未记录",
-      "unrecorded": "命中详情没有记录下来"
-    },
-    "matter": {
-      "both": "读了「{0}」的 {1} 条归纳及 {2} 条摘录",
-      "summaries": "读了「{0}」的 {1} 条归纳",
-      "messages": "参考了「{0}」的 {1} 条消息",
-      "changed": "参考资料已更正",
-      "gone": "参考资料已不可用",
-      "open": "打开事情页"
     }
   },
   "voiceReview": {
@@ -1801,67 +1742,6 @@
     "keep": "这版不换",
     "nextVersion": "下一版换上"
   },
-  "memory": {
-    "docSource": "文档原文 · {0}",
-    "desc": "猫们记住的关于你、项目和约定的事。",
-    "searchPlaceholder": "搜索记忆、文档和对话",
-    "sortTaste": "偏好排序",
-    "sortRecent": "最近记录",
-    "sortHits": "检索命中最多",
-    "tasteNotPublished": "还没有已发布的偏好。",
-    "eventsError": "暂时读不到事件。",
-    "loadMore": "读取更多",
-    "confirmSentence": "确认这句",
-    "viewSource": "查看原消息",
-    "recallLog": "所有对话的召回流水",
-    "allSources": "全部来源",
-    "catSearch": "猫发起的检索",
-    "systemDelivery": "系统递送",
-    "delivery": "递送",
-    "locateReply": "定位回复",
-    "noRecall": "没有符合条件的召回记录。",
-    "topTaste": "检索命中最多的偏好",
-    "last7d": "最近 7 天",
-    "last30d": "最近 30 天",
-    "last90d": "最近 90 天",
-    "allTime": "全部时间",
-    "moreBrakes": "读取更多干预记录",
-    "brakeDetail": "干预详情",
-    "collectTo": "收录到",
-    "skipCollect": "不收录",
-    "collect": "收录",
-    "nothingToCollect": "没有待收录的内容。",
-    "newLibrary": "新建资料库",
-    "updatedAt": "最近更新",
-    "libraryActions": "资料库操作",
-    "index": "索引",
-    "reread": "重读",
-    "knowledgePlaceholder": "搜索知识或锚点",
-    "candidateNodes": "候选节点",
-    "stats": "统计",
-    "relationTypes": "关系类型",
-    "graphOnly": "只影响这张图怎么显示。",
-    "semanticService": "语义搜索服务",
-    "refreshStatus": "刷新状态",
-    "rebuildIndex": "重建索引…",
-    "warmupPending": "待建索引",
-    "continueWarmup": "继续补全",
-    "flagsHelp": "三档：先在影子模式里观察，再开启。",
-    "health": "健康度",
-    "evaluate": "评估",
-    "closeSearch": "关闭搜索",
-    "noResults": "没有结果。",
-    "recallCount": "被想起的次数",
-    "serviceActions": "服务操作",
-    "confidence": "可信度",
-    "configReminders": "{0} 项配置提醒",
-    "meetingsMissing": "会议记忆还没接进来。",
-    "allCats": "全部猫",
-    "rebuilding": "重建中…",
-    "runLog": "运行日志",
-    "noLogs": "还没有日志",
-    "flagRerank": "记忆搜索结果自动重排序"
-  },
   "wsExec": {
     "runningSessions": "正在运行的会话",
     "recentRuns": "最近运行",
@@ -2073,5 +1953,13 @@
     "parked": "已停放",
     "interrupted": "已中断",
     "recheck": "重新检查"
+  },
+  "sharedLabels": {
+    "loadMore": "读取更多",
+    "allSources": "全部来源",
+    "reread": "重读",
+    "allCats": "全部猫",
+    "runLog": "运行日志",
+    "noLogs": "还没有日志"
   }
 }

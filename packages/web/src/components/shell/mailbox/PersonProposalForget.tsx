@@ -159,13 +159,6 @@ export function PersonProposalForget({
               >
                 {busy ? t.busy : t.forget}
               </button>
-            ) : preview?.outcome === 'person_bound' ? (
-              <a
-                className="shell-nav-row shell-focusable flex h-8 items-center rounded-lg border border-[var(--shell-hairline-strong)] bg-[var(--shell-paper)] px-3 text-compact"
-                href="/memory"
-              >
-                {t.memory}
-              </a>
             ) : (
               <button
                 type="button"

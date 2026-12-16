@@ -9,7 +9,6 @@ import { apiFetch, ensureApiSession } from '@/utils/api-client';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
 import { API_HTTP_RECOVERED, observeApiSessionOwner } from '@/utils/api-session-identity';
 import { type ProjectBindings, ProjectDataBinding } from '../ProjectDataBinding';
-import { useMemoryBindings } from '../useMemoryBindings';
 import { useSidebarBindings } from '../useSidebarBindings';
 import { useWorkbenchBindings } from '../useWorkbenchBindings';
 import { fixtureData, fixtureUi } from './chat-fixture';
@@ -428,39 +427,10 @@ it.each(['unlisted', 'nogit'])('does not issue Git reads for a %s worktree', asy
     error: null,
   } as unknown as ReturnType<typeof useWorkspace>;
   renderHook(() =>
-    useWorkbenchBindings(fixtureData(), workspace, { git: true, native: false, execution: false, recall: false }),
+    useWorkbenchBindings(fixtureData(), workspace, { git: true, native: false, execution: false }),
   );
   await act(async () => {});
   expect(apiFetch).not.toHaveBeenCalled();
-});
-
-it('reads the requested memory family only, and leaves an unavailable taste read idle until requested again', async () => {
-  const calls: string[] = [];
-  vi.mocked(apiFetch).mockImplementation(async (path) => {
-    calls.push(String(path));
-    if (String(path).startsWith('/api/memory/people'))
-      return Response.json({ entries: [], meta: { hasMore: false }, readStatus: 'ready' });
-    if (String(path).startsWith('/api/memory/taste'))
-      return Response.json({ error: 'taste_repo_not_configured' }, { status: 503 });
-    throw new Error('Unexpected memory source ' + path);
-  });
-  let source = 'reads.person';
-  const hook = renderHook(() => useMemoryBindings((name) => name === source));
-  await waitFor(() => expect(hook.result.current.data.reads.person.loading).toBe(false));
-  expect(calls).toHaveLength(1);
-  expect(calls[0]).toContain('/api/memory/people');
-  source = 'reads.taste';
-  await act(hook.rerender);
-  await waitFor(() => expect(hook.result.current.data.reads.taste.error).toBe(true));
-  const reads = calls.length;
-  await act(hook.rerender);
-  await act(() => hook.result.current.action('memoryBrowse', {}));
-  expect(calls).toHaveLength(reads);
-  source = '';
-  await act(hook.rerender);
-  source = 'reads.taste';
-  await act(hook.rerender);
-  await waitFor(() => expect(calls.filter((path) => path.startsWith('/api/memory/taste'))).toHaveLength(2));
 });
 
 it('retains unchanged execution records from a full HTTP receipt, changing only the matching id', () => {

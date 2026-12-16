@@ -1,28 +1,17 @@
 'use client';
 import {
-  isValidRichBlock,
-  type MatterPage,
-  type MatterWriteSnapshot,
   type MessageSearchAnswerView,
   type MessageSearchResponse,
-  matterWriteRefSchema,
   messageSearchAnswerRefSchema,
   messageSearchResponseSchema,
-  REMEMBER_TARGETS,
-  type RememberGroupRow,
-  type RichCardBlock,
   type ThreadArtifactDTO,
   workReferenceSchema,
 } from '@cat-cafe/shared';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { z } from 'zod';
-import { createQuoteContextAttachment } from '@/components/chat-context-reference';
 import { workspaceFileSourceFromUrl } from '@/components/content-review/file-source';
 import { recoveryPending } from '@/components/managed-job/recovery-projection';
-import { isPersonDetail, type PersonDetail } from '@/components/memory/page/people-types';
 import { isApprovalItemBatchDecidable } from '@/lib/approval-features';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
-import { useChatStore } from '@/stores/chatStore';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import type { ChatData } from './chat-models';
 import { guessAndRenderCardType } from './message-cards';
@@ -35,128 +24,6 @@ import {
   recheckProposal,
 } from './proposal-models';
 
-const groupSchema = z.object({
-  v: z.literal(1),
-  groupId: z.string().min(1),
-  rows: z
-    .array(
-      z.object({
-        itemId: z.string().min(1),
-        target: z.enum(REMEMBER_TARGETS),
-        statusCode: z.number().int(),
-        proposalId: z.string().optional(),
-        messageId: z.string().optional(),
-        resultRef: z.string().optional(),
-        personId: z.string().optional(),
-        status: z.string().optional(),
-        error: z.string().optional(),
-        matterWriteRef: matterWriteRefSchema.optional(),
-      }),
-    )
-    .min(1)
-    .max(4),
-});
-interface GroupRead {
-  rows: {
-    row: RememberGroupRow;
-    matter?: MatterPage;
-    write?: MatterWriteSnapshot | { error: string };
-    person?: PersonDetail;
-    original?: { block: RichCardBlock; coordinate: { threadId: string; messageId: string; messageRevision: string } };
-    error?: string;
-  }[];
-  error?: string;
-}
-async function readMemoryGroup(block: RichCardBlock, threadId: string): Promise<GroupRead> {
-  const group = groupSchema.parse(block.meta!.memoryGroup);
-  const producers: Partial<Record<RememberGroupRow['target'], string>> = {
-    profile: 'F231',
-    taste: 'F221',
-    person: 'F276',
-    entity: 'F260',
-    event_correction: 'F321',
-  };
-  const wanted = group.rows.filter(
-    (row) => row.statusCode < 400 && !row.error && row.proposalId && producers[row.target],
-  );
-  const originals: Record<string, NonNullable<GroupRead['rows'][number]['original']>> = {};
-  let before: string | undefined;
-  while (wanted.some((row) => !originals[row.itemId])) {
-    const page = await request<{
-      messages: (import('@/stores/chat-types').ChatMessage & { deletedAt?: number; _tombstone?: boolean })[];
-      hasMore: boolean;
-    }>('/api/messages?' + new URLSearchParams({ threadId, limit: '50', ...(before ? { before } : {}) }));
-    for (const row of wanted.filter((row) => !originals[row.itemId]))
-      for (const message of page.messages) {
-        if (
-          (row.messageId && row.messageId !== message.id) ||
-          message.deletedAt ||
-          message._tombstone ||
-          typeof message.timestamp !== 'number'
-        )
-          continue;
-        const original = message.extra?.rich?.blocks
-          .filter(isValidRichBlock)
-          .find((candidate): candidate is RichCardBlock => {
-            if (candidate.kind !== 'card') return false;
-            const stamp = candidate.meta?.approval;
-            return (
-              !!stamp &&
-              typeof stamp === 'object' &&
-              'producerId' in stamp &&
-              stamp.producerId === producers[row.target] &&
-              'canonicalProposalId' in stamp &&
-              stamp.canonicalProposalId === row.proposalId
-            );
-          });
-        if (original) {
-          originals[row.itemId] = {
-            block: original,
-            coordinate: { threadId, messageId: message.id, messageRevision: String(message.timestamp) },
-          };
-          break;
-        }
-      }
-    const oldest = page.messages[0],
-      next = page.hasMore && oldest ? `${oldest.timestamp}:${oldest.id}` : undefined;
-    if (!next || next === before) break;
-    before = next;
-  }
-  return {
-    rows: await Promise.all(
-      group.rows.map(async (row) => {
-        if (row.statusCode >= 400 || row.error) return { row };
-        try {
-          if (row.target === 'matter' && row.resultRef && row.matterWriteRef) {
-            const ref = new URLSearchParams({
-              actorKey: row.matterWriteRef.actorKey,
-              requestId: row.matterWriteRef.requestId,
-            });
-            const write = await request<MatterWriteSnapshot>(
-              `/api/memory/matters/${encodeURIComponent(row.resultRef)}/write-receipt?${ref}`,
-            ).catch((error: Error) => ({ error: error.message }));
-            return { row, write };
-          }
-          if (row.target === 'matter' && row.resultRef) {
-            const matter = await request<MatterPage>(
-              `/api/memory/matters/${encodeURIComponent(row.resultRef)}?limit=3`,
-            );
-            if (matter.matter.matterId !== row.resultRef) throw new Error('source_changed');
-            return { row, matter };
-          }
-          if (row.target === 'person_revision' && row.personId && row.resultRef) {
-            const person = await request<PersonDetail>(`/api/memory/people/${encodeURIComponent(row.personId)}`);
-            if (!isPersonDetail(person) || person.personId !== row.personId) throw new Error('source_changed');
-            return { row, person };
-          }
-          return { row, original: originals[row.itemId] };
-        } catch (error) {
-          return { row, error: (error as Error).message };
-        }
-      }),
-    ),
-  };
-}
 interface HoldRead {
   taskId?: string;
   recovery?: unknown;
@@ -170,8 +37,7 @@ interface Generation {
 interface Source {
   mid: string;
   blockId: string;
-  kind: 'evidence' | 'work' | 'generation' | 'memory_group';
-  block?: RichCardBlock;
+  kind: 'evidence' | 'work' | 'generation';
   query: Record<string, string>;
   reference?: unknown;
 }
@@ -193,7 +59,6 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
     works: Record<string, ThreadArtifactDTO>;
     generations: Record<string, Generation>;
     holds?: Record<string, HoldRead>;
-    memoryGroups?: Record<string, GroupRead>;
   };
   const { records, inboxProposals, failure } = useMemo(
     () => ({
@@ -203,7 +68,6 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
     }),
     [session.generation, data.threadId],
   );
-  const [groupRevision, refreshGroup] = useState(0);
   const [holdBusy, setHoldBusy] = useState<Record<string, boolean>>({});
   const [holdRevision, recheckHold] = useState(0);
   const holdIds = JSON.stringify([
@@ -239,8 +103,6 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
           : [],
     ),
     ...(message.extra?.rich?.blocks ?? []).flatMap<Source>((block) => {
-      if (block.kind === 'card' && block.meta?.kind === 'memory_group')
-        return [{ mid: message.id, blockId: block.id, kind: 'memory_group', query: {}, block }];
       if (block.kind === 'file') {
         const source = workspaceFileSourceFromUrl(block.url);
         if (source && /\.mp4$/i.test(source.path))
@@ -298,20 +160,6 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
     failure.current = null;
     if (clearSources) changed((n) => n + 1);
     const readSource = async (source: (typeof sources)[number]) => {
-      if (source.kind === 'memory_group') {
-        let value: GroupRead;
-        try {
-          value = await readMemoryGroup(source.block!, data.threadId);
-        } catch (error) {
-          value = { rows: [], error: (error as Error).message };
-        }
-        if (active)
-          records.current = {
-            ...records.current,
-            memoryGroups: { ...records.current.memoryGroups, [source.mid + ':' + source.blockId]: value },
-          };
-        return;
-      }
       if (source.kind === 'generation') {
         const version = generationVersions.get(source.mid)!;
         let entry = reads.get(source.mid);
@@ -404,7 +252,7 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
       active = false;
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [needed, identity, groupRevision, data.threadId, session.generation]);
+  }, [needed, identity, data.threadId, session.generation]);
   useEffect(() => {
     if (!needed) return;
     const ids = JSON.parse(holdIds) as string[];
@@ -476,33 +324,6 @@ export function useMessageSourceBindings(data: ChatData, needed: boolean | numbe
   return {
     data: rawData,
     action: async (name: string, args: Record<string, string>) => {
-      if (name === 'memoryGroupRefresh') {
-        refreshGroup((n) => n + 1);
-        return true;
-      }
-      if (name === 'memoryGroupChange') {
-        const original = records.current.memoryGroups?.[args.key]?.rows.find(
-          (row) => row.row.itemId === args.itemId,
-        )?.original;
-        if (!original || data.readonly || data.contexts.length >= 12) throw new Error(args.blocked);
-        const state = useChatStore.getState(),
-          queued = state.pendingChatInsert;
-        if (queued && queued.threadId !== original.coordinate.threadId) throw new Error(args.blocked);
-        state.setPendingChatInsert({
-          ...queued,
-          threadId: original.coordinate.threadId,
-          text: [queued?.text, args.prompt].filter(Boolean).join('\n'),
-          contextAttachments: [
-            ...(queued?.contextAttachments ?? []),
-            createQuoteContextAttachment(original.block.title, {
-              kind: 'message',
-              threadId: original.coordinate.threadId,
-              messageId: original.coordinate.messageId,
-            }),
-          ],
-        });
-        return original.coordinate;
-      }
       if (name === 'holdRecoveryRecheck') {
         setHoldBusy((s) => ({ ...s, [args.taskId]: true }));
         try {

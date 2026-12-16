@@ -1276,7 +1276,7 @@ describe('Thread soft-delete preserves data (Phase D)', () => {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
     const { TaskStore } = await import('../dist/domains/cats/services/stores/ports/TaskStore.js');
     const { createThreadMemoryFixture } = await import('./helpers/thread-memory-fixture.js');
-    const { memoryRoutes } = await import('../dist/routes/memory.js');
+    const { memoryRoutes } = await import('../../../../integrations/test/api/routes/memory.mjs');
     const { threadsRoutes } = await import('../dist/routes/threads.js');
 
     threadStore = new ThreadStore();
@@ -1335,7 +1335,7 @@ describe('Thread soft-delete preserves data (Phase D)', () => {
     // Add memory
     const written = await app.inject({
       method: 'POST',
-      url: '/api/memory',
+      url: '/api/plugins/official.memory/kv',
       headers: { 'x-cat-cafe-user': 'alice' },
       payload: { threadId, key: 'test-key', value: 'test-value', updatedBy: 'user' },
     });

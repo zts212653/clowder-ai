@@ -17,8 +17,6 @@ import {
   resolveInvocationRequestSignal,
   withWatcherToolCall,
 } from './tools/invocation-auth.js';
-import { searchEvidenceWatcherContract } from './tools/memory-find-watcher.js';
-import { withMemoryReadPolicy } from './tools/memory-read-access.js';
 import { admitWatcherTool, boundWatcherToolResponse } from './watcher-tool-guard.js';
 
 export { CANONICAL_TOOL_REGISTRY } from './canonical-server-tools.js';
@@ -43,7 +41,23 @@ export const DESKTOP_CLOUD_PRO_PHASE0_ALLOWED_TOOLS = derivedProfileSet(
 
 const KNOWN_DESKTOP_MODES = new Set(['fable-phase0', 'cloud-pro-phase0', 'live-companion']);
 
+export interface RegisteredContribution {
+  tools: readonly FamilyToolDefinition[];
+  watcher?: Readonly<Record<string, { description: string; inputSchema: z.ZodObject<z.ZodRawShape> }>>;
+  run?: <T>(env: ToolsetEnv, call: () => T) => T;
+  current(): boolean;
+}
+
+export function availableTools(env: ToolsetEnv): readonly FamilyToolDefinition[] {
+  const contribution = env.contribution;
+  if (!contribution?.current()) return CANONICAL_TOOL_REGISTRY;
+  const expanded = [...CANONICAL_TOOL_REGISTRY, ...contribution.tools];
+  if (new Set(expanded.map(tool=>tool.name)).size !== expanded.length) throw new Error('Duplicate tool');
+  return expanded;
+}
+
 export interface ToolsetEnv {
+  contribution?: RegisteredContribution;
   watcher?: boolean;
   readonly?: boolean;
   hasAgentKey?: boolean;
@@ -159,7 +173,8 @@ export function applyReadonlyFilter<T extends { name: string }>(
 }
 
 function buildFamilyTools(serverFamily: McpServerFamily, env?: ToolsetEnv): readonly ToolDef[] {
-  return projectServerFamily(CANONICAL_TOOL_REGISTRY, serverFamily, env ?? parseToolsetEnv());
+  const scope = env ?? parseToolsetEnv();
+  return projectServerFamily(availableTools(scope), serverFamily, scope);
 }
 
 export function buildCollabTools(env?: ToolsetEnv): readonly ToolDef[] {
@@ -238,13 +253,13 @@ function registerTools(server: McpServer, tools: readonly ToolDef[], env: Toolse
     if (allowedToolNames && !allowedToolNames.has(tool.name)) continue;
     // Phase-3 visibility is a separate, shrink-only projection.
     if (visibleToolNames && !visibleToolNames.has(tool.name)) continue;
+    const extension = env.contribution?.tools.includes(tool) ? env.contribution : undefined;
+    const override = env.watcher && extension?.watcher?.[tool.name];
     const annotations = tool.annotations;
     const registered = registerExplicit(
       tool.name,
       {
-        ...(env.watcher && tool.name === 'cat_cafe_search_evidence'
-          ? searchEvidenceWatcherContract
-          : projectRegistrationContract(tool, principal)),
+        ...(override || projectRegistrationContract(tool, principal)),
         annotations,
       },
       async (args: never, extra: { signal: AbortSignal; _meta?: unknown; requestId?: string | number }) => {
@@ -271,10 +286,8 @@ function registerTools(server: McpServer, tools: readonly ToolDef[], env: Toolse
               extra.requestId === undefined ? undefined : String(extra.requestId),
             );
           const scopedRun = () => (env.watcher ? withWatcherToolCall(watcherCallId, run) : run());
-          // Find groups and read kinds share the bound runtime qualification (F332 read/find entries).
-          const result = await (tool.name === 'cat_cafe_read_memory' || tool.name === 'cat_cafe_search_evidence'
-            ? withMemoryReadPolicy(env, scopedRun)
-            : scopedRun());
+          if (extension && !extension.current()) throw new Error('Plugin contribution retired');
+          const result = await (extension?.run ? extension.run(env, scopedRun) : scopedRun());
           const typed = {
             ...(result as Record<string, unknown>),
           } as {

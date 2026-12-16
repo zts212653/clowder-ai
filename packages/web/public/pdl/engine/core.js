@@ -5,7 +5,7 @@
 /* 图标在 icons.js（组件库的图标登记，一处） */
 
 /* 图标（路径数据，24 网格、1.75 描边、圆端点，和 shell 一致）。
-   来源：packages/ui/src/ShellIcons.tsx（ShellGlyph / WorksIcon / MemoryBookStarIcon，外壳入口用的那一套）、
+   来源：packages/ui/src/ShellIcons.tsx（ShellGlyph / WorksIcon，外壳入口用的那一套）、
    packages/web/src/components/hub-icons.tsx（HubIcon，设置 / 工作台入口用的那一套）。那里没有的含义用自己的字形（同网格、同描边） */
 
 

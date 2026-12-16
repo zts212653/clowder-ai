@@ -1,17 +1,12 @@
 import type { RichCardBlock } from '@cat-cafe/shared';
-import { isPersonMemoryProposalCardBlock } from '@cat-cafe/shared';
-import { correctionPublicationCandidate } from '@/components/memory/page/read-correction-approval';
-import { domainApprovalCandidate } from '@/components/rich/read-domain-approval-source';
 import { schedulePublicationCandidate } from '@/components/rich/read-schedule-approval';
 import type { ChatMessage } from '@/stores/chat-types';
-import type { MemoryMessageTarget } from './memory-message-proposals';
 import { type ProposalTarget, proposalTarget } from './proposal-models';
 
 /** A card a message carries. `blockId` is the rich block it came from (none for cards carried in message fields). */
 export type MessageCard =
   | { type: 'evidence'; mid: string; blockId: string; block: RichCardBlock }
   | { type: 'work'; mid: string; blockId: string; block: RichCardBlock }
-  | { type: 'memory'; mid: string; blockId: string; block: RichCardBlock; target: MemoryMessageTarget }
   | { type: 'proposal'; mid: string; blockId: string; block: RichCardBlock; target: ProposalTarget }
   | { type: 'schedule'; mid: string; blockId: string; block: RichCardBlock }
   | { type: 'frustration'; mid: string; blockId: string; block: RichCardBlock; issueId: string }
@@ -19,15 +14,6 @@ export type MessageCard =
   | { type: 'custody'; mid: string; revision: NonNullable<ChatMessage['extra']>['custodyOfferV1'] }
   | { type: 'ask'; mid: string; blockId: string; interactionId: string };
 export type MessageCardType = MessageCard['type'];
-
-function memoryTarget(block: RichCardBlock, threadId: string, mid: string): MemoryMessageTarget | null {
-  if (isPersonMemoryProposalCardBlock(block))
-    return { feature: 'F276', id: block.meta.candidateId, threadId, mid, block };
-  const correction = correctionPublicationCandidate(block);
-  if (correction) return { feature: 'F321', id: correction, threadId, mid, block };
-  const domain = domainApprovalCandidate(block);
-  return domain ? { feature: domain.feature, id: domain.proposalId, threadId, mid, block } : null;
-}
 
 /**
  * Which cards a message carries — the one place that decides a message card's type. Owner reads, the message's view
@@ -51,8 +37,6 @@ export function guessAndRenderCardType(message: ChatMessage, threadId: string): 
     if (schedulePublicationCandidate(block)) return out.push({ type: 'schedule', mid, blockId, block });
     const proposal = proposalTarget(block, threadId, mid);
     if (proposal) return out.push({ type: 'proposal', mid, blockId, block, target: proposal });
-    const memory = extra?.recall ? null : memoryTarget(block, threadId, mid);
-    if (memory) out.push({ type: 'memory', mid, blockId, block, target: memory });
   });
   if (extra?.custodyOfferV1) out.push({ type: 'custody', mid, revision: extra.custodyOfferV1 });
   if (extra?.runtimeInteractionCard)

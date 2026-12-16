@@ -1,17 +1,13 @@
 import type { ReactNode } from 'react';
-import { MemoryBookStarIcon, YarnBallIcon } from '@/components/shell/ShellIcons';
+import { YarnBallIcon } from '@/components/shell/ShellIcons';
 import type { WorkspaceMode } from '@/lib/workspace-modes';
 
 type LauncherMarkMode = WorkspaceMode | 'status' | 'theater';
 
 export function WorkspaceLauncherMark({ mode }: { mode: LauncherMarkMode }) {
-  // 记忆 is the decided D icon and has exactly one definition (shell/ShellIcons), shared with the sidebar entry.
-  // Keep the 20px box this tile has always used; the glyph stays decorative (aria-hidden) like its neighbours.
-  if (mode === 'recall') return <MemoryBookStarIcon className="h-5 w-5" />;
-
   if (mode === 'tasks') return <YarnBallIcon className="h-5 w-5" />;
 
-  const paths: Record<Exclude<LauncherMarkMode, 'recall' | 'tasks'>, ReactNode> = {
+  const paths: Record<Exclude<LauncherMarkMode, 'tasks'>, ReactNode> = {
     dev: <path d="M8 4 3 8l5 4M12 4l5 4-5 4M11 2 9 14" />,
     'product-schedule': (
       <>

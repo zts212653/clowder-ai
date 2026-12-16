@@ -1,8 +1,8 @@
 /** Owner maintenance samples from the mounted routes and bounded Plugin DTOs. */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
-import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
+import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
+import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
 
 const app = Fastify();
 const owner = 'owner';
@@ -57,7 +57,7 @@ await app.register(memoryPageReadRoutes, {
 });
 try {
   const samples: Record<string, { status: number; body: unknown }> = {};
-  for (const url of ['/api/memory/maintenance', '/api/memory/catalog', '/api/memory/library-feed']) {
+  for (const url of ['/api/plugins/official.memory/maintenance', '/api/plugins/official.memory/catalog', '/api/plugins/official.memory/library-feed']) {
     const response = await app.inject({
       url,
       remoteAddress: '192.0.2.2',

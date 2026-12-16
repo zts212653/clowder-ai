@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import type { Thread } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
-import type { RecallStatsReader } from '../src/routes/memory-recall-stats.js';
+import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
+import type { RecallStatsReader } from '../../../../integrations/test/api/routes/memory-recall-stats.mjs';
 
 test('Recall stats passes only canonically revalidated threads and the exact requested window to memory', async (t) => {
   const app = Fastify();
@@ -53,7 +53,7 @@ test('Recall stats passes only canonically revalidated threads and the exact req
     },
   });
 
-  const url = '/api/memory/recall/stats?days=14';
+  const url = '/api/plugins/official.memory/recall/stats?days=14';
   const headers = { 'x-test-session': 'owner' };
   assert.equal((await app.inject({ url })).statusCode, 401);
   assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'owner' } })).statusCode, 401);
@@ -73,7 +73,7 @@ test('Recall stats passes only canonically revalidated threads and the exact req
   active = false;
   assert.equal((await app.inject({ url, headers })).statusCode, 503);
   for (const days of ['0', '8']) {
-    assert.equal((await app.inject({ url: '/api/memory/recall/stats?days=' + days, headers })).statusCode, 400);
+    assert.equal((await app.inject({ url: '/api/plugins/official.memory/recall/stats?days=' + days, headers })).statusCode, 400);
   }
 });
 
@@ -84,9 +84,9 @@ test('Recall stays mounted for a valid owner without the plugin and rejects malf
     request.sessionUserId = 'owner';
   });
   await app.register(memoryPageReadRoutes, { ownerUserId: 'owner' });
-  assert.equal((await app.inject('/api/memory/recall')).statusCode, 503);
-  assert.equal((await app.inject('/api/memory/recall/stats')).statusCode, 503);
+  assert.equal((await app.inject('/api/plugins/official.memory/recall')).statusCode, 503);
+  assert.equal((await app.inject('/api/plugins/official.memory/recall/stats')).statusCode, 503);
   for (const query of ['days=8', 'source=other', 'limit=0', 'limit=101', 'catId=', 'threadId=', 'cursor=garbage']) {
-    assert.equal((await app.inject('/api/memory/recall?' + query)).statusCode, 400, query);
+    assert.equal((await app.inject('/api/plugins/official.memory/recall?' + query)).statusCode, 400, query);
   }
 });

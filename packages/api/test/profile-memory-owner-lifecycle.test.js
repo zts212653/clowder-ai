@@ -4,11 +4,11 @@ import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
-import { profileMemoryOwnerRoutes } from '../dist/routes/profile-memory-owner.js';
+import { profileMemoryOwnerRoutes } from '../../../../integrations/test/api/routes/profile-memory-owner.mjs';
 
 const ownerUserId = 'profile-owner';
 const origin = 'http://localhost:3003';
-const api = '/api/memory/profile';
+const api = '/api/plugins/official.memory/profile';
 const corpus = {
   id: 'corpus',
   type: 'profile',

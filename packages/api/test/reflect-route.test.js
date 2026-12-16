@@ -3,9 +3,9 @@ import { after, before, describe, it } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
-import { reflectRoutes } from '../dist/routes/reflect.js';
+import { reflectRoutes } from '../../../../integrations/test/api/routes/reflect.mjs';
 
-describe('POST /api/reflect', () => {
+describe('POST /api/plugins/official.memory/reflect', () => {
   const ownerId = 'reflect-route-owner';
   const origin = 'http://localhost:3003';
   const savedOwner = process.env.DEFAULT_OWNER_USER_ID;
@@ -34,7 +34,7 @@ describe('POST /api/reflect', () => {
     return (query, selectedHeaders = headers) =>
       app.inject({
         method: 'POST',
-        url: '/api/reflect',
+        url: '/api/plugins/official.memory/reflect',
         headers: selectedHeaders,
         payload: { query },
       });

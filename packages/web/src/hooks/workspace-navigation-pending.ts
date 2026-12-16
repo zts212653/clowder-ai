@@ -38,8 +38,7 @@ function isNavigateEvent(value: unknown): value is NavigateEvent {
     typeof event.path === 'string' &&
     (event.action === undefined ||
       event.action === 'open' ||
-      event.action === 'reveal' ||
-      event.action === 'knowledge-feed') &&
+      event.action === 'reveal') &&
     (event.threadId === undefined || typeof event.threadId === 'string') &&
     (event.eventId === undefined || typeof event.eventId === 'string')
   );
@@ -75,19 +74,15 @@ function writeState(storage: WorkspaceNavigationStorage, state: PendingWorkspace
   }
 }
 
-function isBlockedByPresentationLock(data: NavigateEvent, presentationLocked: boolean): boolean {
-  return presentationLocked && data.action !== 'knowledge-feed';
-}
-
 export function queuePendingWorkspaceNavigation(
   storage: WorkspaceNavigationStorage,
   data: NavigateEvent,
   options: { requiresExplicitAction?: boolean } = {},
 ): boolean {
-  if (!data.threadId) return false;
+  if (!isNavigateEvent(data) || !data.threadId) return false;
   const state = readState(storage);
   state.byThread[data.threadId] = data;
-  if (options.requiresExplicitAction && data.action !== 'knowledge-feed') {
+  if (options.requiresExplicitAction) {
     state.requiresExplicitAction[data.threadId] = data.eventId ?? '';
   } else {
     delete state.requiresExplicitAction[data.threadId];
@@ -126,7 +121,7 @@ export function deliverWorkspaceNavigateEvent(input: {
 }): WorkspaceNavigationReceipt {
   const { data } = input;
   const eventId = data.eventId ?? '';
-  if (isBlockedByPresentationLock(data, input.presentationLocked)) {
+  if (input.presentationLocked) {
     return {
       status: 'blocked',
       eventId,
@@ -164,6 +159,6 @@ export function consumePendingWorkspaceNavigation(input: {
   // Unlock restores that conversation's own view. A previously blocked request still needs
   // the user's explicit decision rather than becoming an automatic navigation on unlock/reload.
   if (Object.hasOwn(state.requiresExplicitAction, input.threadId)) return false;
-  if (!pending || isBlockedByPresentationLock(pending, input.presentationLocked) || !input.apply(pending)) return false;
+  if (!pending || input.presentationLocked || !input.apply(pending)) return false;
   return clearPendingWorkspaceNavigation(input.storage, input.threadId, pending.eventId);
 }

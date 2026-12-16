@@ -5,7 +5,7 @@ import Fastify from 'fastify';
 import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../../../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { recallMetricsRoutes } from '../../../dist/routes/recall-metrics.js';
+import { recallMetricsRoutes } from '../../../../../../integrations/test/api/routes/recall-metrics.mjs';
 
 const owner = 'recall-owner';
 const anchor = 'taste-vignette:private/taste/recall.md';
@@ -74,7 +74,7 @@ test('Recall HTTP preserves private projections and reply coordinates through th
       },
     },
   });
-  const url = (id) => '/api/recall/events?threadId=' + encodeURIComponent(id);
+  const url = (id) => '/api/plugins/official.memory/recall/events?threadId=' + encodeURIComponent(id);
   assert.equal((await app.inject({ url: url(own.id) })).statusCode, 401);
   const session = await app.inject({ url: '/api/session' });
   assert.equal(session.statusCode, 200);
@@ -173,7 +173,7 @@ test('native Recall projects both scoped users of a shared thread and keeps thei
   };
   const firstSession = await login();
   const secondSession = await login('192.0.2.3');
-  const url = '/api/recall/events?threadId=default&limit=2';
+  const url = '/api/plugins/official.memory/recall/events?threadId=default&limit=2';
   assert.equal(
     (await app.inject({ url, headers: { 'x-cat-cafe-user': second }, remoteAddress: '192.0.2.3' })).statusCode,
     401,

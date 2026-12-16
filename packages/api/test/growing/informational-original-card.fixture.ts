@@ -15,7 +15,7 @@ import {
   bindLegacyApprovalProducer,
 } from '../../src/domains/approval-hub/ApprovalProducerRegistry.js';
 import { F193ApprovalAdapter } from '../../src/domains/approval-hub/adapters/F193ApprovalAdapter.js';
-import { createMemoryApprovalAdapter } from '../../src/domains/approval-hub/adapters/memory-approval-adapter.js';
+import { createMemoryApprovalAdapter } from '../../../../../integrations/test/api/domains/approval-hub/adapters/memory-approval-adapter.mjs';
 import { InMemoryDispatchProposalStore } from '../../src/domains/approval-hub/stores/ports/IDispatchProposalStore.js';
 import { MessageStore, type StoredMessage } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { readCompanionDecisionProjection } from '../../src/routes/companion-decision-read-service.js';

@@ -26,39 +26,41 @@ function persistedModeTab(mode: string, title: string, threadId = 'thread-a'): W
   };
 }
 
+const LEGACY_TAB = persistedModeTab('recall', '记忆');
 const EVAL_TAB = persistedModeTab('eval', '评估');
 const COMMUNITY_TAB = persistedModeTab('community', '社区');
 
 describe('deleted Workspace destinations (eval, community)', () => {
   it('recognises only the deleted destination refs', () => {
+    expect(isDeletedWorkspaceDestination(LEGACY_TAB)).toBe(true);
     expect(isDeletedWorkspaceDestination(EVAL_TAB)).toBe(true);
     expect(isDeletedWorkspaceDestination(COMMUNITY_TAB)).toBe(true);
-    expect(isDeletedWorkspaceDestination(createWorkspaceModeSurface('recall', 'thread-a'))).toBe(false);
+    expect(isDeletedWorkspaceDestination(createWorkspaceModeSurface('trajectory', 'thread-a'))).toBe(false);
   });
 
   it('drops persisted eval/community tabs quietly and keeps every other tab', () => {
-    const recall = createWorkspaceModeSurface('recall', 'thread-a');
+    const trajectory = createWorkspaceModeSurface('trajectory', 'thread-a');
     const tasks = createWorkspaceModeSurface('tasks', 'thread-a');
     const restored = restoreWorkbenchState(
       {
         schemaVersion: 2,
         layoutOwner: 'f307',
-        surfaces: [recall, EVAL_TAB, tasks, COMMUNITY_TAB],
+        surfaces: [LEGACY_TAB, trajectory, EVAL_TAB, tasks, COMMUNITY_TAB],
         pinnedSurfaceIds: [],
-        activeSurfaceId: recall.id,
+        activeSurfaceId: trajectory.id,
         split: null,
         sidecar: null,
-        recentlyClosed: [persistedModeTab('eval', '评估', 'thread-b'), COMMUNITY_TAB],
+        recentlyClosed: [LEGACY_TAB, persistedModeTab('eval', '评估', 'thread-b'), COMMUNITY_TAB],
         activity: [],
-        recentSurfaceIdsByThread: { 'thread-a': [EVAL_TAB.id, recall.id, COMMUNITY_TAB.id] },
+        recentSurfaceIdsByThread: { 'thread-a': [LEGACY_TAB.id, EVAL_TAB.id, trajectory.id, COMMUNITY_TAB.id] },
       },
       { isOwnerRefAvailable: isRealSurfaceOwnerAvailable },
     );
 
-    expect(restored.surfaces.map((surface) => surface.id)).toEqual([recall.id, tasks.id]);
-    expect(restored.activeSurfaceId).toBe(recall.id);
+    expect(restored.surfaces.map((surface) => surface.id)).toEqual([trajectory.id, tasks.id]);
+    expect(restored.activeSurfaceId).toBe(trajectory.id);
     expect(restored.recentlyClosed).toEqual([]);
-    expect(restored.recentSurfaceIdsByThread).toEqual({ 'thread-a': [recall.id] });
+    expect(restored.recentSurfaceIdsByThread).toEqual({ 'thread-a': [trajectory.id] });
     expect(restored.activity.filter((entry) => entry.kind === 'restore-warning')).toEqual([]);
   });
 });

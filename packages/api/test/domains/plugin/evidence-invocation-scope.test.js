@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { evidenceRoutes } from '../../../dist/routes/evidence.js';
+import { evidenceRoutes } from '../../../../../../integrations/test/api/routes/evidence.mjs';
 
 test('document evidence verifies exact invocation headers and preserves unsigned owner reads', async (t) => {
   const app = Fastify();
@@ -52,7 +52,7 @@ test('document evidence verifies exact invocation headers and preserves unsigned
       },
     },
   });
-  const send = (headers) => app.inject({ method: 'GET', url: '/api/evidence/search?q=matching&mode=lexical', headers });
+  const send = (headers) => app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/search?q=matching&mode=lexical', headers });
   const auth = { 'x-invocation-id': key.invocationId, 'x-callback-token': key.callbackToken };
   const signed = await send(auth);
   assert.equal(signed.statusCode, 200, signed.body);

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { peopleOwnerPluginRoutes } from '../../../dist/routes/memory/people-owner-plugin-routes.js';
+import { peopleOwnerPluginRoutes } from '../../../../../../integrations/test/api/routes/memory/people-owner-plugin-routes.mjs';
 
 const owner = 'fixture-owner';
 const origin = 'http://localhost:3003';
@@ -13,9 +13,9 @@ const personId = 'person_fixture';
 const proposalId = 'person_candidate_fixture';
 const deferredId = 'deferred_person_' + 'c'.repeat(32);
 const requestId = 'person_forget_' + 'd'.repeat(40);
-const personPath = '/api/memory/people/' + personId;
+const personPath = '/api/plugins/official.memory/people/' + personId;
 const proposalPath = `/api/person-memory-proposals/${proposalId}/forget`;
-const deferredPath = `/api/memory/people/deferred/${deferredId}/actions`;
+const deferredPath = `/api/plugins/official.memory/people/deferred/${deferredId}/actions`;
 const correct = {
   action: 'correct_claim',
   claimId: 'person_claim_fixture',
@@ -160,14 +160,14 @@ test('owner People reads, proposal forget and deferred actions use one provider 
         return { error: 'not_available' };
     }
   });
-  const list = await f.get('/api/memory/people');
+  const list = await f.get('/api/plugins/official.memory/people');
   assert.deepEqual(list.json(), emptyList);
   assert.equal(f.calls[0].caller.browserAuthority, 'session');
   assert.equal(f.calls[0].caller.browserActionBinding, undefined);
   assert.equal((await f.get(personPath)).statusCode, 404);
   assert.equal((await f.get(personPath + '/usage?revision=' + revision)).statusCode, 409);
   assert.deepEqual((await f.get(personPath + '/source?kind=person')).json(), { status: 'unavailable', sources: [] });
-  assert.deepEqual((await f.get('/api/memory/people/deferred')).json(), { entries: [], nextCursor: null });
+  assert.deepEqual((await f.get('/api/plugins/official.memory/people/deferred')).json(), { entries: [], nextCursor: null });
   assert.deepEqual((await f.post(deferredPath, deferredForget)).json(), { action: 'forget', outcome: 'applied' });
   assert.equal(f.calls.at(-1).caller.browserAuthority, 'confirmed');
   const preview = await f.get(proposalPath);
@@ -183,11 +183,11 @@ test('owner People reads, proposal forget and deferred actions use one provider 
   assert.equal((await f.post(proposalPath, proposalForget)).statusCode, 409);
   f.disable();
   for (const path of [
-    '/api/memory/people',
+    '/api/plugins/official.memory/people',
     personPath,
     personPath + '/source?kind=person',
     personPath + '/usage?revision=' + revision,
-    '/api/memory/people/deferred',
+    '/api/plugins/official.memory/people/deferred',
     proposalPath,
   ]) {
     assert.equal((await f.get(path)).statusCode, 503, path);
@@ -204,7 +204,7 @@ test('owner People reads, proposal forget and deferred actions use one provider 
 
 test('a different signed browser owner cannot read or mutate configured-owner People', async (t) => {
   const f = await fixture(t, 'foreign-owner');
-  assert.equal((await f.get('/api/memory/people')).statusCode, 403);
+  assert.equal((await f.get('/api/plugins/official.memory/people')).statusCode, 403);
   assert.equal((await f.post(personPath + '/actions', correct)).statusCode, 403);
   assert.equal(f.calls.length, 0);
 });

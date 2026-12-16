@@ -142,12 +142,6 @@ import {
   saveOwner,
   setMemberAvailable,
 } from './member-actions';
-import {
-  decideMemoryMessage,
-  type MemoryMessageBinding,
-  MemoryMessageOwnerBinding,
-  resolveMemoryEntity,
-} from './memory-message-proposals';
 import { messageCards } from './message-cards';
 import {
   cliQuoteSelection,
@@ -169,7 +163,6 @@ import {
   proposalFromBody,
   proposalPath,
   proposalView,
-  readProposal,
   recheckProposal,
   requestProposalRevision,
 } from './proposal-models';
@@ -858,21 +851,6 @@ function ChatBinding({
     [surfaceMessages, threadId],
   );
   const [schedules, setSchedules] = useState<Record<string, ScheduleBinding>>({});
-  const memoryTargets = useMemo(
-    () => messageCards(surfaceMessages, threadId, 'memory').map((card) => card.target),
-    [surfaceMessages, threadId],
-  );
-  const [memoryProposals, setMemoryProposals] = useState<Record<string, MemoryMessageBinding>>({});
-  const memoryProposalChanged = useCallback((binding: MemoryMessageBinding) => {
-    const key = `${binding.target.mid}:${binding.target.block.id}`;
-    setMemoryProposals((previous) =>
-      previous[key]?.read === binding.read &&
-      previous[key]?.current === binding.current &&
-      previous[key]?.busy === binding.busy
-        ? previous
-        : { ...previous, [key]: binding },
-    );
-  }, []);
   const [cloudRecoveries, setCloudRecoveries] = useState<Record<string, CloudRecoveryBinding>>({});
   const recoveryTargets = useMemo(
     () => (exportMids === undefined ? cloudRecoveryTargets(surfaceMessages, threadId) : []),
@@ -926,7 +904,6 @@ function ChatBinding({
       return;
     }
     const ownersReady =
-      memoryTargets.every((target) => memoryProposals[`${target.mid}:${target.block.id}`]?.current) &&
       questionIds.every((id) => questions[id]?.record && questions[id].current) &&
       scheduleCards.every((c) => schedules[`${c.messageId}:${c.block.id}`]?.current) &&
       proposalTargets.every(
@@ -950,8 +927,6 @@ function ChatBinding({
     scheduleCards,
     questionIds,
     proposalTargets,
-    memoryTargets,
-    memoryProposals,
   ]);
   const project = useRef<ProjectBindings>();
   const [newProjectId, setNewProjectId] = useState<string>();
@@ -1025,7 +1000,6 @@ function ChatBinding({
       proposals,
       schedules,
       fileUrl: (url) => resolveAssetUrl(url, API_URL) ?? '',
-      memoryProposals,
       cloudRecoveries: recoveryData,
       contextSearch,
       search: search.response,
@@ -1069,7 +1043,6 @@ function ChatBinding({
       questions,
       proposals,
       schedules,
-      memoryProposals,
       recoveryData,
       contextQuery,
       contextFiles,
@@ -2034,22 +2007,6 @@ function ChatBinding({
           ui.current.find.sort === 'rel' ? 'relevance' : 'time',
         );
         return;
-      case 'entityResolve': {
-        const binding = Object.values(memoryProposals).find((p) => p.target.mid === args.mid)!;
-        try {
-          await resolveMemoryEntity(binding, {
-            fingerprint: args.fingerprint,
-            action: args.action,
-            ...(args.replacementCanonicalNames
-              ? { replacementCanonicalNames: JSON.parse(args.replacementCanonicalNames) }
-              : {}),
-          });
-          delete ui.current.f['entity-error-' + args.mid];
-        } catch (error) {
-          ui.current.f['entity-error-' + args.mid] = error instanceof Error ? error.message : String(error);
-        }
-        return;
-      }
       case 'cardAskToggle':
         ui.current.asking ??= {};
         ui.current.asking[args.mid] = !ui.current.asking[args.mid];
@@ -2062,8 +2019,6 @@ function ChatBinding({
       case 'cardDecide':
       case 'cardAsk': {
         if (connection.isReadonly) throw new Error('当前连接或页面版本不允许提交');
-        const memory = Object.values(memoryProposals).find((binding) => binding.target.mid === args.mid);
-        if (memory && name === 'cardDecide') return decideMemoryMessage(memory, args.v === 'no' ? 'reject' : 'approve');
         const schedule = Object.values(schedules).find((s) => s.mid === args.mid);
         if (schedule && name === 'cardDecide') {
           if (schedule.blocked || !schedule.current) throw new Error('请重新读取提议');
@@ -2084,7 +2039,6 @@ function ChatBinding({
             await requestProposalRevision(
               binding,
               String(ui.current.f[`proposal-ask-${encodeURIComponent(binding.target.id)}`] ?? args.v ?? ''),
-              (catId, text) => handleSend(text, undefined, threadId, undefined, undefined, undefined, [catId]),
             );
             ui.current.asking![args.mid] = false;
           } else {
@@ -2463,7 +2417,6 @@ function ChatBinding({
         questions,
         proposals,
         schedules,
-        memoryProposals,
         cloudRecoveries,
         ...chat
       } = exportSnapshot.current ?? current.current;
@@ -2475,7 +2428,6 @@ function ChatBinding({
         questions: records('questions', questions, ({ refresh: _refresh, ...value }) => value),
         proposals: records('proposals', proposals, ({ refresh: _refresh, notify: _notify, ...value }) => value),
         schedules: records('schedules', schedules, ({ decide: _decide, ...value }) => value),
-        memoryProposals: records('memoryProposals', memoryProposals, ({ refresh: _refresh, ...value }) => value),
         /* eslint-enable @typescript-eslint/no-unused-vars */
         cloudRecoveries: records('cloudRecoveries', cloudRecoveries, (value) => ({
           target: value.target,
@@ -2781,16 +2733,6 @@ function ChatBinding({
             />
           ))
         : null}
-      {need('chat.memoryProposals')
-        ? memoryTargets.map((target) => (
-            <MemoryMessageOwnerBinding
-              key={`${target.mid}:${target.block.id}`}
-              target={target}
-              generation={readGeneration}
-              changed={memoryProposalChanged}
-            />
-          ))
-        : null}
       {need('chat.cloudRecoveries')
         ? recoveryTargets.map((target) => (
             <CloudRecoveryOwnerBinding
@@ -3009,11 +2951,8 @@ export function ProposalRecordBinding({
   const source = useApprovalResult(
     target.feature,
     target.id,
-    target.feature === 'F231' ? 'message-native' : 'native',
-    (signal, fresh) =>
-      target.feature === 'F231'
-        ? readProposal(target, signal, fresh)
-        : fetchApprovalProducerBody(
+    'native',
+    (signal) => fetchApprovalProducerBody(
             {
               owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '',
               producer: target.feature,
@@ -3023,7 +2962,7 @@ export function ProposalRecordBinding({
             signal,
           ),
     undefined,
-    target.feature === 'F231',
+    false,
   );
   const recoverySource = useApprovalResult<NonNullable<ProposalBinding['recovery']>>(
     target.feature,
@@ -3042,8 +2981,8 @@ export function ProposalRecordBinding({
   );
   const binding = useRef<ProposalBinding | null>(null);
   useEffect(() => {
-    if (target.feature !== 'F231' || generation > 1) void source.refresh();
-  }, [generation, source.refresh, target.feature]);
+    void source.refresh();
+  }, [generation, source.refresh]);
   const record = useMemo(() => {
     if (source.value === undefined) return undefined;
     try {

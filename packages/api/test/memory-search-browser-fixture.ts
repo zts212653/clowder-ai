@@ -5,11 +5,11 @@ import Fastify from 'fastify';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { createTasteBrowseProvider } from '../src/domains/plugin/host-surface/memory/taste-browse-provider.js';
-import { libraryRoutes } from '../src/routes/library.js';
-import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
+import { libraryRoutes } from '../../../../integrations/test/api/routes/library.mjs';
+import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
 import type { MessageSearchReader } from '../src/routes/memory/message-search-provider.js';
-import { tastePluginBrowserRoutes } from '../src/routes/memory/taste-browser-plugin-routes.js';
-import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
+import { tastePluginBrowserRoutes } from '../../../../integrations/test/api/routes/memory/taste-browser-plugin-routes.mjs';
+import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
 import { registerMessageNavigationSourceRoute } from '../src/routes/message-navigation-source-route.js';
 
 const owner = 'owner';
@@ -254,20 +254,20 @@ try {
   for (const q of ['搜索设计', 'never-seen-token', 'old']) {
     for (const type of ['all', 'memory', 'documents', 'conversations']) {
       for (const depth of ['summary', 'raw'])
-        await sample(`/api/memory/search?${new URLSearchParams({ q, type, depth })}`);
+        await sample(`/api/plugins/official.memory/search?${new URLSearchParams({ q, type, depth })}`);
     }
   }
-  await sample('/api/memory/search/document?collection=project:search&anchor=search-design');
-  await sample('/api/library/graph?anchor=search-design&depth=1&collection=project:search');
-  const tasteResponse = await sample('/api/memory/taste');
+  await sample('/api/plugins/official.memory/search/document?collection=project:search&anchor=search-design');
+  await sample('/api/plugins/official.memory/library/graph?anchor=search-design&depth=1&collection=project:search');
+  const tasteResponse = await sample('/api/plugins/official.memory/taste');
   const taste = tasteResponse.json().entries[0];
   if (!taste) throw new Error('Real taste browser source missing');
-  await sample(`/api/memory/taste/${taste.id}?revision=${encodeURIComponent(taste.revision)}`);
-  await sample(`/api/memory/taste/${taste.id}/source?revision=${encodeURIComponent(taste.revision)}`);
+  await sample(`/api/plugins/official.memory/taste/${taste.id}?revision=${encodeURIComponent(taste.revision)}`);
+  await sample(`/api/plugins/official.memory/taste/${taste.id}/source?revision=${encodeURIComponent(taste.revision)}`);
   const messageResponse =
     samples[
       new URL(
-        `/api/memory/search?${new URLSearchParams({ q: '搜索设计', type: 'conversations', depth: 'summary' })}`,
+        `/api/plugins/official.memory/search?${new URLSearchParams({ q: '搜索设计', type: 'conversations', depth: 'summary' })}`,
         'http://fixture',
       ).pathname +
         '?' +

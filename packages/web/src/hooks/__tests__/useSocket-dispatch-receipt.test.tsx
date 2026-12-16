@@ -5,7 +5,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { pluginReplyFor } from '@/components/plugin-reply-state';
 import type { QueueEntry } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
-import { MEMORY_CHANGED, MEMORY_CHANGED_STORAGE_KEY } from '../memory-changed';
 import { reconcileThreadWithServer, type SocketCallbacks, useSocket } from '../useSocket';
 
 const mockSocket = new EventEmitter() as EventEmitter & {
@@ -369,19 +368,19 @@ describe('dispatch receipt Queue publication', () => {
 });
 
 describe('memory socket refresh carrier', () => {
-  it('dispatches the shared event from the real callback without rebroadcasting to storage', async () => {
+  it('leaves retired refresh events and cross-tab storage untouched', async () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     mockSocket.removeAllListeners();
     const changed = vi.fn();
     const storage = vi.spyOn(Storage.prototype, 'setItem');
-    window.addEventListener(MEMORY_CHANGED, changed);
+    window.addEventListener('cat-cafe:memory-changed', changed);
     await act(async () => root.render(<Host />));
     await act(async () => emitServerEvent('memory_matter_changed'));
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(storage.mock.calls.some(([key]) => key === MEMORY_CHANGED_STORAGE_KEY)).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
+    expect(storage.mock.calls.some(([key]) => key === 'cat-cafe:memory-change-signal')).toBe(false);
     await act(async () => root.unmount());
-    window.removeEventListener(MEMORY_CHANGED, changed);
+    window.removeEventListener('cat-cafe:memory-changed', changed);
     storage.mockRestore();
   });
 });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 
-const { f163GovernanceRoutes } = await import('../dist/routes/memory/f163-governance-routes.js');
+const { f163GovernanceRoutes } = await import('../../../../integrations/test/api/routes/memory/f163-governance-routes.mjs');
 const { promptCaptureRoutes } = await import('../dist/routes/prompt-captures.js');
 
 const ORIGINAL_OWNER_ID = process.env.DEFAULT_OWNER_USER_ID;
@@ -58,7 +58,7 @@ afterEach(() => {
 describe('security owner/network gates for #835 surfaces', () => {
   it('rejects unauthenticated F163 expand reads', async () => {
     const app = await buildF163App();
-    const res = await app.inject({ method: 'GET', url: '/api/f163/expand/summary-anchor' });
+    const res = await app.inject({ method: 'GET', url: '/api/plugins/official.memory/f163/expand/summary-anchor' });
 
     assert.equal(res.statusCode, 401);
     assert.match(res.json().error, /session/i);
@@ -70,7 +70,7 @@ describe('security owner/network gates for #835 surfaces', () => {
     const app = await buildF163App();
     const res = await app.inject({
       method: 'GET',
-      url: '/api/f163/expand/summary-anchor',
+      url: '/api/plugins/official.memory/f163/expand/summary-anchor',
       headers: { 'x-test-session-user': 'owner-1' },
     });
 
@@ -84,7 +84,7 @@ describe('security owner/network gates for #835 surfaces', () => {
     const app = await buildF163App();
     const res = await app.inject({
       method: 'GET',
-      url: '/api/f163/expand/summary-anchor',
+      url: '/api/plugins/official.memory/f163/expand/summary-anchor',
       headers: {
         'x-test-session-user': 'default-user',
         'x-forwarded-for': '192.168.1.23',
@@ -101,7 +101,7 @@ describe('security owner/network gates for #835 surfaces', () => {
     const app = await buildF163App();
     const res = await app.inject({
       method: 'POST',
-      url: '/api/f163/promote',
+      url: '/api/plugins/official.memory/f163/promote',
       headers: {
         'x-test-session-user': 'default-user',
         'x-forwarded-for': '192.168.1.23',
@@ -124,7 +124,7 @@ describe('security owner/network gates for #835 surfaces', () => {
     const app = await buildF163App();
     const res = await app.inject({
       method: 'POST',
-      url: '/api/f163/compress/scan',
+      url: '/api/plugins/official.memory/f163/compress/scan',
       headers: {
         'x-test-session-user': 'default-user',
         'x-forwarded-for': '192.168.1.23',
@@ -143,7 +143,7 @@ describe('security owner/network gates for #835 surfaces', () => {
     const app = await buildF163App();
     const res = await app.inject({
       method: 'POST',
-      url: '/api/f163/compress/apply',
+      url: '/api/plugins/official.memory/f163/compress/apply',
       headers: {
         'x-test-session-user': 'default-user',
         'x-forwarded-for': '192.168.1.23',

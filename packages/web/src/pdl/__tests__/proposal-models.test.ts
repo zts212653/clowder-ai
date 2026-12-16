@@ -48,101 +48,6 @@ beforeEach(() => {
 });
 
 describe('producer-specific proposal bindings', () => {
-  it.each([
-    { proposal: { proposalId: 'profile', status: 'pending' } },
-    { proposalId: 'other-profile', status: 'pending' },
-    { proposalId: 'profile', status: 'expired' },
-    { proposalId: 'profile', status: null },
-  ])('refuses an invalid public profile status response: %j', async (body) => {
-    const block = {
-      kind: 'card' as const,
-      v: 1 as const,
-      id: 'profile-update-profile',
-      title: 'Profile',
-      meta: { approval: { producerId: 'F231', canonicalProposalId: 'profile' } },
-    };
-    transport.read.mockResolvedValue(body);
-    await expect(readProposal(proposalTarget(block, 'thread', 'message')!)).rejects.toThrow('来源');
-    expect(transport.post).not.toHaveBeenCalled();
-  });
-  it('withdraws the profile binding if its authenticated session changes during the publication read', async () => {
-    const block = {
-      kind: 'card' as const,
-      v: 1 as const,
-      id: 'profile-update-profile',
-      title: 'Profile',
-      meta: { approval: { producerId: 'F231', canonicalProposalId: 'profile' } },
-    };
-    transport.read.mockResolvedValue({ proposalId: 'profile', status: 'pending' });
-    vi.mocked(readOriginalApprovalSourceRead).mockImplementationOnce(async () => {
-      observeApiSessionOwner('different-owner');
-      return { kind: 'unavailable' };
-    });
-    await expect(readProposal(proposalTarget(block, 'thread', 'message')!)).rejects.toThrow('已变化');
-    expect(transport.post).not.toHaveBeenCalled();
-  });
-  it('discards a profile response when the session switches away and back during the producer GET', async () => {
-    const block = {
-      kind: 'card' as const,
-      v: 1 as const,
-      id: 'profile-update-profile',
-      title: 'Profile',
-      meta: { approval: { producerId: 'F231', canonicalProposalId: 'profile' } },
-    };
-    transport.read.mockImplementationOnce(async () => {
-      observeApiSessionOwner('different-owner');
-      observeApiSessionOwner('owner-1');
-      return { proposalId: 'profile', status: 'pending' };
-    });
-    await expect(readProposal(proposalTarget(block, 'thread', 'message')!)).rejects.toThrow('已变化');
-    expect(transport.post).not.toHaveBeenCalled();
-  });
-  it('reads the native profile proposal and submits its decision to the original writer', async () => {
-    const block = {
-      v: 1 as const,
-      kind: 'card' as const,
-      id: 'profile-update-profile-1',
-      title: 'Profile',
-      bodyMarkdown: 'Owner change\n\n```diff\n-before\n+after\n```',
-      fields: [{ label: '目标', value: 'primer.md' }],
-      meta: { approval: { producerId: 'F231', canonicalProposalId: 'profile-1' } },
-    };
-    const profile = proposalTarget(block, 'thread-1', 'message-1')!;
-    transport.read.mockResolvedValue({ proposalId: 'profile-1', status: 'pending' });
-    const item = storeItem({
-      proposalId: 'profile-1',
-      sourceFeatureId: 'F231',
-      requesterCatId: 'codex',
-      detail: { rationale: 'owner change', targetPath: 'primer.md' },
-    });
-    vi.mocked(readOriginalApprovalSourceRead).mockResolvedValue({
-      kind: 'matched',
-      source: {
-        ownerUserId: 'owner-1',
-        item,
-        row: approvalRow(item),
-      },
-    });
-    const original = await readProposal(profile),
-      refresh = vi.fn();
-    const binding = { target: profile, record: original, current: true, refresh };
-    expect(proposalView(binding, false, true, {})).toMatchObject({
-      canEditInPlace: false,
-      canRequestChange: true,
-      asking: true,
-    });
-    expect(proposalView(binding, false, true, {}, block)?.first).toBe(block.bodyMarkdown);
-    const send = vi.fn(async () => true);
-    await requestProposalRevision(binding, '请修正这段画像', send);
-    expect(send).toHaveBeenCalledWith('codex', '请修正这段画像');
-    expect(transport.post).not.toHaveBeenCalled();
-    await decideProposal({ target: profile, record: original, current: true, refresh }, 'approve');
-    expect(transport.post).toHaveBeenLastCalledWith(
-      '/api/profile-updates/profile-1/approve',
-      expect.objectContaining({ body: '{}' }),
-    );
-    expect(refresh).toHaveBeenCalledOnce();
-  });
   it('reads and verifies the owner and original publication before enabling writes', async () => {
     expect((await readProposal(target)).proposalId).toBe(target.id);
     transport.read.mockResolvedValue({ proposal: { ...record(), createdBy: 'other-owner' } });
@@ -233,24 +138,19 @@ describe('producer-specific proposal bindings', () => {
 
 describe('uncertain proposal approval recovery', () => {
   it.each([
-    'F231',
     'F225',
   ] as const)('clears uncertain %s after an approved readback without creating another thread or write', async (feature) => {
     const id = `recovery-${feature}`;
     const block = {
       kind: 'card' as const,
       v: 1 as const,
-      id: feature === 'F231' ? `profile-update-${id}` : `handoff-${id}`,
+      id: `handoff-${id}`,
       title: 'Approval',
-      ...(feature === 'F231'
-        ? { meta: { approval: { producerId: feature, canonicalProposalId: id } } }
-        : { actions: [{ label: 'Approve', action: 'handoff:approve', payload: { proposalId: id } }] }),
+      actions: [{ label: 'Approve', action: 'handoff:approve', payload: { proposalId: id } }],
     };
-    const profileTarget = proposalTarget(block, 'thread-1', 'message-1')!;
+    const handoffTarget = proposalTarget(block, 'thread-1', 'message-1')!;
     const response = (status: string) =>
-      feature === 'F231'
-        ? { proposalId: id, status }
-        : { proposal: { proposalId: id, status, sealedSessionId: 'sealed' } };
+      ({ proposal: { proposalId: id, status, sealedSessionId: 'sealed' } });
     const item = storeItem({ proposalId: id, sourceFeatureId: feature });
     const source = (resolution: typeof item.resolution) => ({
       kind: 'matched' as const,
@@ -259,11 +159,11 @@ describe('uncertain proposal approval recovery', () => {
     vi.mocked(readOriginalApprovalSourceRead).mockResolvedValue(source('open'));
     transport.read.mockResolvedValue(response('pending'));
     const binding: ProposalBinding = {
-      target: profileTarget,
-      record: await readProposal(profileTarget),
+      target: handoffTarget,
+      record: await readProposal(handoffTarget),
       current: true,
       refresh: vi.fn(async () => {
-        binding.record = await readProposal(profileTarget);
+        binding.record = await readProposal(handoffTarget);
       }),
     };
     transport.post.mockRejectedValueOnce(new Error('lost response after commit'));

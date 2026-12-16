@@ -48,7 +48,7 @@ describe('common human message query adapter', () => {
     await act(async () => hook.search('琴键 & 回来'));
     expect(apiFetch).toHaveBeenCalledOnce();
     const url = new URL(vi.mocked(apiFetch).mock.calls[0][0], 'https://example.test');
-    expect(url.pathname).toBe('/api/evidence/search');
+    expect(url.pathname).toBe('/api/messages/search');
     expect(Object.fromEntries(url.searchParams)).toEqual({
       resultUnit: 'message',
       q: '琴键 & 回来',

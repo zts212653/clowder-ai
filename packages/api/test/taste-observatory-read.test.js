@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { tastePluginBrowserRoutes } from '../dist/routes/memory/taste-browser-plugin-routes.js';
+import { tastePluginBrowserRoutes } from '../../../../integrations/test/api/routes/memory/taste-browser-plugin-routes.mjs';
 
 test('Taste Observatory only dispatches direct owner reads and keeps its disabled endpoint', async (t) => {
   const app = Fastify();
@@ -30,7 +30,7 @@ test('Taste Observatory only dispatches direct owner reads and keeps its disable
       },
     },
   });
-  const url = '/api/memory/taste/observatory';
+  const url = '/api/plugins/official.memory/taste/observatory';
   assert.equal((await app.inject(url)).statusCode, 401);
   assert.equal((await app.inject({ url, headers: { 'x-fixture-session': 'foreign' } })).statusCode, 401);
   const headers = { 'x-fixture-session': owner };
@@ -58,7 +58,7 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
   t.after(() => app.close());
   const owner = 'owner';
   const calls = [];
-  const entry = '/api/memory/taste/taste-' + '1'.repeat(24);
+  const entry = '/api/plugins/official.memory/taste/taste-' + '1'.repeat(24);
   const revision = 'sha256:' + 'a'.repeat(64);
   const headers = { 'x-fixture-session': owner };
   const snapshot = {
@@ -89,19 +89,19 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
       },
     },
   });
-  assert.equal((await app.inject('/api/memory/taste')).statusCode, 401);
+  assert.equal((await app.inject('/api/plugins/official.memory/taste')).statusCode, 401);
   assert.equal(
-    (await app.inject({ url: '/api/memory/taste', headers: { 'x-fixture-session': 'foreign' } })).statusCode,
+    (await app.inject({ url: '/api/plugins/official.memory/taste', headers: { 'x-fixture-session': 'foreign' } })).statusCode,
     403,
   );
   assert.equal((await app.inject({ url: entry + '/source', headers })).statusCode, 400);
   assert.equal((await app.inject({ url: entry + '?revision=invalid', headers })).statusCode, 400);
   assert.deepEqual(calls, []);
-  const local = await app.inject({ url: '/api/memory/taste', headers });
+  const local = await app.inject({ url: '/api/plugins/official.memory/taste', headers });
   assert.equal(local.statusCode, 200);
   assert.deepEqual(local.json(), snapshot);
   assert.deepEqual(
-    (await app.inject({ url: '/api/memory/taste', headers, remoteAddress: '192.0.2.44' })).json(),
+    (await app.inject({ url: '/api/plugins/official.memory/taste', headers, remoteAddress: '192.0.2.44' })).json(),
     snapshot,
   );
   assert.deepEqual(calls.slice(0, 2), [
@@ -115,14 +115,14 @@ test('Taste browser carries exact local/private and remote/public scopes and kee
     input: { memoryId: 'taste-' + '1'.repeat(24), revision },
   });
   stopped = true;
-  for (const url of ['/api/memory/taste', entry, entry + '/source?revision=' + revision]) {
+  for (const url of ['/api/plugins/official.memory/taste', entry, entry + '/source?revision=' + revision]) {
     const response = await app.inject({ url, headers });
     assert.equal(response.statusCode, 503);
     assert.deepEqual(response.json(), { error: 'Taste source unavailable' });
   }
   stopped = false;
   invalid = true;
-  const malformed = await app.inject({ url: '/api/memory/taste', headers });
+  const malformed = await app.inject({ url: '/api/plugins/official.memory/taste', headers });
   assert.equal(malformed.statusCode, 503);
   assert.deepEqual(malformed.json(), { error: 'Taste source unavailable' });
   assert.deepEqual(

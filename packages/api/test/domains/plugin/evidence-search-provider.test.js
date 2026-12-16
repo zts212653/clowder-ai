@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { evidenceRoutes } from '../../../dist/routes/evidence.js';
-import { registerMemorySearchRoutes } from '../../../dist/routes/memory-search.js';
+import { evidenceRoutes } from '../../../../../../integrations/test/api/routes/evidence.mjs';
+import { registerMemorySearchRoutes } from '../../../../../../integrations/test/api/routes/memory-search.mjs';
 
 const owner = 'evidence-owner';
 const headers = { 'x-cat-cafe-user': owner };
@@ -110,7 +110,7 @@ test('canonical evidence routes use the owning Plugin for document and Coverage 
   });
 
   const top = await app.inject({
-    url: '/api/evidence/search?q=Alias&activeFeatureIds=F53&include_expansion=0',
+    url: '/api/plugins/official.memory/evidence/search?q=Alias&activeFeatureIds=F53&include_expansion=0',
     headers,
   });
   assert.equal(top.statusCode, 200);
@@ -123,21 +123,21 @@ test('canonical evidence routes use the owning Plugin for document and Coverage 
     recentArtifactRefs: [],
   });
   const coverage = await app.inject({
-    url: '/api/evidence/search?q=Alias&intent=coverage&scope=docs&coverage_offset=4&limit=2',
+    url: '/api/plugins/official.memory/evidence/search?q=Alias&intent=coverage&scope=docs&coverage_offset=4&limit=2',
     headers,
   });
   assert.equal(coverage.statusCode, 200);
   assert.equal(coverage.json().contract.requested.offset, 4);
   assert.equal(calls[1].input.operation, 'search.evidence_coverage');
-  const exact = await app.inject({ url: '/api/evidence/search?q=Alias&threadId=other', headers });
+  const exact = await app.inject({ url: '/api/plugins/official.memory/evidence/search?q=Alias&threadId=other', headers });
   assert.deepEqual(exact.json().results, []);
   assert.equal(exact.json().filterExecution.outcome, 'authoritative_empty');
 
   stopped = true;
-  const disabled = await app.inject({ url: '/api/evidence/search?q=Alias', headers });
+  const disabled = await app.inject({ url: '/api/plugins/official.memory/evidence/search?q=Alias', headers });
   assert.equal(disabled.statusCode, 200);
   assert.equal(disabled.json().degradeReason, 'memory_unavailable');
-  const unavailableCoverage = await app.inject({ url: '/api/evidence/search?q=Alias&intent=coverage', headers });
+  const unavailableCoverage = await app.inject({ url: '/api/plugins/official.memory/evidence/search?q=Alias&intent=coverage', headers });
   assert.equal(unavailableCoverage.statusCode, 503);
   assert.equal(unavailableCoverage.json().error, 'memory_unavailable');
 });
@@ -188,17 +188,17 @@ test('legacy memory search group and document preview preserve URL and unavailab
       return { title: 'Document', content: 'Preserved', truncated: false };
     },
   });
-  const grouped = await app.inject({ url: '/api/memory/search?q=Alias&type=documents&depth=raw', headers });
+  const grouped = await app.inject({ url: '/api/plugins/official.memory/search?q=Alias&type=documents&depth=raw', headers });
   assert.equal(grouped.statusCode, 200);
   assert.equal(grouped.json().groups[0].results[0].snippet, 'Preserved');
   assert.deepEqual(calls, [
     { operation: 'library.page_search_documents', input: { q: 'Alias', depth: 'raw', limit: 10 } },
   ]);
-  const preview = await app.inject({ url: '/api/memory/search/document?collection=project&anchor=note', headers });
+  const preview = await app.inject({ url: '/api/plugins/official.memory/search/document?collection=project&anchor=note', headers });
   assert.equal(preview.statusCode, 200);
   assert.equal(preview.json().content, 'Preserved');
   enabled = false;
-  const disabled = await app.inject({ url: '/api/memory/search?q=Alias&type=documents', headers });
+  const disabled = await app.inject({ url: '/api/plugins/official.memory/search?q=Alias&type=documents', headers });
   assert.equal(disabled.statusCode, 200);
   assert.equal(disabled.json().groups[0].status, 'unavailable');
 });
@@ -221,7 +221,7 @@ test('passage warmup uses the owner-scoped Plugin schedule and stays mounted dur
       },
     },
   });
-  const request = { method: 'POST', url: '/api/evidence/warmup' };
+  const request = { method: 'POST', url: '/api/plugins/official.memory/evidence/warmup' };
   assert.equal((await app.inject({ ...request, headers: { 'x-cat-cafe-user': 'other' } })).statusCode, 403);
   assert.deepEqual((await app.inject({ ...request, headers })).json(), { ok: true });
   stopped = true;

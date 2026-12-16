@@ -5,7 +5,6 @@ import type {
   SessionHandoffProposal,
   ThreadProposal,
 } from '@cat-cafe/shared';
-import { isProfileUpdateCardBlock, postProfileUpdateDecision } from '@/components/rich/profile-update-actions';
 import { readableProposedFields } from '@/components/shell/mailbox/thread-proposal-read';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
@@ -13,14 +12,8 @@ import { apiFetch } from '@/utils/api-client';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
 
-import {
-  type ProfileMessageProposal,
-  profileMessageFromBody,
-  readProfileMessageProposal,
-} from './profile-message-proposal';
-
 export interface ProposalTarget {
-  feature: 'F128' | 'F225' | 'F231';
+  feature: 'F128' | 'F225';
   id: string;
   threadId: string;
   mid: string;
@@ -29,7 +22,7 @@ export interface ProposalTarget {
 }
 export interface ProposalBinding {
   target: ProposalTarget;
-  record?: ThreadProposal | SessionHandoffProposal | ProfileMessageProposal;
+  record?: ThreadProposal | SessionHandoffProposal;
   current: boolean;
   refresh: () => Promise<unknown>;
   revision?: number;
@@ -38,14 +31,6 @@ export interface ProposalBinding {
   notify?: () => void;
 }
 export function proposalTarget(block: RichCardBlock, threadId: string, mid: string): ProposalTarget | null {
-  if (isProfileUpdateCardBlock(block)) {
-    const action = block.actions?.find(
-      (item) => item.action === 'profile-update:approve' || item.action === 'profile-update:reject',
-    );
-    const stamp = block.meta?.approval as { canonicalProposalId?: string } | undefined;
-    const id = action?.payload?.proposalId ?? stamp?.canonicalProposalId;
-    return typeof id === 'string' && id ? { feature: 'F231', id, threadId, mid, blockId: block.id, block } : null;
-  }
   const action = block.actions?.find((a) => a.action === 'propose:approve' || a.action === 'handoff:approve');
   const id = action?.payload?.proposalId;
   return typeof id === 'string' && id
@@ -56,14 +41,11 @@ export function proposalPath(target: ProposalTarget) {
   const base =
     target.feature === 'F128'
       ? '/api/proposals/'
-      : target.feature === 'F231'
-        ? '/api/profile-updates/'
         : '/api/session-handoff/';
   return `${base}${encodeURIComponent(target.id)}`;
 }
 /** The approval read keeps the original response body; this is the one place that turns it into the card's proposal. */
 export function proposalFromBody(target: ProposalTarget, raw: unknown) {
-  if (target.feature === 'F231') return profileMessageFromBody(target, raw);
   const owner = apiSessionIdentity.getSnapshot().ownerUserId;
   const body = raw as { proposal?: ThreadProposal | SessionHandoffProposal } | undefined;
   const proposal = body?.proposal;
@@ -99,10 +81,6 @@ export async function readProposal(target: ProposalTarget, signal?: AbortSignal,
     proposalPath(target),
     { signal, fresh },
   );
-  if (target.feature === 'F231') {
-    if (identity !== apiSessionIdentity.getSnapshot()) throw new Error('提议来源已变化');
-    return readProfileMessageProposal(target, body, fresh);
-  }
   return proposalFromBody(target, body);
 }
 // Transient attempt evidence shares the existing approval identity across inbox and chat.
@@ -185,13 +163,6 @@ export async function decideProposal(
         !(target.feature === 'F225' && decision === 'approve' && current.status === 'approving'))
     )
       throw new Error('提议已变化，请重新读取');
-    if (target.feature === 'F231') {
-      sent = true;
-      await postProfileUpdateDecision(target.id, decision);
-      recovery.phase = '';
-      await binding.refresh();
-      return;
-    }
     const path = target.feature === 'F128' ? '/api/proposals/' : '/api/session-handoff/';
     const body =
       target.feature === 'F128' && decision === 'approve' && edits
@@ -247,7 +218,6 @@ export function proposalView(
   const card = block?.kind === 'card' ? block : undefined;
   if (!p) return null;
   const thread = binding.target.feature === 'F128' ? (p as ThreadProposal) : null,
-    profile = binding.target.feature === 'F231' ? (p as ProfileMessageProposal) : null,
     terminal = ['approved', 'rejected', 'withdrawn', 'expired'].includes(p.status),
     recovery = proposalRecoveryState(binding.target) ?? binding.recovery,
     writable = binding.current && !recovery?.reading && (!recovery?.phase || recovery.phase === 'retryable');
@@ -258,7 +228,7 @@ export function proposalView(
         { field: 'parent', v: thread.parentThreadId },
         { field: 'reason', v: thread.reason },
       ]
-    : ((profile?.card ?? card)?.fields ?? []).map((f) => ({ k: f.label, v: f.value }));
+    : (card?.fields ?? []).map((f) => ({ k: f.label, v: f.value }));
   const rows = thread
     ? (
         [
@@ -281,20 +251,20 @@ export function proposalView(
         };
       })
     : [];
-  const first = thread ? thread.initialMessage : profile ? profile.card.bodyMarkdown : (card?.bodyMarkdown ?? null);
+  const first = thread ? thread.initialMessage : (card?.bodyMarkdown ?? null);
   return {
-    title: thread ? thread.title : profile ? '' : (card?.title ?? ''),
-    titleType: profile ? 'profile' : '',
+    title: thread ? thread.title : (card?.title ?? ''),
+    titleType: '',
     fields,
     first,
     firstKey: binding.target.id,
-    firstTitle: profile ? 'profile' : thread ? 'initialMessage' : '',
+    firstTitle: thread ? 'initialMessage' : '',
     recovery: recovery?.phase ?? '',
     recoveryReading: recovery?.reading ?? false,
     canReadback: !!recovery?.phase && recovery.phase !== 'writing',
     editing: editing && !terminal && writable,
     canEditInPlace: !!thread && writable && p.status === 'pending',
-    canRequestChange: !!(thread || profile) && writable && p.status === 'pending',
+    canRequestChange: !!thread && writable && p.status === 'pending',
     canApprove: writable && p.status === 'pending',
     asking: asking && !terminal && writable,
     askId: 'proposal-ask-' + encodeURIComponent(binding.target.id),
@@ -312,7 +282,7 @@ export function proposalView(
           fields,
           first,
           firstKey: binding.target.id,
-          firstTitle: profile ? 'profile' : thread ? 'initialMessage' : '',
+          firstTitle: thread ? 'initialMessage' : '',
         }
       : null,
     open: !!(thread && thread.createdThreadId),
@@ -323,7 +293,6 @@ export function proposalView(
 export async function requestProposalRevision(
   binding: ProposalBinding,
   instruction: string,
-  send?: (catId: string, text: string) => Promise<unknown>,
 ) {
   const recovery = proposalRecoveryState(binding.target) ?? binding.recovery;
   if (recovery?.reading || (recovery?.phase && recovery.phase !== 'retryable'))
@@ -332,12 +301,6 @@ export async function requestProposalRevision(
   const current = await readProposal(binding.target, undefined, true);
   if (current.status !== 'pending' || JSON.stringify(current) !== JSON.stringify(binding.record))
     throw new Error('提议已变化，请重新读取');
-  if (binding.target.feature === 'F231') {
-    const catId = (current as ProfileMessageProposal).sourceCatId;
-    if (!catId || !send) throw new Error('提议来源不可用');
-    await send(catId, instruction.trim());
-    return;
-  }
   const response = await apiFetch(`/api/proposals/${encodeURIComponent(binding.target.id)}/request-revision`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -58,17 +58,6 @@ export {
   isValidTransition,
   TERMINAL_STATES,
 } from './stores/ports/invocation-state-machine.js';
-export type {
-  GovernanceEntry,
-  GovernanceStatus,
-  IMemoryGovernanceStore,
-  PublishAction,
-} from './stores/ports/MemoryGovernanceStore.js';
-export {
-  GovernanceConflictError,
-  MemoryGovernanceStore,
-  resolveTransition,
-} from './stores/ports/MemoryGovernanceStore.js';
 export type { AppendMessageInput, IMessageStore, StoredMessage } from './stores/ports/MessageStore.js';
 export { MessageStore } from './stores/ports/MessageStore.js';
 export type { CreateSessionInput, ISessionChainStore, SessionRecordPatch } from './stores/ports/SessionChainStore.js';

@@ -13,6 +13,8 @@ import type { IApprovalAdapter } from './ports/IApprovalAdapter.js';
 
 export interface ApprovalProducerRuntimeBinding {
   adapter: IApprovalAdapter;
+  /** Optional producers withdraw from discovery and fan-out when their owner stops. */
+  available?: () => boolean;
   lifecycle: {
     contractVersion: 1;
     writerGeneration: ApprovalWriterGeneration;
@@ -33,15 +35,19 @@ export type ApprovalProducerManifestEntry = ApprovalProducerCatalogEntry & { id:
 
 export class ApprovalProducerRegistry {
   private readonly bindings: ApprovalProducerRuntimeBindings;
-  private readonly producerIds: ApprovalProducerId[];
+  private readonly registered: ApprovalProducerId[];
+
+  private get producerIds(): ApprovalProducerId[] {
+    return this.registered.filter((id) => this.bindings[id]?.available?.() !== false);
+  }
 
   constructor(bindings: ApprovalProducerRuntimeBindings) {
     const keys = Object.keys(bindings);
     const extra = keys.filter((id) => !APPROVAL_PRODUCER_IDS.includes(id as ApprovalProducerId));
     if (extra.length > 0) throw new Error(`Approval producer bindings contain extra keys: ${extra.join(', ')}`);
 
-    this.producerIds = APPROVAL_PRODUCER_IDS.filter((id) => Object.hasOwn(bindings, id));
-    for (const id of this.producerIds) {
+    this.registered = APPROVAL_PRODUCER_IDS.filter((id) => Object.hasOwn(bindings, id));
+    for (const id of this.registered) {
       const binding = bindings[id]!;
       const adapter = binding.adapter;
       const adapterId = adapter.featureId;

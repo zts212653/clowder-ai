@@ -4,14 +4,14 @@ import Fastify from 'fastify';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { buildConciergeMessageSearchContext } from '../../../dist/domains/concierge/concierge-message-search.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackMemoryRoutes } from '../../../dist/routes/callback-memory-routes.js';
-import { evidenceRoutes } from '../../../dist/routes/evidence.js';
+import { registerCallbackMemoryRoutes } from '../../../../../../integrations/test/api/routes/callback-memory-routes.mjs';
+import { evidenceRoutes } from '../../../../../../integrations/test/api/routes/evidence.mjs';
 import {
   createMessageSearchPluginProvider,
   MessageSearchAccessError,
   MessageSearchProviderUnavailable,
 } from '../../../dist/routes/memory/message-search-provider.js';
-import { registerMemorySearchRoutes } from '../../../dist/routes/memory-search.js';
+import { registerMemorySearchRoutes } from '../../../../../../integrations/test/api/routes/memory-search.mjs';
 
 const owner = 'message-owner';
 const threadId = 'owned';
@@ -164,7 +164,7 @@ test('canonical, callback, memory-page, and Concierge adapters share the same re
     readers,
   );
   app.addHook('preHandler', async (request) => {
-    if (request.url.startsWith('/api/memory/')) request.sessionUserId = owner;
+    if (request.url.startsWith('/api/plugins/official.memory/')) request.sessionUserId = owner;
   });
   const registry = new InvocationRegistry();
   const invocation = await registry.create(
@@ -187,7 +187,7 @@ test('canonical, callback, memory-page, and Concierge adapters share the same re
     messageSearchService: provider,
   });
 
-  const route = '/api/evidence/search?resultUnit=message&mode=lexical&threadId=owned&q=keyword';
+  const route = '/api/plugins/official.memory/evidence/search?resultUnit=message&mode=lexical&threadId=owned&q=keyword';
   const canonical = await app.inject({ url: route, headers: { 'x-cat-cafe-user': owner } });
   assert.equal(canonical.statusCode, 200);
   assert.equal(canonical.json().results[0].messageId, 'readable');
@@ -201,7 +201,7 @@ test('canonical, callback, memory-page, and Concierge adapters share the same re
   assert.equal((await app.inject({ url: route, headers: { 'x-cat-cafe-user': 'other' } })).statusCode, 403);
   assert.equal((await app.inject(route)).statusCode, 401);
 
-  const callback = route.replace('/api/evidence/search', '/api/callbacks/search-evidence');
+  const callback = route.replace('/api/plugins/official.memory/evidence/search', '/api/callbacks/search-evidence');
   const headers = { 'x-invocation-id': invocation.invocationId, 'x-callback-token': invocation.callbackToken };
   const callbackRead = await app.inject({ url: callback + '&originTriggerMessageId=spoof', headers });
   assert.equal(callbackRead.statusCode, 200);
@@ -210,7 +210,7 @@ test('canonical, callback, memory-page, and Concierge adapters share the same re
   assert.equal(calls[2].actor.catId, 'codex');
   assert.equal((await app.inject(callback)).statusCode, 401);
 
-  const pageRoute = '/api/memory/search?type=conversations&q=keyword';
+  const pageRoute = '/api/plugins/official.memory/search?type=conversations&q=keyword';
   const page = await app.inject({ url: pageRoute });
   assert.equal(page.statusCode, 200);
   assert.equal(page.json().readStatus, 'partial');

@@ -26,8 +26,8 @@ describe('MCP Library Lifecycle Tools (AC-I4)', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('handleLibraryList calls /api/library/catalog and formats result', async () => {
-    const { handleLibraryList } = await import('../dist/tools/library-lifecycle-tools.js');
+  test('handleLibraryList calls /api/plugins/official.memory/library/catalog and formats result', async () => {
+    const { handleLibraryList } = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
 
     let capturedUrl;
     globalThis.fetch = async (url) => {
@@ -52,7 +52,7 @@ describe('MCP Library Lifecycle Tools (AC-I4)', () => {
     };
 
     const result = await handleLibraryList({});
-    assert.ok(String(capturedUrl).includes('/api/library/catalog'));
+    assert.ok(String(capturedUrl).includes('/api/plugins/official.memory/library/catalog'));
     assert.equal(result.isError, undefined);
     const text = result.content[0].text;
     assert.ok(text.includes('domain:finance'));
@@ -61,7 +61,7 @@ describe('MCP Library Lifecycle Tools (AC-I4)', () => {
   });
 
   test('handleLibraryList filters by status', async () => {
-    const { handleLibraryList } = await import('../dist/tools/library-lifecycle-tools.js');
+    const { handleLibraryList } = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -86,7 +86,7 @@ describe('MCP Library Lifecycle Tools (AC-I4)', () => {
   });
 
   test('handleLibraryList status filter treats missing status as active', async () => {
-    const { handleLibraryList } = await import('../dist/tools/library-lifecycle-tools.js');
+    const { handleLibraryList } = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -116,8 +116,8 @@ describe('MCP Library Lifecycle Tools (AC-I4)', () => {
     assert.ok(!text.includes('domain:archived'), 'archived should not match active filter');
   });
 
-  test('handleLibraryRebuild calls /api/library/:id/rebuild', async () => {
-    const { handleLibraryRebuild } = await import('../dist/tools/library-lifecycle-tools.js');
+  test('handleLibraryRebuild calls /api/plugins/official.memory/library/:id/rebuild', async () => {
+    const { handleLibraryRebuild } = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
 
     let capturedUrl;
     globalThis.fetch = async (url) => {
@@ -129,20 +129,20 @@ describe('MCP Library Lifecycle Tools (AC-I4)', () => {
     };
 
     const result = await handleLibraryRebuild({ collectionId: 'domain:finance' });
-    assert.ok(String(capturedUrl).includes('/api/library/domain:finance/rebuild'));
+    assert.ok(String(capturedUrl).includes('/api/plugins/official.memory/library/domain:finance/rebuild'));
     const text = result.content[0].text;
     assert.ok(text.includes('10'));
   });
 
   test('tool exports have correct names and count', async () => {
-    const { libraryLifecycleTools } = await import('../dist/tools/library-lifecycle-tools.js');
+    const { libraryLifecycleTools } = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
     assert.equal(libraryLifecycleTools.length, 3);
     const names = libraryLifecycleTools.map((t) => t.name).sort();
     assert.deepEqual(names, ['cat_cafe_library_list', 'cat_cafe_library_rebuild', 'cat_cafe_library_verify']);
   });
 
   test('KD-8 — no schema contains callerCollections or collections', async () => {
-    const { libraryLifecycleTools } = await import('../dist/tools/library-lifecycle-tools.js');
+    const { libraryLifecycleTools } = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
     for (const tool of libraryLifecycleTools) {
       const keys = Object.keys(tool.inputSchema);
       assert.ok(!keys.includes('callerCollections'), `${tool.name}: callerCollections must not appear (KD-8)`);
@@ -151,7 +151,7 @@ describe('MCP Library Lifecycle Tools (AC-I4)', () => {
   });
 
   test('handles fetch error gracefully', async () => {
-    const { handleLibraryList } = await import('../dist/tools/library-lifecycle-tools.js');
+    const { handleLibraryList } = await import('../../../../integrations/test/mcp-server/tools/library-lifecycle-tools.mjs');
     globalThis.fetch = async () => {
       throw new Error('econnrefused');
     };

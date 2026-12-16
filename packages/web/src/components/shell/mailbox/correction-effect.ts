@@ -7,7 +7,7 @@ import {
 const memoryObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-export function isEventCorrection(value: unknown): value is EventMemoryCorrectionProposalView {
+function isEventCorrection(value: unknown): value is EventMemoryCorrectionProposalView {
   if (!memoryObject(value) || !memoryObject(value.source)) return false;
   const strings = ['proposalId', 'sourceCatId', 'sourceThreadId'] as const;
   return (
@@ -32,23 +32,12 @@ export function isEventCorrection(value: unknown): value is EventMemoryCorrectio
   );
 }
 
-/** Older Event reads remain readable; an invalid new projection is never treated as zero suggestions. */
-export function hasValidEventCorrections(value: Record<string, unknown>): value is Record<string, unknown> & {
-  pendingCorrectionCount?: number;
-  correctionProposals?: EventMemoryCorrectionProposalView[];
-} {
+export function correctionEffectConfirmed(value: unknown, proposalId: string): boolean {
   return (
-    (value.pendingCorrectionCount === undefined ||
-      (Number.isSafeInteger(value.pendingCorrectionCount) && Number(value.pendingCorrectionCount) >= 0)) &&
-    (value.correctionProposals === undefined ||
-      (Array.isArray(value.correctionProposals) && value.correctionProposals.every(isEventCorrection)))
+    memoryObject(value) &&
+    isEventCorrection(value.proposal) &&
+    value.proposal.proposalId === proposalId &&
+    value.proposal.status === 'approved' &&
+    memoryOwnerRevisionSchema.safeParse(value.proposal.appliedRevision).success
   );
-}
-
-export function eventCorrectionProjection(value: Record<string, unknown>) {
-  if (!hasValidEventCorrections(value)) throw new Error('Invalid Event correction projection');
-  return {
-    ...(value.pendingCorrectionCount !== undefined ? { pendingCorrectionCount: value.pendingCorrectionCount } : {}),
-    ...(value.correctionProposals !== undefined ? { correctionProposals: value.correctionProposals } : {}),
-  };
 }

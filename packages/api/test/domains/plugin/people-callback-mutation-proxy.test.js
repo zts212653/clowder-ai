@@ -4,7 +4,7 @@ import Fastify from 'fastify';
 import { AgentKeyRegistry } from '../../../dist/domains/cats/services/agents/agent-key/AgentKeyRegistry.js';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
-import { registerPeopleCallbackMutationRoutes } from '../../../dist/routes/memory/people-callback-mutation-routes.js';
+import { registerPeopleCallbackMutationRoutes } from '../../../../../../integrations/test/api/routes/memory/people-callback-mutation-routes.mjs';
 
 const prefix = '/api/callbacks/person-memory';
 const personId = 'person_fixture';

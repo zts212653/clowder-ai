@@ -16,7 +16,6 @@ export interface RichView {
   kv?: { k: string; v: string }[];
   checks?: { label: string; done: boolean }[];
   diff?: { mode: string; hunks: [string, [string, string][]][] };
-  profile?: { key: string; before: string; after: string };
   cards?: {
     items: {
       src: string;
@@ -57,16 +56,6 @@ function diffHunks(diff: string, filePath?: string): [string, [string, string][]
   );
 }
 
-/** A profile update proposal card body: rationale, optional unified diff, current content, proposed content. */
-function profileUpdate(body: string): { rationale: string; diff: string; before: string; after: string } | null {
-  const m = /^([\s\S]*)\n\n\*\*当前内容：\*\*\n(`{3,})\n([\s\S]*?)\n\2\n\n\*\*提议改为：\*\*\n\2\n([\s\S]*?)\n\2$/.exec(
-    body,
-  );
-  if (!m) return null;
-  const d = /^([\s\S]*)\n\n\*\*改动（[^*\n]+）：\*\*\n(~{3,})diff\n([\s\S]*?)\n\2$/.exec(m[1]);
-  return { rationale: d ? d[1] : m[1], diff: d?.[3].startsWith('@@') ? d[3] : '', before: m[3], after: m[4] };
-}
-
 /** Source block coordinates remain intact; rendering belongs to the copied components. */
 export function richBlockView(
   block: RichBlock,
@@ -76,7 +65,11 @@ export function richBlockView(
   siblings: RichBlock[] = [block],
 ): RichView | null {
   const view = kindView(block, mid, file, draft, siblings);
-  const subtype = block.kind === 'card' && typeof block.meta?.kind === 'string' ? '.' + block.meta.kind : '';
+  // Producer coordinates select a template only. They never grant access or authorize a decision.
+  const producer = block.kind === 'card' ? (block.meta?.approval as { producerId?: unknown } | undefined)?.producerId : undefined;
+  const subtype = typeof producer === 'string' && /^F[0-9]+$/.test(producer)
+    ? '.approval.' + producer
+    : block.kind === 'card' && typeof block.meta?.kind === 'string' ? '.' + block.meta.kind : '';
   return view && { ...view, type: block.kind + subtype, mid, block };
 }
 
@@ -95,15 +88,7 @@ function kindView(
         markdown: block.bodyMarkdown,
         kv: block.fields?.map((f) => ({ k: f.label, v: f.value })),
       };
-      const update = profileUpdate(block.bodyMarkdown ?? '');
-      return update
-        ? {
-            ...view,
-            markdown: update.rationale,
-            diff: update.diff ? { mode: 'unified', hunks: diffHunks(update.diff) } : undefined,
-            profile: { key: `${mid}:${block.id}:full`, before: update.before, after: update.after },
-          }
-        : view;
+      return view;
     }
     case 'checklist':
       return {

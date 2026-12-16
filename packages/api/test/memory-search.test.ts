@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
-import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
-import type { MemorySearchSources } from '../src/routes/memory-search-types.js';
+import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
+import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
+import type { MemorySearchSources } from '../../../../integrations/test/api/routes/memory-search-types.mjs';
 
 const owner = 'owner';
 const headers = { 'x-test-session': owner };
@@ -110,7 +110,7 @@ async function setup(t: TestContext) {
     },
   } satisfies MemorySearchSources;
   await app.register(memoryPageReadRoutes, { ownerUserId: owner, searchSources });
-  return { app, calls, modes, get: (query = '?q=搜索') => app.inject({ url: '/api/memory/search' + query, headers }) };
+  return { app, calls, modes, get: (query = '?q=搜索') => app.inject({ url: '/api/plugins/official.memory/search' + query, headers }) };
 }
 
 test('requires session owner and rejects malformed or authority-granting query filters before dispatch', async (t) => {
@@ -121,7 +121,7 @@ test('requires session owner and rejects malformed or authority-granting query f
     [{ 'x-test-session': 'foreign' }, 403],
   ] as const) {
     assert.equal(
-      (await f.app.inject({ url: '/api/memory/search?q=搜索', headers: requestHeaders })).statusCode,
+      (await f.app.inject({ url: '/api/plugins/official.memory/search?q=搜索', headers: requestHeaders })).statusCode,
       status,
     );
   }
@@ -158,7 +158,7 @@ test('forwards exact document options and binds private access to local owner re
   const f = await setup(t);
   const query = '?q=搜索&type=documents&depth=raw&limit=20';
   assert.equal((await f.get(query)).statusCode, 200);
-  const remote = await f.app.inject({ url: '/api/memory/search' + query, headers, remoteAddress: '192.0.2.2' });
+  const remote = await f.app.inject({ url: '/api/plugins/official.memory/search' + query, headers, remoteAddress: '192.0.2.2' });
   assert.equal(remote.statusCode, 200);
   const command = { operation: 'library.page_search_documents', input: { q: '搜索', depth: 'raw', limit: 20 } };
   assert.deepEqual(f.calls, [
@@ -166,7 +166,7 @@ test('forwards exact document options and binds private access to local owner re
     [command, owner, false, 'compatibility_fallback'],
   ]);
   const taste = await f.app.inject({
-    url: '/api/memory/search?q=搜索&type=memory',
+    url: '/api/plugins/official.memory/search?q=搜索&type=memory',
     headers,
     remoteAddress: '192.0.2.2',
   });
@@ -188,7 +188,7 @@ test('unavailable readers preserve mixed results without fabricating an empty re
   assert.equal(unavail.readStatus, 'unavailable');
   assert.deepEqual(unavail.groups[0].results, []);
   const remote = await f.app.inject({
-    url: '/api/memory/search?q=搜索&type=documents',
+    url: '/api/plugins/official.memory/search?q=搜索&type=documents',
     headers,
     remoteAddress: '192.0.2.2',
   });
@@ -197,7 +197,7 @@ test('unavailable readers preserve mixed results without fabricating an empty re
 
 test('document destinations are revalidated by the plugin at the exact requested coordinates', async (t) => {
   const f = await setup(t);
-  const url = '/api/memory/search/document?collection=project%3Avisible&anchor=D1';
+  const url = '/api/plugins/official.memory/search/document?collection=project%3Avisible&anchor=D1';
   assert.equal((await f.app.inject({ url })).statusCode, 401);
   const detail = await f.app.inject({ url, headers });
   assert.equal(detail.statusCode, 200);

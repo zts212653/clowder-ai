@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { entityMemoryOwnerRoutes } from '../../../dist/routes/entity-memory-owner.js';
+import { entityMemoryOwnerRoutes } from '../../../../../../integrations/test/api/routes/entity-memory-owner.mjs';
 
 test('Entity hard-forget reaches the plugin only for the confirmed owner and never falls back after failure', async (t) => {
   const app = Fastify();
@@ -74,7 +74,7 @@ test('Entity hard-forget reaches the plugin only for the confirmed owner and nev
   const post = (payload = command, requestHeaders = headers) =>
     app.inject({
       method: 'POST',
-      url: '/api/memory/entities/concept%3Afixture/actions',
+      url: '/api/plugins/official.memory/entities/concept%3Afixture/actions',
       headers: requestHeaders,
       payload,
     });

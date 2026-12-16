@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import type { IThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { RedisMessageStore } from '../src/domains/cats/services/stores/redis/RedisMessageStore.js';
-import { recallMetricsRoutes } from '../src/routes/recall-metrics.js';
-import { projectRecallReplies } from '../src/routes/recall-reply-index.js';
+import { recallMetricsRoutes } from '../../../../integrations/test/api/routes/recall-metrics.mjs';
+import { projectRecallReplies } from '../../../../integrations/test/api/routes/recall-reply-index.mjs';
 import { fixtureRedis, hash } from './helpers/recall-reply-fixture.js';
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
 
@@ -31,14 +31,14 @@ test('recall events reads 500 reply positions without fetching message bodies, i
   await app.register(recallMetricsRoutes, { threadStore, messageStore: store });
   try {
     const first = await app.inject({
-      url: '/api/recall/events?threadId=thread-owned&limit=1',
+      url: '/api/plugins/official.memory/recall/events?threadId=thread-owned&limit=1',
       headers: { 'X-Cat-Cafe-User': 'owner' },
     });
     assert.equal(first.statusCode, 200);
     assert.equal(first.json().replies.length, 500);
     assert.deepEqual(first.json().replyCursor, { timestamp: 500, messageId: 'm-0500' });
     const second = await app.inject({
-      url: '/api/recall/events?threadId=thread-owned&replyBeforeTs=500&replyBeforeId=m-0500',
+      url: '/api/plugins/official.memory/recall/events?threadId=thread-owned&replyBeforeTs=500&replyBeforeId=m-0500',
       headers: { 'X-Cat-Cafe-User': 'owner' },
     });
     assert.equal(second.statusCode, 200);
@@ -56,7 +56,7 @@ test('recall events reads 500 reply positions without fetching message bodies, i
     );
     const count = calls.length;
     const forbidden = await app.inject({
-      url: '/api/recall/events?threadId=thread-owned',
+      url: '/api/plugins/official.memory/recall/events?threadId=thread-owned',
       headers: { 'X-Cat-Cafe-User': 'other-owner' },
     });
     assert.equal(forbidden.statusCode, 403);
@@ -94,7 +94,7 @@ test('recall events and reply projection normalize legacy lifecycle.from schedul
   await app.register(recallMetricsRoutes, { threadStore, messageStore: store });
   try {
     const first = await app.inject({
-      url: '/api/recall/events?threadId=thread-owned&limit=1',
+      url: '/api/plugins/official.memory/recall/events?threadId=thread-owned&limit=1',
       headers: { 'X-Cat-Cafe-User': 'owner' },
     });
     assert.equal(first.statusCode, 200);
@@ -111,7 +111,7 @@ test('recall events and reply projection normalize legacy lifecycle.from schedul
       fullNext.map((row) => row.id),
     );
     const second = await app.inject({
-      url: `/api/recall/events?threadId=thread-owned&replyBeforeTs=${before.timestamp}&replyBeforeId=${encodeURIComponent(before.messageId)}`,
+      url: `/api/plugins/official.memory/recall/events?threadId=thread-owned&replyBeforeTs=${before.timestamp}&replyBeforeId=${encodeURIComponent(before.messageId)}`,
       headers: { 'X-Cat-Cafe-User': 'owner' },
     });
     assert.equal(second.statusCode, 200);

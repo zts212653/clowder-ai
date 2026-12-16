@@ -7,10 +7,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
-import { evidenceRoutes } from '../dist/routes/evidence.js';
-import { blockedExpansionHealth } from '../dist/routes/evidence-helpers.js';
+import { evidenceRoutes } from '../../../../integrations/test/api/routes/evidence.mjs';
+import { blockedExpansionHealth } from '../../../../integrations/test/api/routes/evidence-helpers.mjs';
 
-describe('GET /api/evidence/search', () => {
+describe('GET /api/plugins/official.memory/evidence/search', () => {
   let app;
 
   async function setup(searchFixture = {}, routeOptions = {}) {
@@ -96,7 +96,7 @@ describe('GET /api/evidence/search', () => {
       }),
     });
     try {
-      const query = '/api/evidence/search?q=needle&intent=coverage';
+      const query = '/api/plugins/official.memory/evidence/search?q=needle&intent=coverage';
       const docs = await app.inject(`${query}&scope=docs`);
       assert.equal(docs.statusCode, 200);
       assert.deepEqual(docs.json().degraded, [{ source: 'docs', reason: 'project_index_unavailable' }]);
@@ -136,7 +136,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=needle&scope=threads&threadId=thread_target&include_expansion=false',
+      url: '/api/plugins/official.memory/evidence/search?q=needle&scope=threads&threadId=thread_target&include_expansion=false',
     });
 
     assert.equal(res.statusCode, 200);
@@ -164,7 +164,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=needle&scope=threads&threadId=thread_target',
+      url: '/api/plugins/official.memory/evidence/search?q=needle&scope=threads&threadId=thread_target',
     });
 
     assert.equal(res.statusCode, 200);
@@ -183,7 +183,7 @@ describe('GET /api/evidence/search', () => {
   it('records an explicit no-results gate in the expansion health funnel', async () => {
     await setup({ expansionMeta: blockedExpansionHealth('no_results') });
 
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/search?q=missing' });
+    const res = await app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/search?q=missing' });
 
     assert.equal(res.statusCode, 200);
     const body = res.json();
@@ -213,7 +213,7 @@ describe('GET /api/evidence/search', () => {
       },
     });
 
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/search?q=F256' });
+    const res = await app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/search?q=F256' });
 
     assert.equal(res.statusCode, 200, 'expansion remains fail-open for the search result');
     const body = res.json();
@@ -251,7 +251,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=hindsight+bank',
+      url: '/api/plugins/official.memory/evidence/search?q=hindsight+bank',
     });
 
     assert.equal(res.statusCode, 200);
@@ -297,7 +297,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=finding&scope=threads&currentThreadId=thread-current',
+      url: '/api/plugins/official.memory/evidence/search?q=finding&scope=threads&currentThreadId=thread-current',
     });
 
     assert.equal(res.statusCode, 200);
@@ -327,7 +327,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=finding&scope=threads&currentThreadId=thread-current',
+      url: '/api/plugins/official.memory/evidence/search?q=finding&scope=threads&currentThreadId=thread-current',
     });
 
     assert.equal(res.statusCode, 200);
@@ -351,7 +351,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=finding&scope=threads&currentThreadId=thread-current',
+      url: '/api/plugins/official.memory/evidence/search?q=finding&scope=threads&currentThreadId=thread-current',
     });
 
     assert.equal(res.statusCode, 200);
@@ -375,7 +375,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=finding&scope=threads&currentThreadId=default',
+      url: '/api/plugins/official.memory/evidence/search?q=finding&scope=threads&currentThreadId=default',
     });
 
     assert.equal(res.statusCode, 200);
@@ -399,7 +399,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=finding&currentThreadId=thread-current',
+      url: '/api/plugins/official.memory/evidence/search?q=finding&currentThreadId=thread-current',
     });
 
     assert.equal(res.statusCode, 200);
@@ -423,7 +423,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&limit=6',
+      url: '/api/plugins/official.memory/evidence/search?q=test&limit=6',
     });
 
     const body = res.json();
@@ -449,7 +449,7 @@ describe('GET /api/evidence/search', () => {
 
     await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&limit=10',
+      url: '/api/plugins/official.memory/evidence/search?q=test&limit=10',
     });
 
     assert.equal(capturedArgs.query, 'test');
@@ -467,7 +467,7 @@ describe('GET /api/evidence/search', () => {
 
     await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test',
+      url: '/api/plugins/official.memory/evidence/search?q=test',
     });
 
     assert.equal(capturedOpts.limit, 5);
@@ -482,7 +482,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&scope=threads&threadId=thread_target',
+      url: '/api/plugins/official.memory/evidence/search?q=test&scope=threads&threadId=thread_target',
     });
 
     assert.equal(res.statusCode, 200);
@@ -519,7 +519,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&depth=raw&mode=hybrid',
+      url: '/api/plugins/official.memory/evidence/search?q=test&depth=raw&mode=hybrid',
     });
 
     assert.equal(res.statusCode, 200);
@@ -544,7 +544,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&depth=raw&mode=semantic',
+      url: '/api/plugins/official.memory/evidence/search?q=test&depth=raw&mode=semantic',
     });
 
     const body = res.json();
@@ -567,7 +567,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&depth=raw&mode=hybrid',
+      url: '/api/plugins/official.memory/evidence/search?q=test&depth=raw&mode=hybrid',
     });
 
     const body = res.json();
@@ -594,7 +594,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&depth=raw&mode=semantic',
+      url: '/api/plugins/official.memory/evidence/search?q=test&depth=raw&mode=semantic',
     });
 
     const body = res.json();
@@ -609,7 +609,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&depth=raw&mode=lexical',
+      url: '/api/plugins/official.memory/evidence/search?q=test&depth=raw&mode=lexical',
     });
 
     const body = res.json();
@@ -622,7 +622,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&mode=semantic',
+      url: '/api/plugins/official.memory/evidence/search?q=test&mode=semantic',
     });
 
     const body = res.json();
@@ -634,7 +634,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search',
+      url: '/api/plugins/official.memory/evidence/search',
     });
 
     assert.equal(res.statusCode, 400);
@@ -645,7 +645,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: `/api/evidence/search?q=${'q'.repeat(2_000)}`,
+      url: `/api/plugins/official.memory/evidence/search?q=${'q'.repeat(2_000)}`,
     });
 
     assert.equal(res.statusCode, 200);
@@ -656,7 +656,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: `/api/evidence/search?q=${'q'.repeat(2_001)}`,
+      url: `/api/plugins/official.memory/evidence/search?q=${'q'.repeat(2_001)}`,
     });
 
     assert.equal(res.statusCode, 400);
@@ -667,7 +667,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&limit=50',
+      url: '/api/plugins/official.memory/evidence/search?q=test&limit=50',
     });
 
     assert.equal(res.statusCode, 400);
@@ -678,7 +678,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&limit=0',
+      url: '/api/plugins/official.memory/evidence/search?q=test&limit=0',
     });
 
     assert.equal(res.statusCode, 400);
@@ -695,7 +695,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=wide&intent=coverage&scope=threads&mode=hybrid&limit=15',
+      url: '/api/plugins/official.memory/evidence/search?q=wide&intent=coverage&scope=threads&mode=hybrid&limit=15',
     });
 
     assert.equal(res.statusCode, 200);
@@ -715,7 +715,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&intent=coverage&scope=memory',
+      url: '/api/plugins/official.memory/evidence/search?q=test&intent=coverage&scope=memory',
     });
 
     assert.equal(res.statusCode, 400);
@@ -727,7 +727,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=nonexistent_topic_xyz',
+      url: '/api/plugins/official.memory/evidence/search?q=nonexistent_topic_xyz',
     });
 
     assert.equal(res.statusCode, 200);
@@ -752,7 +752,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test&limit=3',
+      url: '/api/plugins/official.memory/evidence/search?q=test&limit=3',
     });
 
     assert.equal(res.statusCode, 200);
@@ -788,7 +788,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=Sol%20naming&scope=threads&mode=hybrid&limit=3&include_expansion=false',
+      url: '/api/plugins/official.memory/evidence/search?q=Sol%20naming&scope=threads&mode=hybrid&limit=3&include_expansion=false',
     });
     assert.equal(res.statusCode, 200);
     const body = res.json();
@@ -813,7 +813,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test',
+      url: '/api/plugins/official.memory/evidence/search?q=test',
     });
 
     const body = res.json();
@@ -842,7 +842,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test',
+      url: '/api/plugins/official.memory/evidence/search?q=test',
     });
 
     const body = res.json();
@@ -860,7 +860,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test',
+      url: '/api/plugins/official.memory/evidence/search?q=test',
     });
 
     const body = res.json();
@@ -880,7 +880,7 @@ describe('GET /api/evidence/search', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/evidence/search?q=test',
+      url: '/api/plugins/official.memory/evidence/search?q=test',
     });
 
     const body = res.json();
@@ -891,8 +891,8 @@ describe('GET /api/evidence/search', () => {
   });
 });
 
-// ── GET /api/evidence/status (AC-D8) ──────────────────────────────────
-describe('POST /api/evidence/reindex', () => {
+// ── GET /api/plugins/official.memory/evidence/status (AC-D8) ──────────────────────────────────
+describe('POST /api/plugins/official.memory/evidence/reindex', () => {
   it('routes incremental writes to the private provider only for the direct owner and keeps stop typed', async (t) => {
     const app = Fastify();
     t.after(() => app.close());
@@ -914,7 +914,7 @@ describe('POST /api/evidence/reindex', () => {
       },
     });
     const call = (headers, remoteAddress = '127.0.0.1', payload = { paths }) =>
-      app.inject({ method: 'POST', url: '/api/evidence/reindex', payload, remoteAddress, headers });
+      app.inject({ method: 'POST', url: '/api/plugins/official.memory/evidence/reindex', payload, remoteAddress, headers });
 
     assert.equal((await call({})).statusCode, 403);
     assert.equal((await call({ 'x-cat-cafe-user': 'other-owner' })).statusCode, 403);
@@ -946,7 +946,7 @@ describe('POST /api/evidence/reindex', () => {
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/evidence/reindex',
+      url: '/api/plugins/official.memory/evidence/reindex',
       payload: { paths: [] },
       remoteAddress: '127.0.0.1',
     });
@@ -960,7 +960,7 @@ describe('POST /api/evidence/reindex', () => {
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/evidence/reindex',
+      url: '/api/plugins/official.memory/evidence/reindex',
       payload: { paths: ['docs/features/F042.md'] },
       remoteAddress: '127.0.0.1',
     });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
+import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
 
 test('brake source calls only the admitted plugin with exact authenticated owner and event', async (t) => {
   const app = Fastify();
@@ -28,7 +28,7 @@ test('brake source calls only the admitted plugin with exact authenticated owner
       },
     },
   });
-  const url = '/api/memory/brakes/event-a/source';
+  const url = '/api/plugins/official.memory/brakes/event-a/source';
   const read = (owner?: string) => app.inject({ url, headers: owner ? { 'x-test-session': owner } : {} });
   assert.equal((await read()).statusCode, 401);
   assert.equal((await read('other')).statusCode, 403);

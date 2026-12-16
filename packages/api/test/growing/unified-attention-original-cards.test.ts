@@ -12,7 +12,7 @@ import { buildApprovalCardBlock } from '../../src/domains/approval-hub/buildAppr
 import { buildHandoffProposalCardBlock } from '../../src/domains/cats/services/session/sessionHandoffPropose.js';
 import { MessageStore } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { readCompanionDecisionProjection } from '../../src/routes/companion-decision-read-service.js';
-import { buildProfileUpdateCardBlock } from '../../src/routes/profile-update-card-block.js';
+import { buildProfileUpdateCardBlock } from '../../../../../integrations/test/api/routes/profile-update-card-block.mjs';
 import { emptyCollectiveSource, informationalOriginalFixture } from './informational-original-card.fixture.js';
 import { approval } from './unified-attention-fixtures.js';
 

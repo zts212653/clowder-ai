@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../dist/routes/library.js';
-import { knowledgePluginRoutes } from '../dist/routes/memory/knowledge-plugin-routes.js';
-import { libraryReadProvider } from '../dist/routes/memory/library-read-provider.js';
-import { memoryPageReadRoutes } from '../dist/routes/memory-page-read.js';
+import { libraryRoutes } from '../../../../integrations/test/api/routes/library.mjs';
+import { knowledgePluginRoutes } from '../../../../integrations/test/api/routes/memory/knowledge-plugin-routes.mjs';
+import { libraryReadProvider } from '../../../../integrations/test/api/routes/memory/library-read-provider.mjs';
+import { memoryPageReadRoutes } from '../../../../integrations/test/api/routes/memory-page-read.mjs';
 
 test('owner writes cannot target or mutate private collections outside the read principal', async () => {
   const app = Fastify();
@@ -35,21 +35,21 @@ test('owner writes cannot target or mutate private collections outside the read 
     for (const markerId of ['mine', 'other', 'orphan']) {
       const res = await app.inject({
         method: 'POST',
-        url: '/api/knowledge/reject',
+        url: '/api/plugins/official.memory/knowledge/reject',
         payload: { markerId },
         headers: { 'x-forwarded-for': '10.0.0.2' },
       });
       assert.equal(res.statusCode, 404, markerId);
     }
     assert.equal(
-      (await app.inject({ method: 'POST', url: '/api/knowledge/reject', payload: { markerId: 'other' } })).statusCode,
+      (await app.inject({ method: 'POST', url: '/api/plugins/official.memory/knowledge/reject', payload: { markerId: 'other' } })).statusCode,
       404,
     );
     assert.equal(
       (
         await app.inject({
           method: 'POST',
-          url: '/api/knowledge/approve',
+          url: '/api/plugins/official.memory/knowledge/approve',
           payload: { markerId: 'public', targetCollectionId: 'domain:other' },
         })
       ).statusCode,
@@ -57,7 +57,7 @@ test('owner writes cannot target or mutate private collections outside the read 
     );
     assert.equal(transitions, 0);
     assert.equal(
-      (await app.inject({ method: 'POST', url: '/api/knowledge/reject', payload: { markerId: 'mine' } })).statusCode,
+      (await app.inject({ method: 'POST', url: '/api/plugins/official.memory/knowledge/reject', payload: { markerId: 'mine' } })).statusCode,
       200,
     );
     assert.equal(transitions, 1);
@@ -93,12 +93,12 @@ test('configured library writers require the owner session before touching store
   await app.ready();
   try {
     for (const url of [
-      '/api/knowledge/approve',
-      '/api/knowledge/reject',
-      '/api/knowledge/undo',
-      '/api/library/register',
-      '/api/library/bind-dry-run',
-      '/api/library/domain:x/rebuild',
+      '/api/plugins/official.memory/knowledge/approve',
+      '/api/plugins/official.memory/knowledge/reject',
+      '/api/plugins/official.memory/knowledge/undo',
+      '/api/plugins/official.memory/library/register',
+      '/api/plugins/official.memory/library/bind-dry-run',
+      '/api/plugins/official.memory/library/domain:x/rebuild',
     ]) {
       const payload = { markerId: 'm1', root: '/do-not-scan', id: 'domain:x' };
       assert.equal((await app.inject({ method: 'POST', url, payload })).statusCode, 401, url);
@@ -125,7 +125,7 @@ test('configured library writers require the owner session before touching store
       (
         await app.inject({
           method: 'POST',
-          url: '/api/library/register',
+          url: '/api/plugins/official.memory/library/register',
           payload: {},
           headers: {
             'x-test-session': 'owner',
@@ -137,7 +137,7 @@ test('configured library writers require the owner session before touching store
     );
     const rejected = await app.inject({
       method: 'POST',
-      url: '/api/knowledge/reject',
+      url: '/api/plugins/official.memory/knowledge/reject',
       payload: { markerId: 'm1' },
       headers: { 'x-test-session': 'owner' },
     });
@@ -186,7 +186,7 @@ test('candidate confirmation forwards the plugin public projection without addin
       'owner',
     ),
   });
-  const response = await app.inject('/api/memory/library-feed');
+  const response = await app.inject('/api/plugins/official.memory/library-feed');
   assert.equal(response.statusCode, 200, response.body);
   const result = response.json();
   assert.equal(result.pending.length, 1);

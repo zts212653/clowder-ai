@@ -43,11 +43,11 @@ const HEALTHY_BASELINE_FIELD_TYPES = {
 
 const PHASE_K_ADDITIONS = ['functionalStatus', 'configWarnings'];
 
-describe('GET /api/evidence/status — backward-compat snapshot (AC-K6 / KD-14)', () => {
+describe('GET /api/plugins/official.memory/evidence/status — backward-compat snapshot (AC-K6 / KD-14)', () => {
   let evidenceRoutes;
 
   before(async () => {
-    ({ evidenceRoutes } = await import('../../dist/routes/evidence.js'));
+    ({ evidenceRoutes } = await import('../../../../../integrations/test/api/routes/evidence.mjs'));
   });
 
   it('healthy=true path: pre-Phase-K fields preserved + Phase K fields added (not replacing)', async () => {
@@ -69,7 +69,7 @@ describe('GET /api/evidence/status — backward-compat snapshot (AC-K6 / KD-14)'
       }),
     });
     await app.ready();
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
+    const res = await app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/status' });
     assert.equal(res.statusCode, 200);
     const body = res.json();
 
@@ -100,7 +100,7 @@ describe('GET /api/evidence/status — backward-compat snapshot (AC-K6 / KD-14)'
     const app = Fastify();
     await app.register(evidenceRoutes);
     await app.ready();
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
+    const res = await app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/status' });
     assert.equal(res.statusCode, 200);
     const body = res.json();
 
@@ -123,7 +123,7 @@ describe('GET /api/evidence/status — backward-compat snapshot (AC-K6 / KD-14)'
       },
     });
     await app.ready();
-    const res = await app.inject({ method: 'GET', url: '/api/evidence/status' });
+    const res = await app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/status' });
     assert.equal(res.statusCode, 200);
     const body = res.json();
 

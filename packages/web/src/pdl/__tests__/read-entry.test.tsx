@@ -3,7 +3,6 @@ import { useEffect } from 'react';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useApprovalStatus } from '@/components/rich/use-approval-status';
-import { approvalRow, okRead, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
@@ -12,19 +11,16 @@ import { apiFetch } from '@/utils/api-client';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
 import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
-import { MemoryMessageOwnerBinding } from '../memory-message-proposals';
 import { request } from '../owner-api';
 import { ProposalRecordBinding } from '../PdlAppHost';
 import {
   type ProposalBinding,
   type ProposalTarget,
-  proposalTarget,
   proposalView,
   readProposal,
   recheckProposal,
 } from '../proposal-models';
 import { useMessageSourceBindings } from '../useMessageSourceBindings';
-import { useRecallBindings } from '../useRecallBindings';
 import { useSidebarBindings } from '../useSidebarBindings';
 import { fixtureData } from './chat-fixture';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
@@ -85,100 +81,6 @@ it('keeps the shared native body intact and projects the proposal binding from t
   expect(proposalView(binding, false, false, {})?.title).toBe('Updated task');
   expect(status.result.current.record).toBe(binding.record);
   expect(apiFetch).toHaveBeenCalledTimes(1);
-});
-
-it('pulls recall once on entry and uses message increments without re-reading when history or a final reply arrives', async () => {
-  vi.mocked(apiFetch).mockImplementation(async () =>
-    Response.json({
-      days: 0,
-      from: 0,
-      to: 20,
-      readStatus: 'ready',
-      records: [
-        {
-          threadId: 'pdl-test',
-          threadTitle: 'A conversation',
-          event: { id: 'history', query: 'Stored search', timestamp: 1 },
-        },
-      ],
-      replies: [],
-      nextCursor: null,
-    }),
-  );
-  let data = { ...fixtureData(), messages: [] as ReturnType<typeof fixtureData>['messages'] },
-    needed: number | false = false;
-  const ui = { recallFor: null, recallExpected: 0 };
-  const hook = renderHook(() => useRecallBindings(data, ui, needed));
-  expect(apiFetch).not.toHaveBeenCalled();
-  needed = 1;
-  await act(hook.rerender);
-  await waitFor(() => expect(hook.result.current.data.load).toBe(''));
-  expect(apiFetch).toHaveBeenCalledTimes(1);
-  expect(apiFetch).toHaveBeenLastCalledWith(
-    '/api/memory/recall?days=0&threadId=pdl-test&limit=100',
-    expect.anything(),
-    undefined,
-  );
-  data = { ...data, messages: fixtureData().messages };
-  await act(hook.rerender);
-  expect(apiFetch).toHaveBeenCalledTimes(1);
-  const streaming = {
-    ...data.messages[1],
-    id: 'streaming',
-    isStreaming: true,
-    toolEvents: [
-      {
-        id: 'live-search',
-        type: 'tool_use' as const,
-        label: 'search_evidence',
-        detail: '{"query":"Live search"}',
-        toolUseId: 'tool',
-        timestamp: 10,
-      },
-    ],
-  };
-  data = { ...data, messages: [...data.messages, streaming] };
-  await act(hook.rerender);
-  expect(hook.result.current.data.events).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ id: 'history', query: 'Stored search' }),
-      expect.objectContaining({ id: 'live-search', query: 'Live search', messageId: 'streaming' }),
-    ]),
-  );
-  data = {
-    ...data,
-    messages: [
-      ...data.messages.slice(0, -1),
-      {
-        ...streaming,
-        isStreaming: false,
-        toolEvents: [
-          ...streaming.toolEvents,
-          {
-            id: 'live-result',
-            type: 'tool_result',
-            label: 'search_evidence',
-            toolUseId: 'tool',
-            timestamp: 11,
-            detail: 'Evidence search results:\nFound 2 result(s) for "Live search":',
-          },
-        ],
-      },
-    ],
-  };
-  await act(hook.rerender);
-  expect(hook.result.current.data.events.find((event) => event.id === 'live-search')).toMatchObject({ resultCount: 2 });
-  expect(apiFetch).toHaveBeenCalledTimes(1);
-  needed = false;
-  await act(hook.rerender);
-  needed = 1;
-  await act(hook.rerender);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
-  await act(() => hook.result.current.action('refresh', { k: 'recall' }));
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
-  needed = 2;
-  await act(hook.rerender);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(4));
 });
 
 function readReceiptHarness() {
@@ -417,71 +319,4 @@ it('reconciles a durable read receipt after a newer request or a thread switch',
   observeApiSessionOwner('another owner');
   await act(() => wrongOwner.resolve(committed()));
   expect(invalidate).toHaveBeenCalledOnce();
-});
-
-it.each([
-  ['F221', 'initial'],
-  ['F231', 'initial'],
-  ['F221', 'superseded'],
-  ['F231', 'superseded'],
-] as const)('enables the actual %s original-card binding after a %s read', async (feature, mode) => {
-  const block = {
-    kind: 'card' as const,
-    v: 1 as const,
-    id: `${feature === 'F221' ? 'taste-proposal' : 'profile-update'}-flat`,
-    title: 'Original proposal',
-    meta: { approval: { producerId: feature, canonicalProposalId: 'flat' } },
-  };
-  const item = storeItem({
-    proposalId: 'flat',
-    sourceFeatureId: feature,
-    ownerUserId: 'owner',
-    expiresAt: Date.now() - 1,
-    detail: { decisionDigest: 'original-digest' },
-    navigation: {
-      state: 'anchored',
-      originRef: { kind: 'message', threadId: 'thread', messageId: 'origin' },
-      approvalCardRef: { threadId: 'thread', messageId: 'message' },
-    },
-  });
-  const row = {
-    ...approvalRow(item),
-    originalApprovalCard: { cardRef: { threadId: 'thread', messageId: 'message', blockId: block.id }, block },
-  };
-  vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/session') return Response.json({ userId: 'owner' });
-    if (String(path).includes('/approval-hub/pending')) return Response.json({ items: [item], count: 1 });
-    if (String(path).includes('/concierge/work/decisions')) {
-      const state = okRead([row], { identity: { ownerUserId: 'owner' } });
-      return Response.json(state.kind === 'ok' ? state.read : null);
-    }
-    if (mode === 'superseded') throw new DOMException('Stale approval read', 'AbortError');
-    return Response.json({ proposalId: 'flat', status: 'pending' });
-  });
-  let binding: { current: boolean } | undefined;
-  const changed = (value: { current: boolean }) => {
-    binding = value;
-  };
-  renderHook(
-    () => null,
-    () =>
-      feature === 'F221' ? (
-        <MemoryMessageOwnerBinding
-          target={{ feature, id: 'flat', threadId: 'thread', mid: 'message', block }}
-          generation={1}
-          changed={changed}
-        />
-      ) : (
-        <ProposalRecordBinding target={proposalTarget(block, 'thread', 'message')!} generation={1} changed={changed} />
-      ),
-  );
-  if (mode === 'superseded') {
-    const key = { owner: 'owner', producer: feature, proposalId: 'flat' };
-    await waitFor(() => expect(approvalResultRead.snapshot(key, 'message-native').failed).toBe(true));
-    await act(() => approvalResultRead.seed(key, 'native', { proposalId: 'flat', status: 'pending' }));
-  }
-  await waitFor(() => expect(binding?.current).toBe(true));
-  expect(
-    approvalResultRead.snapshot({ owner: 'owner', producer: feature, proposalId: 'flat' }, 'native').value,
-  ).toEqual({ proposalId: 'flat', status: 'pending' });
 });

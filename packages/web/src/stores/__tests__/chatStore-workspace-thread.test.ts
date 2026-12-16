@@ -292,10 +292,10 @@ describe('presentation lock (AC-PL1~PL5)', () => {
     expect(result2).toBe(false);
     expect(actions.setWorkspaceOpenFile).not.toHaveBeenCalled();
 
-    // Knowledge-feed still works when locked
-    const result3 = handleNavigateEvent({ path: '', action: 'knowledge-feed' }, 'wt-main', actions, null, true);
-    expect(result3).toBe(true);
-    expect(actions.setWorkspaceMode).toHaveBeenCalledWith('recall');
+    // Stale clients cannot bypass the presentation lock.
+    const result3 = handleNavigateEvent({ path: '', action: 'knowledge-feed' as never }, 'wt-main', actions, null, true);
+    expect(result3).toBe(false);
+    expect(actions.setWorkspaceMode).not.toHaveBeenCalledWith('recall');
   });
 
   it('lock survives multiple thread switches', () => {
@@ -541,10 +541,10 @@ describe('presentation lock (AC-PL1~PL5)', () => {
     useChatStore.getState().setCurrentThread('thread-a');
     expect(useChatStore.getState().workspaceMode).toBe('dev');
 
-    // Set mode to recall, then switch — mode persists through lock
-    useChatStore.getState().setWorkspaceMode('recall' as const);
+    // Set mode to trajectory, then switch — mode persists through lock
+    useChatStore.getState().setWorkspaceMode('trajectory' as const);
     useChatStore.getState().setCurrentThread('thread-b');
-    expect(useChatStore.getState().workspaceMode).toBe('recall');
+    expect(useChatStore.getState().workspaceMode).toBe('trajectory');
   });
 
   // ── F063 Scroll Viewport Persist ──

@@ -7,13 +7,14 @@ export function retiredWorkspaceDestination(surface: WorkspaceSurfaceDescriptor)
 }
 
 /**
- * Destinations whose pages were deleted (Landy, 2026-12-06): Needs Me, Eval and Community.
+ * Old destinations are invalid even if the user has installed a replacement plugin.
  * Persisted tabs pointing at them are dropped quietly on restore.
  */
 const DELETED_WORKSPACE_DESTINATION_REFS: ReadonlySet<string> = new Set([
   'mode:needs-me',
   'mode:eval',
   'mode:community',
+  'mode:recall',
 ]);
 
 export function isDeletedWorkspaceDestination(surface: WorkspaceSurfaceDescriptor): boolean {

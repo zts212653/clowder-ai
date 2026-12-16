@@ -24,7 +24,7 @@ describe('proactive-memory tools left on the cat surface', () => {
     assert.equal(withdraw, undefined);
     assert.equal(forget, undefined);
 
-    const { createDeferredPersonMemoryTool } = await import('../dist/tools/proactive-memory-opportunity-tool.js');
+    const { createDeferredPersonMemoryTool } = await import('../../../../integrations/test/mcp-server/tools/proactive-memory-opportunity-tool.mjs');
     const calls = [];
     const toolset = createDeferredPersonMemoryTool(async (path, body) => {
       calls.push({ path, body });

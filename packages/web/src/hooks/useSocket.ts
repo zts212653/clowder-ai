@@ -28,7 +28,6 @@ import { useToastStore } from '@/stores/toastStore';
 import { API_URL, refreshApiSession } from '@/utils/api-client';
 import { scheduleSidebarBackgroundInvalidation } from '@/utils/sidebar-thread-snapshot';
 import { getUserId } from '@/utils/userId';
-import { MEMORY_CHANGED } from './memory-changed';
 import { writeStoredSnapshot } from './named-message-writer';
 import {
   deliverPreviewAutoOpenEvent,
@@ -651,9 +650,6 @@ export function useSocket(
     });
     socket.on('plugin_operation_changed', (data: { pluginId: string }) => {
       window.dispatchEvent(new CustomEvent('cat-cafe:plugin-operation-changed', { detail: data }));
-    });
-    socket.on('memory_matter_changed', () => {
-      window.dispatchEvent(new Event(MEMORY_CHANGED));
     });
     socket.on('runtime_interaction_updated', (interaction: { interactionId: string; status: string }) => {
       if (typeof window !== 'undefined') {

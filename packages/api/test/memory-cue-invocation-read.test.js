@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { memoryCueInvocationReadRoutes } from '../dist/routes/memory-cue-invocation-read.js';
+import { memoryCueInvocationReadRoutes } from '../../../../integrations/test/api/routes/memory-cue-invocation-read.mjs';
 
 const owner = 'owner-1';
 const other = 'owner-2';

@@ -10,142 +10,6 @@ function fileInfoVM(file) {
     pageUnit: file.pageUnit,
   };
 }
-function recallSourceArgs(item) {
-  const href = item.sourceHref;
-  if (item.sourceUnavailableReason || !href || !href.startsWith('/') || href.startsWith('//')) return null;
-  const url = new URL(href, 'https://pdl.invalid');
-  const thread = /^\/thread\/([^/]+)$/.exec(url.pathname);
-  if (thread) {
-    const id = decodeURIComponent(thread[1]),
-      mid = url.searchParams.get('message');
-    return mid ? { act: 'msgJump', thread: id, mid } : { act: 'threadOpen', id };
-  }
-  const family = url.searchParams.get('family'),
-    id = url.searchParams.get('memoryId'),
-    revision = url.searchParams.get('revision');
-  if (url.pathname === '/memory' && family === 'profile' && id && revision) return { family, id, revision };
-  if (
-    url.pathname === '/memory/search' &&
-    item.anchor &&
-    url.searchParams.get('q') === item.anchor &&
-    item.documentSource
-  )
-    return { family: 'document', id: url.searchParams.get('q') };
-  return null;
-}
-function recallItems(events, threadId) {
-  return events.flatMap(function (event) {
-    const mid = event.reply ? event.reply.id : event.messageId,
-      reply = mid ? { mid: mid, thread: threadId } : null;
-    return (event.results && event.results.length ? event.results : [null]).map(function (result, i) {
-      const source = result ? recallSourceArgs(result) : null,
-        document = source && source.family === 'document';
-      return {
-        key: result ? event.id + ':' + i : event.id,
-        title: result ? result.title : event.query,
-        sub: result && !result.sourceUnavailableReason ? result.snippet : '',
-        source: event.source,
-        tool: event.toolName,
-        date: event.timestamp,
-        act: document ? 'recallSource' : source ? source.act || 'memOpen' : '',
-        args: document ? { anchor: source.id } : source,
-        ctx: { source: source, reply: reply },
-      };
-    });
-  });
-}
-function recallResultVM(event) {
-  const status = event.cueStatus
-    ? event.cueStatus === 'drilled' && event.source === 'pull'
-      ? 'read'
-      : event.cueStatus
-    : ['error', 'timeout', 'cancelled', 'parser_miss'].indexOf(event.resultStatus) >= 0
-      ? event.resultStatus
-      : event.resultCount === 0 || event.resultStatus === 'no_results'
-        ? 'no_results'
-        : event.resultCount == null
-          ? 'unrecorded'
-          : 'hits';
-  return {
-    resultStatus: status,
-    resultCount: event.resultCount,
-    readCount:
-      event.consumedCount == null
-        ? (event.results || []).filter(function (r) {
-            return r.consumed === true;
-          }).length
-        : event.consumedCount,
-    emptyReason: event.resultStatus || (event.resultCount === 0 ? 'no_results' : 'unrecorded'),
-    empty: !(event.results && event.results.length),
-  };
-}
-function recallGroups(events, data) {
-  const groups = new Map();
-  events
-    .slice()
-    .sort(function (a, b) {
-      return b.timestamp - a.timestamp;
-    })
-    .forEach(function (event) {
-      const mid = event.reply ? event.reply.id : event.messageId,
-        key = mid || 'unlocated',
-        cat = data.cats.find(function (c) {
-          return c.id === event.catId;
-        });
-      let group = groups.get(key);
-      if (!group) {
-        group = {
-          key: key,
-          reply: !!mid,
-          who: {
-            id: event.catId,
-            name: cat ? cat.nickname || cat.displayName : event.catId,
-            handle: cat ? cat.mentionPatterns[0] : '',
-          },
-          count: 0,
-          at: event.reply ? event.reply.timestamp : event.replyTimestamp || event.timestamp,
-          eventAt: event.timestamp,
-          items: [],
-        };
-        groups.set(key, group);
-      }
-      const results = recallItems([event], data.threadId);
-      group.items.push(
-        Object.assign(recallResultVM(event), {
-          key: event.id,
-          title: event.query,
-          matter: recallMatterVM(event.matterRead),
-          source: event.source,
-          tool: event.toolName,
-          graph: event.toolName === 'cat_cafe_graph_resolve',
-          push: event.source === 'push',
-          date: event.timestamp,
-          results: event.results && event.results.length ? results : [],
-          canLocate: !!mid,
-          mid: mid,
-          thread: data.threadId,
-          ctx: results[0].ctx,
-        }),
-      );
-      if (mid) group.count = group.items.length;
-    });
-  return Array.from(groups.values()).sort(function (a, b) {
-    return b.at - a.at;
-  });
-}
-// A matter a member read on purpose: how many summaries and excerpts it read; a page changed or gone since says so.
-function recallMatterVM(r) {
-  if (!r) return null;
-  if (r.status !== 'current')
-    return { kind: r.status === 'changed' ? 'changed' : 'gone', id: r.status === 'changed' ? r.matterId : '' };
-  return {
-    kind: r.summaryCount ? (r.messageCount ? 'both' : 'summaries') : 'messages',
-    title: r.title,
-    summaries: r.summaryCount || 0,
-    excerpts: r.messageCount,
-    id: r.matterId,
-  };
-}
 function fileTree(nodes, out = {}, parent = '') {
   out[parent] = nodes.map((node) => ({
     name: node.name,
@@ -506,9 +370,6 @@ function workbenchModels() {
     get exec() {
       return executionModel(ui.execQ);
     },
-    get cafeWsRecall() {
-      return recallModel();
-    },
   };
 }
 
@@ -839,29 +700,6 @@ function executionModel(query) {
     };
   }
   return browse();
-}
-function recallModel() {
-  const read = projectData('workbench').recall,
-    data = projectChatData(),
-    ui = S.ws,
-    page = read.threadId === data.threadId ? read.page : null,
-    events = read.events;
-  const groups = recallGroups(events, data);
-  const selected = ui.recallFor;
-  return {
-    raw: Object.assign({}, page, { events: events, next: page?.nextCursor ?? null }),
-    threadId: data.threadId,
-    sourceFilter: ui.recallSource,
-    load: read.threadId !== data.threadId ? 'loading' : read.load,
-    partial: page?.readStatus === 'partial',
-    replyCount: selected
-      ? Number(groups.some((group) => group.key === selected))
-      : groups.filter((group) => group.key !== 'unlocated').length,
-    filtered: !!selected,
-    filterFor: selected,
-    groups,
-    events: { next: page?.nextCursor ?? null },
-  };
 }
 function terminalModels() {
   const source = projectData('terminal'),

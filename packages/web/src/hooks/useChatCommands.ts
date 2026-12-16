@@ -1,13 +1,11 @@
 'use client';
 
-import { deploymentDefaults } from '@cat-cafe/shared';
+import { CORE_COMMANDS, deploymentDefaults } from '@cat-cafe/shared';
 import { useRouter } from 'next/navigation';
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsReadingEntry } from '@/components/shell/useSettingsSourceReturn';
-import { useCatData } from '@/hooks/useCatData';
 import { type ChatMessage as ChatMessageData, useChatStore } from '@/stores/chatStore';
-import type { EvidenceSourceType } from '@/types/evidence';
 import { apiFetch } from '@/utils/api-client';
 import { getUserId } from '@/utils/userId';
 
@@ -89,13 +87,6 @@ function formatConfigForDisplay(config: ConfigSnapshot): string {
     lines.push('');
   }
 
-  if (config.memory) {
-    lines.push('显式记忆 (F3-lite)');
-    lines.push(`  启用: ${config.memory.enabled ? '是' : '否'}`);
-    lines.push(`  每对话最大条数: ${config.memory.maxKeysPerThread}`);
-    lines.push('');
-  }
-
   if (config.governance) {
     lines.push('治理 (4-D-lite)');
     lines.push(`  降级策略: ${config.governance.degradationEnabled ? '启用' : '禁用'}`);
@@ -120,30 +111,6 @@ export function useChatCommands() {
   const router = useRouter();
   const captureSettingsOrigin = useSettingsReadingEntry();
   const { addMessageToThread } = useChatStore(useShallow((s) => ({ addMessageToThread: s.addMessageToThread })));
-  const { cats } = useCatData();
-
-  // Build dynamic mention pattern → catId resolver from cat data
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const _mentionResolver = useMemo(() => {
-    const patternToCatId = new Map<string, string>();
-    for (const cat of cats) {
-      for (const pattern of cat.mentionPatterns) {
-        // Strip leading @ for matching
-        const text = pattern.startsWith('@') ? pattern.slice(1) : pattern;
-        patternToCatId.set(text.toLowerCase(), cat.id);
-      }
-      // Also match by catId directly
-      patternToCatId.set(cat.id.toLowerCase(), cat.id);
-    }
-    // Build regex from all patterns
-    const allPatterns = [...patternToCatId.keys()].sort((a, b) => b.length - a.length); // longest first
-    const regex =
-      allPatterns.length > 0
-        ? new RegExp(`@(${allPatterns.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
-        : /@(opus|codex|gemini)/gi; // fallback
-    return { regex, resolve: (name: string) => patternToCatId.get(name.toLowerCase()) };
-  }, [cats]);
-
   const processCommand = useCallback(
     async (input: string, overrideThreadId?: string): Promise<boolean> => {
       const trimmed = input.trim();
@@ -237,322 +204,6 @@ export function useChatCommands() {
           content: `未知 /config 子命令: ${configArgs}\n用法: /config 或 /config set <key> <value>`,
           timestamp: Date.now(),
         });
-        return true;
-      }
-
-      // /remember <key> <value> — store memory
-      if (trimmed.startsWith('/remember ')) {
-        const rest = trimmed.slice('/remember '.length).trim();
-        const spaceIdx = rest.indexOf(' ');
-        if (spaceIdx <= 0) {
-          addSystemError('用法: /remember <key> <value>');
-          return true;
-        }
-        const key = rest.slice(0, spaceIdx);
-        const value = rest.slice(spaceIdx + 1);
-
-        addMessageForThread({
-          id: `user-${Date.now()}`,
-          type: 'user',
-          content: trimmed,
-          timestamp: Date.now(),
-        });
-
-        try {
-          const threadId = getThreadId();
-          const res = await apiFetch(`/api/memory`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ threadId, key, value, updatedBy: 'user' }),
-          });
-          if (!res.ok) throw new Error(`Server error: ${res.status}`);
-          addMessageForThread({
-            id: `mem-${Date.now()}`,
-            type: 'system',
-            variant: 'info',
-            content: `[记忆] 已记住: ${key}`,
-            timestamp: Date.now(),
-          });
-        } catch (err) {
-          addSystemError(`记忆保存失败: ${err instanceof Error ? err.message : 'Unknown'}`);
-        }
-        return true;
-      }
-
-      // /recall [key] — read memory
-      if (isCommandInvocation(trimmed, '/recall')) {
-        const rest = trimmed.slice('/recall'.length).trim();
-
-        addMessageForThread({
-          id: `user-${Date.now()}`,
-          type: 'user',
-          content: trimmed,
-          timestamp: Date.now(),
-        });
-
-        try {
-          const threadId = getThreadId();
-          const path = rest
-            ? `/api/memory?threadId=${encodeURIComponent(threadId)}&key=${encodeURIComponent(rest)}`
-            : `/api/memory?threadId=${encodeURIComponent(threadId)}`;
-
-          const res = await apiFetch(path);
-
-          if (rest) {
-            // Single key lookup
-            if (res.status === 404) {
-              addMessageForThread({
-                id: `mem-${Date.now()}`,
-                type: 'system',
-                variant: 'info',
-                content: `[检索] 未找到: ${rest}`,
-                timestamp: Date.now(),
-              });
-            } else if (!res.ok) {
-              throw new Error(`Server error: ${res.status}`);
-            } else {
-              const entry = await res.json();
-              addMessageForThread({
-                id: `mem-${Date.now()}`,
-                type: 'system',
-                variant: 'info',
-                content: `[检索] ${entry.key}: ${entry.value}`,
-                timestamp: Date.now(),
-              });
-            }
-          } else {
-            // List all
-            if (!res.ok) throw new Error(`Server error: ${res.status}`);
-            const data = await res.json();
-            const entries = data.entries as Array<{ key: string; value: string }>;
-            if (entries.length === 0) {
-              addMessageForThread({
-                id: `mem-${Date.now()}`,
-                type: 'system',
-                variant: 'info',
-                content: '[检索] 此对话暂无记忆',
-                timestamp: Date.now(),
-              });
-            } else {
-              const lines = entries.map((e) => `  ${e.key}: ${e.value}`).join('\n');
-              addMessageForThread({
-                id: `mem-${Date.now()}`,
-                type: 'system',
-                variant: 'info',
-                content: `[检索] 对话记忆 (${entries.length} 条)\n${lines}`,
-                timestamp: Date.now(),
-              });
-            }
-          }
-        } catch (err) {
-          addSystemError(`读取记忆失败: ${err instanceof Error ? err.message : 'Unknown'}`);
-        }
-        return true;
-      }
-
-      // /evidence <query> — search project knowledge
-      if (isCommandInvocation(trimmed, '/evidence')) {
-        const query = trimmed.slice('/evidence'.length).trim();
-
-        addMessageForThread({
-          id: `user-${Date.now()}`,
-          type: 'user',
-          content: trimmed,
-          timestamp: Date.now(),
-        });
-
-        if (!query) {
-          addMessageForThread({
-            id: `err-${Date.now()}`,
-            type: 'system',
-            variant: 'info',
-            content: '用法: /evidence <搜索关键词>\n例: /evidence hindsight bank 设计',
-            timestamp: Date.now(),
-          });
-          return true;
-        }
-
-        try {
-          const res = await apiFetch(`/api/evidence/search?q=${encodeURIComponent(query)}`);
-          if (!res.ok) throw new Error(`Server error: ${res.status}`);
-          const data = (await res.json()) as {
-            results: Array<{
-              title: string;
-              anchor: string;
-              snippet: string;
-              matchRank: 'high' | 'mid' | 'low';
-              rank?: number;
-              relevance?: { state: string };
-              retrievalScore?: number;
-              sourceType: EvidenceSourceType;
-              authority?: string;
-              updatedAt?: string;
-            }>;
-            degraded: boolean;
-            degradeReason?: string;
-          };
-
-          addMessageForThread({
-            id: `evidence-${Date.now()}`,
-            type: 'system',
-            variant: 'evidence',
-            content: `Evidence: ${query}`,
-            evidence: data,
-            timestamp: Date.now(),
-          });
-        } catch (err) {
-          addSystemError(`证据检索失败: ${err instanceof Error ? err.message : 'Unknown'}`);
-        }
-        return true;
-      }
-
-      // /approve <entryId> — approve a pending_review memory entry
-      if (isCommandInvocation(trimmed, '/approve')) {
-        const entryId = trimmed.slice('/approve'.length).trim();
-
-        addMessageForThread({
-          id: `user-${Date.now()}`,
-          type: 'user',
-          content: trimmed,
-          timestamp: Date.now(),
-        });
-
-        if (!entryId) {
-          addMessageForThread({
-            id: `err-${Date.now()}`,
-            type: 'system',
-            variant: 'info',
-            content: '用法: /approve <entryId>',
-            timestamp: Date.now(),
-          });
-          return true;
-        }
-
-        try {
-          const res = await apiFetch(`/api/memory/publish`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ entryId, action: 'approve', actor: 'user' }),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            addSystemError(`审批失败: ${data.error ?? res.status}`);
-          } else {
-            addMessageForThread({
-              id: `publish-${Date.now()}`,
-              type: 'system',
-              variant: 'info',
-              content: `[已审批] ${entryId}: ${data.previousStatus} → ${data.currentStatus}`,
-              timestamp: Date.now(),
-            });
-          }
-        } catch (err) {
-          addSystemError(`审批请求失败: ${err instanceof Error ? err.message : 'Unknown'}`);
-        }
-        return true;
-      }
-
-      // /archive <entryId> — archive a published memory entry
-      if (isCommandInvocation(trimmed, '/archive')) {
-        const entryId = trimmed.slice('/archive'.length).trim();
-
-        addMessageForThread({
-          id: `user-${Date.now()}`,
-          type: 'user',
-          content: trimmed,
-          timestamp: Date.now(),
-        });
-
-        if (!entryId) {
-          addMessageForThread({
-            id: `err-${Date.now()}`,
-            type: 'system',
-            variant: 'info',
-            content: '用法: /archive <entryId>',
-            timestamp: Date.now(),
-          });
-          return true;
-        }
-
-        try {
-          const res = await apiFetch(`/api/memory/publish`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ entryId, action: 'archive', actor: 'user' }),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            addSystemError(`归档失败: ${data.error ?? res.status}`);
-          } else {
-            addMessageForThread({
-              id: `publish-${Date.now()}`,
-              type: 'system',
-              variant: 'info',
-              content: `[已归档] ${entryId}: ${data.previousStatus} → ${data.currentStatus}`,
-              timestamp: Date.now(),
-            });
-          }
-        } catch (err) {
-          addSystemError(`归档请求失败: ${err instanceof Error ? err.message : 'Unknown'}`);
-        }
-        return true;
-      }
-
-      // /reflect <query> — LLM reflection on project knowledge
-      if (isCommandInvocation(trimmed, '/reflect')) {
-        const query = trimmed.slice('/reflect'.length).trim();
-
-        addMessageForThread({
-          id: `user-${Date.now()}`,
-          type: 'user',
-          content: trimmed,
-          timestamp: Date.now(),
-        });
-
-        if (!query) {
-          addMessageForThread({
-            id: `err-${Date.now()}`,
-            type: 'system',
-            variant: 'info',
-            content: '用法: /reflect <问题>\n例: /reflect 为什么我们选择 per-cat budgets？',
-            timestamp: Date.now(),
-          });
-          return true;
-        }
-
-        try {
-          const res = await apiFetch(`/api/reflect`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query }),
-          });
-          if (!res.ok) throw new Error(`Server error: ${res.status}`);
-          const data = (await res.json()) as {
-            reflection: string;
-            degraded: boolean;
-            degradeReason?: string;
-          };
-
-          if (data.degraded) {
-            addMessageForThread({
-              id: `reflect-${Date.now()}`,
-              type: 'system',
-              variant: 'info',
-              content: `[警告] Hindsight 不可用 (${data.degradeReason ?? '未知'})，无法生成反思`,
-              timestamp: Date.now(),
-            });
-          } else {
-            addMessageForThread({
-              id: `reflect-${Date.now()}`,
-              type: 'system',
-              variant: 'info',
-              content: `[反思] 结果\n━━━━━━━━━\n${data.reflection}`,
-              timestamp: Date.now(),
-            });
-          }
-        } catch (err) {
-          addSystemError(`反思请求失败: ${err instanceof Error ? err.message : 'Unknown'}`);
-        }
         return true;
       }
 
@@ -957,6 +608,17 @@ export function useChatCommands() {
         return true;
       }
 
+      const name = trimmed.split(/\s/, 1)[0];
+      if (name.startsWith('/') && !CORE_COMMANDS.some((c) => c.name === name) && typeof window !== 'undefined') {
+        try {
+          return (await window.clowderChat?.emit?.('plugins:commands', {
+            name, args: trimmed.slice(name.length).trim(), threadId,
+          })) === true;
+        } catch (error) {
+          addSystemError(error instanceof Error ? error.message : '插件命令未完成');
+          return true;
+        }
+      }
       return false;
     },
     [addMessageToThread, router, captureSettingsOrigin],

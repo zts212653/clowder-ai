@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { createMemoryCueTools } from '../../mcp-server/dist/tools/memory-cue-tools.js';
+import { createMemoryCueTools } from '../../../../integrations/test/mcp-server/tools/memory-cue-tools.mjs';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCuePluginCallbacks } from '../dist/routes/memory/cue-callback-routes.js';
+import { registerCuePluginCallbacks } from '../../../../integrations/test/api/routes/memory/cue-callback-routes.mjs';
 
 test('MCP preparation, original-source drill and outcome use the exact admitted route scope', async (t) => {
   const app = Fastify();

@@ -29,7 +29,7 @@ afterEach(() => {
   }
 });
 test('matter tools carry source selections and exact retries through the shared callback routes', async () => {
-  const { handleListMemoryMatters, handleReadMemoryMatter } = await import('../dist/tools/matter-memory-tools.js');
+  const { handleListMemoryMatters, handleReadMemoryMatter } = await import('../../../../integrations/test/mcp-server/tools/matter-memory-tools.mjs');
   await handleListMemoryMatters({ query: '设置入口', cursor: 'next-page', limit: 2 });
   await handleReadMemoryMatter({ matterId: 'matter/one', cursor: 'entry-page', limit: 3, history: true });
   const change = {
@@ -39,7 +39,7 @@ test('matter tools carry source selections and exact retries through the shared 
     description: '',
     sources: [{ threadId: 'a', messageId: 'm', segment: 'body', start: 0, end: 4, quote: 'text' }],
   };
-  const { handleRemember, rememberTools } = await import('../dist/tools/remember-tool.js');
+  const { handleRemember, rememberTools } = await import('../../../../integrations/test/mcp-server/tools/remember-tool.mjs');
   await handleRemember({ items: [{ itemId: 'matter', target: 'matter', payload: change }] });
   assert.equal(new URL(requests[0].url).searchParams.get('query'), '设置入口');
   assert.equal(new URL(requests[0].url).searchParams.get('cursor'), 'next-page');
@@ -57,7 +57,7 @@ test('matter tools carry source selections and exact retries through the shared 
 });
 
 test('canonical matter description separates summaries, optional quotations and current-page reads', async () => {
-  const { rememberTools } = await import('../dist/tools/remember-tool.js');
+  const { rememberTools } = await import('../../../../integrations/test/mcp-server/tools/remember-tool.mjs');
   const description = z
     .object(rememberTools[0].inputSchema)
     .shape.items.element.options.find((item) => item.shape.target.value === 'matter').shape.payload.description;

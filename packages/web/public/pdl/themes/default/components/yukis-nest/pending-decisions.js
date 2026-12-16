@@ -650,7 +650,7 @@ function copyMessageProjection(item, changes) {
         if (isFinished) {
           if (it.meta && it.meta.kind === 'typing') {
             touched = true;
-            const hasStats = !!(it.exec || it.meta.toolCount || it.meta.recall);
+            const hasStats = !!(it.exec || it.meta.toolCount);
             return copyMessageProjection(it, {
               kind: it.kind === 'typing' ? 'cat' : it.kind,
               meta: hasStats ? Object.assign({}, it.meta, { kind: 'cat' }) : null,
@@ -668,7 +668,6 @@ function copyMessageProjection(item, changes) {
               open: false,
               kind: 'typing',
               activity: it.tip ? liveAct + ' · ' + tr('提示：', 'Tip: ') + it.tip : liveAct,
-              recall: 0,
             },
           });
         }
@@ -1189,21 +1188,20 @@ const ynTools = (function () {
   }
   if (imported) store.set('yukis-nest.tools.v1', visible);
   function entryId(key) {
-    if (key === 'mem') return 'memory';
     if (key === 'team') return 'members';
     return rtEntryOf('panel', key);
   }
   function shown(id) {
     const n = id && pdlNode(id);
     if (!n) return true;
-    if (n.essential || id === 'memory' || id === 'members') return true;
+    if (n.essential || id === 'members') return true;
     if (typeof visible[id] === 'boolean') return visible[id];
     if (Object.prototype.hasOwnProperty.call(n, 'hidden')) return !pdlNodeHidden(id);
     return ['ws.voice', 'ws.schedule', 'ws.signals', 'ws.clips'].indexOf(id) < 0;
   }
   function toggle(d) {
     const n = pdlNodeFind(d.k);
-    if (!n || n.essential || d.k === 'memory' || d.k === 'members') return;
+    if (!n || n.essential || d.k === 'members') return;
     const on = !shown(d.k), key = rtPageKey('panel', d.k), tab = rtTab('panel', key);
     const save = function () {
       if (!on && tab) rtClose('panel', key);
@@ -1241,49 +1239,12 @@ const ynTools = (function () {
     try { return await use(d); }
     finally { pickingFolder = false; }
   }
-  function searchMaterials(d) {
-    const query = String(d.v || '').trim();
-    if (!query) return false;
-    // The native memory page shares its query state with this panel. Choose the
-    // document reader explicitly, then submit through its unchanged native form.
-    pathSet('cs.m.q', query);
-    pathSet('cs.m.type', 'documents');
-    pathSet('cs.m.depth', 'raw');
-    return FORMS.cafeMemQ();
-  }
-  // Transient feedback belongs to this control, keyed by the project being updated.
-  const indexUpdates = {};
-  function indexState(path) { return indexUpdates[path] || { pending: false, notice: '', error: '' }; }
-  async function updateIndex() {
-    const model = VM.ynProjectIndex();
-    if (!model.canUpdate || indexState(model.path).pending) return false;
-    const state = { pending: true, notice: '', error: '' };
-    indexUpdates[model.path] = state;
-    render(true);
-    try {
-      const run = actFn(model.canBuild ? 'cafeProjectPrepare' : 'cafeMemRebuild');
-      const args = model.canBuild ? { path: model.path, op: 'start' } : { v: model.collection };
-      if (!run || await run(args) === false) throw new Error('更新未完成，请重试；若有错误提示，请按提示处理。');
-      state.notice = model.canBuild ? '已开始收录项目资料。' : '项目资料索引已更新。';
-      toast(state.notice);
-      return true;
-    } catch (error) {
-      state.error = error.message || '更新未完成，请重试。';
-      toast(state.error, null, 'danger');
-      return false;
-    } finally {
-      state.pending = false;
-      render(true);
-    }
-  }
-  return { entryId: entryId, shown: shown, toggle: toggle, batch: batch, split: split, pickFolder: pickFolder, searchMaterials: searchMaterials, indexState: indexState, updateIndex: updateIndex };
+  return { entryId: entryId, shown: shown, toggle: toggle, batch: batch, split: split, pickFolder: pickFolder };
 })();
 A.ynToolToggle = ynTools.toggle;
 A.ynTabBatch = ynTools.batch;
 A.ynTabSplit = ynTools.split;
 A.ynPickFolder = ynTools.pickFolder;
-A.ynMaterialsSearch = ynTools.searchMaterials;
-A.ynProjectIndex = ynTools.updateIndex;
 // Completion repaints the popup. Echo the host's input state instead of resetting to the root.
 VM.ynBrowsePop = function () {
   const model = VM.chatPop();
@@ -1296,8 +1257,8 @@ VM.ynBrowsePop = function () {
 /* draw: 01-workbench.js */
 /* Draw overrides only. Controls dispatch declared host or theme-owned actions. */
 (function () {
-  const codeTools = ['files', 'ynMaterials', 'preview', 'terminal', 'git'];
-  const threadTools = ['tasks', 'works-t', 'exec', 'replay', 'recall', 'voice'];
+  const codeTools = ['files', 'preview', 'terminal', 'git'];
+  const threadTools = ['tasks', 'works-t', 'exec', 'replay', 'voice'];
   function title(k) { return PANEL_VIEWS[k][0]; }
   function entry(k) { return ynTools.entryId(k); }
   function available(k) {
@@ -1402,7 +1363,7 @@ VM.ynBrowsePop = function () {
   VM.ynTools = function () {
     const rows = Object.keys(PANEL_VIEWS).filter(function (key) { return PANEL_VIEWS[key][3] && entryId(key); }).map(function (key) {
       const d = PANEL_VIEWS[key], id = entryId(key);
-      return { id: id, key: key, title: d[0], icon: d[1], desc: d[4], group: d[3], on: ynTools.shown(id), core: !!pdlNode(id).essential || key === 'mem' || key === 'team', openOnly: false };
+      return { id: id, key: key, title: d[0], icon: d[1], desc: d[4], group: d[3], on: ynTools.shown(id), core: !!pdlNode(id).essential || key === 'team', openOnly: false };
     });
     // Hidden plugin pages are pruned from PANEL_VIEWS; their native entries still own the visibility switch.
     pdlEntryIds().forEach(function (id) {
@@ -1975,144 +1936,6 @@ VM.ynBrowsePop = function () {
   };
 })();
 
-/* draw: 05-recall.js */
-/* Recall ledger: presentation of the host's accepted snapshot only; no fetch or state mutation. */
-(function () {
-  function text(value) { return typeof value === 'string' ? value.trim() : ''; }
-  function list(value) { return Array.isArray(value) ? value : []; }
-  function count(value) { return typeof value === 'number' && isFinite(value) && value >= 0 ? value : null; }
-  function dayTime(value) {
-    if (!value) return '时间未记录';
-    const d = new Date(value);
-    if (isNaN(d.getTime())) return '时间未记录';
-    const now = new Date(), pad = function (n) { return String(n).padStart(2, '0'); };
-    const today = now.getFullYear() === d.getFullYear() && now.getMonth() === d.getMonth() && now.getDate() === d.getDate();
-    return (today ? '今天' : (now.getFullYear() === d.getFullYear() ? '' : d.getFullYear() + '/') + (d.getMonth() + 1) + '/' + d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-  }
-  const reasons = {
-    no_results: '本次查询未找到匹配的记录。',
-    error: '查询工具发生错误，未能完整返回结果。',
-    timeout: '等待查询结果超时。',
-    cancelled: '本次查询已中止。',
-    parser_miss: '工具已返回数据，但未能解析成可读条目。',
-    source_corrected: '原文已更正，此处无法直达旧版内容。',
-    source_forgotten: '原记忆已被移除，无法查看。',
-    scope_revoked: '来源访问范围已收回，当前不可查看。',
-  };
-  const statuses = {
-    read: ['已读取', 'info'], drilled: ['已翻看详情', 'info'], applied: ['已采用', 'ok'],
-    dismissed: ['明确未采用', ''], presented_unreported: ['已送入上下文 · 未回报使用', ''],
-    invalidated: ['递送已失效', 'warn'], no_results: ['未找到相关记录', ''],
-    error: ['查询失败', 'danger'], timeout: ['查询超时', 'warn'], cancelled: ['查询已取消', ''],
-    parser_miss: ['结果解析失败', 'warn'],
-  };
-  function resultRow(result, raw, index) {
-    const unavailable = text(raw.sourceUnavailableReason);
-    const act = !unavailable && ['recallSource', 'memOpen', 'msgJump', 'threadOpen'].indexOf(result.act) >= 0 ? result.act : '';
-    const args = act && result.args && typeof result.args === 'object' ? result.args : null;
-    const source = act === 'recallSource' ? '记忆文档' : act === 'msgJump' ? '对话消息' : act === 'threadOpen' ? '相关对话'
-      : args && args.family === 'profile' ? '人物画像' : raw.sourceType === 'matter' ? '事情页' : '参考资料';
-    return {
-      key: result.key || String(index), title: text(result.title) || '未命名资料',
-      canOpen: !!(act && args), act: act, args: args,
-      sourceMeta: source + (raw.consumed === true ? ' · 已翻看' : ''),
-      unavailableReason: act && args ? '' : reasons[unavailable] || '该条目未附带可打开的来源链接。',
-      snippet: unavailable ? '' : text(result.sub),
-    };
-  }
-  function entry(item, raw) {
-    const matter = item.matter, mk = matter && matter.kind;
-    const isCurrent = ['both', 'summaries', 'messages'].indexOf(mk) >= 0;
-    const kind = isCurrent ? 'matter_current' : mk === 'changed' ? 'matter_changed' : matter ? 'matter_gone' : list(item.results).length ? 'hits' : 'empty';
-    // A changed/gone matter intentionally has no historical title or excerpt. Never borrow result text.
-    const rows = matter ? [] : list(item.results).map(function (r, i) { return resultRow(r, list(raw.results)[i] || {}, i); });
-    const method = matter ? '翻阅记事本' : item.push ? '系统递送' : item.graph ? '关系查询' : '记忆检索';
-    const query = text(item.title);
-    let headline = (item.push ? '系统递送' : item.graph ? '关系查询' : '检索') + (query ? '「' + query + '」' : item.push ? '（背景资料）' : '（未记录查询词）');
-    let meta = method + ' · ' + dayTime(item.date), reason = '', status = statuses[item.resultStatus];
-    const hits = count(item.resultCount), reads = count(item.readCount);
-    if (!status) status = hits != null && hits > 0
-      ? ['找到 ' + hits + ' 条 · ' + (reads > 0 ? '翻看了 ' + reads + ' 条' : '未记录后续翻看'), reads > 0 ? 'info' : '']
-      : ['结果详情未提供', ''];
-    if (isCurrent) {
-      headline = '翻阅事情页' + (text(matter.title) ? '「' + matter.title + '」' : '（未提供标题）');
-      const parts = [];
-      if (count(matter.summaries) > 0) parts.push('读了 ' + matter.summaries + ' 条归纳');
-      if (count(matter.excerpts) > 0) parts.push('参考了 ' + matter.excerpts + ' 条原话摘录');
-      if (parts.length) meta += ' · ' + parts.join('、');
-      status = item.resultStatus === 'applied' ? statuses.applied : ['已读取', 'info'];
-    } else if (kind === 'matter_changed') {
-      headline = '翻阅了记事本事情页（事后已修订）' + (query ? ' · 查询「' + query + '」' : '');
-      status = ['已读取 · 旧版内容未提供', ''];
-      reason = '该页面在此次查阅后有过修订，此记录未提供当时的旧版标题与摘录。下方打开的是现行版本。';
-    } else if (kind === 'matter_gone') {
-      headline = '翻阅的记事本事情页已不可用'; status = ['资料已失效', ''];
-      reason = '原页面已移除或无法访问，此处无法查看内容。';
-    } else if (!rows.length) {
-      reason = reasons[item.emptyReason] || (hits > 0 ? '记录显示找到 ' + hits + ' 条，但未提供具体条目详情。' : '本次查询的结果详情未随记录提供。');
-    } else if (['error', 'timeout', 'cancelled', 'parser_miss'].indexOf(item.resultStatus) >= 0) {
-      reason = reasons[item.resultStatus];
-    }
-    const canOpenMatter = !!(text(matter && matter.id) && (isCurrent || mk === 'changed'));
-    return {
-      key: item.key, kind: kind, muted: kind === 'empty' || kind === 'matter_gone' || kind === 'matter_changed',
-      headline: headline, statusText: status[0], statusTone: status[1], metaLine: meta,
-      reasonText: [reason, text(raw.unparsedResultExcerpt)].filter(Boolean).join(' · '),
-      hasResults: rows.length > 0, visibleResults: rows.slice(0, 3), hasExtraResults: rows.length > 3,
-      extraKey: 'yn-recall-extra-' + item.key, extraTitle: '展开其余 ' + Math.max(0, rows.length - 3) + ' 条结果', extraResults: rows.slice(3),
-      canOpenMatter: canOpenMatter, matterId: canOpenMatter ? matter.id : '',
-      matterBtnLabel: mk === 'changed' ? '查看现行事情页（可能已更新）' : '打开事情页',
-      matterBtnTip: mk === 'changed' ? '打开当前最新版本，内容可能与当时读取时不同' : '查看该事情页的当前内容',
-      actionable: canOpenMatter || rows.some(function (r) { return r.canOpen || !!r.snippet; }),
-      issue: kind === 'empty' || kind === 'matter_gone', date: item.date,
-    };
-  }
-  VM.ynRecall = function () {
-    const model = (VM.cafeWsRecall && VM.cafeWsRecall()) || {};
-    const raw = new Map(list(model.raw && model.raw.events).map(function (e) { return [e.id, e]; }));
-    const filtered = !!model.filtered;
-    const selected = text(model.filterFor);
-    const groups = list(model.groups).filter(function (g) { return !filtered || !selected || g.key === selected; }).map(function (g) {
-      const items = list(g.items).map(function (it) { return entry(it, raw.get(it.key) || {}); });
-      const who = text(g.who && g.who.name) || '猫猫';
-      const thread = text(model.threadId) || text(g.items && g.items[0] && g.items[0].thread);
-      return { key: g.key, reply: !!g.reply && g.key !== 'unlocated', title: who + ' · ' + dayTime(g.at) + ' 的回答',
-        canLocate: !!(g.reply && g.key && thread), mid: g.key, thread: thread, items: items };
-    });
-    const entries = groups.flatMap(function (g) { return g.items; });
-    const total = entries.length, actionable = entries.filter(function (e) { return e.actionable; }).length;
-    const issues = total - actionable;
-    const quiet = entries.filter(function (e) { return e.issue || e.kind === 'matter_changed'; }).length;
-    const tab = !filtered && ['all', 'actionable', 'empty'].indexOf(S.ynRecallTab) >= 0 ? S.ynRecallTab : 'all';
-    const accept = function (e) { return tab === 'actionable' ? e.actionable : tab === 'empty' ? !e.actionable : true; };
-    const replyGroups = groups.filter(function (g) { return g.reply; }).map(function (g) {
-      const items = g.items.filter(accept), n = items.filter(function (e) { return e.actionable; }).length;
-      return Object.assign({}, g, { items: items, sub: items.length + ' 次召回' + (n ? ' · ' + n + ' 条可查' : '') });
-    }).filter(function (g) { return g.items.length > 0; });
-    const unlocated = groups.filter(function (g) { return !g.reply; }).flatMap(function (g) { return g.items.filter(accept); });
-    const dates = unlocated.map(function (e) { return e.date; }).filter(Boolean).sort(function (a, b) { return Number(a) - Number(b); });
-    const loading = model.load === 'loading' && total === 0, error = model.load === 'error' && total === 0;
-    return {
-      totalCount: total, isLoading: loading, isError: error, isEmpty: !loading && !error && !filtered && total === 0,
-      showReadError: model.load === 'error' && total > 0, showRefreshing: model.load === 'loading' && total > 0,
-      isFilterEmpty: filtered && !loading && !error && !replyGroups.length && !unlocated.length,
-      isTabEmpty: !filtered && total > 0 && !replyGroups.length && !unlocated.length,
-      tabEmptyText: tab === 'actionable' ? '当前已加载记录中暂无可查看的资料。' : '当前已加载记录中暂无未命中或异常条目。',
-      filtered: filtered, filterBannerText: replyGroups.length ? '正在查看 ' + replyGroups[0].title + '的召回' : '正在按单条回答筛选召回',
-      partial: !!model.partial, showStats: !filtered && total > 0, showTabs: !filtered && total > 0,
-      stats: [{ v: String(groups.filter(function (g) { return g.reply; }).length), l: '涉及回答', tip: '当前已加载记录关联的回答数' },
-        { v: String(actionable), l: '可查记录', tip: '能查看摘要或打开来源、现行事情页的召回记录数' },
-        { v: String(quiet), l: '修订 / 异常', tip: '已修订、未命中、无详情或异常的召回记录数；可能与可查记录重叠' }],
-      activeTab: tab, tabOpts: [{ v: 'all', label: '全部 (' + total + ')' }, { v: 'actionable', label: '有资料 (' + actionable + ')' }, { v: 'empty', label: '未命中与异常 (' + issues + ')' }],
-      hasReplyGroups: replyGroups.length > 0, replyGroups: replyGroups,
-      hasUnlocated: unlocated.length > 0, unlocatedTitle: '未关联到具体回答的历史查阅（' + unlocated.length + ' 条）',
-      unlocatedSub: (dates.length ? dayTime(dates[0]) + (dates.length > 1 ? ' – ' + dayTime(dates[dates.length - 1]) : '') + ' · ' : '') + '展开查看来源与现行事情页',
-      unlocatedOpen: !replyGroups.length, unlocatedKey: 'yn-recall-history-' + text(model.threadId) + (replyGroups.length ? '-with-answers' : '-only'), unlocatedItems: unlocated,
-      hasMore: !!(model.events && model.events.next && !filtered), nextCursor: model.events && model.events.next || '',
-    };
-  };
-})();
-
 /* draw: 06-chat-feedback.js */
 /* Chat feedback projection: read-only presentation of VM.chatStream() for Host/connector notices.
  * Zero network, zero DOM, zero state mutation, zero storage writes; passes checkDrawSource(). */
@@ -2436,180 +2259,12 @@ VM.ynBrowsePop = function () {
     if (!base || !Array.isArray(base.items)) return { items: [] };
     var changed = false;
     var mapped = base.items.map(function (it) {
-      var next = ynMemoryReceiptNode(it);
+      var next = it;
       if (isHostNoticeCandidate(next)) next = transformNotice(next);
       if (next !== it) changed = true;
       return next;
     });
     return changed ? Object.assign({}, base, { items: mapped }) : base;
-  };
-})();
-
-/* draw: 07-project-materials.js */
-/* Read the host's project receipts and library snapshots. No requests, subscriptions or stored state. */
-(function () {
-  const labels = {
-    missing: ['未收录', '尚未收录项目资料', '收录资料', ''],
-    building: ['收录中', '正在收录项目资料', '', 'info'],
-    stale: ['可更新', '项目资料有更新', '更新资料', ''],
-    failed: ['收录失败', '项目资料收录失败', '重试', 'danger'],
-    ready: ['已收录', '项目资料已收录', '', ''],
-  };
-  const list = function (v) { return Array.isArray(v) ? v : []; };
-  const count = function (v) { return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null; };
-  const text = function (v) { return typeof v === 'string' ? v : ''; };
-  function time(value) {
-    const d = new Date(value);
-    if (!value || isNaN(d.getTime())) return '';
-    const now = new Date(), pad = function (n) { return String(n).padStart(2, '0'); };
-    const same = d.toDateString() === now.toDateString();
-    return (same ? '今天' : (d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '年') + (d.getMonth() + 1) + '月' + d.getDate() + '日') + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-  }
-  function failure(message) {
-    if (/project_collection_owner_(mismatch|unbound)/.test(message)) return '当前账号不能收录这个项目的资料，请核对资料库所属账号。';
-    if (/project_collection_archived/.test(message)) return '这个项目的资料库已归档，请先在记忆页处理归档状态。';
-    if (/secret\(s\).*purged/i.test(message)) return '发现疑似密钥，已停止收录并清空这个项目已收录的内容。处理敏感内容后再重试。';
-    return message ? '收录没有完成。请检查项目目录是否可读，再重试。' : '';
-  }
-  // Pure SHA-256 projects the existing bootstrap collection ID. It grants no access;
-  // the collection must also be present in the host's authorized catalog.
-  const primes = [], initial = [], constants = [];
-  for (let n = 2; constants.length < 64; n++) {
-    if (primes.some(function (p) { return p * p <= n && n % p === 0; })) continue;
-    primes.push(n);
-    if (initial.length < 8) initial.push((Math.sqrt(n) * 4294967296) | 0);
-    constants.push((Math.cbrt(n) * 4294967296) | 0);
-  }
-  function digest(value) {
-    const bytes = new TextEncoder().encode(value), length = Math.ceil((bytes.length + 9) / 64) * 64;
-    const buffer = new Uint8Array(length); buffer.set(bytes); buffer[bytes.length] = 128;
-    const view = new DataView(buffer.buffer); view.setUint32(length - 4, bytes.length * 8);
-    const result = initial.slice(), words = new Int32Array(64);
-    const rotate = function (x, n) { return x >>> n | x << 32 - n; };
-    for (let offset = 0; offset < length; offset += 64) {
-      for (let i = 0; i < 64; i++) {
-        if (i < 16) words[i] = view.getInt32(offset + i * 4);
-        else {
-          const x = words[i - 15], y = words[i - 2];
-          words[i] = words[i - 16] + (rotate(x, 7) ^ rotate(x, 18) ^ x >>> 3) + words[i - 7] + (rotate(y, 17) ^ rotate(y, 19) ^ y >>> 10);
-        }
-      }
-      let a = result[0], b = result[1], c = result[2], d = result[3], e = result[4], f = result[5], g = result[6], h = result[7];
-      for (let i = 0; i < 64; i++) {
-        const t = h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + (e & f ^ ~e & g) + constants[i] + words[i];
-        const u = (rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + (a & b ^ a & c ^ b & c);
-        h = g; g = f; f = e; e = d + t | 0; d = c; c = b; b = a; a = t + u | 0;
-      }
-      [a, b, c, d, e, f, g, h].forEach(function (v, i) { result[i] = result[i] + v | 0; });
-    }
-    return result.map(function (n) { return (n >>> 0).toString(16).padStart(8, '0'); }).join('');
-  }
-  function collectionId(path) {
-    let name = (path.split(/[\\/]/).filter(Boolean).pop() || '').toLowerCase().replace(/[^a-z0-9-]/g, '-');
-    if (!/^[a-z]/.test(name)) name = 'p' + name;
-    return 'project:' + name + '-' + digest(path).slice(0, 8);
-  }
-  function project(base) {
-    const path = text(base.proj && base.proj.path);
-    if (!path || path === 'default') return null;
-    const source = typeof projectData === 'function' ? projectData('workbench') : null;
-    const reading = source && source.projectPicker && source.projectPicker.setup[path];
-    const index = reading && !reading.load && reading.index;
-    const load = !reading || reading.load === 'loading' ? 'loading' : !index || reading.load ? 'error' : '';
-    const state = index && labels[index.status] ? index.status : '';
-    const id = index ? collectionId(text(index.project_path) || path) : '';
-    const memory = index && state !== 'missing' && state !== 'building' && typeof projectData === 'function' ? projectData('memory') : null;
-    const catalog = memory && memory.explore && memory.explore.reads && memory.explore.reads.catalog;
-    const collection = list(catalog && catalog.data && catalog.data.collections).find(function (c) { return c.id === id; });
-    const value = collection ? count(collection.docCount) : index ? count(index.docs_indexed) : null, label = labels[state];
-    const empty = state === 'ready' && value === 0;
-    const snoozed = !!index && Date.parse(index.snoozed_until) > Date.now();
-    const error = state === 'failed' ? text(index.error_message) : '';
-    const blocked = /project_collection_owner_(mismatch|unbound)|project_collection_archived/.test(error);
-    const lastScan = time(collection && collection.lastDocumentUpdatedAt || index && index.last_scan_at);
-    const statusText = empty ? '未发现可收录的文档' : state === 'ready' ? '已收录' + (value != null ? ' ' + value + ' 份' : '') : label ? label[1] : '资料状态暂时无法确认';
-    return {
-      path: path, name: text(base.proj && base.proj.name) || path.split(/[\\/]/).filter(Boolean).pop(),
-      load: load, state: state, count: value,
-      badge: load === 'loading' ? '正在读取' : load ? '读取失败' : empty ? '无文档' : state === 'ready' && value != null ? value + ' 份' : label ? label[0] : '状态未知',
-      statusText: statusText + (lastScan && ['ready', 'stale'].indexOf(state) >= 0 ? ' · 最近收录 ' + lastScan : ''),
-      tone: load === 'error' ? 'danger' : label ? label[3] : '',
-      canBuild: !load && !snoozed && !blocked && ['missing', 'stale', 'failed'].indexOf(state) >= 0,
-      buildLabel: label ? label[2] : '', busy: state === 'building', empty: empty,
-      snoozeNotice: snoozed ? '此前已暂缓收录，' + time(index.snoozed_until) + ' 后可重新开始。' : '',
-      lastScan: lastScan, canRefresh: load === 'error', canBrowse: value > 0,
-      error: error, errorText: failure(error),
-      description: state === 'missing' ? '将项目文档加入「记忆」，供猫按需检索和引用。不收录也能正常聊天。' : empty ? '项目中还没有可检索的文档。添加项目说明后，可更新资料。' : state === 'ready' ? '文档保存在「记忆」的资料库中，猫需要时可检索原文；收录不等于已经读过。' : state === 'stale' ? '项目有新的提交，「记忆」中收录的资料可能是旧内容。' : '',
-      collection: id,
-    };
-  }
-  VM.ynProjectIndex = function () {
-    const p = project(VM.chatComposer());
-    if (!p) return { noProject: true, canUpdate: false };
-    const memory = typeof projectData === 'function' ? projectData('memory') : null;
-    const catalog = memory && memory.explore && memory.explore.reads && memory.explore.reads.catalog;
-    const collection = list(catalog && catalog.data && catalog.data.collections).find(function (c) { return c.id === p.collection; });
-    const feedback = typeof ynTools === 'object' ? ynTools.indexState(p.path) : { pending: false, notice: '', error: '' };
-    p.collectionFound = !!collection;
-    p.busy = p.busy || !!collection && collection.status === 'indexing';
-    p.updating = feedback.pending;
-    p.working = p.busy || p.updating;
-    p.canBuild = p.canBuild && !p.busy;
-    // These are the native library's rebuildable states. Indexing and archived
-    // collections retain their native in-progress / restore paths.
-    p.canRebuild = !p.load && p.state === 'ready' && !!collection && ['registered', 'active', 'stale', 'blocked'].indexOf(collection.status) >= 0 && collection.readStatus === 'ready';
-    p.canUpdate = !p.updating && !p.busy && (p.canBuild || p.canRebuild);
-    p.updateNotice = feedback.notice;
-    p.updateError = feedback.error;
-    p.updateDisabledReason = p.canUpdate || p.updating || p.busy ? '' : p.load ? '项目资料状态尚未读到，请重新读取。' : catalog && catalog.loading ? '正在读取资料库状态，请稍候。' : catalog && catalog.error ? '资料库状态读取失败，请在项目资料页重新读取。' : p.snoozeNotice || p.errorText || (collection && collection.status === 'archived' ? '资料库已归档，请先在记忆中恢复。' : '暂时不能更新此资料库，请在记忆中检查收录状态。');
-    p.updateLabel = p.busy || p.updating ? '正在更新索引…' : p.canBuild ? p.buildLabel : '更新资料';
-    p.shortLabel = p.busy || p.updating ? '正在更新项目索引' : '更新当前项目索引';
-    p.updateTip = p.name + ' · ' + (p.working ? '索引更新中' : p.canUpdate ? '更新此项目的资料索引' : p.updateDisabledReason);
-    return p;
-  };
-  VM.ynChatHeader = function () {
-    return Object.assign({}, VM.chatHeader(), { projectIndex: VM.ynProjectIndex() });
-  };
-  VM.ynMaterials = function () {
-    // Native source actions navigate inside the current workbench tab. Hand that
-    // detail layer to the native Memory view instead of drawing our root again.
-    if (typeof navArg === 'function' && (navArg('detail') || navArg('sourceDocument'))) return { sourceOpen: true, nativeMemory: VM.cafeMemory() };
-    const p = VM.ynProjectIndex();
-    if (p.noProject) return { noProject: true, search: { items: [] } };
-    const out = Object.assign({}, p, { canSearch: !p.load && !p.busy, search: { items: [] } });
-    if (p.load) return out;
-    const memory = typeof projectData === 'function' ? projectData('memory') : null;
-    const raw = memory && memory.explore;
-    const catalog = raw && raw.reads && raw.reads.catalog;
-    const collections = list(catalog && catalog.data && catalog.data.collections);
-    out.query = text(CS.m.q);
-    out.searchType = CS.m.type;
-    const query = text(CS.m.searched), reading = raw && raw.search;
-    const key = JSON.stringify([query, CS.m.type, CS.m.depth, CS.m.limit]);
-    const valid = !!reading && reading.key === key;
-    const data = valid && reading.data;
-    const groups = list(data && data.groups);
-    const rows = groups.flatMap(function (g) { return list(g.results); }).filter(function (r) { return r.destination && r.destination.kind === 'document'; });
-    out.search = {
-      queried: !!query, query: query, scope: '搜索全部资料库',
-      load: !query ? '' : !valid ? 'loading' : reading.load || (data && data.readStatus === 'unavailable' ? 'error' : ''),
-      partial: !!data && (data.readStatus !== 'ready' || groups.some(function (g) { return g.status !== 'ready'; })),
-      hasMore: groups.some(function (g) { return !!g.hasMore; }) || rows.length > 3,
-      items: rows.map(function (r) {
-        const d = r.destination, own = d.collection === p.collection;
-        const c = collections.find(function (c) { return c.id === d.collection; });
-        const act = d.kind === 'document' ? 'recallSource' : d.kind === 'message' ? 'msgJump' : 'memOpen';
-        const args = d.kind === 'document' ? { anchor: d.anchor, collection: d.collection } : d.kind === 'message' ? { t: d.threadId, mid: d.messageId } : { family: 'taste', id: d.id, revision: d.revision };
-        return { key: r.id, title: text(r.title), snippet: text(r.snippet), collection: d.collection, anchor: d.anchor, inProject: own, source: d.kind === 'message' ? '对话记录' : d.kind !== 'document' ? '品味记忆' : own ? '当前项目' : c ? c.name : '其他资料库', act: act, args: args };
-      }).sort(function (a, b) { return Number(b.inProject) - Number(a.inProject); }),
-    };
-    out.search.hasItems = out.search.items.length > 0;
-    out.search.empty = !!query && !out.search.load && !out.search.hasItems;
-    out.search.ownCount = out.search.items.filter(function (r) { return r.inProject; }).length;
-    out.search.totalCount = out.search.items.length;
-    out.search.items = out.search.items.slice(0, 3);
-    out.search.summary = query && !out.search.load ? '「' + query + '」 · 当前项目 ' + out.search.ownCount + ' 条 · 本次返回 ' + out.search.totalCount + ' 条' + (out.search.hasMore ? '，此处仅预览 ' + out.search.items.length + ' 条' : '') : '';
-    return out;
   };
 })();
 
@@ -2620,77 +2275,6 @@ VM.ynBrowsePop = function () {
     return Object.assign({}, VM.cafeNavShell(), {
       hasEarlier: typeof VM.cafeNavEarlier === 'function' && !!VM.cafeNavEarlier(),
     });
-  };
-})();
-
-/* draw: 09-memory-receipts.js */
-/* Read-only labels for the Host's fixed per-write snapshots. No memory or message is changed. */
-var ynMemoryReceiptNode = (function () {
-  function preview(text) {
-    var line = String(text || '').replace(/\s+/g, ' ').trim();
-    return line.length > 120 ? line.slice(0, 120) + '…' : line;
-  }
-
-  function diffLines(diff, sign) {
-    if (!diff) return '';
-    return diff.hunks.map(function (hunk) {
-      return hunk[1].filter(function (line) { return line[0] === sign; })
-        .map(function (line) { return line[1]; }).join(' ');
-    }).join(' ').trim();
-  }
-
-  function decorate(row) {
-    var write = row.write;
-    if (row.target !== 'matter' || !write || row.unreadable || row.redacted || row.error ||
-      ['applied', 'saved', 'updated', 'written', 'completed', 'joined', 'deduped'].indexOf(row.state) < 0) return row;
-    var sources = row.sources || [], count = sources.length, label;
-    switch (write.op) {
-      case 'create': label = '已创建事情'; break;
-      case 'append': label = count ? '已追加 ' + count + ' 条进展' : write.description ? '概览已更新' : '已关联已有来源'; break;
-      case 'edit': label = write.title ? write.description ? '标题与概览已更新' : '标题已更新' : write.description ? '概览已更新' : '事情信息已更新'; break;
-      case 'correct': label = '条目已更正'; break;
-      case 'retire_entry': label = '条目已停用'; break;
-      case 'retire': label = '事情已归档'; break;
-      case 'forget': label = '事情已遗忘'; break;
-      default: return row;
-    }
-    var snippets = [];
-    if (write.title) {
-      var before = diffLines(write.title, '-'), after = diffLines(write.title, '+');
-      snippets.push(before ? before + ' → ' + (after || '（空标题）') : after);
-    }
-    if (write.description) {
-      snippets.push(diffLines(write.description, '+') || '已移除原有概览内容');
-    }
-    if (sources.length) {
-      var source = sources[0];
-      snippets.push(source.summary || (!source.changed && source.quote) || '本次来源可在详情中查看');
-    }
-    return Object.assign({}, row, {
-      ynReceiptTitle: label + ' · v' + write.revision,
-      ynReceiptSummary: preview(snippets.filter(Boolean).join(' · '))
-    });
-  }
-
-  return function (node) {
-    if (!Array.isArray(node.embeds)) return node;
-    var changed = false;
-    var embeds = node.embeds.map(function (entry) {
-      var block = entry.rich;
-      if (!block || !block.group || !Array.isArray(block.group.rows)) return entry;
-      var rowChanged = false;
-      var rows = block.group.rows.map(function (row) {
-        var result = decorate(row);
-        if (result !== row) rowChanged = true;
-        return result;
-      });
-      if (!rowChanged) return entry;
-      changed = true;
-      return Object.assign({}, entry, {
-        rich: Object.assign({}, block, { group: Object.assign({}, block.group, { rows: rows }) })
-      });
-    });
-    return changed ? copyMessageProjection(node, { embeds: embeds }) : node;
   };
 })();
 

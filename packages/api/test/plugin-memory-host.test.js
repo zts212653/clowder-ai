@@ -14,11 +14,11 @@ import {
   createProjectBootstrapProvider,
   createProjectIndexProvider,
 } from '../dist/domains/plugin/host-surface/memory/project-index-provider.js';
-import { evidenceRoutes } from '../dist/routes/evidence.js';
-import { memoryRoutes } from '../dist/routes/memory.js';
-import { createMatterRouteProvider } from '../dist/routes/memory-matter-provider.js';
-import { registerCallbackMatterMemoryRoutes } from '../dist/routes/memory-matter-routes.js';
-import { createMemoryRouteProvider } from '../dist/routes/memory-route-provider.js';
+import { evidenceRoutes } from '../../../../integrations/test/api/routes/evidence.mjs';
+import { memoryRoutes } from '../../../../integrations/test/api/routes/memory.mjs';
+import { createMatterRouteProvider } from '../../../../integrations/test/api/routes/memory-matter-provider.mjs';
+import { registerCallbackMatterMemoryRoutes } from '../../../../integrations/test/api/routes/memory-matter-routes.mjs';
+import { createMemoryRouteProvider } from '../../../../integrations/test/api/routes/memory-route-provider.mjs';
 
 const supportedDescriptor = () => ({ ...memoryDescriptor(), operations: [...MEMORY_HOST_REQUIRED_OPERATIONS] });
 const pluginInstanceId = 'approved-memory-instance';
@@ -251,7 +251,7 @@ test('evidence status uses the current plugin projection and reports a disabled 
     getEmbeddingService: () => ({ isReady: () => true }),
     readIndexStatus: () => provider.readIndexStatus('g1', 'owner'),
   });
-  const status = () => app.inject('/api/evidence/status');
+  const status = () => app.inject('/api/plugins/official.memory/evidence/status');
   const disabled = await status();
   assert.equal(disabled.statusCode, 503);
   assert.equal(disabled.json().error, 'memory_unavailable');
@@ -303,7 +303,7 @@ test('memory route only invokes a ready compatible provider and preserves the ac
   const write = (userId = 'owner') =>
     app.inject({
       method: 'POST',
-      url: '/api/memory',
+      url: '/api/plugins/official.memory/kv',
       headers: { 'x-cat-cafe-user': userId },
       payload: { threadId: 'default', key: 'drink', value: 'oolong', updatedBy: 'user' },
     });

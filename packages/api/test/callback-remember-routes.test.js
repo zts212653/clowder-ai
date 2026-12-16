@@ -4,7 +4,7 @@ import Fastify from 'fastify';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { registerCallbackAuthHook, requireCallbackAuth } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackRememberRoutes } from '../dist/routes/callback-remember-routes.js';
+import { registerCallbackRememberRoutes } from '../../../../integrations/test/api/routes/callback-remember-routes.mjs';
 
 async function fixture(t) {
   const app = Fastify(),

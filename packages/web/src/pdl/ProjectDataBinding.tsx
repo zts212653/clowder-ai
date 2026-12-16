@@ -11,7 +11,6 @@ import { DocumentOwnerBinding, useDocumentBindings } from './useDocumentBindings
 import { useFilmBindings } from './useFilmBindings';
 import { useGeneralBindings } from './useGeneralBindings';
 import { useHomeBindings } from './useHomeBindings';
-import { useMemoryBindings } from './useMemoryBindings';
 import { useMessageSourceBindings } from './useMessageSourceBindings';
 import { useOpsBindings } from './useOpsBindings';
 import { usePreviewBindings } from './usePreviewBindings';
@@ -63,7 +62,6 @@ export function ProjectDataBinding({
     git: need('project.workbench.git'),
     native: need('project.workbench.native'),
     execution: need('project.workbench.execution'),
-    recall: need('project.workbench.recall'),
     tasks: need('project.workbench.tasks'),
     file: need('project.workbench.opened'),
   });
@@ -96,7 +94,6 @@ export function ProjectDataBinding({
     need('project.reviews'),
     need('project.reviews.global'),
   );
-  const memory = useMemoryBindings((source) => need('project.memory.' + source));
   const trash = useTrashBindings(need('project.trash'));
   const document = useDocumentBindings(fields, workbench.opened);
   const canon = useCanonBindings(
@@ -129,7 +126,6 @@ export function ProjectDataBinding({
     replay,
     voice,
     reviews,
-    memory,
     trash,
     film,
     canon,
@@ -165,9 +161,6 @@ export function ProjectDataBinding({
   useLayoutEffect(() => {
     Object.assign(ui, {
       voice: voice.state,
-      m: memory.state,
-      memoryEdit: memory.editor,
-      memoryLibraryDraft: memory.libraryDraft,
     });
     ui.workspace = { workbench: workbench.state, preview: preview.state, reviews: reviews.state };
     const sidebarError = sidebar.error || readFailures.current.get('sidebar');
@@ -208,9 +201,6 @@ export function ProjectDataBinding({
     ui,
     changed,
     voice.state,
-    memory.state,
-    memory.editor,
-    memory.libraryDraft,
     workbench.state,
     preview.state,
     reviews.state,

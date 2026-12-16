@@ -163,7 +163,8 @@
         "toast": "已恢复「{0}」"
       },
       "pinLabel": {
-        "true": "取消置顶", "false": "置顶"
+        "true": "取消置顶",
+        "false": "置顶"
       }
     },
     "project": {
@@ -228,12 +229,6 @@
         "/help": "列出可用命令",
         "/config": "查看本对话配置",
         "/config set": "改一项配置，例如 /config set thinking high",
-        "/remember": "让猫记住一件事",
-        "/recall": "按关键词召回记忆",
-        "/approve": "确认一条待定记忆",
-        "/archive": "归档一条记忆",
-        "/evidence": "检索证据",
-        "/reflect": "让猫做一次反思",
         "/tasks extract": "从对话里抽出任务",
         "/vote": "发起投票；/vote status · cast · end",
         "/thread": "引用一个对话",
@@ -244,23 +239,15 @@
         "vote": "发起投票",
         "voteStatus": "{0}：{1} 票",
         "noVote": "现在没有进行中的投票",
-        "remember": "已记住：{0}",
-        "recall": "召回 · {0}",
         "configSet": "已设置：{0}",
         "config": "本对话配置",
         "tasks": "已从对话里抽出 2 个任务",
-        "evidence": "证据 · {0}",
-        "reflect": "砚砚 开始反思，结果会写进记忆",
-        "approve": "已确认这条记忆",
-        "archive": "已归档这条记忆",
         "unknown": "没有这个命令。输入 / 看看能用的命令",
         "game": "狼人杀开局",
         "undefined": "{2}"
       },
       "body": {
-        "recall": "找到 {1} 条记忆。",
         "config": "- 默认猫：砚砚 @sol\n- 发送策略：{2}\n- 思考档位：跟随默认",
-        "evidence": "3 条证据，最高匹配 0.82。",
         "game": "{3} · {4}{5}，{1} 只猫参加。宪宪 @opus 当法官。"
       },
       "query": {
@@ -268,15 +255,9 @@
         "vote": "{0}",
         "voteStatus": "{0}",
         "noVote": "{0}",
-        "remember": "{2}",
-        "recall": "{1}",
         "configSet": "{0}",
         "config": "{0}",
         "tasks": "{0}",
-        "evidence": "{0}",
-        "reflect": "{0}",
-        "approve": "{0}",
-        "archive": "{0}",
         "unknown": "{0}",
         "game": "{0}",
         "undefined": "{0}"
@@ -393,20 +374,12 @@
     "homeStrong": {
       "failed": "对话没有建好。"
     },
-    "memoryEmpty": {
-      "taste": "还没有{0}。"
-    },
-    "recallMore": {
-      "true": "没有更早的记录了",
-      "false": "读取更早的记录"
-    },
     "inboxMeta": {
       "write": "写入权限 · {0}",
       "thread": "新建对话 · {0}",
       "command": "运行命令 · {0}",
       "ask": "需要回答 · {0}",
-      "proposal": "提议 · {0}",
-      "memory": "记忆提议 · {0}"
+      "proposal": "提议 · {0}"
     },
     "inboxCard": "{0} · {1} · {2}",
     "runnerTip": {
@@ -452,9 +425,6 @@
       "interrupted": "已中断",
       "unknown": "结果未确认",
       "withdrawn_running": "撤回后仍在执行"
-    },
-    "memoryTitle": {
-      "true": "暂时读不到记忆"
     },
     "openingLabel": {
       "true": "陪伴与关系",
@@ -551,9 +521,6 @@
       "time": "{0}",
       "fallback": "兜底已成功"
     },
-    "recallWarning": {
-      "true": "偏好精确点名暂时读不到"
-    },
     "runtimeValue": {
       "attempt": "{0}/{1}"
     },
@@ -632,292 +599,7 @@
     },
     "find": {
       "works": "作品",
-      "worksTip": "到作品里按名称搜「{0}」",
-      "memory": "记忆",
-      "memoryTip": "到记忆页里搜「{0}」"
-    }
-  },
-  "memoryOwners": {
-    "health": {
-      "distributionShare": "{0} {1}%",
-      "brokenLinks": "{0} 个失效链接",
-      "libraryHealth": "图书馆健康度",
-      "librarySummary": "{0} 个库，{1} 个已归档",
-      "searchQuality": "搜索质量",
-      "hitRate": "命中率 {0}",
-      "replayDrift": "重放相似度",
-      "label": "失效链接",
-      "value": "检索 {0} 次 · 反思 {1} 次",
-      "recallWindow": "召回 {0} 次 / {1} 天",
-      "indexUnavailable": "记忆索引服务暂时不可用。",
-      "knowledgeDistribution": "知识分布"
-    },
-    "graph": {
-      "toast": "没找到“{0}”，显示 F202 附近"
-    },
-    "menu": {
-      "label": "修改…",
-      "restoreUse": "恢复使用",
-      "restoreValidity": "恢复成立"
-    },
-    "sources": {
-      "label": "查看关系图"
-    },
-    "collection": {
-      "unarchive": "取消归档…",
-      "archive": "归档…"
-    },
-    "forgetDialog": {
-      "confirmTitle": "忘掉“{0}”？",
-      "consequences": "忘掉后，猫不会再想起这条，召回记录里也会去掉。",
-      "check": "我知道这一步不能撤销",
-      "forget": "忘掉"
-    },
-    "candidate": {
-      "title": "扩大可见范围？",
-      "text": "“{0}”现在是{1}，收录到「{2}」后变成{3}，更多猫和成员能看到。",
-      "ok": "收录并扩大范围"
-    },
-    "rebuild": {
-      "title": "重建{0}？",
-      "text": "重建期间召回会变慢，大约需要 {0} 分钟。",
-      "ok": "重建索引"
-    },
-    "categories": {
-      "strong": "{0} {1} 建议纠正：",
-      "changeSummary": "“{0}”改成“{1}”",
-      "sub": " · 不再使用",
-      "invalidSuffix": " · 不再成立",
-      "meeting": "会议"
-    },
-    "recall": {
-      "label": "近 {0} 天",
-      "title": "{0} {1} 的回复 · 递送 {2}"
-    },
-    "brakes": {
-      "title": "“{0}” · 对 {1} {2} · {3}"
-    },
-    "libraries": {
-      "candTitle": "待收录 {0}",
-      "collTitle": "全部资料库 {0} 个",
-      "label": "待收录",
-      "sub": "{0} · 现在{1}",
-      "why": "猫的理由：{0}",
-      "configurationHelp": "嵌入模型端口、反思时间",
-      "maintenanceCount": "{0} 项待维护",
-      "brokenLinkCount": "失效链接 {0} 个"
-    },
-    "graphView": {
-      "label": "知识图谱"
-    },
-    "search": {
-      "title": "“{0}” 的搜索结果",
-      "rank": "第 {0} 位",
-      "relevance": {
-        "exact_anchor": "锚点精确匹配",
-        "exact_title": "标题精确匹配",
-        "phrase": "原文词句匹配",
-        "unknown": "相关性尚未确定"
-      }
-    },
-    "tabs": {
-      "recallHistory": "召回记录",
-      "interventions": "干预记录",
-      "libraries": "资料库",
-      "graph": "图谱",
-      "health": "状态与健康"
-    },
-    "category": {
-      "taste": "偏好",
-      "person": "人物",
-      "entity": "实体",
-      "meeting": "会议 · 还没接进来"
-    },
-    "service": {
-      "state": {
-        "starting": "启动中"
-      }
-    },
-    "stateNote": {
-      "unavailable": "暂不可用",
-      "pending_approval": "待决定",
-      "not_now": "已暂缓",
-      "partially_materialized": "已接受一部分",
-      "materialized": "已接受",
-      "withdrawn": "已撤回",
-      "active": "",
-      "current": "",
-      "retired": "不再使用",
-      "pending": "待决定",
-      "approving": "处理中",
-      "approved": "已批准",
-      "rejected": "已拒绝",
-      "applied": "已应用",
-      "replayed": "已确认",
-      "undefined": ""
-    },
-    "field": {
-      "occurredAt": "发生时间",
-      "duration": "时长",
-      "asOf": "参考截至日期",
-      "brakeAction": "下一次同类任务",
-      "brakeRule": "写进的规则",
-      "why": "为什么",
-      "advice": "建议",
-      "goal": "目标"
-    },
-    "metric": {
-      "contextPush": "通用上下文递送",
-      "tasteExact": "偏好精确点名",
-      "passages": "段落",
-      "edges": "关系",
-      "nodes": "节点",
-      "relations": "边",
-      "center": "中心",
-      "totalDocs": "文档总数",
-      "contradictions": "矛盾项",
-      "stale": "过期 · 未验证",
-      "currentOpening": "当前版本带入",
-      "currentRead": "当前版本读取",
-      "allOpening": "全部版本带入",
-      "allRead": "全部版本读取",
-      "backend": "后端",
-      "threads": "线程",
-      "vectors": "已向量化段落",
-      "model": "嵌入模型",
-      "rebuilt": "上次重建"
-    },
-    "fieldValue": {
-      "brakeAction": "还没接进来"
-    },
-    "metricValue": {
-      "rebuilt": "{0}前"
-    },
-    "state": {
-      "active": "当前记录",
-      "current": "当前判断"
-    },
-    "layer": {
-      "primer": "画像",
-      "corpus": "共同事实",
-      "capsule": "开场摘要"
-    },
-    "indexResult": {
-      "true": "索引已更新",
-      "false": "索引待更新"
-    },
-    "forget": "永久遗忘人物",
-    "retireClaim": "不再成立",
-    "redacted": "这条内容已遗忘",
-    "writeError": "操作未确认 · {0}",
-    "sourceMissing": "原始来源没有记录",
-    "claims": "事实与判断",
-    "interactions": "共同经历",
-    "topic": "话题与重要之处",
-    "curatedBy": "由 {0} 整理",
-    "aliases": "别名",
-    "predicate": "事实名称",
-    "value": "事实内容",
-    "statement": "判断内容",
-    "stance": "态度",
-    "headline": "经历内容",
-    "takeaway": "概括",
-    "scene": "当时的情景",
-    "quotes": "原话",
-    "endorsed": "认可",
-    "rejected": "不认可",
-    "uncertain": "尚不确定",
-    "proposal": "修订建议",
-    "proposals": "画像建议",
-    "corrections": "纠正建议",
-    "noProposals": "没有建议",
-    "usage": "带入与读取记录",
-    "usageKind": {
-      "opening": "开场带入",
-      "read": "读取"
-    },
-    "openingMode": "开场引用",
-    "mode": {
-      "onDemand": "按需回看"
-    },
-    "opening": {
-      "invalid": "请填写有效日期和参考内容，合计不超过 300 字。"
-    },
-    "chooseCollection": "请选择资料库",
-    "widen": "可见范围扩大：{0} → {1}",
-    "curation": "记忆整理",
-    "harmfulConsumption": "有害消费",
-    "unmetDemandLowerBound": "未满足需求",
-    "attentionCost": "注意力成本",
-    "lower-bound": "下界",
-    "no-data": "无数据",
-    "matter": {
-      "title": "事情",
-      "search": "查找事情",
-      "readError": "事情暂时不可读取。",
-      "empty": "还没有记下的事情。",
-      "stale": "内容已更新，请重新读取。",
-      "unavailable": "来源已不可用，请重新读取。",
-      "edit": "编辑说明",
-      "addSource": "添加来源",
-      "description": "猫的说明",
-      "sourcesChanged": "来源已更正，归纳尚未复核。请核对原话后更新说明。",
-      "sourceChanged": "原消息已更正，请重新选择来源。",
-      "quoted": "引用了材料",
-      "superseded": "已替换",
-      "retiredEntry": "不再适用",
-      "replace": "更换来源",
-      "retireEntry": "标为不再适用",
-      "retire": "不再使用",
-      "forget": "忘记这件事",
-      "messageLink": "消息链接",
-      "quote": "引用原文",
-      "invalidLink": "请粘贴指向原消息的链接。",
-      "confirmTitle": {
-        "forget": "忘记「{0}」？",
-        "retire": "不再使用「{0}」？"
-      },
-      "confirmText": {
-        "forget": "清除这页及其来源关联，原消息会保留。此操作无法撤销。",
-        "retire": "停止用于新的回看，保留记录与来源。"
-      },
-      "threadSource": "对话出处",
-      "summary": "归纳",
-      "summaryBy": "{0}的归纳（非原话）",
-      "summaryUnknown": "归纳作者未知（非原话）",
-      "pointer": "回源指针，未核对原话",
-      "invocation": "记录发生处，未核对原话",
-      "summaryOrQuote": "归纳和原话至少填一个",
-      "quoteNeedsMessage": "填了原话就要用消息链接（原话在那条消息里定位）",
-      "linkTip": "对话链接或消息链接都可以；只有对话链接时，记下的是回到那个对话的指针",
-      "summaryTip": "你对这件事的理解，不是原话；会记成你的归纳"
-    },
-    "deferred": {
-      "title": "暂存的人物线索",
-      "error": "暂存条目暂时读不到",
-      "empty": "当前没有暂存的人物线索",
-      "awaiting": "待确认",
-      "deferred": "暂存待整理",
-      "claimed": "正在整理",
-      "withdrawn": "已撤回，内容已清空",
-      "notActionable": "未采纳，内容已清空",
-      "proposed": "已转为正式人物提议",
-      "unknown": "状态暂不可确认",
-      "pendingForget": "永久遗忘尚未完成",
-      "withdraw": "撤回",
-      "forget": "永久遗忘",
-      "proposal": "前往原提议"
-    },
-    "personMaintenance": {
-      "unknown": "结果尚未确认；重试会继续同一次操作。",
-      "retry": "重试这次操作",
-      "usageError": "读取记录暂不可用",
-      "directRead": "主动读取",
-      "cueDrill": "点名记忆点开",
-      "forgetItem": "遗忘这条内容",
-      "confirmTitle": "确认人物记忆操作",
-      "withdrawConfirm": "停止整理并清空这条暂存线索。原始对话保留。",
-      "forgetConfirm": "永久遗忘这条内容，不能撤销。原始对话保留。"
+      "worksTip": "到作品里按名称搜「{0}」"
     }
   },
   "chatMessage": {
@@ -978,7 +660,14 @@
       "panelLimit": "同时在看的上限",
       "ownAccount": "成员自己的账号",
       "who": "看是谁",
-      "roundMember": {"pending": "{0}（没轮到）", "running": "{0}（还在看）", "spoke": "{0}（说了）", "quiet": "{0}（没说）", "failed": "{0}（没跑成）", "interrupted": "{0}（中断了）"}
+      "roundMember": {
+        "pending": "{0}（没轮到）",
+        "running": "{0}（还在看）",
+        "spoke": "{0}（说了）",
+        "quiet": "{0}（没说）",
+        "failed": "{0}（没跑成）",
+        "interrupted": "{0}（中断了）"
+      }
     },
     "routing": {
       "mention": "@{0}",
@@ -1066,7 +755,11 @@
     }
   },
   "chatRich": {
-    "profile": {"full": "完整内容", "before": "当前内容", "after": "提议改为"},
+    "profile": {
+      "full": "完整内容",
+      "before": "当前内容",
+      "after": "提议改为"
+    },
     "selection": {
       "cardTitle": "卡片 · {0}",
       "fileSub": "{0} · 文档",
@@ -1380,7 +1073,6 @@
     "excludedCount": "排除 {0} 条"
   },
   "cafeRows": {
-    "memoryResult": "记忆 · 搜索结果",
     "todoDecide": "待办 · 等你决定",
     "todoMention": "待办 · 提到你",
     "todoOther": "待办 · 其它待处理",
@@ -1528,40 +1220,6 @@
     "label": "回放剧场",
     "empty": "暂无可回放的记录"
   },
-  "memoryGroup": {
-    "unreadable": "原记录暂时无法读取",
-    "matter": "事项",
-    "person": "人物记忆",
-    "profile": "画像",
-    "taste": "品味",
-    "entity": "实体",
-    "event": "事件修正",
-    "saved": "已保存",
-    "deferred": "已暂存",
-    "joined": "已合并",
-    "unavailable": "不可用",
-    "refused": "未写入",
-    "completed": "已完成",
-    "forgotten": "已遗忘",
-    "sourceChanged": "来源已变化",
-    "source": "查看原话",
-    "change": "修改建议",
-    "changePrompt": "请按修改建议重新提交这条记忆提案：",
-    "changeBlocked": "原对话草稿暂未就绪，请稍后重试。",
-    "legacyReceipt": "旧回执没有保存当次变更；以下是当前页面内容。",
-    "revision": "第 {0} 版",
-    "noNew": "已有记录，本次未新增",
-    "beforeCorrection": "更正前的内容",
-    "op": {
-      "create": "新建事情页",
-      "append": "追加",
-      "edit": "修改说明或标题",
-      "correct": "更正条目",
-      "retire_entry": "停用条目",
-      "retire": "停用事情页",
-      "forget": "遗忘事情页"
-    }
-  },
   "proposalRecovery": {
     "uncertain": "批准结果尚未确认",
     "retryable": "已确认仍待批准，可以重试",
@@ -1577,5 +1235,58 @@
     "open": "在工作台查看",
     "cancel": "取消持球",
     "cancelTitle": "取消{0}的持球？"
+  },
+  "reviewState": {
+    "note": {
+      "unavailable": "暂不可用",
+      "pending_approval": "待决定",
+      "not_now": "已暂缓",
+      "partially_materialized": "已接受一部分",
+      "materialized": "已接受",
+      "withdrawn": "已撤回",
+      "active": "",
+      "current": "",
+      "retired": "不再使用",
+      "pending": "待决定",
+      "approving": "处理中",
+      "approved": "已批准",
+      "rejected": "已拒绝",
+      "applied": "已应用",
+      "replayed": "已确认",
+      "undefined": ""
+    },
+    "state": {
+      "active": "当前记录",
+      "current": "当前判断"
+    }
+  },
+  "sharedLabels": {
+    "misc": {
+      "aliases": "别名",
+      "field": {
+        "duration": "时长",
+        "occurredAt": "发生时间",
+        "brakeRule": "写进的规则",
+        "asOf": "参考截至日期",
+        "brakeAction": "下一次同类任务",
+        "goal": "目标",
+        "advice": "建议",
+        "why": "为什么"
+      },
+      "stance": "态度",
+      "takeaway": "概括",
+      "service": {
+        "state": {
+          "starting": "启动中"
+        }
+      },
+      "quotes": "原话",
+      "openingMode": "开场引用",
+      "uncertain": "尚不确定",
+      "topic": "话题与重要之处",
+      "categories": {
+        "meeting": "会议"
+      }
+    }
   }
 }

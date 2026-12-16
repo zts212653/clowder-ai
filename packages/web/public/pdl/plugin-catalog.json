@@ -242,13 +242,6 @@
    "scope": "row"
   },
   {
-   "id": "cafe.mem.result",
-   "parent": null,
-   "accepts": "row-action",
-   "display": "icon",
-   "scope": "row"
-  },
-  {
    "id": "cafe.inbox.decide",
    "parent": null,
    "accepts": "row-action",
@@ -270,54 +263,11 @@
    "scope": "row"
   },
   {
-   "id": "cafe.ws.mem.item",
-   "parent": null,
-   "accepts": "row-action",
-   "display": "icon",
-   "scope": "row"
-  },
-  {
    "id": "cafe.ws.rec.item",
    "parent": null,
    "accepts": "row-action",
    "display": "icon",
    "scope": "row"
-  },
-  {
-   "id": "cafeMem",
-   "parent": "cafe.memory",
-   "kind": null,
-   "scope": null
-  },
-  {
-   "id": "memory-sources",
-   "parent": "cafe.memory",
-   "kind": null,
-   "scope": null
-  },
-  {
-   "id": "memory-usage",
-   "parent": "cafe.memory",
-   "kind": null,
-   "scope": null
-  },
-  {
-   "id": "memory-proposals",
-   "parent": "cafe.memory",
-   "kind": null,
-   "scope": null
-  },
-  {
-   "id": "memory-corrections",
-   "parent": "cafe.memory",
-   "kind": null,
-   "scope": null
-  },
-  {
-   "id": "mem-logs",
-   "parent": "cafe.memory",
-   "kind": null,
-   "scope": null
   },
   {
    "id": "ib-decide",
@@ -406,18 +356,6 @@
   {
    "id": "more",
    "parent": "chat.header",
-   "kind": null,
-   "scope": null
-  },
-  {
-   "id": "memory-matters",
-   "parent": "memory.matters",
-   "kind": null,
-   "scope": null
-  },
-  {
-   "id": "matter-entries",
-   "parent": "memory.matters",
    "kind": null,
    "scope": null
   },

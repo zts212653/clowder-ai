@@ -1,5 +1,6 @@
+import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 import { DEFAULT_MESSAGE_SEARCH_SORT, type MessageSearchInput } from '@cat-cafe/shared';
-import type { FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
   MessageSearchAccessError,
@@ -127,4 +128,22 @@ export async function executeMessageSearchOperation<T>(
     reply.request.raw.removeListener('aborted', disconnect);
     reply.raw.removeListener('close', disconnect);
   }
+}
+
+/** The chat surface reads messages only. Invocation credentials are handled by the callback surface. */
+export function registerMessageSearchRoute(app: FastifyInstance, service: MessageSearchReader) {
+  app.get('/api/messages/search', async (request, reply) => {
+    if (request.headers['x-invocation-id'] !== undefined || request.headers['x-callback-token'] !== undefined)
+      return reply.code(401).send({ error: 'Direct message search identity required' });
+    const userId = resolveDirectLocalAuthorizationUserId(request);
+    if (!userId) return reply.code(401).send({ error: 'Message search identity required' });
+    const query = messageSearchQuerySchema.safeParse(request.query);
+    if (!query.success || query.data.resultUnit !== 'message')
+      return reply.code(400).send({ error: 'Invalid message search parameters' });
+    return executeMessageSearch(
+      service, toMessageSearchInput(query.data),
+      { userId, viewer: { type: 'user' }, authority: { ownerAuthProvenance: 'strict', assertCurrent: async () => request.assertSessionCurrent?.() } },
+      reply,
+    );
+  });
 }
