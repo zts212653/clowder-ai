@@ -14,7 +14,19 @@ function bindSetup() {
   };
   const form = FORMS.cafeModal,
     select = CHANGES.cafeSel,
+    listQuery = INPUTS.listQ,
     pop = VM.chatPop;
+  let verification = 0;
+  function resetImportSelection(m) {
+    m.sel = null;
+    m.verify = null;
+    m.error = '';
+    return ++verification;
+  }
+  INPUTS.listQ = function (e) {
+    if (CS.modal?.kind === 'import' && e.target.id === 'lq-im-sess') resetImportSelection(CS.modal);
+    return listQuery(e);
+  };
   const cats = function (m) {
     return chatRead('memberSettings').cats.filter(function (c) {
       return m.catIds.includes(c.id) && !(c.identityProtection && c.identityProtection.kind === 'builtin-cloud');
@@ -50,10 +62,10 @@ function bindSetup() {
       m.catIds = catIds;
       if (!m.cat || !catIds.includes(m.cat)) {
         const first = cats(m)[0];
+        if (first && !m.cat) popLoadDefaults('chat.modal');
         m.tool = first ? first.clientId : '';
         m.cat = first ? first.id : '';
-        m.sel = null;
-        m.verify = null;
+        resetImportSelection(m);
         m.sessions = [];
         await A.cafeImRefresh();
       }
@@ -72,17 +84,23 @@ function bindSetup() {
     const m = CS.modal,
       cat = m.cat;
     m.sessLoad = 'loading';
+    m.error = '';
     render(true);
     if (!m.cat || !m.catIds.includes(m.cat)) {
-      m.sessLoad = 'empty';
+      m.sessLoad = '';
+      m.sessions = [];
+      m.verify = null;
+      render(true);
       return;
     }
     try {
-      const { sessions } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
+      const { sessions, importIssue } = await api.get('/api/local-sessions/' + encodeURIComponent(cat));
       if (CS.modal !== m || m.cat !== cat) return;
       m.sessions = sessions;
-      m.sessLoad = m.sessions.length ? '' : 'empty';
-      m.error = '';
+      m.importIssue = importIssue;
+      // Do not use load:'empty' here: that short-circuits the list header and
+      // its search field, which is the only way to verify a session by id.
+      m.sessLoad = '';
     } catch (error) {
       if (CS.modal !== m || m.cat !== cat) return;
       m.sessLoad = 'error';
@@ -96,17 +114,19 @@ function bindSetup() {
       cat = m.cat,
       id = String(d.v || '').trim();
     if (!id || !m.cat || !m.catIds.includes(m.cat)) return;
+    const attempt = resetImportSelection(m);
+    render(true);
     try {
       const { session } = await api.get(
         '/api/local-sessions/' + encodeURIComponent(cat) + '/' + encodeURIComponent(id),
       );
-      if (CS.modal !== m || m.cat !== cat) return;
+      if (CS.modal !== m || m.cat !== cat || attempt !== verification || m.sel) return;
       m.verify = session;
+      m.importIssue = session.importIssue;
       m.sel = m.verify.sessionId;
       m.error = '';
     } catch (error) {
-      if (CS.modal !== m || m.cat !== cat) return;
-      m.verify = null;
+      if (CS.modal !== m || m.cat !== cat || attempt !== verification || m.sel) return;
       m.error = error.message;
     }
     render(true);
@@ -119,8 +139,8 @@ function bindSetup() {
       const options = members(m);
       m.cat = options.length ? options[0].id : '';
     } else m.cat = e.target.value;
-    m.sel = null;
-    m.verify = null;
+    resetImportSelection(m);
+    m.importIssue = '';
     await A.cafeImRefresh();
   };
   MODALS.import = function (m) {
@@ -152,23 +172,24 @@ function bindSetup() {
           };
         }),
         verifyTool: m.tool,
-        err: m.error,
+        err: m.error || m.importIssue,
         pin: m.pin,
       },
-      submitDisabled: !m.cat || !m.sel,
+      submitDisabled: !m.cat || !m.sel || !!m.importIssue,
       submit: true,
     };
   };
   FORMS.cafeModal = async function () {
     const m = CS.modal;
     if (!m || m.kind !== 'import') return form();
+    const s = (m.verify ? [m.verify] : []).concat(m.sessions).find(function (s) {
+      return s.sessionId === m.sel;
+    });
+    if (!s || m.busy || m.importIssue) return false;
     m.busy = true;
     m.error = '';
     render(true);
     try {
-      const s = (m.verify ? [m.verify] : []).concat(m.sessions).find(function (s) {
-        return s.sessionId === m.sel;
-      });
       await chatPort.action('sessionImport', {
         value: JSON.stringify({
           catId: m.cat,
@@ -191,10 +212,11 @@ function bindSetup() {
     const source = projectData('workbench');
     return source && source.projectPicker;
   }
-  function cafeProjectVM(path) {
-    if (projectionNeeded) projectionNeeded.add('projectSetup:' + path);
+  function cafeProjectVM(path, unavailable) {
+    if (projectionNeeded && !unavailable) projectionNeeded.add('projectSetup:' + path);
     const picker = pickerData(),
       reading = picker && picker.setup[path];
+    if (unavailable && (!reading || reading.load === 'error')) return { path: path, load: 'error', unavailable: true };
     if (!reading) return { path: path, load: 'loading' };
     if (reading.load) return { path: path, load: reading.load };
     const setup = reading.directory,
@@ -221,6 +243,15 @@ function bindSetup() {
       document.querySelector('#workspace-roots [data-menu]'),
     );
     return startBrowse();
+  };
+  A.qsBrowseWorkspace = function (d, el) {
+    CS.ppRoot = '';
+    CS.ppPick = null;
+    A.popOpen({ pop: 'projPick', page: 'browse', mode: 'showcase-workspace' }, el);
+    return startBrowse(d.path).then(function (opened) {
+      if (!opened && CS.pop?.mode === 'showcase-workspace') toast(tc('quickStart.showcase.error.browse'));
+      return opened;
+    });
   };
   const popPage = A.popPage;
   A.popPage = function (d) {
@@ -260,7 +291,8 @@ function bindSetup() {
         }),
       );
     }
-    const linking = CS.pop.mode === 'workspace-root';
+    const showcase = CS.pop.mode === 'showcase-workspace';
+    const linking = CS.pop.mode === 'workspace-root' || showcase;
     const selected = CS.ppPick || (linking ? CS.ppRoot : '');
     const restriction = (picker && selected && (picker.directories[selected] || {}).projectRestriction) || '';
     return Object.assign({}, vm, {
@@ -281,6 +313,9 @@ function bindSetup() {
         restriction: restriction,
         noPick: !selected || !!restriction,
         linking: linking,
+        useLabel: tc(
+          showcase ? 'quickStart.showcase.useWorkspace' : linking ? 'wsFiles.addFolder' : 'composerPop.useFolder',
+        ),
       },
     });
   };
@@ -336,15 +371,19 @@ function bindSetup() {
             })
           : base,
       data = projectChatData(),
-      path =
-        data.threadId === 'default'
-          ? data.newProjectId
-          : data.threads.find(function (t) {
-              return t.id === data.threadId;
-            })?.projectPath;
-    return Object.assign({}, model, { preflight: path && path !== 'default' ? cafeProjectVM(path) : null });
+      current = data.threadId === 'default' ? null : data.threads.find((thread) => thread.id === data.threadId),
+      path = data.threadId === 'default' ? data.newProjectId : current?.projectPath;
+    return Object.assign({}, model, {
+      preflight: path && path !== 'default' ? cafeProjectVM(path, current?.projectUnavailable) : null,
+    });
   };
   A.cafeUseFolder = async function () {
+    if (CS.pop?.mode === 'showcase-workspace') {
+      const path = CS.ppPick || CS.ppRoot;
+      if (!path) return false;
+      CS.pop = null;
+      return A.qsSelectWorkspace({ path: path });
+    }
     if (CS.pop?.mode === 'workspace-root') {
       const path = CS.ppPick || CS.ppRoot;
       if (!path) return false;

@@ -28,7 +28,9 @@ test('startup requests only enabled plugin indexes with potential PDL, two at a 
     })),
   ];
   const callbacks = new Map();
+  const starts = new Map();
   const reads = [];
+  const actions = [];
   const pending = [];
   const state = {
     A: {},
@@ -53,21 +55,32 @@ test('startup requests only enabled plugin indexes with potential PDL, two at a 
         return promise;
       },
     },
-    chatPort: { action: async () => candidates },
+    chatPort: {
+      action: async (name, args) => {
+        actions.push({ name, args });
+        return candidates;
+      },
+    },
     chatDataRender: async () => {},
     onRender() {},
     onStart(name, invoke) {
-      callbacks.set(name, [invoke]);
+      starts.set(name, invoke);
     },
     pdlReads: () => ({}),
     placementData: () => ({ plugins: { plugins: candidates } }),
     clearTimeout,
     setTimeout,
-    settleHold: () => {},
+    settleHold: (promise) => promise,
   };
   runInNewContext(`${script}\nbindPluginSpaces();`, state);
-  callbacks.get('data')[0]();
+  await starts.get('theme')();
+  starts.get('pdl')();
   await setImmediate();
+  // The first inventory read is local: startup never waits for marketplace discovery.
+  assert.deepEqual(
+    actions.map(({ name, args }) => [name, args.inventoryOnly, args.local]),
+    [['settingsPluginsRead', 'true', 'true']],
+  );
   assert.deepEqual(reads, ['known', 'pending']);
   pending.shift()();
   await setImmediate();

@@ -243,12 +243,17 @@ function bindProject() {
         if (S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === S.thread && navTabs('panel').open)
           S.quickStartShowcase.userClosedPanel = true;
         navTabs('panel').open = false;
+        S.panelWide = false;
         return;
       }
       rtEnsure('panel', value);
       rtShow('panel', value);
     },
   });
+  /* 工作台在这里真的显示着（不在工作台空间、或者这一页根本不显示它时都不算） */
+  const workbenchShown = function () {
+    return !!(CT_DRAW.panel && CT_DRAW.panel.open && CT_DRAW.panel.open());
+  };
   A.workbench = function () {
     if (S.panel && !panelScoped(S.panel)) {
       S.panel = null;
@@ -257,9 +262,9 @@ function bindProject() {
   };
   VM.panelToggles = function () {
     return {
-      shown: space() === 'cafe' && chatPort.exportMids === undefined,
+      shown: (space() === 'cafe' || space() === 'settings') && chatPort.exportMids === undefined,
       navExpanded: window.innerWidth <= 960 ? !!S.navOpen : !CS.navHidden,
-      workbenchExpanded: !!rtCur('panel'),
+      workbenchExpanded: workbenchShown(),
     };
   };
   ENGINE_PARTS.panelToggles = function () {
@@ -298,7 +303,11 @@ function bindProject() {
     render(true);
   };
   A.topbarToggleWorkbench = function () {
-    if (!rtCur('panel')) return A.wsReopen();
+    if (!workbenchShown()) {
+      if (space() !== panelSpace()) S.panelWide = false; /* 全屏不跨空间带走 */
+      return A.wsReopen();
+    }
+    S.panelWide = false;
     navTabs('panel').open = false;
     render(true);
   };
@@ -1463,6 +1472,15 @@ function bindProject() {
     }
     return A.openUrl({ url: d.url });
   };
+  // A same-origin plugin page link (a PaaS credential, for example) opens the workbench
+  // page preview: it stays in the app, keeps the owner session and reloads on every click
+  // so a newly saved signature is reflected instead of a cached unsigned page.
+  A.previewUrl = function (d) {
+    return Promise.resolve(A.wsTool({ k: 'preview' })).then(function (opened) {
+      if (opened === false) return false;
+      return chatAction('pvDocument', { v: d.v });
+    });
+  };
   A.pvRetry = function () {
     return chatAction('pvRetry');
   };
@@ -1713,8 +1731,10 @@ function bindProject() {
 
   A.wsFile = function (d) {
     editingOfficeFile = null;
-    const data = { p: String(d.p).replace(/:\d+(-\d+)?$/, ''), w: d.w || S.ws.wt };
-    if (data.p && data.p.startsWith('/')) {
+    const raw = String(d.p);
+    const path = raw.includes('?') ? raw : raw.replace(/:\d+([:-]\d+)?$/, '');
+    const data = { p: path.replace(/^(?:\.[\\/])+(?![\\/])/, ''), w: d.w || S.ws.wt };
+    if (/^(?:\/|[A-Za-z]:[\\/])/.test(data.p)) {
       const owner = workbenchModels()
         .worktrees.filter(function (w) {
           return data.p.startsWith(w.root + '/');
@@ -1752,7 +1772,17 @@ function bindProject() {
                 ack: true,
               });
             } else {
-              toast(tc(needsConnection ? 'workbench.file.needsConnection' : 'workbench.file.unreadable'));
+              const reason = {
+                connection_required: 'needsConnection',
+                not_found: 'missing',
+                access_denied: 'denied',
+                file_required: 'noPreview',
+                unsupported_text: 'noPreview',
+                unsupported_media: 'noPreview',
+                too_large: 'noPreview',
+                source_resolution_unavailable: 'inventoryRetry',
+              }[result?.code];
+              toast(tc('workbench.file.' + (reason || 'unreadable')));
             }
             return false;
           }
@@ -1772,7 +1802,7 @@ function bindProject() {
     return chatAction('fileOpen', data).then(function (result) {
       if (result !== false && (!d.allowOpen || d.allowOpen())) {
         if (d.renderHtml) S.ws.fileMode = 'render';
-        rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
+        rtOpen('panel', projectFileKey(result?.w ? { ...data, w: result.w } : data), { preview: !!d.preview });
         render(true);
         return true;
       }
@@ -1872,7 +1902,11 @@ function bindProject() {
     do {
       const page =
         d.section === 'history'
-          ? await api.get('/api/approval-hub/settled/page', { producer: 'F276', limit: 100, cursor: cursor })
+          ? await api.get('/api/approval-hub/settled/page', {
+              producer: 'F276',
+              limit: 60,
+              ...(cursor ? { cursor } : {}),
+            })
           : await api.get('/api/approval-hub/pending');
       item = page.items.find(function (row) {
         return row.sourceFeatureId === 'F276' && row.proposalId === d.id;
@@ -2029,12 +2063,17 @@ function bindProject() {
       },
     });
   };
+  function projectWidget(id) {
+    return reviewsModels().widgetWorks?.find((row) => row.id === id);
+  }
   A.workOpen = function (d) {
-    const widget = (reviewsModels().widgetWorks || []).find(function (row) {
-      return row.id === (d.id || d.k);
-    });
+    const widget = projectWidget(d.id || d.k);
     return chatAction('workOpen', d).then(function (result) {
       if (result === false) return result;
+      if (result?.kind === 'workspace-office') {
+        if (!result.allowOpen()) return false;
+        return A.wsFile({ p: result.path, w: result.worktreeId, preview: true, allowOpen: result.allowOpen });
+      }
       // The owner may resolve a fixed chat reference that is absent from the current catalogue.
       const opened = result && result.kind === 'widget' ? result : widget;
       if (!opened) return result;
@@ -2051,6 +2090,11 @@ function bindProject() {
   };
   PANELS.work = function () {
     return pdlView('page.work');
+  };
+  A.cafeWidgetDownload = function (d) {
+    const work = projectWidget(projectWorks['work:' + d.i]);
+    if (!work?.widget.html) return false;
+    return A.download({ source: work.source, name: work.title });
   };
   A.cafeWidgetRetry = function (d) {
     return chatAction('cafeWidgetRetry', d);
@@ -2369,13 +2413,14 @@ function bindProject() {
     return reviewsModels().workPreview || projectChat(projectChatData(), CS, chatDataSnapshot).mediaPreview;
   };
   VM.work = function () {
-    const id = projectWorks[PV.tabKey],
-      widget =
-        id &&
-        (reviewsModels().widgetWorks || []).find(function (row) {
-          return row.id === id;
-        });
-    if (id) return widget ? Object.assign({}, widget, { i: PV.tabKey.slice(5) }) : null;
+    const id = projectWorks[PV.tabKey];
+    if (id) {
+      const widget = projectWidget(id);
+      if (!widget) return null;
+      const i = PV.tabKey.slice(5);
+      const widgetSource = CS.widgetModes?.[i] === 'src' ? widget.widget.html : null;
+      return { ...widget, i, widgetSource, widgetMode: widgetSource ? 'src' : 'render' };
+    }
     return reviewsModels().workPreview
       ? reviewsModels().work
       : projectChat(projectChatData(), CS, chatDataSnapshot).mediaPreview;
