@@ -34,7 +34,11 @@ test('Distillation keeps its four authenticated plugin routes and disabled statu
       }
     },
   });
-  const patch = { method: 'PATCH', url: '/api/evidence/lesson-1/generalizable', payload: { generalizable: true } };
+  const patch = {
+    method: 'PATCH',
+    url: '/api/plugins/official.memory/evidence/lesson-1/generalizable',
+    payload: { generalizable: true },
+  };
   assert.equal((await app.inject(patch)).statusCode, 401);
   assert.equal((await app.inject({ ...patch, headers: { 'x-fixture-session': 'someone-else' } })).statusCode, 403);
   assert.equal((await app.inject({ ...patch, headers, payload: { generalizable: 'true' } })).statusCode, 400);
@@ -44,7 +48,11 @@ test('Distillation keeps its four authenticated plugin routes and disabled statu
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { ok: true, anchor: 'lesson-1', generalizable });
   }
-  assert.equal((await app.inject({ ...patch, headers, url: '/api/evidence/missing/generalizable' })).statusCode, 404);
+  assert.equal(
+    (await app.inject({ ...patch, headers, url: '/api/plugins/official.memory/evidence/missing/generalizable' }))
+      .statusCode,
+    404,
+  );
   const nomination = { anchor: 'lesson-1', projectPath: '/fixture/project' };
   const submitted = await app.inject({
     method: 'POST',

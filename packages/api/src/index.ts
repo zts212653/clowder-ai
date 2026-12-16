@@ -3389,6 +3389,7 @@ async function initializeApi(
   const watcherPanelLedger = redis ? new RedisWatcherPanelLedger(redis) : new InMemoryWatcherPanelLedger();
   const { WatcherPanelRunner } = await import('./domains/concierge/watcher/panel/watcher-panel-runner.js');
   const watcherPanel = new WatcherPanelRunner({
+    contributions: contributions.tools,
     readOpeningIdentity: profileMemory.readOpeningIdentity,
     userId: privateUserId,
     configs: conciergeConfigStoreShared,
@@ -3425,6 +3426,7 @@ async function initializeApi(
   // Always on: the settings switch (default: only threads the owner picks) decides what is watched.
   const { WatcherSupervisor } = await import('./domains/concierge/watcher/WatcherSupervisor.js');
   watcherSupervisor = new WatcherSupervisor({
+    contributions: contributions.tools,
     panel: watcherPanel,
     maySpeak: watcherMaySpeak,
     userId: privateUserId,

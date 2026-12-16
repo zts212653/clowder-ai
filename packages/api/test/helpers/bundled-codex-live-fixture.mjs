@@ -20,7 +20,10 @@ export async function loadBundledCodexFixture(signal) {
   const members = await preflightPluginArchive(
     archive,
     signal,
-    (path, directory) => !directory && path.startsWith(sourcePrefix) && path.endsWith('.mjs'),
+    (path, directory) =>
+      !directory &&
+      path.startsWith(sourcePrefix) &&
+      (path.endsWith('.mjs') || path === sourcePrefix + 'vendor/smol-toml/index.cjs'),
     (chunk) => hash.update(chunk),
   );
   assert.equal('sha512-' + hash.digest('base64'), bundled.packageDigest);

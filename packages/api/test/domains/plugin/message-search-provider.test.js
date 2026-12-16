@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { registerCallbackMemoryRoutes } from '../../../.tmp/integration-tests/routes/callback-memory-routes.mjs';
-import { evidenceRoutes } from '../../../.tmp/integration-tests/routes/evidence.mjs';
 import { registerMemorySearchRoutes } from '../../../.tmp/integration-tests/routes/memory-search.mjs';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { buildConciergeMessageSearchContext } from '../../../dist/domains/concierge/concierge-message-search.js';
@@ -12,6 +11,7 @@ import {
   MessageSearchAccessError,
   MessageSearchProviderUnavailable,
 } from '../../../dist/routes/memory/message-search-provider.js';
+import { registerMessageSearchRoute } from '../../../dist/routes/message-search-handler.js';
 
 const owner = 'message-owner';
 const threadId = 'owned';
@@ -178,7 +178,7 @@ test('canonical, callback, memory-page, and Concierge adapters share the same re
     'strict',
   );
   registerCallbackAuthHook(app, registry);
-  await app.register(evidenceRoutes, { evidenceStore: {}, messageSearchService: provider });
+  registerMessageSearchRoute(app, provider);
   await registerCallbackMemoryRoutes(app, { messageSearchService: provider, registry });
   registerMemorySearchRoutes(app, {
     ownerUserId: owner,
@@ -187,7 +187,7 @@ test('canonical, callback, memory-page, and Concierge adapters share the same re
     messageSearchService: provider,
   });
 
-  const route = '/api/plugins/official.memory/evidence/search?resultUnit=message&mode=lexical&threadId=owned&q=keyword';
+  const route = '/api/messages/search?resultUnit=message&mode=lexical&threadId=owned&q=keyword';
   const canonical = await app.inject({ url: route, headers: { 'x-cat-cafe-user': owner } });
   assert.equal(canonical.statusCode, 200);
   assert.equal(canonical.json().results[0].messageId, 'readable');
@@ -201,7 +201,7 @@ test('canonical, callback, memory-page, and Concierge adapters share the same re
   assert.equal((await app.inject({ url: route, headers: { 'x-cat-cafe-user': 'other' } })).statusCode, 403);
   assert.equal((await app.inject(route)).statusCode, 401);
 
-  const callback = route.replace('/api/plugins/official.memory/evidence/search', '/api/callbacks/search-evidence');
+  const callback = route.replace('/api/messages/search', '/api/callbacks/search-evidence');
   const headers = { 'x-invocation-id': invocation.invocationId, 'x-callback-token': invocation.callbackToken };
   const callbackRead = await app.inject({ url: callback + '&originTriggerMessageId=spoof', headers });
   assert.equal(callbackRead.statusCode, 200);

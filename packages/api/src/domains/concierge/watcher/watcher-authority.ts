@@ -30,6 +30,9 @@ export async function watcherInvocationAuthority(
   source: TurnExecutionRecord,
   messageIds: string[],
   recoveryOnly = false,
+  toolset: Pick<import('@cat-cafe/mcp-server/dist/member-gateway.js').ToolsetEnv, 'contribution'> = {
+    contribution: owners.contributions?.(),
+  },
 ) {
   const scopeEnv: Record<string, string> = {
     CAT_CAFE_API_URL: owners.apiUrl,
@@ -40,7 +43,6 @@ export async function watcherInvocationAuthority(
     ALLOWED_WORKSPACE_DIRS: process.env.ALLOWED_WORKSPACE_DIRS ?? process.cwd(),
     ...(process.env.CAT_CAFE_DATA_DIR ? { CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR } : {}),
   };
-  const configuredSurface = watcherToolSurface();
   const parentInvocationId = watcherSourceParent(run.session.catId, source.invocationId);
   const admitted = await watcherSourceExecution(owners.executions, run.session, source);
   const sourceAuth = await owners.registry.peekRecord(source.invocationId);
@@ -56,6 +58,25 @@ export async function watcherInvocationAuthority(
       previousAuth.catId !== run.session.catId)
   )
     throw new Error('watcher_original_auth_unavailable');
+  // A resumed invocation may lose tools as owners stop. It cannot acquire newly enabled capabilities.
+  const catalog = watcherToolSurface(toolset.contribution);
+  const previous = previousAuth?.toolExecutionPolicy;
+  const configuredSurface =
+    previous?.mode === 'watcher' && catalog.policy.mode === 'watcher'
+      ? {
+          ...catalog,
+          tools: catalog.tools.filter(({ name }) => previous.allowedToolNames.includes(name)),
+          policy: {
+            ...catalog.policy,
+            allowedToolNames: catalog.policy.allowedToolNames.filter((name) =>
+              previous.allowedToolNames.includes(name),
+            ),
+            allowedCallbackRoutes: catalog.policy.allowedCallbackRoutes.filter((route) =>
+              previous.allowedCallbackRoutes.includes(route),
+            ),
+          },
+        }
+      : catalog;
   const auth =
     previousAuth ??
     (await owners.registry.create(

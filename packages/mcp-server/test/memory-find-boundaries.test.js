@@ -299,7 +299,7 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
     test(`${group} continuation from ${JSON.stringify(input)} reopens the same run`, async () => {
       useAgentKeyFiles();
       const { buildFindContext } = await import('../.tmp/integration-tests/tools/memory-find.mjs');
-      const create = (await import(`../dist/tools/${factoryModule}.js`))[factoryName];
+      const create = (await import(`../.tmp/integration-tests/tools/${factoryModule}.mjs`))[factoryName];
       const original = create(buildFindContext(input));
       const args = original.continueArguments();
       assert.equal(args.continueGroup, group);

@@ -1290,6 +1290,9 @@ describe('Thread soft-delete preserves data (Phase D)', () => {
       messageStore,
       taskStore,
     });
+    app.addHook('preHandler', async (request) => {
+      request.sessionUserId = request.headers['x-test-session-user'];
+    });
     await app.register(memoryRoutes, { memoryStore: () => memoryStore, threadStore });
     await app.ready();
   });
@@ -1336,7 +1339,7 @@ describe('Thread soft-delete preserves data (Phase D)', () => {
     const written = await app.inject({
       method: 'POST',
       url: '/api/plugins/official.memory/kv',
-      headers: { 'x-cat-cafe-user': 'alice' },
+      headers: { 'x-test-session-user': 'alice' },
       payload: { threadId, key: 'test-key', value: 'test-value', updatedBy: 'user' },
     });
     assert.equal(written.statusCode, 201);

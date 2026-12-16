@@ -296,6 +296,9 @@ test('memory route only invokes a ready compatible provider and preserves the ac
       return { status: 'failed', effect: 'unknown', error: new Error('provider did not report settlement') };
     },
   };
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = request.headers['x-test-session-user'];
+  });
   await app.register(memoryRoutes, {
     memoryStore: createMemoryRouteProvider(provider),
     deploymentOwnerUserId: 'owner',
@@ -304,7 +307,7 @@ test('memory route only invokes a ready compatible provider and preserves the ac
     app.inject({
       method: 'POST',
       url: '/api/plugins/official.memory/kv',
-      headers: { 'x-cat-cafe-user': userId },
+      headers: { 'x-test-session-user': userId },
       payload: { threadId: 'default', key: 'drink', value: 'oolong', updatedBy: 'user' },
     });
 

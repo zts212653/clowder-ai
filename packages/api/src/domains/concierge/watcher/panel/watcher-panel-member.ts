@@ -30,6 +30,7 @@ import { type WatcherPanelGuidance, watcherPanelPrompt } from './watcher-panel-p
 import { openWatcherPanelTools } from './watcher-panel-tools.js';
 
 export interface WatcherPanelMemberOwners {
+  contributions?(): import('@cat-cafe/mcp-server/dist/member-gateway.js').ToolsetEnv['contribution'];
   registry: InvocationRegistry;
   executions: ITurnExecutionStore;
   sessions: ISessionChainStore;
@@ -202,20 +203,23 @@ export async function runWatcherPanelMember(
       ...(round.quiet ? { quiet: round.quiet } : {}),
       guidance: input.guidance,
     });
-    panelTools = await openWatcherPanelTools({
-      invocationId,
-      callbackToken: auth.callbackToken,
-      apiUrl: owners.apiUrl,
-      catId,
-      userId: round.userId,
-      threadId: round.threadId,
-      authorizeTool: async () => {
-        input.signal.throwIfAborted();
-        const current = await owners.registry.verifyLatest(auth.invocationId, auth.callbackToken);
-        if (!current.ok || current.record.toolExecutionPolicy?.mode !== 'watcher_panel')
-          throw new Error('Watcher panel invocation is no longer authorized');
+    panelTools = await openWatcherPanelTools(
+      {
+        invocationId,
+        callbackToken: auth.callbackToken,
+        apiUrl: owners.apiUrl,
+        catId,
+        userId: round.userId,
+        threadId: round.threadId,
+        authorizeTool: async () => {
+          input.signal.throwIfAborted();
+          const current = await owners.registry.verifyLatest(auth.invocationId, auth.callbackToken);
+          if (!current.ok || current.record.toolExecutionPolicy?.mode !== 'watcher_panel')
+            throw new Error('Watcher panel invocation is no longer authorized');
+        },
       },
-    });
+      owners.contributions?.(),
+    );
     const actions = { proposed: 0, broughtToDesk: 0, remembered: 0 };
     const pending = new Map<string, keyof typeof actions>();
     for await (const message of invokeWatcherProvider(owners.executions, service, prompt, {

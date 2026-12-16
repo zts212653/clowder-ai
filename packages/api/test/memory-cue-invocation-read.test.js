@@ -58,7 +58,7 @@ async function fixture(t) {
   });
   const read = (threadId, id, userId) =>
     app.inject({
-      url: '/api/threads/' + threadId + '/invocations/' + id + '/memory-cues',
+      url: '/api/plugins/official.memory/threads/' + threadId + '/invocations/' + id + '/cues',
       headers: userId ? { 'x-cat-cafe-user': userId } : {},
     });
   return { calls, invocations, children, projected, read };

@@ -4,14 +4,16 @@ import { describe, test } from 'node:test';
 // 2026-11-13: defer and abstention moved into cat_cafe_remember (targets person_defer / person_abstain).
 describe('proactive-memory tools left on the cat surface', () => {
   test('defer and abstention are no longer standalone tools', async () => {
-    const { callbackTools } = await import('../dist/tools/callback-tools.js');
+    const { pairedTools } = await import('./helpers/paired-tools.mjs');
+    const callbackTools = pairedTools();
     const names = new Set(callbackTools.map((entry) => entry.name));
     assert.equal(names.has('cat_cafe_record_proactive_memory_abstention'), false); // mcp-cutover-negative-reference: absence
     assert.equal(names.has('cat_cafe_defer_person_memory_delta'), false); // mcp-cutover-negative-reference: absence
   });
 
   test('retains the exact clerk disposition and retires owner receipt cleanup tools', async () => {
-    const { callbackTools } = await import('../dist/tools/callback-tools.js');
+    const { pairedTools } = await import('./helpers/paired-tools.mjs');
+    const callbackTools = pairedTools();
     const dispose = callbackTools.find((entry) => entry.name === 'cat_cafe_dispose_deferred_person_memory');
     const withdraw = callbackTools.find((entry) => entry.name === 'cat_cafe_withdraw_deferred_person_memory'); // mcp-cutover-negative-reference: absence
     const forget = callbackTools.find((entry) => entry.name === 'cat_cafe_forget_deferred_person_memory'); // mcp-cutover-negative-reference: absence
@@ -53,7 +55,9 @@ describe('proactive-memory tools left on the cat surface', () => {
     });
 
     const { EXPLICIT_TOOL_ANNOTATIONS } = await import('../dist/server-toolsets.js');
-    assert.deepEqual(EXPLICIT_TOOL_ANNOTATIONS.cat_cafe_dispose_deferred_person_memory, {
+    assert.equal(EXPLICIT_TOOL_ANNOTATIONS.cat_cafe_dispose_deferred_person_memory, undefined);
+    const { pairedServer } = await import('./helpers/paired-tools.mjs');
+    assert.deepEqual(pairedServer()._registeredTools.cat_cafe_dispose_deferred_person_memory.annotations, {
       readOnlyHint: false,
       destructiveHint: false,
       openWorldHint: false,

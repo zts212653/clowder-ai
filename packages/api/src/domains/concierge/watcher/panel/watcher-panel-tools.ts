@@ -22,7 +22,10 @@ export interface PanelWatcherRunPort {
   callTool(tool: string, args: unknown, callId: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
 }
 
-export async function openWatcherPanelTools(credentials: InvocationCredentialValues): Promise<{
+export async function openWatcherPanelTools(
+  credentials: InvocationCredentialValues,
+  contribution?: import('@cat-cafe/mcp-server/dist/member-gateway.js').ToolsetEnv['contribution'],
+): Promise<{
   readonly port: PanelWatcherRunPort;
   close(): Promise<void>;
 }> {
@@ -30,6 +33,7 @@ export async function openWatcherPanelTools(credentials: InvocationCredentialVal
   const bridge = await createWatcherNativeBridge({
     credentials,
     mode: 'panel',
+    contribution,
     allowedToolNames: panelToolNames,
     async admit(callId) {
       if (seen.has(callId)) return 'replayed';
@@ -39,7 +43,9 @@ export async function openWatcherPanelTools(credentials: InvocationCredentialVal
   });
   return {
     port: {
-      tools: bridge.tools,
+      get tools() {
+        return bridge.tools;
+      },
       async callTool(tool, args, callId, signal) {
         const result = await bridge.call(tool, args, callId, signal);
         const text = Array.isArray(result.content)

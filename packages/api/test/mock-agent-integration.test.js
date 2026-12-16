@@ -337,35 +337,41 @@ describe('F32-a Mock Agent Integration', () => {
       const Fastify = (await import('fastify')).default;
       const { memoryPublishRoutes } = await import('../.tmp/integration-tests/routes/memory-publish.mjs');
 
-      // Minimal in-memory governance store mock
-      const entries = new Map();
-      const governanceStore = {
-        get: (id) => entries.get(id),
-        create: (id, actor) => {
-          const entry = { id, status: 'draft', actor };
-          entries.set(id, entry);
-          return entry;
-        },
-        transition: (id, _action, actor) => {
-          const entry = entries.get(id);
-          entry.status = 'in_review';
-          entry.actor = actor;
-          return entry;
+      const { InvocationRegistry } = await import(
+        '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js'
+      );
+      const registry = new InvocationRegistry();
+      const invocation = await registry.create('owner', 'mock-cat', 'thread-1');
+      let calls = 0;
+      const provider = {
+        async attempt(command, caller) {
+          await caller.assertCurrent();
+          assert.equal(caller.catId, 'mock-cat');
+          assert.equal(caller.userId, 'owner');
+          assert.equal(command.operation, 'memory.publish_transition');
+          calls++;
+          return {
+            status: 'returned',
+            value: { entryId: command.input.entryId, previousStatus: 'draft', currentStatus: 'pending_review' },
+          };
         },
       };
-
       const app = Fastify();
-      await app.register(memoryPublishRoutes, { governanceStore });
-
-      const res = await app.inject({
+      await app.register(memoryPublishRoutes, { provider, registry });
+      const request = {
         method: 'POST',
         url: '/api/plugins/official.memory/publish',
-        payload: {
-          entryId: 'test-entry-1',
-          action: 'submit_review',
-          actor: 'mock-cat',
-        },
+        payload: { entryId: 'test-entry-1', action: 'submit_review', actor: 'mock-cat' },
+      };
+      const denied = await app.inject(request);
+      assert.equal(denied.statusCode, 403);
+      assert.equal(denied.json().error, 'Owner or invocation authorization required');
+      assert.equal(calls, 0);
+      const res = await app.inject({
+        ...request,
+        headers: { 'x-invocation-id': invocation.invocationId, 'x-callback-token': invocation.callbackToken },
       });
+      assert.equal(calls, 1);
       assert.equal(res.statusCode, 200, `expected 200 but got ${res.statusCode}: ${res.body}`);
       const body = JSON.parse(res.body);
       assert.equal(body.entryId, 'test-entry-1');

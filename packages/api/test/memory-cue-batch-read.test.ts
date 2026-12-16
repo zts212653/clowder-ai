@@ -92,7 +92,7 @@ async function fixture(t: TestContext) {
   const get = (ids: string[], headers: Record<string, string> = { 'x-cat-cafe-user': OWNER }) =>
     app.inject({
       method: 'GET',
-      url: `/api/threads/${THREAD}/memory-cues?invocationIds=${encodeURIComponent(JSON.stringify(ids))}`,
+      url: `/api/plugins/official.memory/threads/${THREAD}/cues?invocationIds=${encodeURIComponent(JSON.stringify(ids))}`,
       headers,
     });
   return {
@@ -126,7 +126,7 @@ test('one bounded batch retains every invocation and the legacy consumption proj
   for (const row of batch.json().invocations.slice(0, 4)) {
     const single = await f.app.inject({
       method: 'GET',
-      url: `/api/threads/${THREAD}/invocations/${row.invocationId}/memory-cues`,
+      url: `/api/plugins/official.memory/threads/${THREAD}/invocations/${row.invocationId}/cues`,
       headers: { 'x-cat-cafe-user': OWNER },
     });
     assert.equal(row.status, 200);
@@ -145,7 +145,7 @@ test('batch query and identity bounds fail closed before projection', async (t) 
   ]) {
     const response = await f.app.inject({
       method: 'GET',
-      url: `/api/threads/${THREAD}/memory-cues?invocationIds=${encodeURIComponent(value)}`,
+      url: `/api/plugins/official.memory/threads/${THREAD}/cues?invocationIds=${encodeURIComponent(value)}`,
       headers: { 'x-cat-cafe-user': OWNER },
     });
     assert.equal(response.statusCode, 400);

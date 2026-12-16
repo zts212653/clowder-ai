@@ -705,7 +705,9 @@ describe('F332 unified find: docs + matters groups', () => {
 
   test('the watcher sees the find entry with matters-group fields only; docs fields fail validation', async () => {
     const { createWatcherNativeBridge } = await import('../dist/watcher-native-bridge.js');
+    const { pairedContribution } = await import('./helpers/paired-tools.mjs');
     const bridge = await createWatcherNativeBridge({
+      contribution: pairedContribution(),
       credentials: {
         invocationId: 'watch',
         callbackToken: process.env.CAT_CAFE_CALLBACK_TOKEN,
@@ -732,7 +734,12 @@ describe('F332 unified find: docs + matters groups', () => {
 
   test('the retired directory name is no longer registered for cats', async () => {
     const { CANONICAL_TOOL_REGISTRY } = await import('../dist/canonical-server-tools.js');
-    const names = new Set(CANONICAL_TOOL_REGISTRY.map((tool) => tool.name));
+    const { pairedTools } = await import('./helpers/paired-tools.mjs');
+    assert.equal(
+      CANONICAL_TOOL_REGISTRY.some((tool) => tool.name === 'cat_cafe_search_evidence'),
+      false,
+    );
+    const names = new Set(pairedTools().map((tool) => tool.name));
     assert.equal(names.has('cat_cafe_list_memory_matters'), false); // mcp-cutover-negative-reference: absence
     assert.equal(names.has('cat_cafe_search_evidence'), true);
   });

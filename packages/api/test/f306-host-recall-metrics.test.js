@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { CANONICAL_TOOL_REGISTRY } from '../../mcp-server/dist/canonical-server-tools.js';
-import { createServer } from '../../mcp-server/dist/index.js';
 import { useInvocationAuth } from '../../mcp-server/test/helpers/invocation-auth.js';
+import { pairedServer, pairedTools } from '../../mcp-server/test/helpers/paired-tools.mjs';
 import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
 import { recallMetricsRoutes } from '../.tmp/integration-tests/routes/recall-metrics.mjs';
 import { createApiServer } from '../dist/infrastructure/api-server.js';
@@ -195,7 +194,7 @@ describe('F306 named Host recall metrics', () => {
       headers: { 'x-cat-cafe-user': 'default-user' },
     });
     observed.length = 0;
-    const tool = createServer()._registeredTools.cat_cafe_get_recall_metrics;
+    const tool = pairedServer()._registeredTools.cat_cafe_get_recall_metrics;
     const result = await tool.handler(tool.inputSchema.parse(query), { signal: new AbortController().signal });
     assert.equal(result.isError, undefined);
     assert.deepEqual(JSON.parse(result.content[0].text), canonical.json());
@@ -223,7 +222,7 @@ describe('F306 named Host recall metrics', () => {
     const denied = await tool.handler(query, { signal: new AbortController().signal });
     assert.equal(denied.isError, true);
     assert.equal(observed.length, callsBeforeDenied);
-    const definition = CANONICAL_TOOL_REGISTRY.find((item) => item.name === 'cat_cafe_get_recall_metrics');
+    const definition = pairedTools().find((item) => item.name === 'cat_cafe_get_recall_metrics');
     assert.equal(definition.policy.resourceFamily, 'recall-metrics');
     assert.deepEqual(definition.operation.boundary.risk, { level: 'read', openWorld: false });
     assert.deepEqual(definition.operation.boundary.authorizationPaths[0].scope, { kind: 'local-runtime' });

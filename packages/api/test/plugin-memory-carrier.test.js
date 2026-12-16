@@ -148,7 +148,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
     const response = await app.inject({
       method: 'GET',
       url: `/api/plugins/official.memory/kv?threadId=default&key=${key}`,
-      headers: { 'x-cat-cafe-user': 'owner' },
+      headers: { 'x-test-session-user': 'owner' },
     });
     assert.equal(response.statusCode, 200, response.body);
     return response.json().value;
@@ -157,7 +157,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
     const response = await app.inject({
       method: 'POST',
       url: '/api/plugins/official.memory/kv',
-      headers: { 'x-cat-cafe-user': 'owner' },
+      headers: { 'x-test-session-user': 'owner' },
       payload: { threadId: 'default', key, value, updatedBy: 'user' },
     });
     assert.equal(response.statusCode, 201, response.body);

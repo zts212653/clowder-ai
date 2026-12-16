@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import type { MessageSearchResponse } from '@cat-cafe/shared';
-import { boundMessageSearchResponse } from '../../api/src/domains/memory/message-search-budget.js';
+import { boundMessageSearchResponse, type MessageSearchResponse } from '@cat-cafe/shared';
 import { handleSearchEvidence } from '../.tmp/integration-tests/tools/evidence-tools.mjs';
 
 let env: NodeJS.ProcessEnv, fetch: typeof globalThis.fetch;
