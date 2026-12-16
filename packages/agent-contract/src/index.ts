@@ -7,6 +7,7 @@ import {
   type CatVariant,
   type CliConfig,
   type ClientId,
+  MEMBER_CLIENT_IDS,
   type VoiceConfig,
 } from '@cat-cafe/shared';
 import { z } from 'zod';
@@ -166,7 +167,7 @@ export const agentAccessReadinessSchema = z.discriminatedUnion('state', [
 
 export type AgentAccessReadiness = z.infer<typeof agentAccessReadinessSchema>;
 
-const clientIdSchema = z.enum(['anthropic', 'openai', 'google', 'kimi', 'antigravity', 'opencode', 'catagent', 'acp']);
+const clientIdSchema = z.enum(MEMBER_CLIENT_IDS);
 
 /** @deprecated Compatibility with saved agent-access payloads. Use the declared V2 operations for new integrations. */
 export const agentAccessKimiLaunchRequestSchema = z.object({
@@ -339,6 +340,8 @@ export const agentAccessModelCatalogSchema = z.object({
   defaultEffortLabel: z.string().optional(),
   defaultModelSource: agentAccessCatalogSource.optional(),
   defaultEffortSource: agentAccessCatalogSource.optional(),
+  defaultServiceTier: z.enum(['standard', 'fast']).optional(),
+  defaultServiceTierLabel: z.string().max(120).optional(),
   selectedModel: z.string().optional(),
   selectedModelLabel: z.string().optional(),
   selectedEffort: z.string().optional(),
@@ -500,7 +503,7 @@ export const agentAccessNativeEventRequestSchema = z.discriminatedUnion('client'
 export type AgentAccessNativeEventRequest = z.infer<typeof agentAccessNativeEventRequestSchema>;
 
 export const agentAccessClientDirectorySchema = z.object({
-  clients: z.array(z.object({ id: clientIdSchema.or(z.literal('a2a')), label: z.string() })),
+  clients: z.array(z.object({ id: clientIdSchema, label: z.string() })),
   windowsPluginOnlyRouting: z.boolean().optional(),
 });
 export type AgentAccessClientDirectory = z.infer<typeof agentAccessClientDirectorySchema>;
@@ -543,8 +546,9 @@ export const agentAccessDetectionSchema = z.object({
     z.object({
       id: z.string(),
       label: z.string(),
-      clientId: clientIdSchema.or(z.literal('a2a')),
+      clientId: clientIdSchema,
       memberCarriers: z.array(z.enum(CAT_CARRIERS)).nonempty().optional(),
+      carrierRefs: z.record(z.enum(CAT_CARRIERS), z.string()).optional(),
       installed: z.boolean(),
       models: z.array(z.string()),
       command: z.string().optional(),
@@ -564,7 +568,6 @@ export const agentAccessDetectionSchema = z.object({
         .optional(),
       dshSetupSupported: z.boolean().optional(),
       dshDesktop: z.boolean().optional(),
-      onboardingEligible: z.boolean().optional(),
       env: z.object({ DSH_HOME: z.string().optional() }).optional(),
       ...agentAdapterDiscoveryMetadataSchema.shape,
       modelSource: z.enum(['tool_config', 'tool_recent']).optional(),
@@ -590,7 +593,15 @@ export const agentAccessDetectionSchema = z.object({
         .optional(),
     }),
   ),
-  partialFailures: z.array(z.object({ id: z.string() })).optional(),
+  // Only an actual probe error appears here; a skipped/unavailable adapter is not a failure.
+  partialFailures: z
+    .array(
+      z.object({
+        id: z.string(),
+        reason: z.enum(['timeout', 'probe_error']).optional(),
+      }),
+    )
+    .optional(),
 });
 
 export type AgentAccessDetection = z.infer<typeof agentAccessDetectionSchema>;

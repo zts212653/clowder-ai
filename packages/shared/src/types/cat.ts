@@ -13,17 +13,19 @@ import type { VoiceConfig } from './tts.js';
  * CLI client identity used to invoke a cat (e.g. 'anthropic' → claude CLI, 'openai' → codex CLI).
  * Renamed from CatProvider in clowder-ai#340 P5.
  */
-export type ClientId =
-  | 'anthropic'
-  | 'openai'
-  | 'google'
-  | 'kimi'
-  | 'pi'
-  | 'antigravity'
-  | 'opencode'
-  | 'a2a'
-  | 'catagent'
-  | 'acp'; // F161: Generic ACP client for unknown/user-provided ACP agents
+export const MEMBER_CLIENT_IDS = [
+  'anthropic',
+  'openai',
+  'google',
+  'kimi',
+  'antigravity',
+  'opencode',
+  'catagent',
+  'a2a',
+  'acp', // Generic ACP client for unknown/user-provided ACP agents
+] as const;
+export type MemberClientId = (typeof MEMBER_CLIENT_IDS)[number];
+export type ClientId = MemberClientId | 'pi';
 
 /** @deprecated clowder-ai#340: Use {@link ClientId} instead. Kept as alias for backward compatibility. */
 export type CatProvider = ClientId;
