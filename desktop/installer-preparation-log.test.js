@@ -27,7 +27,7 @@ const messages = installerSource
   .split(/\r?\n/)
   .filter((line) => !line.startsWith('chinese_simplified.'))
   .join('\n');
-const installDelete = installerSource.split('[InstallDelete]')[1].split('[UninstallRun]')[0];
+const installDelete = installerSource.split('[InstallDelete]')[1].split('[UninstallDelete]')[0];
 
 // Use real Inno execution and test-only PowerShell helper payloads.
 async function writeProbe(root, { createAppDir = false, privileges = 'lowest', helpers }) {
@@ -306,24 +306,30 @@ test('native Setup keeps identity-helper stderr in the setup log even when the h
       'path-resolver-extract',
       'identity-check',
       'shutdown-extract',
-      'shutdown',
-      'file-use-check',
+      'shutdown-graceful',
+      'shutdown-elevated',
       'preparation',
       'payload-replacement',
     ]);
     assert.match(recorded, /Setup stage identity-check: finished, elapsedMs=\d+, started=1, exit=0/);
-    assert.match(recorded, /Setup stage shutdown: finished, elapsedMs=\d+, started=1, exit=0/);
+    assert.match(recorded, /Setup stage shutdown-graceful: finished, elapsedMs=\d+, started=1, exit=0/);
+    assert.match(recorded, /Setup stage shutdown-elevated: finished, elapsedMs=\d+, started=1, exit=0/);
     assert.match(
       recorded,
       /Setup stage native-preparation: ready confirmed[\s\S]*Setup stage identity-extract: started/,
     );
     assert.match(
       recorded,
-      /Setup stage file-use-check: started \(Windows Restart Manager handoff\)[\s\S]*Setup stage file-use-check: finished, elapsedMs=\d+, outcome=installing[\s\S]*Setup stage payload-replacement: started/,
+      /Setup stage shutdown-graceful: started[\s\S]*Setup stage shutdown-graceful: finished[\s\S]*Setup stage shutdown-elevated: started[\s\S]*Setup stage shutdown-elevated: finished[\s\S]*Setup stage payload-replacement: started/,
     );
-    const noFileCheck = await runProbe(root, ['/NOCLOSEAPPLICATIONS']);
-    assert.equal(noFileCheck.installed.status, 0, noFileCheck.installed.stdout + noFileCheck.installed.stderr);
-    assert.doesNotMatch(noFileCheck.recorded, /Setup stage file-use-check:/);
+    assert.doesNotMatch(recorded, /file-use-check|Windows Restart Manager handoff/);
+    const noCloseApplications = await runProbe(root, ['/NOCLOSEAPPLICATIONS']);
+    assert.equal(
+      noCloseApplications.installed.status,
+      0,
+      noCloseApplications.installed.stdout + noCloseApplications.installed.stderr,
+    );
+    assert.doesNotMatch(noCloseApplications.recorded, /file-use-check|Windows Restart Manager handoff/);
   });
 });
 
@@ -335,7 +341,8 @@ test('native Setup times a failed shutdown and refuses installation before repla
     });
     const { installed, recorded } = await runProbe(root);
     assert.equal(installed.status, 7, installed.stdout + installed.stderr);
-    assert.match(recorded, /Setup stage shutdown: finished, elapsedMs=\d+, started=1, exit=74/);
+    assert.match(recorded, /Setup stage shutdown-graceful: finished, elapsedMs=\d+, started=1, exit=74/);
+    assert.match(recorded, /Setup stage shutdown-elevated: finished, elapsedMs=\d+, started=1, exit=74/);
     assert.match(recorded, /Unable to stop the target installation safely/);
     assert.doesNotMatch(recorded, /Setup stage payload-replacement: started/);
     assert.equal(fs.existsSync(path.join(root, 'program')), false);

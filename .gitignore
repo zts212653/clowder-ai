@@ -25,6 +25,9 @@ build/
 # Isolated browser outputs are rebuildable; worktree:finish preserves them in quarantine.
 /packages/web/.next-test-*/
 /packages/web/tsconfig.next-test-*.json
+# Atomic Web build staging/rollback directories (never committed).
+/packages/web/.next-build-staging/
+/packages/web/.next-prev/
 
 # PWA generated service worker files
 packages/web/public/sw.js
@@ -247,7 +250,3 @@ packages/api/test/__b1_parent_a__/
 var/f309-artwork-preview/
 # Host-owned build output; release afterPack compiles its own target binary.
 desktop/plugin-window/native/app-assist
-
-# Feature archives are injected by stage-bundled-agent-archives.mjs during packaging.
-packages/api/src/domains/plugin/bundled-packages/*/*/package.tgz
-!packages/api/src/domains/plugin/bundled-packages/official.agent-*/*/package.tgz

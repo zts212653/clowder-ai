@@ -1,5 +1,9 @@
 .cat-cafe-runtime-revision export-subst
 
+# The portable installer launcher switches cmd.exe to UTF-8 and must be checked
+# out with CRLF line endings (cmd.exe mis-parses UTF-8 batch files with LF-only).
+desktop/scripts/install-clowder.bat text eol=crlf
+
 # Prebuild fingerprints and tracked generated inputs must survive native Windows checkout.
 packages/web/src/app/*.css text eol=lf
 packages/ui/src/styles.css text eol=lf

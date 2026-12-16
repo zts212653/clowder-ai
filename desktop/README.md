@@ -1,7 +1,7 @@
 # Clowder AI Desktop
 
 基于 Electron 的桌面应用壳层，为 Clowder AI 提供一键启动、系统托盘和独立窗口体验。
-当前支持 **Windows 安装器** 和 **macOS DMG 安装器**。
+当前支持 **Windows 便携 ZIP + `install-clowder.ps1`/`.bat`（主推，免商业签名、免管理员）**、可选的 **Windows Inno 安装器** 和 **macOS DMG 安装器**。
 
 ## 设计哲学
 
@@ -26,7 +26,10 @@ desktop/
 ├── package.json         # Electron 包配置与 electron-builder 构建设置
 ├── scripts/
 │   ├── build-mac.sh     # macOS DMG 构建脚本（6 步流水线）
-│   └── build-desktop.ps1 # Windows 安装包构建脚本
+│   ├── build-desktop.ps1 # Windows 完整打包脚本（安装 EXE + 便携 ZIP）
+│   ├── build-release.ps1 # 隔离 worktree 发布入口（纯便携 / 双产出 / 仅 EXE）
+│   ├── install-clowder.ps1 # 用户侧便携安装/升级器（PS 5.1 + pwsh）
+│   └── install-clowder.bat # 双击启动入口（兼容中文/空格/括号路径）
 └── assets/
     ├── icon.ico         # Windows 图标
     ├── icon.icns        # macOS 图标（由 icon.png 自动生成）
@@ -35,7 +38,7 @@ desktop/
 
 ## 前置要求
 
-1. **Node.js** ≥ 20（与主项目一致）
+1. **Node.js** ≥ 24（与仓库 `engines.node` 及 Windows 便携 Node 锁定一致）
 2. **pnpm** ≥ 8（主项目依赖管理）
 3. **desktop 子包依赖已安装**：
    ```bash
@@ -91,11 +94,15 @@ pnpm desktop:pack
 # 构建完整的 macOS DMG
 pnpm desktop:build:mac
 
-# 构建完整的 Windows 安装包（需要 Inno Setup 6）
-pnpm desktop:installer
-# 或带参数跳过某些步骤
-powershell .\desktop\scripts\build-desktop.ps1 -SkipWebBuild -SkipBundleDeps
+# 主推：Windows 纯便携发布（便携 ZIP + install-clowder 脚本 + SHA256SUMS.txt；免商业签名、免管理员、无需 Inno Setup）
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-release.ps1 `
+  -Ref HEAD -OfflineCacheDir <offline-cache> -SkipInstaller -OutDir <release-out>
+
+# 默认双产出（Inno 安装 EXE + 便携 ZIP，需要 Inno Setup 6）
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-desktop.ps1
 ```
+
+> 正式 Windows 发布主推 `build-release.ps1 -SkipInstaller`；受限终端或无商业签名环境不要使用仅 EXE 的 `-SkipPortableZip` 老路。正式包必须走完整流水线，不要用 `-SkipWebBuild`、`-SkipBundleDeps` 等诊断开关生成发布包。完整入口、中间件锁定、离线缓存、产物核对与便携安装升级见 [WINDOWS-PACKAGING.md](WINDOWS-PACKAGING.md)。
 
 ## 打包分发
 
@@ -169,43 +176,64 @@ dist/ClowderAI-{version}-x64.dmg     # Intel Mac
 
 ---
 
-### Windows 安装包
+### Windows 分发与安装包
 
-构建一个独立的 `.exe` 安装程序。安装完成后可直接启动，无需再手动 `pnpm install`：
+**主推：便携 ZIP + `install-clowder.ps1` / `install-clowder.bat` + `SHA256SUMS.txt`**。适用于受限终端、无商业代码签名、免管理员权限的 Windows x64 机器；不依赖 Inno Setup，也不使用 `%TEMP%\is-*.tmp` 自解压 EXE。正式发布从隔离 worktree 构建：
 
-```bash
-# 一键构建完整安装包（需要 Inno Setup 6）
-pnpm desktop:installer
-
-# 或直接使用 PowerShell 并跳过某些步骤
-.\desktop\scripts\build-desktop.ps1 -SkipWebBuild -SkipBundleDeps
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-release.ps1 `
+  -Ref HEAD -OfflineCacheDir <offline-cache> `
+  -SkipInstaller -OutDir <release-out>
 ```
+
+产物包含 `ClowderAI-<version>.zip`（ZIP 内 `scripts\` 也带两个安装器脚本）、`install-clowder.ps1`、`install-clowder.bat`、`SHA256SUMS.txt`、`build-manifest.json`、`release-summary.json`（`installer: null`）。安装器默认安装到 `%LOCALAPPDATA%\ClowderAI`，把用户数据保留在 `%LOCALAPPDATA%\Clowder AI`，校验失败即拒绝安装；详见 [WINDOWS-PACKAGING.md](WINDOWS-PACKAGING.md) 第 1、3、4.2 节。
+
+需要安装向导和系统卸载入口、且已配置代码签名时，使用默认双产出（不加 `-SkipInstaller`，需要 Inno Setup 6）：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-release.ps1 `
+  -Ref HEAD -OfflineCacheDir <offline-cache> -OutDir <release-out>
+# 或本地直接运行完整流水线
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\build-desktop.ps1
+```
+
+仅 EXE 的 `-SkipPortableZip` 路径只保留给已配置代码签名的环境，不是受限/无签名环境的推荐路径；`-SkipInstaller` 与 `-SkipPortableZip` 同时传入会 fail-closed。正式发布请严格按 [WINDOWS-PACKAGING.md](WINDOWS-PACKAGING.md) 核对 Redis/Node/Electron 锁定、内置插件与版本一致性；诊断开关不得用于正式包。
 
 构建流程（`desktop/scripts/build-desktop.ps1`）：
 1. 构建 Web 应用（`pnpm build`）
-2. 冻结生产依赖导出 导出 api / web / mcp-server 运行时包（扁平化 node_modules，无 Windows junction）
-3. 下载 Node.js 便携版（ABI 版本与构建机一致，确保 native 模块兼容）
-4. 下载/复制 Windows 便携版 Redis
+2. 冻结生产依赖导出 api / web / mcp-server 运行时包（扁平化 node_modules，无 Windows junction）
+3. 打包 Node.js 24 便携版（主版本与构建机一致，确保 native 模块 ABI 兼容）
+4. 校验并打包锁定的 Windows 便携版 Redis 8.12.2（版本、SHA256、重复 `--save` 启动冒烟）
 5. 构建 Electron 壳（`electron-builder --win --dir`）
-6. 编译 Inno Setup 安装包（`dist/ClowderAI-Setup-x.x.x.exe`）
+6. 校验 `.build-commit` 与 API 必含文件；仅未传 `-SkipInstaller` 时为 Inno 生成 `bundled/archives/*.tar.gz`
+7. 编译 Inno Setup 安装包（`dist/ClowderAI-Setup-x.x.x.exe`；`-SkipInstaller` 时跳过，体检也不要求 Inno）
+8. 组装便携 ZIP（含 `scripts\stop-installed-desktop.ps1`、`resolve-install-path.ps1`、`configure-desktop-instance.ps1`、`uninstall-cleanup.cjs`、`install-clowder.ps1`、`install-clowder.bat` 等）并写 `build-manifest.json`
+9. `build-release.ps1` 归档便携 ZIP、安装器脚本、EXE（若有）与清单，生成 `SHA256SUMS.txt` 并逐文件复核
 
-安装包在目标机器上执行：
+便携安装器在目标机器上执行（免管理员）：
+- 校验 SHA-256 与 ZIP 条目安全，解压到版本槽/`current`，核心载荷不齐或长路径预检失败即阻断
+- 静默停止旧便携槽与旧 Inno 安装目录的归属进程（绝不误杀无关 `node`/`redis-server`）
+- 创建 `scripts\node_modules` 免管理员目录联接，运行 `post-install-offline.ps1` 与 `generate-desktop-config.ps1 -InstallType portable`
+- 升级时自动把 Clowder 拥有的 skills Junction 重绑到新槽；用户自建目录与其他工具链接不动
+- 创建/更新桌面与开始菜单快捷方式，必要时干净环境启动；用户数据目录完全保留
+- 便携版默认不自动检查/弹窗拉取公网 GitHub `Setup.exe`，保留手动检查更新
+
+Inno 安装包在目标机器上执行：
 - 复制运行时包 + 构建产物 + Electron 壳 + 便携 Node.js + 便携 Redis
-- 运行 `post-install-offline.ps1`：生成 `.env`、挂载 skills 软链接
-- 按用户在安装向导中选择的组件，尝试安装 AI CLI 工具（优先 bundled tarball，回退联网）
-- 创建桌面快捷方式
-- 注册表启用 Windows 长路径支持
+- 运行 `post-install-offline.ps1`：生成 `.env`、挂载/重绑 skills 链接
+- 创建桌面/开始菜单快捷方式
+- 注册表启用 Windows 长路径支持（便携版不改 HKLM，检测到长路径风险时要求更短目标目录）
 
 ### 离线安装包特性
 
 | 特性 | 状态 | 说明 |
 |------|------|------|
 | 零网络安装 | ✅ | 运行时包（冻结依赖导出）+ Node.js + Redis + 构建产物全部预打包 |
-| 长路径支持 | ✅ | 安装时自动启用 Windows LongPathsEnabled |
+| 长路径支持 | ✅ | Inno 安装时启用 Windows LongPathsEnabled；免管理员便携版预检该开关与投影路径，必要时要求改用 `C:\ClowderAI` |
 | 单实例运行 | ✅ | 重复启动会聚焦已有窗口 |
 | 系统托盘 | ✅ | 最小化到托盘，右键菜单 |
 | AI CLI 工具 | ⚠️ 部分 | 优先从 bundled tarball 离线安装；无缓存时尝试联网；均失败则提示手动安装 |
-| 自动更新 | ❌ | 需手动下载新版安装包覆盖安装 |
+| 自动更新 | ❌ | 便携版默认禁用自动拉取公网 GitHub EXE，保留手动检查更新；升级需下载新版便携发布目录后运行 `install-clowder.bat` |
 
 ## 安装后首次启动（Windows）
 
@@ -213,9 +241,9 @@ pnpm desktop:installer
 
 ### 步骤
 
-1. **运行安装包** — 双击 `ClowderAI-Setup-x.x.x.exe`，选择 `Full`（全部 CLI 工具）或 `Minimal`（仅核心）
-2. **等待安装完成** — 安装器自动完成：解包应用 + 便携 Node.js + 便携 Redis → 生成 `.env` → 挂载 skills → 安装所选 CLI 工具
-3. **启动 Clowder AI** — 安装结束后勾选"Launch Clowder AI"，或从桌面快捷方式启动
+1. **运行安装入口** — 主推：把发布目录中的 ZIP、`install-clowder.ps1`、`install-clowder.bat`、`SHA256SUMS.txt` 放在一起，双击 `install-clowder.bat`（免管理员、默认装到 `%LOCALAPPDATA%\ClowderAI`）；已配置签名的安装版可双击 `ClowderAI-Setup-x.x.x.exe`，选择 `Full` 或 `Minimal`
+2. **等待安装完成** — 便携安装器校验哈希与 ZIP 安全 → 解包应用 + 便携 Node.js + 便携 Redis → 停旧进程 → 生成 `.env`、挂载/重绑 skills → 写回执与快捷方式；Inno 安装器执行对应安装步骤
+3. **启动 Clowder AI** — 便携版默认安装后自动启动，或从桌面/开始菜单快捷方式启动；Inno 安装结束后勾选“Launch Clowder AI”
 4. **配置 Provider** — 打开 Hub → 账号配置，为你要使用的 AI 服务完成认证：
    - **Claude** — 运行 `claude` 命令完成 Anthropic 登录
    - **Codex** — 运行 `codex` 命令完成 OpenAI 登录
@@ -230,6 +258,8 @@ pnpm desktop:installer
    npm install -g @moonshot-ai/kimi-code             # Kimi Code
    ```
    > 安装包内已 bundle 便携 Node.js，安装过程中会自动使用。手动补装时需确保系统 PATH 中有 Node.js 或 Python。
+
+> 便携版安装/升级/回滚与回执字段详见 [WINDOWS-PACKAGING.md](WINDOWS-PACKAGING.md) 第 4.2 节；升级后旧版本槽仍保留，用户数据始终位于 `%LOCALAPPDATA%\Clowder AI`。
 
 ## 调试
 
@@ -260,7 +290,7 @@ Windows 的活动日志仍用 `desktop.log`，通常每段最多 32 MiB。归档
 
 | 平台 | 状态 | 说明 |
 |------|------|------|
-| Windows | ✅ 已验证 | Inno Setup 安装器（`dist/ClowderAI-Setup-x.x.x.exe`） |
+| Windows | ✅ 已验证 | 主推便携 ZIP + `install-clowder.ps1`/`.bat` + `SHA256SUMS.txt`（`build-release.ps1 -SkipInstaller`）；已配置签名环境可选 Inno Setup 安装器（`ClowderAI-Setup-x.x.x.exe`） |
 | macOS | ✅ 已验证 | DMG 安装器（`dist/ClowderAI-{version}-{arch}.dmg`），2026-04-23 已补齐 clean macOS build/首启证据 |
 | Linux | ❌ 暂不支持 | 尚无 Linux 安装包 |
 

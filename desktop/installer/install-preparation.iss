@@ -1,9 +1,5 @@
-type
-  TFileUseStage = (fuNone, fuPending, fuChecking, fuPrompt);
-
 var
-  FileUseStage: TFileUseStage;
-  PreparationStartedAt, FileUseStartedAt, ReplacementStartedAt: Cardinal;
+  PreparationStartedAt, ReplacementStartedAt: Cardinal;
   ReadyCaption: String;
   ReadyMemoWasVisible: Boolean;
 
@@ -28,7 +24,6 @@ begin
   Result := True;
   if CurPageID = wpReady then begin
     // Inno can do native checks before it switches to wpPreparing.
-    FileUseStage := fuNone;
     PreparationStartedAt := GetTickCount;
     if not WizardSilent then begin
       ReadyCaption := WizardForm.ReadyLabel.Caption;
@@ -42,9 +37,6 @@ begin
       WizardForm.PageDescriptionLabel.Update;
     end;
     Log('Setup stage native-preparation: ready confirmed');
-  end else if (CurPageID = wpPreparing) and (FileUseStage = fuPrompt) then begin
-    FinishSetupStage('file-use-prompt', FileUseStartedAt, ', outcome=continue-requested');
-    FileUseStage := fuNone;
   end;
 end;
 
@@ -203,57 +195,48 @@ begin
   Cmd := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}') +
          '\stop-installed-desktop.ps1" -AppDir "' + AppDir + '"';
   if InstanceRoot <> '' then Cmd := Cmd + ' -InstanceRoot "' + InstanceRoot + '"';
+  // Segment 1: the original-user token can reach the normal Electron instance
+  // lock and ask it to quit gracefully. This token may not see the Path of an
+  // elevated residual process, so it must not be the only cleanup pass.
   ShowPreparationBody(WizardForm.PreparingLabel, 'SetupWaitForExit');
-  Log('Setup stage shutdown: started');
+  Log('Setup stage shutdown-graceful: started');
   StartedAt := GetTickCount;
-  Started := ExecAsOriginalUser(PowerShellPath, Cmd, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
-  FinishSetupStage('shutdown', StartedAt, ', started=' + IntToStr(Ord(Started)) + ', exit=' + IntToStr(ExitCode));
+  Started := ExecAsOriginalUser(
+    PowerShellPath, Cmd + ' -WaitSeconds 5', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  FinishSetupStage('shutdown-graceful', StartedAt,
+    ', started=' + IntToStr(Ord(Started)) + ', exit=' + IntToStr(ExitCode));
+  if (not Started) or (ExitCode <> 0) then
+    Log('Setup stage shutdown-graceful: warning; elevated fallback will clean remaining processes');
+  // Segment 2: Setup is already elevated. This pass can see and terminate every
+  // process whose canonical executable path is under {app}\, including a
+  // high-integrity residual the original-user pass could not inspect. It never
+  // targets a process outside that exact installation prefix.
+  ShowPreparationBody(WizardForm.PreparingLabel, 'SetupCleanupProcesses');
+  Log('Setup stage shutdown-elevated: started');
+  StartedAt := GetTickCount;
+  Started := Exec(PowerShellPath, Cmd + ' -SkipGraceful -WaitSeconds 0',
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  FinishSetupStage('shutdown-elevated', StartedAt,
+    ', started=' + IntToStr(Ord(Started)) + ', exit=' + IntToStr(ExitCode));
   if (not Started) or (ExitCode <> 0) then begin
     Result := CustomMessage('SetupShutdownFailed');
     exit;
   end;
   WizardForm.PreparingLabel.Visible := False;
-  FileUseStage := fuPending;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  // Inno re-enters wpPreparing after successful script preparation only when
-  // it will query Restart Manager. It owns any resulting file-in-use prompt.
   if CurPageID = wpPreparing then begin
-    // Back from a file-in-use prompt must restore the actual Ready summary.
     if ReadyCaption <> '' then begin
       WizardForm.ReadyLabel.Caption := ReadyCaption;
       WizardForm.AdjustLabelHeight(WizardForm.ReadyLabel);
       WizardForm.ReadyMemo.Visible := ReadyMemoWasVisible;
       ReadyCaption := '';
     end;
-    if FileUseStage = fuPending then begin
-      FileUseStage := fuChecking;
-      ShowPreparationBody(WizardForm.PreparingLabel, 'SetupCheckFilesInUse');
-      Log('Setup stage file-use-check: started (Windows Restart Manager handoff)');
-      FileUseStartedAt := GetTickCount;
-    end else if (FileUseStage = fuChecking) and not WizardSilent and WizardForm.PreparingMemo.Visible then begin
-      FinishSetupStage('file-use-check', FileUseStartedAt, ', outcome=prompt');
-      FileUseStage := fuPrompt;
-      Log('Setup stage file-use-prompt: started');
-      FileUseStartedAt := GetTickCount;
-    end;
   end else if CurPageID = wpInstalling then begin
-    if FileUseStage = fuChecking then
-      FinishSetupStage('file-use-check', FileUseStartedAt, ', outcome=installing');
-    FileUseStage := fuNone;
     FinishSetupStage('preparation', PreparationStartedAt, ', outcome=installing');
-  end else if (CurPageID = wpReady) and (FileUseStage = fuPrompt) then begin
-    FinishSetupStage('file-use-prompt', FileUseStartedAt, ', outcome=returned-to-ready');
-    FileUseStage := fuNone;
   end;
-end;
-
-procedure DeinitializeSetup;
-begin
-  if FileUseStage = fuPrompt then
-    FinishSetupStage('file-use-prompt', FileUseStartedAt, ', outcome=setup-exited');
 end;
 
 procedure BeginPayloadReplacement;

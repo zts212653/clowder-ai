@@ -24,7 +24,10 @@
   Diagnostic-only: skip electron-builder and use unverified existing desktop-dist/.
 
 .PARAMETER SkipInstaller
-  Skip Inno Setup compilation.
+  Skip Inno Setup compilation and its installer-only runtime archives
+  (bundled/archives/*.tar.gz). Portable-only builds still validate API/Web
+  identities and deploy-api files, and the offline preflight does not require
+  Inno Setup/ChineseSimplified.isl.
 
 .PARAMETER SkipPortableZip
   Skip portable zip assembly.
@@ -37,8 +40,25 @@
   Allow a diagnostic build from a dirty checkout. The generated manifest keeps
   the dirty-input evidence, but this mode must not be used for a release EXE.
 
+.PARAMETER MiddlewareCacheDir
+  Optional local/intranet cache containing the locked runtime middleware
+  archives. Defaults to $env:CLOWDER_MIDDLEWARE_CACHE. Redis is never fetched
+  from the mutable latest-release endpoint; the lock file pins the tag, archive
+  and SHA-256.
+
+.PARAMETER OfflineCacheDir
+  Optional flat offline cache containing the locked Redis/Electron archives,
+  winCodeSign-2.6.0 (or its .7z archive) and pnpm-<locked>.tgz. Also falls
+  back to $env:CLOWDER_OFFLINE_CACHE and to the legacy middleware cache paths.
+  Work files are kept under <OfflineCacheDir>\_work when it is writable.
+
+.PARAMETER PreflightOnly
+  Run only the offline/environment checks, print PASS/FAIL for each check and
+  exit without starting a build.
+
 .EXAMPLE
   .\desktop\scripts\build-desktop.ps1
+
 #>
 
 param(
@@ -48,10 +68,21 @@ param(
     [switch]$SkipInstaller,
     [switch]$SkipPortableZip,
     [switch]$NoManifest,
-    [switch]$AllowDirtyInputs
+    [switch]$AllowDirtyInputs,
+    [string]$MiddlewareCacheDir,
+    [string]$OfflineCacheDir,
+    [switch]$PreflightOnly
 )
 
 $ErrorActionPreference = "Stop"
+
+$offlineCacheHelper = Join-Path $PSScriptRoot 'offline-cache.ps1'
+if (-not (Test-Path -LiteralPath $offlineCacheHelper -PathType Leaf)) {
+    throw "Offline cache helper is missing: $offlineCacheHelper"
+}
+. $offlineCacheHelper
+$OfflineCacheDir = Resolve-ClowderOfflineCacheDir -OfflineCacheDir $OfflineCacheDir -MiddlewareCacheDir $MiddlewareCacheDir
+$MiddlewareCacheDir = Resolve-ClowderMiddlewareCacheDir -OfflineCacheDir $OfflineCacheDir -MiddlewareCacheDir $MiddlewareCacheDir
 
 function Write-Step  { param([string]$msg) Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Write-Ok    { param([string]$msg) Write-Host "  [OK] $msg" -ForegroundColor Green }
@@ -60,10 +91,43 @@ function Write-Err   { param([string]$msg) Write-Host "  [ERR] $msg" -Foreground
 
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
 $integrityTool = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\installer-integrity.mjs'
+$versionPolicyTool = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\release-version-policy.mjs'
+$middlewareGate = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\build-middleware-gate.ps1'
+$middlewareGuardTool = Join-Path (Join-Path $ProjectRoot 'desktop') 'scripts\runtime-middleware-guard.mjs'
 $script:SetupIntegrityLevel = $null
 $script:BuildRootIntegrity = $null
+$script:MiddlewareManifest = $null
+$script:PortableRedisVersion = $null
+$script:ReleaseVersion = $null
+$script:StagedRootPackage = $null
 $generatedSetupPath = $null
 $generatedPortablePath = $null
+$distDir = Join-Path $ProjectRoot 'dist'
+if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
+if (-not (Test-Path -LiteralPath $versionPolicyTool)) { throw "Version policy helper is missing: $versionPolicyTool" }
+if (-not (Test-Path -LiteralPath $middlewareGate)) { throw "Middleware gate is missing: $middlewareGate" }
+if (-not (Test-Path -LiteralPath $middlewareGuardTool)) { throw "Middleware guard is missing: $middlewareGuardTool" }
+if ($PreflightOnly) {
+    $preflight = Invoke-ClowderOfflinePreflight -ProjectRoot $ProjectRoot -OfflineCacheDir $OfflineCacheDir -SkipInstaller:$SkipInstaller
+    Write-ClowderPreflightReport -Preflight $preflight
+    if ($preflight.AllPassed) { exit 0 }
+    exit 1
+}
+function Initialize-ReleaseVersion {
+    if ($script:ReleaseVersion) { return }
+    $resolved = (& node $versionPolicyTool resolve --desktop-package (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $resolved) {
+        throw "Could not resolve the single release version: $resolved"
+    }
+    $script:ReleaseVersion = $resolved
+    $stagingDir = Join-Path $distDir 'build-staging'
+    $script:StagedRootPackage = Join-Path $stagingDir 'package.json'
+    $stageOutput = (& node $versionPolicyTool stage-package --source (Join-Path $ProjectRoot 'package.json') --version $script:ReleaseVersion --output $script:StagedRootPackage 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not stage package.json with release version $($script:ReleaseVersion): $stageOutput"
+    }
+    Write-Host "  Release version (single source): $($script:ReleaseVersion)" -ForegroundColor Cyan
+}
 if (-not $AllowDirtyInputs -and $SkipElectronBuild) {
     throw '-SkipElectronBuild has no verified shell source receipt. Rebuild Electron for a release; use -AllowDirtyInputs only for diagnostics.'
 }
@@ -146,6 +210,11 @@ function Assert-ApiDesktopBundle {
 }
 
 # Step 1: Build web app
+$explicitBuilderCache = -not [string]::IsNullOrWhiteSpace($env:ELECTRON_BUILDER_CACHE)
+$offlineBuild = Initialize-ClowderOfflineEnvironment -ProjectRoot $ProjectRoot -OfflineCacheDir $OfflineCacheDir
+Write-Host "  Node: $($offlineBuild.NodeVersion); pnpm: $($offlineBuild.Pnpm.Version); system CA injected: $($offlineBuild.CaInjected)" -ForegroundColor Cyan
+if ($offlineBuild.BuilderCache) { Write-Host "  electron-builder cache: $($offlineBuild.BuilderCache)" -ForegroundColor Cyan }
+if ($offlineBuild.ElectronCacheRoot) { Write-Host "  Electron cache: $($offlineBuild.ElectronCacheRoot)" -ForegroundColor Cyan }
 Write-Step "Step 1/9 - Build web application"
 if (-not $SkipWebBuild) {
     Push-Location $ProjectRoot
@@ -183,6 +252,17 @@ if (-not $SkipWebBuild) {
 } else {
     Write-Ok "Skipped (existing artifacts)"
 }
+# The compiled dist output must agree with the tracked source receipts. This
+# also rejects a stale -SkipWebBuild reuse built from different package inputs.
+$bundledSelectionTool = Join-Path $ProjectRoot 'packages/api/scripts/copy-bundled-plugin-packages.mjs'
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'packages/api/dist/domains/plugin/bundled-plugin-definitions.js'))) {
+    throw "API dist is missing. Build without -SkipWebBuild before packaging."
+}
+& node $bundledSelectionTool --check
+if ($LASTEXITCODE -ne 0) {
+    throw "Bundled plugin selection does not match its tracked receipts. Rebuild API and Web together."
+}
+Write-Ok "Bundled plugin selection matches tracked receipts"
 Assert-WebBuildIdentity (Join-Path $ProjectRoot 'packages/web')
 
 # Step 2: ordinary frozen install, then materialize portable runtime trees.
@@ -219,11 +299,33 @@ if (-not $SkipBundleDeps) {
 } else { Write-Ok "Skipped (-SkipBundleDeps)" }
 Assert-WebBuildIdentity (Join-Path $deployRoot 'web')
 Assert-ApiDesktopBundle (Join-Path $deployRoot 'api')
+# Optional deployment policy: carry the local untracked JSON into the frozen API
+# package so installed and portable layouts resolve the same file. Missing means
+# the public defaults stay unchanged; removing it also removes stale staged data.
+$teamDefaultsPolicySource = Join-Path $ProjectRoot 'bundled/team-defaults-policy.json'
+$teamDefaultsPolicyTarget = Join-Path (Join-Path (Join-Path $deployRoot 'api') 'bundled') 'team-defaults-policy.json'
+if (Test-Path -LiteralPath $teamDefaultsPolicySource -PathType Leaf) {
+    New-Item -ItemType Directory -Path (Split-Path $teamDefaultsPolicyTarget -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath $teamDefaultsPolicySource -Destination $teamDefaultsPolicyTarget -Force
+    Write-Ok "Optional team defaults policy included in the frozen API package"
+} elseif (Test-Path -LiteralPath $teamDefaultsPolicyTarget) {
+    Remove-Item -LiteralPath $teamDefaultsPolicyTarget -Force
+}
+# Verify the materialized deployment itself: exactly 7 Agent + 6 Feature
+# packages, exactly one public feedback archive, no stale source archive, and
+# exact archive bytes/SRI. Runs for fresh and -SkipBundleDeps reuse so a reused
+# deployment cannot bypass the selection gate.
+$feedbackVerifier = Join-Path $ProjectRoot 'desktop/scripts/verify-bundled-feedback.mjs'
+& node $feedbackVerifier (Join-Path $deployRoot 'api')
+if ($LASTEXITCODE -ne 0) {
+    throw "Deployed bundled plugins failed verification; no installer may be compiled."
+}
+Write-Ok "Deployed bundled plugins verified (7 Agent + 6 Feature, one feedback)"
 
 # Step 3: Bundle Redis portable + Node.js runtime
 Write-Step "Step 3/9 - Bundle Redis portable + Node.js"
 
-# Node.js portable — without this, clean Windows installs with no system Node
+# Node.js portable - without this, clean Windows installs with no system Node
 # cannot spawn the API/Web processes. CRITICAL: the bundled Node major version
 # must match the build-machine Node major version, otherwise native modules
 # (better-sqlite3) compiled during `pnpm install` fail with an ABI mismatch
@@ -266,22 +368,54 @@ if (-not $reuseBundled) {
     $nodeVersion = $buildNodeVersion
     $nodeArchive = "node-$nodeVersion-win-x64"
     $nodeZipUrl = "https://nodejs.org/dist/$nodeVersion/$nodeArchive.zip"
-    Write-Host "  Downloading $nodeArchive (matches build-machine ABI) ..."
+    $nodeLock = $null
+    $middlewareLockPath = Join-Path (Join-Path $ProjectRoot "desktop") "runtime-middleware.json"
+    if (Test-Path -LiteralPath $middlewareLockPath -PathType Leaf) {
+        try { $nodeLock = (Get-Content -LiteralPath $middlewareLockPath -Raw | ConvertFrom-Json).node } catch { $nodeLock = $null }
+    }
+    $nodeExpectedSha = $null
+    $nodeExpectedBytes = 0
+    if ($nodeLock -and ([string]$nodeLock.version -eq $nodeVersion.TrimStart('v')) -and ([string]$nodeLock.archiveFile -eq "$nodeArchive.zip")) {
+        $nodeExpectedSha = ([string]$nodeLock.archiveSha256).ToLowerInvariant()
+        $nodeExpectedBytes = [long]$nodeLock.archiveBytes
+    }
+    $nodeZipPath = $null
+    $downloadedNodeZip = $false
+    if ($OfflineCacheDir) {
+        $cachedNodeZip = Join-Path $OfflineCacheDir "$nodeArchive.zip"
+        if (Test-Path -LiteralPath $cachedNodeZip -PathType Leaf) {
+            if ($nodeExpectedSha -and -not (Test-ClowderFileMatches -Path $cachedNodeZip -SizeBytes $nodeExpectedBytes -Sha256 $nodeExpectedSha)) {
+                Write-Err "Offline Node archive failed verification against desktop/runtime-middleware.json: $cachedNodeZip"
+                Write-Err "Re-run prepare-offline-cache.ps1 or remove the stale archive. Build aborted."
+                exit 1
+            }
+            $nodeZipPath = $cachedNodeZip
+            Write-Ok "Using verified offline Node archive: $cachedNodeZip"
+        }
+    }
     try {
-        $zipPath = Join-Path $bundledNode "node.zip"
-        Invoke-WebRequest -Uri $nodeZipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+        if (-not $nodeZipPath) {
+            Write-Host "  Downloading $nodeArchive (matches build-machine ABI) ..."
+            $zipPath = Join-Path $bundledNode "node.zip"
+            Invoke-WebRequest -Uri $nodeZipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+            if ($nodeExpectedSha -and -not (Test-ClowderFileMatches -Path $zipPath -SizeBytes $nodeExpectedBytes -Sha256 $nodeExpectedSha)) {
+                throw "Downloaded Node archive failed verification against desktop/runtime-middleware.json"
+            }
+            $nodeZipPath = $zipPath
+            $downloadedNodeZip = $true
+        }
         $extractDir = Join-Path $bundledNode "_extract"
-        Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+        Expand-Archive -Path $nodeZipPath -DestinationPath $extractDir -Force
         $innerDir = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
         if ($innerDir) {
             Get-ChildItem -Path $innerDir.FullName | Move-Item -Destination $bundledNode -Force
         }
         Remove-Item $extractDir -Recurse -Force
-        Remove-Item $zipPath -Force
+        if ($downloadedNodeZip) { Remove-Item $nodeZipPath -Force }
         Write-Ok "Node.js portable bundled ($nodeArchive)"
     } catch {
-        Write-Err "Node.js download failed: $_"
-        Write-Err "Bundled Node is required for clean-machine installs. Build aborted."
+        Write-Err "Node.js preparation failed: $_"
+        Write-Err "Provide -OfflineCacheDir with $nodeArchive.zip (prepare-offline-cache.ps1) for offline builds. Build aborted."
         exit 1
     }
 }
@@ -309,57 +443,29 @@ if ($corepackExit -ne 0 -or -not $corepackVersion) {
 }
 Write-Ok "Bundled Node toolchain ready (Node $(& $nodeExe --version), Corepack $corepackVersion; adjacent corepack.cmd)"
 
-$bundledRedis = Join-Path (Join-Path $ProjectRoot "bundled") "redis"
-$redisBin = Join-Path $bundledRedis "redis-server.exe"
-if (Test-Path $redisBin) {
-    Write-Ok "Redis portable already present"
-} else {
-    New-Item -ItemType Directory -Path $bundledRedis -Force | Out-Null
-    Write-Host "  Downloading Redis for Windows..."
-    $headers = @{ "User-Agent" = "ClowderAI-Build" }
-    # Use GITHUB_TOKEN when available (CI) to avoid API rate-limit (60 req/hr unauthenticated).
-    if ($env:GITHUB_TOKEN) {
-        $headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
-    }
-    $releaseApi = "https://api.github.com/repos/redis-windows/redis-windows/releases/latest"
-    # P1-3: Retry up to 3 times, then fail-closed in CI (release builds must include Redis).
-    $redisDownloaded = $false
-    for ($redisAttempt = 1; $redisAttempt -le 3; $redisAttempt++) {
-        if ($redisAttempt -gt 1) {
-            Write-Host "  Retry $redisAttempt/3 for Redis download..." -ForegroundColor Yellow
-            Start-Sleep -Seconds 5
-        }
-        try {
-            $release = Invoke-RestMethod -Uri $releaseApi -Headers $headers -TimeoutSec 30
-            $asset = $release.assets | Where-Object { $_.name -match "^Redis-.*-Windows-x64-msys2\.zip$" } | Select-Object -First 1
-            if (-not $asset) { throw "No Redis Windows asset found in release" }
-            $zipPath = Join-Path $bundledRedis "redis-windows.zip"
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath -Headers $headers -UseBasicParsing -TimeoutSec 120
-            $extractDir = Join-Path $bundledRedis "_extract"
-            Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
-            $innerDir = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
-            if ($innerDir) {
-                Get-ChildItem -Path $innerDir.FullName | Move-Item -Destination $bundledRedis -Force
-            }
-            Remove-Item $extractDir -Recurse -Force
-            Remove-Item $zipPath -Force
-            $redisDownloaded = $true
-            Write-Ok "Redis portable bundled ($($asset.name))"
-            break
-        } catch {
-            Write-Warn "Redis download attempt $redisAttempt failed: $_"
-        }
-    }
-    if (-not $redisDownloaded) {
-        Write-Err "Redis download failed after 3 attempts — any publishable installer must include Redis"
-        exit 1
-    }
-    # Verify redis-server.exe actually landed (guards against corrupt/empty archives)
-    if ($redisDownloaded -and -not (Test-Path $redisBin)) {
-        Write-Err "Redis extraction succeeded but redis-server.exe not found in $bundledRedis"
-        exit 1
-    }
+$middlewareRecordPath = Join-Path $distDir 'build-staging\middleware.json'
+$gateArgs = @{
+    ProjectRoot = $ProjectRoot
+    OutputPath = $middlewareRecordPath
+    AllowMissingElectron = $true
 }
+if ($MiddlewareCacheDir) { $gateArgs.MiddlewareCacheDir = $MiddlewareCacheDir }
+try {
+    & $middlewareGate @gateArgs | Out-Host
+} catch {
+    throw "Runtime middleware gate failed: $_"
+}
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $middlewareRecordPath)) {
+    throw 'Runtime middleware gate did not produce a verified record; refusing to package Redis/Node.'
+}
+$middlewareRecord = Get-Content -LiteralPath $middlewareRecordPath -Raw | ConvertFrom-Json
+$script:MiddlewareManifest = [ordered]@{
+    redis = $middlewareRecord.redis
+    node = $middlewareRecord.node
+    electron = $middlewareRecord.electron
+}
+$script:PortableRedisVersion = [string]$middlewareRecord.redis.version
+Write-Ok "Runtime middleware verified (Redis $($middlewareRecord.redis.version), Node $($middlewareRecord.node.version), Electron $($middlewareRecord.electron.version))"
 
 # Step 4: Write CLI install guidance (CLIs are installed by users separately)
 Write-Step "Step 4/9 - Write CLI install guidance"
@@ -382,9 +488,9 @@ publishes a redistributable native binary contract.
 Write-Ok "agy-install-instructions.txt written"
 
 # CLI tarballs (npm pack @anthropic-ai/claude-code, @openai/codex) were
-# removed — the installer/portable zip no longer provisions CLI tools.
+# removed - the installer/portable zip no longer provisions CLI tools.
 # Users install CLIs separately; see README "AI CLI Tools" section.
-Write-Ok "CLI tool provisioning removed — users install CLIs separately"
+Write-Ok "CLI tool provisioning removed - users install CLIs separately"
 
 # Step 5: Build Electron app
 Write-Step "Step 5/9 - Build Electron shell"
@@ -418,13 +524,50 @@ if (-not $SkipElectronBuild) {
         Write-Err "desktop Electron $installedElectron still does not match package-lock $lockElectron"
         exit 1
     }
+    if ($middlewareGuardTool -and (Test-Path -LiteralPath $middlewareGuardTool)) {
+        $electronJson = (& node $middlewareGuardTool verify-electron --lock (Join-Path $ProjectRoot 'desktop/runtime-middleware.json') --project-root $ProjectRoot --installed $installedElectronPath 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "Electron middleware gate failed: $electronJson"
+            exit 1
+        }
+    }
     # electron-builder's Windows rcedit path asks app-builder for the legacy
     # winCodeSign archive, which contains darwin symlinks and cannot be extracted
     # by a non-elevated Windows user. Pre-extract only the Windows tools into the
     # normal cache; rcedit then runs from a Medium-integrity cache and preserves
-    # the executable's icon/version resources.
-    & node (Join-Path $ProjectRoot "desktop/scripts/prewarm-win-codesign.mjs")
+    # the executable's icon/version resources. A verified offline directory can
+    # be copied directly instead of extracting darwin/linux symlinks again.
+    $prewarmArgs = @((Join-Path $ProjectRoot "desktop/scripts/prewarm-win-codesign.mjs"))
+    if ($OfflineCacheDir) { $prewarmArgs += @('--offline-cache-dir', $OfflineCacheDir) }
+    & node @prewarmArgs
     if ($LASTEXITCODE -ne 0) { Write-Err "winCodeSign prewarm failed"; exit 1 }
+    $builderCacheRoot = $env:ELECTRON_BUILDER_CACHE
+    if ([string]::IsNullOrWhiteSpace($builderCacheRoot)) {
+        $builderCacheRoot = Join-Path (Join-Path $env:LOCALAPPDATA 'electron-builder') 'Cache'
+    }
+    $rceditTool = Join-Path (Join-Path (Join-Path $builderCacheRoot 'winCodeSign') 'winCodeSign-2.6.0') 'rcedit-x64.exe'
+    if ((Test-Path -LiteralPath $rceditTool -PathType Leaf) -and -not (Test-ClowderRceditCanCommit -RceditPath $rceditTool)) {
+        if ($explicitBuilderCache) {
+            Write-Err "rcedit from ELECTRON_BUILDER_CACHE cannot commit executable resources: $rceditTool"
+            exit 1
+        }
+        $fallbackBase = $env:LOCALAPPDATA
+        if ([string]::IsNullOrWhiteSpace($fallbackBase)) { $fallbackBase = [IO.Path]::GetTempPath() }
+        $fallbackCache = Join-Path $fallbackBase 'clowder-build-tools\electron-builder'
+        if (-not (Test-ClowderDirectoryWritable $fallbackCache)) {
+            Write-Err "Fallback electron-builder cache is not writable: $fallbackCache"
+            exit 1
+        }
+        $env:ELECTRON_BUILDER_CACHE = $fallbackCache
+        Write-Warn "rcedit could not commit from $rceditTool; using writable fallback builder cache: $fallbackCache"
+        & node @prewarmArgs
+        if ($LASTEXITCODE -ne 0) { Write-Err "winCodeSign fallback prewarm failed"; exit 1 }
+        $rceditTool = Join-Path (Join-Path (Join-Path $fallbackCache 'winCodeSign') 'winCodeSign-2.6.0') 'rcedit-x64.exe'
+        if (-not (Test-ClowderRceditCanCommit -RceditPath $rceditTool)) {
+            Write-Err "rcedit still cannot commit executable resources from $rceditTool"
+            exit 1
+        }
+    }
     npx electron-builder --win --dir --config windows-builder.cjs
     if ($LASTEXITCODE -ne 0) { Write-Err "electron-builder failed"; exit 1 }
     Pop-Location
@@ -436,16 +579,16 @@ if (-not $SkipElectronBuild) {
     Write-Ok "Electron app built -> desktop-dist/win-unpacked/"
 
     # Sanity check: Windows build output must not carry darwin-only resources
-    # (extraResources is split — mac node/redis live under mac.extraResources).
+    # (extraResources is split - mac node/redis live under mac.extraResources).
     # Failing fast here surfaces config drift instead of producing an installer
     # that crashes at first launch on user machines.
     #
     # Regex covers two leak shapes (separator-agnostic, works on Windows paths):
     #   1. source folder names: bundled/node-darwin-x64, bundled/redis-darwin-arm64
-    #      → matches via 'node-darwin' / 'redis-darwin'
+    #      -> matches via 'node-darwin' / 'redis-darwin'
     #   2. packaged destination paths: resources\.cat-cafe\redis\darwin-x64\...
-    #      → matches via 'darwin-[a-z0-9]+' (e.g. darwin-arm64, darwin-x64)
-    # Substring match avoids slash-direction issues — Windows FullName uses '\',
+    #      -> matches via 'darwin-[a-z0-9]+' (e.g. darwin-arm64, darwin-x64)
+    # Substring match avoids slash-direction issues - Windows FullName uses '\',
     # the patterns above contain no separators so they hit either way.
     $winResources = Join-Path (Join-Path $desktopDist "win-unpacked") "resources"
     if (Test-Path (Join-Path $winResources "packages")) { throw "Windows shell duplicated runtime packages" }
@@ -468,100 +611,128 @@ if (-not $SkipElectronBuild) {
     Write-Ok "Electron build skipped (using existing desktop-dist/)"
 }
 
-# Step 6: Archive bulky directories for fast Inno Setup extraction
+# Step 6: Validate runtime artifacts and archive bulky directories for fast
+# Inno Setup extraction. The tar.gz archives are consumed only by Inno Setup,
+# so -SkipInstaller skips their packaging; every mode still validates the
+# deploy-api identity and required files before Step 8 stages the portable ZIP.
 # Inno Setup per-file extraction of 30K+ node_modules files triggers per-file
-# NTFS metadata creation + Windows Defender real-time scan → 10+ min install.
+# NTFS metadata creation + Windows Defender real-time scan -> 10+ min install.
 # Shipping tar.gz archives and extracting post-install with Windows' built-in
 # tar.exe reduces Inno Setup [Files] count from ~30K to ~100.
-Write-Step "Step 6/9 - Archive for fast installer extraction"
+Write-Step "Step 6/9 - Validate release artifacts and archive for fast installer extraction"
 $releaseRevision = (git -C $ProjectRoot rev-parse HEAD).Trim()
 foreach ($stamp in @('api/dist/.build-commit', 'web/.next/.build-commit')) {
     $artifactRevision = (Get-Content -LiteralPath (Join-Path $deployRoot $stamp) -Raw).Trim()
     if ($artifactRevision -ne $releaseRevision) { throw "Stale release artifact: $stamp. Rebuild API and Web together." }
 }
-$archiveDir = Join-Path $bundledDir "archives"
-if (Test-Path $archiveDir) { Remove-Item $archiveDir -Recurse -Force }
-New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
-# Compression-only knob: identical file set, smaller archive, slower build.
-# Same scoping rule as the prune knobs: an explicit caller level wins.
-. (Join-Path $ProjectRoot 'desktop/scripts/invoke-with-process-env.ps1')
-Invoke-WithProcessEnv -Defaults @{ RUNTIME_ARCHIVE_GZIP_LEVEL = '9' } -Action {
-
-$archiveTargets = @(
-    @{ Name = "deploy-dependencies"; Src = Join-Path $deployRoot "dependencies" },
-    @{ Name = "deploy-api";        Src = Join-Path $deployRoot "api" },
-    @{ Name = "deploy-web";        Src = Join-Path $deployRoot "web" },
-    @{ Name = "deploy-mcp-server"; Src = Join-Path $deployRoot "mcp-server" },
-    @{ Name = "electron";          Src = Join-Path $desktopDist "win-unpacked" },
-    @{ Name = "node";              Src = Join-Path $bundledDir "node" }
+# These deploy-api files are required by both installer archives and the
+# portable ZIP, so the direct check runs even when -SkipInstaller omits the
+# Inno-only archive step. The archive branch below keeps its own entry check.
+$requiredDeployApiFiles = @(
+    'dist/index.desktop.js',
+    'dist/agent-hooks/index.desktop.js',
+    'dist/.startup-read-ahead.json',
+    'dist/scripts/agy-account-login.js',
+    'dist/scripts/kimi-account-login.js',
+    'dist/native/ClowderJobInterop.dll'
 )
-
-# Only Node itself needs a system tar. Runtime archives use the same bundled npm
-# tar implementation as installation and include integrity/progress manifests.
-$archiveTar = (Get-Command tar.exe).Source
-$archiveTarPrefix = @()
-$systemTar = Join-Path $env:WINDIR 'System32/tar.exe'
-$gitTar = Join-Path $env:ProgramFiles "Git/usr/bin/tar.exe"
-if (Test-Path -LiteralPath $systemTar) {
-    # Git's bundled tar can terminate with 0xC0000142 while archiving the
-    # portable Node tree on Windows. Prefer the inbox bsdtar for deterministic
-    # packaging; fall back to Git tar on older Windows images.
-    $archiveTar = $systemTar
-} elseif (Test-Path -LiteralPath $gitTar) {
-    $archiveTar = $gitTar
-    $archiveTarPrefix = @('--force-local')
-}
-Write-Host "  Archive tool: $archiveTar"
-
-foreach ($t in $archiveTargets) {
-    if (-not (Test-Path $t.Src)) {
-        Write-Warn "$($t.Src) not found — skipping $($t.Name).tar.gz"
-        continue
+foreach ($requiredDeployApiFile in $requiredDeployApiFiles) {
+    $requiredDeployApiPath = Join-Path (Join-Path $deployRoot 'api') $requiredDeployApiFile
+    if (-not (Test-Path -LiteralPath $requiredDeployApiPath -PathType Leaf)) {
+        throw "Desktop API bundle incomplete: missing $requiredDeployApiPath. Run frozen-runtime-deploy without -SkipBundleDeps."
     }
-    $archivePath = Join-Path $archiveDir "$($t.Name).tar.gz"
-    if ($t.Name -ne 'node') {
-        node (Join-Path $ProjectRoot 'desktop/scripts/create-runtime-archive.mjs') $t.Src $archivePath
-        if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
-        if ($t.Name -eq 'deploy-api') {
-            $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
-            $requiredApiEntries = @(
-                './dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json',
-                './dist/scripts/agy-account-login.js', './dist/scripts/kimi-account-login.js',
-                './dist/native/ClowderJobInterop.dll'
-            )
-            foreach ($requiredEntry in $requiredApiEntries) {
-                if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
-                    throw "deploy-api archive missing required entry: $requiredEntry"
-                }
-            }
-            Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest, Windows Job interop and native account launchers"
+    if ((Get-Item -LiteralPath $requiredDeployApiPath).Length -le 0) {
+        throw "Desktop API bundle incomplete: empty $requiredDeployApiPath."
+    }
+}
+Write-Ok "deploy-api required files present (optimized entry, startup manifest, account launchers, Windows Job interop)"
+if (-not $SkipInstaller) {
+    $archiveDir = Join-Path $bundledDir "archives"
+    if (Test-Path $archiveDir) { Remove-Item $archiveDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
+    # Compression-only knob: identical file set, smaller archive, slower build.
+    # Same scoping rule as the prune knobs: an explicit caller level wins.
+    . (Join-Path $ProjectRoot 'desktop/scripts/invoke-with-process-env.ps1')
+    Invoke-WithProcessEnv -Defaults @{ RUNTIME_ARCHIVE_GZIP_LEVEL = '9' } -Action {
+
+    $archiveTargets = @(
+        @{ Name = "deploy-dependencies"; Src = Join-Path $deployRoot "dependencies" },
+        @{ Name = "deploy-api";        Src = Join-Path $deployRoot "api" },
+        @{ Name = "deploy-web";        Src = Join-Path $deployRoot "web" },
+        @{ Name = "deploy-mcp-server"; Src = Join-Path $deployRoot "mcp-server" },
+        @{ Name = "electron";          Src = Join-Path $desktopDist "win-unpacked" },
+        @{ Name = "node";              Src = Join-Path $bundledDir "node" }
+    )
+
+    # Only Node itself needs a system tar. Runtime archives use the same bundled npm
+    # tar implementation as installation and include integrity/progress manifests.
+    $archiveTar = (Get-Command tar.exe).Source
+    $archiveTarPrefix = @()
+    $systemTar = Join-Path $env:WINDIR 'System32/tar.exe'
+    $gitTar = Join-Path $env:ProgramFiles "Git/usr/bin/tar.exe"
+    if (Test-Path -LiteralPath $systemTar) {
+        # Git's bundled tar can terminate with 0xC0000142 while archiving the
+        # portable Node tree on Windows. Prefer the inbox bsdtar for deterministic
+        # packaging; fall back to Git tar on older Windows images.
+        $archiveTar = $systemTar
+    } elseif (Test-Path -LiteralPath $gitTar) {
+        $archiveTar = $gitTar
+        $archiveTarPrefix = @('--force-local')
+    }
+    Write-Host "  Archive tool: $archiveTar"
+
+    foreach ($t in $archiveTargets) {
+        if (-not (Test-Path $t.Src)) {
+            Write-Warn "$($t.Src) not found - skipping $($t.Name).tar.gz"
+            continue
         }
-        continue
-    }
-    $oldErrorPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = "Continue"
-        $previousArchivePath = $env:PATH
+        $archivePath = Join-Path $archiveDir "$($t.Name).tar.gz"
+        if ($t.Name -ne 'node') {
+            node (Join-Path $ProjectRoot 'desktop/scripts/create-runtime-archive.mjs') $t.Src $archivePath
+            if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
+            if ($t.Name -eq 'deploy-api') {
+                $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
+                $requiredApiEntries = @(
+                    './dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json',
+                    './dist/scripts/agy-account-login.js', './dist/scripts/kimi-account-login.js',
+                    './dist/native/ClowderJobInterop.dll'
+                )
+                foreach ($requiredEntry in $requiredApiEntries) {
+                    if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
+                        throw "deploy-api archive missing required entry: $requiredEntry"
+                    }
+                }
+                Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest, Windows Job interop and native account launchers"
+            }
+            continue
+        }
+        $oldErrorPreference = $ErrorActionPreference
         try {
-            $env:PATH = "$(Split-Path -Parent $archiveTar);$env:PATH"
-            $tarOutput = & $archiveTar @archiveTarPrefix -czf $archivePath -C $t.Src . 2>&1
-        } finally { $env:PATH = $previousArchivePath }
-        $tarExit = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $oldErrorPreference }
-    $tarOutput | ForEach-Object { Write-Host $_ }
-    if ($tarExit -ne 0) { throw "tar failed for $($t.Name), exit=$tarExit, source=$($t.Src)" }
-    & (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath > $null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err "tar failed for $($t.Name)"
-        exit 1
+            $ErrorActionPreference = "Continue"
+            $previousArchivePath = $env:PATH
+            try {
+                $env:PATH = "$(Split-Path -Parent $archiveTar);$env:PATH"
+                $tarOutput = & $archiveTar @archiveTarPrefix -czf $archivePath -C $t.Src . 2>&1
+            } finally { $env:PATH = $previousArchivePath }
+            $tarExit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $oldErrorPreference }
+        $tarOutput | ForEach-Object { Write-Host $_ }
+        if ($tarExit -ne 0) { throw "tar failed for $($t.Name), exit=$tarExit, source=$($t.Src)" }
+        & (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath > $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "tar failed for $($t.Name)"
+            exit 1
+        }
+        $sizeMB = [math]::Round((Get-Item $archivePath).Length / 1MB, 2)
+        Write-Ok "$($t.Name).tar.gz ($sizeMB MB)"
     }
-    $sizeMB = [math]::Round((Get-Item $archivePath).Length / 1MB, 2)
-    Write-Ok "$($t.Name).tar.gz ($sizeMB MB)"
+    & node (Join-Path $ProjectRoot 'desktop/scripts/verify-runtime-archives.mjs') $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Runtime archive gate failed; no installer may be compiled.' }
+    }
+    Write-Ok "Archives ready under bundled/archives/"
+} else {
+    Write-Ok "Installer-only runtime archives skipped (-SkipInstaller; portable ZIP stages deployRoot directly)"
 }
-& node (Join-Path $ProjectRoot 'desktop/scripts/verify-runtime-archives.mjs') $ProjectRoot
-if ($LASTEXITCODE -ne 0) { throw 'Runtime archive gate failed; no installer may be compiled.' }
-}
-Write-Ok "Archives ready under bundled/archives/"
 
 # Step 7: Compile Inno Setup installer
 Write-Step "Step 7/9 - Compile installer"
@@ -581,12 +752,10 @@ if (-not $SkipInstaller) {
         if ($c -and (Test-Path $c)) { $iscc = $c; break }
     }
 
-    # Read version from desktop/package.json so .iss MyAppVersion stays in sync
-    # with electron-builder. Override available via env CATCAFE_VERSION (CI sets
-    # this from the release tag, e.g. v0.9.1 -> 0.9.1).
-    $desktopPkg = Join-Path (Join-Path $ProjectRoot "desktop") "package.json"
-    $pkgJson = Get-Content $desktopPkg -Raw | ConvertFrom-Json
-    $catCafeVersion = if ($env:CATCAFE_VERSION) { $env:CATCAFE_VERSION } else { $pkgJson.version }
+    # The release version was resolved once from CATCAFE_VERSION or
+    # desktop/package.json and staged with the root package copy.
+    Initialize-ReleaseVersion
+    $catCafeVersion = $script:ReleaseVersion
     Write-Host "  Inno Setup MyAppVersion = $catCafeVersion" -ForegroundColor Cyan
 
     $isccDir = Split-Path $iscc -Parent
@@ -602,7 +771,7 @@ if (-not $SkipInstaller) {
         Write-Host "  Installed ChineseSimplified.isl" -ForegroundColor Gray
     }
 
-    & $iscc "/DMyAppVersion=$catCafeVersion" $issFile
+    & $iscc "/DMyAppVersion=$catCafeVersion" "/DPackageJsonPath=$($script:StagedRootPackage)" $issFile
     if ($LASTEXITCODE -ne 0) { Write-Err "Inno Setup compilation failed"; exit 1 }
     Write-Ok "Installer built"
 
@@ -643,43 +812,66 @@ if (-not $SkipPortableZip) {
     $distDir = Join-Path $ProjectRoot "dist"
     if (-not (Test-Path $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
 
-    # Version: same source as Inno Setup step
-    $desktopPkgPath = Join-Path (Join-Path $ProjectRoot "desktop") "package.json"
-    $desktopPkgJson = Get-Content $desktopPkgPath -Raw | ConvertFrom-Json
-    $zipVersion = if ($env:CATCAFE_VERSION) { $env:CATCAFE_VERSION } else { $desktopPkgJson.version }
+    # Version: the same single source as the Inno Setup step.
+    Initialize-ReleaseVersion
+    $zipVersion = $script:ReleaseVersion
 
     $stagingName = "ClowderAI-$zipVersion"
     $staging = Join-Path $distDir $stagingName
-    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+    $portableRemoveTool = Join-Path (Join-Path (Join-Path $ProjectRoot "desktop") "scripts") "remove-portable-tree.mjs"
+    if (Test-Path -LiteralPath $staging) {
+        & node $portableRemoveTool --root $distDir --target $staging --kind staging
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not clean existing portable staging directory: $staging"
+        }
+    }
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
     Write-Host "  Assembling portable layout ($zipVersion)..."
 
-    # Helper: copy directory recursively, creating parent as needed
+    $portableCopyTool = Join-Path (Join-Path (Join-Path $ProjectRoot "desktop") "scripts") "copy-portable-tree.mjs"
+    # Helper: copy a file or directory tree into the portable staging root.
+    # Node fs.cpSync handles paths over MAX_PATH; the helper rejects escaping
+    # destinations, links/cycles, destination conflicts and missing sources.
     function Copy-ToStaging {
         param([string]$Src, [string]$RelDst)
         $dst = Join-Path $staging $RelDst
-        $dstParent = Split-Path $dst -Parent
-        if (-not (Test-Path $dstParent)) { New-Item -ItemType Directory -Path $dstParent -Force | Out-Null }
-        if (Test-Path $Src) {
-            Copy-Item -Path $Src -Destination $dst -Recurse -Force
-        } else {
-            Write-Warn "Source not found: $Src"
+        & node $portableCopyTool --source $Src --destination $dst --root $staging
+        if ($LASTEXITCODE -ne 0) {
+            throw "Portable zip staging copy failed: $Src -> $RelDst"
         }
     }
 
     # Mirror the Inno Setup [Files] layout (see desktop/installer/cat-cafe.iss)
     # Deploy artifacts
     Copy-ToStaging (Join-Path $deployRoot "api")         "packages\api"
+    # Optional team defaults policy: Step 2 copies bundled/team-defaults-policy.json
+    # into deployRoot/api when present. Copying the whole api tree stages it at
+    # packages\api\bundled\team-defaults-policy.json; verify that exact path so
+    # a future layout change cannot silently drop the policy from the portable ZIP.
+    $deployApiPolicy = Join-Path (Join-Path (Join-Path $deployRoot "api") "bundled") "team-defaults-policy.json"
+    $stagedApiPolicy = Join-Path (Join-Path (Join-Path $staging "packages\api") "bundled") "team-defaults-policy.json"
+    if (Test-Path -LiteralPath $deployApiPolicy -PathType Leaf) {
+        if (-not (Test-Path -LiteralPath $stagedApiPolicy -PathType Leaf)) {
+            throw "Portable zip staging is missing packages\api\bundled\team-defaults-policy.json."
+        }
+        $deployApiPolicyHash = (Get-FileHash -LiteralPath $deployApiPolicy -Algorithm SHA256).Hash
+        $stagedApiPolicyHash = (Get-FileHash -LiteralPath $stagedApiPolicy -Algorithm SHA256).Hash
+        if ($deployApiPolicyHash -ne $stagedApiPolicyHash) {
+            throw "Portable zip staged packages\api\bundled\team-defaults-policy.json differs from deployRoot/api."
+        }
+        Write-Ok "Optional team defaults policy staged into packages\api\bundled\team-defaults-policy.json"
+    }
     Copy-ToStaging (Join-Path $deployRoot "web")         "packages\web"
     Copy-ToStaging (Join-Path $deployRoot "mcp-server")  "packages\mcp-server"
     Copy-ToStaging (Join-Path $deployRoot "dependencies") "node_modules"
 
     # Root config files
-    foreach ($f in @("cat-template.json", "pnpm-workspace.yaml", "package.json")) {
+    foreach ($f in @("cat-template.json", "pnpm-workspace.yaml")) {
         $src = Join-Path $ProjectRoot $f
         if (Test-Path $src) { Copy-Item $src (Join-Path $staging $f) }
     }
+    Copy-Item -LiteralPath $script:StagedRootPackage -Destination (Join-Path $staging "package.json") -Force
 
     # Skills
     Copy-ToStaging (Join-Path $ProjectRoot "cat-cafe-skills") "cat-cafe-skills"
@@ -693,7 +885,7 @@ if (-not $SkipPortableZip) {
     if (Test-Path -LiteralPath $stagedMarker -PathType Leaf) { Remove-Item -LiteralPath $stagedMarker -Force }
     $stagedRefs = Join-Path $stagedSkills "refs"
     if (Test-Path -LiteralPath $stagedRefs) {
-        Copy-Item -Path $stagedRefs -Destination $stagedSharedRefs -Recurse -Force
+        Copy-ToStaging $stagedRefs "cat-cafe-skills\.cat-cafe-shared-refs"
     }
 
     # Docs
@@ -702,24 +894,33 @@ if (-not $SkipPortableZip) {
     # Bundled Node.js
     Copy-ToStaging (Join-Path $ProjectRoot "bundled\node") "node"
 
-    # Runtime scripts — blacklist approach: copy all from root scripts/, then
+    # Runtime scripts - blacklist approach: copy all from root scripts/, then
     # remove platform-irrelevant and dev artifacts. New files are automatically
     # included (prevents the "missing file" class of bugs).
-    # IMPORTANT: this must run BEFORE desktop scripts are added, because
-    # Copy-ToStaging uses Copy-Item which, when the destination directory
-    # already exists, nests the source as a subdirectory (scripts/scripts/).
+    # Desktop scripts are added below after these filters are applied.
     Copy-ToStaging (Join-Path $ProjectRoot "scripts") "scripts"
-    # Exclude: *.sh (bash — Linux/Mac only), *.test.* (test files), __pycache__
+    # Exclude: *.sh (bash - Linux/Mac only), *.test.* (test files), __pycache__
     Get-ChildItem (Join-Path $staging "scripts") -Recurse -File `
         | Where-Object { $_.Name -match '\.(sh)$' -or $_.Name -match '\.test\.' } `
         | Remove-Item -Force
     $pycache = Join-Path (Join-Path $staging "scripts") "__pycache__"
     if (Test-Path $pycache) { Remove-Item $pycache -Recurse -Force }
 
-    # Desktop scripts (post-install, desktop-config, hook sync) — added on top
-    # of the root scripts directory that was just copied above.
+    # Desktop scripts (post-install, desktop-config, hook sync, portable installer,
+    # instance lifecycle helpers) - added on top of the root scripts directory
+    # that was just copied above.
     $scriptsDir = Join-Path $staging "scripts"
-    foreach ($s in @("post-install-offline.ps1", "generate-desktop-config.ps1", "sync-agent-hooks-offline.mjs")) {
+    foreach ($s in @(
+        "post-install-offline.ps1",
+        "generate-desktop-config.ps1",
+        "sync-agent-hooks-offline.mjs",
+        "stop-installed-desktop.ps1",
+        "resolve-install-path.ps1",
+        "configure-desktop-instance.ps1",
+        "uninstall-cleanup.cjs",
+        "install-clowder.ps1",
+        "install-clowder.bat"
+    )) {
         $src = Join-Path (Join-Path (Join-Path $ProjectRoot "desktop") "scripts") $s
         if (Test-Path $src) { Copy-Item $src (Join-Path $scriptsDir $s) }
     }
@@ -727,7 +928,7 @@ if (-not $SkipPortableZip) {
     # Assets (system prompt templates, etc.)
     Copy-ToStaging (Join-Path $ProjectRoot "assets") "assets"
 
-    # Guide registry + flow definitions — bootcamp/guide features
+    # Guide registry + flow definitions - bootcamp/guide features
     Copy-ToStaging (Join-Path $ProjectRoot "guides") "guides"
 
     # Agent CLI hook templates
@@ -736,14 +937,14 @@ if (-not $SkipPortableZip) {
         Copy-ToStaging $hooksSource ".claude\hooks\user-level"
     }
 
-    # #1542: canonical Node compaction carrier (packaged only — spawn-time
+    # Canonical Node compaction carrier (packaged only - spawn-time
     # --settings injection reads it; never installed into project settings).
     $carrierSource = Join-Path $ProjectRoot ".claude\hooks\f24-compaction.mjs"
     if (Test-Path $carrierSource) {
         Copy-ToStaging $carrierSource ".claude\hooks\f24-compaction.mjs"
     }
 
-    # Electron app (win-unpacked contents → desktop-dist/)
+    # Electron app (win-unpacked contents -> desktop-dist/)
     $winUnpacked = Join-Path (Join-Path $ProjectRoot "desktop-dist") "win-unpacked"
     Copy-ToStaging $winUnpacked "desktop-dist"
 
@@ -768,32 +969,59 @@ if (-not $SkipPortableZip) {
     # CLI tool tarballs
     Copy-ToStaging (Join-Path $ProjectRoot "bundled\cli-tools") "bundled\cli-tools"
 
-    # Portable Redis → .cat-cafe/redis/windows/
+    # Portable Redis -> .cat-cafe/redis/windows/
     $bundledRedisDir = Join-Path $ProjectRoot "bundled\redis"
     if (Test-Path $bundledRedisDir) {
         Copy-ToStaging $bundledRedisDir ".cat-cafe\redis\windows"
+        $stagedRedisBin = Join-Path $staging ".cat-cafe\redis\windows\redis-server.exe"
+        if (-not (Test-Path -LiteralPath $stagedRedisBin -PathType Leaf)) {
+            throw 'Staged portable Redis binary is missing; refusing to archive an incomplete runtime.'
+        }
+        $stagedRedisJson = (& node $middlewareGuardTool verify-binary --lock (Join-Path $ProjectRoot 'desktop\runtime-middleware.json') --binary $stagedRedisBin 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            throw "Staged portable Redis failed middleware verification: $stagedRedisJson"
+        }
+        $stagedRedisRecord = $stagedRedisJson | ConvertFrom-Json
+        Write-Ok "Staged portable Redis verified: $($stagedRedisRecord.version) ($($stagedRedisRecord.binarySha256))"
     }
 
-    # start.bat — portable entry point
+    # start.bat - portable entry point
     $startBat = Join-Path (Join-Path (Join-Path $ProjectRoot "desktop") "scripts") "start-portable.bat"
     if (Test-Path $startBat) {
         Copy-Item $startBat (Join-Path $staging "start.bat")
     } else {
-        Write-Warn "start-portable.bat not found — portable zip will lack start.bat"
+        Write-Warn "start-portable.bat not found - portable zip will lack start.bat"
     }
 
     # Compress
     $zipPath = Join-Path $distDir "$stagingName.zip"
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Write-Host "  Compressing to $stagingName.zip ..."
-    Compress-Archive -Path "$staging\*" -DestinationPath $zipPath -CompressionLevel Optimal
+    # Compress-Archive buffers the whole archive in memory and fails on large trees
+    # (~30k files/250MB) in the middle of packaging. Windows' bundled bsdtar streams
+    # the same staging directory into a zip; Compress-Archive stays as a fallback.
+    $tarExe = Get-Command tar.exe -ErrorAction SilentlyContinue
+    if ($tarExe) {
+        & $tarExe.Source -a -c -f $zipPath -C $staging .
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "tar.exe portable zip failed (exit $LASTEXITCODE); falling back to Compress-Archive"
+            if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+        }
+    }
     if (-not (Test-Path $zipPath)) {
-        Write-Err "Compress-Archive did not produce output"
+        Compress-Archive -Path "$staging\*" -DestinationPath $zipPath -CompressionLevel Optimal
+    }
+    if (-not (Test-Path $zipPath)) {
+        Write-Err "Portable zip did not produce output"
         exit 1
     }
 
-    # Clean staging
-    Remove-Item $staging -Recurse -Force
+    # Clean staging without PowerShell path limits (nested runtime trees can
+    # exceed the legacy Win32 path limit).
+    & node $portableRemoveTool --root $distDir --target $staging --kind staging
+    if ($LASTEXITCODE -ne 0) {
+        throw "Portable zip staging cleanup failed: $staging"
+    }
 
     $zipFile = Get-Item $zipPath
     $generatedPortablePath = $zipFile.FullName
@@ -845,12 +1073,13 @@ if (-not $NoManifest) {
             }
         }
 
-        $manifestVersion = if ($env:CATCAFE_VERSION) {
-            $env:CATCAFE_VERSION
+        if ($script:ReleaseVersion) {
+            $manifestVersion = $script:ReleaseVersion
+        } elseif ($env:CATCAFE_VERSION) {
+            $manifestVersion = $env:CATCAFE_VERSION
         } else {
-            (Get-Content (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') -Raw | ConvertFrom-Json).version
+            $manifestVersion = (Get-Content (Join-Path (Join-Path $ProjectRoot 'desktop') 'package.json') -Raw | ConvertFrom-Json).version
         }
-
         # Artifact identities stamped by the paired API/Web build.
         $buildIdentity = [ordered]@{}
         foreach ($stamp in @(
@@ -892,9 +1121,11 @@ if (-not $NoManifest) {
         $portableRecord = if ($portableZip) { Get-ArtifactRecord $portableZip.FullName } else { $null }
 
         # Each bulk archive and its serialized extraction manifest (sidecar).
+        # Archives exist only when this invocation compiled the installer; a
+        # portable-only (-SkipInstaller) build must not attribute stale files.
         $archives = @()
         $archiveDirManifest = Join-Path (Join-Path $ProjectRoot 'bundled') 'archives'
-        if (Test-Path -LiteralPath $archiveDirManifest) {
+        if (-not $SkipInstaller -and (Test-Path -LiteralPath $archiveDirManifest)) {
             foreach ($archive in (Get-ChildItem -LiteralPath $archiveDirManifest -Filter '*.tar.gz' -File | Sort-Object Name)) {
                 $archives += [ordered]@{
                     name     = $archive.Name
@@ -932,6 +1163,8 @@ if (-not $NoManifest) {
             sourceBranch  = (git -C $ProjectRoot rev-parse --abbrev-ref HEAD).Trim()
             generatedAt   = [DateTime]::UtcNow.ToString('o')
             version       = $manifestVersion
+            portableRedisVersion = $script:PortableRedisVersion
+            middleware    = $script:MiddlewareManifest
             diagnosticOnly = [bool]$AllowDirtyInputs
             skippedElectronBuild = [bool]$SkipElectronBuild
             installer     = $setupRecord
@@ -956,6 +1189,19 @@ if (-not $NoManifest) {
             [Text.UTF8Encoding]::new($false)
         )
         Write-Ok "Build manifest -> dist/build-manifest.json"
+        if ($script:ReleaseVersion -and $versionPolicyTool -and (Test-Path -LiteralPath $versionPolicyTool)) {
+            $versionArgs = @(
+                'assert', '--version', $manifestVersion,
+                '--manifest', $manifestPath,
+                '--staged-package', $script:StagedRootPackage
+            )
+            if ($setupExe) { $versionArgs += @('--installer', $setupExe.FullName) }
+            if ($portableZip) { $versionArgs += @('--portable', $portableZip.FullName) }
+            if ($issFile -and (Test-Path -LiteralPath $issFile)) { $versionArgs += @('--iss', $issFile) }
+            $versionJson = (& node $versionPolicyTool @versionArgs 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Release version provenance failed: $versionJson" }
+            Write-Ok "Release version provenance verified ($manifestVersion)"
+        }
         if ($desktopSourceChanges.Count -gt 0) {
             Write-Warn "desktop/ source has uncommitted changes; recorded in dist/build-manifest.json (build continues)"
         }
@@ -969,3 +1215,7 @@ if (-not $NoManifest) {
 } else {
     Write-Ok "Build manifest skipped (-NoManifest)"
 }
+
+# Native tools above can leave a non-zero $LASTEXITCODE even after a successful build;
+# every failing path already exits non-zero explicitly, so a completed build is success.
+exit 0
