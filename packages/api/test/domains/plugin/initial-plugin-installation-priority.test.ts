@@ -75,7 +75,10 @@ class FakeInventoryStore implements PluginInventoryStore {
   }
 }
 
-function catalogEntry(index: number): OfficialPluginCatalogEntry {
+function catalogEntry(
+  index: number,
+  metadata: Partial<Pick<OfficialPluginCatalogEntry, 'sizeBytes' | 'hasConsole' | 'defaultEnabled'>> = {},
+): OfficialPluginCatalogEntry {
   const pluginId = `test.priority-${index}`;
   return {
     catalogId: pluginId,
@@ -86,6 +89,7 @@ function catalogEntry(index: number): OfficialPluginCatalogEntry {
     bundledFormat: 'archive',
     archiveUrl: `https://example.invalid/${pluginId}.tgz`,
     packageDigest: `sha512-priority-${index}`,
+    ...metadata,
   };
 }
 
@@ -96,8 +100,13 @@ interface HarnessOptions {
   readonly activateDelayMs: number;
   readonly failInstallFor?: string;
   readonly failActivateFor?: string;
+  readonly priorityIds?: readonly string[];
+  readonly holdInstall?: { readonly pluginId: string; readonly release: Promise<void> };
   readonly concurrency?: number;
   readonly onProgress?: InitialPluginProgress;
+  readonly remoteCatalog?: readonly OfficialPluginCatalogEntry[];
+  readonly selection?: readonly { pluginId: string; enabled: boolean }[];
+  readonly isSupersededBundledPlugin?: (pluginId: string) => boolean;
 }
 
 function createHarness(options: HarnessOptions) {
@@ -119,12 +128,15 @@ function createHarness(options: HarnessOptions) {
       _admitVerified?: unknown,
       signal?: AbortSignal,
     ) {
-      const entry = options.entries.find((candidate) => candidate.catalogId === catalogId);
+      const entry = [...options.entries, ...(options.remoteCatalog ?? [])].find(
+        (candidate) => candidate.catalogId === catalogId,
+      );
       assert.ok(entry, `unknown catalog entry ${catalogId}`);
       activeInstalls += 1;
       maxInstalls = Math.max(maxInstalls, activeInstalls);
       try {
         await delay(options.installDelayMs, undefined, { signal });
+        if (options.holdInstall?.pluginId === entry.pluginId) await options.holdInstall.release;
         if (options.failInstallFor === entry.pluginId) throw new Error(`install failed for ${entry.pluginId}`);
         const pluginInstanceId = `pi_${entry.pluginId}`;
         const now = Date.now();
@@ -154,12 +166,20 @@ function createHarness(options: HarnessOptions) {
   const installation = prepareInitialPluginInstallation({
     statePath: options.statePath,
     inventory: store,
-    catalog: { snapshot: async () => ({ entries: [], status: 'fresh', checkedAt: null }) },
+    catalog: {
+      snapshot: async () => ({ entries: options.remoteCatalog ?? [], status: 'fresh', checkedAt: null }),
+    },
     installer,
-    loadSelection: async () => ({ schemaVersion: 1, plugins: [] }),
+    loadSelection: async () => ({
+      schemaVersion: 1,
+      plugins: options.selection ?? [],
+    }),
     bundledDefaults: options.entries,
-    priorityBundledIds: new Set(options.entries.map(({ pluginId }) => pluginId)),
+    priorityBundledIds: new Set(options.priorityIds ?? options.entries.map(({ pluginId }) => pluginId)),
     ...(options.concurrency === undefined ? {} : { priorityConcurrency: options.concurrency }),
+    ...(options.isSupersededBundledPlugin === undefined
+      ? {}
+      : { isSupersededBundledPlugin: options.isSupersededBundledPlugin }),
     onPriorityBundledSettled: (outcome) => {
       settled = outcome;
       settledCalls += 1;
@@ -210,7 +230,7 @@ async function withTempDir(run: (directory: string) => Promise<void>): Promise<v
 
 async function readJournal(statePath: string) {
   return JSON.parse(await readFile(statePath, 'utf8')) as {
-    plugins: { pluginId: string; done: boolean; prepared?: boolean }[];
+    plugins: { pluginId: string; enabled: boolean; done: boolean; prepared?: boolean }[];
   };
 }
 
@@ -248,6 +268,81 @@ test('priority bundled installs and activations overlap under bounded concurrenc
       files.filter((file) => file.endsWith('.tmp')),
       [],
       'no temporary journal file may survive the serialized writer',
+    );
+  });
+});
+
+test('a ready priority adapter can activate while a peer installs without settling the whole group', async () => {
+  await withTempDir(async (directory) => {
+    const entries = [catalogEntry(0), catalogEntry(1), catalogEntry(2)];
+    const [slow, fast, deferred] = entries;
+    const release = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const harness = createHarness({
+      statePath: join(directory, 'plugins', 'initial-plugin-installation.json'),
+      entries,
+      priorityIds: [slow.pluginId, fast.pluginId],
+      installDelayMs: 0,
+      activateDelayMs: 0,
+      holdInstall: { pluginId: slow.pluginId, release: release.promise },
+      onProgress: {
+        planned() {},
+        failed() {},
+        completed(pluginId) {
+          if (pluginId === fast.pluginId) ready.resolve();
+        },
+      },
+    });
+    const finished = harness.installation.then((prepared) => {
+      assert.deepEqual(harness.activations, []);
+      return prepared.activate();
+    });
+    try {
+      await Promise.race([
+        ready.promise,
+        delay(2_000).then(() => assert.fail('Ready priority adapter blocked by a different install')),
+      ]);
+      assert.ok(harness.activations.includes(fast.pluginId));
+      assert.equal(harness.activations.includes(slow.pluginId), false, 'the held priority install blocks itself only');
+      assert.equal(harness.settled, undefined);
+      // The deferred bundle now shares the startup pool, so it may start while a priority peer
+      // is still installing; the priority barrier only waits for its own adapters.
+      assert.equal(harness.settled, undefined);
+    } finally {
+      release.resolve();
+      await finished;
+    }
+    assert.equal(harness.settled, 'ready');
+    assert.deepEqual([...harness.activations].sort(), [fast, slow, deferred].map(({ pluginId }) => pluginId).sort());
+  });
+});
+
+test('a default-disabled priority adapter installs without activation and does not fail the barrier', async () => {
+  await withTempDir(async (directory) => {
+    const disabled = catalogEntry(0, { defaultEnabled: false });
+    const enabled = catalogEntry(1);
+    const statePath = join(directory, 'plugins', 'initial-plugin-installation.json');
+    const harness = createHarness({
+      statePath,
+      entries: [disabled, enabled],
+      installDelayMs: 0,
+      activateDelayMs: 0,
+    });
+
+    const prepared = await harness.installation;
+    await prepared.activate();
+    await initialPluginJournalWritesSettled(statePath);
+
+    assert.equal(harness.settled, 'ready');
+    assert.equal(harness.installs.has(disabled.pluginId), true, 'the default-disabled adapter is still installed');
+    assert.deepEqual(harness.activations, [enabled.pluginId]);
+    const journal = await readJournal(statePath);
+    assert.deepEqual(
+      journal.plugins.map(({ pluginId, enabled: intent, done }) => ({ pluginId, intent, done })),
+      [
+        { pluginId: disabled.pluginId, intent: false, done: true },
+        { pluginId: enabled.pluginId, intent: true, done: true },
+      ],
     );
   });
 });
@@ -352,6 +447,133 @@ test('one failing activation does not block independent plugins or the settled r
     );
     const journal = await readJournal(statePath);
     assert.equal(journal.plugins.find((record) => record.pluginId === failing)?.done, false);
+  });
+});
+
+test('a prepared bundled feature starts while an unrelated archive is still installing', async () => {
+  await withTempDir(async (directory) => {
+    const entries = Array.from({ length: 3 }, (_, index) => catalogEntry(index));
+    const [agent, slow, fast] = entries;
+    const planned = new Set<string>();
+    let releaseInstall!: () => void;
+    let completeFeature!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      releaseInstall = resolve;
+    });
+    const completed = new Promise<void>((resolve) => {
+      completeFeature = resolve;
+    });
+    const statePath = join(directory, 'plugins', 'initial-plugin-installation.json');
+    const harness = createHarness({
+      statePath,
+      entries,
+      priorityIds: [agent.pluginId],
+      holdInstall: { pluginId: slow.pluginId, release: hold },
+      installDelayMs: 5,
+      activateDelayMs: 5,
+      onProgress: {
+        planned(pluginIds) {
+          for (const id of pluginIds) planned.add(id);
+        },
+        failed() {},
+        completed(pluginId) {
+          if (pluginId === fast.pluginId) completeFeature();
+        },
+      },
+    });
+    const prepared = await harness.installation;
+    // Owner reads can arrive as soon as the priority agent opens the chat.
+    assert.ok(planned.has(fast.pluginId));
+    assert.equal(harness.installs.has(fast.pluginId), false);
+    const finished = prepared.activate();
+    try {
+      await Promise.race([
+        completed,
+        delay(2_000, undefined, { ref: false }).then(() => {
+          throw new Error('A ready feature waited for the unrelated archive');
+        }),
+      ]);
+      assert.deepEqual(harness.activations, [agent.pluginId, fast.pluginId]);
+      assert.equal(harness.settled, 'ready');
+    } finally {
+      releaseInstall();
+      await finished;
+    }
+    assert.equal(harness.activations.at(-1), slow.pluginId);
+  });
+});
+
+async function waitFor(condition: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('condition did not settle in time');
+    await delay(5);
+  }
+}
+
+test('light console bundles start before a heavy archive and the priority barrier settles early', async () => {
+  await withTempDir(async (directory) => {
+    const agent = catalogEntry(0, { sizeBytes: 400_000 });
+    const heavy = catalogEntry(1, { sizeBytes: 18_000_000, hasConsole: true });
+    const lightUi = catalogEntry(2, { sizeBytes: 20_000, hasConsole: true });
+    const release = Promise.withResolvers<void>();
+    const harness = createHarness({
+      statePath: join(directory, 'plugins', 'initial-plugin-installation.json'),
+      entries: [heavy, agent, lightUi],
+      priorityIds: [agent.pluginId],
+      installDelayMs: 1,
+      activateDelayMs: 1,
+      // Two workers expose the declared order: small UI, priority adapter, heavy archive.
+      concurrency: 2,
+      holdInstall: { pluginId: heavy.pluginId, release: release.promise },
+    });
+    const prepared = await harness.installation;
+    const finished = prepared.activate();
+    try {
+      await waitFor(() => harness.settled !== undefined);
+      assert.equal(harness.settled, 'ready');
+      assert.deepEqual([...harness.activations].sort(), [agent.pluginId, lightUi.pluginId].sort());
+      assert.equal(harness.installs.has(heavy.pluginId), false, 'the heavy archive is still held');
+    } finally {
+      release.resolve();
+      await finished;
+    }
+    assert.equal(harness.activations.at(-1), heavy.pluginId);
+  });
+});
+
+test('a bundled feedback variant suppresses its superseded remote default', async () => {
+  await withTempDir(async (directory) => {
+    const bundled = catalogEntry(0);
+    const superseded = {
+      ...catalogEntry(1),
+      catalogId: 'test.public-feedback',
+      pluginId: 'test.public-feedback',
+      packageDigest: 'sha512-public-feedback',
+    };
+    const remote = {
+      ...catalogEntry(2),
+      catalogId: 'test.remote',
+      pluginId: 'test.remote',
+      packageDigest: 'sha512-remote',
+    };
+    const harness = createHarness({
+      statePath: join(directory, 'plugins', 'initial-plugin-installation.json'),
+      entries: [bundled],
+      priorityIds: [bundled.pluginId],
+      installDelayMs: 0,
+      activateDelayMs: 0,
+      selection: [
+        { pluginId: superseded.pluginId, enabled: true },
+        { pluginId: remote.pluginId, enabled: true },
+      ],
+      remoteCatalog: [superseded, remote],
+      isSupersededBundledPlugin: (pluginId) => pluginId === superseded.pluginId,
+    });
+    const prepared = await harness.installation;
+    await prepared.activate();
+    assert.equal(harness.installs.has(superseded.pluginId), false, 'the superseded default stays uninstalled');
+    assert.equal(harness.installs.has(remote.pluginId), true, 'unrelated remote defaults still install');
   });
 });
 

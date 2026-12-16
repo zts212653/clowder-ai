@@ -4,18 +4,32 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { stringify } from 'yaml';
 import { tarArchive } from '../../scripts/bundled-plugin-artifacts.mjs';
 
-const api = process.env.CAT_CAFE_TEST_API_BUILD_ROOT ?? resolve(import.meta.dirname, '../..');
+const api = process.env.CAT_CAFE_TEST_API_BUILD_ROOT ?? fileURLToPath(new URL('../..', import.meta.url));
+const PRODUCTION_DEFINITIONS_MODULE = './production-definitions/bundled-plugin-definitions.js';
 
-export async function copyBundledBuildDependencies(root, fromSource = false) {
+export async function copyBundledBuildDependencies(root, fromSource = false, options = {}) {
   const mode = fromSource ? 'src' : 'dist';
   const extension = fromSource ? 'ts' : 'js';
+  const realDefinitionsDir = options.realDefinitionsDir ?? join(api, mode, 'domains/plugin');
   await mkdir(join(root, mode, 'domains/plugin'), { recursive: true });
-  // These fixtures exercise Dot's closure without selecting external Agent producer inputs.
+  // The synthetic local selection below is the only artifact transform scope. The
+  // real production definitions are copied from the same repository's src/dist and
+  // receipts so full Agent/Feature catalog validation still runs without side effects.
   await writeFile(join(root, mode, 'domains/plugin/bundled-agent-archive-inputs.json'), '{"packages":[]}\n');
+  const productionDefinitionsDir = join(root, mode, 'domains/plugin/production-definitions');
+  await mkdir(productionDefinitionsDir, { recursive: true });
+  for (const name of [
+    `bundled-plugin-definitions.${extension}`,
+    'bundled-agent-archive-inputs.json',
+    'bundled-feature-archive-inputs.json',
+  ]) {
+    await cp(join(realDefinitionsDir, name), join(productionDefinitionsDir, name));
+  }
   for (const name of ['bundled-plugin-definitions', 'package-capability-admission']) {
     await cp(
       join(api, mode, 'domains/plugin', `${name}.${extension}`),
@@ -53,6 +67,10 @@ function fixtureManifest(description) {
 
 function definitionsSource(selection) {
   return `import { BUNDLED_FIXTURE_MANIFEST } from './bundled-fixture-manifest.js';
+export {
+  BUNDLED_AGENT_DEFINITIONS,
+  BUNDLED_FEATURE_DEFINITIONS,
+} from '${PRODUCTION_DEFINITIONS_MODULE}';
 
 export const BUNDLED_PLUGIN_DEFINITIONS = [
   {
@@ -68,7 +86,7 @@ export async function bundledBuildFixture(
   t,
   description = 'Bundled build fixture',
   fromSource = false,
-  { prebuilt = false } = {},
+  { prebuilt = false, realDefinitionsDir } = {},
 ) {
   const workspace = await mkdtemp(join(tmpdir(), 'bundled-build-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));
@@ -88,7 +106,7 @@ export async function bundledBuildFixture(
     process.platform === 'win32' ? 'junction' : 'dir',
   );
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
-  await copyBundledBuildDependencies(root, fromSource);
+  await copyBundledBuildDependencies(root, fromSource, { realDefinitionsDir });
   const version = FIXTURE_VERSION;
   const manifest = fixtureManifest(description);
   const manifestImport = `bundled-packages/${BUNDLED_FIXTURE_CATALOG_ID}/${version}/manifest.json`;
@@ -153,6 +171,7 @@ export const BUNDLED_FIXTURE_MANIFEST = validated.manifest;
     pluginId: BUNDLED_FIXTURE_PLUGIN_ID,
     iconPath: join(assets, BUNDLED_FIXTURE_ICON),
     sourceArchivePath: join(sourcePackage, 'package.tgz'),
+    productionDefinitionsImport: PRODUCTION_DEFINITIONS_MODULE,
     replacePrebuiltArchive: async (bytes) => {
       assert.equal(prebuilt, true, 'only a prebuilt fixture has a frozen archive');
       await writeFile(join(sourcePackage, 'package.tgz'), bytes);

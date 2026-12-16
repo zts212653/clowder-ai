@@ -1,10 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createModuleLogger } from '../../infrastructure/logger.js';
 import { packageDirectoryName } from './external-runtime/index.js';
 import type { OfficialPluginCatalogEntry } from './official-catalog.js';
 import { OfficialPluginInstallError } from './official-package-errors.js';
+import { publishPackageDirectory } from './package-directory-publish.js';
 import { fetchPluginNetworkResource } from './plugin-network-fetch.js';
 
 const ARCHIVE_FILENAME = 'package.tgz';
@@ -156,7 +157,7 @@ export async function publishPluginPackageArchive(
   try {
     await writeFile(resolve(stagingRoot, ARCHIVE_FILENAME), bytes, { mode: 0o600, flag: 'wx' });
     try {
-      await rename(stagingRoot, targetRoot);
+      await publishPackageDirectory(stagingRoot, targetRoot);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;

@@ -12,6 +12,7 @@ export type ExternalPluginRuntimeErrorCode =
   | 'RUNTIME_ALREADY_ACTIVE'
   | 'UNSUPPORTED_TRANSPORT'
   | 'PACKAGE_AUTHORITY_MISMATCH'
+  | 'PACKAGE_STAGE_BUSY'
   | 'PACKAGE_STAGING_INTERRUPTED'
   | 'INVALID_PACKAGE_ROOT'
   | 'INVALID_ENTRYPOINT'
@@ -36,9 +37,13 @@ export class ExternalPluginRuntimeError extends Error {
   }
 }
 
+export function isPackageStageBusy(error: unknown): error is ExternalPluginRuntimeError {
+  return error instanceof ExternalPluginRuntimeError && error.code === 'PACKAGE_STAGE_BUSY';
+}
+
 export function isPluginStartupInterruption(error: unknown): boolean {
   return error instanceof ExternalPluginRuntimeError
-    ? error.code === 'PACKAGE_STAGING_INTERRUPTED' || error.code === 'HANDSHAKE_TIMEOUT'
+    ? error.code === 'PACKAGE_STAGING_INTERRUPTED' || error.code === 'HANDSHAKE_TIMEOUT' || isPackageStageBusy(error)
     : error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 
@@ -60,7 +65,12 @@ export interface VerifiedPluginPackageLocator {
     onLocatePhase?: (phase: PackageLocatePhase) => void,
     onTreeProgress?: (size: Readonly<PackageTreeSize>) => void,
     signal?: AbortSignal,
+    options?: { retain?: boolean },
   ): Promise<VerifiedPluginPackage>;
+  /** Drop a retained verified stage after uninstall/update; absent locators never retain. */
+  invalidateRetained?(packageDigest: string): Promise<void> | void;
+  /** Host shutdown cleanup for retained stages; absent locators never retain. */
+  clearRetained?(): Promise<void>;
   /** Read inert static bytes from the admitted archive without granting executable tree authority. */
   readInstalledStaticFile?(
     packageDigest: string,

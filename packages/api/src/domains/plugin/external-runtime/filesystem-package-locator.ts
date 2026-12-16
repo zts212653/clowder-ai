@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
+import { packageArchiveIdentity, RetainedPackageStageCache } from '../package-resolution/retained-package-stage.js';
 import type { PluginManifestValidator } from './package-staging.js';
 import { stageVerifiedPackageArchive } from './package-staging.js';
 import type { PackageLocatePhase, PackageTreeSize } from './package-staging-diagnostics.js';
@@ -14,6 +15,7 @@ import {
 
 export interface FilesystemVerifiedPluginPackageLocatorOptions {
   readonly tarBin?: string;
+  readonly temporaryEditorStage?: boolean;
   readonly validateManifest?: PluginManifestValidator;
 }
 
@@ -24,11 +26,14 @@ export function packageDirectoryName(packageDigest: string): string {
 export class FilesystemVerifiedPluginPackageLocator implements VerifiedPluginPackageLocator {
   readonly packagesRoot: string;
   private readonly tarBin: string;
+  private readonly temporaryEditorStage: boolean;
   private readonly validateManifest: PluginManifestValidator | undefined;
+  private readonly retainedStages = new RetainedPackageStageCache<VerifiedPluginPackage>();
 
   constructor(packagesRoot: string, options: FilesystemVerifiedPluginPackageLocatorOptions = {}) {
     this.packagesRoot = resolve(packagesRoot);
     this.tarBin = options.tarBin?.trim() || 'tar';
+    this.temporaryEditorStage = options.temporaryEditorStage === true;
     this.validateManifest = options.validateManifest;
   }
 
@@ -36,22 +41,40 @@ export class FilesystemVerifiedPluginPackageLocator implements VerifiedPluginPac
     return resolve(this.packagesRoot, packageDirectoryName(packageDigest));
   }
 
-  resolveInstalledPackage(
+  async resolveInstalledPackage(
     packageDigest: string,
     onLocatePhase?: (phase: PackageLocatePhase) => void,
     onTreeProgress?: (size: Readonly<PackageTreeSize>) => void,
     signal?: AbortSignal,
+    options: { retain?: boolean } = {},
   ): Promise<VerifiedPluginPackage> {
-    return stageVerifiedPackageArchive({
-      artifactRoot: this.packageRoot(packageDigest),
-      packagesRoot: this.packagesRoot,
-      packageDigest,
-      tarBin: this.tarBin,
-      ...(signal ? { signal } : {}),
-      ...(onLocatePhase === undefined ? {} : { onLocatePhase }),
-      ...(onTreeProgress === undefined ? {} : { onTreeProgress }),
-      ...(this.validateManifest === undefined ? {} : { validateManifest: this.validateManifest }),
-    });
+    const create = () =>
+      stageVerifiedPackageArchive({
+        artifactRoot: this.packageRoot(packageDigest),
+        packagesRoot: this.packagesRoot,
+        temporaryEditorStage: this.temporaryEditorStage,
+        packageDigest,
+        tarBin: this.tarBin,
+        ...(signal ? { signal } : {}),
+        ...(onLocatePhase === undefined ? {} : { onLocatePhase }),
+        ...(onTreeProgress === undefined ? {} : { onTreeProgress }),
+        ...(this.validateManifest === undefined ? {} : { validateManifest: this.validateManifest }),
+      });
+    if (!options.retain) return create();
+    const archiveIdentity = await packageArchiveIdentity(this.packagesRoot, packageDigest).catch(() => undefined);
+    // Missing/replaced archive: let the normal staging path produce its canonical error.
+    if (archiveIdentity === undefined) return create();
+    return this.retainedStages.acquire(packageDigest, archiveIdentity, create);
+  }
+
+  /** Uninstall/update hook: a removed archive must not revive its retained stage. */
+  async invalidateRetained(packageDigest: string): Promise<void> {
+    await this.retainedStages.invalidate(packageDigest);
+  }
+
+  /** Host shutdown: remove every idle retained stage before the process exits. */
+  async clearRetained(): Promise<void> {
+    await this.retainedStages.clear();
   }
 
   readInstalledStaticFile(

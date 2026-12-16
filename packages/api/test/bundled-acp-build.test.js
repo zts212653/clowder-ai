@@ -59,7 +59,10 @@ for (const fromSource of [false, true]) {
       },
     };
     const writeDefinitions = (value) =>
-      writeFile(definitionPath, `export const BUNDLED_PLUGIN_DEFINITIONS = ${JSON.stringify([value])};\n`);
+      writeFile(
+        definitionPath,
+        `export { BUNDLED_AGENT_DEFINITIONS, BUNDLED_FEATURE_DEFINITIONS } from '${f.productionDefinitionsImport}';\nexport const BUNDLED_PLUGIN_DEFINITIONS = ${JSON.stringify([value])};\n`,
+      );
     await writeDefinitions(definition);
     const built = f.build();
     assert.equal(built.status, 0, built.stderr);

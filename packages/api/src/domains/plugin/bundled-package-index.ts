@@ -7,6 +7,8 @@ export interface BundledPackageArchive {
   readonly archiveUrl: string;
   readonly packageDigest: string;
   readonly archivePath: string;
+  /** Built from the package's own console files; decides whether the web client reads a PDL index. */
+  readonly hasConsole: boolean;
 }
 
 // Resolve build outputs beside this module so installed layouts and another cwd agree.
@@ -21,7 +23,8 @@ for (const [key, entry] of Object.entries(index)) {
     !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(entry.version) ||
     entry.archivePath !== `${key}/${entry.version}/package.tgz` ||
     entry.archiveUrl !== `builtin://${key}/${entry.version}` ||
-    !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.packageDigest)
+    !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.packageDigest) ||
+    typeof entry.hasConsole !== 'boolean'
   ) {
     throw new Error(`Invalid built-in package build record: ${key}`);
   }

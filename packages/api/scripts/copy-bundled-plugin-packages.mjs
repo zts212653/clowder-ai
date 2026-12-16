@@ -4,29 +4,47 @@ import { fileURLToPath } from 'node:url';
 import { validateManifest } from '@clowder-ai/plugin-contract';
 import { generateBundledPluginArtifacts } from './bundled-plugin-artifacts.mjs';
 
-// Keep the existing native-build entry point. The build now owns these outputs;
-// no checked-in archive, generated JSON or export-time repacking is required.
+// The build generates bundled outputs from tracked source files and locked prebuilt archives.
 assert.ok(
   process.argv.slice(2).every((arg) => ['--check', '--source'].includes(arg)),
   'usage: copy-bundled-plugin-packages.mjs [--check] [--source]',
 );
 // Prepare dev artifacts from TS before starting the watcher. Production uses
 // the just-compiled producer after tsc; both write the same dist layout.
-const { BUNDLED_PLUGIN_DEFINITIONS: definitions } = await import(
-  process.argv.includes('--source')
+const fromSource = process.argv.includes('--source');
+const check = process.argv.includes('--check');
+const bundledDefinitions = await import(
+  fromSource
     ? '../src/domains/plugin/bundled-plugin-definitions.ts'
     : '../dist/domains/plugin/bundled-plugin-definitions.js'
 );
 const { packageCapabilityRejection } = await import(
-  process.argv.includes('--source')
+  fromSource
     ? '../src/domains/plugin/package-capability-admission.ts'
     : '../dist/domains/plugin/package-capability-admission.js'
 );
 const { preflightPluginArchive } = await import(
-  process.argv.includes('--source')
+  fromSource
     ? '../src/domains/plugin/external-runtime/archive-preflight.ts'
     : '../dist/domains/plugin/external-runtime/archive-preflight.js'
 );
+const {
+  BUNDLED_AGENT_DEFINITIONS,
+  BUNDLED_FEATURE_DEFINITIONS,
+  BUNDLED_PLUGIN_DEFINITIONS: definitions,
+} = bundledDefinitions;
+const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
+
+assert.equal(BUNDLED_AGENT_DEFINITIONS.length, 7, 'bundled agent selection must contain exactly 7 packages');
+assert.equal(BUNDLED_FEATURE_DEFINITIONS.length, 6, 'bundled feature selection must contain exactly 6 packages');
+const feedback = BUNDLED_FEATURE_DEFINITIONS.filter(
+  ({ manifest, producer }) =>
+    manifest.pluginId === 'official.feedback' &&
+    producer.pluginId === 'official.feedback' &&
+    producer.packageName === '@clowder-ai/feedback',
+);
+assert.equal(feedback.length, 1, 'bundled feature selection must contain exactly one public feedback package');
+
 for (const { catalogId, manifest, agentProvider, prebuilt } of definitions) {
   assert.equal(validateManifest(manifest).valid, true, `invalid ${catalogId} manifest`);
   if (prebuilt) continue; // checked when the verified archive is installed
@@ -72,6 +90,7 @@ const formatWithBiome = (source, stdinFilePath) => {
     return execFileSync(process.execPath, [biomeBin, 'format', `--stdin-file-path=${stdinFilePath}`], {
       input: source,
       encoding: 'utf8',
+      cwd: repositoryRoot,
     });
   } catch (err) {
     // Sandboxed Windows desktops (0xC0000142 STATUS_DLL_INIT_FAILED) cannot launch the native biome.exe binary.
@@ -83,7 +102,7 @@ const formatWithBiome = (source, stdinFilePath) => {
 };
 await generateBundledPluginArtifacts(new URL('../dist/domains/plugin/', import.meta.url), definitions, {
   sourceRoot: new URL('../src/domains/plugin/', import.meta.url),
-  check: process.argv.includes('--check'),
+  check,
   validatePrebuiltArchive: async (sourcePath, { manifest, producer }) => {
     if (!producer) {
       await preflightPluginArchive(sourcePath);

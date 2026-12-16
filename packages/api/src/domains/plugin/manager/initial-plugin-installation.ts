@@ -1,10 +1,11 @@
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { lstat, readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 
+import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
 import { PLUGIN_HOST_ENTRIES } from '../host-inventory/plugin-host-layout.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
-import type { PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
-import type { OfficialPluginCatalogEntry } from '../official-catalog.js';
+import type { PluginInstanceRecord, PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
+import { type OfficialPluginCatalogEntry, WITHDRAWN_BUNDLED_DEFAULTS } from '../official-catalog.js';
 import type { OfficialPluginPackageInstaller } from '../official-package-installer.js';
 import type { DormantPluginRuntimeComposition, PluginManagerRuntimeComposition } from '../runtime-composition.js';
 import { saveInitialPluginJournal } from './initial-plugin-journal.js';
@@ -20,11 +21,43 @@ import {
 } from './official-catalog-provider.js';
 
 /**
- * Priority bundled plugins are independent until activation settles. Four workers
- * keep archive staging (tar/hash), inventory commits and worker handshakes overlapped
+ * One startup pool installs and activates every bundled plugin. Six workers keep
+ * archive staging (tar/hash), inventory commits and worker handshakes overlapped
  * without saturating small UAT machines; the flag stays bounded and configurable.
  */
-const DEFAULT_INITIAL_PLUGIN_CONCURRENCY = 4;
+const DEFAULT_INITIAL_PLUGIN_CONCURRENCY = 6;
+
+/**
+ * Small archives complete in well under a second, so the console-bearing UI
+ * bundles that fill the sidebar are started before adapters and heavy archives.
+ * The value is a generic size budget, never a plugin identity.
+ */
+const STARTUP_LIGHT_BUNDLE_BYTES = 512 * 1024;
+
+/**
+ * Startup order from package metadata only: console-declaring small bundles
+ * (sidebar UI) first, then the caller's priority adapters, then large or native
+ * archives in the background. Entries without a declared size keep their
+ * catalog order inside their group.
+ */
+export function orderBundledEntriesForStartup(
+  entries: readonly OfficialPluginCatalogEntry[],
+  priorityIds?: ReadonlySet<string>,
+): readonly OfficialPluginCatalogEntry[] {
+  const bySize = (left: OfficialPluginCatalogEntry, right: OfficialPluginCatalogEntry) =>
+    (left.sizeBytes ?? Number.MAX_SAFE_INTEGER) - (right.sizeBytes ?? Number.MAX_SAFE_INTEGER) ||
+    left.pluginId.localeCompare(right.pluginId);
+  const priority = entries.filter((entry) => priorityIds?.has(entry.pluginId));
+  const deferred = entries.filter((entry) => !priorityIds?.has(entry.pluginId));
+  const lightUi = deferred
+    .filter(
+      (entry) =>
+        entry.hasConsole === true && (entry.sizeBytes ?? Number.MAX_SAFE_INTEGER) <= STARTUP_LIGHT_BUNDLE_BYTES,
+    )
+    .sort(bySize);
+  const heavy = deferred.filter((entry) => !lightUi.includes(entry)).sort(bySize);
+  return [...lightUi, ...priority.sort(bySize), ...heavy];
+}
 
 /** Run independent plugin steps with a bounded number of in-flight operations. */
 async function forEachWithConcurrency<T>(
@@ -60,6 +93,8 @@ export type InitialPluginFailure =
   | 'activation-failed';
 
 export interface InitialPluginProgress {
+  readonly retryIds?: readonly string[];
+  useBundledCatalog?(): void;
   planned(pluginIds: readonly string[]): void;
   completed(pluginId: string): void;
   failed(pluginId: string, reason: InitialPluginFailure): void;
@@ -75,15 +110,27 @@ export interface InitialPluginInstallationOptions {
   readonly loadSelection: () => Promise<unknown>;
   readonly progress?: InitialPluginProgress;
   readonly bundledDefaults?: readonly OfficialPluginCatalogEntry[];
+  readonly withdrawnDefaults?: ReadonlyMap<string, string>;
+  readonly retireDefault?: (instanceId: string, revision: number) => Promise<unknown>;
   readonly priorityBundledIds?: ReadonlySet<string>;
   readonly onPriorityBundledSettled?: (outcome: 'ready' | 'failed') => void;
   /** Bounded parallelism for independent priority bundled installs/activations. */
   readonly priorityConcurrency?: number;
+  /** Remote defaults that a bundled variant already supersedes are never installed. */
+  readonly isSupersededBundledPlugin?: (pluginId: string) => boolean;
+  /** Per-plugin terminal signal used internally to settle the priority barrier early. */
+  readonly onEntrySettled?: (pluginId: string, ok: boolean) => void;
   readonly bundledLocalArchiveMigrations?: ReadonlySet<string>;
   readonly replaceBundledLocalArchive?: (
     entry: OfficialPluginCatalogEntry,
     inventory: PluginInventorySnapshot,
   ) => Promise<void>;
+  /** Digest-addressed package root used to prove an explicitly absent bundled archive. */
+  readonly packagesRoot?: string;
+  /** Rebuilds an absent digest-addressed archive from the Host-registered bundled source. */
+  readonly restoreBundledArchive?: (entry: OfficialPluginCatalogEntry) => Promise<void>;
+  /** Host quarantine authority: quarantined plugins are never repaired automatically. */
+  readonly isQuarantined?: (pluginId: string) => Promise<boolean>;
   readonly reconcile?: (pluginId: string, instanceId: string) => Promise<void>;
   readonly activate: (
     pluginId: string,
@@ -197,17 +244,30 @@ async function prepareRemote(
   journal: Journal,
   bundledIds: ReadonlySet<string>,
 ): Promise<InitialPluginPlan | undefined> {
-  const selection = parseInitialPluginSelection(await initialRead(options.loadSelection, options.signal));
+  // Only the remote discovery reads are optional. Never mask invalid local receipts,
+  // installation failures, owner changes or a shutdown.
+  const selection = await initialRead(options.loadSelection, options.signal).then(
+    parseInitialPluginSelection,
+    (error: unknown) => {
+      options.signal?.throwIfAborted();
+      if (!bundledIds.size) throw error;
+      options.progress?.useBundledCatalog?.();
+      return undefined;
+    },
+  );
+  if (!selection) return;
   const platform = options.platform ?? process.platform;
   const candidates: { row: InitialPluginSelection['plugins'][number]; record: InitialPluginRecord | undefined }[] = [];
   for (const row of selection.plugins) {
     if (bundledIds.has(row.pluginId) || (row.platforms && !row.platforms.includes(platform))) continue;
+    // A bundled variant (for example the intern feedback package) supersedes its
+    // remote sibling; a stale remote default must never be installed beside it.
+    if (options.isSupersededBundledPlugin?.(row.pluginId)) continue;
     const record = journal.plugins.find((p) => p.pluginId === row.pluginId);
     if (record?.done || (!record && (await options.inventory.read.instances.list(row.pluginId)).length)) continue;
     candidates.push({ row, record });
   }
   if (!candidates.length) return;
-  options.progress?.planned(candidates.map(({ row }) => row.pluginId));
   const catalog = await initialRead(() => options.catalog.snapshot(), options.signal)
     .then((snapshot) => {
       if (snapshot.status !== 'fresh') throw new Error('Initial installation requires a current catalog');
@@ -215,10 +275,16 @@ async function prepareRemote(
     })
     .catch((error: unknown) => {
       options.signal?.throwIfAborted();
+      if (bundledIds.size) {
+        options.progress?.useBundledCatalog?.();
+        return undefined;
+      }
       for (const { row } of candidates) options.progress?.failed(row.pluginId, 'catalog-unavailable');
       throw error;
     });
 
+  if (!catalog) return;
+  options.progress?.planned(candidates.map(({ row }) => row.pluginId));
   const records = [];
   for (const { row, record } of candidates) {
     const entry = catalog.entries.find((candidate) => candidate.pluginId === row.pluginId);
@@ -373,56 +439,185 @@ export function isBundledArchivePromotion(
   );
 }
 
+function isMissingPath(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+}
+
+/** Only an absent digest directory is explicit entity loss; replaced bytes are never overwritten. */
+async function bundledArchiveRootMissing(packagesRoot: string, packageDigest: string): Promise<boolean> {
+  try {
+    await lstat(resolve(packagesRoot, packageDirectoryName(packageDigest)));
+    return false;
+  } catch (error) {
+    return isMissingPath(error);
+  }
+}
+
+/**
+ * A completed receipt is not permission to skip a missing installation forever. Repair
+ * only the receipt's exact current bundled release, and only when the owner still wants
+ * it enabled, no later install/uninstall tombstone exists, quarantine is clear, and the
+ * Host can re-admit the same verified archive. Everything else stays owner state.
+ */
+async function reconcileCompletedBundledReceipt(
+  options: InitialPluginInstallationOptions,
+  journal: Journal,
+  entry: OfficialPluginCatalogEntry,
+  record: InitialPluginRecord,
+  promotion: PluginInventorySnapshot | undefined,
+): Promise<'ok' | 'failed'> {
+  if (!record.done || promotion) return 'ok';
+  if (
+    entry.distribution !== 'bundled' ||
+    entry.bundledFormat !== 'archive' ||
+    !record.enabled ||
+    record.version !== entry.version ||
+    record.packageDigest !== entry.packageDigest
+  )
+    return 'ok';
+  if (options.isQuarantined) {
+    // Quarantine is Host authority; an unreadable answer never authorizes a repair.
+    const quarantined = await options.isQuarantined(entry.pluginId).catch(() => true);
+    if (quarantined) return 'ok';
+  }
+
+  let instance: PluginInstanceRecord | undefined;
+  if (record.instanceId) {
+    try {
+      instance = await options.inventory.read.instances.get(record.instanceId);
+    } catch {
+      // A failed read is not evidence of absence; ambiguity never authorizes a repair.
+      return 'ok';
+    }
+  }
+  if (instance) {
+    // Only a currently enabled installation is repaired. Disabled, retired, upgraded
+    // or otherwise owner-changed instances keep their state.
+    if (
+      instance.lifecycleState !== 'installed' ||
+      instance.activationState !== 'enabled' ||
+      instance.packageDigest !== record.packageDigest
+    )
+      return 'ok';
+    if (!options.packagesRoot || !options.restoreBundledArchive) return 'ok';
+    if (!(await bundledArchiveRootMissing(options.packagesRoot, record.packageDigest))) return 'ok';
+    options.signal?.throwIfAborted();
+    try {
+      await options.restoreBundledArchive(entry);
+      options.signal?.throwIfAborted();
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      options.progress?.failed(entry.pluginId, 'install-failed');
+      options.onFailure(entry.pluginId, error);
+      return 'failed';
+    }
+    return 'ok';
+  }
+  // A receipt without an owned instance was closed by an owner install; never invent one.
+  if (!record.instanceId) return 'ok';
+  // Any other instance, including a retired uninstall tombstone or a newer upgrade, wins.
+  let remaining: readonly PluginInstanceRecord[];
+  try {
+    remaining = await options.inventory.read.instances.list(entry.pluginId);
+  } catch {
+    // Silence here keeps a broken inventory from turning a read into an install.
+    return 'ok';
+  }
+  if (remaining.length) return 'ok';
+
+  record.done = false;
+  record.prepared = false;
+  record.instanceId = undefined;
+  record.revision = undefined;
+  options.progress?.planned([entry.pluginId]);
+  await saveJournal(options.statePath, journal);
+  return 'ok';
+}
+
 async function prepareWithBundledDefaults(
   options: InitialPluginInstallationOptions,
   journal: Journal,
   entries: readonly OfficialPluginCatalogEntry[],
+  promotions: ReadonlyMap<string, PluginInventorySnapshot>,
+  activateAsPrepared = false,
 ) {
   let migrationFailed = false;
+  let healFailed = false;
   const entryIds = new Set(entries.map(({ pluginId }) => pluginId));
-  for (const entry of entries) {
+  const newDefaults = new Set<string>();
+  const concurrency = options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY;
+  await forEachWithConcurrency(entries, concurrency, async (entry) => {
     options.signal?.throwIfAborted();
-    if (entry.distribution !== 'bundled') throw new Error('Initial distribution defaults require bundled archives');
-    if (options.bundledLocalArchiveMigrations?.has(entry.pluginId) && options.replaceBundledLocalArchive) {
-      const inventory = await options.inventory.snapshot({ pluginId: entry.pluginId, currentOnly: true });
-      const current = inventory.instances.find((instance) => instance.lifecycleState === 'installed');
-      const installed = inventory.packages.find((record) => record.packageDigest === current?.packageDigest);
-      if (isBundledArchivePromotion(entry, installed)) {
+    const promotion = promotions.get(entry.pluginId);
+    if (promotion && options.replaceBundledLocalArchive) {
+      await options.replaceBundledLocalArchive(entry, promotion).catch((error: unknown) => {
         options.signal?.throwIfAborted();
-        await options.replaceBundledLocalArchive(entry, inventory).catch((error: unknown) => {
-          options.signal?.throwIfAborted();
-          migrationFailed = true;
-          options.onFailure(entry.pluginId, error);
-        });
-      }
-    }
-    const pending = journal.plugins.find((p) => p.pluginId === entry.pluginId);
-    if (!pending && !(await options.inventory.read.instances.list(entry.pluginId)).length) {
-      journal.plugins.push({
-        pluginId: entry.pluginId,
-        catalogId: entry.catalogId,
-        version: entry.version,
-        packageDigest: entry.packageDigest,
-        enabled: true,
-        done: false,
+        migrationFailed = true;
+        // A previous install must not complete a failed migration or erase its retry receipt.
+        entryIds.delete(entry.pluginId);
+        options.progress?.failed(entry.pluginId, 'install-failed');
+        options.onEntrySettled?.(entry.pluginId, false);
+        options.onFailure(entry.pluginId, error);
       });
-    } else if (pending && !pending.done && !pending.instanceId && pending.packageDigest !== entry.packageDigest) {
+    }
+    if (!entryIds.has(entry.pluginId)) return;
+    const pending = journal.plugins.find((p) => p.pluginId === entry.pluginId);
+    if (pending && (await reconcileCompletedBundledReceipt(options, journal, entry, pending, promotion)) === 'failed') {
+      healFailed = true;
+      options.onEntrySettled?.(entry.pluginId, false);
+      return;
+    }
+    if (!pending && !(await options.inventory.read.instances.list(entry.pluginId)).length) {
+      newDefaults.add(entry.pluginId);
+    } else if (!pending || (pending.done && promotion)) {
+      // An existing owner install or uninstall takes precedence over the bundled default.
+      options.progress?.completed(entry.pluginId);
+      options.onEntrySettled?.(entry.pluginId, true);
+    } else if (!pending.done && !pending.instanceId && pending.packageDigest !== entry.packageDigest) {
       // No install receipt exists. The previous packaged bytes are no longer available for first install.
       pending.catalogId = entry.catalogId;
       pending.version = entry.version;
       pending.packageDigest = entry.packageDigest;
     }
-  }
+  });
   options.signal?.throwIfAborted();
+  // Preserve catalog order regardless of the completion order of independent upgrades.
+  for (const entry of entries) {
+    if (!newDefaults.has(entry.pluginId)) continue;
+    journal.plugins.push({
+      pluginId: entry.pluginId,
+      catalogId: entry.catalogId,
+      version: entry.version,
+      packageDigest: entry.packageDigest,
+      // Bundled metadata decides the first-install intent; disabled defaults are
+      // installed for one-click enablement but never activated automatically.
+      enabled: entry.defaultEnabled !== false,
+      done: false,
+    });
+  }
   await saveJournal(options.statePath, journal);
   const bundled: InitialPluginPlan = {
     journal,
     records: journal.plugins.filter((p) => entryIds.has(p.pluginId)),
     catalogSnapshot: { entries, status: 'fresh', checkedAt: null },
   };
-  options.progress?.planned(bundled.records.filter((record) => !record.done).map(({ pluginId }) => pluginId));
+  if (activateAsPrepared) {
+    let failed = migrationFailed || healFailed;
+    await forEachWithConcurrency(
+      bundled.records.filter((record) => !record.done),
+      concurrency,
+      async (record) => {
+        const individual = { ...bundled, records: [record] };
+        const recordFailed =
+          (await installPending(options, individual)) || (await activateInstalled(options, individual));
+        if (recordFailed) failed = true;
+        options.onEntrySettled?.(record.pluginId, !recordFailed);
+      },
+    );
+    return { plan: bundled, failed };
+  }
   const installFailed = await installPending(options, bundled);
-  return { plan: bundled, failed: migrationFailed || installFailed };
+  return { plan: bundled, failed: migrationFailed || healFailed || installFailed };
 }
 
 /** Installation uses the current selection and activates only after the caller permits it. */
@@ -440,20 +635,92 @@ export async function prepareInitialPluginInstallation(options: InitialPluginIns
       },
     };
   }
+  // A withdrawal applies only to the original automatic admission. A later
+  // installation has a different instance, and an in-place upgrade a different digest.
+  if (options.withdrawnDefaults && options.retireDefault) {
+    for (const record of journal.plugins) {
+      const { pluginId, instanceId } = record;
+      if (!instanceId || record.catalogId !== pluginId || bundledIds.has(pluginId)) continue;
+      if (options.withdrawnDefaults.get(pluginId) !== record.version) continue;
+      const instance = await options.inventory.read.instances.get(instanceId);
+      if (instance?.lifecycleState !== 'installed' || instance.pluginId !== pluginId) continue;
+      if (instance.packageDigest !== record.packageDigest) continue;
+      options.signal?.throwIfAborted();
+      await options.retireDefault(instanceId, instance.lifecycleRevision);
+      record.done = true;
+    }
+  }
+  // Owner reads can start as soon as the priority adapters settle, before the other
+  // archives have been inspected. Register their individual waits before that handoff.
+  const completed = new Set(journal.plugins.filter(({ done }) => done).map(({ pluginId }) => pluginId));
+  options.progress?.planned([...bundledIds].filter((pluginId) => !completed.has(pluginId)));
+  // A completed first-install receipt does not resume an old package selected for upgrade.
+  const promotions = new Map<string, PluginInventorySnapshot>();
+  const concurrency = options.priorityConcurrency ?? DEFAULT_INITIAL_PLUGIN_CONCURRENCY;
+  await forEachWithConcurrency(entries, concurrency, async (entry) => {
+    options.signal?.throwIfAborted();
+    if (entry.distribution !== 'bundled') throw new Error('Initial distribution defaults require bundled archives');
+    if (!options.bundledLocalArchiveMigrations?.has(entry.pluginId) || !options.replaceBundledLocalArchive) return;
+    const inventory = await options.inventory.snapshot({ pluginId: entry.pluginId, currentOnly: true });
+    const current = inventory.instances.find((instance) => instance.lifecycleState === 'installed');
+    const installed = inventory.packages.find((record) => record.packageDigest === current?.packageDigest);
+    if (!isBundledArchivePromotion(entry, installed)) return;
+    promotions.set(entry.pluginId, inventory);
+    if (completed.has(entry.pluginId)) options.progress?.planned([entry.pluginId]);
+  });
   const prioritySet = options.priorityBundledIds?.size ? options.priorityBundledIds : undefined;
   const priorityEntries = prioritySet ? entries.filter((entry) => prioritySet.has(entry.pluginId)) : entries;
-  const deferredEntries = prioritySet ? entries.filter((entry) => !prioritySet.has(entry.pluginId)) : [];
-  const priority = priorityEntries.length
-    ? await prepareWithBundledDefaults(options, journal, priorityEntries)
-    : undefined;
+  // One startup pool: light console UI bundles start first so the sidebar fills in
+  // seconds, then the caller's priority adapters, then large archives continue in
+  // the background. The priority barrier still settles when its own adapters do,
+  // never when the whole pool finishes.
+  const orderedEntries = orderBundledEntriesForStartup(entries, prioritySet);
+  const prepared = prioritySet ? undefined : await prepareWithBundledDefaults(options, journal, entries, promotions);
   return {
     async activate() {
-      const activationFailed = priority ? await activateInstalled(options, priority.plan) : false;
-      options.onPriorityBundledSettled?.((priority?.failed ?? false) || activationFailed ? 'failed' : 'ready');
-      if (deferredEntries.length) {
-        const deferred = await prepareWithBundledDefaults(options, journal, deferredEntries);
-        await activateInstalled(options, deferred.plan);
+      if (prepared) {
+        const activationFailed = await activateInstalled(options, prepared.plan);
+        options.onPriorityBundledSettled?.(prepared.failed || activationFailed ? 'failed' : 'ready');
+        if (prepared.failed || activationFailed) return;
+        if (options.progress?.retryIds?.some((id) => bundledIds.has(id))) return;
+        const remote = await prepareRemote(options, journal, bundledIds);
+        if (remote) await activateInstalled(options, remote);
+        return;
       }
+      let priorityFailed = false;
+      let priorityOutcome: 'ready' | 'failed' | undefined;
+      const priorityRemaining = new Set(priorityEntries.map(({ pluginId }) => pluginId));
+      const priorityWave = orderedEntries.filter(
+        (entry) =>
+          prioritySet?.has(entry.pluginId) ||
+          (entry.hasConsole === true && (entry.sizeBytes ?? Number.MAX_SAFE_INTEGER) <= STARTUP_LIGHT_BUNDLE_BYTES),
+      );
+      const deferredWave = orderedEntries.filter((entry) => !priorityWave.includes(entry));
+      const settlePriority = (failed: boolean) => {
+        if (priorityOutcome !== undefined) return;
+        priorityOutcome = failed ? 'failed' : 'ready';
+        options.onPriorityBundledSettled?.(priorityOutcome);
+      };
+      const preparedWave = await prepareWithBundledDefaults(
+        {
+          ...options,
+          onEntrySettled: (pluginId, ok) => {
+            options.onEntrySettled?.(pluginId, ok);
+            if (!priorityRemaining.delete(pluginId)) return;
+            if (!ok) priorityFailed = true;
+            if (!priorityRemaining.size) settlePriority(priorityFailed);
+          },
+        },
+        journal,
+        priorityWave,
+        promotions,
+        true,
+      );
+      settlePriority(preparedWave.failed);
+      const merged = await prepareWithBundledDefaults(options, journal, deferredWave, promotions, true);
+      if (preparedWave.failed || merged.failed) return;
+      // A local repair reuses the journal and must not depend on the optional remote catalog.
+      if (options.progress?.retryIds?.some((id) => bundledIds.has(id))) return;
       const remote = await prepareRemote(options, journal, bundledIds);
       if (remote) await activateInstalled(options, remote);
     },
@@ -473,6 +740,7 @@ export async function prepareHostInitialPlugins(options: {
   readonly onPriorityBundledSettled?: (outcome: 'ready' | 'failed') => void;
   /** Bounded parallelism for independent priority bundled installs/activations. */
   readonly priorityConcurrency?: number;
+  readonly isSupersededBundledPlugin?: (pluginId: string) => boolean;
   readonly bundledLocalArchiveMigrations?: ReadonlySet<string>;
   readonly progress?: InitialPluginProgress;
   readonly onFailure: InitialPluginInstallationOptions['onFailure'];
@@ -487,9 +755,12 @@ export async function prepareHostInitialPlugins(options: {
     installer: managerRuntime.officialInstaller,
     progress: options.progress,
     bundledDefaults: options.bundledDefaults,
+    withdrawnDefaults: WITHDRAWN_BUNDLED_DEFAULTS,
+    retireDefault: (instanceId, revision) => runtime.lifecycle.uninstall(instanceId, revision),
     priorityBundledIds: options.priorityBundledIds,
     onPriorityBundledSettled: options.onPriorityBundledSettled,
     priorityConcurrency: options.priorityConcurrency,
+    isSupersededBundledPlugin: options.isSupersededBundledPlugin,
     bundledLocalArchiveMigrations: options.bundledLocalArchiveMigrations,
     replaceBundledLocalArchive: async (entry, inventory) => {
       await managerRuntime.officialInstaller.installFromSnapshot(
@@ -500,6 +771,19 @@ export async function prepareHostInitialPlugins(options: {
         options.signal,
       );
     },
+    packagesRoot: runtime.paths.packagesRoot,
+    // Re-publish only the Host-registered bundled bytes. Digest verification stays
+    // in the existing source and archive helpers; no catalog download is introduced.
+    restoreBundledArchive: async (entry) => {
+      const [{ fetchOfficialPackageArchive }, { publishPluginPackageArchive }] = await Promise.all([
+        import('../bundled-package-source.js'),
+        import('../official-package-archive.js'),
+      ]);
+      const bytes = await fetchOfficialPackageArchive(entry);
+      await publishPluginPackageArchive(runtime.paths.packagesRoot, entry.packageDigest, bytes);
+    },
+    isQuarantined: async (pluginId) =>
+      (await managerRuntime.quarantines.list()).some((record) => record.pluginId === pluginId),
     loadSelection:
       options.loadSelection ??
       (() =>

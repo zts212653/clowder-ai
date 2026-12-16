@@ -21,6 +21,12 @@ export interface OfficialPluginCatalogEntry {
   readonly bundledFormat?: 'manifest' | 'archive';
   readonly archiveUrl: string;
   readonly packageDigest: string;
+  /** Declared package bytes; used only to start small UI bundles before large archives. */
+  readonly sizeBytes?: number;
+  /** The package ships Host console files, so the client may read its PDL index. */
+  readonly hasConsole?: boolean;
+  /** Bundled distribution policy; absent means enabled on a fresh install. */
+  readonly defaultEnabled?: boolean;
 
   readonly taxonomy?: OfficialPluginTaxonomy;
   readonly keywords?: readonly string[];
@@ -61,6 +67,10 @@ export interface OfficialPluginCatalogPolicy {
   readonly bundledFormat?: 'manifest' | 'archive';
   readonly releaseTag: 'next';
   readonly bootstrapRelease: OfficialPluginRelease;
+  /** Generic startup-ordering metadata carried from the bundled archive receipt. */
+  readonly archiveSize?: number;
+  readonly hasConsole?: boolean;
+  readonly defaultEnabled?: boolean;
 }
 
 export function officialPluginCatalogEntry(
@@ -76,6 +86,9 @@ export function officialPluginCatalogEntry(
     version: release.version,
     archiveUrl: release.archiveUrl,
     packageDigest: release.packageDigest,
+    ...(policy.archiveSize === undefined ? {} : { sizeBytes: policy.archiveSize }),
+    ...(policy.hasConsole === undefined ? {} : { hasConsole: policy.hasConsole }),
+    ...(policy.defaultEnabled === undefined ? {} : { defaultEnabled: policy.defaultEnabled }),
   };
 }
 
@@ -101,6 +114,9 @@ export const OFFICIAL_PLUGIN_POLICIES = [
         archiveUrl: archive.archiveUrl,
         packageDigest: archive.packageDigest,
       },
+      archiveSize: producer.size,
+      hasConsole: archive.hasConsole,
+      ...(producer.defaultEnabled === undefined ? {} : { defaultEnabled: producer.defaultEnabled }),
     } as const;
   }),
   {
@@ -139,6 +155,9 @@ export const OFFICIAL_BUNDLED_CATALOG_ENTRIES = OFFICIAL_PLUGIN_CATALOG.filter(
 export const OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS: ReadonlySet<string> = new Set(
   PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(({ manifest }) => manifest.pluginId),
 );
+
+/** Retired automatic installations only. Manually installed or upgraded instances keep their own lifecycle. */
+export const WITHDRAWN_BUNDLED_DEFAULTS: ReadonlyMap<string, string> = new Map();
 
 export const OFFICIAL_BUNDLED_DEFAULTS = OFFICIAL_BUNDLED_CATALOG_ENTRIES.filter((entry) =>
   OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS.has(entry.pluginId),

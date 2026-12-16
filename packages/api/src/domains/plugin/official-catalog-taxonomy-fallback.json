@@ -191,6 +191,13 @@
       "platforms": ["win32", "darwin", "linux"],
       "summaryZh": "在聊天输入框保存并复用常用用语"
     },
+    "official.rsi-lab-portal": {
+      "category": "connector",
+      "setupLevel": "requires-config",
+      "capabilityTags": ["panel", "agent-tools"],
+      "platforms": ["win32", "darwin", "linux"],
+      "summaryZh": "访问 RSI Lab 与站点的 MCP 工具"
+    },
     "official.storage-governance": {
       "category": "core",
       "setupLevel": "zero-config",
