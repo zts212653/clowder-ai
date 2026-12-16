@@ -395,6 +395,7 @@ function workspaceStateContentEqual(a: PersistedThreadWorkspaceState, b: Persist
     JSON.stringify(a.workspaceOpenTabs ?? []) === JSON.stringify(b.workspaceOpenTabs ?? []) &&
     a.workspacePreview.port === b.workspacePreview.port &&
     a.workspacePreview.path === b.workspacePreview.path &&
+    a.workspacePreview.document === b.workspacePreview.document &&
     JSON.stringify(a.teamWorkspaceSubject ?? null) === JSON.stringify(b.teamWorkspaceSubject ?? null) &&
     a.rightPanelMode === b.rightPanelMode &&
     a.rightPanelOpen === b.rightPanelOpen

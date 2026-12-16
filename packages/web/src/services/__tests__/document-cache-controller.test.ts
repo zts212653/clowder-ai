@@ -2,6 +2,7 @@
 
 import type { ListenDocumentState } from '@cat-cafe/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { extractListenSentences } from '@/lib/listen-mode/markdown-sentences';
 import type { ListenDocumentDescriptor } from '@/stores/listenModeStore';
 import { listenDocumentCacheKey, useListenModeStore } from '@/stores/listenModeStore';
 import { DocumentCacheController } from '../DocumentCacheController';
@@ -59,6 +60,17 @@ function harness() {
 
 describe('DocumentCacheController', () => {
   beforeEach(() => useListenModeStore.setState({ session: null, cacheByDocument: {} }));
+
+  it('does not request listen progress for a preview without readable sentences', async () => {
+    const { api, controller, schedule } = harness();
+    const preview = descriptor();
+    preview.identity.relativePath = 'preview.html';
+    preview.sentences = extractListenSentences('<!doctype html>\n<html><body><h1>Preview</h1></body></html>');
+    expect(preview.sentences).toHaveLength(0);
+    await controller.refresh(preview);
+    expect(api.load).not.toHaveBeenCalled();
+    expect(schedule).not.toHaveBeenCalled();
+  });
 
   it('persists only the manifest, then starts a server-owned cache run before playback exists', async () => {
     const { api, controller, schedule } = harness();

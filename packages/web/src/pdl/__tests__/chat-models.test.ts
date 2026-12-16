@@ -4,6 +4,27 @@ import type { QueueEntry } from '@/stores/chat-types';
 import { chatModels, composerTrigger, evidenceMessageCards, memberRunners } from '../chat-models';
 import { fixtureData, fixtureUi } from './chat-fixture';
 
+type RunningReplyMeta = {
+  elapsedSeconds: number;
+  roll: { startedAt: number; s: string };
+};
+
+function isRunningReplyMeta(meta: unknown): meta is RunningReplyMeta {
+  return (
+    typeof meta === 'object' &&
+    meta !== null &&
+    'elapsedSeconds' in meta &&
+    typeof meta.elapsedSeconds === 'number' &&
+    'roll' in meta &&
+    typeof meta.roll === 'object' &&
+    meta.roll !== null &&
+    'startedAt' in meta.roll &&
+    typeof meta.roll.startedAt === 'number' &&
+    's' in meta.roll &&
+    typeof meta.roll.s === 'string'
+  );
+}
+
 describe('chat contract projections', () => {
   it('keeps progress markers unchanged when only a message body changes', () => {
     const data = fixtureData();
@@ -86,6 +107,50 @@ describe('chat contract projections', () => {
     expect(home.runtimeConnection).toEqual(home.chatPage.connection);
     const empty = chatModels({ ...data, threads: [], images: [] }, ui).chatPop;
     expect(empty).toMatchObject({ preferredIds: [], attachments: [], members: expect.any(Array) });
+  });
+
+  it('unlocks the home composer once a refused first send settles, including after a reload', () => {
+    const data = fixtureData(),
+      ui = fixtureUi();
+    data.threadId = 'default';
+    data.messages = [];
+    data.input = 'UAT_FIRST_REJECT_1';
+    data.readonly = false;
+    data.preparingImages = false;
+    data.uploadStatus = '';
+    ui.draft = { 'chat-input': data.input };
+    const admission = (homeState: { busy: boolean; state: string }) => ({
+      ready: true,
+      optionsLocked: true,
+      preferredCats: [],
+      homeState,
+    });
+    // A 409 leaves the persisted intent with creationStarted: optionsLocked stays true, but the phase is settled.
+    const refused = chatModels(data, ui, { admission: admission({ busy: false, state: 'send_failed' }) }).chatComposer;
+    expect(refused).toMatchObject({
+      locked: false,
+      input: { locked: false },
+      send: { disabled: false, reason: 'send' },
+      notices: [expect.objectContaining({ text: expect.stringMatching(/发送未成功.*草稿已保留.*重试/) })],
+    });
+    expect(
+      chatModels({ ...data, threadId: 'another' }, ui, { admission: admission({ busy: false, state: 'send_failed' }) })
+        .chatComposer.notices,
+    ).toEqual([]);
+    // A reload re-hydrates the same intent and resets the phase: the draft must not reopen locked.
+    const reloaded = chatModels(data, ui, { admission: admission({ busy: false, state: 'idle' }) }).chatComposer;
+    expect(reloaded).toMatchObject({ locked: false, input: { locked: false }, send: { disabled: false }, notices: [] });
+    // An admission that is genuinely creating or sending still locks the composer.
+    for (const state of ['creating', 'sending'])
+      expect(chatModels(data, ui, { admission: admission({ busy: true, state }) }).chatComposer.locked).toBe(true);
+    // Older hosts that only send optionsLocked keep the established contract.
+    expect(chatModels(data, ui, { admission: { ready: true, optionsLocked: true } }).chatComposer.locked).toBe(true);
+    // Other lock reasons are untouched.
+    expect(
+      chatModels({ ...data, readonly: true }, ui, { admission: admission({ busy: false, state: 'idle' }) }).chatComposer
+        .locked,
+    ).toBe(true);
+    expect(chatModels({ ...data, sending: true }, ui).chatComposer.locked).toBe(true);
   });
 
   it('derives execution rows once per unchanged message and keeps paired output when another source changes', () => {
@@ -340,6 +405,21 @@ describe('chat contract projections', () => {
     data.connected = false;
     expect(chatModels(data, fixtureUi()).cafeHome.state).toBe('disconnected');
   });
+  it('offers a welcome handoff only for a committed roster with no saved conversation', () => {
+    const data = fixtureData();
+    const welcome = () => chatModels(data, fixtureUi()).cafeHome.showWelcome;
+    expect(welcome()).toBe(false);
+    data.threads = [{ ...data.threads[0], id: 'default' }];
+    data.threadsLoading = true;
+    expect(welcome()).toBe(false);
+    data.threadsLoading = false;
+    expect(welcome()).toBe(true);
+    data.readonly = true;
+    expect(welcome()).toBe(false);
+    data.readonly = false;
+    data.cats = [];
+    expect(welcome()).toBe(false);
+  });
   it('exposes only the current home routing receipt or its actual pending, failure and empty state', () => {
     const data = fixtureData(),
       ui = fixtureUi();
@@ -408,6 +488,85 @@ describe('chat contract projections', () => {
     });
   });
 
+  it('turns the send arrow into stop while a retry-backoff queue entry waits', () => {
+    const data = fixtureData();
+    data.input = '';
+    data.executions = [];
+    data.queue.push({
+      id: 'retry-1',
+      threadId: data.threadId,
+      content: '@all hi',
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      createdAt: 1793664002000,
+      recoveryActions: [
+        {
+          id: 'retry-action',
+          entryId: 'retry-1',
+          kind: 'retry_target',
+          targetCatId: 'codex',
+          request: { method: 'POST', path: '/retry' },
+        },
+      ],
+    } as QueueEntry);
+    const vm = chatModels(data, fixtureUi());
+    expect(vm.chatComposer.send).toMatchObject({ stop: true, disabled: false });
+    expect(vm.chatComposer.queue?.items[0]).toMatchObject({ key: 'retry-1', retryWaiting: true });
+  });
+
+  it('never duplicates a queue row whose message already reached the chat stream', () => {
+    const data = fixtureData();
+    data.messages.push({
+      id: 'sent-1',
+      type: 'user',
+      content: '@all hi',
+      timestamp: 1793664002000,
+    } as (typeof data.messages)[number]);
+    data.queue.push({
+      id: 'queue-sent',
+      threadId: data.threadId,
+      messageId: 'sent-1',
+      content: '@all hi',
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      createdAt: 1793664002000,
+    } as QueueEntry);
+    expect(chatModels(data, fixtureUi()).chatComposer.queue).toBeNull();
+  });
+
+  it('shows only the retrying input in Queue while an identical delivered input stays in History', () => {
+    const data = fixtureData();
+    data.executions = [];
+    data.input = '';
+    const delivered = data.messages[0];
+    const pending = { ...delivered, id: 'pending-copy', deliveredAt: undefined, lifecycle: undefined };
+    data.messages.push(pending);
+    const entry = {
+      id: 'retry-2',
+      threadId: data.threadId,
+      messageId: pending.id,
+      content: delivered.content,
+      targetCats: ['codex'],
+      intent: 'execute',
+      status: 'queued',
+      retryAt: 1000,
+      createdAt: 900,
+    } as QueueEntry;
+    data.queue.push(entry);
+    const vm = chatModels(data, fixtureUi());
+    expect(vm.chatStream.items.map((m) => m.mid)).toEqual(['user-1', 'reply-1']);
+    expect(vm.chatComposer.queue?.items).toMatchObject([{ key: entry.id, retryWaiting: true }]);
+    expect(vm.chatComposer.send).toMatchObject({ stop: true, disabled: false });
+    data.input = 'another message';
+    expect(vm.chatComposer.send.stop).toBe(false);
+    data.input = '';
+    data.queue = [];
+    expect(vm.chatComposer.send.stop).toBe(false);
+    expect(vm.chatStream.items.map((m) => m.mid)).toContain(pending.id);
+  });
+
   it('uses exact message ids for streamed replacements and reply references', () => {
     const data = fixtureData();
     const before = chatModels(data, fixtureUi()).chatStream.items[1];
@@ -445,10 +604,63 @@ describe('chat contract projections', () => {
       toolEvents: [{ id: 'call', type: 'tool_use', toolName: 'Read', label: 'Read file', timestamp: 5 }],
     };
     expect(chatModels(data, fixtureUi()).chatStream.items[1].meta).toMatchObject({
-      roll: { a: 'Read file', tools: 1, subs: 0, at: 5 },
+      roll: { a: 'Read file', tools: 1, subs: 0, at: 5, s: expect.stringMatching(/^\d+s$/) },
+      elapsedSeconds: expect.any(Number),
     });
     data.live = { [data.threadId]: { codex: 'alive_but_silent' } };
     expect(chatModels(data, fixtureUi()).chatStream.items[1].meta).toMatchObject({ quiet: true, minutes: 0 });
+  });
+
+  it('counts the running line in seconds so a long silent turn cannot look frozen', () => {
+    const data = fixtureData();
+    data.messages[1] = {
+      ...data.messages[1],
+      content: '',
+      timestamp: Date.now() - 42_000,
+      lifecycle: {
+        kind: 'response',
+        invocationId: 'inv-1',
+        targetId: 'codex',
+        inputEntryIds: [],
+        inputMessageIds: [],
+        status: 'processing',
+        startedAt: 1,
+      } as never,
+      toolEvents: [{ id: 'call', type: 'tool_use', toolName: 'Bash', label: 'Bash', timestamp: 5 }],
+    };
+    data.activeRuns = [{ responseMessageId: 'reply-1', invocationId: 'inv-1' } as never];
+    const item = chatModels(data, fixtureUi()).chatStream.items[1];
+    expect(item.meta).toMatchObject({ roll: { a: 'Bash', s: expect.stringMatching(/^\d+s$/) } });
+    if (!isRunningReplyMeta(item.meta)) throw new Error('expected running reply metadata');
+    expect(item.meta.roll.startedAt).toBeGreaterThan(0);
+    expect(item.meta.elapsedSeconds).toBeGreaterThanOrEqual(41);
+  });
+
+  it('uses the active run start when stream activity refreshes the message timestamp', () => {
+    const data = fixtureData();
+    const runStartedAt = Date.now() - 42_000;
+    data.messages[1] = {
+      ...data.messages[1],
+      content: '',
+      // A stream chunk advances the timeline timestamp to "now"; the reply clock must not reset.
+      timestamp: Date.now(),
+      lifecycle: {
+        kind: 'response',
+        invocationId: 'inv-1',
+        targetId: 'codex',
+        inputEntryIds: [],
+        inputMessageIds: [],
+        status: 'processing',
+        startedAt: 1,
+      } as never,
+      toolEvents: [{ id: 'call', type: 'tool_use', toolName: 'Bash', label: 'Bash', timestamp: 5 }],
+    };
+    data.activeRuns = [{ responseMessageId: 'reply-1', invocationId: 'inv-1', startedAt: runStartedAt } as never];
+    const item = chatModels(data, fixtureUi()).chatStream.items[1];
+    if (!isRunningReplyMeta(item.meta)) throw new Error('expected running reply metadata');
+    expect(item.meta.elapsedSeconds).toBeGreaterThanOrEqual(41);
+    expect(item.meta.roll.startedAt).toBe(runStartedAt);
+    expect(Number.parseInt(String(item.meta.roll.s), 10)).toBeGreaterThanOrEqual(41);
   });
 
   it('keeps CLI stdout/thinking in the execution log instead of duplicating it into the body', () => {

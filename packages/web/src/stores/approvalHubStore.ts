@@ -1,6 +1,10 @@
 'use client';
 
-import { createApprovalPendingRead } from './approval-pending-read';
+import {
+  createApprovalPendingRead,
+  isPendingReadStale,
+  PENDING_READ_UNAVAILABLE_MESSAGE,
+} from './approval-pending-read';
 /**
  * F246: Approval Hub Zustand store.
  *
@@ -52,6 +56,10 @@ interface ApprovalHubState {
   isLoading: boolean;
   /** Last pending GET observation; a POST error does not change read availability or approval truth. */
   pendingReadAvailable: boolean;
+  /** Safe 503 reason from the pending projection; null after a successful canonical read. */
+  pendingReadFailureCode: string | null;
+  /** Earliest time the single expiry probe may read; null when pending reads are healthy. */
+  pendingReadRetryAt: number | null;
   pendingOwnerUserId: string | null;
   isOpen: boolean;
   error: string | null;
@@ -115,6 +123,8 @@ export const useApprovalHubStore = create<ApprovalHubState>((set, get) => ({
   count: 0,
   isLoading: false,
   pendingReadAvailable: false,
+  pendingReadFailureCode: null,
+  pendingReadRetryAt: null,
   pendingOwnerUserId: null,
   isOpen: false,
   error: null,
@@ -203,6 +213,10 @@ export const useApprovalHubStore = create<ApprovalHubState>((set, get) => ({
   clearSelection: () => set({ selectedIds: new Set<string>() }),
 
   batchApprove: async () => {
+    if (isPendingReadStale(get())) {
+      set({ error: PENDING_READ_UNAVAILABLE_MESSAGE });
+      return [];
+    }
     const { selectedIds, items } = get();
     const targets = items.filter(
       (i) =>
@@ -273,6 +287,10 @@ export const useApprovalHubStore = create<ApprovalHubState>((set, get) => ({
   },
 
   batchReject: async () => {
+    if (isPendingReadStale(get())) {
+      set({ error: PENDING_READ_UNAVAILABLE_MESSAGE });
+      return [];
+    }
     const { selectedIds, items } = get();
     const targets = items.filter((i) => selectedIds.has(i.proposalId) && isApprovalItemBatchDecidable(i));
     if (targets.length === 0) return [];
@@ -330,6 +348,8 @@ apiSessionIdentity.subscribe(() => {
       items: [],
       count: 0,
       pendingReadAvailable: false,
+      pendingReadFailureCode: null,
+      pendingReadRetryAt: null,
       pendingOwnerUserId: owner,
       isLoading: false,
       settledItems: [],

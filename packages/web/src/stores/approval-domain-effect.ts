@@ -71,7 +71,10 @@ export function canonicalDomainEffect(value: unknown): DomainApprovalEffect | un
     return;
   if (row.sourceFeatureId === 'F193') return 'dispatch-delivered';
   if (row.sourceFeatureId === 'F260') return 'entity-written';
-  if (row.sourceFeatureId === 'F221' && proof.startsWith(`taste-proposal:${row.proposalId}:vignette:`))
-    return 'taste-written';
+  if (row.sourceFeatureId === 'F221') {
+    const prefix = `taste-proposal:${row.proposalId}:vignette:`;
+    const slug = proof.slice(prefix.length);
+    return proof.startsWith(prefix) && slug.length > 0 && slug.trim() === slug ? 'taste-written' : undefined;
+  }
   return undefined;
 }

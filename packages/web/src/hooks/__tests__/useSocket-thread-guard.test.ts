@@ -1084,7 +1084,7 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
     expect(mockSetThreadHasActiveInvocation).toHaveBeenCalledWith('thread-A', true);
   });
 
-  it('does not let a reduced background queue_updated snapshot erase a canonical Append action', async () => {
+  it('retains the retry time and canonical Append action through a reduced background queue_updated snapshot', async () => {
     mockStoreCurrentThreadId = 'thread-A';
     const canonicalEntry = {
       id: 'q-append',
@@ -1092,6 +1092,7 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
       userId: 'test-user',
       kind: 'conversation_input',
       content: 'append me',
+      retryAt: 12345,
       from: { kind: 'user', userId: 'test-user' },
       targetCats: ['opus'],
       mergedMessageIds: [],
@@ -1124,7 +1125,7 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
     act(() => {
       simulateServerEvent('queue_updated', {
         threadId: 'thread-B',
-        queue: [{ ...canonicalEntry, lifecycleActions: undefined }],
+        queue: [{ ...canonicalEntry, retryAt: undefined, lifecycleActions: undefined }],
         action: 'enqueued',
       });
     });
@@ -1259,6 +1260,25 @@ describe('useSocket thread guard (P1 regression: cross-thread event leakage)', (
       });
     });
 
+    expect(mockRequestStreamCatchUp).toHaveBeenCalledOnce();
+    expect(mockRequestStreamCatchUp).toHaveBeenCalledWith('thread-B');
+  });
+
+  it('recovers the first failed turn when only the pre-admission retirement reaches the page', async () => {
+    mockStoreCurrentThreadId = 'thread-B';
+    mockThreadQueues.set('thread-B', [
+      { id: 'q-failed', messageId: 'm-failed', from: { kind: 'user', userId: 'test-user' }, status: 'queued' },
+    ]);
+    const callbacks: SocketCallbacks = { onMessage: vi.fn() };
+    act(() => {
+      root.render(React.createElement(HookWrapper, { callbacks, threadId: 'thread-B' }));
+    });
+    mockApiFetch.mockResolvedValueOnce(Response.json({ queue: [], activeInvocations: [] }));
+    await act(async () => {
+      simulateServerEvent('queue_updated', { threadId: 'thread-B', queue: [], action: 'pre_admission_failed' });
+    });
+    expect(mockThreadQueues.get('thread-B')).toEqual([]);
+    expect(mockSetThreadHasActiveInvocation).not.toHaveBeenCalledWith('thread-B', true);
     expect(mockRequestStreamCatchUp).toHaveBeenCalledOnce();
     expect(mockRequestStreamCatchUp).toHaveBeenCalledWith('thread-B');
   });
