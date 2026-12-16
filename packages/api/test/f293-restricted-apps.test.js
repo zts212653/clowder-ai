@@ -24,7 +24,7 @@ function assertAppsDisabled(args) {
   }
 }
 
-test('read-only exec retains the Apps fence even when member config requests Apps', async (t) => {
+test('read-only exec retains the Apps fence even when member config requests Apps', { timeout: 120_000 }, async (t) => {
   const cwd = await createAgentLaunchHome();
   const windows = process.platform === 'win32';
   const command = join(cwd, windows ? 'codex.cmd' : 'codex');
@@ -62,8 +62,11 @@ test('read-only exec retains the Apps fence even when member config requests App
   assert.ok(launch.value.includes('--ignore-user-config'));
 });
 
-test('Live thread cannot revive Apps through its configure result', async (t) => {
+test('Live thread cannot revive Apps through its configure result', { timeout: 120_000 }, async (t) => {
   const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+  assert.equal(declaration.id, 'codex');
+  assert.deepEqual([...declaration.carriers].sort(), ['app_server', 'cli']);
+  assert.ok(declaration.legacyRefs?.includes('plugin:official.agent-codex/codex-app-server'));
   const { manifest, version } = admission.packageRecord;
   const archive = new URL(
     import.meta.resolve('../src/domains/plugin/bundled-packages/official.agent-codex/' + version + '/package.tgz'),
@@ -123,7 +126,7 @@ test('Live thread cannot revive Apps through its configure result', async (t) =>
   t.after(close);
   const ports = projectAgentAdapterPorts(declaration, 'openSession', t.signal, {
     async openProcess(request) {
-      assert.deepEqual(request, { hostSessionId, args: ['app-server'] });
+      assert.deepEqual(request, { hostSessionId, planId: 'codex-app-server', args: [] });
       return {
         stdout: output[Symbol.asyncIterator](),
         stderr: stderr[Symbol.asyncIterator](),
@@ -162,10 +165,11 @@ test('Live thread cannot revive Apps through its configure result', async (t) =>
   });
   const opened = await f.runtime.invoke(
     'instance',
-    'codex-app-server.openSession',
+    'codex.openSession',
     {
       sessionId: hostSessionId,
       cwd,
+      carrier: 'app_server',
       nativePolicy: plan.nativePolicy,
       liveMcpServers: plan.liveMcpServers,
     },
