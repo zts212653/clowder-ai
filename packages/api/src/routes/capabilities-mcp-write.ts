@@ -8,18 +8,15 @@
  */
 
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import type { CapabilityEntry, McpInstallRequest } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { appendAuditEntry, readAuditLog } from '../config/capabilities/capability-audit.js';
 import { buildInstallPreview } from '../config/capabilities/capability-install.js';
 import {
-  type DiscoveryPaths,
-  discoverExternalMcpServersTagged,
   healCatCafeMcpTopology,
   readCapabilitiesConfig,
   reconcileMcpRuntimeConfig,
-  toCapabilityEntry,
+  refreshExternalMcpDiscovery,
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../config/capabilities/capability-orchestrator.js';
@@ -34,7 +31,6 @@ import {
   resolveCapabilityWriteSessionUserId,
 } from '../config/capabilities/capability-write-guards.js';
 import { syncMcpAll } from '../mcp/mcp-sync-all.js';
-import { resolveKimiRuntimePaths } from '../utils/kimi-cli-runtime.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveMainRepoPath } from '../utils/skill-mount.js';
@@ -50,6 +46,8 @@ interface RouteError {
 interface McpEnvPatchRequest {
   env?: Record<string, string>;
   projectPath?: string;
+  /** Source config label (e.g. "claude", "codex") when a same-name server has several origins. */
+  source?: string;
 }
 
 function rejectRedactedInstallPayload(body: McpInstallRequest): RouteError | null {
@@ -140,6 +138,8 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
     google: string;
     antigravity?: string;
   };
+  /** Overridable for isolated acceptance; defaults to the process home. */
+  getHomeDir?: () => string;
 }> = async (app, opts) => {
   const { getProjectRoot, getCliConfigPaths } = opts;
 
@@ -552,15 +552,47 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
       }
 
       const before = structuredClone(cap);
-      const mergedEnv = cap.mcpServer.env ? { ...cap.mcpServer.env } : {};
-      Object.assign(mergedEnv, envPatch);
-      const after: CapabilityEntry = {
-        ...cap,
-        mcpServer: {
-          ...cap.mcpServer,
-          env: mergedEnv,
-        },
-      };
+      const rawSource = (body as { source?: unknown } | undefined)?.source;
+      if (rawSource !== undefined && typeof rawSource !== 'string') {
+        reply.status(400);
+        return { error: 'source must be a string' };
+      }
+      const patchSource = rawSource?.trim() || undefined;
+      const variants = cap.sourceVariants ?? [];
+      const variantIndex = patchSource ? variants.findIndex((variant) => variant.discoveredFrom === patchSource) : -1;
+      if (patchSource && variantIndex === -1 && patchSource !== cap.discoveredFrom) {
+        reply.status(400);
+        return { error: `Unknown source "${patchSource}" for MCP "${id}"` };
+      }
+      const withEnvPatch = <T extends { env?: Record<string, string> }>(server: T): T => ({
+        ...server,
+        env: { ...(server.env ?? {}), ...envPatch },
+      });
+      const after: CapabilityEntry = { ...cap };
+      // One request mutates exactly one target. An explicit source selects that
+      // variant (or the base when it has no variant). Without a source, the
+      // project override is the effective target; otherwise the base source.
+      if (patchSource) {
+        if (variantIndex >= 0) {
+          after.sourceVariants = variants.map((variant, index) =>
+            index === variantIndex ? { ...variant, mcpServer: withEnvPatch(variant.mcpServer) } : variant,
+          );
+        } else if (cap.mcpServer) {
+          after.mcpServer = withEnvPatch(cap.mcpServer);
+        }
+      } else if (cap.mcpServerOverride) {
+        after.mcpServerOverride = withEnvPatch(cap.mcpServerOverride);
+      } else {
+        if (cap.mcpServer) after.mcpServer = withEnvPatch(cap.mcpServer);
+        const targetLabel = cap.discoveredFrom;
+        if (targetLabel && variants.length > 0) {
+          after.sourceVariants = variants.map((variant) =>
+            variant.discoveredFrom === targetLabel
+              ? { ...variant, mcpServer: withEnvPatch(variant.mcpServer) }
+              : variant,
+          );
+        }
+      }
       nextConfig.capabilities[idx] = after;
 
       await writeCapabilitiesConfig(projectRoot, nextConfig);
@@ -597,63 +629,18 @@ export const capabilitiesMcpWriteRoutes: FastifyPluginAsync<{
       projectRoot = validated;
     }
 
-    const home = homedir();
-    const CAT_CAFE_BUILTIN_NAMES = new Set([
-      'cat-cafe',
-      'cat-cafe-collab',
-      'cat-cafe-memory',
-      'cat-cafe-signals',
-      'cat-cafe-limb',
-      'cat-cafe-audio',
-      'cat-cafe-finance',
-    ]);
-
+    const home = opts.getHomeDir?.() ?? homedir();
     return withCapabilityLock(projectRoot, async () => {
-      let config = await readCapabilitiesConfig(projectRoot);
-      if (!config) {
-        config = { version: 1, capabilities: [] };
-      }
-
-      const projectPaths: DiscoveryPaths = {
-        claudeConfig: join(projectRoot, '.mcp.json'),
-        codexConfig: join(projectRoot, '.codex', 'config.toml'),
-        geminiConfig: join(projectRoot, '.gemini', 'settings.json'),
-        kimiConfig: join(projectRoot, '.kimi-code', 'mcp.json'),
-        antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
-      };
-      const userPaths: DiscoveryPaths = {
-        claudeConfig: join(home, '.claude', 'mcp.json'),
-        codexConfig: join(home, '.codex', 'config.toml'),
-        geminiConfig: join(home, '.gemini', 'settings.json'),
-        kimiConfig: join(resolveKimiRuntimePaths(process.env, home).shareDir, 'mcp.json'),
-      };
-      const [projectTagged, userTagged] = await Promise.all([
-        discoverExternalMcpServersTagged(projectPaths),
-        discoverExternalMcpServersTagged(userPaths),
-      ]);
-
-      const existingIds = new Set(config.capabilities.filter((c) => c.type === 'mcp').map((c) => c.id));
-      const added: string[] = [];
-      for (const { server, discoveredFrom } of [...projectTagged, ...userTagged]) {
-        if (CAT_CAFE_BUILTIN_NAMES.has(server.name)) continue;
-        if (existingIds.has(server.name)) continue;
-        existingIds.add(server.name);
-        const entry = toCapabilityEntry(server);
-        entry.discoveredFrom = discoveredFrom;
-        config.capabilities.push(entry);
-        added.push(server.name);
-      }
-
-      if (added.length > 0) {
+      const config = (await readCapabilitiesConfig(projectRoot)) ?? { version: 1, capabilities: [] };
+      const result = await refreshExternalMcpDiscovery(config, projectRoot, home);
+      if (result.count > 0) {
         await writeCapabilitiesConfig(projectRoot, config);
         await reconcileMcpRuntimeConfig(config, getCliConfigPaths(projectRoot), projectRoot);
       }
-
-      return { ok: true, added, count: added.length };
+      return { ok: true, ...result };
     });
   });
 
-  // ── GET /api/capabilities/audit — audit log reader ──
   app.get('/api/capabilities/audit', async (request, reply) => {
     const userId = resolveUserId(request);
     if (!userId) {

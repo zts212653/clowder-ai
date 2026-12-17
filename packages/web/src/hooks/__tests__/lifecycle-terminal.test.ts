@@ -10,7 +10,7 @@ import { useToastStore } from '@/stores/toastStore';
 
 const invalidateSidebarProjection = vi.fn(() => Promise.resolve(true));
 vi.mock('@/utils/sidebar-thread-snapshot', () => ({
-  invalidateSidebarProjection: () => invalidateSidebarProjection(),
+  scheduleSidebarBackgroundInvalidation: () => invalidateSidebarProjection(),
 }));
 vi.mock('@/hooks/useCatData', () => ({
   getCachedCats: () => [{ id: 'cat-eqdvbcxw', displayName: '缅因猫', variantLabel: 'sol' }],

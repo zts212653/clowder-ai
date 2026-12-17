@@ -38,13 +38,11 @@ const owners = vi.hoisted(() => {
     'general',
     'board',
     'schedule',
-    'evaluation',
     'signals',
     'team',
     'ops',
     'preview',
     'replay',
-    'evolution',
     'voice',
     'reviews',
     'memory',
@@ -87,18 +85,19 @@ vi.mock('../useSidebarBindings', () => ({ useSidebarBindings: () => owners.sideb
 vi.mock('../useGeneralBindings', () => ({ useGeneralBindings: () => owners.general }));
 vi.mock('../useBoardBindings', () => ({ useBoardBindings: () => owners.board }));
 vi.mock('../useScheduleBindings', () => ({ useScheduleBindings: () => owners.schedule }));
-vi.mock('../useEvaluationBindings', () => ({ useEvaluationBindings: () => owners.evaluation }));
 vi.mock('../useSignalBindings', () => ({ useSignalBindings: () => owners.signals }));
 vi.mock('../useTeamBindings', () => ({ useTeamBindings: () => owners.team }));
 vi.mock('../useOpsBindings', () => ({ useOpsBindings: () => owners.ops }));
 vi.mock('../usePreviewBindings', () => ({ usePreviewBindings: () => owners.preview }));
 vi.mock('../useReplayBindings', () => ({ useReplayBindings: () => owners.replay }));
-vi.mock('../useEvolutionBindings', () => ({ useEvolutionBindings: () => owners.evolution }));
 vi.mock('../useVoiceBindings', () => ({ useVoiceBindings: () => owners.voice }));
 vi.mock('../useReviewBindings', () => ({ useReviewBindings: () => owners.reviews, ReviewOwnerBinding: () => null }));
 vi.mock('../useMemoryBindings', () => ({ useMemoryBindings: () => owners.memory }));
 vi.mock('../useTrashBindings', () => ({ useTrashBindings: () => owners.trash }));
-vi.mock('@/utils/sidebar-thread-snapshot', () => ({ invalidateSidebarProjection: vi.fn(async () => true) }));
+vi.mock('@/utils/sidebar-thread-snapshot', () => ({
+  invalidateSidebarProjection: vi.fn(async () => true),
+  scheduleSidebarBackgroundInvalidation: vi.fn(),
+}));
 vi.mock('../useFilmBindings', () => ({ useFilmBindings: () => owners.film }));
 vi.mock('../useCanonBindings', () => ({ useCanonBindings: () => owners.canon }));
 vi.mock('../useDocumentBindings', () => ({
@@ -181,6 +180,7 @@ it('carries the file opening validity check to the state owner', async () => {
 });
 
 it('hydrates the first-message admission once across 30 parent commits', async () => {
+  observeApiSessionOwner('synthetic-owner');
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/session') return Response.json({ userId: 'synthetic-owner' });
     if (path === '/api/routing/preview') return Response.json({ targetCats: [], reason: { kind: 'default_cat' } });

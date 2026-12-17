@@ -7,7 +7,7 @@ import './f322-members-native-save.cases.mjs';
 
 for (const language of ['zh', 'en'])
   test(`member model, account name and Team entry keep separate bilingual meanings (${language})`, async () => {
-    const { context, page, state } = await scene(1440, false, false, false, {
+    const { context, page, state } = await scene(1440, false, false, {
       accounts: [
         {
           id: 'codex',
@@ -52,7 +52,7 @@ for (const language of ['zh', 'en'])
   });
 
 test('recovered health stays available beyond the closed deadline in table, detail and history', async () => {
-  const { context, page, state } = await scene(1440, false, false, false, { clockTime: Date.UTC(2026, 9, 3) });
+  const { context, page, state } = await scene(1440, false, false, { clockTime: Date.UTC(2026, 9, 3) });
   try {
     await page.clock.pauseAt(Date.UTC(2026, 9, 3, 0, 1));
     const now = await page.evaluate(() => Date.now());

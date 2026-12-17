@@ -6,7 +6,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -184,6 +184,69 @@ describe('TranscriptReader', () => {
       // Search for codex sessions (none exist)
       const hits = await reader.search('thread-1', 'opus', { cats: ['codex'] });
       assert.equal(hits.length, 0);
+    });
+  });
+
+  describe('pending reseal', () => {
+    let reader;
+    let directory;
+    const { sessionId, threadId, catId } = SESSION_INFO;
+    const match = 'latest-reseal-match';
+
+    beforeEach(async () => {
+      const fixture = await createFixtureSession(await loadModules());
+      reader = fixture.reader;
+      directory = reader.getSessionDir(threadId, catId, sessionId);
+      for (let i = 0; i < 60; i++) {
+        fixture.writer.appendEvent(
+          SESSION_INFO,
+          { type: 'text', content: i === 59 ? match : 'x'.repeat(2048) },
+          'late',
+        );
+      }
+      await fixture.writer.drainPendingWrites(sessionId);
+      // A reseal staged its digest but could not replace the previous events.jsonl.
+      await writeFile(join(directory, '.seal-pending'), '');
+      await writeFile(join(directory, 'digest.extractive.json'), JSON.stringify({ seq: 0, summary: match }));
+    });
+
+    test('search returns the live suffix hit with its logical pointer and hides the staged digest', async () => {
+      const hits = await reader.search(threadId, match);
+      assert.deepEqual(
+        hits.map(({ kind, pointer }) => [kind, pointer]),
+        [['event', { eventNo: 64, invocationId: 'late' }]],
+      );
+      assert.deepEqual(await reader.search(threadId, match, { scope: 'digests' }), []);
+    });
+
+    test('scan visits the published prefix and live suffix in order, preserving cancellation', async () => {
+      const visited = [];
+      const result = await reader.scanEvents(sessionId, threadId, catId, (evt) => {
+        visited.push(evt.eventNo);
+        if (evt.eventNo === 64) assert.equal(evt.event.content, match);
+      });
+      assert.deepEqual(result, { present: true, eventCount: 65 });
+      assert.deepEqual(
+        visited,
+        Array.from({ length: 65 }, (_, index) => index),
+      );
+
+      const controller = new AbortController();
+      let delivered = 0;
+      await assert.rejects(
+        reader.scanEvents(
+          sessionId,
+          threadId,
+          catId,
+          () => {
+            delivered++;
+            controller.abort(new Error('stop visiting'));
+          },
+          controller.signal,
+        ),
+        /stop visiting/,
+      );
+      assert.equal(delivered, 1);
     });
   });
 

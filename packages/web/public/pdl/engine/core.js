@@ -13,23 +13,28 @@
 function h(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
 /* ───────────── 启动─────────────
-   各层加载时只登记（组件、声明、动作、视图模型），不读数据；所有脚本加载完（DOMContentLoaded）之后按阶段跑：
+   各层加载时只登记（组件、声明、动作、视图模型），不读数据；所有脚本加载完之后按阶段跑：
    data 应用从接口读数据 → early 应用里依赖数据的初始化（PDL 之前的那些模块）→ pdl 插件的 PDL 片段 → doc 主题文档（当前主题、升级）→
    late 依赖主题文档的初始化（工作台的各个面板）→ boot 打开第一屏。返回 Promise 的函数要等它完成才进下一阶段。同一阶段里按登记的先后跑（就是脚本的加载顺序：engine → platform → library → theme → app） */
 const START = { theme: [], data: [], early: [], pdl: [], doc: [], late: [], boot: [] };   /* theme 最先：主题包读完之前别的阶段都不开始（界面、配色、文案都来自主题） */
 function onStart(phase, fn) { START[phase].push(fn); }
 let START_WAIT = 0, START_BOOT = false;   /* START_BOOT：进入最后一个阶段（boot，画第一屏）之前，任何地方调 render 都不画 */   /* 正在等某个阶段返回的异步读（静止信号把它算作忙） */
-document.addEventListener('DOMContentLoaded', async function () {
-  for (const p of Object.keys(START)) {
+async function pdlStart(phases = START) {
+  for (const p of Object.keys(phases)) {
     if (p === 'boot') START_BOOT = true;
-    const ps = START[p].map(function (fn) { try { return fn(); } catch (e) { console.error(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });   /* 同步的阶段照旧同步跑；一步失败报出来，其余照常 */
-    if (ps.length) { START_WAIT++; (await Promise.allSettled(ps)).forEach(function (r) { if (r.status === 'rejected') console.error(r.reason); }); START_WAIT--; }   /* 只有真的返回了 Promise 才等 */
+    const required = p === 'theme' || p === 'doc' || p === 'boot';
+    const ps = phases[p].map(function (fn) { try { return fn(); } catch (e) { return Promise.reject(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });
+    if (!ps.length) continue;
+    START_WAIT++;
+    await (required ? Promise.all(ps) : Promise.allSettled(ps).then(function (results) {
+      results.forEach(function (r) { if (r.status === 'rejected') console.error(r.reason); });
+    })).finally(function () { START_WAIT--; });
   }
-});   /* 一个阶段里的函数可以返回 Promise：下一个阶段等它（第一屏要用的本地素材先读完再画） */
+}
 /* ───────────── State ───────────── */
 const store = {
   get: function (k, d) { try { const v = localStorage.getItem('clowder-proto3:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set: function (k, v) { try { localStorage.setItem('clowder-proto3:' + k, JSON.stringify(v)); } catch (e) { /* 存储不可用时忽略 */ } }
+  set: function (k, v) { try { localStorage.setItem('clowder-proto3:' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 };
 /* 读取记录（按数据 / 状态局部更新，见 frame.js 的 ctLeaf）：正在画的容器各有一个集合，画的时候读到的来源记进去。
    界面状态（S、应用的 CS）套一层只记读取的代理：画的时候读到的顶层键记成 ~S.键 / ~CS.键（读出来的仍是原对象，身份不变）；
@@ -49,7 +54,15 @@ const PDL_READS = {};
 function pdlReads(kind, o) {
   if (PDL_READS[kind]) return Object.assign(PDL_READS[kind], o);
   const raw = {}, now = function (k) { return function () { return raw[k]; }; };   /* 重算时用现在登记的那个函数（换掉了就是新的） */
-  const p = new Proxy({}, { set: function (t, k, fn) { raw[k] = fn; t[k] = typeof fn !== 'function' ? fn : function () { const args = Array.prototype.slice.call(arguments); while (args.length && args[args.length - 1] === undefined) args.pop(); if (!READ_SCOPES.length) return fn.apply(this, args); const got = new Set(); READ_SCOPES.push(got); let v; try { v = fn.apply(this, args); } finally { READ_SCOPES.pop(); } vmSeen(kind + ':' + String(k), now(k), args, v, got); return v; }; return true; } });   /* 画的时候：连同这次调用读到的数据来源一起记下 */
+  const p = new Proxy({}, { set: function (t, k, fn) { raw[k] = fn; t[k] = typeof fn !== 'function' ? fn : function () {
+    const args = Array.prototype.slice.call(arguments); while (args.length && args[args.length - 1] === undefined) args.pop();
+    if (!READ_SCOPES.length) return fn.apply(this, args);
+    const name = kind + ':' + String(k), fresh = vmReuse(name, fn, args);
+    if (fresh) { readsReplay(fresh.reads, true); vmSeen(name, now(k), args, fresh.val, fresh.reads, fresh); return fresh.val; }
+    const got = new Set(); READ_SCOPES.push(got);
+    let v; try { v = fn.apply(this, args); } finally { READ_SCOPES.pop(); }
+    vmSeen(name, now(k), args, v, got); return v;
+  }; return true; } });   /* 画的时候：连同这次调用读到的数据来源一起记下 */
   Object.keys(o || {}).forEach(function (k) { p[k] = o[k]; });
   return PDL_READS[kind] = p;
 }
@@ -205,7 +218,19 @@ const root = document.getElementById('app');
 /* 提示：组件库里唯一的悬停提示。所有组件把提示文字写进 data-tip（不用原生 title）；
    悬停或键盘聚焦 --tip-delay（0.7s）后出现在目标下方（放不下就在上方），离开、按下、滚动、按键立刻消失 */
 const TIP = { el: null, t: 0, at: null };
-function tipHide() { clearTimeout(TIP.t); TIP.at = null; if (TIP.el) { TIP.el.classList.remove('on'); TIP.el.hidePopover(); } if (typeof ANCHORED !== 'undefined' && ANCHORED.tip) anchorTo('tip', null); }
+function tipHide() {
+  clearTimeout(TIP.t);
+  TIP.at = null;
+  const tip = TIP.el;
+  if (tip?.classList.contains('on')) {
+    tip.classList.remove('on');
+    /* Leave native top-layer changes until after the browser can paint the input response. */
+    requestAnimationFrame(function () {
+      setTimeout(function () { if (!tip.classList.contains('on')) tip.hidePopover(); }, 0);
+    });
+  }
+  if (typeof ANCHORED !== 'undefined' && ANCHORED.tip) anchorTo('tip', null);
+}
 /* 被截断的字（单行省略、多行截断）悬停看全文：哪里都一样，不靠组件逐个标。从指到的元素往上看几层，第一个字被截断的就是它。
    旁边有展开开关（aria-expanded，折叠的正文）的不算：看全文就是点开关 */
 function tipClipped(el) {
@@ -216,14 +241,18 @@ function tipClipped(el) {
   }
   return null;
 }
+/* 提示里写什么由组件库给，显示的那一刻才问（ENGINE_PARTS.tipText）；引擎只管什么时候出现、出现在哪。
+   默认：声明了 data-tip 的就是它的字（空的不出现）；被截断的字就是它自己的全文 */
+ENGINE_PARTS.tipText = function (el) { return el.hasAttribute('data-tip') ? el.dataset.tip : el.innerText.trim(); };
 function tipShow(el) {
-  if (!el.isConnected || !(el.dataset.tip || tipClipped(el) === el)) return;
+  const text = el.isConnected && (el.hasAttribute('data-tip') || tipClipped(el) === el) ? ENGINE_PARTS.tipText(el) : '';
+  if (!text) { tipHide(); return; }   /* 没有字就不出现，也不留着上一个（同组里连续移过来的时候） */
   if (!TIP.el) { TIP.el = document.createElement('div'); TIP.el.className = 'ui-tip'; TIP.el.setAttribute('role', 'tooltip'); TIP.el.setAttribute('popover', 'manual'); document.body.appendChild(TIP.el); }
-  const t = TIP.el, g = el.closest('[data-tip-group]'); t.textContent = el.dataset.tip || el.innerText.trim();   /* 被截断的字：提示就是它自己的全文 */
+  const t = TIP.el, g = el.closest('[data-tip-group]'); t.textContent = text;
   t.classList.toggle('side', !!g && g.dataset.tipGroup === 'inline');   /* 竖排的提示组（组件声明 data-tip-group="inline"）：提示放在侧边，不盖住同组的其他项 */
   t.style.setProperty('--u-anchor', anchorTo('tip', el, tipHide)); t.showPopover(); t.classList.add('on');   /* 位置由锚定决定：引用目标自己的锚点名，目标下方，放不下翻到上方（目标同时是别的浮层的锚点也不冲突） */
 }
-function tipArm(el) { if (el === TIP.at) return; const group = el && el.closest('[data-tip-group]'), continuous = group && TIP.at && group === TIP.at.closest('[data-tip-group]') && TIP.el && TIP.el.classList.contains('on'); if (continuous) { TIP.at = el; tipShow(el); return; } tipHide(); if (!el || !(el.dataset.tip || tipClipped(el) === el) || el.hasAttribute('data-hover') || S.editLayout) return;   /* 悬停会打开东西的元素不再出提示 */   /* 编辑布局时不出提示 */ TIP.at = el; TIP.t = setTimeout(function () { tipShow(el); }, ms('--tip-delay')); }
+function tipArm(el) { if (el === TIP.at) return; const group = el && el.closest('[data-tip-group]'), continuous = group && TIP.at && group === TIP.at.closest('[data-tip-group]') && TIP.el && TIP.el.classList.contains('on'); if (continuous) { TIP.at = el; tipShow(el); return; } tipHide(); if (!el || !(el.hasAttribute('data-tip') || tipClipped(el) === el) || el.hasAttribute('data-hover') || S.editLayout) return;   /* 声明了 data-tip 就等延时；字空不空到显示时才问（这里不取字，取字可能要解析） */   /* 悬停会打开东西的元素不再出提示 */   /* 编辑布局时不出提示 */ TIP.at = el; TIP.t = setTimeout(function () { tipShow(el); }, ms('--tip-delay')); }
 document.addEventListener('mouseover', function (e) { tipArm(e.target.closest ? e.target.closest('[data-tip]') || tipClipped(e.target) : null); });
 document.addEventListener('mouseout', function (e) { if (!TIP.at) return; const group = TIP.at.closest('[data-tip-group]'); if (e.relatedTarget && (TIP.at.contains(e.relatedTarget) || group && group.contains(e.relatedTarget))) return; tipHide(); });
 document.addEventListener('focusin', function (e) { const el = e.target.closest && e.target.closest('[data-tip]'); if (el && el.matches(':focus-visible')) tipArm(el); });
@@ -314,14 +343,20 @@ function holdKey(el, skip) {
   return sig + '#' + same.indexOf(el);
 }
 function reuseHold(el) { if (!document.body.moveBefore || !ms('--dur-fast')) return; REUSE_HOLD.push({ el: el, key: holdKey(el), until: performance.now() + ms('--dur-fast') }); }   /* 不能原样挪动节点或减少动态效果时，照旧由重画画出终态 */
-const LIVE_SEL = 'iframe[data-island][src]';   /* 活的孤岛：离开文档就会重新加载的节点（按地址加载的框），每次整页重画都原样挪开再放回，不只在过渡期 */
+const LIVE_SEL = 'iframe[data-island][src], [data-island][data-live-island]';   /* 活的孤岛：重画时保留已加载的框和宿主挂载点 */
 function holdPark() {
   const now = performance.now();
   if (document.body.moveBefore) document.querySelectorAll(LIVE_SEL).forEach(function (el) { if (!el.closest('.layer-covered') && !REUSE_HOLD.some(function (o) { return o.el === el; })) REUSE_HOLD.push({ el: el, key: holdKey(el), until: Infinity, live: true }); });
   for (let i = REUSE_HOLD.length - 1; i >= 0; i--) {
     const o = REUSE_HOLD[i]; o.ph = null;
     if (now > o.until || !o.el.isConnected || o.el.closest('.layer-covered')) { REUSE_HOLD.splice(i, 1); continue; }
-    o.ph = o.el.cloneNode(true); o.el.parentNode.insertBefore(o.ph, o.el); document.body.moveBefore(o.el, null);
+    o.ph = o.el.cloneNode(!o.el.hasAttribute('data-live-island'));
+    if (o.live) {
+      // The connected placeholder must not start a second document navigation.
+      o.ph.removeAttribute('src');
+      NODE_HTML.set(o.ph, NODE_HTML.get(o.el) || streamVer(o.el));
+    }
+    o.el.parentNode.insertBefore(o.ph, o.el); document.body.moveBefore(o.el, null);
   }
 }
 function holdPlace() {
@@ -329,7 +364,7 @@ function holdPlace() {
     if (!o.ph) return; const ph = o.ph; o.ph = null;
     if (ph.isConnected) { ph.parentNode.moveBefore(o.el, ph); ph.remove(); return; }
     const nu = Array.prototype.find.call(document.querySelectorAll(o.el.tagName + '.' + o.el.classList[0]), function (x) { return x !== o.el && holdKey(x, o.el) === o.key; });
-    if (!nu || nu.innerHTML !== o.el.innerHTML) { o.el.remove(); return; }
+    if (!nu || (!o.el.hasAttribute('data-live-island') && nu.innerHTML !== o.el.innerHTML)) { o.el.remove(); return; }
     Array.prototype.slice.call(o.el.attributes).forEach(function (a) { if (!nu.hasAttribute(a.name)) o.el.removeAttribute(a.name); });
     Array.prototype.slice.call(nu.attributes).forEach(function (a) { if (o.el.getAttribute(a.name) !== a.value) o.el.setAttribute(a.name, a.value); });
     getComputedStyle(nu).display; nu.parentNode.moveBefore(o.el, nu); nu.remove();   /* 目标处先有样式再挪进去（挪进还没算过样式的新子树时浏览器会丢掉正在跑的过渡） */
@@ -415,11 +450,12 @@ function anchorApply(sc, a) {
 const ANCHOR_SELF = new WeakMap();
 /* 内容变了（进树、尺寸变化：引擎唯一的进树通知 treeMatch 交过来）：按变化前取的锚点还原，再取新的锚点。
    取锚点之后滚动位置被别人改过（脚本滚动还没来得及取）：那是新的位置，不按旧锚点挪，重新取 */
-function anchorKeep(sc) {
+function anchorKeep(sc, pendingCaptures) {
   if (!sc || !sc.isConnected) return;
   const a = ANCHOR.get(sc);
   if (a && Math.abs(sc.scrollTop - a.st) <= 1) anchorApply(sc, a);
-  ANCHOR.set(sc, anchorTake(sc));
+  if (pendingCaptures) pendingCaptures.add(sc);
+  else ANCHOR.set(sc, anchorTake(sc));
 }
 /* 用户点了一个东西（展开、打开、收起……）就是用户在操作这个区：和用户滚动一样，贴底的区不再跟着往下走，被点的节点是锚点——它不动，变化往它下面长。
    锚点是它所在滚动区里它和它带身份的祖先（它没了就由祖先接着）；用户再滚动时重新按窗口取（滚回底部就又跟着往下） */
@@ -452,18 +488,18 @@ const STREAM_OLDER = { load: null, loading: null };   /* 对话区登记较早�
 /* 落点强调：跳转 / 定位停下来之后，目标闪一下（--dur-emph）。节点上直接加类；期间重画时组件按 landed(key) 照样画上，到时清掉 */
 const LANDED = {};
 function landed(key) { return !!LANDED[key]; }
-function land(el, key, cls) {
+function land(el, key, cls, selector) {
   if (LANDED[key]) clearTimeout(LANDED[key].t);
   el.classList.add(cls);
-  LANDED[key] = { cls: cls, t: setTimeout(function () { delete LANDED[key]; document.querySelectorAll('.' + cls).forEach(function (x) { x.classList.remove(cls); }); }, ms('--dur-emph')) };
+  LANDED[key] = { cls: cls, t: setTimeout(function () { delete LANDED[key]; document.querySelectorAll(':is(' + selector + ').' + cls).forEach(function (x) { x.classList.remove(cls); }); }, ms('--dur-emph')) };   /* 到期只清这个落点；按选择器重找，目标在重画后换了节点也一样 */
 }
 /* 定位一个节点：滚进视口，落点强调（行用 emph-ring）。app 只给属性名和值（data-<attr>="<value>"），不碰页面；at = 'center'（默认）| 'start'，ring: false 只滚不闪 */
 function locateNode(attr, value, o) {
   o = o || {};
-  const el = document.querySelector('[data-' + attr + '="' + CSS.escape(String(value)) + '"]'); if (!el) return false;
+  const selector = '[data-' + attr + '="' + CSS.escape(String(value)) + '"]', el = document.querySelector(selector); if (!el) return false;
   if (ENGINE_PARTS.reveal) ENGINE_PARTS.reveal(el);
   el.scrollIntoView({ block: o.at || 'center' });
-  if (o.ring !== false) land(el, attr + ':' + value, 'emph-ring');
+  if (o.ring !== false) land(el, attr + ':' + value, 'emph-ring', selector);
   return true;
 }
 let JUMP_WAIT = null;   /* 正在滚向的那次跳转：重画后看一眼流 / 目标还在不在 */
@@ -491,7 +527,7 @@ function scrollToMessage(mid, done) {
   jumpDrop();   /* 新的跳转先接替旧的，包括已经在位、无需滚动的落点 */
   const s = document.getElementById('stream'); done = done || function () {};
   /* 只认消息节点（流的直接子项）：按钮、引用这类也带 data-mid，不能当成落点；正在输出的那条用 data-run 标它的消息号 */
-  const el = s && s.querySelector('[data-stream] > [data-mid="' + mid + '"], [data-stream] > [data-run="' + mid + '"]');
+  const selector = '[data-stream] > [data-mid="' + mid + '"], [data-stream] > [data-run="' + mid + '"]', el = s && s.querySelector(selector);
   if (!el && ENGINE_PARTS.unitsAll && ENGINE_PARTS.unitsAll()) { scrollToMessage(mid, done); return; }   /* 目标在数据里但还没画（长列表分批画）：先全画上 */
   if (!el) {
     if (STREAM_OLDER.load) {
@@ -517,7 +553,7 @@ function scrollToMessage(mid, done) {
     done(false); return;
   }
   let live = true;
-  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; JUMP_LANDED = mid; land(el, mid, 'emph'); done(true, el); };
+  const fin = function () { if (!live) return; live = false; JUMP_WAIT = null; JUMP_LANDED = mid; land(el, mid, 'emph', selector); done(true, el); };
   /* 滚动途中整页重画换掉了消息流（或目标节点）：旧节点上的 scrollend 不会再来，按 mid 重新找一次再滚 */
   const again = function () { if (!live) return; live = false; JUMP_WAIT = null; scrollToMessage(mid, done); };
   /* 已经在位（或滚不动）时不会有 scrollend：读一下目标和当前的差（只读，不用来定位）。
@@ -566,7 +602,22 @@ function navIsPage(r) {
   return Object.keys(PDL_SPACES).some(function (k) { const s = PDL_SPACES[k]; return s.home === r || (s.routes || []).indexOf(r) >= 0 || (s.prefix && r.indexOf(s.prefix) === 0); });
 }
 /* 地址栏保存页面容器的底层路由及参数（底层是 keep 的页面、上面盖着一页时是那一页）；临时叠加内容不覆盖可恢复的地址。盖在上面、自己声明了路由的帧（从地址打开的那一层）例外，地址是它 */
-function navHash() { const fc = navCovers().find(function (c) { const l = navStack(c)[0]; return l && String(l.f).indexOf('node:') === 0 && navRouteOf(l); }), st = navStack(fc || ctPages()), base = st[navKeptLayer(st[0].f) && st[1] ? 1 : 0], r = navRouteOf(base), p = ENGINE_PARTS.addressParam(r, base.a); try { history.replaceState(null, '', '#' + (p != null ? r + '-' + p : r)); } catch (e) { /* 某些环境不允许改地址 */ } }
+function navHash() {
+  const cover = navCovers().find(function (c) {
+    const layer = navStack(c)[0];
+    return layer && String(layer.f).indexOf('node:') === 0 && navRouteOf(layer);
+  });
+  const stack = navStack(cover || ctPages());
+  const base = stack[navKeptLayer(stack[0].f) && stack[1] ? 1 : 0];
+  const route = navRouteOf(base), param = ENGINE_PARTS.addressParam(route, base.a);
+  const hash = '#' + (param != null ? route + '-' + param : route);
+  const previousPathname = location.pathname;
+  try {
+    ENGINE_PARTS.addressChanged?.(hash);
+    history.replaceState(null, '', ENGINE_PARTS.addressTarget?.(route, hash) || hash);
+    if (location.pathname !== previousPathname) ENGINE_PARTS.pathnameChanged?.();
+  } catch (e) { /* 某些环境不允许改地址 */ }
+}
 /* 去一个路由（页面或详情，见 navIsPage）：
    - 触发处在投影的某一层里、去的是详情 → 打开（proj.js 的 navOpen：默认层级，盖住了触发处就压栈、有返回）；分栏的列表里选一项 → 分栏声明的 data-into（并排时换掉详情，不压栈；收起时压栈）；
    - 程序里去一个详情（没有触发元素）→ 换掉焦点那一层；
@@ -579,7 +630,7 @@ function go(to, o) {
   const fk = !PAGES[route] && Object.keys(PDL_VIEWS).find(function (k) { const r = PDL_VIEWS[k].route; return r && !PAGES[r] && (to === r || to.indexOf(r + '-') === 0); });
   if (fk) { const fr = PDL_VIEWS[fk], f = pdlNodeOpen(fk); navReset(); navReplace(f.target || ctPages(), 'node:' + fk, to === fr.route ? {} : { p: to.slice(fr.route.length + 1) }); navAfter(); return; }   /* 开到哪：打开它的入口（引用）说了算 */   /* 从地址进来就是这一层本身（换掉，不压栈） */
   const args = param != null ? { p: param } : {}, decl = pdlPageDecl(route);
-  if (decl) { const d = pdlOpenOf(decl); if (d && d.target && d.target !== ctPages()) { pdlOpenNode(Object.assign({}, d, { args: Object.assign({}, d.args, args) }), ACT_FROM, decl); return; } }   /* 程序里的打开也是引用：真声明开在别处时照它开 */
+  if (decl && !(o?.address && ENGINE_PARTS.mainPage?.(route))) { const d = pdlOpenOf(decl); if (d && d.target && d.target !== ctPages()) { pdlOpenNode(Object.assign({}, d, { args: Object.assign({}, d.args, args) }), ACT_FROM, decl); return; } }   /* 程序里的打开也是引用：真声明开在别处时照它开 */
   if (o && o.deferMissing && !PAGES[route]) return false;
   pagesOpen(route, args, ACT_FROM, o);
 }
@@ -588,6 +639,8 @@ function go(to, o) {
 function pagesOpen(route, a, t, o) {
   o = o || {}; let param = a.p != null ? a.p : null;
   if (!PAGES[route]) { route = startRoute(); param = null; a = {}; }
+  const normalized = ENGINE_PARTS.normalizePage?.(route, param) || route;
+  if (normalized !== route) { route = normalized; param = null; a = {}; }
   const sp0 = PDL_SPACES[routeSpace(route)] || {};
   if (sp0.prefix && route.indexOf(sp0.prefix) === 0 && !plugOn(route.slice(sp0.prefix.length))) route = PDL_SPACES[Object.keys(PDL_SPACES).find(function (k) { return PDL_SPACES[k].fallback; })].home;   /* 插件页面：插件没开就回到兜底空间的主页 */
   /* 打开内容不改空间；声明了 own 的空间单独算 */
@@ -609,7 +662,7 @@ function pagesOpen(route, a, t, o) {
   if (!t && !navIsPage(route) && !sp) { navReplace(navFocusC(), route, a); navAfter(); after(); return; }
   /* 从内容里（主区、工作台里的链接和按钮）打开页面（对话里点“记忆”、点插件去它的设置页）：和打开内容一样开到触发处的默认覆盖层级（触发处的祖先，返回规则），
      压在原来的内容上，返回回去；从内容外面的入口（窄栏、设置菜单）切换照旧 */
-  if (tc0.lc && navIsPage(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
+  if (tc0.lc && navIsPage(route) && !ENGINE_PARTS.mainPage?.(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
   navSwitchC(ctPages(), route, a, after, !t && !o.ask, sp ? function () { S.space = sp; } : null);   /* 程序里的跳转不问；动作（导航）总要过离开检查 */
 }
 const ROUTE_ANCHOR = {};
@@ -644,7 +697,7 @@ document.addEventListener('click', function (e) { if (CLICK_EAT) { e.stopImmedia
   const hit = function (t, e) {
     let found = null;
     for (const pr of EDGE_DRAG) {
-      const x = pr.find(t); if (!x) continue;
+      const x = pr.find(t, e); if (!x) continue;
       const el = x.el || x; if (!x.whole && !onEdge(el, e)) continue;
       if (!found || found.el !== el && found.el.contains(el)) found = { pr: pr, el: el };
     }
@@ -750,6 +803,9 @@ function castTo(v, cur, how) {
   return v;
 }
 function pathSet(path, v, d) { const r = pathRef(path, d, true), nv = castTo(v, r.o[r.k], d && d.cast); r.o[r.k] = nv; if (SET_AFTER[path]) SET_AFTER[path](nv, d || {}); return nv; }
+/* 实体（ENT）：通用动作（状态、改名、删除……）按 id 找到那一行再写。实体登记了 set 就由它写；没登记的，引擎原地改那一行——
+   只适合行在被跟踪的状态里（S、CS……，状态快照比得出来）。行在应用自己数据里的，实体必须登记 set，按 id 换新对象、换新列表
+   （数据流：没变的保持原来的引用、不原地改；视图模型的比较按引用短路，原地改的应用数据比不出来）；撤销同样按 id 找当前那一行 */
 function entOf(d) { const e = ENT[d.entity]; if (!e) throw new Error('entity ' + d.entity); return e; }
 function entGet(e, id) { return e.get ? e.get(id) : (e.coll() || []).find(function (x) { return String(x.id) === String(id); }); }
 /* 实体的一次改动：能撤回的（实体声明了 undo，或者 undo 列出了这个状态值）直接做、给撤销提示；不能撤回又声明了 confirm 的先确认 */
@@ -899,7 +955,8 @@ document.addEventListener('click', function (e) {
   if (fn) { e.preventDefault(); e.stopPropagation(); anchorPin(el); ACT_FROM = el; ACT_TRIGGER = actTrigger(el); try { fn(actionArgs(el), el); } finally { ACT_FROM = null; } }
 });
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && !e.isComposing && popEsc()) { e.preventDefault(); e.stopImmediatePropagation(); return; }   /* 弹窗框架：Esc 关最上面一个 */
+  if (e.isComposing || e.keyCode === 229 || COMPOSING_FIELDS.has(e.target)) return;
+  if (e.key === 'Escape' && popEsc()) { e.preventDefault(); e.stopImmediatePropagation(); return; }   /* 弹窗框架：Esc 关最上面一个 */
   for (let i = 0; i < KEY_FNS.length; i++) if (KEY_FNS[i](e)) return;
   if (S.menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     const items = Array.prototype.slice.call(document.querySelectorAll('#menu button')), k = keyStep(e, items.indexOf(document.activeElement), items.length, { wrap: true });

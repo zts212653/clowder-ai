@@ -67,6 +67,7 @@ export async function startArtifactPreview(port = 0) {
     define: { 'process.env': '{}', 'process.env.NEXT_PUBLIC_API_URL': '""', 'process.env.NODE_ENV': '"test"' },
   });
   const roots = themeRoots(path.join(web, '.no-fixture-packages'), path.join(web, 'public/pdl/themes'));
+  const overlay = { id: 'test-overlay', name: 'Test overlay', version: '1', contractVersion: '0.4.0', builtin: false };
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://fixture');
@@ -99,8 +100,8 @@ export async function startArtifactPreview(port = 0) {
         res.end(response.body);
       } else if (url.pathname === '/api/console-themes/packages') {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ packages: await listPackages(roots) }));
-      } else if (/^\/api\/console-themes\/packages\/(default|v2)\/assets\/[^/]+$/.test(url.pathname)) {
+        res.end(JSON.stringify({ packages: [...(await listPackages(roots)), overlay] }));
+      } else if (/^\/api\/console-themes\/packages\/default\/assets\/[^/]+$/.test(url.pathname)) {
         const parts = url.pathname.split('/');
         const filename = decodeURIComponent(parts[6]);
         if (filename.includes('/') || filename.includes('..')) {
@@ -110,7 +111,10 @@ export async function startArtifactPreview(port = 0) {
         }
         res.setHeader('content-type', assetMimes[path.extname(filename)] || 'application/octet-stream');
         res.end(await readFile(path.join(web, 'public/pdl/themes', parts[4], 'assets', filename)));
-      } else if (/^\/api\/console-themes\/packages\/(default|v2)$/.test(url.pathname)) {
+      } else if (url.pathname === '/api/console-themes/packages/test-overlay') {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ ...overlay, pdl: {}, components: {}, i18n: {}, assets: {} }));
+      } else if (url.pathname === '/api/console-themes/packages/default') {
         res.setHeader('content-type', 'application/json');
         res.end(JSON.stringify(await readPackage(roots, url.pathname.split('/').pop()!)));
       } else {

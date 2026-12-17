@@ -22,11 +22,13 @@ describe('TaskRunnerV2 hold lifecycle telemetry', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     const { DynamicTaskStore } = await import('../../dist/infrastructure/scheduler/DynamicTaskStore.js');
     const { TaskRunnerV2 } = await import('../../dist/infrastructure/scheduler/TaskRunnerV2.js');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
     dynamicTaskStore = new DynamicTaskStore(db);
     runner = new TaskRunnerV2({ logger: silentLogger, ledger, dynamicTaskStore });

@@ -1,42 +1,7 @@
-/**
- * F102 Issue 5: classifySource should map all EvidenceKind values,
- * not just decisions/phases/discussions.
- */
-
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-const { classifySource, mapKindToSourceType } = await import('../dist/routes/evidence-helpers.js');
-
-describe('classifySource (F102 Issue 5)', () => {
-  it('maps decisions path', () => {
-    assert.equal(classifySource('docs/decisions/ADR-001.md'), 'decision');
-  });
-
-  it('maps phases path', () => {
-    assert.equal(classifySource('docs/phases/phase-a.md'), 'phase');
-  });
-
-  it('maps features path', () => {
-    assert.equal(classifySource('docs/features/F102.md'), 'feature');
-  });
-
-  it('maps lessons path', () => {
-    assert.equal(classifySource('docs/lessons/redis-pitfall.md'), 'lesson');
-  });
-
-  it('maps research path', () => {
-    assert.equal(classifySource('docs/research/ai-survey.md'), 'research');
-  });
-
-  it('maps architecture path', () => {
-    assert.equal(classifySource('docs/architecture/memory-system-overview.md'), 'architecture');
-  });
-
-  it('falls back to commit for unknown paths', () => {
-    assert.equal(classifySource('some/random/path.md'), 'commit');
-  });
-});
+const { mapKindToSourceType } = await import('../dist/routes/evidence-helpers.js');
 
 describe('mapKindToSourceType (F102 Issue 5)', () => {
   it('maps feature kind', () => {

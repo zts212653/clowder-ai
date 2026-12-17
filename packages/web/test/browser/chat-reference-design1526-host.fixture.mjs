@@ -56,11 +56,10 @@ export async function openDesign1526Host({ fixture, threadId, language, evidence
         host.writes.push({ method: request.method(), path: pathname });
     });
     await host.page.addInitScript((language) => {
-      localStorage.setItem('cat-cafe:shell-presentation', 'v2');
       localStorage.setItem('cat-cafe:shell-language', language);
       localStorage.setItem('theme', 'light');
     }, language);
-    await host.page.goto(`${host.base}/thread/${threadId}?shell=v2`);
+    await host.page.goto(`${host.base}/thread/${threadId}`);
     const collapse = host.page.locator('[data-testid="sidebar-collapse"]:visible');
     if (await collapse.count()) await collapse.first().click();
     return host;

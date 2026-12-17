@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 let db, app, packTemplateStore;
 
 describe('Pack Template Routes (AC-D3)', () => {
   beforeEach(async () => {
     db = new Database(':memory:');
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
 
     const { PackTemplateStore } = await import('../../dist/infrastructure/scheduler/PackTemplateStore.js');
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');

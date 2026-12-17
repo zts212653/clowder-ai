@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Database from 'better-sqlite3';
-
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import {
   fingerprintDynamicTaskDef,
   ScheduleMutationProposalStore,
   ScheduleMutationProposalStoreError,
 } from '../../dist/infrastructure/scheduler/ScheduleMutationProposalStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 
 const CREATED_AT = '2026-07-23T12:00:00.000Z';
 const CREATED_AT_MS = Date.parse(CREATED_AT);
@@ -73,7 +72,7 @@ function audit(action, taskId, suffix = action) {
 
 function setup() {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   return { db, store: new ScheduleMutationProposalStore(db) };
 }
 

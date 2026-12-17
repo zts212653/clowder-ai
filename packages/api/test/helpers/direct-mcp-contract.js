@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { codexConfigObjectFromArgs } from '../../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexConfigObjectFromArgs } from './codex-launch-config.js';
 
 /** External servers retain their exact transport; no resident wrapper exists. */
 export function directMcpContract(server) {
@@ -12,7 +12,7 @@ export function directMcpContract(server) {
   return { launchEnv: env, upstream: { ...server, env } };
 }
 
-/** Claude stdio children inherit the parent. Missing overrides would retain its Host authority. */
+/** External stdio children inherit the parent. Missing overrides would retain its Host authority. */
 export function assertInheritedHostAuthorityCleared(env) {
   const inherited = Object.fromEntries(
     [
@@ -27,9 +27,13 @@ export function assertInheritedHostAuthorityCleared(env) {
     ].map((key) => [key, `fixture-parent-${key}`]),
   );
   assert.deepEqual(
-    { ...inherited, ...env },
+    Object.fromEntries(Object.keys(inherited).map((key) => [key, env?.[key] ?? inherited[key]])),
     Object.fromEntries(Object.keys(inherited).map((key) => [key, ''])),
     'external source resolution must clear inherited Host authority',
+  );
+  assert.ok(
+    Object.values(env).every((value) => value === ''),
+    'external stdio must not acquire Host environment',
   );
 }
 

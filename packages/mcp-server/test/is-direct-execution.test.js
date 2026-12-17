@@ -49,17 +49,7 @@ test('Windows path casing aliases have the same file identity', { skip: process.
 });
 
 test('every MCP entrypoint uses the shared execution guard', () => {
-  for (const name of [
-    'collab',
-    'memory',
-    'signals',
-    'limb',
-    'audio',
-    'finance',
-    'index',
-    'protocol-server',
-    'remote-spike',
-  ]) {
+  for (const name of ['collab', 'memory', 'signals', 'limb', 'audio', 'index', 'protocol-server', 'remote-spike']) {
     const source = readFileSync(fileURLToPath(new URL(`../src/${name}.ts`, import.meta.url)), 'utf8');
     assert.match(source, /isDirectExecution\(import\.meta\.url\)/, name);
     assert.doesNotMatch(

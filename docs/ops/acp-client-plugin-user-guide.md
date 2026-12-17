@@ -38,7 +38,6 @@ Get-NetTCPConnection -State Listen -LocalPort 4311,4312,4314,6398 -ErrorAction S
 Set-Location $HostRoot
 pnpm install --frozen-lockfile
 pnpm --filter @cat-cafe/shared build
-pnpm --filter @cat-cafe/finance build
 pnpm --filter @cat-cafe/mcp-server build
 pnpm --filter @cat-cafe/api build
 ```

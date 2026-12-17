@@ -1,7 +1,5 @@
 import {
   type ActiveExecutionProjection,
-  type EvolutionProgramOriginV1,
-  evolutionProgramTitle,
   type GlobalArtifactDTO,
   projectFileContent,
   type ThreadArtifactDTO,
@@ -24,7 +22,6 @@ export {
 } from './artifact-object-key';
 
 import { resolveArtifactReviewTarget } from './artifact-review-surface';
-import { resolveEvolutionMediaTarget } from './evolution-media-surface';
 import { fileObjectIdentity, matchesFileObjectIdentity } from './file-object-identity';
 import { resolveMessagePublicationSource } from './message-publication-surface';
 import { createPublicationSurface, parsePublicationTarget, resolvePublicationTarget } from './publication-surface';
@@ -42,10 +39,8 @@ export const REAL_SURFACE_OWNERS = {
   browser: 'f120-browser-preview',
   changes: PULL_REQUEST_CHANGES_OWNER,
   contentEditor: 'f309-collaborative-content',
-  evolutionProgram: 'f311-capability-evolution-control',
   file: 'f063-workspace-file',
   files: 'f063-workspace-tree',
-  needsMe: 'f310-needs-me-navigation',
   productSchedule: 'f310-product-schedule-navigation',
   terminal: 'f089-terminal-session',
   threadReplay: THREAD_REPLAY_OWNER,
@@ -58,7 +53,6 @@ const REAL_OWNER_IDS = new Set<string>(Object.values(REAL_SURFACE_OWNERS));
 
 export const SURFACE_CAPABILITIES: WorkspaceSurfaceDescriptor['capabilities'] = {
   split: true,
-  sidecar: true,
   pin: true,
   closePolicy: 'detach-host',
   restorePolicy: 'descriptor',
@@ -82,12 +76,7 @@ export function isRealSurfaceOwnerAvailable(surface: WorkspaceSurfaceDescriptor)
   if (resolveCollectiveDocumentTarget(surface)) return true;
   if (surface.type === 'video-project') return resolveVideoProjectTarget(surface) !== null;
   if (surface.type === 'thread-replay') return resolveThreadReplayThreadId(surface) !== null;
-  if (
-    resolvePublicationTarget(surface) ||
-    resolveEvolutionMediaTarget(surface) ||
-    resolveMessagePublicationSource(surface)
-  )
-    return true;
+  if (resolvePublicationTarget(surface) || resolveMessagePublicationSource(surface)) return true;
   if (resolveArtifactReviewTarget(surface)) return true;
   return REAL_OWNER_IDS.has(surface.ownerStateRef.owner) || LEGACY_OWNER_IDS.has(surface.ownerStateRef.owner);
 }
@@ -218,40 +207,6 @@ export function createTerminalSurface(input: { worktreeId: string }): WorkspaceS
   };
 }
 
-export function createEvolutionProgramSurface(
-  programId: string,
-  displayName?: string,
-  origin?: EvolutionProgramOriginV1,
-): WorkspaceSurfaceDescriptor {
-  return {
-    id: `evolution-program:${programId}`,
-    type: 'evolution-program',
-    renderer: 'evolution-program',
-    title: evolutionProgramTitle({ programId, displayName }, origin),
-    context: '能力进化 · 项目判断与更改历史',
-    objectRef: { kind: 'evolution-program', id: programId },
-    ownerStateRef: { owner: REAL_SURFACE_OWNERS.evolutionProgram, key: programId },
-    resultTargetRef: { owner: REAL_SURFACE_OWNERS.evolutionProgram, key: programId },
-    capabilities: SURFACE_CAPABILITIES,
-  };
-}
-
-export function resolveEvolutionProgramId(surface: WorkspaceSurfaceDescriptor): string | null {
-  if (
-    surface.type !== 'evolution-program' ||
-    surface.renderer !== 'evolution-program' ||
-    surface.objectRef.kind !== 'evolution-program' ||
-    surface.ownerStateRef.owner !== REAL_SURFACE_OWNERS.evolutionProgram ||
-    surface.resultTargetRef?.owner !== REAL_SURFACE_OWNERS.evolutionProgram ||
-    surface.objectRef.id !== surface.ownerStateRef.key ||
-    surface.objectRef.id !== surface.resultTargetRef.key ||
-    !/^evolution-program:[0-9a-f]{32}$/.test(surface.objectRef.id)
-  ) {
-    return null;
-  }
-  return surface.objectRef.id;
-}
-
 function independentWorkTarget(artifact: ThreadArtifactDTO | GlobalArtifactDTO) {
   return artifact.work?.contentRef.startsWith('work:') ? parsePublicationTarget(artifact.work) : null;
 }
@@ -358,7 +313,7 @@ export function createWorkspaceDestinationSurface(
   threadId?: string,
   worktreeId?: string | null,
 ): WorkspaceSurfaceDescriptor | null {
-  if (destination.kind === 'action' || destination.kind === 'workspace') return null;
+  if (destination.kind === 'action') return null;
   if (destination.kind === 'mode' && destination.id === 'team') {
     return createTeamWorkspaceSurface({ threadId });
   }
@@ -480,21 +435,6 @@ export function resolveTeamWorkspaceTarget(
   return { threadId: surface.ownerStateRef.key === 'global' ? null : surface.ownerStateRef.key, subject };
 }
 
-export function createNeedsMeReturnSurface(
-  surface: WorkspaceSurfaceDescriptor,
-  itemRef: string,
-): WorkspaceSurfaceDescriptor | null {
-  const target = resolveWorkspaceDestinationTarget(surface);
-  if (!target || target.destinationRef !== 'mode:needs-me' || itemRef.trim().length === 0) return null;
-  return {
-    ...surface,
-    resultTargetRef: {
-      owner: REAL_SURFACE_OWNERS.needsMe,
-      key: encodedId([target.threadId ?? 'global', itemRef]),
-    },
-  };
-}
-
 export function createApprovalActionSurface(
   sourceSurface: WorkspaceSurfaceDescriptor,
   proposalId: string,
@@ -556,16 +496,11 @@ export function createEntrustedReturnFromRef(
   ref: WorkspaceSurfaceDescriptor['returnTargetRef'],
 ): WorkspaceSurfaceDescriptor | null {
   if (!ref) return null;
-  const mode =
-    ref.owner === REAL_SURFACE_OWNERS.needsMe
-      ? 'needs-me'
-      : ref.owner === REAL_SURFACE_OWNERS.productSchedule
-        ? 'product-schedule'
-        : null;
+  if (ref.owner !== REAL_SURFACE_OWNERS.productSchedule) return null;
   const pair = decodeStringPair(ref.key);
-  if (!mode || !pair) return null;
+  if (!pair) return null;
   const surface = createWorkspaceDestinationSurface(
-    { kind: 'mode', id: mode, ...WORKSPACE_MODE_META[mode] },
+    { kind: 'mode', id: 'product-schedule', ...WORKSPACE_MODE_META['product-schedule'] },
     pair[0] === 'global' ? undefined : pair[0],
   );
   return surface ? { ...surface, resultTargetRef: { ...ref } } : null;
@@ -574,7 +509,7 @@ export function createEntrustedReturnFromRef(
 function createEntrustedWorkReturnSurface(
   surface: WorkspaceSurfaceDescriptor,
   itemRef: string,
-  destinationRef: 'mode:needs-me' | 'mode:product-schedule',
+  destinationRef: 'mode:product-schedule',
   owner: string,
 ): WorkspaceSurfaceDescriptor | null {
   const target = resolveWorkspaceDestinationTarget(surface);
@@ -588,29 +523,6 @@ function createEntrustedWorkReturnSurface(
   };
 }
 
-export function resolveNeedsMeReturnTarget(
-  surface: WorkspaceSurfaceDescriptor,
-): { threadId: string | null; itemRef: string | null } | null {
-  if (
-    surface.renderer !== 'workspace-destination' ||
-    surface.objectRef.kind !== 'workspace-destination' ||
-    surface.objectRef.id !== 'mode:needs-me' ||
-    surface.ownerStateRef.owner !== REAL_SURFACE_OWNERS.workspace ||
-    surface.ownerStateRef.key !== 'mode:needs-me'
-  ) {
-    return null;
-  }
-  if (surface.resultTargetRef?.owner === REAL_SURFACE_OWNERS.workspace) {
-    const target = splitOwnerKey(surface.resultTargetRef.key);
-    if (!target || target[1] !== 'mode:needs-me') return null;
-    return { threadId: target[0] === 'global' ? null : target[0], itemRef: null };
-  }
-  if (surface.resultTargetRef?.owner !== REAL_SURFACE_OWNERS.needsMe) return null;
-  const decoded = decodeStringPair(surface.resultTargetRef.key);
-  if (!decoded) return null;
-  return { threadId: decoded[0] === 'global' ? null : decoded[0], itemRef: decoded[1] };
-}
-
 export function resolveProductScheduleReturnTarget(
   surface: WorkspaceSurfaceDescriptor,
 ): { threadId: string | null; itemRef: string | null } | null {
@@ -619,7 +531,7 @@ export function resolveProductScheduleReturnTarget(
 
 function resolveEntrustedWorkReturnTarget(
   surface: WorkspaceSurfaceDescriptor,
-  destinationRef: 'mode:needs-me' | 'mode:product-schedule',
+  destinationRef: 'mode:product-schedule',
   navigationOwner: string,
 ): { threadId: string | null; itemRef: string | null } | null {
   if (
@@ -716,11 +628,8 @@ export function resolveWorkspaceDestinationTarget(
   }
   const approvalTarget = resolveApprovalActionTarget(surface);
   if (approvalTarget) return { destinationRef: 'mode:approval', threadId: approvalTarget.threadId };
-  if (surface.objectRef.id === 'mode:needs-me' || surface.objectRef.id === 'mode:product-schedule') {
-    const returnTarget =
-      surface.objectRef.id === 'mode:needs-me'
-        ? resolveNeedsMeReturnTarget(surface)
-        : resolveProductScheduleReturnTarget(surface);
+  if (surface.objectRef.id === 'mode:product-schedule') {
+    const returnTarget = resolveProductScheduleReturnTarget(surface);
     return returnTarget ? { destinationRef: surface.objectRef.id, threadId: returnTarget.threadId } : null;
   }
   if (surface.resultTargetRef?.owner !== REAL_SURFACE_OWNERS.workspace) return null;

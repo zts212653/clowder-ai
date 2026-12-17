@@ -13,6 +13,8 @@ function renderer() {
     defineI18nPack() {},
     treeIn() {},
     MD_REF: { resolve: null },
+    ENGINE_PARTS: {},
+    OWN: {},
     WHO_DATA: { handleWho: () => null },
   });
   const core = readFileSync('public/pdl/engine/core.js', 'utf8');

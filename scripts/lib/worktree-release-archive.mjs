@@ -247,14 +247,37 @@ export function verifySourceOriginals(entry, manifest) {
 
 export function releaseRestoreCommand(repo, entry, archivePath) {
   const path = entry.originalPath ?? entry.path;
-  if (process.platform === 'win32') return windowsRestoreCommand(repo, path, entry.head, archivePath);
+  const branch = entry.lifecycle.policy === 'disposable' ? entry.branch : null;
+  if (process.platform === 'win32') return windowsRestoreCommand(repo, path, entry.head, archivePath, branch);
   const config = join(archivePath, 'git-metadata/config.worktree');
   const sparse = join(archivePath, 'git-metadata/info/sparse-checkout');
   const gitPath = (name) => `"$(git -C ${quote(path)} rev-parse --git-path ${name})"`;
-  return (
-    `git -C ${quote(repo)} worktree add --detach --no-checkout ${quote(path)} ${quote(entry.head)} && ` +
+  const addDetached = `git -C ${quote(repo)} worktree add --detach --no-checkout -- ${quote(path)} ${quote(entry.head)}`;
+  const add = branch
+    ? `(if [ "$(git -C ${quote(repo)} show-ref --verify --hash ${quote(`refs/heads/${branch}`)} 2>/dev/null)" = ${quote(entry.head)} ]; then
+  git -C ${quote(repo)} worktree add --quiet --no-checkout --no-guess-remote -- ${quote(path)} ${quote(branch)} && exit 0
+else
+  printf '%s\\n' 'Original branch no longer points at the archived commit.' >&2
+fi
+${addDetached}
+)`
+    : addDetached;
+  // Keep the file checkout pinned to the archive even when HEAD follows a branch.
+  const restore =
+    `${add} && ` +
     `cp -P ${quote(config)} ${gitPath('config.worktree')} && ` +
     `(if [ -f ${quote(sparse)} ]; then mkdir -p "$(git -C ${quote(path)} rev-parse --absolute-git-dir)/info" && cp -P ${quote(sparse)} ${gitPath('info/sparse-checkout')}; fi) && ` +
-    `git -C ${quote(path)} read-tree -mu HEAD && cp -a ${quote(join(archivePath, 'files'))}/. ${quote(path)}/`
-  );
+    `git -C ${quote(path)} read-tree -mu ${quote(entry.head)} && cp -a ${quote(join(archivePath, 'files'))}/. ${quote(path)}/`;
+  if (!branch) return restore;
+  return `${restore} && (
+if [ "$(git -C ${quote(path)} symbolic-ref --quiet HEAD)" = ${quote(`refs/heads/${branch}`)} ] &&
+   [ "$(git -C ${quote(path)} rev-parse --verify --quiet HEAD)" = ${quote(entry.head)} ]; then
+  exit 0
+fi
+if ! git -C ${quote(path)} update-ref --no-deref HEAD ${quote(entry.head)}; then
+  printf '%s\\n' 'Could not detach the restored checkout. Keep it and the archive. Verify HEAD with the branch owner before finishing.' >&2
+  exit 1
+fi
+printf '%s\\n' 'Restored checkout remains detached. Keep it and the archive. Coordinate with the branch owner, or publish a new branch from the restored commit before finishing.' >&2
+)`;
 }

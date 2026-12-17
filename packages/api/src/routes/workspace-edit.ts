@@ -26,11 +26,13 @@ import {
   WorkspaceSecurityError,
 } from '../domains/workspace/workspace-security.js';
 import { isWorkspaceTextEditable as isEditable } from '../domains/workspace/workspace-text-policy.js';
+import { addLocalOwnerGate } from './local-owner-gate.js';
 
 /** Max upload size: 10MB */
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 export const workspaceEditRoutes: FastifyPluginAsync = async (app) => {
+  addLocalOwnerGate(app);
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES } });
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof WorkspaceMutationError) return reply.code(error.status).send({ error: error.message });

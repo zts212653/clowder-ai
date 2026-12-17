@@ -34,24 +34,49 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Operator CLI tests on Windows
+        run: pnpm --filter @cat-cafe/operator-cli test
       - name: Worktree quarantine, private archive and restore on Windows
         run: >-
           node --test --test-timeout=120000
           scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
           scripts/worktree-finish-target.test.mjs scripts/worktree-finish-windows.test.mjs
+          scripts/worktree-finish-disposable.test.mjs
       - name: Windows temporary roots and test cleanup (#1912)
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
       - run: pnpm --filter @cat-cafe/api build
+      - name: Workspace local-owner access and desktop forwarding
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --import ./test/helpers/setup-cat-registry.js
+          --test --test-concurrency=1 --test-timeout=60000
+          test/workspace-owner-gate.test.js test/workspace-owner-journey.test.js
+          test/local-media-file-actions.test.ts test/workspace-file-source-resolution.test.ts
+      - name: Handled mention history with native Windows Redis
+        shell: pwsh
+        run: |
+          $package = 'Redis-8.10.3-Windows-x64-msys2'
+          $archive = Join-Path $env:RUNNER_TEMP "$package.zip"
+          Invoke-WebRequest "https://github.com/redis-windows/redis-windows/releases/download/8.10.3/$package.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'af16df340525b431e9ec8dabfd625d5e7a233f82805b5418819904ea909c447f') {
+            throw 'Unexpected SHA-256 for Windows Redis 8.10.3'
+          }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          $env:Path = "$(Join-Path $env:RUNNER_TEMP $package);$env:Path"
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --test --test-timeout=120000 test/redis-handled-mention-batches.test.js
       - name: AGY Native Neon/xhigh & Windows hardening regressions (#2072)
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --test --test-timeout=120000
-          test/agy-native-neon-xhigh.test.js
+          node --import tsx --test --test-timeout=120000
+          test/config/agy-gemini-models.test.js
           test/native-agy-discovery.test.js
-      - name: Anchor mode writer, hook and eval bridge temporary paths (#1912)
-        run: node --test packages/api/test/f236-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
+          test/domains/plugin/native-profile-job.test.js
+          test/agy-account-list-acl.test.ts
+      - name: Anchor mode writer and hook temporary paths (#1912)
+        run: node --test packages/api/test/services/anchor-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
       - name: Git marketplace pnpm isolation and diagnostic sanitization
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -88,12 +113,22 @@ jobs:
           test/windows-job-owner.test.js
           test/windows-job-stop-recovery.test.js
           test/windows-job-restart-recovery.test.js
+          test/domains/plugin/isolated-text.test.js test/domains/plugin/isolated-text-account.test.js
+          test/domains/plugin/isolated-text-retirement.test.js
       - name: Windows job link lives only while its turn needs it (#1838)
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --test --test-timeout=60000
           test/windows-job-execution-link-lifecycle.test.js
+      - name: Task handoff queue progress and Stop on Windows
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-concurrency=1 --test-timeout=60000
+          test/task-handoff-queue-liveness.test.js
+          test/stop-private-backlog.test.js
+          test/stop-private-boundaries.test.js
       - name: Codex final environment regressions
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -102,35 +137,45 @@ jobs:
           test/issue-1666-carrier-environment.test.js
           test/issue-1666-network-environment.test.js
           test/issue-1666-provider-environment.test.js
-      - name: Codex semantic completion across stdout and process exit
+      - name: Registered Codex App Server and ordinary MCP boundaries
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
-          --test-name-pattern="Issue #116: turn.completed unblocks done even when process exit is delayed|Issue #1260"
-          test/codex-agent-service.test.js
-          test/codex-semantic-completion.test.js
+          node --import tsx --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
+          test/issue1371-codex-direct-wiring.test.js
+          test/domains/plugin/plugin-agent-codex-app-server-transport.test.js
+          test/domains/plugin/declared-codex-app-server.test.js
+          test/official-codex-cli-image.test.js
+          test/codex-v2-ordinary-mcp-boundary.test.ts
       - name: DSH packaged secret guard admission
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test test/secret-dsh.test.ts
-      - name: Memory credential scanner regressions
+      - name: Host credential admission and provider output protection
         run: >-
-          node --test --test-timeout=15000
-          packages/api/test/memory/secret-scanner.test.js
-          packages/api/test/memory/secret-scanner-review.test.js
-          packages/api/test/memory/secret-scanner-collection.test.js
-          packages/api/test/memory/collection-index-builder-security.test.js
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --test --test-timeout=60000
+          test/host-secrets-allowlist.test.js test/secret-provider-output.test.ts
+      - name: Windows transcript retention, file sharing and sealing
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          node --test --test-concurrency=1 --test-timeout=180000
+          test/transcript-live-append.test.js
+          test/transcript-live-append-failures.test.js
+          test/transcript-reader.test.js
+          test/transcript-seal-late-appends.test.js
+          test/transcript-seal-read-race.test.js
       - name: Managed Codex layout link diagnostic
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           node --import tsx --test --test-timeout=60000 --test-name-pattern="managed layout"
           test/codex-managed-layout-diagnostic.test.ts
-      - name: Plugin native auth link diagnostic
+      - name: Plugin native account isolation
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
-          node --import tsx --test --test-timeout=60000 --test-name-pattern="auth link"
-          test/f320-plugin-account.test.ts
+          node --import tsx --test --test-timeout=60000
+          test/f320-api-auth-consumers.test.ts
       - name: Workspace root cold-store, HTTP and persistence regressions
         run: node packages/api/scripts/test-workspace-roots.mjs
       - name: Windows workspace path compatibility regression
@@ -156,17 +201,21 @@ jobs:
           test/native-claude-api-readiness.test.ts
           test/native-mcp-first-run.test.ts
           test/f318-claude-sdk-lazy-load.test.ts
-          test/f318-claude-sdk.test.ts
           test/f318-claude-sdk-custody.test.ts
           test/f318-claude-sdk-launch.test.ts
           test/native-auth-carrier.test.js
-      - name: Claude CLI final auth hook contract (fake spawn only)
+      - name: Registered Claude SDK Append, Stop, and provider failures (synthetic process)
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --import ./test/helpers/setup-cat-registry.js --test
-          --test-name-pattern="F203 AC-C5: -p carrier passes"
-          test/claude-agent-service.test.js
+          node --test --test-concurrency=1 --test-timeout=90000
+          test/agent-session-contract/a2a-1577-sdk-input-seam.test.mjs
+      - name: Official Claude CLI launch and authentication (synthetic process)
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
+          test/domains/plugin/official-claude-print-image.test.js
       - name: Desktop isolation and installer profile contracts
         run: >-
           node --test
@@ -198,6 +247,7 @@ jobs:
           desktop/configure-client-homes.test.js
           desktop/build-release-policy.test.js
           desktop/service-manager.test.js
+          desktop/desktop-log-writer.test.js
           desktop/windows-user-path.test.js
           desktop/post-install-profile.test.js
           desktop/frozen-runtime-export.test.mjs
@@ -252,11 +302,6 @@ jobs:
         run: |
           where.exe tar
           tar --version
-      - name: Frozen Dot archive offline installation
-        run: node --test packages/api/test/f202-dot-delivery-archive.test.js
-        env:
-          NODE_ENV: test
-          LOG_DIR: ${{ runner.temp }}/plugin-staging-logs
       - name: Real tar package authority and published Companion installation
         run: >-
           node --test
@@ -344,11 +389,13 @@ jobs:
         env:
           NODE_ENV: test
           REDIS_URL: redis://127.0.0.1:0
-      - name: Memory repository boundary regressions
+      - name: Library owner admission and plugin package staging
         run: >-
-          node --test --test-timeout=15000
-          packages/api/test/memory/flat-scanner-boundaries.test.js
-          packages/api/test/memory/structured-scanner.test.js
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-timeout=60000
+          test/domains/plugin/library-write-provider.test.js
+          test/domains/plugin/plugin-staging-recovery.test.js
       - name: Windows-relevant tests
         run: |
           node --test packages/api/test/cli-spawn-win.test.js
@@ -388,7 +435,8 @@ jobs:
   # the Node/legacy overlap single-observation guarantee.
   test-windows-installed:
     name: Test (Windows, installed layout)
-    runs-on: windows-latest
+    # The locked native dependencies can fall back to node-gyp 10, which supports VS 2022.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

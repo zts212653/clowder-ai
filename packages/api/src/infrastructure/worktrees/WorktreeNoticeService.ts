@@ -10,6 +10,7 @@ import {
 } from '../../domains/routing-context/ScarceSeatNotificationPolicy.js';
 import { pathsEqual } from '../../utils/project-path.js';
 import type { DeliverOpts } from '../scheduler/types.js';
+import { runOwnerWorktreeRetention } from './plugin-worktree-retention.js';
 import { runWorktreeQuarantine, type WorktreeOwnerState } from './run-worktree-quarantine.js';
 
 const execute = promisify(execFile);
@@ -53,7 +54,12 @@ interface Deps {
   repoRoot: string;
   scriptRoot: string;
   getThread: (id: string) => Promise<{ createdBy: string; deletedAt?: number | null } | null>;
-  readOwnerState?: (threadId: string, userId: string, repo: string) => Promise<WorktreeOwnerState | null>;
+  readOwnerState?: (
+    threadId: string,
+    userId: string,
+    repo: string,
+    path?: string,
+  ) => Promise<WorktreeOwnerState | null>;
   repoRoots?: () => Promise<string[]>;
   ownerUserId?: string;
   quarantineUserId?: string;
@@ -62,6 +68,8 @@ interface Deps {
   deliver: (opts: DeliverOpts) => Promise<string>;
   warn: (message: string) => void;
   queryEnv?: NodeJS.ProcessEnv;
+  isolationPolicy?: () => Promise<{ retain: number; automatic: boolean; revision: number } | undefined>;
+  deploymentRepo?: () => Promise<string | undefined>;
 }
 
 export class WorktreeNoticeService {
@@ -130,7 +138,7 @@ export class WorktreeNoticeService {
       repo,
       this.deps.scriptRoot,
       request,
-      () => this.deps.readOwnerState?.(notice.threadId, notice.userId, repo) ?? Promise.resolve(null),
+      () => this.deps.readOwnerState?.(notice.threadId, notice.userId, repo, notice.path) ?? Promise.resolve(null),
       signal,
       this.deps.queryEnv,
     );
@@ -212,7 +220,12 @@ export class WorktreeNoticeService {
       : 'unavailable';
   }
 
-  private async deliver(notice: z.infer<typeof noticeSchema>, signal: AbortSignal, repo: string): Promise<number> {
+  private async deliver(
+    notice: z.infer<typeof noticeSchema>,
+    signal: AbortSignal,
+    repo: string,
+    announceOnly = false,
+  ): Promise<number> {
     if (this.deps.ownerUserId && notice.userId !== this.deps.ownerUserId) return 0;
     const thread = await this.deps.getThread(notice.threadId);
     if (this.stopped) return 0;
@@ -220,11 +233,12 @@ export class WorktreeNoticeService {
       this.deps.warn(`worktree notice origin mismatch: ${notice.key}`);
       return 0;
     }
-    const outcome = await this.release(notice, signal, repo);
+    const outcome = announceOnly ? undefined : await this.release(notice, signal, repo);
     if (outcome && 'reason' in outcome && outcome.reason && routineHolds.has(outcome.reason)) return 0;
     const release = outcome && 'archivePath' in outcome ? outcome : undefined;
     if (this.stopped) return 0;
     const defaultFollowUp =
+      !announceOnly &&
       !this.usesQuarantine(notice.userId) &&
       (notice.kind === 'merged-unfinished' || notice.kind === 'merged-retirement-blocked');
     const needsOwner = !release && (notice.kind.startsWith('retention-') || defaultFollowUp);
@@ -268,12 +282,16 @@ export class WorktreeNoticeService {
     const controller = new AbortController();
     this.controller = controller;
     const roots = this.deps.repoRoots ? await this.deps.repoRoots() : [this.deps.repoRoot];
-    const deployment = resolve(this.deps.repoRoot);
+    const deployment = this.deps.deploymentRepo ? await this.deps.deploymentRepo() : resolve(this.deps.repoRoot);
     let delivered = 0;
     for (const repo of new Set(roots)) {
       if (controller.signal.aborted) break;
       try {
-        delivered += await this.scanRepo(repo, controller.signal, pathsEqual(resolve(repo), deployment));
+        delivered += await this.scanRepo(
+          repo,
+          controller.signal,
+          Boolean(deployment && pathsEqual(resolve(repo), deployment)),
+        );
       } catch (error) {
         if (!this.stopped) this.deps.warn(`worktree notice scan failed: ${String(error)}`);
       }
@@ -327,6 +345,32 @@ export class WorktreeNoticeService {
         `${result.unroutable.length} worktree expiry facts lack verified thread provenance; inventory retains the paths for maintenance`,
       );
     let delivered = 0;
+    const policy = deployment ? await this.deps.isolationPolicy?.() : undefined;
+    const isolatedPaths = new Set<string>();
+    if (policy?.automatic && this.deps.ownerUserId && this.deps.readOwnerState) {
+      const completed = await runOwnerWorktreeRetention({
+        scriptRoot: this.deps.scriptRoot,
+        repos: [repo],
+        userId: this.deps.ownerUserId,
+        action: { action: 'isolate-eligible', retain: policy.retain },
+        readOwnerState: this.deps.readOwnerState,
+        assertCurrent: async () => {
+          signal.throwIfAborted();
+          const current = await this.deps.isolationPolicy?.();
+          if (!current?.automatic || current.revision !== policy.revision)
+            throw new Error('Worktree isolation policy changed');
+        },
+      });
+      if ('completed' in completed) {
+        for (const receipt of completed.completed) {
+          const parsed = noticeSchema.safeParse(receipt);
+          if (parsed.success) {
+            isolatedPaths.add(parsed.data.path);
+            delivered += await this.deliver(parsed.data, signal, repo);
+          }
+        }
+      }
+    }
     for (const raw of result.notices) {
       const parsed = noticeSchema.safeParse(raw);
       if (!parsed.success) {
@@ -334,9 +378,11 @@ export class WorktreeNoticeService {
         continue;
       }
       const notice = parsed.data;
+      const announceOnly = Boolean(policy && notice.kind === 'merged-unfinished');
+      if (announceOnly && isolatedPaths.has(notice.path)) continue;
       if (this.stopped) break;
       try {
-        delivered += await this.deliver(notice, signal, repo);
+        delivered += await this.deliver(notice, signal, repo, announceOnly);
       } catch (error) {
         this.deps.warn(`worktree notice delivery failed (${notice.key}): ${String(error)}`);
       }

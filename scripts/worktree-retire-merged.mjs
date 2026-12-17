@@ -2,12 +2,11 @@
 /** The existing lifecycle sweep may finish a verified merged checkout; it never impersonates its owner. */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { completedMergedNoticeRelease, mergedNoticeKey, releasedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { validateOrigin } from './lib/worktree-origin.mjs';
 import { parsePrSource, prBaseTrackingRef, readPrTruth, worktreePrBinding } from './lib/worktree-pr.mjs';
-import { quarantineRoot } from './lib/worktree-quarantine.mjs';
 import { isAncestor, lifecycleConfig, safeRealpath } from './lib/worktree-reaper-probes.mjs';
 import { automaticReleasePaused, reconcileAutomaticReleases } from './lib/worktree-release-transactions.mjs';
 import { retentionStatus } from './lib/worktree-retention.mjs';
@@ -55,7 +54,7 @@ export function retireMergedWorktree({ repo, path, head, sourceRef, threadId, us
   if (
     noticeKey &&
     existsSync(path) &&
-    priorQuarantine(quarantineRoot(dirname(safeRealpath(repo))), {
+    priorQuarantine(repo, {
       path,
       head,
       owner,

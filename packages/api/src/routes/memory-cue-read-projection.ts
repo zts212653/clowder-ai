@@ -1,18 +1,13 @@
 import type { CatId, MatterReadSummary } from '@cat-cafe/shared';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
-import type { MemoryCueEpisodeStore } from '../domains/memory/cue/MemoryCueEpisodeStore.js';
-import {
-  type MemoryCueInvocationCueEntry,
-  projectInvocationCues,
-} from '../domains/memory/cue/project-invocation-cues.js';
-import type { MemoryCueInvocationReadOptions } from './memory-cue-invocation-read.js';
+import type { CueInvocationReader, MemoryCueInvocationReadOptions } from './memory-cue-invocation-read.js';
 import { memoryInvocationAccess } from './memory-invocation-access.js';
 
 interface ReadFailure {
   status: 403 | 404 | 409 | 503;
   error: string;
 }
-interface OwnerCue extends Omit<MemoryCueInvocationCueEntry, 'readDetails'> {
+interface OwnerCue extends Omit<Awaited<ReturnType<CueInvocationReader>>[number], 'readDetails'> {
   matterRead?: MatterReadSummary;
 }
 export type OwnerCueRead = ReadFailure | { status: 200; cues: OwnerCue[] };
@@ -39,7 +34,7 @@ async function invocationCats(opts: MemoryCueInvocationReadOptions, invocationId
 /** The same owner projection backs the legacy single read and the bounded batch. */
 export async function readOwnerCueInvocation(
   opts: MemoryCueInvocationReadOptions,
-  episodes: MemoryCueEpisodeStore,
+  readCues: CueInvocationReader,
   userId: string,
   threadId: string,
   invocationId: string,
@@ -48,14 +43,23 @@ export async function readOwnerCueInvocation(
   const access = await memoryInvocationAccess(opts, userId, threadId, invocationId);
   if (access.status !== 200) return access;
   const cats = await invocationCats(opts, invocationId);
+  let entries: Awaited<ReturnType<CueInvocationReader>>;
+  try {
+    entries = await readCues(userId, threadId, invocationId);
+  } catch {
+    return { status: 503, error: 'Cue source unavailable' };
+  }
   const cues: OwnerCue[] = [];
-  for (const cue of projectInvocationCues(episodes.listByInvocation(userId, threadId, invocationId))) {
+  for (const cue of entries) {
     if (cue.resolverFamily !== 'matter') {
       cues.push(cue);
       continue;
     }
     if (!includeMatter || !cats.includes(cue.consumerCatId as CatId) || !cue.readDetails) continue;
-    const read = await opts.matterMemoryService?.readReceipt(userId, cue.consumerCatId as CatId, cue.readDetails, true);
+    const read = await opts.readMatterReceipt?.(
+      { userId, catId: cue.consumerCatId, threadId, invocationId },
+      cue.readDetails,
+    );
     const matterRead: MatterReadSummary =
       read?.status === 'current'
         ? {

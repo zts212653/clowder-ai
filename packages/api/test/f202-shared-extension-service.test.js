@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -265,83 +264,3 @@ for (const reason of [
     assert.equal(latest.state, ['revoked', 'late-binding'].includes(reason) ? 'revoked' : 'active');
     assert.equal(latest.approvedSurfaceDigest, original.approvedSurfaceDigest);
   });
-
-test('durable legacy audit recovers shared MCP after a same-instance package update without reimport', async (t) => {
-  const from = (path) =>
-    import(
-      process.env.CAT_CAFE_TEST_SOURCE === '1'
-        ? `../src/domains/plugin/migration/${path}.ts`
-        : `../dist/domains/plugin/migration/${path}.js`
-    );
-  const { FileDotLegacyMigrationAuditStore } = await from('dot-legacy-migration-audit-store');
-  const { DotLegacyMigrationJourney } = await from('dot-legacy-migration-journey');
-  const { DotLegacyMigrationCoordinator } = await from('dot-legacy-migration-coordinator');
-  const directory = await mkdtemp(join(tmpdir(), 'shared-recovery-audit-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const f = fixture();
-  const audit = new FileDotLegacyMigrationAuditStore(join(directory, 'audit.json'));
-  const prior = {
-    version: 1,
-    ownerUserId: 'owner',
-    sourceInstanceId: 'old-dot',
-    pluginInstanceId: f.instance.pluginInstanceId,
-    packageDigest: f.packageRecord.packageDigest,
-    authority: { active: true, agentKeyId: 'old-key' },
-    receipts: [],
-    media: [],
-    sourceDeleted: false,
-    completedAt: 1,
-  };
-  await audit.save(prior);
-  await f.service.adoptVerifiedLegacy(adoption(f));
-  const never = async () => {
-    throw Error('must not reimport legacy keys');
-  };
-  const secret = 'a'.repeat(64);
-  const source = {
-    connection: async () => ({
-      ownerUserId: 'owner',
-      pluginInstanceId: 'old-dot',
-      agentKeyId: 'old-key',
-      credentialSecret: secret,
-      revokedAt: null,
-    }),
-  };
-  const coordinator = new DotLegacyMigrationCoordinator({
-    source,
-    keys: {
-      get: async () => ({
-        agentKeyId: 'old-key',
-        catId: 'gpt-dot',
-        userId: 'owner',
-        secretHash: createHash('sha256')
-          .update(secret + 'salt')
-          .digest('hex'),
-        salt: 'salt',
-        scope: 'user-bound',
-        expiresAt: null,
-      }),
-    },
-    invoker: { invoke: never },
-    media: { register: never },
-    audit,
-    externalAccess: { adopt: never, revokeLegacy: never },
-    sharedExtension: f.service,
-  });
-  const journey = new DotLegacyMigrationJourney({ source, audit, coordinator });
-  f.instance.packageDigest = f.packageRecord.packageDigest = 'b'.repeat(64);
-  f.instance.lifecycleRevision++;
-  const current = {
-    pluginId: f.instance.pluginId,
-    pluginInstanceId: f.instance.pluginInstanceId,
-    packageDigest: f.instance.packageDigest,
-    ownerUserId: 'owner',
-    requestId: 'owner-update',
-    signal: new AbortController().signal,
-    assertCurrent() {},
-  };
-  await journey.ensure(current);
-  await journey.afterEnable(current);
-  await f.service.handle('owner-key', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.deepEqual(Object.values((await audit.read()).records), [prior], 'no new migration or credential import');
-});

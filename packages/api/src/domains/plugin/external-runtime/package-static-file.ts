@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { parse as parseYaml } from 'yaml';
 import { validateHostPluginManifest } from '../desktop-window-runtime/presentation-manifest.js';
-import { PLUGIN_ARCHIVE_BUDGET, preflightPluginArchive } from './archive-preflight.js';
+import {
+  archiveIdentity,
+  PLUGIN_ARCHIVE_BUDGET,
+  preflightPluginArchive,
+  type scanVerifiedConsoleArchive,
+} from './archive-preflight.js';
 import {
   archiveMembers,
   type PluginManifestValidator,
@@ -13,7 +19,7 @@ import {
   validateArchiveMemberTypes,
   verifyArchiveDigest,
 } from './package-staging.js';
-import { ExternalPluginRuntimeError, type VerifiedPluginStaticFile } from './types.js';
+import { ExternalPluginRuntimeError, type VerifiedPluginConsoleFiles, type VerifiedPluginStaticFile } from './types.js';
 
 const exec = promisify(execFile);
 const STATIC_FILE_BYTES = 1024 * 1024;
@@ -40,34 +46,53 @@ function memberName(members: readonly string[], relativePath: string): string | 
   return found;
 }
 
-async function archiveIdentity(archive: string): Promise<string> {
-  const value = await lstat(archive, { bigint: true });
-  if (!value.isFile() || value.isSymbolicLink()) invalid('sealed static archive changed type');
-  return [value.dev, value.ino, value.mode, value.nlink, value.size, value.mtimeNs, value.ctimeNs].join(':');
-}
-
-/** SRI and the ordinary archive preflight still cover every byte/member. Only
- * manifest + selected static bytes enter memory; no executable tree is extracted,
- * sealed or cached, and this reader grants no package execution authority. */
-export async function readVerifiedPackageStaticFile(input: {
+interface StaticArchiveInput {
   readonly artifactRoot: string;
   readonly packagesRoot: string;
   readonly packageDigest: string;
-  readonly tarBin: string;
   readonly validateManifest?: PluginManifestValidator;
-  readonly selectFile: (manifest: PluginManifest) => string;
-}): Promise<VerifiedPluginStaticFile> {
+}
+
+function readStaticManifest(input: StaticArchiveInput, name: string, bytes: Buffer) {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const value: unknown = name.endsWith('.json') ? JSON.parse(text) : parseYaml(text);
+  const validation = (input.validateManifest ?? validateHostPluginManifest)(value);
+  if (!validation.valid) invalid('static package manifest fails the published contract');
+  return { manifest: structuredClone(value) as typeof validation.manifest, validated: validation.manifest };
+}
+
+async function readSealedStaticArchive<T>(
+  input: StaticArchiveInput,
+  read: (archive: string, stage: string, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   await mkdir(input.packagesRoot, { recursive: true, mode: 0o700 });
   const stage = await mkdtemp(resolve(input.packagesRoot, '.static-assets-'));
   const archive = resolve(stage, 'package.tgz');
   const signal = AbortSignal.timeout(PLUGIN_ARCHIVE_BUDGET.deadlineMs);
-  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' };
-  const options = { cwd: stage, env, signal, timeout: PLUGIN_ARCHIVE_BUDGET.deadlineMs, windowsHide: true };
   try {
     await sealArchive(resolve(input.artifactRoot, 'package.tgz'), archive, signal);
     await verifyArchiveDigest(archive, input.packageDigest);
-    await preflightPluginArchive(archive, signal);
     const identity = await archiveIdentity(archive);
+    const result = await read(archive, stage, signal);
+    await verifyArchiveDigest(archive, input.packageDigest);
+    if ((await archiveIdentity(archive)) !== identity) invalid('sealed static archive changed during read');
+    return result;
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
+/** Read inert static bytes without extracting or granting authority to an executable tree. */
+export async function readVerifiedPackageStaticFile(
+  input: StaticArchiveInput & {
+    readonly tarBin: string;
+    readonly selectFile: (manifest: PluginManifest) => string;
+  },
+): Promise<VerifiedPluginStaticFile> {
+  return readSealedStaticArchive(input, async (archive, stage, signal) => {
+    await preflightPluginArchive(archive, signal);
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' };
+    const options = { cwd: stage, env, signal, timeout: PLUGIN_ARCHIVE_BUDGET.deadlineMs, windowsHide: true };
     const listings = ['-tzf', '-tvzf'].map((flag) =>
       exec(input.tarBin, [flag, 'package.tgz'], {
         ...options,
@@ -90,16 +115,57 @@ export async function readVerifiedPackageStaticFile(input: {
       ).stdout;
     const manifestMember = memberName(members, 'plugin.yaml') ?? memberName(members, 'manifest.json');
     if (!manifestMember) invalid('package has no canonical manifest');
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(await extract(manifestMember));
-    const value: unknown = manifestMember.endsWith('.json') ? JSON.parse(text) : parseYaml(text);
-    const validation = (input.validateManifest ?? validateHostPluginManifest)(value);
-    if (!validation.valid) invalid('static package manifest fails the published contract');
-    const selected = memberName(members, input.selectFile(validation.manifest));
+    const { manifest, validated } = readStaticManifest(input, manifestMember, await extract(manifestMember));
+    const selected = memberName(members, input.selectFile(validated));
     const bytes = selected === undefined ? undefined : await extract(selected);
-    await verifyArchiveDigest(archive, input.packageDigest);
-    if ((await archiveIdentity(archive)) !== identity) invalid('sealed static archive changed during read');
-    return { manifest: structuredClone(value) as typeof validation.manifest, bytes };
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
+    return { manifest, bytes };
+  });
+}
+
+export async function readVerifiedPackageConsoleFiles(input: StaticArchiveInput): Promise<VerifiedPluginConsoleFiles> {
+  type Scan = Awaited<ReturnType<typeof scanVerifiedConsoleArchive>>;
+  type Message = { ok: true; value: Scan } | { ok: false; error: { message: string } };
+  const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+  const worker = new Worker(new URL(`../../../utils/module-worker.${extension}`, import.meta.url), {
+    workerData: {
+      moduleUrl: new URL(`./archive-preflight.${extension}`, import.meta.url).href,
+      exportName: 'scanVerifiedConsoleArchive',
+      input: { archive: resolve(input.artifactRoot, 'package.tgz'), packageDigest: input.packageDigest },
+    },
+    execArgv: [],
+    resourceLimits: { maxOldGenerationSizeMb: 256 },
+  });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const scan = await new Promise<Scan>((ready, reject) => {
+    timeout = setTimeout(
+      () => reject(new Error('static package console read timed out')),
+      PLUGIN_ARCHIVE_BUDGET.deadlineMs,
+    );
+    worker.once('message', (message: Message) => {
+      if (message.ok) ready(message.value);
+      else reject(new ExternalPluginRuntimeError('PACKAGE_AUTHORITY_MISMATCH', message.error.message));
+    });
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`static package console worker exited without a result (${code})`)));
+  }).finally(async () => {
+    clearTimeout(timeout);
+    await worker.terminate();
+  });
+  const asBuffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const { members } = scan;
+  const manifestPath = members.has('package/plugin.yaml') ? 'package/plugin.yaml' : 'package/manifest.json';
+  const manifestBytes = members.get(manifestPath);
+  if (!manifestBytes) invalid('package has no canonical manifest');
+  const { manifest } = readStaticManifest(input, manifestPath, asBuffer(manifestBytes));
+  const prefix = 'package/console/';
+  return {
+    archiveIdentity: scan.identity,
+    directories: scan.directories,
+    files: new Map(
+      [...members]
+        .filter(([path]) => path.startsWith(prefix))
+        .map(([path, bytes]) => [path.slice(prefix.length), asBuffer(bytes)]),
+    ),
+    manifest,
+  };
 }

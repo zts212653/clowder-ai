@@ -44,9 +44,7 @@ test(
     try {
       const themes = themeRoots(env.distDirPath, path.join(web, 'public/pdl/themes'));
       const packages = await listPackages(themes);
-      const themeData = new Map(
-        await Promise.all(['default', 'v2'].map(async (id) => [id, await readPackage(themes, id)])),
-      );
+      const themeData = new Map(await Promise.all(['default'].map(async (id) => [id, await readPackage(themes, id)])));
       // Cold Next compilation and source hydration can take longer than the jump itself.
       await waitForPage(`${origin}/thread/${CURRENT_THREAD}`, server, output, { timeoutMs: 600_000 });
       const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -79,7 +77,7 @@ test(
                 });
               }
               if (url.pathname === '/api/config/console-themes') {
-                return route.fulfill({ headers, json: { themes: { active: 'pkg:v2', customs: [] } } });
+                return route.fulfill({ headers, json: { themes: { active: 'sys:1', customs: [] } } });
               }
               if (url.pathname === '/api/console-themes/packages')
                 return route.fulfill({ headers, json: { packages } });
@@ -99,7 +97,6 @@ test(
               return route.fulfill({ ...response, headers: { ...response.headers, ...headers } });
             });
             const page = await context.newPage();
-            await page.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
             const errors = [];
             page.on('pageerror', (error) =>
               errors.push(error.stack?.split('\n').slice(0, 5).join('\n') ?? error.message),
@@ -178,6 +175,46 @@ test(
               'the passive reading bookmark must keep the explicit target',
             );
             t.diagnostic(`${position}: ${target}, ${historyReads.length} page reads, ${JSON.stringify(landed)}`);
+            if (position === 'latest') {
+              const stream = page.locator('#stream');
+              await stream.hover();
+              await page.mouse.wheel(0, -713);
+              await page.waitForFunction((target) => {
+                const bookmark = new URL(location.href).searchParams.get('message');
+                return bookmark && bookmark !== target;
+              }, target);
+              const before = await page.evaluate(() => {
+                const stream = document.getElementById('stream');
+                const top = stream.getBoundingClientRect().top;
+                const row = Array.from(stream.querySelectorAll('[data-stream] > [data-mid]')).find(
+                  (node) => node.getBoundingClientRect().top >= top,
+                );
+                return {
+                  mid: row.dataset.mid,
+                  offset: row.getBoundingClientRect().top - top,
+                  search: location.search,
+                  hash: location.hash,
+                };
+              });
+              await page.locator('button[data-entry="settings"]').filter({ visible: true }).first().click();
+              await page.waitForFunction((hash) => location.hash !== hash, before.hash);
+              await page.locator('button[data-entry="cafe"]').filter({ visible: true }).first().click();
+              await page.waitForFunction((hash) => location.hash === hash, before.hash);
+              await page.waitForTimeout(500); // Let any erroneously replayed smooth jump finish.
+              const restored = await page.evaluate((mid) => {
+                const stream = document.getElementById('stream');
+                const row = stream.querySelector(`[data-stream] > [data-mid="${CSS.escape(mid)}"]`);
+                return {
+                  offset: row.getBoundingClientRect().top - stream.getBoundingClientRect().top,
+                  search: location.search,
+                };
+              }, before.mid);
+              assert.equal(restored.search, before.search, 'Settings must keep the reading bookmark');
+              assert.ok(
+                Math.abs(restored.offset - before.offset) <= 2,
+                `Settings replayed the message address and shifted the reading row: ${JSON.stringify({ before, restored })}`,
+              );
+            }
           } finally {
             await context.close();
           }

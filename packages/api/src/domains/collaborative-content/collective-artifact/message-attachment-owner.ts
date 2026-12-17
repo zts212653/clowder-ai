@@ -9,7 +9,7 @@ import {
   parseMediaByteRange,
 } from '@cat-cafe/shared';
 import type { z } from 'zod';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
 import type { CollectiveAttachmentAuthority, CollectiveMessageAttachmentOwnerPort } from './message-attachment-port.js';
 import { authorizedAttachmentStream } from './message-attachment-stream.js';
 import type { CollectiveAudioTranscriber } from './message-model-av.js';

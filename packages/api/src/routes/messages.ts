@@ -42,6 +42,7 @@ import {
 } from '../domains/cats/services/context/MessageSelectionResolver.js';
 import type { AgentRouter } from '../domains/cats/services/index.js';
 import { cursorFor } from '../domains/cats/services/stores/cursor.js';
+import type { MessageAdmission } from '../domains/cats/services/stores/message-admission.js';
 import { messageFrom } from '../domains/cats/services/stores/message-from.js';
 import { storedMessageSource } from '../domains/cats/services/stores/message-source.js';
 import type { IDraftStore } from '../domains/cats/services/stores/ports/DraftStore.js';
@@ -158,59 +159,10 @@ export interface MessagesRoutesOptions {
     messageStore?: IMessageStore;
     socketManager?: SocketManager;
   };
-  /** F192 Phase G AC-G12 / F227 归一: callback when magic words detected in a user
-   * message. messageId is the stored user-message id — the Event Memory teleport
-   * coordinate. */
-  onMagicWordDetected?: (
-    hits: Array<{ word: string }>,
-    threadId: string,
-    catId: string | null,
-    messageId: string,
-    ownerUserId: string,
-    messageExcerpt?: string,
-  ) => void;
+  inputAdmissions?: { active(): boolean; committed(entry: MessageAdmission): void };
 }
 
 const log = createModuleLogger('routes/messages');
-
-/**
- * F192 Phase G AC-G12: detect magic words in user message content.
- * Best-effort, fire-and-forget — failures are silently swallowed.
- * Called only after the durable Queue source record exists.
- */
-async function tryDetectMagicWords(
-  content: string | null | undefined,
-  threadId: string,
-  targetCats: string[],
-  messageId: string | null | undefined,
-  ownerUserId: string | null | undefined,
-  onMagicWordDetected?: MessagesRoutesOptions['onMagicWordDetected'],
-): Promise<void> {
-  // F227 归一: messageId is the Event Memory teleport coordinate — never guess it
-  // from thread/time. If it is unavailable, skip rather than store a
-  // coordinate-less event.
-  if (!onMagicWordDetected || !content || !messageId) return;
-  // F227 (cloud-review P1 / 砚砚): the live write must carry the authenticated owner —
-  // skip + report rather than store an unscoped event (no unknown/default fallback).
-  if (!ownerUserId) {
-    log.warn({ threadId, messageId }, 'magic-word event skipped: message has no owner userId');
-    return;
-  }
-  try {
-    const { detectMagicWords } = await import('../infrastructure/harness-eval/task-outcome/magic-word-detector.js');
-    const hits = detectMagicWords(content);
-    if (hits.length > 0) {
-      // 砚砚 (non-blocking): pass a short excerpt of the triggering message so the
-      // Event summary carries 原话 context, not just the magic word itself.
-      const excerpt = content.length > 200 ? `${content.slice(0, 200)}…` : content;
-      onMagicWordDetected(hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, excerpt);
-    }
-  } catch {
-    // Best-effort: the detection/dispatch wrapper must not fail message send. The
-    // Event-write fail-loud policy lives inside onMagicWordDetected itself (it logs
-    // + observes rather than throwing), so it is not swallowed here.
-  }
-}
 
 export async function tryAutoCancelPendingHolds(
   threadId: string,
@@ -483,9 +435,11 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     // streak on this thread's active worklist (no-op if none).
     resetStreak(resolvedThreadId);
 
+    let userTitleRevisionAtRequest: number | undefined;
     // Ensure thread exists and auto-title on first message
     if (resolvedThreadId !== 'default' && opts.threadStore) {
       const thread = await opts.threadStore.get(resolvedThreadId);
+      userTitleRevisionAtRequest = thread?.userTitleRevision ?? 0;
 
       if (!thread || thread.deletedAt) {
         // Thread doesn't exist or soft-deleted — reject to prevent orphaned messages (#21 + Phase D)
@@ -642,7 +596,11 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     if (liveSessionId && targetCats.length !== 1)
       return reply.code(400).send({ error: 'Live requires one exact member', code: 'INVALID_LIVE_ADMISSION' });
     const resolvedIdempotencyKey = idempotencyKey ?? randomUUID();
+    const requestTitleRevision = replayedSource
+      ? replayedSource.extra?.userTitleRevisionAtRequest
+      : userTitleRevisionAtRequest;
     const sourcePayloadExtra: NonNullable<StoredMessage['extra']> = {
+      ...(requestTitleRevision !== undefined ? { userTitleRevisionAtRequest: requestTitleRevision } : {}),
       ...(routingResult.routing_warnings.length ? { routingWarnings: routingResult.routing_warnings } : {}),
       ...(!liveSessionId && !whisperVisibility && !admittedMessageBundle
         ? { routingTargetSource: explicitMentionTargetCats ? ('explicit' as const) : ('prose' as const) }
@@ -734,6 +692,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
 
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
+      if (opts.inputAdmissions?.active()) sourceMessageInput.recordAdmission = true;
       return observeMessageSend(
         request.log,
         reply.raw,
@@ -747,6 +706,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             userId,
             kind: 'conversation_input' as const,
             ownerAuthProvenance,
+            ownerOpening: ownerAuthProvenance === 'strict',
             idempotencyKey: resolvedIdempotencyKey,
             content,
             targetCats,
@@ -763,31 +723,33 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             intent: intent.intent,
           };
           const enqueueResult = await trace.measure('queueAdmission', () =>
-            admissionQueue.send(opts.messageStore, sourceMessageInput, queueInput).catch(async (error: unknown) => {
-              if (!liveSessionId) throw error;
-              // The preflight replay lookup may precede another request's atomic
-              // admission. Only the immutable committed source can prove a conflict;
-              // an unknown write/read outcome must retain its original error.
-              const committed = await opts.messageStore.getByIdempotencyKey(
-                userId,
-                resolvedThreadId,
-                resolvedIdempotencyKey,
-              );
-              if (!committed) throw error;
-              const receipt = committed.extra?.liveAdmission;
-              if (
-                !receipt ||
-                receipt.sessionId !== liveSessionId ||
-                receipt.targetId !== targetCats[0] ||
-                committed.content !== content ||
-                committed.threadId !== resolvedThreadId ||
-                committed.userId !== userId
-              ) {
-                reply.code(409).send({ error: 'Live admission identity conflict', code: 'LIVE_ADMISSION_CONFLICT' });
-                return null;
-              }
-              throw error;
-            }),
+            admissionQueue
+              .send(opts.messageStore, sourceMessageInput, queueInput, trace.measure)
+              .catch(async (error: unknown) => {
+                if (!liveSessionId) throw error;
+                // The preflight replay lookup may precede another request's atomic
+                // admission. Only the immutable committed source can prove a conflict;
+                // an unknown write/read outcome must retain its original error.
+                const committed = await opts.messageStore.getByIdempotencyKey(
+                  userId,
+                  resolvedThreadId,
+                  resolvedIdempotencyKey,
+                );
+                if (!committed) throw error;
+                const receipt = committed.extra?.liveAdmission;
+                if (
+                  !receipt ||
+                  receipt.sessionId !== liveSessionId ||
+                  receipt.targetId !== targetCats[0] ||
+                  committed.content !== content ||
+                  committed.threadId !== resolvedThreadId ||
+                  committed.userId !== userId
+                ) {
+                  reply.code(409).send({ error: 'Live admission identity conflict', code: 'LIVE_ADMISSION_CONFLICT' });
+                  return null;
+                }
+                throw error;
+              }),
           );
           if (!enqueueResult) return;
 
@@ -820,19 +782,17 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             );
           }
           const storedUserMessageId = enqueueResult.message?.id ?? null;
-          if (!enqueueResult.deduped && storedUserMessageId) {
-            // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission commits.
-            void tryDetectMagicWords(
-              content,
-              resolvedThreadId,
-              targetCats,
-              storedUserMessageId,
-              userId,
-              opts.onMagicWordDetected,
-            );
-          }
-
           const admittedEntries = enqueueResult.entries ?? (enqueueResult.entry ? [enqueueResult.entry] : []);
+          if (sourceMessageInput.recordAdmission && !enqueueResult.deduped && storedUserMessageId) {
+            const winner = admittedEntries[0];
+            opts.inputAdmissions?.committed({
+              ownerUserId: userId,
+              threadId: resolvedThreadId,
+              messageId: storedUserMessageId,
+              catId: (winner && queueEntryTargetCats(winner)[0]) || 'unknown',
+              timestamp: enqueueResult.message.timestamp,
+            });
+          }
           // Common send signals Queue progress; HTTP acknowledges durable admission only.
           const admittedInvocationQueue = admissionQueue;
           const admittedEntryStillQueued =

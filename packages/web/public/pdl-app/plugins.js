@@ -1,24 +1,85 @@
 /* Project-owned package declarations. Rendering stays in the existing PDL tables and page.plug. */
 'use strict';
 function bindPluginSpaces() {
-  let fragments = {},
-    loaded = false,
+  const fragments = {};
+  const indexes = new Map();
+  const inflightIndexes = new Set();
+  let loaded = false,
     load = 'loading',
     started = false,
-    inventoryReady;
-  // A newer refresh can complete the first inventory read used by deferred plugin links.
-  const initialRead = new Promise(function (resolve) {
-    inventoryReady = resolve;
-  });
+    deferredOpen,
+    pendingInventoryRead,
+    inventoryRefreshPromise,
+    inventoryRefreshPending,
+    inventoryRetryTimer;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
   let companion = { load: 'loading' };
   // The export view has no project data: no plugin identities to resolve.
+  const normalizePluginRows = function (value) {
+    if (Array.isArray(value)) return value;
+    return Array.isArray(value?.plugins) ? value.plugins : undefined;
+  };
   const pluginRows = function () {
-    const settings = placementData();
-    return settings && settings.plugins ? settings.plugins.plugins : [];
+    return normalizePluginRows(placementData()?.plugins) ?? [];
   };
   const mutationErrors = {};
+  const initialSetupPath = '/api/plugin-manager/initial-setup';
+  let initialSetup, watchingInitialSetup, initialSetupTimer, initialSetupRead, initialSetupRetry;
+
+  async function refreshInitialSetup() {
+    if (initialSetupRead) return initialSetupRead;
+    clearTimeout(initialSetupTimer);
+    initialSetupRead = api
+      .get(initialSetupPath)
+      .then(function (next) {
+        const refreshList = initialSetup && next.completed > initialSetup.completed;
+        initialSetup = next;
+        if (refreshList) settleHold(read());
+        render(true);
+      })
+      .catch(function () {
+        // A disconnected or older Host has no setup status to display.
+      })
+      .finally(function () {
+        initialSetupRead = undefined;
+        if (watchingInitialSetup && initialSetup && initialSetup.status !== 'complete') {
+          initialSetupTimer = setTimeout(refreshInitialSetup, 2_000);
+        }
+      });
+    return initialSetupRead;
+  }
+
+  onRender(function () {
+    if (S.route !== 'ext' && S.route !== 'extItem') {
+      watchingInitialSetup = false;
+      clearTimeout(initialSetupTimer);
+      return;
+    }
+    if (watchingInitialSetup) return;
+    watchingInitialSetup = true;
+    settleHold(refreshInitialSetup());
+  });
+
+  A.initialPluginSetupRetry = function () {
+    if (initialSetupRetry) return initialSetupRetry;
+    clearTimeout(initialSetupTimer);
+    initialSetupRetry = api
+      .post(initialSetupPath + '/retry', {}, {})
+      .then(function (next) {
+        initialSetup = next;
+        render(true);
+        settleHold(read());
+      })
+      .catch(function () {
+        // Keep the warning and retry button available if the request failed.
+      })
+      .finally(function () {
+        initialSetupRetry = undefined;
+        return refreshInitialSetup();
+      });
+    return initialSetupRetry;
+  };
   // Install / update / uninstall in flight, per plugin: the button itself shows it until the request settles.
   const ops = {};
   function pluginOp(id, op, request) {
@@ -37,6 +98,7 @@ function bindPluginSpaces() {
   }
   // The plugin list is always read (entries follow it); a pushed operation change re-reads it.
   api.on('cat-cafe:plugin-operation-changed', function () {
+    if (inventoryRetryTimer !== undefined) return;
     settleHold(read());
   });
   function opOf(plugin) {
@@ -61,6 +123,9 @@ function bindPluginSpaces() {
   // A detail that can't be read is just missing; its place says so (detailLoad) instead of loading forever.
   const detailFailed = {};
   async function readDetail(id) {
+    const plugin = pluginRows().find((item) => item.pluginId === id);
+    if (plugin?.artifact !== 'installed' || (loaded && !S.plugins[id]?.installed)) return;
+    if (queueIndex(plugin)) readIndexes();
     try {
       await chatPort.action('settingsPluginDetailRead', { id: id });
       delete detailFailed[id];
@@ -119,6 +184,8 @@ function bindPluginSpaces() {
     diff.added.forEach(function (name) {
       if (name.indexOf('pluginDetail:') === 0) settleHold(readDetail(name.slice(13)));
       if (name.indexOf('pluginTools:') === 0) settleHold(chatAction('settingsPluginToolsRead', { id: name.slice(12) }));
+      if (name.indexOf('pluginDocumentation:') === 0)
+        settleHold(chatAction('settingsPluginDocumentationRead', { id: name.slice('pluginDocumentation:'.length) }));
     });
   });
   // A plugin that isn't installed shows only its list row; only an installed plugin has a detail to read.
@@ -181,28 +248,194 @@ function bindPluginSpaces() {
     S.plugins = next;
     return true;
   }
-  async function read() {
-    if (chatPort.exportMids !== undefined) return; // the read-only export view has no plugin list
-    let changed;
-    try {
-      if (!(await chatPort.action('settingsPluginsRead', {}))) return;
-      changed = receivePlugins(placementData().plugins.plugins) || load !== '';
-      fragments = placementData().pluginFragments;
-      loaded = true;
-      load = '';
-      if (started) changed = register() || changed;
-    } catch {
-      changed = receivePlugins([]) || load !== 'error';
-      fragments = {};
-      loaded = false;
-      load = 'error';
+  function retryDelay(error, attempt) {
+    if (
+      attempt === undefined ||
+      attempt >= 3 ||
+      error?.name !== 'PdlReadError' ||
+      !['TimeoutError', 'TypeError'].includes(error.cause?.name)
+    )
+      return undefined;
+    return attempt === 0 ? 0 : 30_000;
+  }
+  function queueIndex(plugin, startupAttempt) {
+    if (plugin?.artifact !== 'installed' || plugin.consolePdl === 'none' || indexes.has(plugin.pluginId)) return false;
+    indexes.set(plugin.pluginId, {
+      digest: plugin.packageDigest,
+      intent: plugin.intent,
+      state: 'queued',
+      controller: new AbortController(),
+      startupAttempt,
+    });
+    return true;
+  }
+  function readIndexes() {
+    for (const [id, entry] of indexes) {
+      if (inflightIndexes.size >= 2) break;
+      if (entry.state !== 'queued' || inflightIndexes.has(id)) continue;
+      inflightIndexes.add(id);
+      entry.state = 'loading';
+      void api
+        .get('/api/plugin-manager/pdl/' + encodeURIComponent(id) + '/index', undefined, {
+          signal: entry.controller.signal,
+        })
+        .then(
+          function (result) {
+            if (indexes.get(id) !== entry) return;
+            if (result.fragment) fragments[id] = result.fragment;
+            entry.state = 'ready';
+          },
+          function (error) {
+            if (indexes.get(id) !== entry) return;
+            entry.state = 'error';
+            const delay = retryDelay(error, entry.startupAttempt);
+            if (delay === undefined) return;
+            entry.startupAttempt += 1;
+            if (delay === 0) {
+              entry.state = 'queued';
+              return;
+            }
+            entry.retryTimer = setTimeout(function () {
+              entry.retryTimer = undefined;
+              if (indexes.get(id) !== entry || entry.state !== 'error') return;
+              entry.state = 'queued';
+              readIndexes();
+              if (started) void chatDataRender();
+            }, delay);
+          },
+        )
+        .finally(function () {
+          inflightIndexes.delete(id);
+          if (started && indexes.get(id) === entry) {
+            if (register() && deferredOpen?.()) deferredOpen = undefined;
+            void chatDataRender();
+          }
+          readIndexes();
+        });
     }
-    inventoryReady();
-    if (started && changed) render();
+  }
+  function retryIndex(entry) {
+    if (!entry || entry.state !== 'error') return false;
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer = undefined;
+    entry.startupAttempt = undefined;
+    entry.state = 'queued';
+    return true;
+  }
+  function redrawIndexRetries() {
+    readIndexes();
+    void chatDataRender();
+  }
+  A.pluginPdlRetry = function (args) {
+    if (retryIndex(indexes.get(args.id))) redrawIndexRetries();
+  };
+  function enabledIndexes() {
+    return Array.from(indexes)
+      .filter(([id]) => S.plugins[id].on)
+      .map(([, entry]) => entry);
+  }
+  A.pluginsReadRetry = function () {
+    if (!loaded) {
+      if (load === 'error') return settleHold(read());
+      return;
+    }
+    const failed = enabledIndexes().filter((entry) => entry.state === 'error');
+    if (!failed.length) return;
+    failed.forEach(retryIndex);
+    redrawIndexRetries();
+  };
+  VM.pluginEntriesLoad = function () {
+    if (chatPort.exportMids !== undefined) return '';
+    if (load) return load;
+    const entries = enabledIndexes();
+    if (entries.some((entry) => entry.state === 'error')) return 'error';
+    return entries.some((entry) => entry.state !== 'ready') ? 'loading' : '';
+  };
+  function read() {
+    return loadInventory();
+  }
+  function loadInventory(startupAttempt) {
+    if (chatPort.exportMids !== undefined) return Promise.resolve();
+    if (pendingInventoryRead) {
+      inventoryRefreshPending = true;
+      return pendingInventoryRead;
+    }
+    if (inventoryRefreshPromise) {
+      inventoryRefreshPending = true;
+      return inventoryRefreshPromise;
+    }
+    if (loaded) {
+      inventoryRefreshPromise = readInventory().finally(function () {
+        inventoryRefreshPromise = undefined;
+        if (!inventoryRefreshPending) return;
+        inventoryRefreshPending = false;
+        settleHold(loadInventory());
+      });
+      return inventoryRefreshPromise;
+    }
+    clearTimeout(inventoryRetryTimer);
+    inventoryRetryTimer = undefined;
+    const recovering = load === 'error';
+    load = 'loading';
+    pendingInventoryRead = readInventory(startupAttempt).finally(function () {
+      pendingInventoryRead = undefined;
+      if (!inventoryRefreshPending) return;
+      inventoryRefreshPending = false;
+      if (inventoryRetryTimer === undefined) settleHold(loadInventory());
+    });
+    if (started && recovering) void chatDataRender();
+    return pendingInventoryRead;
+  }
+  async function readInventory(startupAttempt) {
+    let current;
+    try {
+      current = await chatPort.action('settingsPluginsRead', { inventoryOnly: 'true' });
+      if (current === false) return;
+    } catch (error) {
+      if (loaded) return;
+      const delay = retryDelay(error, startupAttempt);
+      if (delay === 0) return readInventory(startupAttempt + 1);
+      load = 'error';
+      if (delay !== undefined) {
+        inventoryRetryTimer = setTimeout(function () {
+          settleHold(loadInventory(startupAttempt + 1));
+        }, delay);
+      }
+      if (started) void chatDataRender();
+      return;
+    }
+    const rows = normalizePluginRows(current) ?? pluginRows();
+    let changed = receivePlugins(rows) || load !== '';
+    const installed = new Map(
+      rows.filter((plugin) => plugin.artifact === 'installed').map((plugin) => [plugin.pluginId, plugin]),
+    );
+    for (const [id, entry] of indexes) {
+      const plugin = installed.get(id);
+      if (
+        plugin &&
+        plugin.consolePdl !== 'none' &&
+        plugin.packageDigest === entry.digest &&
+        plugin.intent === entry.intent
+      )
+        continue;
+      clearTimeout(entry.retryTimer);
+      indexes.delete(id);
+      delete fragments[id];
+      entry.controller.abort();
+      changed = true;
+    }
+    for (const plugin of installed.values()) {
+      if (plugin.intent === 'enabled' && queueIndex(plugin, startupAttempt === undefined ? undefined : 0))
+        changed = true;
+    }
+    loaded = true;
+    load = '';
+    readIndexes();
+    if (started && (register() || changed)) void chatDataRender();
   }
   onStart('data', function () {
-    // Optional plugin contributions must not delay the ordinary conversation shell.
-    settleHold(read());
+    // Optional plugin contributions may arrive after the conversation shell.
+    settleHold(loadInventory(0));
   });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
   function skipLines(id) {
@@ -220,7 +453,8 @@ function bindPluginSpaces() {
   function register() {
     let changed = false;
     Object.keys(registered).forEach(function (id) {
-      if (registered[id] === JSON.stringify(fragments[id])) return;
+      if (plugOn(id) && registered[id].fragment === JSON.stringify(fragments[id])) return;
+      registered[id].releaseFrames();
       pdlUnregister(id);
       delete registered[id];
       changed = true;
@@ -229,12 +463,20 @@ function bindPluginSpaces() {
       const plugin = pluginRows().find(function (item) {
         return item.pluginId === id;
       });
-      if (registered[id] || !plugin) return;
-      registered[id] = JSON.stringify(fragments[id]);
-      pdlRegister(JSON.parse(registered[id]), id, plugin); // registration tags what it reads: keep the read fragment as read
-      frames(id);
+      if (registered[id] || !plugin || !plugOn(id)) return;
+      const fragment = JSON.stringify(fragments[id]);
+      pdlRegister(JSON.parse(fragment), id, plugin); // registration tags what it reads: keep the read fragment as read
+      registered[id] = { fragment, releaseFrames: frames(id) };
       changed = true;
     });
+    if (changed) {
+      navStale();
+      const order = new Map(pluginRows().map((plugin, i) => [plugin.pluginId, i]));
+      const rank = (id) => order.get(id) ?? -1;
+      PDL_PLUGINS.sort((a, b) => rank(a) - rank(b));
+      Object.values(PDL_REPLACES).forEach((items) => items.sort((a, b) => rank(a.pk) - rank(b.pk)));
+      Object.values(PDL_SLOT_ITEMS).forEach((items) => items.sort((a, b) => rank(a.plugin) - rank(b.plugin)));
+    }
     return changed;
   }
   onStart('pdl', function () {
@@ -243,7 +485,12 @@ function bindPluginSpaces() {
   });
   // A registered plugin is its index; the engine reads its subtree the first time one of its nodes is projected.
   ENGINE_PARTS.pluginLoad = function (id) {
-    return api.get('/api/plugin-manager/pdl/' + encodeURIComponent(id));
+    const signal = indexes.get(id)?.controller.signal;
+    if (!signal || !plugOn(id)) return Promise.resolve({});
+    return api.get('/api/plugin-manager/pdl/' + encodeURIComponent(id), undefined, { signal }).catch(function (error) {
+      if (signal.aborted) return {};
+      throw error;
+    });
   };
   function frameNodes() {
     return Object.keys(PDL_VIEWS).filter(function (key) {
@@ -251,19 +498,40 @@ function bindPluginSpaces() {
     });
   }
   function frames(id) {
+    const bindings = [];
+    function bind(registry, key, view) {
+      bindings.push({ registry, key, view, previous: registry[key] });
+      registry[key] = view;
+    }
     Object.keys(fragments[id].views || {}).forEach(function (key) {
       const frame = PDL_VIEWS[key];
-      if (frame.type !== 'frame') return;
+      if (frame?.type !== 'frame') return;
+      const view = typeof frame.src === 'string' ? 'page.plug' : key;
       // Whether it opens as a tab is decided by the entry that opens it (pdlOpenOf); this only gives the content
-      PANELS[key] = function () {
-        return pdlView('page.plug');
-      };
+      bind(PANELS, key, function () {
+        return pdlView(view);
+      });
       if (!frame.route) return;
-      PAGES[frame.route] = function () {
+      bind(PAGES, frame.route, function () {
         S.plugKey = id;
-        return pdlView('page.plug');
-      };
+        return pdlView(view);
+      });
     });
+    return function () {
+      if (!plugOn(id)) {
+        const nodes = bindings.filter(({ registry }) => registry === PANELS).map(({ key }) => key);
+        const retired = new Set(nodes.map((key) => 'node:' + key));
+        bindings.filter(({ registry }) => registry === PAGES).forEach(({ key }) => retired.add(key));
+        nodes.forEach((key) => Object.keys(REGION_TABS).forEach((region) => rtClose(region, key)));
+        navForgetFrames(retired);
+      }
+      bindings.reverse().forEach(function ({ registry, key, view, previous }) {
+        if (registry[key] !== view) return;
+        if (previous === undefined) delete registry[key];
+        else registry[key] = previous;
+      });
+      if (!plugOn(id)) navHash();
+    };
   }
   VM.plug = function () {
     if (projectionNeeded && S.route === 'companion') projectionNeeded.add('companion');
@@ -300,10 +568,28 @@ function bindPluginSpaces() {
   };
   VM.ext = function () {
     if (navArg('pluginId')) S.extSel = ownerPluginId(navArg('pluginId'));
-    if (!loaded) return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', browserGroups: [] };
+    const category = S.extCategory || 'all';
+    const setup = initialSetup && {
+      ...initialSetup,
+      running: initialSetup.status === 'running',
+      needsRetry: initialSetup.status === 'partial' || initialSetup.status === 'failed',
+    };
+    if (!loaded)
+      return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', category, browserGroups: [], setup };
     const query = S.extQuery || '';
+    const needle = query.trim().toLowerCase();
     const matches = pluginRows().filter(function (plugin) {
-      return (plugin.displayName + ' ' + plugin.pluginId).toLowerCase().indexOf(query.toLowerCase()) >= 0;
+      if (category !== 'all' && (category === 'bundled' ? !plugin.bundled : plugin.category !== category)) return false;
+      if (!needle) return true;
+      const desc = description(plugin);
+      return [
+        plugin.displayName,
+        plugin.pluginId,
+        plugin.summaryZh,
+        ...(typeof desc === 'string' ? [desc] : [desc.default, ...Object.values(desc.translations || {})]),
+        ...(plugin.keywords || []),
+        ...(plugin.capabilityTags || []).flatMap((tag) => [tag, tcOr('pluginTaxonomy.capability.' + tag, tag)]),
+      ].some((value) => value?.toLowerCase().includes(needle));
     });
     const chosen = choose(matches),
       selected = chosen && row(chosen);
@@ -315,22 +601,11 @@ function bindPluginSpaces() {
       { kind: 'installed', items: rows.filter((p) => p.installed && !p.attentionReason && !p.hasUpdate) },
       { kind: 'available', items: rows.filter((p) => p.artifact === 'absent') },
     ];
-    const companionPlugin =
-      ownerPluginId(navArg('pluginId')) === 'official.companion'
-        ? pluginRows().find((p) => p.pluginId === 'official.companion')
-        : null;
-    const companionConfig = companionPlugin && config(companionPlugin);
-    const companionForm = companionConfig && companionConfig.form;
-    if (companionForm)
-      companionForm.partners = chatRead('memberSettings').cats.map((m) => ({
-        id: m.id,
-        name: m.nickname || m.displayName,
-        on: !m.roster || m.roster.available,
-      }));
     return {
-      companion: companionForm,
       load: load,
       scope: scope,
+      category,
+      setup,
       counts: {
         all: catalog.length,
         attention: catalog.filter((p) => p.attentionReason || p.hasUpdate).length,
@@ -367,6 +642,7 @@ function bindPluginSpaces() {
                 : detailFailed[chosen.pluginId]
                   ? 'error'
                   : 'loading',
+            pdlLoad: indexes.get(chosen.pluginId)?.state ?? '',
             name: chosen.displayName,
             icon: chosen.icon,
             publisher: chosen.publisher,
@@ -377,6 +653,8 @@ function bindPluginSpaces() {
             version: chosen.installedVersion || chosen.availableVersion,
             pkg: chosen.source.packageName || '',
             desc: description(chosen),
+            retainedRollback: placementData().pluginDetails[chosen.pluginId]?.retainedRollback,
+            rollingBack: opOf(chosen) === 'rollback',
             canRestart: !!chosen.actions.repair,
             need: selected.need,
             blocked: S.extBlocked === chosen.pluginId && chosen.config !== 'ready',
@@ -476,6 +754,7 @@ function bindPluginSpaces() {
     const owner = placementData(),
       detail = owner.pluginDetails[plugin.pluginId];
     if (!detail) return null;
+    if (projectionNeeded) projectionNeeded.add('pluginDocumentation:' + plugin.pluginId);
     const active = plugin.intent === 'enabled' && (plugin.live === 'running' || plugin.live === 'degraded');
     const items = detail.contributions || detail.capabilities,
       kinds = {
@@ -566,7 +845,29 @@ function bindPluginSpaces() {
                             : plugin.live === 'stopped'
                               ? 'stopped'
                               : '';
+    const platformUnsupported = plugin.platformSupported === false;
+    const names = (plugin.platforms || []).map((platform) => tcOf('pluginTaxonomy.platform', platform));
+    const platformLabel =
+      names.length === 3
+        ? tc('pluginTaxonomy.allPlatforms')
+        : names.length === 1
+          ? tc('pluginTaxonomy.onlyPlatform', names[0])
+          : names.join(' · ');
+    const taxonomyBadges = [
+      plugin.category && tcOf('pluginTaxonomy.category', plugin.category),
+      plugin.setupLevel && tcOf('pluginTaxonomy.setup', plugin.setupLevel),
+      ...(plugin.capabilityTags || []).map((tag) => tcOr('pluginTaxonomy.capability.' + tag, tag)),
+      platformUnsupported
+        ? platformLabel
+          ? tc('pluginTaxonomy.unsupportedWithPlatforms', platformLabel)
+          : tc('pluginTaxonomy.unsupported')
+        : platformLabel,
+    ].filter(Boolean);
     return {
+      taxonomyBadges: taxonomyBadges.length ? taxonomyBadges : null,
+      marketSummary: S.lang !== 'en' ? plugin.summaryZh : '',
+      platformUnsupported,
+      platformBlocked: !installed && platformUnsupported,
       canRestart: !!plugin.actions.repair,
       canUninstall: !!plugin.actions.uninstall,
       attentionReason: attention,
@@ -585,7 +886,7 @@ function bindPluginSpaces() {
       plugin: true,
       installed: installed,
       on: plugin.intent === 'enabled',
-      canInstall: !installed && plugin.actions.install,
+      canInstall: !installed && !platformUnsupported && plugin.actions.install,
       installing: opOf(plugin) === 'install',
       updating: opOf(plugin) === 'update',
       selected: ownerPluginId(S.route === 'extItem' ? S.param : S.extSel) === plugin.pluginId,
@@ -661,13 +962,17 @@ function bindPluginSpaces() {
           {},
           { expectedVersion: plugin.availableVersion, expectedRevision: plugin.lifecycleRevision },
         )
-        .then(read),
+        .then(async function () {
+          await read();
+          await readDetail(d.k);
+        }),
     );
   };
   A.install = function (d) {
     const plugin = pluginRows().find(function (p) {
       return p.pluginId === d.k;
     });
+    if (!plugin || plugin.platformSupported === false) return;
     if (plugin.artifact === 'installed') return A.capUpdate(d);
     const input =
       plugin.source.kind === 'git'
@@ -682,6 +987,43 @@ function bindPluginSpaces() {
       'install',
       chatPort.action('settingsPluginInstall', { value: JSON.stringify(input) }).then(function () {
         receivePlugins(chatDataSnapshot.project.settings.plugins.plugins);
+      }),
+    );
+  };
+  A.pluginRetainedRollback = function (d) {
+    if (ops[d.k] === 'rollback') return;
+    const plugin = placementData().pluginDetails[d.k];
+    if (!plugin?.retainedRollback || plugin.source.kind !== 'catalog') return;
+    const path = '/api/plugin-manager/plugins/install';
+    const request = {
+      source: { kind: 'catalog', catalogId: plugin.source.catalogId },
+      expectedVersion: plugin.retainedRollback.version,
+      expectedDigest: plugin.retainedRollback.packageDigest,
+    };
+    pluginOp(
+      d.k,
+      'rollback',
+      api.post(path, {}, { ...request, rollback: {} }).catch(function (error) {
+        if (error.status !== 409 || error.code !== 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED' || !error.replacement)
+          throw error;
+        if (S.dialog) return;
+        const offer = error.replacement;
+        dialog({
+          kind: 'pluginRetainedRollback',
+          args: offer,
+          on: function () {
+            pluginOp(
+              d.k,
+              'rollback',
+              api
+                .post(path, {}, { ...request, rollback: { confirmation: offer.confirmation } })
+                .then(read)
+                .then(function () {
+                  return readDetail(d.k);
+                }),
+            );
+          },
+        });
       }),
     );
   };
@@ -713,12 +1055,6 @@ function bindPluginSpaces() {
       },
     );
     await read();
-    if (!plugOn(data.k)) {
-      pluginPopsClose(data.k);
-      frameNodes().forEach(function (key) {
-        if (PDL_VIEWS[key].plugin === data.k) nodeClose(key);
-      });
-    }
     pdlThemeSync();
     render(true);
   };
@@ -960,18 +1296,12 @@ function bindPluginSpaces() {
             { expectedRevision: plugin.lifecycleRevision },
           )
           .then(read)
-          .then(function () {
-            pluginPopsClose(plugin.pluginId);
-            frameNodes().forEach(function (key) {
-              if (PDL_VIEWS[key].plugin === plugin.pluginId) nodeClose(key);
-            });
-            pdlThemeSync();
-          }),
+          .then(pdlThemeSync),
       );
     },
   };
-  return function () {
-    return initialRead;
+  return function (open) {
+    if (!open()) deferredOpen = open;
   };
 }
 /*
@@ -1013,6 +1343,7 @@ function bindPluginRequests() {
   S.plug = {};
   const held = {},
     pending = {};
+  const refreshTimers = new Map();
   let projected = new Set();
   function request(pk, name) {
     const r = (PDL_PLUGIN_REQ[pk] || {})[name];
@@ -1087,16 +1418,45 @@ function bindPluginRequests() {
   function read(key) {
     const s = held[key],
       cur = projectData(key);
+    clearTimeout(refreshTimers.get(key));
+    if (!plugOn(s.plugin) || !PDL_PLUGIN_REQ[s.plugin]?.[s.request]) return Promise.resolve();
     // a source that already has a value keeps drawing it while it is read again; only a first read is loading
     if (!cur || cur.value === undefined) pushProjectData({ [key]: Object.assign({}, cur, { load: 'loading' }) });
-    return call(s.plugin, s.request, s.input).then(
-      function (v) {
-        const before = projectData(key) || {};
-        pushProjectData({ [key]: { load: '', value: merge(before.value, v) } });
-      },
-      function () {
-        pushProjectData({ [key]: { load: 'error' } });
-      },
+    return call(s.plugin, s.request, s.input)
+      .then(
+        function (v) {
+          const before = projectData(key) || {};
+          pushProjectData({ [key]: { load: '', value: merge(before.value, v) } });
+        },
+        function () {
+          pushProjectData({ [key]: { load: 'error' } });
+        },
+      )
+      .finally(function () {
+        scheduleRefresh(key);
+      });
+  }
+  // Only visible, projected GET sources can request periodic refresh.
+  function scheduleRefresh(key) {
+    clearTimeout(refreshTimers.get(key));
+    refreshTimers.delete(key);
+    if (!projected.has(key)) return;
+    const s = held[key],
+      r = PDL_PLUGIN_REQ[s.plugin]?.[s.request];
+    if (
+      !r ||
+      (r.method && r.method !== 'GET') ||
+      !Number.isInteger(r.refreshMs) ||
+      r.refreshMs < 5000 ||
+      r.refreshMs > 60000
+    )
+      return;
+    refreshTimers.set(
+      key,
+      setTimeout(function () {
+        if (document.hidden) scheduleRefresh(key);
+        else void read(key);
+      }, r.refreshMs),
     );
   }
   function reread(pk) {
@@ -1111,6 +1471,8 @@ function bindPluginRequests() {
   api.on('sources:needed', function (diff) {
     diff.removed.forEach(function (k) {
       projected.delete(k);
+      clearTimeout(refreshTimers.get(k));
+      refreshTimers.delete(k);
     });
     diff.added.forEach(function (k) {
       if (k.indexOf('plugin:') !== 0 || !held[k]) return;
@@ -1120,7 +1482,7 @@ function bindPluginRequests() {
   });
   // The last value read for each source (plugin / source name).
   const last = {};
-  VM.plugin = function (pk, sources, input) {
+  VM.plugin = function (pk, sources, input, exact) {
     const out = { state: S.plug[pk] || {}, load: '', pending: !!pending[pk] };
     Object.keys(sources).forEach(function (k) {
       const name = sources[k];
@@ -1144,8 +1506,8 @@ function bindPluginRequests() {
       if (s && s.value !== undefined) last[src] = s.value;
       // A source whose parameters changed (a new key) is read again: it keeps drawing its last value until the new
       // read returns, so the view is not swapped for its loading state; only a source never read is loading.
-      out[k] = s && s.value !== undefined ? s.value : last[src];
-      if ((s && s.load === 'error') || ((!s || s.load) && last[src] === undefined)) out.load = s ? s.load : 'loading';
+      out[k] = s && s.value !== undefined ? s.value : exact ? undefined : last[src];
+      if ((s && s.load === 'error') || ((!s || s.load) && out[k] === undefined)) out.load = s ? s.load : 'loading';
     });
     return out;
   };
@@ -1185,7 +1547,22 @@ function bindPluginRequests() {
   A.go = function (d) {
     go(d.page);
   };
+  const open = A.open;
+  A.open = function (d, el) {
+    const entry = el?.dataset.entry && pdlEntry(el.dataset.entry),
+      view = d.as === 'float' && PDL_VIEWS[d.node];
+    if (!view?.popup || !entry?.plugin || view.plugin !== entry.plugin) return open(d, el);
+    if (!plugOn(view.plugin)) return;
+    pdlPluginNeed(view.plugin);
+    S.popOn[view.popup] = Object.fromEntries(
+      Object.entries(d).filter(function (pair) {
+        return pair[1] !== '';
+      }),
+    );
+    render(true);
+  };
   CHANGES.plugSet = INPUTS.plugSet = function (e) {
+    if (e.isComposing) return;
     return A.plugSet(Object.assign({}, actionArgs(e.target), { v: e.target.value }));
   };
   CHANGES.plugin = function (e) {
@@ -1198,10 +1575,119 @@ function bindPluginRequests() {
    */
   const CHANNEL = 'clowder-plugin-ui/v1',
     nonces = {},
-    guards = {};
+    guards = {},
+    frameThemes = new WeakMap();
+  const PLUGIN_THEME_TOKENS = [
+    '--bg-page',
+    '--bg-rail',
+    '--bg-nav',
+    '--bg-group',
+    '--bg-raised',
+    '--bg-field',
+    '--bg-hover',
+    '--bg-selected',
+    '--bg-code',
+    '--bg-scrim',
+    '--line',
+    '--line-strong',
+    '--fg-strong',
+    '--fg',
+    '--fg-muted',
+    '--fg-faint',
+    '--fg-disabled',
+    '--accent',
+    '--accent-hover',
+    '--accent-fg',
+    '--accent-soft',
+    '--fg-on-accent',
+    '--ok',
+    '--warn',
+    '--warn-soft',
+    '--danger',
+    '--danger-soft',
+    '--info',
+    '--focus',
+    '--switch-on',
+    '--shadow-raised',
+    '--shadow-float',
+    '--shadow-low',
+    '--font-text',
+    '--font-mono',
+    '--r-s',
+    '--r-m',
+    '--r-l',
+  ];
+  function frameOrigin(el) {
+    return el.hasAttribute('srcdoc') ? 'null' : new URL(el.src, location.href).origin;
+  }
+  function readPluginThemePayload() {
+    const mode = stMode();
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    const tokens = {};
+    if (style) {
+      PLUGIN_THEME_TOKENS.forEach(function (name) {
+        const value = style.getPropertyValue(name).trim();
+        if (value) tokens[name] = value;
+      });
+    }
+    return { mode: mode, tokens: tokens, signature: JSON.stringify([mode, tokens]) };
+  }
+  function sendTheme(el, nonce, origin, payload) {
+    if (!el.contentWindow) return;
+    const resolved = payload || readPluginThemePayload();
+    if (frameThemes.get(el) === resolved.signature) return;
+    el.contentWindow.postMessage(
+      {
+        channel: CHANNEL,
+        nonce: nonce,
+        type: 'theme',
+        theme: resolved.mode,
+        mode: resolved.mode,
+        tokens: resolved.tokens,
+      },
+      origin === 'null' ? '*' : origin,
+    );
+    frameThemes.set(el, resolved.signature);
+  }
+  let themeSyncPending = false;
+  function syncFrameThemes() {
+    themeSyncPending = false;
+    if (typeof document === 'undefined' || !document.defaultView) return;
+    const frames = document.querySelectorAll('iframe[data-frame-on-message="pluginFrameMessage"]');
+    if (!frames.length) return;
+    const payload = readPluginThemePayload();
+    frames.forEach(function (el) {
+      const node = el.dataset.frameKey;
+      if (el.isConnected && frameThemes.has(el) && plugOn(PDL_VIEWS[node]?.plugin)) {
+        sendTheme(el, nonces[node], frameOrigin(el), payload);
+      }
+    });
+  }
+  function scheduleFrameThemeSync() {
+    if (typeof document === 'undefined' || !document.defaultView) return;
+    if (!document.querySelector('iframe[data-frame-on-message="pluginFrameMessage"]')) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      syncFrameThemes();
+      return;
+    }
+    if (themeSyncPending) return;
+    themeSyncPending = true;
+    requestAnimationFrame(syncFrameThemes);
+  }
+  onRender(syncFrameThemes);
+  if (typeof PDL_THEME_SYNC !== 'undefined') PDL_THEME_SYNC.push(syncFrameThemes);
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(scheduleFrameThemeSync).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-skin', 'style', 'class'],
+    });
+  }
+  if (typeof matchMedia === 'function')
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncFrameThemes);
   VM.pluginFrame = function (pk, decl, input, node) {
-    const data = VM.plugin(pk, { frame: decl.request }, input),
-      raw = data.frame,
+    const field = 'frame/' + node,
+      data = VM.plugin(pk, { [field]: decl.request }, input, true),
+      raw = data[field],
       v = typeof raw === 'string' ? { html: raw } : raw;
     if (!v) return { load: data.load };
     nonces[node] = nonces[node] || PLATFORM.uuid();
@@ -1217,9 +1703,14 @@ function bindPluginRequests() {
       : { name: nonces[node], src: v.src };
   };
   function http(pk, req) {
-    const path = '/api/plugins/' + encodeURIComponent(pk) + '/' + String(req.path || '').replace(/^\//, ''),
+    const prefix = '/api/plugins/' + encodeURIComponent(pk) + '/',
+      url = new URL(prefix + String(req.path || '').replace(/^\//, ''), location.origin),
+      path = url.pathname + url.search,
       method = (req.method || 'GET').toUpperCase();
-    return (method === 'GET' ? api.get(path, {}) : api.post(path, { method: method }, req.body)).then(
+    if (!url.pathname.startsWith(prefix)) throw new Error('plugin frame path outside its scope');
+    // GET passes the path alone: it already carries any query, and an empty param set
+    // must not add a separator of its own.
+    return (method === 'GET' ? api.get(path) : api.post(path, { method: method }, req.body)).then(
       function (body) {
         return { status: 200, body: body };
       },
@@ -1324,12 +1815,30 @@ function bindPluginRequests() {
     if (!nodes.length) return null;
     return Promise.all(nodes.map(frameCloseWait));
   });
-  A.pluginFrameMessage = function (m, el) {
+  A.pluginFrameMessage = function (m, el, event) {
     const node = el.dataset.frameKey,
-      pk = PDL_VIEWS[node].plugin;
-    if (!m || m.channel !== CHANNEL || m.nonce !== nonces[node]) return;
+      pk = PDL_VIEWS[node]?.plugin,
+      origin = frameOrigin(el);
+    if (
+      !plugOn(pk) ||
+      !nonces[node] ||
+      !m ||
+      m.channel !== CHANNEL ||
+      m.nonce !== nonces[node] ||
+      event.origin !== origin
+    )
+      return;
+    if (m.type === 'ready') {
+      frameThemes.delete(el);
+      sendTheme(el, m.nonce, origin);
+      return;
+    }
     const reply = function (r) {
-      ENGINE_PARTS.framePost(node, Object.assign({ channel: CHANNEL, nonce: m.nonce, requestId: m.requestId }, r));
+      if (!el.isConnected || !plugOn(pk)) return;
+      event.source.postMessage(
+        Object.assign({ channel: CHANNEL, nonce: m.nonce, requestId: m.requestId }, r),
+        origin === 'null' ? '*' : origin,
+      );
     };
     const g = (guards[node] = guards[node] || {});
     if (m.type === 'close.guard') {
@@ -1355,9 +1864,50 @@ function bindPluginRequests() {
     }
     Promise.resolve()
       .then(function () {
-        if (m.type === 'http') return http(pk, m.request);
+        if (m.type === 'http' && plugOn(pk)) return http(pk, m.request);
         if (m.type === 'clipboard.text') {
           PLATFORM.clipboard(m.value);
+          return true;
+        }
+        if (m.type === 'download') {
+          if (!plugOn(pk)) return;
+          const value = m.value;
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+            Object.keys(value).some((key) => !['filename', 'text', 'mediaType'].includes(key)) ||
+            typeof value.text !== 'string'
+          ) {
+            throw new Error('Invalid download payload');
+          }
+          const { filename, text, mediaType } = value;
+          if (
+            typeof filename !== 'string' ||
+            filename.length < 1 ||
+            filename.length > 120 ||
+            /[\\/<>:"|?*\u0000-\u001f\u007f-\u009f]/u.test(filename) ||
+            filename.includes('..')
+          ) {
+            throw new Error('Invalid download filename');
+          }
+          const types = {
+            '.html': 'text/html; charset=utf-8',
+            '.txt': 'text/plain; charset=utf-8',
+            '.md': 'text/markdown; charset=utf-8',
+            '.json': 'application/json; charset=utf-8',
+            '.csv': 'text/csv; charset=utf-8',
+            '.svg': 'image/svg+xml; charset=utf-8',
+          };
+          const expected = types[/\.[a-z]+$/i.exec(filename)?.[0].toLowerCase()];
+          if (!expected || (mediaType !== undefined && mediaType !== expected)) {
+            throw new Error('Unsupported download file type');
+          }
+          const limit = 8 * 1024 * 1024;
+          if (text.length > limit || new TextEncoder().encode(text).byteLength > limit) {
+            throw new Error('Download exceeds 8 MiB');
+          }
+          PLATFORM.download(filename, text, expected);
           return true;
         }
         if (m.type === 'clipboard.image')

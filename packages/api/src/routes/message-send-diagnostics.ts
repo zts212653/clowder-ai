@@ -1,8 +1,11 @@
 import type { ServerResponse } from 'node:http';
 import type { FastifyBaseLogger } from 'fastify';
+import type { QueueSendStage } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
 
+// QueueSendStage and participants are included in the queueAdmission wall time.
 export type MessageSendStage =
   | 'queueAdmission'
+  | QueueSendStage
   | 'participants'
   | 'projectImport'
   | 'queueUpdate'

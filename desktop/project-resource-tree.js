@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { performance } = require('node:perf_hooks');
 
 const MARKER = '.clowder-bundled-resource.json';
 
@@ -20,11 +21,12 @@ function inside(root, file) {
 
 /** Fully read every file. Only bundled, in-installation symlinks may be expanded. */
 function visitDirectory(file, relative, ancestors, context) {
-  const canonical = fs.realpathSync(file);
+  const { io } = context;
+  const canonical = io.realpathSync(file);
   if (ancestors.has(canonical)) throw new Error(`Cyclic bundled resource: ${file}`);
   context.entries.push([relative, 'directory']);
   const next = new Set([...ancestors, canonical]);
-  for (const name of fs.readdirSync(file).sort()) {
+  for (const name of io.readdirSync(file).sort()) {
     if (!relative && name === MARKER) {
       if (context.ignoreMarker) continue;
       throw new Error(`Reserved bundled resource marker: ${file}`);
@@ -34,9 +36,10 @@ function visitDirectory(file, relative, ancestors, context) {
 }
 
 function visitTree(file, relative, ancestors, context) {
-  const stat = fs.lstatSync(file);
+  const { io, timings } = context;
+  const stat = io.lstatSync(file);
   if (stat.isSymbolicLink()) {
-    const target = fs.realpathSync(file);
+    const target = io.realpathSync(file);
     if (!context.boundary || !inside(context.boundary, target))
       throw new Error(`Unsafe bundled resource link: ${file}`);
     return visitTree(target, relative, ancestors, context);
@@ -47,14 +50,41 @@ function visitTree(file, relative, ancestors, context) {
     context.entries.push([relative, 'owner-file']);
     return;
   }
-  const data = fs.readFileSync(file);
-  context.entries.push([relative, crypto.createHash('sha256').update(data).digest('hex')]);
+  const data = io.readFileSync(file);
+  const hashStarted = timings && performance.now();
+  const digest = crypto.createHash('sha256').update(data).digest('hex');
+  if (timings) {
+    timings.sha256Ms += performance.now() - hashStarted;
+    timings.filesRead++;
+    timings.bytesRead += data.length;
+  }
+  context.entries.push([relative, digest]);
   context.onFile?.(relative, data);
 }
 
 function readTree(root, options = {}) {
   const entries = [];
-  visitTree(root, '', new Set(), { ...options, entries });
+  const { timings } = options;
+  const measure = (operation, key) => (file) => {
+    const started = performance.now();
+    const value = operation(file);
+    timings[key] += performance.now() - started;
+    return value;
+  };
+  const io = timings
+    ? {
+        lstatSync: measure(fs.lstatSync, 'lookupMs'),
+        realpathSync: measure(fs.realpathSync, 'lookupMs'),
+        readdirSync: measure(fs.readdirSync, 'lookupMs'),
+        readFileSync: measure(fs.readFileSync, 'readMs'),
+      }
+    : fs;
+  visitTree(root, '', new Set(), { ...options, entries, io });
+  if (timings) {
+    for (const key of ['lookupMs', 'readMs', 'sha256Ms']) {
+      timings[key] = Math.round(timings[key] * 1000) / 1000;
+    }
+  }
   return entries;
 }
 
@@ -83,10 +113,10 @@ function assertUnchanged(root, mirror) {
   return marker;
 }
 
-function inspectManaged(root, mirror) {
+function inspectManaged(root, mirror, timings) {
   const marker = readMarker(root, mirror);
   const ownedPaths = new Set(marker.entries.map(([relative]) => relative));
-  const actual = readTree(root, { ignoreMarker: true, ownedPaths });
+  const actual = readTree(root, { ignoreMarker: true, ownedPaths, timings });
   const values = new Map(actual);
   if (!marker.entries.every(([relative, value]) => values.get(relative) === value)) {
     throw new Error(`Preserving modified bundled resource directory: ${root}`);

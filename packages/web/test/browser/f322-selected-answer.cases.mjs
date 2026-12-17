@@ -3,22 +3,22 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import '../../../api/test/helpers/setup-cat-registry.js';
-import { selectedAnswerBrowserFixture } from '../../../api/test/helpers/message-selected-browser-fixture.js';
 
 /** Extend the admitted message-reading unit; reuse its browser and production bundle. */
 export function registerSelectedAnswerCases({ assets, web, root, origin }) {
   const evidence = path.join(root, '.cat-cafe/tmp/selected-answer-browser');
   let data;
   before(async () => {
-    data = await selectedAnswerBrowserFixture();
+    // Captured synthetic response records cover historical and selected cards
+    // without loading the retired Host index into this browser fixture.
+    data = JSON.parse(await fs.readFile(new URL('./fixtures/f322-selected-answer-wire.json', import.meta.url), 'utf8'));
     await fs.mkdir(evidence, { recursive: true });
-    await fs.writeFile(path.join(evidence, 'actual-host-fixture.json'), JSON.stringify(data, null, 2));
+    await fs.writeFile(path.join(evidence, 'selected-answer-wire.json'), JSON.stringify(data, null, 2));
   });
   async function open(kind = 'verified', mobile = false, dark = mobile) {
     const { browser, script, css, productionCss } = assets();
     const page = await browser.newPage({ viewport: { width: mobile ? 390 : 1440, height: mobile ? 844 : 900 } });
     const state = { withdrawn: false, requests: [], errors: [] };
-    await page.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
     page.on('pageerror', (error) => state.errors.push(error.message));
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());

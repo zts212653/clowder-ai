@@ -10,7 +10,7 @@ import {
 
 const CAPABILITIES: WorkspaceSurfaceDescriptor['capabilities'] = {
   split: true,
-  sidecar: true,
+
   pin: true,
   closePolicy: 'detach-host',
   restorePolicy: 'descriptor',
@@ -114,7 +114,6 @@ describe('Workbench real-surface lifecycle', () => {
       pinnedSurfaceIds: [],
       activeSurfaceId: invalid.id,
       split: null,
-      sidecar: null,
       recentlyClosed: [],
       activity: [],
     });

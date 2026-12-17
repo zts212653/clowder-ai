@@ -19,22 +19,26 @@ function unixConnections() {
   });
   if (result.error || result.signal || result.status !== 0 || result.stderr?.trim())
     fail('Unix connection observations unknown');
-  const lines = result.stdout.trim().split('\n');
-  if (
-    lines.shift() !== 'Active LOCAL (UNIX) domain sockets' ||
-    !/^Address\s+Type\s+Recv-Q\s+Send-Q\s+Inode\s+Conn\s+Refs\s+Nextref\s+rxbytes\s+txbytes\s+rhiwat\s+shiwat\s+process:pid\s/.test(
+  return parseUnixConnections(result.stdout);
+}
+
+export function parseUnixConnections(output) {
+  const lines = output.trim().split('\n');
+  const title = lines.shift();
+  const header =
+    /^Address\s+Type\s+Recv-Q\s+Send-Q\s+Inode\s+Conn\s+Refs\s+Nextref\s+rxbytes\s+txbytes\s+rhiwat\s+shiwat\s+(process:pid|pid\s+epid)\s+state\s+options\s/.exec(
       lines.shift() ?? '',
-    )
-  )
-    fail('Unix connection format unknown');
+    );
+  if (title !== 'Active LOCAL (UNIX) domain sockets' || !header) fail('Unix connection format unknown');
+  const legacy = header[1] !== 'process:pid';
+  const ownerPattern = legacy ? /^(\d+)\s+\d+\s+[0-9a-f]+\s+[0-9a-f]+\s/i : /^.*?:(\d+)\s+[0-9a-f]+\s+[0-9a-f]+\s/i;
   const rows = new Map();
   for (const line of lines) {
+    // Older netstat prints optional kernel record kinds separately from complete socket rows.
+    if (legacy && /^unexpected kind \d+ which 0x[0-9a-f]+$/i.test(line)) continue;
     const fields = line.trim().split(/\s+/);
     // These first twelve columns are numeric except for the socket type. Names may contain spaces.
-    const owner = fields
-      .slice(12)
-      .join(' ')
-      .match(/^.*?:(\d+)\s+[0-9a-f]+\s+[0-9a-f]+\s/i);
+    const owner = fields.slice(12).join(' ').match(ownerPattern);
     const address = pcb(fields[0]);
     const peer = pcb(fields[5]);
     if (!address || address === '0' || !peer || !owner || rows.has(address)) fail('Unix connection identity unknown');

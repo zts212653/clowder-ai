@@ -10,7 +10,37 @@ import { MemoryHostBrokerStore } from '../src/domains/plugin/host-broker/stores.
 import { staticEditorFixture, staticEditorManifest } from './plugin-static-editor.fixture.js';
 
 async function integrityFixture(t: TestContext, { sealed = true, rejectStartup = false, slowStartup = false } = {}) {
-  const f = await staticEditorFixture(staticEditorManifest());
+  const manifest = staticEditorManifest();
+  const editor = manifest.contributions?.find((contribution) => contribution.type === 'content-editor-provider');
+  assert.ok(editor);
+  const f = await staticEditorFixture(
+    slowStartup
+      ? {
+          ...manifest,
+          contributions: [
+            editor,
+            {
+              type: 'content-preview-provider',
+              id: 'office-preview',
+              formats: [{ extension: 'pdf', mediaType: 'application/pdf' }],
+              surface: editor.surface,
+              bridgeVersion: '1.0.0',
+            },
+          ],
+          features: [
+            ...manifest.features,
+            {
+              id: 'preview',
+              name: 'Preview',
+              resources: [],
+              contributions: [{ type: 'content-preview-provider', id: 'office-preview' }],
+            },
+          ],
+        }
+      : manifest,
+  );
+  let previewSettledDuringStartup = false;
+  let openingPreview: ReturnType<ContentEditorPluginRuntime['resolvePreview']> | undefined;
   const id = (await f.install()).pluginInstanceId;
   await f.store.transaction(async (tx) => {
     const instance = await tx.instances.get(id);
@@ -49,12 +79,18 @@ async function integrityFixture(t: TestContext, { sealed = true, rejectStartup =
           verifyIntegrity: async () => {
             fullReads++;
             if (slowStartup && fullReads === 1) {
+              let previewSettled = false;
+              openingPreview = runtime.resolvePreview(id, 'office-preview');
+              void openingPreview.then(() => {
+                previewSettled = true;
+              });
               for (const elapsed of [10_000, 10_000, 10_000, 5_000]) {
                 now += elapsed;
                 t.mock.timers.tick(elapsed);
                 await turn();
               }
               assert.equal(await runtime.resolve(id, 'docx'), undefined, 'startup must keep the surface unavailable');
+              previewSettledDuringStartup = previewSettled;
             }
             now += fullDelay;
             if (rejectStartup) throw new Error('startup byte verification failed');
@@ -86,6 +122,8 @@ async function integrityFixture(t: TestContext, { sealed = true, rejectStartup =
     runtime,
     reports,
     store,
+    previewSettledDuringStartup,
+    openingPreview: () => openingPreview,
     root: () => root,
     reads: () => ({ full: fullReads, seal: sealReads }),
     setFullDelay: (milliseconds: number) => {
@@ -109,10 +147,12 @@ test('ready editor authority uses a fresh static seal while startup still verifi
   assert.ok(f.reads().seal >= 2, 'each warm authority use must revalidate the sealed generation');
 });
 
-test('a slow byte-verified editor startup retains its runtime lease without exposing the surface', async (t) => {
+test('a slow startup retains its runtime lease and the first preview waits for verification', async (t) => {
   const f = await integrityFixture(t, { slowStartup: true });
   assert.ok(f.reads().full >= 3, 'slow startup still verifies complete bytes');
   assert.ok(await f.runtime.resolve(f.id, 'docx'));
+  assert.equal(f.previewSettledDuringStartup, false, 'the first preview must wait for the existing startup');
+  assert.equal((await f.openingPreview())?.contribution.id, 'office-preview');
   assert.equal(f.reports.length, 0);
 });
 

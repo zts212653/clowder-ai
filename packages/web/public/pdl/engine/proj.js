@@ -10,9 +10,13 @@
    引擎不认容器、页面、面板的名字：容器的角色都是容器树上的声明（pages / space / tabs / cover）。 */
 'use strict';
 const NAV = pdlTrack({ st: {}, fwd: {}, tabs: {}, pop: [], focus: null, seq: 0, kept: {}, spLast: {}, on: {} }, 'NAV');   /* on[容器]：和它的孩子并排打开的节点（beside） */   /* 导航也是界面状态：读过它的块在它变了时重画 */   /* kept[容器]：被切走的兄弟（从外面切换掉的栈，留着）；spLast[空间]：离开这个空间时它的页面（回来时回到这里） */
-const NAV_CAP = 5;
+const NAV_HIDDEN_CAP = 2;
+const NAV_CAP = NAV_HIDDEN_CAP + 1;
 let DATA_VER = 0;
-const LAYER_DOM = {};    /* 层 id → 它在 DOM 里的元素（缓存，不进状态） */
+let LAYER_DOM = {};    /* 层 id → 它在 DOM 里的元素（缓存，不进状态） */
+const LAYER_SCROLL = new Map();   /* 已卸载层只保留滚动坐标，返回时重建 DOM */
+const CLOSED_TAB_SCROLL = new Map();
+const CLOSED_TAB_SCROLL_CAP = 16;
 let NAV_CTX = null;      /* 正在画的那一层（S.route / S.param 在画它时读它的帧和参数） */
 
 /* ───────── 容器树（PDL 的声明） ───────── */
@@ -41,7 +45,17 @@ function navBase(c) {
   const n = ctNode(c); if (n && n.tabs) return navLayer(rtHome(c));
   return navLayer('@');
 }
-function navStack(c) { if (!NAV.st[c] || !NAV.st[c].length) NAV.st[c] = [navBase(c)]; return NAV.st[c]; }
+function navStack(c) {
+  if (!NAV.st[c] || !NAV.st[c].length) {
+    const base = navBase(c), scroll = CLOSED_TAB_SCROLL.get(c);
+    NAV.st[c] = [base];
+    if (scroll) {
+      LAYER_SCROLL.set(base.id, scroll);
+      CLOSED_TAB_SCROLL.delete(c);
+    }
+  }
+  return NAV.st[c];
+}
 function navTop(c) { const s = navStack(c); return s[s.length - 1]; }
 function navDepth(c) { return navStack(c).length; }
 /* 标签式容器里一项的栈键：容器 + '/' + 项 */
@@ -109,7 +123,29 @@ function navIdsFrom(c, i) { return navStack(c).slice(i).map(function (l) { retur
 function navCoverFrom(a) { return navStack(a)[0].f === '@' ? 1 : 0; }
 function navCoveringIds(c) { const out = []; ctAnc(ctParent(c) || '').forEach(function (a) { if (ctCoverable(a)) out.push.apply(out, navIdsFrom(a, navCoverFrom(a))); }); return out; }
 function navUncover(c) { ctAnc(ctParent(c) || '').forEach(function (a) { if (!ctCoverable(a) || navDepth(a) <= navCoverFrom(a)) return; navDrop(navStack(a).slice(navCoverFrom(a))); NAV.st[a] = [navCoverFrom(a) ? navStack(a)[0] : navLayer('@')]; }); }
-function navDrop(ls) { ls.forEach(function (l) { (LAYER_DOM[l.id] || []).forEach(function (el) { el.remove(); }); delete LAYER_DOM[l.id]; }); }
+function navDrop(ls) {
+  ls.forEach(function (l) {
+    (LAYER_DOM[l.id] || []).forEach(function (el) { el.remove(); });
+    delete LAYER_DOM[l.id];
+    LAYER_SCROLL.delete(l.id);
+  });
+}
+function navForgetFrames(frames) {
+  const keep = function (l) { return !frames.has(l.f); };
+  const prune = function (ls) {
+    const gone = ls.filter(function (l) { return !keep(l); });
+    if (!gone.length) return ls;
+    navDrop(gone);
+    return ls.filter(keep);
+  };
+  Object.keys(NAV.st).forEach(function (c) { NAV.st[c] = prune(NAV.st[c]); });
+  Object.keys(NAV.fwd).forEach(function (c) { NAV.fwd[c] = NAV.fwd[c].filter(keep); });
+  Object.keys(NAV.kept).forEach(function (c) {
+    NAV.kept[c] = NAV.kept[c].map(function (x) { return { st: prune(x.st), fwd: x.fwd.filter(keep) }; })
+      .filter(function (x) { return x.st.length; });
+  });
+  Object.keys(NAV.on).forEach(function (c) { NAV.on[c] = NAV.on[c].filter(function (f) { return !frames.has(f); }); });
+}
 
 /* ───────── 三个动作 ─────────
    open：压进生效目标的栈（目标是触发元素的容器或它的祖先 ⇔ 盖住了触发处 ⇔ 有返回）；目标不在祖先链上 = 从外面切换这个容器（换掉它的栈，没有返回）。
@@ -161,7 +197,12 @@ function navCoverKept(c, k, f, a, then) {
    切走的栈是兄弟，不销毁（navHide）：隐藏 + inert 留在 DOM 里，数据变了记成过期，再切回来（同一个底层）时原样回来——滚动位置、展开状态、输入框里的东西都在。
    能覆盖的容器底层也被换掉（再关就回到底层），它的栈不留。before：在离开检查之后、换栈之前做的事（换空间） */
 function navSwitchC(c, f, a, then, force, before) {
-  const k = force || before ? -1 : navKeptAt(c, f);
+  if (c === ctPages()) {
+    const normalized = ENGINE_PARTS.normalizePage?.(f, a?.p) || f;
+    if (normalized !== f) { f = normalized; a = {}; }
+  }
+  const mainPage = c === ctPages() && ENGINE_PARTS.mainPage?.(f);
+  const k = force || before || mainPage ? -1 : navKeptAt(c, f);
   if (k >= 0) { navCoverKept(c, k, f, a, then); return; }
   const own = navIdsFrom(c, 0), dirty = !force && navEls(own).some(leaveDirty);
   (force ? function (ids, fn) { fn(); } : navLeave)(own.concat(navCoveringIds(c)), function () {   /* force：程序里的切换（没有触发元素，比如保存之后跳转），不问 */
@@ -169,7 +210,7 @@ function navSwitchC(c, f, a, then, force, before) {
     navUncover(c);
     const s = navStack(c), k = navKey(f, a);
     if (navKey(s[0].f, s[0].a) === k && !ctCoverable(c)) { navDrop(s.slice(1)); NAV.st[c] = [s[0]]; }   /* 切到自己的底层：上面的层出栈，底层露出来 */
-    else { navHide(c, dirty); const back = navKeptTake(c, k); NAV.st[c] = back ? back.st : [navLayer(f, a)]; NAV.fwd[c] = back ? back.fwd : []; }
+    else { const back = navKeptTake(c, k); navHide(c, dirty); NAV.st[c] = back ? back.st : [navLayer(f, a)]; NAV.fwd[c] = back ? back.fwd : []; }
     navAfter(); if (then) then();
   });
 }
@@ -178,15 +219,14 @@ function navKeeps(c) { const n = ctNode(c); return !!n && !ctCoverable(c) && !n.
 /* 兄弟栈按底层认（帧 + 参数） */
 function navKey(f, a) { return f + '|' + JSON.stringify(a || {}); }
 /* 切走一个栈：留着（栈顶记下现在的数据版本，离开时放弃过修改的整栈记成过期）；能覆盖的容器不留。
-   上限和栈一样是 NAV_CAP：所有留着的兄弟一共超过 NAV_CAP 层时，最久没看的那个整栈逐出（它们都过了离开检查，没有未保存的修改，逐出是安全的） */
+   最多留 NAV_HIDDEN_CAP 个切走的兄弟栈；投影另限制实际缓存的 DOM 层数。 */
 function navHide(c, stale) {
   const s = NAV.st[c] || []; if (!s.length) return;
   if (!navKeeps(c)) { navDrop(s); return; }
   s[s.length - 1].v = DATA_VER; if (stale) s.forEach(function (l) { l.v = -1; });
   const k = navKey(s[0].f, s[0].a), kept = NAV.kept[c] = (NAV.kept[c] || []).filter(function (x) { if (navKey(x.st[0].f, x.st[0].a) !== k) return true; navDrop(x.st); return false; });
   kept.push({ st: s, fwd: NAV.fwd[c] || [] });
-  const n = function () { return kept.reduce(function (m, x) { return m + x.st.length; }, 0); };
-  while (kept.length > 1 && n() > NAV_CAP) navDrop(kept.shift().st);
+  while (kept.length > NAV_HIDDEN_CAP) navDrop(kept.shift().st);
 }
 function navKeptTake(c, k) { const kept = NAV.kept[c] || [], i = kept.findIndex(function (x) { return navKey(x.st[0].f, x.st[0].a) === k; }); return i < 0 ? null : kept.splice(i, 1)[0]; }
 /* 容器 c 留着的兄弟的层（画的时候放在 c 里，隐藏） */
@@ -247,6 +287,8 @@ function navTabCur(r) { const s = NAV.st[r]; return s && s.length ? s[s.length -
 function navSnapshot() { return JSON.parse(JSON.stringify(Object.assign({ st: NAV.st, fwd: NAV.fwd, tabs: NAV.tabs, kept: NAV.kept, spLast: NAV.spLast, pop: NAV.pop, focus: navFocusC(), seq: NAV.seq }, ENGINE_PARTS.navState()))); }
 function navRestore(o) {
   Object.keys(LAYER_DOM).forEach(function (id) { navDrop([{ id: id }]); });
+  LAYER_SCROLL.clear();
+  CLOSED_TAB_SCROLL.clear();
   const x = JSON.parse(JSON.stringify(o));
   NAV.st = x.st || {}; NAV.fwd = x.fwd || {}; NAV.tabs = x.tabs || {}; NAV.kept = x.kept || {}; NAV.spLast = x.spLast || {}; NAV.pop = []; NAV.seq = x.seq || NAV.seq; NAV.focus = x.focus;   /* 弹窗用完即弃：恢复时不恢复弹窗 */
   ENGINE_PARTS.navRestore(x);

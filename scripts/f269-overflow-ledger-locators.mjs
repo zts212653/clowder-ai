@@ -40,11 +40,6 @@ export const KNOWN_PRODUCER_LOCATORS = Object.freeze([
     needles: ['p.id.slice(0, 8)'],
   },
   {
-    id: 'producer:web:external-review-sha',
-    path: 'packages/web/src/components/community/ExternalReviewStatus.tsx',
-    needles: ['sha?.slice(0, 7)'],
-  },
-  {
     id: 'producer:web:signal-note-tooltip',
     path: 'packages/web/src/components/signals/SignalArticleList.tsx',
     needles: ['article.note.slice(0, 80)'],

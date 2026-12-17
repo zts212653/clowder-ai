@@ -1,7 +1,7 @@
 /**
  * Resolver Registry — F237 Phase 2-B
  *
- * Maps hookId → resolver instance. All 45 active Tier 1 pipeline hooks.
+ * Maps hookId → resolver instance. Active Tier 1 pipeline hooks.
  * Resolvers are stateless singletons — safe for concurrent invocations.
  */
 
@@ -20,16 +20,11 @@ import {
   C1Resolver,
   S1Resolver,
   S2Resolver,
-  S3Resolver,
   S4Resolver,
   S5Resolver,
   S6Resolver,
-  S7Resolver,
   S8Resolver,
   S9Resolver,
-  S10Resolver,
-  S11Resolver,
-  S12Resolver,
   S13Resolver,
 } from './session-resolvers.js';
 import {
@@ -51,7 +46,6 @@ import {
   D15Resolver,
   D16Resolver,
   D17Resolver,
-  D18Resolver,
   D19Resolver,
   D21Resolver,
   N1Resolver,
@@ -75,16 +69,11 @@ const RESOLVER_MAP: ReadonlyMap<string, HookResolver> = new Map<string, HookReso
   // Session-init hooks (S1-S13, B1, C1)
   ['S1', new S1Resolver()],
   ['S2', new S2Resolver()],
-  ['S3', new S3Resolver()],
   ['S4', new S4Resolver()],
   ['S5', new S5Resolver()],
   ['S6', new S6Resolver()],
-  ['S7', new S7Resolver()],
   ['S8', new S8Resolver()],
   ['S9', new S9Resolver()],
-  ['S10', new S10Resolver()],
-  ['S11', new S11Resolver()],
-  ['S12', new S12Resolver()],
   ['S13', new S13Resolver()],
   ['B1', new B1Resolver()],
   ['C1', new C1Resolver()],
@@ -105,7 +94,6 @@ const RESOLVER_MAP: ReadonlyMap<string, HookResolver> = new Map<string, HookReso
   ['D15', new D15Resolver()],
   ['D16', new D16Resolver()],
   ['D17', new D17Resolver()],
-  ['D18', new D18Resolver()],
   ['D19', new D19Resolver()],
   ['D21', new D21Resolver()],
   ['R1', new R1Resolver()],

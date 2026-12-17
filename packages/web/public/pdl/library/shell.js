@@ -36,13 +36,56 @@ function navItem(to, ic, label, trail, block) {
   return navRow({ label: label, icon: ic, attrs: (block ? ' data-block="' + block + '"' : '') + ' data-act="open" data-page="' + to + '"', current: cur, trail: trail ? '<span class="trail num">' + trail + '</span>' : '' });
 }
 
+function pluginEntriesStatus() {
+  const load = VM.pluginEntriesLoad?.();
+  if (!load || S.route === 'ext' || S.route === 'extItem') return '';
+  return '<div class="nav-plugin-status" data-plugin-entries-status="' + load + '"><span role="status">' +
+    h(tc(load === 'error' ? 'pluginEntries.failed' : 'pluginEntries.loading')) + '</span>' +
+    (load === 'error' ? btn(tc('common.retry'), { act: 'pluginsReadRetry', sm: true }) : '') + '</div>';
+}
+function sidebarEarlierControl() {
+  const history = VM.cafeNavEarlier?.();
+  if (!history) return '';
+  const { olderThreadCount: count, loadingEarlier: loading } = history;
+  const label = loading ? h(tc('sidebarHistory.loading')) : count > 0
+    ? h(tc('sidebarHistory.showCount', '{0}')).replace('{0}', '<span class="num">' + count + '</span>')
+    : h(tc('sidebarHistory.earlier'));
+  return '<button type="button" class="nav-earlier" data-act="sidebarLoadEarlier"' + (loading ? ' disabled aria-busy="true"' : '') + '>' + icon(loading ? 'refresh' : 'down', 14) + '<span>' + label + '</span></button>';
+}
 /* o.title 标题（文字）+ o.acts 标题行右边的操作；o.foot 底部的入口（套 nav-foot） */
 function navShell(o) {
   const cls = o.hidden ? 'cafe-hidden' : o.cls;
-  const head = o.head != null ? o.head : '<span class="nav-title">' + h(o.title || '') + '</span>' + (o.acts || '');
-  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div><div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + '</div>' + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
+  const toggles = integratedPanelToggles();
+  const head = (o.head != null ? o.head : '<span class="nav-title">' + h(o.title || '') + '</span>' + (o.acts || '')) + (toggles?.navExpanded ? toggles.nav : '');
+  const cafe = o.scrollId === 'cafe-nav-scroll';
+  const status = cafe ? pluginEntriesStatus() : '';
+  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div>' + '<div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + (cafe ? sidebarEarlierControl() : '') + '</div>' + status + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
     resizeHandle({ which: 'nav', side: 'end', label: tc('frame.navResize'), tip: tc('frame.navResizeTip'), now: Math.round(RESIZERS.nav.width()), min: Math.round(RESIZERS.nav.min), max: Math.round(RESIZERS.nav.max()) }) + '</aside>';
 }
+/* 等同一侧栏真正滚动后再记录。两次绘制机会后仍没滚动就丢弃样本。 */
+let SIDEBAR_WHEEL_SAMPLE = null;
+document.addEventListener('scroll', function (e) { if (e.target.matches?.('.scroll')) e.target.classList.add('is-scrolling'); }, true);
+document.addEventListener('scrollend', function (e) { if (e.target.matches?.('.scroll')) e.target.classList.remove('is-scrolling'); }, true);
+document.addEventListener('wheel', function (e) {
+  if (!e.isTrusted || e.ctrlKey || !e.deltaY) return;
+  const target = e.target.closest?.('#cafe-nav-scroll');
+  if (!target || SIDEBAR_WHEEL_SAMPLE?.target === target) return;
+  if (SIDEBAR_WHEEL_SAMPLE) cancelAnimationFrame(SIDEBAR_WHEEL_SAMPLE.expires);
+  const sample = { target, start: e.timeStamp, expires: 0 };
+  sample.expires = requestAnimationFrame(function () {
+    sample.expires = requestAnimationFrame(function () { SIDEBAR_WHEEL_SAMPLE = null; });
+  });
+  SIDEBAR_WHEEL_SAMPLE = sample;
+}, { capture: true, passive: true });
+document.addEventListener('scroll', function (e) {
+  const sample = SIDEBAR_WHEEL_SAMPLE;
+  if (!sample || !e.isTrusted || e.target !== sample.target || !e.target.isConnected || e.timeStamp < sample.start) return;
+  SIDEBAR_WHEEL_SAMPLE = null;
+  cancelAnimationFrame(sample.expires);
+  const name = 'clowder:sidebar:wheel-to-scroll';
+  performance.clearMeasures(name);
+  performance.measure(name, { start: sample.start, end: e.timeStamp });
+}, { capture: true, passive: true });
 /* 现有侧栏外壳的 PDL 入口：标题操作、页面插槽、格子工具条、列表与底部入口。
    结构仍由 navShell / listBar / listWrap / navItem 四个原件画，主题只声明内容和绑定。 */
 PDL_COMPONENTS.navShell = function (p, sc, root) {
@@ -65,13 +108,23 @@ function popX(k) { return popExits(k, 'x') ? btn(tc('common.close'), { iconOnly:
 /* 内置容器的画法（区域引擎）：窄栏、侧栏、身体（主区 + 工作台的分栏）、主区（页面容器的栈顶）、工作台（标签式容器） */
 CT_DRAW.rail = function () { return { key: 'rail', html: rail(), col: 'var(--rail-w)' }; };
 CT_DRAW.nav = function () { const sp = space(), html = NAV_OVERRIDE[sp] ? NAV_OVERRIDE[sp]() : ''; return html ? { key: 'nav', html: html, col: 'var(--nav-w, var(--nav-w0))', drawer: true } : null; };
+function integratedPanelToggles() {
+  const toggles = pdlLayout().panelToggles === 'integrated' && ENGINE_PARTS.panelToggles?.();
+  return toggles?.shown ? toggles : null;
+}
+function collapsedPanelControls() {
+  const t = integratedPanelToggles();
+  if (!t) return '';
+  const controls = (t.navExpanded ? '' : t.nav) + (t.workbenchExpanded ? '' : t.workbench);
+  return controls ? '<div class="panel-toggle-head">' + controls + '</div>' : '';
+}
 CT_DRAW.main = function () {
   const c = ctPages(), s = navStack(c), top = s[s.length - 1], fr = navNodeOf(top), focus = !!(fr && fr.focus);
   if (CT_DRAW.main.hidden()) return { key: 'main', html: '<div class="main-col scroll" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + projSlots(s.concat(navKeptLayers(c))).map(projTag).join('') + '</div>', col: 'minmax(0, 1fr)' };   /* 铺开的工作台盖住主区：主区的层整个按盖住的层留着，不画也不读 */
   if (focus) PROJ_FOCUS = true;   /* 声明了 focus 的插件界面框：遮罩在它下面 */
   const html = '<div class="layer' + (focus ? ' occ' : '') + '" data-layer="' + top.id + '" data-lc="' + c + '">' + navWith(c, top, function () { const bk = navBackOf(c); return backIn(bk ? bk.role : 'page', bk, function () { return layerExit(c, top) + projFrame(c, top); }); }) + '</div>' + projSlots(s.slice(0, -1).concat(navKeptLayers(c))).map(projTag).join('');   /* 被盖住的层 + 切走的兄弟（别的页面、别的空间的页面）：隐藏着留在页面容器里 */
   if (space() !== panelSpace()) return { key: 'main', html: html, col: 'minmax(0, 1fr)', bare: true };
-  return { key: 'main', html: '<div class="main-col scroll" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + html + '</div>', col: 'minmax(0, 1fr)' };
+  return { key: 'main', html: '<div class="main-col scroll" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + collapsedPanelControls() + html + '</div>', col: 'minmax(0, 1fr)' };
 };
 CT_DRAW.main.hidden = function () { return !!S.panelWide && CT_DRAW.panel.open(); };
 /* 区域的宽窄（分栏按它收起）：工作台没放大、或者里面两项并排时是窄的；主区跟着窗口（VIEWPORT.narrow） */
@@ -83,8 +136,8 @@ onStart('boot', function () { KEY_FNS.push(function (e) { const c = navFocusC();
 /* 身体：主区 + 工作台的分栏（主区自己是主窗口的面：不分栏时 .main 就是它，带主窗口的背景图）（工作台所在的空间里），被覆盖时画覆盖它的那一层；别的空间里主区直接放在里面 */
 CT_DRAW.body = function (kids, base, covered) {
   const head = '<main class="main' + (covered || space() === panelSpace() ? ' split-host' : ' scroll') + '" id="main" data-c="body"' + ctGridAttr(covered || space() === panelSpace() ? 'body' : 'main') + regionAttrs('main') + (space() !== panelSpace() && !covered ? ' data-bg-owner="' + h(ctPages()) + '"' : '') + '>';
-  if (covered) return { key: 'body', html: head + kids.map(ctKid).join('') + '</main>', col: 'minmax(0, 1fr)' };
-  if (space() !== panelSpace()) return { key: 'body', html: head + '<div class="layer" data-layer="' + base + '">' + kids.map(ctKid).join('') + '</div></main>', col: 'minmax(0, 1fr)' };
+  if (covered) return { key: 'body', html: head + collapsedPanelControls() + kids.map(ctKid).join('') + '</main>', col: 'minmax(0, 1fr)' };
+  if (space() !== panelSpace()) return { key: 'body', html: head + collapsedPanelControls() + '<div class="layer" data-layer="' + base + '">' + kids.map(ctKid).join('') + '</div></main>', col: 'minmax(0, 1fr)' };
   const L = pdlLayout(), panel = kids.find(function (x) { return x.key === 'panel'; });
   const order = (ctNode('body').kids || []).map(function (n) { return n.key; }), panelFirst = order.indexOf('panel') >= 0 && order.indexOf('panel') < order.indexOf('main');   /* 顺序来自容器树（工作台收起时也留着） */
   const extra = kids.filter(function (x) { return x.key !== 'main' && x.key !== 'panel'; }), cols = extra.length ? ' data-cols style="--split-cols:' + kids.map(function (x) { return x.key === 'panel' ? 'var(--ws-w, min(var(--span-7), 44%))' : x.col || 'auto'; }).join(' ') + '"' : '';

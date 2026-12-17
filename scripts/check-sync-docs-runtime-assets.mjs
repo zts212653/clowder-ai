@@ -149,7 +149,7 @@ export const IGNORE_PATHS = [
   // docs/BACKLOG.md is a transform-mapped source-only literal. Pipeline:
   //   - Guard scans the pre-sanitize source tree → sees 'docs/BACKLOG.md'
   //     literal in default-arg readers (git-doc-reader.ts:139 default,
-  //     backlog-doc-import.ts:344 caller, external-project-store.ts:25 default)
+  //     backlog-doc-import.ts:344 caller)
   //   - sync-to-opensource.sh _sanitize-rules.pl:204
   //     `s#docs/BACKLOG\.md#docs/ROADMAP.md#g` rewrites every public-side
   //     literal to docs/ROADMAP.md before export

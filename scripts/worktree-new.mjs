@@ -8,7 +8,8 @@
  *   pnpm worktree:new <path> --declare-only --owner opus5 --policy never        # declare an existing one
  *
  * Policies: merged (default; quarantined 7 idle days after its content reached origin/main), ttl
- * (--ttl-days N), never. The declaration lives in the worktree's own config (`git config --worktree`,
+ * (--ttl-days N), never, or disposable (owner finish after a published upstream). The declaration lives
+ * in the worktree's own config (`git config --worktree`,
  * requires extensions.worktreeConfig) or, for a standalone clone, its `--local` config — never the shared
  * repository config.
  *
@@ -103,7 +104,9 @@ export function createWorktree({
 function main(argv) {
   const path = argv[0];
   if (!path || path.startsWith('--')) {
-    throw new Error('usage: worktree-new <path> --branch <name> [--owner <catId>] [--policy merged|ttl|never]');
+    throw new Error(
+      'usage: worktree-new <path> --branch <name> [--owner <catId>] [--policy merged|ttl|never|disposable]',
+    );
   }
   const ttlRaw = flag(argv, '--ttl-days');
   const decl = {
@@ -118,6 +121,7 @@ function main(argv) {
     ttlDays: ttlRaw === undefined ? undefined : Number(ttlRaw),
   };
   if (argv.includes('--declare-only')) {
+    if (decl.policy === 'disposable') throw new Error('disposable policy must be declared when creating a checkout');
     declareLifecycle(path, decl);
   } else {
     const repo = mainRepoFrom(process.cwd());

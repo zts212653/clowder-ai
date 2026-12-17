@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { isContentFileBasename } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { gifFirstFrame } from '../domains/video-studio/content-owner/gif-image.js';
+import { gifFirstFrame } from '../domains/content-owner/gif-image.js';
 import { readImageFile } from '../utils/image-storage.js';
 import { resolveUserId } from '../utils/request-identity.js';
 

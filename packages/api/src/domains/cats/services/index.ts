@@ -8,11 +8,6 @@ export { InvocationTracker } from './agents/invocation/InvocationTracker.js';
 export type { InvocationDeps, InvocationParams } from './agents/invocation/invoke-single-cat.js';
 export { invokeSingleCat } from './agents/invocation/invoke-single-cat.js';
 export { buildMcpCallbackInstructions, needsMcpInjection } from './agents/invocation/McpPromptInjector.js';
-export { ClaudeAgentService } from './agents/providers/ClaudeAgentService.js';
-export { ClaudeSdkAgentService } from './agents/providers/ClaudeSdkAgentService.js';
-export { CodexAgentService } from './agents/providers/CodexAgentService.js';
-export { KimiAgentService } from './agents/providers/KimiAgentService.js';
-export { OpenCodeAgentService } from './agents/providers/OpenCodeAgentService.js';
 export { AgentRegistry } from './agents/registry/AgentRegistry.js';
 export type { AgentRouterOptions } from './agents/routing/AgentRouter.js';
 export { AgentRouter } from './agents/routing/AgentRouter.js';
@@ -27,7 +22,6 @@ export type { InvocationContext } from './context/SystemPromptBuilder.js';
 export {
   buildInvocationContext,
   buildStaticIdentity,
-  buildStaticIdentityPackOnly,
   buildSystemPrompt,
 } from './context/SystemPromptBuilder.js';
 export type { AuditEvent, AuditEventInput } from './orchestration/EventAuditLog.js';

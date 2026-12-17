@@ -45,13 +45,6 @@ export const ENV_DEFINITIONS_8: readonly EnvDefinition[] = [
     sensitive: false,
   },
   {
-    name: 'WORLD_DB',
-    defaultValue: '{repoRoot}/world.sqlite',
-    description: 'F093 World Engine SQLite 数据库路径',
-    category: 'evidence',
-    sensitive: false,
-  },
-  {
     name: 'TASK_OUTCOME_DB',
     defaultValue: '{repoRoot}/task-outcome-episodes.sqlite',
     description: 'F192 Phase G Task Outcome Episode SQLite 数据库路径',
@@ -216,6 +209,26 @@ export const ENV_DEFINITIONS_8: readonly EnvDefinition[] = [
     description: 'MCP Server 只读模式：跳过 post_message 等写操作工具注册（显式只读调用）',
     category: 'antigravity',
     sensitive: false,
+  },
+  {
+    name: 'CAT_CAFE_MEMBER_TOOL_SURFACE',
+    defaultValue: '(未设置 → 全量成员工具面)',
+    description:
+      '成员 MCP 网关的工具面试点开关：设为 "core" 时只广告 canonical registry 的常驻工具；' +
+      '仍需与 invocation durable policy 求交，未设置时行为不变。',
+    category: 'antigravity',
+    sensitive: false,
+    runtimeEditable: false,
+  },
+  {
+    name: 'CAT_CAFE_VISIBLE_TOOL_NAMES',
+    defaultValue: '(未设置 → 不裁剪)',
+    description:
+      'MCP Server 可见性投影（JSON 数组，只缩不放）：在 profile/durable policy 之后进一步裁剪 tools/list；' +
+      '未知工具名启动时报错。',
+    category: 'antigravity',
+    sensitive: false,
+    runtimeEditable: false,
   },
   {
     name: 'CAT_CAFE_RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS',

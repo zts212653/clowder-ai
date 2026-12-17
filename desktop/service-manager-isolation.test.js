@@ -29,6 +29,7 @@ test('isolated desktop Redis probing, spawn and API env all use the same owned p
   };
   manager._commandExists = async () => true;
   manager._startProcess = (...args) => starts.push(args);
+  manager._probeRedisListener = async () => 'owned';
   manager._waitForPortWithFallback = async (port) => {
     probes.push(port);
     return true;
@@ -43,6 +44,12 @@ test('isolated desktop Redis probing, spawn and API env all use the same owned p
     assert.equal(apiEnv.CAT_CAFE_WORKSPACE_ROOT, path.join(base, 'project'));
     assert.deepEqual(probes, [6367, 6367]);
     assert.equal(starts[0][2][1], '6367');
+    const redisArgs = starts[0][2];
+    assert.equal(
+      redisArgs[redisArgs.indexOf('--save') + 1],
+      process.platform === 'win32' ? '3600 1 300 100 60 10000' : '60 1',
+    );
+    assert.equal(redisArgs[redisArgs.indexOf('--appendonly') + 1], 'yes');
     // Observe the env received by a real, test-owned Node child; no API/Redis starts.
     const resultPath = path.join(base, 'env.json');
     spawnProcess(
@@ -161,7 +168,6 @@ test('ordinary API child preserves explicit client homes instead of guessing the
 
 for (const contamination of [
   {
-    WORLD_DB: '/sentinel/world.sqlite',
     TASK_OUTCOME_DB: '/sentinel/tasks.sqlite',
     GLOBAL_KNOWLEDGE_DB: '/sentinel/knowledge.sqlite',
     CODEX_HOME: '/sentinel/codex',
@@ -189,7 +195,7 @@ for (const contamination of [
         process.execPath,
         [
           '-e',
-          `require('node:fs').writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify(Object.fromEntries(${JSON.stringify(['WORLD_DB', 'TASK_OUTCOME_DB', 'GLOBAL_KNOWLEDGE_DB', 'MEMORY_STORE', 'OPENAI_API_KEY', 'CODEX_HOME', 'REDIS_URL', 'CAT_CAFE_RUNTIME_ROOT', 'CAT_CAFE_WORKSPACE_ROOT', 'ALLOWED_WORKSPACE_DIRS', 'PREVIEW_GATEWAY_PORT'])}.map(k=>[k,process.env[k]]))))`,
+          `require('node:fs').writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify(Object.fromEntries(${JSON.stringify(['TASK_OUTCOME_DB', 'GLOBAL_KNOWLEDGE_DB', 'MEMORY_STORE', 'OPENAI_API_KEY', 'CODEX_HOME', 'REDIS_URL', 'CAT_CAFE_RUNTIME_ROOT', 'CAT_CAFE_WORKSPACE_ROOT', 'ALLOWED_WORKSPACE_DIRS', 'PREVIEW_GATEWAY_PORT'])}.map(k=>[k,process.env[k]]))))`,
         ],
         { envOverrides: manager._buildApiEnv(base) },
       );
@@ -220,6 +226,7 @@ test('isolated API does not inherit host client bindings without a client-homes 
     'DSH_HOME',
     'KIMI_CODE_HOME',
     'PI_CODING_AGENT_DIR',
+    'CAT_CAFE_OPENCODE_DATA_HOME',
     'npm_config_cache',
   ];
   const input = {
@@ -261,7 +268,14 @@ test('explicit client homes reach the real API child while persistence and ordin
   fs.mkdirSync(realClient);
   fs.writeFileSync(
     path.join(base, 'client-homes.json'),
-    JSON.stringify({ claude: realClient, codex: realClient, dsh: realClient, kimi: realClient, pi: realClient }),
+    JSON.stringify({
+      claude: realClient,
+      codex: realClient,
+      dsh: realClient,
+      kimi: realClient,
+      pi: realClient,
+      opencode: realClient,
+    }),
   );
   const input = {
     CAT_CAFE_DESKTOP_INSTANCE_ROOT: base,
@@ -282,6 +296,8 @@ test('explicit client homes reach the real API child while persistence and ordin
         'DSH_HOME',
         'KIMI_CODE_HOME',
         'PI_CODING_AGENT_DIR',
+        'CAT_CAFE_OPENCODE_DATA_HOME',
+        'XDG_DATA_HOME',
         'REDIS_URL',
         'CAT_CAFE_DATA_DIR',
       ];
@@ -297,15 +313,19 @@ test('explicit client homes reach the real API child while persistence and ordin
       await new Promise((resolve) => manager.procs[name].once('exit', resolve));
       const env = JSON.parse(fs.readFileSync(result, 'utf8'));
       assert.equal(env.HOME, path.join(base, 'home'));
+      assert.equal(env.XDG_DATA_HOME, process.env.XDG_DATA_HOME);
       assert.equal(env.REDIS_URL, 'redis://localhost:6367');
       assert.equal(env.CAT_CAFE_DATA_DIR, path.join(base, 'data'));
       assert.equal(
         env.CODEX_HOME,
         name === 'api' ? fs.realpathSync.native(realClient) : path.join(base, 'home', '.codex'),
       );
-      if (name === 'api')
-        for (const key of keys.slice(1, 6)) assert.equal(env[key], fs.realpathSync.native(realClient));
-      else assert.equal(env.KIMI_CODE_HOME, undefined);
+      if (name === 'api') {
+        for (const key of keys.slice(1, 7)) assert.equal(env[key], fs.realpathSync.native(realClient));
+      } else {
+        assert.equal(env.KIMI_CODE_HOME, undefined);
+        assert.equal(env.CAT_CAFE_OPENCODE_DATA_HOME, undefined);
+      }
     }
   } finally {
     for (const [key, value] of Object.entries(previous)) {
@@ -396,8 +416,24 @@ test('external profile paths and client homes reach the real API child', async (
       CAT_CAFE_WORKSPACE_ROOT: path.join(business, 'project'),
       GEMINI_CLI_HOME: clientHome,
     });
-    manager._isPortOpen = async () => true;
-    await assert.rejects(manager._startRedis(business), /Persistent Redis port 6399 is already occupied/);
+    manager._isPortOpen = async (port) => port === manager.redisPort;
+    manager._probeRedisListener = async (_port, dir) => {
+      assert.equal(dir, path.join(business, 'data', 'redis'));
+      return 'same';
+    };
+    await assert.rejects(
+      manager._startRedis(business),
+      (error) => error.failedService === 'redis' && !error.conflictingPorts && /本实例数据目录/.test(error.message),
+    );
+    manager._probeRedisListener = async (_port, dir) => {
+      assert.equal(dir, path.join(business, 'data', 'redis'));
+      return 'external';
+    };
+    await assert.rejects(manager.startAll(), (error) => {
+      assert.equal(error.code, 'DESKTOP_PORT_CONFLICT');
+      assert.deepEqual(error.conflictingPorts, ['redisPort']);
+      return true;
+    });
 
     fs.writeFileSync(marker, JSON.stringify({ dataRoot: profile, ownerSid: `${sid}-1` }));
     const unattachedBusiness = manager._getUserDataDir();
@@ -406,8 +442,14 @@ test('external profile paths and client homes reach the real API child', async (
     const unattachedEnv = manager._buildApiEnv(unattachedBusiness);
     assert.equal(unattachedEnv.UPLOAD_DIR, path.join(unattachedBusiness, 'uploads'));
     assert.equal(unattachedEnv.TRANSCRIPT_DATA_DIR, path.join(unattachedBusiness, 'data', 'transcripts'));
-    manager._verifyRedisPing = async () => assert.fail('the unattached account must not adopt the occupied Redis port');
-    await assert.rejects(manager._startRedis(unattachedBusiness), /Persistent Redis port 6399 is already occupied/);
+    manager._probeRedisListener = async (_port, dir) => {
+      assert.equal(dir, path.join(unattachedBusiness, 'data', 'redis'));
+      return 'protected';
+    };
+    await assert.rejects(
+      manager.startAll(),
+      (error) => error.failedService === 'redis' && !error.conflictingPorts && /无法确认其数据目录/.test(error.message),
+    );
   } finally {
     process.execPath = execPath;
     for (const [key, value] of previous) {
@@ -478,6 +520,10 @@ test(
       manager._commandExists = async () => true;
       manager._waitForPortWithFallback = async () => true;
       manager._startProcess = (...args) => starts.push(args);
+      manager._probeRedisListener = async (_port, dir) => {
+        assert.equal(dir, path.join(business, 'data', 'redis'));
+        return 'owned';
+      };
       await manager._startRedis(business);
       const [name, , args] = starts[0];
       assert.equal(name, 'redis');

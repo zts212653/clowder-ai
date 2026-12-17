@@ -1,7 +1,7 @@
 import type { McpServerFamily } from './tool-governance-snapshot.js';
 
 /**
- * Provider-neutral retrieval indexes for the six split MCP servers.
+ * Provider-neutral retrieval indexes for the five split MCP servers.
  * Keep the first sentence self-contained: hosts may index only that sentence.
  */
 export const SERVER_INSTRUCTIONS = {
@@ -14,6 +14,4 @@ export const SERVER_INSTRUCTIONS = {
   limb: 'Paired external capabilities, device or service limbs, embodiment, discovery, and governed invocation live on this server. Search this server when the request needs to find an available limb, inspect its tools, pair or approve access, invoke a remote capability, or manage an embodied runtime.',
   audio:
     'Audio capture, upload, recording control, transcription, and audio artifact actions live on this server. Search this server when the request asks to record, stop, transcribe, inspect, or manage audio rather than only discuss audio in text.',
-  finance:
-    'Read-only finance facts, fund lookup, market data, holdings, and performance queries live on this server. Search this server when the request asks for a financial instrument, fund, quote, portfolio fact, return, or other sourced finance data.',
 } as const satisfies Readonly<Record<McpServerFamily, string>>;

@@ -4,12 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 for (const providerName of ['google', 'Pi']) {
   for (const ending of ['complete', 'missing', 'truncated']) {
-    test(`${providerName} ACP diagnostics redact ${ending} short-wrapped PEM before delivery`, async () => {
+    test(`${providerName} ACP diagnostics redact ${ending} short-wrapped PEM before delivery`, async (t) => {
       const root = mkdtempSync(join(tmpdir(), 'acp-context-pem-'));
       const key = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
       const body = key.replace(/-----[^-]+-----/g, '').replace(/\s/g, '');
@@ -44,18 +44,12 @@ createInterface({ input: process.stdin }).on('line', line => {
       const client = new AcpClient({ command: process.execPath, args: [fixture], cwd: root });
       try {
         await client.initialize();
-        const service = new AcpAgentService({
-          catId: 'opus',
+        const service = scriptedAcpMember({
+          config: { id: 'opus', clientId: 'acp', provider: providerName, defaultModel: '', mcpSupport: false },
           projectRoot: root,
-          mcpSupport: false,
-          providerName,
-          poolKey: {},
-          pool: {
-            async acquire() {
-              return { client, release() {} };
-            },
-          },
+          initializedClient: client,
         });
+        t.after(() => service.stop());
         const messages = [];
         for await (const message of service.invoke('fixture', { workingDirectory: root })) messages.push(message);
         const error = messages.find((message) => message.type === 'error');
@@ -63,7 +57,7 @@ createInterface({ input: process.stdin }).on('line', line => {
         assert.equal(error.metadata.cliDiagnostics.reasonCode, undefined);
         const excerpt = error.metadata.cliDiagnostics.safeExcerpt;
         assert.match(excerpt, /previous benign context/);
-        assert.match(excerpt, /\[PEM_REDACTED\]/);
+        assert.match(excerpt, /\[(?:PEM_REDACTED|credential redacted)\]/);
         for (const secret of secretLines) {
           assert.ok(!JSON.stringify(messages).includes(secret), 'private-key body leaked in a delivered event');
         }

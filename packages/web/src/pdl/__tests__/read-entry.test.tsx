@@ -3,18 +3,22 @@ import { useEffect } from 'react';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useApprovalStatus } from '@/components/rich/use-approval-status';
+import { approvalRow, okRead, storeItem } from '@/components/shell/mailbox/__tests__/mailbox-fixtures';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { anchoredApprovalNavigation } from '@/test-support/approval-navigation';
 import { apiFetch } from '@/utils/api-client';
+import { markApiGetGeneration } from '@/utils/api-get-generation';
 import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
+import { MemoryMessageOwnerBinding } from '../memory-message-proposals';
 import { request } from '../owner-api';
 import { ProposalRecordBinding } from '../PdlAppHost';
 import {
   type ProposalBinding,
   type ProposalTarget,
+  proposalTarget,
   proposalView,
   readProposal,
   recheckProposal,
@@ -190,7 +194,7 @@ function readReceiptHarness() {
     'request',
     'threadId',
     'notifyHandledMentionRead',
-    'invalidateSidebarProjection',
+    'scheduleSidebarBackgroundInvalidation',
     'useSidebarProjectionStore',
     'apiSessionIdentity',
     transpileModule('const messageCount = history.messages.length;' + effect, {
@@ -200,7 +204,7 @@ function readReceiptHarness() {
   return (...args: unknown[]) => invoke(...args, apiSessionIdentity);
 }
 
-it('skips a full sidebar read for no-op acknowledgements and refreshes on advance', async () => {
+it('skips scheduling for no-op acknowledgements and schedules a read on advance', async () => {
   const readReceipt = readReceiptHarness();
   const notify = vi.fn(),
     invalidate = vi.fn(async () => true);
@@ -224,7 +228,7 @@ it('skips a full sidebar read for no-op acknowledgements and refreshes on advanc
   advanced = true;
   messages = fixtureData().messages;
   await act(hook.rerender);
-  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(invalidate).toHaveBeenCalledExactlyOnceWith('read_latest'));
   expect(notify).toHaveBeenCalledTimes(2);
 });
 
@@ -254,23 +258,31 @@ it('keeps the canonical read when an acknowledgement is not caught up', async ()
 });
 
 it('keeps the sidebar source through conversation changes and re-pulls it only on an explicit invalidation', async () => {
+  const canonical = '/api/threads?view=sidebar&scope=startup';
+  const directory = `${canonical}&details=deferred`;
+  let generation = 0;
   vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/threads?view=sidebar') return Response.json({ threads: [] });
+    if (path === directory || path === canonical) {
+      const response = Response.json({ threads: [], detailsDeferred: path === directory });
+      markApiGetGeneration(response, ++generation);
+      return response;
+    }
     if (path === '/api/labels') return Response.json([]);
     if (path === '/api/config/thread-attention') return Response.json({ groups: [], open: {} });
     throw new Error('Unexpected source read: ' + path);
   });
   let data = fixtureData();
   const hook = renderHook(() => useSidebarBindings(data, 1));
-  const reads = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/threads?view=sidebar');
-  await waitFor(() => expect(reads()).toHaveLength(1));
+  const reads = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === directory || path === canonical);
+  const paths = () => reads().map(([path]) => path);
+  await waitFor(() => expect(paths()).toEqual([directory, canonical]));
   data = { ...data, threadId: 'another-thread', messages: [] };
   await act(hook.rerender);
   data = { ...data, messages: fixtureData().messages };
   await act(hook.rerender);
-  expect(reads()).toHaveLength(1);
+  expect(paths()).toEqual([directory, canonical]);
   await act(invalidateSidebarProjection);
-  expect(reads()).toHaveLength(2);
+  expect(paths()).toEqual([directory, canonical, canonical]);
   expect(reads().every(([, init]) => init?.method === undefined || init.method === 'GET')).toBe(true);
 });
 
@@ -401,8 +413,75 @@ it('reconciles a durable read receipt after a newer request or a thread switch',
   await act(hook.rerender);
   await act(() => late.resolve(committed()));
   expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ handledMention: true }));
-  expect(invalidate).toHaveBeenCalledOnce();
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith('read_latest');
   observeApiSessionOwner('another owner');
   await act(() => wrongOwner.resolve(committed()));
   expect(invalidate).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['F221', 'initial'],
+  ['F231', 'initial'],
+  ['F221', 'superseded'],
+  ['F231', 'superseded'],
+] as const)('enables the actual %s original-card binding after a %s read', async (feature, mode) => {
+  const block = {
+    kind: 'card' as const,
+    v: 1 as const,
+    id: `${feature === 'F221' ? 'taste-proposal' : 'profile-update'}-flat`,
+    title: 'Original proposal',
+    meta: { approval: { producerId: feature, canonicalProposalId: 'flat' } },
+  };
+  const item = storeItem({
+    proposalId: 'flat',
+    sourceFeatureId: feature,
+    ownerUserId: 'owner',
+    expiresAt: Date.now() - 1,
+    detail: { decisionDigest: 'original-digest' },
+    navigation: {
+      state: 'anchored',
+      originRef: { kind: 'message', threadId: 'thread', messageId: 'origin' },
+      approvalCardRef: { threadId: 'thread', messageId: 'message' },
+    },
+  });
+  const row = {
+    ...approvalRow(item),
+    originalApprovalCard: { cardRef: { threadId: 'thread', messageId: 'message', blockId: block.id }, block },
+  };
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (path === '/api/session') return Response.json({ userId: 'owner' });
+    if (String(path).includes('/approval-hub/pending')) return Response.json({ items: [item], count: 1 });
+    if (String(path).includes('/concierge/work/decisions')) {
+      const state = okRead([row], { identity: { ownerUserId: 'owner' } });
+      return Response.json(state.kind === 'ok' ? state.read : null);
+    }
+    if (mode === 'superseded') throw new DOMException('Stale approval read', 'AbortError');
+    return Response.json({ proposalId: 'flat', status: 'pending' });
+  });
+  let binding: { current: boolean } | undefined;
+  const changed = (value: { current: boolean }) => {
+    binding = value;
+  };
+  renderHook(
+    () => null,
+    () =>
+      feature === 'F221' ? (
+        <MemoryMessageOwnerBinding
+          target={{ feature, id: 'flat', threadId: 'thread', mid: 'message', block }}
+          generation={1}
+          changed={changed}
+        />
+      ) : (
+        <ProposalRecordBinding target={proposalTarget(block, 'thread', 'message')!} generation={1} changed={changed} />
+      ),
+  );
+  if (mode === 'superseded') {
+    const key = { owner: 'owner', producer: feature, proposalId: 'flat' };
+    await waitFor(() => expect(approvalResultRead.snapshot(key, 'message-native').failed).toBe(true));
+    await act(() => approvalResultRead.seed(key, 'native', { proposalId: 'flat', status: 'pending' }));
+  }
+  await waitFor(() => expect(binding?.current).toBe(true));
+  expect(
+    approvalResultRead.snapshot({ owner: 'owner', producer: feature, proposalId: 'flat' }, 'native').value,
+  ).toEqual({ proposalId: 'flat', status: 'pending' });
 });

@@ -54,7 +54,26 @@ export const routingPreviewRoutes: FastifyPluginAsync<RoutingPreviewRoutesOption
         reply.status(403);
         return { error: 'Only the thread owner can preview routing' };
       }
-      return opts.router.previewTargets(parsed.data.content, { threadId: parsed.data.threadId });
+      if (reply.raw.destroyed) return reply.hijack();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const disconnect = () => {
+        if (!reply.raw.writableEnded) controller.abort();
+      };
+      reply.raw.once('close', disconnect);
+      try {
+        const preview = await opts.router.previewTargets(
+          parsed.data.content,
+          { threadId: parsed.data.threadId },
+          { signal },
+        );
+        return signal.aborted ? reply.hijack() : preview;
+      } catch (error) {
+        if (signal.aborted && error === signal.reason) return reply.hijack();
+        throw error;
+      } finally {
+        reply.raw.off('close', disconnect);
+      }
     }
 
     return opts.router.previewTargets(parsed.data.content, {

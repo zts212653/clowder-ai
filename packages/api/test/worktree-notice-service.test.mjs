@@ -363,6 +363,48 @@ test('periodic service keeps an unverified checkout intact and never queues an o
   }
 });
 
+test('an explicitly disabled isolation policy preserves the checkout and its ordinary owner notice', async () => {
+  const f = fixture();
+  try {
+    const path = f.make('notice-only');
+    const head = git(path, 'rev-parse', 'HEAD').trim();
+    git(
+      path,
+      'config',
+      '--worktree',
+      'catcafe.lifecycle.origin',
+      JSON.stringify({
+        threadId: 'thread_original',
+        userId: 'owner-user',
+        sourceRef: 'pr:fixture/repo#42',
+        role: 'review',
+      }),
+    );
+    const delivered = [];
+    const service = new WorktreeNoticeService({
+      repoRoot: f.repo,
+      scriptRoot: resolve('../..'),
+      queryEnv: queryEnv(f, head),
+      ownerUserId: 'owner-user',
+      quarantineUserId: 'owner-user',
+      isOwnerAvailable: () => true,
+      isolationPolicy: async () => ({ retain: 15, automatic: false, revision: 1 }),
+      getThread: async () => ({ createdBy: 'owner-user' }),
+      deliver: async (message) => {
+        delivered.push(message);
+        return 'msg';
+      },
+      warn() {},
+    });
+    assert.equal(await service.sweep(), 1);
+    assert.equal(existsSync(path), true);
+    assert.equal(delivered[0].source.meta.worktreeNotice.kind, 'merged-unfinished');
+    assert.equal(delivered[0].targetCatId, undefined);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('a new sweep reports a removed checkout whose automatic completion receipt was interrupted', async () => {
   const f = fixture();
   try {

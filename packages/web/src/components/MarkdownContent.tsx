@@ -29,9 +29,16 @@ import {
   isCanonicalOnlyMentionAlias,
 } from '@/lib/mention-highlight';
 import { useChatStore } from '@/stores/chatStore';
+import { API_URL } from '@/utils/api-client';
 import { chatMarkdownPlugins, prepareChatMarkdown, transformChatMarkdownUrl } from './chat-markdown';
 
 export { normalizeMathDelimiters, transformChatMarkdownUrl } from './chat-markdown';
+
+// Workspace images load from the API itself: a relative src is forwarded by the web proxy and refused.
+const renderedMarkdownUrl = (url: string, key?: string) => {
+  const safe = transformChatMarkdownUrl(url);
+  return key === 'src' && safe.startsWith('/api/workspace/file/raw?') ? `${API_URL}${safe}` : safe;
+};
 
 import { ChatWorkspaceLink } from './ChatWorkspaceLink';
 import { ChatReference } from './chat-references/ChatReference';
@@ -494,7 +501,7 @@ export const MarkdownContent = memo(function MarkdownContent({
           ]}
           rehypePlugins={[rehypeKatex]}
           components={components}
-          urlTransform={transformChatMarkdownUrl}
+          urlTransform={renderedMarkdownUrl}
         >
           {md}
         </MarkdownSurface>

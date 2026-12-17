@@ -25,7 +25,7 @@ import {
   type TextWritebackCompletionIntent,
   textWritebackCompletionProjection,
 } from '../collaborative-content/modification/text/text-writeback-completion-intent.js';
-import { MediaOwnerError } from '../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../content-owner/media-errors.js';
 import { WorkspaceContentSourceError } from '../workspace/workspace-content-source.js';
 
 export interface ArtifactReviewReturnDispatcherDeps {

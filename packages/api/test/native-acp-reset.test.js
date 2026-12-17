@@ -1,13 +1,14 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import {
+  applySessionConfiguration,
   captureNativeDefaults,
   defaultsForNativeResume,
-} from '../dist/domains/cats/services/agents/providers/acp/native-session-defaults.js';
-import { applySessionConfiguration } from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
+} from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 
 for (const [kind, category] of [
   ['effort', 'thought_level'],
@@ -50,7 +51,7 @@ test('does not persist Pi unknown/unknown as a native model default', async () =
   assert.deepEqual(defaults, {});
 });
 
-test('resetting native ACP preferences restores defaults in the original conversation, also after restart', async () => {
+test('resetting native ACP preferences restores defaults on the original conversation after child replacement', async (t) => {
   const id = 'native-reset-test';
   const base = {
     ...catRegistry.tryGet('opus').config,
@@ -60,7 +61,7 @@ test('resetting native ACP preferences restores defaults in the original convers
     defaultModel: 'pro',
     cli: { effort: 'low' },
   };
-  catRegistry.register(id, base);
+
   const sessions = new Map();
   const prompts = [];
   let seq = 0;
@@ -94,26 +95,19 @@ test('resetting native ACP preferences restores defaults in the original convers
     async *promptStream(sessionId) {
       prompts.push(sessionId);
       yield { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } } };
+      return 'end_turn';
     },
   });
   const makeService = () => {
-    const client = makeClient();
-    return new AcpAgentService({
-      catId: id,
-      pool: {
-        async acquire(poolKey) {
-          return { client, poolKey, release() {} };
-        },
-      },
-      poolKey: { projectPath: '/tmp', providerProfile: id },
-      projectRoot: '/tmp',
-      providerName: 'dsh',
-      modelName: '',
-    });
+    const service = scriptedAcpMember({ config: base, client: makeClient(), projectRoot: tmpdir() });
+    t.after(() => service.stop());
+    return service;
   };
+  let preferences = { configurationSource: 'native_tool', model: 'pro', effort: 'low' };
   const invoke = async (service, sessionId) => {
-    const messages = [];
-    for await (const message of service.invoke('continue', sessionId ? { sessionId } : {})) messages.push(message);
+    const messages = await Array.fromAsync(
+      service.invoke('continue', { sessionId, executionPreferences: preferences }),
+    );
     assert.equal(
       messages.some((message) => message.type === 'error'),
       false,
@@ -124,10 +118,10 @@ test('resetting native ACP preferences restores defaults in the original convers
   let service = makeService();
   const sessionId = await invoke(service);
   assert.deepEqual(sessions.get(sessionId), { model: 'pro', effort: 'low' });
-  base.cli = {};
+  preferences = { ...preferences, effort: undefined };
   await invoke(service, sessionId);
   assert.deepEqual(sessions.get(sessionId), { model: 'pro', effort: 'high' });
-  base.defaultModel = '';
+  preferences = { ...preferences, model: '' };
   await invoke(service, sessionId);
   assert.deepEqual(sessions.get(sessionId), { model: 'flash', effort: 'high' });
   sessions.set(sessionId, { model: 'pro', effort: 'low' });
@@ -135,4 +129,5 @@ test('resetting native ACP preferences restores defaults in the original convers
   await invoke(service, sessionId);
   assert.deepEqual(sessions.get(sessionId), { model: 'flash', effort: 'high' });
   assert.deepEqual(prompts, [sessionId, sessionId, sessionId, sessionId]);
+  assert.equal(seq, 2, 'only the replacement child probes native defaults');
 });

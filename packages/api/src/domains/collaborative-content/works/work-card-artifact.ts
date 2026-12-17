@@ -1,5 +1,5 @@
 import type { ThreadArtifactDTO, WorkVideoContext } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { WorkReadResult } from './types.js';
 
 /** Presentation only: the catalogue and a source-proven file landing name the same owner version. */

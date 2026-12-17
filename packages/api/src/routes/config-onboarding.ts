@@ -14,7 +14,8 @@ export const configOnboardingRoutes: FastifyPluginAsync<{ projectRoot: string }>
   const autoEligible = () => {
     try {
       const raw = readCatCatalogRaw(projectRoot, { persistMigrations: false });
-      const catalog: unknown = raw ? JSON.parse(raw) : null;
+      if (raw === null) return true;
+      const catalog: unknown = JSON.parse(raw);
       return (
         isUserSelectedCatalog(catalog) &&
         catalog !== null &&
@@ -32,7 +33,7 @@ export const configOnboardingRoutes: FastifyPluginAsync<{ projectRoot: string }>
     userId,
     version,
     status: preferences.onboardingGuides?.[`${encodeURIComponent(userId)}:${version}`]?.status ?? 'not_started',
-    ...(version === 'collaboration-v1' ? { autoEligible: autoEligible() } : {}),
+    autoEligible: autoEligible(),
   });
   const register = (path: string, version: string, inputSchema: typeof entryInput | typeof demoInput) => {
     app.get(path, async (request, reply) => {

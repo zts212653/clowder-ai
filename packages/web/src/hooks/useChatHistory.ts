@@ -9,7 +9,6 @@ import {
 } from '@cat-cafe/shared';
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { readShellPresentation } from '@/components/shell/shell-presentation';
 import { useThreadChatHistoryAdmission } from '@/components/thread-chat/ThreadChatRuntimeProvider';
 import { recordDebugEvent } from '@/debug/invocationEventDebug';
 import { selectThreadMessagesRaw } from '@/hooks/useThreadScopedSelectors';
@@ -1461,7 +1460,6 @@ export function useChatHistory(
       const generation = restoreGenerationRef.current;
       const scheduledForThread = threadIdRef.current;
       let framesRemaining = MAX_RESTORE_FRAMES;
-      const highlightOnArrival = readShellPresentation() === 'v2';
       const finishNavigation = (position?: SavedScrollState) => {
         restoreFrameKindRef.current = null;
         restoreFrameRef.current = null;
@@ -1482,7 +1480,7 @@ export function useChatHistory(
         // paused intermediate frame of native smooth scrolling.
         const located = blockId ? sourceMessageElement(el, messageId, blockId) : undefined;
         if (located) located.scrollIntoView({ behavior: 'instant', block: 'center' });
-        if (blockId ? located : scrollToMessage(messageId, el, preserve ? 'instant' : behavior, !highlightOnArrival)) {
+        if (blockId ? located : scrollToMessage(messageId, el, preserve ? 'instant' : behavior, false)) {
           const settleState: NavigationSettleState = {
             expiresAt: performance.now() + MAX_NAVIGATION_SETTLE_MS,
             stableFrames: 0,
@@ -1509,7 +1507,7 @@ export function useChatHistory(
                 finishNavigation();
                 return;
               }
-              if (highlightOnArrival && !result.sample.fullyOffscreen && scrollContainerRef.current) {
+              if (!result.sample.fullyOffscreen && scrollContainerRef.current) {
                 navigationHighlightRef.current = highlightMessage(messageId, scrollContainerRef.current);
               }
               const position: SavedScrollState = {
@@ -1558,7 +1556,7 @@ export function useChatHistory(
       // V2 keys can span hundreds of deferred rows. Move directly to the
       // loaded target instead of animating through/mounting the whole history.
       // Settlement, hints and memory still belong to this reading owner.
-      const behavior = readShellPresentation() === 'v2' ? 'instant' : 'smooth';
+      const behavior = 'instant';
       if (useChatStore.getState().currentThreadId === threadId) {
         scheduleScrollToMessage(messageId, false, behavior);
         return true;
@@ -1668,6 +1666,10 @@ export function useChatHistory(
         const hasDeletions = (useChatStore.getState().deletedMessageIds[fetchForThread]?.size ?? 0) > 0;
         // A catch-up must be a read issued now: joining a same-URL GET already in flight would
         // reuse a snapshot taken before the room join it is meant to cover (PR-3a, contract 3.2).
+        const startedAt =
+          !cursor && !isExport && !options?.afterCurrentGet && typeof performance.measure === 'function'
+            ? performance.now()
+            : null;
         const res = await apiFetch(
           `/api/messages?${params}`,
           { signal: controller.signal, ...(hasDeletions ? { cache: 'no-store' as const } : {}) },
@@ -1676,7 +1678,9 @@ export function useChatHistory(
         if (!res.ok) return;
         // Stale check: discard if the request was superseded while the response body was in flight.
         if (isStaleThreadRequest(controller, fetchForThread)) return;
+        const headersAt = startedAt === null ? null : performance.now();
         const data = await res.json();
+        const parsedAt = headersAt === null ? null : performance.now();
         if (isStaleThreadRequest(controller, fetchForThread)) return false;
         // Reconnect can see an empty /queue after offline delivery finished; History
         // carries the owner's clientMessageId on their own user messages, so settle
@@ -1689,6 +1693,24 @@ export function useChatHistory(
           storeState.currentThreadId === fetchForThread ||
           (storeState.viewMode === 'split' && storeState.splitPaneThreadIds.includes(fetchForThread));
         if (!sessionSwitched && isActiveConversation && (!data.threadId || data.threadId === fetchForThread)) {
+          if (
+            storeState.currentThreadId === fetchForThread &&
+            startedAt !== null &&
+            headersAt !== null &&
+            parsedAt !== null
+          ) {
+            const name = 'clowder:history:first-page';
+            try {
+              performance.clearMeasures(name);
+              performance.measure(name, {
+                start: startedAt,
+                end: parsedAt,
+                detail: { headersMs: headersAt - startedAt, bodyAndParseMs: parsedAt - headersAt },
+              });
+            } catch {
+              // User Timing cannot make an otherwise valid history response fail.
+            }
+          }
           const admittedAttemptIds = collectHistoryAdmittedAttemptIds(
             Array.isArray(data.messages) ? data.messages : [],
             currentSession.ownerUserId,
@@ -3132,7 +3154,7 @@ export function useChatHistory(
     const latest = useChatStore.getState().getThreadState(threadId);
     const oldest = findEarliestMessageByCursor(latest.messages);
     return oldest && latest.hasMore
-      ? fetchHistory(`${getMessageTimelineCursorTime(oldest)}:${oldest.id}`)
+      ? fetchHistory(historyPageCursorByThread.get(threadId) ?? `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`)
       : Promise.resolve();
   }, [threadId, fetchHistory]);
 

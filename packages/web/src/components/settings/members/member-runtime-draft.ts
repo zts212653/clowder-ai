@@ -10,7 +10,12 @@ export interface RuntimeChoice {
   label: string;
   clientId: HubCatEditorFormState['clientId'];
   installed: boolean;
+  memberCarrier?: 'sdk' | 'app_server' | 'cli' | 'acp';
+  memberCarriers?: readonly ('sdk' | 'app_server' | 'cli' | 'acp')[];
+  isFirstParty?: true;
+  pluginProtocolVersion?: 1 | 2;
   agyCarrier?: 'native' | 'acp';
+  agyCarriers?: readonly ('native' | 'acp')[];
   readiness?: NativeLoginState;
   discoveryStatus?: 'configured' | 'acp_profile_missing' | 'acp_profile_invalid' | 'adapter_missing' | 'not_installed';
   /** Existing backend setup validator accepted this exact native descriptor; display only. */
@@ -67,7 +72,7 @@ function runtimeKey(form: RuntimeFields): string {
           form.acpTransport,
           Object.entries(form.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
         ]
-      : null,
+      : (form.acpAgentProvider ?? null),
   ]);
 }
 
@@ -122,10 +127,13 @@ export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
     commandArgs: '',
     codexSpeed: '',
     provider: '',
-    carrier: next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli',
+    carrier:
+      next.memberCarrier ??
+      next.memberCarriers?.[0] ??
+      (next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli'),
     acpCommand: next.acp?.command ?? '',
     env: next.env,
-    acpAgentProvider: next.acp?.agentProvider ?? null,
+    acpAgentProvider: next.acp?.agentProvider ?? (next.id.startsWith('plugin:') ? next.id : null),
     acpStartupArgs: next.acp ? serializeCommandArgs(next.acp.startupArgs) : '',
     acpTransport: next.acp?.transport ?? 'stdio',
     acpMaxLiveProcesses: '',
@@ -166,6 +174,9 @@ export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEdi
 
 /** Switching changes only the draft. Returning to a tool restores its exact binding and overrides. */
 export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): MemberDraft {
+  const carriers = next.memberCarriers ?? (next.memberCarrier ? [next.memberCarrier] : undefined);
+  if (carriers && draft.form.clientId === next.clientId && carriers.includes(draft.form.carrier))
+    return { ...draft, form: { ...draft.form, acpAgentProvider: next.id } };
   const defaults = runtimeDefaults(next);
   const nextKey = runtimeKey({ ...draft.form, ...defaults });
   const currentKey = runtimeKey(draft.form);

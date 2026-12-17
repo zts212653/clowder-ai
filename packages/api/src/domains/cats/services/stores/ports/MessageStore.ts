@@ -8,6 +8,8 @@ import {
   type StoredCompanionDeliveryReceipt,
 } from '../companion-submission-state.js';
 import { type MessageEvidenceProjection, projectMessageEvidence } from '../message-evidence-projection.js';
+import type { StoreReadOptions } from './StoreReadOptions.js';
+import type { MeasureUnreadRead } from './ThreadReadStateStore.js';
 /**
  * Message Store
  * 内存消息存储，供 MCP 回传工具 get_thread_context / get_pending_mentions 使用
@@ -70,6 +72,15 @@ import {
   type LifecycleWakeCoverageResult,
   prepareLifecycleWakeCoverage,
 } from '../lifecycle-wake-coverage.js';
+import {
+  type AuthorizedRichAttachment,
+  type ExplicitPostProducer,
+  explicitPostProducerSchema,
+  type PluginRichAttachmentBinding,
+  prepareRichAttachment,
+  preserveRichAttachments,
+  type RichAttachmentCommit,
+} from '../message-content/message-rich-attachment.js';
 import type { MessageDeliveryBoundary } from '../message-delivery-boundary.js';
 import { messageFrom } from '../message-from.js';
 import {
@@ -129,7 +140,7 @@ export const COORDINATION_TERMINAL_SCAN_PAGE_SIZE = 100;
 
 export interface ThreadMessageReadOptions {
   /** Select artifact hash fields, omitting named top-level payloads; contentBlocks and extra are not trimmed. */
-  artifactProjection?: boolean;
+  artifactProjection?: boolean | 'with-content';
   /** Internal recipient history: omit top-level bodies and contentBlocks; retain sender/visibility inputs and full extra. */
   recipientProjection?: boolean;
   /** Include queued cat-authored speech that is already published to the timeline. */
@@ -325,12 +336,20 @@ export interface StoredMessage {
   metadata?: MessageMetadata;
   /** F022+F052+F098-C1+F153-F: Extensible extra data (rich blocks, stream metadata, cross-post origin, explicit targets, tracing pointers) */
   extra?: {
+    /** Server-captured protected-title revision when this user message was accepted; immutable on replay. */
+    userTitleRevisionAtRequest?: number;
     watcher?: { kind: 'nudge'; sourceInvocationId: string; sourceMessageId: string; watcherInvocationId: string };
     /** Authenticated cloud-return scope, never a replacement for native delivery history. */
     cloudBridgeReturn?: import('@cat-cafe/shared').CloudBridgeReturnV1;
     /** F167: one authenticated immutable ordinary Task handoff, recovered by the existing Queue. */
     taskHandoff?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').OrdinaryTaskHandoffRequest;
     taskHandoffInvalid?: true;
+    /** Host receipt binding a previously accepted Stop to this handoff source. */
+    taskHandoffStopAcceptedAt?: number;
+    /** Exact withdrawal disposition for this one handoff source. */
+    taskHandoffWithdrawn?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').TaskHandoffWithdrawal;
+    /** Owner-confirmed recovery source and previous execution retained in history. */
+    taskManualRecovery?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').TaskManualRecoveryRecord;
     /** Immutable parameter digest for the human Task assignment source. */
     taskAssignmentRequestDigest?: string;
     /** Read-only pre-plugin Host receipt; new admission belongs to the plugin Task controller. */
@@ -423,6 +442,8 @@ export interface StoredMessage {
     richBlockPublicationId?: string;
     /** Host-only binding of a durable memory result to this exact rich block. */
     messageSearchAnswer?: import('@cat-cafe/shared').MessageSearchAnswerBinding;
+    /** Host-bound publication references for blocks installed by a plugin. */
+    richAttachments?: readonly PluginRichAttachmentBinding[];
     /** Outbound media owns publication until durable materialization completes. */
     mediaPublication?: 'deferred';
     /** #1354 structured routing feedback retained from Queue payload into History. */
@@ -433,6 +454,8 @@ export interface StoredMessage {
     callbackRichRequestDigest?: string;
     /** #814/F224: explicit post_message callback bubble; history hydration must not merge it into stream output. */
     isExplicitPost?: boolean;
+    /** Host-authenticated producer proof for explicit posts with no invocation. */
+    explicitPostProducer?: ExplicitPostProducer;
     /** F081 + F194 Phase Z3 dual id:
      *    - `invocationId` = parent/chain invocation (legacy field, liveness/queue/cancel SoT)
      *    - `turnInvocationId` = per-cat-turn invocation (Z3 new — bubble identity SoT for frontend
@@ -769,6 +792,8 @@ export type HostMessageExtra = Omit<
   NonNullable<StoredMessage['extra']>,
   | 'pluginMessage'
   | 'messageSearchAnswer'
+  | 'richAttachments'
+  | 'explicitPostProducer'
   | 'custodyOfferV1'
   | 'evolutionPreparationSubmissionV1'
   | 'deliveryBoundary'
@@ -801,7 +826,7 @@ export type AppendMessageInput = Omit<
   from: MessageFrom;
   extra?: Omit<
     NonNullable<StoredMessage['extra']>,
-    'collectiveOwnerAdmissionV1' | 'collectiveAuthorizationInvalid' | 'messageSearchAnswer'
+    'collectiveOwnerAdmissionV1' | 'collectiveAuthorizationInvalid' | 'messageSearchAnswer' | 'richAttachments'
   >;
   threadId?: string;
   /** Append may initialize only queued state; terminal delivery metadata belongs to transition methods. */
@@ -813,6 +838,8 @@ export type AppendMessageInput = Omit<
   idempotencyKey?: string;
   /** Host-owned deferred publication only. Reserved while the draft is outside the message store. */
   reservedId?: string;
+  /** Journal the canonical coordinate alongside an accepted Queue admission. */
+  recordAdmission?: true;
 };
 
 /** Host-only dot requests share an owner/attempt namespace across target threads. */
@@ -1915,6 +1942,16 @@ export function isValidCustodyOfferTransition(
 export function assertValidAppendMessageInput(msg: AppendMessageInput): void {
   if (msg.extra && 'messageSearchAnswer' in msg.extra)
     throw new TypeError('Search answer binding requires its dedicated Host transition');
+  if (msg.extra && 'richAttachments' in msg.extra)
+    throw new TypeError('Rich attachments require their dedicated Host transition');
+  if (
+    msg.extra?.explicitPostProducer !== undefined &&
+    (msg.from.kind !== 'agent' ||
+      msg.origin !== 'callback' ||
+      msg.extra.isExplicitPost !== true ||
+      !explicitPostProducerSchema.safeParse(msg.extra.explicitPostProducer).success)
+  )
+    throw new TypeError('Explicit post producer requires an authenticated agent callback');
   if ('companionDeliveryReceipt' in msg) throw new TypeError('Host delivery acceptance requires its original producer');
   for (const key of [
     'collectiveOwnerAdmissionV1',
@@ -1994,7 +2031,12 @@ export function applyInteractiveBlockState(
   blockId: string,
   state: InteractiveBlockState,
 ): StoredMessage | null {
-  if (message.recall || message._tombstone) return null;
+  if (
+    message.recall ||
+    message._tombstone ||
+    message.extra?.richAttachments?.some((binding) => binding.blockId === blockId)
+  )
+    return null;
   const block = message.extra?.rich?.blocks.find((candidate) => candidate.id === blockId);
   if (block?.kind !== 'interactive') return null;
   if (state.disabled !== undefined) block.disabled = state.disabled;
@@ -2034,6 +2076,8 @@ export function mergeMessageExtra(
   if (!existing && !incoming) return undefined;
   const {
     messageSearchAnswer: _stripAnswer,
+    richAttachments: _stripAttachments,
+    explicitPostProducer: _stripProducer,
     pluginMessage: _stripPlugin,
     custodyOfferV1: _stripCustody,
     entrustedWorkHumanTerminalReceiptV1: _stripEntrustedWorkTerminal,
@@ -2112,6 +2156,10 @@ export interface UserMentionHandlingReceipt extends UserMentionHandlingResult {
 }
 
 export interface IMessageStore {
+  appendRichAttachment(
+    id: string,
+    input: AuthorizedRichAttachment,
+  ): RichAttachmentCommit | null | Promise<RichAttachmentCommit | null>;
   attachMessageSearchAnswer(
     id: string,
     input: MessageSearchAnswerAttachment,
@@ -2300,6 +2348,23 @@ export interface IMessageStore {
     scanLimit: number,
     options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): BoundedOwnerMessagePage | Promise<BoundedOwnerMessagePage>;
+  /** An already warmed candidate snapshot, or a receipt that preparation is underway. */
+  getRecentOwnerWorkCandidates?(
+    userId: string,
+    onReady?: () => void,
+    options?: { threadIds?: readonly string[] },
+  ):
+    | Promise<{
+        messages: readonly StoredMessage[];
+        complete: boolean;
+        batches?: (excludeIds: ReadonlySet<string>) => AsyncIterable<{
+          messages: readonly StoredMessage[];
+          oldestTime: number;
+          endsTimelineGroup: boolean;
+        }>;
+      }>
+    | 'pending'
+    | undefined;
   getByThread(
     threadId: string,
     limit?: number,
@@ -2328,6 +2393,8 @@ export interface IMessageStore {
   getUnreadSummaryProjection?(
     cursors: readonly ThreadUnreadProjectionCursor[],
     userId: string,
+    options?: StoreReadOptions,
+    measure?: MeasureUnreadRead,
   ): ThreadUnreadMessageProjection[] | Promise<ThreadUnreadMessageProjection[]>;
   getByThreadBefore(
     threadId: string,
@@ -2992,6 +3059,7 @@ export class MessageStore {
       idempotencyKey,
       reservedId: mediaReservedId,
       watcherOutputFence: _watcherOutputFence,
+      recordAdmission: _recordAdmission,
       ...payload
     } = normalizedMessage;
     if (mediaReservedId !== undefined && !/^\d{16}-\d{6,}-[0-9a-f]{8}$/.test(mediaReservedId))
@@ -3887,6 +3955,18 @@ export class MessageStore {
     return structuredClone(message);
   }
 
+  appendRichAttachment(id: string, input: AuthorizedRichAttachment): RichAttachmentCommit | null {
+    const message = this.messages.find((entry) => entry.id === id);
+    const transition = message && prepareRichAttachment(message, input);
+    if (!message || !transition) return null;
+    input.assertCurrent();
+    if (transition.kind === 'append') {
+      message.extra = transition.extra;
+      notifyMessageTimelineChange(this, message);
+    }
+    return { kind: transition.kind === 'append' ? 'applied' : 'replayed', message: structuredClone(message) };
+  }
+
   attachMessageSearchAnswer(id: string, input: MessageSearchAnswerAttachment): StoredMessage | null {
     const msg = this.messages.find((message) => message.id === id);
     if (!msg) return null;
@@ -3932,6 +4012,8 @@ export class MessageStore {
     const {
       targetResponse: _stripTargetResponse,
       messageSearchAnswer: _stripAnswer,
+      richAttachments: _stripAttachments,
+      explicitPostProducer: _stripProducer,
       pluginMessage: _stripPlugin,
       custodyOfferV1: _stripCustody,
       entrustedWorkHumanTerminalReceiptV1: _stripEntrustedWorkTerminal,
@@ -3946,7 +4028,10 @@ export class MessageStore {
     } = extra as Record<string, unknown>;
     const previousRich = JSON.stringify(msg.extra?.rich);
     msg.extra = withPluginMessageRich(
-      preserveMessageSearchAnswerBlock({ ...msg.extra, ...hostOnly }, msg.extra?.messageSearchAnswer),
+      preserveMessageSearchAnswerBlock(
+        preserveRichAttachments({ ...msg.extra, ...hostOnly }, msg.extra),
+        msg.extra?.messageSearchAnswer,
+      ),
     );
     if (hostOnly.rich !== undefined && previousRich !== JSON.stringify(msg.extra?.rich))
       notifyMessageTimelineChange(this, msg);

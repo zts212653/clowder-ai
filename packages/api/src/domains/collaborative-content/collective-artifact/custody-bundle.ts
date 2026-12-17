@@ -4,7 +4,7 @@ import { z } from 'zod';
 import {
   type CollectiveContentSnapshot,
   validateCollectiveContentSnapshot,
-} from '../../video-studio/content-owner/collective-snapshot.js';
+} from '../../content-owner/collective-snapshot.js';
 import {
   type CollectiveModificationSnapshot,
   validateCollectiveModificationSnapshot,

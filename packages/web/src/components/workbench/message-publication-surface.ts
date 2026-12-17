@@ -23,7 +23,7 @@ export function createMessagePublicationSurface(
     objectRef: { kind: 'artifact', id: key },
     ownerStateRef: { owner: 'f138-message-source', key: JSON.stringify(source) },
     navigationOrigin: { kind: 'chat-file-link', threadId: source.threadId, messageId: source.messageId },
-    capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+    capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
   };
 }
 export function resolveMessagePublicationSource(

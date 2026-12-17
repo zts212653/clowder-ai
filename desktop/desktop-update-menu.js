@@ -1,5 +1,6 @@
 // Desktop tray and application-menu wiring for updater entry points.
 const path = require('node:path');
+const { DESKTOP_LOG_RETENTION_DAYS } = require('./desktop-log-writer');
 
 function presentWindow(window) {
   if (!window || window.isDestroyed?.()) return;
@@ -58,12 +59,14 @@ function createNativeDesktopTrayResult({ electron, platform = process.platform, 
 function createDesktopTrayResult({
   Menu,
   Tray,
+  dialog,
   nativeImage,
   platform = process.platform,
   iconPath,
   getMainWindow,
   onManualUpdate,
   onReloadInterface,
+  desktopLogRetention,
   onQuit,
   showAbout,
 }) {
@@ -75,28 +78,47 @@ function createDesktopTrayResult({
         : iconPath;
     tray = new Tray(image);
     tray.setToolTip('Clowder AI');
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: 'Show Clowder AI', click: () => presentWindow(getMainWindow()) },
-        ...(platform === 'win32' && onReloadInterface
-          ? [
-              {
-                label: '重新加载界面',
-                click: () => {
-                  const window = getMainWindow();
-                  presentWindow(window);
-                  void onReloadInterface(window);
+    const setContextMenu = () =>
+      tray.setContextMenu(
+        Menu.buildFromTemplate([
+          { label: 'Show Clowder AI', click: () => presentWindow(getMainWindow()) },
+          ...(platform === 'win32' && onReloadInterface
+            ? [
+                {
+                  label: '重新加载界面',
+                  click: () => {
+                    const window = getMainWindow();
+                    presentWindow(window);
+                    void onReloadInterface(window);
+                  },
                 },
-              },
-            ]
-          : []),
-        { type: 'separator' },
-        { label: 'About', click: showAbout },
-        { label: 'Check for Updates', click: onManualUpdate },
-        { type: 'separator' },
-        { label: 'Quit', click: onQuit },
-      ]),
-    );
+              ]
+            : []),
+          ...(platform === 'win32' && desktopLogRetention
+            ? [
+                {
+                  label: '桌面日志保留',
+                  submenu: DESKTOP_LOG_RETENTION_DAYS.map((days) => ({
+                    label: days === DESKTOP_LOG_RETENTION_DAYS[0] ? `${days} 天（默认）` : `${days} 天`,
+                    type: 'radio',
+                    checked: desktopLogRetention.getDays() === days,
+                    click: () => {
+                      if (desktopLogRetention.setDays(days)) return;
+                      setContextMenu();
+                      dialog.showErrorBox('Clowder AI', '无法保存桌面日志保留设置。');
+                    },
+                  })),
+                },
+              ]
+            : []),
+          { type: 'separator' },
+          { label: 'About', click: showAbout },
+          { label: 'Check for Updates', click: onManualUpdate },
+          { type: 'separator' },
+          { label: 'Quit', click: onQuit },
+        ]),
+      );
+    setContextMenu();
     tray.on('double-click', () => presentWindow(getMainWindow()));
     return { status: 'created', tray, error: null };
   } catch (error) {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+import { createServer, type RequestListener, type Server } from 'node:http';
 import { extname } from 'node:path';
 import type { DesktopWindowContribution } from '@clowder-ai/plugin-contract';
 import type { StaticContentProviderContribution } from '../content-editor-runtime/admission.js';
@@ -69,7 +69,7 @@ export async function startStaticSurfaceServer(options: {
     `frame-ancestors ${parent?.origin ?? "'none'"}`,
   ].join('; ');
   let origin = '';
-  const server = createServer((req, res) => {
+  const serve: RequestListener = (req, res) => {
     void (async () => {
       if (req.headers.host !== new URL(origin).host) {
         res.writeHead(421).end();
@@ -109,24 +109,48 @@ export async function startStaticSurfaceServer(options: {
       if (!res.headersSent) res.writeHead(503);
       res.end();
     });
-  });
+  };
+  const ipv4 = createServer(serve);
+  await listenOnLoopback(ipv4, 0, '127.0.0.1');
+  const address = ipv4.address();
+  if (!address || typeof address === 'string') {
+    await closeServer(ipv4);
+    throw new Error('editor server has no port');
+  }
+  const listeners = [ipv4];
+  const ipv6 = createServer(serve);
+  try {
+    // Chromium can try ::1 before 127.0.0.1 for the dedicated .localhost origin.
+    await listenOnLoopback(ipv6, address.port, '::1');
+    listeners.push(ipv6);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EAFNOSUPPORT' && code !== 'EADDRNOTAVAIL' && code !== 'EPROTONOSUPPORT') {
+      await closeServer(ipv4);
+      throw error;
+    }
+  }
+  origin = `http://${hostname}:${address.port}`;
+  for (const server of listeners) server.on('error', () => options.onFailure?.());
+  return {
+    origin,
+    pathPrefix,
+    async close() {
+      await Promise.all(listeners.map(closeServer));
+    },
+  };
+}
+
+function listenOnLoopback(server: Server, port: number, host: '127.0.0.1' | '::1'): Promise<void> {
   server.requestTimeout = 10_000;
   server.headersTimeout = 10_000;
-  await new Promise<void>((resolveListen, reject) => {
+  return new Promise((resolveListen, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(port, host, () => {
       server.off('error', reject);
       resolveListen();
     });
   });
-  const address = server.address();
-  if (!address || typeof address === 'string') {
-    await closeServer(server);
-    throw new Error('editor server has no port');
-  }
-  origin = `http://${hostname}:${address.port}`;
-  server.on('error', () => options.onFailure?.());
-  return { origin, pathPrefix, close: () => closeServer(server) };
 }
 
 function closeServer(server: Server): Promise<void> {

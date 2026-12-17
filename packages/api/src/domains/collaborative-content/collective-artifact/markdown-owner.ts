@@ -1,11 +1,11 @@
 import { type CollectiveArtifactRelayOperation, collectiveArtifactHistoryPageSchema } from '@cat-cafe/shared';
 import { ZodError } from 'zod';
-import { collectiveContentScopeRef } from '../../video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../../content-owner/collective-scope.js';
 import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   type ProjectContentOwnerService,
-} from '../../video-studio/content-owner/service.js';
+} from '../../content-owner/service.js';
 import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';
 import { ContentModificationJournalError } from '../modification/journal-errors.js';
 import { ModificationTextError } from '../modification/text/text-store.js';

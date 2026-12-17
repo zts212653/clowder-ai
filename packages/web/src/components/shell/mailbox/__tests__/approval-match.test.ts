@@ -159,7 +159,7 @@ describe('matchHostedApproval', () => {
   });
 
   describe('expiry is judged at the moment asked, not when the card was drawn', () => {
-    const expiring = { ...GENERIC, expiresAt: 1_500_000 };
+    const expiring: ApprovalHubItem = { ...GENERIC, sourceFeatureId: 'F139', expiresAt: 1_500_000 };
 
     it('matches while it has not expired, including the instant it expires (the card itself says expired only after)', () => {
       expect(match(expiring, [expiring], { now: 1_499_999 }).kind).toBe('matched');
@@ -365,4 +365,25 @@ describe('addressed but unreadable approval data is unmatched, never a throw', (
     expect(() => match(asRead(GENERIC), withHoles)).not.toThrow();
     expect(match(asRead(GENERIC), withHoles).kind).toBe('matched');
   });
+});
+
+it.each([
+  'F128',
+  'F193',
+  'F221',
+  'F225',
+  'F231',
+  'F260',
+  'F321',
+] as const)('keeps an open stale %s reminder matchable without relaxing version/lifecycle checks', (sourceFeatureId) => {
+  const stale = { ...GENERIC, sourceFeatureId, expiresAt: NOW - 1 };
+  expect(match(stale, [stale]).kind).toBe('matched');
+  expect(match(stale, [{ ...stale, resolution: 'rejected' }])).toMatchObject({ kind: 'unmatched' });
+  expect(match(stale, [{ ...stale, expiresAt: NOW - 2 }])).toMatchObject({ kind: 'unmatched', reason: 'version' });
+  const settled = { ...stale, resolution: 'rejected' as const };
+  expect(match(settled, [settled])).toMatchObject({ kind: 'unmatched', reason: 'expired' });
+  for (const expiresAt of ['tomorrow', Number.NaN, Number.POSITIVE_INFINITY, null]) {
+    const malformed = { ...stale, expiresAt } as unknown as ApprovalHubItem;
+    expect(match(malformed, [malformed])).toMatchObject({ kind: 'unmatched', reason: 'version' });
+  }
 });

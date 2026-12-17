@@ -1,5 +1,44 @@
 {
+  "quickStart": {
+    "showcase": {
+      "threadTitle": "猫猫小队的首秀",
+      "title": "一起做出第一个 HTML 作品",
+      "subtitle": "选一个任务或改写提示词。猫猫会在本会话接力，作品就绪后在右侧工作台预览。",
+      "joined": "已加入本会话",
+      "skip": "跳过，直接自由对话",
+      "busy": "正在发起协作",
+      "start": "发起协作首秀",
+      "connect": "选择并连接工作区",
+      "prompt": "协作任务",
+      "relay": "本次协作接力",
+      "preview": "右侧栏预览",
+      "handoff": "请按下列顺序接力，后一位检查上一位的结果并在会话中交接。使用下方指定的文件名，把最终作品保存为一个自包含的 HTML 文件，CSS 和 JavaScript 内联。完成后用 Markdown 链接回复工作区相对路径。",
+      "preset": {
+        "cafe": {
+          "label": "猫猫咖啡馆 · 今日特调菜单",
+          "prompt": "制作猫猫咖啡馆的今日特调菜单，包含三个特调、口味筛选和饮品详情。用键盘也能完成筛选及查看详情。"
+        },
+        "focus": {
+          "label": "今日专注番茄钟与任务板",
+          "prompt": "制作一个番茄钟与今日任务板，支持添加、完成任务及开始、暂停和重置计时。把任务和计时设置保存在当前浏览器。"
+        },
+        "ideas": {
+          "label": "团队灵感投票看板",
+          "prompt": "制作一个团队灵感投票看板，预填三个想法，允许提交新想法，展示得票数和排名。每个想法可投票与撤票。"
+        }
+      },
+      "error": {
+        "workspace": "请先选择并连接一个文件夹，作为本会话保存和预览 HTML 的工作区。",
+        "send": "首秀消息未能发送，请重试。",
+        "thread": "未能创建或打开小队会话，请重试。"
+      }
+    }
+  },
   "works": {
+    "emptyThread": "这条对话还没有作品。",
+    "showAllThreads": "查看所有对话的作品",
+    "resetFilters": "重置筛选",
+    "compactThread": "本对话",
     "groupBy": "分组",
     "searchPlaceholder": "搜索作品",
     "author": "作者",
@@ -65,6 +104,7 @@
   },
   "chat": {
     "sidebar": {
+      "searchFailed": "无法搜索更早的对话",
       "tip": "切换对话的分组方式",
       "tagFilter": "标签 · {0}",
       "expandProjects": "展开全部项目",
@@ -86,9 +126,11 @@
         "collapseSidebar": "收起侧栏"
       },
       "grouping": {
+        "unnamed": "未命名分组",
         "group": "分组方式"
       },
       "tags": {
+        "search": "搜索标签",
         "unclassifiedCount": "未分类 ({0})",
         "manageTags": "管理标签…"
       },
@@ -314,6 +356,12 @@
       "": "无项目"
     },
     "memberName": "{0} {1}",
+    "routingRecipient": {
+      "loading": "待确认",
+      "confirmation": "需确认",
+      "error": "读取失败",
+      "empty": "未分配"
+    },
     "routeReason": {
       "auto": "自动：{0} {1}",
       "whisper": "悄悄话会发给 {2}",
@@ -561,6 +609,12 @@
     },
     "threadRef": "thread_{0}",
     "pastedImageName": "粘贴的图片.png",
+    "threadStorageTrash": {
+      "title": "移至回收站",
+      "recovery": "可从回收站恢复会话和聊天记录。",
+      "transcript": "该会话的宿主执行记录会一并移入，可随会话恢复。",
+      "worktrees": "关联工位继续在工位管理中单独处置。"
+    },
     "legacyDraftRestore": {
       "title": "恢复本机旧草稿",
       "text": "当前账号是此会话的所有者。只有确定旧草稿由你写入时才恢复。旧副本会继续保留在本机。",
@@ -590,10 +644,12 @@
       "libraryHealth": "图书馆健康度",
       "librarySummary": "{0} 个库，{1} 个已归档",
       "searchQuality": "搜索质量",
-      "hitRateWindow": "命中率 {0} · {1} 天",
-      "replayDrift": "重放漂移",
+      "hitRate": "命中率 {0}",
+      "replayDrift": "重放相似度",
       "label": "失效链接",
-      "value": "检索 {0} 次 · 反思 {1} 次 / {2} 天",
+      "value": "检索 {0} 次 · 反思 {1} 次",
+      "recallWindow": "召回 {0} 次 / {1} 天",
+      "indexUnavailable": "记忆索引服务暂时不可用。",
       "knowledgeDistribution": "知识分布"
     },
     "graph": {
@@ -865,6 +921,15 @@
     }
   },
   "chatMessage": {
+    "usage": {
+      "input": "输入 {0} tokens",
+      "output": "输出 {0} tokens",
+      "total": "合计 {0} tokens",
+      "cacheRead": "缓存读取 {0} tokens",
+      "cost": "费用 ${0}",
+      "estimatedCost": "估算费用 ${0}",
+      "duration": "耗时 {0}"
+    },
     "process": {
       "processCount": "过程 {0} 段",
       "sum": "工具调用 成功 {0} · ",
@@ -1201,6 +1266,7 @@
     "sourceInventory": "已登记目录暂时无法核验",
     "sourceConnection": "原文件目录尚未连接",
     "sourceChecking": "正在核验原文件位置",
+    "htmlPreviewFailed": "页面暂时无法预览。可以查看源码或下载文件。",
     "sourceUnknown": "暂时无法核验原文件位置"
   },
   "search": {
@@ -1341,6 +1407,7 @@
     "recentWorks": "最近的作品",
     "allWorks": "全部作品",
     "recentWorksError": "最近的作品暂时没有读到。",
+    "recentWorksPartial": "暂未确认近期作品，可到全部作品查看更多记录。",
     "recentWorksEmpty": "还没有最近的作品。"
   },
   "nav": {
@@ -1381,6 +1448,7 @@
     "bindRetry": "绑定并重试原消息",
     "viewReply": "查看回复",
     "updateRequired": "页面需要更新，刷新后继续操作。",
+    "dismissUpdateNotice": "关闭版本更新提示",
     "updateFailed": "更新检查失败",
     "installTitle": "安装桌面更新",
     "installConfirm": "安装 {0}？",
@@ -1428,6 +1496,10 @@
       "dsh_setup_credential_missing": "所选路线尚未配置认证。请在 DSH Desktop 中完成登录或配置密钥后重试。",
       "dsh_setup_credential_invalid": "无法读取 Desktop 认证文件。请在 DSH Desktop 中修复认证后重试。",
       "dsh_setup_auth_refresh_required": "Desktop 登录需要更新。请在 DSH Desktop 重新登录后重试。",
+      "dsh_setup_bootstrap_root_invalid": "DSH 启动目录与当前隔离实例的同卷配置不匹配。",
+      "dsh_setup_bootstrap_root_untrusted": "DSH 启动目录未通过私有目录或祖先权限校验。",
+      "dsh_setup_bootstrap_startup_unverified": "当前 DSH 安装、启动参数或环境没有通过隔离启动审计。",
+      "dsh_setup_bootstrap_startup_changed": "DSH 已审计的启动条件发生变化，连接检查已中止。",
       "dsh_setup_model_unavailable": "所选路线或模型已不可用。请刷新模型设置并重新选择；当前草稿已保留。",
       "dsh_setup_busy": "正在读取其他 Desktop 配置。请稍后重试，当前草稿已保留。",
       "default": "无法准备 Desktop 配置。请检查 DSH Desktop 的模型和认证设置后重试，当前配置已保留。"

@@ -10,8 +10,28 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const { resolveAcpMcpServers, resolveDisabledServerIds, resolveUserProjectMcpServers, summarizeAcpMcpServers } =
-  await import('../../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js');
+const { expandManagedMcpNamesForUserMerge } = await import('../../dist/config/capabilities/mcp-constants.js');
+const { readInvocationMcpConfig } = await import('../../dist/config/capabilities/invoke-mcp-config.js');
+const {
+  resolveAcpMcpServers: resolveCapturedServers,
+  resolveDisabledServerIds: disabledCapturedServers,
+  resolveUserProjectMcpServers,
+  summarizeAcpMcpServers,
+} = await import('../../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js');
+
+async function resolveAcpMcpServers(projectRoot, whitelist, userProjectRoot, options) {
+  const admitted = await resolveCapturedServers(projectRoot, whitelist, {
+    capabilitiesConfig: readInvocationMcpConfig(projectRoot).config,
+    ...options,
+  });
+  if (!userProjectRoot) return admitted;
+  const names = expandManagedMcpNamesForUserMerge(admitted.map(({ name }) => name));
+  return [...admitted, ...resolveUserProjectMcpServers(userProjectRoot, names)];
+}
+
+function resolveDisabledServerIds(projectRoot, catId, config = readInvocationMcpConfig(projectRoot).config, options) {
+  return disabledCapturedServers(projectRoot, catId, config, options);
+}
 
 function toCapabilities(serverMap) {
   return {
@@ -247,7 +267,7 @@ describe('resolveAcpMcpServers', () => {
 });
 
 describe('summarizeAcpMcpServers', () => {
-  it('redacts auth-like env values in debug summaries', () => {
+  it('omits native launch inputs and endpoints from debug summaries', () => {
     const summary = summarizeAcpMcpServers([
       {
         name: 'external-auth',
@@ -261,21 +281,29 @@ describe('summarizeAcpMcpServers', () => {
           { name: 'SAFE_FLAG', value: '1' },
         ],
       },
+      { name: 'remote', type: 'http', url: 'https://example.invalid/?token=fixture-value', headers: [] },
     ]);
-
-    assert.deepStrictEqual(summary.servers[0].env, [
-      { name: 'AUTHORIZATION', value: '***' },
-      { name: 'BEARER', value: '***' },
-      { name: 'COOKIE', value: '***' },
-      { name: 'SESSION_ID', value: '***' },
-      { name: 'SAFE_FLAG', value: '1' },
-    ]);
+    assert.deepEqual(summary, {
+      provider: 'acp',
+      serverCount: 2,
+      servers: [
+        { name: 'external-auth', transport: 'stdio' },
+        { name: 'remote', transport: 'http' },
+      ],
+    });
   });
 });
 
 describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () => {
   const temps = [];
   const makeTempRoot = (opts) => makeTempDir(temps, opts);
+  const expectedSplitIds = [
+    'cat-cafe-audio',
+    'cat-cafe-collab',
+    'cat-cafe-limb',
+    'cat-cafe-memory',
+    'cat-cafe-signals',
+  ];
 
   afterEach(() => {
     for (const d of temps) rmSync(d, { recursive: true, force: true });
@@ -286,14 +314,7 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
     const root = makeTempRoot();
     const result = await resolveAcpMcpServers(root, ['cat-cafe']);
 
-    assert.equal(result.length, 6, 'monolith expands to 6 split servers');
-    const names = new Set(result.map((s) => s.name));
-    assert.ok(names.has('cat-cafe-collab'));
-    assert.ok(names.has('cat-cafe-memory'));
-    assert.ok(names.has('cat-cafe-signals'));
-    assert.ok(names.has('cat-cafe-limb'));
-    assert.ok(names.has('cat-cafe-audio'));
-    assert.ok(names.has('cat-cafe-finance'));
+    assert.deepEqual(result.map((server) => server.name).sort(), expectedSplitIds);
   });
 
   it('auto-generates cat-cafe-collab from projectRoot', async () => {
@@ -326,17 +347,47 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
     assert.equal(result[0].args[0], fileURLToPath(import.meta.resolve('@cat-cafe/mcp-server/dist/audio.js')));
   });
 
-  it('auto-generates cat-cafe-finance from projectRoot (F207 Phase B0)', async () => {
+  it('treats the retired Host whitelist id as inactive after capability cleanup', async () => {
+    const { RETIRED_HOST_MCP_SPLIT_ID } = await import('@cat-cafe/mcp-server/dist/mcp-launch-contract.js');
     const root = makeTempRoot();
-    const result = await resolveAcpMcpServers(root, ['cat-cafe-finance']);
-
-    assert.equal(result.length, 1);
-    assert.equal(result[0].name, 'cat-cafe-finance');
-    assert.equal(result[0].command, process.execPath);
-    assert.equal(result[0].args[0], fileURLToPath(import.meta.resolve('@cat-cafe/mcp-server/dist/finance.js')));
+    const whitelist = [RETIRED_HOST_MCP_SPLIT_ID];
+    assert.deepEqual(
+      await resolveAcpMcpServers(root, whitelist, undefined, {
+        capabilitiesConfig: { version: 2, capabilities: [] },
+      }),
+      [],
+    );
+    const external = {
+      id: RETIRED_HOST_MCP_SPLIT_ID,
+      type: 'mcp',
+      source: 'external',
+      enabled: true,
+      mcpServer: { command: 'npx', args: ['external-fixture'] },
+    };
+    const legacy = {
+      ...external,
+      mcpServer: {
+        command: 'node',
+        args: [join(root, 'packages/mcp-server/dist', RETIRED_HOST_MCP_SPLIT_ID.slice('cat-cafe-'.length) + '.js')],
+      },
+    };
+    assert.deepEqual(
+      await resolveAcpMcpServers(root, whitelist, undefined, {
+        capabilitiesConfig: { version: 2, capabilities: [legacy] },
+      }),
+      [],
+    );
+    const servers = await resolveAcpMcpServers(root, whitelist, undefined, {
+      capabilitiesConfig: { version: 2, capabilities: [external] },
+    });
+    assert.deepEqual(
+      servers.map((server) => server.name),
+      whitelist,
+    );
+    assert.deepEqual(servers[0].args, ['external-fixture']);
   });
 
-  it('auto-generates all canonical 6-split builtins (F193/F195/F207)', async () => {
+  it('auto-generates all canonical 5-split builtins (F193/F195)', async () => {
     const root = makeTempRoot();
     const result = await resolveAcpMcpServers(root, [
       'cat-cafe-collab',
@@ -344,10 +395,9 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
       'cat-cafe-signals',
       'cat-cafe-limb',
       'cat-cafe-audio',
-      'cat-cafe-finance',
     ]);
 
-    assert.equal(result.length, 6);
+    assert.equal(result.length, 5);
     const names = result.map((s) => s.name);
     assert.deepStrictEqual(names, [
       'cat-cafe-collab',
@@ -355,11 +405,10 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
       'cat-cafe-signals',
       'cat-cafe-limb',
       'cat-cafe-audio',
-      'cat-cafe-finance',
     ]);
 
     const entrypoints = result.map((s) => basename(s.args[0]));
-    assert.deepStrictEqual(entrypoints, ['collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js', 'finance.js']);
+    assert.deepStrictEqual(entrypoints, ['collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
   });
 
   it('deduplicates when whitelist has both monolith and split names (#712)', async () => {
@@ -371,13 +420,7 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
       'cat-cafe-signals',
     ]);
 
-    assert.equal(result.length, 6, 'monolith expands but dedupes with explicit splits');
-    const names = new Set(result.map((s) => s.name));
-    assert.ok(names.has('cat-cafe-collab'));
-    assert.ok(names.has('cat-cafe-memory'));
-    assert.ok(names.has('cat-cafe-signals'));
-    assert.ok(names.has('cat-cafe-limb'), 'limb added from monolith expansion');
-    assert.ok(names.has('cat-cafe-audio'), 'audio added from monolith expansion');
+    assert.deepEqual(result.map((server) => server.name).sort(), expectedSplitIds);
   });
 
   it('#712: resolves non-builtin servers from capabilities.json', async () => {

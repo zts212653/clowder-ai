@@ -1,18 +1,11 @@
 import { clampBallSize } from '@cat-cafe/shared';
-import { validateCompanionReply as validateDeskReply } from '@clowder-ai/plugin-contract-033c0';
-import { type CompanionCommand, validateCompanionReply } from '@clowder-ai/plugin-contract-beta23';
-import { validateCompanionReply as validateWorkReply } from '@clowder-ai/plugin-contract-beta25';
-import { validateCompanionReply as validatePresentationReply } from '@clowder-ai/plugin-contract-beta27';
-import { validateCompanionReply as validateLetterReply } from '@clowder-ai/plugin-contract-beta28';
-import {
-  type CompanionCommand as AppAssistCommand,
-  validateCompanionReply as validateAppAssistReply,
-} from '@clowder-ai/plugin-contract-beta29';
+import type { CompanionCommand } from '@clowder-ai/plugin-contract-beta23';
+import type { CompanionCommand as AppAssistCommand } from '@clowder-ai/plugin-contract-beta29';
 import { z } from 'zod';
+import { companionContractModules } from '../../../plugin/desktop-window-runtime/companion-contract-modules.js';
 import type { HostCompanionReply } from '../../../plugin/desktop-window-runtime/companion-private-wire.js';
 import {
   type CompanionArchiveContract,
-  type CompanionContract,
   companionContractHas,
 } from '../../../plugin/desktop-window-runtime/published-companion-v2.js';
 import { COMPANION_PLUGIN_ID } from '../../companion-settings.js';
@@ -24,14 +17,6 @@ const settledCall = z.enum(['unchanged', 'stopped']);
 // Published beta.23/24 archives reject smaller replies. Keep the saved owner
 // preference intact, but project a value their public contract can consume.
 const publishedModernBallSizeMin = 48;
-/** The settings reply schema of each line that changed it; earlier modern lines read beta.23's. */
-const SETTINGS_REPLIES: Partial<Record<CompanionContract, (value: unknown) => value is HostCompanionReply>> = {
-  '0.1.0-beta.25': validateWorkReply,
-  '0.1.0-beta.27': validatePresentationReply,
-  '0.1.0-beta.28': validateLetterReply,
-  '0.1.0-beta.29': validateAppAssistReply,
-  '0.3.3-candidate.0': validateDeskReply,
-};
 
 function publishedBallSize(size: number | null | undefined, contract: CompanionArchiveContract['contract']) {
   const clamped = clampBallSize(size);
@@ -72,7 +57,11 @@ export async function readModernCompanionSettings(
     companions: response.body.companions,
     selectedCompanionStatus: response.body.selectedCompanionStatus,
   };
-  return (SETTINGS_REPLIES[contract] ?? validateCompanionReply)(candidate) ? candidate : unavailable();
+  // Earlier modern lines use beta.23's settings reply schema.
+  const settingsContract = companionContractHas(contract, 'smallBall') ? contract : '0.1.0-beta.23';
+  const validateReply: (value: unknown) => value is HostCompanionReply =
+    companionContractModules[settingsContract]().validateCompanionReply;
+  return validateReply(candidate) ? candidate : unavailable();
 }
 
 const pluginPath = `/api/plugin-manager/plugins/${COMPANION_PLUGIN_ID}`;

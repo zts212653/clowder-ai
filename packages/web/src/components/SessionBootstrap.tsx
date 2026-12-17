@@ -1,15 +1,11 @@
 'use client';
 
 import { useEffect } from 'react';
-import { API_URL } from '@/utils/api-client';
-
-let established = false;
+import { ensureApiSession } from '@/utils/api-client';
 
 export function SessionBootstrap() {
   useEffect(() => {
-    if (established) return;
-    established = true;
-    fetch(`${API_URL}/api/session`, { credentials: 'include' }).catch(() => {});
+    void ensureApiSession().catch(() => {});
   }, []);
   return null;
 }

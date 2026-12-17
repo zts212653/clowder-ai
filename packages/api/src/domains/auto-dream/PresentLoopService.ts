@@ -32,6 +32,7 @@ export class PresentLoopService {
     private readonly projector: DiaryProjectionReconciler,
     private readonly privateOwnerUserId: string,
     private readonly proactiveRelationshipService?: ProactiveRelationshipService,
+    private readonly reconcileReflectionCues?: (catId: string) => Promise<void>,
   ) {}
 
   acceptsOwner(ownerUserId: string): boolean {
@@ -40,6 +41,7 @@ export class PresentLoopService {
 
   async beginScheduledRun(input: BeginScheduledPresentLoopInput): Promise<BeginScheduledPresentLoopResult> {
     this.requireConfiguredOwner(input.ownerUserId);
+    await this.reconcileReflectionCues?.(input.catId);
     await this.proactiveRelationshipService?.reconcileNaturalEchoes(input.ownerUserId, input.catId);
     const started = await this.store.beginRun({
       ownerUserId: input.ownerUserId,

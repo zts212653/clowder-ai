@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 let app;
 let fixture;
@@ -56,7 +57,7 @@ catch (error) { process.exit(typeof error.status === 'number' ? error.status : 1
   const { registerWorktrees } = await import('../dist/domains/workspace/workspace-security.js');
   registerWorktrees([{ id: worktreeId, root, branch: 'fixture', head: 'fixture' }]);
   const { workspaceRoutes } = await import('../dist/routes/workspace.js');
-  app = Fastify();
+  app = asLocalOwner(Fastify());
   await app.register(workspaceRoutes);
   await app.ready();
 });

@@ -256,11 +256,41 @@ function workbenchModels() {
     },
     get files() {
       const { workspace, fileSearch } = source;
-      const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId),
-        picker = wt ? { root: wt.root, branch: wt.branch, head: wt.head, worktrees: workspace.worktrees } : null;
+      const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId);
+      const projectRoots = (workspace.projectRoots ?? workspace.worktrees).map(function (root) {
+        const name =
+          root.root
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .at(-1) || root.root;
+        return {
+          id: root.id,
+          root: root.root,
+          name: name,
+          label:
+            root.sourceKind === 'worktree' && root.branch && root.branch !== 'exported'
+              ? name + ' · ' + root.branch
+              : name,
+          current: root.id === workspace.worktreeId,
+          selectionRoot: root.sourceKind === 'project' ? root.root : '',
+          removable: root.sourceKind === 'linked' && root.removable,
+        };
+      });
       return {
         load: workspace.error || fileSearch.error ? 'error' : workspace.loading || fileSearch.loading ? 'loading' : '',
-        wt: picker,
+        rootsError: workspace.rootsError,
+        rootLabel: wt
+          ? wt.root
+              .replace(/[\\/]+$/, '')
+              .split(/[\\/]/)
+              .at(-1) || wt.root
+          : tc('wsGit.worktrees'),
+        wt: wt ? { root: wt.root, branch: wt.branch, head: wt.head, worktrees: workspace.worktrees } : null,
+        rootTip: wt?.root || tc('wsGit.worktrees'),
+        projectRoots: projectRoots,
+        removableRoots: projectRoots.filter(function (root) {
+          return root.removable;
+        }),
         q: ui.q,
         searching: !!ui.q,
         tree: fileTree(workspace.tree),
@@ -351,7 +381,12 @@ function workbenchModels() {
             },
           }
         : source.openFailed
-          ? { load: 'error', readError: source.openFailed }
+          ? {
+              load: 'error',
+              readError: source.openFailed.reason,
+              worktreeId: source.openFailed.worktreeId,
+              filePath: source.openFailed.path,
+            }
           : null;
 
       return filePage;
@@ -370,8 +405,10 @@ function workbenchModels() {
         slot: 'ws.changes.file',
         diff: {
           mode: ui.diffMode,
+          path: f.path,
+          load: patch?.id === workspace.worktreeId && patch.path === f.path ? patch.load : 'idle',
           hunks:
-            patch?.id === workspace.worktreeId
+            patch?.id === workspace.worktreeId && patch.path === f.path
               ? patch.parsed
                   .filter((file) => file.path === f.path)
                   .flatMap((file) =>
@@ -388,11 +425,15 @@ function workbenchModels() {
       });
 
       return {
-        load: ui.reviewOpen ? native.load || git.load : git.load,
+        load: ui.reviewOpen ? native.load : '',
+        gitLoading:
+          !ui.reviewOpen &&
+          (git.id !== workspace.worktreeId ||
+            (git.loads ? git.loads[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]] : git.load) ===
+              'loading'),
         gitError:
           git.id === workspace.worktreeId && git.errors
-            ? git.errors[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]] ||
-              (ui.gitView === 'status' ? git.errors.diff : '')
+            ? git.errors[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]]
             : '',
         prChanges: ui.prTarget ? prChangesVM(ui.prTarget) : null,
         nativeTargets: native.nativeTargets,
@@ -425,6 +466,7 @@ function workbenchModels() {
         }),
         wt: picker,
         branch: wt?.branch,
+        baseBranch: g?.health?.baseBranch || 'main',
         drift: drift
           ? {
               available: drift.available,
@@ -517,7 +559,8 @@ function executionModel(query) {
     data = projectChatData(),
     state = S.ws,
     { invocations, external, externalDetail, read, detail, search } = source;
-  const rows = read.threadId === data.threadId ? read : { sessions: [], runs: [], load: 'loading' };
+  const rows =
+    read.threadId === data.threadId ? read : { sessions: [], runs: [], load: 'loading', nextCursor: undefined };
   const externalRows = external.threadId === data.threadId ? external : { sessions: [], load: 'loading' };
   const cats = [
     ...new Set([
@@ -551,8 +594,8 @@ function executionModel(query) {
       current: !!cur,
       running: !!live,
       hasSession: !!cur,
-      sessionSeq: cur && cur.seq,
-      sessionId: cur && cur.cliSessionId,
+      sessionSeq: cur?.seq > 0 ? cur.seq : null,
+      sessionId: cur?.cliSessionId || null,
       session: cur
         ? { cli: cur.cliSessionId, compressed: cur.compressionCount > 0, ctxWarn: !!ctx && ctx.fillRatio >= 0.8 }
         : null,
@@ -572,7 +615,7 @@ function executionModel(query) {
         : null,
       hasContext: !!ctx,
       context: ctx ? { used: ctx.usedTokens, ceiling: ctx.windowTokens, source: ctx.source } : null,
-      contextPercent: ctx ? ctx.fillRatio * 100 : 0,
+      contextPercent: ctx ? Math.round(ctx.fillRatio * 100) : 0,
       quota: VM.memberQuota(id, cat && cat.accountRef),
       contextWarn: !!ctx && ctx.fillRatio >= 0.8,
       run: {
@@ -595,11 +638,11 @@ function executionModel(query) {
         .map(function (s) {
           return {
             key: s.id,
-            seq: s.seq,
+            seq: s.seq > 0 ? s.seq : null,
             sealed: s.status === 'sealed',
             state: s.status,
             reason: s.sealReason,
-            sid: s.cliSessionId || s.id,
+            sid: s.cliSessionId === null ? null : s.cliSessionId || s.id,
             at: s.sealedAt || s.createdAt,
             runsId: 'runs-' + s.id,
             runs: rows.runs
@@ -656,7 +699,10 @@ function executionModel(query) {
     const q = query.trim(),
       searched = search.threadId === data.threadId && search.query === q;
     return {
-      load: rows.load || externalRows.load || (q ? (searched ? search.load : 'loading') : ''),
+      load: rows.load || (q ? (searched ? search.load : 'loading') : ''),
+      running: (homeLive?.runs || projectChat(data, CS).executionRows).filter((run) => !run.error),
+      canLoadMore: !q && !!rows.nextCursor,
+      loadingMore: !!rows.loadingMore,
       external: externalRows.sessions.map((x) => ({
         id: x.sessionId,
         title: x.title || data.cats.find((c) => c.id === x.catId)?.displayName || x.catId,
@@ -691,6 +737,45 @@ function executionModel(query) {
           : [],
       now: members.filter((c) => c.current),
       past: members.filter((c) => !c.current),
+      // The current execution comes from the live projection, so the first screen has a
+      // row before the transcript listing answers. History merges in when it arrives.
+      recent: (function () {
+        const live = (homeLive?.runs || projectChat(data, CS).executionRows)
+          .filter(function (r) {
+            return !r.error;
+          })
+          .map(function (r) {
+            const id = r.invocationId || r.turnInvocationId || r.key;
+            return {
+              key: id,
+              who: r.catId || r.who,
+              status: 'running',
+              running: true,
+              preview: r.preview || r.title || r.text || r.command || '',
+              at: r.startedAt || r.at || 0,
+              invocationId: id,
+            };
+          });
+        const seen = new Set();
+        return live
+          .concat(
+            rows.runs.map(function (r) {
+              var run = executionRun(r, data.messages);
+              run.running = r.status === 'running';
+              return run;
+            }),
+          )
+          .filter(function (run) {
+            const id = run.invocationId || run.key;
+            if (!id || seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          })
+          .sort(function (a, b) {
+            return (b.running ? 1 : 0) - (a.running ? 1 : 0) || (b.at || 0) - (a.at || 0);
+          })
+          .slice(0, 20);
+      })(),
     };
   };
   if (externalDetail) {
@@ -731,7 +816,7 @@ function executionModel(query) {
             ).excerpt) ||
           summary.keyMessages[0] ||
           sub,
-        seq: summary.sessionSeq,
+        seq: summary.sessionSeq > 0 ? summary.sessionSeq : null,
         at: summary.startedAt,
         sealed: summary.sessionStatus === 'sealed',
         name: (function (cat) {
@@ -970,6 +1055,7 @@ function recentWorksModels() {
         : data.threads.find(function (t) {
             return t.id === data.threadId;
           })?.projectPath,
+    retry = read.historyPending ? 'pending' : read.load === 'error' ? 'error' : '',
     owners = read.projectId === projectId && read.load === '' ? read.artifacts : [];
   return {
     recentWorkOwners: owners,
@@ -981,6 +1067,7 @@ function recentWorksModels() {
             ? { load: 'loading', works: { items: [] } }
             : {
                 load: read.load,
+                ...(retry ? { retry } : {}),
                 works: {
                   items: read.artifacts.map(function (w, index) {
                     const c = data.cats.find(function (c) {

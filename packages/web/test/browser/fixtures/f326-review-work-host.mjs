@@ -7,7 +7,7 @@ import { createWorkResponseAuthority } from '../../../../api/src/domains/collabo
 import { LivingWorkService } from '../../../../api/src/domains/collaborative-content/works/service.ts';
 import { WorkVideoContextService } from '../../../../api/src/domains/collaborative-content/works/video-context.ts';
 import { createWorkWorkspaceSource } from '../../../../api/src/domains/collaborative-content/works/workspace-source.ts';
-import { withContentTask } from '../../../../api/src/domains/video-studio/content-owner/published-media-access.ts';
+import { withContentTask } from '../../../../api/src/domains/content-owner/published-media-access.ts';
 import { registerLivingWorkRoutes } from '../../../../api/src/routes/living-work-routes.ts';
 
 /** Private authenticated fixture composition of the same Work/response owners and routes as index.ts.

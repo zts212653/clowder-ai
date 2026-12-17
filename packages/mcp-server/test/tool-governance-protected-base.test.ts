@@ -104,7 +104,6 @@ function legacyModule(tool: {
     buildSignalTools: empty,
     buildLimbTools: empty,
     buildAudioTools: empty,
-    buildFinanceTools: empty,
     AGENT_KEY_TOOLS: new Set<string>(),
     EXPLICIT_TOOL_ANNOTATIONS: { [tool.name]: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
   };

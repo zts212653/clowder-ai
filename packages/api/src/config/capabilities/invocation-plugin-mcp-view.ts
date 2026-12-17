@@ -40,6 +40,14 @@ export function invocationPluginMcpIssues(whitelist?: readonly string[] | null) 
   return whitelist?.length ? issues.filter((issue) => whitelist.includes(issue.capabilityId)) : [...issues];
 }
 
+/** Record a failed optional HTTP inventory against its call-owned activation, never caller-supplied identity. */
+export function recordInvocationPluginMcpIssue(serverName: string, reasonCode: PluginMcpToolIssue['reasonCode']) {
+  const context = invocationView.getStore();
+  const entry = context?.view?.entries.find((item) => item.capabilityId.replaceAll(':', '__') === serverName);
+  if (!entry || context?.toolIssues.some((issue) => issue.capabilityId === entry.capabilityId)) return;
+  context?.toolIssues.push({ pluginId: entry.pluginId, capabilityId: entry.capabilityId, reasonCode });
+}
+
 /** Execution-local fences for the original selected activations, never serialized into MCP servers. */
 export function captureInvocationPluginMcpCurrentness(
   servers: readonly {

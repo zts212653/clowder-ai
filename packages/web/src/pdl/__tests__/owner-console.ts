@@ -149,6 +149,8 @@ export function createOwnerConsole(options: ProjectionOptions = {}) {
     tc: (key: string) => key,
     onStart: () => {},
     render: () => {},
+    setTimeout,
+    clearTimeout,
     requestAnimationFrame: (fn: () => void) => {
       fn();
       return 1;
@@ -229,9 +231,7 @@ export type OwnerContext = Context;
 export const ownerFunctions = {
   team: 'Team',
   signals: 'Signals',
-  evolution: 'Evolution',
   ops: 'Ops',
-  evaluation: 'Evaluation',
   voice: 'Voice',
   desktop: 'Desktop',
   sources: 'Sources',
@@ -257,7 +257,6 @@ export function projectOwner(
     context.CS.voice = binding.state;
     context.chatDataSnapshot.chat.threadId = (binding.data as { threadId: string }).threadId;
   }
-  if (name === 'evaluation') context.CS.evalDuty = binding.state;
   if (name === 'memory')
     Object.assign(context.CS, {
       m: binding.state,
@@ -268,7 +267,6 @@ export function projectOwner(
     context.CS.m = ui;
     context.CS.memoryLibraryDraft = binding.draft;
   }
-  if (name === 'evolution') context.CS.evolutionReading = binding.state;
   context.receiveProjectData(
     name === 'memoryExplore' ? { memory: { explore: binding.data } } : { [name]: binding.data },
   );

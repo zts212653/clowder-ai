@@ -75,6 +75,9 @@ for (const batch of [false, true])
       false,
       'the retained reservation must not hide an ownerless parent from recovery',
     );
+    assert.deepEqual(h.processor.listAbandonedProviderTeardowns('thread-1', 'user-1'), ['inv-1']);
+    assert.deepEqual(h.processor.listAbandonedProviderTeardowns('new-thread', 'user-1'), []);
+    assert.deepEqual(h.processor.listAbandonedProviderTeardowns('thread-1', 'different-user'), []);
     assert.equal(completions.length, 0, 'unknown stop is not a completed task');
     assert.equal(emitted.filter((message) => message.providerTeardown === 'unconfirmed').length, 2);
   });

@@ -742,7 +742,7 @@ describe('AcpClient', () => {
     assert.equal(capturedResponse?.outcome?.optionId, 'reject');
   });
 
-  it('iCode: dispatches private request_input to a session-scoped request handler', async () => {
+  it('rejects the retired iCode private request as an unsupported method', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();
     let capturedResponse = null;
 
@@ -756,12 +756,6 @@ describe('AcpClient', () => {
 
     client = new AcpClient({ command: 'fake', args: [], cwd: '/tmp', spawnFn: () => child });
     await client.initialize();
-    const requests = [];
-    client.setSessionRequestHandler('icode-session', async (request) => {
-      requests.push(request);
-      return { answers: [{ values: ['A'], note: '' }], cancelled: false };
-    });
-
     agentStdout.write(
       JSON.stringify({
         jsonrpc: '2.0',
@@ -772,13 +766,7 @@ describe('AcpClient', () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    assert.equal(requests.length, 1);
-    assert.deepEqual(capturedResponse?.result, {
-      answers: [{ values: ['A'], note: '' }],
-      cancelled: false,
-    });
-
-    client.setSessionRequestHandler('icode-session', undefined);
+    assert.equal(capturedResponse?.error?.code, -32601);
   });
 
   it('promptStream yields events as they arrive and returns stopReason', async () => {
@@ -837,6 +825,123 @@ describe('AcpClient', () => {
     assert.equal(events[0].update.content.text, 'Hello');
     assert.equal(events[1].update.sessionUpdate, 'agent_thought_chunk');
     assert.equal(events[2].update.content.text, ' World');
+  });
+
+  it('returns valid ACP usage on the prompt terminal response', async () => {
+    const { child, clientStdin, agentStdout } = createMockChild();
+    clientStdin.on('data', (chunk) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') agentRespond(agentStdout, msg.id, INIT_RESULT);
+        else if (msg.method === 'session/new') agentRespond(agentStdout, msg.id, { sessionId: 'usage-session' });
+        else if (msg.method === 'session/prompt') {
+          agentRespond(agentStdout, msg.id, {
+            stopReason: 'end_turn',
+            usage: { inputTokens: 5, cachedReadTokens: 2, outputTokens: -1, other: 'fictional-private-value' },
+          });
+        }
+      }
+    });
+    client = new AcpClient({
+      command: 'fake',
+      args: [],
+      cwd: process.cwd(),
+      spawnFn: () => child,
+    });
+    await client.initialize();
+    await client.newSession();
+    let usage;
+    const result = await Array.fromAsync(
+      client.promptStream('usage-session', 'hello', {
+        onTerminalUsage: (report) => {
+          usage = report;
+        },
+      }),
+    );
+    assert.deepEqual(result, []);
+    assert.deepEqual(usage, { inputTokens: 5, cachedReadTokens: 2 });
+  });
+
+  for (const terminal of ['accepted', 'cancelled', 'rejected']) {
+    it('ACP stdio transport acknowledgement requires your prompt reply: ' + terminal, async () => {
+      const { child, clientStdin, agentStdout } = createMockChild();
+      let snapshot;
+      clientStdin.on('data', (chunk) => {
+        const request = JSON.parse(chunk.toString());
+        if (request.method === 'initialize') agentRespond(agentStdout, request.id, INIT_RESULT);
+        if (request.method === 'session/prompt') {
+          snapshot = request;
+          agentRespond(agentStdout, 'unrelated-request', { stopReason: 'end_turn' });
+          agentNotify(agentStdout, 'session/update', {
+            sessionId: 'ack-stdio',
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'progress' } },
+          });
+        }
+      });
+      client = new AcpClient({ command: 'fake', args: [], cwd: '/tmp', spawnFn: () => child });
+      await client.initialize();
+      const receipts = [];
+      const body = 'identity\n\nexact voice text \u{1f642}  ';
+      const stream = client.promptStream('ack-stdio', body, {
+        onAccepted: (receipt) => {
+          receipts.push(receipt);
+        },
+      });
+      assert.equal((await stream.next()).value.update.content.text, 'progress');
+      assert.deepEqual(receipts, [], 'an unrelated response and streamed output cannot acknowledge our request');
+
+      if (terminal === 'rejected') {
+        agentStdout.write(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: snapshot.id,
+            error: { code: -32000, message: 'rejected' },
+          }) + '\n',
+        );
+        await assert.rejects(stream.next(), /rejected/);
+      } else {
+        agentRespond(agentStdout, snapshot.id, { stopReason: terminal === 'accepted' ? 'end_turn' : 'cancelled' });
+        const end = await stream.next();
+        assert.equal(end.done, true);
+      }
+      assert.deepEqual(snapshot.params.prompt, [{ type: 'text', text: body }]);
+      assert.deepEqual(receipts, terminal === 'accepted' ? [{ requestId: snapshot.id, body }] : []);
+    });
+  }
+
+  it('an opted-in ACP client drains a late usage update for the same successful prompt', async () => {
+    const { child, clientStdin, agentStdout } = createMockChild();
+    clientStdin.on('data', (chunk) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') agentRespond(agentStdout, msg.id, INIT_RESULT);
+        else if (msg.method === 'session/new') agentRespond(agentStdout, msg.id, { sessionId: 'usage-session' });
+        else if (msg.method === 'session/prompt') {
+          agentRespond(agentStdout, msg.id, {
+            stopReason: 'end_turn',
+            usage: { inputTokens: 5, cachedReadTokens: 2, outputTokens: -1, other: 'fictional-private-value' },
+          });
+        }
+      }
+    });
+    client = new AcpClient({
+      command: 'fake',
+      args: [],
+      cwd: process.cwd(),
+      spawnFn: () => child,
+    });
+    await client.initialize();
+    await client.newSession();
+    let usage;
+    const result = await Array.fromAsync(
+      client.promptStream('usage-session', 'hello', {
+        onTerminalUsage: (report) => {
+          usage = report;
+        },
+      }),
+    );
+    assert.deepEqual(result, []);
+    assert.deepEqual(usage, { inputTokens: 5, cachedReadTokens: 2 });
   });
 
   it('promptStream filters events by sessionId', async () => {
@@ -913,44 +1018,6 @@ describe('AcpClient', () => {
     client = null;
   });
 
-  it('emits capacity signal to registered onCapacity listeners', async () => {
-    const { child, clientStdin, agentStdout } = createMockChild();
-
-    clientStdin.on('data', (chunk) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const msg = JSON.parse(line);
-        if (msg.method === 'initialize') {
-          agentRespond(agentStdout, msg.id, INIT_RESULT);
-        }
-      }
-    });
-
-    client = new AcpClient({
-      command: 'fake',
-      args: [],
-      cwd: '/tmp',
-      spawnFn: () => child,
-    });
-
-    await client.initialize();
-
-    let captured = null;
-    client.onCapacity((signal) => {
-      captured = signal;
-    });
-
-    // Simulate stderr from Gemini CLI with 429/capacity error
-    child.stderr.write(
-      'Attempt 1 failed with status 429. Retrying with backoff... ' +
-        'No capacity available for model gemini-3.1-pro-preview on the server\n',
-    );
-    await new Promise((r) => setTimeout(r, 10));
-
-    assert.ok(captured, 'listener should receive capacity signal');
-    assert.match(captured.message, /No capacity available/);
-    assert.ok(captured.timestamp > 0);
-  });
-
   it('sends session/cancel when session/prompt times out', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();
     const sentMessages = [];
@@ -989,82 +1056,6 @@ describe('AcpClient', () => {
     assert.ok(cancelMsg, 'session/cancel should be sent after prompt timeout');
     assert.equal(cancelMsg.params.sessionId, 'timeout-sess');
   });
-
-  it('offCapacity prevents receiving signals after unregistration', async () => {
-    const { child, clientStdin, agentStdout } = createMockChild();
-
-    clientStdin.on('data', (chunk) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const msg = JSON.parse(line);
-        if (msg.method === 'initialize') {
-          agentRespond(agentStdout, msg.id, INIT_RESULT);
-        }
-      }
-    });
-
-    client = new AcpClient({
-      command: 'fake',
-      args: [],
-      cwd: '/tmp',
-      spawnFn: () => child,
-    });
-
-    await client.initialize();
-
-    let captured = null;
-    const fn = (signal) => {
-      captured = signal;
-    };
-    client.onCapacity(fn);
-
-    // Signal while registered → captured
-    child.stderr.write('No capacity available for model gemini-3.1-pro-preview\n');
-    await new Promise((r) => setTimeout(r, 10));
-    assert.ok(captured, 'should receive signal while registered');
-
-    // Unregister and reset
-    client.offCapacity(fn);
-    captured = null;
-
-    // Signal after unregister → NOT captured
-    child.stderr.write('No capacity available for model gemini-3.1-pro-preview again\n');
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(captured, null, 'should NOT receive signals after offCapacity');
-  });
-
-  it('recentCapacitySignal persists even without registered listeners', async () => {
-    const { child, clientStdin, agentStdout } = createMockChild();
-
-    clientStdin.on('data', (chunk) => {
-      for (const line of chunk.toString().trim().split('\n')) {
-        const msg = JSON.parse(line);
-        if (msg.method === 'initialize') {
-          agentRespond(agentStdout, msg.id, INIT_RESULT);
-        }
-      }
-    });
-
-    client = new AcpClient({
-      command: 'fake',
-      args: [],
-      cwd: '/tmp',
-      spawnFn: () => child,
-    });
-
-    await client.initialize();
-
-    // No listener registered — but recentCapacitySignal should still capture
-    assert.equal(client.recentCapacitySignal, null, 'initially null');
-
-    child.stderr.write('No capacity available for model gemini-3.1-pro-preview on the server\n');
-    await new Promise((r) => setTimeout(r, 10));
-
-    assert.ok(client.recentCapacitySignal, 'should capture signal without listeners');
-    assert.match(client.recentCapacitySignal.message, /No capacity available/);
-    assert.ok(client.recentCapacitySignal.timestamp > 0);
-  });
-
-  // ─── F149: Stream Idle Watchdog Tests ─────────────────────────
 
   it('F149: idle watchdog injects stream_idle_warning after idle threshold', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();

@@ -788,7 +788,10 @@ export async function enqueueA2ATargets(
   const preAdmittedEntry = opts.preAdmittedEntries?.find((entry) =>
     pendingAcceptedTargetCats.every((catId) => entry.targets.includes(catId)),
   );
-  if (pendingAcceptedTargetCats.length > 0) {
+  const triggerSource = await deps.messageStore.getById(triggerMessageId);
+  if (pendingAcceptedTargetCats.length > 0 && triggerSource?.extra?.taskHandoffWithdrawn) {
+    queueDiagnostics.push({ targetCats: pendingAcceptedTargetCats, outcome: 'task_handoff_withdrawn' });
+  } else if (pendingAcceptedTargetCats.length > 0) {
     const idempotencyKey = opts.actionSuccessorFence
       ? `action:${opts.actionSuccessorFence.leaseId}:${opts.actionSuccessorFence.generation}`
       : `a2a:${triggerMessageId}`;

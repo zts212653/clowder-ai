@@ -82,5 +82,8 @@ test('Companion discovery cannot admit changed archive bytes', async (t) => {
 
 test('main uses the same Host catalog factory and replacement authority as the production entry regression', async () => {
   const source = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
-  assert.match(source, /const pluginManagerCatalog = createHostOfficialPluginCatalog\(\)/);
+  assert.match(
+    source,
+    /const pluginManagerCatalog = createHostOfficialPluginCatalog\(undefined, undefined, initialPluginController\.signal\)/,
+  );
 });

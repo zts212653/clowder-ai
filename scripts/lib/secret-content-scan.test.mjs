@@ -9,7 +9,7 @@ describe('plaintext secret boundary', () => {
   it('accepts task IDs and source expressions rather than treating them as bare keys', () => {
     for (const value of [
       'task-12345678-1234-1234-1234-123456789abc',
-      'const apiKey = process.env.TTFUND_APIKEY;',
+      'const apiKey = process.env.PROVIDER_API_KEY;',
       'password: authenticationServicePasswordReference',
     ])
       assert.deepEqual(scanSecretContent(value), []);

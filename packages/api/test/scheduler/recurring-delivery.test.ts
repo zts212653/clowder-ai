@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { createDeliverFn } from '../../dist/infrastructure/scheduler/delivery.js';
 import { executeTaskPipeline } from '../../dist/infrastructure/scheduler/execute-pipeline.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { TaskRunnerV2 } from '../../dist/infrastructure/scheduler/TaskRunnerV2.js';
 import { createMainHealthTemplate } from '../../dist/infrastructure/scheduler/templates/main-health.js';
 import { reminderTemplate } from '../../dist/infrastructure/scheduler/templates/reminder.js';
@@ -36,7 +36,7 @@ function task(template: TaskTemplate, id: string, extra: Record<string, unknown>
 function harness() {
   const fixture = createPersistedQueueFixture();
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   const ledger = new RunLedger(db);
   const deliver = createDeliverFn({
     messageStore: fixture.messages,

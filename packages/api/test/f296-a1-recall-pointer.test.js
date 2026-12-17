@@ -14,11 +14,110 @@ const { recallEvidenceWithProvenance } = await import(
   '../dist/domains/cats/services/agents/routing/context-transport.js'
 );
 const { buildSessionBootstrap } = await import('../dist/domains/cats/services/session/SessionBootstrap.js');
+const { HostTurnLifecycleHooks } = await import(
+  '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js'
+);
+const { LifecycleHookRegistry } = await import('../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js');
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
 const { DeliveryCursorStore } = await import('../dist/domains/cats/services/stores/ports/DeliveryCursorStore.js');
 
 const CANDIDATE_TITLE = 'F091 Secret Sauce Distillation';
 const CANDIDATE_SNIPPET = 'Phase C shipped the distillation queue with a nightly rebuild job';
+
+async function deliverSmartWindow(result, candidateCount) {
+  const window = result.contextWindowSupplement;
+  assert.ok(window, 'actual legacy SMART window must expose an optional slot');
+  const registry = new LifecycleHookRegistry();
+  const scope = { ownerUserId: 'user-1', threadId: 'thread-1', invocationId: 'turn-1', catId: 'opus', sessionEpoch: 1 };
+  const settlements = [];
+  const lifetime = new AbortController();
+  registry.register(
+    { pluginId: 'fixture.provider', pluginInstanceId: 'fixture' },
+    [
+      {
+        type: 'lifecycle-hook',
+        id: 'window',
+        hook: 'turn.init',
+        method: 'window',
+        providerPresentation: true,
+      },
+    ],
+    async (_instance, _method, payload) => {
+      if (payload.phase === 'settle_presentation') {
+        settlements.push(...payload.deliveredRefs);
+        return { settledRefs: payload.deliveredRefs };
+      }
+      const now = Date.now();
+      const expiresAt = now + 10_000;
+      const { subjectKey, tokenBudget } = window.signal;
+      const asOf = { kind: 'as_of', value: now };
+      return {
+        fragments: [],
+        presentationPlan: {
+          attemptRef: payload.presentation.attemptRef,
+          omitted: [],
+          offers: [
+            {
+              opaqueRef: 'fixture-window-pointer',
+              validFrom: now,
+              expiresAt,
+              envelope: {
+                candidate: { subjectKey, asOf, sourceTier: 'T2', requested: 'pointer', epistemicCeiling: 'pointer' },
+                segments: {
+                  pointer: `[Related evidence — pointer only]\n${candidateCount} candidates. Use cat_cafe_search_evidence.`,
+                },
+                admission: {
+                  opportunityId: 'fixture',
+                  opportunityKind: 'recall',
+                  producerOwner: 'fixture.provider',
+                  consumerScope: {
+                    kind: 'invocation',
+                    ownerUserId: scope.ownerUserId,
+                    threadId: scope.threadId,
+                    invocationId: scope.invocationId,
+                  },
+                  entryVersion: 'fixture-v1',
+                  subjectKey,
+                  asOf,
+                  sourceRefs: Array.from({ length: candidateCount }, (_, index) => `ref-${index}`),
+                  eligibleSurfaces: ['dynamic_context', 'pointer'],
+                  presentationPolicyRef: 'fixture',
+                  tokenBudget,
+                  expiresAt,
+                  dedupeKey: subjectKey,
+                  invalidators: [{ owner: 'fixture.provider', ref: 'fixture-window' }],
+                  epistemicCeiling: 'pointer',
+                },
+              },
+            },
+          ],
+        },
+      };
+    },
+    lifetime.signal,
+  );
+  const hooks = new HostTurnLifecycleHooks(registry, () => true);
+  const fragments = await hooks.collectTurnInit({
+    ...scope,
+    triggerMessage: { id: 'trigger', text: 'fixture message', origin: 'human' },
+    recentMessageRefs: [],
+    turnSignals: { contextWindow: window.signal },
+    presentationBudget: { maxChars: 1000, maxFragments: 1 },
+  });
+  assert.equal(fragments.length, 1);
+  const context = hooks.projectContextWindow(result.contextText, window, fragments);
+  return {
+    text: [context, ...fragments.map(({ fragment }) => fragment.text)].join('\n'),
+    settlements,
+    async acknowledge() {
+      await hooks.settleProviderDelivery(fragments, {
+        generationId: `sha256:${'a'.repeat(64)}`,
+        occurredAt: Date.now(),
+      });
+      lifetime.abort();
+    },
+  };
+}
 
 function mockMsg(overrides) {
   return canonicalTestMessageInput({
@@ -106,12 +205,14 @@ describe('F296 AC-A1: heuristic recall bodies exit the model prompt', () => {
     const result = await assembleIncrementalContext(deps);
 
     assert.ok(result.contextText.includes('智能窗口'), 'precondition: cold smart-window path');
-    assert.ok(!result.contextText.includes(CANDIDATE_TITLE), 'candidate title must not be injected');
-    assert.ok(!result.contextText.includes(CANDIDATE_SNIPPET), 'candidate snippet must not be injected');
-    assert.ok(!result.contextText.includes('[Evidence:'), 'legacy evidence body line must be gone');
-    assert.match(result.contextText, /\[Related evidence — pointer only\]/, 'content-free pointer must remain');
-    assert.match(result.contextText, /cat_cafe_search_evidence/, 'pointer must carry an exact drill tool');
-    assert.match(result.contextText, /3/, 'pointer may state the content-free candidate count');
+    const { text, acknowledge } = await deliverSmartWindow(result, 3);
+    await acknowledge();
+    assert.ok(!text.includes(CANDIDATE_TITLE), 'candidate title must not be injected');
+    assert.ok(!text.includes(CANDIDATE_SNIPPET), 'candidate snippet must not be injected');
+    assert.ok(!text.includes('[Evidence:'), 'legacy evidence body line must be gone');
+    assert.match(text, /\[Related evidence — pointer only\]/, 'content-free pointer must remain');
+    assert.match(text, /cat_cafe_search_evidence/, 'pointer must carry an exact drill tool');
+    assert.match(text, /3/, 'pointer may state the content-free candidate count');
   });
 
   test('cold context: coverage map carries no candidate body, only a pointer count', async () => {
@@ -121,6 +222,9 @@ describe('F296 AC-A1: heuristic recall bodies exit the model prompt', () => {
 
     const result = await assembleIncrementalContext(deps);
 
+    const { text, acknowledge } = await deliverSmartWindow(result, 2);
+    await acknowledge();
+    assert.match(text, /"recallPointer":\{"candidateCount":2\}/);
     const serialized = JSON.stringify(result.coverageMap);
     assert.ok(!serialized.includes(CANDIDATE_TITLE), 'coverage map must not carry candidate titles');
     assert.ok(!serialized.includes(CANDIDATE_SNIPPET), 'coverage map must not carry candidate snippets');
@@ -138,14 +242,10 @@ describe('F296 AC-A1: heuristic recall bodies exit the model prompt', () => {
     const deps = buildDeps(messageStore, new DeliveryCursorStore(), { evidenceStore: mockEvidenceStore(3) });
 
     const result = await assembleIncrementalContext(deps);
-    const presentation = result.pushRecallPresentations?.[0];
-
-    assert.ok(presentation, 'push recall presentation is still traced');
-    assert.equal(presentation.surface, 'cold_context');
-    assert.equal(presentation.presentationKind, 'pointer', 'trace must be marked pointer, not body');
-    assert.equal(presentation.candidates.length, 3, 'candidate coordinates stay in the trace');
-    const serialized = JSON.stringify(presentation.candidates);
-    assert.ok(!serialized.includes(CANDIDATE_TITLE), 'trace candidates stay content-free');
+    const delivered = await deliverSmartWindow(result, 3);
+    assert.deepEqual(delivered.settlements, []);
+    await delivered.acknowledge();
+    assert.deepEqual(delivered.settlements, ['fixture-window-pointer']);
   });
 
   test('recall producer returns content-free coordinates only', async () => {
@@ -164,53 +264,31 @@ describe('F296 AC-A1: heuristic recall bodies exit the model prompt', () => {
     assert.deepEqual(Object.keys(result.candidates[0]).sort(), ['anchor', 'docKind', 'rank', 'sourcePath']);
   });
 
-  test('SessionBootstrap: auto recall degrades to a content-free pointer', async () => {
+  test('SessionBootstrap exposes only optional continuation capacity for an admitted producer', async () => {
     const sessions = [
       { id: 'sess-0', catId: 'opus', threadId: 'thread-1', status: 'sealed', seq: 0 },
       { id: 'sess-1', catId: 'opus', threadId: 'thread-1', status: 'active', seq: 1 },
     ];
-    const sessionChainStore = {
-      getActive: (catId, threadId) =>
-        sessions.find((s) => s.catId === catId && s.threadId === threadId && s.status === 'active') ?? null,
-      getChain: (catId, threadId) => sessions.filter((s) => s.catId === catId && s.threadId === threadId),
+    const options = {
+      sessionChainStore: {
+        getActive: () => sessions[1],
+        getChain: () => sessions,
+      },
+      transcriptReader: { readDigest: async () => null },
+      threadStore: {
+        get: async () => assert.fail('Host bootstrap no longer performs a title lookup'),
+        getThreadMemory: async () => null,
+      },
     };
-    const threadStore = {
-      get: async () => ({ id: 'thread-1', title: 'Memory lifecycle telemetry' }),
-      getThreadMemory: async () => null,
-    };
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = async () => ({
-      ok: true,
-      json: async () => ({
-        results: [
-          {
-            title: CANDIDATE_TITLE,
-            anchor: 'F091',
-            sourcePath: 'docs/features/F091.md',
-            snippet: CANDIDATE_SNIPPET,
-            sourceType: 'feature',
-          },
-        ],
-      }),
-    });
-    try {
-      const result = await buildSessionBootstrap(
-        { sessionChainStore, transcriptReader: { readDigest: async () => null }, threadStore },
-        'opus',
-        'thread-1',
-      );
-
-      assert.ok(!result.text.includes(CANDIDATE_TITLE), 'bootstrap must not inject candidate titles');
-      assert.ok(!result.text.includes(CANDIDATE_SNIPPET), 'bootstrap must not inject candidate snippets');
-      assert.match(result.text, /\[Project Knowledge Recall — pointer only\]/);
-      assert.match(result.text, /cat_cafe_search_evidence/);
-      const presentation = result.pushRecallPresentations?.[0];
-      assert.ok(presentation, 'trace is still emitted');
-      assert.equal(presentation.presentationKind, 'pointer');
-      assert.ok(!JSON.stringify(presentation.candidates).includes(CANDIDATE_TITLE));
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    const result = await buildSessionBootstrap(options, 'opus', 'thread-1');
+    assert.ok(result.optionalContextTokenBudget > 0);
+    assert.match(result.text, /Session Continuity/);
+    const hot = await buildSessionBootstrap(
+      { ...options, contextProjection: { contextMode: 'hot' } },
+      'opus',
+      'thread-1',
+    );
+    assert.equal(hot, null);
   });
 
   test('no bypass: route-serial / route-parallel own no second recall-body producer', () => {

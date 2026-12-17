@@ -20,8 +20,8 @@ import { fileURLToPath } from 'node:url';
 import type { DurableManagedGateJob } from '../domains/ball-custody/durable-managed-gate-job.js';
 import { readUnixProcessSnapshotSync, type UnixProcessIdentity } from '../utils/cli-process-ownership.js';
 import { createModuleLogger } from './logger.js';
-import { readonlyFailure, runManagedReadonlyCommand } from './managed-readonly-command.js';
-import { READONLY_MAX_TIMEOUT_MS } from './managed-readonly-plan.js';
+import { readonlyFailure, runManagedReadonlyCommand } from './managed-runner/managed-readonly-command.js';
+import { READONLY_MAX_TIMEOUT_MS } from './managed-runner/managed-readonly-plan.js';
 import { buildManagedRunnerEnvironment } from './managed-runner-environment.js';
 import {
   armProcessTreeKillEscalation,

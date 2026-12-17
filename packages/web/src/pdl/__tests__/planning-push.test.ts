@@ -46,13 +46,8 @@ it('projects board selection and dependency views from the held feature records'
     read: { load: '' },
     docs: {},
     threads: [],
-    projects: [],
-    projectsLoad: '',
-    external: { id: '', load: '' },
-    riskResults: null,
     sop: { id: '', value: null, load: '' },
     sopDefinition: { stages: [] },
-    browsing: false,
     dialog: null,
   };
   const ui = { boardV: 'list', hbItem: null, hbView: 'sug', depScope: 'all', node: null, zoom: 1, pan: [0, 0] };

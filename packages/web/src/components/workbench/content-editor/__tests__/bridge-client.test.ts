@@ -96,6 +96,79 @@ describe('content editor bridge client', () => {
     });
   });
 
+  it('reconnects and retries the same settlement without changing the renderer token', async () => {
+    const sessionRef = `editor-session:${'a'.repeat(64)}`;
+    const replacement = `editor_${'b'.repeat(40)}`;
+    const failed = new Response(JSON.stringify({ ok: false, error: { code: 'authority_changed' } }), { status: 409 });
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(failed)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ sessionRef, sessionToken: replacement })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, value: { ownerRevision: 8 } })));
+    const result = await dispatchEditorBridgeRequest(
+      request('content.settle', {
+        expectedOwnerRevision: 7,
+        operationId: 'save-8',
+        bytes: new Uint8Array([1, 2, 3]).buffer,
+      }),
+      { expectedSessionToken: sessionToken, sessionRef, apiBase: '', fetchImpl },
+    );
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.credentials])).toEqual([
+      ['/api/collaborative-content/editor-bridge', 'include'],
+      [`/api/collaborative-content/editor-sessions/${encodeURIComponent(sessionRef)}/resume`, 'include'],
+      ['/api/collaborative-content/editor-bridge', 'include'],
+    ]);
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))).toEqual({
+      recovery: { expectedOwnerRevision: 7, previousSessionToken: sessionToken },
+    });
+    const firstSave = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
+    expect(JSON.parse(String(fetchImpl.mock.calls[2]?.[1]?.body))).toEqual({ ...firstSave, sessionToken: replacement });
+    expect(result.response).toMatchObject({ ok: true, sessionToken, value: { ownerRevision: 8 } });
+  });
+
+  it('retries a lost resume reply and coalesces requests while the same rotation is pending', async () => {
+    const sessionRef = `editor-session:${'a'.repeat(64)}`;
+    const replacement = `editor_${'b'.repeat(40)}`;
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ok: false, error: { code: 'authority_changed' } }, { status: 409 }))
+      .mockRejectedValueOnce(new Error('resume reply did not arrive'))
+      .mockResolvedValueOnce(Response.json({ ok: false, error: { code: 'session_not_found' } }, { status: 404 }))
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      })
+      .mockResolvedValueOnce(Response.json({ ok: false, error: { code: 'session_not_found' } }, { status: 404 }))
+      .mockImplementation(() => Promise.resolve(Response.json({ ok: true, value: { ownerRevision: 8 } })));
+    const hostSession = { token: sessionToken };
+    const options = { expectedSessionToken: sessionToken, sessionRef, apiBase: '', fetchImpl };
+    const save = () =>
+      dispatchEditorBridgeRequest(
+        request('content.settle', {
+          expectedOwnerRevision: 7,
+          operationId: 'save-8',
+          bytes: new Uint8Array([1]).buffer,
+        }),
+        options,
+        hostSession,
+      );
+    expect((await save()).response).toMatchObject({ ok: false, error: { code: 'host_bridge_failed' } });
+    const first = save();
+    await started.promise;
+    const second = save();
+    pending.resolve(Response.json({ sessionRef, sessionToken: replacement }));
+    for (const result of await Promise.all([first, second])) {
+      expect(result.response).toMatchObject({ ok: true, sessionToken, value: { ownerRevision: 8 } });
+    }
+    const resumes = fetchImpl.mock.calls.filter(([path]) => String(path).endsWith('/resume'));
+    expect(resumes).toHaveLength(2);
+    expect(resumes[0]?.[1]?.body).toBe(resumes[1]?.[1]?.body);
+    expect(hostSession.token).toBe(replacement);
+  });
+
   it('fails forged tokens and unknown operations closed without Host dispatch', async () => {
     const fetchImpl = vi.fn();
     const forged = await dispatchEditorBridgeRequest(request('content.load', {}, `editor_${'z'.repeat(40)}`), {

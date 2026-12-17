@@ -79,7 +79,7 @@ export function createPublicationSurface(
     ...(input.messagePublicationSource
       ? { messagePublicationSource: messageMediaPublicationSourceSchema.parse(input.messagePublicationSource) }
       : {}),
-    capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+    capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
   };
 }
 export function resolvePublicationTarget(surface: WorkspaceSurfaceDescriptor): PublicationTarget | null {

@@ -1,218 +1,307 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { mkdir, rmdir, symlink } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
-import { resolveCodexAccountLaunch } from '../dist/config/codex-account-launch.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
-import { writeAgentCommandFile } from '../dist/domains/terminal/tmux-command-file.js';
-import { ALTERNATIVE_CODEX_AUTH_INPUTS, installAmbientCodexAccount } from './helpers/f320-auth-environment.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
+import { captureCodexCliAccount } from '../dist/config/codex-account-environment.js';
+import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
+import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
+import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
+import {
+  assertIsolatedChild,
+  assertSelectedProxy,
+  baseUrl,
+  callbackEnv,
+  changeSelectedProxy,
+  environmentFixture,
+  httpsBaseUrl,
+  installSelectedAccount,
+  instructions,
+  model,
+  nativeId,
+  prompt,
+  readReceipts,
+} from './helpers/issue-1666-codex-environment-fixture.js';
+import { executionFixture } from './helpers/module-execution-fixture.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-function isolateProxyExceptions(t) {
-  const aliases = Object.entries(process.env).filter(([key]) => key.toUpperCase() === 'NO_PROXY');
-  aliases.forEach(([key]) => {
-    delete process.env[key];
+async function cliTurn(t, f, account, resume, overrides) {
+  const invocationId = randomUUID();
+  const exec = await declaredCodexExecFixture(t);
+  const nativeAccountHome = captureCodexCliAccount({
+    descriptor: account.descriptor,
+    account: account.profile,
+    cwd: f.cwd,
+    projectRoot: f.root,
+    model,
+    accountEnv: { OPENAI_API_KEY: account.profile.apiKey },
   });
-  t.after(() => {
-    Object.keys(process.env)
-      .filter((key) => key.toUpperCase() === 'NO_PROXY')
-      .forEach((key) => {
-        delete process.env[key];
-      });
-    aliases.forEach(([key, value]) => {
-      process.env[key] = value;
-    });
-  });
-}
-
-// Protocol-only peer: observes production launch inputs without model calls.
-class Wire {
-  values = [];
-  closed = false;
-  wake = () => {};
-  async *read() {
-    while (!this.closed || this.values.length) {
-      if (this.values.length) yield this.values.shift();
-      else
-        await new Promise((resolve) => {
-          this.wake = resolve;
-        });
-    }
-  }
-  async write(message) {
-    if (message.id === undefined) return;
-    const method = message.method;
-    let result = {};
-    if (method === 'thread/turns/list') result = { data: [], nextCursor: null };
-    if (method === 'config/read') result = { config: {} };
-    if (method === 'configRequirements/read') result = { requirements: null };
-    if (method === 'account/read') result = { account: { type: 'apiKey' } };
-    if (method === 'thread/start' || method === 'thread/resume')
-      result = { thread: { id: 'fixture-thread', turns: [] } };
-    if (method === 'turn/start') result = { turn: { id: 'fixture-turn', status: 'inProgress', items: [] } };
-    this.values.push({ id: message.id, result });
-    if (method === 'turn/start')
-      this.values.push({
-        method: 'turn/completed',
-        params: { threadId: 'fixture-thread', turn: { id: 'fixture-turn', status: 'completed', items: [] } },
-      });
-    this.wake();
-  }
-  async close() {
-    this.closed = true;
-    this.wake();
-  }
-}
-
-for (const [carrierMode, baseUrl] of ['exec_json', 'app_server'].flatMap((carrier) =>
-  [undefined, 'https://gateway.fixture.invalid/v1'].map((endpoint) => [carrier, endpoint]),
-)) {
-  test(`final account/callback environment reaches ${carrierMode} on first call and resume (endpoint=${baseUrl ? 'gateway' : 'official'})`, async (t) => {
-    installAmbientCodexAccount(t);
-    isolateProxyExceptions(t);
-    const root = await realpath(await mkdtemp(join(tmpdir(), 'issue1666-provider-')));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const account = {
-      id: 'issue1666-api',
-      authType: 'api_key',
-      apiKey: 'selected-fixture',
-      ...(baseUrl ? { baseUrl } : {}),
-      envVars: { HOME: root, NO_PROXY: 'account.fixture' },
-    };
-    const launch = resolveCodexAccountLaunch(account, { cwd: root, env: { HOME: root } });
-    const service = new CodexAgentService({
-      carrierMode,
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      rawArchive: { append: async () => {} },
-    });
-    let observed = 0;
-    const inspect = async (options) => {
-      observed++;
-      assert.equal(options.inheritParentEnv, false);
-      for (const key of ALTERNATIVE_CODEX_AUTH_INPUTS)
-        assert.equal(
-          options.env[key],
-          !baseUrl && key === 'CODEX_API_KEY' ? account.apiKey : undefined,
-          `${key} must not select the ambient account; only the official endpoint carries the selected native key`,
-        );
-      assert.equal(options.env.OPENAI_API_KEY, account.apiKey);
-      assert.equal(options.env.HTTP_PROXY, 'http://proxy.fixture.invalid:3128');
-      assert.equal(options.env.CAT_CAFE_INVOCATION_ID, 'issue1666-turn');
-      if (carrierMode === 'exec_json') assert.equal(options.env.CAT_CAFE_EXECUTION_ID, 'owned-execution-fixture');
-      assert.equal(options.env.NO_PROXY, 'account.fixture,localhost,127.0.0.1,::1');
-      if (process.platform !== 'win32') {
-        const dir = await mkdtemp(join(root, 'writer-'));
-        const argv = await writeAgentCommandFile(dir, options, ':');
-        const script = await readFile(argv.at(-1), 'utf8');
-        assert.equal(script.includes("export CODEX_API_KEY='selected-fixture'"), !baseUrl);
-        assert.equal(script.includes("export NO_PROXY='account.fixture,localhost,127.0.0.1,::1'"), true);
-      }
-    };
-    for (const sessionId of [undefined, 'fixture-thread']) {
-      for await (const event of service.invoke('fixture', {
-        workingDirectory: root,
-        invocationId: 'issue1666-turn',
-        codexAccountLaunch: launch,
-        sessionId,
-        accountEnv: account.envVars,
-        callbackEnv: {
-          CODEX_AUTH_MODE: 'api_key',
-          OPENAI_API_KEY: account.apiKey,
-          ...(baseUrl ? { OPENAI_BASE_URL: baseUrl } : {}),
-          NO_PROXY: 'callback.fixture',
-          HTTP_PROXY: 'http://proxy.fixture.invalid:3128',
-          CAT_CAFE_INVOCATION_ID: 'issue1666-turn',
-          CAT_CAFE_EXECUTION_ID: 'owned-execution-fixture',
-        },
-        ...(carrierMode === 'app_server'
-          ? {
-              agentCarrierSessionFactory: async (options) => {
-                await inspect(options);
-                return new Wire();
-              },
-            }
-          : {
-              spawnCliOverride: async function* (options) {
-                await inspect(options);
-                yield { type: 'thread.started', thread_id: 'fixture-thread' };
-                yield { type: 'item.completed', item: { type: 'agent_message', text: 'fixture reply' } };
-                yield { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } };
-              },
-            }),
-      }))
-        assert.notEqual(event.type, 'error', event.error);
-    }
-    assert.equal(observed, 2);
-  });
-}
-
-test('native capability launch preserves native config authority and final proxy exceptions', async (t) => {
-  isolateProxyExceptions(t);
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'issue1666-capability-')));
-  const home = join(root, '.codex');
-  await mkdir(home);
-  const config =
-    'model_provider="fixture"\n[model_providers.fixture]\nbase_url="http://127.0.0.1:1/v1"\nwire_api="responses"\n';
-  await writeFile(join(home, 'config.toml'), config);
-  const previous = {
-    HOME: process.env.HOME,
-    USERPROFILE: process.env.USERPROFILE,
-    CODEX_HOME: process.env.CODEX_HOME,
+  const session = { sessionId: invocationId, prompt };
+  const context = {
+    invocationId,
+    cwd: f.cwd,
+    roleId: 'codex',
+    model,
+    instructions,
+    nativeAccountHome,
+    profileProjectRoot: f.root,
+    executionAccount: account.executionAccount,
+    toolExecutionPolicy: { mode: 'read_only' },
+    ...overrides,
   };
-  Object.assign(process.env, { HOME: root, USERPROFILE: root, CODEX_HOME: home, NO_PROXY: 'native.fixture' });
-  t.after(async () => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    await rm(root, { recursive: true, force: true });
+  assert.equal((await exec.open(session, { ...context, requestedNativeSessionId: resume })).nativeSessionId, resume);
+  return exec.turn(session, { ...context, nativeSessionId: resume });
+}
+
+test('official Codex CLI selects and isolates the gateway environment on first call and exact resume', async (t) => {
+  const f = await environmentFixture(t);
+  const account = installSelectedAccount(f, baseUrl);
+  for (const resume of [undefined, nativeId]) {
+    const frames = await cliTurn(t, f, account, resume);
+    assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
+    assert.ok(frames.some((frame) => frame.kind === 'record' && frame.value?.type === 'turn.completed'));
+  }
+  const records = await readReceipts(f);
+  assert.equal(records.length, 2);
+  assert.equal(records[0].argv.includes('resume'), false);
+  assert.equal(records[1].argv[records[1].argv.indexOf('resume') + 1], nativeId);
+  for (const { env } of records) assertIsolatedChild(env, false);
+  for (const { env } of records) assertSelectedProxy(env);
+});
+
+test('official tool-enabled Codex CLI exempts local MCP from its selected HTTPS gateway proxy', async (t) => {
+  const f = await environmentFixture(t);
+  const proxy = 'http://selected.fixture.invalid:3128';
+  const account = installSelectedAccount(f, httpsBaseUrl, { HTTPS_PROXY: proxy });
+  const localMcp = 'http://127.0.0.1:9/mcp';
+  const frames = await cliTurn(t, f, account, undefined, {
+    toolExecutionPolicy: undefined,
+    nativeMcp: {
+      callbackEnv: { ...callbackEnv, CAT_CAFE_CREDENTIAL_FILE: join(f.root, 'fixture-credential.json') },
+      frozenNativeMcpConfig: {
+        source: 'capabilities.json',
+        servers: { local_fixture: { type: 'http', url: localMcp } },
+        pluginMcpServerNames: [],
+        catCafeMcpServerNames: [],
+      },
+    },
   });
-  const id = 'issue1666-native';
-  catRegistry.register(id, {
-    ...catRegistry.tryGet('codex').config,
-    id,
-    configurationSource: 'native_tool',
+  assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
+  const [{ argv, env }] = await readReceipts(f);
+  assert.ok(argv.some((arg) => arg.startsWith('mcp_servers.') && arg.includes(localMcp)));
+  assert.equal(env.HTTPS_PROXY, proxy);
+  assert.deepEqual(new Set(env.NO_PROXY?.split(',')), new Set(['localhost', '127.0.0.1', '::1']));
+});
+
+test('official Codex CLI refuses to launch when the selected account proxy changes in beforeProviderLaunch', async (t) => {
+  const f = await environmentFixture(t);
+  const account = installSelectedAccount(f, httpsBaseUrl);
+  let changed = false;
+  await assert.rejects(
+    cliTurn(t, f, account, undefined, {
+      async recordPreparedWorkerTurn() {
+        changeSelectedProxy(f, account);
+        changed = true;
+      },
+    }),
+    /selected account proxy configuration changed/,
+  );
+  assert.equal(changed, true);
+  await assert.rejects(readReceipts(f), { code: 'ENOENT' });
+});
+
+function registerFixtureRole(t, account) {
+  const catId = 'codex-issue1666-fixture';
+  const original = catRegistry.tryGet.bind(catRegistry);
+  const config = {
+    ...original('codex').config,
+    id: catId,
     clientId: 'openai',
     carrier: 'app_server',
-    defaultModel: '',
-    accountRef: undefined,
-    cli: { command: 'codex', outputFormat: 'json' },
-  });
-  let observed = 0;
-  const inspect = async (options) => {
-    observed++;
-    assert.equal(options.env.CODEX_AUTH_MODE, 'auto');
-    assert.equal(options.env.CODEX_HOME, home);
-    assert.equal(options.inheritParentEnv, false);
-    assert.equal(options.env.NO_PROXY.includes('127.0.0.1'), true);
-    assert.equal(
-      options.args.some((arg) => arg.startsWith('model_provider=')),
-      false,
-    );
-    return new Wire();
+    configurationSource: 'managed_account',
+    accountBindingMode: 'override',
+    accountRef: account.accountRef,
+    agentProvider: 'plugin:official.agent-codex/codex-app-server',
+    mcpSupport: false,
   };
-  const service = new CodexAgentService({
-    catId: id,
-    cliCommand: process.execPath,
-    carrierMode: 'app_server',
-    l0CompilerFn: fakeL0Compiler,
-    rawArchive: { append: async () => {} },
-    appServerHostPool: { createSession: inspect },
-  });
-  await service.requestNativeCapabilitySource({ cwd: root, invocationId: 'capability-fixture', timeoutMs: 1000 });
-  for (const sessionId of [undefined, 'fixture-thread']) {
-    for await (const event of service.invoke('fixture', {
-      workingDirectory: root,
-      sessionId,
-      invocationId: 'native-turn',
-      agentCarrierSessionFactory: inspect,
-    }))
-      assert.notEqual(event.type, 'error', event.error);
-  }
-  assert.equal(observed, 3);
-  assert.equal(await readFile(join(home, 'config.toml'), 'utf8'), config);
-});
+  t.mock.method(catRegistry, 'tryGet', (id) => (id === catId ? { config } : original(id)));
+  return catId;
+}
+
+function appContext(f, account, catId, invocationId, resume, action = 'openSession', beforeProviderLaunch) {
+  return {
+    action,
+    invocationId,
+    cwd: f.cwd,
+    requestedNativeSessionId: resume,
+    executionAccount: account.executionAccount,
+    accountEnv: callbackEnv,
+    nativeLaunch: {
+      catId,
+      descriptor: account.descriptor,
+      durableSessionId: 'fixture-durable',
+      projectRoot: f.root,
+      workingDirectory: f.cwd,
+      credentialVersion: account.credentialVersion,
+      beforeProviderLaunch,
+    },
+  };
+}
+
+test(
+  'official Codex App Server reuses only the approved gateway environment across a session',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 60_000,
+  },
+  async (t) => {
+    const f = await environmentFixture(t);
+    const account = installSelectedAccount(f, baseUrl);
+    const catId = registerFixtureRole(t, account);
+    const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+    const bundled = await executionFixture(t, '// fixture', { manifest: admission.packageRecord.manifest });
+    const archive = join(
+      import.meta.dirname,
+      '../src/domains/plugin/bundled-packages/official.agent-codex',
+      admission.packageRecord.version,
+      'package.tgz',
+    );
+    await promisify(execFile)('tar', ['-xf', archive, '-C', bundled.root, '--strip-components', '1'], {
+      windowsHide: true,
+    });
+    const { packageDigest, provenance } = admission.packageRecord;
+    await bundled.runtime.start('instance', { ...bundled.record, packageDigest, provenance });
+    let launchError;
+    const transport = createCodexAppServerTransport()(
+      admission,
+      declaration,
+      (action, params, signal, native) => {
+        const ports = projectAgentAdapterPorts(declaration, action, signal, native);
+        if (ports?.openProcess) {
+          const openProcess = ports.openProcess;
+          ports.openProcess = async (...args) =>
+            openProcess(...args).catch((error) => {
+              launchError = error;
+              throw error;
+            });
+        }
+        return bundled.runtime.invoke('instance', `codex-app-server.${action}`, params, {
+          signal,
+          nativeRuntime: ports,
+        });
+      },
+      bundled.root,
+    );
+    assert.ok(transport);
+    for (const scenario of [
+      'first call',
+      'exact resume',
+      'proxy changed after open',
+      'proxy changed in beforeProviderLaunch',
+    ]) {
+      await t.test(scenario, async () => {
+        const resume = scenario === 'exact resume' ? nativeId : undefined;
+        const account = installSelectedAccount(f, baseUrl);
+        const changesAfterOpen = scenario === 'proxy changed after open';
+        const changesDuringHook = scenario === 'proxy changed in beforeProviderLaunch';
+        const invocationId = randomUUID();
+        const invocation = {
+          executionId: randomUUID(),
+          invocationId,
+          threadId: randomUUID(),
+          catId,
+          userId: 'fixture',
+        };
+        const realScope = await createWindowsProviderHostScope({
+          execution: invocation,
+          dataDir: process.env.CAT_CAFE_DATA_DIR,
+        });
+        const scope = realScope;
+        try {
+          const completed = bindWindowsProviderHostScope(async function* () {
+            const params = {
+              sessionId: invocationId,
+              instructions,
+              model,
+              ...(resume ? { resume: { nativeSessionId: resume, onUnavailable: 'fail' } } : {}),
+            };
+            const opened = await transport(
+              'openSession',
+              params,
+              t.signal,
+              appContext(f, account, catId, invocationId, resume),
+            );
+            assert.deepEqual(
+              opened,
+              { ok: true, binding: { state: 'bound', nativeSessionId: nativeId } },
+              launchError?.stack,
+            );
+            const before = (await readReceipts(f)).filter((item) => item.method === 'turn/start').length;
+            if (changesAfterOpen) changeSelectedProxy(f, account);
+            let hookCalled = false;
+            const start = transport(
+              'startTurn',
+              { sessionId: invocationId, invocationId, prompt },
+              t.signal,
+              appContext(f, account, catId, invocationId, resume, 'startTurn', () => {
+                hookCalled = true;
+                if (changesDuringHook) changeSelectedProxy(f, account);
+              }),
+            );
+            if (changesAfterOpen || changesDuringHook) {
+              await assert.rejects(start, /selected account proxy configuration changed/);
+              assert.equal(hookCalled, changesDuringHook);
+              assert.equal((await readReceipts(f)).filter((item) => item.method === 'turn/start').length, before);
+              return;
+            }
+            const turn = await start;
+            for await (const event of turn) yield event;
+          }, scope);
+          const events = await Array.fromAsync({ [Symbol.asyncIterator]: () => completed });
+          assert.equal(events.at(-1)?.outcome, changesAfterOpen || changesDuringHook ? undefined : 'completed');
+        } finally {
+          await transport('release', { sessionId: invocationId, reason: 'fixture ended' }, t.signal);
+          assert.equal(await realScope.close(), true);
+          realScope.clearEvidence();
+        }
+      });
+    }
+    const records = await readReceipts(f);
+    const launches = records.filter((item) => item.env);
+    const threadRequests = records.filter((item) => item.method?.startsWith('thread/'));
+    assert.equal(launches.length, 4);
+    assert.deepEqual(
+      threadRequests.map((item) => item.method),
+      ['thread/start', 'thread/resume', 'thread/start', 'thread/start'],
+    );
+    assert.equal(records.filter((item) => item.method === 'turn/start').length, 2);
+    assert.equal(threadRequests[1].params.threadId, nativeId);
+    for (const { env } of launches) {
+      assertIsolatedChild(env, true);
+      assert.equal(env.RUST_LOG, undefined, 'gateway credentials never opt into upstream trace');
+    }
+    const { env } = launches[0];
+    const fixtureRoot = process.env.CAT_CAFE_DATA_DIR;
+    const siblingRoot = `${fixtureRoot}-sibling`;
+    await mkdir(siblingRoot);
+    t.after(() => rmdir(siblingRoot));
+    for (const outsideHome of [fixtureRoot, siblingRoot]) {
+      assert.throws(
+        () => assertIsolatedChild({ ...env, CODEX_HOME: outsideHome, CODEX_SQLITE_HOME: outsideHome }, true),
+        /launchedHome/,
+      );
+    }
+    const fixtureAlias = join(f.root, 'data-alias');
+    await symlink(fixtureRoot, fixtureAlias, 'junction');
+    const relativeHome = relative(realpathSync.native(fixtureRoot), realpathSync.native(env.CODEX_HOME));
+    const alternativeHome = join(fixtureAlias, relativeHome).replaceAll('\\', '/');
+    assertIsolatedChild({ ...env, CODEX_HOME: alternativeHome, CODEX_SQLITE_HOME: alternativeHome }, true);
+    for (const { env } of launches) assertSelectedProxy(env);
+  },
+);

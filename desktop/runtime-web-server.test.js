@@ -223,3 +223,52 @@ test('real Next custom server leaves socket upgrades exclusively with the deskto
     await close(api);
   }
 });
+
+// The API takes a request with no forwarding headers for this machine's own owner, so the gateway has to
+// say when it relays one for somewhere else.
+async function forwardedFor(peer) {
+  const seen = [];
+  const api = http.createServer((request, response) => {
+    seen.push(request.headers['x-forwarded-for']);
+    response.end('ok');
+  });
+  api.on('upgrade', (request, socket) => {
+    seen.push(request.headers['x-forwarded-for']);
+    socket.end('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+  });
+  await listen(api);
+  const gateway = createDesktopWebGateway((_request, response) => response.end('page'), api.address().port);
+  gateway.on('connection', (socket) => Object.defineProperty(socket, 'remoteAddress', { value: peer }));
+  await listen(gateway);
+  try {
+    await (await fetch(`http://127.0.0.1:${gateway.address().port}/api/session`)).text();
+    await new Promise((resolve, reject) => {
+      const socket = net.connect(gateway.address().port, '127.0.0.1', () =>
+        socket.write(
+          'GET /socket.io/?transport=websocket HTTP/1.1\r\nHost: 192.168.1.10\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+        ),
+      );
+      socket.on('data', () => {});
+      socket.once('error', reject);
+      socket.once('end', () => {
+        socket.destroy();
+        resolve();
+      });
+    });
+    return seen;
+  } finally {
+    await close(gateway);
+    await close(api);
+  }
+}
+
+test('requests relayed for another device carry its address, over HTTP and websocket', async () => {
+  assert.deepEqual(await forwardedFor('192.168.1.20'), ['192.168.1.20', '192.168.1.20']);
+  assert.deepEqual(await forwardedFor('::ffff:192.168.1.20'), ['::ffff:192.168.1.20', '::ffff:192.168.1.20']);
+});
+
+test('requests from this machine stay direct', async () => {
+  for (const peer of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+    assert.deepEqual(await forwardedFor(peer), [undefined, undefined], peer);
+  }
+});

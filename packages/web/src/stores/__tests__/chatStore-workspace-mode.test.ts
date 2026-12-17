@@ -62,13 +62,6 @@ describe('chatStore workspaceMode', () => {
     expect(useChatStore.getState().rightPanelMode).toBe('workspace');
   });
 
-  it('setWorkspaceMode accepts eval mode', () => {
-    const { setWorkspaceMode } = useChatStore.getState();
-    setWorkspaceMode('eval');
-    expect(useChatStore.getState().workspaceMode).toBe('eval');
-    expect(useChatStore.getState().rightPanelMode).toBe('workspace');
-  });
-
   it('restores mode and surface without reopening a manually folded Workspace', () => {
     useChatStore.setState({
       rightPanelMode: 'status',

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../../cats/services/stores/ports/TaskStore.js';
-import { MediaOwnerError } from '../../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../../content-owner/media-errors.js';
 import { WorkspaceWritebackError } from '../../../workspace/writeback/journal.js';
 import type { WorkspaceWritebackService } from '../../../workspace/writeback/service.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';

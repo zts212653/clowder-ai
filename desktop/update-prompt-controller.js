@@ -328,6 +328,8 @@ class UpdatePromptController {
 
 module.exports = {
   isExpectedOrigin,
+  isTrustedSender,
+  isTrustedWindow,
   UpdatePromptController,
   UPDATE_PROMPT_CHANNEL,
   UPDATE_PROMPT_READY_CHANNEL,

@@ -211,6 +211,20 @@ test('accepts bounded binary SCHILY provenance without treating it as UTF-8 path
   await assert.rejects(access(calls), { code: 'ENOENT' });
 });
 
+test('selects only canonical static files when macOS tar prepends AppleDouble metadata', async (t) => {
+  const manifestBytes = Buffer.from(JSON.stringify(manifest()));
+  const bytes = gzipSync(
+    Buffer.concat([
+      member('._package', Buffer.from([0, 5, 22, 7])),
+      member('package/manifest.json', manifestBytes),
+      Buffer.alloc(1024),
+    ]),
+  );
+  const { input } = await stagedInput(t, bytes);
+  const files = await preflightPluginArchive(join(input.artifactRoot, 'package.tgz'), undefined, () => true);
+  assert.deepEqual([...files], [['package/manifest.json', manifestBytes]]);
+});
+
 test('rejects invalid UTF-8 PAX paths as a typed staging error and remains usable', async (t) => {
   const bytes = gzipSync(
     Buffer.concat([

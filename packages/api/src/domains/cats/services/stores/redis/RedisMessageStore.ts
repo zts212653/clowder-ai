@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as nextEventLoopTurn, setTimeout as waitTimer } from 'node:timers/promises';
 import { recoveryRedis } from '../../../../../infrastructure/recovery/recovery-redis.js';
+import type { RecentWorkHistoryBatch } from '../../agents/routing/recent-global-work-reader.js';
 import {
   type CompanionDeliveryAcceptance,
   companionDeliveryMatches,
@@ -18,10 +20,15 @@ import { COMMIT_LIFECYCLE_RESPONSE_WITH_LEDGER_LUA } from './lifecycle-response-
 import { withOwnerUncertaintyIndex } from './owner-uncertainty-lua.js';
 import { readOwnerUncertainty } from './owner-uncertainty-read.js';
 import { recordRedisCompanionAcceptance } from './redis-companion-acceptance.js';
-import { artifactMessageHash, MESSAGE_ARTIFACT_FIELDS } from './redis-message-artifact-fields.js';
+import {
+  artifactMessageHash,
+  MESSAGE_ARTIFACT_FIELDS,
+  MESSAGE_WORK_LINK_FIELDS,
+} from './redis-message-artifact-fields.js';
 import { readArtifactBeforeRange, readArtifactMessagePage } from './redis-message-artifact-page.js';
 import { evidenceMessageHash, MESSAGE_EVIDENCE_FIELDS } from './redis-message-evidence-fields.js';
 import { MESSAGE_RECIPIENT_FIELDS, recipientMessageHash } from './redis-message-recipient-fields.js';
+import { RedisRecentWorkCandidates } from './redis-recent-work-candidates.js';
 import {
   HANDLE_USER_MENTIONS_LUA,
   MIGRATE_HANDLED_USER_MENTIONS_LUA,
@@ -80,11 +87,18 @@ import { cursorFor, parseCursor } from '../cursor.js';
 import type { LifecycleAppendRecoveryInput, LifecycleAppendRecoveryResult } from '../lifecycle-append-recovery.js';
 import { hasUnresolvedLifecycleAppend } from '../lifecycle-append-state.js';
 import type { LifecycleWakeCoverageInput, LifecycleWakeCoverageResult } from '../lifecycle-wake-coverage.js';
+import {
+  type AuthorizedRichAttachment,
+  prepareRichAttachment,
+  preserveRichAttachments,
+  type RichAttachmentCommit,
+} from '../message-content/message-rich-attachment.js';
 import { messageFrom } from '../message-from.js';
 import {
   ATTACH_MESSAGE_SEARCH_ANSWER_LUA,
   type MessageSearchAnswerAttachment,
   messageSearchAnswerBlock,
+  preserveMessageSearchAnswerBlock,
 } from '../message-search-answer-binding.js';
 import { notifyMessageTimelineChange } from '../notify-message-timeline-change.js';
 import { withPluginMessageRich } from '../plugin-message-rich.js';
@@ -158,8 +172,11 @@ import {
   prepareQueueLedgerSourceLifecycle,
   settleAssignedLifecycleDispatchFailureMetadata,
 } from '../ports/MessageStore.js';
+import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
+import { type MeasureUnreadRead, unmeasuredUnreadRead } from '../ports/ThreadReadStateStore.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import {
+  getTimelineOrderTime,
   isBrowserHistoryMessageVisibleToViewer,
   isDurableOwnerReadEvidence,
   isManagedHoldConnectorMessage,
@@ -178,10 +195,10 @@ import { CANCEL_LUA, REASSIGN_LUA } from './redis-message-delivery-lua-scripts.j
 import { appendMessageAndObservePriorFrontier } from './redis-message-frontier-append.js';
 import {
   parseConnectorSourceField,
+  parseStoredLifecycle,
   safeParseContentBlocks,
   safeParseDraftContentBlocks,
   safeParseExtra,
-  safeParseLegacyLifecycleMessageFrom,
   safeParseLifecycleMetadata,
   safeParseMentions,
   safeParseMessageFrom,
@@ -210,6 +227,8 @@ const log = createModuleLogger('redis-message-store');
 const DEFAULT_LIMIT = 50;
 const DEFAULT_TTL_SECONDS = 0; // persistent — set >0 via env to enable expiry
 const PAW_FEEL_SOURCE_READ_BATCH_SIZE = 100;
+/** Handled-history messages read per pipeline round trip. */
+const HANDLED_USER_MENTION_READ_BATCH = 256;
 const PAW_FEEL_SOURCE_FIELDS = [
   'id',
   'threadId',
@@ -921,26 +940,35 @@ return redis.call('HGETALL', KEYS[1])
   1,
 );
 
+const RICH_ATTACHMENT_CAS_FIELDS = [
+  'id',
+  'userId',
+  'threadId',
+  'from',
+  'origin',
+  'lifecycle',
+  'deliveryStatus',
+  'visibility',
+  'revealedAt',
+  'extra',
+  'deletedAt',
+  '_tombstone',
+  'recall',
+  'pluginMessage',
+] as const;
+const APPEND_RICH_ATTACHMENT_LUA = `
+local fields=redis.call('HMGET',KEYS[1],unpack(ARGV,3))
+local expected=cjson.decode(ARGV[1])
+for i,field in ipairs(fields) do if field ~= expected[i] then return 0 end end
+if ARGV[2] ~= '' then redis.call('HSET',KEYS[1],'extra',ARGV[2]) end
+return 1
+`;
+
 const UPDATE_EXTRA_IF_NOT_RECALLED_LUA = `
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 if redis.call('HGET', KEYS[1], 'recall') or redis.call('HGET', KEYS[1], '_tombstone') then return 0 end
 if (redis.call('HGET', KEYS[1], 'extra') or '') ~= ARGV[3] then return -1 end
-local extra=cjson.decode(ARGV[1])
-local currentRaw=redis.call('HGET',KEYS[1],'extra')
-local current={}
-if currentRaw and currentRaw ~= '' then current=cjson.decode(currentRaw) end
-extra.targetResponse=current.targetResponse
-extra.messageSearchAnswer=current.messageSearchAnswer
-if current.messageSearchAnswer then
-  local binding=current.messageSearchAnswer
-  local blocks={}
-  if extra.rich and extra.rich.blocks then
-    for _,block in ipairs(extra.rich.blocks) do if block.id ~= binding.blockId then table.insert(blocks,block) end end
-  end
-  table.insert(blocks,{kind='card',v=1,id=binding.blockId,title='',meta={domain='message-search-answer',publicationRef=binding.publicationRef}})
-  extra.rich={v=1,blocks=blocks}
-end
-redis.call('HSET', KEYS[1], 'extra', cjson.encode(extra))
+redis.call('HSET', KEYS[1], 'extra', ARGV[1])
 if ARGV[2] ~= '' then redis.call('HSETNX', KEYS[1], 'pluginMessage', ARGV[2]) end
 return 1
 `;
@@ -1291,13 +1319,24 @@ export class RedisMessageStore {
   async listHandledUserMentions(userId: string): Promise<StoredMessage[]> {
     await this.migrateHandledMentions(userId);
     const history = await this.redis.hgetall(`msg:user-requests:handled:${userId}`);
-    const messages = await Promise.all(Object.keys(history).map((id) => this.getById(id)));
-    return messages
-      .filter(
-        (m): m is StoredMessage =>
-          m !== null && m.userId === userId && m.threadId === history[m.id] && userMentionEvent(m) === 'request',
-      )
-      .sort((a, b) => b.id.localeCompare(a.id));
+    const ids = Object.keys(history);
+    const handled: StoredMessage[] = [];
+    // The handled history only grows: read it in pipelined batches instead of one HGETALL promise per
+    // handled mention, so the API never holds the whole history's replies and commands at once.
+    for (let offset = 0; offset < ids.length; offset += HANDLED_USER_MENTION_READ_BATCH) {
+      const batch = ids.slice(offset, offset + HANDLED_USER_MENTION_READ_BATCH);
+      const pipeline = this.redis.pipeline();
+      for (const id of batch) pipeline.hgetall(MessageKeys.detail(id));
+      const replies = await pipeline.exec();
+      for (let index = 0; index < batch.length; index += 1) {
+        const hash = readAuthoritativeHash(replies?.[index], 'handled user mention batch');
+        const m = hash ? this.hydrateHash(hash) : null;
+        if (m && m.userId === userId && m.threadId === history[m.id] && userMentionEvent(m) === 'request') {
+          handled.push(m);
+        }
+      }
+    }
+    return handled.sort((a, b) => b.id.localeCompare(a.id));
   }
 
   async getUserMentionHandlingMetadata(userId: string): Promise<Record<string, UserMentionHandlingMetadata>> {
@@ -1432,6 +1471,7 @@ export class RedisMessageStore {
 
   onTimelineChanged?: MessageAppendListener;
   private readonly redis: RedisClient;
+  private readonly recentWorkCandidates: RedisRecentWorkCandidates;
   private readonly readDiagnostics?: MessageReadObserver;
   /** null means no expiration/pruning (persistent retention). */
   private readonly ttlSeconds: number | null;
@@ -1449,6 +1489,7 @@ export class RedisMessageStore {
     this.redisAdmissionIdentity = redis;
     redis = recoveryRedis(redis);
     this.redis = redis;
+    this.recentWorkCandidates = new RedisRecentWorkCandidates(redis);
     this.readDiagnostics = options?.readDiagnostics;
     this.onAppend = options?.onAppend;
     const raw = options?.ttlSeconds ?? DEFAULT_TTL_SECONDS;
@@ -1491,18 +1532,21 @@ export class RedisMessageStore {
     if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redisAdmissionIdentity)) {
       throw new Error('Redis message admission requires the matching Redis Queue ledger');
     }
+    const threadId = input.threadId ?? DEFAULT_THREAD_ID;
     const messageId = input.reservedId ?? generateSortableId(input.timestamp);
     const entries = [...buildAdmission(messageId)];
     for (const entry of entries) {
       assertQueueLedgerEntry(entry);
       if (
-        entry.threadId !== (input.threadId ?? DEFAULT_THREAD_ID) ||
+        entry.threadId !== threadId ||
         entry.payload.sourceRecordId !== messageId ||
         entry.payload.messageId !== messageId
       ) {
         throw new Error('Queue admission row must be bound to its exact message identity');
       }
     }
+    // Initialize the thread ledger before its first v2 row can enter the legacy migration.
+    await ledgerStore.ensureThreadMigrated(threadId);
     const result = await this.appendWithReservedId(
       prepareQueueLedgerMessageAdmission(input, messageId, entries),
       messageId,
@@ -1800,7 +1844,7 @@ export class RedisMessageStore {
     if (reservedId !== undefined && msg.reservedId !== undefined && reservedId !== msg.reservedId)
       throw new Error('reserved message id conflict');
     const id = reservedId ?? msg.reservedId ?? generateSortableId(msg.timestamp);
-    const { idempotencyKey, reservedId: mediaReservedId, watcherOutputFence, ...payload } = msg;
+    const { idempotencyKey, reservedId: mediaReservedId, watcherOutputFence, recordAdmission, ...payload } = msg;
     void mediaReservedId;
     void idempotencyKey;
     const stored: StoredMessage = {
@@ -1882,6 +1926,8 @@ export class RedisMessageStore {
       // Computed here, never in Lua: the receipt comparison must use the exact same bytes the
       // in-memory store compares, or the two backends could disagree about what a replay is.
       ...(queue?.admissionMode === 'private' ? queue.entries.map(queueLedgerAdmissionFingerprint) : []),
+      // The admission slot precedes the watcher-output fence in both Queue shapes.
+      ...(queue ? [recordAdmission === true ? '1' : ''] : []),
     ];
 
     // #1200/#1269: ensure visibility migration is complete BEFORE the append.
@@ -2215,7 +2261,7 @@ export class RedisMessageStore {
           safeParseContentBlocks(data.contentBlocks),
         )
       : safeParseContentBlocks(data.contentBlocks);
-    const lifecycle = safeParseLifecycleMetadata(data.lifecycle);
+    const { lifecycle, from: legacyFrom } = parseStoredLifecycle(data.lifecycle);
     const toolEvents = span
       ? measureMessageReadParser(span, 'toolEvents', data.toolEvents?.length ?? 0, () =>
           safeParseToolEvents(data.toolEvents),
@@ -2235,7 +2281,7 @@ export class RedisMessageStore {
     const parsedRecall = safeParseMessageRecall(data.recall);
     const from =
       safeParseMessageFrom(data.from) ??
-      safeParseLegacyLifecycleMessageFrom(data.lifecycle) ??
+      legacyFrom ??
       messageFrom({
         userId: data.userId ?? 'unknown',
         catId: (data.catId || null) as CatId | null,
@@ -2633,6 +2679,55 @@ export class RedisMessageStore {
     return result.reverse();
   }
 
+  getRecentOwnerWorkCandidates(userId: string, onReady?: () => void, options?: { threadIds?: readonly string[] }) {
+    const snapshot = this.recentWorkCandidates.read(userId, onReady, options);
+    if (!snapshot || snapshot === 'pending') return snapshot;
+    return Promise.resolve({
+      messages: [],
+      batches: (exclude: ReadonlySet<string>) => this.hydrateRecentWorkHistory(userId, snapshot.ids, exclude),
+      complete: snapshot.complete,
+    });
+  }
+
+  private async *hydrateRecentWorkHistory(
+    userId: string,
+    candidates: readonly string[],
+    exclude: ReadonlySet<string>,
+  ): AsyncGenerator<RecentWorkHistoryBatch> {
+    const ids = candidates.filter((id) => !exclude.has(id));
+    if (ids.length === 0) return;
+    const key = MessageKeys.user(userId);
+    const scores = this.redis.pipeline();
+    ids.forEach((id) => scores.zscore(key, id));
+    const results = await scores.exec();
+    if (!results || results.length !== ids.length) throw new Error('Recent Work history scores unavailable');
+    const ordered = results
+      .flatMap(([error, value], index) => {
+        if (error || (value !== null && (typeof value !== 'string' || !Number.isFinite(Number(value)))))
+          throw new Error('Recent Work history score unavailable');
+        return value === null ? [] : [{ id: ids[index]!, time: Number(value) }];
+      })
+      .sort((a, b) => b.time - a.time || b.id.localeCompare(a.id));
+    const batchSize = 32;
+    for (let start = 0; start < ordered.length; start += batchSize) {
+      const batch = ordered.slice(start, start + batchSize);
+      const oldestTime = batch.at(-1)!.time;
+      const messages = await this.hydrateMessages(
+        batch.map(({ id }) => id),
+        { artifactOnly: 'with-content', strict: true },
+      );
+      yield {
+        messages: messages.filter((message) => message.userId === userId && isTimelinePublished(message)),
+        oldestTime,
+        endsTimelineGroup: oldestTime !== ordered[start + batchSize]?.time,
+      };
+    }
+  }
+
+  rememberRecentWorkCandidate(message: StoredMessage) {
+    this.recentWorkCandidates.note(message.userId, message.id, getTimelineOrderTime(message), message.threadId);
+  }
+
   async getOwnerBeforeBounded(
     ownerUserId: string,
     timestamp: number,
@@ -2984,9 +3079,14 @@ export class RedisMessageStore {
   async getUnreadSummaryProjection(
     cursors: readonly ThreadUnreadProjectionCursor[],
     userId: string,
+    options?: StoreReadOptions,
+    measure: MeasureUnreadRead = unmeasuredUnreadRead,
   ): Promise<ThreadUnreadMessageProjection[]> {
-    await this.ensureVisibilityMigratedBatch(cursors.map(({ threadId }) => threadId));
-    return projectRedisUnreadSummaries(this.redis, cursors, userId);
+    throwIfStoreReadAborted(options);
+    await measure('visibilityMigrationMs', () =>
+      awaitStoreRead(this.ensureVisibilityMigratedBatch(cursors.map(({ threadId }) => threadId)), options),
+    );
+    return projectRedisUnreadSummaries(this.redis, cursors, userId, options, measure);
   }
 
   /**
@@ -3170,13 +3270,27 @@ export class RedisMessageStore {
     );
   }
 
-  /** Batch form used by Sidebar unread projection to preserve its O(1) round trips. */
+  /** Use the backfill script's durable completion markers to avoid running it for warm threads. */
   private async ensureVisibilityMigratedBatch(threadIds: readonly string[]): Promise<void> {
     const uniqueThreadIds = [...new Set(threadIds)];
     if (uniqueThreadIds.length === 0) return;
 
-    const pipeline = this.redis.pipeline();
+    const markerRead = this.redis.pipeline();
     for (const threadId of uniqueThreadIds) {
+      markerRead.hmget(MessageKeys.threadVisibilityMeta(threadId), 'migrated', 'terminalResponseRepair');
+    }
+    const markers = await markerRead.exec();
+    if (!markers) throw new Error('Visibility migration marker pipeline returned no results');
+    const pending = uniqueThreadIds.filter((_, index) => {
+      const [error, values] = markers[index]!;
+      if (error) throw error;
+      const [migrated, terminalRepair] = values as [string | null, string | null];
+      return migrated === null || terminalRepair === null;
+    });
+    if (pending.length === 0) return;
+
+    const pipeline = this.redis.pipeline();
+    for (const threadId of pending) {
       pipeline.eval(
         ENSURE_VISIBILITY_MIGRATED_LUA,
         1,
@@ -3427,7 +3541,7 @@ export class RedisMessageStore {
           options?.recipientProjection
             ? { recipientOnly: true, strict: true }
             : options?.artifactProjection
-              ? { artifactOnly: true, strict: true }
+              ? { artifactOnly: options.artifactProjection, strict: true }
               : undefined,
         );
         storageRoundTrips += 1;
@@ -3465,7 +3579,7 @@ export class RedisMessageStore {
     visibilityFilter: (msg: StoredMessage) => boolean = isDelivered,
     evidenceOnly = false,
   ): Promise<StoredMessage[]> {
-    const CHUNK = Math.max(n, 50);
+    const CHUNK = evidenceOnly ? 50 : Math.max(n, 50);
     const result: StoredMessage[] = []; // Collects in desc order (newest first)
     let offset = 0;
 
@@ -3689,6 +3803,40 @@ export class RedisMessageStore {
       : null;
   }
 
+  async appendRichAttachment(id: string, input: AuthorizedRichAttachment): Promise<RichAttachmentCommit | null> {
+    const key = MessageKeys.detail(id);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const snapshot = await this.redis.hgetall(key);
+      const message = this.hydrateHash(snapshot);
+      const transition = message && prepareRichAttachment(message, input);
+      if (!message || !transition) return null;
+      const extra =
+        transition.kind === 'append'
+          ? JSON.stringify({
+              ...JSON.parse(snapshot.extra || '{}'),
+              rich: transition.extra.rich,
+              richAttachments: transition.extra.richAttachments,
+            })
+          : '';
+      input.assertCurrent();
+      const written = await this.redis.eval(
+        APPEND_RICH_ATTACHMENT_LUA,
+        1,
+        key,
+        JSON.stringify(RICH_ATTACHMENT_CAS_FIELDS.map((field) => snapshot[field] ?? false)),
+        extra,
+        ...RICH_ATTACHMENT_CAS_FIELDS,
+      );
+      if (Number(written) !== 1) continue;
+      if (transition.kind === 'append') {
+        message.extra = transition.extra;
+        notifyMessageTimelineChange(this, message);
+      }
+      return { kind: transition.kind === 'append' ? 'applied' : 'replayed', message };
+    }
+    throw Object.assign(new Error('Message changed during rich attachment publication'), { statusCode: 503 });
+  }
+
   async attachMessageSearchAnswer(id: string, input: MessageSearchAnswerAttachment): Promise<StoredMessage | null> {
     const parsed = messageSearchAnswerBindingSchema.safeParse(input.binding);
     if (!parsed.success) return null;
@@ -3742,7 +3890,10 @@ return 1`,
 
   async updateExtra(id: string, extra: HostMessageExtra): Promise<StoredMessage | null> {
     const {
+      targetResponse: _stripTargetResponse,
       messageSearchAnswer: _stripAnswer,
+      richAttachments: _stripAttachments,
+      explicitPostProducer: _stripProducer,
       pluginMessage: _stripPlugin,
       custodyOfferV1: _stripCustody,
       entrustedWorkHumanTerminalReceiptV1: _stripEntrustedWorkTerminal,
@@ -3761,7 +3912,12 @@ return 1`,
       const msg = this.hydrateHash(snapshot);
       if (!msg) return null;
       const { pluginMessage } = splitMessageExtra(msg.extra);
-      const merged = splitMessageExtra({ ...msg.extra, ...hostPatch }).hostExtra;
+      const merged = splitMessageExtra(
+        preserveMessageSearchAnswerBlock(
+          preserveRichAttachments({ ...msg.extra, ...hostPatch }, msg.extra),
+          msg.extra?.messageSearchAnswer,
+        ),
+      ).hostExtra;
       const updated = Number(
         await this.redis.eval(
           UPDATE_EXTRA_IF_NOT_RECALLED_LUA,
@@ -4492,7 +4648,7 @@ return 1`,
       strict?: boolean;
       humanOnly?: true;
       evidenceOnly?: true;
-      artifactOnly?: true;
+      artifactOnly?: true | 'with-content';
       recipientOnly?: true;
     },
   ): Promise<StoredMessage[]> {
@@ -4501,8 +4657,10 @@ return 1`,
       if (options?.humanOnly) pipeline.eval(HUMAN_SOURCE_HASH_LUA, 1, MessageKeys.detail(id));
       else if (options?.evidenceOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_EVIDENCE_FIELDS);
       else if (options?.recipientOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_RECIPIENT_FIELDS);
-      else if (options?.artifactOnly) pipeline.hmget(MessageKeys.detail(id), ...MESSAGE_ARTIFACT_FIELDS);
-      else pipeline.hgetall(MessageKeys.detail(id));
+      else if (options?.artifactOnly) {
+        const fields = options.artifactOnly === 'with-content' ? MESSAGE_WORK_LINK_FIELDS : MESSAGE_ARTIFACT_FIELDS;
+        pipeline.hmget(MessageKeys.detail(id), ...fields);
+      } else pipeline.hgetall(MessageKeys.detail(id));
     }
     let span: MessageReadSpan | undefined;
     try {
@@ -4527,7 +4685,14 @@ return 1`,
 
       if (options?.strict && results.length !== ids.length) throw new Error('Owner uncertainty hydration incomplete');
       const messages: StoredMessage[] = [];
+      let sliceStarted = performance.now();
       for (const [index, [err, data]] of results.entries()) {
+        // Large historical fields retain their full semantics. Yield between rows so a page of traces
+        // does not monopolize the event loop until the entire batch has been decoded.
+        if (performance.now() - sliceStarted >= 8) {
+          await (options?.evidenceOnly ? waitTimer(0, undefined, { ref: false }) : nextEventLoopTurn());
+          sliceStarted = performance.now();
+        }
         if (
           err ||
           !data ||
@@ -4540,7 +4705,7 @@ return 1`,
         const d = options?.recipientOnly
           ? recipientMessageHash(data, ids[index])
           : options?.artifactOnly
-            ? artifactMessageHash(data)
+            ? artifactMessageHash(data, options.artifactOnly === 'with-content')
             : options?.humanOnly
               ? humanSourceHash(data)
               : options?.evidenceOnly

@@ -54,7 +54,7 @@ describe('history page cursor after a recovery read unloads older pages', () => 
   let nextFrame = 0;
 
   /** The history API: `before` pages end just under that cursor; no `before` is the latest page. */
-  function serveHistory(limit = 50) {
+  function serveHistory(limit = 50, recovered?: ServerMessage) {
     vi.mocked(apiFetch).mockImplementation(async (path: string) => {
       if (!path.startsWith('/api/messages')) {
         return { ok: true, json: async () => ({ tasks: [], queue: [] }) } as Response;
@@ -65,7 +65,7 @@ describe('history page cursor after a recovery read unloads older pages', () => 
       return {
         ok: true,
         json: async () => ({
-          messages: page,
+          messages: !before && recovered ? [recovered, ...page] : page,
           hasMore: older.length > page.length,
           historyPageCursor: page[0] ? cursorOf(page[0]) : null,
         }),
@@ -207,6 +207,25 @@ describe('history page cursor after a recovery read unloads older pages', () => 
 
     // The boundary of what is loaded is still the first message; the replace read must not move it.
     expect(beforeCursorsRequested()).toEqual([cursorOf(first)]);
+  });
+
+  it('loads the intervening history when an explicit older page follows a sparse visibility recovery', async () => {
+    const T = 'sparse-cursor-older';
+    server = transcript(67);
+    const recovered = at(server, 1);
+    const boundary = at(server, -50);
+    serveHistory(50, recovered);
+    await openThread(T);
+
+    expect(hook.messages[0]?.id).toBe(recovered.id);
+    await act(async () => {
+      await hook.loadEarlier();
+    });
+    await settle();
+
+    expect(beforeCursorsRequested()).toEqual([cursorOf(boundary)]);
+    expect(hook.messages.map((message) => message.id)).toEqual(server.map((message) => message.id));
+    expect(hook.hasMore).toBe(false);
   });
 
   it('lets a teleport to an unloaded older message page up from the loaded page, not from the unloaded first message', async () => {

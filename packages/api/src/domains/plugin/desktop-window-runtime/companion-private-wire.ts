@@ -1,57 +1,38 @@
 // Pin the existing legacy Companion ABI independently of the current manifest schema.
 
-import {
-  type CompanionCommand as DeskCompanionCommand,
-  type CompanionReply as DeskCompanionReply,
-  validateCompanionCommand as validateDeskCompanionCommand,
-  validateCompanionReply as validateDeskCompanionReply,
+import type {
+  CompanionCommand as DeskCompanionCommand,
+  CompanionReply as DeskCompanionReply,
 } from '@clowder-ai/plugin-contract-033c0';
-import {
-  type CompanionCommand,
-  type CompanionReply,
-  type CompanionState,
-  validateCompanionCommand,
-  validateCompanionReply,
-} from '@clowder-ai/plugin-contract-beta21';
-import {
-  type CompanionCommand as ModernCompanionCommand,
-  type CompanionReply as ModernCompanionReply,
-  validateCompanionCommand as validateModernCompanionCommand,
-  validateCompanionReply as validateModernCompanionReply,
+import type { CompanionCommand, CompanionReply, CompanionState } from '@clowder-ai/plugin-contract-beta21';
+import type {
+  CompanionCommand as ModernCompanionCommand,
+  CompanionReply as ModernCompanionReply,
 } from '@clowder-ai/plugin-contract-beta23';
-import {
-  type CompanionCommand as UnifiedCompanionCommand,
-  type CompanionReply as UnifiedCompanionReply,
-  validateCompanionCommand as validateUnifiedCompanionCommand,
-  validateCompanionReply as validateUnifiedCompanionReply,
+import type {
+  CompanionCommand as UnifiedCompanionCommand,
+  CompanionReply as UnifiedCompanionReply,
 } from '@clowder-ai/plugin-contract-beta24';
-import {
-  validateCompanionCommand as validateWorkCompanionCommand,
-  validateCompanionReply as validateWorkCompanionReply,
-  type CompanionCommand as WorkCompanionCommand,
-  type CompanionReply as WorkCompanionReply,
+import type {
+  CompanionCommand as WorkCompanionCommand,
+  CompanionReply as WorkCompanionReply,
 } from '@clowder-ai/plugin-contract-beta25';
-import {
-  type CompanionMeetingState,
-  type CompanionCommand as PresentationCompanionCommand,
-  type CompanionReply as PresentationCompanionReply,
-  validateCompanionCommand as validatePresentationCompanionCommand,
-  validateCompanionReply as validatePresentationCompanionReply,
+import type {
+  CompanionMeetingState,
+  CompanionCommand as PresentationCompanionCommand,
+  CompanionReply as PresentationCompanionReply,
 } from '@clowder-ai/plugin-contract-beta27';
-import {
-  type CompanionCommand as LetterCompanionCommand,
-  type CompanionReply as LetterCompanionReply,
-  validateCompanionCommand as validateLetterCompanionCommand,
-  validateCompanionReply as validateLetterCompanionReply,
+import type {
+  CompanionCommand as LetterCompanionCommand,
+  CompanionReply as LetterCompanionReply,
 } from '@clowder-ai/plugin-contract-beta28';
-import {
-  type CompanionCommand as AppAssistCompanionCommand,
-  type CompanionReply as AppAssistCompanionReply,
-  validateCompanionCommand as validateAppAssistCommand,
-  validateCompanionReply as validateAppAssistReply,
+import type {
+  CompanionCommand as AppAssistCompanionCommand,
+  CompanionReply as AppAssistCompanionReply,
 } from '@clowder-ai/plugin-contract-beta29';
 import { z } from 'zod';
-import { type CompanionContract, companionContractHas } from './published-companion-v2.js';
+import { companionContractModules } from './companion-contract-modules.js';
+import { type CompanionContract, companionContractHas, isCompanionContract } from './published-companion-v2.js';
 
 // SDP exists only on the private pipe between the Host-owned preload/kernel/API.
 // Never use this validator on the package-facing renderer IPC handler.
@@ -220,34 +201,13 @@ export type HostCompanionReply =
   | z.infer<typeof answer>
   | HostF221Preview
   | z.infer<typeof f221TrialReceipt>;
-/** The public command and reply schema of each admitted contract line. */
-type PublicSchema = (value: unknown) => value is { kind: string };
-const PUBLIC_COMMANDS: Record<CompanionContract, PublicSchema> = {
-  '0.1.0-beta.21': validateCompanionCommand,
-  '0.1.0-beta.23': validateModernCompanionCommand,
-  '0.1.0-beta.24': validateUnifiedCompanionCommand,
-  '0.1.0-beta.25': validateWorkCompanionCommand,
-  '0.1.0-beta.27': validatePresentationCompanionCommand,
-  '0.1.0-beta.28': validateLetterCompanionCommand,
-  '0.1.0-beta.29': validateAppAssistCommand,
-  '0.3.3-candidate.0': validateDeskCompanionCommand,
-};
-const PUBLIC_REPLIES: Record<CompanionContract, PublicSchema> = {
-  '0.1.0-beta.21': validateCompanionReply,
-  '0.1.0-beta.23': validateModernCompanionReply,
-  '0.1.0-beta.24': validateUnifiedCompanionReply,
-  '0.1.0-beta.25': validateWorkCompanionReply,
-  '0.1.0-beta.27': validatePresentationCompanionReply,
-  '0.1.0-beta.28': validateLetterCompanionReply,
-  '0.1.0-beta.29': validateAppAssistReply,
-  '0.3.3-candidate.0': validateDeskCompanionReply,
-};
 export function validateHostCompanionCommand(
   value: unknown,
   contract: CompanionContract = '0.1.0-beta.21',
 ): value is HostCompanionCommand {
-  const validatePublic = PUBLIC_COMMANDS[contract];
-  if (!validatePublic) return false;
+  if (!isCompanionContract(contract)) return false;
+  const validatePublic: (input: unknown) => input is { kind: string } =
+    companionContractModules[contract]().validateCompanionCommand;
   return (
     (validatePublic(value) && !value.kind.startsWith('audio.')) ||
     offer.safeParse(value).success ||
@@ -258,20 +218,25 @@ export function validateHostCompanionReply(
   value: unknown,
   contract: CompanionContract = '0.1.0-beta.21',
 ): value is HostCompanionReply {
-  const validatePublic = PUBLIC_REPLIES[contract];
-  if (!validatePublic) return false;
+  if (!isCompanionContract(contract)) return false;
   if (value && typeof value === 'object' && 'kind' in value && value.kind === 'state') {
     const parsed = hostStateExtras.safeParse(value);
     if (!parsed.success) return false;
     // Private API state contains only the existing letter base. The trusted desktop session adds its own
     // app-assist offer (and, from 0.3.3, the desk) and validates the complete reply of that line there.
     if (companionContractHas(contract, 'appAssist'))
-      return !('appAssist' in parsed.data) && !('desk' in parsed.data) && validateLetterCompanionReply(parsed.data);
+      return (
+        !('appAssist' in parsed.data) &&
+        !('desk' in parsed.data) &&
+        companionContractModules['0.1.0-beta.28']().validateCompanionReply(parsed.data)
+      );
     const { behaviorEnabled: _nativePolicy, ...publicState } = parsed.data;
-    return validatePublic(contract === '0.1.0-beta.21' ? publicState : parsed.data);
+    return companionContractModules[contract]().validateCompanionReply(
+      contract === '0.1.0-beta.21' ? publicState : parsed.data,
+    );
   }
   return (
-    validatePublic(value) ||
+    companionContractModules[contract]().validateCompanionReply(value) ||
     answer.safeParse(value).success ||
     hostF221Preview.safeParse(value).success ||
     f221TrialReceipt.safeParse(value).success

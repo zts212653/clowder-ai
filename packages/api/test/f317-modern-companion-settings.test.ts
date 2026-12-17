@@ -14,7 +14,10 @@ import { createLiveConfigChange } from '../src/domains/concierge/live/live-confi
 import { readPluginConfig } from '../src/domains/plugin/plugin-config-store.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 async function fixture() {
   const owner = 'modern-settings-owner';
@@ -29,6 +32,7 @@ async function fixture() {
   await app.register(sessionRoute, { ownerUserId: owner });
   companion.register(app);
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: store,
     companionSettings: companion.read,
     conciergeThreadService: new ConciergeThreadService({
@@ -56,9 +60,17 @@ async function fixture() {
     openConversation: async () => true,
   };
   return {
-    modern: new CompanionHostBridge({ ...options, companionContract: '0.1.0-beta.23' }),
-    unified: new CompanionHostBridge({ ...options, companionContract: '0.1.0-beta.24' }),
-    legacy: new CompanionHostBridge(options),
+    modern: new CompanionHostBridge({
+      supportsLiveCarrier: fixtureSupportsLiveCarrier,
+      ...options,
+      companionContract: '0.1.0-beta.23',
+    }),
+    unified: new CompanionHostBridge({
+      supportsLiveCarrier: fixtureSupportsLiveCarrier,
+      ...options,
+      companionContract: '0.1.0-beta.24',
+    }),
+    legacy: new CompanionHostBridge({ ...options, supportsLiveCarrier: fixtureSupportsLiveCarrier }),
     store,
     companion,
     saved: () => readPluginConfig(companion.projectRoot, 'official.companion'),
@@ -123,10 +135,10 @@ test(
     const done = new Promise<void>((resolve) => {
       persisted = resolve;
     });
-    const put = f.store.put.bind(f.store);
-    f.store.put = async (userId, config) => {
+    const patch = f.store.patch.bind(f.store);
+    f.store.patch = async (userId, config) => {
       await gate;
-      await put(userId, config);
+      await patch(userId, config);
       persisted();
     };
     try {

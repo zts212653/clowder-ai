@@ -11,7 +11,7 @@ import {
   parseWebmClock,
   probeEvolutionMedia,
 } from '../src/domains/collaborative-content/workspace-review/evolution-media-probe.js';
-import { normalizeEvolutionSnapshot } from '../src/domains/video-studio/content-owner/evolution-snapshot-media.js';
+import { normalizeEvolutionSnapshot } from '../src/domains/content-owner/published-media/evolution-snapshot-media.js';
 
 test('archived JPEG/WebP geometry follows the actual displayed orientation, without modifying source bytes', async () => {
   const original = sharp({ create: { width: 160, height: 100, channels: 3, background: 'blue' } });

@@ -67,9 +67,9 @@ try { Require-PrivateDirectory ([Console]::In.ReadToEnd()) ${create ? '$true' : 
   if (create && process.platform !== 'win32') chmodSync(root, 0o700);
 }
 
-export function windowsRestoreCommand(repo, path, head, archivePath) {
+export function windowsRestoreCommand(repo, path, head, archivePath, branch) {
   // The receipt survives removal of the worktree that supplied the finish tool.
-  const subject = Buffer.from(JSON.stringify({ repo, path, head, archivePath })).toString('base64');
+  const subject = Buffer.from(JSON.stringify({ repo, path, head, archivePath, branch })).toString('base64');
   const script = `
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = [IO.Path]::Combine($PSHOME,'Modules')
@@ -81,8 +81,21 @@ if (([IO.File]::GetAttributes($archive) -band [IO.FileAttributes]::ReparsePoint)
 $root = $subject.path
 if ([IO.Directory]::Exists($root) -or [IO.File]::Exists($root)) { throw 'Restore destination already exists' }
 Require-PrivateDirectory $root $true
-git -C $subject.repo worktree add --detach --no-checkout -- $root $subject.head
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$attached = $false
+if ($subject.branch) {
+  $ref = "refs/heads/$($subject.branch)"
+  $tip = git -C $subject.repo rev-parse --verify --quiet $ref
+  if ($LASTEXITCODE -ne 0 -or $tip -ne $subject.head) {
+    [Console]::Error.WriteLine('Original branch no longer points at the archived commit.')
+  } else {
+    git -C $subject.repo worktree add --quiet --no-checkout --no-guess-remote -- $root $subject.branch
+    $attached = $LASTEXITCODE -eq 0
+  }
+}
+if (-not $attached) {
+  git -C $subject.repo worktree add --detach --no-checkout -- $root $subject.head
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
 $meta = git -C $root rev-parse --absolute-git-dir
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 [IO.File]::Copy([IO.Path]::Combine($archive,'git-metadata','config.worktree'),[IO.Path]::Combine($meta,'config.worktree'),$true)
@@ -91,7 +104,8 @@ if ([IO.File]::Exists($sparse)) {
   [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($meta,'info'))
   [IO.File]::Copy($sparse,[IO.Path]::Combine($meta,'info','sparse-checkout'),$true)
 }
-git -C $root read-tree -mu HEAD
+# Only the archived commit may populate files, even if the branch tip changes.
+git -C $root read-tree -mu $subject.head
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & ([IO.Path]::Combine($env:SystemRoot,'System32','robocopy.exe')) ([IO.Path]::Combine($archive,'files')) $root /E /SL /SJ /COPY:DAT /DCOPY:DAT /R:0 /W:0 /NFL /NDL /NJH /NJS
 $copyExit = $LASTEXITCODE
@@ -99,6 +113,17 @@ if ($copyExit -ge 8) {
   [Console]::Error.WriteLine("Restore file copy did not finish (robocopy exit $copyExit). The linked checkout and any new files remain at: $root")
   [Console]::Error.WriteLine("After releasing the file lock, verify this path and HEAD $($subject.head) in the worktree list for $($subject.repo). Use git worktree move to keep it at a new path on the same volume, then run this receipt again. Keep the moved checkout and the archive: $archive")
   exit $copyExit
+}
+if ($subject.branch) {
+  $actualRef = git -C $root symbolic-ref --quiet HEAD
+  $actualHead = git -C $root rev-parse --verify --quiet HEAD
+  if ($LASTEXITCODE -eq 0 -and $actualRef -ceq $ref -and $actualHead -eq $subject.head) { exit 0 }
+  git -C $root update-ref --no-deref HEAD $subject.head
+  if ($LASTEXITCODE) {
+    [Console]::Error.WriteLine('Could not detach the restored checkout. Keep it and the archive. Verify HEAD with the branch owner before finishing.')
+    exit $LASTEXITCODE
+  }
+  [Console]::Error.WriteLine('Restored checkout remains detached. Keep it and the archive. Coordinate with the branch owner, or publish a new branch from the restored commit before finishing.')
 }
 exit 0`;
   return `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;

@@ -7,7 +7,7 @@ import {
   respondCollectiveContentTextSchema,
 } from '@cat-cafe/shared';
 import { z } from 'zod';
-import { collectiveContentReceiptSchema } from '../../video-studio/content-owner/collective-snapshot.js';
+import { collectiveContentReceiptSchema } from '../../content-owner/collective-snapshot.js';
 import { type CollectiveDisposition, collectiveAcceptanceIntentSchema } from './collective-acceptance-store.js';
 import { collectiveResolutionReceipt } from './collective-resolution.js';
 

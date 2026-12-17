@@ -59,22 +59,60 @@ function compileClassification(classification) {
     );
     return { ...rule, regex };
   });
+  invariant(
+    classification.serialInLane === undefined || Array.isArray(classification.serialInLane),
+    'classification.serialInLane must be an array when provided',
+  );
+  const serialInLane = (classification.serialInLane ?? []).map((rule) => {
+    invariant(rule && typeof rule.id === 'string' && rule.id.length > 0, 'serialInLane rule id is required');
+    invariant(
+      typeof rule.match === 'string' && rule.match.length > 0,
+      `serialInLane rule ${rule.id} match is required`,
+    );
+    let regex;
+    try {
+      regex = new RegExp(rule.match);
+    } catch (error) {
+      throw new Error(`serialInLane rule ${rule.id} has invalid regex: ${error.message}`);
+    }
+    invariant(
+      typeof rule.reason === 'string' && rule.reason.length > 0,
+      `serialInLane rule ${rule.id} reason is required`,
+    );
+    return { ...rule, regex };
+  });
   return {
     defaultIsolationEvidence: classification.defaultIsolationEvidence,
     sharedResources,
+    serialInLane,
   };
 }
 
 function classifyFile(file, classification) {
   const matches = classification.sharedResources.filter((rule) => rule.regex.test(file));
   invariant(matches.length <= 1, `classification has overlapping rules for ${file}`);
+  const serialMatches = classification.serialInLane.filter((rule) => rule.regex.test(file));
+  invariant(serialMatches.length <= 1, `classification has overlapping serialInLane rules for ${file}`);
   if (matches.length === 0) {
+    const [serialRule] = serialMatches;
     return {
       scope: 'distributable',
       ruleId: 'runtime-isolated-default',
       isolationEvidence: classification.defaultIsolationEvidence,
+      ...(serialRule
+        ? {
+            serialInLane: {
+              ruleId: serialRule.id,
+              reason: serialRule.reason,
+            },
+          }
+        : {}),
     };
   }
+  invariant(
+    serialMatches.length === 0,
+    `shared-resource file ${file} cannot also match serialInLane rule ${serialMatches[0]?.id}`,
+  );
   const [rule] = matches;
   return {
     scope: 'shared',
@@ -155,8 +193,28 @@ function validateAssignmentEvidence(file, assignment) {
       assignment.isolationEvidence?.kind === 'kernel-no-egress-plus-runtime-guard',
       `distributable assignment lacks kernel no-egress and runtime guard evidence for ${file}`,
     );
+    if (
+      assignment.serialInLane !== undefined ||
+      assignment.serialInLaneRuleId !== undefined ||
+      assignment.serialInLaneReason !== undefined
+    ) {
+      invariant(
+        assignment.serialInLane === true &&
+          typeof assignment.serialInLaneRuleId === 'string' &&
+          assignment.serialInLaneRuleId.length > 0 &&
+          typeof assignment.serialInLaneReason === 'string' &&
+          assignment.serialInLaneReason.length > 0,
+        `distributable serialInLane assignment is incomplete for ${file}`,
+      );
+    }
     return;
   }
+  invariant(
+    assignment.serialInLane === undefined &&
+      assignment.serialInLaneRuleId === undefined &&
+      assignment.serialInLaneReason === undefined,
+    `shared resource assignment cannot also declare serialInLane for ${file}`,
+  );
   invariant(
     assignment.sharedResourceEvidence?.kind === 'explicit-shared-resource',
     `shared resource assignment lacks explicit evidence for ${file}`,
@@ -293,6 +351,13 @@ export function planPublicTestShards({
         lane: shard.id,
         ruleId: entry.ruleId,
         isolationEvidence: entry.isolationEvidence,
+        ...(entry.serialInLane
+          ? {
+              serialInLane: true,
+              serialInLaneRuleId: entry.serialInLane.ruleId,
+              serialInLaneReason: entry.serialInLane.reason,
+            }
+          : {}),
         estimatedDurationMs: entry.durationMs,
       };
     }

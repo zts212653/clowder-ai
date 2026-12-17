@@ -1,4 +1,4 @@
-import { workspaceContentLocatorSchema } from '@cat-cafe/shared';
+import { workspaceContentLocatorFromFileUrl } from '@cat-cafe/shared';
 import { API_URL } from '@/utils/api-client';
 
 /** The production API origin is authoritative; the same-origin branch also supports relative test origins. */
@@ -11,18 +11,8 @@ export function workspaceFileSourceFromUrl(raw: string) {
   try {
     const api = contentApiBase();
     const url = new URL(raw, api);
-    if (
-      url.origin !== api.origin ||
-      !['/api/workspace/file/raw', '/api/workspace/file/download'].includes(url.pathname)
-    )
-      return null;
-    if ([...url.searchParams.keys()].some((key) => key !== 'worktreeId' && key !== 'path')) return null;
-    if (url.searchParams.getAll('worktreeId').length !== 1 || url.searchParams.getAll('path').length !== 1) return null;
-    const value = { worktreeId: url.searchParams.get('worktreeId'), path: url.searchParams.get('path') };
-    const parsed = workspaceContentLocatorSchema.safeParse(value);
-    return parsed.success && parsed.data.worktreeId === value.worktreeId && parsed.data.path === value.path
-      ? { kind: 'workspace' as const, ...parsed.data }
-      : null;
+    const locator = url.origin === api.origin ? workspaceContentLocatorFromFileUrl(url) : null;
+    return locator ? { kind: 'workspace' as const, ...locator } : null;
   } catch {
     return null;
   }

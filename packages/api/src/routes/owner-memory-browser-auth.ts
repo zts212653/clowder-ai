@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { MemoryOwnerActionError } from '@cat-cafe/shared';
 import type { FastifyRequest } from 'fastify';
 import { isOriginAllowed, resolveFrontendCorsOrigins } from '../config/frontend-origin.js';
 
@@ -27,7 +26,7 @@ export function authorizeOwnerBrowserAction(request: FastifyRequest): OwnerBrows
   return { sessionBindingId: request.sessionBindingId, csrfToken: request.sessionCsrfToken };
 }
 
-export function ownerMemoryActionHttpStatus(outcome: MemoryOwnerActionError | 'invalid_action'): number {
+export function ownerMemoryActionHttpStatus(outcome: string): number {
   if (outcome === 'invalid_content') return 400;
   if (outcome === 'not_available') return 404;
   if (

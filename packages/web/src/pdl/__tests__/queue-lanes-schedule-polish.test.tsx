@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import {
   coordinate,
   scheduleBlock,
@@ -51,6 +52,14 @@ async function bootPdlEngine() {
   return { dom, w, evaluate };
 }
 
+function findHandoffQueueProps(root: unknown): Record<string, unknown> | undefined {
+  if (!root || typeof root !== 'object') return;
+  const node = root as Record<string, unknown>;
+  if (node.use === 'queue' && node.props && typeof node.props === 'object' && 'note' in node.props) {
+    return node.props as Record<string, unknown>;
+  }
+  return Object.values(node).map(findHandoffQueueProps).find(Boolean);
+}
 describe('PDL lanes, queue drag/recall, and schedule approval regressions', () => {
   afterEach(() => {
     cleanup();
@@ -58,7 +67,7 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
     approvalResultRead.clear();
   });
 
-  it('constrains share-based lanes with minmax(0, Nfr) in both default and v2 themes', async () => {
+  it('constrains share-based lanes with minmax(0, Nfr) in the default theme', async () => {
     const { dom, evaluate } = await bootPdlEngine();
     try {
       const lanesExpr = `PDL_BLOCKS.lanes({
@@ -71,37 +80,6 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
       const defaultHtml = evaluate(lanesExpr) as string;
       expect(defaultHtml).toContain('--lanes:minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)');
       expect(defaultHtml).not.toContain('max-content');
-
-      // Load v2 component override and assert the same constraint on v2's PDL_BLOCKS.lanes
-      for (const file of ['v2.js', 'v2b.js', 'v2c.js']) {
-        evaluate(readFileSync(path.join('public/pdl/themes/v2/components/v2', file), 'utf8'));
-      }
-      const v2Html = evaluate(`PDL_BLOCKS.lanes({
-        lanes: [
-          { share: 2, name: 'run', attach: 'straddle', items: [] },
-          { share: 3, name: 'notice', align: 'center', items: [{ use: 'v2Notice', props: { text: { lit: 'A very long v2 notice title' } } }] },
-          { share: 2, name: 'queue', align: 'end', attach: 'straddle', items: [{ use: 'v2Action', props: { label: { lit: 'Queued' } } }] },
-        ],
-      }, {}, {})`) as string;
-      expect(v2Html).toContain('--lanes:minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)');
-      expect(v2Html).not.toContain('max-content');
-
-      // v2ThreadRow renders the pin glyph on BOTH pinned (visible) and unpinned (hover-revealed) rows
-      const v2RowExpr = (pinned: boolean) => `PDL_COMPONENTS.v2ThreadRow({
-        data: { lit: { id: 't1', title: 'Test thread', pinned: ${pinned}, time: 'now', cur: false } },
-        open: { act: 'thread', args: { id: 't1' } },
-        pin: { act: 'setStatus', args: { entity: 'pin', id: 't1' }, label: '${pinned ? 'Unpin' : 'Pin'}' },
-        more: [],
-        signals: [],
-      }, {}, {})`;
-      const unpinnedHtml = evaluate(v2RowExpr(false)) as string;
-      expect(unpinnedHtml).toContain('opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100');
-      expect(unpinnedHtml).toContain('data-act="setStatus"');
-      expect(unpinnedHtml).toContain('<svg');
-      const pinnedHtml = evaluate(v2RowExpr(true)) as string;
-      expect(pinnedHtml).not.toContain('opacity-0');
-      expect(pinnedHtml).toContain('var(--shell-primary)');
-      expect(pinnedHtml).toContain('<svg');
     } finally {
       dom.window.close();
     }
@@ -245,6 +223,95 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
     const items = chatModels(data, fixtureUi()).chatComposer.queue!.items;
     expect(items[0]).toMatchObject({ key: 'q-agent', queued: true, recallable: false });
     expect(items[1]).toMatchObject({ key: 'q-user', queued: true, recallable: true });
+  });
+
+  it('renders a preparing queue row without actions that require a queued source', async () => {
+    const data = fixtureData();
+    data.queue = [
+      {
+        id: 'q-preparing',
+        threadId: data.threadId,
+        userId: 'default-user',
+        mergedMessageIds: [],
+        intent: 'execute',
+        createdAt: 0,
+        messageId: 'msg-user',
+        content: 'Owner follow-up',
+        from: { kind: 'user', userId: 'default-user' },
+        targetCats: [],
+        status: 'processing',
+      },
+    ];
+    const item = chatModels(data, fixtureUi()).chatComposer.queue?.items[0];
+    expect(item).toMatchObject({ processing: true, queued: false, recallable: false, orderable: false });
+
+    const { dom, w, evaluate } = await bootPdlEngine();
+    try {
+      const labels = readFileSync('public/pdl/themes/default/i18n/zh/library.json', 'utf8');
+      evaluate('defineI18n("zh", ' + labels + ')');
+      const props = {
+        key: 'test',
+        label: 'Queue',
+        order: true,
+        items: { lit: [item] },
+        actions: [
+          { act: 'cafeQueueSend', label: 'Send', when: '@queued' },
+          { act: 'cafeQueue', label: 'Edit', when: '@recallable' },
+        ],
+      };
+      w.document.body.innerHTML = evaluate('PDL_COMPONENTS.queue(' + JSON.stringify(props) + ', {}, {})');
+      const row = w.document.querySelector('.qitem');
+      expect(row?.textContent).toContain('准备发送');
+      expect(row?.querySelector('[data-act="cafeQueueSend"], [data-act="cafeQueue"], .lr-grip')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it.each(['default'])('shows the blocked Task owner and offers check and withdrawal in %s', async (theme) => {
+    const data = fixtureData();
+    data.queue = [
+      {
+        id: 'task-queue',
+        threadId: data.threadId,
+        userId: 'default-user',
+        content: 'Work from the original handoff',
+        messageId: 'handoff-source',
+        mergedMessageIds: [],
+        from: { kind: 'agent', catId: 'codex' },
+        targetCats: ['opus'],
+        intent: 'execute',
+        status: 'queued',
+        createdAt: 0,
+        taskHandoff: true,
+        taskHandoffWait: { phase: 'blocked', reason: 'exit_unconfirmed', ownerCatId: 'codex', deadlineAt: 120000 },
+      },
+    ];
+    const item = chatModels(data, fixtureUi()).chatComposer.queue?.items[0];
+    const form = parse(readFileSync('public/pdl/themes/' + theme + '/theme.yaml', 'utf8')) as object;
+    const props = findHandoffQueueProps(form);
+    expect(props).toBeDefined();
+    const { dom, w, evaluate } = await bootPdlEngine();
+    try {
+      const translations = 'library.json';
+      const labels = readFileSync('public/pdl/themes/' + theme + '/i18n/zh/' + translations, 'utf8');
+      evaluate('defineI18n("zh", ' + labels + ')');
+      w.document.body.innerHTML = evaluate(
+        'PDL_COMPONENTS.queue(' +
+          JSON.stringify({ ...props, targets: [], items: { lit: [item] }, key: 'test', label: 'Queue' }) +
+          ', {}, {})',
+      );
+      const row = w.document.querySelector('.qitem');
+      expect(row?.textContent).toContain('未确认原执行退出，已暂停自动核对');
+      expect(row?.textContent).toContain(item?.taskHandoffWait?.ownerName + ' 仍负责');
+      expect(row?.querySelector('[data-act="cafeQueueSend"]')?.getAttribute('aria-label')).toBe('核对原执行是否退出');
+      expect(row?.querySelector('[data-act="cafeQueue"][data-v="drop"]')?.getAttribute('aria-label')).toBe(
+        '撤回交接，保留原任务和消息',
+      );
+      expect(row?.querySelector('[data-act="menu"],[data-act="cafeQueue"][data-v="edit"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
   });
 
   it('projects localized zh/en fields for create/delete schedule proposals without saying 原定时任务', () => {

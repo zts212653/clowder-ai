@@ -299,6 +299,24 @@ it('holds message bundle content and tombstones from the real bundle owner, incl
   expect(hook.result.current.data.bundles.bundle).toMatchObject({ load: 'error', error: 'Bundle unavailable' });
 });
 
+it('checks the actual session plugin before telling the owner it is disabled', async () => {
+  const pluginId = 'official.agent-kimi';
+  let intent = 'disabled';
+  vi.mocked(apiFetch).mockImplementation(async (path) =>
+    String(path).includes('/api/plugin-manager/')
+      ? response({ plugin: { pluginId, intent } })
+      : response({ status: 'unavailable', remediation: { kind: 'check_session_plugin', pluginId } }),
+  );
+  const hook = renderHook(() => useChatOwnerBindings(fixtureData()));
+  const args = { threadId: 'pdl-test', sourceMessageId: 's', targets: '["kimi"]' };
+  const read = () => hook.result.current.data.delivery['["pdl-test","s"]'].kimi.value;
+  await act(() => hook.result.current.action('cafeDeliveryRead', args));
+  expect(read()).toMatchObject({ remediation: { kind: 'check_session_plugin', pluginId, pluginDisabled: true } });
+  intent = 'enabled';
+  await act(() => hook.result.current.action('cafeDeliveryRead', args));
+  expect(read()).toMatchObject({ remediation: { kind: 'check_session_plugin', pluginId, pluginDisabled: false } });
+});
+
 it('reads each routing target independently and retains repeat receipts and write failures per target', async () => {
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>
     response(
@@ -402,13 +420,10 @@ it('hides only the callback tuple and marks the telemetry snapshot actually open
   );
 });
 
-it('reads the source-specific disposition page and writes personal ignore coordinates unchanged', async () => {
+it('writes personal ignore coordinates unchanged', async () => {
   const page = { bundles: [{ bundleKey: 'source-bundle' }] };
   vi.mocked(apiFetch).mockImplementation(async (_path, init) => response(init?.method ? { ok: true } : page));
   const hook = renderHook(() => useChatOwnerBindings(fixtureData()));
-  await act(() => hook.result.current.action('msgDisposition', { mid: 'message /1' }));
-  expect(hook.result.current.data.pawSource).toEqual({ messageId: 'message /1', page });
-  expect(apiFetch).toHaveBeenCalledWith('/api/paw-feel/source/message%20%2F1', undefined, undefined);
   const ignore = {
     expectedOwnerUserId: 'owner',
     expectedRevision: 4,

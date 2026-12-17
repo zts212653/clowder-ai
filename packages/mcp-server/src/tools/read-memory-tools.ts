@@ -101,6 +101,7 @@ export const readMemoryTools = [
     handler: handleReadMemory,
     governance: {
       implementationExport: 'handleReadMemory',
+      schemaDelivery: 'always-visible',
       action: 'read',
       risk: { level: 'read', openWorld: false },
       runtimeProfiles: [

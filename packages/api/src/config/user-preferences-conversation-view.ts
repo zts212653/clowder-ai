@@ -3,19 +3,20 @@ import {
   type ConversationViewPreferenceSnapshot,
   type ConversationViewPreferences,
   conversationViewPreferenceSchema,
+  type UserPreferences,
 } from '@cat-cafe/shared';
-import { readUserPreferences, updateUserPreferences } from './user-preferences-store.js';
+import { readUserPreferencesAsync, updateUserPreferences } from './user-preferences-store.js';
 
 function preferenceRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-export function resolveConversationViewPreference(
-  projectRoot: string,
+function conversationViewSnapshot(
+  preferences: UserPreferences,
   threadId: string,
   participantIds: readonly string[],
 ): ConversationViewPreferenceSnapshot {
-  const conversationViews = preferenceRecord(readUserPreferences(projectRoot).conversationViews);
+  const conversationViews = preferenceRecord(preferences.conversationViews);
   const threads = preferenceRecord(conversationViews.threads);
   const parsed = conversationViewPreferenceSchema.safeParse(threads[threadId]);
   const stored = parsed.success ? parsed.data : null;
@@ -26,13 +27,21 @@ export function resolveConversationViewPreference(
   return { stored, effective: stored, source: 'thread' };
 }
 
+export async function resolveConversationViewPreference(
+  projectRoot: string,
+  threadId: string,
+  participantIds: readonly string[],
+): Promise<ConversationViewPreferenceSnapshot> {
+  return conversationViewSnapshot(await readUserPreferencesAsync(projectRoot), threadId, participantIds);
+}
+
 export function saveConversationViewPreference(
   projectRoot: string,
   threadId: string,
   participantIds: readonly string[],
   view: ConversationViewPreference,
 ): ConversationViewPreferenceSnapshot {
-  updateUserPreferences(projectRoot, (current) => {
+  const preferences = updateUserPreferences(projectRoot, (current) => {
     const conversationViews = preferenceRecord(current.conversationViews);
     const threads = preferenceRecord(conversationViews.threads);
     const next = {
@@ -41,5 +50,5 @@ export function saveConversationViewPreference(
     } as ConversationViewPreferences;
     return { ...current, conversationViews: next };
   });
-  return resolveConversationViewPreference(projectRoot, threadId, participantIds);
+  return conversationViewSnapshot(preferences, threadId, participantIds);
 }

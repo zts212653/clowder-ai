@@ -1285,6 +1285,47 @@ describe('incremental current-message fallback integration', () => {
     assert.doesNotMatch(prompt, /\[Anchor /, 'canonical cold must not restore the message through an unbound anchor');
   });
 
+  function fixtureConciergeSearch(expectedSource, expectedQuery, results) {
+    return ({ userId, threadId, sourceMessageId }) =>
+      async ({ query, mode, sort }) => {
+        assert.equal(userId, 'user1');
+        assert.deepEqual({ threadId, messageId: sourceMessageId }, expectedSource);
+        assert.equal(query, expectedQuery);
+        return {
+          searchId: 'fixture-query',
+          query,
+          results: results.map(({ message, title }) => ({
+            threadId: message.threadId,
+            messageId: message.id,
+            threadTitle: title,
+            speaker: message.catId,
+            timestamp: message.timestamp,
+            timelineOrderAt: message.timestamp,
+            contentRevision: 'fixture-current',
+            snippet: { text: message.content, start: 0, end: message.content.length, source: 'body' },
+            highlights: [],
+            match: 'lexical',
+            publiclyQuotable: true,
+          })),
+          meta: {
+            scope: 'global',
+            sort,
+            requestedMode: mode,
+            effectiveMode: 'lexical',
+            degraded: true,
+            partial: true,
+            hasMore: false,
+            candidateLimit: 2000,
+            semanticCandidatesLimited: false,
+            sourceCoverage: 'unknown',
+            freshness: 'unknown',
+            resultKind: 'sources',
+            response: { budgetChars: 24000, serializedChars: 0, truncated: false, continuation: 'unavailable' },
+          },
+        };
+      };
+  }
+
   it('concierge routes keep handle context visible to the invocation that resolves its actions', async () => {
     const { routeSerial } = await import('../dist/domains/cats/services/agents/routing/route-serial.js');
     const { routeParallel } = await import('../dist/domains/cats/services/agents/routing/route-parallel.js');
@@ -1376,42 +1417,14 @@ describe('incremental current-message fallback integration', () => {
       personaTone: '温暖',
       dutyCatProfileId: 'opus',
     });
-    deps.evidenceStore = {
-      async search() {
-        assert.fail('foreground message mode must not use legacy thread aggregation');
-      },
-      readMessagePassageState() {
-        return { current: true, suppressThreadTitle: false };
-      },
-      async searchMessagePassages(query, options) {
-        assert.equal(query, currentText);
-        assert.deepEqual(options.excludeSource, { threadId: 'thread-concierge', messageId: currentUserMessageId });
-        assert.deepEqual(options.visibleThreadIds, [...threads.keys()]);
-        return {
-          passages: ['message-target', 'message-other'].map((id) => {
-            const message = messages.get(id);
-            return {
-              docAnchor: `thread-${message.threadId}`,
-              passageId: `msg-${id}`,
-              threadId: message.threadId,
-              messageId: id,
-              content: message.content,
-              match: 'lexical',
-            };
-          }),
-          meta: {
-            sort: 'time',
-            candidateLimit: 2000,
-            truncated: false,
-            semanticCandidatesLimited: false,
-            sourceCoverage: 'unknown',
-            freshness: 'unknown',
-            degraded: true,
-            effectiveMode: 'lexical',
-          },
-        };
-      },
-    };
+    deps.conciergeMessageSearch = fixtureConciergeSearch(
+      { threadId: 'thread-concierge', messageId: currentUserMessageId },
+      currentText,
+      ['message-target', 'message-other'].map((id) => {
+        const message = messages.get(id);
+        return { message, title: threads.get(message.threadId).title };
+      }),
+    );
     deps.messageStore.getById = async (id) => messages.get(id) ?? null;
     deps.deliveryCursorStore = {
       getCursor: async () => undefined,
@@ -1634,41 +1647,11 @@ describe('incremental current-message fallback integration', () => {
       personaTone: '温暖',
       dutyCatProfileId: 'opus',
     });
-    deps.evidenceStore = {
-      async search() {
-        assert.fail('ordinary prefetch must not use legacy thread aggregation');
-      },
-      readMessagePassageState() {
-        return { current: true, suppressThreadTitle: false };
-      },
-      async searchMessagePassages(query, options) {
-        assert.equal(query, currentText);
-        assert.deepEqual(options.excludeSource, { threadId: source.threadId, messageId: source.id });
-        assert.deepEqual(options.visibleThreadIds, [...threads.keys()]);
-        return {
-          passages: [
-            {
-              docAnchor: `thread-${candidate.threadId}`,
-              passageId: `msg-${candidate.id}`,
-              threadId: candidate.threadId,
-              messageId: candidate.id,
-              content: candidate.content,
-              match: 'lexical',
-            },
-          ],
-          meta: {
-            effectiveMode: 'lexical',
-            degraded: true,
-            sort: 'time',
-            candidateLimit: 2000,
-            truncated: false,
-            semanticCandidatesLimited: false,
-            sourceCoverage: 'unknown',
-            freshness: 'unknown',
-          },
-        };
-      },
-    };
+    deps.conciergeMessageSearch = fixtureConciergeSearch(
+      { threadId: source.threadId, messageId: source.id },
+      currentText,
+      [{ message: candidate, title: unrelatedTitle }],
+    );
     deps.messageStore.getById = async (id) => (id === source.id ? source : id === candidate.id ? candidate : null);
     deps.deliveryCursorStore = {
       getCursor: async () => undefined,

@@ -19,6 +19,7 @@ import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import sharp from 'sharp';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 // 1x1 transparent PNG (68 bytes)
 const TINY_PNG = Buffer.from(
@@ -87,7 +88,7 @@ describe('workspace file/raw endpoint (integration)', () => {
     await writeFile(join(testBase, 'demo.mp4'), Buffer.from([0x00, 0x00, 0x00, 0x1c]));
 
     // Register real workspaceRoutes on a Fastify instance
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceRoutes);
     await app.ready();
   });
@@ -101,7 +102,8 @@ describe('workspace file/raw endpoint (integration)', () => {
 
   it('requires user identity for bounded GIF poster decoding and preserves the raw original', async () => {
     const url = `/api/workspace/file/raw?worktreeId=${worktreeId}&path=${testDir}/animation.gif`;
-    assert.equal((await app.inject({ url: url + '&display=gif-poster' })).statusCode, 401);
+    const anonymous = { url: url + '&display=gif-poster', headers: { 'x-cat-cafe-user': '' } };
+    assert.equal((await app.inject(anonymous)).statusCode, 401);
     const poster = await app.inject({
       url: url + '&display=gif-poster',
       headers: { 'x-cat-cafe-user': 'local-owner' },
@@ -238,7 +240,7 @@ describe('workspace reveal endpoint', () => {
     const wt = worktrees[0];
     worktreeId = wt.id;
 
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceRoutes);
     await app.ready();
   });

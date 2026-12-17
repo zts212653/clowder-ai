@@ -11,6 +11,7 @@ import { useChatStore } from '@/stores/chatStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { useToastStore } from '@/stores/toastStore';
 import { apiFetch } from '@/utils/api-client';
+import { scheduleSidebarBackgroundInvalidation } from '@/utils/sidebar-thread-snapshot';
 
 const ACTIVE_EXECUTION_REFRESH_MS = 4_000;
 
@@ -18,17 +19,16 @@ function activeExecutionResource(): string {
   return '/api/executions/active?scope=all';
 }
 
-async function postLiveExecutionCancel(target: {
-  threadId: string;
-  catId: string;
-  executionId: string;
-}): Promise<Response> {
+async function postLiveExecutionCancel(
+  target: { threadId: string; catId: string; executionId: string },
+  expectedPreparation = false,
+): Promise<Response> {
   return apiFetch(
     `/api/threads/${encodeURIComponent(target.threadId)}/executions/live/${encodeURIComponent(target.executionId)}/cancel`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ catId: target.catId }),
+      body: JSON.stringify({ catId: target.catId, ...(expectedPreparation ? { expectedPreparation: true } : {}) }),
     },
   );
 }
@@ -67,7 +67,18 @@ export async function refreshActiveExecutionProjection(
     });
     if (!response.ok) throw new Error(`Execution hydration failed (${response.status})`);
     const body = (await response.json()) as ActiveExecutionListResponse;
-    useActiveExecutionStore.getState().applySnapshot(anchorThreadId, requestVersion, body);
+    const previous = useActiveExecutionStore.getState();
+    previous.applySnapshot(anchorThreadId, requestVersion, body);
+    const current = useActiveExecutionStore.getState();
+    const before = previous.executionsByKey;
+    const after = current.executionsByKey;
+    if (
+      before !== after &&
+      [...Object.keys(before), ...Object.keys(after)].some(
+        (key) => (before[key]?.phase === 'finalizing') !== (after[key]?.phase === 'finalizing'),
+      )
+    )
+      scheduleSidebarBackgroundInvalidation('active_execution.finalizing_changed');
   } catch (error) {
     if (signal?.aborted) return;
     useActiveExecutionStore.getState().failHydration(anchorThreadId, requestVersion, error);
@@ -104,7 +115,7 @@ export async function cancelProjectedExecution(
   try {
     const response =
       target.kind === 'live_invocation'
-        ? await postLiveExecutionCancel(target)
+        ? await postLiveExecutionCancel(target, execution.phase === 'preparing')
         : await deleteHold(target.taskId, execution, withFeedback);
     await requireCancelConvergence(response, target.kind === 'live_invocation' ? target.threadId : undefined);
     if (response.status !== 202) useActiveExecutionStore.getState().settleCancellation(execution);

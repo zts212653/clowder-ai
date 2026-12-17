@@ -1,9 +1,9 @@
 import { homedir } from 'node:os';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { getAgentHookStatus, syncAgentHooks } from '../agent-hooks/index.js';
-import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolveStartupProjectRoot } from '../utils/startup-root.js';
 
 export interface AgentHooksRouteOptions {
   projectRoot?: string;
@@ -106,7 +106,10 @@ function resolveOptions(
   const targetRoot = options.targetRoot ?? (isTrustedLocalApiRequest(request) ? homedir() : null);
   if (!targetRoot) return null;
   return {
-    projectRoot: options.projectRoot ?? findMonorepoRoot(process.cwd()),
+    // Hook templates ship with the runtime, not with the API's mutable working directory.
+    // A clean instance starts the API from its state root, so `cwd` may have no
+    // `.claude/hooks/user-level/`; resolving the startup root keeps health/sync working.
+    projectRoot: options.projectRoot ?? resolveStartupProjectRoot(),
     targetRoot,
     // When the thread targets an external project, skill/MCP checks use
     // that project's config.  Hook templates always come from projectRoot.

@@ -42,7 +42,17 @@ export function projectRecentWorks(
   workLineage: GlobalArtifactsResponse['workLineage'],
   limit = 3,
 ): GlobalArtifactDTO[] {
-  const candidates = artifacts.filter(isRecentWork).sort(compareRecentWorks);
+  const linked = new Set<string>();
+  const candidates = artifacts
+    .filter(isRecentWork)
+    .sort(compareRecentWorks)
+    .filter((artifact) => {
+      if (!artifact.ref?.startsWith('/api/workspace/file/') || artifact.ref !== artifact.url) return true;
+      const key = JSON.stringify([artifact.threadId, artifact.ref]);
+      if (linked.has(key)) return false;
+      linked.add(key);
+      return true;
+    });
   if (workLineage !== 'resolved') return candidates.slice(0, limit);
 
   const noWork: GlobalArtifactDTO[] = [];

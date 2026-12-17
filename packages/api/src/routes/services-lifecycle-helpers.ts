@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { readEmbeddingDeployment, resolveRetainedG0Endpoint } from '../domains/memory/embedding-generation-config.js';
+import { readEmbeddingDeployment, resolveRetainedG0Endpoint } from '../config/embedding/embedding-generation-config.js';
 import { clearEnvironmentCache } from '../domains/services/environment-detector.js';
 import type { ServiceLifecycleRunner, ServiceLifecycleRunResult } from '../domains/services/service-lifecycle.js';
 import { isValidModelId } from '../domains/services/service-lifecycle.js';

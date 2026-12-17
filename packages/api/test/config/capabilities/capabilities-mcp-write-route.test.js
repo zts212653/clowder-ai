@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -7,9 +7,12 @@ import Fastify from 'fastify';
 import { readAuditLog } from '../../../dist/config/capabilities/capability-audit.js';
 import {
   readCapabilitiesConfig,
+  resolveServersForCat,
   writeCapabilitiesConfig,
 } from '../../../dist/config/capabilities/capability-orchestrator.js';
+import { migrateStartupCodexMcpConfig } from '../../../dist/config/capabilities/startup-cli-config.js';
 import { capabilitiesMcpWriteRoutes } from '../../../dist/routes/capabilities-mcp-write.js';
+import '../../helpers/setup-cat-registry.js';
 
 const HEADER_ONLY_OWNER_HEADERS = { 'x-cat-cafe-user': 'you' };
 const OWNER_HEADERS = { 'x-test-session-user': 'you' };
@@ -40,7 +43,7 @@ function getCliConfigPaths(projectRoot) {
   };
 }
 
-async function buildApp(projectRoot) {
+async function buildApp(projectRoot, homeDir) {
   const app = Fastify({ logger: false });
   app.addHook('preHandler', async (request) => {
     const raw = request.headers['x-test-session-user'];
@@ -51,6 +54,7 @@ async function buildApp(projectRoot) {
   await app.register(capabilitiesMcpWriteRoutes, {
     getProjectRoot: () => projectRoot,
     getCliConfigPaths,
+    ...(homeDir ? { getHomeDir: () => homeDir } : {}),
   });
   await app.ready();
   return app;
@@ -803,5 +807,439 @@ describe('capabilities MCP write routes', () => {
     assert.doesNotMatch(JSON.stringify(audit), /old-secret|new-secret|token/);
     const rawAudit = await readFile(join(projectRoot, '.cat-cafe', 'audit.jsonl'), 'utf-8');
     assert.doesNotMatch(rawAudit, /old-secret|new-secret|token/);
+  });
+
+  it('discover persists a variant change on an existing entry', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'shared',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'npx', args: ['old'] },
+        },
+      ],
+    });
+    const home = join(projectRoot, 'home');
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["project"]\n',
+    );
+
+    const local = await buildApp(projectRoot, home);
+    try {
+      const res = await local.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/discover',
+        headers: LOCAL_OWNER_HEADERS,
+      });
+      assert.equal(res.statusCode, 200, res.payload);
+      const body = JSON.parse(res.payload);
+      assert.ok(body.updated.includes('shared'), 'the changed existing entry must be reported');
+      assert.ok(body.count > 0, 'a changed existing entry counts as work');
+
+      const config = await readCapabilitiesConfig(projectRoot);
+      const cap = config.capabilities.find((entry) => entry.id === 'shared');
+      assert.deepEqual(
+        cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex')?.mcpServer.args,
+        ['project'],
+        'the discovered variant must be saved',
+      );
+      assert.deepEqual(resolveServersForCat(config, 'codex').find((server) => server.name === 'shared')?.args, [
+        'project',
+      ]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it('project declaration wins over user declaration for the same source', async () => {
+    await writeCapabilitiesConfig(projectRoot, { version: 2, capabilities: [] });
+    const home = join(projectRoot, 'home');
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await mkdir(join(home, '.claude'), { recursive: true });
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(home, '.claude', 'mcp.json'),
+      JSON.stringify({ mcpServers: { split: { command: 'node', args: ['claude.js'] } } }),
+    );
+    await writeFile(
+      join(home, '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["user"]\nenabled = false\n\n[mcp_servers.user_only]\ncommand = "npx"\nargs = ["user-only"]\n',
+    );
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "npx"\nargs = ["project"]\n' +
+        '[mcp_servers.split]\ncommand = "node"\nargs = ["codex.js"]\nenabled = false\n',
+    );
+
+    const local = await buildApp(projectRoot, home);
+    try {
+      const res = await local.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/discover',
+        headers: LOCAL_OWNER_HEADERS,
+      });
+      assert.equal(res.statusCode, 200, res.payload);
+      const body = JSON.parse(res.payload);
+      assert.ok(body.added.includes('shared'), 'a new entry is added, not also updated');
+      assert.deepEqual(body.updated, [], 'no net update on the creating pass');
+      assert.ok(body.count >= 1);
+
+      const again = await local.inject({
+        method: 'POST',
+        url: '/api/capabilities/mcp/discover',
+        headers: LOCAL_OWNER_HEADERS,
+      });
+      const second = JSON.parse(again.payload);
+      assert.equal(again.statusCode, 200, again.payload);
+      assert.deepEqual(second.added, [], 'an unchanged refresh adds nothing');
+      assert.deepEqual(second.updated, [], 'an unchanged refresh reports no update');
+      assert.equal(second.count, 0);
+
+      const config = await readCapabilitiesConfig(projectRoot);
+      assert.ok(
+        config.capabilities.some((entry) => entry.id === 'user_only'),
+        'the injected user home is actually read',
+      );
+      const cap = config.capabilities.find((entry) => entry.id === 'shared');
+      assert.deepEqual(cap.mcpServer.args, ['project'], 'the base entry is project-scoped');
+      assert.equal(cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex')?.enabled, true);
+      assert.deepEqual(
+        cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex')?.mcpServer.args,
+        ['project'],
+        'the project variant must override the user variant with the same label',
+      );
+      assert.deepEqual(resolveServersForCat(config, 'codex').find((server) => server.name === 'shared')?.args, [
+        'project',
+      ]);
+      assert.equal(resolveServersForCat(config, 'opus').find(({ name }) => name === 'split')?.enabled, true);
+      assert.equal(resolveServersForCat(config, 'codex').find(({ name }) => name === 'split')?.enabled, false);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it('staged discovery keeps a source-disabled MCP independent from the master switch', async (t) => {
+    setEnv('KIMI_CODE_HOME', undefined);
+    const home = join(projectRoot, 'home');
+    await mkdir(join(home, '.claude'), { recursive: true });
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      ['shared', 'owner_off']
+        .map((id) => `[mcp_servers.${id}]\ncommand = "node"\nargs = ["codex.js"]\nenabled = false\n`)
+        .join('\n'),
+    );
+    const local = await buildApp(projectRoot, home);
+    t.after(() => local.close());
+    const discover = () =>
+      local.inject({ method: 'POST', url: '/api/capabilities/mcp/discover', headers: LOCAL_OWNER_HEADERS });
+    const first = await discover();
+    assert.equal(first.statusCode, 200, first.payload);
+    assert.deepEqual(first.json().added.sort(), ['owner_off', 'shared']);
+    const initial = await readCapabilitiesConfig(projectRoot);
+    assert.equal(resolveServersForCat(initial, 'codex').find(({ name }) => name === 'shared')?.enabled, false);
+
+    const disabled = await local.inject({
+      method: 'DELETE',
+      url: '/api/capabilities/mcp/owner_off',
+      headers: LOCAL_OWNER_HEADERS,
+    });
+    assert.equal(disabled.statusCode, 200, disabled.payload);
+
+    await writeFile(
+      join(home, '.claude', 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          shared: { command: 'node', args: ['claude.js'] },
+          owner_off: { command: 'node', args: ['claude.js'] },
+        },
+      }),
+    );
+    const next = await discover();
+    assert.equal(next.statusCode, 200, next.payload);
+    assert.deepEqual(next.json().updated.sort(), ['owner_off', 'shared']);
+
+    const config = await readCapabilitiesConfig(projectRoot);
+    const ownerOff = config.capabilities.find(({ id }) => id === 'owner_off');
+    assert.equal(ownerOff?.globalEnabled, false);
+    assert.equal(ownerOff?.sourceVariants.find(({ discoveredFrom }) => discoveredFrom === 'claude')?.enabled, true);
+    for (const accessScope of ['global', 'project']) {
+      const claude = resolveServersForCat(config, 'opus', { accessScope });
+      assert.equal(claude.find(({ name }) => name === 'shared')?.enabled, true, accessScope);
+      assert.deepEqual(claude.find(({ name }) => name === 'shared')?.args, ['claude.js']);
+      assert.equal(claude.find(({ name }) => name === 'owner_off')?.enabled, false, accessScope);
+      const codex = resolveServersForCat(config, 'codex', { accessScope });
+      assert.equal(codex.find(({ name }) => name === 'shared')?.enabled, false, accessScope);
+    }
+  });
+
+  it('env rotation updates the source variant used by launch resolution', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      discoveryVersion: 1,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'node', args: ['demo.js'], env: { TOKEN: 'old-base' } },
+          sourceVariants: [
+            {
+              discoveredFrom: 'codex',
+              enabled: true,
+              mcpServer: { command: 'node', args: ['demo.js'], env: { TOKEN: 'old-variant' } },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { env: { TOKEN: 'rotated' } },
+    });
+    assert.equal(res.statusCode, 200, res.payload);
+
+    // Update → fresh read → launch resolution must agree.
+    const config = await readCapabilitiesConfig(projectRoot);
+    const cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.mcpServer.env.TOKEN, 'rotated');
+    assert.equal(cap.sourceVariants[0].mcpServer.env.TOKEN, 'rotated');
+    const launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
+    assert.equal(launch?.env?.TOKEN, 'rotated');
+
+    await mkdir(join(projectRoot, '.codex'), { recursive: true });
+    await writeFile(
+      join(projectRoot, '.codex', 'config.toml'),
+      '[mcp_servers.demo]\ncommand = "node"\nargs = ["archive.js"]\nenv = { TOKEN = "old-cli-token" }\n',
+    );
+    await migrateStartupCodexMcpConfig(projectRoot, { CAT_CAFE_CONFIG_ROOT: projectRoot });
+    const migrated = await readCapabilitiesConfig(projectRoot);
+    assert.equal(migrated.discoveryVersion, 2);
+    const afterStartup = resolveServersForCat(migrated, 'codex').find((server) => server.name === 'demo');
+    assert.equal(afterStartup?.env?.TOKEN, 'rotated');
+    assert.deepEqual(afterStartup?.args, ['demo.js']);
+
+    const rawAudit = await readFile(join(projectRoot, '.cat-cafe', 'audit.jsonl'), 'utf-8');
+    assert.doesNotMatch(rawAudit, /old-base|old-variant|rotated/);
+  });
+
+  it('env patch keeps other sources credentials and honors an explicit source', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'claude',
+          mcpServer: { command: 'npx', args: ['demo'], env: { TOKEN: 'base-claude' } },
+          sourceVariants: [
+            {
+              discoveredFrom: 'claude',
+              enabled: true,
+              mcpServer: { command: 'npx', args: ['claude.js'], env: { TOKEN: 'claude-old' } },
+            },
+            {
+              discoveredFrom: 'codex',
+              enabled: true,
+              mcpServer: { command: 'npx', args: ['codex.js'], env: { TOKEN: 'codex-old' } },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { env: { TOKEN: 'claude-new' } },
+    });
+    assert.equal(res.statusCode, 200, res.payload);
+
+    let config = await readCapabilitiesConfig(projectRoot);
+    let cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.mcpServer.env.TOKEN, 'claude-new');
+    assert.equal(
+      cap.sourceVariants.find((variant) => variant.discoveredFrom === 'claude').mcpServer.env.TOKEN,
+      'claude-new',
+    );
+    assert.equal(
+      cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex').mcpServer.env.TOKEN,
+      'codex-old',
+      'the other source keeps its credentials',
+    );
+    assert.equal(
+      resolveServersForCat(config, 'opus').find((server) => server.name === 'demo')?.env?.TOKEN,
+      'claude-new',
+    );
+    assert.equal(
+      resolveServersForCat(config, 'codex').find((server) => server.name === 'demo')?.env?.TOKEN,
+      'codex-old',
+    );
+
+    const explicit = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { source: 'codex', env: { TOKEN: 'codex-new' } },
+    });
+    assert.equal(explicit.statusCode, 200, explicit.payload);
+
+    config = await readCapabilitiesConfig(projectRoot);
+    cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(
+      cap.sourceVariants.find((variant) => variant.discoveredFrom === 'codex').mcpServer.env.TOKEN,
+      'codex-new',
+    );
+    assert.equal(
+      cap.sourceVariants.find((variant) => variant.discoveredFrom === 'claude').mcpServer.env.TOKEN,
+      'claude-new',
+      'selecting codex must not rewrite the claude source',
+    );
+    assert.equal(
+      resolveServersForCat(config, 'codex').find((server) => server.name === 'demo')?.env?.TOKEN,
+      'codex-new',
+    );
+
+    const unknown = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { source: 'gemini', env: { TOKEN: 'nope' } },
+    });
+    assert.equal(unknown.statusCode, 400, unknown.payload);
+  });
+
+  it('env patch refreshes the project override actually used by the launcher', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'node', args: ['base.js'], env: { TOKEN: 'base-old' } },
+          mcpServerOverride: { command: 'node', args: ['override.js'], env: { TOKEN: 'override-old' } },
+          sourceVariants: [
+            {
+              discoveredFrom: 'codex',
+              enabled: true,
+              mcpServer: { command: 'node', args: ['codex.js'], env: { TOKEN: 'variant-old' } },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { env: { TOKEN: 'override-new' } },
+    });
+    assert.equal(res.statusCode, 200, res.payload);
+
+    const config = await readCapabilitiesConfig(projectRoot);
+    const cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.mcpServerOverride.env.TOKEN, 'override-new');
+    const launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
+    assert.deepEqual(launch?.args, ['override.js'], 'the launcher still selects the override');
+    assert.equal(launch?.env?.TOKEN, 'override-new', 'the override credential must be the rotated one');
+  });
+
+  it('an explicit source and the project override can never be mutated by one request', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'node', args: ['base.js'], env: { TOKEN: 'base-old' } },
+          mcpServerOverride: { command: 'node', args: ['override.js'], env: { TOKEN: 'override-old' } },
+          sourceVariants: [
+            {
+              discoveredFrom: 'codex',
+              enabled: true,
+              mcpServer: { command: 'node', args: ['codex.js'], env: { TOKEN: 'variant-old' } },
+            },
+          ],
+        },
+      ],
+    });
+
+    const sourcePatch = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { source: 'codex', env: { TOKEN: 'variant-new' } },
+    });
+    assert.equal(sourcePatch.statusCode, 200, sourcePatch.payload);
+
+    let config = await readCapabilitiesConfig(projectRoot);
+    let cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.sourceVariants[0].mcpServer.env.TOKEN, 'variant-new');
+    assert.equal(cap.mcpServerOverride.env.TOKEN, 'override-old', 'the override must not be touched');
+    assert.equal(cap.mcpServer.env.TOKEN, 'base-old', 'the base config must not be touched');
+    let launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
+    assert.deepEqual(launch?.args, ['override.js']);
+    assert.equal(launch?.env?.TOKEN, 'override-old');
+
+    // Without a source selector the effective override is the single target.
+    const overridePatch = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { env: { TOKEN: 'override-new' } },
+    });
+    assert.equal(overridePatch.statusCode, 200, overridePatch.payload);
+
+    config = await readCapabilitiesConfig(projectRoot);
+    cap = config.capabilities.find((entry) => entry.id === 'demo');
+    assert.equal(cap.mcpServerOverride.env.TOKEN, 'override-new');
+    assert.equal(cap.sourceVariants[0].mcpServer.env.TOKEN, 'variant-new', 'the variant must not be touched');
+    launch = resolveServersForCat(config, 'codex').find((server) => server.name === 'demo');
+    assert.equal(launch?.env?.TOKEN, 'override-new');
+  });
+
+  it('rejects a non-string source with 400 instead of 500', async () => {
+    await writeCapabilitiesConfig(projectRoot, {
+      version: 2,
+      capabilities: [
+        {
+          id: 'demo',
+          type: 'mcp',
+          source: 'external',
+          enabled: true,
+          discoveredFrom: 'codex',
+          mcpServer: { command: 'node', args: ['demo.js'], env: { TOKEN: 'old' } },
+        },
+      ],
+    });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/capabilities/mcp/demo/env',
+      headers: LOCAL_OWNER_HEADERS,
+      payload: { source: 42, env: { TOKEN: 'x' } },
+    });
+    assert.equal(res.statusCode, 400, res.payload);
   });
 });

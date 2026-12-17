@@ -6,21 +6,26 @@
  */
 
 import { PROFILE_UPDATE_TARGET_LAYERS } from '@cat-cafe/shared';
-import { CURRENT_CAPSULE_PROFILE_URI } from '@cat-cafe/shared/profile-contract';
+import {
+  CURRENT_CAPSULE_PROFILE_URI,
+  CURRENT_CORPUS_PROFILE_URI,
+  CURRENT_RELATIONSHIP_PROFILE_URI,
+} from '@cat-cafe/shared/profile-contract';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
-import type Database from 'better-sqlite3';
+import { profileReadUsageResult } from '@clowder-ai/plugin-memory-contract/profile';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { FileProfileRepository } from '../domains/cats/services/profile/ProfileRepository.js';
-import { ProfileReadConflict, recordProfileRead } from '../domains/memory/profile/ProfileReadEvidence.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import type { createProfileMemoryProvider } from '../domains/plugin/host-surface/memory/profile-memory-provider.js';
 import { profilePointerMissing, profilePointerResolved } from '../infrastructure/telemetry/instruments.js';
 import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
 
 const READABLE_LAYERS = new Set<string>(PROFILE_UPDATE_TARGET_LAYERS);
 
 export interface CallbackReadProfileDeps {
-  repository: FileProfileRepository;
-  evidenceDb?: Database.Database;
+  relationshipKey(owner: string, catId: string): string;
+  profileMemory?: Pick<ReturnType<typeof createProfileMemoryProvider>, 'get'>;
+  readUsageProvider?: Pick<MemoryPluginHost, 'attempt'>;
 }
 
 export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: CallbackReadProfileDeps): void {
@@ -41,17 +46,39 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
     if (!query.success) return reply.status(400).send({ error: 'invalid_profile_query' });
     const expectedRevision = query.data.expectedRevision;
     reply.header('Cache-Control', 'private, no-store');
-    const finishRead = <T extends { revision: string }>(memoryId: string, snapshot: T) => {
+    const finishRead = async <T extends { revision: string }>(memoryId: string, snapshot: T) => {
       const requestId = query.data.requestId;
       if (!requestId) return { ...snapshot, usageRecorded: false };
-      if (!deps.evidenceDb)
+      if (!deps.readUsageProvider)
         return reply.status(503).send({ error: 'profile_read_recording_unavailable', readRequestId: requestId });
       try {
-        recordProfileRead(deps.evidenceDb, { principal, requestId, memoryId, revision: snapshot.revision });
+        const outcome = await deps.readUsageProvider.attempt(
+          {
+            operation: 'profile.read_usage',
+            input: {
+              requestId,
+              memoryId,
+              revision: snapshot.revision,
+              principalKind: principal.kind,
+              ...(principal.kind === 'invocation' ? { parentInvocationId: principal.parentInvocationId } : {}),
+            },
+          },
+          {
+            userId: principal.userId,
+            catId: principal.catId,
+            threadId: principal.kind === 'invocation' ? principal.threadId : 'default',
+            invocationId: principal.kind === 'invocation' ? principal.invocationId : principal.agentKeyId,
+            assertCurrent: async () => {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Profile request closed');
+            },
+          },
+        );
+        if (outcome.status === 'failed') throw outcome.error;
+        if (profileReadUsageResult.parse(outcome.value) === 'conflict') {
+          return reply.status(409).send({ error: 'profile_read_request_changed', readRequestId: requestId });
+        }
         return { ...snapshot, readRequestId: requestId, usageRecorded: true };
       } catch (error) {
-        if (error instanceof ProfileReadConflict)
-          return reply.status(409).send({ error: error.message, readRequestId: requestId });
         request.log.warn({ err: error }, 'Profile read evidence could not be persisted');
         return reply.status(503).send({ error: 'profile_read_recording_unavailable', readRequestId: requestId });
       }
@@ -67,66 +94,47 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
       };
     }
 
-    if (layer === 'corpus' || layer === 'capsule') {
-      const uri = layer === 'capsule' ? CURRENT_CAPSULE_PROFILE_URI : deps.repository.currentCorpusUri();
+    const uri =
+      layer === 'capsule'
+        ? CURRENT_CAPSULE_PROFILE_URI
+        : layer === 'corpus'
+          ? CURRENT_CORPUS_PROFILE_URI
+          : CURRENT_RELATIONSHIP_PROFILE_URI;
+    let memoryId = layer;
+    let relationshipKey: string | undefined;
+    if (layer === 'primer') {
+      // The Host binds the caller to the stable relationship key.
       try {
-        const corpus =
-          layer === 'capsule'
-            ? deps.repository.readCapsule(principal.userId)
-            : deps.repository.readCorpus(principal.userId);
-        if (!corpus) {
-          profilePointerMissing.add(1, { 'profile.layer': layer });
-          reply.status(404);
-          return { error: `no_${layer}`, uri, emptyRevision: profileRevisionOf('') };
-        }
-        if (expectedRevision && corpus.revision !== expectedRevision) {
-          return reply.status(409).send({ error: 'profile_revision_changed' });
-        }
-        profilePointerResolved.add(1, { 'profile.layer': layer });
-        return finishRead(layer, {
-          layer,
-          uri,
-          content: corpus.content,
-          revision: corpus.revision,
-        });
+        relationshipKey = deps.relationshipKey(principal.userId, principal.catId);
       } catch {
-        reply.status(503);
-        return { error: `${layer}_target_unavailable`, uri };
+        profilePointerMissing.add(1, { 'profile.layer': layer });
+        return reply.status(404).send({ error: 'no_primer', uri });
       }
+      memoryId = `primer:${relationshipKey}`;
     }
 
-    // Default: primer — existing flow.
-    let scope: ReturnType<FileProfileRepository['scope']>;
+    const { profileMemory } = deps;
+    if (!profileMemory) return reply.status(503).send({ error: `${layer}_target_unavailable`, uri });
+    let entry: Awaited<ReturnType<typeof profileMemory.get>>;
     try {
-      scope = deps.repository.scope(principal.userId, principal.catId as string);
+      entry = await profileMemory.get(principal.userId, memoryId);
     } catch {
-      profilePointerMissing.add(1, { 'profile.layer': 'primer' });
-      reply.status(404);
-      return { error: 'no_primer', uri: deps.repository.currentRelationshipUri() };
+      return reply.status(503).send({ error: `${layer}_target_unavailable`, uri });
     }
-
-    const primer = deps.repository.readPrimer(scope);
-    if (!primer) {
-      profilePointerMissing.add(1, { 'profile.layer': 'primer' });
-      reply.status(404);
-      return {
-        error: 'no_primer',
-        uri: deps.repository.currentRelationshipUri(),
-        emptyRevision: profileRevisionOf(''),
-      };
+    if (!entry || entry.id !== memoryId) {
+      profilePointerMissing.add(1, { 'profile.layer': layer });
+      return reply.status(404).send({ error: `no_${layer}`, uri, emptyRevision: profileRevisionOf('') });
     }
-
-    if (expectedRevision && primer.revision !== expectedRevision) {
+    if (expectedRevision && entry.revision !== expectedRevision) {
       return reply.status(409).send({ error: 'profile_revision_changed' });
     }
-    profilePointerResolved.add(1, { 'profile.layer': 'primer' });
-
-    return finishRead(`primer:${scope.relationshipKey}`, {
-      layer: 'primer',
-      uri: deps.repository.currentRelationshipUri(),
-      relationshipKey: scope.relationshipKey,
-      content: primer.content,
-      revision: primer.revision,
+    profilePointerResolved.add(1, { 'profile.layer': layer });
+    return finishRead(memoryId, {
+      layer,
+      uri,
+      ...(relationshipKey ? { relationshipKey } : {}),
+      content: entry.content,
+      revision: entry.revision,
     });
   });
 }

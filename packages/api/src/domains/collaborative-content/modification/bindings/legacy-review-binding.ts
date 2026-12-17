@@ -1,5 +1,5 @@
 import type { ContentModificationRequest } from '@cat-cafe/shared';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
 import { ArtifactReviewError } from '../../artifact-review/errors.js';
 import type { ArtifactReviewService } from '../../artifact-review/service.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';

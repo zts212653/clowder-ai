@@ -26,9 +26,7 @@ const {
   orchestrate,
 } = await import('../dist/config/capabilities/capability-orchestrator.js');
 
-const { resolveProviderMcpConfig } = await import(
-  '../dist/domains/cats/services/agents/providers/provider-mcp-config.js'
-);
+const { resolveProviderMcpConfig } = await import('./helpers/native-mcp-resolution.js');
 const { MCP_CALLBACK_ENV_KEYS } = await import('../dist/config/capabilities/mcp-constants.js');
 const callbackEnv = Object.fromEntries(MCP_CALLBACK_ENV_KEYS.map((key) => [key, `fixture-${key}`]));
 callbackEnv.CAT_CAFE_CAT_ID = 'gemini';
@@ -397,8 +395,8 @@ describe('F041 Discovery Consistency', () => {
       kimiConfig: join(dir, 'nonexistent-kimi.json'),
     });
 
-    // F193/F195/F207: 6 splits (collab/memory/signals/limb/audio/finance) + pencil + jetbrains. No legacy 'cat-cafe'.
-    assert.equal(config.capabilities.length, 8);
+    // F193/F195: 5 splits (collab/memory/signals/limb/audio) + pencil + jetbrains. No legacy 'cat-cafe'.
+    assert.equal(config.capabilities.length, 7);
 
     const catCafeLegacy = config.capabilities.find((c) => c.id === 'cat-cafe');
     assert.equal(catCafeLegacy, undefined, 'legacy cat-cafe must not be bootstrapped (Phase C)');
@@ -409,7 +407,7 @@ describe('F041 Discovery Consistency', () => {
     assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-memory'));
     assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-signals'));
     assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-limb'));
-    assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-finance'));
+    assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-audio'));
 
     const pencil = config.capabilities.find((c) => c.id === 'pencil');
     assert.ok(pencil);

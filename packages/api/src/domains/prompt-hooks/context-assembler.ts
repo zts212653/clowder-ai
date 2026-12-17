@@ -13,16 +13,7 @@
  * 3. Performance — one round of queries per stage, not per hook
  */
 
-import type {
-  CatConfig,
-  CatConfigSnapshot,
-  CatId,
-  CompiledPackBlocks,
-  DirectMessageInfo,
-  TeammateSnapshot,
-  WorldContextEnvelope,
-  WorldContextInput,
-} from '@cat-cafe/shared';
+import type { CatConfig, CatConfigSnapshot, CatId, DirectMessageInfo, TeammateSnapshot } from '@cat-cafe/shared';
 import { catRegistry } from '@cat-cafe/shared';
 import { getCatModel } from '../../config/cat-models.js';
 
@@ -104,48 +95,6 @@ function resolveDirectMessage(
 }
 
 // ---------------------------------------------------------------------------
-// World context flattening
-// ---------------------------------------------------------------------------
-
-function flattenWorldContext(wc: WorldContextEnvelope): WorldContextInput {
-  const constitutionLine = wc.world.constitution ? `Constitution: ${wc.world.constitution}` : '';
-  const charactersBlock =
-    wc.characters.length > 0
-      ? [
-          'Characters:',
-          ...wc.characters.map((ch) => {
-            const identity = ch.coreIdentity?.name ?? ch.characterId;
-            const drive = ch.innerDrive?.motivation ? ` — ${ch.innerDrive.motivation}` : '';
-            return `- ${identity}${drive}`;
-          }),
-        ].join('\n')
-      : '';
-  const canonBlock =
-    wc.canonSummary.length > 0
-      ? ['Established canon:', ...wc.canonSummary.map((cs) => `- ${cs.summary}`)].join('\n')
-      : '';
-  const eventsBlock =
-    wc.recentEvents.length > 0
-      ? [
-          `Recent events (${wc.recentEvents.length}):`,
-          ...wc.recentEvents.slice(-5).map((ev) => `- [${ev.type}] ${JSON.stringify(ev.payload)}`),
-        ].join('\n')
-      : '';
-  const careHintLine = wc.careLoopHint ? `Care hint: ${wc.careLoopHint.trigger} → ${wc.careLoopHint.suggestion}` : '';
-  return {
-    worldName: wc.world.name,
-    worldStatus: wc.world.status,
-    constitutionLine,
-    sceneName: wc.scene.name,
-    sceneStatus: wc.scene.status,
-    charactersBlock,
-    canonBlock,
-    recentEventsBlock: eventsBlock,
-    careHintLine,
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Teammates resolution
 // ---------------------------------------------------------------------------
 
@@ -174,23 +123,7 @@ function formatAlwaysOnDocs(docs: readonly { title: string; summary: string }[])
   return docs.map((doc) => `### ${doc.title}\n\n${doc.summary}`).join('\n\n');
 }
 
-// ---------------------------------------------------------------------------
-// Pack blocks extraction
-// ---------------------------------------------------------------------------
-
-function extractPackBlocks(blocks: CompiledPackBlocks | null | undefined) {
-  return {
-    packMasksBlock: blocks?.masksBlock ?? null,
-    packWorkflowsBlock: blocks?.workflowsBlock ?? null,
-    packGuardrailBlock: blocks?.guardrailBlock ?? null,
-    packDefaultsBlock: blocks?.defaultsBlock ?? null,
-    packWorldDriverSummary: blocks?.worldDriverSummary ?? null,
-  };
-}
-
 export {
-  extractPackBlocks,
-  flattenWorldContext,
   formatAlwaysOnDocs,
   formatHandleFreeLabel,
   resolveDirectMessage,

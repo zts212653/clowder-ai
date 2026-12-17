@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
@@ -16,6 +16,12 @@ const themeSchema = z
   })
   .passthrough();
 type Theme = z.infer<typeof themeSchema>;
+type ManifestCache = {
+  mtimeMs: number;
+  size: number;
+  parsed?: Promise<Theme>;
+  metadata?: Promise<ReturnType<typeof identity>>;
+};
 
 export const assetMimes: Record<string, string> = {
   '.png': 'image/png',
@@ -33,13 +39,13 @@ export const assetMimes: Record<string, string> = {
 export interface ThemeRoots {
   builtin: string;
   custom: string;
-  builtinManifests: Map<string, { source: string; parsed: Promise<Theme> }>;
+  manifests: Map<string, ManifestCache>;
 }
 export function themeRoots(projectRoot: string, builtinRoot: string): ThemeRoots {
   return {
     builtin: builtinRoot,
     custom: join(projectRoot, '.cat-cafe', 'console-themes'),
-    builtinManifests: new Map(),
+    manifests: new Map(),
   };
 }
 /** The folder of package id: a built-in one wins (its id cannot be imported over). */
@@ -68,28 +74,34 @@ async function packageIds(root: string): Promise<string[]> {
   }
 }
 
-async function packageFiles(root: string): Promise<Record<string, Buffer>> {
-  const files: Record<string, Buffer> = Object.create(null);
-  async function read(path: string): Promise<void> {
+async function packageFileNames(root: string): Promise<string[]> {
+  const names: string[] = [];
+  async function visit(path: string): Promise<void> {
     for (const entry of await readdir(join(root, path), { withFileTypes: true })) {
       const name = path ? `${path}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) await read(name);
-      else files[name] = await readFile(join(root, name));
+      if (entry.isDirectory()) await visit(name);
+      else names.push(name);
     }
   }
-  await read('');
+  await visit('');
+  return names;
+}
+
+async function packageFiles(root: string, names?: string[]): Promise<Record<string, Buffer>> {
+  const files: Record<string, Buffer> = Object.create(null);
+  for (const name of names ?? (await packageFileNames(root))) files[name] = await readFile(join(root, name));
   return files;
 }
 
-function componentFiles(files: Record<string, Buffer>, id: string): string[] {
-  return Object.keys(files)
-    .filter((name) => name.startsWith(`components/${id}/`))
-    .sort();
+function componentFiles(names: string[], id: string): string[] {
+  return names.filter((name) => name.startsWith(`components/${id}/`)).sort();
 }
 
 async function installedComponents(roots: ThemeRoots, ownId: string, uses: string[], files: Record<string, Buffer>) {
   const sources: Record<string, Record<string, Buffer>> = Object.create(null);
-  const missing = new Set(uses.filter((id) => !componentFiles(files, id).length));
+  const ownFiles = Object.keys(files);
+  const missing = new Set(uses.filter((id) => !componentFiles(ownFiles, id).length));
+  if (!missing.size) return sources;
   const dirs = [
     ...(await packageIds(roots.builtin)).map((id) => [id, join(roots.builtin, id)]),
     ...(await packageIds(roots.custom)).map((id) => [id, join(roots.custom, id)]),
@@ -97,12 +109,12 @@ async function installedComponents(roots: ThemeRoots, ownId: string, uses: strin
   for (const [id, dir] of dirs) {
     if (!missing.size) break;
     if (id === ownId) continue;
-    const installed = await packageFiles(dir);
+    const installed = await packageFileNames(dir);
     for (const component of missing) {
-      if (componentFiles(installed, component).length) {
-        sources[component] = installed;
-        missing.delete(component);
-      }
+      const contents = componentFiles(installed, component);
+      if (!contents.length) continue;
+      sources[component] = await packageFiles(dir, contents);
+      missing.delete(component);
     }
   }
   if (missing.size) throw new Error('Missing used component package');
@@ -184,6 +196,7 @@ export async function installPackage(roots: ThemeRoots, zip: Buffer): Promise<{ 
   } finally {
     if (!moved) await rm(temporary, { recursive: true, force: true });
   }
+  roots.manifests.delete(target);
   return { id: theme.id };
 }
 
@@ -197,58 +210,115 @@ export function parseThemeManifest(source: string): Theme {
   return parse(source);
 }
 
-async function readManifest(roots: ThemeRoots, dir: string, id: string, source: string): Promise<Theme> {
-  // Imported packages retain the existing accepted size range. The shared worker has a smaller heap.
-  if (dir !== join(roots.builtin, id)) return parse(source);
+async function manifestCache(roots: ThemeRoots, dir: string): Promise<ManifestCache> {
+  const { mtimeMs, size } = await stat(join(dir, 'theme.yaml'));
+  const cached = roots.manifests.get(dir);
+  if (cached?.mtimeMs === mtimeMs && cached.size === size) return cached;
 
-  const cache = roots.builtinManifests;
-  const cached = cache.get(id);
-  if (cached?.source === source) return cached.parsed;
+  const entry = { mtimeMs, size };
+  roots.manifests.set(dir, entry);
+  return entry;
+}
 
-  const parsed = import('../../utils/run-module-worker.js').then(({ runModuleWorker }) =>
-    runModuleWorker<Theme>({
-      moduleUrl: new URL(import.meta.url),
-      exportName: 'parseThemeManifest',
-      input: source,
-    }),
+const INLINE_MANIFEST_LIMIT_BYTES = 16 * 1024;
+
+function readManifest(dir: string, cache: ManifestCache, builtin: boolean, source?: string): Promise<Theme> {
+  if (cache.parsed) return cache.parsed;
+  const parsed = (source === undefined ? readFile(join(dir, 'theme.yaml'), 'utf8') : Promise.resolve(source)).then(
+    async (text) => {
+      // Starting a worker costs more than parsing a small manifest once per file version.
+      if (cache.size < INLINE_MANIFEST_LIMIT_BYTES && Buffer.byteLength(text, 'utf8') < INLINE_MANIFEST_LIMIT_BYTES) {
+        return parseThemeManifest(text);
+      }
+      const { runModuleWorker } = await import('../../utils/run-module-worker.js');
+      return runModuleWorker<Theme>({
+        moduleUrl: new URL(import.meta.url),
+        exportName: 'parseThemeManifest',
+        input: text,
+      }).catch((error: NodeJS.ErrnoException) => {
+        // Preserve the import limit for manifests that outgrow the shared worker heap.
+        if (!builtin && error.code === 'ERR_WORKER_OUT_OF_MEMORY') return parseThemeManifest(text);
+        throw error;
+      });
+    },
   );
-  const entry = { source, parsed };
-  cache.set(id, entry);
+  cache.parsed = parsed;
   void parsed.catch(() => {
-    if (cache.get(id) === entry) cache.delete(id);
+    delete cache.parsed;
   });
   return parsed;
 }
 
+const identitySchema = themeSchema.pick({ id: true, name: true, version: true, contractVersion: true }).strip();
+
+async function readIdentity(roots: ThemeRoots, dir: string, builtin: boolean) {
+  const cache = await manifestCache(roots, dir);
+  if (cache.metadata) return cache.metadata;
+  // Identity normally precedes pdl; leave the full document to the package reader.
+  const metadata = open(join(dir, 'theme.yaml'), 'r').then(async (file) => {
+    const { buffer, bytesRead } = await file
+      .read({ buffer: Buffer.alloc(Math.min(cache.size, 64 * 1024)) })
+      .finally(() => file.close());
+    const source = buffer.toString('utf8', 0, bytesRead);
+    const pdl = source.search(/^(?:pdl|'pdl'|"pdl")[ \t]*:/m);
+    if (pdl > 0) {
+      try {
+        const header = identitySchema.safeParse(parse(source.slice(0, pdl)));
+        if (header.success) return header.data;
+      } catch {
+        // A split inside YAML syntax needs the full manifest parser.
+      }
+    }
+    return readManifest(dir, cache, builtin, bytesRead === cache.size ? source : undefined).then(identity);
+  });
+  cache.metadata = metadata;
+  void metadata.catch(() => {
+    delete cache.metadata;
+  });
+  return metadata;
+}
+
+type ListedPackage = Awaited<ReturnType<typeof readIdentity>> & { builtin?: true };
+
+/** One unreadable folder must not take the whole catalog down: warn and keep the healthy packages. */
+async function listedPackage(roots: ThemeRoots, dir: string, builtin: boolean): Promise<ListedPackage | null> {
+  try {
+    const packageIdentity = await readIdentity(roots, dir, builtin);
+    return builtin ? { ...packageIdentity, builtin: true } : packageIdentity;
+  } catch (error) {
+    console.warn(`[console-themes] skipping unreadable package ${dir}: ${(error as Error).message}`);
+    return null;
+  }
+}
+
 export async function listPackages(roots: ThemeRoots) {
-  const builtin = await packageIds(roots.builtin);
-  const read = async (root: string, id: string) => {
-    const dir = join(root, id);
-    return readManifest(roots, dir, id, await readFile(join(dir, 'theme.yaml'), 'utf8'));
-  };
-  return [
-    ...(await Promise.all(builtin.map(async (id) => ({ ...identity(await read(roots.builtin, id)), builtin: true })))),
-    ...(await Promise.all(
-      (
-        await packageIds(roots.custom)
-      )
-        .filter((id) => !builtin.includes(id))
-        .map(async (id) => identity(await read(roots.custom, id))),
-    )),
-  ];
+  const [builtin, custom] = await Promise.all([packageIds(roots.builtin), packageIds(roots.custom)]);
+  const packages = await Promise.all([
+    ...builtin.map((id) => listedPackage(roots, join(roots.builtin, id), true)),
+    ...custom.filter((id) => !builtin.includes(id)).map((id) => listedPackage(roots, join(roots.custom, id), false)),
+  ]);
+  return packages.filter((entry): entry is ListedPackage => entry !== null);
 }
 
 export async function readPackage(roots: ThemeRoots, id: string) {
   const dir = await packageDir(roots, id);
-  const files = await packageFiles(dir);
-  const theme = await readManifest(roots, dir, id, files['theme.yaml'].toString('utf8'));
+  const builtin = dir === join(roots.builtin, id);
+  const [names, theme] = await Promise.all([
+    packageFileNames(dir),
+    manifestCache(roots, dir).then((cache) => readManifest(dir, cache, builtin)),
+  ]);
   const uses = theme.uses ?? [];
+  const contents = new Set([
+    ...names.filter((name) => name.startsWith('i18n/')),
+    ...uses.flatMap((component) => componentFiles(names, component)),
+  ]);
+  const files = await packageFiles(dir, [...contents]);
   const sources = await installedComponents(roots, id, uses, files);
   const components: Record<string, { js: string[]; css: string[] }> = Object.create(null);
   for (const component of uses) {
     const source = sources[component] ?? files;
     components[component] = { js: [], css: [] };
-    for (const name of componentFiles(source, component)) {
+    for (const name of componentFiles(Object.keys(source), component)) {
       components[component][extname(name) === '.js' ? 'js' : 'css'].push(source[name].toString('utf8'));
     }
   }
@@ -257,7 +327,8 @@ export async function readPackage(roots: ThemeRoots, id: string) {
   const meta = (theme.assets ?? {}) as Record<string, Record<string, unknown>>;
   const assets: Record<string, Record<string, unknown> & { type: 'image' | 'font'; mime: string; src: string }> =
     Object.create(null);
-  for (const name of Object.keys(files).sort()) {
+  // Asset names supply metadata here. The asset route reads the bytes on demand.
+  for (const name of names.sort()) {
     if (name.startsWith('i18n/')) {
       const lang = name.split('/')[1];
       i18n[lang] = { ...i18n[lang], ...JSON.parse(files[name].toString('utf8')) };
@@ -274,7 +345,15 @@ export async function readPackage(roots: ThemeRoots, id: string) {
       };
     }
   }
-  return { ...identity(theme), uses, pdl: theme.pdl, components, i18n, assets };
+  return {
+    ...identity(theme),
+    ...(builtin ? { builtin: true } : {}),
+    uses,
+    pdl: theme.pdl,
+    components,
+    i18n,
+    assets,
+  };
 }
 
 export async function exportPackage(roots: ThemeRoots, id: string): Promise<Buffer> {

@@ -147,7 +147,7 @@ function sourceForHead(repo, head, run) {
     .filter((p) => p.merged_at && p.base?.repo?.full_name === repository)
     .map((p) => `pr:${repository}#${p.number}`);
 }
-export function mergedWorktreeNotices(repo, rows, { now = Date.now(), readPr, findSources, run } = {}) {
+export function mergedWorktreeNotices(repo, rows, { now = Date.now(), readPr, findSources, run, all = false } = {}) {
   const started = Date.now();
   run ??= (args, cwd = repo) => {
     if (Date.now() - started > 12000) throw new Error('merged inventory query budget exhausted');
@@ -185,7 +185,7 @@ export function mergedWorktreeNotices(repo, rows, { now = Date.now(), readPr, fi
   // repository cannot starve old subjects; no persistent second owner/cursor registry.
   const batches = Math.ceil(candidates.length / 4);
   const offset = batches ? (Math.floor(now / 300000) % batches) * 4 : 0;
-  const selected = candidates.slice(offset, offset + 4);
+  const selected = all ? candidates : candidates.slice(offset, offset + 4);
   const cache = new Map();
   const notices = [];
   const unknown = [];

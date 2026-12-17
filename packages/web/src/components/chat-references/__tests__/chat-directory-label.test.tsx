@@ -6,7 +6,6 @@ import { MarkdownContent } from '@/components/MarkdownContent';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { writeShellLanguage } from '../../shell/shell-language';
-import { writeShellPresentation } from '../../shell/shell-presentation';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'http://localhost:3172' }));
 
@@ -14,7 +13,6 @@ let root: Root, container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('React', React);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  writeShellPresentation('v2');
   writeShellLanguage('en');
   container = document.createElement('div');
   document.body.append(container);
@@ -26,7 +24,6 @@ afterEach(() => {
   container.remove();
   vi.mocked(apiFetch).mockReset();
   writeShellLanguage('zh');
-  writeShellPresentation('classic');
   vi.unstubAllGlobals();
 });
 

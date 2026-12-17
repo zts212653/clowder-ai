@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 const { workspaceGitRoutes } = await import('../dist/routes/workspace-git.js');
 const { workspaceRoutes } = await import('../dist/routes/workspace.js');
@@ -15,7 +16,7 @@ describe('workspace git probe failures', () => {
   let root;
 
   beforeEach(async () => {
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceGitRoutes);
     await app.register(workspaceRoutes);
     await app.ready();

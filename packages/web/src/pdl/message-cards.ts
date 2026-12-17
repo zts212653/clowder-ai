@@ -1,7 +1,6 @@
 import type { RichCardBlock } from '@cat-cafe/shared';
 import { isPersonMemoryProposalCardBlock } from '@cat-cafe/shared';
 import { correctionPublicationCandidate } from '@/components/memory/page/read-correction-approval';
-import { evalRepairCandidate } from '@/components/rich/eval-repair-model';
 import { domainApprovalCandidate } from '@/components/rich/read-domain-approval-source';
 import { schedulePublicationCandidate } from '@/components/rich/read-schedule-approval';
 import type { ChatMessage } from '@/stores/chat-types';
@@ -26,8 +25,6 @@ function memoryTarget(block: RichCardBlock, threadId: string, mid: string): Memo
     return { feature: 'F276', id: block.meta.candidateId, threadId, mid, block };
   const correction = correctionPublicationCandidate(block);
   if (correction) return { feature: 'F321', id: correction, threadId, mid, block };
-  const repair = evalRepairCandidate(block);
-  if (repair) return { feature: 'F266', id: repair, threadId, mid, block };
   const domain = domainApprovalCandidate(block);
   return domain ? { feature: domain.feature, id: domain.proposalId, threadId, mid, block } : null;
 }

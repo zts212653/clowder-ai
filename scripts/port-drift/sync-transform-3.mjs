@@ -50,7 +50,6 @@ export function registerSyncTransformPart3() {
         'package.json': 'PACKAGE_JSON_TRANSFORM_EOF',
         'packages/api/package.json': 'API_PACKAGE_JSON_TRANSFORM_EOF',
         'packages/shared/package.json': 'SHARED_PACKAGE_JSON_TRANSFORM_EOF',
-        'packages/finance/package.json': 'SHARED_PACKAGE_JSON_TRANSFORM_EOF',
         'packages/mcp-server/package.json': 'MCP_PACKAGE_JSON_TRANSFORM_EOF',
       }[packageJsonPath];
       const scripts = transformMarker

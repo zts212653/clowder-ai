@@ -76,6 +76,35 @@ textarea[data-grow] { field-sizing: content; box-sizing: content-box; width: -we
 .send { width: var(--ctl-m); height: var(--ctl-m); flex-shrink: 0; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--accent); color: var(--fg-on-accent); }
 .send[disabled] { background: var(--bg-field); color: var(--fg-faint); cursor: default; }
 .send.stop { background: var(--fg-strong); color: var(--bg-group); }
+
+.composer { container: composer / inline-size; }
+[data-view="cafe.home"] [data-cells="composer.bar"]:not(:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"]))) { flex-wrap: nowrap; }
+[data-view="cafe.home"] [data-cells="composer.bar"]::before { content: none; }
+[data-view="cafe.home"] [data-cells="composer.bar"] > .cells-flex { flex: none; margin-inline-start: auto; }
+[data-view="cafe.home"] [data-cells="composer.bar"] > :is([data-ckey="bar.git"], [data-ckey="bar.index"]) { display: inline-flex; }
+[data-view="cafe.home"] [data-cells="composer.bar"] .target { white-space: nowrap; }
+[data-view="cafe.home"] [data-ckey="bar.pin"] > .target { flex-shrink: 0; }
+[data-view="cafe.home"] :is([data-ckey="bar.proj"], [data-ckey="bar.target"]) > .target { min-width: 0; }
+[data-view="cafe.home"] [data-ckey="bar.proj"] > .target { max-width: 25%; }
+[data-view="cafe.home"] [data-ckey="bar.target"] > .target { flex: 1 1 0; max-width: max-content; }
+[data-view="cafe.home"] [data-ckey="bar.target"] .picker-value { display: block; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+
+@container composer (max-width: 480px) {
+  [data-cells="composer.bar"]:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"])) { flex-wrap: wrap; }
+  [data-cells="composer.bar"]:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"]))::after { content: ''; order: 1; flex-basis: 100%; }
+  [data-cells="composer.bar"] > :is([data-ckey="bar.git"], [data-ckey="bar.index"]) { order: 2; }
+}
+
+@media (width > 640px) {
+  [data-view="cafe.home"] [data-ckey="bar.target"] .target > .hide-sm:not(.picker-value) { display: block; flex-shrink: 0; }
+}
+
+@media (max-width: 640px) {
+  [data-view="cafe.home"] .vw-hero .composer { width: auto; margin-inline: calc(var(--sp-m) - var(--sp-xl)); }
+  [data-view="cafe.home"] [data-cells="composer.bar"] { gap: var(--sp-hair); }
+  [data-view="cafe.home"] [data-cells="composer.bar"] .target { gap: var(--sp-hair); padding-inline: var(--sp-hair); }
+}
+
 .greet { font-family: var(--font-display); line-height: 1.3; margin: 0; text-align: center; text-wrap: balance; }
 /* 伴随对话（插件） */
 .plugin-float { position: fixed; left: 68px; bottom: 16px; width: min(var(--span-5), calc(100vw - calc(21 * var(--unit)))); z-index: var(--z-float); background: var(--bg-raised); border-radius: var(--r-xl); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; max-height: round(down, min(10 * var(--row-h-1), 100% - 2 * var(--sp-l)), var(--row-h-1)); }
@@ -85,3 +114,18 @@ textarea[data-grow] { field-sizing: content; box-sizing: content-box; width: -we
 .plugin-float form { display: flex; gap: var(--sp-xs); padding: var(--sp-s); }
 .inbox { position: fixed; position-anchor: var(--u-anchor); position-visibility: always; position-area: right span-top; margin-inline-start: var(--sp-m); position-try-fallbacks: flip-block; z-index: var(--z-float); width: min(var(--span-5), calc(100vw - calc(21 * var(--unit)))); background: var(--bg-raised); border-radius: var(--r-xl); padding: var(--sp-s); }
 .inbox h4 { margin: var(--sp-xs) var(--sp-s) var(--sp-xs); font-size: var(--fs-m); font-weight: 500; color: var(--fg-muted); }
+
+@container composer (max-width: 560px) {
+  [data-cells="composer.bar"] { gap: var(--sp-xs); }
+  [data-cells="composer.bar"] .target { min-width: 0; padding-inline: var(--sp-xs); white-space: nowrap; }
+  [data-cells="composer.bar"] [data-ckey="bar.proj"] > .target { max-width: 25%; }
+  [data-cells="composer.bar"] [data-ckey="bar.target"] > .target { flex: 0 1 auto; }
+  [data-cells="composer.bar"] .target > :is(.cafe-ellip, .picker-value) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  [data-cells="composer.bar"] [data-ckey="bar.target"] .target > :is(.hide-sm:not(.picker-value), .auto-tag) { display: none; }
+  [data-cells="composer.bar"] .target .ic { flex: none; }
+}
+
+@container composer (max-width: 340px) {
+  [data-cells="composer.bar"] { flex-wrap: wrap; }
+  [data-view="cafe.home"] [data-cells="composer.bar"]:not(:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"]))) { flex-wrap: wrap; }
+}

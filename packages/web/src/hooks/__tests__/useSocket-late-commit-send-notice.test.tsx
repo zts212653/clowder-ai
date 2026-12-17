@@ -31,6 +31,7 @@ vi.mock('socket.io-client', () => ({ io: () => mockSocket }));
 
 const apiFetchMock = vi.hoisted(() => vi.fn());
 vi.mock('@/utils/api-client', () => ({
+  ensureApiSession: vi.fn(async () => {}),
   refreshApiSession: vi.fn(async () => {}),
   API_URL: 'http://localhost:3100',
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
@@ -46,7 +47,11 @@ let serverQueue: QueueEntry[];
 
 function Host() {
   const callbacks: SocketCallbacks = { onMessage: vi.fn() };
-  useSocket(callbacks, THREAD_ID);
+  // Real gate: sources are needed only for the thread this page renders, so an
+  // event for a thread the user left arrives with needs(...) === false — that is
+  // the precondition the non-current-thread settlement case actually exercises.
+  const sourceNeeded = (_source: string, threadId?: string) => !threadId || threadId === THREAD_ID;
+  useSocket(callbacks, THREAD_ID, undefined, sourceNeeded);
   return null;
 }
 
@@ -217,5 +222,27 @@ describe('a late-committed send settles its notice from the live projection', ()
     });
 
     expect(noticeIds()).toEqual([sendErrorNoticeId(ATTEMPT)]);
+  });
+
+  it('settles a notice for a thread the user has already navigated away from', async () => {
+    const AWAY_THREAD = 'thread-user-left';
+    useChatStore.getState().addMessageToThread(AWAY_THREAD, {
+      id: sendErrorNoticeId(ATTEMPT),
+      type: 'system',
+      variant: 'error',
+      content: 'Failed to send message: 网络请求超时，请重试。',
+      timestamp: 1,
+    });
+
+    await act(async () => {
+      emitServerEvent('queue_updated', {
+        threadId: AWAY_THREAD,
+        action: 'enqueued',
+        queue: [queueEntry({ threadId: AWAY_THREAD, clientMessageId: ATTEMPT })],
+      });
+    });
+
+    const away = useChatStore.getState().getThreadState(AWAY_THREAD);
+    expect(away.messages.filter((row) => row.variant === 'error')).toHaveLength(0);
   });
 });

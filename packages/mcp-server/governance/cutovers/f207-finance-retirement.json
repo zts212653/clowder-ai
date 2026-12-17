@@ -1,0 +1,51 @@
+{
+  "resource": {
+    "kind": "family",
+    "resourceFamily": "finance"
+  },
+  "retiredNames": ["cat_cafe_finance_query"],
+  "canonicalNames": [],
+  "expectedProfiles": {},
+  "rollbackRevision": "d84009b39a9bca5599ca812100b62cd633207d09",
+  "layers": {
+    "mcp-definition": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/src/tools/index.ts", "packages/mcp-server/src/server-toolsets.ts"]
+    },
+    "runtime-catalog-profile": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/src/canonical-server-tools.ts",
+        "packages/mcp-server/governance/mcp-surface-baseline.json",
+        "packages/api/src/config/capabilities/capability-orchestrator.ts"
+      ]
+    },
+    "prompt-l0": {
+      "status": "not-applicable",
+      "rationale": "The tool is absent from system prompts and prompt templates in the fixed-root consumer scan.",
+      "absenceEvidence": ["cat_cafe_finance_query"]
+    },
+    "skill-convention": {
+      "status": "covered",
+      "consumers": ["cat-cafe-skills/BOOTSTRAP.md", "cat-cafe-skills/index.md", "cat-cafe-skills/manifest.yaml"]
+    },
+    "fixture-test": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/test/tool-registration.test.js",
+        "packages/mcp-server/test/shared-family-call.test.ts",
+        "packages/api/test/acp/acp-mcp-resolver.test.js"
+      ]
+    },
+    "eval": {
+      "status": "not-applicable",
+      "rationale": "The fixed-root consumer scan finds no eval consumers of this tool.",
+      "absenceEvidence": ["cat_cafe_finance_query"]
+    },
+    "observability": {
+      "status": "not-applicable",
+      "rationale": "No per-tool observability consumers remain in the fixed-root scan after the finance entrypoint retires.",
+      "absenceEvidence": ["cat_cafe_finance_query"]
+    }
+  }
+}

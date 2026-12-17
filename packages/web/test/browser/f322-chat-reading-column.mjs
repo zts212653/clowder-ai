@@ -171,15 +171,6 @@ export async function runChatReadingColumnJourney(t, { openProof, closeProof, ca
           await page.evaluate(() => {
             window.__readingNode = document.querySelector('[data-message-id="reading-cat"]');
           });
-          await page.evaluate(() => window.__f322Chat.presentation('classic'));
-          assert.ok(
-            await page.evaluate(
-              () => window.__readingNode === document.querySelector('[data-message-id="reading-cat"]'),
-            ),
-          );
-          assert.ok((await measure()).column.width > 720);
-          assert.equal(await page.locator('[data-reply-color-rail]').count(), 0);
-          await page.evaluate(() => window.__f322Chat.presentation('v2'));
           await page.setViewportSize({ width: 700, height: 900 });
           await page.locator('[data-message-piano-ready="true"][data-message-piano]').waitFor();
           assert.ok(

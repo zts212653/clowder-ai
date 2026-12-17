@@ -45,8 +45,8 @@ code_anchors:
   - packages/api/src/routes/content-modification-routes.ts
   - packages/api/src/routes/callback-content-modification-routes.ts
   - packages/api/src/routes/callback-content-editor-routes.ts
-  - packages/api/src/domains/video-studio/content-owner/service.ts
-  - packages/api/src/domains/video-studio/content-owner/state/manifest.ts
+  - packages/api/src/domains/content-owner/service.ts
+  - packages/api/src/domains/content-owner/state/manifest.ts
   - packages/api/src/domains/video-studio/project/service.ts
   - packages/api/src/domains/collaborative-content/workspace-review/video-project-review-service.ts
   - packages/mcp-server/src/tools/content-editor-tools.ts

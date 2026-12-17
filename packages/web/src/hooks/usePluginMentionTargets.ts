@@ -16,19 +16,21 @@ export function usePluginTargets(needed: unknown): PluginTargets | undefined {
   const [targets, setTargets] = useState<PluginTargets>();
   useEffect(() => {
     if (!needed) return;
-    let live = true;
+    const abort = new AbortController();
     const read = async () => {
-      const response = await apiFetch('/api/plugin-manager/addressed-targets');
-      if (!response.ok || !live) return;
+      const response = await apiFetch('/api/plugin-manager/addressed-targets', { signal: abort.signal });
+      if (!response.ok || abort.signal.aborted) return;
       const body = (await response.json()) as Partial<PluginTargets>;
-      if (live) setTargets({ targets: body.targets ?? [], knownTargets: body.knownTargets ?? body.targets ?? [] });
+      if (!abort.signal.aborted)
+        setTargets({ targets: body.targets ?? [], knownTargets: body.knownTargets ?? body.targets ?? [] });
     };
     const reread = () => void read().catch(() => undefined);
-    reread();
+    const frame = requestAnimationFrame(reread);
     window.addEventListener('cat-cafe:plugin-operation-changed', reread);
     window.addEventListener('plugin-targets-changed', reread);
     return () => {
-      live = false;
+      abort.abort();
+      cancelAnimationFrame(frame);
       window.removeEventListener('cat-cafe:plugin-operation-changed', reread);
       window.removeEventListener('plugin-targets-changed', reread);
     };

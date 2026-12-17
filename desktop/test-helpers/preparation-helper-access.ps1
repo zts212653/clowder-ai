@@ -13,7 +13,7 @@ public static class SetupFixtureLogon {
 '@
 
 function Test-HelperAccess {
-  foreach ($name in 'configure-desktop-instance.ps1', 'stop-installed-desktop.ps1') {
+  foreach ($name in 'configure-desktop-instance.ps1', 'resolve-install-path.ps1', 'stop-installed-desktop.ps1') {
     $file = Join-Path $HelperDirectory $name
     try { [IO.File]::OpenRead($file).Dispose() }
     catch [UnauthorizedAccessException] { return 32 }

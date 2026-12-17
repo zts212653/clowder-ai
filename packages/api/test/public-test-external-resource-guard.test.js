@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { assertDistributableCommand, assertDistributableUrl } from '../scripts/public-test-external-resource-guard.mjs';
 
+const guardUrl = new URL('../scripts/public-test-external-resource-guard.mjs', import.meta.url);
 const LOCAL_COMMAND_FIXTURES_ENV = 'CAT_CAFE_PUBLIC_TEST_LOCAL_COMMAND_FIXTURES';
 
 function withLocalCommandFixtures(value, run) {
@@ -84,7 +85,6 @@ describe('F308 public-test external resource guard', () => {
   });
 
   it('allows an explicit loopback Git probe without opening Git access to remote hosts', () => {
-    const guardPath = fileURLToPath(new URL('../scripts/public-test-external-resource-guard.mjs', import.meta.url));
     const script = [
       'const { execFile } = await import("node:child_process");',
       'execFile("git", ["ls-remote", "https://127.0.0.1:1/nonexistent.git"], (error, _stdout, stderr) => {',
@@ -93,7 +93,7 @@ describe('F308 public-test external resource guard', () => {
       '  process.exit(/failed to connect|connection refused/i.test(stderr) ? 0 : 4);',
       '});',
     ].join('');
-    const result = spawnSync(process.execPath, ['--import', guardPath, '--eval', script], {
+    const result = spawnSync(process.execPath, ['--import', guardUrl.href, '--eval', script], {
       encoding: 'utf8',
       env: { ...process.env, CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE: 'distributable' },
     });
@@ -154,10 +154,9 @@ describe('F308 public-test external resource guard', () => {
   });
 
   it('blocks a real external fetch in a guarded child before network I/O', () => {
-    const guardPath = fileURLToPath(new URL('../scripts/public-test-external-resource-guard.mjs', import.meta.url));
     const result = spawnSync(
       process.execPath,
-      ['--import', guardPath, '--eval', 'await fetch("https://example.com/should-not-run")'],
+      ['--import', guardUrl.href, '--eval', 'await fetch("https://example.com/should-not-run")'],
       {
         encoding: 'utf8',
         env: { ...process.env, CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE: 'distributable' },
@@ -168,7 +167,6 @@ describe('F308 public-test external resource guard', () => {
   });
 
   it('propagates the guard through allowed children that replace their environment', () => {
-    const guardPath = fileURLToPath(new URL('../scripts/public-test-external-resource-guard.mjs', import.meta.url));
     const childScript = [
       'const { spawnSync } = await import("node:child_process");',
       'const nestedCode = [',
@@ -186,15 +184,45 @@ describe('F308 public-test external resource guard', () => {
       '});',
       'if (nested.status === 0 || !/external_resource_violation/.test(nested.stderr)) process.exit(2);',
     ].join('');
-    const result = spawnSync(process.execPath, ['--import', guardPath, '--eval', childScript], {
+    const result = spawnSync(process.execPath, ['--import', guardUrl.href, '--eval', childScript], {
       encoding: 'utf8',
       env: { ...process.env, CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE: 'distributable' },
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   });
 
+  it('preloads only the guard file in a permission-restricted Node child', () => {
+    const guardPath = fileURLToPath(guardUrl);
+    const nestedCode = `
+      import assert from 'node:assert/strict';
+      assert.equal(process.permission.has('fs.read', ${JSON.stringify(guardPath)}), true);
+      assert.equal(process.permission.has('fs.read', ${JSON.stringify(fileURLToPath(new URL('../scripts/', import.meta.url)))}), false);
+      assert.equal(process.permission.has('fs.write', ${JSON.stringify(guardPath)}), false);
+      assert.throws(() => fetch('https://example.invalid/guard-must-block'), /external_resource_violation/);
+    `;
+    const childCode = `
+      import { spawnSync } from 'node:child_process';
+      const nested = spawnSync(process.execPath, ['--permission', '--input-type=module', '--eval', ${JSON.stringify(nestedCode)}], {
+        encoding: 'utf8',
+        env: {},
+      });
+      if (nested.status !== 0) {
+        console.error(nested.error ?? nested.stderr);
+        process.exit(2);
+      }
+    `;
+    const result = spawnSync(
+      process.execPath,
+      ['--import', guardUrl.href, '--input-type=module', '--eval', childCode],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE: 'distributable' },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  });
+
   it('propagates the guard through the child_process options-only overload', () => {
-    const guardPath = fileURLToPath(new URL('../scripts/public-test-external-resource-guard.mjs', import.meta.url));
     const childScript = [
       'const { spawnSync } = await import("node:child_process");',
       'const nested = spawnSync(process.execPath, {',
@@ -204,7 +232,7 @@ describe('F308 public-test external resource guard', () => {
       '});',
       'if (nested.status === 0 || !/external_resource_violation/.test(nested.stderr)) process.exit(2);',
     ].join('');
-    const result = spawnSync(process.execPath, ['--import', guardPath, '--eval', childScript], {
+    const result = spawnSync(process.execPath, ['--import', guardUrl.href, '--eval', childScript], {
       encoding: 'utf8',
       env: { ...process.env, CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE: 'distributable' },
     });
@@ -212,14 +240,13 @@ describe('F308 public-test external resource guard', () => {
   });
 
   it('propagates the guard through shell-command children that replace their environment', () => {
-    const guardPath = fileURLToPath(new URL('../scripts/public-test-external-resource-guard.mjs', import.meta.url));
     const childScript = [
       'const { execSync } = await import("node:child_process");',
       'const command = `${JSON.stringify(process.execPath)} -p process.env.GIT_ALLOW_PROTOCOL`;',
       'const output = execSync(command, { encoding: "utf8", env: {} });',
       'if (output.trim() !== "file") process.exit(2);',
     ].join('');
-    const result = spawnSync(process.execPath, ['--import', guardPath, '--eval', childScript], {
+    const result = spawnSync(process.execPath, ['--import', guardUrl.href, '--eval', childScript], {
       encoding: 'utf8',
       env: { ...process.env, CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE: 'distributable' },
     });
@@ -227,7 +254,6 @@ describe('F308 public-test external resource guard', () => {
   });
 
   it('preserves child_process promisify semantics while guarding commands', () => {
-    const guardPath = fileURLToPath(new URL('../scripts/public-test-external-resource-guard.mjs', import.meta.url));
     const script = [
       'const { promisify } = await import("node:util");',
       'const { exec, execFile } = await import("node:child_process");',
@@ -251,7 +277,7 @@ describe('F308 public-test external resource guard', () => {
       'const { stdout } = await execFileAsync(process.execPath, ["--version"]);',
       'if (!stdout.startsWith("v")) process.exit(2);',
     ].join('');
-    const result = spawnSync(process.execPath, ['--import', guardPath, '--eval', script], {
+    const result = spawnSync(process.execPath, ['--import', guardUrl.href, '--eval', script], {
       encoding: 'utf8',
       env: { ...process.env, CAT_CAFE_PUBLIC_TEST_RESOURCE_SCOPE: 'distributable' },
     });

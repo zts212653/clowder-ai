@@ -1,8 +1,8 @@
-import type { CodexLiveNativeClient } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import { liveInitialItems, liveRealtimePrompt } from '../live-conversation-context.js';
 
 export function startLiveRealtime(input: {
-  client: CodexLiveNativeClient;
+  client: LiveNativeClient;
   nativeThreadId: string;
   offer: string;
   conversation: string;

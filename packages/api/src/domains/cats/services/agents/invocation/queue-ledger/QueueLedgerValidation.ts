@@ -172,6 +172,7 @@ export function assertQueueLedgerEntry(value: unknown): asserts value is QueueLe
     throw new Error('queue ledger Live admission scope is invalid');
   assertQueueLedgerExecutionScope(entry as QueueLedgerEntry);
   if (!isRecord(entry.delivery)) throw new Error('queue ledger delivery is invalid');
+  assertOptionalTimestamp(entry.delivery.taskHandoffStopAcceptedAt, 'delivery.taskHandoffStopAcceptedAt');
   if (entry.delivery.routingAdmission !== undefined)
     routingAdmissionProvenanceV1Schema.parse(entry.delivery.routingAdmission);
   if (entry.delivery.routingHeldTargetIds !== undefined) assertQueueTargets(entry.delivery.routingHeldTargetIds);

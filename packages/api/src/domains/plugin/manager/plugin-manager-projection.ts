@@ -15,6 +15,7 @@ import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { hasRetainedDesktopLoss } from '../desktop-window-runtime/desktop-loss.js';
 import { pluginRuntimeDiagnostic } from '../diagnostics/plugin-runtime-diagnostic.js';
 import type { PluginInstanceRecord, PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
+import type { OfficialPluginTaxonomy } from '../official-catalog.js';
 import { sourceSemver } from './local-directory-semver.js';
 
 /** Catalog-owned metadata required to render an available plugin before installation. */
@@ -35,6 +36,9 @@ export interface PluginManagerCatalogCandidate {
   readonly icon?: PluginIconSpec;
   readonly iconBg?: string;
   readonly publisher?: string;
+  readonly keywords?: PluginManagerListItem['keywords'];
+  readonly taxonomy?: OfficialPluginTaxonomy;
+  readonly bundled?: boolean;
   readonly ownerAuthRequired: boolean;
   readonly contributions?: readonly PluginManagerContribution[];
 }
@@ -88,7 +92,9 @@ export function pluginManagerContributionsFromManifest(manifest: PluginManifest)
     name: contributionName(contribution),
     ...(contribution.type === 'tool' && contribution.description !== undefined
       ? { description: contribution.description }
-      : {}),
+      : contribution.type === 'lifecycle-hook'
+        ? { description: contribution.hook }
+        : {}),
   }));
 }
 
@@ -172,6 +178,18 @@ function candidatePackage(
   );
 }
 
+/** One-click update requires the recorded installation source, not just a matching plugin ID. */
+export function candidateMatchesInstalledSource(
+  candidate: PluginManagerCatalogCandidate,
+  installed: PluginPackageRecord | undefined,
+): boolean {
+  const source = installed?.provenance;
+  if (!installed || installed.pluginId !== candidate.pluginId || source?.packageName !== candidate.packageName)
+    return false;
+  if (candidate.directorySource) return source?.kind === 'git' && source.url === candidate.directorySource.url;
+  return source?.kind === 'catalog' && source.catalogId === candidate.catalogId;
+}
+
 function candidateSource(
   candidate: PluginManagerCatalogCandidate,
   packageRecord: PluginPackageRecord | undefined,
@@ -194,7 +212,9 @@ function candidateSource(
       ...(provenance.dependencyClosure === undefined ? {} : { dependencyClosure: provenance.dependencyClosure }),
     };
   }
-  if (packageRecord && provenance?.kind !== 'catalog') {
+  if (provenance?.kind === 'catalog')
+    return { kind: 'catalog', catalogId: provenance.catalogId, packageName: provenance.packageName, trust: 'official' };
+  if (packageRecord) {
     // Display existing installations without inventing an admission source or changing their authority.
     return { kind: 'unknown', packageName: null, trust: 'unknown' };
   }
@@ -252,6 +272,7 @@ export function projectPluginManagerCatalogCandidate(
   candidate: PluginManagerCatalogCandidate,
   snapshot: PluginInventorySnapshot,
   overrides: PluginManagerProjectionOverrides = {},
+  updateSource: 'recorded' | 'ambiguous' | 'explicit' = 'recorded',
 ): PluginManagerListItem {
   const instance = snapshot.instances.find(
     (item) => item.pluginId === candidate.pluginId && item.lifecycleState === 'installed',
@@ -266,20 +287,28 @@ export function projectPluginManagerCatalogCandidate(
     overrides,
   );
 
+  const eligibleSource =
+    updateSource === 'explicit' ||
+    (updateSource === 'recorded' && candidateMatchesInstalledSource(candidate, packageRecord));
   const newerRelease =
+    eligibleSource &&
     (candidate.compatibleReplacement === true || candidate.updateRequiresValidation === true) &&
     packageRecord !== undefined &&
     sourceSemver.valid(candidate.version) !== null &&
     sourceSemver.valid(packageRecord.version) !== null &&
     sourceSemver.gt(candidate.version, packageRecord.version);
 
-  return {
+  const platformSupported = candidate.taxonomy?.platforms.includes(process.platform);
+  const projected: PluginManagerListItem = {
     pluginId: candidate.pluginId,
     pluginInstanceId: instance?.pluginInstanceId ?? null,
     displayName: installedManifest?.name ?? packageRecord?.incompatibleManifest?.name ?? candidate.displayName,
     ...candidatePresentation(candidate, installedManifest),
+    ...(candidate.keywords === undefined ? {} : { keywords: candidate.keywords }),
+    ...(candidate.bundled === true ? { bundled: true } : {}),
+    ...(candidate.taxonomy === undefined ? {} : { ...candidate.taxonomy, platformSupported }),
     source: candidateSource(candidate, packageRecord),
-    availableVersion: candidate.version,
+    availableVersion: instance && !eligibleSource ? (packageRecord?.version ?? null) : candidate.version,
     installedVersion: packageRecord?.version ?? null,
     packageDigest: instance?.packageDigest ?? candidate.packageDigest,
     artifact,
@@ -323,4 +352,9 @@ export function projectPluginManagerCatalogCandidate(
         }
       : runtimeDiagnostic(instance)),
   };
+  if (platformSupported === false && projected.actions.install) {
+    projected.actions.install = false;
+    projected.actions.blockingReasons.push('platform-unsupported');
+  }
+  return projected;
 }

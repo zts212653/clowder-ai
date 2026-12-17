@@ -56,6 +56,32 @@ function manager() {
   return value;
 }
 
+test('API and Web carry the owned process state when the HTTP wait reaches its deadline', async (t) => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => (now += 120_001));
+  for (const [label, port] of [
+    ['API', 38852],
+    ['Web', 38851],
+  ]) {
+    const value = manager();
+    const service = label.toLowerCase();
+    value.procs[service] = { pid: process.pid, exitCode: null, signalCode: null };
+    await assert.rejects(value._waitForHttpReady(port, label), (error) => {
+      assert.match(error.message, new RegExp(label + ' did not start within 120s'));
+      assert.equal(error.failedService, service);
+      assert.deepEqual(error.startupReadiness, { service, state: 'timed-out', port, waitMs: 120_000 });
+      assert.equal(error.conflictingPorts, undefined);
+      return true;
+    });
+    value.procs[service].exitCode = 7;
+    await assert.rejects(value._waitForHttpReady(port, label), (error) => {
+      assert.equal(error.failedService, service);
+      assert.deepEqual(error.startupReadiness, { service, state: 'exited', port, exit: 7 });
+      return true;
+    });
+  }
+});
+
 test('missing project mirrors reject startup before any service is spawned', async () => {
   const value = manager();
   fs.unlinkSync(path.join(value.root, 'project/docs/harness-feedback/eval-domains/eval-design-gate.yaml'));

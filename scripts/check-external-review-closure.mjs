@@ -282,7 +282,7 @@ export function runExternalReviewClosureCheck(root = process.cwd()) {
       capabilityWakeupFixture: read('docs/harness-feedback/fixtures/external-pr-review-route-classifier.md'),
     }),
   ];
-  const fixture = JSON.parse(read('packages/api/test/harness-eval/fixtures/review-completion-routing.json'));
+  const fixture = JSON.parse(read('scripts/test-helpers/review-completion-routing.json'));
   const routingEval = evaluateReviewCompletionRoutingFixture(fixture);
   errors.push(...routingEval.failures.map((error) => `review-completion fixture: ${error}`));
   return { ok: errors.length === 0, errors };

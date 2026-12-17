@@ -4,8 +4,8 @@ import {
   type ReviewedMediaAsset,
 } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { assertMediaAnchor } from './anchors.js';
 import { ArtifactReviewError } from './errors.js';
 

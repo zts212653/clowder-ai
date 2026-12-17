@@ -24,10 +24,9 @@ const { SessionImplementationRegistry } = await load(
 const { RegisteredSessionAgentService } = await load(
   'domains/cats/services/agents/session-contract/registered-session-agent-service.js',
 );
-const { createRefreshingAcpSessionProvider } = await load(
-  'domains/cats/services/agents/session-contract/acp-session-provider.js',
+const { createDeclaredAcpMember } = await load(
+  'domains/cats/services/agents/session-contract/configured-acp-member.js',
 );
-const { createAcpServiceForConfig } = await load('domains/cats/services/agents/providers/acp/AcpServiceFactory.js');
 const { declaredAgentSessionProviders } = await load('domains/plugin/declared/declared-agent-session-providers.js');
 const { fetchOfficialPackageArchive } = await load('domains/plugin/bundled-package-source.js');
 const { OfficialPluginInstallError } = await load('domains/plugin/official-package-errors.js');
@@ -63,7 +62,6 @@ const services = new Map(
     }),
   ]),
 );
-const pools = new Map();
 if (action === 'execute' && process.platform === 'win32')
   process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
 const runtime = createDormantPluginRuntimeComposition({
@@ -78,29 +76,22 @@ const runtime = createDormantPluginRuntimeComposition({
       settings: { mode: 'plugin', bindings: new Map() },
       createProvider: (declaration, { catId }) => {
         assert.equal(action, 'execute', 'installation must not execute a native client');
-        return createRefreshingAcpSessionProvider({
-          catId,
-          scope: {},
-          revision: () => 1,
-          createService: () =>
-            createAcpServiceForConfig({
-              projectRoot,
-              profileId: catId,
-              config: {
-                id: catId,
-                clientId: 'acp',
-                configurationSource: 'native_tool',
-                defaultModel: '',
-                mcpSupport: false,
-                executionApproval: catId === 'opus' ? 'ask_user' : 'auto',
-              },
-              effectiveModel: '',
-              acpConfig: declaration.acp,
-              bootstrapRoot: declaration.acp.bootstrapRoot,
-              poolRegistry: pools,
-              log: { info() {}, warn() {} },
-            }),
-        });
+        return createDeclaredAcpMember(
+          () => ({
+            projectRoot,
+            model: '',
+            config: {
+              id: catId,
+              clientId: 'acp',
+              configurationSource: 'native_tool',
+              defaultModel: '',
+              mcpSupport: false,
+              executionApproval: catId === 'opus' ? 'ask_user' : 'auto',
+            },
+            acpConfig: declaration.acp,
+          }),
+          () => {},
+        );
       },
     }),
 });
@@ -278,7 +269,7 @@ try {
           services.get(catId).invoke(text, {
             hostSessionId: `host-${catId}`,
             invocationId: `inv-${text}`,
-            cwd: projectRoot,
+            workingDirectory: projectRoot,
             runtimeInteractionPort: interactions,
             auditContext: { userId: owner, threadId: 'fixture-thread', catId, invocationId: `inv-${text}` },
           }),
@@ -307,7 +298,7 @@ try {
         services.get('codex').invoke('after-reenable', {
           hostSessionId: 'host-codex',
           invocationId: 'inv-after-reenable',
-          cwd: projectRoot,
+          workingDirectory: projectRoot,
         }),
       );
       process.stderr.write('fixture: re-enabled turn completed\n');

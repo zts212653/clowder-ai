@@ -1,5 +1,6 @@
-import { type CompanionReply as ModernReply, validateCompanionReply } from '@clowder-ai/plugin-contract-beta23';
+import type { CompanionReply as ModernReply } from '@clowder-ai/plugin-contract-beta23';
 import { z } from 'zod';
+import { companionContractModules } from '../../../plugin/desktop-window-runtime/companion-contract-modules.js';
 import { CompanionBridgeError, type CompanionOwnerClient } from '../companion-owner-client.js';
 
 const object = (value: unknown): Record<string, unknown> => {
@@ -80,6 +81,7 @@ export async function readModernCompanionTranscript(
     return { messageId: row.id, role: row.role, text: row.text, source: source.kind === 'voice' ? voice : source };
   });
   const reply = { kind: 'transcript', scope, rows, hasMore: result.hasMore };
-  if (!validateCompanionReply(reply)) throw new CompanionBridgeError('unavailable');
+  if (!companionContractModules['0.1.0-beta.23']().validateCompanionReply(reply))
+    throw new CompanionBridgeError('unavailable');
   return reply;
 }

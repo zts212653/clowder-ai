@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { PluginDescription, PluginIconSpec } from '@cat-cafe/shared';
+import type { PluginDescription, PluginIconSpec, PluginManagerListItem } from '@cat-cafe/shared';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { BUNDLED_PACKAGE_ARCHIVES } from './bundled-package-index.js';
-import { CHATGPT_DOT_PLUGIN_MANIFEST } from './chatgpt-dot-manifest.js';
+import { PLATFORM_BUNDLED_PLUGIN_DEFINITIONS } from './bundled-plugin-definitions.js';
 
 import { PUBLISHED_COMPANION_V2 } from './desktop-window-runtime/published-companion-v2.js';
+
+export type OfficialPluginTaxonomy = Required<
+  Pick<PluginManagerListItem, 'category' | 'setupLevel' | 'capabilityTags' | 'platforms' | 'summaryZh'>
+>;
 
 export interface OfficialPluginCatalogEntry {
   readonly catalogId: string;
@@ -17,6 +21,10 @@ export interface OfficialPluginCatalogEntry {
   readonly bundledFormat?: 'manifest' | 'archive';
   readonly archiveUrl: string;
   readonly packageDigest: string;
+
+  readonly taxonomy?: OfficialPluginTaxonomy;
+  readonly keywords?: readonly string[];
+  readonly bundled?: true;
 
   /** Canonical discovery presentation. Discovery and installation truth remain separate. */
   readonly presentation?: {
@@ -75,21 +83,26 @@ export function bundledManifestDigest(manifest: PluginManifest): string {
   return `sha512-${createHash('sha512').update(JSON.stringify(manifest)).digest('base64')}`;
 }
 
-export const OFFICIAL_BUNDLED_MANIFESTS: readonly PluginManifest[] = [CHATGPT_DOT_PLUGIN_MANIFEST];
+export const OFFICIAL_BUNDLED_MANIFESTS: readonly PluginManifest[] = PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(
+  ({ manifest }) => manifest,
+);
 export const OFFICIAL_PLUGIN_POLICIES = [
-  {
-    catalogId: 'chatgpt-dot',
-    packageName: '@clowder-ai/chatgpt-dot',
-    pluginId: CHATGPT_DOT_PLUGIN_MANIFEST.pluginId,
-    distribution: 'bundled',
-    bundledFormat: 'archive',
-    releaseTag: 'next',
-    bootstrapRelease: {
-      version: CHATGPT_DOT_PLUGIN_MANIFEST.version,
-      archiveUrl: BUNDLED_PACKAGE_ARCHIVES['chatgpt-dot'].archiveUrl,
-      packageDigest: BUNDLED_PACKAGE_ARCHIVES['chatgpt-dot'].packageDigest,
-    },
-  },
+  ...PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(({ catalogId, manifest, producer }) => {
+    const archive = BUNDLED_PACKAGE_ARCHIVES[catalogId];
+    return {
+      catalogId,
+      packageName: producer.packageName,
+      pluginId: manifest.pluginId,
+      distribution: 'bundled',
+      bundledFormat: 'archive',
+      releaseTag: 'next',
+      bootstrapRelease: {
+        version: manifest.version,
+        archiveUrl: archive.archiveUrl,
+        packageDigest: archive.packageDigest,
+      },
+    } as const;
+  }),
   {
     catalogId: 'genoffice-docx',
     packageName: '@clowder-ai/genoffice-docx',
@@ -121,4 +134,12 @@ export const OFFICIAL_PLUGIN_CATALOG = OFFICIAL_PLUGIN_POLICIES.map((policy) => 
 /** Host-shipped discovery is shared by production Manager and offline consumers. */
 export const OFFICIAL_BUNDLED_CATALOG_ENTRIES = OFFICIAL_PLUGIN_CATALOG.filter(
   (entry) => entry.distribution === 'bundled',
+);
+
+export const OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS: ReadonlySet<string> = new Set(
+  PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(({ manifest }) => manifest.pluginId),
+);
+
+export const OFFICIAL_BUNDLED_DEFAULTS = OFFICIAL_BUNDLED_CATALOG_ENTRIES.filter((entry) =>
+  OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS.has(entry.pluginId),
 );

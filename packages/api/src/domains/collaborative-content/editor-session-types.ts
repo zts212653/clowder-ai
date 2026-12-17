@@ -1,4 +1,4 @@
-import type { ContentActorV1 } from '../video-studio/content-owner/types.js';
+import type { ContentActorV1 } from '../content-owner/types.js';
 import type { StoredEditorSessionState } from './editor-session-store.js';
 
 export type EditorSessionState = StoredEditorSessionState;

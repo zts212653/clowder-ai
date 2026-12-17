@@ -13,7 +13,7 @@ import type {
   ToolRegistryDelta,
 } from './tool-governance-types.js';
 
-export type McpServerFamily = 'collab' | 'memory' | 'signals' | 'limb' | 'audio' | 'finance';
+export type McpServerFamily = 'collab' | 'memory' | 'signals' | 'limb' | 'audio';
 
 export type FamilyToolDefinition = McpToolDefinition & { serverFamily: McpServerFamily };
 

@@ -240,42 +240,49 @@ test('native settings changes remove attribution proof without blocking the invo
   assert.equal(current.reason, 'execution_binding_changed');
 });
 
-test('explicit CLI quota sampling authenticates and rejects malformed input before launching anything', async () => {
-  const app = Fastify();
-  registerClaudeQuotaRoutes(app);
-  try {
-    const anonymous = await app.inject({ method: 'POST', url: '/api/accounts/a/claude/quota', payload: {} });
-    assert.equal(anonymous.statusCode, 401);
-    const invalid = await app.inject({
-      method: 'POST',
-      url: '/api/accounts/a/claude/quota',
-      headers: { 'x-cat-cafe-user': 'fixture' },
-      payload: { model: 'arbitrary', command: 'unsafe' },
-    });
-    assert.equal(invalid.statusCode, 400);
-  } finally {
-    await app.close();
-  }
-});
+function fixtureQuotaAccess(quota) {
+  const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
+  const catalog = { catalogId: ref.pluginId, packageName: '@clowder-ai/agent-claude-code' };
+  return {
+    async quotaAdapter(requested) {
+      assert.deepEqual(requested, ref);
+      return { ref, catalog, lifecycleRevision: 1 };
+    },
+    async quota(selected, input) {
+      assert.deepEqual(selected, ref);
+      assert.deepEqual(input.catalog, catalog);
+      assert.equal(input.quotaTimeoutMs, 47_000);
+      assert.equal(typeof input.account.quotaTerminal.capture, 'function');
+      return { observation: { source: 'native-command', observedAt: Date.now(), ...(await quota(input.account)) } };
+    },
+  };
+}
 
 test('account endpoint samples Haiku and Fable on the selected row and returns no credential proof', async (t) => {
   const f = fixture(t);
   const app = Fastify();
-  const called = [];
-  registerClaudeQuotaRoutes(app, async (profile, model) => {
-    assert.equal(profile.id, 'b');
-    assert.equal(profile.envVars.CLAUDE_CODE_OAUTH_TOKEN, f.credentials.b.accessToken);
-    called.push(model);
-    return {
-      model: model === 'haiku' ? 'claude-haiku-5-5' : 'claude-fable-5',
-      windows: [
-        {
-          seven_day: f.weekly(0),
-          ...(model === 'fable' ? { seven_day_overage_included: f.weekly(0) } : {}),
+  let calls = 0;
+  registerClaudeQuotaRoutes(
+    app,
+    fixtureQuotaAccess(async (account) => {
+      assert.equal(account.accountRef, 'b');
+      assert.equal(account.credentialVersion, f.owner('b').credentialVersion);
+      const fable = ++calls === 2;
+      return {
+        model: fable ? 'claude-fable-5' : 'claude-haiku-5-5',
+        windowsById: {
+          seven_day: { used: 0, resetsAtEpochSeconds: 1794870000.0001 },
+          ...(fable
+            ? {
+                seven_day_overage_included: { used: 0 },
+                status_window: { status: 'allowed_warning' },
+                unfamiliar_window: {},
+              }
+            : {}),
         },
-      ],
-    };
-  });
+      };
+    }),
+  );
   const request = {
     method: 'POST',
     url: '/api/accounts/b/claude/quota',
@@ -284,18 +291,20 @@ test('account endpoint samples Haiku and Fable on the selected row and returns n
   };
   try {
     await app.ready();
-    const responses = [await app.inject(request)];
-    assert.deepEqual(called, ['haiku', 'fable']);
-    for (const response of responses) {
-      assert.equal(response.statusCode, 200, response.body);
-      assert.equal(response.json().accountRef, 'b');
-      assert.equal(
-        response.json().claudeQuota.samples['claude-fable-5'].windows.seven_day_overage_included.utilization,
-        0,
-      );
-      assert.ok(!response.body.includes(f.credentials.b.accessToken));
-      assert.ok(!response.body.includes('credentialVersion'));
-    }
+    const response = await app.inject(request);
+    assert.equal(calls, 2);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().accountRef, 'b');
+    const samples = response.json().claudeQuota.samples;
+    assert.equal(samples['claude-haiku-5-5'].windows.seven_day.utilization, 0);
+    assert.deepEqual(samples['claude-fable-5'].windows, {
+      seven_day: { utilization: 0, resetsAt: 1794870000.0001 },
+      seven_day_overage_included: { utilization: 0 },
+      status_window: { status: 'allowed_warning' },
+      unfamiliar_window: {},
+    });
+    assert.ok(!response.body.includes(f.credentials.b.accessToken));
+    assert.ok(!response.body.includes('credentialVersion'));
   } finally {
     await app.close();
   }
@@ -304,11 +313,14 @@ test('account endpoint samples Haiku and Fable on the selected row and returns n
 test('a login replaced during explicit sampling rejects the late result without mixing it into the new login', async (t) => {
   const f = fixture(t);
   const app = Fastify();
-  registerClaudeQuotaRoutes(app, async () => {
-    f.credentials.a.accessToken = 'sk-ant-oat01-hhhhhhhh';
-    f.save();
-    return { model: 'claude-haiku-5-5', windows: [{ seven_day: f.weekly(0.8) }] };
-  });
+  registerClaudeQuotaRoutes(
+    app,
+    fixtureQuotaAccess(async () => {
+      f.credentials.a.accessToken = 'sk-ant-oat01-hhhhhhhh';
+      f.save();
+      return { model: 'claude-haiku-5-5', windowsById: { seven_day: { used: 0.8 } } };
+    }),
+  );
   try {
     const response = await app.inject({
       method: 'POST',

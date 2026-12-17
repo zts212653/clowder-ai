@@ -18,6 +18,22 @@ const appOrigin = process.argv
 // The splash page and other origins/subframes must not receive this preference.
 const isAppWindow =
   appOrigin && typeof window !== 'undefined' && window.top === window && window.location.origin === appOrigin;
+const startupTheme = 'desktop-startup:theme';
+const hasStartupThemeBridge = isAppWindow && process.platform === 'win32';
+function rememberStartupTheme(mode) {
+  if (mode === 'light' || mode === 'dark' || mode === 'system') ipcRenderer.send(startupTheme, mode);
+}
+
+if (hasStartupThemeBridge) {
+  ipcRenderer.once(startupTheme, () => {
+    try {
+      rememberStartupTheme(JSON.parse(window.localStorage.getItem('clowder-proto3:tweaks'))?.theme);
+    } catch {
+      // An absent or unavailable web preference is not a theme selection.
+    }
+  });
+}
+
 if (isAppWindow) {
   try {
     const key = 'cat-cafe:shell-presentation';
@@ -35,6 +51,7 @@ if (isAppWindow) {
 
 contextBridge.exposeInMainWorld('desktopBridge', {
   apiOrigin,
+  ...(hasStartupThemeBridge ? { rememberStartupTheme } : {}),
   ...(isAppWindow
     ? {
         onPrepareInterfaceReload: (prepare) => {

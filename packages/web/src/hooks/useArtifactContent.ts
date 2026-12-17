@@ -80,9 +80,9 @@ export function useArtifactContent(
       setState(IDLE);
       return;
     }
-    const path = artifact.ref ?? artifact.name;
     const isMarkdown = projectFileContent(artifact).kind === 'markdown';
     const source = artifactContentSource(artifact, worktreeId);
+    const path = source.kind === 'workspace' ? source.path : (artifact.ref ?? artifact.name);
     if (source.kind === 'none') {
       setState({ ...IDLE, path, isMarkdown, error: true });
       return;

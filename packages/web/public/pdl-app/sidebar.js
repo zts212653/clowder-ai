@@ -80,26 +80,33 @@ function sidebarData() {
 function sidebarOwner() {
   return sidebarOwnerValue;
 }
-// Sidebar search (the navFind popup, query CS.navQ): finds threads by title, id and project path;
-// a feature number (f123) matches whole words and the board items tagged with it.
-function sidebarMatch(t, query) {
-  const q = (query || '').trim().toLowerCase();
-  if (!q) return true;
-  const title = t.title || '';
-  if (!/^f\d+$/i.test(q)) return (title + ' ' + t.id + ' ' + t.projectPath).toLowerCase().includes(q);
-  const board = chatDataSnapshot.project && chatDataSnapshot.project.board;
-  return (
-    new RegExp('\\b' + q + '\\b', 'i').test(title) ||
-    (!!board &&
-      board.items.some(function (item) {
-        return (
-          item.id === t.backlogItemId &&
-          item.tags.some(function (tag) {
-            return tag.toLowerCase() === q;
-          })
-        );
-      }))
-  );
+// Feature-number searches share the same whole-word and backlog matches in both read sources.
+function sidebarSearchCriteria(query) {
+  const featureNumber = /^f\s*0*(0|[1-9]\d*)$/i;
+  const text = query.trim().toLowerCase();
+  const number = featureNumber.exec(text)?.[1];
+  const titlePattern = number ? new RegExp('\\bf\\s*0*' + number + '\\b', 'i') : null;
+  const backlogIds = number
+    ? (chatDataSnapshot.project?.board?.items || [])
+        .filter(function (item) {
+          return item.tags?.some(function (tag) {
+            return featureNumber.exec(tag)?.[1] === number;
+          });
+        })
+        .map(function (item) {
+          return item.id;
+        })
+    : [];
+  return {
+    number,
+    backlogIds,
+    matches: function (thread) {
+      const title = thread.title || '';
+      return titlePattern
+        ? titlePattern.test(title) || backlogIds.includes(thread.backlogItemId)
+        : (title + ' ' + thread.id + ' ' + thread.projectPath).toLowerCase().includes(text);
+    },
+  };
 }
 function sidebarSubmit(m) {
   const ids = Object.keys(m.sel).filter(function (id) {
@@ -132,13 +139,19 @@ function sidebarSubmit(m) {
   });
 }
 async function sidebarModalOpen(d) {
+  if (!d.matches && sidebarData().hasOlderThreads && (await chatAction('sidebarLoadEarlier')) === false) return;
   if (!sidebarOwner() && (await chatAction('sidebarRead')) === false) return;
   const groups = sidebarOwner().preferences.groups;
   CS.modal = {
     kind: d.v,
     id: d.id,
     gid: d.gid,
-    sel: {},
+    sel: Object.fromEntries(
+      (d.matches || []).map(function (row) {
+        return [row.id, true];
+      }),
+    ),
+    matches: d.matches,
     cats: [],
     messageIds: [],
     groups: groups.map(function (g) {
@@ -146,12 +159,6 @@ async function sidebarModalOpen(d) {
     }),
   };
   if (d.id) CS.modal.sel[d.id] = true;
-  if (CS.f['org-preset']) {
-    CS.f['org-preset'].forEach(function (id) {
-      CS.modal.sel[id] = true;
-    });
-    delete CS.f['org-preset'];
-  }
   CS.f['org-to'] = d.gid || (groups[0] ? groups[0].id : '');
   CS.f['org-q'] = '';
   CS.f['org-name'] = '';
@@ -160,6 +167,24 @@ async function sidebarModalOpen(d) {
 }
 function bindSidebar() {
   const groupPrefs = store.get('sidebar-groups', {});
+  // #DEF-003: project sections kept their open state only in the in-memory CS object, so a hard
+  // reload expanded them again. Persist the same map the custom-group preferences already use.
+  const projectOpenPrefs = store.get('sidebar-project-open', {});
+  let savedGroupPrefs = JSON.stringify(groupPrefs);
+  let savedProjectOpen = JSON.stringify(projectOpenPrefs);
+  onRender(function () {
+    const groups = JSON.stringify(groupPrefs);
+    if (groups !== savedGroupPrefs) {
+      store.set('sidebar-groups', groupPrefs);
+      savedGroupPrefs = groups;
+    }
+    if (!CS.projOpen) return;
+    const projects = JSON.stringify(CS.projOpen);
+    if (projects !== savedProjectOpen) {
+      store.set('sidebar-project-open', CS.projOpen);
+      savedProjectOpen = projects;
+    }
+  });
   const owner = sidebarOwner;
   const groupKeys = ['recent', 'pinned', 'project', 'favorites', 'system'];
   const savedGroup = store.get('sidebar-group-mode', null);
@@ -191,11 +216,11 @@ function bindSidebar() {
       // the live executions, or the sidebar's working presence before those are read.
       runs: (runs.length
         ? runs.map(function (e) {
-            return { catId: e.catId, since: e.startedAt };
+            return { catId: e.catId, since: e.startedAt, finalizing: e.phase === 'finalizing' };
           })
         : presence && presence.status === 'working'
           ? (presence.cats || []).map(function (c) {
-              return { catId: c, since: presence.activeSince };
+              return { catId: c, since: presence.activeSince, finalizing: (presence.finalizingCats || []).includes(c) };
             })
           : []
       )
@@ -211,6 +236,7 @@ function bindSidebar() {
           return {
             who: r.catId,
             status: '',
+            finalizing: r.finalizing,
             secs: r.since ? Math.max(0, Math.floor((Date.now() - r.since) / 60000)) * 60 : 0,
           };
         }),
@@ -257,7 +283,7 @@ function bindSidebar() {
         },
       },
       listed = tests[CS.group] ? visible.filter(tests[CS.group]) : visible,
-      none = { empty: !listed.length };
+      none = { empty: !!CS.tag && !listed.length };
     if (CS.group !== 'project')
       return {
         ...none,
@@ -265,18 +291,36 @@ function bindSidebar() {
           {
             key: CS.group,
             head: { kind: 'sec', n: listed.length },
-            rows: listed.map(row),
+            rows: listed.map(function (t) {
+              return { ...row(t), hidePin: CS.group === 'pinned' };
+            }),
           },
         ],
       };
     const projects = new Map(),
       pins = new Set(data.projectPins),
       names = new Map(data.projectNames),
-      open = CS.projOpen || (CS.projOpen = {});
+      open = CS.projOpen || (CS.projOpen = Object.assign({}, projectOpenPrefs));
+    // Restore a stored collapse for projects this boot has not seen yet; the live value wins.
+    Object.keys(projectOpenPrefs).forEach(function (path) {
+      if (open[path] === undefined) open[path] = projectOpenPrefs[path];
+    });
     listed.forEach(function (t) {
       if (!projects.has(t.projectPath)) projects.set(t.projectPath, []);
       projects.get(t.projectPath).push(t);
       if (open[t.projectPath] === undefined) open[t.projectPath] = true;
+    });
+    const namesByPath = new Map(
+      Array.from(projects.keys(), function (path) {
+        const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
+        const name =
+          names.get(path) || (path === 'default' ? tc('chat.sidebar.grouping.unnamed') : parts.at(-1) || path);
+        return [path, name];
+      }),
+    );
+    const nameCounts = new Map();
+    namesByPath.forEach(function (name) {
+      nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
     });
     return {
       ...none,
@@ -287,10 +331,12 @@ function bindSidebar() {
         .map(function (entry) {
           const path = entry[0],
             list = entry[1],
-            parts = path.replace(/[\\/]+$/, '').split(/[\\/]/),
-            name =
-              names.get(path) ||
-              (path === 'default' ? '' : /^[a-z]:[\\/]+$/i.test(path) ? path : parts[parts.length - 1] || path);
+            shortName = namesByPath.get(path),
+            parent = path
+              .replace(/[\\/]+$/, '')
+              .split(/[\\/]/)
+              .at(-2),
+            name = nameCounts.get(shortName) > 1 ? shortName + ' · ' + (parent || path) : shortName;
           return {
             key: 'proj:' + path,
             override: open[path],
@@ -317,10 +363,10 @@ function bindSidebar() {
             anchor = 'group:' + g.id;
           return {
             id: g.id,
-            name: g.name,
+            name: g.name?.trim() || tc('chat.sidebar.grouping.unnamed'),
             ids: g.threadIds,
             open: p.open == null ? o.preferences.open[anchor] !== false : p.open,
-            peek: p.peek == null ? (o.preferences.collapsedPeek || {})[anchor] !== false : p.peek,
+            peek: p.peek == null ? (o.preferences.collapsedPeek || {})[anchor] === true : p.peek,
             sort:
               p.sort ||
               ((o.preferences.memberSort || {})[anchor] === 'running-first'
@@ -358,7 +404,10 @@ function bindSidebar() {
   VM.navThreads = function () {
     const data = sidebarData();
     if (data.load) return { load: data.load };
-    const model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag }),
+    if (data.readState === 'empty') return { readEmpty: true, sections: [] };
+    const stale = data.readState === 'stale',
+      readNotice = stale ? tc('sidebarHistory.stale') : '',
+      model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
       o = owner();
     if (CS.group !== 'recent' || !o) return model;
     const groupRows = groups(o),
@@ -378,7 +427,17 @@ function bindSidebar() {
     const pinned = rows.filter(function (r) {
       return r.pinned && !groupedIds.has(r.id);
     });
-    const sections = pinned.length ? [{ key: 'pinned', head: { kind: 'sec', n: pinned.length }, rows: pinned }] : [];
+    const sections = pinned.length
+      ? [
+          {
+            key: 'pinned',
+            head: { kind: 'sec', n: pinned.length },
+            rows: pinned.map(function (r) {
+              return { ...r, hidePin: true };
+            }),
+          },
+        ]
+      : [];
     groupRows.forEach(function (g) {
       let list = g.ids
         .map(function (id) {
@@ -444,9 +503,10 @@ function bindSidebar() {
     const tag = labels().find(function (x) {
       return x.id === CS.tag;
     });
+    const unread = owner()?.unread ?? 0;
     return {
       findOpen: !!CS.navFind,
-      tagName: tag ? tag.name : '',
+      tagName: CS.tag === '__none' ? tc('threadRow.unassigned') : tag?.name || '',
       tag: CS.tag,
       route: S.route,
       group: CS.group,
@@ -485,7 +545,12 @@ function bindSidebar() {
           on: CS.tag === t.id,
         };
       }),
-      unread: owner() ? owner().unread : 0,
+      unread,
+      markAllRead: sidebarData().hasOlderThreads
+        ? tc('sidebarHistory.markAllRead')
+        : unread
+          ? tc('chat.sidebar.menu.markAllRead', unread)
+          : '',
       unclassified: sidebarData().threads.filter(function (t) {
         return !t.deletedAt && !t.systemKind && !(t.labels || []).length;
       }).length,
@@ -494,6 +559,16 @@ function bindSidebar() {
       hidden: CS.navHidden,
       trash: '',
     };
+  };
+  VM.cafeNavEarlier = function () {
+    const { hasOlderThreads, olderThreadCount, loadingEarlier } = sidebarData();
+    return hasOlderThreads ? { olderThreadCount, loadingEarlier } : null;
+  };
+  A.sidebarRetry = function () {
+    return chatAction('sidebarRetry');
+  };
+  A.sidebarLoadEarlier = async function () {
+    if ((await chatAction('sidebarLoadEarlier')) === false) toast(tc('common.dataError'));
   };
 
   A.cafeOrgView = function () {
@@ -510,14 +585,7 @@ function bindSidebar() {
     }
   };
   A.cafeSearchOrg = function () {
-    CS.f['org-preset'] = sidebarData()
-      .threads.filter(function (t) {
-        return !t.deletedAt && !t.systemKind && sidebarMatch(t, CS.navQ);
-      })
-      .map(function (t) {
-        return t.id;
-      });
-    return sidebarModalOpen({ v: 'org' });
+    return sidebarModalOpen({ v: 'org', matches: VM.navFind().items });
   };
   // a thread dropped on a section (to = group id, '' = no group) or on a row (target; after = below it in a manual group, onto an ungrouped row = a new group)
   A.cafeThreadMove = async function (d) {
@@ -558,43 +626,152 @@ function bindSidebar() {
     navStale();
     render(true);
   };
-  // 🔍 opens / closes the search popup; ⌘K only opens it (stay; no trigger, so it anchors on 🔍); each opening starts empty
-  A.searchOpen = function (d) {
+  let searchTimer;
+  let searchRequest;
+  let remoteSearch = { q: '', items: [] };
+  A.searchOpen = function (d, el) {
     if (CS.navFind && !(d && d.stay)) {
       CS.navFind = false;
       render(true);
       return;
     }
     if (!CS.navFind) CS.navQ = '';
-    CS.navHidden = false;
+    if (CS.navHidden) pathSet('cs.navHidden', false);
     if (window.innerWidth <= 960) S.navOpen = true;
-    if (space() !== 'cafe') go('chat');
+    if (space() !== 'cafe') go(chatPort.threadId === 'default' ? 'home' : 'chat', { address: true });
     CS.navFind = true;
-    if (d && d.stay) {
-      render(true);
-      popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
-    }
     render(true);
+    if (!el?.isConnected) popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
     focusField('nav-q');
   };
   VM.navFind = function () {
-    const q = (CS.navQ || '').trim(),
-      hits = q
-        ? sidebarData().threads.filter(function (t) {
-            return !t.deletedAt && !t.systemKind && sidebarMatch(t, q);
-          })
-        : [];
+    const q = (CS.navQ || '').trim().slice(0, 200);
+    const criteria = sidebarSearchCriteria(q);
+    const hits = new Map(
+      q
+        ? sidebarData()
+            .threads.filter(function (t) {
+              return t.id !== 'default' && !t.deletedAt && !t.systemKind && criteria.matches(t);
+            })
+            .map(function (t) {
+              return [t.id, t];
+            })
+        : [],
+    );
+    if (q && remoteSearch.q === q) {
+      remoteSearch.items.forEach(function (t) {
+        if (t.id !== 'default' && !t.deletedAt && !t.systemKind && !hits.has(t.id)) hits.set(t.id, t);
+      });
+    }
     return {
       q: CS.navQ || '',
-      matches: hits.length,
-      items: hits.map(function (t) {
-        return { id: t.id, title: t.title, time: t.lastActiveAt, projectPath: t.projectPath };
+      matches: hits.size,
+      showItems: !!q && (hits.size > 0 || (!remoteSearch.loading && !remoteSearch.failed)),
+      searching: !!q && remoteSearch.q === q && !!remoteSearch.loading,
+      failed: !!q && remoteSearch.q === q && !!remoteSearch.failed,
+      items: Array.from(hits.values(), function (t) {
+        const path = t.projectPath && t.projectPath !== 'default' ? t.projectPath : '';
+        return {
+          id: t.id,
+          title: t.title || tc('threadRow.name'),
+          time: t.lastActiveAt,
+          projectName: path
+            ? path
+                .replace(/[\\/]+$/, '')
+                .split(/[\\/]/)
+                .at(-1) || path
+            : '',
+        };
+      }).sort(function (a, b) {
+        return b.time - a.time;
       }),
     };
   };
   INPUTS.navQ = function (e) {
     CS.navQ = e.target.value;
+    const q = CS.navQ.trim().slice(0, 200);
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    if (!q || !sidebarData().hasOlderThreads) {
+      remoteSearch = { q: '', items: [] };
+      render(true);
+      return;
+    }
+    remoteSearch = { q, items: [], loading: true };
     render(true);
+    searchTimer = setTimeout(async function () {
+      if (!CS.navFind) return;
+      const controller = new AbortController();
+      searchRequest = controller;
+      try {
+        const criteria = sidebarSearchCriteria(q);
+        // Keep each batch within the existing API's count and query length limits.
+        const size = 32;
+        const backlogQueries = Array.from({ length: Math.ceil(criteria.backlogIds.length / size) }, function (_, page) {
+          return { backlogItemIds: criteria.backlogIds.slice(page * size, (page + 1) * size).join(',') };
+        });
+        const results = await Promise.all(
+          [{ q: criteria.number || q }].concat(backlogQueries).map(function (params) {
+            return chatPort.get('/api/threads', { view: 'sidebar', ...params }, { signal: controller.signal });
+          }),
+        );
+        if (!controller.signal.aborted) {
+          const items = results.flatMap(function (result) {
+            return result.threads;
+          });
+          remoteSearch = { q, items: criteria.number ? items.filter(criteria.matches) : items };
+        }
+      } catch {
+        if (!controller.signal.aborted) remoteSearch = { q, items: [], failed: true };
+      }
+      if (!controller.signal.aborted && CS.navFind) render(true);
+    }, 180);
+  };
+  NAV_RESET.push(function () {
+    CS.navFind = false;
+    CS.navTags = false;
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+  });
+  A.navTagsToggle = function () {
+    CS.navTags = !CS.navTags;
+    if (CS.navTags) CS.navTagQ = '';
+    render(true);
+    if (CS.navTags) focusField('nav-tag-q');
+  };
+  INPUTS.navTagQ = function (e) {
+    CS.navTagQ = e.target.value;
+    render(true);
+  };
+  A.navTagPick = function (d) {
+    pathSet('cs.tag', d.id && CS.tag !== d.id ? d.id : null);
+    CS.navTags = false;
+    render(true);
+  };
+  VM.navTags = function () {
+    const model = VM.cafeNavShell(),
+      q = (CS.navTagQ || '').trim().toLowerCase();
+    const tags = model.tags
+      .filter(function (tag) {
+        return !q || tag.name.toLowerCase().includes(q);
+      })
+      .sort(function (a, b) {
+        return Number(b.n > 0) - Number(a.n > 0) || a.name.localeCompare(b.name);
+      });
+    return {
+      q: CS.navTagQ || '',
+      items: (q
+        ? []
+        : [
+            { id: '', name: tc('composerPop.options.allThreads'), on: model.noTag },
+            { id: '__none', name: tc('chat.sidebar.tags.unclassifiedCount', model.untagged), on: model.untaggedOn },
+          ]
+      ).concat(
+        tags.map(function (tag) {
+          return { id: tag.id, name: tc('chat.tagCount', tag.name, tag.n), on: tag.on };
+        }),
+      ),
+    };
   };
   A.locate = function () {
     const t = sidebarData().threads.find(function (t) {
@@ -658,14 +835,8 @@ function bindSidebar() {
   };
   ENT.proj.undo = ['false', 'remove'];
   ENT.proj.remove = async function (project) {
-    const ids = sidebarData()
-      .threads.filter(function (t) {
-        return t.projectPath === project.id && t.id !== 'default' && !t.systemKind && !t.deletedAt;
-      })
-      .map(function (t) {
-        return t.id;
-      });
-    await chatPort.action('sidebarArchive', { id: project.id });
+    const ids = await chatAction('sidebarArchive', { id: project.id });
+    if (!ids?.length) return;
     if (ids.indexOf(chatPort.threadId) >= 0) await chatPort.action('thread', { id: 'default' });
     return function () {
       return chatPort.action('sidebarRestore', { value: JSON.stringify(ids) });
@@ -674,7 +845,7 @@ function bindSidebar() {
   let homeRequest = null;
   A.homeOpen = function (d) {
     homeRequest = { id: d.id === '__none' ? '' : d.id || '' };
-    go('home');
+    return A.newConversation();
   };
   onRender(function () {
     if (homeRequest && chatPort.threadId === 'default' && !chatRead('chatComposer').locked) {
@@ -797,9 +968,11 @@ function bindSidebar() {
     };
   };
   MODALS.org = function (m) {
-    const all = sidebarData().threads.filter(function (t) {
-        return t.id !== 'default' && !t.deletedAt && !t.systemKind;
-      }),
+    const all =
+        m.matches ||
+        sidebarData().threads.filter(function (t) {
+          return t.id !== 'default' && !t.deletedAt && !t.systemKind;
+        }),
       opts = (m.newName ? [{ v: 'new', label: m.newName, pending: true }] : []).concat(
         groups().map(function (g) {
           return { v: g.id, label: g.name, pending: false };

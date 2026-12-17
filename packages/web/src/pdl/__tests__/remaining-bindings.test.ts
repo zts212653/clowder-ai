@@ -32,7 +32,6 @@ const signalUi = () => ({
 const opsUi = () => ({
   opsView: 'quota',
   obsV: 'overview',
-  lbRange: 'all',
   toolCat: '',
   toolType: '',
   toolRange: 7,
@@ -270,7 +269,10 @@ it('changes only the selected route constraint after its real thread owner ackno
     if (p.startsWith('/api/threads/')) return response(thread);
     if (p.startsWith('/api/usage/daily'))
       return response({
-        daily: [],
+        daily: [
+          { date: '2026-11-03', total: { invocations: 2 }, cats: {} },
+          { date: '2026-10-31', total: { invocations: 1 }, cats: {} },
+        ],
         grandTotal: { inputTokens: 9, outputTokens: 6, cacheReadTokens: 3, costUsd: 0.5, invocations: 2 },
       });
     if (p.startsWith('/api/usage/tools'))
@@ -295,6 +297,17 @@ it('changes only the selected route constraint after its real thread owner ackno
   const ops = projectOwner('ops', result.current, ui, fixtureData(), undefined).cafeWsOps;
   if (!('quota' in ops)) throw new Error('Expected quota view');
   expect(ops.quota.writing).toBe(true);
+  expect(
+    ops.quota.days.map(({ date, invocations }: { date: string; invocations: number }) => [date, invocations]),
+  ).toEqual([
+    ['2026-10-28', 0],
+    ['2026-10-29', 0],
+    ['2026-10-30', 0],
+    ['2026-10-31', 1],
+    ['2026-11-01', 0],
+    ['2026-11-02', 0],
+    ['2026-11-03', 2],
+  ]);
   await act(async () => {
     acknowledge();
     await pending;
@@ -310,34 +323,37 @@ it('changes only the selected route constraint after its real thread owner ackno
 });
 
 it('replays the existing transcript bridge through the same message VM and ignores a late previous thread', async () => {
-  let finishOld!: (events: RawTranscriptEvent[]) => void;
+  let finishOld!: (result: { events: RawTranscriptEvent[]; partial: boolean }) => void;
   vi.mocked(fetchThreadReplayEvents).mockImplementation((id) =>
     id === 'old-thread'
       ? new Promise((r) => {
           finishOld = r;
         })
-      : Promise.resolve([
-          {
-            v: 1,
-            t: 1000,
-            threadId: id,
-            catId: 'codex',
-            sessionId: 'owner-session',
-            cliSessionId: 'cli-owner',
-            eventNo: 0,
-            event: { type: 'user', content: 'Owner question' },
-          },
-          {
-            v: 1,
-            t: 2000,
-            threadId: id,
-            catId: 'codex',
-            sessionId: 'owner-session',
-            cliSessionId: 'cli-owner',
-            eventNo: 1,
-            event: { type: 'assistant', content: 'Owner answer' },
-          },
-        ]),
+      : Promise.resolve({
+          partial: false,
+          events: [
+            {
+              v: 1,
+              t: 1000,
+              threadId: id,
+              catId: 'codex',
+              sessionId: 'owner-session',
+              cliSessionId: 'cli-owner',
+              eventNo: 0,
+              event: { type: 'user', content: 'Owner question' },
+            },
+            {
+              v: 1,
+              t: 2000,
+              threadId: id,
+              catId: 'codex',
+              sessionId: 'owner-session',
+              cliSessionId: 'cli-owner',
+              eventNo: 1,
+              event: { type: 'assistant', content: 'Owner answer' },
+            },
+          ],
+        }),
   );
   const data = fixtureData(),
     ui = fixtureUi();
@@ -348,10 +364,11 @@ it('replays the existing transcript bridge through the same message VM and ignor
   await act(() => result.current.action('rpSeek', { v: '1' }));
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Owner answer');
   await act(async () => {
-    finishOld([]);
+    finishOld({ events: [], partial: true });
     await Promise.resolve();
   });
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Owner answer');
+  expect(result.current.project().theater.partial).toBe(false);
   expect(apiFetch).not.toHaveBeenCalled();
 });
 it('writes story narration at the original event time and projects acknowledged annotations from held data', async () => {
@@ -368,7 +385,7 @@ it('writes story narration at the original event time and projects acknowledged 
     eventNo,
     ...event,
   })) as RawTranscriptEvent[];
-  vi.mocked(fetchThreadReplayEvents).mockResolvedValue(raw);
+  vi.mocked(fetchThreadReplayEvents).mockResolvedValue({ events: raw, partial: false });
   let reject = true;
   const set = { storyId: 'feat:F900', annotations: [] as { id: string; content: string; at: number }[], version: 0 };
   const writes: unknown[] = [];
@@ -413,7 +430,9 @@ it('writes story narration at the original event time and projects acknowledged 
   expect(vi.mocked(apiFetch).mock.calls).toHaveLength(calls);
 });
 it('retries an unavailable replay using its opened owner thread', async () => {
-  vi.mocked(fetchThreadReplayEvents).mockRejectedValueOnce(new Error('Owner unavailable')).mockResolvedValueOnce([]);
+  vi.mocked(fetchThreadReplayEvents)
+    .mockRejectedValueOnce(new Error('Owner unavailable'))
+    .mockResolvedValueOnce({ events: [], partial: false });
   const data = fixtureData(),
     ui = fixtureUi();
   const { result } = renderHook(() => useOwnerProjection('replay', useReplayBindings(undefined, true), { data, ui }));
@@ -421,6 +440,35 @@ it('retries an unavailable replay using its opened owner thread', async () => {
   await waitFor(() => expect(result.current.project().theater.load).toBe('error'));
   await act(() => result.current.action('refresh', { k: 'replay' }));
   await waitFor(() => expect(result.current.project().theater.load).toBe(''));
-  expect(fetchThreadReplayEvents).toHaveBeenNthCalledWith(2, 'foreign-thread');
+  expect(fetchThreadReplayEvents).toHaveBeenNthCalledWith(2, 'foreign-thread', { signal: expect.any(AbortSignal) });
   expect(result.current.project().theater.empty).toBe(true);
+});
+
+it('projects partial replay with working controls and clears the warning after retry', async () => {
+  const events: RawTranscriptEvent[] = [
+    {
+      v: 1,
+      t: 1000,
+      threadId: 'pdl-test',
+      catId: 'codex',
+      sessionId: 'session',
+      cliSessionId: 'cli',
+      eventNo: 0,
+      event: { type: 'user', content: 'Readable conversation' },
+    },
+  ];
+  vi.mocked(fetchThreadReplayEvents)
+    .mockResolvedValueOnce({ events, partial: true })
+    .mockResolvedValueOnce({ events, partial: false });
+  const data = fixtureData();
+  const { result } = renderHook(() => useOwnerProjection('replay', useReplayBindings(undefined, true), { data }));
+  await act(() => result.current.action('replayOpen', { id: 'pdl-test' }));
+  await waitFor(() => expect(result.current.project().theater.load).toBe(''));
+  expect(result.current.project().theater.partial).toBe(true);
+  expect(JSON.stringify(result.current.project().theater.items)).toContain('Readable conversation');
+  await act(() => result.current.action('rpPlay', {}));
+  expect(result.current.data.engine.state).toBe('playing');
+  await act(() => result.current.action('refresh', { k: 'replay' }));
+  await waitFor(() => expect(result.current.project().theater.partial).toBe(false));
+  expect(fetchThreadReplayEvents).toHaveBeenNthCalledWith(2, 'pdl-test', { signal: expect.any(AbortSignal) });
 });

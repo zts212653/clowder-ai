@@ -1,4 +1,4 @@
-import { watcherUsageSchema } from '@cat-cafe/shared';
+import { type AcpProviderTeardownEvidence, watcherUsageSchema } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import type { SettledTurnQuery, TurnResponseSettlement } from '../ports/TurnExecutionSettlement.js';
 import {
@@ -265,7 +265,11 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
     );
   }
 
-  async recordProviderTeardown(invocationId: string, at: number): Promise<void> {
+  async recordProviderTeardown(
+    invocationId: string,
+    at: number,
+    evidence?: AcpProviderTeardownEvidence,
+  ): Promise<void> {
     if (
       !Number.isFinite(at) ||
       Number(
@@ -275,6 +279,7 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
           TurnExecutionKeys.record(invocationId),
           'providerTeardownAt',
           String(at),
+          ...(evidence ? [JSON.stringify(evidence)] : []),
         ),
       ) !== 1
     )
@@ -304,6 +309,7 @@ export class RedisTurnExecutionStore implements ITurnExecutionStore {
         input.providerTeardownAt === undefined ? '' : String(input.providerTeardownAt),
         HOST_SLEEP_TERMINAL_REASON,
         RESTART_SHUTDOWN_TERMINAL_REASON,
+        input.respectRecordedUserStop ? '1' : '',
       ),
     );
     if (result === -2) throw new Error('provider_teardown_unconfirmed');

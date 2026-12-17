@@ -4,6 +4,7 @@ import { executeRecoveryOperation } from '@/components/cloud-binding-recovery-op
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { anchoredApprovalNavigation } from '@/test-support/approval-navigation';
 import { apiFetch } from '@/utils/api-client';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { unboundTurn } from '../../../test/browser/fixtures/f247-unbound-turn';
 import { chatModels } from '../chat-models';
 import { cloudRecoveryTargets } from '../cloud-models';
@@ -27,6 +28,7 @@ vi.mock('@/utils/sidebar-thread-snapshot', () => ({
 }));
 afterEach(async () => {
   await cleanup();
+  observeApiSessionOwner(null);
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -68,6 +70,7 @@ it('decides an inbox approval from another thread through the canonical producer
   }
 });
 it('generates suggestions without writes and accepts only the reviewed row using real label ids', async () => {
+  observeApiSessionOwner('r136-sidebar-owner');
   const data = fixtureData();
   data.threads.push(
     { ...data.threads[0], id: 'second' },
@@ -90,7 +93,7 @@ it('generates suggestions without writes and accepts only the reviewed row using
   });
   const hook = renderHook(() => useSidebarBindings(data, true));
   await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
-  let generate!: Promise<boolean>;
+  let generate!: ReturnType<ReturnType<typeof useSidebarBindings>['action']>;
   await act(() => {
     generate = hook.result.current.action('clSuggest', {});
   });
@@ -207,7 +210,7 @@ it('reads authoritative evidence and resolves a workspace file to its retained o
   });
   expect(apiFetch).toHaveBeenCalledWith(
     '/api/works/resolve-file?threadId=pdl-test&worktreeId=fixture&path=film.mp4',
-    undefined,
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
     undefined,
   );
 });
@@ -343,6 +346,7 @@ it('opens the resolved work version through the existing owner without requiring
   expect(hook.result.current.project().work?.title).toBe('Retained owner version 4');
 });
 it('keeps classification failure in the existing reader error state and retries without accepting suggestions', async () => {
+  observeApiSessionOwner('r136-sidebar-owner');
   const data = fixtureData();
   data.threads.push({ ...data.threads[0], id: 'organizer', title: 'Thread 整理助手' });
   let failed = true;
@@ -372,7 +376,7 @@ it('keeps classification failure in the existing reader error state and retries 
     suggestions: [],
   });
   failed = false;
-  let retry!: Promise<boolean>;
+  let retry!: ReturnType<ReturnType<typeof useSidebarBindings>['action']>;
   await act(() => {
     retry = hook.result.current.action('clSuggest', {});
   });

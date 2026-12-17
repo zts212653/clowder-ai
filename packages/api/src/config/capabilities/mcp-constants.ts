@@ -3,12 +3,20 @@
  * and callback env keys used across all provider inject-time paths.
  */
 
-import { CAT_CAFE_SPLIT_ENTRYPOINTS } from '@cat-cafe/mcp-server/dist/mcp-launch-contract.js';
+import { isAbsolute, resolve } from 'node:path';
+import {
+  CAT_CAFE_SPLIT_ENTRYPOINTS,
+  RETIRED_HOST_MCP_SPLIT_ID,
+} from '@cat-cafe/mcp-server/dist/mcp-launch-contract.js';
+import type { CapabilityEntry } from '@cat-cafe/shared';
+import { resolveRuntimeAssetRoot } from '../../utils/monorepo-root.js';
+import { pathsEqual } from '../../utils/project-path.js';
 
 export {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   MCP_CALLBACK_ENV_KEYS,
   MCP_SESSION_ENV_KEYS,
+  RETIRED_HOST_MCP_SPLIT_ID,
 } from '@cat-cafe/mcp-server/dist/mcp-launch-contract.js';
 
 /** Include F193 same-repo external migration entries in runtime binary/env binding. */
@@ -20,6 +28,47 @@ export function isManagedCatCafeSplit(server: { name: string; source: string; ar
     server.source === 'external' &&
     typeof server.args?.[0] === 'string' &&
     server.args[0].replace(/\\/g, '/').endsWith(`packages/mcp-server/dist/${entrypoint}`)
+  );
+}
+
+export function isRetiredManagedCatCafeSplit(capability: CapabilityEntry): boolean {
+  if (
+    capability.type !== 'mcp' ||
+    capability.source !== 'cat-cafe' ||
+    capability.pluginId ||
+    capability.mcpServerOverride ||
+    capability.mcpServer?.args?.length !== 1 ||
+    capability.id !== RETIRED_HOST_MCP_SPLIT_ID
+  )
+    return false;
+
+  const entrypoint = capability.mcpServer.args[0];
+  const filename = capability.id.slice('cat-cafe-'.length);
+  return (
+    typeof entrypoint === 'string' &&
+    entrypoint.replace(/\\/g, '/').endsWith(`/packages/mcp-server/dist/${filename}.js`)
+  );
+}
+
+/** Suppress only legacy external descriptors that point to this Host's retired entrypoint. */
+export function isRetiredHostMcpDescriptor(
+  name: string,
+  server: { command?: unknown; args?: unknown },
+  binaryRoot?: string,
+): boolean {
+  if (
+    name !== RETIRED_HOST_MCP_SPLIT_ID ||
+    (server.command !== 'node' && server.command !== resolveCatCafeNodeCommand()) ||
+    !Array.isArray(server.args) ||
+    server.args.length !== 1
+  )
+    return false;
+  const [entrypoint] = server.args;
+  if (typeof entrypoint !== 'string' || !isAbsolute(entrypoint)) return false;
+  const filename = name.slice('cat-cafe-'.length);
+  return pathsEqual(
+    resolve(entrypoint),
+    resolve(binaryRoot ?? resolveRuntimeAssetRoot(), 'packages/mcp-server/dist', filename + '.js'),
   );
 }
 

@@ -7,7 +7,7 @@ import { register } from 'tsx/esm/api';
 register();
 const { startArtifactPreview } = await import('./fixtures/message-artifacts-server.mts');
 
-for (const theme of ['sys:1', 'pkg:v2'])
+for (const theme of ['sys:1', 'pkg:test-overlay'])
   test(
     'file selection and its reader commit together around a later missing navigation / ' + theme,
     { timeout: 60000 },
@@ -76,7 +76,7 @@ for (const theme of ['sys:1', 'pkg:v2'])
                 if (source === 'artifact') await row.locator('button[data-v="docs/Latest.md"]').click();
                 else if (source === 'file-tab')
                   await page
-                    .locator('[data-act="tab"][data-op="show"][data-r="panel"]')
+                    .locator('[role="tab"] [data-op="show"][data-r="panel"]')
                     .filter({ hasText: 'Latest.md' })
                     .first()
                     .click();
@@ -134,7 +134,7 @@ test('a missing file navigation leaves the selected file body able to finish', {
   const { absolute } = await (await fetch(app.url + '/fixture-paths')).json();
   await rename(absolute, absolute + '.moved');
   try {
-    for (const theme of ['sys:1', 'pkg:v2'])
+    for (const theme of ['sys:1', 'pkg:test-overlay'])
       await t.test(theme, async () => {
         const page = await browser.newPage();
         let release, received;
@@ -199,7 +199,7 @@ test(
     const app = await startArtifactPreview();
     const browser = await chromium.launch({ headless: true });
     try {
-      for (const theme of ['sys:1', 'pkg:v2'])
+      for (const theme of ['sys:1', 'pkg:test-overlay'])
         for (const replacement of ['artifact', 'workbench', 'thread', 'round-trip']) {
           await t.test(theme + ' / ' + replacement, async () => {
             const page = await browser.newPage();
@@ -273,7 +273,7 @@ test(
   },
 );
 
-for (const theme of ['sys:1', 'pkg:v2'])
+for (const theme of ['sys:1', 'pkg:test-overlay'])
   test(
     'late absolute-path resolution cannot retarget the real workbench file reader / ' + theme,
     { timeout: 60000 },
@@ -333,7 +333,7 @@ for (const theme of ['sys:1', 'pkg:v2'])
                 await page.evaluate(() => A.wsFile({ p: 'docs/Latest.md', w: 'thread-fixture' }));
               } else if (replacement === 'file-tab') {
                 await page
-                  .locator('[data-act="tab"][data-op="show"][data-r="panel"]')
+                  .locator('[role="tab"] [data-op="show"][data-r="panel"]')
                   .filter({ hasText: 'Latest.md' })
                   .first()
                   .click();
@@ -377,7 +377,7 @@ test(
     const app = await startArtifactPreview();
     const browser = await chromium.launch({ headless: true });
     try {
-      for (const theme of ['sys:1', 'pkg:v2'])
+      for (const theme of ['sys:1', 'pkg:test-overlay'])
         await t.test(theme, async () => {
           const page = await browser.newPage();
           let releaseLatest;
@@ -453,7 +453,7 @@ test(
     let browser;
     try {
       browser = await chromium.launch({ headless: true });
-      for (const theme of ['sys:1', 'pkg:v2'])
+      for (const theme of ['sys:1', 'pkg:test-overlay'])
         for (const mobile of [false, true]) {
           const page = await browser.newPage({
             viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 850 },
@@ -580,7 +580,7 @@ test(
             await page.close();
           }
         }
-      for (const theme of ['sys:1', 'pkg:v2']) {
+      for (const theme of ['sys:1', 'pkg:test-overlay']) {
         const page = await browser.newPage();
         try {
           const evidence = [];
@@ -627,7 +627,7 @@ test(
           await page.close();
         }
       }
-      for (const theme of ['sys:1', 'pkg:v2']) {
+      for (const theme of ['sys:1', 'pkg:test-overlay']) {
         const page = await browser.newPage();
         try {
           await page.goto(app.url + '/?theme=' + theme + '&repo=none');

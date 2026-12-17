@@ -1,5 +1,8 @@
 import { adoptOrdinaryTaskTenant } from '../domains/ball-custody/adopt-ordinary-task-tenant.js';
-import { OrdinaryTaskHandoffError } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import {
+  OrdinaryTaskHandoffError,
+  taskManualRecoveryInputSchema,
+} from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
 import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
 import type { TaskRecoveryReadModel } from '../domains/ball-custody/TaskRecoveryReadModel.js';
 import type { PreparedArtifactReader } from '../domains/growing/ports/PreparedArtifactReader.js';
@@ -14,10 +17,12 @@ import type { PreparedArtifactReader } from '../domains/growing/ports/PreparedAr
  */
 
 import type { CatId, CreateTaskInput, TaskItem, UpdateTaskInput } from '@cat-cafe/shared';
-import { catIdSchema, entrustedWorkHumanDecisionV1Schema } from '@cat-cafe/shared';
+import { catIdSchema, createCatId, entrustedWorkHumanDecisionV1Schema } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { MAX_BALL_CUSTODY_HTTP_PROBE_TIMEOUT_MS } from '../domains/ball-custody/BallCustodyProbeTaskSpec.js';
+import type { InvocationQueue } from '../domains/cats/services/agents/invocation/InvocationQueue.js';
+import type { QueueProcessor } from '../domains/cats/services/agents/invocation/QueueProcessor.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../domains/cats/services/stores/ports/TaskStore.js';
 import {
@@ -33,6 +38,7 @@ import {
 import type { DeploymentWaitLifecycleService } from '../domains/runtime-deployment/DeploymentWaitLifecycleService.js';
 import { validateUrl } from '../infrastructure/scheduler/content-fetcher.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
+import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import {
   resolveDirectLocalAuthorizationUserId,
   resolveSessionUserId,
@@ -45,7 +51,9 @@ export interface TasksRoutesOptions {
   taskStore: ITaskStore;
   threadStore?: Pick<IThreadStore, 'get'>;
   ordinaryTaskHandoffs?: OrdinaryTaskHandoffService;
-  messageStore?: Pick<IMessageStore, 'appendIdempotent' | 'getByIdempotencyKey' | 'getById'>;
+  messageStore?: IMessageStore;
+  invocationQueue?: Pick<InvocationQueue, 'enqueueExistingMessageDurable'>;
+  queueProcessor?: Pick<QueueProcessor, 'requestDrain'>;
   socketManager: SocketManager;
   artifactReader?: PreparedArtifactReader;
   deploymentWaitLifecycleHolder?: { current?: DeploymentWaitLifecycleService };
@@ -135,6 +143,8 @@ const updateSchema = z
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided',
   });
+
+const manualRecoverySchema = taskManualRecoveryInputSchema.extend({ targetCatId: catIdSchema() });
 
 /** Build CreateTaskInput from zod output (bridges string→CatId branded types) */
 function toCreateInput(data: z.infer<typeof createSchema>): CreateTaskInput {
@@ -293,6 +303,111 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
     socketManager.broadcastToRoom(`thread:${projected.threadId}`, 'task_updated', projected);
 
     return projected;
+  });
+
+  // POST /api/tasks/:id/manual-recovery — admin-confirmed isolated same-Task recovery.
+  app.post('/api/tasks/:id/manual-recovery', async (request, reply) => {
+    const owner = requirePrivilegedRouteOwner(request, reply, { surface: 'Manual Task recovery' });
+    if (!owner.ok) return owner.response;
+    const parsed = manualRecoverySchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid request body', details: parsed.error.issues });
+    const { id } = request.params as { id: string };
+    const userId = owner.userId;
+    const task = await taskStore.get(id);
+    if (!task) return reply.code(404).send({ error: 'Task not found' });
+    if (!isOrdinaryImplementTask(task)) return reply.code(409).send({ error: 'Not an ordinary implement Task' });
+    if (task.userId !== userId) return reply.code(403).send({ error: 'Task owner identity required' });
+    if (!opts.ordinaryTaskHandoffs || !opts.messageStore || !opts.invocationQueue || !opts.queueProcessor)
+      return reply.code(503).send({ error: 'Task recovery unavailable' });
+    const body = parsed.data;
+    const refuse = (reason: string) =>
+      reply.code(409).send({
+        error:
+          reason === 'RECOVERY_CARRIER_UNSUPPORTED'
+            ? '当前执行方式无法隔离旧执行。请在任务交接队列核对原执行的退出记录后重试。'
+            : reason === 'old_execution_active'
+              ? 'Old execution is still active'
+              : 'Manual recovery refused',
+        code: reason === 'old_execution_active' ? 'OLD_EXECUTION_ACTIVE' : reason,
+      });
+    const key = `task-manual-recovery:${task.id}:${body.expectedOwnerRevision}:${body.executionRef.invocationId}:${body.targetCatId}:${body.clientMessageId}`;
+    let source = await opts.messageStore.getByIdempotencyKey(userId, task.threadId, key);
+    if (!source) {
+      const blocked = await opts.ordinaryTaskHandoffs.checkNewManualRecovery(
+        task,
+        userId,
+        body.expectedOwnerRevision,
+        body.executionRef,
+      );
+      if (blocked) return refuse(blocked);
+      const content = `申请恢复任务「${task.title}」：${body.reason}`;
+      source = (
+        await opts.messageStore.appendIdempotent({
+          userId,
+          from: { kind: 'user', userId },
+          threadId: task.threadId,
+          content,
+          mentions: [createCatId(body.targetCatId)],
+          timestamp: Date.now(),
+          origin: 'callback',
+          idempotencyKey: key,
+          extra: {
+            taskManualRecovery: {
+              v: 1,
+              taskId: task.id,
+              oldExecutionRef: body.executionRef,
+              expectedOwnerRevision: body.expectedOwnerRevision,
+              reason: body.reason,
+              targetCatId: body.targetCatId,
+              operatorUserId: userId,
+              isolation: body.isolation,
+              at: Date.now(),
+            },
+          },
+        })
+      ).message;
+    }
+    const result = await opts.ordinaryTaskHandoffs.recoverManually({
+      task,
+      userId,
+      expectedOwnerRevision: body.expectedOwnerRevision,
+      executionRef: body.executionRef,
+      targetCatId: body.targetCatId,
+      reason: body.reason,
+      sourceMessageId: source.id,
+      isolation: body.isolation,
+    });
+    if (result.kind !== 'recovered') return refuse(result.reason);
+    // Only a successor already bound to this source is an acknowledged replay. A Task
+    // moved before its successor bound is re-admitted through the idempotent Queue so it
+    // cannot stay reported as complete while no successor exists.
+    if (result.replayed)
+      return reply.send({ ok: true, task: result.task, sourceMessageId: source.id, queue: 'replayed' });
+    // A source that already consumed delivery ownership cannot be re-admitted; report the
+    // incomplete recovery instead of answering with a receipt the Task cannot honour.
+    if (result.needsAdmission && source.deliveryStatus === 'delivered')
+      return reply.code(409).send({
+        error:
+          'The accepted recovery moved this Task but its successor never bound an execution; the Queue source is already delivered',
+        code: 'RECOVERY_INCOMPLETE',
+      });
+    const enqueued = await opts.invocationQueue.enqueueExistingMessageDurable(opts.messageStore, source.id, {
+      from: { kind: 'user', userId },
+      threadId: task.threadId,
+      userId,
+      kind: 'message_wake',
+      content: source.content,
+      messageId: source.id,
+      sourceId: source.id,
+      sourceCategory: 'a2a',
+      targetCats: [createCatId(body.targetCatId)],
+      ownerAuthProvenance: 'unknown',
+      intent: 'execute',
+      autoExecute: true,
+    });
+    if (enqueued.outcome === 'full') return reply.code(409).send({ error: 'Queue full', code: 'QUEUE_FULL' });
+    await opts.queueProcessor.requestDrain(task.threadId);
+    return reply.send({ ok: true, task: result.task, sourceMessageId: source.id, queue: enqueued.outcome });
   });
 
   // POST /api/tasks/:id/cancel-wait — authenticated, server-bound terminal transition.

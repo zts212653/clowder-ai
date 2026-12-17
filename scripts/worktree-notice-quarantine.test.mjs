@@ -1,13 +1,15 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, git, idle } from './lib/worktree-finish-fixture.mjs';
 import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
+import { previewWorktreePolicy } from './lib/worktree-policy-preview.mjs';
 import { windowsWorktreeBusy } from './lib/worktree-windows-occupancy.mjs';
 import { quarantineMergedNotice } from './worktree-notice-quarantine.mjs';
+import { ownerWorktreeRetention } from './worktree-owner-retention.mjs';
 
 test('a scheduled merged notice holds a new pin and moves only a proven old checkout with a restore receipt', async () => {
   const f = fixture();
@@ -43,6 +45,43 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
     });
     assert.equal(changed.reason, 'owner-pinned');
     assert.equal(existsSync(path), true);
+    reads = 0;
+    const lateFile = join(path, 'tmp', 'late.env');
+    const lateWrite = await quarantineMergedNotice({
+      ...options,
+      readOwnerState: async () => {
+        if (++reads === 2) {
+          mkdirSync(join(path, 'tmp'));
+          writeFileSync(lateFile, 'new original');
+        }
+        return { owned: true, pinned: false, working: false };
+      },
+    });
+    assert.equal(lateWrite.reason, 'preserved-git-state');
+    assert.equal(readFileSync(lateFile, 'utf8'), 'new original');
+    rmSync(lateFile);
+    rmdirSync(join(path, 'tmp'));
+    const ownerState = await options.readOwnerState();
+    const sevenDaysAgo = options.now - 7 * 86_400_000;
+    assert.equal(
+      (
+        await quarantineMergedNotice({
+          ...options,
+          readOwnerState: async () => ({ ...ownerState, lastActiveAt: sevenDaysAgo }),
+        })
+      ).reason,
+      'recently-active',
+    );
+    assert.equal(
+      (
+        await quarantineMergedNotice({
+          ...options,
+          readOwnerState: async () => ({ ...ownerState, shared: true }),
+        })
+      ).reason,
+      'shared-worktree',
+    );
+    assert.equal(existsSync(path), true);
     assert.equal((await quarantineMergedNotice({ ...options, now: options.now - 120_000 })).reason, 'recently-active');
     assert.equal(
       (await quarantineMergedNotice({ ...options, readPr: () => ({ ...options.readPr(), baseRef: 'main' }) })).reason,
@@ -52,17 +91,71 @@ test('a scheduled merged notice holds a new pin and moves only a proven old chec
       (await quarantineMergedNotice({ ...options, notice: { ...notice, userId: 'other' } })).reason,
       'origin-changed',
     );
-    const done = await quarantineMergedNotice({
-      ...options,
-      cwdProbe: process.platform === 'win32' ? undefined : idle,
-    });
+    const preview = (retain, readOwnerState = options.readOwnerState) =>
+      previewWorktreePolicy({
+        ...options,
+        repos: [f.repo],
+        userId: 'owner',
+        retain,
+        readOwnerState,
+      });
+    // Writing back the same bytes can leave both git status and the directory mtime unchanged.
+    const written = new Date(sevenDaysAgo);
+    utimesSync(join(path, 'README.md'), written, written);
+    assert.equal(git(path, 'status', '--porcelain').trim(), '');
+    const protectedWrite = (await preview(0)).projects[0].decisions[0];
+    assert.equal(protectedWrite.reason, 'recently-active');
+    assert.equal(protectedWrite.lastActivityAt, sevenDaysAgo);
+    assert.equal(protectedWrite.activitySource, 'worktree-file');
+    assert.equal((await quarantineMergedNotice(options)).reason, 'recently-active');
+    const outsideWindow = new Date(sevenDaysAgo - 1_000);
+    utimesSync(join(path, 'README.md'), outsideWindow, outsideWindow);
+    const ignored = join(path, 'tmp', 'fixture.env');
+    mkdirSync(join(path, 'tmp'));
+    writeFileSync(ignored, 'fixture=1');
+    utimesSync(ignored, written, written);
+    assert.equal(git(path, 'status', '--porcelain').trim(), '');
+    assert.equal(git(path, 'check-ignore', 'tmp/fixture.env').trim(), 'tmp/fixture.env');
+    const protectedIgnored = (await preview(0)).projects[0].decisions[0];
+    assert.equal(protectedIgnored.reason, 'recently-active');
+    assert.equal(protectedIgnored.lastActivityAt, sevenDaysAgo);
+    assert.equal(protectedIgnored.activitySource, 'worktree-file');
+    assert.equal((await quarantineMergedNotice(options)).reason, 'recently-active');
+    utimesSync(ignored, outsideWindow, outsideWindow);
+    const oldIgnored = await preview(0);
+    assert.equal(oldIgnored.projects[0].decisions[0].reason, 'preserved-git-state');
+    assert.deepEqual(oldIgnored.manual, []);
+    assert.equal(readFileSync(ignored, 'utf8'), 'fixture=1');
+    rmSync(ignored);
+    rmdirSync(join(path, 'tmp'));
+    assert.equal((await preview(15)).projects[0].decisions[0].reason, 'retained-by-count');
+    const selection = await preview(0);
+    assert.equal(selection.projects[0].decisions[0].decision, 'isolate');
+    assert.equal(
+      (await preview(0, async () => ({ ...ownerState, shared: true }))).projects[0].decisions[0].reason,
+      'shared-worktree',
+    );
+    assert.equal(existsSync(path), true);
+    const automatic = (retain) =>
+      ownerWorktreeRetention({
+        ...options,
+        repos: [f.repo],
+        userId: 'owner',
+        action: { action: 'isolate-eligible', retain },
+        cwdProbe: process.platform === 'win32' ? undefined : idle,
+      });
+    assert.deepEqual((await automatic(15)).completed, []);
+    assert.equal(existsSync(path), true);
+    const [done] = (await automatic(0)).completed;
     assert.equal(done.kind, 'merged-quarantined');
     assert.equal(existsSync(path), false);
     assert.equal(readFileSync(join(done.archivePath, 'README.md'), 'utf8'), original);
-    assert.equal((await quarantineMergedNotice(options)).archivePath, done.archivePath);
+    const selectedNotice = { ...options, notice: selection.manual[0].notice };
+    const replay = await quarantineMergedNotice(selectedNotice);
+    assert.equal(replay.archivePath, done.archivePath, JSON.stringify(replay));
     git(f.repo, 'worktree', 'move', done.archivePath, path);
     assert.equal(readFileSync(join(path, 'README.md'), 'utf8'), original);
-    assert.equal((await quarantineMergedNotice(options)).reason, 'restored-worktree');
+    assert.equal((await quarantineMergedNotice(selectedNotice)).reason, 'restored-worktree');
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

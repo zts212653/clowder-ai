@@ -251,16 +251,27 @@ test('Manager strictly replaces an incompatible install from a compatible archiv
     now: () => 12000,
   });
   const projected = (await manager.get(oldManifest.pluginId)).plugin;
-  assert.equal(projected.actions.install, true);
+  assert.equal(projected.actions.install, false);
   assert.equal(projected.packageDigest, digest('old'));
   assert.deepEqual(projected.source, { kind: 'unknown', packageName: null, trust: 'unknown' });
-  const request = { expectedVersion: projected.availableVersion, expectedRevision: projected.lifecycleRevision };
   const before = await runtime.inventoryStore.snapshot();
-  await assert.rejects(manager.update(oldManifest.pluginId, request));
+  await assert.rejects(
+    manager.update(oldManifest.pluginId, {
+      expectedVersion: entry.version,
+      expectedRevision: projected.lifecycleRevision,
+    }),
+    /installed source/,
+  );
+  const request = {
+    source: { kind: 'catalog', catalogId: entry.catalogId },
+    expectedVersion: entry.version,
+    expectedDigest: entry.packageDigest,
+  };
+  await assert.rejects(manager.install(request));
   assert.deepEqual(await runtime.inventoryStore.snapshot(), before);
   assert.equal(await readFile(join(dataDir, 'user-data.txt'), 'utf8'), 'keep me');
   bytes = archive.bytes;
-  const installed = await manager.update(oldManifest.pluginId, request);
+  const installed = await manager.install(request);
   assert.equal(installed.pluginInstanceId, 'old-instance');
   assert.equal((await manager.get(oldManifest.pluginId)).plugin.intent, 'disabled');
   assert.equal((await manager.get(oldManifest.pluginId)).plugin.diagnostic?.code, undefined);

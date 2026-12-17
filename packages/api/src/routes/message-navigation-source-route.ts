@@ -1,7 +1,9 @@
+import { messageNavigationSourceResultSchema } from '@clowder-ai/plugin-memory-contract/search';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { MessageSearchAccessError, type MessageSearchService } from '../domains/memory/MessageSearchService.js';
+import { callMemoryOwner, type MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
+import { MessageSearchAccessError, type MessageSearchCaller } from './memory/message-search-provider.js';
 
 const sourceSchema = z
   .object({
@@ -12,7 +14,33 @@ const sourceSchema = z
   })
   .refine((input) => (!input.contentRevision && input.contextCount === undefined) || !!input.messageId);
 
-export function registerMessageNavigationSourceRoute(app: FastifyInstance, service?: MessageSearchService) {
+export interface MessageNavigationSource {
+  resolveNavigationReference(
+    ref: { threadId: string; messageId?: string; contentRevision?: string },
+    principal: MessageSearchCaller,
+    contextCount?: number,
+    signal?: AbortSignal,
+  ): Promise<Extract<z.infer<typeof messageNavigationSourceResultSchema>, { status: 'available' }> | null>;
+}
+
+export function createMessageNavigationPluginReader(provider: MemoryPluginHost): MessageNavigationSource {
+  return {
+    async resolveNavigationReference(ref, principal, contextCount, signal) {
+      const { threadId } = ref;
+      const result = await callMemoryOwner(
+        provider,
+        { operation: 'search.navigation_source', input: { ...ref, contextCount } },
+        messageNavigationSourceResultSchema,
+        principal.userId,
+        { threadId, conversationRead: { threadId }, signal },
+      );
+      if (result.status === 'forbidden') throw new MessageSearchAccessError('Source is not accessible');
+      return result.status === 'available' ? result : null;
+    },
+  };
+}
+
+export function registerMessageNavigationSourceRoute(app: FastifyInstance, service?: MessageNavigationSource) {
   app.get('/api/evidence/navigation-source', async (request, reply) => {
     const parsed = sourceSchema.safeParse(request.query);
     if (!parsed.success) return reply.status(400).send({ error: 'Invalid source coordinates' });

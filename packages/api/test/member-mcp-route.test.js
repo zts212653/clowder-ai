@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
 import './helpers/setup-cat-registry.js';
+import { ALWAYS_VISIBLE_TOOL_NAMES } from '@cat-cafe/mcp-server/dist/server-toolsets.js';
 
 const { InvocationRegistry } = await import('../dist/domains/cats/services/agents/invocation/InvocationRegistry.js');
 const { registerMemberMcpRoutes } = await import('../dist/routes/member-mcp.js');
@@ -193,6 +194,78 @@ describe('member-mcp route', () => {
       const fwdRes = await post(app, { headers: { ...headers, 'x-forwarded-for': '10.0.0.1' } });
       assert.equal(fwdRes.statusCode, 403);
     } finally {
+      await app.close();
+    }
+  });
+  it('core pilot delivers a cross-thread handoff and rejects old non-core names', async () => {
+    const { app, registry } = await createApp({ families: ['collab', 'memory'] });
+    const previous = process.env.CAT_CAFE_MEMBER_TOOL_SURFACE;
+    const fetchCalls = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (!String(url).startsWith('http://127.0.0.1:59999')) return originalFetch(url, init);
+      fetchCalls.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ messageId: 'handoff-receipt' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    process.env.CAT_CAFE_MEMBER_TOOL_SURFACE = 'core';
+    try {
+      const { invocationId, callbackToken } = await registry.create('user-1', 'opus', 'thread-1');
+      const headers = { 'x-invocation-id': invocationId, 'x-callback-token': callbackToken };
+      const list = await post(app, { headers, body: { jsonrpc: '2.0', id: 10, method: 'tools/list', params: {} } });
+      assert.equal(list.statusCode, 200);
+      const names = (JSON.parse(list.body)?.result?.tools ?? []).map((tool) => tool.name);
+      assert.deepEqual(
+        names,
+        [...ALWAYS_VISIBLE_TOOL_NAMES],
+        'the pilot must deliver the registry core in its canonical order',
+      );
+
+      const handoff = {
+        threadId: 'target-thread',
+        targetCats: ['sonnet'],
+        content: 'Test handoff',
+        clientMessageId: 'route-test-handoff',
+      };
+      const delivered = await post(app, {
+        headers,
+        body: {
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: { name: 'cat_cafe_cross_post_message', arguments: handoff },
+        },
+      });
+      assert.equal(delivered.statusCode, 200);
+      const deliveredResult = JSON.parse(delivered.body).result;
+      assert.equal(deliveredResult?.isError ?? false, false, delivered.body);
+      assert.equal(JSON.parse(deliveredResult.content[0].text).messageId, 'handoff-receipt');
+      assert.deepEqual(fetchCalls, [{ url: 'http://127.0.0.1:59999/api/callbacks/post-message', body: handoff }]);
+
+      const beforeCall = fetchCalls.length;
+      const oldName = await post(app, {
+        headers,
+        body: {
+          jsonrpc: '2.0',
+          id: 12,
+          method: 'tools/call',
+          params: { name: 'cat_cafe_get_rich_block_rules', arguments: {} },
+        },
+      });
+      assert.equal(oldName.statusCode, 200);
+      const payload = JSON.parse(oldName.body);
+      assert.ok(payload?.error || payload?.result?.isError === true, 'old non-core name must be rejected');
+      assert.equal(
+        fetchCalls.length,
+        beforeCall,
+        'a rejected old name must not trigger a callback: ' + JSON.stringify(fetchCalls),
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previous === undefined) delete process.env.CAT_CAFE_MEMBER_TOOL_SURFACE;
+      else process.env.CAT_CAFE_MEMBER_TOOL_SURFACE = previous;
       await app.close();
     }
   });

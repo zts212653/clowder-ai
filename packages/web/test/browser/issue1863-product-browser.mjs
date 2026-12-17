@@ -35,7 +35,6 @@ const API = process.env.PRODUCT_API_URL ?? 'http://127.0.0.1:4219';
 const evidence = path.join(os.tmpdir(), 'cat-cafe-evidence', 'issue1863-product', 'final');
 await fs.mkdir(evidence, { recursive: true });
 const LANG_KEY = 'cat-cafe:shell-language';
-const SHELL_KEY = 'cat-cafe:shell-presentation';
 
 const LINK = 'https://github.com/meow-club/cat-cafe-map';
 const LINK_TEXT = `${LINK}这是链接`;
@@ -69,7 +68,7 @@ const report = {
     'No route interception and no fake persistence; all API calls are real.',
     'No model call is intentionally triggered: sends are refused unless the routing preview has no named recipient, and POST bodies are checked for target arrays.',
     'New conversation entry: / -> NewConversationPage (data-testid=new-conversation-page). Existing: /thread/<threadId> -> ThreadChatSurface (data-thread-chat-footer).',
-    'The v2 shell is the default; this script pins cat-cafe:shell-presentation=v2 and cat-cafe:shell-language=zh via localStorage before navigation.',
+    'The app has only the v2 shell; this script pins cat-cafe:shell-language=zh via localStorage before navigation.',
     'The dev server must serve this feature checkout. Its embedded startup revision can precede HMR changes; report.head identifies the source checkout.',
     'With no configured accounts/recipients, message admission is real and durable, followed by an expected separate no_available_target system message; model-response behavior is outside this test.',
     'Image coverage is paste plus caption, submit, and reload. Baseline ChatInput.doSend does not admit an image-only draft; that unchanged limitation is not counted as passed.',
@@ -117,15 +116,14 @@ async function run(name, fn) {
 const browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
 await context.addInitScript(
-  ({ langKey, shellKey }) => {
+  ({ langKey }) => {
     try {
       localStorage.setItem(langKey, 'zh');
-      localStorage.setItem(shellKey, 'v2');
     } catch {
       // The page is still usable if storage is unavailable; the assertions will report it.
     }
   },
-  { langKey: LANG_KEY, shellKey: SHELL_KEY },
+  { langKey: LANG_KEY },
 );
 const page = await context.newPage();
 report.linkFrames = [];

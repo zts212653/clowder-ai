@@ -97,7 +97,7 @@ export async function readAheadApi(apiEntry, { io = fs, budgetMs = 15000 } = {})
         }
       }
     };
-    await Promise.all([worker(), worker()]);
+    await Promise.all(Array.from({ length: 4 }, worker));
     return { ...result, status: result.errors ? 'partial' : 'ready' };
   };
   try {

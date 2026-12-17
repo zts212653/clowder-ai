@@ -16,11 +16,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolvePromptTemplateVariables } from '@cat-cafe/shared';
 import YAML from 'yaml';
-import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
+import { findMonorepoRoot, resolveRuntimeAssetRoot } from '../../../../utils/monorepo-root.js';
 
 // ── Path resolution ──────────────────────────────────────────
 
-export const TEMPLATES_DIR = join(findMonorepoRoot(), 'assets', 'prompt-templates');
+export const TEMPLATES_DIR = join(resolveRuntimeAssetRoot(), 'assets', 'prompt-templates');
 export const TEMPLATE_OVERLAYS_DIR = join(findMonorepoRoot(), '.cat-cafe', 'prompt-overlays');
 
 function templatePath(filename: string): string {
@@ -234,16 +234,10 @@ const TEMPLATE_FILES: Record<string, { base: string; local: string }> = {
   D15: { base: 'd15-voice-off.md', local: '' },
   D15_on: { base: 'd15-voice-on.md', local: '' },
   D15_off: { base: 'd15-voice-off.md', local: '' },
-  // ── Tier C: external delegates / pack passthroughs (F237 template unification) ──
-  S3: { base: 's3-pack-masks.md', local: '' },
+  // ── Tier C: external delegates (F237 template unification) ──
   S5: { base: 's5-teammate-roster.md', local: '' },
-  S7: { base: 's7-pack-workflows.md', local: '' },
   S9: { base: 's9-governance-digest.md', local: '' },
-  S10: { base: 's10-pack-guardrails.md', local: '' },
-  S11: { base: 's11-pack-defaults.md', local: '' },
-  S12: { base: 's12-world-driver.md', local: '' },
   D17: { base: 'd17-guide-candidate.md', local: '' },
-  D18: { base: 'd18-world-context.md', local: '' },
   D19: { base: 'd19-constitutional-knowledge.md', local: '' },
 };
 

@@ -41,7 +41,7 @@ export type OrdinaryTaskMutation = {
     }
   | { readonly kind: 'adopt_legacy_tenant'; readonly userId: string }
   | {
-      readonly kind: 'handoff';
+      readonly kind: 'handoff' | 'recover_execution';
       readonly ownerCatId: CatId;
       readonly messageRef: string;
     }
@@ -145,7 +145,10 @@ function decideOrdinaryTaskMutation(
       ? { kind: 'replayed', task }
       : refused(task, 'assignment_changed');
   }
-  if (command.kind === 'handoff' && task.lastAppliedHandoffMessageRef === command.messageRef) {
+  if (
+    (command.kind === 'handoff' || command.kind === 'recover_execution') &&
+    task.lastAppliedHandoffMessageRef === command.messageRef
+  ) {
     const revision = e.ownerRevision + Number(e.ownerCatId !== command.ownerCatId);
     return task.ownerCatId === command.ownerCatId && (task.ownerRevision ?? 0) === revision
       ? { kind: 'replayed', task }
@@ -161,7 +164,12 @@ function decideOrdinaryTaskMutation(
         : refused(task, 'actor_mismatch');
   if (command.kind === 'release_execution')
     return sameTaskExecution(task.executionRef, command.execution)
-      ? updated({ ...task, executionRef: null, updatedAt: now })
+      ? updated({
+          ...task,
+          executionRef: null,
+          lastReleasedExecutionSourceId: command.execution.sourceMessageId ?? undefined,
+          updatedAt: now,
+        })
       : refused(task, 'execution_changed');
   if (task.status === 'done') return replayClosedUpdate(task, command);
   return applyOpenMutation(task, command, now);
@@ -199,6 +207,10 @@ function applyOpenMutation(
         : refused(task, 'execution_changed');
     case 'bind_execution':
       return bindExecution(task, command, now);
+    case 'recover_execution':
+      return command.expected.executionRef
+        ? applyHandoff({ ...task, executionRef: null }, command, now)
+        : refused(task, 'execution_changed');
     case 'handoff':
       return applyHandoff(task, command, now);
   }
@@ -260,7 +272,7 @@ function bindExecution(
 
 function applyHandoff(
   task: TaskItem,
-  command: Extract<OrdinaryTaskMutation, { kind: 'handoff' }>,
+  command: Extract<OrdinaryTaskMutation, { kind: 'handoff' | 'recover_execution' }>,
   now: number,
 ): OrdinaryTaskMutationResult {
   if (task.executionRef) return refused(task, 'execution_changed');

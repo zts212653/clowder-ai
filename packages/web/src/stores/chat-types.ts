@@ -70,6 +70,8 @@ export interface TokenUsage {
 export interface ChatMessageMetadata {
   /** Persisted CLI diagnosis; history and live events also project it into extra. */
   cliDiagnostics?: CliDiagnostics;
+  /** Persisted diagnostic indicating the caller cancelled its local wait. */
+  cancellationDiagnostics?: { localWaitCancelled: boolean };
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
   provider: string;
   model: string;
@@ -727,7 +729,7 @@ export interface QueueEntry {
   /** #1354 structured routing feedback retained on the inline Queue payload. */
   routingWarnings?: readonly CatRoutingError[];
   intent: string;
-  status: 'queued';
+  status: 'queued' | 'processing';
   /** Pending-target delivery preference. History dispatchRefs own actual delivery. */
   authorIntentByTarget?: Record<string, QueueAuthorIntentReceipt>;
   createdAt: number;
@@ -755,6 +757,13 @@ export interface QueueEntry {
   };
   /** Server-owned executable recovery projection; absent only on legacy cached snapshots. */
   recoveryActions?: QueueRecoveryAction[];
+  taskHandoff?: boolean;
+  taskHandoffWait?: {
+    phase: 'waiting' | 'blocked';
+    reason: 'execution_active' | 'exit_unconfirmed';
+    ownerCatId: string;
+    deadlineAt: number;
+  };
   /** Server-authored explicit lifecycle actions; never inferred from client liveness. */
   lifecycleActions?: {
     append?: LifecycleAppendAction;
@@ -813,12 +822,11 @@ export type WorkspaceFileNavigationOrigin =
   | {
       kind: 'workspace-card';
       threadId: string;
-      destination: 'status' | 'eval';
+      destination: 'status';
       anchorId: string;
       viewportOffsetPx: number;
     }
   | { kind: 'workspace-document'; worktreeId: string; path: string; line: number }
-  | { kind: 'evolution-media'; programId: string; readingState: string; expanded: boolean }
   | { kind: 'workspace-home-search'; query: string; viewportOffsetPx?: number }
   | { kind: 'workspace-tools-search'; threadId: string; query: string; viewportOffsetPx: number }
   | { kind: 'workspace-home-artifact'; threadId: string; artifactId: string; viewportOffsetPx: number }
@@ -858,8 +866,6 @@ export interface WorkspaceOpenRequest {
         navigationOrigin?: WorkspaceFileNavigationOrigin;
       }
     | { kind: 'mode'; mode: Exclude<WorkspaceMode, 'dev' | 'team'> }
-    | { kind: 'evolution-program'; programId: string }
-    | { kind: 'evolution-home' }
     | { kind: 'artifact'; artifact: ThreadArtifactDTO; navigationOrigin?: WorkspaceFileNavigationOrigin }
     | {
         kind: 'file';
@@ -978,29 +984,6 @@ export type PresentationLockView = Pick<
   PresentationLockSnapshot,
   'surfaceId' | 'worktreeId' | 'filePath' | 'line' | 'tabs' | 'scrollTop'
 >;
-
-/** F226: Presentation Surface — file/md tear-off floating window for demo mode */
-export interface PresentationSurfaceContent {
-  worktreeId: string | null;
-  filePath: string;
-  tabs: string[];
-  fileKind: 'file' | 'image' | 'markdown';
-  renderMode: 'rendered' | 'raw';
-  line: number | null;
-  scrollTop: number | null;
-  title: string;
-}
-
-export interface PresentationSurfaceState {
-  content: PresentationSurfaceContent;
-  pos: { x: number; y: number };
-  size: { width: number; height: number };
-  minimized: boolean;
-  /** F226 尺寸快捷: 一键适配 PPT 的放大态 */
-  maximized: boolean;
-  /** geometry before maximize — toggle restores the user's manual size/pos so they needn't re-drag */
-  preMaximizeGeometry: { pos: { x: number; y: number }; size: { width: number; height: number } } | null;
-}
 
 /** F097: CLI Output unified event stream */
 export type CliEventKind = 'tool_use' | 'tool_result' | 'text' | 'error';

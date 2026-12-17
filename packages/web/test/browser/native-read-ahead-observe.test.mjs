@@ -2,8 +2,72 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { waitForNativeReady } from './native-team-startup-ready.mjs';
+
+const archiveHeaderBytes = 128;
+// Bound the contents read for one launch. Older retained archives are skipped by mtime.
+const launchLogByteBudget = 5 * 32 * 1024 * 1024 + 4 * archiveHeaderBytes;
+
+async function matchesSegmentId(handle, { name, id }, size, reserve) {
+  if (!id) return true;
+  const headerBytes = Math.min(archiveHeaderBytes, size);
+  reserve(headerBytes, name);
+  const buffer = Buffer.alloc(headerBytes);
+  const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+  const header = /^\[[^\]\r\n]{24}\] \[desktop\] Managed desktop\.log segment ([0-9a-f-]{36})\n/.exec(
+    buffer.toString('utf8', 0, bytesRead),
+  );
+  return header?.[1] === id;
+}
+
+async function readLaunchEvents(logRoot, startedAt) {
+  const entries = (await fs.readdir(logRoot, { withFileTypes: true })).filter((entry) => entry.isFile());
+  const archives = entries
+    .flatMap(({ name }) => {
+      const match = /^desktop\.log\.([1-9]\d{0,14})\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.log$/.exec(name);
+      return match ? [{ name, sequence: Number(match[1]), id: match[2] }] : [];
+    })
+    .sort((a, b) => a.sequence - b.sequence);
+  const logs = entries.some((entry) => entry.name === 'desktop.log')
+    ? [...archives, { name: 'desktop.log' }]
+    : archives;
+  const prefix = '[api-startup-read-ahead] ';
+  const events = [];
+  let remaining = launchLogByteBudget;
+  const reserve = (bytes, name) => {
+    assert.ok(
+      bytes <= remaining,
+      `Startup log read budget exceeded before ${name} (${launchLogByteBudget} bytes total)`,
+    );
+    remaining -= bytes;
+  };
+  for (const log of logs) {
+    const { name } = log;
+    const handle = await fs.open(path.join(logRoot, name), 'r');
+    try {
+      const { mtimeMs, size } = await handle.stat();
+      if (mtimeMs < startedAt || size === 0) continue;
+      if (!(await matchesSegmentId(handle, log, size, reserve))) continue;
+      // Preserve the exactly-once check by rejecting over-budget logs instead of silently clipping them.
+      reserve(size, name);
+      const lines = createInterface({
+        input: handle.createReadStream({ encoding: 'utf8', start: 0, end: size - 1, autoClose: false }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of lines) {
+        const time = /^\[([^\]]+)\]/.exec(line)?.[1];
+        if (Date.parse(time) >= startedAt && line.includes(prefix)) {
+          events.push(JSON.parse(line.slice(line.indexOf(prefix) + prefix.length)));
+        }
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+  return events;
+}
 
 // Explicit installed-artifact lane, never a default fixture or model simulation.
 // Observes the exact launch's durable output; does not start an app or warm files
@@ -28,15 +92,7 @@ test(
         .digest('hex'),
       manifest.entrySha256,
     );
-    const log = await fs.readFile(path.join(launch.instance, 'data/logs/desktop.log'), 'utf8');
-    const prefix = '[api-startup-read-ahead] ';
-    const events = log
-      .split('\n')
-      .filter((line) => {
-        const time = /^\[([^\]]+)\]/.exec(line)?.[1];
-        return Date.parse(time) >= Date.parse(launch.started) && line.includes(prefix);
-      })
-      .map((line) => JSON.parse(line.slice(line.indexOf(prefix) + prefix.length)));
+    const events = await readLaunchEvents(path.join(launch.instance, 'data/logs'), Date.parse(launch.started));
     assert.equal(events.length, 1, 'Exactly one API read-ahead result belongs to this launch');
     const [actual] = events;
     assert.equal(actual.status, 'ready', 'A healthy API fallback cannot pass performance-fix acceptance');

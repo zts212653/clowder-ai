@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import { readCapabilitiesConfig, resolveServersForCat } from '../dist/config/capabilities/capability-orchestrator.js';
 import { bindInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
 import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { resolveProviderMcpConfigResolution } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { fixture } from './helpers/alpha-plugin-runtime-fixture.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
+import { resolveProviderMcpConfigResolution } from './helpers/native-mcp-resolution.js';
 
 test('ordinary Alpha member invocation discovers its local active plugin without publishing shared capabilities', async (t) => {
   const f = await fixture(t, 'alpha');

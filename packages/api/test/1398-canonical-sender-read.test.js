@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { projectInvocationSource } from '../dist/domains/cats/services/agents/routing/navigation-sources.js';
 import { formatMessage, getMessageSpeakerName } from '../dist/domains/cats/services/context/ContextAssembler.js';
-import { projectMessageSearchSpeaker } from '../dist/domains/memory/message-search-projection.js';
 
 const external = {
   id: 'external-event',
@@ -31,7 +30,6 @@ test('plugin without connector metadata retains plugin identity in navigation an
   const message = { ...external, source: undefined, from: { kind: 'plugin', instanceId: 'plugin-example' } };
   assert.equal(projectInvocationSource(message).fromSpeakerDisplay, '插件');
   assert.equal(getMessageSpeakerName(message), '插件');
-  assert.deepEqual(projectMessageSearchSpeaker(message), { speaker: 'connector', speakerLabel: '插件' });
 });
 
 test('canonical actor overrides legacy catId and unrelated source metadata', () => {

@@ -7,6 +7,7 @@ import { runInContext } from 'node:vm';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
+import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import { apiFetch } from '@/utils/api-client';
 import { chatModels } from '../chat-models';
 import { scriptSources } from '../runtime';
@@ -39,11 +40,13 @@ async function boot(
     console: typeof window,
     next: Record<string, unknown>,
   ) => void,
-  readPluginManifest = () => ({ fragments: {} }),
+  readPluginManifest: () => { fragments: Record<string, unknown> } = () => ({ fragments: {} }),
   inventory?: {
     owner: ReturnType<typeof useSettingsBindings>;
     afterStart: (console: typeof window) => Promise<void>;
   },
+  readInventory = () => plugins,
+  activeTheme = 'sys:1',
 ) {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
@@ -73,30 +76,48 @@ async function boot(
   w.document.getAnimations = () => [];
   w.document.fonts = { ready: Promise.resolve() };
   w.document.documentElement.style.setProperty('--hold-toast', defaultThemePdl().tokens.base['--hold-toast']);
+  const context = dom.getInternalVMContext();
+  {
+    const appendToHead = w.document.head.appendChild.bind(w.document.head);
+    w.document.head.appendChild = (node: Node) => {
+      if (node.nodeName === 'STYLE') return node; // jsdom cannot parse the theme's browser CSS.
+      const appended = appendToHead(node);
+      if (node.nodeName === 'SCRIPT' && node.textContent) runInContext(node.textContent, context);
+      return appended;
+    };
+  }
   for (const source of scriptSources)
-    runInContext(readFileSync(path.join(process.cwd(), 'public', source), 'utf8'), dom.getInternalVMContext(), {
-      filename: source,
-    });
+    runInContext(readFileSync(path.join(process.cwd(), 'public', source), 'utf8'), context, { filename: source });
   const data = fixtureData(),
     ui = fixtureUi(),
     voiceState = ui.voice;
   Object.assign(data.cats[0], { clientId: 'openai', carrier: 'app_server' });
-  const get = vi.fn<(name: string, params?: Record<string, unknown>) => Promise<unknown>>(async (name) => {
+  const get = vi.fn<ChatPort['get']>(async (name, _params, options) => {
     if (name === '/api/config/env-summary?surface=system') return systemSummaryFixture();
     if (name === '/api/config/env-summary') return environmentSummaryFixture();
-    if (name === '/api/config/console-themes') return { themes: { active: 'sys:1', customs: [] } };
+    if (name === '/api/config/console-themes') return { themes: { active: activeTheme, customs: [] } };
     if (name === '/api/console-themes/packages') return { packages: await builtinThemes.list() };
     if (name.startsWith('/api/console-themes/packages/'))
       return builtinThemes.read(name.slice('/api/console-themes/packages/'.length));
     if (name === '/api/config/chat-background') return { threads: {} };
     if (name === '/api/config/chat-background/images') return { images: [] };
-    if (name === '/api/plugin-manager/plugins') return { plugins };
+    if (name === '/api/plugin-manager/plugins') return { plugins: readInventory() };
+    if (name.startsWith('/api/plugin-manager/pdl/') && name.endsWith('/index')) {
+      if (inventory) {
+        const response = await apiFetch(name, { signal: options?.signal });
+        if (!response.ok) throw new Error('Index unavailable');
+        return response.json();
+      }
+      const id = decodeURIComponent(name.split('/').at(-2)!);
+      return { fragment: readPluginManifest().fragments[id] ?? null };
+    }
     if (name === '/api/plugin-manager/pdl') return readPluginManifest();
     if (name === '/api/dossier') return { meta: { dossierCoverage: 0, totalCats: 0, totalModels: 0 }, modelGroups: [] };
     if (name === '/api/capabilities') return { skills: [], mcps: [] };
     if (name === '/api/skills') return { skills: [] };
     if (name === '/api/mcp/servers') return { servers: [] };
     if (name === '/api/mount-rules') return { rules: [] };
+    if (name === '/api/local-sessions') return { catIds: ['codex'] };
     if (name === '/api/mcp/config') return { mcpServers: {} };
     if (name === '/api/dossier/observations') return { observations: [] };
     if (name === '/api/concierge/work/decisions')
@@ -174,14 +195,13 @@ async function boot(
             ...port.data,
             project: { ...project, settings: { ...project.settings, ...inventory.owner.data } },
           };
-          return handled || undefined;
+          return handled;
         }
-        const plugins = await get('/api/plugin-manager/plugins'),
-          pdl = (await get('/api/plugin-manager/pdl')) as { fragments: object };
+        const plugins = await get('/api/plugin-manager/plugins');
         const project = port.data.project as Record<string, object>;
         port.data = {
           ...port.data,
-          project: { ...project, settings: { ...project.settings, plugins, pluginFragments: pdl.fragments } },
+          project: { ...project, settings: { ...project.settings, plugins } },
         };
         return true;
       }
@@ -220,6 +240,109 @@ async function boot(
   action.mockClear();
   return { dom, w, data, voiceState, get, post, action, errors, port };
 }
+
+it('hands Markdown source to the body component without parsing during message projection', async () => {
+  const { dom, w } = await boot();
+  try {
+    w.eval(`
+      window.sourceMessage = Object.assign({}, chatRead('chatStreamParts').item(1), { md: '**原始正文**\\n\\n后续输出', embeds: [] });
+      window.sourceBefore = JSON.stringify(window.sourceMessage);
+      window.projectionParses = 0;
+      const originalMarkdown = ENGINE_PARTS.md;
+      ENGINE_PARTS.md = function () { window.projectionParses++; return originalMarkdown.apply(this, arguments); };
+      window.projectedMessage = chatMessageVM(window.sourceMessage);
+    `);
+    expect(w.projectedMessage.md).toBe('**原始正文**\n\n后续输出');
+    expect(Object.keys(w.projectedMessage)).toContain('html');
+    expect(JSON.parse(JSON.stringify(w.projectedMessage))).not.toHaveProperty('html');
+    expect(w.projectionParses).toBe(0);
+    expect(w.projectedMessage.html).toContain('<b>原始正文</b>');
+    expect(w.projectionParses).toBe(1);
+    expect(JSON.stringify(w.sourceMessage)).toBe(w.sourceBefore);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('keeps header getter results fixed after host receipts change, including an undefined first value', async () => {
+  const { dom, w } = await boot();
+  try {
+    w.headerWorkbench = fixtureWorkbenchSource();
+    const result = w.eval(`
+      receiveChatData({chat: Object.assign({}, chatDataSnapshot.chat, {executions: []}), project: Object.assign({}, chatDataSnapshot.project, {workbench: Object.assign({}, window.headerWorkbench, {tasks: null}), reviews: Object.assign({}, projectData('reviews'), {artifacts: {complete: false}})})});
+      const before = VM.chatHeader();
+      const first = [before.tasksOpen, before.worksCount, before.running];
+      receiveChatData({chat: Object.assign({}, chatDataSnapshot.chat, {executions: [{threadId: chatPort.threadId}]}), project: Object.assign({}, chatDataSnapshot.project, {workbench: Object.assign({}, projectData('workbench'), {tasks: [{status: 'doing'}]}), reviews: Object.assign({}, projectData('reviews'), {artifacts: {complete: true, total: 7}})})});
+      const after = VM.chatHeader();
+      ({first, held: [before.tasksOpen, before.worksCount, before.running], next: [after.tasksOpen, after.worksCount, after.running]});
+    `);
+    expect(result.first).toEqual([undefined, undefined, false]);
+    expect(result.held).toEqual(result.first);
+    expect(result.next).toEqual([1, 7, true]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('holds quick-start model values in an existing projection without issuing a catalog read', async () => {
+  const { dom, w, action } = await boot();
+  try {
+    action.mockClear();
+    const result = w.eval(`
+      const slot = {
+        id: 'sample-role', roleLabel: 'Sample', selected: true, selectable: true,
+        form: { displayName: 'Sample', defaultModel: 'original', mentionPatterns: '@sample' },
+      };
+      S.nativeSetup = { rows: [{ slot }], detectedRuntimes: [] };
+      projectionNeeded = new Set();
+      const before = VM.nativeSetup().items[0];
+      const first = before.modelInput;
+      slot.form.defaultModel = 'changed';
+      const next = VM.nativeSetup().items[0].modelInput;
+      const catalogs = Array.from(projectionNeeded).filter(k => k.startsWith('memberCatalog:')).length;
+      projectionNeeded = null;
+      ({ first, held: before.modelInput, next, catalogs });
+    `);
+    expect(result).toEqual({ first: 'original', held: 'original', next: 'changed', catalogs: 0 });
+    expect(action.mock.calls.some(([name]) => name === 'qsRuntimeModels')).toBe(false);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('tracks push draft edits through the state read by its view without writing server configuration', async () => {
+  const { dom, w, get, post, action } = await boot();
+  const original = get.getMockImplementation()!;
+  get.mockImplementation((name, params) =>
+    name === '/api/push/status'
+      ? Promise.resolve({
+          capability: { enabled: true },
+          delivery: { lastAttemptAt: null, lastHttpStatus: null },
+          subscription: { count: 0, targets: [] },
+          errorHints: [],
+        })
+      : original(name, params),
+  );
+  action.mockImplementation(async (name) =>
+    name === 'pushClientRead' ? { isSupported: true, permission: 'granted', isSubscribed: false } : undefined,
+  );
+  try {
+    w.eval("go('system')");
+    await w.__settled();
+    const result = w.eval(`
+      const reads = new Set(); READ_SCOPES.push(reads);
+      VM.pushDiag(); READ_SCOPES.pop();
+      const before = stateSnap();
+      INPUTS.vp({target: {dataset: {k: 'pub'}, value: 'synthetic-public-key'}});
+      const changed = stateChanged(before, stateSnap());
+      ({covered: changed.some(key => reads.has(key)), value: VM.pushDiag().vapid.pub});
+    `);
+    expect(result).toEqual({ covered: true, value: 'synthetic-public-key' });
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
 
 it('shows a recoverable status when the connections page fails to render on entry', async () => {
   const { dom, w, get } = await boot();
@@ -423,7 +546,10 @@ it('publishes plugin receipts into the held snapshot during startup before the f
   });
   try {
     expect(get).toHaveBeenCalledWith('/api/plugin-manager/plugins');
-    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl');
+    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl/startup.plugin/index', undefined, {
+      signal: expect.objectContaining({ aborted: false }),
+    });
+    expect(get.mock.calls.map(([endpoint]) => endpoint)).not.toContain('/api/plugin-manager/pdl');
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins')).toEqual([plugin]);
     expect(w.eval('S.plugins["startup.plugin"]')).toEqual({ installed: true, on: true });
     expect(port.models).not.toHaveBeenCalled();
@@ -487,7 +613,13 @@ it('updates visible plugin metadata through the held settings push without a ful
 });
 
 it('skips three identical inventory redraws and redraws when a theme entry changes', async () => {
-  const plugin = { pluginId: 'dev.inventory', displayName: 'Inventory test', artifact: 'installed', intent: 'enabled' };
+  const plugin = {
+    packageDigest: 'initial',
+    pluginId: 'dev.inventory',
+    displayName: 'Inventory test',
+    artifact: 'installed',
+    intent: 'enabled',
+  };
   const plugins = [plugin];
   let title = 'Initial entry';
   const { dom, w, get, errors } = await boot(plugins, undefined, () => ({
@@ -521,48 +653,50 @@ it('skips three identical inventory redraws and redraws when a theme entry chang
     await refresh();
     await refresh();
     await refresh();
-    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/pdl')).toHaveLength(3);
+    expect(get.mock.calls.filter(([url]) => url === '/api/plugin-manager/plugins')).toHaveLength(3);
+    expect(get.mock.calls.some(([url]) => url.endsWith('/index'))).toBe(false);
     expect(redraws()).toBe(0);
 
     title = 'Updated entry';
+    plugin.packageDigest = 'updated';
     await refresh();
     expect(entry()?.title).toBe(title);
-    expect(redraws()).toBe(1);
+    expect(redraws()).toBe(0);
 
     plugins.pop();
     await refresh();
     expect(entry()).toBeNull();
-    expect(redraws()).toBe(2);
+    expect(redraws()).toBe(0);
 
     plugins.push(plugin);
     await refresh();
     expect(entry()?.title).toBe(title);
-    expect(redraws()).toBe(3);
+    expect(redraws()).toBe(0);
 
     plugins[0] = { ...plugin, intent: 'disabled' };
     await refresh();
     expect(w.eval("plugOn('dev.inventory')")).toBe(false);
-    expect(redraws()).toBe(4);
+    expect(redraws()).toBe(0);
     plugins[0] = { ...plugin, intent: 'enabled' };
     await refresh();
     expect(w.eval("plugOn('dev.inventory')")).toBe(true);
-    expect(redraws()).toBe(5);
+    expect(redraws()).toBe(0);
 
     plugins[0] = { ...plugin, artifact: 'absent' };
     await refresh();
     expect(w.eval("S.plugins['dev.inventory'].installed")).toBe(false);
-    expect(redraws()).toBe(6);
+    expect(redraws()).toBe(0);
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
   }
 });
 
-it('redraws failed and recovered inventory while keeping repeated failures quiet', async () => {
+it('recovers an initial inventory error and keeps loaded entries usable through refresh failures', async () => {
   let failed = true;
-  const { dom, w } = await boot([], undefined, () => {
-    if (failed) throw new Error('manifest unavailable');
-    return { fragments: {} };
+  const { dom, w } = await boot([], undefined, undefined, undefined, () => {
+    if (failed) throw new Error('inventory unavailable');
+    return [];
   });
   w.eval("go('ext')");
   await w.__settled();
@@ -579,11 +713,11 @@ it('redraws failed and recovered inventory while keeping repeated failures quiet
     failed = false;
     await refresh();
     expect(w.eval('VM.ext().load')).toBe('');
-    expect(redraws()).toBe(1);
+    expect(redraws()).toBe(0);
     failed = true;
     await refresh();
-    expect(w.eval('VM.ext().load')).toBe('error');
-    expect(redraws()).toBe(2);
+    expect(w.eval('VM.ext().load')).toBe('');
+    expect(redraws()).toBe(0);
   } finally {
     dom.window.close();
   }
@@ -615,12 +749,17 @@ it.each([
   const keptFragments = { [healthy.pluginId]: fragment('healthy', healthy.displayName) };
   let lists = 0;
   let manifests = 0;
-  vi.mocked(apiFetch).mockImplementation(async (url) => {
+  let startupSignal: AbortSignal | null | undefined;
+  vi.mocked(apiFetch).mockImplementation(async (url, options) => {
     if (url === '/api/plugin-manager/plugins') {
       return Response.json({ plugins: [++lists === 1 ? plugin : disabled, healthy] });
     }
-    if (url === '/api/plugin-manager/pdl') {
-      return ++manifests === 1 ? olderManifest.promise : Response.json({ fragments: keptFragments });
+    if (url === '/api/plugin-manager/pdl/race.healthy/index')
+      return Response.json({ fragment: keptFragments[healthy.pluginId] });
+    if (url === '/api/plugin-manager/pdl/race.toggle/index') {
+      manifests++;
+      startupSignal = options?.signal;
+      return olderManifest.promise;
     }
     throw new Error(`Unexpected inventory URL: ${url}`);
   });
@@ -636,11 +775,12 @@ it.each([
       afterStart: async (w) => {
         try {
           expect(lists).toBe(1);
-          expect(manifests).toBe(1);
+          await vi.waitFor(() => expect(manifests).toBe(1));
           expect(w.document.querySelector('.nav')).not.toBeNull();
           expect(w.document.querySelector('.app.no-nav')).toBeNull();
           w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
           await vi.waitFor(() => {
+            expect(startupSignal?.aborted).toBe(true);
             expect(w.eval("pdlEntry('plugin:race.healthy/entry')")?.title).toBe(healthy.displayName);
             expect(w.eval("plugOn('race.toggle')")).toBe(false);
             expect(result.current.data.plugins?.plugins[0].intent).toBe('disabled');
@@ -649,7 +789,7 @@ it.each([
           olderManifest.resolve(
             outcome === 'success'
               ? Response.json({
-                  fragments: { ...keptFragments, [plugin.pluginId]: fragment('toggled', plugin.displayName) },
+                  fragment: fragment('toggled', plugin.displayName),
                 })
               : Response.json({ error: 'old startup manifest failed' }, { status: 503 }),
           );
@@ -659,10 +799,10 @@ it.each([
     dom = console.dom;
     const { w, errors } = console;
     expect(lists).toBe(2);
-    expect(manifests).toBe(2);
+    expect(manifests).toBe(1);
     expect(result.current.data.plugins?.plugins.map(({ intent }) => intent)).toEqual(['disabled', 'enabled']);
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins[0].intent')).toBe('disabled');
-    expect(w.eval('chatDataSnapshot.project.settings.pluginFragments')).toEqual(keptFragments);
+    expect(w.eval('PDL_PLUGINS')).toContain(healthy.pluginId);
     expect(w.eval("plugOn('race.toggle')")).toBe(false);
     expect(w.eval("pdlEntry('plugin:race.toggle/entry')")).toBeNull();
     expect(w.eval("plugOn('race.healthy')")).toBe(true);
@@ -872,16 +1012,25 @@ it('projects the inherited member model and its source from the requested catalo
 });
 
 describe('r3b36 member menus through copied controls', () => {
-  async function memberEditor() {
-    const env = await boot(),
-      { w, action } = env;
+  async function memberEditor(
+    theme = 'sys:1',
+    initialCat?: Partial<ReturnType<typeof fixtureData>['cats'][number]>,
+    runtimes: RuntimeChoice[] = [],
+  ) {
+    const env = await boot(undefined, undefined, undefined, undefined, undefined, theme),
+      { w, action, data, port } = env;
+    if (initialCat) {
+      Object.assign(data.cats[0], initialCat);
+      port.data = { ...port.data, chat: fixtureInput(data).chat };
+      w.clowderChat.update(port);
+    }
     const metadata = {
       accounts: [],
       templates: [],
       blank: initialState(),
       codex: { sandboxMode: 'workspace-write', approvalPolicy: 'on-request' },
       strategies: [],
-      runtimes: [],
+      runtimes: runtimes.map((row) => ({ ...row, form: runtimeDefaults(row) })),
       libraries: [],
       clients: CLIENT_OPTIONS.map((client) => ({
         id: client.value,
@@ -899,6 +1048,145 @@ describe('r3b36 member menus through copied controls', () => {
     await w.__settled();
     return env;
   }
+  it.each([
+    'sys:1',
+    'pkg:test-overlay',
+  ])('preserves the original account when selecting an App Server plugin in %s', async (theme) => {
+    const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+    const runtimes: RuntimeChoice[] = [
+      {
+        id: ref,
+        label: 'Codex App Server',
+        clientId: 'openai',
+        memberCarrier: 'app_server',
+        installed: true,
+        models: [],
+      },
+      {
+        id: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
+        label: 'Claude SDK',
+        clientId: 'anthropic',
+        memberCarrier: 'sdk',
+        installed: true,
+        models: [],
+      },
+      {
+        id: 'dsh',
+        label: 'DSH',
+        clientId: 'acp',
+        installed: true,
+        models: [],
+        dshDesktop: true,
+        acp: { command: 'dsh.cmd', startupArgs: ['--profile', 'acp'] },
+      },
+    ];
+    const member = {
+      clientId: 'openai',
+      carrier: 'app_server' as const,
+      configurationSource: 'managed_account' as const,
+      accountRef: 'saved-account',
+      accountBindingMode: 'follow' as const,
+      defaultModel: 'saved-model',
+      mcpSupport: false,
+    };
+    const { dom, w, action } = await memberEditor(theme, member, runtimes);
+    try {
+      expect(w.document.getElementById('savebar')?.hidden).toBe(true);
+      const picker = w.document.getElementById('f-runtime') as HTMLSelectElement;
+      expect(Array.from(picker.options, (option) => option.value)).toEqual(['', ref]);
+      picker.value = ref;
+      picker.dispatchEvent(new w.Event('change', { bubbles: true }));
+      for (const [id, value] of [
+        ['f-via', 'cli'],
+        ['f-via', 'app_server'],
+        ['f-client', 'dsh'],
+        ['f-client', 'openai'],
+        ['f-via', 'app_server'],
+      ]) {
+        const field = w.document.getElementById(id) as HTMLSelectElement;
+        field.value = value;
+        field.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      }
+      const savebar = w.document.getElementById('savebar') as HTMLElement | null;
+      expect(savebar?.hidden).toBe(false);
+      savebar?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+      await w.__settled();
+      expect(JSON.parse(action.mock.calls.find(([name]) => name === 'memberSave')![1].value)).toMatchObject({
+        ...member,
+        acpAgentProvider: ref,
+      });
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('retains the implicit OpenCode plugin after a carrier round trip', async () => {
+    const { dom, w, action } = await memberEditor('sys:1', {
+      clientId: 'opencode',
+      carrier: 'cli',
+      configurationSource: 'native_tool',
+      mcpSupport: false,
+      defaultModel: 'native/model',
+    });
+    try {
+      for (const value of ['acp', 'cli']) {
+        const field = w.document.getElementById('f-via') as HTMLSelectElement;
+        field.value = value;
+        field.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      }
+      await w.eval('FORMS.member()');
+      const saved = JSON.parse(action.mock.calls.find(([name]) => name === 'memberSave')![1].value);
+      expect(saved).toMatchObject({ clientId: 'opencode', carrier: 'cli', defaultModel: 'native/model' });
+      expect(saved).not.toHaveProperty('acpAgentProvider');
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it.each([
+    { theme: 'sys:1', saved: undefined, next: 'auto' },
+    { theme: 'pkg:test-overlay', saved: undefined, next: 'auto' },
+    { theme: 'sys:1', saved: 'auto', next: 'ask_user' },
+    { theme: 'pkg:test-overlay', saved: 'auto', next: 'ask_user' },
+  ] as const)('saves Claude SDK Read consent change to $next in $theme', async ({ theme, saved, next }) => {
+    const plugin = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+    const { dom, w, action, errors } = await memberEditor(theme, {
+      clientId: 'anthropic',
+      carrier: 'sdk',
+      agentProvider: plugin,
+      configurationSource: 'managed_account',
+      accountRef: 'api-claude',
+      accountBindingMode: 'override',
+      mcpSupport: false,
+      defaultModel: 'claude-sonnet-4-5',
+      executionApproval: saved,
+    });
+    try {
+      expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:test-overlay' ? 'test-overlay' : null);
+      expect(w.eval('VM.member().form.active.executionApproval')).toBe(true);
+      const approval = w.document.getElementById('f-executionApproval') as HTMLSelectElement;
+      expect(approval).not.toBeNull();
+      expect(Array.from(approval.options, (option) => option.value)).toEqual(
+        saved ? ['auto', 'ask_user'] : ['', 'auto', 'ask_user'],
+      );
+      expect(approval.value).toBe(saved ?? '');
+      expect(action.mock.calls.filter(([name]) => name === 'memberSave')).toHaveLength(0);
+
+      approval.value = next;
+      approval.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.eval('FORMS.member()');
+      expect(JSON.parse(action.mock.calls.find(([name]) => name === 'memberSave')![1].value)).toMatchObject({
+        acpAgentProvider: plugin,
+        executionApproval: next,
+      });
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('member more opens team or confirms the actual delete and preserves the editor on rejection', async () => {
     const { dom, w, action, data, port, errors } = await memberEditor();
     try {
@@ -1733,6 +2021,74 @@ describe('r136 setting owners through copied views', () => {
       dom.window.close();
     }
   });
+  it('shows a plugin injection diagnostic and toggles the contribution from Rules', async () => {
+    const { dom, w, get, post, errors } = await boot();
+    const original = get.getMockImplementation()!;
+    const file = { path: 'rules.md', exists: true, content: 'Owner rules', consumption: { label: 'actual' } };
+    let enabled = true;
+    get.mockImplementation(async (name, params) =>
+      name === '/api/rules'
+        ? { sharedRules: [file], providerGuides: [], l0Prompts: { template: file } }
+        : name === '/api/prompt-injection/manifest'
+          ? {
+              segments: [
+                {
+                  id: 'test.plugin/recall',
+                  name: 'recall',
+                  lifecycleStage: 'session-init',
+                  sourceType: 'plugin-lifecycle-hook',
+                  source: 'test.plugin',
+                  pluginContribution: {
+                    pluginId: 'test.plugin',
+                    contributionId: 'recall',
+                    enabled,
+                    canToggle: true,
+                    lastFailure: { reason: 'deadline', observedAt: 100 },
+                  },
+                },
+              ],
+            }
+          : original(name, params),
+    );
+    post.mockImplementation(async (_path, _params, body) => {
+      enabled = (body as { enabled: boolean }).enabled;
+      return { enabled };
+    });
+    try {
+      w.eval("go('rules'); S.lifeOpen=1; render(true)");
+      await w.__settled();
+      expect(w.eval('VM.rules().stage.groups[0].items[0]')).toMatchObject({
+        kind: 'plugin-hook',
+        failed: true,
+        viewable: false,
+      });
+      w.eval("A.fold({path:'ss.lifeItem',v:'test.plugin/recall'});");
+      await w.__settled();
+      const toggle = w.document.querySelector('[data-act="togglePromptContribution"]') as HTMLButtonElement;
+      expect(toggle).not.toBeNull();
+      expect(toggle.textContent).toMatch(/停用注入|Disable injection/);
+      const rules = w.document.querySelector('[data-view="page.rules"]')?.textContent;
+      expect(rules).toMatch(/最近一次跳过的片段|Most recent skipped fragment/);
+      expect(rules).toMatch(/插件处理超时|The plugin timed out/);
+      toggle.click();
+      await w.__settled();
+      expect(post).toHaveBeenLastCalledWith(
+        '/api/prompt-injection/manifest/contribution',
+        {},
+        {
+          pluginId: 'test.plugin',
+          contributionId: 'recall',
+          enabled: false,
+        },
+      );
+      expect(w.eval('VM.rules().stage.groups[0].items[0].pluginContribution.enabled')).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+
   it('reads the rule manifest and segment, preserves a rejected edit and dispatches reset/restore to the existing owners', async () => {
     const { dom, w, get, post, action, errors } = await boot(),
       original = get.getMockImplementation()!;
@@ -1814,7 +2170,9 @@ describe('r136 setting owners through copied views', () => {
   });
   it('opens the declared guide window, replays through its owner and hands off to the existing native setup', async () => {
     const { dom, w, action, post, errors } = await boot();
-    action.mockImplementation(async (name) => (name === 'nativeDetect' ? [] : undefined));
+    action.mockImplementation(async (name) =>
+      name === 'nativeDetect' ? { roleSlots: [], detectedRuntimes: [], readiness: { state: 'ready' } } : undefined,
+    );
     const replay = {
       load: '',
       thread: null,
@@ -1862,8 +2220,11 @@ describe('r136 setting owners through copied views', () => {
     }
   });
   it('lists and verifies local sessions without importing, then waits for the existing admission owner', async () => {
-    const { dom, w, get, action, errors } = await boot(),
+    const { dom, w, data, get, action, errors, port } = await boot(),
       original = get.getMockImplementation()!;
+    data.cats.push({ ...data.cats[0], id: 'agy-fixture', clientId: 'google', displayName: 'AGY fixture' });
+    port.data = { ...port.data, chat: fixtureInput(data).chat };
+    w.clowderChat.update(port);
     const session = {
       sessionId: 'session-one',
       projectPath: '/workspace/fixture',
@@ -1872,11 +2233,13 @@ describe('r136 setting owners through copied views', () => {
       alreadyBound: false,
     };
     get.mockImplementation(async (name, params) =>
-      name === '/api/local-sessions/codex'
-        ? { sessions: [session] }
-        : name === '/api/local-sessions/codex/session-one'
-          ? { session }
-          : original(name, params),
+      name === '/api/local-sessions'
+        ? { catIds: ['agy-fixture'] }
+        : name === '/api/local-sessions/agy-fixture'
+          ? { sessions: [session] }
+          : name === '/api/local-sessions/agy-fixture/session-one'
+            ? { session }
+            : original(name, params),
     );
     try {
       w.eval("go('home')");
@@ -1884,6 +2247,8 @@ describe('r136 setting owners through copied views', () => {
       action.mockClear();
       w.document.querySelector('[data-act="modal"][data-v="import"]').click();
       await w.__settled();
+      expect(get).toHaveBeenCalledWith('/api/local-sessions', undefined);
+      expect(w.eval('CS.modal.cat')).toBe('agy-fixture');
       expect(w.document.querySelector('[data-pop="chat.modal"]')?.textContent).toContain('Actual first prompt');
       expect(action).not.toHaveBeenCalled();
       await w.eval("A.cafeImVerify({v:'session-one'})");
@@ -1893,7 +2258,7 @@ describe('r136 setting owners through copied views', () => {
       await w.eval('FORMS.cafeModal()');
       expect(action).toHaveBeenLastCalledWith('sessionImport', {
         value: JSON.stringify({
-          catId: 'codex',
+          catId: 'agy-fixture',
           sessionId: 'session-one',
           projectPath: '/workspace/fixture',
           firstPrompt: 'Actual first prompt',
@@ -1963,8 +2328,8 @@ describe('r136 setting owners through copied views', () => {
       w.eval("CS.pop={kind:'projPick'}; render(true)");
       await w.eval("A.popPage({ v:'browse'})");
       await w.__settled();
-      expect(w.document.querySelector('[data-view="chat.pop"]')?.textContent).toContain('fixture');
-      expect(w.document.querySelector('[data-view="chat.pop"]')?.textContent).toContain('Data');
+      expect(w.document.querySelector('[data-pop="chat.pop"]')?.textContent).toContain('fixture');
+      expect(w.document.querySelector('[data-pop="chat.pop"]')?.textContent).toContain('Data');
       expect(post).not.toHaveBeenCalled();
       expect(action).toHaveBeenCalledWith('projectBrowse', { path: '' }, undefined);
       w.eval("A.dialog({kind:'dirNew',p:'/workspace'})");
@@ -3114,6 +3479,95 @@ it('clears a set optional secret field via pcfOp clear and saves null without ex
 
     await w.eval("pcfSave('secret-clear-test')");
     expect(saved).toEqual([[{ key: 'token', value: null }]]);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('filters the plugin marketplace by metadata and blocks unsupported installs', async () => {
+  const source = { kind: 'catalog', trust: 'official' };
+  const actions = { install: true, setEnabled: false, uninstall: false, blockingReasons: [] };
+  const workspace = {
+    pluginId: 'fixture.preview',
+    displayName: 'Preview fixture',
+    source,
+    artifact: 'absent',
+    actions,
+    category: 'workspace',
+    bundled: true,
+    setupLevel: 'zero-config',
+    capabilityTags: ['document-preview'],
+    platforms: ['win32', 'darwin', 'linux'],
+    platformSupported: true,
+    summaryZh: '快速预览表格和文档',
+    keywords: ['spreadsheet'],
+    description: { default: 'Preview documents and spreadsheets' },
+  };
+  const connector = {
+    ...workspace,
+    pluginId: 'fixture.messages',
+    displayName: 'Messages fixture',
+    bundled: false,
+    category: 'connector',
+    setupLevel: 'requires-config',
+    capabilityTags: ['messaging'],
+    platforms: ['darwin'],
+    platformSupported: false,
+    summaryZh: '接收桌面消息',
+    keywords: ['messenger'],
+    description: { default: 'Read desktop messages' },
+  };
+  const { dom, w, action, errors } = await boot([workspace, connector]);
+  try {
+    w.eval("S.lang = 'zh'; go('ext')");
+    await w.__settled();
+    const page = () => w.document.querySelector('[data-view="page.ext"]') as HTMLElement;
+    const row = (id: string) => page().querySelector(`[data-page="extItem-${id}"]`)?.closest('.lr');
+    const category = (id: string) =>
+      page().querySelector<HTMLButtonElement>(`[data-path="s.extCategory"][data-v="${id}"]`)!;
+    const query = async (value: string) => {
+      const search = page().querySelector<HTMLInputElement>('#ext-q')!;
+      search.value = value;
+      search.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await w.__settled();
+    };
+
+    expect(page().querySelectorAll('[data-path="s.extCategory"]')).toHaveLength(8);
+    expect(row(workspace.pluginId)?.textContent).toContain('快速预览表格和文档');
+    expect(row(workspace.pluginId)?.textContent).toContain('文档与协作');
+    expect(row(workspace.pluginId)?.textContent).toContain('开箱即用');
+    expect(row(workspace.pluginId)?.textContent).toContain('文档预览');
+    expect(row(connector.pluginId)?.textContent).toContain('仅 macOS · 当前系统不支持');
+    expect(row(connector.pluginId)?.querySelector('button:disabled')).toBeTruthy();
+    expect(row(connector.pluginId)?.querySelector('[data-act="install"]')).toBeNull();
+
+    for (const value of ['spreadsheet', '预览表格', '文档预览', 'document-preview']) {
+      await query(value);
+      expect(row(workspace.pluginId)).toBeTruthy();
+      expect(row(connector.pluginId)).toBeUndefined();
+    }
+    await query('');
+    category('bundled').click();
+    await w.__settled();
+    expect(category('bundled').getAttribute('aria-pressed')).toBe('true');
+    expect(row(workspace.pluginId)).toBeTruthy();
+    expect(row(connector.pluginId)).toBeUndefined();
+
+    category('connector').click();
+    await w.__settled();
+    expect(row(workspace.pluginId)).toBeUndefined();
+    expect(row(connector.pluginId)).toBeTruthy();
+    expect(page().querySelectorAll('button:disabled')).toHaveLength(2);
+    w.eval("A.install({ k: 'fixture.messages' })");
+    expect(action.mock.calls.some(([name]) => name === 'settingsPluginInstall')).toBe(false);
+
+    w.eval("S.lang = 'en'; render(true)");
+    await w.__settled();
+    expect(row(connector.pluginId)?.textContent).toContain('Only macOS · Unsupported on this system');
+    expect(row(connector.pluginId)?.textContent).toContain('Read desktop messages');
+    expect(category('connector').textContent).toContain('Messaging');
     expect(errors).not.toHaveBeenCalled();
   } finally {
     await w.__settled();

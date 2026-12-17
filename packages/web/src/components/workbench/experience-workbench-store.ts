@@ -19,7 +19,6 @@ import {
 import {
   createEntrustedReturnFromRef,
   isRealSurfaceOwnerAvailable,
-  resolveEvolutionProgramId,
   resolveWorkspaceDestinationTarget,
 } from './real-surface-adapters';
 import { workspaceChromeCopy } from './workspace-chrome.shell-copy';
@@ -67,7 +66,6 @@ function attentionAfterAction(
       action.type === 'open-artifact-with-return' &&
       current.layout.activeSurfaceId === sourceId &&
       action.returnSurface.id === sourceId &&
-      layout.sidecar?.id === sourceId &&
       layout.activeSurfaceId === action.artifact.id
     ) {
       return retainMainAreaAttention(layout, layout.activeSurfaceId);
@@ -89,7 +87,7 @@ function attentionAfterAction(
 }
 
 function hostedSurfaceIds(layout: WorkbenchLayoutState): Set<string> {
-  return new Set([...layout.surfaces.map((surface) => surface.id), ...(layout.sidecar ? [layout.sidecar.id] : [])]);
+  return new Set(layout.surfaces.map((surface) => surface.id));
 }
 
 function detachedAnySurface(before: WorkbenchLayoutState, after: WorkbenchLayoutState): boolean {
@@ -226,8 +224,8 @@ export const useF307ExperienceWorkbenchStore = create<ExperienceWorkbenchStore>(
         surface !== undefined &&
         (presentation.kind === 'overlay' ||
           (presentation.kind === 'chat-workspace' &&
-            ((target?.destinationRef === 'mode:product-schedule' && target.threadId === presentation.threadId) ||
-              resolveEvolutionProgramId(surface) !== null)));
+            target?.destinationRef === 'mode:product-schedule' &&
+            target.threadId === presentation.threadId));
       return {
         mainAreaAttentionSurfaceId: admitted ? surfaceId : null,
         mainAreaAttentionPresentation: admitted ? presentation : { kind: 'overlay' },

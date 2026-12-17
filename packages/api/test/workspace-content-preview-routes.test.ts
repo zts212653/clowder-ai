@@ -70,6 +70,33 @@ test('preview route requires the direct local owner before opening a workspace s
   assert.deepEqual(rejected.json(), { error: { code: 'preview_file_too_large' } });
 });
 
+test('publishes the XLSX renderer descriptor on the same authorized snapshot response', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const descriptor = {
+    rendererOrigin: 'http://editor-00000000000000000000000000000000.localhost:56123',
+    entrypointPath: '/packages/1a2b/assets/renderer/preview/index.html',
+    bridgeVersion: '1.0.0' as const,
+    fileName: '测试.xlsx',
+    mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  };
+  const snapshot = { ...descriptor, bytesBase64: 'AAEC' };
+  registerWorkspaceContentPreviewRoutes(app, { ownerUserId: 'owner', workspace: { open: async () => snapshot } });
+  const request = {
+    method: 'POST',
+    url: '/api/workspace/content-preview',
+    remoteAddress: '127.0.0.1',
+    payload: { worktreeId: 'local', path: '测试.xlsx' },
+  } as const;
+  const denied = await app.inject({ ...request, headers: { 'x-cat-cafe-user': 'other' } });
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.headers['x-clowder-workspace-preview'], undefined);
+  const result = await app.inject({ ...request, headers: { 'x-cat-cafe-user': 'owner' } });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(JSON.parse(decodeURIComponent(String(result.headers['x-clowder-workspace-preview']))), descriptor);
+  assert.deepEqual(result.json(), snapshot);
+});
+
 test('file snapshot reads a registered source and rejects paths outside that root', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'f309-read-preview-'));
   t.after(() => rm(root, { recursive: true, force: true }));
