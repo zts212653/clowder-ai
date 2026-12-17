@@ -26,7 +26,6 @@ const RECONCILED_EXCLUSIONS = [
   'audit-cc-system-prompt\\.test',
   'f188-harness-consistency\\.test',
   'f236-cc-anchor-hook\\.test',
-  '^test/f306-native-home-provider-hooks\\.test\\.js$',
 ];
 
 async function listTestFiles(rootDir, relDir = '') {
@@ -100,6 +99,7 @@ test('registry retains only audited exclusions and drops re-admitted cases', asy
     'memory-redis-resource-contracts',
     'write-vignette-publication-hook',
     'f332-private-w2-source-replay',
+    'f306-native-home-provider-hooks',
   ]) {
     assert.equal(
       registry.entries.some((entry) => entry.id === id),
@@ -188,6 +188,7 @@ test('independent runtime fixtures stay in the native public selection', async (
   const { resolvePublicTestFiles } = await import(resolverModuleUrl);
   const resolved = await resolvePublicTestFiles({ packageRoot, configPath: registryPath });
   for (const file of [
+    'test/f306-native-home-provider-hooks.test.js',
     'test/domains/plugin/memory-recall-plugin-page.test.js',
     'test/domains/plugin/taste-proposal-plugin-projection.test.js',
     'test/memory-cue-invocation-read.test.js',
