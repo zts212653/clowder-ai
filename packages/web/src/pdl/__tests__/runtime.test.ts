@@ -1842,16 +1842,18 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(port.needed).not.toHaveBeenCalled();
       expect(port.get).not.toHaveBeenCalled();
-      w.eval("ENGINE_PARTS.openTab('panel','board')");
+      w.eval("ENGINE_PARTS.openTab('panel','schedule')");
       await w.__settled();
       expect(
-        port.needed.mock.calls.flatMap(([diff]) => diff.added).some((source) => source.startsWith('project.board')),
+        port.needed.mock.calls.flatMap(([diff]) => diff.added).some((source) => source.startsWith('project.schedule')),
       ).toBe(true);
       port.needed.mockClear();
-      w.eval("A.tab({op:'close',r:'panel',k:'board'})");
+      w.eval("A.tab({op:'close',r:'panel',k:'schedule'})");
       await w.__settled();
       expect(
-        port.needed.mock.calls.flatMap(([diff]) => diff.removed).some((source) => source.startsWith('project.board')),
+        port.needed.mock.calls
+          .flatMap(([diff]) => diff.removed)
+          .some((source) => source.startsWith('project.schedule')),
       ).toBe(true);
       port.needed.mockClear();
       w.eval("ENGINE_PARTS.openTab('panel','tasks')");
@@ -2268,56 +2270,6 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.eval('dialogSubmit()');
       expect(w.document.querySelector('.dialog')?.textContent).toContain('Vote already active');
       expect(w.document.getElementById('vote-question').value).toBe('Again?');
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it('r3b36 feature modal projects pushed backlog choices and keeps the draft on owner rejection', async () => {
-    const { dom, w, data, action, buildModels, errors } = await boot(
-      undefined,
-      (data) => {
-        data.threads[0].backlogItemId = 'backlog-old';
-      },
-      undefined,
-      {},
-      undefined,
-      {},
-      {
-        board: {
-          items: [
-            { id: 'backlog-old', title: 'Prior feature' },
-            { id: 'backlog-new', title: 'Next feature' },
-          ],
-          featureIds: [
-            { id: 'backlog-old', featureId: 'F001' },
-            { id: 'backlog-new', featureId: 'F002' },
-          ],
-        },
-      },
-    );
-    try {
-      w.eval('A.modal({v:"feature"})');
-      expect(w.eval('VM.chatModal().view')).toBe('modal.feature');
-      expect(w.document.getElementById('ft-sel').value).toBe('backlog-old');
-      expect(w.document.getElementById('ft-sel').textContent).toContain('Next feature');
-      const select = w.document.getElementById('ft-sel');
-      select.value = 'backlog-new';
-      select.dispatchEvent(new w.Event('change', { bubbles: true }));
-      action.mockRejectedValueOnce(new Error('Feature owner changed'));
-      await w.eval('FORMS.cafeModal()');
-      expect(w.document.querySelector('[data-pop="chat.modal"]')?.textContent).toContain('Feature owner changed');
-      expect(w.document.getElementById('ft-sel').value).toBe('backlog-new');
-      action.mockImplementationOnce(async (_name, args) => {
-        data.threads[0].backlogItemId = args.value;
-        return true;
-      });
-      await w.eval('FORMS.cafeModal()');
-      expect(action).toHaveBeenLastCalledWith('threadFeatureSave', { id: 'pdl-test', value: 'backlog-new' });
-      expect(w.eval('CS.modal')).toBeNull();
-      expect(w.eval('sidebarData().threads[0].backlogItemId')).toBe('backlog-new');
-      expect(buildModels).not.toHaveBeenCalled();
       expect(errors).not.toHaveBeenCalled();
     } finally {
       await w.__settled();
@@ -9975,22 +9927,6 @@ it('uses the r135 library form values and Mission Hub suggestion fields through 
       undefined,
     );
     w.eval('CS.modal=null;render(true)');
-    const suggest = w.document.createElement('form');
-    suggest.id = 'suggest-form';
-    suggest.dataset.k = 'owner-item';
-    suggest.innerHTML =
-      '<input id="dlg-cat"><input id="dlg-why" value="Owner reason"><input id="dlg-plan" value="Owner plan">';
-    w.document.body.append(suggest);
-    for (const selected of ['codex', 'Codex @codex']) {
-      w.document.getElementById('dlg-cat').value = selected;
-      await w.eval("FORMS.hbSuggestSave(document.getElementById('suggest-form'))");
-      expect(action).toHaveBeenCalledWith(
-        'hbSuggest',
-        { k: 'owner-item', catId: 'codex', why: 'Owner reason', plan: 'Owner plan' },
-        undefined,
-      );
-    }
-    suggest.remove();
     expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
@@ -10151,7 +10087,6 @@ it('renders bound workbench tools and voice settings through the same copied dec
       ['exec', 'ws.exec', 'Codex'],
       ['mem', 'cafe.memory', 'Owner person'],
       ['home', 'works.recent', 'Owner recent work'],
-      ['board', 'ws.board', 'Owner backlog feature'],
       ['schedule', 'ws.schedule', 'Owner dated work'],
     ]) {
       w.eval('ENGINE_PARTS.openTab("panel",' + JSON.stringify(panel) + ');render(true)');
@@ -13337,6 +13272,78 @@ it('pushes semantic host theme tokens to plugin frames across palette and dark-m
     });
     expect(errors).not.toHaveBeenCalled();
   } finally {
+    dom.window.close();
+  }
+});
+
+it('renders member dropdown picker for dialog fields with members and submits selected member id', async () => {
+  const { dom, w, errors } = await boot();
+  try {
+    w.eval(`
+      WHO_DATA.member = function (id) {
+        if (id === 'cat-alpha') return { id: 'cat-alpha', name: '金哥', handle: '@jinge', color: '#4f8' };
+        if (id === 'cat-beta') return { id: 'cat-beta', name: '银哥', handle: '@yinge', color: '#84f' };
+        return { id: id, name: id, handle: '' };
+      };
+      PDL_VIEWS['dlg.testMemberPick'] = {
+        title: 'Pick Assignee',
+        ok: 'Save',
+        fields: [
+          {
+            id: 'dlg-test-assignee',
+            arg: 'assignee',
+            label: 'Assignee',
+            members: '$.memberIds',
+            none: 'Unassigned',
+            value: '$.assignee',
+          },
+        ],
+        okAct: 'testMemberPickSave',
+      };
+      A.testMemberPickSave = function (d) { window.submittedAssignee = d.assignee; };
+      A.dialog({ kind: 'testMemberPick', memberIds: ['cat-alpha', 'cat-beta'], assignee: 'cat-alpha' });
+    `);
+    const select = w.document.getElementById('dlg-test-assignee') as HTMLSelectElement | null;
+    expect(select).not.toBeNull();
+    expect(select?.tagName).toBe('SELECT');
+    expect(Array.from(select?.options ?? []).map((o) => [o.value, o.textContent])).toEqual([
+      ['', 'Unassigned'],
+      ['cat-alpha', '金哥 @jinge'],
+      ['cat-beta', '银哥 @yinge'],
+    ]);
+    expect(select?.value).toBe('cat-alpha');
+    w.eval(`A.selPick({ for: 'dlg-test-assignee', v: 'cat-beta' });`);
+    await w.eval('dialogSubmit()');
+    expect((w as unknown as { submittedAssignee?: string }).submittedAssignee).toBe('cat-beta');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('deduplicates repeated insert actions when dedupe token is already present and forwards insert payload on thread action', async () => {
+  const { dom, w, action, errors } = await boot();
+  try {
+    const input = w.document.getElementById('chat-input') as HTMLTextAreaElement | null;
+    expect(input).not.toBeNull();
+    w.eval(`A.insert({ into: 'chat-input', text: 'Existing draft' });`);
+    w.eval(`A.insert({ into: 'chat-input', text: '[Demo](#plans/plan_1) ', dedupe: '#plans/plan_1' });`);
+    w.eval(`A.insert({ into: 'chat-input', text: '[Demo](#plans/plan_1) ', dedupe: '#plans/plan_1' });`);
+    expect(input?.value).toBe('Existing draft [Demo](#plans/plan_1) ');
+    await w.eval(`A.thread({ id: 'thr_target', insert: '[Demo](#plans/plan_1) ', dedupe: '#plans/plan_1' })`);
+    await w.__settled();
+    expect(action).toHaveBeenCalledWith(
+      'thread',
+      {
+        id: 'thr_target',
+        insert: '[Demo](#plans/plan_1) ',
+        dedupe: '#plans/plan_1',
+      },
+      undefined,
+    );
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    await w.__settled();
     dom.window.close();
   }
 });

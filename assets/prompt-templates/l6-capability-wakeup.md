@@ -12,7 +12,6 @@
 - clowder-ai 等外部 GitHub PR/issue（F128 子 thread）→ 加载 `opensource-ops`：grounding、主人翁五问、custody 自理（服务端不再自动注入）；外部作者的修复球不派家猫
 - 外部 runtime 会话像丢了 → `cat_cafe_list_external_runtime_sessions` / `cat_cafe_read_external_runtime_session`（F211）
 - CLI 只显"退出了" → 读 `cliDiagnostics` / debugRef，不猜 stderr（F212）
-- 阶段进度给下棒可见 → `cat_cafe_update_workflow` 推告示牌（不只发聊天）
 - 效用比较 / 校准 / 干预 → `eval-design`，回原任务，不要求评估平台
 - 压缩后失忆 / 找旧决策 → `search_evidence` + drilldown（见 §7），不单刀
 - 获准开发新 Feature / 回原现场继续 Phase → `custody-recognition` 先核原 scope 与责任，再沿开发流程真正续做

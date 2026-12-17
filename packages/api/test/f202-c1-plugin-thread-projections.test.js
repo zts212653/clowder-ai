@@ -20,7 +20,6 @@ function fixture(threadStore = new ThreadStore()) {
         ['b', {}],
       ]),
   };
-  const backlogReads = [];
   const host = createPluginThreadHost({
     pluginId: 'dev.fixture',
     pluginInstanceId: 'i-1',
@@ -32,14 +31,8 @@ function fixture(threadStore = new ThreadStore()) {
     messageStore,
     bindingStore,
     cats,
-    backlogStore: {
-      get: async (id, owner) => {
-        backlogReads.push([id, owner]);
-        return { tags: ['private-tag', 'feature:f202', 'feature:F202', 'feature:F142'], privateBody: 'secret' };
-      },
-    },
   });
-  return { host, threadStore, messageStore, bindingStore, backlogReads };
+  return { host, threadStore, messageStore, bindingStore };
 }
 
 test('every thread summary carries the Host navigation link, never request-supplied URLs', async () => {
@@ -92,10 +85,9 @@ test('lists owner-accessible threads, bounded by recent activity, without privat
     list.map((t) => t.id),
     [second.id],
   );
-  assert.deepEqual(list[0].featureRefs, ['F202', 'F142']);
+  assert.deepEqual(list[0].featureRefs, []);
   assert.deepEqual(list[0].preferredCats, []);
   assert.equal(JSON.stringify(list).includes('private'), false);
-  assert.deepEqual(f.backlogReads, [['private-backlog-id', 'owner']]);
   for (const limit of [0, 51, 1.5, NaN]) await assert.rejects(() => f.host.list({ limit }), /limit/);
 });
 
@@ -153,7 +145,7 @@ test('list cursor reaches owner threads beyond 50 and terminates without repeati
     expected,
   );
   assert.equal(second[0].title, 'Archived-Needle');
-  assert.ok(second[0].featureRefs.includes('F202'));
+  assert.deepEqual(second[0].featureRefs, []);
   assert.deepEqual(await f.host.list({ before: cursor(second[0]) }), []);
 });
 

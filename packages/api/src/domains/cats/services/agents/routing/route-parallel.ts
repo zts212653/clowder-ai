@@ -10,7 +10,7 @@ import { persistStartupRecovery } from './startup-recovery-projection.js';
 
 import crypto from 'node:crypto';
 import type { CatConfig, CatId, OutputCommitDecision, RoutingPreflightDecisionV1 } from '@cat-cafe/shared';
-import { catRegistry, resolveWorkflowSopSkill } from '@cat-cafe/shared';
+import { catRegistry } from '@cat-cafe/shared';
 import {
   deriveHistoryContextTokenCeiling,
   resolvePromptInputCeilingTokens,
@@ -397,16 +397,15 @@ async function* routeParallelPrepared(
 
   // F042: Fetch thread routingPolicy once (shared across all cats).
   let routingPolicy: ThreadRoutingPolicyV1 | undefined;
-  // F073 P4: SOP stage hint from workflow-sop (告示牌 — info only, cats decide actions)
-  let sopStageHint:
+  const sopStageHint:
     | { stage: string; suggestedSkill: string; suggestedSkillSource: string; featureId: string }
-    | undefined;
+    | undefined = undefined;
   // F092: Voice companion mode
   let voiceMode: boolean | undefined;
   // F087: Bootcamp state for operator onboarding
   let bootcampState: InvocationContext['bootcampState'];
   const targetCatIds = new Set<string>(targetCats);
-  // Thread read: shared across routingPolicy, voiceMode, bootcamp, SOP, and guide interceptor
+  // Thread read: shared across routingPolicy, voiceMode, bootcamp, and guide interceptor
   let routeThread: Thread | null = null;
   if (deps.invocationDeps.threadStore) {
     try {
@@ -414,23 +413,6 @@ async function* routeParallelPrepared(
       routingPolicy = routeThread?.routingPolicy;
       voiceMode = routeThread?.voiceMode;
       bootcampState = routeThread?.bootcampState;
-      // F073 P4: Read workflow-sop if thread is linked to a backlog item
-      if (routeThread?.backlogItemId && deps.invocationDeps.workflowSopStore) {
-        try {
-          const sop = await deps.invocationDeps.workflowSopStore.get(routeThread.backlogItemId);
-          if (sop) {
-            const skill = resolveWorkflowSopSkill(sop);
-            sopStageHint = {
-              stage: sop.stage,
-              suggestedSkill: skill.skill,
-              suggestedSkillSource: skill.source,
-              featureId: sop.featureId,
-            };
-          }
-        } catch {
-          /* best-effort: SOP hint failure does not block invocation */
-        }
-      }
     } catch {
       /* best-effort */
     }
@@ -776,7 +758,6 @@ async function* routeParallelPrepared(
             thinkingMode,
             {
               effectiveMaxContextTokens: parEffectiveContextBudget,
-              canonicalFeatureId: sopStageHint?.featureId,
               threadTitle: routeThread?.title ?? undefined,
               projectPath: routeThread?.projectPath,
               exactA2ATriggerMessageId: options.a2aTriggerMessageId,

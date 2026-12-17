@@ -31,16 +31,16 @@
         "sourceHead": "f4d3fd786e4bdc976e57fcad437c5e1e0d388986",
         "publicHead": "76a4b1185ff62b5b38c3d08eca51ecfa533353bb",
         "status": "resource_contract",
-        "matchedFileCount": 37,
-        "matchedFilesHash": "fceb12df3a2efb1974159bf56b0ef467d771061bf2e6bd8b2b28cd2817285d3d"
+        "matchedFileCount": 36,
+        "matchedFilesHash": "618638abfbec8ad9c5dbb8a39594ba585191be5096d65a4ee2c4db95a3a2ff77"
       },
       "publicAudit": {
         "reviewedOn": "2026-12-10",
         "sourceHead": "adc163d5e51c40951ca219af3997f6753ab7a54b",
         "publicHead": "76a4b1185ff62b5b38c3d08eca51ecfa533353bb",
         "status": "resource_contract",
-        "matchedFileCount": 38,
-        "matchedFilesHash": "a64b71c7898fd6963d8236bf32b0a29a971dace38428c7eb481e3c554c5df33f"
+        "matchedFileCount": 37,
+        "matchedFilesHash": "618638abfbec8ad9c5dbb8a39594ba585191be5096d65a4ee2c4db95a3a2ff77"
       },
       "publicAuditHistory": [
         {
@@ -72,20 +72,21 @@
         "reason": "The two retired F254 suites, eight earlier Host plugin suites and four retired Memory stores are removed from the audited Redis inventory. The retained suites still require isolated Redis.",
         "sourceRetirement": "3956401e75d692cc72c6369ab33566774f8a7d48",
         "removedFiles": [
+          "test/approval-hub/redis-entity-proposal-dedup.test.js",
           "test/f254-freshness-closure-redis-store.test.js",
           "test/f254-freshness-supplement-redis-store.test.js",
+          "test/person-memory-redis-store.test.js",
+          "test/redis-backlog-store.test.js",
           "test/redis-community-bootstrap.test.js",
           "test/redis-community-event-log.test.js",
           "test/redis-community-pr-lifecycle.test.js",
           "test/redis-community-projector.test.js",
           "test/redis-f168-phase-b-awaiting-external.test.js",
           "test/redis-pr-tracking-store.test.js",
-          "test/redis-repo-comment-cursor.test.js",
-          "test/signal-intake/redis-signal-intake.test.js",
-          "test/approval-hub/redis-entity-proposal-dedup.test.js",
-          "test/person-memory-redis-store.test.js",
           "test/redis-profile-update-proposal-store.test.js",
-          "test/redis-taste-proposal-recovery.test.js"
+          "test/redis-repo-comment-cursor.test.js",
+          "test/redis-taste-proposal-recovery.test.js",
+          "test/signal-intake/redis-signal-intake.test.js"
         ]
       },
       "auditHistory": [
@@ -138,31 +139,6 @@
         "status": "source_dependency_failure",
         "matchedFileCount": 1,
         "matchedFilesHash": "731eb5cde8e5819a75d4a80984f4723e8e23a1750333f15c8bf75d4ae9dc4e16"
-      }
-    },
-    {
-      "id": "workflow-sop-store",
-      "match": "workflow-sop-store",
-      "category": "source_only",
-      "reason": "The exact public test remains a RedisWorkflowSopStore resource contract: without the explicit isolated Redis service it skips its whole suite, so it supplies no public CI coverage.",
-      "owner": "@zts212653",
-      "introducedBy": "78f3bc57c",
-      "expiresOn": "2027-12-31",
-      "audit": {
-        "reviewedOn": "2026-09-09",
-        "sourceHead": "6bffad45ecb50e6cbe1f11ae897358a54ef5ff39",
-        "publicHead": "6b6fbbaa863ced704081f0ddc718d797b619f8c2",
-        "status": "resource_contract",
-        "matchedFileCount": 1,
-        "matchedFilesHash": "f2bb4b4bfdab922a8169ff8df9d041e0d694b636be18fa81ce58850ba264e0c8"
-      },
-      "publicAudit": {
-        "reviewedOn": "2026-09-09",
-        "sourceHead": "6bffad45ecb50e6cbe1f11ae897358a54ef5ff39",
-        "publicHead": "6b6fbbaa863ced704081f0ddc718d797b619f8c2",
-        "status": "resource_contract",
-        "matchedFileCount": 1,
-        "matchedFilesHash": "f2bb4b4bfdab922a8169ff8df9d041e0d694b636be18fa81ce58850ba264e0c8"
       }
     },
     {

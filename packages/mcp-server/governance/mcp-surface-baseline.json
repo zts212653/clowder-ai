@@ -44,7 +44,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleAckMentions",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_act_artifact_review",
@@ -1318,7 +1318,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleAdmitEntrustedWork",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_audio_capture_start",
@@ -1907,7 +1907,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleBootcampEnvCheck",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_bring_to_desk",
@@ -2571,7 +2571,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCloseEntrustedWork",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_continue_approved_task",
@@ -2629,7 +2629,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleContinueApprovedTask",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_create_rich_block",
@@ -2759,7 +2759,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCreateRichBlock",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_create_task",
@@ -2853,7 +2853,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCreateTask",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_cross_post_message",
@@ -3189,7 +3189,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCrossPostMessage",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_development_return",
@@ -3806,7 +3806,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleDisposeDeferredPersonMemory",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_drill_person_memory",
@@ -3903,7 +3903,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleDrillPersonMemory",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_edit_office_document",
@@ -4093,7 +4093,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleFeatIndex",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_generate_document",
@@ -4153,7 +4153,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGenerateDocument",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_available_guides",
@@ -4189,7 +4189,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetAvailableGuides",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_custody_events",
@@ -4240,7 +4240,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetCustodyEvents",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_hold_status",
@@ -4287,7 +4287,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetHoldStatus",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_message",
@@ -4353,7 +4353,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetMessage",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_pending_decisions",
@@ -4402,7 +4402,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPendingDecisions",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_pending_mentions",
@@ -4449,7 +4449,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPendingMentions",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_person_memory_proposal_status",
@@ -4500,7 +4500,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPersonMemoryProposalStatus",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_recall_metrics",
@@ -4626,7 +4626,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetRunningWork",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_thread_cats",
@@ -4683,7 +4683,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadCats",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_thread_context",
@@ -4693,10 +4693,10 @@
         "read"
       ],
       "activeState": "canonical",
-      "description": "Read messages from one thread, with token-lean anchor previews by default and optional full bodies, ranked keywords, or a bounded window around messageId. For \"find the original words and cite them / 找原话带出处\", full persisted originals include contentRevision and sourceParts (part coordinates and UTF-16 lengths): select the exact quote and your reason, then attach it through create_rich_block kind=\"sources\" in the ordinary reply, or post_message searchAnswer with the actual answer. Previews, oversized anchors and merged queued text do not supply a quotable revision. Reading never publishes a card. Use when: browsing the current conversation, reading a different known threadId, finding relevant messages inside that thread, opening context around a known messageId, or explicitly catching up. NOT for: finding features, decisions, plans, lessons, or unknown threads across project knowledge; use search_evidence or list_threads first. Output: a bounded aggregate envelope with threadId, ordered messages, contextScope, hasMore, and nextCursor when continuation is required; anchor mode includes drillDown pointers (and bounded richBlocksSummary when extra.rich blocks exist), while responseMode=\"full\" returns complete bodies (including attached richBlocks such as html_widget, card, checklist, or diff) per ordinary item and includes same-target queued bodies. contextScope=\"unread_delta\" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. When available, situation reports exact lifecycle-backed active runs; situation.complete=false means runtime evidence could not be fully joined, so do not infer execution from recent speech. GOTCHA: keep the same limit, readIntent and other read arguments when following nextCursor; changing one requires a new read without cursor. Keyword ranking is best-effort over a bounded recent scan; scanCapped=true means older history may contain additional matches. A single item larger than the full-page budget returns an honest anchor with a precise drill pointer, not read evidence; drill an oversized workflow SOP with cat_cafe_get_workflow_sop using the returned threadId. History is the default selection even in full mode; for a complete catch-up, set readIntent=\"unread\" and responseMode=\"full\" without catId/keyword/messageId/before/after filters and follow nextCursor until hasMore=false. Pass threadId only for a different thread; omit it for the current thread.",
-      "descriptionDigest": "sha256:3cf6badd4ef9eb2bacd40f27cb2b584b4d03094e4f80d723c5ba3b079c827085",
-      "descriptionCharacters": 2474,
-      "descriptionTokensCl100kBase": 484,
+      "description": "Read messages from one thread, with token-lean anchor previews by default and optional full bodies, ranked keywords, or a bounded window around messageId. For \"find the original words and cite them / 找原话带出处\", full persisted originals include contentRevision and sourceParts (part coordinates and UTF-16 lengths): select the exact quote and your reason, then attach it through create_rich_block kind=\"sources\" in the ordinary reply, or post_message searchAnswer with the actual answer. Previews, oversized anchors and merged queued text do not supply a quotable revision. Reading never publishes a card. Use when: browsing the current conversation, reading a different known threadId, finding relevant messages inside that thread, opening context around a known messageId, or explicitly catching up. NOT for: finding features, decisions, plans, lessons, or unknown threads across project knowledge; use search_evidence or list_threads first. Output: a bounded aggregate envelope with threadId, ordered messages, contextScope, hasMore, and nextCursor when continuation is required; anchor mode includes drillDown pointers (and bounded richBlocksSummary when extra.rich blocks exist), while responseMode=\"full\" returns complete bodies (including attached richBlocks such as html_widget, card, checklist, or diff) per ordinary item and includes same-target queued bodies. contextScope=\"unread_delta\" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. When available, situation reports exact lifecycle-backed active runs; situation.complete=false means runtime evidence could not be fully joined, so do not infer execution from recent speech. GOTCHA: keep the same limit, readIntent and other read arguments when following nextCursor; changing one requires a new read without cursor. Keyword ranking is best-effort over a bounded recent scan; scanCapped=true means older history may contain additional matches. A single item larger than the full-page budget returns an honest anchor with a precise drill pointer, not read evidence. History is the default selection even in full mode; for a complete catch-up, set readIntent=\"unread\" and responseMode=\"full\" without catId/keyword/messageId/before/after filters and follow nextCursor until hasMore=false. Pass threadId only for a different thread; omit it for the current thread.",
+      "descriptionDigest": "sha256:c3ac9b2d319886ca80a7f97f2c3f878d817405bc92f3a73e6f093cd0da721e09",
+      "descriptionCharacters": 2382,
+      "descriptionTokensCl100kBase": 465,
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -4756,7 +4756,7 @@
             "type": "string"
           },
           "responseMode": {
-            "description": "Response projection mode. \"anchor\" (DEFAULT — omit for normal browsing): token-lean previews with drillDown pointers to full content. \"full\": returns complete message bodies inside a bounded aggregate page; use nextCursor when hasMore=true. A persisted message larger than the page is returned as an honest anchor with a precise drill pointer; a transient queued body without a persisted message anchor remains unseen and says to retry after persistence. An oversized workflow SOP is likewise returned as an honest anchor that points to cat_cafe_get_workflow_sop instead of overflowing the aggregate envelope. For a complete catch-up, set readIntent=\"unread\" and responseMode=\"full\" with no filters, then follow nextCursor until hasMore=false; only complete bodies may be delivery evidence. The response contextScope names that selection: contextScope=\"unread_delta\" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. Use history or a messageId window to inspect older messages. GOTCHA: anchor previews do not consume queued bodies and cannot prove queued messages were handled.",
+            "description": "Response projection mode. \"anchor\" (DEFAULT — omit for normal browsing): token-lean previews with drillDown pointers to full content. \"full\": returns complete message bodies inside a bounded aggregate page; use nextCursor when hasMore=true. A persisted message larger than the page is returned as an honest anchor with a precise drill pointer; a transient queued body without a persisted message anchor remains unseen and says to retry after persistence. For a complete catch-up, set readIntent=\"unread\" and responseMode=\"full\" with no filters, then follow nextCursor until hasMore=false; only complete bodies may be delivery evidence. The response contextScope names that selection: contextScope=\"unread_delta\" contains only currently unread relevant messages; hasMore=false closes that selection, not all thread history. Use history or a messageId window to inspect older messages. GOTCHA: anchor previews do not consume queued bodies and cannot prove queued messages were handled.",
             "enum": [
               "anchor",
               "full"
@@ -4771,7 +4771,7 @@
         },
         "type": "object"
       },
-      "inputSchemaDigest": "sha256:3ba14219d80ca1f5faaa33044124c4cf1c5cfc96134907fabe66ddffb4caa83d",
+      "inputSchemaDigest": "sha256:e498d2f3406abc2486c47ff75fc35f2ec4912d9b15ce77c253ae4b9b6f07ee4e",
       "annotations": {
         "destructiveHint": false,
         "openWorldHint": false,
@@ -4789,7 +4789,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadContext",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_get_thread_metadata",
@@ -4823,56 +4823,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadMetadata",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
-    },
-    {
-      "name": "cat_cafe_get_workflow_sop",
-      "serverFamily": "collab",
-      "resourceFamily": "task-workflow",
-      "actions": [
-        "read"
-      ],
-      "activeState": "canonical",
-      "description": "Read the complete canonical workflow SOP linked to an owner-visible thread. Use when: cat_cafe_get_thread_context returns an oversized workflowSop anchor and you need the resume capsule or checks. NOT for: updating workflow state (use cat_cafe_update_workflow), browsing messages, or guessing a backlog item from a feature ID. Output: threadId, backlogItemId, and the persisted workflowSop including resumeCapsule, checks, version, and update provenance. GOTCHA: thread ownership is resolved from callback or agent-key identity; agent-key callers must provide threadId and the matching agentKeyCatId.",
-      "descriptionDigest": "sha256:46193ef9603371c3b2e7dcec93cf8b724147d776face026127b076ab78673dc2",
-      "descriptionCharacters": 600,
-      "descriptionTokensCl100kBase": 122,
-      "inputSchema": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "properties": {
-          "agentKeyCatId": {
-            "description": "Persistent-agent identity selector. Required for shared Antigravity MCP (antigravity or antig-opus) so agent-key auth uses the matching sidecar key; otherwise callback config fails closed. Ignored when full invocation credentials are present.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "threadId": {
-            "description": "Thread whose linked canonical workflow SOP should be read. Omit for the current invocation thread.",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "inputSchemaDigest": "sha256:61cd1c6ef25eeb82085d4799decf58035dfade1f12ea3bfb8d479d3ae7f7320d",
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "runtimeProfiles": [
-        "agent-key",
-        "desktop:cloud-pro-phase0",
-        "desktop:fable-phase0",
-        "desktop:live-companion",
-        "full"
-      ],
-      "schemaDelivery": {
-        "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
-      },
-      "implementationRef": "module:./tools/callback-tools.js#handleGetWorkflowSop",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_guide_control",
@@ -4920,7 +4871,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGuideControl",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_hold_ball",
@@ -5068,7 +5019,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleHoldBall",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_home_action",
@@ -5659,7 +5610,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListLabels",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_list_schedule_templates",
@@ -5838,7 +5789,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListTasks",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_list_threads",
@@ -5916,7 +5867,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListThreads",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_manage_conversation_decision",
@@ -6475,7 +6426,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleMultiMention",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_offer_custody",
@@ -6535,7 +6486,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleOfferCustody",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_offer_suggestion",
@@ -8685,7 +8636,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handlePostMessage",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_prepare_artifact_review",
@@ -8821,7 +8772,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handlePrepareMemoryContext",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_prepare_skill_consumption",
@@ -9278,7 +9229,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleProposeSessionHandoff",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_propose_thread",
@@ -9404,7 +9355,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleProposeThread",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_publish_image",
@@ -10577,7 +10528,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRecallPersonRelationship",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_record_memory_cue_outcome",
@@ -10636,7 +10587,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRecordMemoryCueOutcome",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_register_deployment_wait",
@@ -10748,7 +10699,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRegisterDeploymentWait",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_register_external_runtime_session",
@@ -13806,7 +13757,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRetryCustodyAdmission",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_revise_person_memory",
@@ -14109,7 +14060,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRevisePersonMemory",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_run_perspective",
@@ -14420,7 +14371,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleSetReadMode",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_set_thread_metadata",
@@ -14674,7 +14625,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleSetThreadMetadata",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_settle_present_loop",
@@ -15290,7 +15241,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleStartGuide",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_start_vote",
@@ -15368,7 +15319,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleStartVote",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_suggestion_facts",
@@ -15667,7 +15618,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateBootcampState",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_update_entrusted_work",
@@ -15852,7 +15803,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateEntrustedWork",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_update_guide_state",
@@ -15918,7 +15869,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateGuideState",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_update_scheduled_task_params",
@@ -16071,157 +16022,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateTask",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
-    },
-    {
-      "name": "cat_cafe_update_workflow",
-      "serverFamily": "collab",
-      "resourceFamily": "task-workflow",
-      "actions": [
-        "update"
-      ],
-      "activeState": "migration-candidate",
-      "description": "Update the SOP workflow stage for a Feature (Mission Hub bulletin board). Use to record current stage, baton holder, resume capsule, and checks. When no backlog item exists, one same-user same-thread work task with explicit relatedFeatureId is imported deterministically; provide taskId only to disambiguate multiple matches. This is information sharing, not flow control — cats decide their own actions. STAGE VALUES: kickoff → impl → quality_gate → [fresh_context] → review → merge → completion. TIP: Always set resumeCapsule when updating stage — it helps the next cat cold-start.",
-      "descriptionDigest": "sha256:299f95a1703e36f9f5d4f2d8370a3e7c74839cada6fbb9a0b4c41cf04c5cf346",
-      "descriptionCharacters": 583,
-      "descriptionTokensCl100kBase": 121,
-      "inputSchema": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "properties": {
-          "backlogItemId": {
-            "description": "The backlog item ID. Optional — when omitted, server resolves from featureId via thread binding or user backlog scan.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "batonHolder": {
-            "description": "Unique handle of the cat currently holding the baton (a valid registered catId)",
-            "minLength": 1,
-            "type": "string"
-          },
-          "checks": {
-            "additionalProperties": false,
-            "description": "SOP checkpoint attestations",
-            "properties": {
-              "qualityGatePassed": {
-                "enum": [
-                  "attested",
-                  "verified",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "remoteMainSynced": {
-                "enum": [
-                  "attested",
-                  "verified",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "reviewApproved": {
-                "enum": [
-                  "attested",
-                  "verified",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "visionGuardDone": {
-                "enum": [
-                  "attested",
-                  "verified",
-                  "unknown"
-                ],
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "expectedVersion": {
-            "description": "CAS: reject if current version does not match (for concurrent update safety)",
-            "type": "integer"
-          },
-          "featureId": {
-            "description": "Feature ID (e.g. \"F073\"). Used as the primary identifier when backlogItemId is omitted.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "nextSkill": {
-            "description": "Suggested skill to load next (e.g. \"tdd\", \"quality-gate\"), or null",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "resumeCapsule": {
-            "additionalProperties": false,
-            "description": "Resume capsule for cold start / context recovery",
-            "properties": {
-              "currentFocus": {
-                "description": "What we are working on right now",
-                "type": "string"
-              },
-              "done": {
-                "description": "What has been completed",
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "goal": {
-                "description": "What we are building",
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "sopDefinitionId": {
-            "description": "SOP definition id. Defaults to \"development\" for existing workflows.",
-            "enum": [
-              "development"
-            ],
-            "type": "string"
-          },
-          "stage": {
-            "description": "Current SOP stage",
-            "enum": [
-              "kickoff",
-              "impl",
-              "quality_gate",
-              "fresh_context",
-              "review",
-              "merge",
-              "completion"
-            ],
-            "type": "string"
-          },
-          "taskId": {
-            "description": "Durable same-thread work task to import into Mission Hub when no backlog item exists. Required only to disambiguate multiple exact relatedFeatureId matches.",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "featureId"
-        ],
-        "type": "object"
-      },
-      "inputSchemaDigest": "sha256:db3b1326d8becc114bdc145b878f4c20829305ceb419776af19d84e98ca932bc",
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "runtimeProfiles": [
-        "full"
-      ],
-      "schemaDelivery": {
-        "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
-      },
-      "implementationRef": "module:./tools/callback-tools.js#handleUpdateWorkflow",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_video_project_command",
@@ -16942,7 +16743,7 @@
         "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleWithdrawThreadProposal",
-      "protectedImplementationDigest": "sha256:bda4260771a51941482d45f40c83edaf932b63206c2be068af9774eb12874dc9"
+      "protectedImplementationDigest": "sha256:2aa0cf639f9242099c15d92647b3672ca4ec7792e34e5424e641c4068966e19c"
     },
     {
       "name": "cat_cafe_work",

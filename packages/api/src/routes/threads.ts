@@ -39,7 +39,6 @@ import { isHomeSession } from '../domains/cats/services/session/session-scope.js
 import type { TranscriptWriter } from '../domains/cats/services/session/TranscriptWriter.js';
 import { compareCursors, parseCursor } from '../domains/cats/services/stores/cursor.js';
 import { gateForDurableSlot } from '../domains/cats/services/stores/cursor-activation.js';
-import type { IBacklogStore } from '../domains/cats/services/stores/ports/BacklogStore.js';
 import type { DeliveryCursorStore } from '../domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import type { IDraftStore } from '../domains/cats/services/stores/ports/DraftStore.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
@@ -521,8 +520,6 @@ export interface ThreadsRoutesOptions {
   taskProgressStore?: TaskProgressStore;
   /** F069: per-user/per-thread read state for unread badge persistence */
   readStateStore?: IThreadReadStateStore;
-  /** F095 Phase C: validate backlogItemId on thread creation */
-  backlogStore?: IBacklogStore;
   /** B-4: Cascade delete guide session when thread is deleted */
   guideSessionStore?: import('../domains/guides/GuideSessionRepository.js').IGuideSessionStore;
   /** F187: Label store for validating label IDs on thread update */
@@ -1046,15 +1043,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       await threadStore.updatePin(thread.id, true);
     }
 
-    // F095 Phase C: Link backlog item on creation (validate existence first)
+    // Legacy backlogItemId linking retired in S0-3; keep linkBacklogItem no-op validation removed.
     if (backlogItemId) {
-      if (opts.backlogStore) {
-        const item = await opts.backlogStore.get(backlogItemId, userId);
-        if (!item) {
-          reply.status(400);
-          return { error: 'Invalid backlogItemId: backlog item not found or not owned by user' };
-        }
-      }
       await threadStore.linkBacklogItem(thread.id, backlogItemId);
     }
 
@@ -1432,23 +1422,11 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       preferredWorkspaceMode,
       labels,
     } = parseResult.data;
-    // Feature association is owner-only and validated before ANY mutation so a
-    // combined PATCH cannot partially apply title/pin when the Feature is invalid.
+    // Feature association is owner-only.
     if (backlogItemId !== undefined) {
       if (thread.createdBy !== patchUserId) {
         reply.status(404);
         return { error: 'Thread not found' };
-      }
-      if (backlogItemId !== null) {
-        if (!opts.backlogStore) {
-          reply.status(503);
-          return { error: 'Backlog store unavailable' };
-        }
-        const item = await opts.backlogStore.get(backlogItemId, patchUserId);
-        if (!item) {
-          reply.status(400);
-          return { error: 'Invalid backlogItemId: backlog item not found or not owned by user' };
-        }
       }
     }
     if (title !== undefined) {

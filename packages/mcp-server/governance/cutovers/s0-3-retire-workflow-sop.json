@@ -1,0 +1,52 @@
+{
+  "resource": {
+    "kind": "family",
+    "resourceFamily": "task-workflow"
+  },
+  "retiredNames": ["cat_cafe_get_workflow_sop", "cat_cafe_update_workflow"],
+  "canonicalNames": [],
+  "expectedProfiles": {},
+  "rollbackRevision": "553405aedd4b4471a3bc5a9b29f016ef2d26cb17",
+  "layers": {
+    "mcp-definition": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/src/tools/callback-tools.ts", "packages/mcp-server/src/tools/index.ts"]
+    },
+    "runtime-catalog-profile": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/src/canonical-server-tools.ts",
+        "packages/mcp-server/governance/mcp-surface-baseline.json"
+      ]
+    },
+    "prompt-l0": {
+      "status": "covered",
+      "consumers": ["assets/prompt-templates/l6-capability-wakeup.md"]
+    },
+    "skill-convention": {
+      "status": "covered",
+      "consumers": ["cat-cafe-skills/refs/capability-wakeup-index.md", "cat-cafe-skills/refs/mcp-callbacks.md"]
+    },
+    "fixture-test": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/test/desktop-mode.test.ts",
+        "packages/mcp-server/test/server-toolsets-annotations.test.ts",
+        "packages/mcp-server/test/tool-registration.test.js"
+      ]
+    },
+    "eval": {
+      "status": "not-applicable",
+      "rationale": "No eval suite or benchmark fixture names cat_cafe_get_workflow_sop or cat_cafe_update_workflow.",
+      "absenceEvidence": ["cat_cafe_get_workflow_sop", "cat_cafe_update_workflow"]
+    },
+    "observability": {
+      "status": "covered",
+      "consumers": [
+        "packages/api/src/index.ts",
+        "packages/api/src/routes/callbacks.ts",
+        "packages/web/src/lib/capability-tips.seed.json"
+      ]
+    }
+  }
+}

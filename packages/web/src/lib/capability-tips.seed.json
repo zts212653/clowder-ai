@@ -1029,30 +1029,6 @@
     "owner": "codex"
   },
   {
-    "id": "capability-update-workflow",
-    "kind": "capability",
-    "sourceRef": {
-      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
-      "anchor": "cat_cafe_update_workflow"
-    },
-    "structureSource": {
-      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
-      "anchor": "cat_cafe_update_workflow"
-    },
-    "bodySource": {
-      "path": "cat-cafe-skills/refs/capability-wakeup-index.md",
-      "anchor": "推 SOP 告示牌"
-    },
-    "contexts": ["feature_dev", "long_running"],
-    "audience": ["all"],
-    "body": "等猫猫干活等了好久？看看 Hub 看板——多步任务的实时进度都在那儿，不用追着问「到哪了」。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "了解更多"
-    },
-    "owner": "codex"
-  },
-  {
     "id": "capability-context-self-management",
     "kind": "capability",
     "sourceRef": {

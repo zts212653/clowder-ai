@@ -26,7 +26,6 @@ describe('Callback routes: agent-key auth path', () => {
   let socketManager;
   let threadStore;
   let taskStore;
-  let backlogStore;
   let ownedThreadId;
 
   const TEST_USER = 'user-1';
@@ -41,14 +40,12 @@ describe('Callback routes: agent-key auth path', () => {
     const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
     const { TaskStore } = await import('../dist/domains/cats/services/stores/ports/TaskStore.js');
-    const { BacklogStore } = await import('../dist/domains/cats/services/stores/ports/BacklogStore.js');
 
     invocationRegistry = new InvocationRegistry();
     agentKeyRegistry = new AgentKeyRegistry({ ttlMs: 86400000 });
     messageStore = new MessageStore();
     threadStore = new ThreadStore();
     taskStore = new TaskStore();
-    backlogStore = new BacklogStore();
     socketManager = createMockSocketManager();
 
     const thread = await threadStore.create(TEST_USER, 'Agent Key Test');
@@ -65,7 +62,6 @@ describe('Callback routes: agent-key auth path', () => {
       socketManager,
       threadStore,
       taskStore,
-      backlogStore,
     });
     return app;
   }

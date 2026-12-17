@@ -913,11 +913,13 @@ Object.assign(A, {
     /* 实体的 set 可以同步改，也可以等后端（返回 promise）；返回 / 兑现成 false 就是没改成，不给撤销 */
     entChange(e, 'status', x, v, function () { const r = e.set ? e.set(x, f, v, old) : void (x[f] = v); return Promise.resolve(r).then(function (ok) { return ok === false ? null : function () { if (e.set) e.set(x, f, old, v); else x[f] = old; }; }); });
   },
-  /* 往输入框里写（引用、@、历史、补全）：into 是输入框 id，mode = append（默认）| replace；写完焦点放回去，输入事件照常发出（草稿由输入框自己的处理收下） */
+  /* 往输入框里写（引用、@、历史、补全）：into 是输入框 id，mode = append（默认）| replace；可选 dedupe 避免重复插入；写完焦点放回去，输入事件照常发出（草稿由输入框自己的处理收下） */
   insert: function (d) {
     const i = document.getElementById(d.into); if (!i) return;
-    i.value = d.mode === 'replace' ? d.text : i.value + (i.value && d.mode !== 'raw' && !/\s$/.test(i.value) ? ' ' : '') + d.text;
-    i.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!(d.dedupe && i.value.includes(d.dedupe))) {
+      i.value = d.mode === 'replace' ? d.text : i.value + (i.value && d.mode !== 'raw' && !/\s$/.test(i.value) ? ' ' : '') + d.text;
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     focusField(d.into, i.value.length);
   },
   reset: function (d) {

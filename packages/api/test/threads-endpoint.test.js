@@ -221,94 +221,23 @@ describe('Thread API', () => {
     assert.ok(body.pinnedAt);
   });
 
-  it('POST /api/threads with backlogItemId links the thread when item exists', async () => {
-    // Pre-create the backlog item so validation passes
-    const { BacklogStore } = await import('../dist/domains/cats/services/stores/ports/BacklogStore.js');
+  it('POST /api/threads with backlogItemId links the thread', async () => {
     const { threadsRoutes } = await import('../dist/routes/threads.js');
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
 
-    const backlogStore = new BacklogStore();
-    const item = backlogStore.create({
-      userId: 'alice',
-      title: 'F095 Sidebar',
-      summary: 'sidebar nav',
-      priority: 'medium',
-      tags: [],
-      createdBy: 'user',
-    });
-
     const localThreadStore = new ThreadStore();
     const localApp = Fastify();
-    await localApp.register(threadsRoutes, { threadStore: localThreadStore, backlogStore });
+    await localApp.register(threadsRoutes, { threadStore: localThreadStore });
     await localApp.ready();
 
     const res = await localApp.inject({
       method: 'POST',
       url: '/api/threads',
-      payload: { userId: 'alice', title: 'Feat Thread', backlogItemId: item.id },
+      payload: { userId: 'alice', title: 'Feat Thread', backlogItemId: 'item-legacy-1' },
     });
     assert.equal(res.statusCode, 201);
     const body = JSON.parse(res.body);
-    assert.equal(body.backlogItemId, item.id);
-
-    await localApp.close();
-  });
-
-  it('POST /api/threads rejects non-existent backlogItemId with 400', async () => {
-    const { BacklogStore } = await import('../dist/domains/cats/services/stores/ports/BacklogStore.js');
-    const { threadsRoutes } = await import('../dist/routes/threads.js');
-    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
-
-    const backlogStore = new BacklogStore();
-    // No items created — 'ghost-feat' does not exist
-
-    const localThreadStore = new ThreadStore();
-    const localApp = Fastify();
-    await localApp.register(threadsRoutes, { threadStore: localThreadStore, backlogStore });
-    await localApp.ready();
-
-    const res = await localApp.inject({
-      method: 'POST',
-      url: '/api/threads',
-      payload: { userId: 'alice', title: 'Ghost Thread', backlogItemId: 'ghost-feat' },
-    });
-    assert.equal(res.statusCode, 400);
-    const body = JSON.parse(res.body);
-    assert.ok(body.error?.includes('backlog'));
-
-    await localApp.close();
-  });
-
-  it('POST /api/threads rejects cross-user backlogItemId with 400', async () => {
-    const { BacklogStore } = await import('../dist/domains/cats/services/stores/ports/BacklogStore.js');
-    const { threadsRoutes } = await import('../dist/routes/threads.js');
-    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
-
-    const backlogStore = new BacklogStore();
-    // Create item owned by bob
-    const bobItem = backlogStore.create({
-      userId: 'bob',
-      title: 'Bob Feature',
-      summary: 'bob only',
-      priority: 'medium',
-      tags: [],
-      createdBy: 'user',
-    });
-
-    const localThreadStore = new ThreadStore();
-    const localApp = Fastify();
-    await localApp.register(threadsRoutes, { threadStore: localThreadStore, backlogStore });
-    await localApp.ready();
-
-    // Alice tries to link bob's item
-    const res = await localApp.inject({
-      method: 'POST',
-      url: '/api/threads',
-      payload: { userId: 'alice', title: 'Cross User', backlogItemId: bobItem.id },
-    });
-    assert.equal(res.statusCode, 400);
-    const body = JSON.parse(res.body);
-    assert.ok(body.error?.includes('backlog'));
+    assert.equal(body.backlogItemId, 'item-legacy-1');
 
     await localApp.close();
   });
@@ -968,33 +897,23 @@ describe('Thread API', () => {
     assert.equal(body.pinnedAt, null);
   });
 
-  it('PATCH /api/threads/:id links and clears an owner-validated backlog item after creation', async () => {
-    const { BacklogStore } = await import('../dist/domains/cats/services/stores/ports/BacklogStore.js');
+  it('PATCH /api/threads/:id links and clears a thread backlogItemId for its owner', async () => {
     const { threadsRoutes } = await import('../dist/routes/threads.js');
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
-    const backlogStore = new BacklogStore();
     const localThreadStore = new ThreadStore();
-    const item = backlogStore.create({
-      userId: 'alice',
-      title: 'F322 post-create metadata',
-      summary: 'Move feature choice out of first-message admission',
-      priority: 'medium',
-      tags: ['F322'],
-      createdBy: 'user',
-    });
     const thread = localThreadStore.create('alice', 'Real conversation');
     const localApp = Fastify();
-    await localApp.register(threadsRoutes, { threadStore: localThreadStore, backlogStore });
+    await localApp.register(threadsRoutes, { threadStore: localThreadStore });
     await localApp.ready();
 
     const linked = await localApp.inject({
       method: 'PATCH',
       url: `/api/threads/${thread.id}`,
       headers: { 'x-cat-cafe-user': 'alice' },
-      payload: { backlogItemId: item.id },
+      payload: { backlogItemId: 'item-f322' },
     });
     assert.equal(linked.statusCode, 200, linked.body);
-    assert.equal(linked.json().backlogItemId, item.id);
+    assert.equal(linked.json().backlogItemId, 'item-f322');
 
     const cleared = await localApp.inject({
       method: 'PATCH',
@@ -1007,48 +926,20 @@ describe('Thread API', () => {
     await localApp.close();
   });
 
-  it('PATCH /api/threads/:id refuses foreign backlog items and foreign threads without mutating either', async () => {
-    const { BacklogStore } = await import('../dist/domains/cats/services/stores/ports/BacklogStore.js');
+  it('PATCH /api/threads/:id refuses foreign threads without mutating them', async () => {
     const { threadsRoutes } = await import('../dist/routes/threads.js');
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
-    const backlogStore = new BacklogStore();
     const localThreadStore = new ThreadStore();
-    const aliceItem = backlogStore.create({
-      userId: 'alice',
-      title: 'Alice Feature',
-      summary: 'Alice only',
-      priority: 'medium',
-      tags: [],
-      createdBy: 'user',
-    });
-    const bobItem = backlogStore.create({
-      userId: 'bob',
-      title: 'Bob Feature',
-      summary: 'Bob only',
-      priority: 'medium',
-      tags: [],
-      createdBy: 'user',
-    });
-    const aliceThread = localThreadStore.create('alice', 'Alice Thread');
     const bobThread = localThreadStore.create('bob', 'Bob Thread');
     const localApp = Fastify();
-    await localApp.register(threadsRoutes, { threadStore: localThreadStore, backlogStore });
+    await localApp.register(threadsRoutes, { threadStore: localThreadStore });
     await localApp.ready();
-
-    const foreignItem = await localApp.inject({
-      method: 'PATCH',
-      url: `/api/threads/${aliceThread.id}`,
-      headers: { 'x-cat-cafe-user': 'alice' },
-      payload: { backlogItemId: bobItem.id },
-    });
-    assert.equal(foreignItem.statusCode, 400);
-    assert.equal((await localThreadStore.get(aliceThread.id)).backlogItemId, undefined);
 
     const foreignThread = await localApp.inject({
       method: 'PATCH',
       url: `/api/threads/${bobThread.id}`,
       headers: { 'x-cat-cafe-user': 'alice' },
-      payload: { backlogItemId: aliceItem.id },
+      payload: { backlogItemId: 'item-alice' },
     });
     assert.equal(foreignThread.statusCode, 404);
     assert.equal((await localThreadStore.get(bobThread.id)).backlogItemId, undefined);
