@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import { mkdir, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { RuntimeInteractionCardRef, RuntimeInteractionRequest } from '@cat-cafe/shared';
 import Fastify from 'fastify';
-import { requireLegacyNodeReplConsent } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-legacy-node-repl-consent.js';
+import { requireLegacyNodeReplConsent } from '../src/domains/runtime-interaction/codex-node-repl-migration-consent.js';
 import { RuntimeInteractionService } from '../src/domains/runtime-interaction/RuntimeInteractionService.js';
 import { InMemoryRuntimeInteractionStore } from '../src/domains/runtime-interaction/stores/InMemoryRuntimeInteractionStore.js';
 import { runtimeInteractionRoutes } from '../src/routes/runtime-interaction-routes.js';
@@ -19,7 +17,7 @@ import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-dire
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 
 test(
-  'the Windows legacy wrapper uses the Host grant without repeating the Store probe',
+  'the Windows Node REPL admission checks the original executable once and fences changed inputs',
   {
     skip: process.platform !== 'win32',
   },
@@ -31,7 +29,7 @@ test(
     await writeFile(program, 'synthetic executable bytes');
     let storeReads = 0;
     const childProcess = createRequire(import.meta.url)('node:child_process') as typeof import('node:child_process');
-    const { execFile, spawn } = childProcess;
+    const { execFile } = childProcess;
     childProcess.execFile = Object.assign(
       () => {
         throw new Error('Unexpected direct PowerShell call');
@@ -43,28 +41,15 @@ test(
         },
       },
     ) as typeof childProcess.execFile;
-    const launches: string[] = [];
-    childProcess.spawn = ((command: string) => {
-      launches.push(command);
-      return new EventEmitter();
-    }) as typeof childProcess.spawn;
     syncBuiltinESMExports();
-    const argv = process.argv;
-    const aliases: string[] = [];
     t.after(async () => {
-      process.argv = argv;
-      for (const name of aliases) delete process.env[name];
       childProcess.execFile = execFile;
-      childProcess.spawn = spawn;
       syncBuiltinESMExports();
       await rm(root, { recursive: true, force: true, maxRetries: 3 });
     });
 
-    const moduleUrl = new URL(
-      '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-legacy-node-repl.ts',
-      import.meta.url,
-    );
-    const { projectLegacyCodexNodeRepl } = await import(moduleUrl.href);
+    const moduleUrl = new URL('../src/config/codex-native-repl-admission.ts', import.meta.url);
+    const { admitCodexNativeRepl } = await import(moduleUrl.href);
     const env = Object.fromEntries(
       [
         'BROWSER_USE_AVAILABLE_BACKENDS',
@@ -87,46 +72,36 @@ test(
       ].map((name) => [name, 'synthetic']),
     );
     const cwd = await realpath(process.cwd());
-    const granted = await projectLegacyCodexNodeRepl(
-      {
-        args: [],
-        capabilityId: 'node_repl',
-        command: program,
-        enabled: true,
-        env,
-        legacyCodexDiscovery: true,
-        name: 'node_repl',
-        source: 'external',
-      },
-      cwd,
-    );
+    const source = {
+      args: [],
+      capabilityId: 'node_repl',
+      command: program,
+      enabled: true,
+      env,
+      legacyCodexDiscovery: true as const,
+      name: 'node_repl',
+      source: 'external' as const,
+    };
+    const helperPath = join(root, 'signed-node-repl-helper.mjs');
+    const granted = await admitCodexNativeRepl(source, cwd, helperPath);
     assert.equal(storeReads, 1);
     assert.equal(granted.binaryDigest, sha('synthetic executable bytes'));
-    Object.assign(process.env, granted.env);
-    aliases.push(...granted.server.env_vars);
-    const invoke = (attempt: string, command = program) => {
-      process.argv = [process.execPath, fileURLToPath(moduleUrl), command, granted.server.args[2]];
-      return import(`${moduleUrl.href}?wrapper=${attempt}`);
-    };
-    await invoke('approved');
-    assert.equal(storeReads, 1);
-    assert.deepEqual(launches, [program]);
-
-    const frozen = granted.server.args[2] + 'NODE_REPL_NODE_PATH';
-    process.env[frozen] = 'changed';
-    await assert.rejects(invoke('changed-environment'), /launch authority changed/);
-    process.env[frozen] = env.NODE_REPL_NODE_PATH;
-
+    assert.equal(granted.recipe.command, program);
+    assert.equal(granted.recipe.helper, helperPath);
+    assert.ok(Object.values(granted.recipe.slots).every((slot) => slot.startsWith('CLOWDER_NATIVE_MCP_SLOT_')));
+    assert.ok(Object.values(granted.env).every((value) => value === 'synthetic'));
+    assert.doesNotMatch(JSON.stringify(granted.recipe), /synthetic/);
+    assert.equal(await granted.isCurrent(source), true);
+    assert.equal(await granted.isCurrent({ ...source, env: { ...env, NODE_REPL_NODE_PATH: 'changed' } }), false);
     const other = program.replace('_1.0.0.0_', '_2.0.0.0_');
     await mkdir(dirname(other), { recursive: true });
     await writeFile(other, 'synthetic executable bytes');
-    await assert.rejects(invoke('changed-executable', other), /launch authority changed/);
+    assert.equal(await granted.isCurrent({ ...source, command: other }), false);
     const moved = join(root, 'different-physical-bin');
     await rename(dirname(program), moved);
     await symlink(moved, dirname(program), 'junction');
-    await assert.rejects(invoke('linked-executable'), /launch authority changed/);
+    assert.equal(await granted.isCurrent(source), false);
     assert.equal(storeReads, 1);
-    assert.deepEqual(launches, [program]);
   },
 );
 

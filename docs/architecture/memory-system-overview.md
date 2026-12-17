@@ -305,14 +305,26 @@ F332的整理归纳、推断关联与Matter索引按该合同在原census登记�
 
 ## Host 内核白皮书 §4.2 Q3 过渡代码退场契约
 
-本表记录 Host [#2056](https://github.com/zts212653/clowder-ai/pull/2056) 的四项存量过渡代码。清理验收按 [#2286](https://github.com/zts212653/clowder-ai/issues/2286) 的阶段和 [#2119](https://github.com/zts212653/clowder-ai/issues/2119) 的迁出标准执行。
+本表记录 S1-3 的源码切换和下阶段仍需维护的兼容入口。2026-08-15 的运行快照沿用原时间标记。正式目录版本、归档指纹、已装候选及远端 CI 结果由各自交付记录提供。[#2056](https://github.com/zts212653/clowder-ai/pull/2056) · [#2286](https://github.com/zts212653/clowder-ai/issues/2286) · [#2119](https://github.com/zts212653/clowder-ai/issues/2119)
 
-| 过渡代码锚点 | 退场触发条件 | 清理追踪 | 最迟清理里程碑 |
+| 过渡代码锚点 | S1-3 源码状态与退场条件 | 清理追踪 | 最迟清理里程碑 |
 | --- | --- | --- | --- |
-| `packages/api/src/domains/plugin/host-surface/memory/*` | [#2216](https://github.com/zts212653/clowder-ai/issues/2216) 的回合交付钩子与通用能力承接桥接调用，受支持的 Host 接管和回滚窗口关闭。历史记忆、画像和日记读回、单写者、冷重启及停用/卸载均验过。 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 兼容窗口关闭前。 |
-| `packages/api/src/domains/plugin/manager/local-package-admission.ts` 中的 `retainedMemoryPredecessors`、`publishedMemoryPredecessor` 和 `MEMORY_PLUGIN_ID` 前序特判 | 受支持的前序版本均可由通用目录或已安装包的官方证据完成回退，历史版本退出支持窗口。验收覆盖回退排空、来源保留、未核验归档在写入前拒绝和旧数据读回。 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 回滚窗口关闭前。 |
-| `packages/api/src/domains/plugin/manager/host-official-catalog.ts` 中的 `registryUpgradeIds: ['official.memory']` | 正式官方目录成为安装来源。退役对应内置候选，或由通用目录来源规则接管同包严格升版，验证离线和坏目录回退、禁止静默降级，以及 Manager 安装、升级和回滚。 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 正式目录验收时，且在该阶段关闭前。 |
-| `packages/web/public/pdl-app/project.js` 的 `PAGES.memoryPlugin` 与 `packages/web/public/pdl/themes/default/theme.yaml` 的 `memoryPlugin` 路由组 | 通用视图树锚点和声明式插件自有页面覆盖侧栏及深链。停用或卸载后路由和入口一同撤除，验收零 404、主对话零报错。 | [#2119](https://github.com/zts212653/clowder-ai/issues/2119) 与 [#2286](https://github.com/zts212653/clowder-ai/issues/2286) RFC B | Stage 2 RFC B 验收前。 |
+| Host 内嵌 `domains/memory/`、`domains/taste/`、`domains/cats/services/{profile,session/memory}/`、`domains/signal-intake/`、`luna-curation-setup.ts` 和 `test/memory/` | 已从 Host 源码树移除。`HostTurnLifecycleHooks` 承接回合挂钩，插件持有各业务状态、写事务与故障恢复。隔离冷启动核对历史数据和单写者，停用或卸载后验证挂钩撤回与主对话。 | [#2216](https://github.com/zts212653/clowder-ai/issues/2216) · [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 源码切换。 |
+| `canUseHostMemory()`、`runHostMemory()` 以及 `host-surface/memory/` 中的双跑业务桥 | 双跑分支已退出。剩余目录承载协议转发、请求绑定的源读取和模型客户端。通用能力与声明式路由覆盖现有调用后，撤除仍具名的兼容适配。 | [#2216](https://github.com/zts212653/clowder-ai/issues/2216) · [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | 双跑随 S1-3 退出。薄适配随 Stage 2 `registerOp` 验收退场。 |
+| `local-package-admission.ts` 的 Memory 前序包特判和 `host-official-catalog.ts` 的 `registryUpgradeIds: ['official.memory']` | 具名前序包与升版特判已撤除。通用目录与留存的官方包来源证据承接安装、版本核验和回退。验收覆盖来源保留、归档写前校验、离线场景和失败后的恢复。 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 目录与回滚验收。 |
+| 既有记忆 HTTP/MCP 和审批适配器 | 保留原 URL、工具、会话鉴权和响应语义。`registerOp` 及通用工具投影接管 HTTP/MCP 入口后删除对应薄代理。审批适配器随通用结构化卡片接管退场。 | [#2119](https://github.com/zts212653/clowder-ai/issues/2119) · [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | HTTP 随 Stage 2。MCP 与审批随 Stage 2–3 的对应入口验收。 |
+| `PAGES.memoryPlugin`、默认主题 `memoryPlugin` 路由组和记忆前端页面 | 保留现有页面与导航。通用视图树锚点及插件声明覆盖侧栏和原深链后，撤除具名路由组，并验证停用、卸载、零 404 和主对话。 | [#2119](https://github.com/zts212653/clowder-ai/issues/2119) · [#2286](https://github.com/zts212653/clowder-ai/issues/2286) RFC B | Stage 2 RFC B 验收前。 |
+| Auto-Dream 产品源 `domains/auto-dream/` | 保留日记、睡眠姿态、猫的私有 seed 与意图投递。记忆索引读取既有投影入口，独立执行重建。原产品源由 Stage 2 第三批接管后再退场。 | [#2119](https://github.com/zts212653/clowder-ai/issues/2119) · [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 2 第三批验收。 |
+
+### S1-3 历史数据切换
+
+- Host 调度器从未分库的 `evidence.sqlite` 只读采纳已知调度表，把表、序列和迁移标记写入独立 `.scheduler.sqlite`。已有 sidecar 持有的表优先，重启从 sidecar 读写。
+- Plugin 安装先在私有目录取得旧 SQLite 与对应 WAL 的快照，校验复制期间的源一致性，再发布完整 SQLite backup。插件当前数据优先，后续索引、事件、Profile、私人 Taste 及 Library 的写入归安装数据目录。公开 Taste 保持经批准的 Git 发布流程。
+- 正式升级首次启动官方 Memory 插件时，Host 只读扫描该实例现有 Redis 配置中的旧线程记忆前缀，并将已知线程的原始字段写入插件私有目录的一次性迁移附件。插件以单事务采纳，已有私有值优先。旧 Redis 键无写入或删除。受支持的前序版本完成迁移验收后，随 #2286 的 Stage 2 兼容签收移除这条迁移路径。
+- 旧待确认召回回执通过只读迁移附件输入。插件私有数据库接收回执并持有后续写入与去重。受支持的前序版本全部完成首次私有库启动后，在 #2286 的 Stage 2 兼容签收中删除附件读取。
+- 官方目录按 Host 已实现的契约版本加载覆盖层。旧 Host 继续从基础目录选择可用的 Memory 版本。新 Host 从契约覆盖层发现经过发布验真的兼容版本，已有旧插件可通过 Manager 更新并重新启用，继续沿用同一实例及私有数据。
+- Auto-Dream 日记原件与种子仍由产品源负责。`world:diary` 和 `domain-personal-memory` 是插件端可重建的读投影，冷启动保留既有数据与可见性。验收从 `.tmp-verify/legacy-snapshot/` 的隔离副本进行。当地历史分类为空时使用该分类的历史 schema 夹具。
+- `session.init` 只读启动时准备的投影。原生请求的真实递送才写 Profile 或 Cue 观察回执。Host 钩子保留单项 `300 ms`、`400 ms`、`5,000 ms` 的硬期限，停用同时撤销声明和在途调用。保留浏览器会话、Owner/Scope、原始坐标和插件单写者约束。[Ownership Memory / Evidence](./ownership/cells/memory.md)
 
 ## 十条硬边界
 

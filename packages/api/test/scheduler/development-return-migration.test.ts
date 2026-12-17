@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations, SCHEMA_V5, SCHEMA_V8_DYNAMIC_TASKS } from '../../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
+import {
+  legacyDynamicTasksSchema,
+  legacyRunLedgerSchema,
+  migrateSchedulerFixture,
+  rejectSchemaCommit,
+} from '../helpers/scheduler-migration-fixture.js';
 import { installV43CueLedgerSchemaFixture } from '../helpers/v43-memory-cue-ledger-fixture.js';
 
 test('V46 preserves existing execution rows and rolls back its private column if the version commit fails', () => {
   const db = new Database(':memory:');
-  db.exec(SCHEMA_V5);
-  db.exec(SCHEMA_V8_DYNAMIC_TASKS);
+  db.exec(legacyRunLedgerSchema);
+  db.exec(legacyDynamicTasksSchema);
   installV43CueLedgerSchemaFixture(db);
   db.exec(`ALTER TABLE dynamic_task_defs ADD COLUMN entrusted_work_reevaluation_json TEXT;
     ALTER TABLE dynamic_task_defs ADD COLUMN owner_auth_provenance TEXT;
@@ -18,14 +23,12 @@ test('V46 preserves existing execution rows and rolls back its private column if
     (id, template_id, trigger_json, params_json, display_json, enabled, created_by, created_at)
     VALUES ('existing', 'reminder', '{"type":"once","fireAt":42}', '{"message":"retained"}', '{"label":"Legacy","category":"system"}', 1, 'codex-sol', '2026-09-19')`).run();
   const before = db.prepare('SELECT * FROM dynamic_task_defs').all() as Array<Record<string, unknown>>;
-  db.exec(
-    "CREATE TRIGGER reject_v46 BEFORE INSERT ON schema_version WHEN NEW.version = 46 BEGIN SELECT RAISE(ABORT, 'injected V46 failure'); END",
-  );
-  assert.throws(() => applyMigrations(db), /injected V46 failure/);
+  const restoreSchemaCommit = rejectSchemaCommit(db, 'injected V46 failure');
+  assert.throws(() => migrateSchedulerFixture(db), /injected V46 failure/);
   assert.deepEqual(db.prepare('SELECT * FROM dynamic_task_defs').all(), before);
-  db.exec('DROP TRIGGER reject_v46');
-  applyMigrations(db);
-  applyMigrations(db);
+  restoreSchemaCommit();
+  migrateSchedulerFixture(db);
+  migrateSchedulerFixture(db);
   const after = db
     .prepare('SELECT * FROM dynamic_task_defs')
     .all()
@@ -51,20 +54,18 @@ test('V46 preserves existing execution rows and rolls back its private column if
   const store = new DynamicTaskStore(db);
   assert.equal(store.getPrivateExecutionReturn('existing'), null);
   assert.deepEqual(store.getById('existing').params, { message: 'retained' });
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 46').get().n, 1);
+  assert.equal(db.pragma('user_version', { simple: true }), 1);
   db.close();
 });
 
 test('V47 storage fence and schema version commit atomically without rewriting legacy rows', () => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  migrateSchedulerFixture(db);
   db.exec(
-    'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; DROP TRIGGER successor_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN successor_development_return_json; DROP TRIGGER reviewed_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN reviewed_development_return_json; DELETE FROM schema_version WHERE version >= 47',
+    'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; DROP TRIGGER successor_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN successor_development_return_json; DROP TRIGGER reviewed_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN reviewed_development_return_json; PRAGMA user_version = 0',
   );
-  db.exec(
-    "CREATE TRIGGER reject_v47 BEFORE INSERT ON schema_version WHEN NEW.version = 47 BEGIN SELECT RAISE(ABORT, 'injected V47 failure'); END",
-  );
-  assert.throws(() => applyMigrations(db), /injected V47 failure/);
+  const restoreSchemaCommit = rejectSchemaCommit(db, 'injected V47 failure');
+  assert.throws(() => migrateSchedulerFixture(db), /injected V47 failure/);
   assert.equal(
     db
       .prepare('PRAGMA table_info(dynamic_task_defs)')
@@ -76,20 +77,20 @@ test('V47 storage fence and schema version commit atomically without rewriting l
     db.prepare("SELECT name FROM sqlite_master WHERE name = 'reviewed_development_return_no_delete'").get(),
     undefined,
   );
-  db.exec('DROP TRIGGER reject_v47');
-  applyMigrations(db);
-  applyMigrations(db);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 47').get().n, 1);
+  restoreSchemaCommit();
+  migrateSchedulerFixture(db);
+  migrateSchedulerFixture(db);
+  assert.equal(db.pragma('user_version', { simple: true }), 1);
   db.close();
 });
 
 test('V59 reserves a storage fence that V52 readers cannot project as executable return authority', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     const columns = db.prepare('PRAGMA table_info(dynamic_task_defs)').all() as { name: string }[];
     assert.ok(columns.some((column) => column.name === 'successor_development_return_json'));
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 59').get().n, 1);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
     db.prepare(`INSERT INTO dynamic_task_defs
       (id, template_id, trigger_json, params_json, display_json, enabled, created_by, created_at,
         successor_development_return_json)
@@ -113,14 +114,12 @@ test('V59 reserves a storage fence that V52 readers cannot project as executable
 test('V59 storage fence and version marker roll back atomically, then reenter idempotently', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     db.exec(
-      'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; DROP TRIGGER successor_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN successor_development_return_json; DELETE FROM schema_version WHERE version >= 59',
+      'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; DROP TRIGGER successor_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN successor_development_return_json; PRAGMA user_version = 0',
     );
-    db.exec(
-      "CREATE TRIGGER reject_v59 BEFORE INSERT ON schema_version WHEN NEW.version = 59 BEGIN SELECT RAISE(ABORT, 'injected V59 failure'); END",
-    );
-    assert.throws(() => applyMigrations(db), /injected V59 failure/);
+    const restoreSchemaCommit = rejectSchemaCommit(db, 'injected V59 failure');
+    assert.throws(() => migrateSchedulerFixture(db), /injected V59 failure/);
     const columns = db.prepare('PRAGMA table_info(dynamic_task_defs)').all() as { name: string }[];
     assert.equal(
       columns.some((column) => column.name === 'successor_development_return_json'),
@@ -130,10 +129,10 @@ test('V59 storage fence and version marker roll back atomically, then reenter id
       db.prepare("SELECT name FROM sqlite_master WHERE name = 'successor_development_return_no_delete'").get(),
       undefined,
     );
-    db.exec('DROP TRIGGER reject_v59');
-    applyMigrations(db);
-    applyMigrations(db);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 59').get().n, 1);
+    restoreSchemaCommit();
+    migrateSchedulerFixture(db);
+    migrateSchedulerFixture(db);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = 'successor_development_return_no_delete'").get());
   } finally {
     db.close();
@@ -143,10 +142,11 @@ test('V59 storage fence and version marker roll back atomically, then reenter id
 test('V59 repairs the successor fence when reverted V53-V57 markers outlive their schema', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     db.exec(
-      'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; DROP TRIGGER successor_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN successor_development_return_json; DELETE FROM schema_version WHERE version >= 53',
+      'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; DROP TRIGGER successor_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN successor_development_return_json; PRAGMA user_version = 0',
     );
+    db.exec('CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
     for (const version of [53, 54, 55, 56, 57]) {
       db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(
         version,
@@ -154,12 +154,12 @@ test('V59 repairs the successor fence when reverted V53-V57 markers outlive thei
       );
     }
 
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
 
     const columns = db.prepare('PRAGMA table_info(dynamic_task_defs)').all() as { name: string }[];
     assert.ok(columns.some((column) => column.name === 'successor_development_return_json'));
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = 'successor_development_return_no_delete'").get());
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 59').get().n, 1);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
 
     const store = new DynamicTaskStore(db);
     store.upsert({
@@ -182,15 +182,15 @@ test('V59 repairs the successor fence when reverted V53-V57 markers outlive thei
   }
 });
 
-test('V59 restores a missing successor trigger even when its version marker already exists', () => {
+test('sidecar initialization restores a missing successor trigger from pre-split storage', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
-    db.exec('DROP TRIGGER successor_development_return_no_delete');
+    migrateSchedulerFixture(db);
+    db.exec('DROP TRIGGER successor_development_return_no_delete; PRAGMA user_version = 0');
 
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
 
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 59').get().n, 1);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = 'successor_development_return_no_delete'").get());
   } finally {
     db.close();
@@ -200,10 +200,10 @@ test('V59 restores a missing successor trigger even when its version marker alre
 test('V67 fences parent-bound returns from every earlier executable projection', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     const columns = db.prepare('PRAGMA table_info(dynamic_task_defs)').all() as { name: string }[];
     assert.ok(columns.some((column) => column.name === 'parent_bound_development_return_json'));
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 67').get().n, 1);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
     db.prepare(`INSERT INTO dynamic_task_defs
       (id, template_id, trigger_json, params_json, display_json, enabled, created_by, created_at,
         parent_bound_development_return_json)
@@ -224,14 +224,12 @@ test('V67 fences parent-bound returns from every earlier executable projection',
 test('V67 storage fence and version marker roll back atomically, then reenter idempotently', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
+    migrateSchedulerFixture(db);
     db.exec(
-      'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; DELETE FROM schema_version WHERE version >= 67',
+      'DROP TRIGGER parent_bound_development_return_no_delete; ALTER TABLE dynamic_task_defs DROP COLUMN parent_bound_development_return_json; PRAGMA user_version = 0',
     );
-    db.exec(
-      "CREATE TRIGGER reject_v67 BEFORE INSERT ON schema_version WHEN NEW.version = 67 BEGIN SELECT RAISE(ABORT, 'injected V67 failure'); END",
-    );
-    assert.throws(() => applyMigrations(db), /injected V67 failure/);
+    const restoreSchemaCommit = rejectSchemaCommit(db, 'injected V67 failure');
+    assert.throws(() => migrateSchedulerFixture(db), /injected V67 failure/);
     const columns = db.prepare('PRAGMA table_info(dynamic_task_defs)').all() as { name: string }[];
     assert.equal(
       columns.some((column) => column.name === 'parent_bound_development_return_json'),
@@ -241,10 +239,10 @@ test('V67 storage fence and version marker roll back atomically, then reenter id
       db.prepare("SELECT name FROM sqlite_master WHERE name = 'parent_bound_development_return_no_delete'").get(),
       undefined,
     );
-    db.exec('DROP TRIGGER reject_v67');
-    applyMigrations(db);
-    applyMigrations(db);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 67').get().n, 1);
+    restoreSchemaCommit();
+    migrateSchedulerFixture(db);
+    migrateSchedulerFixture(db);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
     assert.ok(
       db.prepare("SELECT name FROM sqlite_master WHERE name = 'parent_bound_development_return_no_delete'").get(),
     );
@@ -257,7 +255,7 @@ for (const missingTrigger of [false, true]) {
   test(`V47 reentry preserves existing rows and storage fences with missingTrigger=${missingTrigger}`, () => {
     const db = new Database(':memory:');
     try {
-      applyMigrations(db);
+      migrateSchedulerFixture(db);
       db.prepare(`INSERT INTO dynamic_task_defs
         (id, template_id, trigger_json, params_json, display_json, enabled, created_by, created_at,
           reviewed_development_return_json)
@@ -276,18 +274,18 @@ for (const missingTrigger of [false, true]) {
       const table = db
         .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dynamic_task_defs'")
         .get();
-      db.exec('DELETE FROM schema_version WHERE version >= 47');
+      db.exec('PRAGMA user_version = 0');
       if (missingTrigger) db.exec('DROP TRIGGER reviewed_development_return_no_delete');
 
-      applyMigrations(db);
-      applyMigrations(db);
+      migrateSchedulerFixture(db);
+      migrateSchedulerFixture(db);
 
       assert.deepEqual(db.prepare('SELECT * FROM dynamic_task_defs ORDER BY id').all(), before);
       assert.deepEqual(
         db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dynamic_task_defs'").get(),
         table,
       );
-      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 47').get().n, 1);
+      assert.equal(db.pragma('user_version', { simple: true }), 1);
       assert.throws(
         () => db.exec("UPDATE dynamic_task_defs SET enabled = 1 WHERE id = 'reviewed'"),
         /CHECK constraint failed/,
@@ -310,13 +308,11 @@ for (const missingTrigger of [false, true]) {
 test('V47 reentry rolls back a restored trigger if the version marker fails, then retries', () => {
   const db = new Database(':memory:');
   try {
-    applyMigrations(db);
-    db.exec('DELETE FROM schema_version WHERE version >= 47; DROP TRIGGER reviewed_development_return_no_delete');
+    migrateSchedulerFixture(db);
+    db.exec('PRAGMA user_version = 0; DROP TRIGGER reviewed_development_return_no_delete');
     const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dynamic_task_defs'").get();
-    db.exec(
-      "CREATE TRIGGER reject_v47 BEFORE INSERT ON schema_version WHEN NEW.version = 47 BEGIN SELECT RAISE(ABORT, 'injected V47 failure'); END",
-    );
-    assert.throws(() => applyMigrations(db), /injected V47 failure/);
+    const restoreSchemaCommit = rejectSchemaCommit(db, 'injected V47 failure');
+    assert.throws(() => migrateSchedulerFixture(db), /injected V47 failure/);
     assert.equal(
       db.prepare("SELECT name FROM sqlite_master WHERE name = 'reviewed_development_return_no_delete'").get(),
       undefined,
@@ -325,10 +321,10 @@ test('V47 reentry rolls back a restored trigger if the version marker fails, the
       db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'dynamic_task_defs'").get(),
       table,
     );
-    db.exec('DROP TRIGGER reject_v47');
-    applyMigrations(db);
+    restoreSchemaCommit();
+    migrateSchedulerFixture(db);
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = 'reviewed_development_return_no_delete'").get());
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 47').get().n, 1);
+    assert.equal(db.pragma('user_version', { simple: true }), 1);
   } finally {
     db.close();
   }

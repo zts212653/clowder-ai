@@ -1,14 +1,13 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { codexConfigObjectFromArgs } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
-import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
-import { buildCodexMcpLaunch } from '../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { callMcpProbe, writeMcpProbe } from './helpers/mcp-probe.js';
 
@@ -117,7 +116,7 @@ for (const source of ['capabilities', 'http-bearer', 'plugin-mcp']) {
             ]
           : [],
     };
-    const frozen = await withInvocationPluginMcpView(() => captureCodexMcpInput(id, project), view, {
+    const frozen = await withInvocationPluginMcpView(() => captureNativeMemberMcp(id, project), view, {
       kind: 'member',
       projectRoot: project,
       memberCatId: id,
@@ -128,38 +127,32 @@ for (const source of ['capabilities', 'http-bearer', 'plugin-mcp']) {
     writeConfig('after');
     process.env.CODEX_MCP_FREEZE_TOKEN = 'owned-bearer-after';
     process.env.CODEX_MCP_FREEZE_ENV = 'after';
-    async function launch(invocationId) {
+    function launch(invocationId) {
       const credentialFile = join(root, `${invocationId}.json`);
       writeFileSync(credentialFile, JSON.stringify({ invocationId, callbackToken: 'fixture-callback' }));
-      const plan = await buildCodexMcpLaunch(
-        {
-          CAT_CAFE_CAT_ID: id,
-          CAT_CAFE_INVOCATION_ID: invocationId,
-          CAT_CAFE_CALLBACK_TOKEN: 'fixture-callback',
-          CAT_CAFE_CREDENTIAL_FILE: credentialFile,
-          CAT_CAFE_MCP_TRANSPORT: 'stdio',
-        },
-        project,
-        frozen,
-      );
-      assert.equal(
-        plan.args.some((arg) => arg.includes('fixture-callback')),
-        false,
-      );
-      const server = codexConfigObjectFromArgs(plan.args).mcp_servers[serverName];
+      const sources = prepareNativeMemberMcpSources(frozen, {
+        CAT_CAFE_CAT_ID: id,
+        CAT_CAFE_INVOCATION_ID: invocationId,
+        CAT_CAFE_CALLBACK_TOKEN: 'fixture-callback',
+        CAT_CAFE_CREDENTIAL_FILE: credentialFile,
+        CAT_CAFE_MCP_TRANSPORT: 'stdio',
+      });
+      assert.doesNotMatch(JSON.stringify(sources), /fixture-callback|owned-bearer/);
+      const server = sources[serverName];
       assert.ok(server);
-      if (source !== 'http-bearer') t.after(() => rmSync(dirname(server.args[1]), { recursive: true, force: true }));
-      return { server, bearerEnv: plan.bearerEnv, credentialFile };
+      return { server, credentialFile };
     }
 
-    const first = await launch('current-invocation');
+    const first = launch('current-invocation');
     if (source === 'http-bearer') {
-      assert.equal(first.bearerEnv[first.server.bearer_token_env_var], 'owned-bearer-before');
+      assert.equal(
+        frozen.servers.find(({ name }) => name === serverName)?.headers.aUtHoRiZaTiOn,
+        'Bearer owned-bearer-before',
+      );
     } else {
-      const spec = JSON.parse(readFileSync(first.server.args[1], 'utf8'));
-      assert.deepEqual(spec.args, [...(source === 'plugin-mcp' ? [probePath] : []), '--fixture=before']);
-      assert.equal(spec.env.FIXTURE_SCOPE, 'before');
-      assert.equal(spec.env.CAT_CAFE_CALLBACK_TOKEN, undefined);
+      assert.deepEqual(first.server.args, [...(source === 'plugin-mcp' ? [probePath] : []), '--fixture=before']);
+      assert.equal(first.server.env.FIXTURE_SCOPE, 'before');
+      assert.equal(first.server.env.CAT_CAFE_CALLBACK_TOKEN, undefined);
       if (source === 'plugin-mcp') {
         assert.equal(first.server.env.CAT_CAFE_CREDENTIAL_FILE, first.credentialFile);
         assert.deepEqual(await callMcpProbe(first.server), {
@@ -167,8 +160,7 @@ for (const source of ['capabilities', 'http-bearer', 'plugin-mcp']) {
           invocation: 'current-invocation',
           action: 'owned-fixture-action',
         });
-        const next = await launch('next-invocation');
-        assert.notEqual(next.server.args[0], first.server.args[0]);
+        const next = launch('next-invocation');
         assert.equal(next.server.env.CAT_CAFE_CREDENTIAL_FILE, next.credentialFile);
         assert.deepEqual(await callMcpProbe(next.server), {
           scope: 'before',

@@ -1,29 +1,12 @@
-import { DEFAULT_MESSAGE_SEARCH_SORT, type MessageSearchInput, type MessageSearchResponse } from '@cat-cafe/shared';
-import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
-import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
-import type { IEvidenceStore } from '../memory/interfaces.js';
-import { MessageSearchService } from '../memory/MessageSearchService.js';
-import { boundMessageSearchResponse } from '../memory/message-search-budget.js';
+import {
+  boundMessageSearchResponse,
+  DEFAULT_MESSAGE_SEARCH_SORT,
+  type MessageSearchInput,
+  type MessageSearchResponse,
+} from '@cat-cafe/shared';
 import type { ConciergeSearchContextResult, HandleEntry } from './concierge-search-context.js';
 
-export type ConciergeMessageSearch = (input: MessageSearchInput) => Promise<MessageSearchResponse>;
-
-export function createConciergeMessageSearch(deps: {
-  evidenceStore?: IEvidenceStore;
-  threadStore?: IThreadStore | null;
-  messageStore: IMessageStore;
-  userId: string;
-  source?: { threadId: string; messageId: string };
-}): ConciergeMessageSearch {
-  const { evidenceStore, threadStore, messageStore } = deps;
-  if (!evidenceStore || !threadStore)
-    return async () => {
-      throw new Error('Message search unavailable');
-    };
-  const service = new MessageSearchService({ evidenceStore, threadStore, messageStore });
-  return (input) =>
-    service.search(input, { userId: deps.userId, viewer: { type: 'user' }, publicReply: true, source: deps.source });
-}
+export type ConciergeMessageSearch = (input: MessageSearchInput) => Promise<MessageSearchResponse | null>;
 
 export async function buildConciergeMessageSearchContext(
   query: string,
@@ -31,12 +14,14 @@ export async function buildConciergeMessageSearchContext(
   maxResults: number,
   binding: (label: string, anchor: HandleEntry['anchor']) => string,
 ): Promise<ConciergeSearchContextResult> {
-  let response: MessageSearchResponse;
+  let response: MessageSearchResponse | null;
   try {
     response = await search({ query, sort: DEFAULT_MESSAGE_SEARCH_SORT, mode: 'hybrid', limit: maxResults });
   } catch {
-    return { handles: [], handleCount: 0, contextString: '\n消息检索暂不可用；不能据此断言没有相关消息。\n' };
+    response = null;
   }
+  if (!response)
+    return { handles: [], handleCount: 0, contextString: '\n消息检索暂不可用；不能据此断言没有相关消息。\n' };
   const results = response.results.filter((result) => result.publiclyQuotable).slice(0, maxResults);
   const handles: HandleEntry[] = results.map((result, index) => ({
     label: `R${index + 1}`,

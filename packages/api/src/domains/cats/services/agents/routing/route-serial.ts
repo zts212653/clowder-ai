@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { RoutingPreflightDecisionV1 } from '@cat-cafe/shared';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { InvocationServiceScope } from '../invocation/invocation-service-scope.js';
@@ -106,7 +107,6 @@ import {
   turnCustodyWakeSourceCategory,
 } from '../../../../ball-custody/turn-custody-wake-provenance.js';
 import { conciergeContextForCat, prepareConciergeContext } from '../../../../concierge/ConciergeRoutingInterceptor.js';
-import { createConciergeMessageSearch } from '../../../../concierge/concierge-message-search.js';
 import {
   buildConciergeActions,
   extractTriagePlanIdsFromActions,
@@ -122,13 +122,6 @@ import {
   guideContextForCat,
   prepareGuideContext,
 } from '../../../../guides/GuideRoutingInterceptor.js';
-import type { MemoryCueOpportunitySeed } from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
-// F260 AC-B8: Entity nudge — scan human input for already-registered entity references.
-import { type EntityNudgeCandidateBatch, EntityNudgeService } from '../../../../memory/EntityNudgeService.js';
-import { sharedEventStore, sharedNudgeCooldown } from '../../../../memory/entity-nudge-state.js';
-import type { PushRecallPresentation } from '../../../../memory/f200-types.js';
-import type { PreparedProactiveMemoryNudge } from '../../../../memory/ProactiveMemoryNudgeService.js';
-import { mergePushRecallPresentations, triggerRecallCorrelation } from '../../../../memory/recall-correlation-hook.js';
 import {
   preflightRoutingDispatch,
   routingDispatchPreflightReceipt,
@@ -170,7 +163,6 @@ import {
   recallToolInputSummary,
 } from '../../tool-usage/derive-result-summary.js';
 import { normalizeMcpToolName } from '../../tool-usage/normalize-mcp-tool-name.js';
-import { RECALL_CORRELATION_EVENT_WINDOW } from '../../tool-usage/ToolEventLog.js';
 import { getStreamingTtsRegistry, StreamingTtsChunker } from '../../tts/StreamingTtsChunker.js';
 import { getVoiceBlockSynthesizer } from '../../tts/VoiceBlockSynthesizer.js';
 import {
@@ -244,13 +236,10 @@ import {
   hydrateVisibleA2ATriggerPromptMessage,
   isFinalGenerationBriefingBoundary,
   isUserFacingSystemInfoContent,
-  judgmentSurfaceCueSeeds,
   mergePersistedPromptMessages,
-  operationalKnowledgeCueSeeds,
   routeContentBlocksForCat,
   shouldPersistContextBriefing,
   storedMessageTimestamp,
-  subjectSeenCueSeeds,
   toStoredToolEvent,
   upsertMaxBoundary,
 } from './route-helpers.js';
@@ -261,9 +250,6 @@ import { evaluateVoidHold } from './void-hold-detect.js';
 import { buildVoteTally, checkVoteCompletion, extractVoteFromText, VOTE_RESULT_SOURCE } from './vote-intercept.js';
 
 const log = createModuleLogger('route-serial');
-
-// F260 P1-2 R2 fix: Nudge singletons moved to entity-nudge-state.ts
-// (shared across serial + parallel strategies — see sharedCandidateTracker/sharedNudgeCooldown)
 
 const BALL_CUSTODY_INVOCATION_HEARTBEAT_MIN_INTERVAL_MS = 30_000;
 
@@ -494,6 +480,7 @@ export async function* routeSerial(
   options: RouteOptions = {},
 ): AsyncIterable<AgentMessage> {
   const invocationServices = new InvocationServiceScope();
+  const routeGroupId = options.parentInvocationId ?? randomUUID();
   // PR-3a: the R of every turn this route admits is the route's to commit until its own terminal
   // commit has run, so no stop or repair path writes it meanwhile (ResponseProducerRegistry).
   const routeResponseProducers = responseProducers.openRouteScope();
@@ -637,13 +624,10 @@ export async function* routeSerial(
       const searchResult = await buildConciergeSearchContext({
         userMessage: message,
         threadId,
-        evidenceStore: deps.evidenceStore,
-        messageSearch: createConciergeMessageSearch({
-          evidenceStore: deps.evidenceStore,
-          threadStore: deps.invocationDeps.threadStore,
-          messageStore: deps.messageStore,
+        messageSearch: deps.conciergeMessageSearch?.({
           userId,
-          ...(currentUserMessageId ? { source: { threadId, messageId: currentUserMessageId } } : {}),
+          threadId,
+          ...(currentUserMessageId ? { sourceMessageId: currentUserMessageId } : {}),
         }),
       });
       conciergeSearchContextString = searchResult.contextString;
@@ -653,68 +637,6 @@ export async function* routeSerial(
     }
   }
 
-  // F260 AC-B8: Entity nudge — scan HUMAN input only.
-  checkpointPreparation('concierge_search');
-  // P1-1 R2 fix: Gate on frustrationAutoIssueEligible (typed user-origin flag plumbed
-  // through routeExecution). This excludes A2A, connector, callback multi-mention, and
-  // queue-replayed messages — not just those with a2aTriggerMessageId.
-  // P1-2 R2 fix: Use shared singletons from entity-nudge-state.ts (cross-strategy state).
-  const cueOccurredAt = Date.now();
-  const memoryCueOpportunitySeeds = [...(options.memoryCueOpportunitySeeds ?? [])];
-  let entityNudgePresentation:
-    | {
-        service: EntityNudgeService;
-        candidates: EntityNudgeCandidateBatch;
-        sourceMessageId: string;
-        seeds: readonly Extract<MemoryCueOpportunitySeed, { kind: 'subject_seen' }>[];
-      }
-    | undefined;
-  let entityNudgePromptTokenEstimate = 0;
-  let routeOwnedNudgePromptContext = '';
-  let preparedProactiveMemoryNudge: PreparedProactiveMemoryNudge | null = null;
-  if (deps.evidenceStore && options.frustrationAutoIssueEligible !== false) {
-    try {
-      const evidenceDb = (deps.evidenceStore as { getDb?: () => import('better-sqlite3').Database }).getDb?.();
-      if (evidenceDb) {
-        const nudgeService = new EntityNudgeService(evidenceDb, sharedNudgeCooldown(), sharedEventStore(evidenceDb));
-        const nudgeResult = nudgeService.detectCandidates({
-          text: message,
-          threadId,
-          ownerUserId: userId,
-        });
-        const subjectCueSeeds = deps.invocationDeps.memoryCuePromptService
-          ? subjectSeenCueSeeds({
-              result: nudgeResult,
-              sourceMessageId: currentUserMessageId,
-              occurredAt: cueOccurredAt,
-            })
-          : [];
-        memoryCueOpportunitySeeds.push(...subjectCueSeeds);
-        // One F260 consumer admission owns the combined cap and delivery receipt.
-        // Private person cues remain a separate projection of these admitted subjects.
-        if (currentUserMessageId && nudgeResult.nudges.length > 0) {
-          entityNudgePresentation = {
-            service: nudgeService,
-            candidates: nudgeResult,
-            sourceMessageId: currentUserMessageId,
-            seeds: subjectCueSeeds,
-          };
-          entityNudgePromptTokenEstimate = estimateTokens(EntityNudgeService.formatForPrompt(nudgeResult));
-        }
-      }
-    } catch (nudgeErr) {
-      log.warn({ err: nudgeErr, threadId }, '[F260] entity nudge hook failed — fail-open, no nudges this invocation');
-    }
-  }
-  checkpointPreparation('entity_nudge');
-  if (deps.proactiveMemoryNudgeService && currentUserMessageId && options.frustrationAutoIssueEligible !== false) {
-    preparedProactiveMemoryNudge = await deps.proactiveMemoryNudgeService.prepare({
-      ownerUserId: userId,
-      currentUserMessageId,
-    });
-    routeOwnedNudgePromptContext += preparedProactiveMemoryNudge.context;
-  }
-  checkpointPreparation('proactive_memory');
   let humanDispositionFeedbackPromptContext = '';
   if (
     deps.humanDispositionFeedbackContextService &&
@@ -730,27 +652,8 @@ export async function* routeSerial(
     }
   }
   checkpointPreparation('disposition_feedback');
-  if (deps.invocationDeps.memoryCuePromptService) {
-    memoryCueOpportunitySeeds.push(
-      ...judgmentSurfaceCueSeeds({
-        sopStageHint,
-        promptTags: options.frustrationAutoIssueEligible !== false ? promptTags : undefined,
-        occurredAt: cueOccurredAt,
-      }),
-      ...operationalKnowledgeCueSeeds({
-        message,
-        sourceMessageId: currentUserMessageId,
-        ownerOriginEligible: options.frustrationAutoIssueEligible !== false,
-        sopStageHint,
-        occurredAt: cueOccurredAt,
-      }),
-    );
-  }
-  const routeLevelNudgePromptContext = routeOwnedNudgePromptContext + humanDispositionFeedbackPromptContext;
-  checkpointPreparation('memory_cues');
 
-  const completedCatInvocationIds: Array<[string, string]> = [];
-  const pushRecallPresentationsByInvocation = new Map<string, PushRecallPresentation[]>();
+  const observedInvocations: Array<{ catId: string; invocationId: string }> = [];
   const pendingTurnCustodyShadowCloses: Array<(checkpoint: 'next_turn_boundary' | 'route_settled') => Promise<void>> =
     [];
 
@@ -913,7 +816,6 @@ export async function* routeSerial(
       // F148 OQ-2: briefing→invocation link + context eval
       let briefingMessageId: string | undefined;
       let briefingCoverageMap: import('./context-transport.js').CoverageMap | undefined;
-      const currentPushRecallPresentations: PushRecallPresentation[] = [];
 
       // Only pass images/uploads for the first cat (user's original target)
       const isOriginalTarget = index < targetCats.length;
@@ -1151,44 +1053,8 @@ export async function* routeSerial(
         : '';
       // Signal articles are retrieved through explicit signal tools, not ordinary delivery.
 
-      // F163 AC-A3: always_on constitutional docs injection (fail-open, flag-gated)
-      // shadow: query but do NOT inject into prompt (record-only for experiment diff)
-      // on: query AND inject into prompt
-      // off: skip entirely
-      let alwaysOnDocs: readonly { anchor: string; title: string; summary: string }[] | undefined;
-      let alwaysOnInjectionMode: 'off' | 'shadow' | 'on' = 'off';
-      if (deps.evidenceStore) {
-        try {
-          const { freezeFlags } = await import('../../../../../domains/memory/f163-types.js');
-          const f163Flags = freezeFlags();
-          alwaysOnInjectionMode = f163Flags.alwaysOnInjection;
-          if (alwaysOnInjectionMode !== 'off') {
-            const evStore = deps.evidenceStore as {
-              queryAlwaysOn?: () => Array<{ anchor: string; title: string; summary: string }>;
-            };
-            if (typeof evStore.queryAlwaysOn === 'function') {
-              const docs = evStore.queryAlwaysOn();
-              if (docs.length > 0) alwaysOnDocs = docs;
-            }
-          }
-        } catch {
-          /* fail-open: always_on lookup failure does not block invocation */
-        }
-      }
-
       const invocationMode = worklist.length > 1 ? 'serial' : 'independent';
       const a2aEnabled = worklistEntry.a2aCount < maxDepth;
-      const personMemoryProposalStatusRequest =
-        activeA2ATriggerContent && activeA2ATriggerContent !== message
-          ? `${activeA2ATriggerContent}\n\n${message}`
-          : message;
-      const personMemoryProposalStatusContext = deps.personMemoryProposalStatusContextResolver
-        ? await deps.personMemoryProposalStatusContextResolver.resolve(
-            userId,
-            threadId,
-            personMemoryProposalStatusRequest,
-          )
-        : '';
       const invocationContext = [
         // Budget and identity work is measured separately from History assembly.
         buildInvocationContext({
@@ -1209,7 +1075,6 @@ export async function* routeSerial(
           ...(sopStageHint ? { sopStageHint } : {}),
           ...(voiceMode ? { voiceMode } : {}),
           ...(bootcampState ? { bootcampState, bootcampMemberCount } : {}),
-          ...(alwaysOnDocs && alwaysOnInjectionMode === 'on' ? { alwaysOnDocs } : {}),
           ...guideContextForCat(guideCtx, catId, targetCatIds, threadId),
           threadId,
           ...catConciergeContext,
@@ -1222,7 +1087,6 @@ export async function* routeSerial(
               }
             : {}),
         }),
-        personMemoryProposalStatusContext,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -1269,11 +1133,13 @@ export async function* routeSerial(
         incrementalMode &&
         Boolean(deps.invocationDeps.contextEpochOwner) &&
         catConfig?.provider !== 'openai-chatgpt-pro';
+      let continuityOptionalTokenBudget: number | undefined;
       const rebuildSessionBootstrap =
         !isSerialReborn && bootstrapSessionChainStore && bootstrapTranscriptReader
           ? async (contextProjection?: Parameters<typeof buildSessionBootstrap>[0]['contextProjection']) => {
               const bootstrapDepth = sessionPolicySnapshot.config.handoff?.bootstrapDepth;
-              return buildSessionBootstrap(
+              continuityOptionalTokenBudget = undefined;
+              const bootstrap = await buildSessionBootstrap(
                 {
                   sessionChainStore: bootstrapSessionChainStore,
                   transcriptReader: bootstrapTranscriptReader,
@@ -1286,6 +1152,8 @@ export async function* routeSerial(
                 catId,
                 threadId,
               );
+              continuityOptionalTokenBudget = bootstrap?.optionalContextTokenBudget;
+              return bootstrap;
             }
           : undefined;
       if (rebuildSessionBootstrap && !defersProjection) {
@@ -1293,9 +1161,6 @@ export async function* routeSerial(
           const bootstrap = await rebuildSessionBootstrap();
           if (bootstrap) {
             bootstrapContext = bootstrap.text;
-            if (bootstrap.pushRecallPresentations?.length) {
-              currentPushRecallPresentations.push(...bootstrap.pushRecallPresentations);
-            }
           }
         } catch {
           // Best-effort: bootstrap failure doesn't block invocation
@@ -1311,25 +1176,21 @@ export async function* routeSerial(
       let exactPromptMessageIds: string[] = [];
       const pendingContextProjectionMessages = createIdempotentPendingProjectionQueue<AgentMessage>();
       let briefingProjectionMessage: AgentMessage | undefined;
-      let pendingBriefingInput: AppendMessageInput | undefined;
+      let pendingBriefingInput: (() => AppendMessageInput) | undefined;
+      let contextWindowSupplement: import('./context-transport.js').ContextWindowSupplement | undefined;
       let bootstrapPresentationCounts: PresentationCounts | undefined;
-      let proactiveMemoryNudgeFinalized = false;
       const appendRoutePromptAdditions = (basePrompt: string): string => {
         let projectedPrompt = basePrompt;
         if (conciergeSearchContextForCat) projectedPrompt = `${projectedPrompt}\n${conciergeSearchContextForCat}`;
-        if (routeLevelNudgePromptContext) {
-          projectedPrompt = `${projectedPrompt}\n${routeLevelNudgePromptContext}`;
-          if (preparedProactiveMemoryNudge && !proactiveMemoryNudgeFinalized) {
-            deps.proactiveMemoryNudgeService?.finalize(preparedProactiveMemoryNudge);
-            proactiveMemoryNudgeFinalized = true;
-          }
+        if (humanDispositionFeedbackPromptContext) {
+          projectedPrompt = `${projectedPrompt}\n${humanDispositionFeedbackPromptContext}`;
         }
         return projectedPrompt;
       };
       const materializeFinalGenerationBriefing = async (): Promise<void> => {
         if (!pendingBriefingInput || briefingProjectionMessage) return;
         try {
-          const stored = await deps.messageStore.append(pendingBriefingInput);
+          const stored = await deps.messageStore.append(pendingBriefingInput());
           briefingMessageId = stored.id;
           briefingProjectionMessage = {
             type: 'system_info' as AgentMessageType,
@@ -1365,15 +1226,13 @@ export async function* routeSerial(
           ) + (rebuildSessionBootstrap ? MAX_SESSION_BOOTSTRAP_TOKENS : estimateTokens(bootstrapContext));
         const incMessageTokens = estimateTokens([message, conciergeSearchContextForCat].filter(Boolean).join('\n'));
         // P1 R7 fix: use shared budget helper (serial/parallel × incremental/legacy unified)
-        const incNudgeTokens =
-          (routeLevelNudgePromptContext ? estimateTokens(routeLevelNudgePromptContext) : 0) +
-          entityNudgePromptTokenEstimate;
+        const incAdditionTokens = estimateTokens(humanDispositionFeedbackPromptContext);
         const effectiveContextBudget = computeContextBudget({
           inputCeilingTokens,
           historyTokenCeiling: deriveHistoryContextTokenCeiling(inputCeilingTokens),
           systemPartsTokens: incSystemTokens,
           promptTokens: incMessageTokens,
-          nudgeTokens: incNudgeTokens,
+          additionTokens: incAdditionTokens,
         });
 
         const catModePrompt = modeSystemPromptByCat?.[catId as string] ?? modeSystemPrompt;
@@ -1392,9 +1251,6 @@ export async function* routeSerial(
               const bootstrap = await rebuildSessionBootstrap(contextProjection);
               bootstrapContext = bootstrap?.text ?? '';
               bootstrapPresentationCounts = bootstrap?.presentationCounts;
-              if (bootstrap?.pushRecallPresentations?.length) {
-                currentPushRecallPresentations.push(...bootstrap.pushRecallPresentations);
-              }
             } catch {
               bootstrapContext = '';
               bootstrapPresentationCounts = undefined;
@@ -1427,10 +1283,8 @@ export async function* routeSerial(
             },
           );
           deliveryBoundaryId = inc.boundaryId;
+          contextWindowSupplement = inc.contextWindowSupplement;
           incrementallyExposedMessageIds = inc.exposedMessageIds;
-          if (inc.pushRecallPresentations?.length) {
-            currentPushRecallPresentations.push(...inc.pushRecallPresentations);
-          }
           const seenBoundary = inc.boundaryId;
           const acknowledgeSeenCursor = async () => {
             if (!seenBoundary || !deps.deliveryCursorStore) return;
@@ -1460,12 +1314,14 @@ export async function* routeSerial(
                   ),
                 }
               : undefined;
-            pendingBriefingInput = buildBriefingMessage(inc.coverageMap, threadId, {
-              ...inc.briefingContext,
-              receiverCatId: catId,
-              receiverDisplayName: catConfig?.displayName,
-              ...(contextSurfaceProjection ? { contextSurfaceProjection } : {}),
-            });
+            const briefingCoverage = inc.coverageMap;
+            pendingBriefingInput = () =>
+              buildBriefingMessage(briefingCoverage, threadId, {
+                ...inc.briefingContext,
+                receiverCatId: catId,
+                receiverDisplayName: catConfig?.displayName,
+                ...(contextSurfaceProjection ? { contextSurfaceProjection } : {}),
+              });
           } else {
             pendingBriefingInput = undefined;
           }
@@ -1522,15 +1378,13 @@ export async function* routeSerial(
             ) + (rebuildSessionBootstrap ? MAX_SESSION_BOOTSTRAP_TOKENS : estimateTokens(bootstrapContext));
           const promptTokens = estimateTokens([prompt, conciergeSearchContextForCat].filter(Boolean).join('\n'));
           // P1 R7 fix: use shared budget helper (legacy path)
-          const legacyNudgeTokens =
-            (routeLevelNudgePromptContext ? estimateTokens(routeLevelNudgePromptContext) : 0) +
-            entityNudgePromptTokenEstimate;
+          const legacyAdditionTokens = estimateTokens(humanDispositionFeedbackPromptContext);
           const budgetForContext = computeContextBudget({
             inputCeilingTokens,
             historyTokenCeiling: deriveHistoryContextTokenCeiling(inputCeilingTokens),
             systemPartsTokens,
             promptTokens,
-            nudgeTokens: legacyNudgeTokens,
+            additionTokens: legacyAdditionTokens,
           });
           const { contextText, messageCount } = assembleContext(history, {
             maxTotalTokens: budgetForContext,
@@ -1575,9 +1429,6 @@ export async function* routeSerial(
                 );
               } else {
                 bootstrapContext = refreshed.text;
-                if (refreshed.pushRecallPresentations?.length) {
-                  currentPushRecallPresentations.push(...refreshed.pushRecallPresentations);
-                }
               }
               return rebuildPromptWithBootstrap
                 ? appendRoutePromptAdditions(rebuildPromptWithBootstrap(bootstrapContext))
@@ -1981,17 +1832,20 @@ export async function* routeSerial(
         sessionPolicySnapshot,
         prompt,
         ...(contextPromptFactory ? { contextPromptFactory } : {}),
+        ...(rebuildSessionBootstrap ? { continuityOptionalTokenBudget: () => continuityOptionalTokenBudget } : {}),
+        contextWindowSupplement: () => contextWindowSupplement,
         ...(rebuildPromptAfterSessionSeal ? { rebuildPromptAfterSessionSeal } : {}),
         userId,
         ownerAuthProvenance,
         threadId,
         invocationOrigin: resolveInvocationOrigin(options.humanDispositionInvocationOrigin),
-        contextSourceIngress:
-          options.contextSourceIngress ??
-          (options.humanDispositionInvocationOrigin === 'direct_owner' && options.currentUserMessageId
-            ? { kind: 'owner', sourceMessageId: options.currentUserMessageId }
+        ownerInput:
+          options.ownerInput ??
+          (options.humanDispositionInvocationOrigin === 'direct_owner' && isRoutingOwnerAttempt(options)
+            ? 'interactive'
             : undefined),
         routeTopology: 'serial',
+        routeGroupId,
         ...(targetContentBlocks ? { contentBlocks: targetContentBlocks } : {}),
         ...(targetUploadDir ? { uploadDir: targetUploadDir } : {}),
         ...(catSignal ? { signal: catSignal } : {}),
@@ -1999,9 +1853,6 @@ export async function* routeSerial(
         ...(staticIdentity ? { systemPrompt: staticIdentity } : {}),
         ...(options.parentInvocationId ? { parentInvocationId: options.parentInvocationId } : {}),
         continuityCapsule,
-        ...(memoryCueOpportunitySeeds.length > 0 ? { memoryCueOpportunitySeeds } : {}),
-        ...(entityNudgePresentation ? { entityNudgePresentation } : {}),
-        ...(options.asrPersonMemoryScenes?.length ? { asrPersonMemoryScenes: options.asrPersonMemoryScenes } : {}),
         ...(options.toolExecutionPolicy ? { toolExecutionPolicy: options.toolExecutionPolicy } : {}),
         executionKind: initialExecutionKind,
         ...(options.beforeOutputCommit ? { outputFenced: true } : {}),
@@ -2438,8 +2289,7 @@ export async function* routeSerial(
 
       if (ownInvocationId && catSignal?.aborted) {
         recordStoppedRecallCalls(deps.toolEventLog, threadId, ownInvocationId, catId, pendingToolResults, catSignal);
-        completedCatInvocationIds.push([catId, ownInvocationId]);
-        pushRecallPresentationsByInvocation.set(ownInvocationId, currentPushRecallPresentations);
+        observedInvocations.push({ catId, invocationId: ownInvocationId });
       }
       if (providerTeardownUnconfirmed) return;
       // F117 KD-22: a member stopped by its output timeout failed, like a provider failure. The
@@ -3275,20 +3125,6 @@ export async function* routeSerial(
           } else {
             storedMsg = await deps.messageStore.append(streamMessageInput);
           }
-          if (
-            storedMsg &&
-            ownInvocationId &&
-            actionOutputCommitAllowed &&
-            lifecycleTerminalStatus === 'completed' &&
-            deps.messageSearchAnswerService
-          ) {
-            try {
-              storedMsg = await deps.messageSearchAnswerService.publishResponse(storedMsg, ownInvocationId);
-              allRichBlocks = [...(storedMsg.extra?.rich?.blocks ?? allRichBlocks)];
-            } catch {
-              log.warn({ threadId, messageId: storedMsg.id }, 'Search answer binding pending on committed response');
-            }
-          }
           storedMsgId = storedMsg?.id;
           turnStoredMessageId = storedMsgId;
           if (storedMsgId) recordPersistedOutputMessageId(storedMsgId);
@@ -3560,25 +3396,6 @@ export async function* routeSerial(
               // distinction that used to route mutating tools here belonged to the closure gate,
               // which is retired — nothing downstream re-runs a turn behind the cat's back.
               storedNoText = await deps.messageStore.append(noTextMessageInput);
-            }
-            if (
-              storedNoText &&
-              ownInvocationId &&
-              actionOutputCommitAllowed &&
-              lifecycleTerminalStatus === 'completed' &&
-              deps.messageSearchAnswerService
-            ) {
-              try {
-                storedNoText = await deps.messageSearchAnswerService.publishResponse(storedNoText, ownInvocationId);
-                const bound = storedNoText.extra?.messageSearchAnswer;
-                const block = bound && storedNoText.extra?.rich?.blocks.find((block) => block.id === bound.blockId);
-                if (block && !noTextBlocks.some((current) => current.id === block.id)) noTextBlocks.push(block);
-              } catch {
-                log.warn(
-                  { threadId, messageId: storedNoText.id },
-                  'Search answer binding pending on committed response',
-                );
-              }
             }
             // F088-P3: Stash rich blocks for outbound delivery (no-text branch)
             if (storedNoText && options.persistenceContext && noTextBlocks.length > 0) {
@@ -3964,6 +3781,7 @@ export async function* routeSerial(
       // This turn's R has had its one terminal commit from this route; a stop may end it from here on.
       if (ownInvocationId) routeResponseProducers.leave(ownInvocationId);
       if (doneMsg) {
+        if (ownInvocationId && !catSignal?.aborted) observedInvocations.push({ catId, invocationId: ownInvocationId });
         if (cancellationDiagnostics) {
           const stored = turnStoredMessageId ? await deps.messageStore.getById(turnStoredMessageId) : undefined;
           persistedDoneContent = stored?.content ?? appendRemoteCancellationNotice(textContent);
@@ -3987,10 +3805,6 @@ export async function* routeSerial(
           isFinal,
         });
         if (isFinal) yieldedFinalDone = true;
-        if (ownInvocationId && !catSignal?.aborted) {
-          completedCatInvocationIds.push([catId, ownInvocationId]);
-          pushRecallPresentationsByInvocation.set(ownInvocationId, currentPushRecallPresentations);
-        }
       }
 
       index++;
@@ -4014,39 +3828,11 @@ export async function* routeSerial(
       options.routeSpan.setAttribute(ROUTE_TOTAL_CATS_INVOKED, index);
       options.routeSpan.setAttribute(ROUTE_TOTAL_TOKENS, routeTotalTokens);
     }
-    // F200 AC-A1: fire-and-forget recall correlation after all cats complete.
-    // TD 2026-08-12: bounded tail read — full-thread reads of large keys
-    // (observed 221MB) froze the API event loop every round-end.
-    if (deps.toolEventLog && completedCatInvocationIds.length > 0) {
-      const evidenceDb = deps.persistRecallEvents
-        ? undefined
-        : (deps.evidenceStore as { getDb?: () => import('better-sqlite3').Database } | undefined)?.getDb?.();
-      if (deps.persistRecallEvents || evidenceDb) {
-        deps.toolEventLog
-          .readRecentByThread(threadId, RECALL_CORRELATION_EVENT_WINDOW)
-          .then((events) => {
-            const raw = events as unknown as Parameters<typeof triggerRecallCorrelation>[1];
-            for (const [catId, invId] of completedCatInvocationIds) {
-              const withPush = mergePushRecallPresentations(
-                raw,
-                pushRecallPresentationsByInvocation.get(invId) ?? [],
-                invId,
-                catId,
-                threadId,
-              );
-              void triggerRecallCorrelation(
-                evidenceDb,
-                withPush,
-                invId,
-                catId,
-                deps.persistRecallEvents ? { userId, threadId, persist: deps.persistRecallEvents } : undefined,
-              ).catch(() => {});
-            }
-          })
-          .catch(() => {});
-      }
-    }
-
+    void deps.invocationDeps.turnLifecycleHooks?.emitInvocationObservations(
+      { ownerUserId: userId, threadId },
+      observedInvocations,
+      deps.toolEventLog,
+    );
     // F27: Always unregister worklist, even on error/abort.
     // Pass owner ref so preempting new invocation's worklist is not deleted (缅因猫 R1 P1-1)
     unregisterWorklist(threadId, worklistEntry, options.parentInvocationId);

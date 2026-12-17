@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createAcpPoolSpawnSignature } from '../dist/domains/cats/services/agents/providers/acp/acp-pool-signature.js';
 import {
   parseAgentProviderConfiguration,
   parseAgentProviderDeclaration,
@@ -69,14 +68,6 @@ test('a package cannot grant itself permission approval through declaration or d
   const { configurationKey: _unused, ...staticDeclaration } = declaration;
   const { permissionPolicy: _unusedPolicy, ...acp } = declaration.acp;
   assert.equal((await resolve({ ...staticDeclaration, acp }))[0].acp.permissionPolicy, undefined);
-});
-
-test('permission changes cannot reuse a pool selected under the previous policy', () => {
-  const base = { command: 'codeagent', args: ['--acp'], cwd: packageRoot, maxLiveProcesses: 1, idleTtlMs: 1 };
-  assert.notEqual(
-    createAcpPoolSpawnSignature({ ...base, permissionPolicy: 'deny' }),
-    createAcpPoolSpawnSignature({ ...base, permissionPolicy: 'auto_allow' }),
-  );
 });
 
 test(

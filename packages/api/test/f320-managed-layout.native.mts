@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { prepareCodexManagedLayout, validateCodexManagedLayout } from '../src/config/codex-managed-layout.js';
-import { scanAndPublishCodexImages } from '../src/domains/cats/services/agents/providers/codex-image-scanner.js';
+import { createAgentGeneratedImagePort } from '../src/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import { startLayoutModel } from './helpers/f320-layout-model.mjs';
 import { startLayoutHost, waitUntil } from './helpers/f320-layout-rpc.mjs';
 
@@ -93,11 +94,46 @@ test(
           'base64',
         ),
       );
-      const published = await scanAndPublishCodexImages({
-        codexSessionId: id,
-        codexHome: b.credentialHome,
-        uploadDir: join(root, 'uploads'),
-      });
+      const path = join(b.credentialHome, 'generated_images', id, 'fixture.png');
+      const published: unknown[] = [];
+      const publish = createAgentGeneratedImagePort(
+        {
+          root: b.credentialHome,
+          sharedStateRoot: b.stateRoot,
+          plan: {
+            id: 'image-fixture',
+            action: 'openSession',
+            args: [],
+            cwd: 'workspace',
+            transport: 'stdio',
+            executable: {
+              source: 'packageNode',
+              command: 'fixture.mjs',
+              nativeInput: {
+                generatedImages: { directory: 'generated_images', provider: 'codex', tool: 'image_gen' },
+              },
+            },
+          },
+        },
+        id,
+        {
+          invocationId: 'f320-image',
+          generatedImageUploadDir: join(root, 'uploads'),
+          recordNativeGeneratedImage: (image) => published.push(image),
+        },
+        () => {},
+      );
+      assert.ok(publish);
+      await publish(
+        {
+          path,
+          nativeSessionId: id,
+          itemId: 'fixture',
+          turnId: 'fixture-turn',
+          digest: `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`,
+        },
+        new AbortController().signal,
+      );
       assert.equal(published.length, 1);
       assert.ok(!lstatSync(join(a.credentialHome, '.tmp')).isSymbolicLink());
       validateCodexManagedLayout(a);

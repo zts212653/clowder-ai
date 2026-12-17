@@ -55,6 +55,7 @@ test('startup requests only enabled plugin indexes with potential PDL, two at a 
     },
     chatPort: { action: async () => candidates },
     chatDataRender: async () => {},
+    onRender() {},
     onStart(name, invoke) {
       callbacks.set(name, [invoke]);
     },

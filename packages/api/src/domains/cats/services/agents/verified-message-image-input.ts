@@ -115,7 +115,7 @@ export async function readVerifiedMessageImages(
 }
 
 /** The native launch owns the directory and its lifetime. */
-async function writeVerifiedMessageImages(
+export async function writeVerifiedMessageImages(
   directory: string,
   images: readonly VerifiedMessageImage[],
   signal: AbortSignal,

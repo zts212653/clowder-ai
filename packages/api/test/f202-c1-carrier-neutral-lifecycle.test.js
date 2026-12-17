@@ -181,14 +181,14 @@ test('memory recall compatibility starts only after the old carrier actually clo
   const stopping = router.stop(instanceId);
   const refused = assert.rejects(stopping, /write queue did not close/);
   await entered.promise;
-  const eligibleWhileClosing = memoryProvider.usesLegacyRecallProtection();
+  const readyWhileClosing = memoryProvider.isReady();
   close.resolve();
   await refused;
-  assert.equal(eligibleWhileClosing, false);
-  assert.equal(memoryProvider.usesLegacyRecallProtection(), false);
+  assert.equal(readyWhileClosing, false);
+  assert.equal(memoryProvider.isReady(), false);
   fail = false;
   await router.stop(instanceId);
-  assert.equal(memoryProvider.usesLegacyRecallProtection(), true);
+  assert.equal(memoryProvider.isReady(), false);
 });
 
 test('declared skills activate independently of the selected runtime carrier', async (t) => {

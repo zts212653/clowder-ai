@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { resolveAcpBootstrapCwd } from '../../dist/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
-import { WindowsAcpBootstrapError } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-error.js';
+import { resolveAcpBootstrapCwd } from '../../dist/config/acp-bootstrap/acp-bootstrap-cwd.js';
+import { WindowsAcpBootstrapError } from '../../dist/config/acp-bootstrap/acp-bootstrap-windows-error.js';
 
 function fixture(run) {
   const parent = mkdtempSync(join(tmpdir(), 'acp-relocation-1653-'));

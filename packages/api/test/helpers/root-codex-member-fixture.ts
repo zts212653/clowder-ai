@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { SessionImplementationRegistry } from '../../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../src/domains/plugin/bundled-package-index.js';
-import { createUnifiedSessionGrant } from '../../src/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 import { codexAdapter } from '../../src/domains/plugin/declared/agent-adapter-official-clients.js';
+import { createAgentAdapterSessionProvider } from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
 import type { PluginPackageProvenance } from '../../src/domains/plugin/host-inventory/types.js';
 import { officialAgentArchiveFixture } from './official-agent-archive-fixture.js';
 
@@ -25,19 +25,17 @@ export function createRootCodexMemberFixture() {
   };
   const packageRecord = { ...admission.packageRecord, packageState: 'installed' as const, provenance: officialSource };
   const lifetime = new AbortController();
-  const official = createUnifiedSessionGrant({ admission: { ...admission, packageRecord }, entry: declaration });
-  assert.ok(official);
-  const registered = official.createProvider('codex', lifetime.signal, async () => {
+  const registered = createAgentAdapterSessionProvider(async () => {
     assert.fail('member resource reads do not launch a provider');
-  });
+  }, lifetime.signal);
   const sessionImplementations = new SessionImplementationRegistry();
-  sessionImplementations.register(codexAdapter, () => ({
+  const unregister = sessionImplementations.register(codexAdapter, () => ({
     ...registered,
     get windowsProviderHosts() {
       return state.windowsProviderHosts;
     },
     get contextIdentity() {
-      return registered.contextIdentity;
+      return { provider: 'openai', carrier: 'exec_json' };
     },
   }));
 
@@ -48,6 +46,7 @@ export function createRootCodexMemberFixture() {
     sessionImplementations,
     lifetime,
     state,
+    unregister,
     async readCurrentAuthority(pluginId: string) {
       assert.equal(pluginId, codexAdapter.pluginId);
       const { digest, version, provenance } = state;

@@ -5,24 +5,34 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { type CatConfig, createCatId } from '@cat-cafe/shared';
 import {
-  prepareClaudeV2LocalImport,
-  publishClaudeV2Snapshot,
-} from '../../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-import.js';
+  captureDeclaredHistoryFile,
+  prepareDeclaredHistoryImport,
+  publishAgentHistorySnapshot,
+} from '../../../src/domains/plugin/declared/agent-adapter/history/declared-history-snapshot.js';
 
-test('native Claude history import requires the same registered scope for implicit and explicit SDK roles', async () => {
-  const cwd = process.cwd();
-  const role = { id: createCatId('implicit-claude-import'), clientId: 'anthropic', carrier: 'sdk' } as CatConfig;
+test('a staged native history file requires the same admitted member and managed account', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'native-history-binding-'));
+  const environment = 'AGENT_FIXTURE_HISTORY_ROOT';
+  const previous = process.env[environment];
+  process.env[environment] = cwd;
+  t.after(async () => {
+    if (previous === undefined) delete process.env[environment];
+    else process.env[environment] = previous;
+    await rm(cwd, { recursive: true, force: true });
+  });
+  const role = { id: createCatId('history-import'), clientId: 'anthropic', carrier: 'sdk' } as CatConfig;
   const boundary = {
     v: 1,
     clientId: 'anthropic',
     carrier: 'sdk',
-    implementationKey: 'plugin:official.agent-claude-code/claude-sdk',
+    implementationKey: 'plugin:catalog.history/adapter',
     implementationGeneration: 'fixture',
     accountRef: null,
     workspaceRoot: cwd,
     projectRoot: cwd,
   } as const;
   const binding = {
+    catConfig: role,
     hostExecutionBoundary: boundary,
     workspace: { usesDefaultWorkspace: false },
     projectRoot: cwd,
@@ -36,31 +46,31 @@ test('native Claude history import requires the same registered scope for implic
     lastActivityAt: 0,
     turnCount: 1,
   } as const;
-
-  for (const agentProvider of [
-    undefined,
-    'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
-    'plugin:official.agent-claude-code/claude-sdk',
-  ]) {
-    await assert.rejects(
-      prepareClaudeV2LocalImport({ ...binding, catConfig: { ...role, agentProvider } }, metadata, () => undefined),
-      /Claude import has no admitted execution scope/,
-    );
-  }
-  for (const agentProvider of [null, 'plugin:official.agent-claude-code/claude-code']) {
-    assert.equal(
-      await prepareClaudeV2LocalImport(
-        { ...binding, catConfig: { ...role, agentProvider } },
-        metadata,
-        () => undefined,
-      ),
-      boundary,
-    );
-  }
+  await writeFile(join(cwd, 'session.jsonl'), '{"fixture":true}\n');
+  const source = await captureDeclaredHistoryFile(
+    metadata,
+    'session.jsonl',
+    {
+      id: 'adapter',
+      clientId: 'anthropic',
+      carriers: ['sdk'],
+      operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'inspectLocalSession'],
+      nativeHistorySnapshot: { home: { directory: 'fixture', overrideEnv: environment }, accountType: 'api_key' },
+      legacyAccountProfiles: { api_key: { directory: 'fixture', key: ['role', 'durableSession'] } },
+    },
+    boundary.implementationKey,
+    role.id,
+    async () => {},
+  );
+  assert.equal(await prepareDeclaredHistoryImport(binding, metadata, () => undefined), boundary);
+  await assert.rejects(
+    prepareDeclaredHistoryImport(binding, source, () => undefined),
+    /no admitted execution scope/,
+  );
 });
 
 test(
-  'Claude import honours a real Windows write handle and atomically preserves both files',
+  'Native history import honours a real Windows write handle and atomically preserves both files',
   {
     skip: process.platform !== 'win32',
   },
@@ -74,11 +84,13 @@ test(
       await mkdir(targetRoot);
       await writeFile(source, original);
       const stillCurrent = async () => {};
-      await assert.rejects(publishClaudeV2Snapshot(source, destination, stillCurrent, 'appended'), { code: 'ENOENT' });
+      await assert.rejects(publishAgentHistorySnapshot(source, destination, stillCurrent, 'appended'), {
+        code: 'ENOENT',
+      });
       assert.deepEqual(await readdir(targetRoot), [], 'ready history must never be recreated from its older source');
       const writer = await open(source, 'r+');
       try {
-        await assert.rejects(publishClaudeV2Snapshot(source, destination, stillCurrent), {
+        await assert.rejects(publishAgentHistorySnapshot(source, destination, stillCurrent), {
           code: 'SESSION_ACTIVE_WRITER',
         });
         assert.deepEqual(await readdir(targetRoot), []);
@@ -86,28 +98,28 @@ test(
         await writer.close();
       }
       await assert.rejects(
-        publishClaudeV2Snapshot(source, destination, async () => {
+        publishAgentHistorySnapshot(source, destination, async () => {
           throw new Error('selected role changed');
         }),
         /selected role changed/,
       );
       assert.deepEqual(await readdir(targetRoot), []);
 
-      await publishClaudeV2Snapshot(source, destination, stillCurrent);
+      await publishAgentHistorySnapshot(source, destination, stillCurrent);
       assert.equal(await readFile(destination, 'utf8'), original);
-      await publishClaudeV2Snapshot(source, destination, stillCurrent, 'exact');
+      await publishAgentHistorySnapshot(source, destination, stillCurrent, 'exact');
       await writeFile(destination, '{"synthetic":"new V2 turn"}\n', { flag: 'a' });
-      await assert.rejects(publishClaudeV2Snapshot(source, destination, stillCurrent), { code: 'EEXIST' });
+      await assert.rejects(publishAgentHistorySnapshot(source, destination, stillCurrent), { code: 'EEXIST' });
       await assert.rejects(
-        publishClaudeV2Snapshot(source, destination, stillCurrent, 'exact'),
+        publishAgentHistorySnapshot(source, destination, stillCurrent, 'exact'),
         /does not match the authorized snapshot/,
       );
-      await publishClaudeV2Snapshot(source, destination, stillCurrent, 'appended');
+      await publishAgentHistorySnapshot(source, destination, stillCurrent, 'appended');
       assert.equal(await readFile(source, 'utf8'), original);
       assert.equal(await readFile(destination, 'utf8'), original + '{"synthetic":"new V2 turn"}\n');
       await writeFile(destination, original.replace('old', 'new'));
       await assert.rejects(
-        publishClaudeV2Snapshot(source, destination, stillCurrent, 'appended'),
+        publishAgentHistorySnapshot(source, destination, stillCurrent, 'appended'),
         /does not match the authorized snapshot/,
       );
       assert.deepEqual(await readdir(targetRoot), ['session.jsonl']);

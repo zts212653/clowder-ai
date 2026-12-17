@@ -71,12 +71,17 @@ async function readBoundedBody(response: Response, progress: { bytesReceived: nu
   return Buffer.concat(chunks, total);
 }
 
-export async function downloadCatalogArchive(entry: OfficialPluginCatalogEntry): Promise<Uint8Array> {
+export async function downloadCatalogArchive(
+  entry: OfficialPluginCatalogEntry,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
   const url = new URL(entry.archiveUrl);
   if (url.protocol !== 'https:' || url.hostname !== 'registry.npmjs.org') {
     throw new OfficialPluginInstallError('PACKAGE_DOWNLOAD_FAILED', 'official package URL is outside npm registry');
   }
   for (let attempt = 1; ; attempt += 1) {
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
     const startedAt = performance.now();
     let phase: 'fetch' | 'response' | 'body' = 'fetch';
     let response: Response | null = null;
@@ -84,7 +89,7 @@ export async function downloadCatalogArchive(entry: OfficialPluginCatalogEntry):
     try {
       response = await fetchPluginNetworkResource(url, {
         redirect: 'error',
-        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: { accept: 'application/octet-stream' },
       });
       phase = 'response';
@@ -97,6 +102,7 @@ export async function downloadCatalogArchive(entry: OfficialPluginCatalogEntry):
       phase = 'body';
       return await readBoundedBody(response, progress);
     } catch (error) {
+      signal?.throwIfAborted();
       const retrying = !(error instanceof OfficialPluginInstallError) && attempt < DOWNLOAD_ATTEMPTS;
       log.warn(
         {

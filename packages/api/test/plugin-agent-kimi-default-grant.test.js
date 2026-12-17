@@ -6,6 +6,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import { resolveByAccountRef } from '../dist/config/account-resolver.js';
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
 import { writeCredential } from '../dist/config/credentials.js';
@@ -153,25 +154,27 @@ test(
     const member = new RegisteredSessionAgentService({ catId: 'fixture', ref, registry });
     const model = 'isolated-kimi-model';
     const identity = 'KIMI_HOST_ROLE_FIXTURE';
+    const catConfig = {
+      id: 'fixture',
+      name: 'Kimi fixture',
+      displayName: 'Kimi fixture',
+      roleDescription: identity,
+      personality: '',
+      avatar: '/fixture.png',
+      color: { primary: '#123456', secondary: '#abcdef' },
+      mentionPatterns: ['@fixture'],
+      clientId: 'kimi',
+      carrier: 'cli',
+      configurationSource: 'native_tool',
+      accountRef,
+      agentProvider: 'plugin:official.agent-kimi/kimi',
+      defaultModel: model,
+      mcpSupport: false,
+    };
+    catRegistry.register('fixture', catConfig);
     const binding = freezeExecutionAccountBinding({
       catId: 'fixture',
-      catConfig: {
-        id: 'fixture',
-        name: 'Kimi fixture',
-        displayName: 'Kimi fixture',
-        roleDescription: identity,
-        personality: '',
-        avatar: '/fixture.png',
-        color: { primary: '#123456', secondary: '#abcdef' },
-        mentionPatterns: ['@fixture'],
-        clientId: 'kimi',
-        carrier: 'cli',
-        configurationSource: 'native_tool',
-        accountRef,
-        agentProvider: 'plugin:official.agent-kimi/kimi',
-        defaultModel: model,
-        mcpSupport: false,
-      },
+      catConfig,
       workspace: { workingDirectory: workspace, usesDefaultWorkspace: false },
     });
     assert.equal(binding.executionAccount?.accountRef, accountRef);

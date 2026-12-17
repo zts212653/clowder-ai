@@ -13,9 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
-import { materializeAgyNativeEffectGuard } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-effect-guard.js';
 
 const noPosixShell = !existsSync('/bin/zsh');
 
@@ -184,21 +182,3 @@ test(
     }
   },
 );
-
-test('Native freezes the task workspace in its host-owned hook command', () => {
-  const f = fixture();
-  try {
-    const path = materializeAgyNativeEffectGuard({
-      profileHome: f.profile,
-      accountHome: f.profile,
-      runtimeRoot: fileURLToPath(new URL('../../..', import.meta.url)),
-      workspaceRoot: f.workspace,
-      readOnly: false,
-    });
-    const command = JSON.parse(readFileSync(path, 'utf8'))['cat-cafe-native-effect'].PreToolUse[0].hooks[0].command;
-    const quote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
-    assert.ok(command.endsWith(quote(f.workspace)), 'workspace comes from the launch policy, not model arguments');
-  } finally {
-    f.cleanup();
-  }
-});

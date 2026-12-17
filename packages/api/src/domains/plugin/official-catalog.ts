@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { PluginDescription, PluginIconSpec } from '@cat-cafe/shared';
+import type { PluginDescription, PluginIconSpec, PluginManagerListItem } from '@cat-cafe/shared';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { BUNDLED_PACKAGE_ARCHIVES } from './bundled-package-index.js';
-import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
+import { PLATFORM_BUNDLED_PLUGIN_DEFINITIONS } from './bundled-plugin-definitions.js';
 
 import { PUBLISHED_COMPANION_V2 } from './desktop-window-runtime/published-companion-v2.js';
+
+export type OfficialPluginTaxonomy = Required<
+  Pick<PluginManagerListItem, 'category' | 'setupLevel' | 'capabilityTags' | 'platforms' | 'summaryZh'>
+>;
 
 export interface OfficialPluginCatalogEntry {
   readonly catalogId: string;
@@ -17,6 +21,10 @@ export interface OfficialPluginCatalogEntry {
   readonly bundledFormat?: 'manifest' | 'archive';
   readonly archiveUrl: string;
   readonly packageDigest: string;
+
+  readonly taxonomy?: OfficialPluginTaxonomy;
+  readonly keywords?: readonly string[];
+  readonly bundled?: true;
 
   /** Canonical discovery presentation. Discovery and installation truth remain separate. */
   readonly presentation?: {
@@ -75,11 +83,11 @@ export function bundledManifestDigest(manifest: PluginManifest): string {
   return `sha512-${createHash('sha512').update(JSON.stringify(manifest)).digest('base64')}`;
 }
 
-export const OFFICIAL_BUNDLED_MANIFESTS: readonly PluginManifest[] = BUNDLED_AGENT_DEFINITIONS.map(
+export const OFFICIAL_BUNDLED_MANIFESTS: readonly PluginManifest[] = PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(
   ({ manifest }) => manifest,
 );
 export const OFFICIAL_PLUGIN_POLICIES = [
-  ...BUNDLED_AGENT_DEFINITIONS.map(({ catalogId, manifest, producer }) => {
+  ...PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(({ catalogId, manifest, producer }) => {
     const archive = BUNDLED_PACKAGE_ARCHIVES[catalogId];
     return {
       catalogId,
@@ -129,7 +137,7 @@ export const OFFICIAL_BUNDLED_CATALOG_ENTRIES = OFFICIAL_PLUGIN_CATALOG.filter(
 );
 
 export const OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS: ReadonlySet<string> = new Set(
-  BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId),
+  PLATFORM_BUNDLED_PLUGIN_DEFINITIONS.map(({ manifest }) => manifest.pluginId),
 );
 
 export const OFFICIAL_BUNDLED_DEFAULTS = OFFICIAL_BUNDLED_CATALOG_ENTRIES.filter((entry) =>

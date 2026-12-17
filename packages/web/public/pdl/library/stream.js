@@ -38,9 +38,9 @@ treeMatch('#stream [data-stream] > .cafe-m[data-mid]', function (m) { const s = 
    主题的 item 映射在单元里面做（PV.units 登记的块），只有要重画的那一项才映射。带变化来源的重画里，这三样都没变的单元只交一个壳（keptStub）；
    DOM 上由 unitsOwn 按键对齐：没变的节点留在原位、变了的换掉、新的插进去、没了的拿掉 */
 const UNITS = {};
-/* 长列表一下子多出很多新的单元（第一次打开、换了对话）：先画最后（最新的）UNITS_FIRST 个，前面的先留着，原处是通用的读取中；
-   之后每一帧补一批（一批比一批多），补的那一下只重画这个列表（它读过 UNITS_HELD 里自己那一项）；补上来的不算新到达。跳到一条还没画的消息时先全画上 */
-const UNITS_FIRST = 12, UNITS_FILL_DEADLINE_MS = 100, UNITS_HELD = pdlTrack({}, 'UNITS');   /* 还没补上的：界面状态（读过它的列表在补上一批时重画） */
+/* 长列表一下子多出很多新的单元：先画最新的几个，前面的先留着通用的读取中。交互期间的延后策略用更小的首批，并限制后续每批大小。
+   补的那一下只重画这个列表（它读过 UNITS_HELD 里自己那一项），补上来的不算新到达。跳到一条还没画的消息时先全画上。 */
+const UNITS_FIRST = 12, UNITS_DEFERRED_FIRST = 6, UNITS_FILL_DEADLINE_MS = 100, UNITS_HELD = pdlTrack({}, 'UNITS');   /* 还没补上的：界面状态（读过它的列表在补上一批时重画） */
 let UNITS_FILLING = false;
 function unitsHeld(id, keys, was) {
   const held = UNITS_HELD[id];
@@ -52,16 +52,17 @@ function unitsHeld(id, keys, was) {
   }
   if (UNITS_FILLING) return null;   /* 补画（含全画上）的这一下不再留 */
   let lead = 0; while (lead < keys.length && !was[keys[lead]]) lead++;
-  const n = Math.min(lead, keys.length - UNITS_FIRST); if (n <= UNITS_FIRST) return null;
-  UNITS_HELD[id] = { keys: new Set(keys.slice(0, n)), batch: UNITS_FIRST };
-  settleHold(new Promise(function (done) { unitsFill(id, done, ENGINE_PARTS.deferUnitsFill?.(id)); }));
+  const deferred = ENGINE_PARTS.deferUnitsFill?.(id), first = deferred ? UNITS_DEFERRED_FIRST : UNITS_FIRST;
+  const n = Math.min(lead, keys.length - first); if (n <= first) return null;
+  UNITS_HELD[id] = { keys: new Set(keys.slice(0, n)), batch: first };
+  settleHold(new Promise(function (done) { unitsFill(id, done, deferred); }));
   return UNITS_HELD[id].keys;
 }
 function unitsFill(id, done, deferred) {
   const owner = UNITS_HELD[id];
   const advance = function () {
     const held = UNITS_HELD[id]; if (!held || held !== owner) { done(); return; }
-    const keys = Array.from(held.keys); held.batch *= 2;
+    const keys = Array.from(held.keys); held.batch = deferred ? UNITS_FIRST : held.batch * 2;
     keys.slice(Math.max(0, keys.length - held.batch)).forEach(function (k) { held.keys.delete(k); });   /* 先补挨着已画部分的那些 */
     if (!held.keys.size) delete UNITS_HELD[id]; else held.left = held.keys.size;   /* 还剩几个：读过它的列表重画 */
     UNITS_FILLING = true; try { render(true); } finally { UNITS_FILLING = false; }

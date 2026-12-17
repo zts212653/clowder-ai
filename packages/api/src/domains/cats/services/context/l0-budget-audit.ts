@@ -5,7 +5,7 @@ import { readCatCatalogRaw } from '../../../../config/cat-catalog-store.js';
 import { isCatAvailable, loadResolvedCatConfig } from '../../../../config/cat-config-loader.js';
 import { resolveProjectTemplatePath } from '../../../../config/project-template-path.js';
 import { estimateTokens } from '../../../../utils/token-counter.js';
-import { captureInvocationL0Input, type OpeningCapsuleReader } from '../agents/providers/l0-input-capture.js';
+import { captureInvocationL0Input, type OpeningIdentityReader } from '../agents/providers/l0-input-capture.js';
 
 // This is the historic template regression reference, not a provider limit.
 export const L0_REFERENCE_TOKENS = 6000;
@@ -15,7 +15,7 @@ export async function auditL0Budget(input: {
   userId: string;
   profileDir?: string;
   compilerCwd?: string;
-  readOpeningCapsule?: OpeningCapsuleReader;
+  readOpeningIdentity?: OpeningIdentityReader;
 }) {
   const templatePath = resolveProjectTemplatePath(input.projectRoot);
   if (readCatCatalogRaw(dirname(templatePath), { persistMigrations: false }) === null)
@@ -24,9 +24,9 @@ export async function auditL0Budget(input: {
   const revision = catRegistry.getRevision();
   const configs = Object.entries(catRegistry.getAllConfigs()).filter(([id]) => isCatAvailable(id, catalog));
   const profileDir = input.profileDir;
-  const openingCapsule = input.readOpeningCapsule ? await input.readOpeningCapsule(input.userId) : undefined;
   const members: { catId: string; tokens: number }[] = [];
   for (const [catId, catConfig] of configs) {
+    const openingIdentity = profileDir ? undefined : await input.readOpeningIdentity?.(input.userId, catId);
     if (catRegistry.getRevision() !== revision) throw new Error('member registry changed during L0 audit');
     const snapshot = captureInvocationL0Input({
       catId,
@@ -34,7 +34,7 @@ export async function auditL0Budget(input: {
       userId: input.userId,
       ...(input.compilerCwd ? { compilerCwd: input.compilerCwd } : {}),
       readOnlyCatalog: true,
-      openingCapsule,
+      openingIdentity,
       ...(profileDir ? { profileRepository: { profileDir: () => profileDir } } : {}),
     });
     members.push({ catId, tokens: estimateTokens(renderFrozenL0Input(snapshot)) });

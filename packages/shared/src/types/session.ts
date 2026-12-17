@@ -8,6 +8,7 @@
  * - sealed: immutable snapshot, readable by sub-agents (Phase C+)
  */
 
+import type { ClientId } from './cat.js';
 import type { CatId } from './ids.js';
 import type { SessionCacheObservation } from './session-cache.js';
 import type { CatHandoffNote } from './session-handoff-proposal.js';
@@ -101,7 +102,7 @@ export interface SessionRecord {
   /** User-requested adoption of an existing native history; persisted across reloads. */
   externalImport?: {
     cliSessionId: string;
-    clientId: import('../utils/local-session-import.js').LocalSessionClientId;
+    clientId: ClientId;
     firstPrompt: string;
     projectPath: string;
     lastActivityAt: number;

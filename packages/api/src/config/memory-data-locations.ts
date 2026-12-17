@@ -5,17 +5,23 @@ export interface MemoryDataLocations {
   readonly dataDir: string;
   readonly eventDbPath: string;
   readonly globalDbPath: string;
+  readonly globalKnowledge?: {
+    readonly ownerUserId: string;
+    readonly skillsRoot: string;
+    readonly memoryRoot: string;
+  };
   readonly tasteProjectRoot?: string;
   readonly tasteOwnerUserId?: string;
+  readonly diaryOwnerUserId?: string;
   readonly tastePublisherName?: string;
   readonly projectIndex?: {
+    readonly homeProjectPath?: string;
     readonly docsRoot: string;
+    readonly displayName?: string;
     readonly ownerUserId: string;
     readonly publishedRoot?: string;
     readonly transcriptDataDir?: string;
     readonly excludes?: string[];
-    readonly onIndexed?: () => void;
-    readonly listExcludedThreadIds?: () => Promise<string[]>;
   };
 }
 

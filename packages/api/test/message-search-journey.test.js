@@ -1,54 +1,41 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { createRedisClient } from '@cat-cafe/shared/utils';
 import Fastify from 'fastify';
 import { handleGetThreadContext } from '../../mcp-server/dist/tools/callback-tools.js';
 import { handleSearchEvidence } from '../../mcp-server/dist/tools/evidence-tools.js';
 import { AgentKeyRegistry } from '../dist/domains/cats/services/agents/agent-key/AgentKeyRegistry.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { messageContentRevision } from '../dist/domains/cats/services/stores/message-content-projection.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { RedisThreadStore } from '../dist/domains/cats/services/stores/redis/RedisThreadStore.js';
-import { createConciergeMessageSearch } from '../dist/domains/concierge/concierge-message-search.js';
 import { extractConciergeActions } from '../dist/domains/concierge/concierge-reply-validator.js';
 import {
   buildConciergeSearchContext,
   formatConciergeHandleBinding,
 } from '../dist/domains/concierge/concierge-search-context.js';
-import { IndexBuilder } from '../dist/domains/memory/IndexBuilder.js';
-import { MessageSearchService } from '../dist/domains/memory/MessageSearchService.js';
-import { SqliteEvidenceStore } from '../dist/domains/memory/SqliteEvidenceStore.js';
+import { withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
+import { readScopedPluginTimeline } from '../dist/domains/plugin/host-surface/conversation/plugin-thread-timeline.js';
 import { callbacksRoutes } from '../dist/routes/callbacks.js';
 import { evidenceRoutes } from '../dist/routes/evidence.js';
+import { createMessageSearchPluginProvider } from '../dist/routes/memory/message-search-provider.js';
+import { ownedRedisFixture } from './helpers/owned-redis-fixture.js';
 
-// The ordinary API suite does not allocate Redis. Like the other Redis journeys,
-// this contract is executed explicitly through the canonical isolated runner.
-const isolated = process.env.CAT_CAFE_REDIS_TEST_ISOLATED === '1';
+const redisFixture = ownedRedisFixture('message-search-journey', { windowsTcp: true });
 
 async function runMessageSearchJourney() {
-  assert.equal(process.env.CAT_CAFE_REDIS_TEST_ISOLATED, '1', 'use the canonical isolated Redis runner');
-  const endpoint = new URL(process.env.REDIS_URL);
-  assert.equal(endpoint.hostname, '127.0.0.1');
-  assert.ok(![6397, 6398, 6399, 6401].includes(Number(endpoint.port)));
-  const redis = createRedisClient({ url: endpoint.href });
+  const redis = redisFixture.client();
+  await redis.connect();
   const messageStore = new RedisMessageStore(redis, { ttlSeconds: 0 });
   const threadStore = new RedisThreadStore(redis, { ttlSeconds: 0 });
-  const directory = mkdtempSync(join(tmpdir(), 'f322-query-journey-'));
-  const evidenceStore = new SqliteEvidenceStore(join(directory, 'evidence.sqlite'));
   const registry = new InvocationRegistry(); // Explicit isolated memory auth; no durability claim.
   const agentKeyRegistry = new AgentKeyRegistry(); // Test-only in-memory keys; no live credential access.
   const app = Fastify();
   const priorEnv = { ...process.env };
-  let builder;
   try {
     await redis.ping();
-    await evidenceStore.initialize();
     const original = await threadStore.create('owner', '最初的琴键讨论');
     const foreground = await threadStore.create('owner', '最近的转述');
     const privateThread = await threadStore.create('other-owner', '不可读的历史');
-    const threads = [original, foreground, privateThread];
     const append = (thread, content, timestamp, extra = {}) =>
       messageStore.append({
         userId: thread.createdBy,
@@ -67,48 +54,99 @@ async function runMessageSearchJourney() {
       from: { kind: 'user', userId: foreground.createdBy },
       deliveryStatus: 'queued',
     });
-    await append(privateThread, content, Date.parse('2026-08-01T00:00:00Z'));
+    const foreign = await append(privateThread, content, Date.parse('2026-08-01T00:00:00Z'));
     assert.deepEqual((await messageStore.getById(first.id))?.from, { kind: 'agent', catId: 'codex61-sol' });
     assert.deepEqual((await messageStore.getById(question.id))?.from, {
       kind: 'user',
       userId: foreground.createdBy,
     });
-    builder = new IndexBuilder(
-      evidenceStore,
-      directory,
-      undefined,
-      undefined,
-      () => threads,
-      (id, limit) => messageStore.getByThread(id, limit, threads.find((thread) => thread.id === id).createdBy),
-    );
-    for (const thread of threads) builder.markThreadDirty(thread.id);
-    await builder.flushDirtyThreads();
-    let judgeCalls = 0;
-    const service = new MessageSearchService({
-      evidenceStore,
-      messageStore,
-      threadStore,
-      // A spy protects the ordinary no-judge contract; no provider is reachable.
-      qualifier: {
-        qualify() {
-          judgeCalls++;
-          throw new Error('Generative qualification is retired');
+    const instanceId = 'message-search-fixture';
+    const readers = { messageStore, threadStore };
+    const candidates = [first, again, retold, question, foreign];
+    // Pre-ranked fixture coordinates exercise real Host admission and narrow live
+    // reads. Candidate selection and ranking have their private SQLite tests.
+    const service = createMessageSearchPluginProvider(
+      {
+        async attempt({ operation, input }, caller) {
+          assert.equal(operation, 'search.messages');
+          return withPluginCallContext(instanceId, caller, async () => {
+            const results = [];
+            for (const candidate of candidates) {
+              if (
+                (input.threadId && candidate.threadId !== input.threadId) ||
+                candidate.id === caller.originTriggerMessageId
+              )
+                continue;
+              const timeline = await readScopedPluginTimeline(
+                candidate.threadId,
+                {
+                  kind: 'timeline',
+                  selection: { kind: 'exact', messageIds: [candidate.id] },
+                },
+                { ...readers, instanceId, pluginInstanceId: instanceId, ownerUserId: 'owner' },
+              );
+              if (timeline.access !== 'allowed' || !timeline.messages[0]) continue;
+              const live = timeline.messages[0];
+              const at = live.content.indexOf(input.query);
+              if (at < 0) continue;
+              results.push({
+                threadId: candidate.threadId,
+                messageId: candidate.id,
+                threadTitle: timeline.threadTitle,
+                speaker: live.attribution.speaker,
+                timestamp: live.timestamp,
+                timelineOrderAt: live.timelineOrderAt,
+                snippet: { text: live.content, start: 0, end: live.content.length, source: 'body' },
+                highlights: [{ start: at, end: at + input.query.length }],
+                match: 'lexical',
+                matchEvidence: { kind: 'literal', terms: [input.query] },
+                contentRevision: messageContentRevision(candidate),
+                publiclyQuotable: live.publiclyQuotable,
+              });
+            }
+            const sort = input.sort ?? 'relevance';
+            const limit = input.limit ?? 10;
+            return {
+              status: 'returned',
+              value: {
+                searchId: 'readable-journey',
+                query: input.query,
+                results: results.slice(0, limit),
+                meta: {
+                  scope: input.threadId ? 'thread' : 'global',
+                  ...(input.threadId && { threadId: input.threadId }),
+                  sort,
+                  requestedMode: input.mode,
+                  effectiveMode: 'lexical',
+                  degraded: input.mode !== 'lexical',
+                  partial: false,
+                  hasMore: results.length > limit,
+                  candidateLimit: 2000,
+                  semanticCandidatesLimited: false,
+                  sourceCoverage: 'unknown',
+                  freshness: 'unknown',
+                  resultKind: 'sources',
+                  ...(sort === 'time' && { timeWindow: { limit: 32, admitted: results.length, complete: true } }),
+                  response: { budgetChars: 24000, serializedChars: 0, truncated: false, continuation: 'unavailable' },
+                },
+              },
+            };
+          });
         },
       },
-    });
-    await app.register(evidenceRoutes, { evidenceStore, messageSearchService: service });
+      readers,
+    );
+    await app.register(evidenceRoutes, { messageSearchService: service });
     await app.register(callbacksRoutes, {
       messageSearchService: service,
       registry,
       agentKeyRegistry,
       messageStore,
       threadStore,
-      evidenceStore,
       socketManager: { broadcastAgentMessage() {} },
     });
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
     assert.ok(![3001, 3002, 3011, 3012, 4111].includes(Number(new URL(address).port)));
-    console.info('[message-search-journey] isolated API', address, 'Redis', endpoint.origin);
     const auth = await registry.create(
       'owner',
       'codex61-sol',
@@ -215,13 +253,13 @@ async function runMessageSearchJourney() {
     const concierge = await buildConciergeSearchContext({
       userMessage: query,
       threadId: foreground.id,
-      messageSearch: createConciergeMessageSearch({
-        evidenceStore,
-        messageStore,
-        threadStore,
-        userId: 'owner',
-        source: { threadId: foreground.id, messageId: question.id },
-      }),
+      messageSearch: (input) =>
+        service.search(input, {
+          userId: 'owner',
+          viewer: { type: 'user' },
+          publicReply: true,
+          source: { threadId: foreground.id, messageId: question.id },
+        }),
     });
     assert.deepEqual(
       concierge.handles.map((handle) => handle.anchor.messageId),
@@ -241,7 +279,7 @@ async function runMessageSearchJourney() {
     assert.equal(denied.status, 401);
     console.log(
       JSON.stringify({
-        source: 'controlled persisted Redis + real IndexBuilder/SQLite + compiled HTTP/MCP/reader',
+        source: 'controlled persisted Redis and canonical Host timeline + compiled HTTP/MCP/reader',
         query,
         globalHits: cat.results.length,
         currentHits: current.results.length,
@@ -303,19 +341,12 @@ async function runMessageSearchJourney() {
     await agentKeyRegistry.revoke(key.agentKeyId, 'isolated fixture cleanup');
     const revoked = await handleSearchEvidence({ query, resultUnit: 'message' });
     assert.equal(revoked.isError, true, 'revoked persistent key cannot query');
-    assert.equal(judgeCalls, 0, 'ordinary HTTP/MCP searches never start a generative qualifier');
   } finally {
     await app.close();
-    evidenceStore.close();
-    await redis.quit();
-    rmSync(directory, { recursive: true, force: true });
+    redis.disconnect();
     for (const key of Object.keys(process.env)) if (!(key in priorEnv)) delete process.env[key];
     Object.assign(process.env, priorEnv);
   }
 }
 
-test(
-  'real isolated index → HTTP/MCP message query → original reader and concierge projection',
-  { skip: isolated ? false : 'Redis isolation not configured; run through the canonical isolated Redis runner' },
-  runMessageSearchJourney,
-);
+test('isolated Redis timeline → Host plugin search → HTTP/MCP/Concierge navigation', runMessageSearchJourney);

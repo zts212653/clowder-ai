@@ -34,6 +34,7 @@ function sha(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{40}$/.test(value)) throw new Error('Invalid SHA');
   return value;
 }
+
 export function repositoryFromRemote(remote: string): string | null {
   const value = remote.trim();
   const match =
@@ -46,7 +47,20 @@ export function repositoryFromRemote(remote: string): string | null {
 export async function readPullRequestChanges(
   target: PullRequestChangesTarget,
   dependencies: PullRequestChangesDependencies = {},
-): Promise<PullRequestChangesData> {
+): Promise<
+  PullRequestChangesData & {
+    pullRequest: {
+      state: 'OPEN' | 'CLOSED' | 'MERGED';
+      isDraft: boolean;
+      headSha: string;
+      baseRef?: string;
+      headRef?: string;
+      additions?: number;
+      deletions?: number;
+      url?: string;
+    };
+  }
+> {
   let root: string;
   try {
     root = await (dependencies.resolveRoot ?? getWorktreeRoot)(target.worktreeId);
@@ -90,7 +104,10 @@ export async function readPullRequestChanges(
     )
       throw new Error('Invalid PR identity');
     const baseSha = sha(base.sha);
-    const headSha = sha(object(pull.head).sha);
+    const head = object(pull.head);
+    const headSha = sha(head.sha);
+    if ((pull.state !== 'open' && pull.state !== 'closed') || typeof pull.draft !== 'boolean')
+      throw new Error('Invalid PR state');
     const comparison = object(
       JSON.parse(
         await run(
@@ -105,6 +122,20 @@ export async function readPullRequestChanges(
     return {
       target,
       comparison: { baseSha, headSha, mergeBaseSha },
+      pullRequest: {
+        state: pull.merged === true ? 'MERGED' : pull.state === 'open' ? 'OPEN' : 'CLOSED',
+        isDraft: pull.draft,
+        headSha,
+        ...(typeof base.ref === 'string' ? { baseRef: base.ref } : {}),
+        ...(typeof head.ref === 'string' ? { headRef: head.ref } : {}),
+        ...(typeof pull.additions === 'number' && Number.isSafeInteger(pull.additions) && pull.additions >= 0
+          ? { additions: pull.additions }
+          : {}),
+        ...(typeof pull.deletions === 'number' && Number.isSafeInteger(pull.deletions) && pull.deletions >= 0
+          ? { deletions: pull.deletions }
+          : {}),
+        url: `https://github.com/${target.repoFullName}/pull/${target.prNumber}`,
+      },
       ...readPullRequestFiles(comparison.files, pull.changed_files),
     };
   } catch (error) {

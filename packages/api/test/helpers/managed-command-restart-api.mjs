@@ -23,8 +23,8 @@ import { RedisMessageStore } from '../../dist/domains/cats/services/stores/redis
 import { RedisThreadStore } from '../../dist/domains/cats/services/stores/redis/RedisThreadStore.js';
 import { RedisTurnExecutionStore } from '../../dist/domains/cats/services/stores/redis/RedisTurnExecutionStore.js';
 import { ManagedJobService } from '../../dist/domains/managed-job/ManagedJobService.js';
-import { applyMigrations } from '../../dist/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../dist/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { reminderTemplate } from '../../dist/infrastructure/scheduler/templates/reminder.js';
 import { registerCallbackAuthHook } from '../../dist/routes/callback-auth-prehandler.js';
 import {
@@ -37,7 +37,7 @@ assertRedisIsolationOrThrow(process.env.REDIS_URL, 'managed command restart API'
 const root = process.env.CAT_CAFE_DATA_DIR;
 const redis = createRedisClient({ url: process.env.REDIS_URL, keyPrefix: process.env.REDIS_KEY_PREFIX });
 const db = new Database(join(root, 'scheduler.sqlite'));
-applyMigrations(db);
+initializeHostSchedulerSchema(db);
 const tasks = new DynamicTaskStore(db);
 const messages = new RedisMessageStore(redis, { ttlSeconds: 0 });
 const threads = new RedisThreadStore(redis, { ttlSeconds: 0 });

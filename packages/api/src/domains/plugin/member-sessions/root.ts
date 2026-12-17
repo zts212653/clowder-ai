@@ -1,18 +1,16 @@
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
+import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { getCatModel } from '../../../config/cat-models.js';
 import type { InvocationDeps } from '../../cats/services/agents/invocation/invoke-single-cat.js';
-import { CODEX_SIGNATURE_BOUNDARY_INSTRUCTION } from '../../cats/services/agents/providers/codex-plugin-native-launch.js';
 import { compileL0ViaSubprocess } from '../../cats/services/agents/providers/l0-compiler.js';
 import type { AgentRegistry } from '../../cats/services/agents/registry/AgentRegistry.js';
 import type { SessionImplementationRegistry } from '../../cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../cats/services/agents/session-contract/registered-session-agent-service.js';
-import type { FileProfileRepository } from '../../cats/services/profile/ProfileRepository.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
-import { agentAdapterEntries } from '../declared/agent-adapter/agent-adapter-contract.js';
-import { verifyOfficialNativeSession } from '../declared/agent-adapter-native/verified-native-session-behavior.js';
+import { isVerifiedAgentArchive } from '../declared/agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../declared/agent-adapter-official-clients.js';
 import { RedisPluginPrivateStorage } from '../host-surface/plugin-private-storage.js';
 import type { DormantPluginRuntimeComposition } from '../runtime-composition.js';
@@ -40,7 +38,7 @@ export function createRootMemberSessions(deps: {
   readonly messages: IMessageStore;
   readonly readMessageTargets: (threadId: string, messageId: string) => Promise<readonly string[]>;
   readonly turns: ITurnExecutionStore;
-  readonly profiles: FileProfileRepository;
+  readonly profiles: Parameters<typeof createMemberProfileMemory>[0];
   pluginRuntime(): DormantPluginRuntimeComposition;
   invocationDeps(): InvocationDeps;
 }) {
@@ -102,7 +100,10 @@ export function createRootMemberSessions(deps: {
         rootPackage?.packageDigest === instance.packageDigest &&
         rootPackage.packageState === 'installed' &&
         contribution !== undefined &&
-        verifyOfficialNativeSession({ instance, packageRecord: rootPackage }, contribution) !== undefined &&
+        rootPackage.manifest?.pluginId === instance.pluginId &&
+        rootPackage.manifest.version === rootPackage.version &&
+        /^sha512-[A-Za-z0-9+/]{86}==$/.test(rootPackage.packageDigest) &&
+        isVerifiedAgentArchive({ instance, packageRecord: rootPackage }, contribution) &&
         registered?.windowsProviderHosts === true;
       return new RegisteredSessionAgentService({
         catId: member,
@@ -129,7 +130,11 @@ export function createRootMemberSessions(deps: {
             frozenInput: options.frozenL0Input,
             requireFrozenInput: true,
           });
-          return identity + (identity.endsWith('\n') ? '\n' : '\n\n') + CODEX_SIGNATURE_BOUNDARY_INSTRUCTION;
+          return (
+            identity +
+            (identity.endsWith('\n') ? '\n' : '\n\n') +
+            'Codex output boundary: do not append the cat signature to commentary/progress messages; append it exactly once, only at the end of the final response.'
+          );
         },
       });
     },

@@ -1,15 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import {
-  createAgyAcpPermissionHandler,
-  denyAgyAcpPermission,
-} from '../../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 
 function fixture(extra = {}) {
   const emitter = new EventEmitter();
@@ -111,7 +104,7 @@ test('isolated ACP spawn does not inherit an ambient API key or invocation token
 });
 
 test('ACP refuses a second same-session prompt before writing it', async () => {
-  const f = fixture({ permissionHandler: denyAgyAcpPermission });
+  const f = fixture();
   try {
     await f.client.initialize();
     const stream = f.client.promptStream('session', 'A', { timeoutMs: 0, idleStallMs: 0 });
@@ -130,151 +123,5 @@ test('ACP refuses a second same-session prompt before writing it', async () => {
     assert.equal(f.requests.filter((r) => r.method === 'session/prompt').length, 1);
   } finally {
     await f.client.close();
-  }
-});
-
-test('AGY session-scoped provider diagnostic fails a text plus end_turn response without guessing from prose', async () => {
-  const f = fixture({ antigravityDiagnostics: true });
-  try {
-    await f.client.initialize();
-    const stream = f.client.promptStream('session', 'work', { timeoutMs: 0, idleStallMs: 0 });
-    const result = stream.next();
-    result.catch(() => {});
-    await new Promise((resolve) => setImmediate(resolve));
-    f.child.stderr.write('ERROR server.py: Antigravity SDK error processing prompt for ses');
-    f.child.stderr.write('sion session\n');
-    f.respond(f.requests.find((request) => request.method === 'session/prompt').id, { stopReason: 'end_turn' });
-    await assert.rejects(result, /provider execution failed/);
-  } finally {
-    await f.client.close();
-  }
-});
-
-test('AGY permission rejects unknown sessions, malformed operations, and stale invocation', async () => {
-  const input = {
-    sessionId: 'session',
-    workspace: '/tmp',
-    profileHome: '/tmp/profile',
-    autoApprove: true,
-    readOnly: false,
-    mcpServers: ['cat-cafe-memory'],
-    isActive: () => true,
-  };
-  const request = {
-    params: {
-      sessionId: 'session',
-      options: [
-        { kind: 'allow_once', optionId: 'yes' },
-        { kind: 'reject_once', optionId: 'no' },
-      ],
-      toolCall: { title: 'unrecognized', kind: 'other', rawInput: {} },
-    },
-  };
-  const decision = async (req, opts = input) => {
-    let response;
-    await createAgyAcpPermissionHandler(opts)(req, (value) => {
-      response = value;
-    });
-    return response;
-  };
-  assert.deepEqual(await decision(request), { optionId: 'no' });
-  const mcp = {
-    ...request,
-    params: {
-      ...request.params,
-      toolCall: {
-        ...request.params.toolCall,
-        _meta: { mcp: { server: 'cat-cafe-memory', tool: 'cat_cafe_search_evidence' } },
-      },
-    },
-  };
-  assert.deepEqual(await decision(mcp), { optionId: 'yes' });
-  assert.deepEqual(await decision(mcp, { ...input, isActive: () => false }), { optionId: 'no' });
-  assert.deepEqual(await decision({ ...mcp, params: { ...mcp.params, sessionId: 'other' } }), { optionId: 'no' });
-  assert.deepEqual(await decision(mcp, { ...input, readOnly: true }), { optionId: 'no' });
-});
-
-test('AGY permission normalizes documented file aliases and rejects conflicting targets', async () => {
-  const decide = async (rawInput) => {
-    let response;
-    await createAgyAcpPermissionHandler({
-      sessionId: 's',
-      workspace: '/tmp',
-      profileHome: '/tmp/profile',
-      autoApprove: true,
-      readOnly: false,
-      mcpServers: [],
-      isActive: () => true,
-    })(
-      {
-        params: {
-          sessionId: 's',
-          toolCall: { title: 'write_file', kind: 'edit', rawInput },
-          options: [
-            { kind: 'allow_once', optionId: 'yes' },
-            { kind: 'reject_once', optionId: 'no' },
-          ],
-        },
-      },
-      (value) => {
-        response = value;
-      },
-    );
-    return response;
-  };
-  for (const key of ['TargetFile', 'target_file', 'FilePath', 'file_path', 'AbsolutePath', 'absolute_path', 'path'])
-    assert.deepEqual(await decide({ [key]: '/tmp/f325-permission.md' }), { optionId: 'yes' });
-  assert.deepEqual(await decide({ FilePath: '/tmp/profile/.gemini/antigravity-acp/acp_token.json' }), {
-    optionId: 'no',
-  });
-  assert.deepEqual(await decide({ TargetFile: '/tmp/f325-permission.md', FilePath: '/tmp/other.md' }), {
-    optionId: 'no',
-  });
-});
-
-test('AGY scoped file approval checks the session, physical workspace and admitted tool', async (t) => {
-  const parent = await realpath(tmpdir());
-  const root = await mkdtemp(join(parent, 'agy-scoped-permission-'));
-  t.after(async () => {
-    assert.equal(dirname(root), parent);
-    await rm(root, { recursive: true, force: true });
-  });
-  const workspace = join(root, 'workspace');
-  const profileHome = join(root, 'profile');
-  await Promise.all([mkdir(workspace), mkdir(profileHome)]);
-  const decide = createAgyAcpPermissionHandler({
-    sessionId: 'active-session',
-    workspace,
-    profileHome,
-    autoApprove: true,
-    readOnly: false,
-    mcpServers: [],
-    workspaceFileTools: ['write_to_file'],
-    isActive: () => true,
-  });
-  const inside = join(workspace, 'notes.md');
-  for (const [sessionId, title, target, expected] of [
-    ['active-session', 'write_to_file', inside, 'allow'],
-    ['active-session', 'write_to_file', join(root, 'outside.md'), 'deny'],
-    ['active-session', 'replace_file_content', inside, 'deny'],
-    ['other-session', 'write_to_file', inside, 'deny'],
-  ]) {
-    let reply;
-    await decide(
-      {
-        params: {
-          sessionId,
-          toolCall: { title, kind: 'edit', rawInput: { TargetFile: target } },
-          options: [
-            { kind: 'allow_once', optionId: 'allow' },
-            { kind: 'reject_once', optionId: 'deny' },
-          ],
-        },
-      },
-      (value) => {
-        reply = value;
-      },
-    );
-    assert.deepEqual(reply, { optionId: expected });
   }
 });

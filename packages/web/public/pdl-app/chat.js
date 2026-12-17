@@ -300,6 +300,11 @@ function receiveChatData(next) {
         }),
       );
     }
+    const messages = received?.diff.collections.messages;
+    if (messages && S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === received.value.threadId)
+      queueMicrotask(
+        () => void syncQuickStartPreview(messages.added.concat(messages.changed).map((id) => chatMessageIndex.get(id))),
+      );
     if (changed.includes('playback')) {
       const playback = chatDataSnapshot.playback;
       CS.speaking = playback.state === 'loading' || playback.state === 'playing' ? playback.messageId : null;
@@ -678,9 +683,9 @@ function chatUpdate(port) {
       return;
     }
     const priorFill = ENGINE_PARTS.deferUnitsFill;
-    if (target === 'chat' && S.route === 'chat')
+    if (target === 'chat')
       ENGINE_PARTS.deferUnitsFill = function (id) {
-        return id === 'stream:chat';
+        return id === 'stream:chat' || id === 'stream:theater';
       };
     try {
       go(target, openNewConversation ? { address: true } : undefined);

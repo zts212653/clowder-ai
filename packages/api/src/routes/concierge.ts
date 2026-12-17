@@ -121,6 +121,10 @@ interface ConciergeRoutesOptions {
   conciergeInvestigationJobStore?: IConciergeInvestigationJobStore;
   /** Evidence store for investigation search (optional — investigation degrades gracefully) */
   evidenceStore?: import('../domains/concierge/concierge-search-context.js').ConciergeEvidenceStore;
+  readInvestigationEvidence?: (
+    query: string,
+    userId: string,
+  ) => Promise<import('../domains/concierge/concierge-search-context.js').ConciergeEvidenceItem[]>;
   messageStore: IMessageStore;
   /** Bound the receipt, while the existing transition retains the pending write. */
   configWriteTimeoutMs?: number;
@@ -938,12 +942,15 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
       await conciergeTriagePlanStore.setTargetCats(planId, selectedTargetCats);
     }
 
+    const { readInvestigationEvidence } = opts;
     const result = await dispatchConfirmedTriagePlan({
       app,
       conciergeThreadService,
       conciergeTriagePlanStore,
       conciergeInvestigationJobStore,
-      evidenceStore: opts.evidenceStore,
+      evidenceStore: readInvestigationEvidence
+        ? { search: (query) => readInvestigationEvidence(query, userId) }
+        : opts.evidenceStore,
       plan: dispatchPlan,
       planId,
       userId,

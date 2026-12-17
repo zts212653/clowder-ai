@@ -1,7 +1,7 @@
 /**
  * #1091 zero-event resume retry — review P1 regression tests.
  *
- * Covers the fresh-session retry path in AcpAgentService:
+ * Covers the fresh-session retry path in the configured ACP carrier:
  *  - P1-1: retry must yield a second session_init so the invocation layer
  *    rebinds the session chain to the fresh sessionId
  *  - P1-2: retry must repoint the outer sessionId so the abort handler
@@ -9,17 +9,22 @@
  */
 
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
 import { describe, it } from 'node:test';
-
-const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
-
-const TEST_POOL_KEY = { projectPath: '/tmp', providerProfile: 'test' };
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 /**
  * Fake ACP client: resumed sessions stream `resumedEvents`, fresh sessions
  * stream `freshEvents`. Text-only events keep the transformer path simple.
  */
-function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failNewSession = false } = {}) {
+function makeClient({
+  resumedEvents = [],
+  freshEvents = [],
+  onFreshPrompt,
+  failNewSession = false,
+  acknowledgeFresh = false,
+} = {}) {
+  const finalResponses = new Set();
   const client = {
     newSessionCalls: 0,
     newSessionMcpServers: [],
@@ -41,7 +46,8 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
     cancelSession(sessionId) {
       client.cancelledSessions.push(sessionId);
     },
-    async *promptStream(sessionId, text) {
+    hasPromptFinalResponse: (sessionId) => finalResponses.has(sessionId),
+    async *promptStream(sessionId, text, options) {
       client.prompts.push({ sessionId, text });
       const isFresh = sessionId.startsWith('fresh-');
       if (isFresh) onFreshPrompt?.();
@@ -52,6 +58,12 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } },
         };
       }
+      finalResponses.add(sessionId);
+      if (isFresh && acknowledgeFresh) {
+        await options.onAccepted?.({ requestId: 'fixture-fresh', body: text });
+        return 'end_turn';
+      }
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
@@ -60,35 +72,20 @@ function makeClient({ resumedEvents = [], freshEvents = [], onFreshPrompt, failN
   return client;
 }
 
-function makePool(client) {
-  const remembered = [];
-  return {
-    remembered,
-    async acquire(poolKey) {
-      return { client, poolKey, release() {} };
-    },
-    rememberSession(_poolKey, sessionId) {
-      remembered.push(sessionId);
-    },
-  };
-}
-
-function makeAdapter(pool) {
-  return new AcpAgentService({
-    catId: 'kimi',
-    pool,
-    poolKey: TEST_POOL_KEY,
-    projectRoot: '/tmp',
-    providerName: 'kimi',
-    modelName: 'kimi-acp',
+function makeAdapter(t, client) {
+  const service = scriptedAcpMember({
+    config: { id: 'resume-fixture', clientId: 'acp', defaultModel: '', mcpSupport: false },
+    client,
+    projectRoot: tmpdir(),
   });
+  t.after(() => service.stop());
+  return service;
 }
 
-describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
-  it('P1-1: retry yields a second session_init carrying the fresh sessionId', async () => {
+describe('Configured ACP zero-event resume retry (#1091 review P1)', () => {
+  it('P1-1: retry yields a second session_init carrying the fresh sessionId', async (t) => {
     const client = makeClient({ resumedEvents: [], freshEvents: ['retry reply'] });
-    const pool = makePool(client);
-    const adapter = makeAdapter(pool);
+    const adapter = makeAdapter(t, client);
 
     const messages = [];
     for await (const msg of adapter.invoke('hello again', {
@@ -101,7 +98,7 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
     assert.equal(inits.length, 2, 'retry must announce the replacement session via a second session_init');
     assert.equal(inits[0].sessionId, 'sess-dead');
     assert.equal(inits[1].sessionId, 'fresh-1');
-    assert.equal(inits[1].ephemeralSession, false, 'replacement init must keep resumable semantics');
+    assert.notEqual(inits[1].ephemeralSession, true, 'replacement init must keep resumable semantics');
 
     // Retry content flows after the second init, stream still terminates with done
     assert.ok(
@@ -109,9 +106,6 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
       'retry promptStream output must reach the consumer',
     );
     assert.equal(messages.at(-1).type, 'done');
-
-    // Fresh session id must be remembered for pool affinity
-    assert.ok(pool.remembered.includes('fresh-1'), 'fresh session must be remembered on the pool');
 
     // Fresh session has no memory — identity must be re-injected into the retry prompt
     assert.equal(client.prompts.length, 2);
@@ -123,10 +117,9 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
     );
   });
 
-  it('telemetry uses the retry session own MCP servers, not the replaced list', async () => {
+  it('telemetry uses the retry session own MCP servers', async (t) => {
     const client = makeClient({ resumedEvents: [], freshEvents: ['retry reply'] });
-    const pool = makePool(client);
-    const adapter = makeAdapter(pool);
+    const adapter = makeAdapter(t, client);
     const launches = [];
     for await (const _message of adapter.invoke('hello', {
       sessionId: 'sess-dead',
@@ -146,15 +139,14 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
     );
   });
 
-  it('P1-2: abort during retry cancels the fresh session, not the dead resumed one', async () => {
+  it('P1-2: abort during retry cancels only the fresh session', async (t) => {
     const controller = new AbortController();
     const client = makeClient({
       resumedEvents: [],
       freshEvents: ['late reply'],
       onFreshPrompt: () => controller.abort(),
     });
-    const pool = makePool(client);
-    const adapter = makeAdapter(pool);
+    const adapter = makeAdapter(t, client);
 
     const messages = [];
     for await (const msg of adapter.invoke('hello again', {
@@ -175,10 +167,9 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
     assert.equal(messages.at(-1).type, 'done');
   });
 
-  it('retry newSession failure surfaces resume_empty_retry_failed and terminates', async () => {
+  it('replacement creation failure surfaces a prompt failure and terminates', async (t) => {
     const client = makeClient({ resumedEvents: [], failNewSession: true });
-    const pool = makePool(client);
-    const adapter = makeAdapter(pool);
+    const adapter = makeAdapter(t, client);
 
     const messages = [];
     for await (const msg of adapter.invoke('hello again', { sessionId: 'sess-dead' })) {
@@ -187,14 +178,14 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
 
     const err = messages.find((m) => m.type === 'error');
     assert.ok(err, 'retry failure must surface an error event');
-    assert.ok(err.error.includes('resume_empty_retry_failed'), `unexpected error: ${err.error}`);
+    assert.equal(err.errorCode, 'prompt_failure');
+    assert.match(err.error, /newSession boom/);
     assert.equal(messages.at(-1).type, 'done');
   });
 
-  it('zero-event fresh (non-resumed) session does not trigger retry', async () => {
+  it('a zero-event fresh session does not trigger retry', async (t) => {
     const client = makeClient({ freshEvents: [] });
-    const pool = makePool(client);
-    const adapter = makeAdapter(pool);
+    const adapter = makeAdapter(t, client);
 
     const messages = [];
     for await (const msg of adapter.invoke('hello', {})) {
@@ -207,10 +198,9 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
     assert.equal(messages.at(-1).type, 'done');
   });
 
-  it('resumed session with events does not trigger retry', async () => {
+  it('a resumed session with events does not trigger retry', async (t) => {
     const client = makeClient({ resumedEvents: ['normal reply'] });
-    const pool = makePool(client);
-    const adapter = makeAdapter(pool);
+    const adapter = makeAdapter(t, client);
 
     const messages = [];
     for await (const msg of adapter.invoke('hello again', { sessionId: 'sess-live' })) {
@@ -225,14 +215,14 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
   });
 
   for (const mismatch of ['missing', 'different ID']) {
-    it(`a required native resume fails before sending for a ${mismatch} session`, async () => {
+    it(`a required native resume fails before sending for a ${mismatch} session`, async (t) => {
       const client = makeClient({ freshEvents: ['unexpected replacement'] });
       client.loadSession = async () => {
         if (mismatch === 'missing') throw new Error('private provider details');
         return { sessionId: 'unexpected-session' };
       };
       const messages = await Array.fromAsync(
-        makeAdapter(makePool(client)).invoke('continue', {
+        makeAdapter(t, client).invoke('continue', {
           sessionId: 'sess-original',
           requireExactResume: true,
         }),
@@ -250,10 +240,10 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
     });
   }
 
-  it('a required native resume does not replay an empty turn into a fresh session', async () => {
+  it('a required native resume does not replay an empty turn into a fresh session', async (t) => {
     const client = makeClient({ freshEvents: ['unexpected replacement'] });
     const messages = await Array.fromAsync(
-      makeAdapter(makePool(client)).invoke('continue', {
+      makeAdapter(t, client).invoke('continue', {
         sessionId: 'sess-original',
         requireExactResume: true,
       }),

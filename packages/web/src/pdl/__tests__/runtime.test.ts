@@ -17,6 +17,7 @@ import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/compone
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import {
+  CHAT_THREAD_ROUTE_EVENT,
   getThreadIdFromPathname,
   pushThreadRouteWithHistory,
   subscribeBrowserThreadRoute,
@@ -580,6 +581,56 @@ it.each([
   }
 });
 
+it('renders per-message usage only when the completed assistant response recorded it', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    const reply = () => w.document.querySelector('[data-mid="reply-1"], [data-run="reply-1"]');
+    const metadata = {
+      provider: 'native-cli',
+      model: 'fixture-model',
+      usage: {
+        inputTokens: 0,
+        outputTokens: 22,
+        totalTokens: 22,
+        cacheReadTokens: 14,
+        costUsd: 0.0004,
+        costEstimated: true,
+        durationMs: 0,
+      },
+    };
+    expect(reply()?.textContent).not.toContain('输出 22 tokens');
+
+    data.messages[1] = { ...data.messages[1], isStreaming: true, metadata };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).not.toContain('输出 22 tokens');
+
+    data.messages[1] = { ...data.messages[1], isStreaming: false };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).toContain(
+      '输入 0 tokens · 输出 22 tokens · 缓存读取 14 tokens · 估算费用 $0.0004 · 耗时 0ms',
+    );
+
+    for (const usage of [
+      { outputTokens: 2, totalTokens: 9 },
+      { inputTokens: 1, outputTokens: 2, totalTokens: 9 },
+    ]) {
+      data.messages[1] = { ...data.messages[1], metadata: { ...metadata, usage } };
+      push();
+      await w.__settled();
+      expect(reply()?.textContent).toContain('输出 2 tokens · 合计 9 tokens');
+    }
+
+    data.messages[1] = { ...data.messages[1], metadata: { ...metadata, usage: {} } };
+    push();
+    await w.__settled();
+    expect(reply()?.textContent).not.toContain('输出 2 tokens');
+  } finally {
+    dom.window.close();
+  }
+});
+
 it.each([
   { label: 'missing from the catalog', status: 404, catalogMissing: true, missing: true },
   { label: 'removed between listing and loading', status: 404, catalogMissing: false, missing: true },
@@ -1017,6 +1068,149 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('renders canonical Memory health records and keeps loading and unavailable metrics readable', async () => {
+    const { memory } = ownerData();
+    const read = <T>(data: T) => ({ data, loading: false, error: false });
+    const { dom, w, port, push, errors } = await boot(undefined, undefined, undefined, {}, undefined, {}, { memory });
+    try {
+      w.eval(
+        "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});CS.m.hubTab='feed';CS.m.view='status';go('memory');render(true)",
+      );
+      const health = () => {
+        const page = w.document.querySelector('[data-view="cafe.memory"]') as HTMLElement;
+        expect(page).not.toBeNull();
+        expect(page.textContent).not.toMatch(/undefined|\[object Object\]/);
+        const elements = Array.from(page.querySelectorAll<HTMLElement>('*'));
+        expect(elements.some((element) => element.textContent?.trim() === '/')).toBe(false);
+        return page;
+      };
+      const publish = (reads: Record<string, ReturnType<typeof read>>) => {
+        port.data = {
+          ...port.data,
+          project: { ...(port.data.project as object), memory: { ...memory, explore: { ...memory.explore, reads } } },
+        };
+        push();
+      };
+      const { reads } = memory.explore;
+      publish({
+        ...reads,
+        maintenance: { ...reads.maintenance, loading: true },
+        healthReport: { ...reads.healthReport, loading: true },
+        toolUsage: { ...reads.toolUsage, loading: true },
+      });
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().load')).toBe('loading');
+      health();
+
+      const generatedAt = '2026-12-10T00:00:00.000Z';
+      const maintenance = read({
+        checks: [
+          { key: 'constitutional', label: 'Constitutional', count: 0 },
+          { key: 'contradictions', label: 'Contradictions', count: 2 },
+          { key: 'overdue', label: 'Overdue', count: 3 },
+          { key: 'unverified', label: 'Unverified', count: 4 },
+          { key: 'stale', label: 'Stale source files', count: 7 },
+          { key: 'orphan', label: 'Orphan links', count: 0 },
+        ],
+        pendingChecks: 4,
+        passedChecks: 2,
+        generatedAt,
+      });
+      const report = read({
+        totalDocs: 1012,
+        byKind: { feature: 1012 },
+        byAuthority: { rule: 1012 },
+        contradictions: { total: 8, unresolved: 2 },
+        staleReview: { warning: 10, overdue: 3 },
+        unverified: 4,
+        backstopRatio: 0.25,
+        compressionRatio: 0.5,
+        generatedAt,
+        staleAnchors: { count: 7, items: [] },
+        orphanEdges: { count: 0 },
+        verificationDebt: { needsReviewCount: 4, escalatedCount: 0, trustedLegacyCount: 0 },
+        searchQuality: {
+          totalSearches: 20,
+          observedSearches: 18,
+          zeroHitCount: 2,
+          lowHitCount: 3,
+          identifierProbeZeroHitCount: 2,
+          recentMisses: [],
+        },
+        replayDrift: { available: true, sampleCount: 12, avgSimilarity: 0.925 },
+        knowledgeFeed: { pendingCount: 0, needsReviewCount: 0 },
+      });
+      const ratio = { value: 25, unit: '%', sampleN: 40, sufficient: true, threshold: 20 };
+      const usage = read({
+        generatedAt,
+        threadCount: 8,
+        distribution: { searchEvidence: ratio, graphResolve: ratio, listRecent: ratio },
+        grepAfterSearchRate: ratio,
+        candidateSelectionDistribution: ratio,
+        listRecentAdoptionRate: ratio,
+        nudgeFailureRate: ratio,
+        expansionFollowupRate: ratio,
+        recallEventStats: { total: 17, consumed: 8, reformulated: 2, abandoned: 4, fellBackToGrep: 3 },
+      });
+      const index = read({
+        backend: 'sqlite',
+        healthy: true,
+        docs_count: 1012,
+        threads_count: 3,
+        passages_count: 9,
+        vectors_count: 9,
+        edges_count: 4,
+        configWarnings: [],
+      });
+      publish({ ...reads, index, maintenance, healthReport: report, toolUsage: usage });
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().status')).toMatchObject({
+        totalDocs: 1012,
+        maintenance: { contradictions: 2, stale: 3, unverified: 4, staleAnchors: 7 },
+        staleAnchors: 7,
+        hitRate: '87.5%',
+        replayDrift: '92.5%',
+        searches: '20',
+        reflections: '—',
+        recallCount: '17',
+        windowDays: 1,
+      });
+      expect(health().textContent).toContain('3 / 4');
+
+      publish({ ...reads, maintenance: { ...maintenance, data: null }, healthReport: report, toolUsage: usage });
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().status.maintenance')).toEqual({
+        contradictions: 2,
+        stale: 3,
+        unverified: 4,
+        staleAnchors: 7,
+      });
+      health();
+
+      publish({ ...reads, maintenance, healthReport: reads.healthReport });
+      w.eval("CS.m.view='library';render(true)");
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().library.maintenance.staleAnchors')).toBe(7);
+      expect(w.document.querySelector('[data-view="cafe.memory"]')?.textContent).toContain(
+        w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
+      );
+
+      publish(reads);
+      w.eval("CS.m.view='status';render(true)");
+      await w.__settled();
+      expect(w.eval('VM.cafeMemory().status.maintenance')).toEqual({
+        contradictions: 0,
+        stale: 0,
+        unverified: 0,
+        staleAnchors: 0,
+      });
+      health();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('provides the v2 memory environment from the existing projected settings owner', async () => {
     const { dom, w, port, errors } = await boot();
     try {
@@ -1078,6 +1272,104 @@ describe('unmodified runtime and project chat bindings', () => {
       // a { t, args } in returned data is text in the plugin's packs, like one written in PDL; other objects stay data
       expect(w.eval("pv('$.x', {}, { x: { t: 'common.viewError' } })")).toBe(w.eval("tc('common.viewError')"));
       expect(w.eval("pv('$.x', {}, { x: { t: 'a', v: 1 } })")).toEqual({ t: 'a', v: 1 });
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('downloads bounded text from an enabled plugin frame', async () => {
+    const { dom, w } = await boot();
+    try {
+      const download = vi.fn();
+      const reply = vi.fn();
+      w.testDownload = download;
+      w.testReply = reply;
+      w.TextEncoder = TextEncoder;
+      w.eval(`
+        PDL_VIEWS['test.download'] = {plugin:'test-download', type:'frame'};
+        S.plugins['test-download'] = {installed:true, on:true};
+        PDL_PLUGIN_REQ['test-download'] = {frame:{path:'frame'}};
+        pushProjectData({'plugin:test-download/frame/test.download':{load:'',value:{html:'<p>Export</p>'}}});
+        const downloadFrame = document.createElement('iframe');
+        downloadFrame.dataset.frameKey = 'test.download';
+        downloadFrame.srcdoc = '<p>Export</p>';
+        document.body.append(downloadFrame);
+        const downloadNonce = VM.pluginFrame('test-download',{request:'frame'},{},'test.download').name;
+        PLATFORM.download = window.testDownload;
+        window.sendTestDownload = value => A.pluginFrameMessage(
+          { channel:'clowder-plugin-ui/v1', nonce:downloadNonce, type:'download', value, requestId:1 },
+          downloadFrame, { origin:'null', source:{postMessage:window.testReply} },
+        );
+      `);
+      w.eval("sendTestDownload({filename:'voucher.html',text:'<p>Export</p>'})");
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ result: true }), '*'));
+      expect(download).toHaveBeenCalledExactlyOnceWith('voucher.html', '<p>Export</p>', 'text/html; charset=utf-8');
+
+      for (const payload of [
+        "{filename:'../voucher.html',text:'export'}",
+        "{filename:'voucher.exe',text:'export'}",
+        "{filename:'voucher.html',text:'export',mediaType:'text/plain; charset=utf-8'}",
+        "{filename:'voucher.html',text:{url:'https://example.invalid/'}}",
+        "{filename:'voucher.html',text:'export',url:'https://example.invalid/'}",
+        "{filename:'voucher.html',text:'é'.repeat(4 * 1024 * 1024 + 1)}",
+      ]) {
+        reply.mockClear();
+        w.eval('sendTestDownload(' + payload + ')');
+        await vi.waitFor(() =>
+          expect(reply).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }), '*'),
+        );
+      }
+      reply.mockClear();
+      w.eval("S.plugins['test-download'].on=false; sendTestDownload({filename:'voucher.html',text:'export'})");
+      await Promise.resolve();
+      expect(reply).not.toHaveBeenCalled();
+      expect(download).toHaveBeenCalledTimes(1);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('passes a plugin frame GET query through exactly once, with no added separator', async () => {
+    const { dom, w, port } = await boot();
+    try {
+      const reply = vi.fn();
+      w.testReply = reply;
+      w.eval(`
+        PDL_VIEWS['test.http'] = { plugin: 'test-http', type: 'frame' };
+        S.plugins['test-http'] = { installed: true, on: true };
+        PDL_PLUGIN_REQ['test-http'] = { frame: { path: 'frame' } };
+        pushProjectData({ 'plugin:test-http/frame/test.http': { load: '', value: { html: '<p>Workbench</p>' } } });
+        const httpFrame = document.createElement('iframe');
+        httpFrame.dataset.frameKey = 'test.http';
+        httpFrame.srcdoc = '<p>Workbench</p>';
+        document.body.append(httpFrame);
+        const httpNonce = VM.pluginFrame('test-http', { request: 'frame' }, {}, 'test.http').name;
+        window.askFrame = request => A.pluginFrameMessage(
+          { channel: 'clowder-plugin-ui/v1', nonce: httpNonce, type: 'http', request, requestId: 1 },
+          httpFrame, { origin: 'null', source: { postMessage: window.testReply } },
+        );
+      `);
+
+      // The credential route the panel asks for carries its own query; the bridge must not re-join it.
+      port.get.mockResolvedValueOnce('<article>voucher</article>' as never);
+      port.get.mockClear();
+      w.eval("askFrame({ method: 'GET', path: 'credential/paas-1?threadId=t1' })");
+      await vi.waitFor(() => expect(reply).toHaveBeenCalled());
+      const [queryPath, queryParams] = port.get.mock.calls.at(-1) as unknown[];
+      expect(queryPath).toBe('/api/plugins/test-http/credential/paas-1?threadId=t1');
+      expect(String(queryPath).endsWith('?')).toBe(false);
+      expect(queryParams).toBeUndefined();
+      expect(reply).toHaveBeenLastCalledWith(
+        expect.objectContaining({ result: { status: 200, body: '<article>voucher</article>' } }),
+        '*',
+      );
+
+      // A GET with no query stays a bare path, so no empty param set can append a trailing '?'.
+      port.get.mockClear();
+      w.eval("askFrame({ method: 'GET', path: 'frame' })");
+      await vi.waitFor(() => expect(port.get).toHaveBeenCalled());
+      const [barePath] = port.get.mock.calls.at(-1) as unknown[];
+      expect(barePath).toBe('/api/plugins/test-http/frame');
     } finally {
       dom.window.close();
     }
@@ -1782,6 +2074,85 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('shows the latest cached conversation messages before filling older history in small batches', async () => {
+    const { dom, w, port, data, action, errors } = await boot(undefined, (data) => {
+      data.threads.push({ ...data.threads[0], id: 'cached-thread' });
+    });
+    try {
+      await w.__settled();
+      action.mockImplementation(async (name, args) => {
+        if (name !== 'thread') return;
+        data.threadId = port.threadId = args.id;
+        data.messages = Array.from({ length: 64 }, (_, index) => ({
+          id: 'cached-' + index,
+          type: 'user',
+          content: 'Cached history entry ' + index,
+          timestamp: Date.now() + index,
+        }));
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      });
+      w.eval(`
+        window.historyBatchSizes = [];
+        const drawHistory = render;
+        render = function (keep) {
+          drawHistory(keep);
+          window.historyBatchSizes.push(document.querySelectorAll('#stream .cafe-m[data-mid^="cached-"]').length);
+        };
+      `);
+      await w.eval("A.thread({id: 'cached-thread'})");
+      const stream = w.document.getElementById('stream');
+      expect(w.historyBatchSizes).toEqual([6]);
+      expect(stream.querySelector('[data-mid="cached-63"]')).not.toBeNull();
+      expect(stream.querySelector('[data-mid="cached-0"]')).toBeNull();
+
+      await w.__settled();
+      const batches: number[] = w.historyBatchSizes;
+      expect(stream.querySelector('[data-mid="cached-0"]')).not.toBeNull();
+      expect(batches.at(-1)).toBe(64);
+      expect(batches.slice(1).every((size, index) => size - batches[index] <= 12)).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('hides a tooltip through pointer and keyboard input without closing a reopened tooltip', async () => {
+    const { dom, w } = await boot();
+    try {
+      await w.__settled();
+      const trigger = w.document.createElement('button');
+      trigger.dataset.tip = 'Tooltip hot path';
+      w.document.body.appendChild(trigger);
+      w.tooltipTrigger = trigger;
+      w.eval('tipShow(window.tooltipTrigger)');
+      const tip = w.document.querySelector('.ui-tip');
+      const hidePopover = vi.spyOn(tip, 'hidePopover');
+      const anchor = tip.style.getPropertyValue('--u-anchor');
+      const finishFrame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => w.setTimeout(resolve, 0)));
+
+      trigger.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
+      expect(tip.classList.contains('on')).toBe(false);
+      expect(hidePopover).not.toHaveBeenCalled();
+
+      w.eval('tipShow(window.tooltipTrigger)');
+      await finishFrame();
+      expect(tip.classList.contains('on')).toBe(true);
+      expect(tip.style.getPropertyValue('--u-anchor')).toBe(anchor);
+      expect(tip.textContent).toBe('Tooltip hot path');
+      expect(hidePopover).not.toHaveBeenCalled();
+
+      trigger.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      expect(tip.classList.contains('on')).toBe(false);
+      expect(hidePopover).not.toHaveBeenCalled();
+      await finishFrame();
+      expect(hidePopover).toHaveBeenCalledOnce();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('r3b36 work more uses the held work source and ready widget HTML', async () => {
     const reviews = contentRuntimeReviews(),
       widget = {
@@ -2372,7 +2743,10 @@ describe('unmodified runtime and project chat bindings', () => {
       port.data.project = {
         chatOwners: {
           ...chatPlacementData(),
-          onboarding: { demo: { status: 'completed', autoEligible: false }, entry: { status: 'pending' } },
+          onboarding: {
+            demo: { status: 'completed', autoEligible: false },
+            entry: { status: 'pending', autoEligible: true },
+          },
         },
       };
       w.clowderChat.update(port);
@@ -3299,7 +3673,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('updates the host thread when global navigation replaces the path and reopens the same conversation', async () => {
+  it('publishes the native thread-route event and preserves global pages until the user selects a conversation', async () => {
     const { dom, w, data, port, push } = await boot(
       undefined,
       undefined,
@@ -3322,32 +3696,63 @@ describe('unmodified runtime and project chat bindings', () => {
       ownerData(),
       'thread/pdl-test',
     );
+    const routeEvent = vi.fn();
+    w.addEventListener(CHAT_THREAD_ROUTE_EVENT, routeEvent);
     const release = subscribeFixtureThreadAddress(w, (id) => {
       if (id !== port.threadId) {
         data.threadId = port.threadId = id;
         push();
       }
     });
+    const document: Document = w.document;
+    const selectOriginalThread = async () => {
+      document.querySelector<HTMLElement>('#cafe-nav-scroll [data-act="thread"][data-id="pdl-test"]')!.click();
+      await vi.waitFor(() => {
+        expect(port.threadId).toBe('pdl-test');
+        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
+        expect(w.eval('S.route')).toBe('chat');
+      });
+    };
     try {
+      const currentPage = () => {
+        const layerId = w.eval('navTop(ctPages()).id');
+        return document.querySelector('[data-layer="' + layerId + '"]');
+      };
       for (const [open, target] of [
         ["go('works', { address: true })", 'works'],
         ["go('memory', { address: true })", 'memory'],
         ["spaceOpen('settings')", 'members'],
       ]) {
+        routeEvent.mockClear();
         expect(w.location.pathname).toBe('/thread/pdl-test');
         w.eval(open);
+        const page = currentPage();
+        expect(page).not.toBeNull();
+        expect(routeEvent).toHaveBeenCalledTimes(1);
+        expect(routeEvent.mock.calls[0][0]).toBeInstanceOf(w.Event);
         await vi.waitFor(() => expect(port.threadId).toBe('default'));
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
         expect(w.location.pathname + w.location.hash).toBe('/#' + target);
         expect(w.eval('S.route')).toBe(target);
-        await w.eval("A.thread({id:'pdl-test'})");
-        expect(port.threadId).toBe('pdl-test');
-        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
-        expect(w.eval('S.route')).toBe('chat');
+        expect(currentPage()).toBe(page);
+
+        if (target === 'memory') {
+          await selectOriginalThread();
+          continue;
+        }
+
+        if (target === 'works') document.querySelector<HTMLElement>('[data-entry="home"]')!.click();
+        else await w.eval('A.newConversation()');
+        await vi.waitFor(() => {
+          expect(port.threadId).toBe('default');
+          expect(document.querySelector('[data-view="cafe.home"]')).not.toBeNull();
+          expect(w.location.pathname + w.location.hash).toBe('/#home');
+        });
+        expect(routeEvent).toHaveBeenCalledTimes(1);
+        if (target === 'works') await selectOriginalThread();
       }
-      await w.eval('A.newConversation()');
-      expect(port.threadId).toBe('default');
-      expect(w.location.pathname + w.location.hash).toBe('/#home');
     } finally {
+      w.removeEventListener(CHAT_THREAD_ROUTE_EVENT, routeEvent);
       release();
       await closeUxFixture(dom);
     }
@@ -3449,6 +3854,64 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('evicts old conversation DOM within a two-layer hidden budget', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      w.eval(`PAGES.chat = function () {
+        return '<div data-budget-thread="' + h(S.param) + '">' + '<p>history</p>'.repeat(60) + '</div>';
+      }; go('chat-layer-0', { address: true });`);
+      const oldest = doc.querySelector('[data-budget-thread="layer-0"]');
+      expect(oldest).not.toBeNull();
+
+      for (let i = 1; i <= 6; i++) {
+        w.eval(`go('chat-layer-${i}', { address: true })`);
+        expect(doc.querySelectorAll('.layer-covered').length).toBeLessThanOrEqual(2);
+      }
+      expect(oldest?.isConnected).toBe(false);
+      expect(doc.querySelector('[data-budget-thread="layer-0"]')).toBeNull();
+      expect(doc.querySelectorAll('[data-budget-thread]')).toHaveLength(3);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  }, 30_000);
+
+  it('releases inactive workbench DOM and rebuilds it with its scroll position', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      const body = () => doc.querySelector<HTMLElement>('[data-lc="panel/tasks"][data-layer]');
+      w.eval("ENGINE_PARTS.openTab('panel','tasks')");
+      const first = body();
+      expect(first).not.toBeNull();
+      first!.scrollTop = 73;
+
+      for (const key of ['board', 'files', 'git', 'preview']) {
+        w.eval(`rtEnsure('panel', '${key}'); A.tab({ op: 'show', r: 'panel', k: '${key}' })`);
+        expect(body()).toBeNull();
+      }
+      expect(first?.isConnected).toBe(false);
+      expect(w.eval("!!LAYER_DOM[navTop(navTabKey('panel','tasks')).id]")).toBe(false);
+
+      w.eval("A.tab({ op: 'show', r: 'panel', k: 'tasks' })");
+      const rebuilt = body();
+      expect(rebuilt).not.toBe(first);
+      expect(rebuilt?.scrollTop).toBe(73);
+
+      const id = rebuilt!.dataset.layer;
+      rebuilt!.scrollTop = 81;
+      w.eval("A.tab({ op: 'close', r: 'panel', k: 'tasks' })");
+      expect(rebuilt?.isConnected).toBe(false);
+      expect(w.eval(`!!LAYER_DOM[${JSON.stringify(id)}]`)).toBe(false);
+
+      w.eval("ENGINE_PARTS.openTab('panel','tasks')");
+      expect(body()).not.toBe(rebuilt);
+      expect(body()?.scrollTop).toBe(81);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  }, 30_000);
+
   const preferencesPath = '/api/config/console-themes';
   const themePackPath = '/api/console-themes/packages/test-overlay';
   const configurePanelTheme = (port: FixtureApi) => {
@@ -3460,6 +3923,55 @@ describe('unmodified runtime and project chat bindings', () => {
       return get(pathname, params);
     };
   };
+
+  const configureIntegratedPanelTheme = (port: FixtureApi) => {
+    const get = port.get;
+    port.get = async (pathname, params) => {
+      if (pathname === preferencesPath) return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (pathname === themePackPath)
+        return { ...((await get(pathname, params)) as object), pdl: { layout: { panelToggles: 'integrated' } } };
+      return get(pathname, params);
+    };
+  };
+
+  it('places integrated panel toggles in expanded headers and a shared main header when collapsed', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      configureIntegratedPanelTheme,
+      {},
+      ownerData(),
+      'thread/pdl-test',
+    );
+    try {
+      const document: Document = w.document;
+      expect(document.querySelector('.app')?.classList.contains('app-integrated')).toBe(true);
+      expect(document.querySelector('.app > .app-topbar')).toBeNull();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+
+      document
+        .querySelector<HTMLButtonElement>('.main-col > .panel-toggle-head > [data-panel-toggle="workbench"]')!
+        .click();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.panel-toggle-head')).toBeNull();
+
+      document.querySelector<HTMLButtonElement>('.nav-head > [data-panel-toggle="nav"]')!.click();
+      expect(document.querySelector('.nav-head > [data-panel-toggle="nav"]')).toBeNull();
+      expect(document.querySelector('.panel-head.ws-head > [data-panel-toggle="workbench"]')).not.toBeNull();
+      expect(document.querySelector('.main-col > .panel-toggle-head > [data-panel-toggle="nav"]')).not.toBeNull();
+      expect(document.querySelectorAll('[data-panel-toggle="nav"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[data-panel-toggle="workbench"]')).toHaveLength(1);
+      expect(document.querySelector('.panel-head.ws-head [data-path="s.panel"]')).toBeNull();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
 
   it('keeps the opt-in panel switches symmetric and publishes a global address', async () => {
     const { dom, w } = await boot(
@@ -5150,12 +5662,12 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('opens the memory workbench from the official plugin sidebar entry', async () => {
+  it.each(['enabled', 'disabled', 'uninstalled'])('keeps the official Memory sidebar safe when %s', async (state) => {
     const plugin = {
       pluginId: 'official.memory',
       displayName: 'Memory',
       artifact: 'installed',
-      intent: 'enabled',
+      intent: state === 'enabled' ? 'enabled' : 'disabled',
       actions: {},
       source: { kind: 'catalog' },
     };
@@ -5172,6 +5684,7 @@ describe('unmodified runtime and project chat bindings', () => {
       ],
     };
     const owners = ownerData();
+    let workbenchLoads = 0;
     const { dom, w, errors } = await boot(
       undefined,
       undefined,
@@ -5179,12 +5692,14 @@ describe('unmodified runtime and project chat bindings', () => {
       {},
       (port) => {
         const original = port.get;
-        port.get = async (path, params) =>
-          path === '/api/plugin-manager/plugins'
-            ? { plugins: [plugin] }
-            : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
-              ? { fragment }
-              : original(path, params);
+        port.get = async (path, params) => {
+          if (path === '/api/plugin-manager/plugins') return { plugins: state === 'uninstalled' ? [] : [plugin] };
+          if (path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index') {
+            workbenchLoads++;
+            return { fragment };
+          }
+          return original(path, params);
+        };
       },
       {},
       owners,
@@ -5201,6 +5716,14 @@ describe('unmodified runtime and project chat bindings', () => {
       const pluginEntry = w.document.querySelector(
         '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
       );
+      if (state !== 'enabled') {
+        expect(pluginEntry).toBeNull();
+        expect(workbenchLoads).toBe(0);
+        expect(w.location.hash).toBe(conversationHash);
+        expect(errors).not.toHaveBeenCalled();
+        return;
+      }
+      expect(workbenchLoads).toBe(1);
       expect(pluginEntry).not.toBeNull();
       pluginEntry.click();
       await w.__settled();
@@ -6132,7 +6655,7 @@ describe('unmodified runtime and project chat bindings', () => {
   it('groups real thread project paths through the existing sidebar declaration and preserves literal collapse keys', async () => {
     const alpha = '/project/alpha.owner';
     const beta = '/project/beta';
-    const { dom, w, ui, errors } = await boot(undefined, (data, state) => {
+    const prepare = (data: ReturnType<typeof fixtureData>, state: ReturnType<typeof fixtureUi>) => {
       state.group = 'project';
       data.threads[0].projectPath = alpha;
       data.threads[0].labels = ['selected'];
@@ -6142,8 +6665,11 @@ describe('unmodified runtime and project chat bindings', () => {
         { ...data.threads[0], id: 'deleted', deletedAt: 1, title: 'Deleted owner' },
         { ...data.threads[0], id: 'system', systemKind: 'memory_ops', title: 'System owner' },
       );
-    });
+    };
+    const first = await boot(undefined, prepare);
+    let savedProjectOpen: Record<string, boolean> | undefined;
     try {
+      const { w, ui, errors } = first;
       const sections = () => w.eval('VM.navThreads().sections');
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(true);
       expect(sections().map((s: { head: { id: string; n: number } }) => [s.head.id, s.head.n])).toEqual([
@@ -6161,12 +6687,19 @@ describe('unmodified runtime and project chat bindings', () => {
         );
       expect(drawn()).toEqual([true, false]);
       expect(Object.keys(ui.projOpen!)).toEqual([alpha, beta]);
+      // #DEF-003: the collapse is durable before the next reload, not only in the CS object.
+      savedProjectOpen = JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!);
+      expect(savedProjectOpen?.[alpha]).toBe(false);
       w.document.querySelector('[data-path="cs.projAll"][data-v="1"]').click();
       await w.__settled();
       expect(drawn()).toEqual([false, false]);
       w.document.querySelector('[data-path="cs.projAll"][data-v="0"]').click();
       await w.__settled();
       expect(drawn()).toEqual([true, true]);
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!)).toMatchObject({
+        [alpha]: false,
+        [beta]: false,
+      });
       w.eval("A.set({path:'cs.tag',v:'selected'})");
       await w.__settled();
       expect(sections()).toHaveLength(1);
@@ -6176,8 +6709,27 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(false);
       expect(ui.projOpen?.[alpha]).toBe(false);
       expect(errors).not.toHaveBeenCalled();
+      savedProjectOpen = JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!);
     } finally {
-      dom.window.close();
+      first.dom.window.close();
+    }
+
+    // A fresh runtime boot is the hard reload: the stored project collapse must be rehydrated.
+    const next = await boot(undefined, prepare, undefined, {}, undefined, {
+      'sidebar-group-mode': 'project',
+      'sidebar-project-open': savedProjectOpen,
+    });
+    try {
+      expect(next.ui.group).toBe('project');
+      expect(next.w.eval('VM.cafeNavShell().byProject')).toBe(true);
+      expect(
+        [...next.w.document.querySelectorAll('section.gsec[data-sec^="proj:"]')].map((s) =>
+          s.hasAttribute('data-collapsed'),
+        ),
+      ).toEqual([true, true]);
+      expect(next.errors).not.toHaveBeenCalled();
+    } finally {
+      next.dom.window.close();
     }
   });
   it('reads project pins and display names from the real preference snapshot and dispatches their existing writers', async () => {
@@ -6940,11 +7492,43 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('draws a two-row Works toolbar and distinct actions for an empty conversation and filtered results', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+    try {
+      const doc: Document = w.document;
+      const section = doc.createElement('div');
+      w.eval(`const priorWorks = VM.works;
+        VM.works = function () {
+          return Object.assign({}, priorWorks(), { load: '', emptyThread: !S.wkQ, filteredEmpty: !!S.wkQ, items: [] });
+        };`);
+      section.innerHTML = w.eval("pdlView('ws.works')");
+      expect(section.querySelectorAll('#ws-works-toolbar, #ws-works-filters')).toHaveLength(2);
+      expect(section.querySelectorAll('#ws-works-toolbar > .btn-icon')).toHaveLength(2);
+      expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).not.toBeNull();
+      expect(section.textContent).toContain('这条对话还没有作品。');
+      expect(section.querySelector('[data-act="worksResetFilters"]')).toBeNull();
+
+      w.eval("S.wkQ='no matching works'");
+      section.innerHTML = w.eval("pdlView('ws.works')");
+      expect(section.textContent).toContain('没有符合条件的作品。');
+      expect(section.querySelector('[data-act="worksResetFilters"]')).not.toBeNull();
+      expect(section.querySelector('[data-act="wsView"][data-v="global"][data-primary]')).toBeNull();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
   it('opens the existing all-works page with its global owner and reuses the current work controls', async () => {
     const reading = { page: false, q: '', f: 'all', view: 'list', scope: 'thread', group: 'none', cat: '' };
     const reviews = contentRuntimeReviews();
     reviews.global.works[0].navigationId = 'global-work';
-    reviews.global.works[0].name = 'Global owner work';
+    Object.assign(reviews.global.works[0], {
+      name: 'Global owner work',
+      type: 'pr',
+      ref: 'owner/repo#7',
+      url: '',
+      sourceFacts: undefined,
+    });
     const { dom, w, action } = await boot(
       undefined,
       undefined,
@@ -6962,6 +7546,12 @@ describe('unmodified runtime and project chat bindings', () => {
       await vi.waitFor(() => expect(action).toHaveBeenCalledWith('worksPage', { v: 'true' }, undefined));
       await w.__settled();
       expect(w.document.body.textContent).toContain('Global owner work');
+      expect(w.document.querySelector('.vw-letter-tile')?.textContent).toBe('PR');
+      expect(w.document.body.textContent).not.toContain(w.eval("tc('common.viewError')"));
+      expect(w.eval("pvPart({tile:'$.x'}, {}, {x:'<svg>tail'})")).toContain('&lt;svg');
+      expect(
+        w.eval("pvParts({parts:[{text:'$.x'},{text:'$.y'},{text:'$.z'}],sep:' · '}, {}, {x:'Kind',y:' ',z:'Profile'})"),
+      ).toBe('Kind · Profile');
       const target = w.document.querySelector('[data-act="workOpen"][data-id="global-work"]');
       expect(target).not.toBeNull();
       target.click();
@@ -8326,11 +8916,20 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
   const calls = vi.fn<FixtureApi['action']>();
   const partner = {
     id: 'dsh',
+    roleLabel: 'Architect',
+    supplemental: false,
     selected: true,
     selectable: true,
     creationRequestKey: 'new-dsh',
-    runtime: { id: 'dsh', dshDesktop: true, installed: true, label: 'DSH Desktop' },
-    form: { ...initialState(), clientId: 'acp', carrier: 'acp', acpCommand: command },
+    runtime: { id: 'dsh', dshDesktop: true, installed: true, selectable: true, label: 'DSH Desktop' },
+    form: {
+      ...initialState(),
+      displayName: 'Dsh',
+      mentionPatterns: '@dsh',
+      clientId: 'acp',
+      carrier: 'acp',
+      acpCommand: command,
+    },
   };
   meta.runtimes = [
     {
@@ -8379,10 +8978,18 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
       port.action = (name, args, element) => {
         calls(name, args, element);
         if (name === 'membersRead') return meta;
-        if (name === 'nativeDetect') return [structuredClone(partner)];
-        if (name === 'nativePrepare') return partner.form;
+        if (name === 'nativeDetect')
+          return { roleSlots: [structuredClone(partner)], detectedRuntimes: [partner.runtime] };
         if (name === 'nativeCreate') return { id: 'new-dsh' };
-        if (name === 'memberRuntimeModels') return { status: 'configured', models: [{ value: model, label: 'Flash' }] };
+        if (name === 'memberRuntimeModels' || name === 'qsRuntimeModels') {
+          const quick = name === 'qsRuntimeModels' ? JSON.parse(args.value || '{}') : undefined;
+          if (quick)
+            return {
+              slot: quick.slot,
+              capabilities: { modelOptions: [{ value: model, label: 'Flash' }], effortOptions: null },
+            };
+          return { status: 'configured', models: [{ value: model, label: 'Flash' }] };
+        }
         if (name === 'memberDshRead') return { state: 'unchecked' };
         if (name === 'memberDshCheck') return { state: 'passed' };
         if (name === 'memberSave') return { id: args.id, configurationRevision: 'saved', form: JSON.parse(args.value) };
@@ -8442,8 +9049,8 @@ it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the 
 
     w.eval("go('members')");
     await w.__settled();
-    const detect = [...w.document.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('探测可用 Client'),
+    const detect = [...w.document.querySelectorAll('button')].find(
+      (button) => button.getAttribute('data-entry') === 'members.detect',
     );
     expect(detect).toBeDefined();
     detect?.click();
@@ -8592,6 +9199,14 @@ it.each([
         .closest('form')
         .dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
       await w.__settled();
+      if (bridgeOnly) {
+        // A legacy Host keeps the saved adapter behind the `plugin-agent` bridge and resolves it at
+        // launch, not at save: the member form is accepted without any DSH inspection or preparation.
+        expect(w.eval('VM.member().form.save.error')).toBeFalsy();
+        expect(inspectionTargets).toEqual([]);
+        expect(prepared).not.toHaveBeenCalled();
+        return;
+      }
       expect(w.eval('VM.member().form.save.error')).toBeTruthy();
       expect(inspectionTargets).toEqual([]);
       expect(prepared).not.toHaveBeenCalled();
@@ -8848,6 +9463,154 @@ it('binds DSH inspection, exact revision preparation and optional test, then inv
   }
 });
 
+it('renders names, model defaults and runtime details in the first-show receipt', async () => {
+  const { dom, w } = await boot();
+  try {
+    const content = w.document.createElement('template') as HTMLTemplateElement;
+    content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { cats: [
+      { name: '<Architect & Co>', model: 'gpt-5.4', effort: 'high', speed: 'Fast' },
+      { name: 'Reviewer', effort: 'medium' },
+    ] })`);
+    const receipt = content.content.querySelector('[data-note="quick-start-team"]');
+    expect(Array.from(receipt?.querySelectorAll('.vw-strong') ?? [], (name) => name.textContent)).toEqual([
+      '<Architect & Co>',
+      'Reviewer',
+    ]);
+    expect(receipt?.textContent).toContain('<Architect & Co> · gpt-5.4 · high · Fast');
+    expect(receipt?.textContent).toContain(`Reviewer · ${w.eval("tc('memberForm.runtime.follow')")} · medium`);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('uses the first-show launch readiness boolean to enable or disable its button', async () => {
+  const { dom, w } = await boot();
+  try {
+    const content = w.document.createElement('template') as HTMLTemplateElement;
+    for (const startDisabled of [false, true]) {
+      content.innerHTML = w.eval(`pdlViewOf('chat.quickStartShowcase', { startDisabled: ${startDisabled} })`);
+      const launch = content.content.querySelector<HTMLButtonElement>('[data-act="qsStartCollab"]');
+      expect(launch?.disabled).toBe(startDisabled);
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('keeps first-run local defaults as hints and submits custom models and account switches', async () => {
+  const runtime = { id: 'cli', label: 'Local CLI', installed: true, selectable: true };
+  const slot = {
+    id: 'architect',
+    roleLabel: 'Architect',
+    supplemental: false,
+    selected: true,
+    selectable: false,
+    runtime,
+    form: { ...initialState(), displayName: 'Architect', mentionPatterns: '@architect', accountRef: 'saved' },
+  };
+  const preferences: Record<string, unknown>[] = [];
+  let onlyAccount = false;
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const action = port.action;
+    port.action = (name, args, element) => {
+      if (name === 'membersRead') return advancedMemberMetadata();
+      if (name === 'nativeDetect') return { roleSlots: [structuredClone(slot)], detectedRuntimes: [runtime] };
+      if (name !== 'qsRuntimeModels') return action(name, args, element);
+      const request = JSON.parse(args.value);
+      const previous = request.slot;
+      const defaultModel = request.model ?? previous.form.defaultModel;
+      preferences.push(request);
+      return {
+        slot: {
+          ...previous,
+          runtime,
+          selectable: !!defaultModel,
+          customModel: request.model === undefined ? previous.customModel : request.customModel,
+          form: {
+            ...previous.form,
+            defaultModel,
+            accountRef: request.accountRef ?? previous.form.accountRef,
+          },
+        },
+        capabilities: {
+          modelOptions: [
+            { value: '', label: 'Default' },
+            { value: 'listed-model', label: 'Listed model' },
+          ],
+          effortOptions: [
+            { value: '', label: 'Default' },
+            { value: 'high', label: 'High' },
+          ],
+          accountOptions: onlyAccount
+            ? [{ value: 'saved', label: 'Saved' }]
+            : [
+                { value: '', label: 'Local' },
+                { value: 'saved', label: 'Saved' },
+                { value: 'work', label: 'Work' },
+              ],
+          defaultModelLabel: 'detected-model',
+          defaultEffortLabel: 'medium',
+        },
+      };
+    };
+  });
+  try {
+    w.eval('go("members")');
+    await w.__settled();
+    w.eval('A.open({ref:"members.detect"})');
+    await w.__settled();
+    const model = () => w.document.getElementById('native-architect-model') as HTMLInputElement;
+    const effort = w.document.getElementById('native-architect-effort') as HTMLSelectElement;
+    const account = () => w.document.getElementById('native-architect-account') as HTMLSelectElement;
+    const role = w.document.querySelector('[data-note="native-role"]');
+    expect(model().tagName).toBe('INPUT');
+    expect(model().value).toBe('');
+    expect(model().placeholder).toBe('跟随本机默认');
+    expect(effort.value).toBe('');
+    expect(effort.selectedOptions[0].textContent).toBe('跟随本机默认');
+    expect(account().value).toBe('saved');
+    expect(role?.textContent).toContain('本机默认模型 detected-model');
+    expect(role?.textContent).toContain('本机默认思考强度 medium');
+    expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
+    w.eval('A.selPick({for:"native-architect-account",v:"work"})');
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ accountRef: 'work' });
+
+    w.eval('A.comboPick({for:"native-architect-model",v:"listed-model"})');
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ model: 'listed-model' });
+    expect(preferences.at(-1)).not.toHaveProperty('customModel');
+
+    model().value = '  my/custom-model  ';
+    model().dispatchEvent(new w.Event('input', { bubbles: true }));
+    w.eval('render(true)');
+    expect(model().value).toBe('  my/custom-model  ');
+    model().dispatchEvent(new w.Event('change', { bubbles: true }));
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ model: 'my/custom-model', customModel: true });
+
+    w.eval('A.selPick({for:"native-architect-account",v:"saved"})');
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ accountRef: 'saved' });
+    onlyAccount = true;
+    await w.eval('A.nativeDetect({refresh:true})');
+    expect(preferences.at(-1)).toMatchObject({
+      slot: { customModel: true, form: { defaultModel: 'my/custom-model', accountRef: 'saved' } },
+    });
+    expect(model().value).toBe('my/custom-model');
+    expect(account().value).toBe('saved');
+    expect(w.document.querySelector('button[data-for="native-architect-account"]').disabled).toBe(true);
+
+    w.eval('A.comboPick({for:"native-architect-model",v:""})');
+    await w.__settled();
+    expect(preferences.at(-1)).toMatchObject({ model: '' });
+    expect(preferences.at(-1)).not.toHaveProperty('customModel');
+    expect(model().value).toBe('');
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('creates only pending selected native partners and retains adjusted preferences and the same second request after an owner rejection', async () => {
   const meta = advancedMemberMetadata();
   const partners = ['first', 'second', 'third'].map((id) => ({
@@ -8855,8 +9618,10 @@ it('creates only pending selected native partners and retains adjusted preferenc
     selected: true,
     selectable: true,
     creationRequestKey: 'request-' + id,
-    form: { ...initialState(), displayName: id },
-    runtime: { id, installed: true, acpMaxDefault: 20, label: id, readiness: { status: 'unknown' } },
+    roleLabel: 'Architect',
+    supplemental: false,
+    form: { ...initialState(), displayName: id, mentionPatterns: '@' + id },
+    runtime: { id, installed: true, selectable: true, acpMaxDefault: 20, label: id, readiness: { status: 'unknown' } },
   }));
   let reject = true;
   const creates: Record<string, string>[] = [];
@@ -8864,9 +9629,21 @@ it('creates only pending selected native partners and retains adjusted preferenc
     const previous = port.action;
     port.action = (name, args, element) => {
       if (name === 'membersRead') return meta;
-      if (name === 'nativeDetect') return structuredClone(partners);
-      if (name === 'memberRuntimeModels')
-        return { status: 'live', models: [], effortOptions: [{ value: 'high', label: 'High' }] };
+      if (name === 'nativeDetect')
+        return { roleSlots: structuredClone(partners), detectedRuntimes: partners.map((row) => row.runtime) };
+      if (name === 'qsRuntimeModels') {
+        const { slot, model } = JSON.parse(args.value);
+        return {
+          slot: { ...slot, form: { ...slot.form, defaultModel: model ?? slot.form.defaultModel } },
+          capabilities: {
+            modelOptions: [
+              { value: '', label: 'Default' },
+              { value: 'chosen-model', label: 'Chosen model' },
+            ],
+            effortOptions: [{ value: 'high', label: 'High' }],
+          },
+        };
+      }
       if (name === 'nativeCreate') {
         creates.push(args);
         const partner = JSON.parse(args.value);
@@ -8883,14 +9660,14 @@ it('creates only pending selected native partners and retains adjusted preferenc
     await w.__settled();
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").runtime.readiness.status')).toBe('unknown');
     w.eval("A.nativeAdjust({id:'second'})");
-    const model = w.document.getElementById('probe-second-model');
+    const model = w.document.getElementById('native-second-model');
     model.value = 'chosen-model';
-    model.dispatchEvent(new w.Event('input', { bubbles: true }));
+    model.dispatchEvent(new w.Event('change', { bubbles: true }));
     await w.__settled();
-    const effort = w.document.getElementById('probe-second-effort');
+    const effort = w.document.getElementById('native-second-effort');
     effort.value = 'high';
     effort.dispatchEvent(new w.Event('change', { bubbles: true }));
-    expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").payload.defaultModel')).toBe('chosen-model');
+    expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").form.defaultModel')).toBe('chosen-model');
     await w.eval('A.nativeCreate()');
     expect(w.document.body.textContent).toContain('native owner rejected');
     expect(w.eval('VM.nativeSetup().failedPartner')).toEqual({ name: 'second', client: 'second' });
@@ -8901,7 +9678,7 @@ it('creates only pending selected native partners and retains adjusted preferenc
     expect(creates[2]).toEqual(creates[1]);
     expect(JSON.parse(creates[2].value).form.defaultModel).toBe('chosen-model');
     expect(JSON.parse(creates[2].value).form.cliEffort).toBe('high');
-    expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
+    expect(w.eval('S.popOn.nativeSetup')).toBe(false);
   } finally {
     dom.window.close();
   }
@@ -9917,6 +10694,10 @@ describe('Agent Access detection readiness', () => {
         port.action = (name, args, element) => {
           if (name === 'membersRead') return advancedMemberMetadata();
           if (name === 'nativeDetect') return nativeDetect(args as { journeyId: string; refresh: string });
+          if (name === 'qsRuntimeModels') {
+            const { slot, runtime } = JSON.parse(args.value);
+            return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+          }
           return action(name, args, element);
         };
       },
@@ -9941,6 +10722,7 @@ describe('Agent Access detection readiness', () => {
       installed: true,
       models: [],
       dshDesktop: true,
+      discoveryStatus: 'configured',
       acp: { command: 'C:/DSH/resources/runtime/cli/bin/dsh.cmd', startupArgs: ['--profile', 'acp'] },
     };
     let enabled = true;
@@ -9955,7 +10737,7 @@ describe('Agent Access detection readiness', () => {
           candidates: [
             desktop,
             ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
-            splitCandidate(second, 'Other split client'),
+            { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
       }
@@ -9980,8 +10762,13 @@ describe('Agent Access detection readiness', () => {
       expect(w.document.body.textContent).toContain('Kimi Code');
       expect(w.document.body.textContent).toContain('Other split client');
       expect(w.document.body.textContent).toContain('DSH Desktop');
-      expect(w.eval('S.nativeSetup.partners.map(p=>p.form.acpAgentProvider)')).toEqual([null, kimi, second]);
-      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.acp?.agentProvider ?? null)')).toEqual([
+        null,
+        kimi,
+        second,
+      ]);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, false, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(1);
 
       enabled = false;
       const refresh = w.document.querySelector('[data-act="nativeDetect"]') as HTMLElement;
@@ -9992,7 +10779,9 @@ describe('Agent Access detection readiness', () => {
       expect(w.document.body.textContent).not.toContain('Kimi Code');
       expect(w.document.body.textContent).toContain('Other split client');
       expect(w.document.body.textContent).toContain('DSH Desktop');
-      expect(w.eval('S.nativeSetup.partners[0].form.acpCommand')).toBe(desktop.acp.command);
+      expect(w.eval('S.nativeSetup.detectedRuntimes[0].acp.command')).toBe(desktop.acp.command);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(0);
     } finally {
       if (previous) fetchMock.mockImplementation(previous);
       else fetchMock.mockReset();
@@ -10001,13 +10790,13 @@ describe('Agent Access detection readiness', () => {
   });
 
   it('finishes from the member page without writing the first-run receipt', async () => {
-    const { dom, w, action } = await detectBoot(() => []);
+    const { dom, w, action } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }));
     try {
       w.eval('go("members")');
       await w.__settled();
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
-      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      const done = w.document.querySelector('[data-act="nativeSetupSkip"]');
       expect(done).not.toBeNull();
       done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
       await w.__settled();
@@ -10020,14 +10809,14 @@ describe('Agent Access detection readiness', () => {
   });
 
   it('finishes from the member page on the default theme without writing the receipt', async () => {
-    const { dom, w, action } = await detectBoot(() => [], 'sys:1');
+    const { dom, w, action } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }), 'sys:1');
     try {
       w.eval('go("members")');
       await w.__settled();
       expect(w.eval('PACK_LOADED')).toBeNull();
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
-      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      const done = w.document.querySelector('[data-act="nativeSetupSkip"]');
       expect(done).not.toBeNull();
       done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
       await w.__settled();
@@ -10039,12 +10828,12 @@ describe('Agent Access detection readiness', () => {
   });
 
   it('writes the dismissed receipt only when the first-run popup closes', async () => {
-    const { dom, w, action } = await detectBoot(() => []);
+    const { dom, w, action } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }));
     try {
       w.eval('go("members")');
       await w.__settled();
       w.eval(
-        'S.nativeSetupFrom="guide";S.popOn.nativeSetup=true;S.nativeSetup={journeyId:"guide-journey",partners:[],busy:false,submitError:"",failedPartner:null};render(true)',
+        'S.nativeSetupFrom="guide";S.popOn.nativeSetup=true;S.nativeSetup={journeyId:"guide-journey",rows:[],detectedRuntimes:[],busy:false,submitError:"",failedPartner:null};render(true)',
       );
       await w.__settled();
       w.eval('popClose("nativeSetup")');
@@ -10059,7 +10848,8 @@ describe('Agent Access detection readiness', () => {
   it('renders the agent-access readiness state and its install action', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'missing', action: 'install' },
-      candidates: [],
+      roleSlots: [],
+      detectedRuntimes: [],
     }));
     try {
       w.eval('go("members")');
@@ -10080,7 +10870,8 @@ describe('Agent Access detection readiness', () => {
   it('uses the host readiness action for a failed plugin state', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'failed', action: 'repair' },
-      candidates: [],
+      roleSlots: [],
+      detectedRuntimes: [],
     }));
     try {
       w.eval('go("members")');
@@ -10096,14 +10887,15 @@ describe('Agent Access detection readiness', () => {
   });
 
   it('does not render a readiness warning when the plugin is ready', async () => {
-    const { dom, w } = await detectBoot(() => ({ readiness: { state: 'ready' }, candidates: [] }));
+    const { dom, w } = await detectBoot(() => ({ readiness: { state: 'ready' }, roleSlots: [], detectedRuntimes: [] }));
     try {
       w.eval('go("members")');
       await w.__settled();
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
       expect(w.document.body.textContent).not.toContain('还没有安装接入插件');
-      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
+      expect(w.document.body.textContent).toContain('当前没有可用客户端');
     } finally {
       dom.window.close();
     }
@@ -10112,7 +10904,8 @@ describe('Agent Access detection readiness', () => {
   it('shows partial candidate failures without hiding the ready state', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'ready' },
-      candidates: [],
+      roleSlots: [],
+      detectedRuntimes: [],
       partialFailures: [{ id: 'broken' }],
     }));
     try {
@@ -10129,13 +10922,13 @@ describe('Agent Access detection readiness', () => {
 
   it('keeps the detect entry on the default theme for an empty and an existing roster', async () => {
     for (const empty of [true, false]) {
-      const { dom, w } = await detectBoot(() => [], 'sys:1', empty);
+      const { dom, w } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }), 'sys:1', empty);
       try {
         w.eval('go("members")');
         await w.__settled();
         expect(w.eval('PACK_LOADED')).toBeNull();
         expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
-        expect(w.document.body.textContent).toContain('探测可用 Client');
+        expect(w.document.body.textContent).toContain('初次见面，组建你的猫猫小队');
       } finally {
         dom.window.close();
       }
@@ -10179,7 +10972,12 @@ describe('Agent Access detection readiness', () => {
 
   it('renders the readiness action in the simplified theme too', async () => {
     const { dom, w } = await detectBoot(
-      () => ({ readiness: { state: 'missing', action: 'install' }, candidates: [], partialFailures: [] }),
+      () => ({
+        readiness: { state: 'missing', action: 'install' },
+        roleSlots: [],
+        detectedRuntimes: [],
+        partialFailures: [],
+      }),
       'pkg:v2',
     );
     try {
@@ -10196,25 +10994,28 @@ describe('Agent Access detection readiness', () => {
   });
 
   it('shows sign-in-required and failed candidates instead of a single unavailable state', async () => {
-    const base = initialState();
-    const partner = (id: string, extra: Record<string, unknown>) => ({
-      id,
-      selected: false,
-      selectable: false,
-      form: { ...base, displayName: id },
-      runtime: {
-        id,
-        label: id,
-        clientId: 'openai',
-        installed: true,
-        models: [],
-        readiness: { status: 'login_required', loginCommand: 'codex login' },
-      },
-      ...extra,
-    });
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'ready' },
-      candidates: [partner('codex', {}), partner('broken', { state: 'failed' })],
+      roleSlots: [],
+      detectedRuntimes: [
+        {
+          id: 'codex',
+          label: 'Codex',
+          installed: true,
+          selectable: false,
+          readiness: { status: 'login_required', loginCommand: 'codex login' },
+        },
+        { id: 'broken', label: 'Broken', installed: true, selectable: false, readiness: { status: 'error' } },
+        {
+          id: 'needs-settings',
+          label: 'Needs settings',
+          installed: true,
+          selectable: false,
+          readiness: { status: 'login_required' },
+        },
+        { id: 'ready', label: 'Ready without action', installed: true, selectable: true },
+      ],
+      partialFailures: [{ id: 'broken' }],
     }));
     try {
       w.eval('go("members")');
@@ -10230,6 +11031,17 @@ describe('Agent Access detection readiness', () => {
       expect(login).not.toBeNull();
       login?.click();
       expect(w.eval('window.copiedLoginCommand')).toBe('codex login');
+      const settingsAction = '[data-act="nativeReadinessAction"]';
+      const clients = Array.from(w.document.querySelectorAll('[data-note="native-client"]') as NodeListOf<HTMLElement>);
+      const blocked = clients.find((client) => client.textContent?.includes('Needs settings'));
+      const ready = clients.find((client) => client.textContent?.includes('Ready without action'));
+      const openSettings = blocked?.querySelector<HTMLButtonElement>(settingsAction);
+      expect(openSettings?.textContent).toBe('打开插件设置');
+      expect(login?.closest('[data-note="native-client"]')?.querySelector(settingsAction)).toBeNull();
+      expect(ready?.querySelector(settingsAction)).toBeNull();
+      openSettings?.click();
+      await w.__settled();
+      expect(w.eval('S.route')).toBe('ext');
     } finally {
       dom.window.close();
     }
@@ -10942,6 +11754,14 @@ it('reads PR changes for the work session once its changes view is projected', a
   const result = {
     target,
     comparison: { baseSha: 'base', headSha: 'head' },
+    pullRequest: {
+      number: 7,
+      state: 'OPEN',
+      isDraft: true,
+      headSha: 'head-sha-1234567890',
+      additions: 1,
+      deletions: 1,
+    },
     changedFiles: [{ path: 'src/main.ts', status: 'modified' }],
     diff: 'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -1 +1 @@\n-before\n+after\n',
     completeness: 'complete',
@@ -10965,7 +11785,12 @@ it('reads PR changes for the work session once its changes view is projected', a
     await w.eval("A.workPrChanges({id:'work-one'})");
     await w.__settled();
     expect(port.get).toHaveBeenCalledWith('/api/workspace/chat-pull-request-changes', {
-      target: encodeURIComponent(JSON.stringify(Object.values(target))),
+      target: JSON.stringify(['github-pr', 1, 'owner/repo', 7, 'worktree', 'source-thread']),
+    });
+    expect(w.eval('reviewsModels().work.pr')).toMatchObject({
+      ref: 'owner/repo#7',
+      stateLabel: 'OPEN · Draft',
+      headShaShort: 'head-sha-1',
     });
     expect(w.eval('VM.git().prChanges')).toMatchObject({
       target,
@@ -11480,7 +12305,7 @@ describe('member detect entry', () => {
       await w.__settled();
       expect(w.eval('PACK_LOADED')).toBeNull();
       expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
-      expect(w.document.body.textContent).toContain('探测可用 Client');
+      expect(w.document.body.textContent).toContain('初次见面，组建你的猫猫小队');
     } finally {
       dom.window.close();
     }
@@ -11512,6 +12337,10 @@ describe('member detect entry', () => {
         port.action = (name, args, element) => {
           if (name === 'membersRead') return advancedMemberMetadata();
           if (name === 'nativeDetect') return nativeDetect(args as { journeyId: string; refresh: string });
+          if (name === 'qsRuntimeModels') {
+            const { slot, runtime } = JSON.parse(args.value);
+            return { slot: { ...slot, runtime }, capabilities: { modelOptions: [], effortOptions: null } };
+          }
           return action(name, args, element);
         };
       },
@@ -11536,6 +12365,7 @@ describe('member detect entry', () => {
       installed: true,
       models: [],
       dshDesktop: true,
+      discoveryStatus: 'configured',
       acp: { command: 'C:/DSH/resources/runtime/cli/bin/dsh.cmd', startupArgs: ['--profile', 'acp'] },
     };
     let enabled = true;
@@ -11550,7 +12380,7 @@ describe('member detect entry', () => {
           candidates: [
             desktop,
             ...(enabled ? [splitCandidate(kimi, 'Kimi Code')] : []),
-            splitCandidate(second, 'Other split client'),
+            { ...splitCandidate(second, 'Other split client'), requiresSetup: false },
           ],
         });
       }
@@ -11575,8 +12405,13 @@ describe('member detect entry', () => {
       expect(w.document.body.textContent).toContain('Kimi Code');
       expect(w.document.body.textContent).toContain('Other split client');
       expect(w.document.body.textContent).toContain('DSH Desktop');
-      expect(w.eval('S.nativeSetup.partners.map(p=>p.form.acpAgentProvider)')).toEqual([null, kimi, second]);
-      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.acp?.agentProvider ?? null)')).toEqual([
+        null,
+        kimi,
+        second,
+      ]);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, false, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(1);
 
       enabled = false;
       const refresh = w.document.querySelector('[data-act="nativeDetect"]') as HTMLElement;
@@ -11587,7 +12422,9 @@ describe('member detect entry', () => {
       expect(w.document.body.textContent).not.toContain('Kimi Code');
       expect(w.document.body.textContent).toContain('Other split client');
       expect(w.document.body.textContent).toContain('DSH Desktop');
-      expect(w.eval('S.nativeSetup.partners[0].form.acpCommand')).toBe(desktop.acp.command);
+      expect(w.eval('S.nativeSetup.detectedRuntimes[0].acp.command')).toBe(desktop.acp.command);
+      expect(w.eval('S.nativeSetup.detectedRuntimes.map(r=>r.selectable)')).toEqual([true, true]);
+      expect(w.document.querySelectorAll('[data-act="nativeReadinessAction"]').length).toBe(0);
     } finally {
       if (previous) fetchMock.mockImplementation(previous);
       else fetchMock.mockReset();
@@ -11596,13 +12433,13 @@ describe('member detect entry', () => {
   });
 
   it('finishes from the member page without writing the first-run receipt', async () => {
-    const { dom, w, action } = await detectBoot(() => []);
+    const { dom, w, action } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }));
     try {
       w.eval('go("members")');
       await w.__settled();
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
-      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      const done = w.document.querySelector('[data-act="nativeSetupSkip"]');
       expect(done).not.toBeNull();
       done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
       await w.__settled();
@@ -11615,14 +12452,14 @@ describe('member detect entry', () => {
   });
 
   it('finishes from the member page on the default theme without writing the receipt', async () => {
-    const { dom, w, action } = await detectBoot(() => [], 'sys:1');
+    const { dom, w, action } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }), 'sys:1');
     try {
       w.eval('go("members")');
       await w.__settled();
       expect(w.eval('PACK_LOADED')).toBeNull();
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
-      const done = w.document.querySelector('[data-act="nativeSetupDone"]');
+      const done = w.document.querySelector('[data-act="nativeSetupSkip"]');
       expect(done).not.toBeNull();
       done!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
       await w.__settled();
@@ -11634,12 +12471,12 @@ describe('member detect entry', () => {
   });
 
   it('writes the dismissed receipt only when the first-run popup closes', async () => {
-    const { dom, w, action } = await detectBoot(() => []);
+    const { dom, w, action } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }));
     try {
       w.eval('go("members")');
       await w.__settled();
       w.eval(
-        'S.nativeSetupFrom="guide";S.popOn.nativeSetup=true;S.nativeSetup={journeyId:"guide-journey",partners:[],busy:false,submitError:"",failedPartner:null};render(true)',
+        'S.nativeSetupFrom="guide";S.popOn.nativeSetup=true;S.nativeSetup={journeyId:"guide-journey",rows:[],detectedRuntimes:[],busy:false,submitError:"",failedPartner:null};render(true)',
       );
       await w.__settled();
       w.eval('popClose("nativeSetup")');
@@ -11654,7 +12491,8 @@ describe('member detect entry', () => {
   it('renders the agent-access readiness state and its install action', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'missing', action: 'install' },
-      candidates: [],
+      roleSlots: [],
+      detectedRuntimes: [],
     }));
     try {
       w.eval('go("members")');
@@ -11675,7 +12513,8 @@ describe('member detect entry', () => {
   it('uses the host readiness action for a failed plugin state', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'failed', action: 'repair' },
-      candidates: [],
+      roleSlots: [],
+      detectedRuntimes: [],
     }));
     try {
       w.eval('go("members")');
@@ -11691,14 +12530,15 @@ describe('member detect entry', () => {
   });
 
   it('does not render a readiness warning when the plugin is ready', async () => {
-    const { dom, w } = await detectBoot(() => ({ readiness: { state: 'ready' }, candidates: [] }));
+    const { dom, w } = await detectBoot(() => ({ readiness: { state: 'ready' }, roleSlots: [], detectedRuntimes: [] }));
     try {
       w.eval('go("members")');
       await w.__settled();
       w.eval('A.open({ref:"members.detect"})');
       await w.__settled();
       expect(w.document.body.textContent).not.toContain('还没有安装接入插件');
-      expect(w.document.querySelector('[data-act="nativeReadinessAction"]')).toBeNull();
+      expect(w.document.querySelector('[data-act="nativeCreate"]').disabled).toBe(true);
+      expect(w.document.body.textContent).toContain('当前没有可用客户端');
     } finally {
       dom.window.close();
     }
@@ -11707,7 +12547,8 @@ describe('member detect entry', () => {
   it('shows partial candidate failures without hiding the ready state', async () => {
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'ready' },
-      candidates: [],
+      roleSlots: [],
+      detectedRuntimes: [],
       partialFailures: [{ id: 'broken' }],
     }));
     try {
@@ -11724,13 +12565,13 @@ describe('member detect entry', () => {
 
   it('keeps the detect entry on the default theme for an empty and an existing roster', async () => {
     for (const empty of [true, false]) {
-      const { dom, w } = await detectBoot(() => [], 'sys:1', empty);
+      const { dom, w } = await detectBoot(() => ({ roleSlots: [], detectedRuntimes: [] }), 'sys:1', empty);
       try {
         w.eval('go("members")');
         await w.__settled();
         expect(w.eval('PACK_LOADED')).toBeNull();
         expect(w.document.querySelector('[data-entry="members.detect"]')).not.toBeNull();
-        expect(w.document.body.textContent).toContain('探测可用 Client');
+        expect(w.document.body.textContent).toContain('初次见面，组建你的猫猫小队');
       } finally {
         dom.window.close();
       }
@@ -11774,7 +12615,12 @@ describe('member detect entry', () => {
 
   it('renders the readiness action in the simplified theme too', async () => {
     const { dom, w } = await detectBoot(
-      () => ({ readiness: { state: 'missing', action: 'install' }, candidates: [], partialFailures: [] }),
+      () => ({
+        readiness: { state: 'missing', action: 'install' },
+        roleSlots: [],
+        detectedRuntimes: [],
+        partialFailures: [],
+      }),
       'pkg:v2',
     );
     try {
@@ -11791,25 +12637,20 @@ describe('member detect entry', () => {
   });
 
   it('shows sign-in-required and failed candidates instead of a single unavailable state', async () => {
-    const base = initialState();
-    const partner = (id: string, extra: Record<string, unknown>) => ({
-      id,
-      selected: false,
-      selectable: false,
-      form: { ...base, displayName: id },
-      runtime: {
-        id,
-        label: id,
-        clientId: 'openai',
-        installed: true,
-        models: [],
-        readiness: { status: 'login_required', loginCommand: 'codex login' },
-      },
-      ...extra,
-    });
     const { dom, w } = await detectBoot(() => ({
       readiness: { state: 'ready' },
-      candidates: [partner('codex', {}), partner('broken', { state: 'failed' })],
+      roleSlots: [],
+      detectedRuntimes: [
+        {
+          id: 'codex',
+          label: 'Codex',
+          installed: true,
+          selectable: false,
+          readiness: { status: 'login_required', loginCommand: 'codex login' },
+        },
+        { id: 'broken', label: 'Broken', installed: true, selectable: false, readiness: { status: 'error' } },
+      ],
+      partialFailures: [{ id: 'broken' }],
     }));
     try {
       w.eval('go("members")');
@@ -12415,6 +13256,86 @@ it.each([
       "threadRow({id:'pdl-test', title:'Thread', participants:['codex'], runs:[{who:'codex', finalizing:true}]}, {}, {})",
     );
     expect(html).toContain(label);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('pushes semantic host theme tokens to plugin frames across palette and dark-mode switches without reload', async () => {
+  const { dom, w, errors } = await boot();
+  try {
+    w.eval(`
+      PDL_VIEWS['test.themed'] = { plugin: 'test-theme-plugin', type: 'frame' };
+      S.plugins['test-theme-plugin'] = { installed: true, on: true };
+      PDL_PLUGIN_REQ['test-theme-plugin'] = { frame: { path: 'frame' } };
+      pushProjectData({ 'plugin:test-theme-plugin/frame/test.themed': { load: '', value: { html: '<p>Hi</p>' } } });
+      document.documentElement.style.setProperty('--bg-page', '#f5f1ea');
+      document.documentElement.style.setProperty('--bg-group', '#fefaf3');
+      document.documentElement.style.setProperty('--accent', '#a9624a');
+      document.documentElement.style.setProperty('--font-text', '"Inter", sans-serif');
+      S.tweaks.theme = 'light';
+    `);
+    const frame = w.document.createElement('iframe');
+    frame.dataset.frameKey = 'test.themed';
+    frame.dataset.frameOnMessage = 'pluginFrameMessage';
+    frame.srcdoc = '<p>Hi</p>';
+    w.document.body.append(frame);
+    const posted: Array<{ message: Record<string, unknown>; origin: string }> = [];
+    Object.defineProperty(frame, 'contentWindow', {
+      value: {
+        postMessage(message: Record<string, unknown>, origin: string) {
+          posted.push({ message, origin });
+        },
+      },
+      configurable: true,
+    });
+    w.testFrame = frame;
+    const nonce = w.eval("VM.pluginFrame('test-theme-plugin',{request:'frame'},{},'test.themed').name");
+    w.testReady = { channel: 'clowder-plugin-ui/v1', nonce, type: 'ready' };
+    w.eval(
+      "A.pluginFrameMessage(window.testReady, window.testFrame, { origin: 'null', source: window.testFrame.contentWindow })",
+    );
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.message).toMatchObject({
+      channel: 'clowder-plugin-ui/v1',
+      nonce,
+      type: 'theme',
+      theme: 'light',
+      mode: 'light',
+    });
+    const firstTokens = posted[0]?.message.tokens as Record<string, string>;
+    expect(firstTokens['--bg-page']).toBe('#f5f1ea');
+    expect(firstTokens['--accent']).toBe('#a9624a');
+    expect(firstTokens['--font-text']).toBe('"Inter", sans-serif');
+
+    // Switch palettes within light mode without reloading.
+    w.eval(`
+      document.documentElement.style.setProperty('--bg-page', '#ffffff');
+      document.documentElement.style.setProperty('--bg-group', '#ffffff');
+      document.documentElement.style.setProperty('--accent', '#0f1115');
+    `);
+    await vi.waitFor(() => {
+      const latest = posted.at(-1)?.message;
+      expect(latest).toMatchObject({ type: 'theme', theme: 'light', mode: 'light' });
+      const tokens = latest?.tokens as Record<string, string> | undefined;
+      expect(tokens?.['--bg-page']).toBe('#ffffff');
+      expect(tokens?.['--accent']).toBe('#0f1115');
+    });
+
+    // Toggle dark mode without reload.
+    w.eval(`
+      S.tweaks.theme = 'dark';
+      document.documentElement.dataset.theme = 'dark';
+      document.documentElement.style.setProperty('--bg-page', '#151517');
+    `);
+    await vi.waitFor(() => {
+      const latest = posted.at(-1)?.message;
+      expect(latest).toMatchObject({ type: 'theme', theme: 'dark', mode: 'dark' });
+      const tokens = latest?.tokens as Record<string, string> | undefined;
+      expect(tokens?.['--bg-page']).toBe('#151517');
+    });
+    expect(errors).not.toHaveBeenCalled();
   } finally {
     dom.window.close();
   }

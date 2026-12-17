@@ -45,18 +45,11 @@ import {
   retargetTurnCustodyWake,
 } from '../../../../ball-custody/turn-custody-wake-provenance.js';
 import { waitContinuationCarriersMatch } from '../../../../ball-custody/wait-continuation-carrier.js';
-import type { MemoryCueOpportunitySeed } from '../../../../memory/cue/MemoryCueInvocationPromptService.js';
-import { readTrustedConnectorMemoryCueSeeds } from '../../../../memory/cue/MemoryCueTrustedConnector.js';
-import {
-  bindAsrPersonMemoryPresentationRetryFromSchedulerMessage,
-  bindAsrPersonMemoryReentryFromSchedulerMessage,
-} from '../../../../memory/people/AsrPersonMemoryReentryCarrier.js';
 import {
   checkDeploymentWaitStart,
   type DeploymentWaitStartDecision,
   type DeploymentWaitStartGuard,
 } from '../../../../runtime-deployment/DeploymentWaitStartGuard.js';
-import { bindAsrPersonMemoryScenesFromQueueMessage } from '../../../../signal-intake/AsrPersonMemoryQueueCarrier.js';
 import {
   MessageBundlePromptUnavailableError,
   resolveMessageBundlePrompt,
@@ -389,8 +382,6 @@ interface PromptMessagesAwakenedInput {
   messageIds: readonly string[];
   awakenedAt: number;
 }
-
-export { readTrustedConnectorMemoryCueSeeds } from '../../../../memory/cue/MemoryCueTrustedConnector.js';
 
 export interface InvocationRecordStoreLike {
   create(input: Record<string, unknown>): Promise<{ outcome: string; invocationId: string }>;
@@ -6213,9 +6204,6 @@ export class QueueProcessor {
       const messageIds = [...new Set([messageId ?? '', ...batchedMessageIds].filter(Boolean))];
       const contentBlocks: MessageContent[] = [];
       const persistedPromptMessages: PersistedPromptMessage[] = [];
-      const asrPersonMemoryScenes: Array<
-        import('../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js').BoundAsrPersonMemoryScene
-      > = [];
       for (const id of messageIds) {
         try {
           const stored = await messageStore.getById(id);
@@ -6246,27 +6234,6 @@ export class QueueProcessor {
               content: stored.content,
               ...(stored.contentBlocks?.length ? { contentBlocks: stored.contentBlocks } : {}),
             });
-            asrPersonMemoryScenes.push(
-              ...bindAsrPersonMemoryScenesFromQueueMessage(stored, { ownerUserId: userId, threadId }),
-            );
-            asrPersonMemoryScenes.push(
-              ...(await bindAsrPersonMemoryReentryFromSchedulerMessage({
-                triggerMessage: stored,
-                ownerUserId: userId,
-                threadId,
-                targetCatId: primaryCat,
-                messageStore,
-              })),
-            );
-            asrPersonMemoryScenes.push(
-              ...(await bindAsrPersonMemoryPresentationRetryFromSchedulerMessage({
-                triggerMessage: stored,
-                ownerUserId: userId,
-                threadId,
-                targetCatId: primaryCat,
-                messageStore,
-              })),
-            );
           }
           if (stored?.contentBlocks && stored.contentBlocks.length > 0) {
             contentBlocks.push(...stored.contentBlocks);
@@ -6308,19 +6275,6 @@ export class QueueProcessor {
       }
 
       const turnCustodyWake = await resolveQueueTurnCustodyWake(entry, messageStore);
-      let memoryCueOpportunitySeeds: MemoryCueOpportunitySeed[] = [];
-      try {
-        memoryCueOpportunitySeeds = await readTrustedConnectorMemoryCueSeeds({
-          entrySource: queueEntrySource(entry),
-          messageId: messageId ?? null,
-          expectedThreadId: threadId,
-          expectedUserId: userId,
-          messageStore,
-        });
-      } catch (err) {
-        log.warn({ err, threadId, entryId: entry.id }, '[F287] connector Cue carrier read failed closed');
-      }
-
       const callerDispatchProjectionByCat = new Map<string, CallerDispatchObservationProjection>();
       const callerDispatchProcessStartPromptCats = new Set<string>();
       const callerDispatchPromptByCat: Record<string, string> = {};
@@ -6462,27 +6416,18 @@ export class QueueProcessor {
           ownerAuthProvenance: entry.execution.ownerAuthProvenance,
           ...(entry.execution.readOnlyToolPolicy ? { toolExecutionPolicy: entry.execution.readOnlyToolPolicy } : {}),
           humanDispositionInvocationOrigin: 'queue_replay',
+          ...(messageId &&
+            !connectorReplayCarrier &&
+            source === 'user' &&
+            entry.kind === 'conversation_input' &&
+            !entry.sourceCategory &&
+            entry.execution.ownerAuthProvenance === 'strict' &&
+            createResult.outcome === 'created' &&
+            entry.delivery.ownerOpeningGeneration === queue.ownerOpeningGeneration && {
+              ownerInput: 'queued' as const,
+            }),
           routingQueueSource: source,
           ...(entry.delivery.routingAdmission ? { routingAdmission: entry.delivery.routingAdmission } : {}),
-          ...(messageId && !connectorReplayCarrier && (source === 'user' || source === 'agent')
-            ? {
-                contextSourceIngress: {
-                  kind: source === 'user' ? ('owner' as const) : ('queue_agent' as const),
-                  sourceMessageId: messageId,
-                  ...(entry.kind === 'conversation_input' &&
-                  source === 'user' &&
-                  !entry.sourceCategory &&
-                  entry.execution.ownerAuthProvenance === 'strict' &&
-                  createResult.outcome === 'created' &&
-                  entry.delivery.ownerOpeningGeneration === queue.ownerOpeningGeneration
-                    ? { freshOwnerOpening: true as const }
-                    : {}),
-                  ...(entry.execution.actionSuccessorFence
-                    ? { actionSuccessorFence: structuredClone(entry.execution.actionSuccessorFence) }
-                    : {}),
-                },
-              }
-            : {}),
           ...(routingOwnerRetryTarget ? { routingOwnerRetryTarget } : {}),
           onRoutingPreflightRejected: async (target) => {
             routingRejectedTargets.add(target.targetCatId);
@@ -6494,8 +6439,6 @@ export class QueueProcessor {
             );
           },
           ...(entry.execution.executionScope ? { executionScope: entry.execution.executionScope } : {}),
-          ...(memoryCueOpportunitySeeds.length > 0 ? { memoryCueOpportunitySeeds } : {}),
-          ...(asrPersonMemoryScenes.length > 0 ? { asrPersonMemoryScenes } : {}),
           ...(Object.keys(callerDispatchPromptByCat).length > 0
             ? { modeSystemPromptByCat: callerDispatchPromptByCat }
             : {}),

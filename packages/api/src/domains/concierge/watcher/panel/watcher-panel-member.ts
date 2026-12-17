@@ -13,7 +13,7 @@ import type { InvocationRegistry } from '../../../cats/services/agents/invocatio
 import { classifyResumeFailure } from '../../../cats/services/agents/invocation/invoke-helpers.js';
 import {
   captureInvocationL0Input,
-  type OpeningCapsuleReader,
+  type OpeningIdentityReader,
 } from '../../../cats/services/agents/providers/l0-input-capture.js';
 import { watcherPanelSessionChainKey } from '../../../cats/services/session/session-scope.js';
 import type { TranscriptWriter } from '../../../cats/services/session/TranscriptWriter.js';
@@ -38,7 +38,7 @@ export interface WatcherPanelMemberOwners {
   transcript: TranscriptWriter;
   apiUrl: string;
   service(catId: string): AgentService | undefined;
-  readOpeningCapsule?: OpeningCapsuleReader;
+  readOpeningIdentity?: OpeningIdentityReader;
 }
 
 export interface WatcherPanelMemberInput {
@@ -190,7 +190,7 @@ export async function runWatcherPanelMember(
       catId,
       catConfig,
       userId: round.userId,
-      openingCapsule: (await owners.readOpeningCapsule?.(round.userId)) ?? null,
+      openingIdentity: await owners.readOpeningIdentity?.(round.userId, catId),
     });
     const prompt = watcherPanelPrompt({
       threadId: round.threadId,

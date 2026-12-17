@@ -1,12 +1,14 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { captureCodexCliAccount } from '../dist/config/codex-account-environment.js';
 import { captureCodexLaunchPolicy } from '../dist/config/codex-cli.js';
 import { estimateCostFromTokens } from '../dist/config/model-pricing.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
@@ -21,8 +23,7 @@ test('registered Codex CLI attributes only native stderr observations for the cu
   t.after(isolateAccountAuthEnvironment());
   const ref = { pluginId: 'official.agent-codex', contributionId: 'codex' };
   const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
-  const home = join(projectRoot, 'codex-home');
-  await mkdir(home);
+  const home = await createAgentLaunchHome(projectRoot);
   const cmd = join(projectRoot, process.platform === 'win32' ? 'codex.cmd' : 'codex');
   const fixture = process.platform === 'win32' ? join(projectRoot, 'fixture-codex.js') : cmd;
   const planPath = join(projectRoot, 'plan.json');
@@ -61,9 +62,14 @@ test('registered Codex CLI attributes only native stderr observations for the cu
     ].join('\n'),
     { mode: 0o700 },
   );
-  const previous = { CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH };
+  const previous = {
+    CODEX_HOME: process.env.CODEX_HOME,
+    PATH: process.env.PATH,
+    CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR,
+  };
   process.env.CODEX_HOME = home;
   process.env.PATH = projectRoot + delimiter + (previous.PATH ?? '');
+  process.env.CAT_CAFE_DATA_DIR = projectRoot;
   invalidateCliCommand('codex');
   t.after(() => {
     for (const [key, value] of Object.entries(previous)) {
@@ -108,6 +114,9 @@ test('registered Codex CLI attributes only native stderr observations for the cu
   for (const [index, { name, expected, off, custom, ...params }] of cases.entries()) {
     await writeFile(join(home, 'config.toml'), custom ? 'model_provider="custom"\n' : '');
     await writeFile(planPath, JSON.stringify({ threadId: nativeId, ...params }));
+    const codexLaunchPolicy = captureCodexLaunchPolicy({
+      CAT_CAFE_CODEX_SERVED_MODEL_OBSERVATION: off ? 'off' : 'on',
+    });
     const invocationId = randomUUID();
     const controller = new AbortController();
     const bounded = params.terminalCase === 'hang' || params.terminalCase === 'stop';
@@ -140,7 +149,13 @@ test('registered Codex CLI attributes only native stderr observations for the cu
             model: requestedModel,
             nativeAuthentication: true,
           },
-          codexLaunchPolicy: captureCodexLaunchPolicy({ CAT_CAFE_CODEX_SERVED_MODEL_OBSERVATION: off ? 'off' : 'on' }),
+          nativeAccountHome: captureCodexCliAccount({
+            account: null,
+            cwd: projectRoot,
+            projectRoot,
+            servedModelObservation: codexLaunchPolicy.servedModelObservation,
+          }),
+          codexLaunchPolicy,
         })
         [Symbol.asyncIterator]();
     const messages = [];
@@ -176,7 +191,7 @@ test('registered Codex CLI attributes only native stderr observations for the cu
     assert.equal(
       done?.providerOutcome,
       params.terminalCase === 'stop' ? 'cancelled' : params.failed || params.failedOutcome ? 'failed' : 'completed',
-      name,
+      `${name} ${JSON.stringify(messages)}`,
     );
     assert.equal(done.metadata.model, requestedModel, name);
     assert.equal(done.metadata.servedModel, expected, name);

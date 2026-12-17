@@ -7,13 +7,15 @@
    不进文案的：人和猫写的内容、文件内容、真实 id、模型和工具名（这些是数据）。 */
 'use strict';
 const I18N = {};
+let I18N_REV = 0;
 function defineI18nPack(ns, packs) {   /* 同一个包可以分几处定义（视图文案、视图模型文案），按语言合并 */
   const cur = I18N[ns] || (I18N[ns] = {});
   Object.keys(packs).forEach(function (l) { cur[l] = i18nMerge(cur[l] || {}, packs[l]); });
+  I18N_REV += 1;
   return cur;
 }
 /* 主题的 i18n 文件：一种语言一棵树，按包合进 I18N */
-function defineI18n(lang, tree) { Object.keys(tree).forEach(function (ns) { const cur = I18N[ns] || (I18N[ns] = {}); cur[lang] = i18nMerge(cur[lang] || {}, tree[ns]); }); }
+function defineI18n(lang, tree) { Object.keys(tree).forEach(function (ns) { const cur = I18N[ns] || (I18N[ns] = {}); cur[lang] = i18nMerge(cur[lang] || {}, tree[ns]); }); I18N_REV += 1; }
 /* 同一个包分几处定义时逐层合并（同名分组里的键合在一起，不互相覆盖） */
 function i18nMerge(a, b) { Object.keys(b).forEach(function (k) { const x = a[k], y = b[k]; a[k] = x && y && typeof x === 'object' && typeof y === 'object' ? i18nMerge(x, y) : y; }); return a; }
 function i18nLang() { try { return (S && S.lang) || 'zh'; } catch (e) { return 'zh'; } }   /* 加载早期（S 还没建好）就用 zh */

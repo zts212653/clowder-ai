@@ -7,6 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { saveUploadedImages } from '../dist/routes/image-upload.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
@@ -36,12 +37,13 @@ test('official Codex CLI sends an uploaded image as --image and preserves stdin'
       "if (paths.length !== 1) throw new Error('expected one image');",
       'const image = await realpath(paths[0]);',
       `if (dirname(dirname(image)) !== ${JSON.stringify(scratch)} ||
-          !basename(dirname(image)).startsWith('codex-cli-image-input-')) throw new Error('unexpected image directory');`,
+          !basename(dirname(image)).startsWith('agent-launch-')) throw new Error('unexpected image directory');`,
       "const digest = createHash('sha256').update(await readFile(image)).digest('hex');",
       "const stdin = Buffer.concat(await Array.fromAsync(process.stdin)).toString('utf8');",
       `await writeFile(${JSON.stringify(receipt)}, JSON.stringify({ image, digest, stdin, tail: args.slice(-2) }), { mode: 0o600 });`,
       "const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
       "send({ type: 'thread.started', thread_id: '11111111-1111-4111-8111-111111111111' });",
+      "send({ type: 'turn.started' });",
       "send({ type: 'item.completed', item: { id: 'message', type: 'agent_message', text: 'fixture reply' } });",
       "send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });",
     ].join('\n'),
@@ -66,6 +68,7 @@ test('official Codex CLI sends an uploaded image as --image and preserves stdin'
     uploadDir,
   );
   const model = 'gpt-6.1-sol';
+  const nativeAccountHome = { path: await createAgentLaunchHome(projectRoot) };
   const service = new RegisteredSessionAgentService({
     catId: 'codex',
     ref,
@@ -82,6 +85,7 @@ test('official Codex CLI sends an uploaded image as --image and preserves stdin'
       signal: t.signal,
       workingDirectory: projectRoot,
       executionAccountProjectRoot: projectRoot,
+      nativeAccountHome,
       executionPreferences: { clientId: 'openai', carrier: 'cli', model, nativeAuthentication: true },
       contentBlocks: [upload.content],
       uploadDir,

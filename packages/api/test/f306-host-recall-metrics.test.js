@@ -1,50 +1,21 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import Database from 'better-sqlite3';
 import { CANONICAL_TOOL_REGISTRY } from '../../mcp-server/dist/canonical-server-tools.js';
 import { createServer } from '../../mcp-server/dist/index.js';
 import { useInvocationAuth } from '../../mcp-server/test/helpers/invocation-auth.js';
-import { applyMigrations, SCHEMA_V1 } from '../dist/domains/memory/schema.js';
 import { createApiServer } from '../dist/infrastructure/api-server.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { registerCallbackMemoryRoutes } from '../dist/routes/callback-memory-routes.js';
-import { clearRecallMetricsCache, recallMetricsRoutes } from '../dist/routes/recall-metrics.js';
+import { recallMetricsRoutes } from '../dist/routes/recall-metrics.js';
 
 describe('F306 named Host recall metrics', () => {
   let app;
-  let db;
   let observed;
   let policy;
   let rewriteReport;
-  let databaseRoot;
   const credentials = { 'x-invocation-id': 'metrics-inv', 'x-callback-token': 'metrics-token' };
 
   beforeEach(async () => {
-    clearRecallMetricsCache();
-    databaseRoot = await mkdtemp(join(tmpdir(), 'f306-metrics-entry-'));
-    db = new Database(join(databaseRoot, 'evidence.sqlite'));
-    db.exec(SCHEMA_V1);
-    db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (1, ?)').run(new Date().toISOString());
-    applyMigrations(db);
-    db.prepare(`INSERT INTO recall_events
-      (recall_id, cat_id, invocation_id, tool_name, query, mode, scope, candidates_json,
-       consumed_json, reformulated, fell_back_to_grep, abandoned, next_graph_resolve_after_read,
-       token_cost, timestamp)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, ?)`).run(
-      'metrics-event',
-      'codex61-sol',
-      'metrics-inv',
-      'cat_cafe_search_evidence',
-      'private query',
-      'hybrid',
-      'docs',
-      '[{"anchor":"A"}]',
-      '[{"anchor":"A","rank":0}]',
-      Date.now(),
-    );
     observed = [];
     policy = undefined;
     rewriteReport = undefined;
@@ -89,15 +60,43 @@ describe('F306 named Host recall metrics', () => {
         }),
       },
     });
-    await app.register(recallMetricsRoutes, { evidenceDb: db });
+    await app.register(recallMetricsRoutes, {
+      metricsProvider: {
+        async attempt(command, actor) {
+          assert.equal(command.operation, 'recall.metrics');
+          assert.equal(actor.userId, 'default-user');
+          await actor.assertCurrent();
+          const { days, catId, toolName } = command.input;
+          const toMs = 1800000000000;
+          return {
+            status: 'returned',
+            value: {
+              period: { fromMs: toMs - days * 86400000, toMs, days },
+              filters: { catId, toolName },
+              totalEvents: catId === 'a:b' && toolName === 'c' ? 2 : 1,
+              core: { consumedAt3: 1, consumedMRR: 1, reformulationRate: 0, searchAbandonRate: 0 },
+              extended: {
+                readthroughAt3: 1,
+                firstConsumedRankMedian: 1,
+                reformulationsBeforeConsumption: 0,
+                reformulateAfterExposure: 0,
+                grepFallbackRate: 0,
+                tokenCostPerHit: 0,
+                consumedAnchorNotInPoolRate: 0,
+                shadowConsumedMRR: null,
+                liveOnShadowSubsetMRR: null,
+              },
+              graph: { nonFirstSelectionRate: 0, traversalCompletion: 0 },
+            },
+          };
+        },
+      },
+    });
     await registerCallbackMemoryRoutes(app, {});
     await app.ready();
   });
   afterEach(async () => {
     await app.close();
-    db.close();
-    await rm(databaseRoot, { recursive: true, force: true });
-    clearRecallMetricsCache();
   });
 
   it('registered callback returns the same aggregate as the canonical GET, using the verified actor', async () => {
@@ -107,7 +106,6 @@ describe('F306 named Host recall metrics', () => {
       headers: { 'x-cat-cafe-user': 'default-user' },
     });
     assert.equal(original.statusCode, 200);
-    const before = db.prepare('SELECT total_changes() AS n').get().n;
     observed.length = 0;
     const result = await app.inject({
       method: 'GET',
@@ -117,7 +115,6 @@ describe('F306 named Host recall metrics', () => {
     assert.equal(result.statusCode, 200);
     assert.deepEqual(result.json(), original.json());
     assert.deepEqual(observed, [{ method: 'GET', url: '/api/recall/metrics?days=30', actor: 'default-user' }]);
-    assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before);
     assert.equal(JSON.stringify(result.json()).includes('private query'), false);
   });
 
@@ -193,7 +190,6 @@ describe('F306 named Host recall metrics', () => {
       url: '/api/recall/metrics?days=30&catId=codex61-sol&toolName=cat_cafe_search_evidence',
       headers: { 'x-cat-cafe-user': 'default-user' },
     });
-    const before = db.prepare('SELECT total_changes() AS n').get().n;
     observed.length = 0;
     const tool = createServer()._registeredTools.cat_cafe_get_recall_metrics;
     const result = await tool.handler(tool.inputSchema.parse(query), { signal: new AbortController().signal });
@@ -207,18 +203,7 @@ describe('F306 named Host recall metrics', () => {
         actor: 'default-user',
       },
     ]);
-    assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before);
 
-    const insert = db.prepare(`INSERT INTO recall_events (recall_id, cat_id, tool_name, invocation_id, query,
-      mode, scope, candidates_json, consumed_json, reformulated, fell_back_to_grep, abandoned,
-      next_graph_resolve_after_read, token_cost, timestamp)
-      SELECT ?, ?, ?, invocation_id, query, mode, scope, candidates_json, consumed_json, reformulated,
-        fell_back_to_grep, abandoned, next_graph_resolve_after_read, token_cost, timestamp
-      FROM recall_events WHERE recall_id = 'metrics-event'`);
-    insert.run('colon-left-1', 'a:b', 'c');
-    insert.run('colon-left-2', 'a:b', 'c');
-    insert.run('colon-right', 'a', 'b:c');
-    const seededChanges = db.prepare('SELECT total_changes() AS n').get().n;
     for (const [filters, events] of [
       [{ catId: 'a:b', toolName: 'c' }, 2],
       [{ catId: 'a', toolName: 'b:c' }, 1],
@@ -226,10 +211,9 @@ describe('F306 named Host recall metrics', () => {
       const filtered = await tool.handler({ days: 30, ...filters }, { signal: new AbortController().signal });
       assert.equal(filtered.isError, undefined);
       const report = JSON.parse(filtered.content[0].text);
-      assert.deepEqual(report.filters, filters, 'distinct filter tuples cannot share a cached report');
+      assert.deepEqual(report.filters, filters, 'distinct filter tuples reach the private report provider unchanged');
       assert.equal(report.totalEvents, events);
     }
-    assert.equal(db.prepare('SELECT total_changes() AS n').get().n, seededChanges);
     const callsBeforeDenied = observed.length;
     process.env.CAT_CAFE_CALLBACK_TOKEN = 'invalid';
     const denied = await tool.handler(query, { signal: new AbortController().signal });

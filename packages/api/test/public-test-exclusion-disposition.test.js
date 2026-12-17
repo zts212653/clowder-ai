@@ -18,11 +18,12 @@ test('portable Redis and memory contracts survive the October resource audit', a
     'test/windows-portable-redis-lifecycle.test.js',
     'test/windows-portable-redis-tools.test.js',
     'test/windows-portable-redis-url.test.js',
-    'test/memory/entity-alias-search.test.js',
-    'test/memory/entity-mention-index.test.js',
-    'test/memory/entity-registry-store.test.js',
-    'test/memory/project-init.test.js',
-    'test/f254-provider-native-freshness.test.js',
+    'test/agent-session-contract/f254-read-only-provider-policy.test.js',
+    'test/agent-session-contract/plugin-agent-adapter-v2-input.test.js',
+    'test/domains/plugin/entity-owner-action-proxy.test.js',
+    'test/domains/plugin/evidence-search-provider.test.js',
+    'test/domains/plugin/message-search-provider.test.js',
+    'test/plugin-memory-host.test.js',
     'test/f333-cli-hook-credentials.test.js',
     'test/f296-b3b3-post-compact-hook.test.js',
   ]) {
@@ -33,8 +34,8 @@ test('portable Redis and memory contracts survive the October resource audit', a
 test('retained exclusions identify Redis resources and source executables precisely', async () => {
   const resolved = await resolvePublicTestFiles({ packageRoot });
   const byId = new Map(resolved.registry.entries.map((entry) => [entry.id, entry]));
-  assert.equal(byId.get('memory-redis-resource-contracts').category, 'source_only');
-  assert.equal(byId.get('memory-redis-resource-contracts').audit.status, 'resource_contract');
+  assert.equal(byId.get('owner-memory-redis-resource-contracts').category, 'resource_contract');
+  assert.equal(byId.get('owner-memory-redis-resource-contracts').audit.status, 'resource_contract');
   assert.equal(byId.get('signal-fetcher-launchd').audit.status, 'source_dependency_failure');
   assert.equal(byId.get('audit-cc-system-prompt').category, 'source_only');
   assert.equal(byId.get('redis-restore-source-script').audit.status, 'source_dependency_failure');

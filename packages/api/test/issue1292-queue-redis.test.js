@@ -9,9 +9,13 @@ import { getRoster } from '../dist/config/cat-config-loader.js';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { RedisQueueLedgerStore } from '../dist/domains/cats/services/agents/invocation/queue-ledger/RedisQueueLedgerStore.js';
+import { MESSAGE_ADMISSION_PENDING } from '../dist/domains/cats/services/stores/message-admission.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
-import { COMMITTED_MESSAGE_MEMORY_EVENTS } from '../dist/domains/memory/committed-message-memory-event.js';
-import { MemoryEventOutbox } from '../dist/domains/memory/memory-event-outbox.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
+import {
+  createMessageAdmissionDelivery,
+  createMessageAdmissionJournal,
+} from '../dist/domains/plugin/declared/lifecycle/message-admission-delivery.js';
 import { messagesRoutes } from '../dist/routes/messages.js';
 import { ownedRedisFixture } from './helpers/owned-redis-fixture.js';
 import { assertRedisIsolationOrThrow } from './helpers/redis-test-helpers.js';
@@ -30,7 +34,7 @@ async function fixture(t) {
   return { ...successorFixture(t, {}, ledger), redis };
 }
 
-test('Redis message acknowledgement survives a stopped event consumer and HTTP replay', async (t) => {
+test('Redis message acknowledgement durably records a coordinate before the consumer starts', async (t) => {
   const h = await fixture(t);
   const messages = new RedisMessageStore(h.redis, { ttlSeconds: 0 });
   const request = {
@@ -58,23 +62,21 @@ test('Redis message acknowledgement survives a stopped event consumer and HTTP r
         messageStore: messages,
         threadStore: h.threads,
         invocationQueue: queue,
-        atomicMemoryEvents: true,
-        onMagicWordDetected: () => assert.fail('the SQLite intent callback cannot cover a Redis commit'),
+        inputAdmissions: { active: () => true, committed() {} },
         socketManager: { broadcastAgentMessage() {}, broadcastToRoom() {}, emitToUser() {} },
       });
       const response = await app.inject(request);
       assert.equal(response.statusCode, 202, `${attempt}: ${response.body}`);
       messageId ??= response.json().userMessageId;
       assert.equal(response.json().userMessageId, messageId);
-      const pending = await h.redis.zrange(COMMITTED_MESSAGE_MEMORY_EVENTS, 0, -1);
+      const pending = await h.redis.zrange(MESSAGE_ADMISSION_PENDING, 0, -1);
       assert.equal(pending.length, 1);
       assert.deepEqual(JSON.parse(pending[0]), {
-        owner: 'owner',
+        ownerUserId: 'owner',
         threadId: h.threadId,
         messageId,
         catId: 'opus-5',
         timestamp: (await messages.getById(messageId)).timestamp,
-        words: ['星星罐子'],
       });
     } finally {
       await app.close();
@@ -83,16 +85,28 @@ test('Redis message acknowledgement survives a stopped event consumer and HTTP r
   const db = new Database(':memory:');
   const deliveries = [];
   const errors = [];
-  const outbox = new MemoryEventOutbox(db, (error) => errors.push(error), h.redis);
+  const registry = new LifecycleHookRegistry();
+  registry.register(
+    { pluginId: 'listener', pluginInstanceId: 'instance' },
+    [{ type: 'lifecycle-hook', id: 'input', hook: 'message.admitted', method: 'observeInput' }],
+    async (_instance, _method, value) => deliveries.push(value),
+    new AbortController().signal,
+  );
+  const delivery = createMessageAdmissionDelivery({
+    registry,
+    messages,
+    journal: createMessageAdmissionJournal(db, h.redis),
+    onError: (error) => errors.push(error),
+  });
   try {
-    outbox.start(async (intent) => deliveries.push(intent));
-    await outbox.flush();
+    await delivery.flush();
     assert.deepEqual(errors, []);
     assert.equal(deliveries.length, 1);
-    assert.equal(deliveries[0].event.messageId, messageId);
-    assert.equal(await h.redis.zcard(COMMITTED_MESSAGE_MEMORY_EVENTS), 0);
+    assert.equal(deliveries[0].messageId, messageId);
+    assert.equal(deliveries[0].content, request.payload.content);
+    assert.equal(await h.redis.zcard(MESSAGE_ADMISSION_PENDING), 0);
   } finally {
-    await outbox.close();
+    await delivery.close();
     db.close();
   }
 });

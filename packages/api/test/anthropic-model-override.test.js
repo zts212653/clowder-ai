@@ -1,17 +1,12 @@
-/**
- * Regression coverage for anthropic protocol MODEL_OVERRIDE wiring.
- * ClaudeAgentService uses the override to remap runtime model names via
- * ANTHROPIC_DEFAULT_*_MODEL env vars.
- *
- * Regression (#1086): account.models is an allowed-model list, not an
- * implicit default; models[0] must not override the cat defaultModel.
- */
+/** #1086: the member selects the model, while the account selects credentials and the gateway. */
 
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 
@@ -31,7 +26,12 @@ describe('anthropic protocol model override from cat defaultModel', () => {
     invokeSingleCat = mod.invokeSingleCat;
   });
 
-  it('uses cat defaultModel for MODEL_OVERRIDE instead of account.models[0]', async () => {
+  it('keeps the registered account proxy and token template without using account.models[0] as the model', async (t) => {
+    const proxy = createServer((socket) => socket.end());
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    t.after(() => new Promise((resolve) => proxy.close(resolve)));
+    const port = proxy.address().port;
     const root = await mkdtemp(join(tmpdir(), 'anthro-model-override-'));
     const apiDir = join(root, 'packages', 'api');
     const catCafeDir = join(root, '.cat-cafe');
@@ -108,10 +108,12 @@ describe('anthropic protocol model override from cat defaultModel', () => {
 
     const previousCwd = process.cwd();
     const previousProxyEnabled = process.env.ANTHROPIC_PROXY_ENABLED;
+    const previousProxyPort = process.env.ANTHROPIC_PROXY_PORT;
     try {
-      process.env.ANTHROPIC_PROXY_ENABLED = '0';
+      process.env.ANTHROPIC_PROXY_ENABLED = '1';
+      process.env.ANTHROPIC_PROXY_PORT = String(port);
       process.chdir(apiDir);
-      await collect(
+      const messages = await collect(
         invokeSingleCat(deps, {
           catId: boundCatId,
           service,
@@ -121,8 +123,14 @@ describe('anthropic protocol model override from cat defaultModel', () => {
           isLastCat: true,
         }),
       );
+      assert.ok(optionsSeen[0], JSON.stringify(messages));
+      const proxyUpstreams = join(dirname(process.env.CAT_TEMPLATE_PATH), '.cat-cafe', 'proxy-upstreams.json');
+      const upstreams = JSON.parse(await readFile(proxyUpstreams, 'utf8'));
+      assert.equal(upstreams.claude, 'https://dd999-proxy.example/v1');
     } finally {
       process.chdir(previousCwd);
+      if (previousProxyPort === undefined) delete process.env.ANTHROPIC_PROXY_PORT;
+      else process.env.ANTHROPIC_PROXY_PORT = previousProxyPort;
       if (previousGlobalRoot === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
       else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = previousGlobalRoot;
       if (previousHome === undefined) delete process.env.HOME;
@@ -139,11 +147,8 @@ describe('anthropic protocol model override from cat defaultModel', () => {
     const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
     assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_PROFILE_MODE, 'api_key');
     assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_API_KEY, 'sk-test-dd999');
-    const { buildClaudeEnvOverrides } = await import('../dist/config/claude-cli-launch.js');
-    const { buildChildEnv } = await import('../dist/utils/cli-spawn.js');
-    const childEnv = buildChildEnv(buildClaudeEnvOverrides(callbackEnv));
-    assert.equal(childEnv.ANTHROPIC_AUTH_TOKEN, 'sk-test-dd999', 'account token templates must survive launch');
-    assert.equal(childEnv.ANTHROPIC_BASE_URL, 'https://dd999-proxy.example');
+    assert.equal(optionsSeen[0]?.accountEnv?.ANTHROPIC_AUTH_TOKEN, 'sk-test-dd999');
+    assert.equal(optionsSeen[0]?.accountEnv?.ANTHROPIC_BASE_URL, `http://127.0.0.1:${port}/claude`);
     assert.equal(
       callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE,
       'claude-sonnet-5',
@@ -152,7 +157,7 @@ describe('anthropic protocol model override from cat defaultModel', () => {
   });
 
   for (const { destinationName, accountEnvVars, expectedBaseUrl } of [
-    { destinationName: 'official', accountEnvVars: undefined, expectedBaseUrl: 'https://api.anthropic.com' },
+    { destinationName: 'official', accountEnvVars: undefined, expectedBaseUrl: undefined },
     {
       destinationName: 'account template',
       accountEnvVars: {
@@ -202,19 +207,10 @@ describe('anthropic protocol model override from cat defaultModel', () => {
         'utf-8',
       );
 
-      const { buildClaudeEnvOverrides } = await import('../dist/config/claude-cli-launch.js');
-      const { buildChildEnv } = await import('../dist/utils/cli-spawn.js');
-      const launchEnvs = [];
       const optionsSeen = [];
       const service = {
         async *invoke(_prompt, options) {
           optionsSeen.push(options ?? {});
-          const env = buildChildEnv(buildClaudeEnvOverrides(options?.callbackEnv));
-          launchEnvs.push({
-            baseUrl: env.ANTHROPIC_BASE_URL,
-            apiKey: env.ANTHROPIC_API_KEY,
-            authToken: env.ANTHROPIC_AUTH_TOKEN,
-          });
           yield { type: 'done', catId: 'opus', timestamp: Date.now() };
         },
       };
@@ -269,18 +265,11 @@ describe('anthropic protocol model override from cat defaultModel', () => {
         await rm(root, { recursive: true, force: true });
       }
 
-      assert.deepEqual(
-        launchEnvs,
-        [
-          {
-            baseUrl: expectedBaseUrl,
-            apiKey: 'sk-ant-direct',
-            authToken: undefined,
-          },
-        ],
-        'selected account destination must be used without inheriting an ambient bearer token',
-      );
-      const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
+      const [options] = optionsSeen;
+      assert.equal(options?.accountEnv?.ANTHROPIC_BASE_URL, expectedBaseUrl);
+      assert.equal(options?.accountEnv?.ANTHROPIC_AUTH_TOKEN, undefined);
+      const callbackEnv = options?.callbackEnv ?? {};
+      assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_API_KEY, 'sk-ant-direct');
       assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_PROFILE_MODE, 'api_key');
       assert.equal(
         callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE,

@@ -165,7 +165,8 @@ test(
                 entryCount: 2,
                 updatedAt: 90,
               },
-            ].filter((item) => !url.searchParams.get('query') || item.title.includes(url.searchParams.get('query')));
+              { matterId: 'missing', revision: 1, status: 'active', unavailable: true },
+            ].filter((item) => !url.searchParams.get('query') || item.title?.includes(url.searchParams.get('query')));
             return json({ items, nextCursor: null });
           }
           if (url.pathname === '/api/memory/profile/shared-profile/actions') {
@@ -293,6 +294,24 @@ test(
                   eventId: 'correction',
                   ownerUserId: 'default-user',
                   revision: profile.revision,
+                  pendingCorrectionCount: 0,
+                  preview:
+                    url.searchParams.get('preview') === 'true'
+                      ? {
+                          sources: {
+                            status: 'ready',
+                            sources: [
+                              {
+                                label: '纠偏原话',
+                                occurredAt: 100,
+                                canOpen: true,
+                                threadId: CURRENT_THREAD,
+                                messageId: 'source',
+                              },
+                            ],
+                          },
+                        }
+                      : undefined,
                   type: '第一性原理',
                   trigger: 'human_brake',
                   cat: 'codex',
@@ -307,7 +326,7 @@ test(
                   confidence: 'high',
                 },
               ],
-              meta: { count: 1, offset: 0, hasMore: false },
+              meta: { count: 1, limit: 20, offset: 0, hasMore: false },
             });
           const response = fixture.respond(request, url) ?? { status: 404, body: '{}' };
           return route.fulfill({ ...response, headers: { ...response.headers, ...headers } });
@@ -361,8 +380,10 @@ test(
         ]) {
           await category(family).click();
           await panel.getByText(text, { exact: true }).waitFor();
-          if (candidate && family === 'event')
+          if (candidate && family === 'event') {
             assert.match(await panel.locator('[data-note="memory-card-meta"]').innerText(), / · /);
+            await panel.getByRole('button', { name: '纠偏原话', exact: true }).waitFor();
+          }
           if (candidate) {
             const tabs = panel.locator('[data-note="yn-memory-browse"] button.chip');
             assert.equal(await category(family).getAttribute('aria-pressed'), 'true');
@@ -377,12 +398,13 @@ test(
         }
         if (candidate) {
           const counts = await panel.locator('[data-note="yn-memory-browse"] .c.num').allTextContents();
-          assert.deepEqual(counts, ['2', '0', '1', '1', '1', '1']);
+          assert.deepEqual(counts, ['3', '0', '1', '1', '1', '1']);
           await panel.locator('[data-note="yn-memory-browse"] button[data-v="person|matters"]').click();
           assert.equal(await panel.locator('#mem-q').inputValue(), '', 'Directory query starts empty');
           await panel.getByText('与当前对话相关', { exact: true }).waitFor();
           await panel.getByText('其他对话近期更新', { exact: true }).waitFor();
           await panel.getByText('来源有更新', { exact: true }).waitFor();
+          await panel.getByText('来源已不可用，请重新读取。', { exact: true }).waitFor();
           await panel.getByRole('button', { name: '新建事情', exact: true }).click();
           await page.locator('#matter-title').waitFor({ state: 'visible' });
           await page.keyboard.press('Escape');
@@ -395,6 +417,7 @@ test(
           assert.ok(!searches.includes('主题'), 'Directory search does not submit a second library search');
           await panel.locator('#mem-q').fill('');
           assert.equal(await panel.locator('#mem-q').inputValue(), '', 'Clearing renders an empty directory query');
+          await panel.getByText('来源已不可用，请重新读取。', { exact: true }).waitFor();
           await page.screenshot({ path: path.join(evidence, 'matters-readable-groups.png') });
           await category('profile').click();
           const sizes = [];

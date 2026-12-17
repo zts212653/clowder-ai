@@ -240,6 +240,8 @@ function bindProject() {
     },
     set: function (value) {
       if (value == null) {
+        if (S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === S.thread && navTabs('panel').open)
+          S.quickStartShowcase.userClosedPanel = true;
         navTabs('panel').open = false;
         return;
       }
@@ -258,6 +260,36 @@ function bindProject() {
       shown: space() === 'cafe' && chatPort.exportMids === undefined,
       navExpanded: window.innerWidth <= 960 ? !!S.navOpen : !CS.navHidden,
       workbenchExpanded: !!rtCur('panel'),
+    };
+  };
+  ENGINE_PARTS.panelToggles = function () {
+    const toggles = VM.panelToggles(),
+      navLabel = tc('chatHeader.openList'),
+      workbenchLabel = tc('frame.workbench');
+    return {
+      shown: toggles.shown,
+      navExpanded: toggles.navExpanded,
+      workbenchExpanded: toggles.workbenchExpanded,
+      nav: btn(navLabel, {
+        icon: 'panelLeft',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: navLabel,
+        tip: navLabel,
+        act: 'topbarToggleNav',
+        data: ' data-panel-toggle="nav"',
+        pressed: toggles.navExpanded,
+      }),
+      workbench: btn(workbenchLabel, {
+        icon: 'panelRight',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: workbenchLabel,
+        tip: workbenchLabel,
+        act: 'topbarToggleWorkbench',
+        data: ' data-panel-toggle="workbench"',
+        pressed: toggles.workbenchExpanded,
+      }),
     };
   };
   A.topbarToggleNav = function () {
@@ -438,6 +470,11 @@ function bindProject() {
       S.lang = value === 'en' ? 'en' : 'zh';
       CS.lang = S.lang;
       store.set('lang', S.lang);
+      if (typeof pdlThemeRelocalize === 'function') {
+        pdlThemeRelocalize();
+        if (typeof pdlBaseTake === 'function') pdlBaseTake();
+        if (typeof pdlEffectiveSync === 'function') pdlEffectiveSync();
+      }
     }
     if (key === 'record') {
       S.sys.record = value;
@@ -671,6 +708,13 @@ function bindProject() {
     return chatAction('worksFind', { v: S.wkQ || '' });
   };
   FORMS.worksFind = A.worksFind;
+  A.worksResetFilters = function () {
+    S.wkQ = '';
+    S.ws.wk.f = 'all';
+    S.ws.wk.cat = '';
+    render(true);
+    return chatAction('worksFind', { v: '' });
+  };
   A.worksFindCancel = function () {
     return chatAction('worksFind', { v: '' });
   };
@@ -987,15 +1031,28 @@ function bindProject() {
   VM.cafeWsOps = function () {
     return ownerFailed('ops') ? { load: 'error' } : projectOps().cafeWsOps;
   };
+  const replayStreamViews = new WeakMap();
   VM.theater = function () {
     if (!projectData('replay')) return ownerFailed('replay') ? { load: 'error' } : null;
     const m = replayModels().theater;
     if (!m) return null;
-    return Object.assign({}, m, { items: m.items.map(chatMessageVM) });
+    return Object.assign({}, m, {
+      items: m.items.map(function (item) {
+        let value = replayStreamViews.get(item);
+        if (!value) {
+          value = chatMessageVM(item);
+          replayStreamViews.set(item, value);
+        }
+        return value;
+      }),
+    });
   };
   A.theater = function (d) {
     S.theater = { thread: d.id || S.thread, storyId: d.storyId };
     return chatAction('replayOpen', { id: S.theater.thread, ...(d.storyId ? { storyId: d.storyId } : {}) });
+  };
+  A.rpOlder = function () {
+    return chatAction('rpOlder');
   };
   A.rpPlay = function () {
     return chatAction('rpPlay');
@@ -1713,7 +1770,8 @@ function bindProject() {
       return Promise.resolve(true);
     }
     return chatAction('fileOpen', data).then(function (result) {
-      if (result !== false) {
+      if (result !== false && (!d.allowOpen || d.allowOpen())) {
+        if (d.renderHtml) S.ws.fileMode = 'render';
         rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
         render(true);
         return true;
@@ -1778,6 +1836,9 @@ function bindProject() {
           push: true,
         });
     });
+  };
+  A.execMore = function () {
+    return chatAction('execMore');
   };
   A.runtimeExternalMore = function (d) {
     return chatAction('runtimeExternalMore', d);

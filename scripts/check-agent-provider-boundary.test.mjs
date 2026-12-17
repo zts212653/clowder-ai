@@ -85,21 +85,18 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   assert.ok(violations.some((line) => /legacy-helper.ts references @clowder-ai\/agent-access/.test(line)));
 });
 
-test('allows the carried launch modules and rejects additional files in the compatibility directory', (t) => {
+test('allows neutral adapters and rejects restored files in the retired directory', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'agent-native-boundary-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const declared = 'packages/api/src/domains/plugin/declared';
   const native = `${declared}/agent-adapter-native`;
-  for (const path of [
-    `${native}/claude/agent-adapter-claude-executable.ts`,
-    `${declared}/agent-adapter/portable-transport.ts`,
-  ]) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), 'export const transport = {};');
-  }
+  const portable = `${declared}/agent-adapter/portable-transport.ts`;
+  mkdirSync(dirname(join(root, portable)), { recursive: true });
+  writeFileSync(join(root, portable), 'export const transport = {};');
   assert.deepEqual(findLegacyProviderImports(root), []);
 
   const newFiles = [
+    `${native}/claude/agent-adapter-claude-executable.ts`,
     `${native}/codex/extra-launch.ts`,
     `${native}/new-client/native-grant.ts`,
     `${native}/codex/extra-launch.ps1`,

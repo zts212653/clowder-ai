@@ -6,13 +6,16 @@
  */
 
 import { PROFILE_UPDATE_TARGET_LAYERS } from '@cat-cafe/shared';
-import { CURRENT_CAPSULE_PROFILE_URI } from '@cat-cafe/shared/profile-contract';
+import {
+  CURRENT_CAPSULE_PROFILE_URI,
+  CURRENT_CORPUS_PROFILE_URI,
+  CURRENT_RELATIONSHIP_PROFILE_URI,
+} from '@cat-cafe/shared/profile-contract';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
-import type Database from 'better-sqlite3';
+import { profileReadUsageResult } from '@clowder-ai/plugin-memory-contract/profile';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { FileProfileRepository } from '../domains/cats/services/profile/ProfileRepository.js';
-import { ProfileReadConflict, recordProfileRead } from '../domains/memory/profile/ProfileReadEvidence.js';
+import type { MemoryPluginHost } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { createProfileMemoryProvider } from '../domains/plugin/host-surface/memory/profile-memory-provider.js';
 import { profilePointerMissing, profilePointerResolved } from '../infrastructure/telemetry/instruments.js';
 import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
@@ -20,10 +23,9 @@ import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
 const READABLE_LAYERS = new Set<string>(PROFILE_UPDATE_TARGET_LAYERS);
 
 export interface CallbackReadProfileDeps {
-  repository: Pick<FileProfileRepository, 'scope' | 'currentCorpusUri' | 'currentRelationshipUri'>;
+  relationshipKey(owner: string, catId: string): string;
   profileMemory?: Pick<ReturnType<typeof createProfileMemoryProvider>, 'get'>;
-  evidenceDb?: Database.Database;
-  recordEvidence?: (input: Parameters<typeof recordProfileRead>[1]) => Promise<'recorded' | 'conflict'>;
+  readUsageProvider?: Pick<MemoryPluginHost, 'attempt'>;
 }
 
 export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: CallbackReadProfileDeps): void {
@@ -47,18 +49,36 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
     const finishRead = async <T extends { revision: string }>(memoryId: string, snapshot: T) => {
       const requestId = query.data.requestId;
       if (!requestId) return { ...snapshot, usageRecorded: false };
-      if (!deps.recordEvidence && !deps.evidenceDb)
+      if (!deps.readUsageProvider)
         return reply.status(503).send({ error: 'profile_read_recording_unavailable', readRequestId: requestId });
       try {
-        const input = { principal, requestId, memoryId, revision: snapshot.revision };
-        if (deps.recordEvidence) {
-          const result = await deps.recordEvidence(input);
-          if (result === 'conflict') throw new ProfileReadConflict('profile_read_request_changed');
-        } else if (deps.evidenceDb) recordProfileRead(deps.evidenceDb, input);
+        const outcome = await deps.readUsageProvider.attempt(
+          {
+            operation: 'profile.read_usage',
+            input: {
+              requestId,
+              memoryId,
+              revision: snapshot.revision,
+              principalKind: principal.kind,
+              ...(principal.kind === 'invocation' ? { parentInvocationId: principal.parentInvocationId } : {}),
+            },
+          },
+          {
+            userId: principal.userId,
+            catId: principal.catId,
+            threadId: principal.kind === 'invocation' ? principal.threadId : 'default',
+            invocationId: principal.kind === 'invocation' ? principal.invocationId : principal.agentKeyId,
+            assertCurrent: async () => {
+              if (request.raw.aborted || reply.raw.destroyed) throw new Error('Profile request closed');
+            },
+          },
+        );
+        if (outcome.status === 'failed') throw outcome.error;
+        if (profileReadUsageResult.parse(outcome.value) === 'conflict') {
+          return reply.status(409).send({ error: 'profile_read_request_changed', readRequestId: requestId });
+        }
         return { ...snapshot, readRequestId: requestId, usageRecorded: true };
       } catch (error) {
-        if (error instanceof ProfileReadConflict)
-          return reply.status(409).send({ error: error.message, readRequestId: requestId });
         request.log.warn({ err: error }, 'Profile read evidence could not be persisted');
         return reply.status(503).send({ error: 'profile_read_recording_unavailable', readRequestId: requestId });
       }
@@ -78,14 +98,14 @@ export function registerCallbackReadProfileRoutes(app: FastifyInstance, deps: Ca
       layer === 'capsule'
         ? CURRENT_CAPSULE_PROFILE_URI
         : layer === 'corpus'
-          ? deps.repository.currentCorpusUri()
-          : deps.repository.currentRelationshipUri();
+          ? CURRENT_CORPUS_PROFILE_URI
+          : CURRENT_RELATIONSHIP_PROFILE_URI;
     let memoryId = layer;
     let relationshipKey: string | undefined;
     if (layer === 'primer') {
       // The Host binds the caller to the stable relationship key.
       try {
-        ({ relationshipKey } = deps.repository.scope(principal.userId, principal.catId as string));
+        relationshipKey = deps.relationshipKey(principal.userId, principal.catId);
       } catch {
         profilePointerMissing.add(1, { 'profile.layer': layer });
         return reply.status(404).send({ error: 'no_primer', uri });

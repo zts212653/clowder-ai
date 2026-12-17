@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { createCatId } from '@cat-cafe/shared';
 import { z } from 'zod';
 import {
-  canReadMemorySourceThread,
-  type MemorySourceActor,
-  type MemorySourceReaders,
-  readMemorySourceMessage,
-} from '../../../cats/services/session/memory/memory-source-access.js';
+  type ConversationSourceActor,
+  type ConversationSourceReaders,
+  canReadConversationSourceThread,
+  readConversationMessageAvailability,
+  readConversationSourceMessage,
+} from '../../../cats/services/session/source/conversation-source-access.js';
 import { messageContentRevision } from '../../../cats/services/stores/message-content-projection.js';
 import { messageFrom } from '../../../cats/services/stores/message-from.js';
 import { currentPluginCallContext, type PluginCallContext } from '../../carrier/plugin-call-context.js';
@@ -15,13 +16,12 @@ const sourceRef = z.string().min(1).max(200);
 
 /** Canonical source access for the admitted memory worker, bound to the active request. */
 export function createMemorySourceHost(
-  options: MemorySourceReaders & {
+  options: ConversationSourceReaders & {
     pluginInstanceId: string;
     assertActivation(): void;
-    onMatterChanged?(ownerUserId: string): void;
   },
 ) {
-  async function withinCall<T>(work: (actor: MemorySourceActor, caller: PluginCallContext) => Promise<T>) {
+  async function withinCall<T>(work: (actor: ConversationSourceActor, caller: PluginCallContext) => Promise<T>) {
     options.assertActivation();
     const caller = currentPluginCallContext(options.pluginInstanceId);
     if (!caller) throw new Error('memory_source_access_denied');
@@ -30,7 +30,7 @@ export function createMemorySourceHost(
       {
         userId: caller.userId,
         viewer: caller.catId === 'user' ? { type: 'user' } : { type: 'cat', catId: createCatId(caller.catId) },
-        publicReply: caller.memoryPublicReply,
+        publicReply: caller.publicReply,
       },
       caller,
     );
@@ -54,17 +54,22 @@ export function createMemorySourceHost(
     async assertCurrent() {
       await withinCall(async () => undefined);
     },
-    async publishMatterChange() {
-      await withinCall(async ({ userId }) => options.onMatterChanged?.(userId));
-    },
     async canReadThread(threadId: string) {
       const ref = sourceRef.parse(threadId);
-      return withinCall((actor) => canReadMemorySourceThread(options, actor, ref));
+      return withinCall((actor) => canReadConversationSourceThread(options, actor, ref));
+    },
+    async messageAvailability(threadId: string, messageId: string, mode?: { directUser?: true }) {
+      const coordinate = { threadId: sourceRef.parse(threadId), messageId: sourceRef.parse(messageId) };
+      return withinCall(async (actor, caller) =>
+        caller.memoryPrivateOwnerAccess
+          ? readConversationMessageAvailability(options, actor, coordinate, mode)
+          : ('forbidden' as const),
+      );
     },
     async readMessage(threadId: string, messageId: string) {
       const coordinate = { threadId: sourceRef.parse(threadId), messageId: sourceRef.parse(messageId) };
       return withinCall(async (actor) => {
-        const message = await readMemorySourceMessage(options, actor, coordinate);
+        const message = await readConversationSourceMessage(options, actor, coordinate);
         if (!message) return null;
         const { content, contentBlocks, timestamp } = message;
         const richBlocks = message.extra?.rich?.blocks;
@@ -93,7 +98,8 @@ export function createMemorySourceHost(
         const source = await options.messageStore.getById(caller.originTriggerMessageId);
         if (source?.visibility !== 'whisper') return { status: 'ordinary' as const };
         const coordinate = { threadId: source.threadId, messageId: source.id };
-        if (!(await readMemorySourceMessage(options, actor, coordinate))) return { status: 'unavailable' as const };
+        if (!(await readConversationSourceMessage(options, actor, coordinate)))
+          return { status: 'unavailable' as const };
         return { status: 'scoped' as const, ...coordinate };
       });
     },

@@ -89,8 +89,16 @@ await generateBundledPluginArtifacts(new URL('../dist/domains/plugin/', import.m
       await preflightPluginArchive(sourcePath);
       return;
     }
-    const metadataPaths = ['package/plugin.yaml', 'package/package.json', 'package/agent-adapter-v2.json'];
-    const files = await preflightPluginArchive(sourcePath, undefined, (path) => metadataPaths.includes(path));
+    const agentReceipt = 'adapterDeclaration' in producer;
+    const metadataPaths = ['package/plugin.yaml', 'package/package.json'];
+    if (agentReceipt) metadataPaths.push('package/agent-adapter-v2.json');
+    const runtimeDependencies = /^package\/node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u;
+    const files = await preflightPluginArchive(
+      sourcePath,
+      undefined,
+      (path, isDirectory) =>
+        metadataPaths.includes(path) || (!agentReceipt && !isDirectory && runtimeDependencies.test(path)),
+    );
     const decoder = new TextDecoder('utf-8', { fatal: true });
     const payloads = metadataPaths.map((path) => {
       const bytes = files.get(path);
@@ -103,11 +111,26 @@ await generateBundledPluginArtifacts(new URL('../dist/domains/plugin/', import.m
     const metadata = JSON.parse(packageJson);
     assert.equal(metadata.name, producer.packageName, `${manifest.pluginId} package name differs from receipt`);
     assert.equal(metadata.version, manifest.version, `${manifest.pluginId} package version differs from receipt`);
-    assert.deepEqual(
-      JSON.parse(declarationJson),
-      producer.adapterDeclaration,
-      `${manifest.pluginId} adapter declaration differs from producer receipt`,
-    );
+    if (agentReceipt) {
+      assert.deepEqual(
+        JSON.parse(declarationJson),
+        producer.adapterDeclaration,
+        `${manifest.pluginId} adapter declaration differs from producer receipt`,
+      );
+    } else {
+      assert.equal(
+        Object.keys(metadata.peerDependencies ?? {}).length,
+        0,
+        `${manifest.pluginId} declares runtime peers`,
+      );
+      for (const [name, version] of Object.entries({ ...metadata.optionalDependencies, ...metadata.dependencies })) {
+        const dependency = files.get(`package/node_modules/${name}/package.json`);
+        assert.ok(dependency, `${manifest.pluginId} does not ship dependency ${name}`);
+        const installed = JSON.parse(decoder.decode(dependency));
+        assert.equal(installed.name, name, `${manifest.pluginId} ships the wrong package at ${name}`);
+        assert.equal(installed.version, version, `${manifest.pluginId} ships the wrong version of ${name}`);
+      }
+    }
   },
   formatManifest: (source) =>
     formatWithBiome(source, 'packages/api/src/domains/plugin/bundled-packages/plugin/manifest.json'),

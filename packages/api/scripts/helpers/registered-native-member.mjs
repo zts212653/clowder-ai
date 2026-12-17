@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
-import { usesNativeToolConfiguration } from '../../dist/config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../dist/config/cat-config-loader.js';
 import { getCatModel } from '../../dist/config/cat-models.js';
+import { createCodexAppServerTransport } from '../../dist/config/native-accounts/codex-app-server-session.js';
+import { kimiNativeMemberPreparation } from '../../dist/config/native-accounts/kimi-member-preparation.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { kimiNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { createOpenCodeRunJsonTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
-import { claudeNativeMemberPreparation } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
-import { createClaudeSdkTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
-import { createCodexAppServerTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   officialFirstPartyPluginMetadata,
   resolveRuntimeMemberSessionRef,
@@ -23,15 +19,16 @@ import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
 } from '../../dist/domains/plugin/runtime-composition.js';
-import { resolveDefaultMcpServerPath } from '../../dist/mcp/mcp-server-path.js';
 
 /** Open only the official archives shipped with this checkout. The caller owns the isolated project root. */
 export async function openBundledAgentRuntime({
   projectRoot,
   pluginIds,
   signal = new AbortController().signal,
+  pluginOperationChanged,
   grantAgentAdapterNativeRuntime,
   resolveAgentAdapterV2Transport,
+  protectedNativeReadRoots,
 }) {
   const bundledDefaults = OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => pluginIds.includes(pluginId));
   assert.equal(bundledDefaults.length, pluginIds.length, 'each requested Agent must be bundled');
@@ -45,6 +42,7 @@ export async function openBundledAgentRuntime({
     agentSessionImplementations: registry,
     grantAgentAdapterNativeRuntime,
     resolveAgentAdapterV2Transport,
+    protectedNativeReadRoots,
   });
   let closing;
   const close = () => (closing ??= runtime.shutdown('isolated_native_member_fixture'));
@@ -53,6 +51,7 @@ export async function openBundledAgentRuntime({
       runtime,
       catalogProvider: catalog,
       catalogManifests: OFFICIAL_BUNDLED_MANIFESTS,
+      pluginOperationChanged,
     });
     const prepared = await prepareHostInitialPlugins({
       hostListening: Promise.resolve(),
@@ -84,8 +83,6 @@ export async function openRegisteredNativeMemberRuntime({
   configs,
   configRoot = projectRoot,
   memberIds = Object.keys(configs),
-  owner = 'fixture-user',
-  mcpServerPath = resolveDefaultMcpServerPath(),
   protectedHostPaths = [],
   signal,
   log,
@@ -102,13 +99,12 @@ export async function openRegisteredNativeMemberRuntime({
     if (ref && 'pluginId' in ref && officialFirstPartyPluginMetadata(ref)) refs.set(id, ref);
   }
   const codex = createCodexAppServerTransport();
-  const claude = createClaudeSdkTransport([resolve(projectRoot), ...protectedHostPaths], { owner, mcpServerPath });
-  const opencode = createOpenCodeRunJsonTransport();
   const bundled = await openBundledAgentRuntime({
     projectRoot,
     pluginIds: [...new Set([...refs.values()].map(({ pluginId }) => pluginId))],
     signal,
-    resolveAgentAdapterV2Transport: (...args) => codex(...args) ?? claude(...args) ?? opencode(...args),
+    protectedNativeReadRoots: [resolve(projectRoot), ...protectedHostPaths],
+    resolveAgentAdapterV2Transport: codex,
   });
   const services = new Map();
   return {
@@ -128,11 +124,6 @@ export async function openRegisteredNativeMemberRuntime({
         metadata: { provider: config.clientId, model: getCatModel(catId, config.defaultModel) },
         ...(ref.pluginId === 'official.agent-kimi' && config.carrier !== 'acp'
           ? kimiNativeMemberPreparation(catId)
-          : {}),
-        ...(ref.pluginId === 'official.agent-claude-code' &&
-        ref.contributionId === 'claude-sdk' &&
-        usesNativeToolConfiguration(config)
-          ? claudeNativeMemberPreparation(catId, mcpServerPath)
           : {}),
         log,
         resolveInstructions,

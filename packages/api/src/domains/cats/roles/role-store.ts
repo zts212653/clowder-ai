@@ -5,14 +5,14 @@ import { type CatCafeConfig, catRegistry } from '@cat-cafe/shared';
 import { type AgentAccessRoleStore, agentAccessRoleProfileSchema } from '@clowder-ai/agent-contract';
 import { inheritFullyBlockedMcpCapabilitiesForNewCatsSync } from '../../../config/capabilities/capability-orchestrator.js';
 import {
-  readRoleCatalogSnapshot,
+  readRoleCatalogSnapshotAsync,
   readRoleCatalogTemplate,
   readStoredCatCatalog,
   resolveCatCatalogPath,
 } from '../../../config/cat-catalog-store.js';
 import {
   loadCatConfig,
-  loadRuntimeCatConfig,
+  loadRuntimeCatConfigAsync,
   mergeRuntimeCatalogSnapshot,
   parseRawCatConfig,
   toAllCatConfigs,
@@ -81,14 +81,17 @@ export function createMemberRoleStore({
   return {
     async readCatalog() {
       authorize('read');
-      const { source, stored } = readRoleCatalogSnapshot(
+      const snapshot = await readRoleCatalogSnapshotAsync(
         projectRoot,
         template,
         operation === 'write' ? 'write' : 'read',
       );
+      authorize('read');
+      const { source, stored } = snapshot;
       const revision = digest(stored);
       if (operation === 'write' || stored === null) return { source, revision };
-      const resolved = loadRuntimeCatConfig(template);
+      const resolved = await loadRuntimeCatConfigAsync(template, snapshot);
+      authorize('read');
       const profiles = Object.fromEntries(
         Object.entries(toAllCatConfigs(resolved)).map(([id, cat]) => [id, agentAccessRoleProfileSchema.parse(cat)]),
       );

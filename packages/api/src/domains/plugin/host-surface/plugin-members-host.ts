@@ -7,6 +7,7 @@ export interface PluginMember {
   readonly defaultModel: string;
   readonly nickname?: string;
   readonly variantLabel?: string;
+  readonly relationshipKey?: string;
   readonly roleDescription?: string;
   readonly avatar?: string;
   readonly available: boolean;
@@ -37,6 +38,7 @@ export function createPluginMembersHost(deps: {
           displayName: row.displayName,
           defaultModel: row.defaultModel,
           ...(row.nickname === undefined ? {} : { nickname: row.nickname }),
+          ...(id === undefined || row.relationshipKey === undefined ? {} : { relationshipKey: row.relationshipKey }),
           ...(row.variantLabel === undefined ? {} : { variantLabel: row.variantLabel }),
           ...(row.roleDescription === undefined ? {} : { roleDescription: row.roleDescription }),
           ...(avatar === undefined ? {} : { avatar }),

@@ -17,8 +17,10 @@ import type { ThreadNativeReviewRunV1, ThreadNativeReviewTarget } from '@/stores
 import { useChatStore } from '@/stores/chatStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
+import { refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import type { FetchSourceResult } from '@/utils/signals-api';
 import type { ChatData } from './chat-models';
+import { readQuickStartRoleModels } from './member-actions';
 import { request, write } from './owner-api';
 import { useExecutionBindings } from './useExecutionBindings';
 import { useRecallBindings } from './useRecallBindings';
@@ -427,6 +429,57 @@ export function useWorkbenchBindings(
     };
   }, [needed.file, fileScope, opened?.file.sha256]);
   const action = async (name: string, args: Record<string, string>) => {
+    if (name === 'qsRuntimeModels') return readQuickStartRoleModels(args.value);
+    if (name === 'qsCreateThread') {
+      const thread = await write<{ id: string }>('/api/threads', {
+        title: args.title,
+        idempotencyKey: args.idempotencyKey,
+        preferredCats: JSON.parse(args.cats),
+        ...(args.projectPath ? { projectPath: args.projectPath } : {}),
+      });
+      await refreshSidebarThreadSnapshot();
+      return thread;
+    }
+    if (name === 'qsPickDirectory') {
+      const selected = await write<{ path: string }>('/api/projects/pick-directory', {});
+      if (!selected.path) return { path: '' };
+      const { linked } = await write<{ linked: { root: string } }>('/api/workspace/linked-roots', {
+        name: 'first-show-' + crypto.randomUUID().slice(0, 8),
+        path: selected.path,
+      });
+      return { path: linked.root };
+    }
+    if (name === 'qsWorkspace' || name === 'qsFileSource') {
+      const project = data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
+      if (!project || project === 'default') return { project: '' };
+      if (name === 'qsFileSource') {
+        if (project !== args.project || !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path))
+          return { project: '' };
+        return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
+          selectedRoot: project,
+          path: args.path,
+        }).then(
+          (result) => (result.kind === 'file' ? result : false),
+          () => false,
+        );
+      }
+      const { locations } = await request<{
+        locations: { root: string; status: string; connection: string }[];
+      }>('/api/workspace/file-locations');
+      const normalize = (path: string) => {
+        const slashes = path.replaceAll('\\', '/').replace(/\/+$/, '');
+        return /^(?:[a-z]:|\/\/)/i.test(slashes) ? slashes.toLowerCase() : slashes;
+      };
+      const path = normalize(project);
+      return {
+        project: locations.some(({ root, status, connection }) => {
+          const base = normalize(root);
+          return status === 'available' && connection === 'connected' && (path === base || path.startsWith(base + '/'));
+        })
+          ? project
+          : '',
+      };
+    }
     if (name === 'projectBrowse') {
       ++completionRead.current;
       picker.current = { ...picker.current, completions: { prefix: '', entries: [] } };

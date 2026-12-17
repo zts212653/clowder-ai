@@ -1,72 +1,64 @@
-/** Real production routes, SQLite index and canonical message reads; no listeners or Redis. */
+/** Browser samples from mounted Host routes with deterministic Plugin response fixtures. */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import type { PageDocumentRow } from '@clowder-ai/plugin-memory-contract/library';
 import Fastify from 'fastify';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { IndexBuilder } from '../src/domains/memory/IndexBuilder.js';
-import { LibraryCatalog } from '../src/domains/memory/LibraryCatalog.js';
-import { MessageSearchService } from '../src/domains/memory/MessageSearchService.js';
-import { replaceDocumentPassages } from '../src/domains/memory/replace-document-passages.js';
-import { SqliteEvidenceStore } from '../src/domains/memory/SqliteEvidenceStore.js';
-import { InMemoryTasteProposalStore } from '../src/domains/taste/stores/InMemoryTasteProposalStore.js';
-import { evidenceRoutes } from '../src/routes/evidence.js';
+import { createTasteBrowseProvider } from '../src/domains/plugin/host-surface/memory/taste-browse-provider.js';
 import { libraryRoutes } from '../src/routes/library.js';
+import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
+import type { MessageSearchReader } from '../src/routes/memory/message-search-provider.js';
+import { tastePluginBrowserRoutes } from '../src/routes/memory/taste-browser-plugin-routes.js';
 import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
-import { tasteBrowseRoutes } from '../src/routes/taste-browse.js';
-import { createTasteBrowseFixture } from './helpers/taste-browse-fixture.js';
+import { registerMessageNavigationSourceRoute } from '../src/routes/message-navigation-source-route.js';
 
-const root = await mkdtemp(join(tmpdir(), 'f321-real-search-'));
-const evidence = new SqliteEvidenceStore(':memory:');
+const owner = 'owner';
+const collection = 'project:search';
+const anchor = 'search-design';
+const content = '# 搜索设计规范\n\n搜索设计先摆出真实结果；读不到与空分开。';
+const memoryId = 'taste-fedcba9876543210fedcba98';
+const revision = 'sha256:' + 'a'.repeat(64);
+const documentRow: PageDocumentRow = {
+  id: collection + ':' + anchor,
+  title: '搜索设计规范',
+  snippet: '搜索设计：先显示真实结果，再核对类型与来源。',
+  displayType: '设计规范',
+  authority: 'validated',
+  updatedAt: '2026-09-25',
+  destination: { kind: 'document', collection, anchor },
+  graph: { collection, anchor },
+};
+const tasteEntry = {
+  id: memoryId,
+  revision,
+  type: 'taste',
+  status: 'active',
+  visibility: 'public',
+  title: '先看真实界面，再讨论布局',
+  when: '2026-09-25',
+  quotes: ['搜索设计先看真实界面'],
+  scene: '搜索设计讨论',
+  takeaway: '先看真实界面，再讨论布局',
+  tags: ['搜索设计'],
+  dimension: null,
+  catId: null,
+  whenRemembered: '2026-09-25',
+  takeawayCandidate: null,
+  pendingCorrectionCount: 0,
+  approval: { status: 'not_recorded' },
+  recall: null,
+};
+const matches = (query: string) => query === '搜索设计';
 const app = Fastify();
 try {
-  await mkdir(join(root, 'docs/taste/vignettes'), { recursive: true });
-  await mkdir(join(root, 'private/taste'), { recursive: true });
-  await writeFile(
-    join(root, 'docs/taste/vignettes/approved.md'),
-    '---\nwhen: 2026-09-25\nquotes: ["搜索设计先看真实界面"]\nscene: "搜索设计讨论"\ntags: ["搜索设计"]\ntakeaway: "先看真实界面，再讨论布局"\nprivacy: public\n---\n',
-  );
-  const content = '# 搜索设计规范\n\n搜索设计先摆出真实结果；读不到与空分开。';
-  await writeFile(join(root, 'docs/design.md'), content);
-  await writeFile(join(root, 'docs/states.md'), '# 状态约定\n\n状态只来自可核对的证据。');
-  await evidence.initialize();
-  const items = [
-    {
-      anchor: 'search-design',
-      kind: 'architecture' as const,
-      status: 'active' as const,
-      title: '搜索设计规范',
-      summary: '搜索设计：先显示真实结果，再核对类型与来源。',
-      sourcePath: 'design.md',
-      authority: 'validated' as const,
-      updatedAt: '2026-09-25',
-    },
-    {
-      anchor: 'read-states',
-      kind: 'decision' as const,
-      status: 'active' as const,
-      title: '可读取状态的约定',
-      summary: '已核对的数据才可以解释。',
-      sourcePath: 'states.md',
-      authority: 'observed' as const,
-      updatedAt: '2026-09-25',
-    },
-  ];
-  await evidence.upsert(items);
-  const primary = items[0];
-  if (!primary) throw new Error('Missing primary fixture document');
-  replaceDocumentPassages(evidence.getDb(), [{ item: primary, passages: [content] }]);
-  await evidence.addEdge({ fromAnchor: 'search-design', toAnchor: 'read-states', relation: 'related' });
   const threadStore = new ThreadStore();
   const messageStore = new MessageStore();
-  const own = threadStore.create('owner', '搜索设计的讨论');
+  const own = threadStore.create(owner, '搜索设计的讨论');
   const foreign = threadStore.create('foreign', '其他主人的私有标题');
   const message = messageStore.append({
-    userId: 'owner',
+    userId: owner,
     threadId: own.id,
-    from: { kind: 'user', userId: 'owner' },
+    from: { kind: 'user', userId: owner },
     mentions: [],
     content: '搜索设计要显示原话和出处。',
     timestamp: Date.parse('2026-09-25T12:00:00Z'),
@@ -79,57 +71,175 @@ try {
     content: '搜索设计不能泄露这段私有原话。',
     timestamp: Date.parse('2026-09-25T13:00:00Z'),
   });
-  const builder = new IndexBuilder(
-    evidence,
-    join(root, 'docs'),
-    undefined,
-    undefined,
-    () => [own, foreign],
-    (id, limit) => messageStore.getByThread(id, limit),
-  );
-  builder.markThreadDirty(own.id);
-  builder.markThreadDirty(foreign.id);
-  await builder.flushDirtyThreads();
-  const messages = new MessageSearchService({ evidenceStore: evidence, threadStore, messageStore });
-  const catalog = new LibraryCatalog();
-  catalog.register({
-    id: 'project:search',
-    kind: 'project',
-    name: 'search',
-    displayName: '项目资料',
-    root: join(root, 'docs'),
-    sensitivity: 'public',
-    scannerLevel: 0,
-    status: 'active',
-    indexPolicy: { autoRebuild: false },
-    reviewPolicy: { authorityCeiling: 'validated', requireOwnerApproval: false },
-    createdAt: '2026-09-25',
-    updatedAt: '2026-09-25',
-  });
-  const stores = new Map([['project:search', evidence]]);
+  const contentRevision = 'b'.repeat(64);
+  const messageSearchService: MessageSearchReader = {
+    async search(input, caller) {
+      assert.equal(caller.userId, owner);
+      const source = messageStore.getByThread(own.id, 1, caller.userId)[0];
+      return {
+        searchId: 'fixture-search',
+        query: input.query,
+        results:
+          !source || !matches(input.query)
+            ? []
+            : [
+                {
+                  threadId: own.id,
+                  messageId: source.id,
+                  threadTitle: own.title,
+                  speaker: owner,
+                  timestamp: source.timestamp,
+                  timelineOrderAt: source.timestamp,
+                  snippet: { text: source.content, start: 0, end: source.content.length, source: 'body' },
+                  highlights: [],
+                  match: 'lexical',
+                  contentRevision,
+                  publiclyQuotable: false,
+                },
+              ],
+        meta: {
+          scope: 'global',
+          sort: 'relevance',
+          requestedMode: 'hybrid',
+          effectiveMode: 'lexical',
+          degraded: false,
+          partial: false,
+          hasMore: false,
+          candidateLimit: 20,
+          semanticCandidatesLimited: false,
+          sourceCoverage: 'unknown',
+          freshness: 'unknown',
+          response: { budgetChars: 1_000, serializedChars: 400, truncated: false, continuation: 'unavailable' },
+        },
+      };
+    },
+  };
+  const provider: Parameters<typeof libraryReadProvider>[0] = {
+    async attempt(command, caller) {
+      assert.equal(caller.userId, owner);
+      await caller.assertCurrent();
+      const response = (value: unknown) => ({ status: 'returned' as const, value });
+      switch (command.operation) {
+        case 'taste.search':
+          return response({
+            type: 'memory',
+            status: 'ready',
+            hasMore: false,
+            results: matches(command.input.query)
+              ? [
+                  {
+                    id: memoryId,
+                    title: tasteEntry.title,
+                    snippet: tasteEntry.quotes[0],
+                    displayType: '品味',
+                    authority: null,
+                    updatedAt: tasteEntry.when,
+                    destination: { kind: 'taste', id: memoryId, revision },
+                    graph: null,
+                  },
+                ]
+              : [],
+          });
+        case 'taste.view.list':
+          return response({
+            readStatus: 'ready',
+            publicationStatus: 'published',
+            entries: [tasteEntry],
+            coverage: null,
+            dimensionHints: null,
+          });
+        case 'taste.view.detail':
+          return response({ ...tasteEntry, correctionProposals: [] });
+        case 'taste.view.source':
+          return response({ status: 'not_recorded', title: null, canOpen: false });
+        case 'library.page_search_documents':
+          return response({
+            type: 'documents',
+            status: 'ready',
+            hasMore: false,
+            degraded: false,
+            results: matches(command.input.q)
+              ? [{ ...documentRow, ...(command.input.depth === 'raw' && { snippet: content }) }]
+              : [],
+          });
+        case 'library.search_document':
+          return response(
+            command.input.anchor === anchor && command.input.collection === collection
+              ? { title: documentRow.title, content, truncated: false }
+              : { status: 404, error: 'Unavailable' },
+          );
+        case 'library.graph':
+          return response({
+            center: anchor,
+            depth: 1,
+            nodes: [
+              {
+                anchor,
+                collectionId: collection,
+                sensitivity: 'public',
+                kind: 'architecture',
+                title: documentRow.title,
+                redacted: false,
+              },
+              {
+                anchor: 'read-states',
+                collectionId: collection,
+                sensitivity: 'public',
+                kind: 'decision',
+                title: '可读取状态的约定',
+                redacted: false,
+              },
+            ],
+            edges: [
+              {
+                from: anchor,
+                to: 'read-states',
+                relation: 'related',
+                crossCollection: false,
+                edgeSensitivity: 'public',
+                provenance: 'fixture',
+                redacted: false,
+              },
+            ],
+          });
+        default:
+          assert.fail('Unexpected operation: ' + command.operation);
+      }
+    },
+  };
   app.addHook('preHandler', async (request) => {
     request.sessionUserId = request.headers['x-test-session'] as string | undefined;
   });
+  const readLibrary = libraryReadProvider(provider, owner);
   await app.register(memoryPageReadRoutes, {
-    ownerUserId: 'owner',
-    catalog,
-    stores,
-    evidenceDb: evidence.getDb(),
-    markerQueue: { list: async () => [] },
+    ownerUserId: owner,
     searchSources: {
-      tasteBrowse: createTasteBrowseFixture({ canonicalRoot: () => root, approvalLockKey: () => 'unused' }),
-      messageSearchService: messages,
+      pageDocumentsProvider: provider,
+      readLibrary,
+      tasteBrowse: createTasteBrowseProvider(provider),
+      messageSearchService,
     },
   });
-  await app.register(evidenceRoutes, { evidenceStore: evidence, messageSearchService: messages });
-  await app.register(libraryRoutes, { catalog, stores });
-  await app.register(tasteBrowseRoutes, {
-    ownerUserId: 'owner',
-    browse: createTasteBrowseFixture({ canonicalRoot: () => root, approvalLockKey: () => 'unused' }),
-    proposalStore: new InMemoryTasteProposalStore(),
-    threadStore,
-    messageStore,
-    readObservatory: async () => ({ entries: [], coverage: { totalUnverified: 0 } }),
+  await app.register(libraryRoutes, { readLibrary });
+  await app.register(tastePluginBrowserRoutes, { ownerUserId: owner, provider });
+  registerMessageNavigationSourceRoute(app, {
+    async resolveNavigationReference(ref, caller) {
+      if (caller.userId !== owner || ref.threadId !== own.id || ref.messageId !== message.id) return null;
+      const target = { threadId: own.id, messageId: message.id, contentRevision };
+      return {
+        status: 'available',
+        target,
+        updated: ref.contentRevision !== contentRevision,
+        message: {
+          ...target,
+          content: message.content,
+          timestamp: message.timestamp,
+          speaker: owner,
+          truncated: false,
+        },
+        following: [],
+      };
+    },
   });
   await app.ready();
   const samples: Record<string, { status: number; body: unknown }> = {};
@@ -179,6 +289,4 @@ try {
   process.stdout.write(`F321_SEARCH_JSON=${JSON.stringify({ samples, ownThreadId: own.id, messageId: message.id })}\n`);
 } finally {
   await app.close();
-  await evidence.close();
-  await rm(root, { recursive: true });
 }

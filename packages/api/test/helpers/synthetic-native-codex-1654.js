@@ -8,7 +8,7 @@ export const nativeId = '11111111-1111-4111-8111-111111111111';
 export async function installSyntheticCodex(t, root) {
   const bin = join(root, 'bin');
   const prefix = join(root, 'launches.ndjson');
-  const script = join(bin, 'synthetic-codex.cjs');
+  const script = join(bin, 'synthetic-codex.js');
   await mkdir(bin);
   await writeFile(
     script,
@@ -38,7 +38,7 @@ export async function installSyntheticCodex(t, root) {
   await writeFile(
     command,
     process.platform === 'win32'
-      ? '@node "%~dp0\\synthetic-codex.cjs" %*\r\n'
+      ? '@node "%~dp0\\synthetic-codex.js" %*\r\n'
       : '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n',
     { mode: 0o700 },
   );

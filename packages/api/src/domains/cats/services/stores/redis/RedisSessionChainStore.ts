@@ -134,6 +134,7 @@ if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return {'inactive'} en
 local claimedBy = redis.call('GET', KEYS[2])
 if claimedBy and claimedBy ~= ARGV[1] then return {'conflict', claimedBy} end
 local oldCli = redis.call('HGET', KEYS[1], 'cliSessionId') or ''
+if oldCli ~= '' and oldCli ~= ARGV[2] then redis.call('HDEL', KEYS[1], 'hostExecutionBoundary') end
 redis.call('HSET', KEYS[1], 'cliSessionId', ARGV[2], 'updatedAt', ARGV[3])
 ${DEFAULT_TTL_SECONDS > 0 ? `redis.call('SET', KEYS[2], ARGV[1], 'EX', ${DEFAULT_TTL_SECONDS})` : `redis.call('SET', KEYS[2], ARGV[1])`}
 return {'bound', oldCli}
@@ -143,9 +144,15 @@ const BIND_CLI_IF_UNBOUND_LUA = `
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 if redis.call('HGET', KEYS[1], 'status') ~= 'active' then return 0 end
 if redis.call('HEXISTS', KEYS[1], 'cliSessionId') == 1 then return 0 end
+if ARGV[4] ~= '' and (
+  redis.call('GET', KEYS[3]) ~= ARGV[1]
+  or redis.call('HEXISTS', KEYS[1], 'scopedInvocation') == 1
+  or redis.call('HEXISTS', KEYS[1], 'hostExecutionBoundary') == 1
+) then return 0 end
 local claimedBy = redis.call('GET', KEYS[2])
 if claimedBy and claimedBy ~= ARGV[1] then return 0 end
 redis.call('HSET', KEYS[1], 'cliSessionId', ARGV[2], 'updatedAt', ARGV[3])
+if ARGV[4] ~= '' then redis.call('HSET', KEYS[1], 'hostExecutionBoundary', ARGV[4]) end
 ${DEFAULT_TTL_SECONDS > 0 ? `redis.call('SET', KEYS[2], ARGV[1], 'EX', ${DEFAULT_TTL_SECONDS})` : `redis.call('SET', KEYS[2], ARGV[1])`}
 return 1
 `;
@@ -655,17 +662,28 @@ export class RedisSessionChainStore implements ISessionChainStore {
     return Number(result) === 1 ? this.get(id) : null;
   }
 
-  async bindCliSessionIdIfUnbound(id: string, cliSessionId: string): Promise<SessionRecord | null> {
+  async bindCliSessionIdIfUnbound(
+    id: string,
+    cliSessionId: string,
+    boundary?: NonNullable<SessionRecord['hostExecutionBoundary']>,
+  ): Promise<SessionRecord | null> {
+    const owner = boundary ? await this.get(id) : undefined;
+    if (boundary && !owner) return null;
+    const detailKey = SessionChainKeys.detail(id);
     const result = await this.redis.eval(
       BIND_CLI_IF_UNBOUND_LUA,
-      2,
-      SessionChainKeys.detail(id),
+      3,
+      detailKey,
       SessionChainKeys.byCli(cliSessionId),
+      owner ? SessionChainKeys.activeOwner(owner.userId, owner.catId, owner.threadId) : detailKey,
       id,
       cliSessionId,
       String(Date.now()),
+      boundary ? JSON.stringify(boundary) : '',
     );
-    return Number(result) === 1 ? this.get(id) : null;
+    if (Number(result) !== 1) return null;
+    const bound = await this.get(id);
+    return boundary && bound?.cliSessionId !== cliSessionId ? null : bound;
   }
 
   async applyPolicySnapshot(id: string, snapshot: SessionPolicySnapshot): Promise<SessionRecord | null> {

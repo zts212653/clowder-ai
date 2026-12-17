@@ -16,7 +16,7 @@ describe('runtime health routes', () => {
   });
 
   it('reports the same memory readiness as project bootstrap through either owner', () => {
-    assert.match(src, /isMemoryReady = \(\) => memoryProvider\.canUseHostMemory\(\) \|\| memoryProvider\.isReady\(\)/);
+    assert.match(src, /isMemoryReady = \(\) => memoryProvider\.isReady\(\)/);
     assert.match(src, /memory: \{ status: isMemoryReady\(\) \? 'ready' : 'unavailable' \}/);
     assert.match(
       src,

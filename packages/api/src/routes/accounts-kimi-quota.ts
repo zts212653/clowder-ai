@@ -8,7 +8,10 @@ import {
   kimiManagedOAuthHome,
 } from '../config/native-accounts/kimi-managed-oauth.js';
 import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { captureTerminalInteraction } from '../domains/terminal/capture-terminal-interaction.js';
+import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { resolveUserId } from '../utils/request-identity.js';
+import { sanitizeCliStderr } from '../utils/sanitize-cli-stderr.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
 import { type CodexUsageItem, probeKimiQuotaViaCli } from './quota.js';
 
@@ -53,10 +56,45 @@ export async function queryKimiAccountQuota(
   const release = managed
     ? await acquireKimiOAuthRefreshLease(owner.shareDir, new AbortController().signal)
     : undefined;
+  const readCurrent = () => {
+    const current = resolveKimiQuotaExecutionOwner(root, ref);
+    if (
+      current?.snapshot.accountRevision !== accountRevision ||
+      current.snapshot.credentialVersion !== credentialVersion
+    )
+      throw new Error('kimi_quota_credential_changed');
+    return current.launchEnv;
+  };
   try {
     const result = adapter
       ? await adapter.quota(adapter.ref, {
-          account: { projectRoot: root, accountRef: ref, accountRevision, credentialVersion },
+          account: {
+            projectRoot: root,
+            accountRef: ref,
+            accountRevision,
+            credentialVersion,
+            quotaTerminal: {
+              async capture({ submit }, signal) {
+                if (submit !== '/usage') throw new Error('Terminal input is not authorized');
+                signal.throwIfAborted();
+                const env = readCurrent();
+                const command = resolveCliCommand('kimi');
+                if (!command) throw new Error('kimi_quota_reading_unavailable');
+                const result = await captureTerminalInteraction({
+                  command,
+                  args: [],
+                  cwd: root,
+                  env: { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...env },
+                  submit,
+                  startAfterMs: 4500,
+                  settleAfterMs: 2500,
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+                });
+                readCurrent();
+                return { ...result, output: sanitizeCliStderr(result.output) };
+              },
+            },
+          },
           catalog: adapter.catalog,
         })
       : undefined;

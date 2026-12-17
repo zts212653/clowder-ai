@@ -85,6 +85,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     ENGINE_PARTS: {},
     clearTimeout,
     settleHold: (work: Promise<unknown>) => pending.push(work),
+    onRender: () => {},
     onStart: (phase: string, callback: () => unknown) => (starts[phase] ??= []).push(callback),
   });
   runInContext(readFileSync('public/pdl-app/plugins.js', 'utf8'), context);

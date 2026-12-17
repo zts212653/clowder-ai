@@ -1,10 +1,9 @@
+import { catRegistry, humanSessionFirstLine } from '@cat-cafe/shared';
 import {
-  catRegistry,
-  humanSessionFirstLine,
-  isLocalSessionId,
-  LOCAL_SESSION_IMPORT_TOOLS,
-  localSessionImportTool,
-} from '@cat-cafe/shared';
+  type AgentAdapterSessionIdPattern,
+  agentAdapterSessionIdPatternSchema,
+  matchesAgentAdapterSessionId,
+} from '@clowder-ai/agent-contract';
 import type { FastifyInstance } from 'fastify';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
@@ -13,6 +12,8 @@ import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { resolveOwnerGate } from '../utils/owner-gate.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { registerLocalSessionListRoute } from './local-session-list-routes.js';
+
+type LocalSessionReadOperation = 'listLocalSessions' | 'inspectLocalSession';
 
 export interface LocalSessionImportOptions {
   threadStore: IThreadStore;
@@ -23,13 +24,23 @@ export interface LocalSessionImportOptions {
     owner: { userId: string; threadId?: string },
   ) => Promise<LocalSessionMetadata>;
   listLocalSessions?: (catId: string, limit: number) => Promise<LocalSessionList>;
-  supportsLocalSessionRead?: (catId: string, operation: 'listLocalSessions' | 'inspectLocalSession') => boolean;
+  supportsLocalSessionRead?: (catId: string, operation: LocalSessionReadOperation) => boolean;
+  /** Null means the adapter is unavailable; undefined means it has no declared grammar. */
+  localSessionIdPattern?: (catId: string) => Promise<AgentAdapterSessionIdPattern | null | undefined>;
 }
 
-export function isReadableLocalSessionId(clientId: string, sessionId: string): boolean {
-  if (LOCAL_SESSION_IMPORT_TOOLS.some((tool) => tool.clientId === clientId))
-    return isLocalSessionId(clientId, sessionId);
-  return /^[a-z0-9][a-z0-9_-]{0,199}$/i.test(sessionId);
+const opaqueSessionIdPattern = agentAdapterSessionIdPatternSchema.parse('^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$');
+
+export function supportsLocalSessionRead(
+  options: LocalSessionImportOptions,
+  catId: string,
+  ...operations: LocalSessionReadOperation[]
+): boolean {
+  return operations.every((operation) => options.supportsLocalSessionRead?.(catId, operation) === true);
+}
+
+export function isReadableLocalSessionId(sessionId: string, pattern?: AgentAdapterSessionIdPattern | null): boolean {
+  return pattern !== null && matchesAgentAdapterSessionId(pattern ?? opaqueSessionIdPattern, sessionId);
 }
 
 export async function localSessionConflict(
@@ -71,15 +82,7 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
     if (ownerError)
       return reply.status(ownerError.status).send({ code: 'SESSION_OWNER_REQUIRED', error: ownerError.error });
     const catIds = Object.values(catRegistry.getAllConfigs())
-      .filter((member) =>
-        localSessionImportTool(
-          member,
-          Boolean(
-            options.supportsLocalSessionRead?.(member.id, 'listLocalSessions') &&
-              options.supportsLocalSessionRead?.(member.id, 'inspectLocalSession'),
-          ),
-        ),
-      )
+      .filter(({ id }) => supportsLocalSessionRead(options, id, 'listLocalSessions', 'inspectLocalSession'))
       .map(({ id }) => id);
     return { catIds };
   });
@@ -95,8 +98,8 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
       const cat = catRegistry.tryGet(catId);
       if (
         !cat ||
-        !(localSessionImportTool(cat.config) || options.supportsLocalSessionRead?.(catId, 'inspectLocalSession')) ||
-        !isReadableLocalSessionId(cat.config.clientId, sessionId)
+        !supportsLocalSessionRead(options, catId, 'inspectLocalSession') ||
+        !isReadableLocalSessionId(sessionId, await options.localSessionIdPattern?.(catId))
       ) {
         return reply.status(400).send({ error: 'Choose a supported local member and a valid native session ID' });
       }

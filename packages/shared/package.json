@@ -26,6 +26,10 @@
       "import": "./dist/types/index.js",
       "types": "./dist/types/index.d.ts"
     },
+    "./output-message": {
+      "import": "./dist/types/output-message.js",
+      "types": "./dist/types/output-message.d.ts"
+    },
     "./tool-surface-digest": {
       "import": "./dist/tool-surface-digest.js",
       "types": "./dist/tool-surface-digest.d.ts"

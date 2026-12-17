@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
+import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import {
   inspectAcpBootstrapDirectory,
   isExplicitAcpBootstrapRoot,
-} from '../domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
+} from '../config/acp-bootstrap/acp-bootstrap-inspect.js';
 import {
   type SessionImplementationRegistry,
   sessionImplementationKey,
@@ -20,7 +21,6 @@ import {
 } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_BINDINGS } from '../domains/plugin/bundled-plugin-definitions.js';
 import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterEntries } from '../domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { isVerifiedAgentArchive } from '../domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import {
   officialFirstPartyPluginMetadata,
@@ -91,24 +91,31 @@ export function registerAgentClientLibraryRoutes(
       return reply.code(409).send({ error: '插件未启用或客户端尚未注册，请先修复插件配置' });
     if (parsed.data.customStartup)
       return { status: 'configured', models: [], message: 'custom_startup', contextDelivery: 'prompt_compatibility' };
-    const adapter = input.agentAdaptersV2?.declaration(instance.pluginInstanceId, instance.packageDigest);
-    if (adapter && agentAdapterEntries(adapter).some((entry) => entry.id === ref.contributionId)) {
+    const adapters = input.agentAdaptersV2;
+    const declaration = adapters?.declaration(instance.pluginInstanceId, instance.packageDigest);
+    const adapter = declaration && agentAdapterEntries(declaration).find((entry) => entry.id === ref.contributionId);
+    const root = (input.projectRoot ?? resolveActiveProjectRoot)();
+    if (adapters && adapter && (!accountRef || adapter.operations.includes('options'))) {
       try {
-        const value = await input.agentAdaptersV2?.options(ref, {
-          model,
-          refresh,
-          ...(accountRef && {
-            account: { operator: access.operator, ref: accountRef, dataRoot: resolveCatCafeDataRoot() },
-          }),
-        });
-        return value
-          ? { status: 'live', ...value }
-          : { status: 'unavailable', models: [], message: 'options_unavailable' };
+        if (adapter.operations.includes('options')) {
+          const value = await adapters.options(ref, {
+            model,
+            refresh,
+            ...(accountRef && {
+              account: { operator: access.operator, ref: accountRef, dataRoot: resolveCatCafeDataRoot() },
+            }),
+          });
+          if (value) return { status: 'live', ...value };
+        }
+        if (!accountRef && adapter.operations.includes('catalog')) {
+          const catalog = await adapters.catalog(ref, { cwd: root, model });
+          if (catalog) return catalog;
+        }
+        return { status: 'unavailable', models: [], message: 'options_unavailable' };
       } catch {
         return reply.code(409).send({ error: '插件模型选项暂不可用' });
       }
     }
-    const root = (input.projectRoot ?? resolveActiveProjectRoot)();
     if (accountRef) {
       const account = resolveByAccountRef(root, accountRef);
       return {

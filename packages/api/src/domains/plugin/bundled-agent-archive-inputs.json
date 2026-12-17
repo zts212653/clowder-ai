@@ -3,15 +3,15 @@
     {
       "packageName": "@clowder-ai/agent-agy",
       "pluginId": "official.agent-agy",
-      "version": "0.2.0-alpha.7",
-      "filename": "clowder-ai-agent-agy-0.2.0-alpha.7.tgz",
-      "sha256": "5d2d3947c42a79842d4befdd2c758759e11afbbf43cdafc8146a187cc5cb2ca6",
-      "sri": "sha512-JEZMtQMNzYdeE7Flpn749t3SEfYF6qL8eMjvubFqSm5CPipFoAsCHLHSbvkdOt3SkuLzF2mfD2fm/4rAFalTIw==",
-      "contentSri": "sha512-iv68cODO/FkJK1nvB8kTtrQkZt+AGRZlK4H+CQ2wjaBNQ8Mx/QTJ7iUXv0KWZ3ZS7zJsfdu4E/oxZJ+7qhg73A==",
-      "size": 56075,
+      "version": "0.2.0-alpha.13",
+      "filename": "clowder-ai-agent-agy-0.2.0-alpha.13.tgz",
+      "sha256": "c105fec8e31935596b518872079a634a4a00efffcc02ab6d02fec9fd8b5dd9f8",
+      "sri": "sha512-VOPrHezM6KecHTv0SNEX5AbYbJxdKqz3AMkdU1G3VGM6pUBba7cbk3Dpnai893ZGpeQn5whkCha7MzDNRbaxNg==",
+      "contentSri": "sha512-Uld0RFCGluG0460jod75pxqowcn5i1dooFtxUl9JOMye26mMVk26ZDUry2cmp9Hdzq09HqBaSb7viINx2qI2ng==",
+      "size": 101125,
       "manifest": {
         "pluginId": "official.agent-agy",
-        "version": "0.2.0-alpha.7",
+        "version": "0.2.0-alpha.13",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Antigravity",
         "icon": {
@@ -33,7 +33,7 @@
         ],
         "runtime": {
           "transport": "builtin",
-          "entrypoint": "src/index.mjs",
+          "entrypoint": "dist/entrypoint.mjs",
           "dataDirectory": "agent-agy"
         }
       },
@@ -42,7 +42,480 @@
         "adapters": [
           {
             "id": "agy",
+            "legacyAcp": {
+              "label": "AGY",
+              "launchers": [
+                {
+                  "executable": "agy",
+                  "args": [
+                    {
+                      "index": 0,
+                      "equals": "acp"
+                    }
+                  ]
+                },
+                {
+                  "executable": "agy_acp_server.par"
+                },
+                {
+                  "executable": "gemini",
+                  "args": [
+                    {
+                      "equals": "--acp"
+                    }
+                  ]
+                }
+              ]
+            },
             "clientId": "google",
+            "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
+            "profileScope": "session",
+            "legacyProfile": {
+              "directory": "agy-adapter",
+              "profileDirectory": "profiles",
+              "key": [
+                "instance",
+                "role",
+                "project",
+                "workspace",
+                "operator",
+                "thread",
+                "accountRevision",
+                "credentialVersion"
+              ],
+              "unidentifiedAccount": "native"
+            },
+            "launchPlan": [
+              {
+                "id": "native-acp-list",
+                "carrier": "acp",
+                "action": "listLocalSessions",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "configuredProfile": {
+                      "rootField": "agyProfile.homeRoot",
+                      "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                      "defaultRoot": ".cat-cafe/agy-profiles",
+                      "nameField": "agyProfile.profileId",
+                      "directory": "acp"
+                    },
+                    "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"],
+                    "runDirectory": ".cat-cafe-native-runs",
+                    "profileLease": {
+                      "scope": "profile",
+                      "runMarker": {
+                        "prefix": "--gemini_dir=",
+                        "path": ".gemini"
+                      },
+                      "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+                    }
+                  }
+                },
+                "args": ["acp-history"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio"
+              },
+              {
+                "id": "native-acp-history",
+                "carrier": "acp",
+                "action": "inspectLocalSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "configuredProfile": {
+                      "rootField": "agyProfile.homeRoot",
+                      "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                      "defaultRoot": ".cat-cafe/agy-profiles",
+                      "nameField": "agyProfile.profileId",
+                      "directory": "acp"
+                    },
+                    "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"],
+                    "runDirectory": ".cat-cafe-native-runs",
+                    "profileLease": {
+                      "scope": "profile",
+                      "runMarker": {
+                        "prefix": "--gemini_dir=",
+                        "path": ".gemini"
+                      },
+                      "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+                    }
+                  }
+                },
+                "args": ["acp-history"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio"
+              },
+              {
+                "id": "native-acp-open",
+                "carrier": "acp",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "configuredProfile": {
+                      "rootField": "agyProfile.homeRoot",
+                      "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                      "defaultRoot": ".cat-cafe/agy-profiles",
+                      "nameField": "agyProfile.profileId",
+                      "directory": "acp"
+                    },
+                    "resumeBinding": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "agyProfile.allowWorkspaceWrites",
+                      "agyProfile.allowWorkspaceExecutableConfig",
+                      "executionApproval"
+                    ]
+                  }
+                },
+                "args": ["acp-inspect"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio"
+              },
+              {
+                "id": "native-acp-open-read-only",
+                "carrier": "acp",
+                "mode": "read_only",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "configuredProfile": {
+                      "rootField": "agyProfile.homeRoot",
+                      "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                      "defaultRoot": ".cat-cafe/agy-profiles",
+                      "nameField": "agyProfile.profileId",
+                      "directory": "acp"
+                    },
+                    "resumeBinding": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "agyProfile.allowWorkspaceWrites",
+                      "agyProfile.allowWorkspaceExecutableConfig",
+                      "executionApproval"
+                    ]
+                  }
+                },
+                "args": ["acp-inspect"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio"
+              },
+              {
+                "id": "native-acp-turn",
+                "carrier": "acp",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "configuredProfile": {
+                      "rootField": "agyProfile.homeRoot",
+                      "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                      "defaultRoot": ".cat-cafe/agy-profiles",
+                      "nameField": "agyProfile.profileId",
+                      "directory": "acp"
+                    },
+                    "resumeBinding": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "agyProfile.allowWorkspaceWrites",
+                      "agyProfile.allowWorkspaceExecutableConfig",
+                      "executionApproval"
+                    ],
+                    "acpMcpConfiguration": true,
+                    "messageImages": true,
+                    "runDirectory": ".cat-cafe-native-runs",
+                    "profileLease": {
+                      "scope": "profile",
+                      "runMarker": {
+                        "prefix": "--gemini_dir=",
+                        "path": ".gemini"
+                      },
+                      "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+                    },
+                    "effectGuard": true,
+                    "skillMount": "gemini",
+                    "approvalBridge": {
+                      "providerId": "agy-native",
+                      "method": "session/request_permission",
+                      "titlePrefix": "AGY 请求执行"
+                    },
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["acp-turn"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                }
+              },
+              {
+                "id": "native-acp-turn-read-only",
+                "carrier": "acp",
+                "mode": "read_only",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "configuredProfile": {
+                      "rootField": "agyProfile.homeRoot",
+                      "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                      "defaultRoot": ".cat-cafe/agy-profiles",
+                      "nameField": "agyProfile.profileId",
+                      "directory": "acp"
+                    },
+                    "resumeBinding": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "agyProfile.allowWorkspaceWrites",
+                      "agyProfile.allowWorkspaceExecutableConfig",
+                      "executionApproval"
+                    ],
+                    "messageImages": true,
+                    "runDirectory": ".cat-cafe-native-runs",
+                    "profileLease": {
+                      "scope": "profile",
+                      "runMarker": {
+                        "prefix": "--gemini_dir=",
+                        "path": ".gemini"
+                      },
+                      "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+                    },
+                    "effectGuard": true,
+                    "skillMount": "gemini",
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["acp-turn"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                }
+              },
+              {
+                "id": "native-cli-open",
+                "carrier": "cli",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "fileAccount": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "cli.command",
+                      "executionApproval"
+                    ]
+                  }
+                },
+                "args": ["inspect"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio"
+              },
+              {
+                "id": "native-cli-open-read-only",
+                "carrier": "cli",
+                "mode": "read_only",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "fileAccount": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "cli.command",
+                      "executionApproval"
+                    ]
+                  }
+                },
+                "args": ["inspect"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio"
+              },
+              {
+                "id": "native-cli-turn",
+                "carrier": "cli",
+                "mode": "normal",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "fileAccount": true,
+                    "mcpConfiguration": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "agyProfile.allowWorkspaceWrites",
+                      "agyProfile.allowWorkspaceExecutableConfig",
+                      "cli.command",
+                      "executionApproval"
+                    ],
+                    "runDirectory": ".cat-cafe-native-runs",
+                    "profileLease": {
+                      "runMarker": {
+                        "prefix": "--gemini_dir=",
+                        "path": ".gemini"
+                      },
+                      "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+                    },
+                    "effectGuard": true,
+                    "skillMount": "gemini",
+                    "approvalBridge": {
+                      "providerId": "agy-native",
+                      "method": "PreToolUse",
+                      "titlePrefix": "AGY 请求执行"
+                    },
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"event\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":{{input}}}]}}"
+                }
+              },
+              {
+                "id": "native-cli-read-only",
+                "carrier": "cli",
+                "mode": "read_only",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "agy",
+                    "fileAccount": true,
+                    "profileFields": [
+                      "agyProfile.enabled",
+                      "agyProfile.carrier",
+                      "agyProfile.model",
+                      "agyProfile.autoApprove",
+                      "agyProfile.trustedWorkspaces",
+                      "cli.command",
+                      "executionApproval"
+                    ],
+                    "runDirectory": ".cat-cafe-native-runs",
+                    "profileLease": {
+                      "runMarker": {
+                        "prefix": "--gemini_dir=",
+                        "path": ".gemini"
+                      },
+                      "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+                    },
+                    "effectGuard": true,
+                    "skillMount": "gemini",
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "privateHome",
+                "privateCwd": {
+                  "directory": "cwd",
+                  "suffix": "workspaceHash"
+                },
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"event\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":{{input}}}]}}"
+                }
+              }
+            ],
             "carriers": ["cli", "acp"],
             "operations": [
               "describe",
@@ -58,7 +531,8 @@
             "capabilities": {
               "mcp": {
                 "schemaDelivery": "host-core"
-              }
+              },
+              "nativeCompaction": true
             }
           }
         ]
@@ -67,15 +541,15 @@
     {
       "packageName": "@clowder-ai/agent-claude-code",
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.6",
-      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.6.tgz",
-      "sha256": "327e417c7a4b1e076cdd9349ee52ed74a0875cae962ca52ad26e664d20003c0f",
-      "sri": "sha512-K7cK5UUAiMTGuM7+DPbjaKQWvWJQOZFseUAV9ndi8Zvz+TAKs+Ygq0vXh6RtASXdZxEp5daH8Vh4DSTo8Y2rxw==",
-      "contentSri": "sha512-IwKOUM5SbDuGQradXPCC6MEPDi1rliv4QpPB33OZEpZ9R0rA5iXhudMKTaJ8P3fhi1N9/VGrNGtp+7bVe8XYrw==",
-      "size": 405356,
+      "version": "0.2.0-alpha.12",
+      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.12.tgz",
+      "sha256": "656126f029725a167e54f90ecf8b4d6502816b7eb1908b1a2e2a7bd6c23adabc",
+      "sri": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
+      "contentSri": "sha512-ttrjnvrAPsb1YyXH3D7qaIodliuu4aFhqx3Vn0MiSIH87hCIIWex+CwuFAJJAJqsjx7LeRSyTU3KeHq3z221iw==",
+      "size": 791635,
       "manifest": {
         "pluginId": "official.agent-claude-code",
-        "version": "0.2.0-alpha.6",
+        "version": "0.2.0-alpha.12",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Claude Code",
         "icon": {
@@ -112,10 +586,179 @@
           {
             "id": "claude-code",
             "clientId": "anthropic",
+            "contextCarrier": "print_sdk",
+            "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+            "catalogConfigInputs": [
+              {
+                "home": {
+                  "directory": ".claude",
+                  "overrideEnv": "CLAUDE_CONFIG_DIR"
+                },
+                "path": "settings.json"
+              },
+              {
+                "path": ".claude/settings.json"
+              },
+              {
+                "path": ".claude/settings.local.json"
+              }
+            ],
             "carriers": ["cli"],
+            "profileScope": "member",
+            "legacyAccountProfiles": {
+              "native": {
+                "directory": "claude-native-identities",
+                "key": ["role", "project", "workspace"]
+              },
+              "oauth": {
+                "directory": "claude-oauth-execution",
+                "key": ["project", "accountRevision", "accountEndpoint", "workspace"]
+              },
+              "api_key": {
+                "directory": "claude-api-execution",
+                "key": ["project", "accountRevision", "accountEndpoint", "workspace"]
+              }
+            },
+            "launchPlan": [
+              {
+                "id": "print-open",
+                "action": "openSession",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/print-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude"
+                  }
+                },
+                "args": ["open"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "print-open-read-only",
+                "action": "openSession",
+                "carrier": "cli",
+                "mode": "read_only",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/print-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude"
+                  }
+                },
+                "args": ["open"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "print-turn",
+                "action": "startTurn",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/print-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "accountSlots": {
+                      "apiKey": "ANTHROPIC_API_KEY",
+                      "endpoint": "ANTHROPIC_BASE_URL"
+                    },
+                    "nativeSettings": true,
+                    "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
+                    "mcpConfiguration": "claude",
+                    "compactionHook": {
+                      "identity": "f296-node-v1",
+                      "script": "assets/compaction-hook.mjs"
+                    },
+                    "messageImages": true,
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "CLAUDE_CODE_OAUTH_TOKEN",
+                  "ANTHROPIC_API_KEY",
+                  "ANTHROPIC_AUTH_TOKEN",
+                  "ANTHROPIC_BASE_URL"
+                ],
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"text\":{{input}}}"
+                }
+              },
+              {
+                "id": "print-turn-read-only",
+                "action": "startTurn",
+                "carrier": "cli",
+                "mode": "read_only",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/print-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "accountSlots": {
+                      "apiKey": "ANTHROPIC_API_KEY",
+                      "endpoint": "ANTHROPIC_BASE_URL"
+                    },
+                    "nativeSettings": true,
+                    "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "CLAUDE_CODE_OAUTH_TOKEN",
+                  "ANTHROPIC_API_KEY",
+                  "ANTHROPIC_AUTH_TOKEN",
+                  "ANTHROPIC_BASE_URL"
+                ],
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"text\":{{input}}}"
+                }
+              },
+              {
+                "id": "history-list",
+                "action": "listLocalSessions",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              },
+              {
+                "id": "history-inspect",
+                "action": "inspectLocalSession",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              }
+            ],
             "operations": [
               "describe",
               "detect",
+              "options",
               "openSession",
               "startTurn",
               "cancel",
@@ -127,6 +770,8 @@
             ],
             "capabilities": {
               "providerSummary": true,
+              "nativeCompaction": true,
+              "staleIdentityRequiresHistory": true,
               "mcp": {
                 "schemaDelivery": "native-deferred"
               }
@@ -135,15 +780,342 @@
           {
             "id": "claude-sdk",
             "clientId": "anthropic",
+            "contextCarrier": "agent_sdk",
+            "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+            "catalogConfigInputs": [
+              {
+                "home": {
+                  "directory": ".claude",
+                  "overrideEnv": "CLAUDE_CONFIG_DIR"
+                },
+                "path": "settings.json"
+              },
+              {
+                "path": ".claude/settings.json"
+              },
+              {
+                "path": ".claude/settings.local.json"
+              }
+            ],
             "carriers": ["sdk"],
+            "profileScope": "session",
+            "sessionLifetime": "turn",
+            "legacyAccountProfiles": {
+              "native": {
+                "directory": "claude-v2-canary",
+                "key": ["role", "durableSession", "accountRevision", "project", "workspace"]
+              },
+              "oauth": {
+                "directory": "claude-v2-canary",
+                "key": ["role", "durableSession", "accountRevision", "project", "workspace"]
+              },
+              "api_key": {
+                "directory": "claude-v2-canary",
+                "key": ["role", "durableSession", "accountRevision", "project", "workspace"]
+              }
+            },
+            "launchPlan": [
+              {
+                "id": "sdk-open",
+                "action": "openSession",
+                "carrier": "sdk",
+                "configurationSource": "managed_account",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "profileFields": ["mcpSupport"]
+                  }
+                },
+                "args": ["inspect"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-turn",
+                "action": "startTurn",
+                "carrier": "sdk",
+                "configurationSource": "managed_account",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "accountSlots": {
+                      "apiKey": "ANTHROPIC_API_KEY",
+                      "endpoint": "ANTHROPIC_BASE_URL"
+                    },
+                    "profileFields": ["mcpSupport"],
+                    "messageImages": true,
+                    "compactionHook": {
+                      "identity": "f296-node-v1",
+                      "script": "assets/compaction-hook.mjs"
+                    },
+                    "scopedWorkspaceRead": true,
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]
+              },
+              {
+                "id": "sdk-native-open",
+                "action": "openSession",
+                "carrier": "sdk",
+                "configurationSource": "native_tool",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "existingProfile": {
+                      "homeEnvironment": "CLAUDE_CONFIG_DIR",
+                      "homeDirectory": ".claude",
+                      "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                      "userFiles": [".claude.json"],
+                      "workspaceConfigDirectory": ".claude",
+                      "workspaceFiles": ["settings.json", "settings.local.json"],
+                      "stateDirectory": "claude-native-profile-ownership",
+                      "allowLocalReader": true,
+                      "localReadOnlyGroup": "CodexSandboxUsers"
+                    }
+                  }
+                },
+                "args": ["inspect"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-native-open-read-only",
+                "action": "openSession",
+                "carrier": "sdk",
+                "configurationSource": "native_tool",
+                "mode": "read_only",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "existingProfile": {
+                      "homeEnvironment": "CLAUDE_CONFIG_DIR",
+                      "homeDirectory": ".claude",
+                      "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                      "userFiles": [".claude.json"],
+                      "workspaceConfigDirectory": ".claude",
+                      "workspaceFiles": ["settings.json", "settings.local.json"],
+                      "stateDirectory": "claude-native-profile-ownership",
+                      "allowLocalReader": true,
+                      "localReadOnlyGroup": "CodexSandboxUsers"
+                    }
+                  }
+                },
+                "args": ["inspect"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-native-turn",
+                "action": "startTurn",
+                "carrier": "sdk",
+                "configurationSource": "native_tool",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "nativeSettings": true,
+                    "mcpConfiguration": "claude",
+                    "secretHookAsset": "secret-native-hook.mjs",
+                    "compactionHook": {
+                      "identity": "f296-node-v1",
+                      "script": "assets/compaction-hook.mjs"
+                    },
+                    "messageImages": true,
+                    "recordPreparedInput": true,
+                    "existingProfile": {
+                      "homeEnvironment": "CLAUDE_CONFIG_DIR",
+                      "homeDirectory": ".claude",
+                      "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                      "userFiles": [".claude.json"],
+                      "workspaceConfigDirectory": ".claude",
+                      "workspaceFiles": ["settings.json", "settings.local.json"],
+                      "stateDirectory": "claude-native-profile-ownership",
+                      "allowLocalReader": true,
+                      "localReadOnlyGroup": "CodexSandboxUsers"
+                    }
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-native-turn-read-only",
+                "action": "startTurn",
+                "carrier": "sdk",
+                "configurationSource": "native_tool",
+                "mode": "read_only",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "nativeSettings": true,
+                    "messageImages": true,
+                    "recordPreparedInput": true,
+                    "existingProfile": {
+                      "homeEnvironment": "CLAUDE_CONFIG_DIR",
+                      "homeDirectory": ".claude",
+                      "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                      "userFiles": [".claude.json"],
+                      "workspaceConfigDirectory": ".claude",
+                      "workspaceFiles": ["settings.json", "settings.local.json"],
+                      "stateDirectory": "claude-native-profile-ownership",
+                      "allowLocalReader": true,
+                      "localReadOnlyGroup": "CodexSandboxUsers"
+                    }
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-native-fork",
+                "action": "fork",
+                "carrier": "sdk",
+                "configurationSource": "native_tool",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "existingProfile": {
+                      "homeEnvironment": "CLAUDE_CONFIG_DIR",
+                      "homeDirectory": ".claude",
+                      "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                      "userFiles": [".claude.json"],
+                      "workspaceConfigDirectory": ".claude",
+                      "workspaceFiles": ["settings.json", "settings.local.json"],
+                      "stateDirectory": "claude-native-profile-ownership",
+                      "allowLocalReader": true,
+                      "localReadOnlyGroup": "CodexSandboxUsers"
+                    }
+                  }
+                },
+                "args": ["fork"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-native-compact",
+                "action": "compact",
+                "carrier": "sdk",
+                "configurationSource": "native_tool",
+                "mode": "read_only",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "nativeSettings": true,
+                    "existingProfile": {
+                      "homeEnvironment": "CLAUDE_CONFIG_DIR",
+                      "homeDirectory": ".claude",
+                      "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                      "userFiles": [".claude.json"],
+                      "workspaceConfigDirectory": ".claude",
+                      "workspaceFiles": ["settings.json", "settings.local.json"],
+                      "stateDirectory": "claude-native-profile-ownership",
+                      "allowLocalReader": true,
+                      "localReadOnlyGroup": "CodexSandboxUsers"
+                    }
+                  }
+                },
+                "args": ["compact"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-detect",
+                "action": "detect",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude"
+                  }
+                },
+                "args": ["detect"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              },
+              {
+                "id": "sdk-catalog",
+                "action": "catalog",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "command": "claude",
+                    "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
+                    "catalogEnvironment": ["ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL"]
+                  }
+                },
+                "args": ["catalog"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              },
+              {
+                "id": "history-list",
+                "action": "listLocalSessions",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              },
+              {
+                "id": "history-inspect",
+                "action": "inspectLocalSession",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/sdk-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              }
+            ],
             "operations": [
               "describe",
               "detect",
+              "options",
               "openSession",
               "startTurn",
               "cancel",
               "release",
               "catalog",
+              "runIsolatedText",
               "input",
               "inspectInput",
               "fork",
@@ -152,9 +1124,25 @@
               "listLocalSessions",
               "inspectLocalSession"
             ],
+            "nativeControls": {
+              "source": "claude_sdk"
+            },
+            "nativeHistorySnapshot": {
+              "home": {
+                "directory": ".claude",
+                "overrideEnv": "CLAUDE_CONFIG_DIR"
+              },
+              "accountType": "api_key",
+              "requiresMcpDisabled": true
+            },
             "legacyRefs": ["plugin:local.agent-claude-code-sdk-candidate/claude-sdk"],
             "capabilities": {
+              "initialReadReceipt": true,
               "providerSummary": true,
+              "isolatedText": true,
+              "isolatedTextAuth": {
+                "protocol": "anthropic"
+              },
               "mcp": {
                 "schemaDelivery": "native-deferred"
               }
@@ -166,15 +1154,15 @@
     {
       "packageName": "@clowder-ai/agent-codex",
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.5",
-      "filename": "clowder-ai-agent-codex-0.2.0-alpha.5.tgz",
-      "sha256": "385472c1a53933b53f801ad009789309dcd658ba050a4117a8227af93397941a",
-      "sri": "sha512-8Ljm+Vc0vqazaAnbM0IVDhHAEnKFRrzi+x9mswZ1P/2MGxiavvqS3gU27/F1dogU0N4sGAusKrMZdI+bCINO0g==",
-      "contentSri": "sha512-VS/ELL+TvWjCrogqc172yQsnCdAHRIprvrDqfZSxUMYFzDoHKa/AaoL49UktD98l8R8SfkOoiecB//p0MKhYrg==",
-      "size": 61912,
+      "version": "0.2.0-alpha.14",
+      "filename": "clowder-ai-agent-codex-0.2.0-alpha.14.tgz",
+      "sha256": "f2943e16488d112ad6657199e79ef4ee1196d5f00d043b4ed050d7f47a61592b",
+      "sri": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
+      "contentSri": "sha512-YR8xFBrMuK/Ij+MEXxfd5tmsnB9vZDHpjkd2eUQ/hOjl9wSYvLlHGpdc6/Njd3fwsjzcodjxRHPgFGwRHzF7GQ==",
+      "size": 135867,
       "manifest": {
         "pluginId": "official.agent-codex",
-        "version": "0.2.0-alpha.5",
+        "version": "0.2.0-alpha.14",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Codex",
         "icon": {
@@ -211,10 +1199,229 @@
           {
             "id": "codex",
             "clientId": "openai",
+            "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+            "profileScope": "member",
+            "contextCarrier": "exec_json",
+            "sessionLifetime": "turn",
+            "launchPlan": [
+              {
+                "id": "codex-exec-detect",
+                "action": "detect",
+                "executable": {
+                  "source": "path",
+                  "command": "codex"
+                },
+                "args": ["--version"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-exec-history-list",
+                "action": "listLocalSessions",
+                "carrier": "cli",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/app-server/launch-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "accountHistoryControl": true
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-exec-history-inspect",
+                "action": "inspectLocalSession",
+                "carrier": "cli",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/app-server/launch-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "accountHistoryControl": true
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-exec-open",
+                "action": "openSession",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/exec-helper.mjs"
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-exec-open-readonly",
+                "mode": "read_only",
+                "action": "openSession",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/exec-helper.mjs"
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-exec-open-scoped",
+                "action": "openSession",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/exec-helper.mjs",
+                  "nativeInput": {
+                    "scopedMemberMcp": "selected-account",
+                    "isolatedProfile": true
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-exec-scoped",
+                "action": "startTurn",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/exec-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "scopedMemberMcp": "selected-account",
+                    "isolatedProfile": true,
+                    "accountCredentialFile": "auth.json",
+                    "recordPreparedInput": true,
+                    "nativeSettings": true,
+                    "accountSlots": {
+                      "apiKey": "OPENAI_API_KEY",
+                      "endpoint": "OPENAI_BASE_URL"
+                    }
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "OPENAI_API_KEY",
+                  "OPENAI_BASE_URL",
+                  "OPENAI_ORGANIZATION",
+                  "OPENAI_PROJECT",
+                  "HTTP_PROXY",
+                  "HTTPS_PROXY",
+                  "ALL_PROXY",
+                  "NO_PROXY"
+                ],
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"text\":{{input}}}"
+                }
+              },
+              {
+                "id": "codex-exec",
+                "mode": "normal",
+                "action": "startTurn",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/exec-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "useFrozenAccountProfile": true,
+                    "historyAppend": {
+                      "directory": "sessions",
+                      "suffix": ".jsonl"
+                    },
+                    "mcpConfiguration": "codex",
+                    "nativeSettings": true,
+                    "messageImages": true,
+                    "recordPreparedInput": true,
+                    "accountSlots": {
+                      "apiKey": "OPENAI_API_KEY",
+                      "endpoint": "OPENAI_BASE_URL"
+                    }
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "OPENAI_API_KEY",
+                  "OPENAI_BASE_URL",
+                  "OPENAI_ORGANIZATION",
+                  "OPENAI_PROJECT",
+                  "HTTP_PROXY",
+                  "HTTPS_PROXY",
+                  "ALL_PROXY",
+                  "NO_PROXY"
+                ],
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"text\":{{input}}}"
+                }
+              },
+              {
+                "id": "codex-exec-readonly",
+                "mode": "read_only",
+                "action": "startTurn",
+                "carrier": "cli",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/exec-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "useFrozenAccountProfile": true,
+                    "historyAppend": {
+                      "directory": "sessions",
+                      "suffix": ".jsonl"
+                    },
+                    "nativeSettings": true,
+                    "recordPreparedInput": true,
+                    "accountSlots": {
+                      "apiKey": "OPENAI_API_KEY",
+                      "endpoint": "OPENAI_BASE_URL"
+                    }
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "OPENAI_API_KEY",
+                  "OPENAI_BASE_URL",
+                  "OPENAI_ORGANIZATION",
+                  "OPENAI_PROJECT",
+                  "HTTP_PROXY",
+                  "HTTPS_PROXY",
+                  "ALL_PROXY",
+                  "NO_PROXY"
+                ],
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"text\":{{input}}}"
+                }
+              }
+            ],
             "carriers": ["cli"],
             "operations": [
               "describe",
               "detect",
+              "options",
               "openSession",
               "startTurn",
               "cancel",
@@ -228,8 +1435,26 @@
             "capabilities": {
               "mcp": {
                 "schemaDelivery": "host-core"
-              }
+              },
+              "nativeContextFromArtifact": true,
+              "nativeOutputSignatures": true
             },
+            "catalogConfigInputs": [
+              {
+                "home": {
+                  "directory": ".codex",
+                  "overrideEnv": "CODEX_HOME"
+                },
+                "path": "config.toml"
+              },
+              {
+                "home": {
+                  "directory": ".codex",
+                  "overrideEnv": "CODEX_HOME"
+                },
+                "path": "auth.json"
+              }
+            ],
             "catalogProbe": {
               "args": ["debug", "models"],
               "result": {
@@ -244,11 +1469,95 @@
           },
           {
             "id": "codex-app-server",
+            "legacyHistoryLayout": {
+              "partition": "uuid7-local-day",
+              "directory": "sessions",
+              "fileName": "rollout-{timestamp}-{session}.jsonl",
+              "coordinator": "thread-writer-locks/.coordination.lock",
+              "writer": "thread-writer-locks/{session}.lock"
+            },
             "clientId": "openai",
+            "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+            "profileScope": "session",
+            "nativeFileResources": [
+              {
+                "id": "gateway-configuration",
+                "root": "profile",
+                "access": "stage",
+                "path": "config.toml",
+                "immutable": true
+              }
+            ],
+            "launchPlan": [
+              {
+                "id": "codex-app-server",
+                "action": "openSession",
+                "carrier": "app_server",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/app-server/launch-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "generatedImages": {
+                      "directory": "generated_images",
+                      "provider": "codex",
+                      "tool": "image_gen"
+                    }
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-app-server-detect",
+                "action": "detect",
+                "executable": {
+                  "source": "path",
+                  "command": "codex"
+                },
+                "args": ["--version"],
+                "cwd": "privateHome",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-app-server-history-list",
+                "action": "listLocalSessions",
+                "carrier": "app_server",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/app-server/launch-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "accountHistoryControl": true
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-app-server-history-inspect",
+                "action": "inspectLocalSession",
+                "carrier": "app_server",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/app-server/launch-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "accountHistoryControl": true
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              }
+            ],
             "carriers": ["app_server"],
             "operations": [
               "describe",
               "detect",
+              "options",
               "openSession",
               "startTurn",
               "cancel",
@@ -269,6 +1578,22 @@
               "inspectLocalSession"
             ],
             "legacyRefs": ["plugin:local.agent-codex-app-server-candidate/codex-app-server"],
+            "catalogConfigInputs": [
+              {
+                "home": {
+                  "directory": ".codex",
+                  "overrideEnv": "CODEX_HOME"
+                },
+                "path": "config.toml"
+              },
+              {
+                "home": {
+                  "directory": ".codex",
+                  "overrideEnv": "CODEX_HOME"
+                },
+                "path": "auth.json"
+              }
+            ],
             "catalogProbe": {
               "args": ["debug", "models"],
               "result": {
@@ -287,6 +1612,8 @@
               "liveCompanion": true,
               "memoryCuration": true,
               "requiredToolsPreflight": true,
+              "nativeCompaction": true,
+              "nativeOutputSignatures": true,
               "mcp": {
                 "schemaDelivery": "host-core"
               }
@@ -298,15 +1625,15 @@
     {
       "packageName": "@clowder-ai/agent-dsh",
       "pluginId": "official.agent-dsh",
-      "version": "0.2.0-alpha.4",
-      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.4.tgz",
-      "sha256": "61931c4737bb0bbae638f041ff2b485da69fe2548f1de9a198d53434554f004e",
-      "sri": "sha512-cIWBgClrSznyymrokciaLU9w8yamer0WKH5KczldJVWzspyPreHIScWnyxw4yu3DMIOnUg9KLTzcD2EPyEUNVw==",
-      "contentSri": "sha512-ctuuGhe7H+AgYWESxiN/kDzpJ21J+Z0cxKHA9i0ai+vkIK0sqMcgttrBrXs5+z7Gno30FAjKUOcvmLF6DH59Nw==",
-      "size": 15044,
+      "version": "0.2.0-alpha.12",
+      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.12.tgz",
+      "sha256": "8eb23e3bb2d1737bb80d7b09bfae520e79d458900822f1fca97dc90aaebcb2d1",
+      "sri": "sha512-SYH4EeHS6KAyqtBWGHrFwu+r8qjcvH8P4VCTV36Yyw2A1uYqr6K5TdsAOopSufoanftnuXecgd2k0ZecoilWhA==",
+      "contentSri": "sha512-qoKSM2KdWhy6z0MAQkJUwoVe8qqLxvDEPemR8bICVasBpsFxfFuAKoaay7ZcuyQipqJNeX53M72IgGTjZjbYWA==",
+      "size": 83850,
       "manifest": {
         "pluginId": "official.agent-dsh",
-        "version": "0.2.0-alpha.4",
+        "version": "0.2.0-alpha.12",
         "contractVersion": "0.4.0-candidate.2",
         "name": "DeepSeek Harness",
         "icon": {
@@ -328,7 +1655,7 @@
         ],
         "runtime": {
           "transport": "builtin",
-          "entrypoint": "src/index.mjs",
+          "entrypoint": "dist/entrypoint.mjs",
           "dataDirectory": "agent-dsh"
         }
       },
@@ -337,12 +1664,62 @@
         "adapters": [
           {
             "id": "dsh",
+            "legacyAcpPreferenceDirectory": "dsh-native-overrides",
+            "legacyAcp": {
+              "label": "DeepSeek Harness",
+              "launchers": [
+                {
+                  "executable": "dsh"
+                },
+                {
+                  "executable": "node",
+                  "args": [
+                    {
+                      "index": 0,
+                      "pathSuffix": "node_modules/@deepseek-ai/dsh/lib/bin.js"
+                    }
+                  ]
+                },
+                {
+                  "executable": "node",
+                  "args": [
+                    {
+                      "index": 0,
+                      "pathSuffix": "node_modules/@deepseek-ai/dsh/src/bin.ts"
+                    }
+                  ]
+                },
+                {
+                  "executable": "deepseek harness",
+                  "args": [
+                    {
+                      "index": 0,
+                      "equals": "--expose-internals"
+                    },
+                    {
+                      "index": 1,
+                      "besideExecutable": "resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
+                    },
+                    {
+                      "index": 2,
+                      "equals": "--profile"
+                    },
+                    {
+                      "index": 3,
+                      "equals": "acp"
+                    }
+                  ]
+                }
+              ]
+            },
             "clientId": "acp",
+            "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
             "carriers": ["acp"],
             "capabilities": {
               "mcp": {
                 "schemaDelivery": "host-core"
-              }
+              },
+              "initialReadReceipt": true
             },
             "operations": [
               "describe",
@@ -357,7 +1734,156 @@
               "inspectLocalSession",
               "catalog"
             ],
-            "implicitBinding": false
+            "implicitBinding": false,
+            "profileScope": "member",
+            "sessionLifetime": "turn",
+            "nativeAssets": [
+              {
+                "id": "l0",
+                "path": "src/dsh-l0-series.mjs"
+              },
+              {
+                "id": "turn-bridge",
+                "path": "src/dsh-turn-bridge.mjs"
+              }
+            ],
+            "launchPlan": [
+              {
+                "id": "connection-diagnostic",
+                "action": "openSession",
+                "diagnosticOnly": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "secretHookAsset": "secret-dsh-plugin.mjs"
+                  }
+                },
+                "args": ["diagnostic"],
+                "cwd": "privateHome",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "DEEPSEEK_API_KEY",
+                  "DSH_DEEPSEEK_API_KEY",
+                  "OPENAI_API_KEY",
+                  "OPENAI_BASE_URL",
+                  "ANTHROPIC_API_KEY",
+                  "ANTHROPIC_BASE_URL"
+                ]
+              },
+              {
+                "id": "saved-acp-open",
+                "action": "openSession",
+                "carrier": "acp",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "dsh",
+                    "registeredAcp": {
+                      "homeEnvironment": "DSH_HOME"
+                    },
+                    "acpMcpConfiguration": true,
+                    "secretHookAsset": "secret-dsh-plugin.mjs",
+                    "nativePathEnvironment": ["DSH_HOME"]
+                  }
+                },
+                "args": ["open"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "DEEPSEEK_API_KEY",
+                  "DSH_DEEPSEEK_API_KEY",
+                  "OPENAI_API_KEY",
+                  "OPENAI_BASE_URL",
+                  "ANTHROPIC_API_KEY",
+                  "ANTHROPIC_BASE_URL"
+                ]
+              },
+              {
+                "id": "saved-acp-turn",
+                "action": "startTurn",
+                "carrier": "acp",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "dsh",
+                    "registeredAcp": {
+                      "homeEnvironment": "DSH_HOME"
+                    },
+                    "acpMcpConfiguration": true,
+                    "secretHookAsset": "secret-dsh-plugin.mjs",
+                    "messageImages": true,
+                    "approvalBridge": {
+                      "providerId": "dsh",
+                      "method": "session/request_permission",
+                      "titlePrefix": "DeepSeek Harness 请求执行操作"
+                    },
+                    "recordPreparedInput": true,
+                    "nativePathEnvironment": ["DSH_HOME"]
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": [
+                  "DEEPSEEK_API_KEY",
+                  "DSH_DEEPSEEK_API_KEY",
+                  "OPENAI_API_KEY",
+                  "OPENAI_BASE_URL",
+                  "ANTHROPIC_API_KEY",
+                  "ANTHROPIC_BASE_URL"
+                ],
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}",
+                  "controlMethods": ["input", "inspectInput", "readConfiguration", "setConfiguration", "cancel"]
+                }
+              },
+              {
+                "id": "saved-acp-list",
+                "action": "listLocalSessions",
+                "carrier": "acp",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "dsh",
+                    "registeredAcp": {
+                      "homeEnvironment": "DSH_HOME"
+                    },
+                    "acpMcpConfiguration": true,
+                    "secretHookAsset": "secret-dsh-plugin.mjs",
+                    "nativePathEnvironment": ["DSH_HOME"]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "saved-acp-inspect",
+                "action": "inspectLocalSession",
+                "carrier": "acp",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "dsh",
+                    "registeredAcp": {
+                      "homeEnvironment": "DSH_HOME"
+                    },
+                    "acpMcpConfiguration": true,
+                    "secretHookAsset": "secret-dsh-plugin.mjs",
+                    "nativePathEnvironment": ["DSH_HOME"]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              }
+            ]
           }
         ]
       }
@@ -365,15 +1891,15 @@
     {
       "packageName": "@clowder-ai/agent-kimi",
       "pluginId": "official.agent-kimi",
-      "version": "0.2.0-alpha.5",
-      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.5.tgz",
-      "sha256": "f5003e566ff29e9aed82b98e9b3d0c4aa48da2427b02d9fb4e8fc3c9030f5855",
-      "sri": "sha512-7CI44wp8tQ9WS4CM14G0iXHngg3Gnux8E2sPgqztCuNhVIOnVJu8BoZ2CSvaND/0LhoDmovlB1nD57DcD6JJhA==",
-      "contentSri": "sha512-+Y3MD5V0WdkrK01GcQk27Q/qPvSOIX3NwaV1WcJtN5PJc/5belGyCFC9eOVgQoU1q0/hYKfzdAPanqCD983IJA==",
-      "size": 43010,
+      "version": "0.2.0-alpha.14",
+      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.14.tgz",
+      "sha256": "12b5121ef675174d90ae7a0b211ade5882d32ffdf1e107d7a0c1e6c9ce1e841c",
+      "sri": "sha512-JVhMVXuNsBVtP5cQVA9LbUQeTcRLLGozm4oFVixCaeiPh3N1umrO6MnTRFF+Y8ImX7NzTKMafmHPxincr10eBw==",
+      "contentSri": "sha512-FlbpcyiY5yHR2Ch/2BbMhUEw0Z0yumz3TKO68scBv44BkBhnyxhHNeusYSiNnmgPqh2K6HirnsamrfckXSSC0w==",
+      "size": 222551,
       "manifest": {
         "pluginId": "official.agent-kimi",
-        "version": "0.2.0-alpha.5",
+        "version": "0.2.0-alpha.14",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Kimi Code",
         "icon": {
@@ -395,7 +1921,7 @@
         ],
         "runtime": {
           "transport": "builtin",
-          "entrypoint": "src/index.mjs",
+          "entrypoint": "dist/entrypoint.mjs",
           "dataDirectory": "agent-kimi"
         }
       },
@@ -404,7 +1930,498 @@
         "adapters": [
           {
             "id": "kimi",
+            "legacyAcp": {
+              "label": "Kimi",
+              "launchers": [
+                {
+                  "executable": "kimi",
+                  "args": [
+                    {
+                      "index": 0,
+                      "equals": "acp"
+                    }
+                  ]
+                },
+                {
+                  "executable": "node",
+                  "args": [
+                    {
+                      "index": 0,
+                      "pathSuffix": "node_modules/@moonshot-ai/kimi-code/dist/main.mjs"
+                    },
+                    {
+                      "index": 1,
+                      "equals": "acp"
+                    }
+                  ]
+                }
+              ]
+            },
             "clientId": "kimi",
+            "sessionIdPattern": "^[sS][eE][sS][sS][iI][oO][nN]_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+            "catalogConfigInputs": [
+              {
+                "home": {
+                  "directory": ".kimi-code",
+                  "overrideEnv": "KIMI_CODE_HOME"
+                },
+                "path": "config.toml",
+                "projection": {
+                  "syntax": "toml",
+                  "fields": ["default_model", "default_thinking", "thinking.enabled", "thinking.effort"],
+                  "table": {
+                    "name": "models",
+                    "fields": ["support_efforts", "default_effort", "overrides.default_effort"]
+                  }
+                }
+              }
+            ],
+            "localSessionHistory": {
+              "home": {
+                "directory": ".kimi-code",
+                "overrideEnv": "KIMI_CODE_HOME"
+              },
+              "index": {
+                "path": "session_index.jsonl",
+                "id": "sessionId",
+                "directory": "sessionDir",
+                "workspace": "workDir"
+              },
+              "sessionsDirectory": "sessions",
+              "state": {
+                "path": "state.json",
+                "id": "id",
+                "workspace": "cwd",
+                "updatedAt": "updatedAt",
+                "archived": "archived",
+                "recentPrompt": "lastPrompt"
+              },
+              "firstPrompt": {
+                "path": "agents/main/wire.jsonl",
+                "kind": "type",
+                "value": "turn.prompt",
+                "blocks": "input",
+                "blockKind": "type",
+                "blockValue": "text",
+                "text": "text"
+              }
+            },
+            "profileScope": "member",
+            "legacyAccountProfiles": {
+              "native": {
+                "directory": "kimi-native-execution",
+                "key": ["project", "accountRevision", "workspace", "role"]
+              },
+              "oauth": {
+                "directory": "kimi-oauth-execution",
+                "key": ["project", "accountRevision", "workspace", "role"]
+              },
+              "api_key": {
+                "directory": "kimi-api-execution",
+                "key": ["project", "accountRevision", "workspace", "role"]
+              }
+            },
+            "launchPlan": [
+              {
+                "id": "kimi-acp-open",
+                "carrier": "acp",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME"
+                    },
+                    "legacyStorageRoots": ["kimi-standard-acp", "kimi-workspace-sessions"],
+                    "profileFields": ["mcpSupport"],
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    }
+                  }
+                },
+                "args": ["acp-check"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "mode": "normal",
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-acp-turn",
+                "carrier": "acp",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME",
+                      "lockFile": ".clowder-oauth-refresh.lock"
+                    },
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    },
+                    "nativeSettings": true,
+                    "messageImages": true,
+                    "recordPreparedInput": true,
+                    "legacyStorageRoots": ["kimi-standard-acp", "kimi-workspace-sessions"],
+                    "profileFields": ["mcpSupport"],
+                    "acpMcpConfiguration": true,
+                    "approvalBridge": {
+                      "providerId": "kimi",
+                      "method": "session/request_permission",
+                      "titlePrefix": "Kimi 请求执行"
+                    }
+                  }
+                },
+                "args": ["acp-turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                },
+                "mode": "normal",
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-acp-open-read-only",
+                "carrier": "acp",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME"
+                    },
+                    "legacyStorageRoots": ["kimi-standard-acp", "kimi-workspace-sessions"],
+                    "profileFields": ["mcpSupport"],
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    }
+                  }
+                },
+                "args": ["acp-check"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "mode": "read_only",
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-acp-turn-read-only",
+                "carrier": "acp",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME",
+                      "lockFile": ".clowder-oauth-refresh.lock"
+                    },
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    },
+                    "nativeSettings": true,
+                    "messageImages": true,
+                    "recordPreparedInput": true,
+                    "legacyStorageRoots": ["kimi-standard-acp", "kimi-workspace-sessions"],
+                    "profileFields": ["mcpSupport"]
+                  }
+                },
+                "args": ["acp-turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                },
+                "mode": "read_only",
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-acp-fork",
+                "carrier": "acp",
+                "action": "fork",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME"
+                    },
+                    "legacyStorageRoots": ["kimi-standard-acp", "kimi-workspace-sessions"],
+                    "profileFields": ["mcpSupport"],
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    }
+                  }
+                },
+                "args": ["acp-fork"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-print-open",
+                "carrier": "cli",
+                "carrierFallback": true,
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME"
+                    },
+                    "legacyStorageRoots": ["kimi-standard-acp", "kimi-workspace-sessions"]
+                  }
+                },
+                "args": ["inspect"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "kimi-print-turn",
+                "carrier": "cli",
+                "carrierFallback": true,
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME",
+                      "lockFile": ".clowder-oauth-refresh.lock"
+                    },
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    },
+                    "mcpConfiguration": "kimi",
+                    "workspaceMcpFile": ".kimi-code/mcp.json",
+                    "secretHookAsset": "secret-kimi-hook.mjs",
+                    "nativeSettings": true,
+                    "messageImages": true,
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                },
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-workspace-turn",
+                "carrier": "cli",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    },
+                    "accountStorage": {
+                      "homeEnvironment": "KIMI_CODE_HOME",
+                      "lockFile": ".clowder-oauth-refresh.lock"
+                    },
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    },
+                    "nativeSettings": true,
+                    "messageImages": true,
+                    "recordPreparedInput": true,
+                    "legacyStorageRoots": ["kimi-standard-acp", "kimi-workspace-sessions"],
+                    "effectGuard": true,
+                    "approvalBridge": {
+                      "providerId": "kimi",
+                      "method": "write_workspace_file",
+                      "titlePrefix": "Kimi 请求创建工作区文件"
+                    }
+                  }
+                },
+                "args": ["acp-workspace-turn"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                },
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-print-scoped-open",
+                "carrier": "cli",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "scopedMemberMcp": true
+                  }
+                },
+                "args": ["scope-inspect"],
+                "cwd": "privateHome",
+                "transport": "stdio",
+                "privateCwd": "scoped"
+              },
+              {
+                "id": "kimi-print-scoped-turn",
+                "carrier": "cli",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "accountSlots": {
+                      "apiKey": "KIMI_MODEL_API_KEY",
+                      "endpoint": "KIMI_MODEL_BASE_URL"
+                    },
+                    "nativeSettings": true,
+                    "recordPreparedInput": true,
+                    "scopedMemberMcp": true
+                  }
+                },
+                "args": ["scope-turn"],
+                "cwd": "privateHome",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                },
+                "privateCwd": "scoped",
+                "credentialEnv": ["KIMI_MODEL_API_KEY", "KIMI_MODEL_BASE_URL"]
+              },
+              {
+                "id": "kimi-acp-scoped-open",
+                "carrier": "acp",
+                "action": "openSession",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "scopedMemberMcp": "oauth",
+                    "registeredAcp": {
+                      "homeEnvironment": "KIMI_CODE_HOME"
+                    },
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    }
+                  }
+                },
+                "args": ["scope-acp-inspect"],
+                "cwd": "privateHome",
+                "transport": "stdio",
+                "privateCwd": "scoped",
+                "credentialEnv": ["KIMI_CODE_BASE_URL", "KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST"]
+              },
+              {
+                "id": "kimi-acp-scoped-turn",
+                "carrier": "acp",
+                "action": "startTurn",
+                "requiresNativeProfile": true,
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "kimi",
+                    "nativeSettings": true,
+                    "recordPreparedInput": true,
+                    "scopedMemberMcp": "oauth",
+                    "registeredAcp": {
+                      "homeEnvironment": "KIMI_CODE_HOME"
+                    },
+                    "nativeConfiguration": {
+                      "defaultDirectory": ".kimi-code",
+                      "overrideEnvironment": "KIMI_CODE_HOME",
+                      "identityFile": "config.toml"
+                    }
+                  }
+                },
+                "args": ["scope-acp-turn"],
+                "cwd": "privateHome",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                },
+                "privateCwd": "scoped",
+                "credentialEnv": ["KIMI_CODE_BASE_URL", "KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST"]
+              }
+            ],
             "carriers": ["cli", "acp"],
             "operations": [
               "describe",
@@ -415,14 +2432,19 @@
               "release",
               "quota",
               "catalog",
+              "options",
               "listLocalSessions",
               "inspectLocalSession",
               "fork"
             ],
             "capabilities": {
+              "staleIdentityRequiresHistory": true,
               "mcp": {
                 "schemaDelivery": "native-deferred"
               }
+            },
+            "nativeControls": {
+              "source": "kimi_acp"
             }
           }
         ]
@@ -431,15 +2453,15 @@
     {
       "packageName": "@clowder-ai/agent-opencode",
       "pluginId": "official.agent-opencode",
-      "version": "0.2.0-alpha.6",
-      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.6.tgz",
-      "sha256": "c293cb4e3844b4922af009e55675b74f5725a186de8cdf885081c9b6c7682af5",
-      "sri": "sha512-U436cyg3l6XektIkD70aOo0f1MYbCfbXQOgF5hdbueGV538uh9APM7qYsJNWD4rExGqntahH5tW29xGZXBmzPQ==",
-      "contentSri": "sha512-hkEC5CPIa6YQWlXeymihOmVpZrtBGTs2YB5ViijSxmuPY0rbqf7IJINrOMp/m5IYVxXifQ9RgYhTkGFE1dofaQ==",
-      "size": 8140,
+      "version": "0.2.0-alpha.12",
+      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.12.tgz",
+      "sha256": "abc4475a81a84f18ef8b1bf09215319c7ecf252ab0e5139a6129f440f6cd8ebb",
+      "sri": "sha512-6mtWCXrJCS0pdrJdXE8be8MntbM6rKY8ef9/xoAroqdwThB9G6Ghb/Mo2eUGj3Pr+XZ1Tht9Fx0zSNVex9ZCNA==",
+      "contentSri": "sha512-JwoJT3HiAYKV4J+fFgl6Sflsur2G70Z2N2C7wOv6xM/4e+3+Dy8ztV0DKUF3G6zdJs3pds4M9tjl77Gu/mvajA==",
+      "size": 21848,
       "manifest": {
         "pluginId": "official.agent-opencode",
-        "version": "0.2.0-alpha.6",
+        "version": "0.2.0-alpha.12",
         "contractVersion": "0.4.0-candidate.2",
         "name": "OpenCode",
         "description": {
@@ -462,7 +2484,7 @@
         ],
         "runtime": {
           "transport": "builtin",
-          "entrypoint": "src/index.mjs",
+          "entrypoint": "dist/entrypoint.mjs",
           "dataDirectory": "agent-opencode"
         }
       },
@@ -471,7 +2493,22 @@
         "adapters": [
           {
             "id": "opencode",
+            "legacyAcp": {
+              "label": "OpenCode",
+              "launchers": [
+                {
+                  "executable": "opencode",
+                  "args": [
+                    {
+                      "index": 0,
+                      "equals": "acp"
+                    }
+                  ]
+                }
+              ]
+            },
             "clientId": "opencode",
+            "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
             "carriers": ["acp"],
             "capabilities": {
               "mcp": {
@@ -498,11 +2535,211 @@
                 "list": "models",
                 "fields": ["id"]
               }
-            }
+            },
+            "profileScope": "member",
+            "sessionLifetime": "turn",
+            "nativeControls": {
+              "source": "opencode_acp"
+            },
+            "launchPlan": [
+              {
+                "id": "acp-check",
+                "action": "openSession",
+                "carrier": "acp",
+                "mode": "normal",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"],
+                    "profileFields": ["provider", "executionApproval"],
+                    "accountModels": true,
+                    "accountSlots": {
+                      "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                      "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+                    },
+                    "secretHookAsset": "secret-opencode-plugin.mjs"
+                  }
+                },
+                "args": ["check"],
+                "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "acp-turn",
+                "action": "startTurn",
+                "carrier": "acp",
+                "mode": "normal",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"],
+                    "profileFields": ["provider", "executionApproval"],
+                    "accountModels": true,
+                    "accountSlots": {
+                      "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                      "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+                    },
+                    "secretHookAsset": "secret-opencode-plugin.mjs",
+                    "acpMcpConfiguration": true,
+                    "messageImages": true,
+                    "approvalBridge": {
+                      "providerId": "opencode",
+                      "method": "session/request_permission",
+                      "titlePrefix": "OpenCode 请求执行"
+                    },
+                    "recordPreparedInput": true
+                  }
+                },
+                "args": ["turn"],
+                "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                }
+              },
+              {
+                "id": "acp-fork",
+                "action": "fork",
+                "carrier": "acp",
+                "mode": "normal",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"],
+                    "profileFields": ["provider", "executionApproval"],
+                    "accountModels": true,
+                    "accountSlots": {
+                      "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                      "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+                    },
+                    "secretHookAsset": "secret-opencode-plugin.mjs"
+                  }
+                },
+                "args": ["fork"],
+                "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "acp-compact",
+                "action": "compact",
+                "carrier": "acp",
+                "mode": "normal",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"],
+                    "profileFields": ["provider", "executionApproval"],
+                    "accountModels": true,
+                    "accountSlots": {
+                      "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                      "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+                    },
+                    "secretHookAsset": "secret-opencode-plugin.mjs"
+                  }
+                },
+                "args": ["compact"],
+                "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "local-history-list",
+                "action": "listLocalSessions",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": [
+                      "CAT_CAFE_OPENCODE_DATA_HOME",
+                      "XDG_DATA_HOME",
+                      "LOCALAPPDATA",
+                      "OPENCODE_DATA_DIR",
+                      "OPENCODE_CONFIG_DIR"
+                    ],
+                    "nativeFileEnvironment": [
+                      {
+                        "name": "OPENCODE_DB",
+                        "relativeTo": {
+                          "win32": {
+                            "directory": "AppData/Local/opencode",
+                            "environment": "LOCALAPPDATA",
+                            "environmentDirectory": "opencode"
+                          },
+                          "darwin": {
+                            "directory": "Library/Application Support/opencode"
+                          },
+                          "default": {
+                            "directory": ".local/share/opencode",
+                            "environment": "XDG_DATA_HOME",
+                            "environmentDirectory": "opencode"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "local-history-inspect",
+                "action": "inspectLocalSession",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": [
+                      "CAT_CAFE_OPENCODE_DATA_HOME",
+                      "XDG_DATA_HOME",
+                      "LOCALAPPDATA",
+                      "OPENCODE_DATA_DIR",
+                      "OPENCODE_CONFIG_DIR"
+                    ],
+                    "nativeFileEnvironment": [
+                      {
+                        "name": "OPENCODE_DB",
+                        "relativeTo": {
+                          "win32": {
+                            "directory": "AppData/Local/opencode",
+                            "environment": "LOCALAPPDATA",
+                            "environmentDirectory": "opencode"
+                          },
+                          "darwin": {
+                            "directory": "Library/Application Support/opencode"
+                          },
+                          "default": {
+                            "directory": ".local/share/opencode",
+                            "environment": "XDG_DATA_HOME",
+                            "environmentDirectory": "opencode"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              }
+            ]
           },
           {
             "id": "opencode-run-json",
             "clientId": "opencode",
+            "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
             "carriers": ["cli"],
             "operations": [
               "describe",
@@ -523,7 +2760,173 @@
                 "fields": ["id"]
               }
             },
-            "legacyRefs": ["plugin:local.agent-opencode-run-json-candidate/opencode-run-json"]
+            "legacyRefs": ["plugin:local.agent-opencode-run-json-candidate/opencode-run-json"],
+            "launchPlan": [
+              {
+                "id": "check",
+                "action": "openSession",
+                "mode": "normal",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/run-json-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
+                  }
+                },
+                "args": ["check"],
+                "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "check-read-only",
+                "action": "openSession",
+                "mode": "read_only",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/run-json-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
+                  }
+                },
+                "args": ["check"],
+                "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "turn",
+                "action": "startTurn",
+                "mode": "normal",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/run-json-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "recordPreparedInput": true,
+                    "messageImages": true,
+                    "workspaceInstructions": "OPENCODE.md",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"],
+                    "secretHookAsset": "secret-opencode-plugin.mjs"
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                }
+              },
+              {
+                "id": "read-only-turn",
+                "action": "startTurn",
+                "mode": "read_only",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/run-json-helper.mjs",
+                  "nativeInput": {
+                    "command": "opencode",
+                    "recordPreparedInput": true,
+                    "messageImages": true,
+                    "workspaceInstructions": "OPENCODE.md",
+                    "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"],
+                    "secretHookAsset": "secret-opencode-plugin.mjs"
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio",
+                "frozenStdin": {
+                  "input": "prompt",
+                  "jsonLine": "{\"prompt\":{{input}}}"
+                }
+              },
+              {
+                "id": "local-history-list",
+                "action": "listLocalSessions",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": [
+                      "CAT_CAFE_OPENCODE_DATA_HOME",
+                      "XDG_DATA_HOME",
+                      "LOCALAPPDATA",
+                      "OPENCODE_DATA_DIR",
+                      "OPENCODE_CONFIG_DIR"
+                    ],
+                    "nativeFileEnvironment": [
+                      {
+                        "name": "OPENCODE_DB",
+                        "relativeTo": {
+                          "win32": {
+                            "directory": "AppData/Local/opencode",
+                            "environment": "LOCALAPPDATA",
+                            "environmentDirectory": "opencode"
+                          },
+                          "darwin": {
+                            "directory": "Library/Application Support/opencode"
+                          },
+                          "default": {
+                            "directory": ".local/share/opencode",
+                            "environment": "XDG_DATA_HOME",
+                            "environmentDirectory": "opencode"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "local-history-inspect",
+                "action": "inspectLocalSession",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "dist/native-helper.mjs",
+                  "nativeInput": {
+                    "nativePathEnvironment": [
+                      "CAT_CAFE_OPENCODE_DATA_HOME",
+                      "XDG_DATA_HOME",
+                      "LOCALAPPDATA",
+                      "OPENCODE_DATA_DIR",
+                      "OPENCODE_CONFIG_DIR"
+                    ],
+                    "nativeFileEnvironment": [
+                      {
+                        "name": "OPENCODE_DB",
+                        "relativeTo": {
+                          "win32": {
+                            "directory": "AppData/Local/opencode",
+                            "environment": "LOCALAPPDATA",
+                            "environmentDirectory": "opencode"
+                          },
+                          "darwin": {
+                            "directory": "Library/Application Support/opencode"
+                          },
+                          "default": {
+                            "directory": ".local/share/opencode",
+                            "environment": "XDG_DATA_HOME",
+                            "environmentDirectory": "opencode"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "args": ["history"],
+                "cwd": "workspace",
+                "transport": "stdio"
+              }
+            ],
+            "profileScope": "member",
+            "sessionLifetime": "turn"
           }
         ]
       }
@@ -531,15 +2934,15 @@
     {
       "packageName": "@clowder-ai/agent-a2a",
       "pluginId": "official.agent-a2a",
-      "version": "0.2.0-alpha.3",
-      "filename": "clowder-ai-agent-a2a-0.2.0-alpha.3.tgz",
-      "sha256": "0c4e67f2554810087af570ae271baffcc94cf831173162813cf9189a8212c32f",
-      "sri": "sha512-tdLbzm35VhXblnEldqzlRTwpbuZg5SC9tnYzse9tdC6XC2KZYqD5awDIKTwtUM69iQWq4IicN8mIi42ubgu3MQ==",
-      "contentSri": "sha512-/9ZnliSwZatI9hnQUSQQuwHJaxUaDCj5uwkOYcwbrwOOiP7M8X0ORx7TDTBKGusU5Y/lyTTsh1+ErGcht1vVww==",
-      "size": 4012,
+      "version": "0.2.0-alpha.6",
+      "filename": "clowder-ai-agent-a2a-0.2.0-alpha.6.tgz",
+      "sha256": "d315e4d429fa7b8bde3f594fbb5068ee5c8e82138299a32f91f6aa839c20c32e",
+      "sri": "sha512-M197Pyu3qQvqzrL93xHfEJdeaqEB72O5/tsIylxYUZHtWAIwQ3ZmwkBarqbwqbqP+6PeMwF6iobj1xRz6mafHA==",
+      "contentSri": "sha512-3airfe9aNQWINU8oWASzevXoWfQ7mfn68UkWLojrIqO/GMfoKghXvXkj+aTUaBgzbg3z3xGrcIUNw0ki3TbF9w==",
+      "size": 4003,
       "manifest": {
         "pluginId": "official.agent-a2a",
-        "version": "0.2.0-alpha.3",
+        "version": "0.2.0-alpha.6",
         "contractVersion": "0.4.0-candidate.2",
         "name": "HTTP A2A",
         "description": {

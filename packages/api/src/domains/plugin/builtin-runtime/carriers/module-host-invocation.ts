@@ -39,6 +39,7 @@ import {
   withCurrentOwnerOperation,
 } from '../../carrier/plugin-owner-operation-context.js';
 import { snapshotPluginProtocolData } from '../../carrier/plugin-protocol-data.js';
+import { currentScheduledAction } from '../../carrier/plugin-schedule-context.js';
 import { RetainedRemoteValue } from '../../execution-worker/protocol.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import { projectAgentAdapterProcess } from './project-agent-adapter-process.js';
@@ -88,8 +89,17 @@ function projectNativeContext(caller: PluginCallContext | undefined) {
         threadId: caller.threadId,
         userId: caller.userId,
         invocationId: caller.invocationId,
+        producerKind: caller.explicitPostProducer ? 'agent-key' : 'invocation',
+        ...(caller.signal ? { signal: caller.signal } : {}),
+        ...(caller.acceptedSource ? { acceptedSource: Object.freeze({ ...caller.acceptedSource }) } : {}),
         ...(caller.outputOperation ? { outputOperation: Object.freeze({ id: caller.outputOperation.id }) } : {}),
         ownerAuthProvenance: caller.ownerAuthProvenance ?? 'unknown',
+        ...(caller.browserAuthority ? { browserAuthority: caller.browserAuthority } : {}),
+        ...(caller.browserAuthority === 'confirmed' && caller.browserActionBinding
+          ? { browserActionBinding: Object.freeze({ ...caller.browserActionBinding }) }
+          : {}),
+        ...(caller.invocationLatest === undefined ? {} : { invocationLatest: caller.invocationLatest }),
+        ...(caller.ownerDisplayName ? { ownerDisplayName: caller.ownerDisplayName } : {}),
         ...(caller.originTriggerMessageId === undefined
           ? {}
           : { originTriggerMessageId: caller.originTriggerMessageId }),
@@ -194,10 +204,21 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
               : {}),
           })
         : undefined;
-    const publicContext = signal
-      ? Object.freeze({ ...context, signal, ...(port ? { nativeRuntime: port } : {}) })
-      : context;
-    const ownerHttpContext = projectOwnerHttpContext(targetId);
+    const scheduled = currentScheduledAction(targetId, method);
+    const publicContext = scheduled
+      ? Object.freeze({
+          schedule: Object.freeze({
+            contributionId: scheduled.contributionId,
+            occurrenceId: scheduled.occurrenceId,
+            scheduledAt: scheduled.scheduledAt,
+            timeZone: scheduled.timeZone,
+          }),
+          signal: scheduled.signal,
+        })
+      : signal
+        ? Object.freeze({ ...context, signal, ...(port ? { nativeRuntime: port } : {}) })
+        : context;
+    const ownerHttpContext = scheduled ? undefined : projectOwnerHttpContext(targetId);
     return attemptPluginAction(() =>
       consumeOwnerOperationInvocation(
         targetId,

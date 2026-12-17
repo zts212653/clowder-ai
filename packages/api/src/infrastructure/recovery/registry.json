@@ -118,24 +118,6 @@
       ]
     },
     {
-      "id": "exempt:domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts",
-      "state": "exempt",
-      "reason": "Per-prompt idle watchdog resets one live request deadline, not historical work.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.ts#AcpHttpStreamClient.promptStream.scheduleIdleCheck.idleTimer"
-      ]
-    },
-    {
-      "id": "exempt:domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts",
-      "state": "exempt",
-      "reason": "Current provider pool health heartbeat; no wait/wake recovery.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/acp/AcpProcessPool.ts#AcpProcessPool.startHealthCheck.healthTimer"
-      ]
-    },
-    {
       "id": "exempt:domains/cats/services/tts/tts-cache-cleaner.ts",
       "owner": "packages/api/src/domains/cats/services/tts/tts-cache-cleaner.ts",
       "state": "exempt",
@@ -209,54 +191,6 @@
       "sites": ["packages/api/src/domains/limb/LimbPresenceManager.ts#LimbPresenceManager.start.timer"]
     },
     {
-      "id": "exempt:domains/memory/DailyContextReflectionTaskSpec.ts",
-      "owner": "packages/api/src/domains/memory/DailyContextReflectionTaskSpec.ts",
-      "state": "exempt",
-      "reason": "Scheduled reflection creates memory work; no wait/wake recovery.",
-      "sites": [
-        "packages/api/src/domains/memory/DailyContextReflectionTaskSpec.ts#createDailyContextReflectionTaskSpec.trigger:cron"
-      ]
-    },
-    {
-      "id": "exempt:domains/memory/DeferredPersonMemoryDailyTaskSpec.ts",
-      "owner": "packages/api/src/domains/memory/DeferredPersonMemoryDailyTaskSpec.ts",
-      "state": "exempt",
-      "reason": "Deferred person memory judgment has its own source/approval boundary; scheduled judgment is not wait recovery.",
-      "sites": [
-        "packages/api/src/domains/memory/DeferredPersonMemoryDailyTaskSpec.ts#createDeferredPersonMemoryDailyTaskSpec.trigger:cron"
-      ]
-    },
-    {
-      "id": "exempt:domains/memory/PublishedDocumentIndex.ts",
-      "owner": "packages/api/src/domains/memory/PublishedDocumentIndex.ts",
-      "state": "exempt",
-      "reason": "Reconciles published Git documents into the memory-owned derived search index and checkpoint; it does not select historical wait/wake duties or admit/replay executions.",
-      "sites": ["packages/api/src/domains/memory/PublishedDocumentIndex.ts#PublishedDocumentIndex.start.timer"]
-    },
-    {
-      "id": "exempt:domains/memory/SummaryCompactionTaskSpec.ts",
-      "owner": "packages/api/src/domains/memory/SummaryCompactionTaskSpec.ts",
-      "state": "exempt",
-      "reason": "Memory summary maintenance creates compaction work under memory owner; not a pending wake.",
-      "sites": [
-        "packages/api/src/domains/memory/SummaryCompactionTaskSpec.ts#createSummaryCompactionTaskSpec.trigger:interval"
-      ]
-    },
-    {
-      "id": "exempt:domains/memory/knowledge-discovery.ts",
-      "owner": "packages/api/src/domains/memory/knowledge-discovery.ts",
-      "state": "exempt",
-      "reason": "Enforces one active discovery read's original absolute deadline (15 seconds by default). Early timer wakes re-arm only the remaining delay; deadline expiry cancels the owned read, and abort or completion clears the latest timer in finally. It does not enumerate historical work or admit recovery/wake retries.",
-      "sites": ["packages/api/src/domains/memory/knowledge-discovery.ts#withinDiscoveryLifetime.expire.timer"]
-    },
-    {
-      "id": "exempt:domains/memory/thread-index-startup.ts",
-      "owner": "packages/api/src/domains/memory/thread-index-startup.ts",
-      "state": "exempt",
-      "reason": "Incremental memory index catch-up belongs to memory owner; no execution admission or wake replay.",
-      "sites": ["packages/api/src/domains/memory/thread-index-startup.ts#registerThreadIndexCatchUp.start.scheduled"]
-    },
-    {
       "id": "exempt:domains/plugin/content-editor-runtime/runtime.ts",
       "owner": "packages/api/src/domains/plugin/content-editor-runtime/runtime.ts",
       "state": "exempt",
@@ -284,6 +218,15 @@
       ]
     },
     {
+      "id": "exempt:domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "owner": "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts",
+      "state": "exempt",
+      "reason": "The liveness timer drains warnings for the admitted process and ends with that process. Its scope is the current invocation.",
+      "sites": [
+        "packages/api/src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.ts#launchPlatformAgentAdapterProcess.warnings"
+      ]
+    },
+    {
       "id": "exempt:domains/plugin/declared/declared-schedule-task.ts",
       "owner": "packages/api/src/domains/plugin/declared/declared-schedule-task.ts",
       "state": "exempt",
@@ -299,6 +242,13 @@
       "state": "exempt",
       "reason": "Observes current desktop window surface state; not durable wait recovery.",
       "sites": ["packages/api/src/domains/plugin/desktop-window-runtime/observer.ts#DesktopWindowObserver.start.timer"]
+    },
+    {
+      "id": "exempt:plugin-initial-setup",
+      "owner": "plugin-manager",
+      "state": "exempt",
+      "reason": "Three process-local retries for the current official setup attempt. Host shutdown aborts the timer and read; the installer journal remains the authority for admitted receipts and owner tombstones. No periodic historical scan.",
+      "sites": ["packages/api/src/domains/plugin/manager/initial-plugin-setup.ts#createInitialPluginSetup.start.timer"]
     },
     {
       "id": "exempt:domains/plugin/manager/chrome-setup/personal-chrome-setup-process.ts",
@@ -420,25 +370,11 @@
       ]
     },
     {
-      "id": "exempt:luna-curation-setup.ts",
-      "owner": "packages/api/src/luna-curation-setup.ts",
-      "state": "exempt",
-      "reason": "Knowledge curation creates scheduled work; it is not wait/wake recovery.",
-      "sites": ["packages/api/src/luna-curation-setup.ts#registerLunaCuration.trigger:interval"]
-    },
-    {
       "id": "exempt:main.dailyTimer",
       "owner": "packages/api/src/index.ts",
       "state": "exempt",
       "reason": "F150 tool-usage archival is telemetry maintenance, not wait/wake recovery.",
       "sites": ["packages/api/src/index.ts#initializeApi.dailyTimer"]
-    },
-    {
-      "id": "exempt:main.dirtyFlushTimer",
-      "owner": "packages/api/src/index.ts",
-      "state": "exempt",
-      "reason": "Flushes current memory-index dirty state; no recovery lifecycle.",
-      "sites": ["packages/api/src/index.ts#initializeApi.dirtyFlushTimer"]
     },
     {
       "id": "exempt:routes/audio-controller-lease.ts",
@@ -506,12 +442,17 @@
       ]
     },
     {
-      "id": "memory-event-outbox",
-      "owner": "memory",
+      "id": "message-admission-delivery",
+      "owner": "plugin-kernel",
       "state": "indexed",
-      "reason": "The Host scheduler database owns durable pending event intents. The attempted-at index yields a bounded batch, and memory writers accept replay by the original coordinate.",
-      "sites": ["packages/api/src/domains/memory/memory-event-outbox.ts#MemoryEventOutbox.start.#timer"],
-      "storeAudit": ["packages/api/test/memory/memory-event-outbox.test.js"]
+      "reason": "The atomic Queue admission retains a scoped canonical message coordinate; due-index reads are bounded and acknowledge after activation-scoped delivery.",
+      "sites": [
+        "packages/api/src/domains/plugin/declared/lifecycle/message-admission-delivery.ts#createMessageAdmissionDelivery.timer"
+      ],
+      "storeAudit": [
+        "packages/api/test/domains/plugin/message-admission-delivery.test.js",
+        "packages/api/test/issue1292-queue-redis.test.js"
+      ]
     },
     {
       "id": "managed-command-wake",
@@ -555,15 +496,6 @@
       "state": "exempt",
       "reason": "Shared process-local cadence selects no work or history. Each registerRecoveryLoop owner call is independently inventoried and must have its own owner registration/store audit. The factory owns only serialization, timing and one round observation.",
       "sites": ["packages/api/src/infrastructure/recovery/recovery-loop.ts#startRecoveryLoop.timer"]
-    },
-    {
-      "id": "exempt:domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "state": "exempt",
-      "reason": "Drains liveness warnings for one current --version child; finally joins that child and clears the timer/probe. No historical work discovery or replay.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts#readAgyVersion.timer"
-      ]
     },
     {
       "id": "exempt:infrastructure/telemetry/cpu/event-loop-tripwire-worker.ts",

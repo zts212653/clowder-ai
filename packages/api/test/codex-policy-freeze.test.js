@@ -1,28 +1,26 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { grantAgentAdapterCodexExec } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-native-grant.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { invalidateCliCommand } from '../dist/utils/cli-resolve.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 
 test('Codex CLI consumes the admitted sandbox and approval policy after a later global edit', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'codex-policy-freeze-')));
+  const root = await createAgentLaunchHome();
   const win = process.platform === 'win32';
   const command = join(root, win ? 'codex.cmd' : 'codex');
-  const capture = join(root, 'capture.cjs');
+  const capture = join(root, 'capture.js');
   await writeFile(
     capture,
     "process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ args: process.argv.slice(2), trace: process.env.RUST_LOG })));",
   );
   await writeFile(
     command,
-    win
-      ? `@echo off\r\n"${process.execPath}" "${capture}" %*\r\n`
-      : `#!/bin/sh\nexec "${process.execPath}" "${capture}" "$@"\n`,
+    win ? '@node "%~dp0\\capture.js" %*\r\n' : `#!/bin/sh\nexec "${process.execPath}" "${capture}" "$@"\n`,
     { mode: 0o700 },
   );
 
@@ -68,32 +66,17 @@ test('Codex CLI consumes the admitted sandbox and approval policy after a later 
   const instructions = 'FROZEN-L0';
   const prompt = 'isolated task';
   const sessionId = 'policy-fixture-session';
-  const request = {
-    catId: 'codex',
-    activationSignal: t.signal,
-    hostSession: {
-      sessionId,
-      cwd: root,
-      instructions,
-      prompt,
-      hostOptions: {
-        executionPreferences: { ...binding.executionPreferences, clientId: 'openai', carrier: 'cli' },
-        codexLaunchPolicy: binding.codexLaunchPolicy,
-      },
-    },
+  const exec = await declaredCodexExecFixture(t);
+  const session = { sessionId, prompt };
+  const context = {
+    cwd: root,
+    roleId: 'codex',
+    instructions,
+    nativeAccountHome: { path: root },
+    nativeSettings: { nativePolicy: binding.codexLaunchPolicy },
   };
-  const opened = grantAgentAdapterCodexExec({ ...request, action: 'openSession' });
-  await opened.prepare({ hostSessionId: sessionId, instructions }, t.signal);
-  const started = grantAgentAdapterCodexExec({ ...request, action: 'startTurn' });
-  const stream = await started.run(
-    {
-      hostSessionId: sessionId,
-      stdin: prompt,
-      args: ['exec', '--json', '-c', 'developer_instructions="FROZEN-L0"', '--', '-'],
-    },
-    t.signal,
-  );
-  const frames = await Array.fromAsync(stream);
+  await exec.open(session, context);
+  const frames = await exec.turn(session, context);
   assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
   assert.equal(frames[0].kind, 'record');
   const { args, trace } = frames[0].value;

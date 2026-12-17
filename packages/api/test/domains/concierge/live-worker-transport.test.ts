@@ -69,7 +69,10 @@ test('keeps the Worker control callback scoped until the Host has stopped the sa
     runtime: { provider: 'openai', carrier: 'app_server', protocol: 'json_rpc' },
     tools: { finalSurface: 'declared_only', declaredServerNames: ['test-live-tools'] },
   });
-  await assert.rejects(port.observe({ method: 'thread/realtime/closed' }), /binding unavailable/);
+  await assert.rejects(
+    port.observe({ method: 'thread/realtime/closed', params: { threadId: scope.nativeSessionId } }),
+    /binding unavailable/,
+  );
   await assert.rejects(port.authorizeStart({ ...scope, nativeSessionId: 'foreign' }), /binding unavailable/);
   await assert.rejects(
     port.attachAndHold(
@@ -121,5 +124,14 @@ test('keeps the Worker control callback scoped until the Host has stopped the sa
   assert.equal(call.status().state, 'closed');
   assert.deepEqual((await terminal).value, { type: 'done', outcome: 'completed' });
   assert.equal((await iterator.next()).done, true);
+  await port.observe({ method: 'thread/realtime/closed', params: { threadId: scope.nativeSessionId } });
+  await assert.rejects(
+    port.observe({ method: 'thread/realtime/closed', params: { threadId: 'foreign' } }),
+    /binding unavailable/,
+  );
+  await assert.rejects(
+    port.observe({ method: 'thread/realtime/error', params: { threadId: scope.nativeSessionId } }),
+    /binding unavailable/,
+  );
   await assert.rejects(port.observe({ method: 'thread/realtime/closed' }), /binding unavailable/);
 });

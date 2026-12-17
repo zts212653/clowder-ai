@@ -1,22 +1,25 @@
-import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { catRegistry, getCliEffortOptionsForProvider, inferGoogleModelEffort, isDshLauncher } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveMemberEnvironment } from '../config/member-environment.js';
+import { BUNDLED_AGENT_BINDINGS } from '../domains/plugin/bundled-plugin-definitions.js';
 import {
   dshDesktopAdapterRef,
+  officialFirstPartyPluginMetadata,
   resolveRuntimeMemberSessionRef,
 } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
-import { resolveKimiRuntimePaths } from '../utils/kimi-cli-runtime.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { dshLauncherProfileState, dshProfileState } from './native-dsh-profile.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
-import type { CatalogSource, CatalogTarget } from './runtime-catalog-probe.js';
+import {
+  type CatalogSource,
+  type CatalogTarget,
+  catalogSource,
+  uncachedCatalogGenerationPrefix,
+} from './runtime-catalog-probe.js';
 import type { RuntimeModelCatalog } from './runtime-model-catalog.js';
 
 const inputSchema = z
@@ -30,9 +33,17 @@ const inputSchema = z
   })
   .strict();
 const ttl = 5 * 60_000;
+// Published runtime IDs stay recognizable after retirement; only the active adapter grants a read.
+const configuredCatalogAliases = BUNDLED_AGENT_BINDINGS.flatMap(({ pluginId, contributions }) =>
+  contributions.flatMap(({ id, clientId, catalogConfigInputs }) =>
+    catalogConfigInputs?.some(({ projection }) => projection)
+      ? [{ id: clientId, clientId, ref: { pluginId, contributionId: id }, models: [] as string[] }]
+      : [],
+  ),
+);
 export interface RuntimeCatalogRouteOptions {
   /** Active package generation; undefined means the package is not available. */
-  modelCatalogGeneration?: (source: CatalogSource) => Promise<string | undefined>;
+  modelCatalogGeneration?: (source: CatalogSource, cwd: string) => Promise<string | undefined>;
   /** Active-package discovery; Host still executes the trusted command. */
   discoverModelCatalog?: (target: CatalogTarget) => Promise<RuntimeModelCatalog | undefined>;
   /** Test seam; production keeps the existing native discovery. */
@@ -41,7 +52,7 @@ export interface RuntimeCatalogRouteOptions {
 export function createCatalogCache(probe: (target: CatalogTarget) => Promise<RuntimeModelCatalog>, now = Date.now) {
   const values = new Map<string, { at: number; value: RuntimeModelCatalog }>();
   const inflight = new Map<string, Promise<RuntimeModelCatalog>>();
-  return async (key: string, target: CatalogTarget, refresh = false): Promise<RuntimeModelCatalog> => {
+  return async (key: string, target: CatalogTarget, refresh = false, reusable = true): Promise<RuntimeModelCatalog> => {
     const previous = values.get(key);
     if (!refresh && previous && now() - previous.at < ttl) return previous.value;
     const running = inflight.get(key);
@@ -49,7 +60,7 @@ export function createCatalogCache(probe: (target: CatalogTarget) => Promise<Run
     if (inflight.size >= 3) return { status: 'unavailable', models: [], message: 'busy' };
     const promise = probe(target)
       .then((value) => {
-        if (value.status === 'live') {
+        if (reusable && value.status === 'live') {
           if (values.size >= 64) values.delete(values.keys().next().value!);
           values.set(key, { at: now(), value });
         } else values.delete(key);
@@ -81,13 +92,6 @@ export function createCatalogCache(probe: (target: CatalogTarget) => Promise<Run
     inflight.set(key, promise);
     return promise;
   };
-}
-function modified(path: string) {
-  try {
-    return statSync(path).mtimeMs;
-  } catch {
-    return 0;
-  }
 }
 export function registerRuntimeCatalogRoute(app: FastifyInstance, options: RuntimeCatalogRouteOptions = {}) {
   const { discoverModelCatalog, modelCatalogGeneration } = options;
@@ -149,19 +153,23 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
         ? resolveRuntimeMemberSessionRef(member, undefined, savedAcp ? savedAcp.agentProvider : undefined)
         : undefined;
     const { runtimes } = await (options.discoverRuntimes ?? discoverNativeRuntimes)(root);
-    const boundRuntime =
-      savedAdapter && 'pluginId' in savedAdapter
-        ? runtimes.find(
-            (item) =>
-              'catalogAdapter' in item &&
-              item.clientId === member?.clientId &&
-              item.catalogAdapter.pluginId === savedAdapter.pluginId &&
-              item.catalogAdapter.contributionId === savedAdapter.contributionId,
-          )
+    const savedCatalog =
+      savedAdapter && 'pluginId' in savedAdapter && officialFirstPartyPluginMetadata(savedAdapter)
+        ? savedAdapter
         : undefined;
-    const runtime = boundRuntime ?? runtimes.find((item) => item.id === runtimeId);
+    const nativeRuntime = runtimes.find((item) => item.id === runtimeId);
+    const configuredRuntime = savedCatalog
+      ? configuredCatalogAliases.find(
+          ({ ref }) => ref.pluginId === savedCatalog.pluginId && ref.contributionId === savedCatalog.contributionId,
+        )
+      : nativeRuntime
+        ? undefined
+        : configuredCatalogAliases.find(({ id }) => id === runtimeId);
+    const runtime = configuredRuntime ?? nativeRuntime;
     if (!runtime) return reply.code(404).send({ error: '运行工具不存在，请重新探测' });
-    const catalogAdapter = 'catalogAdapter' in runtime ? runtime.catalogAdapter : undefined;
+    const catalogAdapter = configuredRuntime && savedCatalog;
+    const kind = runtime.id === 'codex' || runtime.id === 'claude' ? runtime.id : 'acp';
+    const catalogClient = kind !== 'acp' || configuredRuntime ? runtime.clientId : undefined;
     const fallback: RuntimeModelCatalog = {
       status: 'configured',
       models:
@@ -171,7 +179,7 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
     };
     const accountRef =
       data.accountRef ??
-      (boundRuntime && member?.configurationSource !== 'native_tool' ? member?.accountRef : undefined);
+      (catalogAdapter && member?.configurationSource !== 'native_tool' ? member?.accountRef : undefined);
     if (accountRef) {
       const account = resolveByAccountRef(root, accountRef);
       if (!account) return { status: 'unavailable', models: [], message: 'account_unavailable' };
@@ -243,12 +251,14 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
     // Arbitrary draft commands are never executable via this read-side API.
     if (
       !catalogAdapter &&
+      !catalogClient &&
       member?.cli?.command &&
       !['codex', 'claude'].includes(member.cli.command) &&
       !runtime.id.startsWith('acp:')
     )
       return { ...fallback, message: 'custom_startup' };
-    if (!runtime.installed) return { ...fallback, status: 'unavailable', message: 'not_installed' };
+    if ('installed' in runtime && !runtime.installed)
+      return { ...fallback, status: 'unavailable', message: 'not_installed' };
     const acp = savedAcp || ('acp' in runtime ? runtime.acp : undefined);
     if (acp?.transport === 'httpstream') return { ...fallback, message: 'unsupported_transport' };
     const env = member ? resolveMemberEnvironment(member.env) : undefined;
@@ -271,34 +281,17 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
         status: dshState === 'acp_profile_invalid' ? 'unavailable' : 'configured',
         message: dshState,
       };
-    if (!runtime.command) return { ...fallback, status: 'unavailable', message: 'not_installed' };
+    const command = 'command' in runtime ? runtime.command : undefined;
+    if (!command && !configuredRuntime) return { ...fallback, status: 'unavailable', message: 'not_installed' };
     const target: CatalogTarget = {
-      kind: runtime.id === 'codex' || runtime.id === 'claude' ? runtime.id : 'acp',
-      ...(catalogAdapter ? { adapterRef: catalogAdapter } : {}),
-      command: runtime.command,
+      kind,
+      ...(catalogAdapter ? { adapterRef: catalogAdapter } : catalogClient ? { catalogClient } : {}),
+      command,
       args: acp?.startupArgs ?? [],
       cwd: root,
       ...(env ? { env } : {}),
       ...(data.model ? { model: data.model } : {}),
     };
-    const home = homedir(),
-      codex = process.env.CODEX_HOME || join(home, '.codex'),
-      claude = process.env.CLAUDE_CONFIG_DIR || join(home, '.claude');
-    const kimi =
-      catalogAdapter?.pluginId === 'official.agent-kimi' ? resolveKimiRuntimePaths({}).configPath : undefined;
-    const key = JSON.stringify([
-      target,
-      codex,
-      claude,
-      process.env.DSH_HOME,
-      modified(join(codex, 'config.toml')),
-      modified(join(codex, 'auth.json')),
-      modified(join(claude, 'settings.json')),
-      modified(join(root, '.claude/settings.json')),
-      modified(join(root, '.claude/settings.local.json')),
-      kimi,
-      kimi && modified(kimi),
-    ]);
     const configured = {
       ...fallback,
       ...('configuredModel' in runtime
@@ -310,11 +303,16 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
           }
         : {}),
     };
-    const catalogSource = target.adapterRef ?? target.kind;
-    const generation = await modelCatalogGeneration?.(catalogSource);
-    if (!generation || !cached) return { ...configured, message: 'plugin_unavailable' };
-    const result = await cached(`${key}:${generation}`, { ...target, generation }, data.refresh);
-    if ((await modelCatalogGeneration?.(catalogSource)) !== generation)
+    const source = catalogSource(target);
+    const generation = source && (await modelCatalogGeneration?.(source, target.cwd));
+    if (!source || !generation || !cached) return { ...configured, message: 'plugin_unavailable' };
+    const result = await cached(
+      JSON.stringify([target, generation, dshState && process.env.DSH_HOME]),
+      { ...target, generation },
+      data.refresh,
+      !generation.startsWith(uncachedCatalogGenerationPrefix),
+    );
+    if ((await modelCatalogGeneration?.(source, target.cwd)) !== generation)
       return { ...configured, message: 'plugin_unavailable' };
     return {
       ...configured,

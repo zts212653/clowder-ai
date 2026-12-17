@@ -1,8 +1,8 @@
 /** Internal / unstable session contract (#1647). */
-import type { ProviderOutputMessage, RichMediaGalleryBlock } from '@cat-cafe/shared';
+import type { CliDiagnostics, ProviderOutputMessage, RichMediaGalleryBlock } from '@cat-cafe/shared';
 import type { AgentAdapterExtendedEvent } from '@clowder-ai/agent-contract';
 import type * as Service from '../../types.js';
-import type { CodexServedModelFacts } from '../providers/codex-served-model.js';
+import type { ServedModelFacts } from './served-model.js';
 export type Support = 'supported' | 'unsupported';
 export interface McpServerDescriptor {
   name: string;
@@ -77,7 +77,12 @@ export type OpenSessionResult =
       binding: NativeBinding;
       resumeFallback?: { previousSessionId: string; reason: 'stale' | 'unverifiable' | 'unavailable' };
     }
-  | { ok: false; code: 'resume_unavailable' | 'resume_requires_history' | 'failed'; reason: string };
+  | {
+      ok: false;
+      code: 'resume_unavailable' | 'resume_requires_history' | 'session_busy' | 'failed';
+      reason: string;
+      identityStatus?: Service.AgentMessage['resumeIdentityStatus'];
+    };
 
 export type NativeBinding = { state: 'bound'; nativeSessionId: string } | { state: 'pending_first_input' };
 
@@ -114,6 +119,7 @@ export class SessionFailure extends Error {
   constructor(
     readonly code: string,
     reason?: string,
+    readonly resumeIdentityStatus?: Service.AgentMessage['resumeIdentityStatus'],
   ) {
     super(reason ?? code);
   }
@@ -168,7 +174,11 @@ export type SessionEvent = { scope: 'session'; sessionId: HostSessionId; seq: nu
       ephemeralSession?: boolean;
     }
   | { type: 'continuity'; evidence: Service.ProviderContinuityEvidence }
-  | { type: 'compaction_observed'; observation: Service.ProviderCompactionObservation }
+  | {
+      type: 'compaction_observed';
+      observation: Service.ProviderCompactionObservation;
+      adapterAttested?: true;
+    }
   | { type: 'context'; usage?: Service.TokenUsage; windowTokens?: number; model?: string }
 );
 
@@ -182,6 +192,8 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
       message?: Omit<ProviderOutputMessage, 'provider' | 'runtimeSessionId' | 'turnId' | 'channel'> & {
         channel?: 'final' | 'commentary' | 'unknown';
       };
+      hostOutput?: Service.AgentMessage['hostOutput'];
+      nativeSignatureSuffix?: string;
     }
   | {
       type: 'tool_call';
@@ -194,6 +206,7 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
   | {
       type: 'tool_result';
       callId?: string;
+      errorCode?: Service.AgentMessage['toolResultErrorCode'];
       name?: string;
       status: 'ok' | 'error' | 'unknown';
       output?: unknown;
@@ -213,8 +226,14 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
     }
   | { type: 'input_read'; deliveryId: string }
   | { type: 'input_completion'; deliveryId: string; completed: boolean }
-  | Exclude<AgentAdapterExtendedEvent, { type: 'compaction_observed' }>
-  | { type: 'error'; code: string; message: string; disposition: 'transient' | 'terminal' }
+  | Exclude<AgentAdapterExtendedEvent, { type: 'compaction_observed' | 'agent_loop' }>
+  | {
+      type: 'error';
+      code: string;
+      message: string;
+      disposition: 'transient' | 'terminal';
+      cliDiagnostics?: CliDiagnostics;
+    }
   | {
       type: 'done';
       outcome: 'completed' | 'cancelled' | 'failed';
@@ -227,5 +246,5 @@ export type AgentSessionEvent = (SessionEvent | TurnEvent) & {
   /** Usage belongs to this emitted message, never to the cached session context. */
   messageUsage?: Service.TokenUsage;
   /** Terminal facts issued by the trusted native Host, never accepted from Worker wire. */
-  nativeServedModel?: CodexServedModelFacts;
+  nativeServedModel?: ServedModelFacts;
 };

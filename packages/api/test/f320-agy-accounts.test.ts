@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import Fastify from 'fastify';
 import { resolveForClient } from '../src/config/account-resolver.js';
 import { readAccountStoreSnapshot } from '../src/config/account-store-snapshot.js';
-import { createAgyNativeRunProfile } from '../src/domains/cats/services/agents/providers/agy-native/agy-native-run-profile.js';
+import { areWin32DirectoriesAclPrivate } from '../src/config/win32-fs-security.js';
 import { accountsRoutes } from '../src/routes/accounts.js';
 
 let root: string;
@@ -24,6 +24,15 @@ afterEach(() => {
 });
 
 test('AGY accounts own independent official login directories; saving never binds a member or copies tokens', async () => {
+  const runtime = join(root, 'runtime');
+  const scripts = join(runtime, 'packages', 'api', 'dist', 'scripts');
+  const bin = join(root, 'bin');
+  mkdirSync(scripts, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(scripts, 'agy-account-login.js'), '');
+  writeFileSync(join(bin, process.platform === 'win32' ? 'agy.cmd' : 'agy'), '', { mode: 0o700 });
+  process.env.CAT_CAFE_RUNTIME_ROOT = runtime;
+  process.env.PATH = bin + delimiter + process.env.PATH;
   const app = Fastify();
   await app.register(accountsRoutes);
   try {
@@ -43,8 +52,10 @@ test('AGY accounts own independent official login directories; saving never bind
     assert.equal(av.agy?.storage, 'cli_file');
     assert.notEqual(av.agy.credentialHome, bv.agy.credentialHome);
     assert.equal(av.agyLoginStatus, 'not_logged_in');
-    assert.ok(av.agyLoginCommand.includes('agy:account:login'));
-    assert.equal(lstatSync(av.agy.credentialHome).mode & 0o077, 0);
+    assert.ok(av.agyLoginCommand?.includes('agy-account-login.js'));
+    if (process.platform === 'win32')
+      assert.ok(areWin32DirectoriesAclPrivate([av.agy.credentialHome, bv.agy.credentialHome]));
+    else assert.equal(lstatSync(av.agy.credentialHome).mode & 0o077, 0);
     assert.deepEqual(readAccountStoreSnapshot(root).resolve(av.id).account?.agy, av.agy);
     assert.deepEqual(resolveForClient(root, 'google', av.id)?.agy, av.agy);
     assert.equal(resolveForClient(root, 'google', av.id)?.envVars, undefined);
@@ -106,40 +117,6 @@ test('AGY account creation rejects alternate credentials and caller-owned login 
     }
   } finally {
     await app.close();
-  }
-});
-
-test('changing account changes only the credential link; session files and in-flight views remain stable', () => {
-  const profile = join(root, 'profile');
-  const shared = join(profile, '.gemini/antigravity-cli');
-  mkdirSync(shared, { recursive: true });
-  writeFileSync(join(shared, 'conversation_summaries.db'), 'fixture-db');
-  const credentials = ['a', 'b'].map((id) => {
-    const home = join(root, id);
-    const dir = join(home, '.gemini/antigravity-cli');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(dir, 'antigravity-oauth-token'), id, { mode: 0o600 });
-    return home;
-  });
-  const a = createAgyNativeRunProfile(profile, credentials[0]);
-  const b = createAgyNativeRunProfile(profile, credentials[1]);
-  try {
-    const dataA = resolve(a.geminiDir, a.appDataDir);
-    const dataB = resolve(b.geminiDir, b.appDataDir);
-    assert.notEqual(dataA, dataB, 'a running invocation must retain its selected credential directory');
-    for (const data of [dataA, dataB])
-      assert.equal(realpathSync(join(data, 'conversation_summaries.db')), join(shared, 'conversation_summaries.db'));
-    assert.equal(readFileSync(join(dataA, 'antigravity-oauth-token'), 'utf8'), 'a');
-    assert.equal(readFileSync(join(dataB, 'antigravity-oauth-token'), 'utf8'), 'b');
-    writeFileSync(join(dataA, 'antigravity-oauth-token'), 'a-refreshed');
-    assert.equal(
-      readFileSync(join(credentials[0], '.gemini/antigravity-cli/antigravity-oauth-token'), 'utf8'),
-      'a-refreshed',
-    );
-    assert.equal(readFileSync(join(dataB, 'antigravity-oauth-token'), 'utf8'), 'b');
-  } finally {
-    a.dispose();
-    b.dispose();
   }
 });
 

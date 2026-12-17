@@ -1,7 +1,6 @@
-import { parseAgentAdapterDeclaration } from '@clowder-ai/agent-contract';
+import { agentAdapterDeclaration, parseAgentAdapterV1Declaration } from '@clowder-ai/agent-contract';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { parseAgentProviderDeclaration } from '../cats/services/agents/session-contract/plugin-agent-provider.js';
-import { agentAdapterDeclaration } from './declared/agent-adapter/agent-adapter-contract.js';
 
 /** Capability admission is independent of catalog, bundled or owner upload provenance. */
 export function packageCapabilityRejection(
@@ -23,7 +22,7 @@ export function packageCapabilityRejection(
   if (agentAdapterV1 !== undefined) {
     if (manifest.runtime?.transport !== 'builtin' || !manifest.runtime.entrypoint)
       return 'Agent adapter requires an executable plugin module';
-    const parsed = parseAgentAdapterDeclaration(agentAdapterV1);
+    const parsed = parseAgentAdapterV1Declaration(agentAdapterV1);
     if (!parsed.success) {
       return parsed.error.issues.some(({ path }) => path[0] === 'protocolVersion')
         ? 'Unsupported Agent adapter protocol version'

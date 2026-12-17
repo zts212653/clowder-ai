@@ -10,9 +10,11 @@ import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
 import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
 import { captureInvocationL0Input } from '../dist/domains/cats/services/agents/providers/l0-input-capture.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
-import { lunaReadOnlyToolPolicy, runLunaNative } from '../dist/domains/memory/curation/LunaNativeRun.js';
-import { invokeLunaPlugin } from '../dist/domains/memory/curation/LunaPluginExecution.js';
-import { resolveCurationBinding } from '../dist/domains/memory/curation-provider.js';
+import { createScheduledReadOnlyMemberProvider } from '../dist/domains/plugin/member-sessions/detached/detached-provider-execution.js';
+import {
+  codexBackgroundToolPolicy,
+  invokeCodexBackground,
+} from '../dist/domains/plugin/member-sessions/detached/scheduled-codex-background-provider.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 function isolate(t) {
@@ -63,54 +65,60 @@ test('the actual curation owner reaches the plugin port with frozen L0', async (
   });
   const executions = new InMemoryTurnExecutionStore();
   let invocationId;
-  const provider = {
-    ...resolveCurationBinding(root, id, true),
-    service: {
-      invoke(prompt, options) {
-        return invokeLunaPlugin(
-          {
-            purpose: 'summarize',
-            ownerUserId: 'native-task-owner',
-            sourceThreadId: 'synthetic-source',
-            executions,
-            async createJob({ execution }) {
-              return {
-                execution,
-                async close() {
-                  return true;
-                },
-                clearEvidence() {},
-              };
-            },
+  const provider = createScheduledReadOnlyMemberProvider({
+    projectRoot: root,
+    resolveBinding(catId) {
+      assert.equal(catId, id);
+      return {
+        identity: 'fixture-binding',
+        modelId: 'fixture-model',
+        catConfig: catRegistry.tryGet(id).config,
+        options: { toolExecutionPolicy: codexBackgroundToolPolicy },
+        assertCurrent() {},
+        service: {
+          async *invoke(backgroundPrompt, scoped) {
+            invocationId = scoped.invocationId;
+            assert.equal(backgroundPrompt, 'isolated summary fixture');
+            assert.equal(scoped.auditContext.userId, 'native-task-owner');
+            assert.equal(scoped.frozenL0Input.catId, id);
+            assert.ok(scoped.systemPrompt.includes(renderFrozenL0Input(scoped.frozenL0Input)));
+            assert.ok(scoped.systemPrompt.endsWith('summarize'));
+            assert.equal(scoped.toolExecutionPolicy, codexBackgroundToolPolicy);
+            yield { type: 'text', content: 'isolated summary', catId: id, timestamp: Date.now() };
+            yield { type: 'done', catId: id, timestamp: Date.now() };
           },
-          id,
-          {
-            async *invoke(backgroundPrompt, scoped) {
-              invocationId = scoped.invocationId;
-              assert.equal(backgroundPrompt, 'isolated summary fixture');
-              assert.equal(scoped.auditContext.userId, 'native-task-owner');
-              assert.equal(scoped.frozenL0Input.catId, id);
-              assert.ok(scoped.systemPrompt.includes(renderFrozenL0Input(scoped.frozenL0Input)));
-              assert.ok(scoped.systemPrompt.endsWith('summarize'));
-              assert.equal(scoped.toolExecutionPolicy, lunaReadOnlyToolPolicy);
-              yield { type: 'text', content: 'isolated summary', catId: id, timestamp: Date.now() };
-              yield { type: 'done', catId: id, timestamp: Date.now() };
-            },
-          },
-          prompt,
-          options,
-          async () => {},
-        );
-      },
+        },
+      };
     },
-  };
-  const result = await runLunaNative({
-    userId: 'native-task-owner',
-    provider,
-    prompt: 'isolated summary fixture',
-    instructions: 'summarize',
-    workingDirectory: root,
+    invoke({ ownerUserId, sourceThreadId }, catId, service, prompt, options, assertCurrent) {
+      return invokeCodexBackground(
+        {
+          purpose: 'summarize',
+          ownerUserId,
+          sourceThreadId,
+          auditThreadId: 'audit-thread',
+          executions,
+          async createJob({ execution }) {
+            return {
+              execution,
+              async close() {
+                return true;
+              },
+              clearEvidence() {},
+            };
+          },
+        },
+        catId,
+        service,
+        prompt,
+        options,
+        assertCurrent,
+      );
+    },
   });
+  const result = await provider
+    .resolve('native-task-owner', { threadId: 'synthetic-source', catId: id }, async () => {})
+    .run({ prompt: 'isolated summary fixture', instructions: 'summarize' }, t.signal);
   assert.equal(result.success, true);
   assert.equal(result.text, 'isolated summary');
   assert.equal(executions.get(invocationId)?.status, 'succeeded');
@@ -152,6 +160,18 @@ test('freezing an external task retains the existing Host workflow overlay sourc
     frozen.includes('HOST_PRIVATE_WORKFLOW_CANARY'),
     'Frozen invocation lost the existing Host workflow overlay',
   );
+});
+
+test('owner invocation captures governance without resolving the legacy local owner context', async (t) => {
+  const root = isolate(t);
+  const catId = 'codex';
+  const catConfig = catRegistry.getOrThrow(catId).config;
+  const frozenInput = captureInvocationL0Input({ catId, catConfig, userId: 'isolated-owner' });
+  const body = await compileL0ViaSubprocess({ catId, cwd: root, frozenInput, requireFrozenInput: true });
+
+  assert.equal(frozenInput.variables.USER_CAPSULE, '');
+  assert.match(body, /@codex/);
+  assert.doesNotMatch(body, /主人画像/);
 });
 
 test('public native capture renders without consulting owner catalog, profile or workflow data', async (t) => {

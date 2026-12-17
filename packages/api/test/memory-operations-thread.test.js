@@ -3,10 +3,10 @@ import { describe, it } from 'node:test';
 
 describe('F276 Memory Operations system thread', () => {
   it('creates one reusable memory_ops thread and indexes it for the owner', async () => {
-    const { ensureMemoryOperationsThread, memoryOperationsThreadId } = await import(
-      '../dist/domains/memory/MemoryOperationsThread.js'
+    const { ensureOwnerSystemThread, ownerSystemThreadId } = await import(
+      '../dist/domains/plugin/host-surface/conversation/owner-system-thread.js'
     );
-    const expectedThreadId = memoryOperationsThreadId('owner-1');
+    const expectedThreadId = ownerSystemThreadId('owner-1', 'memory_ops');
     const calls = [];
     const threadStore = {
       async get() {
@@ -23,12 +23,12 @@ describe('F276 Memory Operations system thread', () => {
       },
     };
 
-    assert.equal(await ensureMemoryOperationsThread(threadStore, 'owner-1'), expectedThreadId);
+    assert.equal(await ensureOwnerSystemThread(threadStore, 'owner-1', 'memory_ops', '记忆整理'), expectedThreadId);
     assert.deepEqual(calls, [
       ['ensure', expectedThreadId, '记忆整理'],
       ['kind', expectedThreadId, 'memory_ops'],
       ['index', expectedThreadId, 'owner-1'],
     ]);
-    assert.notEqual(memoryOperationsThreadId('owner-2'), expectedThreadId);
+    assert.notEqual(ownerSystemThreadId('owner-2', 'memory_ops'), expectedThreadId);
   });
 });

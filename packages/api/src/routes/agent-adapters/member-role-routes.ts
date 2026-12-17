@@ -1,9 +1,10 @@
 import { basename, dirname, resolve } from 'node:path';
 import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
-import type {
-  AgentAccessRoleCard,
-  AgentAccessRoleMutation,
-  AgentAccessRoleMutationResult,
+import {
+  type AgentAccessRoleCard,
+  type AgentAccessRoleMutation,
+  type AgentAccessRoleMutationResult,
+  type AgentAdapterEntry,
 } from '@clowder-ai/agent-contract';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { MemberConfigurationConflict } from '../../config/member-config-revision.js';
@@ -19,7 +20,6 @@ import {
 import { writeRole } from '../../domains/cats/roles/write-role.js';
 import { sessionImplementationKey } from '../../domains/cats/services/agents/session-contract/implementation-registry.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../domains/plugin/bundled-plugin-definitions.js';
-import type { AgentAdapterEntry } from '../../domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import {
   officialFirstPartyPluginMetadata,
   resolveCanonicalFirstPartyPluginRef,

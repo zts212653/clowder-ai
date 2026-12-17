@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { createMembersHarness } from './member-plugin-ui-harness';
 
 describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
+  it('shows a retired client and its saved carrier only while editing that member', async () => {
+    const { VM, S } = await createMembersHarness({
+      clients: [
+        { id: 'fixture', label: 'New CLI', carriers: [['cli', 'CLI']], accounts: [] },
+        { id: 'kimi', label: 'Saved client', historicalOnly: true, carriers: [], accounts: [] },
+      ],
+      runtimes: [],
+      implicitBindings: [],
+    });
+    expect(VM.member()).toMatchObject({
+      form: { clients: [{ value: 'fixture' }, { value: 'kimi' }], via: [{ value: 'cli' }] },
+    });
+    S.route = 'memberNew';
+    S.param = '';
+    expect(VM.memberNew()).toMatchObject({
+      form: { clients: [{ value: 'fixture' }] },
+    });
+  });
+
   it('hides pluginClientNone, hasPluginRuntimes, and fromPlugin when 1 first-party plugin matches on Windows', async () => {
     const { VM, S } = await createMembersHarness();
     const vm = VM.member() as { form: Record<string, unknown> };

@@ -4,12 +4,12 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { createWin32PrivateDirectory } from '../dist/config/win32-fs-security.js';
 import {
   applyActiveSessionCapacityPin,
   resolveInvocationCapacitySnapshot,
 } from '../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { createCodexSessionContextSnapshotResolver } from '../dist/domains/cats/services/agents/providers/codex-session-context-snapshot.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
@@ -50,7 +50,9 @@ async function runWindowFixture(t, ambientCarrier) {
   assert.equal(registry.has(ref), true);
   const home = join(projectRoot, 'codex-home');
   const sessions = join(home, 'sessions');
-  await mkdir(sessions, { recursive: true });
+  if (process.platform === 'win32') createWin32PrivateDirectory(home);
+  else await mkdir(home, { mode: 0o700 });
+  await mkdir(sessions, { mode: 0o700 });
   const cmd = join(projectRoot, process.platform === 'win32' ? 'codex.cmd' : 'codex');
   const fixture = process.platform === 'win32' ? join(projectRoot, 'fixture-codex.js') : cmd;
   const planPath = join(projectRoot, 'rollout-plan.json');
@@ -144,7 +146,6 @@ async function runWindowFixture(t, ambientCarrier) {
       userId: 'fixture',
       sessionChainStore: store,
     });
-  const readSnapshot = createCodexSessionContextSnapshotResolver({ sessionsRoot: sessions });
   const rolloutPath = join(sessions, 'rollout-fixture-' + nativeId + '.jsonl');
   const cases = [
     { name: 'new verified session', report: 245480, withQuota: true, expected: 245480 },
@@ -205,19 +206,17 @@ async function runWindowFixture(t, ambientCarrier) {
     results.push({ name, ...result });
   }
   t.diagnostic(JSON.stringify(results));
-  assert.equal(
-    (await readSnapshot(nativeId))?.contextWindowTokens,
-    245480,
-    'the generic quota-preferred reader would carry stale evidence',
-  );
-  assert.equal(
-    (await readSnapshot(foreignId))?.contextWindowTokens,
-    10000,
-    'the wrong-session file carries real competing evidence',
+  assert.match(await readFile(rolloutPath, 'utf8'), /"model_context_window":245480/);
+  assert.match(
+    await readFile(join(sessions, `rollout-fixture-${foreignId}.jsonl`), 'utf8'),
+    /"model_context_window":10000/,
   );
 }
 
 for (const ambientCarrier of ['app_server', 'exec_json']) {
-  test(`official Codex CLI uses only current session usage across 12 resumes with ambient ${ambientCarrier}`, (t) =>
-    runWindowFixture(t, ambientCarrier));
+  test(
+    `official Codex CLI uses only current session usage across 12 resumes with ambient ${ambientCarrier}`,
+    { timeout: process.platform === 'win32' ? 180_000 : 60_000 },
+    (t) => runWindowFixture(t, ambientCarrier),
+  );
 }

@@ -24,6 +24,62 @@ function bindPluginSpaces() {
     return normalizePluginRows(placementData()?.plugins) ?? [];
   };
   const mutationErrors = {};
+  const initialSetupPath = '/api/plugin-manager/initial-setup';
+  let initialSetup, watchingInitialSetup, initialSetupTimer, initialSetupRead, initialSetupRetry;
+
+  async function refreshInitialSetup() {
+    if (initialSetupRead) return initialSetupRead;
+    clearTimeout(initialSetupTimer);
+    initialSetupRead = api
+      .get(initialSetupPath)
+      .then(function (next) {
+        const refreshList = initialSetup && next.completed > initialSetup.completed;
+        initialSetup = next;
+        if (refreshList) settleHold(read());
+        render(true);
+      })
+      .catch(function () {
+        // A disconnected or older Host has no setup status to display.
+      })
+      .finally(function () {
+        initialSetupRead = undefined;
+        if (watchingInitialSetup && initialSetup && initialSetup.status !== 'complete') {
+          initialSetupTimer = setTimeout(refreshInitialSetup, 2_000);
+        }
+      });
+    return initialSetupRead;
+  }
+
+  onRender(function () {
+    if (S.route !== 'ext' && S.route !== 'extItem') {
+      watchingInitialSetup = false;
+      clearTimeout(initialSetupTimer);
+      return;
+    }
+    if (watchingInitialSetup) return;
+    watchingInitialSetup = true;
+    settleHold(refreshInitialSetup());
+  });
+
+  A.initialPluginSetupRetry = function () {
+    if (initialSetupRetry) return initialSetupRetry;
+    clearTimeout(initialSetupTimer);
+    initialSetupRetry = api
+      .post(initialSetupPath + '/retry', {}, {})
+      .then(function (next) {
+        initialSetup = next;
+        render(true);
+        settleHold(read());
+      })
+      .catch(function () {
+        // Keep the warning and retry button available if the request failed.
+      })
+      .finally(function () {
+        initialSetupRetry = undefined;
+        return refreshInitialSetup();
+      });
+    return initialSetupRetry;
+  };
   // Install / update / uninstall in flight, per plugin: the button itself shows it until the request settles.
   const ops = {};
   function pluginOp(id, op, request) {
@@ -512,10 +568,28 @@ function bindPluginSpaces() {
   };
   VM.ext = function () {
     if (navArg('pluginId')) S.extSel = ownerPluginId(navArg('pluginId'));
-    if (!loaded) return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', browserGroups: [] };
+    const category = S.extCategory || 'all';
+    const setup = initialSetup && {
+      ...initialSetup,
+      running: initialSetup.status === 'running',
+      needsRetry: initialSetup.status === 'partial' || initialSetup.status === 'failed',
+    };
+    if (!loaded)
+      return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', category, browserGroups: [], setup };
     const query = S.extQuery || '';
+    const needle = query.trim().toLowerCase();
     const matches = pluginRows().filter(function (plugin) {
-      return (plugin.displayName + ' ' + plugin.pluginId).toLowerCase().indexOf(query.toLowerCase()) >= 0;
+      if (category !== 'all' && (category === 'bundled' ? !plugin.bundled : plugin.category !== category)) return false;
+      if (!needle) return true;
+      const desc = description(plugin);
+      return [
+        plugin.displayName,
+        plugin.pluginId,
+        plugin.summaryZh,
+        ...(typeof desc === 'string' ? [desc] : [desc.default, ...Object.values(desc.translations || {})]),
+        ...(plugin.keywords || []),
+        ...(plugin.capabilityTags || []).flatMap((tag) => [tag, tcOr('pluginTaxonomy.capability.' + tag, tag)]),
+      ].some((value) => value?.toLowerCase().includes(needle));
     });
     const chosen = choose(matches),
       selected = chosen && row(chosen);
@@ -530,6 +604,8 @@ function bindPluginSpaces() {
     return {
       load: load,
       scope: scope,
+      category,
+      setup,
       counts: {
         all: catalog.length,
         attention: catalog.filter((p) => p.attentionReason || p.hasUpdate).length,
@@ -769,7 +845,29 @@ function bindPluginSpaces() {
                             : plugin.live === 'stopped'
                               ? 'stopped'
                               : '';
+    const platformUnsupported = plugin.platformSupported === false;
+    const names = (plugin.platforms || []).map((platform) => tcOf('pluginTaxonomy.platform', platform));
+    const platformLabel =
+      names.length === 3
+        ? tc('pluginTaxonomy.allPlatforms')
+        : names.length === 1
+          ? tc('pluginTaxonomy.onlyPlatform', names[0])
+          : names.join(' · ');
+    const taxonomyBadges = [
+      plugin.category && tcOf('pluginTaxonomy.category', plugin.category),
+      plugin.setupLevel && tcOf('pluginTaxonomy.setup', plugin.setupLevel),
+      ...(plugin.capabilityTags || []).map((tag) => tcOr('pluginTaxonomy.capability.' + tag, tag)),
+      platformUnsupported
+        ? platformLabel
+          ? tc('pluginTaxonomy.unsupportedWithPlatforms', platformLabel)
+          : tc('pluginTaxonomy.unsupported')
+        : platformLabel,
+    ].filter(Boolean);
     return {
+      taxonomyBadges: taxonomyBadges.length ? taxonomyBadges : null,
+      marketSummary: S.lang !== 'en' ? plugin.summaryZh : '',
+      platformUnsupported,
+      platformBlocked: !installed && platformUnsupported,
       canRestart: !!plugin.actions.repair,
       canUninstall: !!plugin.actions.uninstall,
       attentionReason: attention,
@@ -788,7 +886,7 @@ function bindPluginSpaces() {
       plugin: true,
       installed: installed,
       on: plugin.intent === 'enabled',
-      canInstall: !installed && plugin.actions.install,
+      canInstall: !installed && !platformUnsupported && plugin.actions.install,
       installing: opOf(plugin) === 'install',
       updating: opOf(plugin) === 'update',
       selected: ownerPluginId(S.route === 'extItem' ? S.param : S.extSel) === plugin.pluginId,
@@ -874,6 +972,7 @@ function bindPluginSpaces() {
     const plugin = pluginRows().find(function (p) {
       return p.pluginId === d.k;
     });
+    if (!plugin || plugin.platformSupported === false) return;
     if (plugin.artifact === 'installed') return A.capUpdate(d);
     const input =
       plugin.source.kind === 'git'
@@ -1463,6 +1562,7 @@ function bindPluginRequests() {
     render(true);
   };
   CHANGES.plugSet = INPUTS.plugSet = function (e) {
+    if (e.isComposing) return;
     return A.plugSet(Object.assign({}, actionArgs(e.target), { v: e.target.value }));
   };
   CHANGES.plugin = function (e) {
@@ -1477,25 +1577,111 @@ function bindPluginRequests() {
     nonces = {},
     guards = {},
     frameThemes = new WeakMap();
+  const PLUGIN_THEME_TOKENS = [
+    '--bg-page',
+    '--bg-rail',
+    '--bg-nav',
+    '--bg-group',
+    '--bg-raised',
+    '--bg-field',
+    '--bg-hover',
+    '--bg-selected',
+    '--bg-code',
+    '--bg-scrim',
+    '--line',
+    '--line-strong',
+    '--fg-strong',
+    '--fg',
+    '--fg-muted',
+    '--fg-faint',
+    '--fg-disabled',
+    '--accent',
+    '--accent-hover',
+    '--accent-fg',
+    '--accent-soft',
+    '--fg-on-accent',
+    '--ok',
+    '--warn',
+    '--warn-soft',
+    '--danger',
+    '--danger-soft',
+    '--info',
+    '--focus',
+    '--switch-on',
+    '--shadow-raised',
+    '--shadow-float',
+    '--shadow-low',
+    '--font-text',
+    '--font-mono',
+    '--r-s',
+    '--r-m',
+    '--r-l',
+  ];
   function frameOrigin(el) {
     return el.hasAttribute('srcdoc') ? 'null' : new URL(el.src, location.href).origin;
   }
-  function sendTheme(el, nonce, origin) {
-    const theme = stMode();
-    if (frameThemes.get(el) === theme) return;
+  function readPluginThemePayload() {
+    const mode = stMode();
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    const tokens = {};
+    if (style) {
+      PLUGIN_THEME_TOKENS.forEach(function (name) {
+        const value = style.getPropertyValue(name).trim();
+        if (value) tokens[name] = value;
+      });
+    }
+    return { mode: mode, tokens: tokens, signature: JSON.stringify([mode, tokens]) };
+  }
+  function sendTheme(el, nonce, origin, payload) {
+    if (!el.contentWindow) return;
+    const resolved = payload || readPluginThemePayload();
+    if (frameThemes.get(el) === resolved.signature) return;
     el.contentWindow.postMessage(
-      { channel: CHANNEL, nonce: nonce, type: 'theme', theme: theme },
+      {
+        channel: CHANNEL,
+        nonce: nonce,
+        type: 'theme',
+        theme: resolved.mode,
+        mode: resolved.mode,
+        tokens: resolved.tokens,
+      },
       origin === 'null' ? '*' : origin,
     );
-    frameThemes.set(el, theme);
+    frameThemes.set(el, resolved.signature);
   }
+  let themeSyncPending = false;
   function syncFrameThemes() {
-    document.querySelectorAll('iframe[data-frame-on-message="pluginFrameMessage"]').forEach(function (el) {
+    themeSyncPending = false;
+    if (typeof document === 'undefined' || !document.defaultView) return;
+    const frames = document.querySelectorAll('iframe[data-frame-on-message="pluginFrameMessage"]');
+    if (!frames.length) return;
+    const payload = readPluginThemePayload();
+    frames.forEach(function (el) {
       const node = el.dataset.frameKey;
-      if (frameThemes.has(el) && plugOn(PDL_VIEWS[node]?.plugin)) sendTheme(el, nonces[node], frameOrigin(el));
+      if (el.isConnected && frameThemes.has(el) && plugOn(PDL_VIEWS[node]?.plugin)) {
+        sendTheme(el, nonces[node], frameOrigin(el), payload);
+      }
     });
   }
+  function scheduleFrameThemeSync() {
+    if (typeof document === 'undefined' || !document.defaultView) return;
+    if (!document.querySelector('iframe[data-frame-on-message="pluginFrameMessage"]')) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      syncFrameThemes();
+      return;
+    }
+    if (themeSyncPending) return;
+    themeSyncPending = true;
+    requestAnimationFrame(syncFrameThemes);
+  }
   onRender(syncFrameThemes);
+  if (typeof PDL_THEME_SYNC !== 'undefined') PDL_THEME_SYNC.push(syncFrameThemes);
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(scheduleFrameThemeSync).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-skin', 'style', 'class'],
+    });
+  }
   if (typeof matchMedia === 'function')
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncFrameThemes);
   VM.pluginFrame = function (pk, decl, input, node) {
@@ -1522,7 +1708,9 @@ function bindPluginRequests() {
       path = url.pathname + url.search,
       method = (req.method || 'GET').toUpperCase();
     if (!url.pathname.startsWith(prefix)) throw new Error('plugin frame path outside its scope');
-    return (method === 'GET' ? api.get(path, {}) : api.post(path, { method: method }, req.body)).then(
+    // GET passes the path alone: it already carries any query, and an empty param set
+    // must not add a separator of its own.
+    return (method === 'GET' ? api.get(path) : api.post(path, { method: method }, req.body)).then(
       function (body) {
         return { status: 200, body: body };
       },
@@ -1679,6 +1867,47 @@ function bindPluginRequests() {
         if (m.type === 'http' && plugOn(pk)) return http(pk, m.request);
         if (m.type === 'clipboard.text') {
           PLATFORM.clipboard(m.value);
+          return true;
+        }
+        if (m.type === 'download') {
+          if (!plugOn(pk)) return;
+          const value = m.value;
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+            Object.keys(value).some((key) => !['filename', 'text', 'mediaType'].includes(key)) ||
+            typeof value.text !== 'string'
+          ) {
+            throw new Error('Invalid download payload');
+          }
+          const { filename, text, mediaType } = value;
+          if (
+            typeof filename !== 'string' ||
+            filename.length < 1 ||
+            filename.length > 120 ||
+            /[\\/<>:"|?*\u0000-\u001f\u007f-\u009f]/u.test(filename) ||
+            filename.includes('..')
+          ) {
+            throw new Error('Invalid download filename');
+          }
+          const types = {
+            '.html': 'text/html; charset=utf-8',
+            '.txt': 'text/plain; charset=utf-8',
+            '.md': 'text/markdown; charset=utf-8',
+            '.json': 'application/json; charset=utf-8',
+            '.csv': 'text/csv; charset=utf-8',
+            '.svg': 'image/svg+xml; charset=utf-8',
+          };
+          const expected = types[/\.[a-z]+$/i.exec(filename)?.[0].toLowerCase()];
+          if (!expected || (mediaType !== undefined && mediaType !== expected)) {
+            throw new Error('Unsupported download file type');
+          }
+          const limit = 8 * 1024 * 1024;
+          if (text.length > limit || new TextEncoder().encode(text).byteLength > limit) {
+            throw new Error('Download exceeds 8 MiB');
+          }
+          PLATFORM.download(filename, text, expected);
           return true;
         }
         if (m.type === 'clipboard.image')

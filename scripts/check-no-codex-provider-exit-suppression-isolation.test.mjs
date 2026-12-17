@@ -26,7 +26,7 @@ import {
   runGuard,
 } from './check-no-codex-provider-exit-suppression/test-scaffold.mjs';
 
-const PROVIDERS_DIR = 'packages/api/src/domains/plugin/declared/agent-adapter-native/codex';
+const PROVIDERS_DIR = 'packages/api/src/config/native-accounts';
 
 describe('check-no-codex-provider-exit-suppression: canary isolation contract', () => {
   it('structural invariant: fixture repoRoot is inside os.tmpdir()', () => {

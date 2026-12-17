@@ -852,14 +852,8 @@ describe('outbound sync runtime closure', { skip: !isHomeRepo && 'sync manifest 
     assert.ok(!excluded.has(hook), `${hook} must not be excluded from the public filtered tree`);
   });
 
-  it('exports the packaged managed compaction carrier as source-owned runtime data', () => {
-    const planSource = readFileSync(
-      resolve(ROOT, 'packages/api/src/domains/cats/services/agents/providers/claude-compaction-launch-plan.ts'),
-      'utf8',
-    );
-    const carrierName = planSource.match(/const CARRIER_SCRIPT_NAME = '([^']+)'/);
-    assert.ok(carrierName, 'the launch plan must declare its packaged carrier asset');
-    const carrierPath = `.claude/hooks/${carrierName[1]}`;
+  it('exports the legacy project compaction hook as source-owned runtime data', () => {
+    const carrierPath = '.claude/hooks/f24-compaction.mjs';
     const desktop = JSON.parse(readFileSync(resolve(ROOT, 'desktop/package.json'), 'utf8'));
     assert.ok(
       desktop.build.extraResources.some((resource) => resource.from === `../${carrierPath}`),
@@ -1121,7 +1115,6 @@ describe('outbound sync runtime closure', { skip: !isHomeRepo && 'sync manifest 
   it('keeps public magic-word tests on exported governance, independent of private staging', () => {
     const stagingRef = 'cat-cafe-skills/refs/l0-staging-content.md';
     const sharedRulesRef = 'cat-cafe-skills/refs/shared-rules.md';
-    const magicWordTest = readFileSync(resolve(ROOT, 'packages/api/test/memory/magic-word-detector.test.js'), 'utf8');
     const eventsRouteTest = readFileSync(resolve(ROOT, 'packages/api/test/events-route.test.js'), 'utf8');
 
     assert.ok(excluded.has(stagingRef), 'raw L0 staging content must remain private in public exports');
@@ -1135,9 +1128,9 @@ describe('outbound sync runtime closure', { skip: !isHomeRepo && 'sync manifest 
       '四象限 and its alias now belong to exported shared governance, not private staging',
     );
     assert.match(
-      magicWordTest,
-      /skip:\s*!existsSync\(STAGING_CONTENT_URL\)/,
-      'the full home-governance parity assertion must skip when private L0 staging content is absent',
+      eventsRouteTest,
+      /\/api\/memory\/magic-words/,
+      'public exports must keep coverage for the already registered meanings endpoint',
     );
     assert.doesNotMatch(
       eventsRouteTest,

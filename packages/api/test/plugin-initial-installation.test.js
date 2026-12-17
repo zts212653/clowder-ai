@@ -130,18 +130,21 @@ test('uninstall history and completed first start prevent automatic reinstallati
   await (await prepareInitialPluginInstallation(f.options)).activate();
   assert.deepEqual(f.installed, ['first', 'second']);
   const other = await fixture();
-  // An existing installation without a first-start journal is not a virgin Host.
+  // Existing inventory protects that instance while allowing new defaults.
   await other.options.installer.install('first', {
     version: '0.1.0-alpha.1',
     packageDigest: (await other.options.catalog.snapshot()).entries[0].packageDigest,
   });
   await (await prepareInitialPluginInstallation(other.options)).activate();
-  assert.deepEqual(other.installed, ['first']);
-  assert.equal(other.activated.length, 0);
+  assert.deepEqual(other.installed, ['first', 'second']);
+  assert.deepEqual(
+    other.activated.map(([id]) => id),
+    ['test.second'],
+  );
 });
 
 for (const legacyJournal of [false, true]) {
-  test(`memory compatibility cut visits an existing inventory once (journal=${legacyJournal})`, async () => {
+  test(`a newly selected default reaches existing inventory once (journal=${legacyJournal})`, async () => {
     const f = await fixture();
     const release = f.entries[0];
     if (legacyJournal) {
@@ -152,8 +155,6 @@ for (const legacyJournal of [false, true]) {
         packageDigest: release.packageDigest,
       });
     }
-    f.options.includeMemoryProvider = true;
-
     await (await prepareInitialPluginInstallation(f.options)).activate();
     assert.ok(!f.installed.includes('official.memory'));
 
@@ -198,7 +199,8 @@ test('missing releases and unavailable discovery do not record a completed first
   await assert.rejects(prepareInitialPluginInstallation(f.options), /current catalog/);
   await assert.rejects(readFile(f.options.statePath), { code: 'ENOENT' });
   f.options.catalog.snapshot = async () => ({ entries: [], status: 'fresh' });
-  await assert.rejects(prepareInitialPluginInstallation(f.options), /absent from catalog/);
+  await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.equal(f.errors.length, 2);
   assert.equal(f.installed.length, 0);
   f.options.catalog.snapshot = snapshot;
   await (await prepareInitialPluginInstallation(f.options)).activate();
@@ -354,12 +356,11 @@ test('bundled defaults activate before remote selection and downloads start', as
   const online = await f.options.catalog.snapshot();
   f.options.bundledDefaults = [{ ...online.entries[0], distribution: 'bundled' }];
   const load = f.options.loadSelection;
+  let selectionReads = 0;
   f.options.loadSelection = async () => {
-    assert.deepEqual(
-      f.activated.map(([id]) => id),
-      ['test.first'],
-    );
-    assert.equal(JSON.parse(await readFile(f.options.statePath, 'utf8')).remoteSelectionPending, true);
+    selectionReads += 1;
+    assert.equal(f.activated[0]?.[0], 'test.first');
+    assert.equal(JSON.parse(await readFile(f.options.statePath, 'utf8')).plugins[0].pluginId, 'test.first');
     return load();
   };
   const ready = await prepareInitialPluginInstallation(f.options);
@@ -368,6 +369,7 @@ test('bundled defaults activate before remote selection and downloads start', as
   await ready.activate();
   await ready.activate();
   await (await prepareInitialPluginInstallation(f.options)).activate();
+  assert.equal(selectionReads, 3);
   assert.deepEqual(f.errors, []);
   assert.deepEqual(f.installed, ['first', 'second']);
   assert.deepEqual(
@@ -377,13 +379,15 @@ test('bundled defaults activate before remote selection and downloads start', as
 });
 
 for (const legacyJournal of [false, true]) {
-  test(`bundled activation precedes Memory compatibility discovery (journal=${legacyJournal})`, async () => {
+  test(`bundled activation precedes remote setup discovery (journal=${legacyJournal})`, async () => {
     const f = await fixture();
-    f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
-    if (legacyJournal) await (await prepareInitialPluginInstallation(f.options)).activate();
+    if (legacyJournal) await writeFile(f.options.statePath, JSON.stringify({ schemaVersion: 1, plugins: [] }));
     f.options.bundledDefaults = [{ ...f.entries[0], distribution: 'bundled' }];
-    f.options.includeMemoryProvider = true;
     f.entries.push(memoryRelease);
+    f.options.loadSelection = async () => ({
+      schemaVersion: 1,
+      plugins: [{ pluginId: memoryRelease.pluginId, enabled: true }],
+    });
     const snapshot = f.options.catalog.snapshot;
     let reads = 0;
     f.options.catalog.snapshot = async () => {
@@ -418,13 +422,14 @@ test('distribution defaults activate offline and an offline startup leaves remot
   f.options.loadSelection = async () => {
     throw new Error('offline');
   };
-  await (await prepareInitialPluginInstallation(f.options)).activate();
+  const ready = await prepareInitialPluginInstallation(f.options);
+  await assert.rejects(ready.activate(), /offline/);
   assert.deepEqual(f.installed, ['first']);
   assert.deepEqual(
     f.activated.map(([id]) => id),
     ['test.first'],
   );
-  assert.equal(JSON.parse(await readFile(f.options.statePath, 'utf8')).remoteSelectionPending, true);
+  assert.ok(JSON.parse(await readFile(f.options.statePath, 'utf8')).plugins[0].done);
   f.options.loadSelection = load;
   await (await prepareInitialPluginInstallation(f.options)).activate();
   assert.deepEqual(f.installed, ['first', 'second']);
@@ -492,6 +497,7 @@ for (const scenario of [
       packageDigest: `sha512-${Buffer.alloc(64, 19).toString('base64')}`,
     };
     f.options.bundledDefaults = [bundled];
+    f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
     f.options.bundledLocalArchiveMigrations = new Set([bundled.pluginId]);
     let replacements = 0;
     f.options.replaceBundledLocalArchive = async (release, snapshot) => {
@@ -523,7 +529,7 @@ for (const scenario of [
   });
 }
 
-test('a prepared retired Agent Access receipt is acknowledged without another activation', async () => {
+test('an old journal receipt outside the current selection never reactivates', async () => {
   const f = await fixture();
   const pluginId = 'official.agent-access';
   const { packageDigest } = f.entries[0];
@@ -554,6 +560,7 @@ test('a prepared retired Agent Access receipt is acknowledged without another ac
     }),
   );
   f.options.bundledDefaults = [{ ...f.entries[1], distribution: 'bundled' }];
+  f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
   const activate = f.options.activate;
   f.options.activate = async (id, instanceId) => {
     if (id === pluginId) throw new Error('Legacy Agent Access runtime is retired');
@@ -569,7 +576,110 @@ test('a prepared retired Agent Access receipt is acknowledged without another ac
     ['test.second'],
   );
   const [record] = JSON.parse(await readFile(f.options.statePath, 'utf8')).plugins;
-  assert.equal(record.done, true);
+  assert.equal(record.done, false);
   assert.equal(record.instanceId, previous.pluginInstanceId);
   assert.deepEqual(await f.inventory.read.instances.get(previous.pluginInstanceId), previous);
+});
+
+test('settles priority bundled plugins before deferred bundled plugins and remote selection', async () => {
+  const f = await fixture();
+  const events = [];
+  const priorityEntry = {
+    catalogId: 'priority-agent',
+    pluginId: 'test.priority-agent',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 31).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  const deferredEntry = {
+    catalogId: 'deferred-feature',
+    pluginId: 'test.deferred-feature',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 32).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  f.options.bundledDefaults = [priorityEntry, deferredEntry];
+  f.options.priorityBundledIds = new Set([priorityEntry.pluginId]);
+  const install = async (id, release) => {
+    const e = [priorityEntry, deferredEntry].find((item) => item.catalogId === id);
+    events.push(`install:${e.pluginId}`);
+    return f.control.installPackage({
+      manifest: manifest({ pluginId: e.pluginId, signals: undefined }),
+      computedPackageDigest: release.packageDigest,
+      expectedPackageDigest: release.packageDigest,
+      packagePluginId: e.pluginId,
+    });
+  };
+  f.options.installer = {
+    install,
+    installFromSnapshot: async (_snapshot, id, release) => install(id, release),
+  };
+  f.options.activate = async (pluginId) => {
+    events.push(`activate:${pluginId}`);
+  };
+  f.options.loadSelection = async () => {
+    events.push('loadSelection');
+    throw new Error('offline GitHub');
+  };
+  let settledDuringActivate = null;
+  f.options.onPriorityBundledSettled = (outcome) => {
+    settledDuringActivate = outcome;
+    events.push(`settled:${outcome}`);
+    // Deferred bundled feature plugins and remote selection must not have run yet.
+    assert.deepEqual(events, ['install:test.priority-agent', 'activate:test.priority-agent', 'settled:ready']);
+  };
+
+  const prepared = await prepareInitialPluginInstallation(f.options);
+  assert.equal(settledDuringActivate, null);
+  await assert.rejects(() => prepared.activate(), { message: 'offline GitHub' });
+  assert.equal(settledDuringActivate, 'ready');
+  assert.deepEqual(events, [
+    'install:test.priority-agent',
+    'activate:test.priority-agent',
+    'settled:ready',
+    'install:test.deferred-feature',
+    'activate:test.deferred-feature',
+    'loadSelection',
+  ]);
+});
+
+test('reports failed priority settlement only when a priority bundled plugin fails', async () => {
+  const f = await fixture();
+  const priorityEntry = {
+    catalogId: 'priority-agent',
+    pluginId: 'test.priority-agent',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 41).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  const deferredEntry = {
+    catalogId: 'deferred-feature',
+    pluginId: 'test.deferred-feature',
+    version: '0.1.0-alpha.1',
+    packageDigest: `sha512-${Buffer.alloc(64, 42).toString('base64')}`,
+    distribution: 'bundled',
+  };
+  f.options.bundledDefaults = [priorityEntry, deferredEntry];
+  f.options.priorityBundledIds = new Set([priorityEntry.pluginId]);
+  f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
+  f.options.installer = {
+    install: async () => {
+      throw new Error('priority failure');
+    },
+    installFromSnapshot: async (_snapshot, catalogId, release) => {
+      if (catalogId === priorityEntry.catalogId) throw new Error('priority failure');
+      return f.control.installPackage({
+        manifest: manifest({ pluginId: deferredEntry.pluginId, signals: undefined }),
+        computedPackageDigest: release.packageDigest,
+        expectedPackageDigest: release.packageDigest,
+        packagePluginId: deferredEntry.pluginId,
+      });
+    },
+  };
+  const outcomes = [];
+  f.options.onPriorityBundledSettled = (outcome) => outcomes.push(outcome);
+
+  const prepared = await prepareInitialPluginInstallation(f.options);
+  await prepared.activate();
+  assert.deepEqual(outcomes, ['failed']);
 });

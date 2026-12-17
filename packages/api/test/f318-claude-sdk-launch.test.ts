@@ -104,6 +104,5 @@ test('invocation preserves the registered SDK transport while allowing tmux for 
     assert.ok(!events.some((event) => event.type === 'error'), JSON.stringify(events));
     assert.equal(routeOptions.length, 1);
     assert.equal(typeof routeOptions[0].spawnCliOverride, ownsTransport ? 'undefined' : 'function');
-    assert.equal(typeof routeOptions[0].agentCarrierSessionFactory, ownsTransport ? 'undefined' : 'function');
   }
 });

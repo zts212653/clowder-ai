@@ -82,6 +82,9 @@ export async function generateBundledPluginArtifacts(
       }
       const bytes = await readFile(sourceArchiveUrl);
       assert.equal(createHash('sha256').update(bytes).digest('hex'), prebuilt.sha256, 'prebuilt archive SHA256 drift');
+      const packageDigest = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+      if (prebuilt.size !== undefined) assert.equal(bytes.length, prebuilt.size, 'prebuilt archive size drift');
+      if (prebuilt.sri !== undefined) assert.equal(packageDigest, prebuilt.sri, 'prebuilt archive SRI drift');
       await validatePrebuiltArchive(sourcePath, definition);
       recordFile(new URL(`${relativeRoot}manifest.json`, pluginRoot), manifestBytes);
       recordFile(new URL(`${relativeRoot}package.tgz`, pluginRoot), bytes);
@@ -90,7 +93,7 @@ export async function generateBundledPluginArtifacts(
         pluginId: manifest.pluginId,
         version: manifest.version,
         archiveUrl: `builtin://${catalogId}/${manifest.version}`,
-        packageDigest: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+        packageDigest,
         archivePath,
       });
       continue;

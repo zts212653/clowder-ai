@@ -5,7 +5,7 @@ import type { AgentRegistrationFailure } from './AgentServiceUnavailableError.js
 /** Persisted retired role identities remain readable, but cannot own a new execution. */
 export function retiredAgentExecutionFailure(
   member: Pick<CatConfig, 'clientId' | 'carrier'>,
-  acp: Pick<AcpVariantConfig, 'command' | 'startupArgs' | 'protocolAdapter'> | undefined,
+  acp: Pick<AcpVariantConfig, 'command' | 'startupArgs' | 'protocolAdapter' | 'transport'> | undefined,
 ): AgentRegistrationFailure | undefined {
   if (member.clientId === 'antigravity') {
     return {
@@ -25,6 +25,12 @@ export function retiredAgentExecutionFailure(
     return {
       code: 'AGENT_EXECUTION_RETIRED',
       message: '该成员原有的执行入口已退役。可以继续查看历史，或在成员设置选择受支持的 Agent 插件。',
+    };
+  }
+  if (member.carrier === 'acp' && acp?.transport === 'httpstream') {
+    return {
+      code: 'ACP_TRANSPORT_RETIRED',
+      message: 'ACP httpstream has been retired. Configure an ACP stdio transport to run this member.',
     };
   }
 }

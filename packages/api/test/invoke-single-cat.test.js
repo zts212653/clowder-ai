@@ -18,14 +18,16 @@ const hasSourceStagingContent = existsSync(
 
 import { afterEach, before, beforeEach, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
+import { HostTurnLifecycleHooks } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
 import {
-  CODEX_ACTIVE_WORK_CONTEXT_DECISION,
-  CODEX_COMPACTION_CONTINUATION_TRIGGER,
-  codexActiveWorkContext,
-} from '../dist/domains/cats/services/agents/providers/codex-active-work-context.js';
+  ACTIVE_WORK_CONTEXT_DECISION,
+  COMPACTION_CONTINUATION_TRIGGER,
+} from '../dist/domains/cats/services/agents/invocation/native-session/provider-continuation.js';
 import { agentServiceGeneration } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 import { openCodeDirectMcpContract } from './helpers/direct-mcp-contract.js';
 import { declareKnownHostSessionFixture } from './helpers/known-host-session-fixture.js';
 
@@ -348,44 +350,54 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
   });
 
   it('F321 keeps unrelated private Profile content behind the authenticated pull entry', async () => {
-    const { FileProfileRepository } = await import('../dist/domains/cats/services/profile/ProfileRepository.js');
-    const dataDir = await mkdtemp(join(tmpdir(), 'f321-pull-only-'));
-    try {
-      const repository = new FileProfileRepository({ dataDir, relationshipKeyForCat: () => 'maine-coon' });
-      for (const path of [
-        repository.primerPath(repository.scope('user-1', 'codex')),
-        repository.corpusPath('user-1'),
-      ]) {
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(path, 'PRIVATE_UNRELATED_PROFILE_PAYLOAD');
-      }
-      const prompts = [];
-      const service = {
-        async *invoke(prompt) {
-          prompts.push(prompt);
-          yield { type: 'done', catId: 'codex', timestamp: Date.now() };
-        },
-      };
-      await collect(
-        invokeSingleCat(
-          { ...makeDeps(), profileRepository: repository },
-          {
-            catId: 'codex',
-            service,
-            prompt: '17乘19是多少？',
-            userId: 'user-1',
-            ownerAuthProvenance: 'strict',
-            threadId: 'thread-f321-pull',
-            isLastCat: true,
+    const { HostTurnLifecycleHooks } = await import(
+      '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js'
+    );
+    const { LifecycleHookRegistry } = await import(
+      '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js'
+    );
+    const registry = new LifecycleHookRegistry();
+    const lifetime = new AbortController();
+    const sourceText = 'PRIVATE_UNRELATED_PROFILE_PAYLOAD';
+    const readPointer = 'cat_cafe_read_memory ref={kind:"profile",layer:"corpus"}';
+    registry.register(
+      { pluginId: 'fixture.scope', pluginInstanceId: 'fixture:profile' },
+      [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+      async () => ({
+        fragments: [
+          { id: 'read-reference', section: 'reference_directory', text: readPointer, fingerprint: 'fixture-v1' },
+        ],
+      }),
+      lifetime.signal,
+    );
+    const turnLifecycleHooks = new HostTurnLifecycleHooks(
+      registry,
+      ({ ownerUserId, catId, threadId }) =>
+        ownerUserId === 'user-1' && catId === 'codex' && threadId === 'thread-f321-pull',
+    );
+    const prompts = [];
+    await collect(
+      invokeSingleCat(
+        { ...makeDeps(), turnLifecycleHooks },
+        {
+          catId: 'codex',
+          prompt: '17乘19是多少？',
+          userId: 'user-1',
+          ownerAuthProvenance: 'strict',
+          threadId: 'thread-f321-pull',
+          isLastCat: true,
+          service: {
+            async *invoke(prompt) {
+              prompts.push(prompt);
+              yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+            },
           },
-        ),
-      );
-      assert.equal(prompts.length, 1);
-      assert.doesNotMatch(prompts[0], /PRIVATE_UNRELATED_PROFILE_PAYLOAD|当前关系档案/);
-      assert.equal(repository.readCorpus('user-1').content, 'PRIVATE_UNRELATED_PROFILE_PAYLOAD');
-    } finally {
-      await rm(dataDir, { recursive: true, force: true });
-    }
+        },
+      ),
+    );
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].includes(readPointer));
+    assert.ok(!prompts[0].includes(sourceText));
   });
 
   it('F275 binds an admitted work from strict invocation truth and carries it in callback auth context', async () => {
@@ -1675,6 +1687,79 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       false,
       'logical transcript envelopes must not fabricate the Clowder session ID as a provider runtime ID',
     );
+  });
+
+  it('persists the frozen execution boundary only for a newly opened fork-capable session', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const { invokeSingleCat: invokeSingleCatRaw } = await import(
+      '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
+    );
+    const sessionChainStore = new SessionChainStore();
+    const userId = 'user1';
+    const catId = 'opus';
+    const legacyThread = 'thread-legacy-native-fork';
+    const claimFailures = new Map([
+      ['thread-store-failed-fork', { announced: 'store-error-runtime', error: 'fixture_claim_failure' }],
+      ['thread-raced-native-fork', { announced: 'losing-runtime', claimed: 'winning-runtime' }],
+      ['thread-raced-same-id-fork', { announced: 'other-path-runtime', claimed: 'other-path-runtime' }],
+    ]);
+    sessionChainStore.create({ catId, threadId: legacyThread, userId, cliSessionId: 'legacy-runtime' });
+    const bindFirst = sessionChainStore.bindCliSessionIdIfUnbound.bind(sessionChainStore);
+    sessionChainStore.bindCliSessionIdIfUnbound = (id, runtimeId, boundary) => {
+      if (runtimeId === 'store-error-runtime') throw new Error('fixture_claim_failure');
+      return bindFirst(id, runtimeId, boundary);
+    };
+    let seenAfterInit;
+    let requestedResume;
+    const inputReached = new Set();
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      implementationSnapshot: () => ({ key: 'fixture:fork-capable', generation: '1' }),
+      async requestNativeFork() {},
+      async *invoke(_prompt, options) {
+        requestedResume = options.sessionId;
+        const threadId = options.auditContext.threadId;
+        const failure = claimFailures.get(threadId);
+        if (failure?.claimed) {
+          const owner = sessionChainStore.getActive(catId, threadId, userId);
+          sessionChainStore.bindCliSessionId(owner.id, failure.claimed);
+        }
+        const sessionId = options.sessionId ?? failure?.announced ?? 'fresh-runtime';
+        const init = { type: 'session_init', catId, sessionId, timestamp: Date.now() };
+        yield init;
+        if (!options.sessionId && !failure) yield init;
+        inputReached.add(threadId);
+        seenAfterInit = sessionChainStore.getByCliSessionId(sessionId)?.hostExecutionBoundary;
+        yield { type: 'done', catId, timestamp: Date.now() };
+      },
+    };
+    const run = (threadId) =>
+      collect(
+        invokeSingleCatRaw(
+          { ...makeDeps(), sessionChainStore },
+          {
+            catId,
+            service,
+            prompt: 'test',
+            userId,
+            threadId,
+            isLastCat: true,
+          },
+        ),
+      );
+
+    await run('thread-fresh-native-fork');
+    assert.equal(seenAfterInit?.implementationKey, 'fixture:fork-capable');
+    assert.equal(inputReached.has('thread-fresh-native-fork'), true);
+    await run(legacyThread);
+    assert.equal(requestedResume, 'legacy-runtime');
+    assert.equal(sessionChainStore.getByCliSessionId('legacy-runtime')?.hostExecutionBoundary, undefined);
+    for (const [threadId, { claimed, error: expected = 'session_runtime_id_binding_conflict' }] of claimFailures) {
+      const events = await run(threadId);
+      assert.equal(inputReached.has(threadId), false);
+      assert.ok(events.some(({ type, error }) => type === 'error' && String(error).includes(expected)));
+      assert.equal(sessionChainStore.getActive(catId, threadId, userId)?.cliSessionId, claimed);
+    }
   });
 
   it('#1329 fails closed before provider launch when logical session creation fails', async () => {
@@ -7268,34 +7353,107 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(sessionRecordCreated, true, 'should create SessionRecord when sessionChain enabled');
   });
 
-  it('F317 Live follow-ups retain the accepted output fence and exact rejected receipts without repeating bootstrap nudges', async () => {
-    const activeRecord = {
-      id: 'sr-live-input',
-      seq: 0,
-      status: 'active',
-      catId: 'opus',
-      threadId: 'thread-live-input',
+  function lifecycleDeliveryFixture(threadId, validate = () => true) {
+    const registry = new LifecycleHookRegistry();
+    const ending = Promise.withResolvers();
+    const validations = [];
+    const text = '[admitted fixture]knowledge source[/admitted fixture]';
+    const source = {
+      id: 'source',
+      threadId,
       userId: 'u1',
+      from: { kind: 'user', userId: 'u1' },
+      content: 'User source',
+      timestamp: 1,
+      mentions: [],
     };
-    const durable = [];
-    let confirmations = 0;
-    const prepared = (body, injectionDecision) => ({
-      v: 1,
-      message: { body, ...(injectionDecision ? { injectionDecision } : {}) },
-      nativeInstructions: [],
-      runtime: { provider: 'openai', carrier: 'app_server' },
-      tools: { finalSurface: 'unknown' },
-      providerNativeVisibility: 'unknown',
-    });
+    const content = {
+      fragments: [{ id: 'fragment', tier: 'hint', text, presentationKey: 'source-revision' }],
+      receipts: [{ hookId: 'fragment', opaqueRef: 'receipt' }],
+    };
+    const controller = new AbortController();
+    registry.register(
+      { pluginId: 'dev.fixture.lifecycle-delivery', pluginInstanceId: 'fixture-instance' },
+      [
+        { type: 'lifecycle-hook', id: 'init', hook: 'turn.init', method: 'fixture.init' },
+        { type: 'lifecycle-hook', id: 'ended', hook: 'turn.ended', method: 'fixture.ended' },
+      ],
+      async (_instanceId, method, input) => {
+        if (method === 'fixture.ended') {
+          ending.resolve(input.deliveredReceipts);
+          return;
+        }
+        const validation = input.turnSignals?.lifecycleValidation;
+        if (!validation) return content;
+        validations.push(validation.fragments);
+        return validate() ? content : { fragments: [] };
+      },
+      controller.signal,
+    );
+    const active = { id: 'sr-lifecycle-delivery', seq: 0, status: 'active', catId: 'opus', threadId, userId: 'u1' };
+    return {
+      deps: {
+        ...makeDeps(),
+        turnLifecycleHooks: new HostTurnLifecycleHooks(registry, () => true),
+        messageStore: { getById: async (id) => (id === source.id ? source : null) },
+        sessionChainStore: {
+          getChain: async () => [active],
+          getActive: async () => active,
+          get: async () => active,
+          create: async () => active,
+          update: async () => active,
+        },
+      },
+      params: {
+        catId: 'opus',
+        prompt: 'test',
+        userId: 'u1',
+        threadId,
+        isLastCat: true,
+        ownerAuthProvenance: 'strict',
+        executionCausal: { triggerMessageId: source.id },
+      },
+      durable: [],
+      text,
+      validations,
+      validateRef: [{ id: 'fragment', presentationKey: 'source-revision', opaqueRefs: ['receipt'] }],
+      receipts: content.receipts,
+      ending,
+    };
+  }
+
+  const lifecycleRequest = (body, boundaryReason) => ({
+    v: 1,
+    ...(boundaryReason ? { boundaryReason } : {}),
+    message: { body },
+    nativeInstructions: [],
+    runtime: { provider: 'openai', carrier: 'app_server' },
+    tools: { finalSurface: 'unknown' },
+    providerNativeVisibility: 'unknown',
+  });
+
+  function captureLifecycleGenerations(fixture) {
+    return {
+      appendEvent() {},
+      appendDurableEvent: async (_session, event) => {
+        fixture.durable.push(event);
+      },
+      keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
+    };
+  }
+
+  it('F317 Live follow-ups retain the accepted output fence and exact rejected receipts without repeating bootstrap contributions', async () => {
+    const fixture = lifecycleDeliveryFixture('thread-live-input');
     const service = {
       l0CompilerFn: dummyL0CompilerFn,
       async *invoke(prompt, options) {
-        await options.beforeProviderLaunch(prepared(prompt));
+        assert.ok(prompt.includes(fixture.text));
+        await options.beforeProviderLaunch(lifecycleRequest(prompt));
         yield { type: 'text', catId: 'opus', content: 'bootstrap accepted', timestamp: Date.now() };
         for (const outcome of ['rejected', 'accepted', 'cancelled', 'accepted']) {
-          const request = await options.beforeProviderLaunch(
-            prepared('follow-up without nudge', 'app_server_live_typed_input'),
-          );
+          const prepared = lifecycleRequest('follow-up without bootstrap contribution');
+          prepared.message.injectionDecision = 'app_server_live_typed_input';
+          const request = await options.beforeProviderLaunch(prepared);
           await options.onLiveInputOutcome({
             request,
             outcome,
@@ -7308,47 +7466,8 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     };
     const messages = await collect(
       invokeSingleCat(
-        {
-          ...makeDeps(),
-          sessionChainStore: {
-            getChain: async () => [activeRecord],
-            getActive: async () => activeRecord,
-            get: async () => activeRecord,
-            create: async () => activeRecord,
-            update: async () => activeRecord,
-          },
-          transcriptWriter: {
-            appendEvent() {},
-            appendDurableEvent: async (_session, event) => {
-              durable.push(event);
-            },
-            keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
-          },
-        },
-        {
-          catId: 'opus',
-          service,
-          prompt: 'test',
-          userId: 'u1',
-          threadId: activeRecord.threadId,
-          isLastCat: true,
-          liveCompanion: {},
-          entityNudgePresentation: {
-            sourceMessageId: 'source',
-            candidates: {},
-            service: {
-              preparePresentation: () => ({
-                result: { nudges: [] },
-                renderedNudges: [{}],
-                isCurrent: () => true,
-                promptContext: '[entity-nudge]known source[/entity-nudge]',
-                confirmAssembled: () => {
-                  confirmations++;
-                },
-              }),
-            },
-          },
-        },
+        { ...fixture.deps, transcriptWriter: captureLifecycleGenerations(fixture) },
+        { ...fixture.params, service, liveCompanion: {} },
       ),
     );
     assert.equal(
@@ -7356,9 +7475,10 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       5,
       JSON.stringify(messages.filter((message) => message.type === 'error')),
     );
-    assert.equal(confirmations, 1, 'bootstrap nudge is confirmed once, never invented in a follow-up');
+    assert.deepEqual(fixture.validations, [fixture.validateRef]);
+    assert.deepEqual(await fixture.ending.promise, fixture.receipts);
     assert.deepEqual(
-      durable
+      fixture.durable
         .filter((event) => event.type === 'request_generation_terminal')
         .map((event) => [event.generationOrdinal, event.outcome]),
       [
@@ -7372,50 +7492,30 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
   });
 
   for (const contextOnly of ['capacity recovery', 'native compaction']) {
-    it(`${contextOnly} skips already-delivered nudges and records the exact continuation`, async () => {
-      // A capacity-recovery request carries an empty body by design (turn/start
-      // sends input: []), so it can never contain the nudge promptContext. Before
-      // the dedicated boundary, recovery generations were tagged provider_fallback
-      // and died on entity_nudge_prepared_prompt_not_exact — the exact failure
-      // seen live on invocation 0d676739-4949-4b8c-8fa4-afd362b90110.
-      const activeRecord = {
-        id: 'sr-capacity-recovery-nudge',
-        seq: 0,
-        status: 'active',
-        catId: 'opus',
-        threadId: 'thread-capacity-recovery-nudge',
-        userId: 'u1',
-      };
-      const durable = [];
-      let confirmations = 0;
-      const prepared = (body, boundaryReason) => ({
-        v: 1,
-        ...(boundaryReason ? { boundaryReason } : {}),
-        message: { body },
-        nativeInstructions: [],
-        runtime: { provider: 'openai', carrier: 'app_server' },
-        tools: { finalSurface: 'unknown' },
-        providerNativeVisibility: 'unknown',
-      });
+    it(`${contextOnly} skips already-delivered contributions and records the exact continuation`, async () => {
+      const fixture = lifecycleDeliveryFixture('thread-capacity-recovery-nudge');
+      const reason = contextOnly === 'capacity recovery' ? 'provider_capacity_recovery' : 'provider_continuation';
       const service = {
         l0CompilerFn: dummyL0CompilerFn,
         async *invoke(prompt, options) {
-          await options.beforeProviderLaunch(prepared(prompt));
+          assert.ok(prompt.includes(fixture.text));
+          await options.beforeProviderLaunch(lifecycleRequest(prompt));
+          yield { type: 'text', catId: 'opus', content: 'bootstrap accepted', timestamp: Date.now() };
           const continuation =
-            contextOnly === 'capacity recovery'
-              ? prepared('', 'provider_capacity_recovery')
+            reason === 'provider_capacity_recovery'
+              ? lifecycleRequest('', reason)
               : {
-                  ...prepared(CODEX_COMPACTION_CONTINUATION_TRIGGER, 'provider_continuation'),
+                  ...lifecycleRequest(COMPACTION_CONTINUATION_TRIGGER, reason),
                   message: {
-                    body: CODEX_COMPACTION_CONTINUATION_TRIGGER,
-                    injectionDecision: CODEX_ACTIVE_WORK_CONTEXT_DECISION,
+                    body: COMPACTION_CONTINUATION_TRIGGER,
+                    injectionDecision: ACTIVE_WORK_CONTEXT_DECISION,
                   },
                   nativeInstructions: [
-                    codexActiveWorkContext({
-                      threadId: activeRecord.threadId,
-                      invocationId: 'active-invocation',
-                      promptMessageIds: ['source'],
-                    }),
+                    {
+                      body: 'Fixture active work context',
+                      injectionDecision: ACTIVE_WORK_CONTEXT_DECISION,
+                      sourceRefs: [{ owner: 'message', ref: fixture.params.threadId + ':source' }],
+                    },
                   ],
                 };
           await options.beforeProviderLaunch(continuation);
@@ -7425,43 +7525,144 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       };
       const messages = await collect(
         invokeSingleCat(
+          { ...fixture.deps, transcriptWriter: captureLifecycleGenerations(fixture) },
+          { ...fixture.params, service },
+        ),
+      );
+      assert.equal(
+        messages.some((message) => message.type === 'error'),
+        false,
+      );
+      assert.deepEqual(fixture.validations, [fixture.validateRef]);
+      assert.deepEqual(await fixture.ending.promise, fixture.receipts);
+      const terminal = fixture.durable.find((event) => event.type === 'request_generation_terminal');
+      assert.equal(terminal?.reason, reason);
+    });
+  }
+
+  for (const [title, reason] of [
+    ['non-recovery prepared requests that drop a contribution stay fail-closed', 'provider_fallback'],
+    [
+      'a capacity-recovery label on a non-empty body that drops a contribution stays fail-closed',
+      'provider_capacity_recovery',
+    ],
+  ]) {
+    it(title, async () => {
+      const fixture = lifecycleDeliveryFixture('thread-fallback-nudge-strict');
+      const service = {
+        l0CompilerFn: dummyL0CompilerFn,
+        async *invoke(prompt, options) {
+          await options.beforeProviderLaunch(lifecycleRequest(prompt));
+          await options.beforeProviderLaunch(lifecycleRequest('ordinary body without the contribution', reason));
+          yield { type: 'text', catId: 'opus', content: 'must not escape', timestamp: Date.now() };
+          yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+        },
+      };
+      const messages = await collect(invokeSingleCat(fixture.deps, { ...fixture.params, service }));
+      assert.match(
+        messages.find((message) => message.type === 'error')?.error ?? '',
+        /lifecycle_contribution_prepared_prompt_not_exact/,
+      );
+      assert.equal(
+        messages.some((message) => message.type === 'text'),
+        false,
+      );
+      assert.deepEqual(fixture.validations, [fixture.validateRef]);
+      assert.deepEqual(await fixture.ending.promise, []);
+    });
+  }
+
+  it('rebuilds the primary request after its contributed source is withdrawn before delivery', async () => {
+    const fixture = lifecycleDeliveryFixture('thread-withdrawn-lifecycle', () => false);
+    const preparedPrompts = [];
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      async *invoke(prompt, options) {
+        preparedPrompts.push(prompt);
+        await options.beforeProviderLaunch(lifecycleRequest(prompt));
+        yield { type: 'text', catId: 'opus', content: 'recovered without the withdrawn source', timestamp: Date.now() };
+        yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+      },
+    };
+    const messages = await collect(invokeSingleCat(fixture.deps, { ...fixture.params, service }));
+    assert.equal(
+      messages.some((message) => message.type === 'error'),
+      false,
+    );
+    assert.equal(messages.filter((message) => message.type === 'text').length, 1);
+    assert.equal(preparedPrompts.length, 2);
+    assert.ok(preparedPrompts[0].includes(fixture.text));
+    assert.ok(!preparedPrompts[1].includes(fixture.text));
+    assert.deepEqual(fixture.validations, [fixture.validateRef]);
+    assert.deepEqual(await fixture.ending.promise, []);
+  });
+
+  it('withdraws L0 before a cold provider handoff and preserves a provider-accepted opening', async () => {
+    for (const afterAcceptance of [false, true]) {
+      const registry = new LifecycleHookRegistry();
+      const pluginId = 'dev.fixture.native-opening';
+      const fragmentText = 'REVOCABLE_NATIVE_OPENING_FIXTURE';
+      const canonicalText = 'CANONICAL_NATIVE_OPENING_FIXTURE';
+      const active = new AbortController();
+      registry.register(
+        { pluginId, pluginInstanceId: 'fixture:opening' },
+        [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+        async () => ({
+          fragments: [{ id: 'fixture', section: 'identity_context', text: fragmentText, fingerprint: 'fixture' }],
+        }),
+        active.signal,
+        { catalogVerified: true, sessionIdentityWrite: true },
+      );
+
+      const attempted = [];
+      const delivered = [];
+      const remembered = [];
+      const deps = makeDeps();
+      const turnLifecycleHooks = new HostTurnLifecycleHooks(
+        registry,
+        () => true,
+        undefined,
+        async () => [canonicalText],
+      );
+      const messages = await collect(
+        invokeSingleCat(
           {
-            ...makeDeps(),
-            sessionChainStore: {
-              getChain: async () => [activeRecord],
-              getActive: async () => activeRecord,
-              get: async () => activeRecord,
-              create: async () => activeRecord,
-              update: async () => activeRecord,
-            },
-            transcriptWriter: {
-              appendEvent() {},
-              appendDurableEvent: async (_session, event) => {
-                durable.push(event);
-              },
-              keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
-            },
+            ...deps,
+            sessionManager: { ...deps.sessionManager, store: async (_user, _cat, _thread, id) => remembered.push(id) },
+            turnLifecycleHooks,
           },
           {
             catId: 'opus',
-            service,
             prompt: 'test',
             userId: 'u1',
-            threadId: activeRecord.threadId,
+            threadId: 'thread-native-opening-' + String(afterAcceptance),
+            ownerAuthProvenance: 'strict',
             isLastCat: true,
-            entityNudgePresentation: {
-              sourceMessageId: 'source',
-              candidates: {},
-              service: {
-                preparePresentation: () => ({
-                  result: { nudges: [] },
-                  renderedNudges: [{}],
-                  isCurrent: () => true,
-                  promptContext: '[entity-nudge]known source[/entity-nudge]',
-                  confirmAssembled: () => {
-                    confirmations++;
-                  },
-                }),
+            service: {
+              injectsL0Natively: () => true,
+              async *invoke(prompt, options) {
+                const body = renderFrozenL0Input(options.frozenL0Input);
+                attempted.push(body);
+                if (afterAcceptance) {
+                  yield { type: 'session_init', catId: 'opus', sessionId: 'accepted-native', timestamp: Date.now() };
+                  assert.deepEqual(remembered, []);
+                }
+                if (!afterAcceptance && attempted.length === 1) {
+                  assert.equal(registry.setPromptContributionEnabled(pluginId, 'opening', false), true);
+                  assert.equal(options.signal.aborted, true);
+                }
+                const request = await options.beforeProviderLaunch({
+                  ...lifecycleRequest(prompt),
+                  nativeInstructions: [{ body }],
+                });
+                delivered.push(body);
+                if (afterAcceptance) {
+                  await options.onProviderInputDelivered({ request, body: prompt, deliveryId: 'fixture-accepted' });
+                  assert.equal(registry.setPromptContributionEnabled(pluginId, 'opening', false), true);
+                  assert.equal(options.signal.aborted, false);
+                }
+                yield { type: 'text', catId: 'opus', content: 'accepted', timestamp: Date.now() };
+                yield { type: 'done', catId: 'opus', timestamp: Date.now() };
               },
             },
           },
@@ -7470,172 +7671,72 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       assert.equal(
         messages.some((message) => message.type === 'error'),
         false,
-        JSON.stringify(messages.filter((message) => message.type === 'error')),
       );
-      assert.equal(confirmations, 1, 'the recovery generation must not re-confirm an already-delivered nudge');
-      const firstTerminal = durable.find((event) => event.type === 'request_generation_terminal');
-      assert.equal(
-        firstTerminal?.reason,
-        contextOnly === 'capacity recovery' ? 'provider_capacity_recovery' : 'provider_continuation',
-        'the previous generation records the actual context-only continuation boundary',
-      );
-    });
-  }
-
-  it('non-recovery prepared requests that drop the entity nudge stay fail-closed', async () => {
-    // The exemption is scoped to provider_capacity_recovery only: Claude carrier
-    // fallback reuses provider_fallback and may still carry a real body, so a
-    // fallback generation that drops the nudge must keep failing closed.
-    const activeRecord = {
-      id: 'sr-fallback-nudge-strict',
-      seq: 0,
-      status: 'active',
-      catId: 'opus',
-      threadId: 'thread-fallback-nudge-strict',
-      userId: 'u1',
-    };
-    let confirmations = 0;
-    const prepared = (body, boundaryReason) => ({
-      v: 1,
-      ...(boundaryReason ? { boundaryReason } : {}),
-      message: { body },
-      nativeInstructions: [],
-      runtime: { provider: 'openai', carrier: 'app_server' },
-      tools: { finalSurface: 'unknown' },
-      providerNativeVisibility: 'unknown',
-    });
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(prompt, options) {
-        await options.beforeProviderLaunch(prepared(prompt));
-        await options.beforeProviderLaunch(prepared('fallback body without the nudge', 'provider_fallback'));
-        yield { type: 'text', catId: 'opus', content: 'must not escape', timestamp: Date.now() };
-        yield { type: 'done', catId: 'opus', timestamp: Date.now() };
-      },
-    };
-    const messages = await collect(
-      invokeSingleCat(
-        {
-          ...makeDeps(),
-          sessionChainStore: {
-            getChain: async () => [activeRecord],
-            getActive: async () => activeRecord,
-            get: async () => activeRecord,
-            create: async () => activeRecord,
-            update: async () => activeRecord,
-          },
-        },
-        {
-          catId: 'opus',
-          service,
-          prompt: 'test',
-          userId: 'u1',
-          threadId: activeRecord.threadId,
-          isLastCat: true,
-          entityNudgePresentation: {
-            sourceMessageId: 'source',
-            candidates: {},
-            service: {
-              preparePresentation: () => ({
-                result: { nudges: [] },
-                renderedNudges: [{}],
-                isCurrent: () => true,
-                promptContext: '[entity-nudge]known source[/entity-nudge]',
-                confirmAssembled: () => {
-                  confirmations++;
-                },
-              }),
-            },
-          },
-        },
-      ),
-    );
-    const error = messages.find((message) => message.type === 'error');
-    assert.match(error?.error ?? '', /entity_nudge_prepared_prompt_not_exact/);
-    assert.equal(
-      messages.some((message) => message.type === 'text' && message.content === 'must not escape'),
-      false,
-    );
-    assert.equal(confirmations, 1, 'only the exact first generation may be confirmed');
+      assert.equal(attempted.length, afterAcceptance ? 1 : 2);
+      assert.equal(delivered.length, 1);
+      assert.ok(attempted[0].includes(fragmentText));
+      assert.ok(delivered[0].includes(canonicalText));
+      assert.equal(delivered[0].includes(fragmentText), afterAcceptance);
+      assert.deepEqual(remembered, afterAcceptance ? ['accepted-native'] : []);
+    }
   });
 
-  it('a capacity-recovery label on a non-empty body that drops the nudge stays fail-closed', async () => {
-    // The exemption covers the empty-body recovery shape only. A carrier that
-    // misuses provider_capacity_recovery on a real body must fall back to the
-    // strict check instead of inheriting the skip.
-    const activeRecord = {
-      id: 'sr-mislabeled-recovery-nudge',
-      seq: 0,
-      status: 'active',
-      catId: 'opus',
-      threadId: 'thread-mislabeled-recovery-nudge',
-      userId: 'u1',
-    };
-    let confirmations = 0;
-    const prepared = (body, boundaryReason) => ({
-      v: 1,
-      ...(boundaryReason ? { boundaryReason } : {}),
-      message: { body },
-      nativeInstructions: [],
-      runtime: { provider: 'openai', carrier: 'app_server' },
-      tools: { finalSurface: 'unknown' },
-      providerNativeVisibility: 'unknown',
-    });
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(prompt, options) {
-        await options.beforeProviderLaunch(prepared(prompt));
-        await options.beforeProviderLaunch(
-          prepared('mislabeled recovery body without the nudge', 'provider_capacity_recovery'),
-        );
-        yield { type: 'text', catId: 'opus', content: 'must not escape', timestamp: Date.now() };
-        yield { type: 'done', catId: 'opus', timestamp: Date.now() };
-      },
-    };
+  it('does not remember an unaccepted cold native session when the fresh retry fails', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const sessionChainStore = new SessionChainStore();
+    const registry = new LifecycleHookRegistry();
+    const pluginId = 'dev.fixture.native-opening';
+    const threadId = 'thread-withdrawn-native-opening';
+    const active = new AbortController();
+    registry.register(
+      { pluginId, pluginInstanceId: 'fixture:opening' },
+      [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+      async () => ({
+        fragments: [{ id: 'fixture', section: 'identity_context', text: 'REVOCABLE_OPENING', fingerprint: 'fixture' }],
+      }),
+      active.signal,
+      { catalogVerified: true, sessionIdentityWrite: true },
+    );
+
+    const remembered = [];
+    let attempts = 0;
+    const deps = makeDeps();
     const messages = await collect(
       invokeSingleCat(
         {
-          ...makeDeps(),
-          sessionChainStore: {
-            getChain: async () => [activeRecord],
-            getActive: async () => activeRecord,
-            get: async () => activeRecord,
-            create: async () => activeRecord,
-            update: async () => activeRecord,
-          },
+          ...deps,
+          sessionChainStore,
+          sessionManager: { ...deps.sessionManager, store: async (_user, _cat, _thread, id) => remembered.push(id) },
+          turnLifecycleHooks: new HostTurnLifecycleHooks(registry, () => true),
         },
         {
           catId: 'opus',
-          service,
           prompt: 'test',
           userId: 'u1',
-          threadId: activeRecord.threadId,
+          threadId,
+          ownerAuthProvenance: 'strict',
           isLastCat: true,
-          entityNudgePresentation: {
-            sourceMessageId: 'source',
-            candidates: {},
-            service: {
-              preparePresentation: () => ({
-                result: { nudges: [] },
-                renderedNudges: [{}],
-                isCurrent: () => true,
-                promptContext: '[entity-nudge]known source[/entity-nudge]',
-                confirmAssembled: () => {
-                  confirmations++;
-                },
-              }),
+          service: {
+            injectsL0Natively: () => true,
+            async *invoke(prompt, options) {
+              attempts += 1;
+              if (attempts > 1) throw new Error('fresh retry could not start');
+              yield { type: 'session_init', catId: 'opus', sessionId: 'withdrawn-native', timestamp: Date.now() };
+              assert.equal(registry.setPromptContributionEnabled(pluginId, 'opening', false), true);
+              assert.equal(options.signal.aborted, true);
+              await options.beforeProviderLaunch(lifecycleRequest(prompt));
             },
           },
         },
       ),
     );
-    const error = messages.find((message) => message.type === 'error');
-    assert.match(error?.error ?? '', /entity_nudge_prepared_prompt_not_exact/);
+    assert.equal(attempts, 2);
     assert.equal(
-      messages.some((message) => message.type === 'text' && message.content === 'must not escape'),
-      false,
+      messages.some((message) => message.type === 'error'),
+      true,
     );
-    assert.equal(confirmations, 1, 'only the exact first generation may be confirmed');
+    assert.equal(sessionChainStore.getActive('opus', threadId, 'u1')?.cliSessionId, undefined);
+    assert.deepEqual(remembered, []);
   });
 
   it('F299 rejects substantive output when a provider bypasses the durable request-generation fence', async () => {
@@ -9373,778 +9474,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(callbackEnv.OPENROUTER_API_KEY, 'sk-openrouter-key');
   });
 
-  it('clowder-ai#223: unknown canonical provider/model without ocProviderName writes invocation-scoped OPENCODE_CONFIG and cleans it up', async () => {
-    const mod = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-    mod._resetOpenCodeKnownModels(new Set(['anthropic/claude-opus-4-6']));
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'f189-opencode-custom-provider-'));
-    process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    const customProfile = await createProviderProfile(root, {
-      provider: 'openai',
-      name: 'maas-openai',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'openai',
-      baseUrl: 'https://maas.example/v1',
-      apiKey: 'sk-maas-key',
-      models: ['maas/glm-5'],
-      setActive: false,
-    });
-    const accountsPath = join(root, '.cat-cafe', 'accounts.json');
-    const accounts = JSON.parse(await readFile(accountsPath, 'utf-8'));
-    accounts[customProfile.id].modelAliases = { 'glm-5': 'upstream-glm-5' };
-    await writeFile(accountsPath, `${JSON.stringify(accounts, null, 2)}\n`, 'utf-8');
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig, 'opencode config should exist in registry');
-    const boundCatId = 'opencode-maas-bound-test';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: customProfile.id,
-      defaultModel: 'maas/glm-5',
-    });
-
-    const optionsSeen = [];
-    let seenConfigPath;
-    let seenRuntimeConfig;
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        seenConfigPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        assert.ok(seenConfigPath, 'custom provider should receive OPENCODE_CONFIG');
-        seenRuntimeConfig = JSON.parse(await readFile(seenConfigPath, 'utf-8'));
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      const messages = await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test',
-          userId: 'user-f189-opencode-custom-provider',
-          threadId: 'thread-f189-opencode-custom-provider',
-          isLastCat: true,
-        }),
-      );
-      assert.ok(messages.some((m) => m.type === 'done'));
-    } finally {
-      process.chdir(previousCwd);
-      mod._resetOpenCodeKnownModels(null);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    assert.equal(callbackEnv.CAT_CAFE_EFFECTIVE_PROTOCOL, undefined);
-    assert.equal(callbackEnv.CAT_CAFE_OC_API_KEY, 'sk-maas-key');
-    assert.equal(callbackEnv.CAT_CAFE_OC_BASE_URL, 'https://maas.example/v1');
-    assert.equal(seenRuntimeConfig?.model, 'maas/glm-5');
-    assert.equal(seenRuntimeConfig?.provider?.maas?.npm, '@ai-sdk/openai-compatible');
-    assert.deepStrictEqual(seenRuntimeConfig?.provider?.maas?.models, {
-      'glm-5': { id: 'upstream-glm-5', name: 'glm-5' },
-    });
-    await assert.rejects(readFile(seenConfigPath, 'utf-8'));
-  });
-
-  for (const { label, baseUrl } of [
-    { label: 'GLM v4', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
-    { label: 'GLM Coding Plan v4', baseUrl: 'https://api.z.ai/api/coding/paas/v4' },
-  ]) {
-    it(`clowder-ai#1113: ${label} OpenCode binding preserves versioned baseUrl`, async () => {
-      const { createProviderProfile } = await import('./helpers/create-test-account.js');
-      const root = await mkdtemp(join(tmpdir(), 'clowder1113-opencode-glm-v4-'));
-      process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
-      const apiDir = join(root, 'packages', 'api');
-      await mkdir(apiDir, { recursive: true });
-      await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-      const customProfile = await createProviderProfile(root, {
-        provider: 'openai',
-        name: 'zhipu-api',
-        mode: 'api_key',
-        authType: 'api_key',
-        protocol: 'openai',
-        baseUrl,
-        apiKey: 'sk-zhipu-key',
-        models: ['zhipu/glm-4.6v'],
-        setActive: false,
-      });
-
-      const registrySnapshot = catRegistry.getAllConfigs();
-      const originalConfig = catRegistry.tryGet('opencode')?.config;
-      assert.ok(originalConfig, 'opencode config should exist in registry');
-      const boundCatId = `opencode-zhipu-${label.toLowerCase().replace(/\W+/g, '-')}`;
-      catRegistry.register(boundCatId, {
-        ...originalConfig,
-        id: boundCatId,
-        mentionPatterns: [`@${boundCatId}`],
-        clientId: 'opencode',
-        accountRef: customProfile.id,
-        defaultModel: 'zhipu/glm-4.6v',
-        provider: 'zhipu',
-      });
-
-      const optionsSeen = [];
-      let seenConfigPath;
-      let seenRuntimeConfig;
-      const service = {
-        l0CompilerFn: dummyL0CompilerFn,
-        async *invoke(_prompt, options) {
-          optionsSeen.push(options ?? {});
-          seenConfigPath = options?.callbackEnv?.OPENCODE_CONFIG;
-          assert.ok(seenConfigPath, 'GLM OpenCode binding should receive OPENCODE_CONFIG');
-          seenRuntimeConfig = JSON.parse(await readFile(seenConfigPath, 'utf-8'));
-          yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-        },
-      };
-
-      const deps = makeDeps();
-      const previousCwd = process.cwd();
-      try {
-        process.chdir(apiDir);
-        const messages = await collect(
-          invokeSingleCat(deps, {
-            catId: boundCatId,
-            service,
-            prompt: 'test GLM v4 routing',
-            userId: 'user-clowder1113-opencode-glm-v4',
-            threadId: 'thread-clowder1113-opencode-glm-v4',
-            isLastCat: true,
-          }),
-        );
-        assert.ok(messages.some((m) => m.type === 'done'));
-      } finally {
-        process.chdir(previousCwd);
-        catRegistry.reset();
-        for (const [id, config] of Object.entries(registrySnapshot)) {
-          catRegistry.register(id, config);
-        }
-        await rmWithRetry(root);
-      }
-
-      const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-      assert.equal(callbackEnv.CAT_CAFE_OC_API_KEY, 'sk-zhipu-key');
-      assert.equal(callbackEnv.CAT_CAFE_OC_BASE_URL, baseUrl);
-      assert.equal(seenRuntimeConfig?.model, 'zhipu/glm-4.6v');
-      assert.equal(seenRuntimeConfig?.provider?.zhipu?.npm, '@ai-sdk/openai-compatible');
-      assert.deepStrictEqual(seenRuntimeConfig?.provider?.zhipu?.models, { 'glm-4.6v': { name: 'glm-4.6v' } });
-      await assert.rejects(readFile(seenConfigPath, 'utf-8'));
-    });
-  }
-
-  it('clowder-ai#223: bare model + provider assembles composite model for custom provider routing', async () => {
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'f189-oc-bare-model-'));
-    process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    const customProfile = await createProviderProfile(root, {
-      provider: 'openai',
-      name: 'minimax-api',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'openai',
-      baseUrl: 'https://api.minimax.io/v1',
-      apiKey: 'sk-minimax-key',
-      models: ['MiniMax-M2.7'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig, 'opencode config should exist in registry');
-    const boundCatId = 'opencode-minimax-bare';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: customProfile.id,
-      defaultModel: 'MiniMax-M2.7',
-      provider: 'minimax',
-    });
-
-    let seenConfigPath;
-    let seenRuntimeConfig;
-    const optionsSeen = [];
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        seenConfigPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        assert.ok(seenConfigPath, 'bare model + ocProviderName should receive OPENCODE_CONFIG');
-        seenRuntimeConfig = JSON.parse(await readFile(seenConfigPath, 'utf-8'));
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      const messages = await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test bare model routing',
-          userId: 'user-f189-bare-model',
-          threadId: 'thread-f189-bare-model',
-          isLastCat: true,
-        }),
-      );
-      assert.ok(messages.some((m) => m.type === 'done'));
-    } finally {
-      process.chdir(previousCwd);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE, 'minimax/MiniMax-M2.7');
-    assert.equal(callbackEnv.CAT_CAFE_OC_API_KEY, 'sk-minimax-key');
-    assert.equal(callbackEnv.CAT_CAFE_OC_BASE_URL, 'https://api.minimax.io/v1');
-    assert.equal(seenRuntimeConfig?.model, 'minimax/MiniMax-M2.7');
-    assert.equal(seenRuntimeConfig?.provider?.minimax?.npm, '@ai-sdk/openai-compatible');
-    assert.ok(seenRuntimeConfig?.provider?.minimax?.models?.['MiniMax-M2.7']);
-    await assert.rejects(readFile(seenConfigPath, 'utf-8'));
-  });
-
-  it('clowder-ai#223-fix: builtin ocProviderName with custom baseUrl still generates OPENCODE_CONFIG', async () => {
-    // Regression: ocProviderName="anthropic" + baseUrl="https://api.minimax.io/v1"
-    // was skipped by BUILTIN_OPENCODE_PROVIDERS guard, leaving opencode without custom config.
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'f189-builtin-ocprovider-'));
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    const customProfile = await createProviderProfile(root, {
-      provider: 'anthropic',
-      name: 'minimax-anthropic-compat',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'openai',
-      baseUrl: 'https://api.minimax.io/v1',
-      apiKey: 'sk-minimax-key',
-      models: ['MiniMax-M2.7'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig, 'opencode config should exist in registry');
-    const boundCatId = 'opencode-minimax-builtin-oc';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: customProfile.id,
-      defaultModel: 'MiniMax-M2.7',
-      provider: 'anthropic',
-    });
-
-    let seenConfigPath;
-    let seenRuntimeConfig;
-    const optionsSeen = [];
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        seenConfigPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        assert.ok(seenConfigPath, 'builtin ocProviderName + custom baseUrl must still receive OPENCODE_CONFIG');
-        seenRuntimeConfig = JSON.parse(await readFile(seenConfigPath, 'utf-8'));
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      const messages = await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test builtin provider with custom baseUrl',
-          userId: 'user-f189-builtin-fix',
-          threadId: 'thread-f189-builtin-fix',
-          isLastCat: true,
-        }),
-      );
-      assert.ok(messages.some((m) => m.type === 'done'));
-    } finally {
-      process.chdir(previousCwd);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE, 'anthropic/MiniMax-M2.7');
-    assert.ok(callbackEnv.OPENCODE_CONFIG, 'OPENCODE_CONFIG must be set for custom endpoint');
-    assert.equal(callbackEnv.CAT_CAFE_OC_API_KEY, 'sk-minimax-key');
-    assert.equal(callbackEnv.CAT_CAFE_OC_BASE_URL, 'https://api.minimax.io/v1');
-    assert.equal(seenRuntimeConfig?.model, 'anthropic/MiniMax-M2.7');
-    assert.ok(seenRuntimeConfig?.provider?.anthropic);
-    assert.ok(seenRuntimeConfig?.provider?.anthropic?.models?.['MiniMax-M2.7']);
-    await assert.rejects(readFile(seenConfigPath, 'utf-8'));
-  });
-
-  it('fix(#280): builtin ocProviderName without baseUrl still generates OPENCODE_CONFIG', async () => {
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'fix280-builtin-oc-provider-'));
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    const anthropicProfile = await createProviderProfile(root, {
-      provider: 'anthropic',
-      name: 'anthropic-api',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'anthropic',
-      apiKey: 'sk-ant-test-key',
-      models: ['claude-opus-4-6'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig, 'opencode config should exist in registry');
-    const boundCatId = 'opencode-anthropic-builtin-test';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: anthropicProfile.id,
-      defaultModel: 'claude-opus-4-6',
-      provider: 'anthropic',
-    });
-
-    let seenConfigPath;
-    let seenRuntimeConfig;
-    const optionsSeen = [];
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        seenConfigPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        assert.ok(seenConfigPath, 'builtin ocProviderName should still receive OPENCODE_CONFIG');
-        seenRuntimeConfig = JSON.parse(await readFile(seenConfigPath, 'utf-8'));
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      const messages = await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test builtin provider routing',
-          userId: 'user-fix280',
-          threadId: 'thread-fix280',
-          isLastCat: true,
-        }),
-      );
-      assert.ok(messages.some((m) => m.type === 'done'));
-    } finally {
-      process.chdir(previousCwd);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE, 'anthropic/claude-opus-4-6');
-    assert.equal(callbackEnv.CAT_CAFE_OC_API_KEY, 'sk-ant-test-key');
-    assert.equal(seenRuntimeConfig?.model, 'anthropic/claude-opus-4-6');
-    assert.equal(seenRuntimeConfig?.provider?.anthropic?.npm, '@ai-sdk/anthropic');
-    assert.ok(seenRuntimeConfig?.provider?.anthropic?.models?.['claude-opus-4-6']);
-    await assert.rejects(readFile(seenConfigPath, 'utf-8'));
-  });
-
-  it('known model with mcpServerPath enters clowder-ai#223 gate for deterministic MCP injection', async () => {
-    // When a model IS in the known-models set (so !knownModels.has(model) is false)
-    // but resolveDefaultClaudeMcpServerPath() returns a path (mcpServerPath exists),
-    // the || mcpServerPath branch should trigger clowder-ai#223 config generation.
-    // This ensures known models get deterministic MCP in game sessions.
-    const mod = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-    mod._resetOpenCodeKnownModels(new Set(['anthropic/claude-opus-4-6']));
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'mcp-known-model-'));
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    // Create fake mcp-server/dist/index.js so resolveDefaultClaudeMcpServerPath() finds it
-    const mcpDir = join(root, 'packages', 'mcp-server', 'dist');
-    await mkdir(mcpDir, { recursive: true });
-    await writeFile(join(mcpDir, 'index.js'), '// stub mcp server', 'utf-8');
-    for (const entry of ['collab.js', 'memory.js', 'signals.js', 'limb.js']) {
-      await writeFile(join(mcpDir, entry), '// stub split server', 'utf-8');
-    }
-
-    const anthropicProfile = await createProviderProfile(root, {
-      provider: 'anthropic',
-      name: 'claude-api-mcp',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'anthropic',
-      baseUrl: 'https://api.anthropic.com',
-      apiKey: 'sk-ant-mcp-key',
-      models: ['claude-opus-4-6'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig, 'opencode config should exist in registry');
-    const boundCatId = 'opencode-mcp-known-model-test';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: anthropicProfile.id,
-      defaultModel: 'anthropic/claude-opus-4-6',
-      // Deliberately NO provider field — so hasExplicitOcProvider is false.
-      // The test verifies the || mcpServerPath branch alone triggers config generation.
-    });
-
-    let seenConfigPath;
-    let seenRuntimeConfig;
-    const optionsSeen = [];
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        seenConfigPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        assert.ok(seenConfigPath, 'known model must still receive OPENCODE_CONFIG when mcpServerPath exists');
-        try {
-          seenRuntimeConfig = JSON.parse(await readFile(seenConfigPath, 'utf-8'));
-        } catch {
-          /* will be checked below */
-        }
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test known model with mcp injection',
-          userId: 'user-mcp-known-model',
-          threadId: 'thread-mcp-known-model',
-          isLastCat: true,
-        }),
-      );
-    } finally {
-      process.chdir(previousCwd);
-      mod._resetOpenCodeKnownModels(null);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    assert.ok(callbackEnv.OPENCODE_CONFIG, 'OPENCODE_CONFIG must be set when mcpServerPath exists for known model');
-    assert.equal(callbackEnv.CAT_CAFE_OC_API_KEY, 'sk-ant-mcp-key');
-    assert.ok(seenRuntimeConfig, 'runtime config must be parseable');
-    assert.ok(seenRuntimeConfig.mcp, 'runtime config must contain mcp section');
-    assert.equal(seenRuntimeConfig.mcp['cat-cafe'], undefined, 'monolith must not be injected');
-    const mcpCollab = seenRuntimeConfig.mcp['cat-cafe-collab'];
-    assert.ok(mcpCollab, 'split server cat-cafe-collab expected');
-    const { upstream, launchEnv } = openCodeDirectMcpContract(mcpCollab);
-
-    assert.equal(upstream.command, process.execPath, 'the original split server retains the runtime Node binary');
-    assert.equal(upstream.args.length, 1);
-    assert.equal(upstream.args[0], fileURLToPath(import.meta.resolve('@cat-cafe/mcp-server/dist/collab.js')));
-    for (const env of [launchEnv, upstream.env])
-      for (const key of ['CAT_CAFE_API_URL', 'CAT_CAFE_INVOCATION_ID', 'CAT_CAFE_CALLBACK_TOKEN'])
-        assert.equal(env[key], undefined, `the disk config must defer ${key} to the native config hook`);
-    assert.ok(callbackEnv.CAT_CAFE_API_URL);
-    assert.ok(callbackEnv.CAT_CAFE_INVOCATION_ID);
-    assert.ok(callbackEnv.CAT_CAFE_CALLBACK_TOKEN);
-    // Config file should be cleaned up after invocation
-    await assert.rejects(readFile(seenConfigPath, 'utf-8'));
-  });
-
-  it(
-    'known model with CAT_CAFE_MCP_SERVER_PATH enters clowder-ai#223 gate without default candidates',
-    { concurrency: false },
-    async () => {
-      const mod = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-      mod._resetOpenCodeKnownModels(new Set(['anthropic/claude-opus-4-6']));
-      const { createProviderProfile } = await import('./helpers/create-test-account.js');
-      const root = await mkdtemp(join(tmpdir(), 'mcp-env-known-model-'));
-      const apiDir = join(root, 'packages', 'api');
-      const externalMcpDir = join(root, 'tmp-mcp');
-      await mkdir(apiDir, { recursive: true });
-      await mkdir(externalMcpDir, { recursive: true });
-      await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-      const envMcpPath = join(externalMcpDir, 'index.js');
-      await writeFile(envMcpPath, '// stub mcp server from env', 'utf-8');
-      for (const entry of ['collab.js', 'memory.js', 'signals.js', 'limb.js']) {
-        await writeFile(join(externalMcpDir, entry), '// stub split server', 'utf-8');
-      }
-
-      const anthropicProfile = await createProviderProfile(root, {
-        provider: 'anthropic',
-        name: 'claude-api-mcp-env',
-        mode: 'api_key',
-        authType: 'api_key',
-        protocol: 'anthropic',
-        baseUrl: 'https://api.anthropic.com',
-        apiKey: 'sk-ant-mcp-env-key',
-        models: ['claude-opus-4-6'],
-        setActive: false,
-      });
-
-      const registrySnapshot = catRegistry.getAllConfigs();
-      const originalConfig = catRegistry.tryGet('opencode')?.config;
-      assert.ok(originalConfig, 'opencode config should exist in registry');
-      const boundCatId = 'opencode-mcp-env-known-model-test';
-      catRegistry.register(boundCatId, {
-        ...originalConfig,
-        id: boundCatId,
-        mentionPatterns: [`@${boundCatId}`],
-        clientId: 'opencode',
-        accountRef: anthropicProfile.id,
-        defaultModel: 'anthropic/claude-opus-4-6',
-      });
-
-      let seenConfigPath;
-      let seenRuntimeConfig;
-      const optionsSeen = [];
-      const service = {
-        l0CompilerFn: dummyL0CompilerFn,
-        async *invoke(_prompt, options) {
-          optionsSeen.push(options ?? {});
-          seenConfigPath = options?.callbackEnv?.OPENCODE_CONFIG;
-          assert.ok(
-            seenConfigPath,
-            'known model must still receive OPENCODE_CONFIG when CAT_CAFE_MCP_SERVER_PATH is set',
-          );
-          try {
-            seenRuntimeConfig = JSON.parse(await readFile(seenConfigPath, 'utf-8'));
-          } catch {
-            /* checked below */
-          }
-          yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-        },
-      };
-
-      const deps = makeDeps();
-      const previousCwd = process.cwd();
-      const previousEnvMcpPath = process.env.CAT_CAFE_MCP_SERVER_PATH;
-      try {
-        process.chdir(apiDir);
-        process.env.CAT_CAFE_MCP_SERVER_PATH = envMcpPath;
-        await collect(
-          invokeSingleCat(deps, {
-            catId: boundCatId,
-            service,
-            prompt: 'test known model with env mcp injection',
-            userId: 'user-mcp-env-known-model',
-            threadId: 'thread-mcp-env-known-model',
-            isLastCat: true,
-          }),
-        );
-      } finally {
-        process.chdir(previousCwd);
-        if (previousEnvMcpPath === undefined) delete process.env.CAT_CAFE_MCP_SERVER_PATH;
-        else process.env.CAT_CAFE_MCP_SERVER_PATH = previousEnvMcpPath;
-        mod._resetOpenCodeKnownModels(null);
-        catRegistry.reset();
-        for (const [id, config] of Object.entries(registrySnapshot)) {
-          catRegistry.register(id, config);
-        }
-        await rmWithRetry(root);
-      }
-
-      const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-      assert.ok(
-        callbackEnv.OPENCODE_CONFIG,
-        'OPENCODE_CONFIG must be set when CAT_CAFE_MCP_SERVER_PATH exists for known model',
-      );
-      assert.equal(callbackEnv.CAT_CAFE_OC_API_KEY, 'sk-ant-mcp-env-key');
-      assert.ok(seenRuntimeConfig, 'runtime config must be parseable');
-      assert.ok(seenRuntimeConfig.mcp, 'runtime config must contain mcp section');
-      assert.equal(seenRuntimeConfig.mcp['cat-cafe'], undefined, 'monolith must not be injected');
-      const mcpCollab = seenRuntimeConfig.mcp['cat-cafe-collab'];
-      assert.ok(mcpCollab, 'split server cat-cafe-collab expected');
-      const { upstream, launchEnv } = openCodeDirectMcpContract(mcpCollab);
-
-      assert.equal(upstream.command, process.execPath);
-      assert.deepEqual(
-        upstream.args,
-        [fileURLToPath(import.meta.resolve('@cat-cafe/mcp-server/dist/collab.js'))],
-        'managed execution uses the API package even with an explicit MCP discovery path',
-      );
-      for (const env of [launchEnv, upstream.env])
-        for (const key of ['CAT_CAFE_API_URL', 'CAT_CAFE_INVOCATION_ID', 'CAT_CAFE_CALLBACK_TOKEN'])
-          assert.equal(env[key], undefined, `the disk config must defer ${key} to the native config hook`);
-      assert.ok(callbackEnv.CAT_CAFE_API_URL);
-      assert.ok(callbackEnv.CAT_CAFE_INVOCATION_ID);
-      assert.ok(callbackEnv.CAT_CAFE_CALLBACK_TOKEN);
-      await assert.rejects(readFile(seenConfigPath, 'utf-8'));
-    },
-  );
-
-  // F203 Phase I AC-I4: subscription/unresolved OpenCode path gets instructions-only L0 config
-  it('F203-I: OpenCode subscription path → full runtime config (MCP + L0) + no API key injection', async () => {
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'f203-subscription-oc-'));
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-    const mcpDir = join(root, 'packages', 'mcp-server', 'dist');
-    await mkdir(mcpDir, { recursive: true });
-    await writeFile(join(mcpDir, 'index.js'), '// stub mcp server', 'utf-8');
-    for (const entry of ['collab.js', 'memory.js', 'signals.js', 'limb.js']) {
-      await writeFile(join(mcpDir, entry), '// stub split server', 'utf-8');
-    }
-
-    // OpenCode owns this native subscription; the model provider is Anthropic.
-    const subscriptionProfile = await createProviderProfile(root, {
-      clientId: 'opencode',
-      provider: 'anthropic',
-      name: 'claude-subscription',
-      mode: 'subscription',
-      authType: 'subscription',
-      protocol: 'anthropic',
-      baseUrl: '',
-      apiKey: '',
-      models: ['claude-opus-4-6'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig);
-    const boundCatId = 'opencode-subscription-test';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: subscriptionProfile.id,
-      defaultModel: 'anthropic/claude-opus-4-6',
-    });
-
-    const optionsSeen = [];
-    let seenRuntimeConfig;
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        const configPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        if (configPath) {
-          seenRuntimeConfig = JSON.parse(await readFile(configPath, 'utf-8'));
-        }
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test subscription opencode path',
-          userId: 'user-f203-subscription',
-          threadId: 'thread-f203-subscription',
-          isLastCat: true,
-        }),
-      );
-
-      const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-      // Non-api_key auth gets full runtime config (MCP + L0 + model routing)
-      // but signals instructions-only so buildEnv preserves native auth
-      assert.ok(callbackEnv.OPENCODE_CONFIG, 'subscription path must get OPENCODE_CONFIG with MCP + L0');
-      assert.strictEqual(
-        callbackEnv.CAT_CAFE_OC_INSTRUCTIONS_ONLY,
-        '1',
-        'non-api_key must signal instructions-only to preserve native auth',
-      );
-      // Non-api_key: no credential injection (auth handled natively by OpenCode)
-      assert.strictEqual(callbackEnv.CAT_CAFE_OC_API_KEY, undefined, 'no API key for non-api_key auth');
-      assert.strictEqual(
-        callbackEnv.CAT_CAFE_ANTHROPIC_PROFILE_MODE,
-        'subscription',
-        'must pass subscription profile mode',
-      );
-      const runtimeConfig = seenRuntimeConfig;
-      assert.ok(runtimeConfig, 'fake service must observe runtime config before cleanup');
-      assert.equal(runtimeConfig.model, 'anthropic/claude-opus-4-6', 'model routing must stay in runtime config');
-      assert.ok(runtimeConfig.provider?.anthropic, 'provider routing must stay in runtime config');
-      assert.equal(
-        runtimeConfig.provider.anthropic.options.apiKey,
-        undefined,
-        'non-api_key runtime config must not reference missing CAT_CAFE_OC_API_KEY',
-      );
-      assert.equal(
-        runtimeConfig.provider.anthropic.options.baseURL,
-        undefined,
-        'non-api_key runtime config must not reference missing CAT_CAFE_OC_BASE_URL',
-      );
-      assert.equal(runtimeConfig.mcp?.['cat-cafe'], undefined, 'monolith must not be injected for subscription path');
-      assert.ok(
-        runtimeConfig.mcp?.['cat-cafe-collab'],
-        'split server cat-cafe-collab must be present for subscription path',
-      );
-    } finally {
-      process.chdir(previousCwd);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-  });
-
-  it('#1329/#1359: bare OpenCode native subscription binds the window at the Clowder AI layer and supplies no limit block', async () => {
+  it('#1329/#1359: bare OpenCode native subscription binds the window at the Clowder AI layer', async () => {
     const root = await mkdtemp(join(tmpdir(), 'context-binding-native-oc-'));
     const apiDir = join(root, 'packages', 'api');
     await mkdir(apiDir, { recursive: true });
@@ -10200,7 +9530,6 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         sessionChainStore.update(sessionId, { status: 'sealed' });
       },
     };
-    let seenRuntimeConfig;
     const service = {
       l0CompilerFn: dummyL0CompilerFn,
       contextCapability() {
@@ -10220,8 +9549,6 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         callOrder.push(['invoke']);
         seenPrompt = prompt;
         optionsSeen.push(options ?? {});
-        const configPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        if (configPath) seenRuntimeConfig = JSON.parse(await readFile(configPath, 'utf-8'));
         yield { type: 'done', catId: boundCatId, timestamp: Date.now() };
       },
     };
@@ -10252,13 +9579,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         ),
       );
 
-      assert.ok(seenRuntimeConfig, 'provider must observe a per-invocation runtime config');
-      assert.equal(seenRuntimeConfig.model, 'anthropic/claude-opus-4-6');
-      const nativeEntry = seenRuntimeConfig.provider?.anthropic?.models?.['claude-opus-4-6'];
-      assert.ok(nativeEntry, 'the native model must still be registered in the runtime config');
-      assert.equal(nativeEntry.name, 'claude-opus-4-6');
-      assert.equal(nativeEntry.limit, undefined, 'no limit block may be supplied at this layer');
-      assert.equal(seenRuntimeConfig.$schema, 'https://opencode.ai/config.json');
+      assert.equal(optionsSeen[0]?.callbackEnv?.OPENCODE_CONFIG, undefined);
       // The invocation window is still bound at the Clowder AI layer, where it
       // drives context health and session handoff.
       assert.equal(optionsSeen[0]?.contextCapacity?.windowTokens, 1_000_000);
@@ -10359,255 +9680,6 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       }
       await rmWithRetry(root);
     }
-  });
-
-  it('issue #1208/#1359: known native OpenCode model receives a schema-valid, limit-free runtime config', async () => {
-    const mod = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-    mod._resetOpenCodeKnownModels(new Set(['anthropic/claude-opus-4-6']));
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'fix280-known-legacy-model-'));
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    const anthropicProfile = await createProviderProfile(root, {
-      provider: 'anthropic',
-      name: 'claude-api-known',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'anthropic',
-      baseUrl: 'https://api.anthropic.com',
-      apiKey: 'sk-ant-known-key',
-      models: ['claude-opus-4-6'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig, 'opencode config should exist in registry');
-    const boundCatId = 'opencode-known-legacy-model-test';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: anthropicProfile.id,
-      defaultModel: 'anthropic/claude-opus-4-6',
-      contextWindow: 256_000,
-    });
-
-    const optionsSeen = [];
-    let seenRuntimeConfig;
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        const configPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        assert.ok(configPath, 'known native model must receive an invocation-scoped runtime config');
-        seenRuntimeConfig = JSON.parse(await readFile(configPath, 'utf-8'));
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    const previousEnvMcpPath = process.env.CAT_CAFE_MCP_SERVER_PATH;
-    try {
-      process.chdir(apiDir);
-      delete process.env.CAT_CAFE_MCP_SERVER_PATH;
-      await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test known legacy model skip',
-          userId: 'user-fix280-known-legacy',
-          threadId: 'thread-fix280-known-legacy',
-          isLastCat: true,
-        }),
-      );
-    } finally {
-      process.chdir(previousCwd);
-      if (previousEnvMcpPath === undefined) delete process.env.CAT_CAFE_MCP_SERVER_PATH;
-      else process.env.CAT_CAFE_MCP_SERVER_PATH = previousEnvMcpPath;
-      mod._resetOpenCodeKnownModels(null);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    assert.ok(callbackEnv.OPENCODE_CONFIG);
-    assert.equal(callbackEnv.CAT_CAFE_OC_INSTRUCTIONS_ONLY, undefined);
-    const knownEntry = seenRuntimeConfig?.provider?.anthropic?.models?.['claude-opus-4-6'];
-    assert.ok(knownEntry, 'the known native model must still be registered');
-    assert.equal(knownEntry.limit, undefined, 'no limit block may be supplied at this layer');
-    assert.equal(seenRuntimeConfig?.$schema, 'https://opencode.ai/config.json');
-    assert.ok(seenRuntimeConfig?.provider?.anthropic?.options, 'provider options must survive');
-  });
-
-  it('clowder-ai#223-P1: provider takes priority over parseOpenCodeModel for namespaced models', async () => {
-    // Regression (砚砚 review): defaultModel="z-ai/glm-4.7" + provider="openrouter"
-    // parseOpenCodeModel parses "z-ai" as providerName, but the real provider is "openrouter".
-    // provider must take priority when set — the "/" in the model is a namespace separator.
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'f189-namespace-priority-'));
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    const orProfile = await createProviderProfile(root, {
-      provider: 'anthropic',
-      name: 'openrouter-profile',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'openai',
-      baseUrl: 'https://openrouter.ai/api',
-      apiKey: 'sk-or-key',
-      models: ['z-ai/glm-4.7'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig, 'opencode config should exist in registry');
-    const boundCatId = 'opencode-or-namespace';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: orProfile.id,
-      defaultModel: 'z-ai/glm-4.7',
-      provider: 'openrouter',
-    });
-
-    let seenRuntimeConfig;
-    const optionsSeen = [];
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        const configPath = options?.callbackEnv?.OPENCODE_CONFIG;
-        if (configPath) {
-          seenRuntimeConfig = JSON.parse(await readFile(configPath, 'utf-8'));
-        }
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test namespace model priority',
-          userId: 'user-f189-ns',
-          threadId: 'thread-f189-ns',
-          isLastCat: true,
-        }),
-      );
-    } finally {
-      process.chdir(previousCwd);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    // Key assertions: provider "openrouter" must win over parsed "z-ai"
-    assert.equal(
-      callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE,
-      'openrouter/z-ai/glm-4.7',
-      'effective model must use provider as provider prefix, not parsed z-ai',
-    );
-    assert.ok(callbackEnv.OPENCODE_CONFIG, 'OPENCODE_CONFIG must be set');
-    assert.equal(seenRuntimeConfig?.model, 'openrouter/z-ai/glm-4.7');
-    assert.ok(seenRuntimeConfig?.provider?.openrouter, 'runtime config provider must be openrouter, not z-ai');
-  });
-
-  it('clowder-ai#223-P1-2: same-provider prefix in defaultModel + provider must NOT double-prefix', async () => {
-    // Regression (砚砚 review R2): defaultModel="openai/gpt-5.4" + provider="openai"
-    // Must produce effectiveModel="openai/gpt-5.4", NOT "openai/openai/gpt-5.4".
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
-    const root = await mkdtemp(join(tmpdir(), 'f189-double-prefix-'));
-    const apiDir = join(root, 'packages', 'api');
-    await mkdir(apiDir, { recursive: true });
-    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n', 'utf-8');
-
-    const oaiProfile = await createProviderProfile(root, {
-      clientId: 'openai',
-      provider: 'anthropic',
-      name: 'openai-compat',
-      mode: 'api_key',
-      authType: 'api_key',
-      protocol: 'openai',
-      baseUrl: 'https://api.openai.com/v1',
-      apiKey: 'sk-openai-key',
-      models: ['gpt-5.4'],
-      setActive: false,
-    });
-
-    const registrySnapshot = catRegistry.getAllConfigs();
-    const originalConfig = catRegistry.tryGet('opencode')?.config;
-    assert.ok(originalConfig);
-    const boundCatId = 'opencode-double-prefix-test';
-    catRegistry.register(boundCatId, {
-      ...originalConfig,
-      id: boundCatId,
-      mentionPatterns: [`@${boundCatId}`],
-      clientId: 'opencode',
-      accountRef: oaiProfile.id,
-      defaultModel: 'openai/gpt-5.4',
-      provider: 'openai',
-    });
-
-    const optionsSeen = [];
-    const service = {
-      l0CompilerFn: dummyL0CompilerFn,
-      async *invoke(_prompt, options) {
-        optionsSeen.push(options ?? {});
-        yield { type: 'done', catId: 'opencode', timestamp: Date.now() };
-      },
-    };
-
-    const deps = makeDeps();
-    const previousCwd = process.cwd();
-    try {
-      process.chdir(apiDir);
-      await collect(
-        invokeSingleCat(deps, {
-          catId: boundCatId,
-          service,
-          prompt: 'test double prefix',
-          userId: 'user-f189-dp',
-          threadId: 'thread-f189-dp',
-          isLastCat: true,
-        }),
-      );
-    } finally {
-      process.chdir(previousCwd);
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(registrySnapshot)) {
-        catRegistry.register(id, config);
-      }
-      await rmWithRetry(root);
-    }
-
-    const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
-    // With safeProviderName remapping, 'openai' → 'openai-compat', so the
-    // model override becomes 'openai-compat/gpt-5.4' (no double-prefix).
-    assert.equal(
-      callbackEnv.CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE,
-      'openai-compat/gpt-5.4',
-      'must remap openai → openai-compat and NOT double-prefix',
-    );
   });
 
   it('F062-fix: skips auto-seal for api_key mode when context health is approx', async () => {
@@ -11882,7 +10954,9 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
 
   it('F325 freezes native L0 independently from resumed dynamic context and preserves tool policy', async (t) => {
     const { renderFrozenL0Input } = await import('@cat-cafe/shared/l0-input');
-    const { FileProfileRepository } = await import('../dist/domains/cats/services/profile/ProfileRepository.js');
+    const { prepareInvocationExecutionBinding } = await import(
+      '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js'
+    );
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const { toolExecutionPolicyDenial } = await import(
       '../dist/domains/cats/services/agents/invocation/tool-execution-policy.js'
@@ -11890,10 +10964,21 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     const workspace = await realpath(await mkdtemp(join(tmpdir(), 'f325-native-route-l0-')));
     t.after(() => rm(workspace, { recursive: true, force: true }));
     const identity = 'F325-CANONICAL-NATIVE-L0';
-    const profileRepository = new FileProfileRepository({ dataDir: workspace });
-    const capsule = profileRepository.capsulePath('user1');
-    await mkdir(dirname(capsule), { recursive: true });
-    await writeFile(capsule, identity);
+    const reference = 'F325-REFERENCE-DIRECTORY-ONLY';
+    const hooks = new LifecycleHookRegistry();
+    const lifecycle = new AbortController();
+    hooks.register(
+      { pluginId: 'dev.fixture.opening', pluginInstanceId: 'opening-instance' },
+      [{ type: 'lifecycle-hook', id: 'opening', hook: 'session.init', method: 'fixture.opening' }],
+      async () => ({
+        fragments: [
+          { id: 'identity', section: 'identity_context', text: identity, fingerprint: 'stable-identity' },
+          { id: 'references', section: 'reference_directory', text: reference, fingerprint: 'stable-references' },
+        ],
+      }),
+      lifecycle.signal,
+      { catalogVerified: true, sessionIdentityWrite: true },
+    );
     const dynamicPack = 'F129-DYNAMIC-PACK-MUST-NOT-BECOME-NATIVE-L0';
     const nativeId = 'f325-native-route-session';
     const nativeEpochStore = new InMemoryContextEpochStore();
@@ -11920,12 +11005,18 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       }),
       async *invokeWithContinuityPreflight(preflight, options) {
         const { sessionId, frozenL0Input, toolExecutionPolicy } = options;
-        calls.push({ sessionId, l0: renderFrozenL0Input(frozenL0Input), toolExecutionPolicy });
         const runtimeSessionId = sessionId ?? nativeId;
-        await preflight.settle({
+        const input = await preflight.settle({
           evidence: sessionId
             ? { kind: 'resumed', requestedRuntimeSessionId: sessionId, runtimeSessionId }
             : { kind: 'started', runtimeSessionId },
+        });
+        calls.push({
+          sessionId,
+          l0: renderFrozenL0Input(frozenL0Input),
+          l0Digest: frozenL0Input.inputDigest,
+          prompt: input.prompt,
+          toolExecutionPolicy,
         });
         yield {
           type: 'session_init',
@@ -11956,8 +11047,10 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         get: async () => ({ projectPath: workspace, createdBy: 'user1' }),
         updateParticipantActivity: async () => {},
       },
-      profileRepository,
-      readOpeningCapsule: async (userId) => profileRepository.readCapsule(userId)?.content ?? null,
+      turnLifecycleHooks: new HostTurnLifecycleHooks(
+        hooks,
+        ({ ownerUserId, threadId }) => ownerUserId === 'user1' && threadId === 'thread-native-route-l0',
+      ),
     };
     let storedSession;
     deps.sessionManager = {
@@ -11972,6 +11065,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       service,
       prompt: 'Read the current task.',
       userId: 'user1',
+      ownerAuthProvenance: 'strict',
       threadId: 'thread-native-route-l0',
       isLastCat: true,
       toolExecutionPolicy: { mode: 'read_only' },
@@ -11991,8 +11085,17 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       calls.map(({ sessionId }) => sessionId),
       [undefined, nativeId],
     );
-    for (const { l0, toolExecutionPolicy } of calls) {
+    assert.ok(calls[0].prompt.includes(reference));
+    assert.equal(calls[0].l0Digest, calls[1].l0Digest);
+    const compatible = await prepareInvocationExecutionBinding(deps, {
+      ...params,
+      ownerAuthProvenance: 'compatibility_fallback',
+    });
+    assert.ok(!renderFrozenL0Input(compatible.frozenL0Input).includes(identity));
+    for (const { l0, prompt, toolExecutionPolicy } of calls) {
       assert.ok(l0.includes(identity));
+      assert.ok(!l0.includes(reference));
+      assert.ok(!prompt.includes(identity));
       assert.ok(!l0.includes(dynamicPack));
       assert.deepEqual(toolExecutionPolicy, { mode: 'read_only' });
     }

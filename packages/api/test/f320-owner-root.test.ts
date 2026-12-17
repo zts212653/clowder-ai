@@ -10,8 +10,9 @@ import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js
 import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-account.js';
 import { codexManagedLaunchArgs } from '../src/config/codex-managed-launch.js';
 import { assertCodexSharedStateRoots } from '../src/config/codex-shared-state.js';
-import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { readCodexV2OAuthScope } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
+import { readCodexV2OAuthScope } from '../src/config/native-accounts/codex-managed-app-server-scope.js';
+import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
+import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { ownedManagedFixture } from './helpers/f320-owned-account.js';
 
 test('final managed environment reads the canonical owner, not an external cwd without a global override', () => {
@@ -30,7 +31,7 @@ test('final managed environment reads the canonical owner, not an external cwd w
   }
 });
 
-test('the official managed App Server grant keeps the frozen account owner across an external cwd', async () => {
+test('the official managed App Server grant keeps the frozen account owner across an external cwd', async (t) => {
   const f = ownedManagedFixture();
   const savedRoles = catRegistry.getAllConfigs();
   const catId = createCatId('f320-managed-foreign-cwd');
@@ -80,7 +81,7 @@ test('the official managed App Server grant keeps the frozen account owner acros
     assert.equal(admitted.env.CODEX_SQLITE_HOME, f.state);
     assert.equal(admitted.env.CODEX_CAT_ACCOUNT_OWNER_ROOT, f.owner);
     assert.equal(admitted.env.CODEX_CAT_EXPECTED_USER_ID, f.identity.userId);
-    assert.ok(admitted.args.includes('cli_auth_credentials_store="file"'));
+    assert.ok((await signedCodexAppServerArgs(t, admitted)).includes('cli_auth_credentials_store="file"'));
     await assert.rejects(
       readCodexV2OAuthScope(
         {

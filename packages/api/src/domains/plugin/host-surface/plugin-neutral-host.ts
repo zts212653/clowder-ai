@@ -18,12 +18,15 @@ import {
   type CollectiveMaterialSourceHolder,
   createCollectiveMaterialSourceProxy,
 } from './collective-material-source.js';
+import type { PluginManagedThreadsHost } from './conversation/plugin-managed-threads.js';
 import type { ConversationStorageSources } from './conversation-storage-sources.js';
 import {
   createPluginIsolatedTextHost,
   type PluginIsolatedTextHost,
   type PluginIsolatedTextServices,
 } from './neutral/isolated-text.js';
+import type { PluginDocumentEncoderHost } from './neutral/plugin-document-encoder.js';
+import { createPluginSchedules, type PluginSchedulesHost } from './neutral/plugin-schedules.js';
 import { createPluginWorkspaceTextHost, type PluginWorkspaceTextHost } from './neutral/workspace-text.js';
 import { createPluginMembersHost, type PluginMembersHost, type PluginMembersServices } from './plugin-members-host.js';
 import type { PluginUsageHost } from './plugin-usage-host.js';
@@ -58,6 +61,10 @@ export interface PluginNeutralHost {
   readonly ownerChat?: import('./plugin-owner-chat.js').PluginOwnerChatHost;
   readonly runtimeInfo?: { get(): Promise<PluginRuntimeInfo> };
   readonly memberSessions?: import('../member-sessions/host.js').PluginMemberSessionsHost;
+  readonly memberRuns?: import('../member-sessions/detached/detached-runs.js').PluginMemberRunsHost;
+  readonly managedThreads?: PluginManagedThreadsHost;
+  readonly documentEncoder?: PluginDocumentEncoderHost;
+  readonly schedules?: PluginSchedulesHost;
   readonly isolatedText?: PluginIsolatedTextHost;
   readonly workspaceRead?: PluginWorkspaceTextHost;
   readonly collectiveMaterialSource?: CollectiveMaterialSourcePort;
@@ -73,8 +80,21 @@ interface Deps {
   readonly ownerChat?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['ownerChat'];
   readonly runtimeInfo?: () => PluginRuntimeInfo;
   readonly memberSessions?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['memberSessions'];
+  readonly memberRuns?: (
+    pkg: PluginPackageRecord,
+    assertCurrent: () => Promise<void>,
+  ) => PluginNeutralHost['memberRuns'];
+  readonly managedThreads?: (
+    pkg: PluginPackageRecord,
+    assertCurrent: () => Promise<void>,
+  ) => PluginNeutralHost['managedThreads'];
+  readonly documentEncoder?: (
+    pkg: PluginPackageRecord,
+    assertCurrent: () => Promise<void>,
+  ) => PluginNeutralHost['documentEncoder'];
   readonly isolatedText?: PluginIsolatedTextServices;
   readonly workspaceOwnerUserId?: string;
+  readonly triggerSchedule?: Parameters<typeof createPluginSchedules>[0]['trigger'];
   readonly collectiveMaterialSource?: CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: CollectiveArtifactOwnerHolder;
   readonly activationSignal?: AbortSignal;
@@ -149,6 +169,21 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
         }
       : {}),
     ...(deps.memberSessions ? { memberSessions: deps.memberSessions(current) } : {}),
+    ...(deps.memberRuns ? { memberRuns: deps.memberRuns(pkg, current) } : {}),
+    ...(deps.managedThreads ? { managedThreads: deps.managedThreads(pkg, current) } : {}),
+    ...(deps.documentEncoder ? { documentEncoder: deps.documentEncoder(pkg, current) } : {}),
+    ...(deps.triggerSchedule &&
+    deps.workspaceOwnerUserId &&
+    pkg.manifest?.contributions?.some(({ type }) => type === 'schedule')
+      ? {
+          schedules: createPluginSchedules({
+            pluginInstanceId: deps.pluginInstanceId,
+            ownerUserId: deps.workspaceOwnerUserId,
+            assertCurrent: current,
+            trigger: deps.triggerSchedule,
+          }),
+        }
+      : {}),
     ...(deps.isolatedText && declares('isolated-text')
       ? {
           isolatedText: createPluginIsolatedTextHost({

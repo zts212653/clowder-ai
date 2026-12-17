@@ -1,15 +1,15 @@
+import { isProviderSemanticEvent } from '@cat-cafe/shared';
 import type { AgentAdapterLiveRuntime } from '@clowder-ai/agent-contract';
-import {
-  type CodexLiveRunPort,
-  CodexLiveStartupCancelledError,
-} from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
-import { LIVE_CONTEXT_TRIGGER } from '../../../cats/services/agents/providers/CodexLiveTurnInput.js';
 import type {
   LiveProviderInputOutcome,
   PreparedProviderRequestV1,
   ProviderRequestGenerationCommitV1,
 } from '../../../cats/services/types.js';
-import { deferred } from '../live-call-async.js';
+import { deferred, record } from '../live-call-async.js';
+import { type LiveRunPort, LiveStartupCancelledError } from './live-native-port.js';
+
+const LIVE_CONTEXT_TRIGGER =
+  'The Host attached source-linked context at its original trust level. Continue this call; this is not a new user request.';
 
 type Scope = { hostSessionId: string; nativeSessionId: string };
 type Evidence = Pick<PreparedProviderRequestV1, 'runtime' | 'tools'> & {
@@ -19,7 +19,7 @@ type Evidence = Pick<PreparedProviderRequestV1, 'runtime' | 'tools'> & {
 
 /** An admitted adapter holds its duplex attachment while its Worker owns the call. */
 export function createLiveCompanionWorkerPort(
-  call: CodexLiveRunPort,
+  call: LiveRunPort,
   scope: Scope,
   signal: AbortSignal,
   evidence: Evidence,
@@ -35,7 +35,7 @@ export function createLiveCompanionWorkerPort(
   return {
     async authorizeStart(binding) {
       if (startAuthorized || !matchesBinding(binding)) throw new Error('Live Worker binding unavailable');
-      if (signal.aborted || call.startupSignal?.reason instanceof CodexLiveStartupCancelledError) return false;
+      if (signal.aborted || call.startupSignal?.reason instanceof LiveStartupCancelledError) return false;
       call.startupSignal?.throwIfAborted();
       startAuthorized = true;
       return true;
@@ -118,22 +118,39 @@ export function createLiveCompanionWorkerPort(
       await evidence.outcome?.({ request, outcome, ...(nativeTurnId ? { nativeTurnId } : {}) }).catch(() => {});
     },
     async observe(message) {
-      if (!active) throw new Error('Live Worker binding unavailable');
+      if (!active) {
+        // The final close callback may already be queued when an explicit Stop detaches the call.
+        if (
+          attached &&
+          call.startupSignal?.reason instanceof LiveStartupCancelledError &&
+          message.method === 'thread/realtime/closed' &&
+          record(message.params).threadId === scope.nativeSessionId
+        )
+          return;
+        throw new Error('Live Worker binding unavailable');
+      }
       await ready.promise;
       await call.observe(message);
     },
     async observeSubexecution(event) {
-      if (!active || event.root_execution_id !== scope.nativeSessionId)
+      if (
+        !active ||
+        !isProviderSemanticEvent(event) ||
+        event.kind !== 'subexecution' ||
+        event.rootExecutionId !== scope.nativeSessionId
+      )
         throw new Error('Live Worker binding unavailable');
       await ready.promise;
+      if (!active) return;
       await call.observeSubexecution?.(event);
     },
     async atSafeBoundary(kind, activeNativeTurn) {
       // Stop still consumes the exact terminal notification, whose boundary cannot submit new input.
       if (signal.aborted || call.startupSignal?.aborted) return;
+      if (attached && !active) return;
       if (!active) throw new Error('Live Worker binding unavailable');
       await ready.promise;
-      if (signal.aborted || call.startupSignal?.aborted) return;
+      if (!active || signal.aborted || call.startupSignal?.aborted) return;
       if (call.hasPendingInboxWake?.() === false) return;
       if (
         kind === 'idle' &&

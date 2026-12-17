@@ -224,7 +224,7 @@ button.reply-ref:hover { color: var(--fg-strong); }
 .msg.cat > .vw-card { align-self: stretch; }
 /* 提示（纯提示，悬停才出现的文字）：一个全局浮层，悬停 --tip-delay 后出现在目标旁边，离开、按下、滚动立刻消失。
    文字来自 data-tip；help 的 ? 也是它。不用原生 title（原生的延迟由系统决定，改不了） */
-.ui-tip { position: fixed; position-anchor: var(--u-anchor); position-visibility: always; position-area: bottom; margin-block: var(--sp-xs); position-try-fallbacks: flip-block, bottom span-right, bottom span-left, top span-right, top span-left; z-index: var(--z-tip); max-width: calc(80 * var(--unit)); padding: var(--sp-xs) var(--sp-s); border-radius: var(--r-s); background: var(--fg-strong); color: var(--bg-page); font-size: var(--fs-s); line-height: 1.5; white-space: pre-line; pointer-events: none; opacity: 0; visibility: hidden; box-shadow: var(--shadow-raised); }
+.ui-tip { position: fixed; position-anchor: var(--u-anchor); position-visibility: always; position-area: bottom; margin-block: var(--sp-xs); position-try-fallbacks: flip-block, bottom span-right, bottom span-left, top span-right, top span-left; z-index: var(--z-tip); max-width: min(calc(80 * var(--unit)), calc(100vw - 2 * var(--sp-s))); overflow-wrap: anywhere; padding: var(--sp-xs) var(--sp-s); border-radius: var(--r-s); background: var(--fg-strong); color: var(--bg-page); font-size: var(--fs-s); line-height: 1.5; white-space: pre-line; pointer-events: none; opacity: 0; visibility: hidden; box-shadow: var(--shadow-raised); }
 .ui-tip[popover] { inset: auto; margin-inline: 0; border: 0; }
 .ui-tip.side { position-area: left; margin: 0 var(--sp-s); position-try-fallbacks: flip-inline; }   /* 竖排提示组：先放左边，放不下翻到右边 */
 .ui-tip.on { opacity: 1; visibility: visible; }

@@ -6,6 +6,7 @@ import {
   ApprovalProducerRegistry,
   bindLegacyApprovalProducer,
 } from '../../src/domains/approval-hub/ApprovalProducerRegistry.js';
+import { createMemoryApprovalAdapter } from '../../src/domains/approval-hub/adapters/memory-approval-adapter.js';
 import { readApprovalHistoryPage } from '../../src/domains/approval-hub/approval-history-page.js';
 import type { IApprovalAdapter } from '../../src/domains/approval-hub/ports/IApprovalAdapter.js';
 import { approvalHubRoutes } from '../../src/routes/approval-hub-routes.js';
@@ -166,8 +167,14 @@ test('an unavailable source fails the page closed after sibling reads finish', a
   assert.equal(f.pageReads, 2);
 });
 
-test('a missing canonical producer is unavailable, never a complete empty history', async () => {
-  const { F276ApprovalAdapter } = await import('../../src/domains/approval-hub/adapters/F276ApprovalAdapter.js');
-  for (const adapter of [new F276ApprovalAdapter(null)])
-    await assert.rejects(adapter.listSettledPage('owner', { limit: 30 }), { statusCode: 503 });
+test('an unavailable canonical Memory producer never returns a complete empty history', async () => {
+  const adapter = createMemoryApprovalAdapter('F276', {
+    isReady: () => true,
+    attempt: async () => ({ status: 'failed', effect: 'not_started', error: new Error('unavailable') }),
+  });
+  assert.ok(adapter.listSettledPage);
+  await assert.rejects(adapter.listSettledPage('owner', { limit: 30 }), {
+    statusCode: 503,
+    code: 'APPROVAL_HISTORY_UNAVAILABLE',
+  });
 });

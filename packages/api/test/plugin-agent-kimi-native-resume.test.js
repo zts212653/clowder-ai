@@ -6,7 +6,10 @@ import { catRegistry } from '@cat-cafe/shared';
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
 import { writeCredential } from '../dist/config/credentials.js';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
+import { createRequestGenerationRecorder } from '../dist/domains/cats/services/agents/invocation/request-generation-recorder.js';
 import { captureInvocationL0Input } from '../dist/domains/cats/services/agents/providers/l0-input-capture.js';
+import { TranscriptWriter } from '../dist/domains/cats/services/session/TranscriptWriter.js';
+import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { setupBundledKimiMember } from './helpers/bundled-kimi-member-fixture.js';
 
@@ -22,6 +25,7 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
     CAT_CAFE_CONFIG_ROOT: projectRoot,
     CAT_CAFE_GLOBAL_CONFIG_ROOT: projectRoot,
     CAT_CAFE_DATA_DIR: join(projectRoot, 'data'),
+    KIMI_CODE_HOME: nativeHome,
     PATH: bin + delimiter + process.env.PATH,
   };
   const previous = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
@@ -42,7 +46,7 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
   const marker = 'synthetic previous Kimi reply';
   const freshId = 'e4d412b2-fe41-448c-9dfd-585165de3a18';
   const launchLog = join(projectRoot, 'launches.ndjson');
-  const script = join(bin, 'native-resume.cjs');
+  const script = join(bin, 'native-resume.js');
   await writeFile(
     script,
     [
@@ -62,7 +66,7 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
   await writeFile(
     shim,
     process.platform === 'win32'
-      ? `@echo off\r\n"${process.execPath}" "%~dp0\\native-resume.cjs" %*\r\n`
+      ? '@node "%~dp0\\native-resume.js" %*\r\n'
       : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
     { mode: 0o700 },
   );
@@ -93,15 +97,42 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
     catConfig: role,
     workspace: { workingDirectory: cwd, usesDefaultWorkspace: false },
   });
-  const callbackEnv = { CAT_CAFE_CAT_ID: catId, KIMI_CODE_HOME: nativeHome };
   const captured = await service.forInvocation().captureInvocationOptions({
-    accountEnv: callbackEnv,
     workingDirectory: cwd,
     mcpSupport: false,
   });
+  const owner = { catId, threadId: 'kimi-resume-thread', userId: 'fixture-owner' };
+  const sessionChainStore = new SessionChainStore();
+  const session = sessionChainStore.create(owner);
+  const transcriptWriter = new TranscriptWriter({ dataDir: vars.CAT_CAFE_DATA_DIR });
+  const preparedInvocations = [];
+  const invoke = (prompt, { invocationId, ...options }) => {
+    const recorder = createRequestGenerationRecorder({
+      ...owner,
+      invocationId,
+      transcriptWriter,
+      sessionChainStore,
+      snapshot: () => ({
+        continuity: { capability: 'unknown', compactionRefs: [] },
+        messageSourceRefs: [],
+        nativeInstructionSourceRefs: [],
+        presentations: [],
+      }),
+    });
+    return Array.fromAsync(
+      service.invoke(prompt, {
+        ...options,
+        invocationId,
+        async beforeProviderLaunch(request) {
+          assert.equal(request.message.body, prompt);
+          await recorder.recordPrepared(request, { attempt: 1 });
+          preparedInvocations.push(invocationId);
+        },
+      }),
+    );
+  };
   const opts = {
     ...captured,
-    callbackEnv,
     executionAccount: account.executionAccount,
     executionPreferences: account.executionPreferences,
     executionAccountProjectRoot: projectRoot,
@@ -111,34 +142,28 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
       catConfig: role,
       model: role.defaultModel,
     }),
-    hostSessionId: 'bundled-kimi-fixture-session',
+    hostSessionId: session.id,
     signal: t.signal,
     workingDirectory: cwd,
   };
-  const first = await Array.fromAsync(
-    service.invoke('Initial question', { ...opts, invocationId: 'kimi-fixture-first' }),
-  );
+  const first = await invoke('Initial question', { ...opts, invocationId: 'kimi-fixture-first' });
   assert.equal(first.at(-1)?.errorCode, undefined, JSON.stringify(first));
   assert.equal(first.at(-1)?.metadata?.sessionId, nativeId);
   await service.releaseAll('simulate cold Host session');
 
-  const rejected = await Array.fromAsync(
-    service.invoke('Do not start a different session', {
-      ...opts,
-      invocationId: 'kimi-fixture-unknown',
-      requireExactResume: true,
-      sessionId: '4a08b17b-c632-4e98-90da-1a89753119c2',
-    }),
-  );
+  const rejected = await invoke('Do not start a different session', {
+    ...opts,
+    invocationId: 'kimi-fixture-unknown',
+    requireExactResume: true,
+    sessionId: '4a08b17b-c632-4e98-90da-1a89753119c2',
+  });
   assert.equal(rejected.at(-1)?.errorCode, 'resume_unavailable', JSON.stringify(rejected));
-  const resumed = await Array.fromAsync(
-    service.invoke('Continue the saved session', {
-      ...opts,
-      invocationId: 'kimi-fixture-resume',
-      requireExactResume: true,
-      sessionId: nativeId,
-    }),
-  );
+  const resumed = await invoke('Continue the saved session', {
+    ...opts,
+    invocationId: 'kimi-fixture-resume',
+    requireExactResume: true,
+    sessionId: nativeId,
+  });
   assert.equal(resumed.at(-1)?.errorCode, undefined, JSON.stringify(resumed));
   assert.equal(resumed.find(({ type }) => type === 'text')?.content, marker);
   assert.equal(resumed.at(-1)?.metadata?.sessionId, nativeId);
@@ -158,30 +183,24 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
     sessionId: nativeId,
   };
   assert.notEqual(editedOptions.frozenL0Input.inputDigest, opts.frozenL0Input.inputDigest);
-  const exactAfterEdit = await Array.fromAsync(
-    service.invoke('Do not send to a different identity', {
-      ...editedOptions,
-      invocationId: 'kimi-fixture-edited-exact',
-      requireExactResume: true,
-    }),
-  );
+  const exactAfterEdit = await invoke('Do not send to a different identity', {
+    ...editedOptions,
+    invocationId: 'kimi-fixture-edited-exact',
+    requireExactResume: true,
+  });
   assert.equal(exactAfterEdit.at(-1)?.errorCode, 'resume_unavailable');
-  const needsHistory = await Array.fromAsync(
-    service.invoke('A normal turn needs the prior history', {
-      ...editedOptions,
-      invocationId: 'kimi-fixture-edited-history',
-    }),
-  );
+  const needsHistory = await invoke('A normal turn needs the prior history', {
+    ...editedOptions,
+    invocationId: 'kimi-fixture-edited-history',
+  });
   assert.equal(needsHistory.at(-1)?.errorCode, 'resume_requires_history');
   assert.equal((await readFile(launchLog, 'utf8')).trim().split('\n').length, 2);
-  const freshAfterEdit = await Array.fromAsync(
-    service.invoke('Continue with the reconstructed history', {
-      ...editedOptions,
-      sessionId: undefined,
-      hostSessionId: 'bundled-kimi-recovered-session',
-      invocationId: 'kimi-fixture-edited-fresh',
-    }),
-  );
+  const freshAfterEdit = await invoke('Continue with the reconstructed history', {
+    ...editedOptions,
+    sessionId: undefined,
+    hostSessionId: sessionChainStore.create(owner).id,
+    invocationId: 'kimi-fixture-edited-fresh',
+  });
   assert.equal(freshAfterEdit.at(-1)?.errorCode, undefined, JSON.stringify(freshAfterEdit));
   assert.equal(freshAfterEdit.at(-1)?.metadata?.sessionId, freshId);
   const launches = (await readFile(launchLog, 'utf8'))
@@ -204,13 +223,11 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
     { refresh: true },
   );
   assert.equal(detection?.status, 'not-installed');
-  const unavailable = await Array.fromAsync(
-    service.invoke('Do not run any native process', {
-      ...editedOptions,
-      sessionId: undefined,
-      invocationId: 'kimi-fixture-not-installed',
-    }),
-  );
+  const unavailable = await invoke('Do not run any native process', {
+    ...editedOptions,
+    sessionId: undefined,
+    invocationId: 'kimi-fixture-not-installed',
+  });
   assert.ok(
     unavailable.some(({ type }) => type === 'error'),
     JSON.stringify(unavailable),
@@ -222,4 +239,5 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
     false,
   );
   assert.equal((await readFile(launchLog, 'utf8')).trim().split('\n').length, launches.length);
+  assert.deepEqual(preparedInvocations, ['kimi-fixture-first', 'kimi-fixture-resume', 'kimi-fixture-edited-fresh']);
 });

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
+import { HostTurnLifecycleHooks } from '../dist/domains/cats/services/agents/invocation/lifecycle/turn-lifecycle-hooks.js';
+import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { LifecycleHookRegistry } from '../dist/domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
 import './helpers/setup-cat-registry.js';
 
 test('invokeSingleCat persists the exact turn trigger separately from A2A reply threading', async () => {
-  const { invokeSingleCat } = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
   let createArgs;
   const deps = {
     registry: {
@@ -53,114 +56,32 @@ test('invokeSingleCat persists the exact turn trigger separately from A2A reply 
   assert.equal(createArgs[6], 'msg-user-direct', 'exact turn origin must reach callback auth storage');
 });
 
-const ownerOpening = { kind: 'owner', freshOwnerOpening: true, sourceMessageId: 'first-owner-message' };
-for (const [origin, provenance, expected, live = false, explicitSeed = false, ingress] of [
-  ['interactive', 'strict', true],
-  ['interactive', 'legacy_fallback', false],
-  ['a2a', 'strict', false],
-  ['unknown', 'strict', true, false, false, ownerOpening],
-  ['unknown', 'strict', false, false, false, { kind: 'owner', sourceMessageId: 'first-owner-message' }],
-  ['unknown', 'strict', false, false, false, { ...ownerOpening, sourceMessageId: 'other-message' }],
-  ['unknown', 'strict', false, false, false, { ...ownerOpening, kind: 'queue_agent' }],
-  ['unknown', 'compatibility_fallback', false, false, false, ownerOpening],
-  ['interactive', 'strict', false, true],
-  ['interactive', 'strict', false, true, true],
-]) {
-  test(`F321 opening hook: ${origin}/${provenance}, Live=${live}, explicit cue=${explicitSeed}, ingress=${JSON.stringify(ingress)}`, async () => {
-    const { invokeSingleCat } = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-    const prepared = [];
-    const resolved = [];
-    const deps = {
-      registry: {
-        create: async () => ({ invocationId: 'inv-f321-wiring', callbackToken: 'token' }),
-        verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
-      },
-      sessionManager: {
-        get: async () => undefined,
-        getOrCreate: async () => ({}),
-        store: async () => {},
-        delete: async () => {},
-        resolveWorkingDirectory: () => '/tmp/test',
-      },
-      threadStore: null,
-      apiUrl: 'http://127.0.0.1:3004',
-      threadOverviewOpportunitySource: {
-        async prepareOpportunity(input) {
-          prepared.push(input);
-          return {
-            kind: 'thread_opened',
-            producer: 'owner_message',
-            occurredAt: input.occurredAt,
-            payload: { sourceMessageId: input.sourceMessageId },
-          };
-        },
-      },
-      memoryCuePromptService: {
-        async resolve(input) {
-          resolved.push(input);
-          return {
-            promptSegment: '',
-            presentationEnvelopes: [],
-            deliveryReceipts: [],
-            admittedOpportunityIds: [],
-            omittedOpportunityIds: [],
-          };
-        },
-      },
-    };
-    const service = {
-      async *invoke() {
-        yield { type: 'done', catId: 'codex', timestamp: Date.now() };
-      },
-    };
-    for await (const _ of invokeSingleCat(deps, {
-      catId: 'codex',
-      service,
-      prompt: 'new idea',
-      userId: 'owner',
-      threadId: 'new',
-      isLastCat: true,
-      invocationOrigin: origin,
-      ...(ingress ? { contextSourceIngress: ingress } : {}),
-      ownerAuthProvenance: provenance,
-      executionCausal: { triggerMessageId: 'first-owner-message' },
-      ...(live
-        ? { liveCompanion: { finished: new Promise(() => {}), ready: async () => {}, observe: async () => {} } }
-        : {}),
-      ...(explicitSeed
-        ? {
-            memoryCueOpportunitySeeds: [
-              {
-                kind: 'thread_opened',
-                producer: 'owner_message',
-                occurredAt: 1,
-                payload: { sourceMessageId: 'explicit' },
-              },
-            ],
-          }
-        : {}),
-    })) {
-    }
-    assert.equal(prepared.length, expected ? 1 : 0);
-    assert.equal(resolved.length, expected || explicitSeed ? 1 : 0);
-    if (explicitSeed) assert.equal(resolved[0].seeds[0].payload.sourceMessageId, 'explicit');
-    if (expected) {
-      assert.equal(prepared[0].sourceMessageId, 'first-owner-message');
-      assert.equal(prepared[0].consumerCatId, 'codex');
-      assert.equal(resolved[0].seeds[0].payload.sourceMessageId, 'first-owner-message');
-      assert.equal(resolved[0].serverScope.invocationId, 'inv-f321-wiring');
-    }
+function fixture(t, collect, signal) {
+  const messages = new MessageStore();
+  const trigger = messages.append({
+    from: { kind: 'user', userId: 'owner' },
+    userId: 'owner',
+    threadId: 'new',
+    content: 'new idea',
+    mentions: [],
+    timestamp: Date.now(),
   });
-}
-
-test('owner Stop reaches the opening cue before provider startup through the real invocation path', async () => {
-  const { invokeSingleCat } = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-  const controller = new AbortController();
-  let receivedSignal;
+  const registry = new LifecycleHookRegistry();
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  registry.register(
+    { pluginId: 'test.lifecycle', pluginInstanceId: 'test.lifecycle:instance' },
+    [{ type: 'lifecycle-hook', hook: 'turn.init', id: 'opening', method: 'opening' }],
+    async (_instance, _method, payload, hookSignal) => {
+      collect(payload, hookSignal);
+      return { fragments: [] };
+    },
+    lifetime.signal,
+  );
   let providerCalls = 0;
   const deps = {
     registry: {
-      create: async () => ({ invocationId: 'inv-stop', callbackToken: 'token' }),
+      create: async () => ({ invocationId: 'inv-lifecycle-opening', callbackToken: 'token' }),
       verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
     },
     sessionManager: {
@@ -171,51 +92,85 @@ test('owner Stop reaches the opening cue before provider startup through the rea
       resolveWorkingDirectory: () => '/tmp/test',
     },
     threadStore: null,
-    apiUrl: 'http://127.0.0.1:3004',
-    threadOverviewOpportunitySource: {
-      async prepareOpportunity(input) {
-        return {
-          kind: 'thread_opened',
-          producer: 'owner_message',
-          occurredAt: input.occurredAt,
-          payload: { sourceMessageId: input.sourceMessageId },
-        };
-      },
-    },
-    memoryCuePromptService: {
-      async resolve(input) {
-        receivedSignal = input.signal;
-        controller.abort(new Error('owner Stop'));
-        return {
-          promptSegment: '',
-          presentationEnvelopes: [],
-          deliveryReceipts: [],
-          admittedOpportunityIds: [],
-          omittedOpportunityIds: [],
-        };
-      },
-    },
+    messageStore: messages,
+    apiUrl: 'https://api.example.invalid',
+    turnLifecycleHooks: new HostTurnLifecycleHooks(registry, () => true),
   };
-  const service = {
-    async *invoke() {
-      providerCalls++;
-      yield { type: 'done', catId: 'codex', timestamp: Date.now() };
-    },
-  };
-  for await (const _ of invokeSingleCat(deps, {
+  const params = {
     catId: 'codex',
-    service,
+    service: {
+      async *invoke() {
+        providerCalls++;
+        yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+      },
+    },
     prompt: 'new idea',
     userId: 'owner',
     threadId: 'new',
     isLastCat: true,
     invocationOrigin: 'interactive',
+    ownerInput: 'interactive',
     ownerAuthProvenance: 'strict',
-    executionCausal: { triggerMessageId: 'first' },
-    signal: controller.signal,
-  })) {
+    executionCausal: { triggerMessageId: trigger.id },
+    signal,
+  };
+  return { deps, params, trigger, providerCalls: () => providerCalls };
+}
+
+for (const [label, overrides, expected] of [
+  ['interactive Owner', {}, 'interactive'],
+  ['queued Owner', { invocationOrigin: 'unknown', ownerInput: 'queued' }, 'queued'],
+  ['unknown ingress', { invocationOrigin: 'unknown', ownerInput: undefined }, undefined],
+  ['compatibility fallback', { ownerAuthProvenance: 'compatibility_fallback' }, null],
+  ['unknown message', { executionCausal: { triggerMessageId: 'missing' } }, null],
+  [
+    'Live companion',
+    {
+      liveCompanion: { finished: new Promise(() => {}), ready: async () => {}, observe: async () => {} },
+    },
+    undefined,
+  ],
+]) {
+  test('turn.init forwards the authenticated causal source for ' + label, async (t) => {
+    const received = [];
+    const f = fixture(t, (payload) => received.push(payload));
+    for await (const _ of invokeSingleCat(f.deps, { ...f.params, ...overrides })) {
+      // Drain the real invocation.
+    }
+    assert.equal(received.length, expected === null ? 0 : 1);
+    if (expected !== null) {
+      const { ownerUserId, catId, threadId, invocationId, triggerMessage, turnSignals } = received[0];
+      assert.deepEqual(
+        { ownerUserId, catId, threadId, invocationId },
+        {
+          ownerUserId: 'owner',
+          catId: 'codex',
+          threadId: 'new',
+          invocationId: 'inv-lifecycle-opening',
+        },
+      );
+      assert.deepEqual(triggerMessage, { id: f.trigger.id, text: 'new idea', origin: 'human' });
+      assert.equal(turnSignals.ownerInput, expected);
+    }
+    assert.equal(f.providerCalls(), 1);
+  });
+}
+
+test('owner Stop reaches a declared opening hook before provider startup', async (t) => {
+  const controller = new AbortController();
+  let receivedSignal;
+  const f = fixture(
+    t,
+    (_payload, hookSignal) => {
+      receivedSignal = hookSignal;
+      controller.abort(new Error('owner Stop'));
+    },
+    controller.signal,
+  );
+  for await (const _ of invokeSingleCat(f.deps, f.params)) {
+    // Drain the real invocation.
   }
   assert.ok(receivedSignal instanceof AbortSignal);
   assert.equal(receivedSignal.aborted, true);
-  assert.equal(providerCalls, 0);
+  assert.equal(f.providerCalls(), 0);
 });

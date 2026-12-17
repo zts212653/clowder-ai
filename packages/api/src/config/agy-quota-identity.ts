@@ -1,6 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { builtinAccountIdForClient, type CatConfig, type ExecutionAccountSnapshot } from '@cat-cafe/shared';
-import { resolveAgyProfile } from '../domains/cats/services/agents/providers/agy-profile-manager.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { pathsEqual } from '../utils/project-path.js';
 import { type RuntimeProviderProfile, resolveByAccountRef } from './account-resolver.js';
@@ -14,6 +13,7 @@ import {
 } from './agy-oauth-payload-digest.js';
 import { resolveCatCatalogPath } from './cat-catalog-store.js';
 import { loadCatConfig, toAllCatConfigs } from './cat-config-loader.js';
+import { resolveAgyProfileHome } from './native-accounts/agy-profile-home.js';
 
 export type AgyKeychainIdentityInspector = (profileHome: string) => Promise<string | undefined> | string | undefined;
 
@@ -96,22 +96,15 @@ async function inspectNativeProfileIdentity(
   return null;
 }
 
-function resolveCandidateProfileHome(cat: CatConfig, projectRoot: string): string | null {
+function resolveCandidateProfileHome(cat: CatConfig): string | null {
   if (cat.agyProfile?.enabled === false || cat.agyProfile?.carrier !== 'native' || cat.carrier === 'acp') {
     return null;
   }
   const model = cat.agyProfile?.model?.trim() || cat.defaultModel;
   if (!model) return null;
   try {
-    const profile = resolveAgyProfile({
-      materializeSettings: false,
-      catId: cat.id,
-      expectedModel: model,
-      workingDirectory: projectRoot,
-      config: cat.agyProfile ?? undefined,
-    });
-    if (!profile || !existsSync(profile.homePath)) return null;
-    return realpathSync(profile.homePath);
+    const home = resolveAgyProfileHome(cat.id, cat.agyProfile ?? undefined);
+    return home && existsSync(home) ? realpathSync(home) : null;
   } catch {
     return null;
   }
@@ -132,7 +125,6 @@ function selectBoundGoogleCandidates(catalog: ReturnType<typeof loadCatConfig>, 
 
 function collectCandidateHomes(
   candidates: readonly CatConfig[],
-  projectRoot: string,
   usesKeychain: boolean,
 ):
   | { ok: true; primaryTarget: AgyQuotaSampleTarget; uniqueHomes: string[] }
@@ -142,7 +134,7 @@ function collectCandidateHomes(
   let primaryTarget: AgyQuotaSampleTarget | undefined;
 
   for (const cat of candidates) {
-    const resolvedHome = resolveCandidateProfileHome(cat, projectRoot);
+    const resolvedHome = resolveCandidateProfileHome(cat);
     if (!resolvedHome) return { ok: false, target: primaryTarget };
     primaryTarget ??= { kind: 'native_profile', homePath: resolvedHome, usesKeychain };
     if (!seenHomes.has(resolvedHome)) {
@@ -174,7 +166,7 @@ async function resolveNativeProfileOwner(
   const candidates = selectBoundGoogleCandidates(catalog, accountRef);
   if (candidates.length === 0) return null;
 
-  const homesResult = collectCandidateHomes(candidates, projectRoot, usesKeychain);
+  const homesResult = collectCandidateHomes(candidates, usesKeychain);
   if (!homesResult.ok) return { target: homesResult.target ?? fallbackTarget };
   const { primaryTarget, uniqueHomes } = homesResult;
 

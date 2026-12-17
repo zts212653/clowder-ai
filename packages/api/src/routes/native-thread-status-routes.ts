@@ -15,6 +15,7 @@ interface NativeThreadStatusRouteOptions extends FastifyPluginOptions {
   readonly agentRegistry: AgentRegistry;
   readonly sessionChainStore: ISessionChainStore;
   readonly threadStore: IThreadStore;
+  readonly isSessionBusy?: (threadId: string, catId: string, userId: string) => boolean;
 }
 
 interface ThreadParams {
@@ -105,6 +106,8 @@ export async function nativeThreadStatusRoutes(
     if (!canAccessThread(targetThread, source.userId)) return reply.status(403).send({ error: 'Access denied' });
 
     const catId = request.params.catId as CatId;
+    if (options.isSessionBusy?.(source.thread.id, catId, source.userId))
+      return reply.status(409).send({ error: 'Session is busy', code: 'NATIVE_SESSION_BUSY' });
     const sourceSession = await options.sessionChainStore.getActive(catId, source.thread.id, source.userId);
     if (!sourceSession?.cliSessionId || !options.agentRegistry.has(catId)) {
       return reply.status(409).send(unsupported('NATIVE_FORK_UNSUPPORTED'));

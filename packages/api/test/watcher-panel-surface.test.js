@@ -12,6 +12,7 @@ import {
   toolExecutionPolicyDenial,
 } from '../dist/domains/cats/services/agents/invocation/tool-execution-policy.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { MemoryConciergeConfigStore } from '../dist/domains/concierge/ConciergeConfigStore.js';
 import { InMemoryWatcherPanelLedger } from '../dist/domains/concierge/watcher/panel/watcher-panel-ledger.js';
@@ -29,6 +30,7 @@ import {
 import { readWatcherOutputFence } from '../dist/domains/concierge/watcher/watcher-output-fence.js';
 import { reconcileWatcherRecovery } from '../dist/domains/concierge/watcher/watcher-recovery.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
+import { callbacksRoutes } from '../dist/routes/callbacks.js';
 import { watcherRoutes } from '../dist/routes/watcher.js';
 import { watcherCallbackRoutes } from '../dist/routes/watcher-callbacks.js';
 import { watcherPanelRoutes } from '../dist/routes/watcher-panel.js';
@@ -70,7 +72,20 @@ test('the panel route fence reads like a member and acts only through the watche
     assert.notEqual(toolExecutionPolicyDenial(policy, denied), null, denied);
 });
 
-test('every fenced route names a real callback route', () => {
+test('every fenced route names a real callback route', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(callbacksRoutes, {
+    registry: new InvocationRegistry(),
+    messageStore: new MessageStore(),
+    socketManager: {},
+    peopleProposalProvider: {
+      provider: { attempt: () => assert.fail('route inspection must not dispatch') },
+      ownerDisplayName: () => 'Owner',
+    },
+  });
+  await app.ready();
+
   const files = [];
   const walk = (directory) => {
     for (const name of readdirSync(directory)) {
@@ -82,8 +97,11 @@ test('every fenced route names a real callback route', () => {
   walk(fileURLToPath(new URL('../src', import.meta.url)));
   const source = files.join('\n');
   for (const route of WATCHER_PANEL_CALLBACK_ROUTES) {
-    const path = route.split(' ')[1];
-    assert.ok(source.includes(`'${path}'`) || source.includes(`\`${path}\``), `${route} is registered`);
+    const [method, path] = route.split(' ');
+    const registered = path.startsWith('/api/callbacks/person-memory/')
+      ? app.hasRoute({ method, url: path })
+      : source.includes(`'${path}'`) || source.includes(`\`${path}\``);
+    assert.ok(registered, `${route} is registered`);
   }
 });
 

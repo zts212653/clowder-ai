@@ -35,11 +35,7 @@ test('runtime display literals cannot bypass deployment configuration', () => {
   for (const file of files) {
     // These surfaces name historical works, legacy installation identity or a
     // deliberately fixed test fixture, rather than the current deployment.
-    if (
-      /\/app\/(?:dev|story-export)\/|DesktopUpdate|pwa-retirement-script|plugin-manager-fixtures|f306-native-effect-guard\/live-fixture/.test(
-        file,
-      )
-    )
+    if (/\/app\/(?:dev|story-export)\/|DesktopUpdate|pwa-retirement-script|plugin-manager-fixtures/.test(file))
       continue;
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
     const visit = (node) => {

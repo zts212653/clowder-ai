@@ -24,7 +24,7 @@ import { describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 
 const { captureMemberExecutionPreferences } = await import(
-  '../dist/domains/cats/services/agents/providers/member-execution-preferences.js'
+  '../dist/domains/cats/services/agents/invocation/native-session/member-execution-preferences.js'
 );
 
 // A catalog-visible, not-yet-reconciled member with a legal empty model.

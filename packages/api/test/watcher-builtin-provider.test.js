@@ -4,9 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { codexConfigObjectFromArgs } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { planCodexV2WatcherProcess } from '../dist/config/native-accounts/codex-restricted-app-server-profile.js';
 import { watcherNativePort } from '../dist/domains/concierge/watcher/watcher-native-run.js';
-import { planCodexV2WatcherProcess } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
+import { codexConfigObjectFromArgs } from './helpers/codex-launch-config.js';
+import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { nativeWatcherAvailable } from './helpers/watcher-native-fixture.js';
 
 test(
@@ -15,7 +16,7 @@ test(
     timeout: 15000,
     skip: !nativeWatcherAvailable,
   },
-  async () => {
+  async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'watcher-builtin-provider-'));
     const controller = new AbortController();
     const run = { state: {}, session: {} };
@@ -44,11 +45,26 @@ test(
         {
           cwd: root,
           mode: 'watcher',
-          account: { mode: 'managed', scope: { args: ['app-server', '--stdio'], env } },
+          account: {
+            mode: 'managed',
+            scope: {
+              args: ['app-server', '--stdio'],
+              recipe: {
+                kind: 'managedOAuth',
+                settings: {
+                  model_provider: 'openai',
+                  forced_login_method: 'chatgpt',
+                  cli_auth_credentials_store: 'file',
+                  forced_chatgpt_workspace_id: 'fixture-workspace',
+                },
+              },
+              env,
+            },
+          },
         },
         controller.signal,
       );
-      const initial = codexConfigObjectFromArgs(plan.args);
+      const initial = codexConfigObjectFromArgs(await signedCodexAppServerArgs(t, plan));
       assert.equal(initial.model_provider, 'openai_https');
       assert.equal(initial.model_providers.openai_https.requires_openai_auth, true);
       assert.equal(initial.model_context_window, 30000);

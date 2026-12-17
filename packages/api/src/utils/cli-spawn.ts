@@ -10,8 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { deploymentDefaults } from '@cat-cafe/shared';
-import type { Span } from '@opentelemetry/api';
-import { context, SpanStatusCode, trace } from '@opentelemetry/api';
+import { SpanStatusCode } from '@opentelemetry/api';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { registerLivenessProbe, unregisterLivenessProbe } from '../infrastructure/telemetry/instruments.js';
 import { emitOtelLog } from '../infrastructure/telemetry/otel-logger.js';
@@ -40,10 +39,12 @@ import { invalidateCliCommand } from './cli-resolve.js';
 import { resolveWindowsSpawnPlan } from './cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from './cli-supervised-process.js';
 import { prepareGuardedZshDirectory } from './guarded-zsh-directory.js';
+import { startCliSessionSpan } from './native-cli/cli-session-span.js';
 import { registerProcessActivity } from './process-activity-registry.js';
 
 export { resolveCliSupervisorNodeArgs } from './cli-supervised-process.js';
 
+import { sanitizeChildNodeOptions } from './child-env/child-node-environment.js';
 import type { ChildProcessLike, CliSpawnOptions, SpawnFn } from './cli-types.js';
 import { isParseError, parseNDJSON } from './ndjson-parser.js';
 import { ProcessLivenessProbe } from './ProcessLivenessProbe.js';
@@ -290,6 +291,12 @@ export interface CliPlainTextResult {
   command: string;
 }
 
+export {
+  childProcessEnvironment,
+  sanitizeChildExecArgv,
+  sanitizeChildNodeOptions,
+} from './child-env/child-node-environment.js';
+
 function terminationStageForSignal(signal: NodeJS.Signals | undefined): CliTimeoutTerminalContext['finalStage'] {
   if (signal === 'SIGINT') return 'interrupt';
   if (signal === 'SIGTERM') return 'terminate';
@@ -338,6 +345,11 @@ export function buildChildEnv(
   if (options.inheritParentEnv !== false) {
     for (const [key, value] of Object.entries(process.env)) {
       if (ENV_VARS_TO_STRIP.has(key)) continue;
+      if (key === 'NODE_OPTIONS') {
+        const sanitized = sanitizeChildNodeOptions(value);
+        if (sanitized !== undefined) merged[key] = sanitized;
+        continue;
+      }
       merged[key] = value;
     }
   }
@@ -352,6 +364,12 @@ export function buildChildEnv(
       }
       if (value === null) {
         delete merged[key];
+        continue;
+      }
+      if (key === 'NODE_OPTIONS') {
+        const sanitized = sanitizeChildNodeOptions(value);
+        if (sanitized === undefined) delete merged[key];
+        else merged[key] = sanitized;
         continue;
       }
       merged[key] = value;
@@ -482,25 +500,13 @@ export async function* spawnCli(
 
   log.debug({ pid: child.pid, command: options.command }, 'CLI process spawned');
 
-  // F153 Phase B: Create CLI session child span under invocation span
-  let cliSpan: Span | undefined;
-  if (options.parentSpan) {
-    const tracer = trace.getTracer('cat-cafe-api');
-    const parentCtx = trace.setSpan(context.active(), options.parentSpan);
-    cliSpan = tracer.startSpan(
-      'cat_cafe.cli_session',
-      {
-        attributes: {
-          'cli.command': options.command,
-          'cli.arg_count': options.args.length,
-          ...(child.pid ? { 'cli.pid': child.pid } : {}),
-          ...(options.invocationId ? { invocationId: options.invocationId } : {}),
-          ...(options.cliSessionId ? { sessionId: options.cliSessionId } : {}),
-        },
-      },
-      parentCtx,
-    );
-  }
+  const cliSpan = startCliSessionSpan(options.parentSpan, {
+    command: options.command,
+    argCount: options.args.length,
+    pid: child.pid,
+    invocationId: options.invocationId,
+    sessionId: options.cliSessionId,
+  });
 
   // Buffer stderr for error reporting (handler attached after resetTimeout is defined).
   // F319: bounded to a tail — trace-level provider logging can emit megabytes per turn,
@@ -1470,6 +1476,7 @@ function defaultSpawn(
       cwd: options.cwd,
       env: spawnPlan.env ? { ...(options.env ?? process.env), ...spawnPlan.env } : options.env,
       stdio: options.stdio,
+      windowsHide: true,
       ...(spawnPlan.shell !== undefined ? { shell: spawnPlan.shell } : {}),
     });
   }

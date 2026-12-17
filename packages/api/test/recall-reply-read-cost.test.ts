@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import type { IThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { RedisMessageStore } from '../src/domains/cats/services/stores/redis/RedisMessageStore.js';
-import { applyMigrations, SCHEMA_V1 } from '../src/domains/memory/schema.js';
 import { recallMetricsRoutes } from '../src/routes/recall-metrics.js';
 import { projectRecallReplies } from '../src/routes/recall-reply-index.js';
 import { fixtureRedis, hash } from './helpers/recall-reply-fixture.js';
@@ -25,16 +23,12 @@ test('recall events reads 500 reply positions without fetching message bodies, i
   rows.push(hash('legacy-hidden-head', 750, legacyHidden));
   rows.push(hash('legacy-hidden-continuation', 250, { ...legacyHidden, from: 'invalid' }));
   const { store, calls } = fixtureRedis(rows);
-  const db = new Database(':memory:');
-  db.exec(SCHEMA_V1);
-  db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(1, new Date().toISOString());
-  applyMigrations(db);
   const app = Fastify();
   const threadStore = {
     get: async () => ({ id: 'thread-owned', createdBy: 'owner' }),
     list: async () => [{ id: 'thread-owned', createdBy: 'owner' }],
   } as unknown as Pick<IThreadStore, 'get' | 'list'>;
-  await app.register(recallMetricsRoutes, { evidenceDb: db, threadStore, messageStore: store });
+  await app.register(recallMetricsRoutes, { threadStore, messageStore: store });
   try {
     const first = await app.inject({
       url: '/api/recall/events?threadId=thread-owned&limit=1',
@@ -69,7 +63,6 @@ test('recall events reads 500 reply positions without fetching message bodies, i
     assert.equal(calls.length, count, 'authorization must precede the projection read');
   } finally {
     await app.close();
-    db.close();
   }
 });
 
@@ -93,16 +86,12 @@ test('recall events and reply projection normalize legacy lifecycle.from schedul
   );
   assert.ok(!projInitial.some((row) => row.id === 'x-legacy-hidden-scheduler'));
 
-  const db = new Database(':memory:');
-  db.exec(SCHEMA_V1);
-  db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(1, new Date().toISOString());
-  applyMigrations(db);
   const app = Fastify();
   const threadStore = {
     get: async () => ({ id: 'thread-owned', createdBy: 'owner' }),
     list: async () => [{ id: 'thread-owned', createdBy: 'owner' }],
   } as unknown as Pick<IThreadStore, 'get' | 'list'>;
-  await app.register(recallMetricsRoutes, { evidenceDb: db, threadStore, messageStore: store });
+  await app.register(recallMetricsRoutes, { threadStore, messageStore: store });
   try {
     const first = await app.inject({
       url: '/api/recall/events?threadId=thread-owned&limit=1',
@@ -132,7 +121,6 @@ test('recall events and reply projection normalize legacy lifecycle.from schedul
     );
   } finally {
     await app.close();
-    db.close();
   }
 });
 

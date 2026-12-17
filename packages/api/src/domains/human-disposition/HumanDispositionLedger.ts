@@ -43,6 +43,17 @@ export interface HumanDispositionLedgerQueryOptions extends HumanDispositionLedg
   subjectRef?: string;
 }
 
+export const PERSON_DISPOSITION_KIND = 'person_memory_proposal';
+type DispositionCursorState = 'start' | 'absent' | 'match' | 'mismatch' | 'invariant';
+
+export function compareDispositionCursors(left: HumanDispositionLedgerCursor, right: HumanDispositionLedgerCursor) {
+  return right.decidedAt - left.decidedAt || Buffer.compare(Buffer.from(right.sourceRef), Buffer.from(left.sourceRef));
+}
+
+export function dispositionScanLimit(limit: number) {
+  return Math.min(Math.max(limit * 4, 20), 500);
+}
+
 export class HumanDispositionLedgerCursorError extends Error {
   constructor() {
     super('human disposition ledger cursor does not match immutable index truth');
@@ -125,6 +136,82 @@ export class HumanDispositionLedger {
     });
   }
 
+  /** Pull a bounded window of retained producer positions, skipping obsolete People receipt indexes. */
+  async retainedWindow(
+    ownerUserId: string,
+    { subjectRef, after, limit }: { subjectRef?: string; after?: HumanDispositionLedgerCursor; limit: number },
+  ) {
+    const indexKey = subjectRef
+      ? HumanDispositionKeys.subject(ownerUserId, subjectRef)
+      : HumanDispositionKeys.episodes(ownerUserId);
+    const receiptKey = HumanDispositionKeys.receipts(ownerUserId);
+    const { rank: startRank, cursorState } = await this.resolveRetainedStart(ownerUserId, indexKey, after, subjectRef);
+    const rows: Array<{
+      cursor: HumanDispositionLedgerCursor;
+      read: () => Promise<HumanDispositionLedgerEntry | null>;
+    }> = [];
+    let rank = startRank;
+    while (rows.length <= limit) {
+      const raw = await this.redis.zrevrange(indexKey, rank, rank + limit, 'WITHSCORES');
+      const cursors = Array.from({ length: Math.floor(raw.length / 2) }, (_, index) =>
+        indexedCursor(raw, index),
+      ).filter((cursor) => cursor !== null);
+      if (!cursors.length) break;
+      const receipts = await this.redis.hmget(receiptKey, ...cursors.map(({ sourceRef }) => sourceRef));
+      rows.push(
+        ...cursors.flatMap((cursor, index) => {
+          const receipt = this.parseReceipt(receipts[index] ?? null);
+          return receipt?.interactionKind === PERSON_DISPOSITION_KIND
+            ? []
+            : [
+                {
+                  cursor,
+                  read: () => this.hydrateReceiptAtCursor(ownerUserId, cursor, subjectRef, receipt),
+                },
+              ];
+        }),
+      );
+      if (cursors.length <= limit) break;
+      rank += cursors.length;
+    }
+    const hasMore = rows.length > limit;
+    return { cursorState, rows: hasMore ? rows.slice(0, limit) : rows, hasMore };
+  }
+
+  private async resolveRetainedStart(
+    ownerUserId: string,
+    indexKey: string,
+    after?: HumanDispositionLedgerCursor,
+    subjectRef?: string,
+  ): Promise<{ rank: number; cursorState: DispositionCursorState }> {
+    if (!after) return { rank: 0, cursorState: 'start' };
+    const [rank, raw] = await Promise.all([
+      this.redis.zrevrank(indexKey, after.sourceRef),
+      this.redis.hget(HumanDispositionKeys.receipts(ownerUserId), after.sourceRef),
+    ]);
+    const receipt = this.parseReceipt(raw);
+    if (rank === null || receipt?.interactionKind === PERSON_DISPOSITION_KIND) {
+      return { rank: await this.seekAfter(indexKey, after), cursorState: 'absent' };
+    }
+    const score = await this.redis.zscore(indexKey, after.sourceRef);
+    if (score === null || Number(score) !== after.decidedAt) return { rank: rank + 1, cursorState: 'mismatch' };
+    const entry = await this.hydrateReceiptAtCursor(ownerUserId, after, subjectRef, receipt);
+    return { rank: rank + 1, cursorState: entry ? 'match' : 'invariant' };
+  }
+
+  private async seekAfter(indexKey: string, after: HumanDispositionLedgerCursor) {
+    // A live People anchor need not have a Redis rank. Seek its insertion point in the same order.
+    let start = 0;
+    let end = await this.redis.zcard(indexKey);
+    while (start < end) {
+      const middle = Math.floor((start + end) / 2);
+      const cursor = indexedCursor(await this.redis.zrevrange(indexKey, middle, middle, 'WITHSCORES'), 0);
+      if (cursor && compareDispositionCursors(cursor, after) <= 0) start = middle + 1;
+      else end = middle;
+    }
+    return start;
+  }
+
   private async listIndex(
     ownerUserId: string,
     indexKey: string,
@@ -133,7 +220,7 @@ export class HumanDispositionLedger {
     behavior: LedgerListBehavior = {},
   ): Promise<HumanDispositionLedgerPage> {
     const options = pageOptionsSchema.parse(optionsInput);
-    const scanLimit = options.scanLimit ?? Math.min(Math.max(options.limit * 4, 20), 500);
+    const scanLimit = options.scanLimit ?? dispositionScanLimit(options.limit);
     const startRank = await this.resolveStartRank(
       ownerUserId,
       indexKey,
@@ -201,18 +288,25 @@ export class HumanDispositionLedger {
     cursor: HumanDispositionLedgerCursor,
     expectedSubjectRef?: string,
   ): Promise<HumanDispositionLedgerEntry | null> {
-    const receiptRaw = await this.redis.hget(HumanDispositionKeys.receipts(ownerUserId), cursor.sourceRef);
-    const receipt = humanDispositionLedgerReceiptSchema.safeParse(this.parseJson(receiptRaw));
-    if (
-      !receipt.success ||
-      receipt.data.sourceRef !== cursor.sourceRef ||
-      receipt.data.decidedAt !== cursor.decidedAt
-    ) {
-      return null;
-    }
-    if (expectedSubjectRef !== undefined && receipt.data.subjectRef !== expectedSubjectRef) return null;
-    if (!(await this.hasExactIndexes(ownerUserId, receipt.data))) return null;
-    return this.hydrate(ownerUserId, receipt.data);
+    const raw = await this.redis.hget(HumanDispositionKeys.receipts(ownerUserId), cursor.sourceRef);
+    return this.hydrateReceiptAtCursor(ownerUserId, cursor, expectedSubjectRef, this.parseReceipt(raw));
+  }
+
+  private async hydrateReceiptAtCursor(
+    ownerUserId: string,
+    cursor: HumanDispositionLedgerCursor,
+    expectedSubjectRef: string | undefined,
+    receipt: HumanDispositionLedgerReceipt | null,
+  ): Promise<HumanDispositionLedgerEntry | null> {
+    if (!receipt || receipt.sourceRef !== cursor.sourceRef || receipt.decidedAt !== cursor.decidedAt) return null;
+    if (expectedSubjectRef !== undefined && receipt.subjectRef !== expectedSubjectRef) return null;
+    if (!(await this.hasExactIndexes(ownerUserId, receipt))) return null;
+    return this.hydrate(ownerUserId, receipt);
+  }
+
+  private parseReceipt(raw: string | null) {
+    const receipt = humanDispositionLedgerReceiptSchema.safeParse(this.parseJson(raw));
+    return receipt.success ? receipt.data : null;
   }
 
   private async hasExactIndexes(ownerUserId: string, receipt: HumanDispositionLedgerReceipt): Promise<boolean> {

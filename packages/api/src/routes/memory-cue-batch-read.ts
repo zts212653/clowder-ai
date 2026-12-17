@@ -1,5 +1,4 @@
-import type { CueInvocationReader } from '../domains/memory/cue/project-invocation-cues.js';
-import type { MemoryCueInvocationReadOptions } from './memory-cue-invocation-read.js';
+import type { CueInvocationReader, MemoryCueInvocationReadOptions } from './memory-cue-invocation-read.js';
 import { finalizeOwnerCueRead, type OwnerCueRead, readOwnerCueInvocation } from './memory-cue-read-projection.js';
 
 /** Match the existing 100-invocation history window and bound JSON parsing work. */

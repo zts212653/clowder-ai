@@ -1,41 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
-import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { planCodexV2LiveProcess } from '../dist/config/native-accounts/codex-restricted-app-server-profile.js';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import { planCodexV2LiveProcess } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-live-launch.js';
-import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { declaredCodexExecFixture, signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { executionFixture } from './helpers/module-execution-fixture.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
-
-const cliSpawnUrl = import.meta.resolve('../dist/utils/cli-spawn.js');
-const captureUrl =
-  'data:text/javascript,' +
-  encodeURIComponent(
-    'export { isCliError, isCliTimeout, isLivenessWarning } from ' +
-      JSON.stringify(cliSpawnUrl) +
-      ';' +
-      'export async function* spawnCli(launch) { yield { args: launch.args }; }',
-  );
-const captureSpawn = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const resolved = nextResolve(specifier, context);
-    if (resolved.url === cliSpawnUrl && context.parentURL?.endsWith('/agent-adapter-native-process.js'))
-      return { url: captureUrl, shortCircuit: true };
-    return resolved;
-  },
-});
-const { grantAgentAdapterCodexExec } = await import(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-native-grant.js'
-);
-captureSpawn.deregister();
 
 function assertAppsDisabled(args) {
   const hasFlag = (flag, feature) =>
@@ -47,73 +25,41 @@ function assertAppsDisabled(args) {
 }
 
 test('read-only exec retains the Apps fence even when member config requests Apps', async (t) => {
-  const parent = realpathSync(tmpdir());
-  const root = realpathSync(mkdtempSync(join(parent, 'read-only-apps-')));
+  const cwd = await createAgentLaunchHome();
   const windows = process.platform === 'win32';
-  const command = join(root, windows ? 'codex.cmd' : 'codex');
+  const command = join(cwd, windows ? 'codex.cmd' : 'codex');
   const previousPath = process.env.PATH;
-  t.after(() => {
+  t.after(async () => {
     if (previousPath === undefined) delete process.env.PATH;
     else process.env.PATH = previousPath;
-    invalidateCliCommand('codex');
-    assert.equal(dirname(root), parent);
-    rmSync(root, { recursive: true, force: true });
+    await rm(cwd, { recursive: true, force: true });
   });
-  writeFileSync(command, windows ? '@exit /b 1\r\n' : '#!/bin/sh\nexit 1\n', { mode: 0o700 });
-  process.env.PATH = root + delimiter + (previousPath ?? '');
-  invalidateCliCommand('codex');
-  const resolved = realpathSync(resolveCliCommand('codex'));
-  assert.equal(windows ? resolved.toLowerCase() : resolved, windows ? command.toLowerCase() : command);
-
-  const model = 'gpt-6.1-sol';
-  const instructions = 'fixture instructions';
-  const prompt = 'read-only probe';
-  const hostSessionId = 'read-only-apps';
-  const request = {
-    catId: 'read-only-apps',
-    activationSignal: t.signal,
-    hostSession: {
-      sessionId: hostSessionId,
-      cwd: root,
-      instructions,
-      prompt,
-      model,
-      hostOptions: {
-        cliConfigArgs: ['--enable', 'apps', '--enable', 'plugins'],
-        toolExecutionPolicy: { mode: 'read_only' },
-        executionPreferences: { clientId: 'openai', carrier: 'cli', nativeAuthentication: true, model },
-      },
-    },
+  const source =
+    'process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify(process.argv.slice(2))));';
+  if (windows) {
+    writeFileSync(join(cwd, 'fixture.js'), source);
+    writeFileSync(command, '@node "%~dp0\\fixture.js" %*\r\n');
+  } else {
+    writeFileSync(command, '#!/usr/bin/env node\n' + source, { mode: 0o700 });
+  }
+  writeFileSync(join(cwd, 'config.toml'), '[features]\napps=true\nplugins=true\n');
+  process.env.PATH = cwd + delimiter + (previousPath ?? '');
+  const exec = await declaredCodexExecFixture(t);
+  const session = { sessionId: 'read-only-apps', prompt: 'read-only probe' };
+  const context = {
+    cwd,
+    roleId: 'read-only-apps',
+    model: 'gpt-6.1-sol',
+    instructions: 'fixture instructions',
+    nativeAccountHome: { path: cwd },
+    toolExecutionPolicy: { mode: 'read_only' },
   };
-  const opened = grantAgentAdapterCodexExec({ ...request, action: 'openSession' });
-  assert.ok(opened?.prepare);
-  await opened.prepare({ hostSessionId, instructions, model }, t.signal);
-  const started = grantAgentAdapterCodexExec({ ...request, action: 'startTurn' });
-  assert.ok(started?.run);
-  const frames = await Array.fromAsync(
-    await started.run(
-      {
-        hostSessionId,
-        stdin: prompt,
-        args: [
-          'exec',
-          '--json',
-          '-c',
-          'developer_instructions=' + JSON.stringify(instructions),
-          '--model',
-          model,
-          '--',
-          '-',
-        ],
-      },
-      t.signal,
-    ),
-  );
-  const [launch, terminal] = frames;
+  await exec.open(session, context);
+  const [launch, terminal] = await exec.turn(session, context);
   assert.deepEqual(terminal, { kind: 'exit', code: 0 });
   assert.equal(launch.kind, 'record');
-  assertAppsDisabled(launch.value.args);
-  assert.ok(launch.value.args.includes('--ignore-user-config'));
+  assertAppsDisabled(launch.value);
+  assert.ok(launch.value.includes('--ignore-user-config'));
 });
 
 test('Live thread cannot revive Apps through its configure result', async (t) => {
@@ -160,7 +106,7 @@ test('Live thread cannot revive Apps through its configure result', async (t) =>
     t.signal,
   );
   assert.equal(configurations, 1);
-  assertAppsDisabled(plan.args);
+  assertAppsDisabled(await signedCodexAppServerArgs(t, plan));
 
   const output = new PassThrough();
   const stderr = new PassThrough();

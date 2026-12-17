@@ -33,7 +33,7 @@ export const configOnboardingRoutes: FastifyPluginAsync<{ projectRoot: string }>
     userId,
     version,
     status: preferences.onboardingGuides?.[`${encodeURIComponent(userId)}:${version}`]?.status ?? 'not_started',
-    ...(version === 'collaboration-v1' ? { autoEligible: autoEligible() } : {}),
+    autoEligible: autoEligible(),
   });
   const register = (path: string, version: string, inputSchema: typeof entryInput | typeof demoInput) => {
     app.get(path, async (request, reply) => {

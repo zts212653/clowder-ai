@@ -1,15 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { createRedisClient } from '@cat-cafe/shared/utils';
 import Fastify from 'fastify';
-import { ApprovalIngress } from '../dist/domains/approval-hub/ApprovalIngress.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { FileProfileRepository } from '../dist/domains/cats/services/profile/ProfileRepository.js';
-import { InMemoryProfileUpdateProposalStore } from '../dist/domains/cats/services/stores/ports/ProfileUpdateProposalStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { callbacksRoutes } from '../dist/routes/callbacks.js';
@@ -18,7 +12,6 @@ import { assertRedisIsolationOrThrow, cleanupClientKeyspace } from './helpers/re
 test('correcting a rejected item with the same request key refreshes the persisted group and socket payload', async (t) => {
   assertRedisIsolationOrThrow(process.env.REDIS_URL, 'remember group corrected retry');
   const redis = createRedisClient({ url: process.env.REDIS_URL, keyPrefix: `remember-retry:${randomUUID()}:` });
-  const directory = mkdtempSync(join(tmpdir(), 'remember-retry-'));
   const app = Fastify(),
     registry = new InvocationRegistry(),
     messages = new RedisMessageStore(redis);
@@ -34,7 +27,6 @@ test('correcting a rejected item with the same request key refreshes the persist
     await app.close();
     await cleanupClientKeyspace(redis);
     await redis.quit();
-    rmSync(directory, { recursive: true, force: true });
   });
   const source = await messages.append({
     from: { kind: 'user', userId: 'owner' },
@@ -50,18 +42,31 @@ test('correcting a rejected item with the same request key refreshes the persist
     messageStore: messages,
     socketManager: sockets,
     threadStore: threads,
-    evidenceStore: {
-      async store() {},
-      async search() {
-        return [];
+    profileProposalProvider: {
+      async attempt(command, caller) {
+        await caller.assertCurrent();
+        assert.equal(command.operation, 'profile.propose');
+        const proposalId = command.input.clientRequestId;
+        return {
+          status: 'returned',
+          value: {
+            proposalId,
+            status: 'pending',
+            messageId: 'card:' + proposalId,
+            diff: {
+              beforeRevision: '',
+              afterRevision: 'sha256:' + 'a'.repeat(64),
+              identical: false,
+              initialWrite: true,
+              addedLineCount: 1,
+              removedLineCount: 0,
+              hunkCount: 1,
+              unifiedDiff: '+ proposal',
+            },
+          },
+        };
       },
     },
-    markerQueue: { enqueue() {} },
-    reflectionService: { async run() {} },
-    profileMemory: { get: async () => null },
-    profileUpdateProposalStore: new InMemoryProfileUpdateProposalStore(),
-    profileRepository: new FileProfileRepository({ dataDir: directory, relationshipKeyForCat: () => 'maine-coon' }),
-    approvalIngress: new ApprovalIngress({ messageStore: messages, socketManager: sockets }),
   });
   const good = {
     afterContent: '先交代具体背景。',

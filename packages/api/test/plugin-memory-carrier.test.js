@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +13,6 @@ import {
   MEMORY_HOST_REQUIRED_OPERATIONS,
   MemoryPluginHost,
 } from '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
-import { transientMemoryThreadKvBacking } from '../dist/domains/plugin/host-surface/memory/memory-thread-kv.js';
 import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
@@ -33,7 +31,6 @@ test('the Manager updates a memory worker and restores the previous worker with 
   const threads = new ThreadStore();
   const evidenceDbPath = join(projectRoot, 'evidence.sqlite');
   const memoryData = resolveMemoryDataLocations({ sqlitePath: evidenceDbPath, dataDir: join(projectRoot, 'data') });
-  const kvBacking = transientMemoryThreadKvBacking();
   const openRuntime = () => {
     const provider = new MemoryPluginHost();
     return {
@@ -43,7 +40,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
         messageStore: new MessageStore(),
         threadStore: threads,
         threadOwnerUserId: 'owner',
-        memory: { provider, evidenceDbPath, data: memoryData, kvBacking },
+        memory: { provider, evidenceDbPath, data: memoryData },
       }),
     };
   };
@@ -72,21 +69,28 @@ test('the Manager updates a memory worker and restores the previous worker with 
       extraFiles: {
         'package.json': JSON.stringify({ name: packageName, version, type: 'module' }),
         'dist/entrypoint.js': `
+          import { mkdir, readFile, writeFile } from 'node:fs/promises';
+          import { join } from 'node:path';
           export default {create() {return {async start(host) {
             if (host.memoryDatabase.canonicalPath !== ${JSON.stringify(evidenceDbPath)}) throw Error('wrong database');
             if (host.memoryData.eventDbPath !== ${JSON.stringify(memoryData.eventDbPath)}) throw Error('wrong event store');
             if (host.memoryData.globalDbPath !== ${JSON.stringify(memoryData.globalDbPath)}) throw Error('wrong global store');
             if (!host.dataPath || host.memoryData.dataDir === host.dataPath) throw Error('deployment paths must stay canonical');
+            const path = join(host.dataPath, 'fixture-thread-kv.json');
+            await mkdir(host.dataPath, { recursive: true });
             return {actions: {
               'memory.describe'() { return ${JSON.stringify(descriptor)}; },
               async 'memory.dispatch'({operation, input}) {
                 const {threadRef, key, value, updatedBy} = input;
-                if (operation === 'kv.get') return JSON.parse(await host.memoryThreadKv.get(threadRef, key));
+                const records = await readFile(path, 'utf8').then(JSON.parse, error => {
+                  if (error.code === 'ENOENT') return {};
+                  throw error;
+                });
+                const field = JSON.stringify([threadRef, key]);
+                if (operation === 'kv.get') return records[field] ?? null;
                 const entry = { key, value, updatedBy, threadId: threadRef, updatedAt: 5 };
-                const expected = await host.memoryThreadKv.list(threadRef);
-                if (!await host.memoryThreadKv.compareAndSet(threadRef, expected, {set: {key, value: JSON.stringify(entry)}})) {
-                  throw Error('unexpected test contention');
-                }
+                records[field] = entry;
+                await writeFile(path, JSON.stringify(records));
                 return entry;
               },
             }, async stop(){}};
@@ -166,7 +170,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
     catalog,
     signal: new AbortController().signal,
     hostListening: Promise.resolve(),
-    loadSelection: async () => ({ schemaVersion: 1, plugins: [] }),
+    loadSelection: async () => ({ schemaVersion: 1, plugins: [{ pluginId, enabled: true }] }),
     onFailure: (_id, error) => {
       throw error;
     },
@@ -199,65 +203,29 @@ test('the Manager updates a memory worker and restores the previous worker with 
   assert.equal(restored.live, 'running');
   assert.equal(await read('after'), 'B');
 
-  const path = join(projectRoot, 'verified-a.tgz');
-  await writeFile(path, a.bytes);
+  const priorPath = join(projectRoot, 'verified-a.tgz');
+  await writeFile(priorPath, a.bytes);
   const modifiedPath = join(projectRoot, 'modified-a.tgz');
   const modifiedArchive = Buffer.from(a.bytes);
-  modifiedArchive[4] ^= 1; // Alter gzip metadata while preserving a readable manifest and entrypoint.
+  modifiedArchive[4] ^= 1;
   await writeFile(modifiedPath, modifiedArchive);
-  await manager.setEnabled(pluginId, { enabled: false, expectedRevision: restored.lifecycleRevision });
-  assert.equal((await manager.get(pluginId)).plugin.live, 'stopped');
-  const incompatiblePath = join(projectRoot, 'verified-non-predecessor.tgz');
+  const incompatiblePath = join(projectRoot, 'incompatible.tgz');
   await writeFile(incompatiblePath, incompatible.bytes);
-  const beforeOffer = await runtime.inventoryStore.snapshot();
-  const wrongVersion = await install({ source: { kind: 'local-archive', path: incompatiblePath } });
-  assert.equal(wrongVersion.statusCode, 422, wrongVersion.body);
-  assert.equal(wrongVersion.json().code, 'UNVERIFIED_OFFICIAL_PREDECESSOR');
-  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
-  const refused = await install({ source: { kind: 'local-archive', path: modifiedPath } });
-  assert.equal(refused.statusCode, 422, refused.body);
-  assert.equal(refused.json().code, 'UNVERIFIED_OFFICIAL_PREDECESSOR');
-  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
 
-  const source = { kind: 'local-archive', path };
-  const offer = await install({ source });
-  assert.equal(offer.statusCode, 409, offer.body);
-  assert.equal(offer.json().code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
-  const { confirmation } = offer.json().replacement;
-  assert.equal(confirmation.candidatePackageDigest, a.integrity);
-  assert.equal(confirmation.pluginInstanceId, installed.pluginInstanceId);
-  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
-  const fabricated = await install({
-    source: { kind: 'local-archive', path: modifiedPath },
-    replacement: {
-      ...confirmation,
-      candidatePackageDigest: `sha512-${createHash('sha512').update(modifiedArchive).digest('base64')}`,
-    },
-  });
-  assert.equal(fabricated.statusCode, 422, fabricated.body);
-  assert.equal(fabricated.json().code, 'UNVERIFIED_OFFICIAL_PREDECESSOR');
-  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
-  const stale = await install({
-    source,
-    replacement: { ...confirmation, expectedLifecycleRevision: confirmation.expectedLifecycleRevision + 1 },
-  });
-  assert.equal(stale.statusCode, 409, stale.body);
-  assert.equal(stale.json().code, 'STALE_ARCHIVE_REPLACEMENT');
-  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
-  const replaced = await install({ source, replacement: confirmation });
-  assert.equal(replaced.statusCode, 201, replaced.body);
-  const afterReplacement = await runtime.inventoryStore.snapshot();
-  const replay = await install({ source, replacement: confirmation });
-  assert.equal(replay.statusCode, 409, replay.body);
-  assert.equal(replay.json().code, 'STALE_ARCHIVE_REPLACEMENT');
-  assert.deepEqual(await runtime.inventoryStore.snapshot(), afterReplacement);
+  await manager.setEnabled(pluginId, { enabled: false, expectedRevision: restored.lifecycleRevision });
+  const stopped = (await manager.get(pluginId)).plugin;
+  assert.equal(stopped.live, 'stopped');
+  const before = await runtime.inventoryStore.snapshot();
+  for (const path of [priorPath, modifiedPath, incompatiblePath]) {
+    const refusal = await install({ source: { kind: 'local-archive', path } });
+    assert.equal(refusal.statusCode, 422, refusal.body);
+    assert.equal(refusal.json().code, 'INVENTORY_REJECTED');
+    assert.deepEqual(await runtime.inventoryStore.snapshot(), before);
+  }
 
-  const rolledBack = (await manager.get(pluginId)).plugin;
-  assert.equal(rolledBack.installedVersion, '0.1.0-candidate.43');
-  assert.equal(rolledBack.live, 'stopped');
-  await manager.setEnabled(pluginId, { enabled: true, expectedRevision: rolledBack.lifecycleRevision });
+  await manager.setEnabled(pluginId, { enabled: true, expectedRevision: stopped.lifecycleRevision });
   assert.equal((await manager.get(pluginId)).plugin.live, 'running');
-  const retained = await runtime.inventoryStore.read.packages.get(a.integrity);
+  const retained = await runtime.inventoryStore.read.packages.get(newer.packageDigest);
   assert.equal(isAdmittedMemoryPackage(retained), true);
   assert.equal(await read('before'), 'A');
   assert.equal(await read('after'), 'B');
@@ -275,17 +243,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
 
   const recovered = (await manager.get(pluginId)).plugin;
   assert.equal(recovered.pluginInstanceId, installed.pluginInstanceId);
-  assert.equal(recovered.installedVersion, '0.1.0-candidate.43');
+  assert.equal(recovered.installedVersion, '0.1.0-candidate.44');
   assert.equal(recovered.live, 'running');
-  assert.equal(await read('after-rollback'), 'A again');
-  published = newer;
-  await manager.update(pluginId, {
-    expectedVersion: '0.1.0-candidate.44',
-    expectedRevision: recovered.lifecycleRevision,
-  });
-  const reupgraded = (await manager.get(pluginId)).plugin;
-  assert.equal(reupgraded.pluginInstanceId, installed.pluginInstanceId);
-  assert.equal(reupgraded.installedVersion, '0.1.0-candidate.44');
-  assert.equal(reupgraded.live, 'running');
   assert.equal(await read('after-rollback'), 'A again');
 });

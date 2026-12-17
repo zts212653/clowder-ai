@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matterDispatchSchema } from '@clowder-ai/plugin-memory-contract/matter';
+import { eventPageDispatchSchema } from '@clowder-ai/plugin-memory-contract/proposals';
 import Fastify from 'fastify';
-import { MatterMemoryService } from '../../dist/domains/memory/matters/MatterMemoryService.js';
-import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
+import { InvocationRegistry } from '../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { eventsRoutes } from '../../dist/routes/events.js';
-import { createMatterRouteProvider } from '../../dist/routes/memory-matter-provider.js';
-import { memoryMatterRoutes } from '../../dist/routes/memory-matter-routes.js';
 import { profileMemoryOwnerRoutes } from '../../dist/routes/profile-memory-owner.js';
 
 test('profile card previews retain source visibility and never turn missing observations into zero', async (t) => {
@@ -28,7 +25,11 @@ test('profile card previews retain source visibility and never turn missing obse
   };
   await app.register(profileMemoryOwnerRoutes, {
     ownerUserId: 'owner',
-    proposalStore: { listByTarget: async () => [] },
+    readProposals: async (owner, targetPath, assertCurrent) => {
+      assertCurrent();
+      assert.equal(owner, 'owner');
+      return [{ targetPath }];
+    },
     store: {
       list: async () => [entry],
       get: async () => entry,
@@ -69,6 +70,7 @@ test('profile card previews retain source visibility and never turn missing obse
   assert.equal(observations, 0);
   const preview = await app.inject('/api/memory/profile?preview=true');
   assert.equal(preview.headers['cache-control'], 'private, no-store');
+  assert.deepEqual(preview.json().entries[0].proposals, plain.json().entries[0].proposals);
   assert.equal(preview.json().entries[0].preview.readCount, 7);
   assert.deepEqual(
     preview.json().entries[0].preview.sources.sources.map((s) => s.messageId),
@@ -80,128 +82,21 @@ test('profile card previews retain source visibility and never turn missing obse
   assert.equal(degraded.statusCode, 200);
   assert.equal(degraded.json().entries[0].content, 'Shared facts');
   assert.equal(degraded.json().entries[0].preview.readCount, undefined);
+  assert.equal(degraded.json().entries[0].preview.sources.sources[0].messageId, 'source');
   principal = 'other';
   assert.equal((await app.inject('/api/memory/profile?preview=true')).statusCode, 403);
 });
 
-test('owner directory passes browser context to the authorized catalog while retaining unscoped management', async (t) => {
+test('event previews read only the session owner page, using its exact revisions and preserving pagination', async (t) => {
   const app = Fastify();
   t.after(() => app.close());
-  app.addHook('preHandler', async (request) => {
-    request.sessionUserId = 'owner';
+  app.addHook('onRequest', async (request) => {
+    request.sessionUserId = request.headers['x-test-owner'];
   });
-  const calls = [];
-  await app.register(memoryMatterRoutes, {
-    provider: () => ({
-      catalog: async (actor, options) => {
-        calls.push({ actor, options });
-        return { items: [], nextCursor: null };
-      },
-    }),
-  });
-  assert.equal((await app.inject('/api/memory/matters?threadId=here&query=paper')).statusCode, 200);
-  assert.deepEqual(calls[0], {
-    actor: { userId: 'owner', viewer: { type: 'user' } },
-    options: { threadId: 'here', query: 'paper', management: true },
-  });
-  await app.inject('/api/memory/matters');
-  assert.deepEqual(calls[1].options, { management: true });
-});
-
-test('owner grouping crosses the real provider and strict plugin protocol without hiding archived or unavailable matters', async (t) => {
-  const evidence = new SqliteEvidenceStore(':memory:');
-  await evidence.initialize();
-  t.after(() => evidence.close());
-  const messages = new Map();
-  const actor = { userId: 'owner', viewer: { type: 'user' } };
-  const service = new MatterMemoryService({
-    db: evidence.getDb(),
-    runWrite: (operation) => evidence.runExclusive(operation),
-    threadStore: { get: async (id) => ({ id, createdBy: 'owner' }), list: async () => [] },
-    messageStore: { getById: async (id) => messages.get(id) ?? null },
-  });
-  const ids = {};
-  for (const [name, threadId] of [
-    ['local', 'here'],
-    ['recent', 'elsewhere'],
-    ['archived', 'here'],
-    ['hidden', 'here'],
-  ]) {
-    const message = {
-      id: name,
-      threadId,
-      userId: 'owner',
-      from: { kind: 'user', userId: 'owner' },
-      content: name,
-      timestamp: 1,
-      mentions: [],
-    };
-    messages.set(name, message);
-    const result = await service.write(actor, {
-      operation: 'create',
-      requestId: name,
-      title: name,
-      sources: [{ threadId, messageId: name, segment: 'body', start: 0, end: name.length, quote: name }],
-    });
-    ids[name] = result.matter.matterId;
-    if (name === 'archived')
-      await service.write(actor, {
-        operation: 'retire',
-        requestId: 'retire',
-        matterId: ids[name],
-        expectedRevision: result.matter.revision,
-      });
-  }
-  messages.delete('hidden');
-  const calls = [];
-  const provider = createMatterRouteProvider({
-    canUseHostMemory: () => false,
-    attempt: async (input, caller) => {
-      const request = matterDispatchSchema.parse(input);
-      calls.push({ operation: request.operation, caller });
-      const reader = { userId: caller.userId, viewer: { type: 'user' } };
-      // This is the existing plugin's owner protocol: catalog does not accept a threadId.
-      const value =
-        request.operation === 'matter.catalog'
-          ? await service.catalog(reader, request.input)
-          : request.operation === 'matter.project'
-            ? await service.project(reader, request.input.matterId)
-            : assert.fail(`unexpected operation ${request.operation}`);
-      return { status: 'returned', value };
-    },
-  });
-  const app = Fastify();
-  t.after(() => app.close());
-  app.addHook('preHandler', async (request) => {
-    request.sessionUserId = request.headers['x-owner'] || 'owner';
-  });
-  await app.register(memoryMatterRoutes, { provider });
-  const response = await app.inject('/api/memory/matters?threadId=here');
-  assert.equal(response.statusCode, 200, response.body);
-  const items = response.json().items;
-  assert.equal(items.length, 4);
-  assert.equal(items.find((item) => item.matterId === ids.local).hasThreadSource, true);
-  assert.equal(items.find((item) => item.matterId === ids.recent).hasThreadSource, false);
-  assert.equal(items.find((item) => item.matterId === ids.archived).status, 'retired');
-  assert.equal(items.find((item) => item.matterId === ids.archived).hasThreadSource, true);
-  assert.equal(items.find((item) => item.matterId === ids.hidden).unavailable, true);
-  assert.equal(calls.filter((call) => call.operation === 'matter.project').length, 3);
-  const foreign = await app.inject({
-    url: '/api/memory/matters?threadId=here',
-    headers: { 'x-owner': 'someone-else' },
-  });
-  assert.deepEqual(foreign.json().items, []);
-});
-
-test('event list links pass through the existing source gate and an unavailable source keeps the event readable', async (t) => {
-  const app = Fastify();
-  t.after(() => app.close());
-  app.addHook('preHandler', async (request) => {
-    request.sessionUserId = 'owner';
-  });
-  let hidden = false;
   const event = {
     eventId: 'event',
+    revision: `sha256:${'a'.repeat(64)}`,
+    pendingCorrectionCount: 1,
     ownerUserId: 'owner',
     type: '第一性原理',
     trigger: 'human_brake',
@@ -216,30 +111,76 @@ test('event list links pass through the existing source gate and an unavailable 
     cognitiveTransition: null,
     relatedHarness: null,
   };
+  const meta = { count: 1, limit: 1, offset: 2, hasMore: true, nextOffset: 3 };
+  const page = { events: [event], meta };
+  const empty = { events: [], meta: { count: 0, limit: 1, offset: 2, hasMore: false } };
+  const source = {
+    status: 'ready',
+    sources: [{ label: 'Source', canOpen: true, threadId: 'thread', messageId: 'source', occurredAt: 10 }],
+  };
+  const unavailable = { status: 'unavailable', sources: [] };
+  const registry = new InvocationRegistry();
+  const credentials = await registry.create('owner', 'codex', 'fixture-thread');
+  let sourceResult = source;
+  const calls = [];
   await app.register(eventsRoutes, {
-    eventMemoryStore: { listEvents: async () => [event] },
-    threadStore: {
-      get: async () => ({ id: 'thread', createdBy: hidden ? 'other' : 'owner', visibility: 'private' }),
-      list: async () => [],
-    },
-    messageStore: {
-      getById: async () => ({
-        id: 'source',
-        threadId: 'thread',
-        userId: 'owner',
-        catId: null,
-        timestamp: 10,
-        content: 'Original',
-        deliveryStatus: 'delivered',
-      }),
+    callbackRegistry: registry,
+    eventPageProvider: {
+      async attempt(input, caller) {
+        await caller.assertCurrent();
+        const command = eventPageDispatchSchema.parse(input);
+        calls.push([caller.userId, command]);
+        if (command.operation === 'event.view.list') {
+          assert.deepEqual(command.input.filters, { limit: 1, offset: 2 });
+          return { status: 'returned', value: caller.userId === 'other' ? empty : page };
+        }
+        assert.equal(command.operation, 'event.view.source');
+        assert.deepEqual(command.input, { eventId: event.eventId, revision: event.revision });
+        return sourceResult
+          ? { status: 'returned', value: sourceResult }
+          : { status: 'failed', effect: 'not_started', error: new Error('offline') };
+      },
     },
   });
-  const preview = await app.inject('/api/memory/events?preview=true');
-  assert.equal(preview.statusCode, 200);
-  assert.equal(preview.json().events[0].preview.sources.sources[0].canOpen, true);
-  hidden = true;
-  const denied = await app.inject('/api/memory/events?preview=true');
-  assert.equal(denied.statusCode, 200);
-  assert.equal(denied.json().events[0].summary, '原现场');
-  assert.deepEqual(denied.json().events[0].preview.sources, { status: 'unavailable', sources: [] });
+  const get = (owner, preview = true) =>
+    app.inject({
+      url: `/api/memory/events?limit=1&offset=2&ownerUserId=owner${preview ? '&preview=true' : ''}`,
+      headers: { 'x-test-owner': owner },
+    });
+  assert.deepEqual((await get('owner', false)).json(), page);
+  assert.deepEqual((await get('other')).json(), empty);
+  assert.deepEqual(
+    calls.map(([user, cmd]) => [user, cmd.operation]),
+    [
+      ['owner', 'event.view.list'],
+      ['other', 'event.view.list'],
+    ],
+  );
+  // A faulty provider must not turn a different user's event into a preview.
+  const mismatched = await get('wrong-page');
+  assert.equal(mismatched.statusCode, 403);
+  assert.doesNotMatch(mismatched.body, /原现场/);
+  assert.equal(calls.at(-1)[1].operation, 'event.view.list');
+
+  const callback = await app.inject({
+    url: '/api/memory/events?limit=1&offset=2&preview=true',
+    headers: { 'x-invocation-id': credentials.invocationId, 'x-callback-token': credentials.callbackToken },
+  });
+  assert.deepEqual(callback.json(), page);
+  const last = calls.at(-1)[1];
+  assert.equal(last.operation, 'event.view.list');
+  assert.equal(last.input.acknowledgement.principal.invocationId, credentials.invocationId);
+  const preview = await get('owner');
+  assert.equal(preview.statusCode, 200, preview.body);
+  assert.equal(preview.headers['cache-control'], 'private, no-store');
+  assert.deepEqual(preview.json(), { ...page, events: [{ ...event, preview: { sources: source } }] });
+  assert.equal(calls.at(-1)[0], 'owner');
+  for (const result of [unavailable, { status: 409, error: 'Revision changed' }, null]) {
+    sourceResult = result;
+    const response = await get('owner');
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json(), { ...page, events: [{ ...event, preview: { sources: unavailable } }] });
+  }
+  sourceResult = { status: 403, error: 'owner scope required' };
+  assert.equal((await get('owner')).statusCode, 403);
 });

@@ -6,15 +6,16 @@ import { test } from 'node:test';
 import { writeCatalogAccount } from '../src/config/catalog-accounts.js';
 import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-environment.js';
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
-import { validateCodexNativeAccount } from '../src/config/codex-account-native-validation.js';
 import { codexManagedLaunchArgs } from '../src/config/codex-managed-launch.js';
 import { prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
+import { loadCodexControlAccount } from './helpers/declared-codex-exec.js';
 import { startLayoutHost } from './helpers/f320-layout-rpc.mjs';
 
 test(
   'installed native admits managed config but refuses an unissued identity before business',
   { timeout: 30000 },
-  async () => {
+  async (t) => {
+    const verifyControlAccount = await loadCodexControlAccount(t);
     const saved = { ...process.env };
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'f320-managed-dto-')));
     const state = join(root, 'state');
@@ -83,12 +84,15 @@ test(
       // No OAuth authorization was issued. Native workspace discovery cannot succeed
       // through the fixture's blocked proxies; never treat a fabricated file as login proof.
       await assert.rejects(
-        validateCodexNativeAccount(
+        verifyControlAccount(
           async (method, params) => {
             requests.push({ method, params });
             return host.rpc(method, params);
           },
-          { authMode: 'oauth', sqliteHome: state, cwd: root, credentialHome: layout.credentialHome, identity },
+          {
+            account: { mode: 'oauth', stateDirectory: state, cwd: root, principalScopeId: identity.workspaceId },
+            readCurrentPrincipal: async () => ({ email: identity.email }),
+          },
         ),
         /workspace routing discovery failed/,
       );

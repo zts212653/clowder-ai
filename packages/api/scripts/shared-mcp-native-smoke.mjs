@@ -188,7 +188,6 @@ try {
     memberIds,
     configRoot,
     projectRoot: join(root, 'plugin-runtime'),
-    mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH,
     protectedHostPaths: [configRoot, credentialsRoot, process.env.CAT_CAFE_DATA_DIR, process.env.AUDIT_LOG_DIR],
   });
   for (const id of memberIds) {

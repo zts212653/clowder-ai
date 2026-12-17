@@ -5,8 +5,7 @@
  * diagnostics (F212) only ever read the last few hundred characters, so the
  * retained text is a tail; the line observer sees every complete line exactly
  * once and must not retain them. A partial line is carried only up to
- * `maxLineChars`; a longer newline-less run is dropped (the observer never
- * sees it) so nothing here grows without bound.
+ * `maxLineChars`; a longer line is dropped so nothing here grows without bound.
  */
 
 /** Trace lines carry whole Responses API objects; 4 MiB leaves ample headroom. */
@@ -25,10 +24,11 @@ export function createStderrTail(options: {
   maxChars: number;
   maxLineChars?: number;
   onLine?: (line: string) => void;
+  onDroppedLine?: () => void;
   retainLine?: (line: string) => boolean;
 }): StderrTail {
-  const { maxChars, onLine, retainLine } = options;
-  const visitLines = onLine || retainLine;
+  const { maxChars, onLine, onDroppedLine, retainLine } = options;
+  const visitLines = onLine || onDroppedLine || retainLine;
   const maxLineChars = options.maxLineChars ?? DEFAULT_STDERR_MAX_LINE_CHARS;
   let tail = '';
   let carry = '';
@@ -37,7 +37,10 @@ export function createStderrTail(options: {
     tail = (tail + chunk).slice(-maxChars);
   };
   const deliver = (line: string, newline = ''): void => {
-    if (line.length > maxLineChars) return;
+    if (line.length > maxLineChars) {
+      onDroppedLine?.();
+      return;
+    }
     const content = line.endsWith('\r') ? line.slice(0, -1) : line;
     onLine?.(content);
     if (retainLine?.(content)) capture(line + newline);
@@ -56,6 +59,7 @@ export function createStderrTail(options: {
           if (carry.length > maxLineChars) {
             carry = '';
             discardingOversizedLine = true;
+            onDroppedLine?.();
           }
           return;
         }

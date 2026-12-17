@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
 } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { readSessionContractSettings } from '../../dist/domains/cats/services/agents/session-contract/session-contract-settings.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import { collect, FakeSessionProvider, options } from './fake-session-provider.js';
 
 class GenericCliFixture {
@@ -19,7 +19,14 @@ class GenericCliFixture {
 const bindings = JSON.stringify({ other: 'plugin:local.agent-session-reference/agent' });
 for (const mode of [undefined, '', 'plugin'])
   for (const [branch, create] of [
-    ['acp', () => new AcpAgentService({ catId: 'codex', pool: {}, poolKey: {}, projectRoot: '/tmp' })],
+    [
+      'acp',
+      () =>
+        scriptedAcpMember({
+          projectRoot: '/tmp',
+          config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: false },
+        }),
+    ],
     ['client', () => new GenericCliFixture()],
   ])
     test(`unbound ${branch} cat in ${mode ?? 'default'} uses the off service class/branch without bridge logs`, async (t) => {
@@ -102,7 +109,7 @@ test('syncAgentRegistry checks startup policy before selecting a registered or g
   const binding = source.indexOf('const sessionRef = resolveRuntimeMemberSessionRef(');
   const guard = source.indexOf('windowsPluginAgentBindingFailure(', binding);
   const select = source.indexOf('const service = await selectSessionAgentService<', guard);
-  const acp = source.indexOf('await createAcpServiceForConfig({', select);
+  const acp = source.indexOf('createConfiguredAcpMember(next)', select);
   assert.ok(binding >= 0 && binding < guard && guard < select && select < acp);
   assert.match(
     source.slice(binding, guard),
@@ -143,9 +150,7 @@ test('native Kimi members select the official adapter without changing their sav
 });
 
 test('the registered Kimi carrier preserves scoped member account admission', async () => {
-  const { kimiNativeMemberPreparation } = await import(
-    '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js'
-  );
+  const { kimiNativeMemberPreparation } = await import('../../dist/config/native-accounts/kimi-member-preparation.js');
   const service = new RegisteredSessionAgentService({
     catId: 'kimi',
     ref: { pluginId: 'official.agent-kimi', contributionId: 'kimi' },

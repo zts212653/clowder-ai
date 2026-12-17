@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { invalidateGitWorktreeCache } from '../domains/workspace/git-worktree-probe.js';
 import {
   connectWorkspaceRoot,
@@ -97,7 +98,10 @@ export function registerWorkspaceRootConnectionRoutes(
         input.data.expectedEpoch,
         verified.source,
       );
-      if (receipt.connected) invalidateGitWorktreeCache();
+      if (receipt.connected) {
+        invalidateGitWorktreeCache();
+        invalidateWorkspaceLinkArtifactCache();
+      }
       return withReconnectionProof(receipt);
     } catch (error) {
       if (error instanceof WorkspaceRootConnectionConflict) {

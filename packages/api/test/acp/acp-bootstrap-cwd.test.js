@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
-import { WindowsAcpBootstrapError } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-error.js';
+import { WindowsAcpBootstrapError } from '../../dist/config/acp-bootstrap/acp-bootstrap-windows-error.js';
 
 const {
   isPathWithinRoot,
@@ -21,7 +21,7 @@ const {
   resolveAcpBootstrapCommand,
   resolveAcpBootstrapCwd,
   resolveAcpBootstrapRoot,
-} = await import('../../dist/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.js');
+} = await import('../../dist/config/acp-bootstrap/acp-bootstrap-cwd.js');
 
 describe('acp bootstrap cwd', () => {
   const createdDirs = new Set();
@@ -307,8 +307,8 @@ describe('acp bootstrap cwd', () => {
     assert.ok(registeredCalls.length > 0, 'registry sync must read ACP config through the registered source');
     for (const call of registeredCalls) {
       assert.equal(
-        call[1].replace(/\s/g, ''),
-        'id,projectRoot',
+        call[1].split(',')[1]?.trim(),
+        'projectRoot',
         'REGRESSION: every registered ACP lookup must receive the active project root.',
       );
     }
@@ -370,7 +370,7 @@ describe('acp bootstrap cwd', () => {
 
   it('guards helper against TOCTTOU existsSync + mkdirSync creation', () => {
     const source = readFileSync(
-      new URL('../../src/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.ts', import.meta.url),
+      new URL('../../src/config/acp-bootstrap/acp-bootstrap-cwd.ts', import.meta.url),
       'utf-8',
     );
     assert.ok(

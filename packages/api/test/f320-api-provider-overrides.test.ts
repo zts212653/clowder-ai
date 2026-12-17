@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-environment.js';
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
-import { validateCodexNativeAccount } from '../src/config/codex-account-native-validation.js';
 import { installAmbientCodexAccount } from './helpers/f320-auth-environment.js';
 
 async function fixture(t: TestContext) {
@@ -71,24 +70,11 @@ test('API RPC overlays cannot change the owned provider, but ordinary API prefer
     { model_provider: 'openai' },
     { 'model_providers.custom.env_key': 'F320_MCP_TOKEN' },
     { model_providers: { custom: { env_http_headers: { 'OpenAI-Project': 'F320_MCP_TOKEN' } } } },
-  ]) {
-    const requests: string[] = [];
-    await assert.rejects(
-      () =>
-        validateCodexNativeAccount(
-          async (method) => {
-            requests.push(method);
-            if (method === 'config/read') return { config: {} };
-            if (method === 'configRequirements/read') return { requirements: null };
-            return { account: null };
-          },
-          { authMode: 'api_key', sqliteHome: f.root, cwd: f.root },
-          rpcConfig,
-        ),
+  ])
+    assert.throws(
+      () => finalizeCodexAccountEnvironment(f.descriptor, { cwd: f.root, env: {}, args: [], rpcConfig }),
       /codex_api_account_configuration_conflict/,
     );
-    assert.ok(requests.every((method) => !method.startsWith('thread/')));
-  }
   assert.doesNotThrow(() =>
     finalizeCodexAccountEnvironment(f.descriptor, {
       cwd: f.root,

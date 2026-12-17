@@ -53,10 +53,11 @@ const PDL_SCHEMA = {
 /* 视图描述是静态数据，从不改写。文案键（'t:包.键'，或不带参数的 { t }）在取用时换成当前语言的字：引擎的入口（pvBlocks / pvControl / pvRow / pvParts）
    拿到一段描述就换一次，按描述对象记住结果（换语言时作废）；换出来的对象再进入口时直接用。带参数的 { t, args } 留到取值时（参数是绑定）。
    插件后来登记的描述也一样，不用另存原始描述 */
-const PV_LOC = { lang: null, memo: new WeakMap(), done: new WeakSet() };
+const PV_LOC = { lang: null, rev: -1, memo: new WeakMap(), done: new WeakSet() };
 function pdlLoc(v) {
   if (!v || typeof v !== 'object') return v;
-  if (PV_LOC.lang !== S.lang) { PV_LOC.lang = S.lang; PV_LOC.memo = new WeakMap(); PV_LOC.done = new WeakSet(); }
+  const rev = typeof I18N_REV === 'number' ? I18N_REV : 0;
+  if (PV_LOC.lang !== S.lang || PV_LOC.rev !== rev) { PV_LOC.lang = S.lang; PV_LOC.rev = rev; PV_LOC.memo = new WeakMap(); PV_LOC.done = new WeakSet(); }
   if (PV_LOC.done.has(v)) return v;
   let x = PV_LOC.memo.get(v); if (!x) { x = pdlLocalizeNode(v); PV_LOC.memo.set(v, x); } return x;
 }
@@ -66,6 +67,7 @@ function pdlLocalizeNode(v) {
   if (Array.isArray(v)) out = v.map(pdlLocalizeNode);
   else if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
     if (typeof v.t === 'string' && Object.keys(v).length === 1) return tc(v.t);
+    if (typeof v.$t === 'string') { const args = Array.isArray(v.args) ? pdlLocalizeNode(v.args) : v.args == null ? [] : [pdlLocalizeNode(v.args)]; return tc.apply(null, [v.$t].concat(args)); }
     out = {}; Object.keys(v).forEach(function (k) { out[k] = pdlLocalizeNode(v[k]); });
   }
   if (out && typeof out === 'object') PV_LOC.done.add(out);
@@ -93,6 +95,7 @@ function pv(v, sc, root) {
   if (v && typeof v === 'object' && v.map && 'of' in v) { const k = pvOf(v, sc, root); return pv(k != null && k in v.map ? v.map[k] : v.map._, sc, root); }   /* 按值取：{ of: '@state', map: { error: 'danger', … , _: 默认 } }；键可以先经过下面的写法（比如 gte）；取到的值照常解析（'t:…'、{ t, args }、'@…'） */
   if (v && typeof v === 'object' && 'of' in v) return pvOf(v, sc, root);
   if (v && typeof v === 'object' && typeof v.t === 'string') return tc.apply(null, [v.t].concat((v.args || []).map(function (a) { return pv(a, sc, root); })));   /* 文案键带参数 */
+  if (v && typeof v === 'object' && typeof v.$t === 'string') return tc.apply(null, [v.$t].concat((Array.isArray(v.args) ? v.args : v.args == null ? [] : [v.args]).map(function (a) { return pv(a, sc, root); })));
   if (typeof v !== 'string') return v;
   if (v[0] === 't' && v[1] === ':') return tc(v.slice(2));   /* 't:包.键'：文案包里的字（当前语言） */
   if (v === '@') return sc;

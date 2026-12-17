@@ -1,18 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
-import {
-  claudeV2CatalogRef,
-  createClaudeSdkTransport,
-} from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
 test('the bundled Claude SDK registers its model catalog and withdraws it when disabled', async (t) => {
-  const { manager, registry, runtime, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(
-    t,
-    [claudeV2CatalogRef.pluginId],
-    { resolveAgentAdapterV2Transport: createClaudeSdkTransport() },
-  );
+  const { manager, registry, runtime, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(t, [
+    claudeV2CatalogRef.pluginId,
+  ]);
   const { plugin } = await manager.get(claudeV2CatalogRef.pluginId);
   assert.equal(plugin.packageDigest, BUNDLED_PACKAGE_ARCHIVES[claudeV2CatalogRef.pluginId].packageDigest);
   assert.ok(registry.has(claudeV2CatalogRef));

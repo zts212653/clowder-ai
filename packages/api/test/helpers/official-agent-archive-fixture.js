@@ -21,6 +21,7 @@ export function officialAgentArchiveFixture(pluginId, contributionId) {
         pluginId,
         packageDigest: record.sri,
         version: record.version,
+        packageState: 'installed',
         contractVersion: record.manifest.contractVersion,
         manifest: record.manifest,
         provenance: { kind: 'catalog', catalogId: pluginId, packageName: record.packageName },

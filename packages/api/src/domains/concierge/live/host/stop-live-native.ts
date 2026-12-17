@@ -1,9 +1,9 @@
-import type { CodexLiveNativeClient } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient } from '../companion/live-native-port.js';
 import { bounded } from '../live-call-async.js';
 
 /** End only the native work already bound to this call; never replace its session. */
 export async function stopLiveNative(input: {
-  client?: CodexLiveNativeClient;
+  client?: LiveNativeClient;
   nativeThreadId?: string;
   startingRealtime: boolean;
   readActiveTurnId: () => string | undefined;

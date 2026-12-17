@@ -5,27 +5,29 @@ import { describe, it } from 'node:test';
 const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 
 describe('F255 production bootstrap wiring', () => {
-  it('routes CAT_CAFE_DATA_DIR into the memory-owned data root', () => {
+  it('provides the resolved legacy data root to Auto-Dream and the Memory Plugin', () => {
     assert.match(
       source,
       /const memoryData = resolveMemoryDataLocations\(\{ sqlitePath: evidenceDbPath, dataDir: process\.env\.CAT_CAFE_DATA_DIR \}\);/,
       'worktree data-root overrides must be resolved before memory bootstrap',
     );
-    assert.match(source, /createMemoryServices\(\{[^}]*dataLocations: memoryData,/);
+    assert.match(
+      source,
+      /await bootstrapAutoDream\(\{\s*app,\s*ownerUserId: privateUserId,\s*dataDir: memoryData\.dataDir,/,
+    );
+    assert.match(source, /memory: \{\s*provider: memoryProvider,\s*evidenceDbPath,[^}]*data: \{\s*\.\.\.memoryData,/);
   });
 
   it('binds every private memory surface to one normalized startup owner', () => {
     assert.match(source, /const privateUserId = \(process\.env\.CAT_CAFE_USER_ID \?\? 'default-user'\)\.trim\(\);/);
     assert.match(source, /await app\.register\(sessionRoute, \{\s*ownerUserId: privateUserId\s*[,}]/);
-    assert.match(
-      source,
-      /createMemoryServices\(\{[\s\S]*?privateUserId,\n\s+messageListFn: memoryIndexSources\.listMessages,/,
-    );
-    assert.match(
-      source,
-      /createMemoryIndexSources\(\{ messageStore, threadStore, ownerUserId: privateUserId, assertActivation \}\)/,
-      'background indexing must retain the startup owner when reading the evidence projection',
-    );
+    assert.match(source, /threadOwnerUserId: privateUserId/);
+    for (const scope of [
+      /tasteOwnerUserId: privateUserId/,
+      /diaryOwnerUserId: privateUserId/,
+      /ownerUserId: privateUserId/,
+    ])
+      assert.match(source.slice(source.indexOf('memory: {\n      provider: memoryProvider,')), scope);
     assert.match(source, /privateOwnerUserId: privateUserId/);
   });
 
@@ -44,10 +46,10 @@ describe('F255 production bootstrap wiring', () => {
 
     const wiring = source.slice(bootstrap, scheduleRoutes);
     for (const requiredPort of [
-      'dataDir: memoryServices.dataDir',
+      'dataDir: memoryData.dataDir',
       'ownerUserId: privateUserId',
-      'catalog: memoryServices.catalog',
-      'collectionStores: memoryServices.collectionStores',
+      'diary: { project: memoryProvider.projectDiary.bind(memoryProvider) }',
+      'reflectionCueFeed: {',
       'registry',
       'agentKeyRegistry',
       'templateRegistry',
@@ -80,48 +82,26 @@ describe('F255 production bootstrap wiring', () => {
     );
   });
 
-  it('wires F271 reflection after F255 bootstrap through the canonical private-cue sink', () => {
-    const bootstrap = source.indexOf('await bootstrapAutoDream({');
-    const reflection = source.indexOf('const reflectionProducer = new SessionReflectionProducer({');
-    const scheduleRoutes = source.indexOf("const { scheduleRoutes } = await import('./routes/schedule.js');");
-
-    assert.notEqual(bootstrap, -1, 'F255 bootstrap must remain discoverable');
-    assert.notEqual(reflection, -1, 'F271 reflection wiring must remain discoverable');
-    assert.ok(bootstrap < reflection, 'F271 cannot receive the F255 cue sink before F255 bootstrap completes');
-    assert.ok(reflection < scheduleRoutes, 'reflection wiring should stay inside the initialized service graph');
-
-    const wiring = source.slice(reflection, scheduleRoutes);
-    assert.ok(
-      wiring.includes('cueSink: autoDream.services.store'),
-      'F271 production wiring must deliver private cues through the F255-owned canonical sink',
+  it('delivers sealed sessions to declared hooks before reconciling the owner cue feed', () => {
+    const dispatch = source.indexOf('dispatchSessionSealed(lifecycleHooks, { ...event');
+    const reconcile = source.indexOf(
+      'if (event.ownerUserId === privateUserId) await autoDream.reconcileReflectionCues(event.catId);',
     );
+    assert.ok(dispatch >= 0 && reconcile > dispatch);
+    assert.match(source, /const pluginRuntime = cloudConversations\.createRuntime\(\{[\s\S]*?lifecycleHooks,/);
   });
 
-  it('registers the F271 daily producer on F139 with the same reflection ledger and F255 cue sink', () => {
-    const reflection = source.indexOf('const reflectionProducer = new SessionReflectionProducer({');
-    const daily = source.indexOf('const dailyReflectionProducer = new DailyContextReflectionProducer({');
-    const registration = source.indexOf('createDailyContextReflectionTaskSpec({');
-    const scheduleRoutes = source.indexOf("const { scheduleRoutes } = await import('./routes/schedule.js');");
-
-    assert.ok(reflection < daily, 'daily reflection must reuse the initialized Phase A producer');
-    assert.ok(daily < registration, 'the daily producer must exist before its F139 TaskSpec is registered');
-    assert.ok(
-      registration < scheduleRoutes,
-      'the built-in daily task must be registered before Schedule exposes tasks',
-    );
-
-    const wiring = source.slice(reflection, scheduleRoutes);
-    for (const requiredPort of [
-      'reflectionStore',
-      'cueSink: autoDream.services.store',
-      'ownerUserId: privateUserId',
-      'threadStore',
-      'sessionChainStore',
-      'reflectionProducer',
-      'taskRunnerV2.register(',
-    ]) {
-      assert.ok(wiring.includes(requiredPort), `F271 daily production wiring is missing ${requiredPort}`);
+  it('reads and acknowledges F271 cue delivery through the private Plugin feed', () => {
+    const feed = source.slice(source.indexOf('reflectionCueFeed: {'), source.indexOf('memoryProvider.onPluginReady('));
+    for (const operation of ['reflection.ledger.pending', 'reflection.ledger.deliver']) {
+      assert.ok(feed.includes("{ operation: '" + operation + "',"));
+      assert.ok(feed.includes("reflectionLedgerResults['" + operation + "']"));
     }
+    assert.ok(feed.includes('memoryProvider.isReady()'));
+    const callerScope = source.indexOf('const reflectionCueScope = ');
+    const autoDream = source.indexOf('const autoDream = await bootstrapAutoDream({');
+    assert.match(source.slice(callerScope, autoDream), /privateOwnerAccess: true/);
+    assert.match(feed, /privateUserId,\s*reflectionCueScope\(signal\),/);
   });
 
   it('refuses to hydrate legacy pack delegates to the F255-owned Present Loop', () => {

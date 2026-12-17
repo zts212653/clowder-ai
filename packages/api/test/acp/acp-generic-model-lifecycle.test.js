@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
-test('generic ACP selects a declared session model and keeps the conversation open between turns', async () => {
+test('generic ACP selects a declared session model and keeps the conversation open between turns', async (t) => {
   const calls = [];
   const sessionId = 'generic-acp-session';
   const client = {
     async newSession() {
       calls.push('new');
-      return { sessionId, configOptions: [{ id: 'model', currentValue: 'default', options: ['default', 'selected'] }] };
+      return {
+        sessionId,
+        configOptions: [
+          { id: 'model', currentValue: 'default', options: ['default', 'selected'].map((value) => ({ value })) },
+        ],
+      };
     },
     async loadSession(id) {
       calls.push(['load', id]);
@@ -25,23 +30,18 @@ test('generic ACP selects a declared session model and keeps the conversation op
     },
     async *promptStream(id) {
       yield { sessionId: id, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
   };
-  const poolKey = { projectPath: process.cwd(), providerProfile: 'generic-acp-fixture' };
-  const service = new AcpAgentService({
-    catId: 'generic-acp-fixture',
-    pool: {
-      async acquire() {
-        return { client, poolKey, release() {} };
-      },
-    },
-    poolKey,
+  const service = scriptedAcpMember({
+    config: { id: 'generic-acp-fixture', clientId: 'acp', defaultModel: 'selected', mcpSupport: false },
+    client,
     projectRoot: process.cwd(),
-    sessionModel: 'selected',
   });
+  t.after(() => service.stop());
   const first = await Array.fromAsync(service.invoke('hello'));
   const continued = await Array.fromAsync(service.invoke('continue', { sessionId }));
   assert.ok(first.some(({ type }) => type === 'text'));

@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { createAgyAcpPermissionHandler } from '../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 import { buildLiveMcpConfig } from '../dist/domains/concierge/live/live-mcp-config.js';
 import { LiveNativeCredentials } from '../dist/domains/concierge/live/live-native-credentials.js';
 import { resolveDefaultMcpServerPath } from '../dist/mcp/mcp-server-path.js';
@@ -33,54 +32,6 @@ test('Claude falls back to the declared installation when the project has no rea
   assert.equal(resolveDefaultMcpServerPath(project), projectEntry);
   rmSync(projectEntry);
   assert.equal(resolveDefaultMcpServerPath(project), undefined, 'no installation is inferred for standalone callers');
-});
-
-test('AGY uses its shipped guard in a project without scripts and retains effect denials', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'cat-cafe-installed-agy-'));
-  const previousCwd = process.cwd();
-  const profileHome = join(root, 'profile');
-  mkdirSync(profileHome);
-  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
-  t.after(() => {
-    process.chdir(previousCwd);
-    rmSync(root, { recursive: true, force: true });
-  });
-  process.chdir(root);
-  const decide = async (target, overrides = {}) => {
-    let response;
-    await createAgyAcpPermissionHandler({
-      sessionId: 'isolated-session',
-      workspace: root,
-      profileHome,
-      autoApprove: true,
-      readOnly: false,
-      mcpServers: [],
-      isActive: () => true,
-      ...overrides,
-    })(
-      {
-        params: {
-          sessionId: 'isolated-session',
-          toolCall: { title: 'write_file', kind: 'edit', rawInput: { FilePath: target } },
-          options: [
-            { kind: 'allow_once', optionId: 'allow' },
-            { kind: 'reject_once', optionId: 'reject' },
-          ],
-        },
-      },
-      (value) => {
-        response = value;
-      },
-    );
-    return response;
-  };
-  const ordinary = join(root, 'ordinary.md');
-  assert.deepEqual(await decide(ordinary), { optionId: 'allow' });
-  assert.deepEqual(await decide(join(profileHome, '.gemini/antigravity-acp/acp_token.json')), { optionId: 'reject' });
-  assert.deepEqual(await decide(ordinary, { readOnly: true }), { optionId: 'reject' });
-  assert.deepEqual(await decide(ordinary, { autoApprove: false }), { optionId: 'reject' });
-  assert.deepEqual(await decide(ordinary, { isActive: () => false }), { optionId: 'reject' });
-  assert.deepEqual(await decide(ordinary, { sessionId: 'other-session' }), { optionId: 'reject' });
 });
 
 test('Live keeps its active project cwd and docs scope separate from shipped MCP binaries', async (t) => {

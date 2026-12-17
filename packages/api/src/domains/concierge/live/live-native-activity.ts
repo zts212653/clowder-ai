@@ -1,4 +1,4 @@
-import type { CodexAppServerJsonObject } from '../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 
 /** The same native event stream drives status and the companion's pet motion. */
 export class LiveNativeActivity {
@@ -14,7 +14,7 @@ export class LiveNativeActivity {
     this.reasoning.clear();
   }
 
-  observe(message: CodexAppServerJsonObject, activeTurnId: string | undefined): void {
+  observe(message: JsonRecord, activeTurnId: string | undefined): void {
     if (message.method === 'turn/started' || message.method === 'turn/completed') {
       this.clear();
       return;
@@ -33,7 +33,7 @@ export class LiveNativeActivity {
   }
 }
 
-export function liveNativeToolsReady(message: CodexAppServerJsonObject, activeTurnId: string | undefined): boolean {
+export function liveNativeToolsReady(message: JsonRecord, activeTurnId: string | undefined): boolean {
   const params = message.params as Record<string, unknown> | undefined;
   const item = params?.item as Record<string, unknown> | undefined;
   if (!activeTurnId || params?.turnId !== activeTurnId || !item || typeof item !== 'object' || Array.isArray(item))

@@ -43,6 +43,12 @@ parameter; owner grouping therefore belongs in this Host display adapter. Each
 visible page is grouped after authorization and retains the catalog's cursor/order.
 Callback directories keep their existing invocation-scoped grouping.
 
+The Host uses the plugin's existing `matter.catalog` and `matter.project` calls.
+A failed projection, missing page or revision mismatch leaves only the item's
+identity, lifecycle status and unavailable marker. Siblings keep their order
+and the page keeps its cursor. Explicit access rejections and failure of the
+catalog itself still go through the route's normal error handling.
+
 Matter filtering owns `CS.m.matterQuery`, separate from global memory search
 `CS.m.q`. The existing default theme keeps its directory input and its global
 search form. Yuki's Nest binds its single matters search to the directory input
@@ -77,6 +83,10 @@ Host responsibilities.
 
 Profile and event list previews are opt-in browser reads (`preview=true`).
 Their source links use the same authorization projection as detail reads.
+The event route passes only validated filters to `event.view.list` and requests
+`event.view.source` with the session owner, event ID and returned revision.
+The profile route uses the current proposal reader and checks provenance for
+the listed revision. No embedded memory store is needed for either route.
 Raw event coordinates are never converted directly to navigable links. Failed
 or invisible provenance does not hide the memory content. Missing profile read
 observations remain unknown, rather than displaying zero. List previews create
@@ -93,8 +103,9 @@ failed forget/retry with a stable request ID, successful forget stack removal,
 and empty/error/retained deferred-person scan windows. Run once natively and
 once with `MEMORY_THEME_PACKAGE` pointing at the companion ZIP.
 
-API tests live in `packages/api/test/memory/owner-card-previews.test.js`;
-projection tests are `memory-cards.test.ts` and `matters-catalog.test.ts`.
+API coverage lives in `packages/api/test/memory/owner-card-previews.test.js`
+and `packages/api/test/memory/matter-owner-directory.test.js`.
+Projection tests are `memory-cards.test.ts` and `matters-catalog.test.ts`.
 API tests import dist: build shared and API before running them. Unset inherited
 `NODE_ENV=production` when installing dependencies or invoking browser/Vitest tests.
 

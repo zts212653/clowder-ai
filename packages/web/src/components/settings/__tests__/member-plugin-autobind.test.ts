@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentClientLibrary } from '@/hooks/useAgentClientLibraries';
 import type { CatData } from '@/hooks/useCatData';
-import { initialState, matchesOfficialFirstPartyPlugin } from '../../hub-cat-editor.model';
+import { initialState } from '../../hub-cat-editor.model';
 import { buildCatPayload, buildMemberPatchPayload } from '../../hub-cat-editor.payload';
 import { runtimeDefaults, switchMemberRuntime } from '../members/member-runtime-draft';
 import { memberRuntimeTools } from '../members/member-runtime-tools';
@@ -22,27 +22,46 @@ describe('Phase 3B member editor official plugin binding', () => {
     expect(payload).not.toHaveProperty('accountRef');
   });
 
-  it('matchesOfficialFirstPartyPlugin validates client and carrier ownership', () => {
-    expect(
-      matchesOfficialFirstPartyPlugin('plugin:official.agent-codex/codex-app-server', 'openai', 'app_server'),
-    ).toBe(true);
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-claude-code/claude-sdk', 'anthropic', 'sdk')).toBe(
-      true,
-    );
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-opencode/opencode-run-json', 'opencode', 'cli')).toBe(
-      true,
-    );
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-a2a/a2a', 'a2a', 'cli')).toBe(true);
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'kimi', 'cli')).toBe(true);
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'kimi', 'acp')).toBe(true);
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'openai', 'app_server')).toBe(false);
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-claude-code/claude-code', 'anthropic', 'cli')).toBe(
-      true,
-    );
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-claude-code/claude-code', 'anthropic', 'sdk')).toBe(
-      false,
-    );
-    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-codex/codex', 'openai', 'cli')).toBe(true);
+  it('matches native transport metadata from the available declaration', () => {
+    const ref = 'plugin:fixture.native/agent';
+    const form = {
+      ...initialState(),
+      clientId: 'acp' as const,
+      carrier: 'acp' as const,
+      acpAgentProvider: ref,
+      acpCommand: 'fixture-native',
+    };
+    const adapter = { ref, clientId: 'acp' as const, carriers: ['acp'] as const, isFirstParty: true };
+    expect(buildCatPayload(form, null, { adapter })).toMatchObject({ acp: { command: 'fixture-native' } });
+    expect(buildCatPayload(form, null, { adapter: { ...adapter, carriers: ['cli'] } })).toMatchObject({
+      acp: { command: 'plugin-agent' },
+    });
+    expect(buildCatPayload(form, null, { adapter: { ...adapter, isFirstParty: false } })).toMatchObject({
+      acp: { command: 'plugin-agent' },
+    });
+  });
+
+  it('edits a saved member without rewriting its unavailable adapter binding', () => {
+    const cat: CatData = {
+      id: 'fixture',
+      name: 'Fixture',
+      displayName: 'Fixture',
+      avatar: '',
+      color: { primary: '#112233', secondary: '#ddeeff' },
+      mentionPatterns: ['@fixture'],
+      roleDescription: '',
+      personality: '',
+      clientId: 'acp',
+      carrier: 'acp',
+      configurationSource: 'native_tool',
+      defaultModel: '',
+      agentProvider: 'plugin:fixture.native/agent',
+      acp: { command: 'fixture-native', startupArgs: ['serve'], transport: 'stdio' },
+    };
+    const patch = buildMemberPatchPayload({ ...initialState(cat), nickname: 'Renamed' }, cat);
+    expect(patch).toMatchObject({ nickname: 'Renamed' });
+    expect(patch).not.toHaveProperty('agentProvider');
+    expect(patch).not.toHaveProperty('acp');
   });
 
   it('preserves V1 official agentProvider on cli carrier across create and switch payloads', () => {
@@ -186,6 +205,9 @@ describe('Phase 3B member editor official plugin binding', () => {
       [{ ...libraries[1]!, clients: [{ ...libraries[1]!.clients[0]!, isFirstParty: false }] }],
     );
     expect(untrusted.find((row) => row.id === codexV2?.id)?.isFirstParty).toBeUndefined();
+    const disabledKimi = { ...libraries[0]!, clients: [{ ...libraries[0]!.clients[0]!, available: false }] };
+    expect(memberRuntimeTools(discovered, [disabledKimi]).find((row) => row.id === discovered[0]?.id)).toBeUndefined();
+    expect(memberRuntimeTools(discovered, []).find((row) => row.id === discovered[0]?.id)).toBeUndefined();
 
     const switched = switchMemberRuntime(
       { version: 1, form: initialState(), baseline: null, section: 'runtime', templateId: null },

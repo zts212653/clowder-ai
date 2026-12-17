@@ -12,10 +12,17 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HookManifest } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
 import { getTemplateFileInfo } from '../domains/cats/services/context/prompt-template-loader.js';
+import type { LifecycleHookRegistry } from '../domains/plugin/declared/lifecycle/declared-lifecycle-hooks.js';
+import {
+  latestPromptHookDiagnostic,
+  type PromptHookDiagnostic,
+} from '../domains/plugin/declared/lifecycle/prompt-hook-diagnostics.js';
 import { HookRegistry } from '../domains/prompt-hooks/HookRegistry.js';
 import { findMonorepoRootOrNull } from '../utils/monorepo-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
+import { pluginAccessError, requirePluginOwnerLocalAccess, requirePluginWriteAccess } from './plugin-access-guards.js';
 
 // ---------------------------------------------------------------------------
 // Project root resolution (same pattern as other routes)
@@ -73,6 +80,13 @@ interface ManifestSegment {
   disableable: boolean;
   consumer: string;
   relatedFeature: string | null;
+  pluginContribution?: {
+    pluginId: string;
+    contributionId: string;
+    enabled: boolean;
+    canToggle: boolean;
+    lastFailure?: PromptHookDiagnostic;
+  };
 }
 
 function toManifestSegment(hook: HookManifest): ManifestSegment {
@@ -257,7 +271,17 @@ function getManifestSegments(): { hookSegments: ManifestSegment[]; allSegments: 
 // Route plugin
 // ---------------------------------------------------------------------------
 
-export const promptInjectionManifestRoutes: FastifyPluginAsync = async (app) => {
+const toggleSchema = z
+  .object({
+    pluginId: z.string().min(1),
+    contributionId: z.string().min(1),
+    enabled: z.boolean(),
+  })
+  .strict();
+
+export const promptInjectionManifestRoutes: FastifyPluginAsync<{
+  lifecycleHooks?: LifecycleHookRegistry;
+}> = async (app, { lifecycleHooks }) => {
   app.get('/api/prompt-injection/manifest', async (request, reply) => {
     if (!resolveUserId(request)) {
       reply.status(401);
@@ -266,10 +290,42 @@ export const promptInjectionManifestRoutes: FastifyPluginAsync = async (app) => 
 
     try {
       const { hookSegments, allSegments } = getManifestSegments();
+      const access = requirePluginOwnerLocalAccess(request, 'read');
+      const owner = 'operator' in access ? access.operator : undefined;
+      const contributions = (lifecycleHooks?.listPromptContributions() ?? []).map((binding): ManifestSegment => {
+        const sessionInit = binding.hook === 'session.init';
+        const stage = sessionInit ? 'session-init' : 'per-turn';
+        return {
+          id: `${binding.pluginId}/${binding.contributionId}`,
+          name: binding.contributionId,
+          category: sessionInit ? 'l0-native' : 'dynamic-per-turn',
+          lifecycleStage: stage,
+          source: binding.pluginId,
+          sourceType: 'plugin-lifecycle-hook',
+          trigger: 'conditional',
+          purpose: binding.hook,
+          userExplanation: binding.hook,
+          priority: `${stage}:${binding.priority}`,
+          safetyTier: 'readonly',
+          transparencyTier: 'visible-by-default',
+          governanceTier: 'human-gated',
+          allowLocalOverride: false,
+          disableable: true,
+          consumer: sessionInit ? 'l0-compiler' : 'turn-context-builder',
+          relatedFeature: null,
+          pluginContribution: {
+            pluginId: binding.pluginId,
+            contributionId: binding.contributionId,
+            enabled: !binding.lifetime.aborted,
+            canToggle: owner !== undefined,
+            lastFailure: owner ? latestPromptHookDiagnostic(binding, owner) : undefined,
+          },
+        };
+      });
       return {
         schemaVersion: '2.0.0',
-        segments: allSegments,
-        totalActive: hookSegments.length,
+        segments: [...allSegments, ...contributions],
+        totalActive: hookSegments.length + contributions.filter((item) => item.pluginContribution?.enabled).length,
         totalObserveOnly: SUPPLEMENTAL_SEGMENTS.filter((s) => s.sourceType === 'observe-only').length,
         totalExternal: SUPPLEMENTAL_SEGMENTS.filter((s) => s.sourceType === 'shell-hook').length,
       };
@@ -277,5 +333,17 @@ export const promptInjectionManifestRoutes: FastifyPluginAsync = async (app) => 
       reply.status(500);
       return { error: `Failed to build manifest: ${e instanceof Error ? e.message : String(e)}` };
     }
+  });
+
+  app.post('/api/prompt-injection/manifest/contribution', async (request, reply) => {
+    const access = requirePluginWriteAccess(request);
+    if ('status' in access) return pluginAccessError(reply, access);
+    const parsed = toggleSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid prompt contribution setting' });
+    const { pluginId, contributionId, enabled } = parsed.data;
+    if (!lifecycleHooks?.setPromptContributionEnabled(pluginId, contributionId, enabled)) {
+      return reply.code(404).send({ error: 'Prompt contribution not found' });
+    }
+    return { enabled };
   });
 };
