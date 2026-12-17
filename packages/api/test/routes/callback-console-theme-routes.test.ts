@@ -113,6 +113,34 @@ describe('member console theme callbacks', () => {
     assert.equal((readConsoleThemes(root, owner) as { active: string }).active, 'sys:1');
   });
 
+  it('lists and activates a theme package the console published after its catalog arrived late', async () => {
+    assert.deepEqual((await publish()).json(), { saved: true });
+    const activateLate = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/callbacks/console-theme/activate',
+        headers,
+        payload: { id: 'pkg:late' },
+      });
+    assert.equal((await activateLate()).statusCode, 404);
+    const late = { id: 'pkg:late', name: 'Late', skin: 'default', palette: 'cream', theme: 'late' };
+    const republished = await app.inject({
+      method: 'POST',
+      url: '/api/config/console-themes/baseline',
+      headers: { 'x-cat-cafe-user': owner },
+      payload: { baseline: { ...baseline, readOnly: [...baseline.readOnly, late] } },
+    });
+    assert.deepEqual(republished.json(), { saved: true });
+    const inspect = await app.inject({ method: 'GET', url: '/api/callbacks/console-theme?section=structure', headers });
+    assert.ok(
+      inspect.json().readOnly.some((t: { id: string }) => t.id === 'pkg:late'),
+      inspect.payload,
+    );
+    const activated = await activateLate();
+    assert.equal(activated.statusCode, 200, activated.payload);
+    assert.equal((readConsoleThemes(root, owner) as { active: string }).active, 'pkg:late');
+  });
+
   it('keeps concurrent member edits and switches', async () => {
     await publish();
     const [edit, activate] = await Promise.all([

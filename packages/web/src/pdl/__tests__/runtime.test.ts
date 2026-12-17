@@ -70,7 +70,7 @@ type FixtureApi = {
   themeReadScope?: Parameters<EngineData['start']>[0]['themeReadScope'];
   themeBaseline?: (baseline: Record<string, unknown>) => Promise<unknown>;
   readDefaultTheme?: () => Promise<unknown>;
-  get: (path: string, params?: Record<string, string>) => Promise<unknown>;
+  get: (path: string, params?: Record<string, string>, options?: { afterCurrentGet?: boolean }) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
 };
@@ -6248,6 +6248,108 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval('pdlBaselinePublish()');
       await w.__settled();
       expect(sent).toHaveLength(1);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads behind an in-flight theme GET when change notices arrive back to back', async () => {
+    const named = (name: string) => ({
+      active: 'sys:1',
+      customs: [{ id: 'c1', name, skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }],
+    });
+    let live = false;
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    let inflight: Promise<unknown> | null = null;
+    let trailing: Promise<unknown> | null = null;
+    const releases: Array<() => void> = [];
+    // Same coordination as api-client: an exact GET reuses the in-flight one unless a trailing generation is asked for.
+    const send = () => {
+      const snapshot = stored;
+      const sent = new Promise<unknown>((resolve) => releases.push(() => resolve({ themes: snapshot })));
+      inflight = sent;
+      void sent.then(() => {
+        if (inflight === sent) inflight = null;
+      });
+      return sent;
+    };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params, options) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!live) return Promise.resolve({ themes: stored });
+        if (!inflight) return send();
+        if (!options?.afterCurrentGet) return inflight;
+        trailing ??= inflight.then(() => {
+          trailing = null;
+          return send();
+        });
+        return trailing;
+      };
+    });
+    try {
+      live = true;
+      stored = named('older');
+      const first = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      expect(releases).toHaveLength(1);
+      // A member saves a newer document while the first GET is still out; its notice triggers a second refresh.
+      stored = named('newer');
+      const second = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      releases[0]();
+      expect(await first).toBe(false);
+      await vi.waitFor(() => expect(releases).toHaveLength(2));
+      releases[1]();
+      expect(await second).toBe(true);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('newer');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('republishes the structure when the theme package list arrives after the first screen', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const catalog = Promise.withResolvers<unknown>();
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = async (baseline) => {
+        sent.push(baseline);
+      };
+      const get = fixture.get;
+      fixture.get = (path, params) => (path === '/api/console-themes/packages' ? catalog.promise : get(path, params));
+    });
+    try {
+      const ids = (b: Record<string, unknown>) => (b.readOnly as Array<{ id: string }>).map((t) => t.id);
+      await new Promise((r) => w.setTimeout(r, 0));
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      expect(ids(sent[0])).not.toContain('pkg:late-pack');
+      catalog.resolve({ packages: [{ id: 'late-pack', name: 'Late pack', version: '1.0.0' }] });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(ids(sent[1])).toContain('pkg:late-pack');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('rereads theme documents after the socket reconnects', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      w.eval('window.__samePage = true');
+      // Saved elsewhere while this page was offline: its change notice never arrived.
+      stored = {
+        active: 'c1',
+        customs: [{ id: 'c1', name: 'Saved offline', skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }],
+      };
+      w.clowderChat.emit('cat-cafe:socket-reconnected', undefined);
+      await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('c1'));
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('Saved offline');
+      expect(w.eval('window.__samePage')).toBe(true);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();

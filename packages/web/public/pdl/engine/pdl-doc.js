@@ -125,7 +125,7 @@ function pdlThemesRefresh() {
   const seq = ++THEMES_SEQ, gen = THEMES_GEN;   /* 发起时就记下本页的写入代数：等旧写入期间又排了新写入，读回来的只会是旧的 */
   return THEMES_WRITE.catch(function () {}).then(function () {
     if (seq !== THEMES_SEQ || gen !== THEMES_GEN) return null;   /* 等的时候有了更新的刷新或本页又存了：不读，交给下面丢弃或重读 */
-    return THEME_DOCS.read({ notifyFailure: false });
+    return THEME_DOCS.read({ notifyFailure: false, afterCurrentGet: true });   /* 不复用在途的 GET：它可能是通知之前发出的，读到的是旧文档 */
   }).then(function (next) {
     if (seq !== THEMES_SEQ) return false;   /* 后来又有一次刷新：以它为准，这份可能是旧的 */
     if (gen !== THEMES_GEN) return pdlThemesRefresh();   /* 读的时候本页又改了：等本页写完再读一次，免得旧文档盖掉刚改的 */
@@ -208,6 +208,7 @@ const pdlPackBoot = async function (appendScript) {
       choice.catalog = packages;
       publishCatalog(choice);
       if (typeof render === 'function') render(true);
+      if (START_BOOT) pdlBaselinePublish();   /* 包列表晚于第一屏到：成员可选的只读主题跟着更新 */
     }, function () {}).finally(function () { releaseCatalogOwner?.(); });
     choice.themes = await preferences;
     if (!current(read)) return null;
@@ -408,7 +409,7 @@ ENT.themePack = {   /* 卸载主题包（后端删它的目录）：正在用它
     return THEME_PACKS.remove(p.id).then(function () {
       const t = pdlThemes(), on = pdlActivePack(t) === p.id;
       PACK_LIST = PACK_LIST.filter(function (x) { return x.id !== p.id; });
-      if (on) { t.active = PDL_SYS_THEMES[0].id; pdlThemeGo(t); } else render(true);
+      if (on) { t.active = PDL_SYS_THEMES[0].id; pdlThemeGo(t); } else { render(true); pdlBaselinePublish(); }
     });
   }
 };
@@ -458,7 +459,7 @@ A.pdlThemeImport = function () {
     if (!f) return Promise.resolve({ error: tc('pdlDoc.importNoFile') });
     return THEME_PACKS.install(f).then(function (r) {
       if (r.custom) { const why = pdlThemePackWhy(r.custom); if (why) return { error: why }; pdlThemeAdd(r.custom); return; }
-      return THEME_PACKS.list().then(function (list) { PACK_LIST = list; if (PACK_LOADED === r.id) location.reload(); else render(true); });
+      return THEME_PACKS.list().then(function (list) { PACK_LIST = list; if (PACK_LOADED === r.id) location.reload(); else { render(true); pdlBaselinePublish(); } });
     }, function () { return { error: tc('pdlDoc.importBad') }; });
   } });
 };

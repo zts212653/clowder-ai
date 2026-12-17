@@ -62,6 +62,10 @@ function bindAppearance() {
   api.on('cat-cafe:console-theme-changed', function () {
     void pdlThemesRefresh();
   });
+  // Change notifications sent while the socket was down are not replayed: reread once it is back.
+  api.on('cat-cafe:socket-reconnected', function () {
+    void pdlThemesRefresh();
+  });
   api.on('sources:needed', function (diff) {
     if (diff.added.indexOf('chatBackgrounds') >= 0) settleHold(readLegacy());
   });
