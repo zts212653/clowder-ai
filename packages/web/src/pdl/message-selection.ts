@@ -3,7 +3,7 @@ import {
   type MessageBundleSelectionItem,
   projectMarkdownReadableText,
 } from '@cat-cafe/shared';
-import { projectDomSelectionOffsets } from '@cat-cafe/ui';
+import { projectDomSelectionOffsets, readableElementText, readableSelectionText } from '@cat-cafe/ui';
 import { isWholeMessageSelected, wholeMessageSelection } from '@/components/message-part-selection';
 import type { ChatMessage } from '@/stores/chat-types';
 import type { ChatUiState } from './types';
@@ -11,8 +11,14 @@ import type { ChatUiState } from './types';
 export type MessageQuoteSelection = Extract<MessageBundleSelectionItem, { kind: 'quote' }>;
 
 function renderedQuoteOccurrences(row: HTMLElement, text: string) {
+  if (row.querySelector('[data-artifact-dock]')) {
+    row = row.cloneNode(true) as HTMLElement;
+    row.querySelectorAll('[data-artifact-dock]').forEach((dock) => {
+      dock.remove();
+    });
+  }
   const normalize = (s: string) => s.replace(/\s+/g, ' ').trim();
-  const rendered = normalize(row.innerText ?? row.textContent ?? ''),
+  const rendered = normalize(readableElementText(row) ?? ''),
     needle = normalize(text);
   let count = 0;
   for (let at = rendered.indexOf(needle); at !== -1; at = rendered.indexOf(needle, at + 1)) count++;
@@ -24,27 +30,33 @@ export function messageQuoteSelection(
   body: HTMLElement,
   selection: Selection,
 ): MessageQuoteSelection {
-  const text = selection.toString().trim();
+  const rawText = selection.toString().trim();
+  const prose = body.querySelector<HTMLElement>('.artifact-prose') ?? body;
   if (
-    !text ||
+    !rawText ||
     !selection.rangeCount ||
-    !body.contains(selection.anchorNode) ||
-    !body.contains(selection.focusNode) ||
+    !prose.contains(selection.anchorNode) ||
+    !prose.contains(selection.focusNode) ||
     message.extra?.recall ||
     message.isStreaming
   )
     throw new Error('请选择一条已完成消息中的正文');
+  const text = readableSelectionText(selection, prose);
+  if (!text) throw new Error('请选择原文中可核对的文字');
+  const abbreviated = Array.from(prose.querySelectorAll('[data-quote-source-text]')).some(
+    (label) => label.getAttribute('data-quote-source-text') !== label.textContent,
+  );
   const offsets = projectDomSelectionOffsets(
-    { kind: 'message', coordinateRoot: body, coordinateRange: selection.getRangeAt(0) },
+    { kind: 'message', coordinateRoot: prose, coordinateRange: selection.getRangeAt(0) },
     selection,
-    body,
+    prose,
   );
   return {
     kind: 'quote',
     messageId: message.id,
     text,
     renderedOccurrences: renderedQuoteOccurrences(body.closest<HTMLElement>('[data-mid]')!, text),
-    ...(offsets ? { selectionStart: offsets.start, selectionEnd: offsets.end } : {}),
+    ...(!abbreviated && offsets ? { selectionStart: offsets.start, selectionEnd: offsets.end } : {}),
   };
 }
 

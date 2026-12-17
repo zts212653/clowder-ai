@@ -53,8 +53,17 @@ function labelReplacement(range: Range, label: Element, characters: number[]): R
  * Partial labels are usable only when their literal characters also exist in the source.
  */
 export function readableSelectionText(selection: Selection, root: Element): string | null {
-  const range = selection.getRangeAt(0);
-  const rendered = selection.toString();
+  return readableRangeText(selection.getRangeAt(0), selection.toString(), root);
+}
+
+/** Whole-body evidence uses the same block boundaries and restored labels as a selected range. */
+export function readableElementText(root: Element): string | null {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  return readableRangeText(range, range.toString(), root);
+}
+
+function readableRangeText(range: Range, rendered: string, root: Element): string | null {
   const selector = '[data-quote-source-text]';
   const candidates = [...(root.matches(selector) ? [root] : []), ...Array.from(root.querySelectorAll(selector))];
   const selected = candidates.filter((node) => clippedRangeWithin(range, node)?.toString().trim());

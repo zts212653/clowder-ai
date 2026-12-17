@@ -97,6 +97,8 @@ export interface ChatDiff {
   fields: string[];
 }
 
+/** Select a resolved file synchronously before its reader is committed. */
+export type FileSelection = (location: { w: string; p: string }) => boolean;
 export interface ChatPort {
   threadId: string;
   themeReadScope?: {
@@ -110,7 +112,13 @@ export interface ChatPort {
   data: Record<string, unknown>;
   sidebarData: SidebarSnapshot;
   needed: (diff: { added: string[]; removed: string[] }) => void;
-  action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
+  action: (
+    name: string,
+    args: Record<string, string>,
+    element?: HTMLElement,
+    isCurrent?: () => boolean,
+    selectFile?: FileSelection,
+  ) => unknown;
   richRender: (kind: string, source: string, inline?: boolean) => Promise<string>;
   terminal: typeof import('./platform').terminal;
   workspaceXlsxPreviews?: (slots: HTMLElement[]) => void;

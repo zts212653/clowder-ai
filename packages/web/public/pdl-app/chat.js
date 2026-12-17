@@ -449,7 +449,7 @@ function holdLive(taskId) {
   });
   return run ? { k: run.executionId, wait: false, cancelable: run.cancelability.state === 'cancelable' } : null;
 }
-function chatMessageVM(x) {
+function chatMessageVM(x, repository) {
   const message = chatMessageIndex.get(x.mid),
     locator = message && message.source;
   const taskId = locator && locator.connector === 'hold-ball' && locator.meta && locator.meta.taskId;
@@ -491,6 +491,12 @@ function chatMessageVM(x) {
       embeds: x.embeds && x.embeds.concat(watcherRoundEmbed(x)),
     }),
   );
+  // Include the repository in the row snapshot so a late lookup invalidates
+  // just the rows with references. Streaming text stays on the incremental renderer.
+  if (repository !== undefined) {
+    view.preferHtml = true;
+    view.artifactRepository = repository;
+  }
   // Installed themes can bind @html directly or copy rows with Object.assign / spread.
   // Keep @html enumerable for row clones, memoized per renderer/source, and excluded from JSON projection snapshots.
   let htmlRenderer;
@@ -507,6 +513,7 @@ function chatMessageVM(x) {
       htmlRenderer = renderer;
       htmlSrc = md;
       htmlOut = mdHtml(md);
+      if (repository !== undefined) htmlOut = messageArtifactHtml(htmlOut, repository);
       return htmlOut;
     },
   });
@@ -603,12 +610,12 @@ function chatLive(id, turn, threadId) {
   if (!source || (turn != null && !chatReplying(turn))) return '';
   return source[id] === 'done' ? '' : source[id] || '';
 }
-function chatAction(name, d, el) {
+function chatAction(name, d, el, ...context) {
   let previousThread;
   return Promise.resolve()
     .then(function () {
       if (name === 'thread' && S.route === 'chat') previousThread = S.thread;
-      return chatPort.action(name, d || {}, el);
+      return chatPort.action(name, d || {}, el, ...context);
     })
     .then(function (value) {
       // A switch committed by chatUpdate already drew the new chat synchronously.
@@ -667,6 +674,8 @@ function chatUpdate(port) {
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    projectFileOpenRequest++;
+    projectFileSelection = null;
     jumpDrop();
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');
@@ -950,11 +959,18 @@ window.clowderChat = {
     // chatMessageVM's source reads; cached text rows can retain the final markdown projection as well.
     const chatStreamViews = new WeakMap();
     VM.chatStream = function () {
+      let repository;
       return {
         items: chatList('chatStreamParts', function (item) {
+          const candidate =
+            item.md &&
+            !chatMessageIndex.get(item.mid)?.isStreaming &&
+            /#\d|\/|\.[a-z]|\b[a-f\d]{7,40}\b/i.test(item.md);
+          if (candidate && repository === undefined) repository = messageArtifactRepository();
+          const context = candidate ? repository : undefined;
           let value = chatStreamViews.get(item);
-          if (!value) {
-            value = chatMessageVM(item);
+          if (!value || value.artifactRepository !== context) {
+            value = chatMessageVM(item, context);
             chatStreamViews.set(item, value);
           }
           return value;

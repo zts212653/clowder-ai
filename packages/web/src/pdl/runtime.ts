@@ -17,6 +17,9 @@ async function readDefaultTheme(): Promise<unknown> {
 export const scriptSources = [
   ...scripts.map((path) => `/pdl/${path}`),
   '/pdl-app/api.js',
+  '/pdl-app/artifact-references.js',
+  '/pdl-app/message-artifacts.js',
+  '/pdl-app/message-artifact-context.js',
   '/pdl-app/appearance.js',
   '/pdl-app/plugin-config.js',
   '/pdl-app/plugins.js',
@@ -44,6 +47,7 @@ export const scriptSources = [
   '/pdl-app/placement.js',
   '/pdl-app/chat.js',
 ];
+export const styleSources = [...styles.map((path) => `/pdl/${path}`), '/pdl-app/message-artifacts.css'];
 
 let startup: Promise<void> | undefined;
 
@@ -58,12 +62,12 @@ async function startChat(port: ChatPort): Promise<void> {
       document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }),
     );
   await Promise.all(
-    styles.map(
+    styleSources.map(
       (path) =>
         new Promise<void>((resolve, reject) => {
           const link = document.createElement('link');
           link.rel = 'stylesheet';
-          link.href = ofBuild(`/pdl/${path}`);
+          link.href = ofBuild(path);
           link.onload = () => resolve();
           link.onerror = () => reject(new Error(`Failed to load ${path}`));
           document.head.append(link);
