@@ -833,6 +833,7 @@ pdl:
       display: row
       label: t:entryLayout.slot.conversationSidebar
       accepts: "*"
+      pluginSlot: panel.tools
       kids:
         - id: home
           title: t:workbench.route.new
@@ -840,14 +841,6 @@ pdl:
           open:
             action: newConversation
           essential: true
-        - id: memory
-          title: t:common.memory
-          icon: memory
-          open:
-            page: memory
-            node: mem
-            anchor: panel
-            as: beside
         - id: works
           hidden: true
           title: t:home.allWorks
@@ -974,13 +967,6 @@ pdl:
           open:
             page: ws.replay
             node: replay
-        - id: ws.recall
-          title: t:workbench.panels.recall
-          icon: bookmark
-          open:
-            page: ws.recall
-            node: recall
-          essential: true
         - id: ws.voice
           title: t:workbench.panels.voice
           icon: mic
@@ -994,12 +980,6 @@ pdl:
             page: ws.files
             node: files
           essential: true
-        - id: ws.ynMaterials
-          title: 项目资料
-          icon: memory
-          open:
-            page: ws.ynMaterials
-            node: ynMaterials
         - id: ws.preview
           title: t:workbench.panels.preview
           icon: eye
@@ -1468,21 +1448,6 @@ pdl:
               entity: trashRestore
           args:
             id: id
-    cafe.mem.result:
-      display: icon
-      label: t:cafeRows.memoryResult
-      scope: row
-      accepts: row-action
-      kids:
-        - id: memres.open
-          scope: row
-          move: cafe.mem.result
-          title: t:common.open
-          icon: jump
-          open:
-            action: memOpen
-          args:
-            sd: title
     cafe.inbox.decide:
       display: icon
       label: t:cafeRows.todoDecide
@@ -1621,21 +1586,6 @@ pdl:
           args:
             t: thread
           need: null
-    cafe.ws.mem.item:
-      display: icon
-      label: t:cafeRows.wsMemory
-      scope: row
-      accepts: row-action
-      kids:
-        - id: wsmem.more
-          scope: row
-          move: cafe.ws.mem.item
-          title: t:common.moreActions
-          icon: more
-          open:
-            action: menu
-          args:
-            menu: menu
     cafe.ws.rec.item:
       display: icon
       label: t:cafeRows.wsVoice
@@ -1850,8 +1800,6 @@ pdl:
         - home
         - works
         - work
-        - memory
-        - memoryPlugin
         - trash
         - export
       prefix: plug-
@@ -1940,12 +1888,6 @@ pdl:
       - thread
       - yn-thread
       - t:workbench.panels.threadTasks
-    recall:
-      - t:workbench.panels.recall
-      - bookmark
-      - thread
-      - yn-thread
-      - t:workbench.panels.recallHelp
     replay:
       - t:workbench.panels.replay
       - history
@@ -1988,12 +1930,6 @@ pdl:
       - ""
       - yn-project
       - t:workbench.panels.previewHelp
-    mem:
-      - t:common.memory
-      - memory
-      - ""
-      - ""
-      - 全局记忆、事情、资料库与状态
     voice:
       - t:workbench.panels.voice
       - mic
@@ -2030,12 +1966,6 @@ pdl:
       - ""
       - ""
       - 管理工作台与全家工具入口
-    ynMaterials:
-      - 项目资料
-      - memory
-      - ""
-      - yn-project
-      - 查看记忆中的项目资料收录状态并试搜
   titles:
     file: t:workbench.panels.files
     system: t:env.title
@@ -2736,137 +2666,6 @@ pdl:
         args:
           path: cs.navHidden
         when: $.navHidden
-    CAFE_MEMORY_VALUE:
-      of:
-        of: "@field"
-        map:
-          type: 0
-          occurredAt: 1
-          duration: 1
-          topic: 1
-          uncertainty: 1
-          aliases: 1
-          asOf: 1
-          openingMode: 2
-          stance: 1
-          takeaway: 1
-          quotes: 1
-          brakeQuote: 1
-          brakeAction: 3
-          brakeRule: 1
-          _: -1
-      map:
-        "0":
-          of: "@value"
-          map:
-            taste: t:memoryOwners.category.taste
-            profile: t:memoryOwners.layer.primer
-            person: t:memoryOwners.category.person
-            entity: t:memoryOwners.category.entity
-            event: t:settingsUi.contribution.kind.events
-            meeting: t:memoryOwners.category.meeting
-            _: "@value"
-        "1":
-          of: "@field"
-          map:
-            aliases:
-              t: chat.emptyValue
-              args:
-                - of: "@value"
-                  sep: " · "
-            uncertainty:
-              of: "@value"
-              sep: ；
-            quotes:
-              of: "@value"
-              sep: |+
-                
-            occurredAt:
-              t: chat.emptyValue
-              args:
-                - of: "@value.kind"
-                  map:
-                    exact: "@value.value"
-                    _: "@value.raw"
-            duration:
-              t: chat.emptyValue
-              args:
-                - of: "@value.kind"
-                  map:
-                    exact: "@value.value"
-                    _: "@value.raw"
-            topic:
-              t: chat.emptyValue
-              args:
-                - "@value"
-            _: "@value"
-        "2":
-          of: "@usageError"
-          map:
-            "true": "@value"
-            "false":
-              of: "@value"
-              map:
-                enabled: t:control.enable
-                onDemand: t:memoryOwners.mode.onDemand
-                _: "@value"
-            _: "@usageError"
-        "3":
-          t: memoryOwners.fieldValue.brakeAction
-          args:
-            - of: "@field"
-              map:
-                aliases:
-                  t: chat.emptyValue
-                  args:
-                    - of: "@value"
-                      sep: " · "
-                uncertainty:
-                  of: "@value"
-                  sep: ；
-                quotes:
-                  of: "@value"
-                  sep: |+
-                    
-                occurredAt:
-                  t: chat.emptyValue
-                  args:
-                    - of: "@value.kind"
-                      map:
-                        exact: "@value.value"
-                        _: "@value.raw"
-                duration:
-                  t: chat.emptyValue
-                  args:
-                    - of: "@value.kind"
-                      map:
-                        exact: "@value.value"
-                        _: "@value.raw"
-                topic:
-                  t: chat.emptyValue
-                  args:
-                    - "@value"
-                _: "@value"
-            - of: "@value"
-              map:
-                taste: t:memoryOwners.category.taste
-                profile: t:memoryOwners.layer.primer
-                person: t:memoryOwners.category.person
-                entity: t:memoryOwners.category.entity
-                event: t:settingsUi.contribution.kind.events
-                meeting: t:memoryOwners.category.meeting
-                _: "@value"
-            - of: "@usageError"
-              map:
-                "true": "@value"
-                "false":
-                  of: "@value"
-                  map:
-                    enabled: t:control.enable
-                    onDemand: t:memoryOwners.mode.onDemand
-                    _: "@value"
-                _: "@usageError"
-        _: "@field"
     INBOX_DECISION:
       act: fold
       args:
@@ -2965,12 +2764,6 @@ pdl:
                 /help: t:chat.commands.description./help
                 /config: t:chat.commands.description./config
                 /config set: t:chat.commands.description./config set
-                /remember: t:chat.commands.description./remember
-                /recall: t:chat.commands.description./recall
-                /approve: t:chat.commands.description./approve
-                /archive: t:chat.commands.description./archive
-                /evidence: t:chat.commands.description./evidence
-                /reflect: t:chat.commands.description./reflect
                 /tasks extract: t:chat.commands.description./tasks extract
                 /vote: t:chat.commands.description./vote
                 /game werewolf: t:workbench.commands.startWerewolf
@@ -2984,30 +2777,6 @@ pdl:
           vote: "@question"
           voteStatus: ""
           noVote: ""
-          remember: ""
-          recall:
-            t: chat.commands.body.recall
-            args:
-              - "@question"
-              - "@count"
-              - of: "@sendMode"
-                map:
-                  queue: t:composer.sendMode.queue
-                  steer: t:queue.send.steerReply
-                  _: "@sendMode"
-              - t: gameLobby.dialog.board
-                args:
-                  - "@board"
-              - of: "@mode"
-                map:
-                  player: t:gameLobby.mode.player
-                  standard: t:gameLobby.mode.player
-                  _: "@mode"
-              - of: "@voice"
-                map:
-                  "true": t:chat.gameVoice.true
-                  "false": ""
-                  _: "@voice"
           configSet: ""
           config:
             t: chat.commands.body.config
@@ -3033,32 +2802,6 @@ pdl:
                   "false": ""
                   _: "@voice"
           tasks: ""
-          evidence:
-            t: chat.commands.body.evidence
-            args:
-              - "@question"
-              - "@count"
-              - of: "@sendMode"
-                map:
-                  queue: t:composer.sendMode.queue
-                  steer: t:queue.send.steerReply
-                  _: "@sendMode"
-              - t: gameLobby.dialog.board
-                args:
-                  - "@board"
-              - of: "@mode"
-                map:
-                  player: t:gameLobby.mode.player
-                  standard: t:gameLobby.mode.player
-                  _: "@mode"
-              - of: "@voice"
-                map:
-                  "true": t:chat.gameVoice.true
-                  "false": ""
-                  _: "@voice"
-          reflect: ""
-          approve: ""
-          archive: ""
           unknown: ""
           game:
             t: chat.commands.body.game
@@ -3397,7 +3140,7 @@ pdl:
                       map:
                         open: t:hub.state.label.open
                         suggested: t:hub.state.label.suggested
-                        approved: t:memoryOwners.stateNote.approved
+                        approved: t:reviewState.note.approved
                         dispatched: t:wsLive.live
                         done: t:common.status.completed
                         _: "@state"
@@ -3482,7 +3225,7 @@ pdl:
                       map:
                         open: t:hub.state.label.open
                         suggested: t:hub.state.label.suggested
-                        approved: t:memoryOwners.stateNote.approved
+                        approved: t:reviewState.note.approved
                         dispatched: t:wsLive.live
                         done: t:common.status.completed
                         _: "@state"
@@ -3491,7 +3234,7 @@ pdl:
                       map:
                         open: t:hub.state.label.open
                         suggested: t:hub.state.label.suggested
-                        approved: t:memoryOwners.stateNote.approved
+                        approved: t:reviewState.note.approved
                         dispatched: t:wsLive.live
                         done: t:common.status.completed
                         _: "@state"
@@ -3641,7 +3384,7 @@ pdl:
                         map:
                           open: t:hub.state.label.open
                           suggested: t:hub.state.label.suggested
-                          approved: t:memoryOwners.stateNote.approved
+                          approved: t:reviewState.note.approved
                           dispatched: t:wsLive.live
                           done: t:common.status.completed
                           _: "@state"
@@ -3752,7 +3495,7 @@ pdl:
                             map:
                               open: t:hub.state.label.open
                               suggested: t:hub.state.label.suggested
-                              approved: t:memoryOwners.stateNote.approved
+                              approved: t:reviewState.note.approved
                               dispatched: t:wsLive.live
                               done: t:common.status.completed
                               _: "@sel.state"
@@ -3763,7 +3506,7 @@ pdl:
                                 map:
                                   open: t:hub.state.label.open
                                   suggested: t:hub.state.label.suggested
-                                  approved: t:memoryOwners.stateNote.approved
+                                  approved: t:reviewState.note.approved
                                   dispatched: t:wsLive.live
                                   done: t:common.status.completed
                                   _: "@sel.state"
@@ -3772,7 +3515,7 @@ pdl:
                             map:
                               open: t:hub.state.label.open
                               suggested: t:hub.state.label.suggested
-                              approved: t:memoryOwners.stateNote.approved
+                              approved: t:reviewState.note.approved
                               dispatched: t:wsLive.live
                               done: t:common.status.completed
                               _: "@sel.state"
@@ -3781,7 +3524,7 @@ pdl:
                             map:
                               open: t:hub.state.label.open
                               suggested: t:hub.state.label.suggested
-                              approved: t:memoryOwners.stateNote.approved
+                              approved: t:reviewState.note.approved
                               dispatched: t:wsLive.live
                               done: t:common.status.completed
                               _: "@sel.state"
@@ -3790,7 +3533,7 @@ pdl:
                             map:
                               open: t:hub.state.label.open
                               suggested: t:hub.state.label.suggested
-                              approved: t:memoryOwners.stateNote.approved
+                              approved: t:reviewState.note.approved
                               dispatched: t:wsLive.live
                               done: t:common.status.completed
                               _: "@sel.state"
@@ -3830,8 +3573,8 @@ pdl:
                         args:
                           - of: "@sel.suggestion.status"
                             map:
-                              approved: t:memoryOwners.stateNote.approved
-                              rejected: t:memoryOwners.stateNote.rejected
+                              approved: t:reviewState.note.approved
+                              rejected: t:reviewState.note.rejected
                               _: "@sel.suggestion.status"
                           - of: "@sel.suggestion.by"
                             map:
@@ -4284,7 +4027,7 @@ pdl:
                   map:
                     open: t:hub.state.label.open
                     suggested: t:hub.state.label.suggested
-                    approved: t:memoryOwners.stateNote.approved
+                    approved: t:reviewState.note.approved
                     dispatched: t:wsLive.live
                     done: t:common.status.completed
                     _: $.deps.node.status
@@ -7666,129 +7409,6 @@ pdl:
             - type: kv
               from: "@rich.kv"
               when: "@rich.kv"
-            - type: box
-              when: "@rich.group"
-              load: "@rich.group.load"
-              error: t:memoryGroup.unreadable
-              retry:
-                act: memoryGroupRefresh
-                args:
-                  key: "@rich.group.key"
-              blocks:
-                - type: list
-                  id: "@rich.group.key"
-                  from: "@rich.group.rows"
-                  row:
-                    layout: two
-                    key: "@key"
-                    title:
-                      - text: "@title"
-                        when: "@title"
-                      - text:
-                          of: "@target"
-                          map:
-                            matter: t:memoryGroup.matter
-                            person_revision: t:memoryGroup.person
-                            profile: t:memoryGroup.profile
-                            taste: t:memoryGroup.taste
-                            person: t:memoryGroup.person
-                            entity: t:memoryGroup.entity
-                            event_correction: t:memoryGroup.event
-                            _: "@target"
-                        when: "!@title"
-                    sub:
-                      - text:
-                          of: "@state"
-                          map:
-                            saved: t:memoryGroup.saved
-                            updated: t:memoryGroup.saved
-                            written: t:memoryGroup.saved
-                            applied: t:memoryGroup.saved
-                            deferred: t:memoryGroup.deferred
-                            joined: t:memoryGroup.joined
-                            deduped: t:memoryGroup.joined
-                            unavailable: t:memoryGroup.unavailable
-                            refused: t:memoryGroup.refused
-                            stale_ignored: t:memoryGroup.refused
-                            _: t:memoryGroup.completed
-                      - text: "@error"
-                        when: "@error"
-                    acts:
-                      - label: t:common.open
-                        act: memoryGroupOpen
-                        args: "@open"
-                        when: "@canOpen"
-                      - label: t:memoryGroup.change
-                        act: memoryGroupChange
-                        args:
-                          key: "@groupKey"
-                          itemId: "@itemId"
-                          prompt: t:memoryGroup.changePrompt
-                          blocked: t:memoryGroup.changeBlocked
-                        when: "@canChange"
-                    expand:
-                      - type: notice
-                        tone: warn
-                        text: t:memoryGroup.unreadable
-                        when: "@unreadable"
-                      - type: text
-                        text: t:memoryGroup.forgotten
-                        when: "@redacted"
-                      - type: text
-                        text: t:memoryGroup.legacyReceipt
-                        variant: meta
-                        when: "@legacy"
-                      - type: text
-                        variant: meta
-                        when: "@write"
-                        parts:
-                          - text:
-                              of: "@write.op"
-                              map:
-                                create: t:memoryGroup.op.create
-                                append: t:memoryGroup.op.append
-                                edit: t:memoryGroup.op.edit
-                                correct: t:memoryGroup.op.correct
-                                retire_entry: t:memoryGroup.op.retire_entry
-                                retire: t:memoryGroup.op.retire
-                                forget: t:memoryGroup.op.forget
-                                _: "@write.op"
-                          - lit: " · "
-                          - text:
-                              t: memoryGroup.revision
-                              args:
-                                - "@write.revision"
-                          - lit: " · "
-                          - text:
-                              of: "@write.at"
-                              fmt: stamp
-                      - type: notice
-                        tone: warn
-                        text: t:memoryGroup.sourceChanged
-                        when: "@write.sourcesChanged"
-                      - type: component
-                        use: diff
-                        props: "@write.title"
-                        when: "@write.title"
-                      - type: component
-                        use: diff
-                        props: "@write.description"
-                        when: "@write.description"
-                      - type: markdown
-                        text: "@body"
-                        when: "@body"
-                      - type: list
-                        from: "@sources"
-                        row: matter.entry
-                        optional: true
-                      - type: text
-                        text: t:memoryGroup.noNew
-                        when: "@write.joined"
-                      - type: list
-                        from: "@write.previous"
-                        row: matter.entry
-                        label: t:memoryGroup.beforeCorrection
-                        optional: true
             - type: steps
               variant: checks
               from: "@rich.checks"
@@ -7797,25 +7417,6 @@ pdl:
               use: diff
               props: "@rich.diff"
               when: "@rich.diff"
-            - type: disclosure
-              key: "@rich.profile.key"
-              title: t:chatRich.profile.full
-              when: "@rich.profile"
-              blocks:
-                - type: text
-                  variant: meta
-                  text: t:chatRich.profile.before
-                - type: content
-                  html:
-                    of: "@rich.profile.before"
-                    fmt: markdown
-                - type: text
-                  variant: meta
-                  text: t:chatRich.profile.after
-                - type: content
-                  html:
-                    of: "@rich.profile.after"
-                    fmt: markdown
             - type: component
               use: media
               props: "@rich.audio"
@@ -8139,17 +7740,6 @@ pdl:
         - text: "@meta.model"
           when: "@meta.model"
       end:
-        - control:
-            type: button
-            variant: meta
-            act: recallOpen
-            args:
-              i: "@i"
-            parts:
-              - text:
-                  t: wsRecall.summary.count
-                  args:
-                    - "@meta.recall"
         - control:
             type: button
             variant: meta
@@ -8808,25 +8398,6 @@ pdl:
         of:
           $frag: CARD_NOTICE_KIND
         map:
-          memory:
-            of: "@card.noticeState"
-            map:
-              unavailable: t:memoryOwners.stateNote.unavailable
-              pending_approval: t:memoryOwners.stateNote.pending
-              not_now: t:memoryOwners.stateNote.not_now
-              partially_materialized: t:memoryOwners.stateNote.partially_materialized
-              materialized: t:memoryOwners.stateNote.materialized
-              withdrawn: t:memoryOwners.stateNote.withdrawn
-              active: t:memoryOwners.state.active
-              current: t:memoryOwners.state.current
-              retired: t:memoryOwners.stateNote.retired
-              pending: t:memoryOwners.stateNote.pending
-              approving: t:memoryOwners.stateNote.approving
-              approved: t:memoryOwners.stateNote.approved
-              rejected: t:memoryOwners.stateNote.rejected
-              applied: t:memoryOwners.stateNote.applied
-              replayed: t:memoryOwners.stateNote.replayed
-              _: "@card.noticeState"
           message: "@card.noticeText"
           approval:
             t: chat.cardNotice.approval
@@ -8834,21 +8405,21 @@ pdl:
               - "@card.noticeText"
               - of: "@card.noticeState"
                 map:
-                  unavailable: t:memoryOwners.stateNote.unavailable
-                  pending_approval: t:memoryOwners.stateNote.pending
-                  not_now: t:memoryOwners.stateNote.not_now
-                  partially_materialized: t:memoryOwners.stateNote.partially_materialized
-                  materialized: t:memoryOwners.stateNote.materialized
-                  withdrawn: t:memoryOwners.stateNote.withdrawn
-                  active: t:memoryOwners.state.active
-                  current: t:memoryOwners.state.current
-                  retired: t:memoryOwners.stateNote.retired
-                  pending: t:memoryOwners.stateNote.pending
-                  approving: t:memoryOwners.stateNote.approving
-                  approved: t:memoryOwners.stateNote.approved
-                  rejected: t:memoryOwners.stateNote.rejected
-                  applied: t:memoryOwners.stateNote.applied
-                  replayed: t:memoryOwners.stateNote.replayed
+                  unavailable: t:reviewState.note.unavailable
+                  pending_approval: t:reviewState.note.pending
+                  not_now: t:reviewState.note.not_now
+                  partially_materialized: t:reviewState.note.partially_materialized
+                  materialized: t:reviewState.note.materialized
+                  withdrawn: t:reviewState.note.withdrawn
+                  active: t:reviewState.state.active
+                  current: t:reviewState.state.current
+                  retired: t:reviewState.note.retired
+                  pending: t:reviewState.note.pending
+                  approving: t:reviewState.note.approving
+                  approved: t:reviewState.note.approved
+                  rejected: t:reviewState.note.rejected
+                  applied: t:reviewState.note.applied
+                  replayed: t:reviewState.note.replayed
                   _: "@card.noticeState"
           unavailable:
             t: runtime.sourceUnavailable
@@ -8856,21 +8427,21 @@ pdl:
               - "@card.noticeText"
               - of: "@card.noticeState"
                 map:
-                  unavailable: t:memoryOwners.stateNote.unavailable
-                  pending_approval: t:memoryOwners.stateNote.pending
-                  not_now: t:memoryOwners.stateNote.not_now
-                  partially_materialized: t:memoryOwners.stateNote.partially_materialized
-                  materialized: t:memoryOwners.stateNote.materialized
-                  withdrawn: t:memoryOwners.stateNote.withdrawn
-                  active: t:memoryOwners.state.active
-                  current: t:memoryOwners.state.current
-                  retired: t:memoryOwners.stateNote.retired
-                  pending: t:memoryOwners.stateNote.pending
-                  approving: t:memoryOwners.stateNote.approving
-                  approved: t:memoryOwners.stateNote.approved
-                  rejected: t:memoryOwners.stateNote.rejected
-                  applied: t:memoryOwners.stateNote.applied
-                  replayed: t:memoryOwners.stateNote.replayed
+                  unavailable: t:reviewState.note.unavailable
+                  pending_approval: t:reviewState.note.pending
+                  not_now: t:reviewState.note.not_now
+                  partially_materialized: t:reviewState.note.partially_materialized
+                  materialized: t:reviewState.note.materialized
+                  withdrawn: t:reviewState.note.withdrawn
+                  active: t:reviewState.state.active
+                  current: t:reviewState.state.current
+                  retired: t:reviewState.note.retired
+                  pending: t:reviewState.note.pending
+                  approving: t:reviewState.note.approving
+                  approved: t:reviewState.note.approved
+                  rejected: t:reviewState.note.rejected
+                  applied: t:reviewState.note.applied
+                  replayed: t:reviewState.note.replayed
                   _: "@card.noticeState"
           _:
             $frag: CARD_NOTICE_KIND
@@ -8897,29 +8468,11 @@ pdl:
                 "true": ""
                 _: unavailable
         _:
-          of: "@kind"
+          of: "@card.noticeText.length"
+          gte: 1
           map:
-            memprop: approval
-            _:
-              of: "@card.memoryOwner.length"
-              gte: 1
-              map:
-                "true":
-                  of: "@card.noticeState"
-                  map:
-                    pending:
-                      of: "@card.noticeText.length"
-                      gte: 1
-                      map:
-                        "true": message
-                        _: ""
-                    _: memory
-                _:
-                  of: "@card.noticeText.length"
-                  gte: 1
-                  map:
-                    "true": message
-                    _: ""
+            "true": message
+            _: ""
     CHAT_PARTS:
       exec:
         node:
@@ -8939,7 +8492,6 @@ pdl:
       cbauth: card.alert
       ask: card.ask
       proposal: card.proposal
-      memprop: card.proposal
       brief: card.brief
       summary: card.summary
       evidence: card.brief
@@ -9329,2036 +8881,6 @@ pdl:
         - type: app
           name: handle
           region: panel
-    cafe.memory:
-      page: true
-      vm: cafeMemory
-      title: t:common.memory
-      blocks:
-        - type: head
-          title: t:common.memory
-          note: "1"
-          help: t:memory.desc
-          tools:
-            $frag: CAFE_SHELL_TOOLS
-        - type: toolbar
-          note: "2"
-          items:
-            - type: seg
-              value: $.view
-              options:
-                - v: all
-                  label: t:wsMem.allMemory
-                - v: matters
-                  label: t:memoryOwners.matter.title
-                - v: recall
-                  label: t:memoryOwners.tabs.recallHistory
-                - v: brakes
-                  label: t:memoryOwners.tabs.interventions
-                - v: library
-                  label: t:memoryOwners.tabs.libraries
-                - v: graph
-                  label: t:memoryOwners.tabs.graph
-                - v: status
-                  label: t:memoryOwners.tabs.health
-              act: set
-              args:
-                path: cs.m.view
-            - type: grow
-            - type: search
-              form: cafeMemQ
-              note: "3"
-              id: mem-q
-              placeholder: t:memory.searchPlaceholder
-              value: $.q
-              input: cafeMemQ
-        - type: box
-          when: $.personMaintenance.pending
-          blocks:
-            - type: status
-              tone: warn
-              text: t:memoryOwners.personMaintenance.unknown
-            - type: button
-              label: t:memoryOwners.personMaintenance.retry
-              act: personMaintenanceRetry
-              busy: $.personMaintenance.busy
-        - type: section
-          title: t:memoryOwners.deferred.title
-          when: $.deferred
-          blocks:
-            - type: list
-              from: $.deferred.entries
-              load: $.deferred.load
-              error: t:memoryOwners.deferred.error
-              retry:
-                act: personDeferredRefresh
-              empty: t:memoryOwners.deferred.empty
-              row:
-                layout: two
-                key: "@receiptId"
-                title:
-                  - text: "@subject"
-                    when:
-                      of: "@state"
-                      map:
-                        awaiting_confirmation: true
-                        deferred: true
-                        claimed: true
-                        _: false
-                  - text:
-                      of: "@state"
-                      map:
-                        awaiting_confirmation: t:memoryOwners.deferred.awaiting
-                        deferred: t:memoryOwners.deferred.deferred
-                        claimed: t:memoryOwners.deferred.claimed
-                        withdrawn: t:memoryOwners.deferred.withdrawn
-                        not_actionable: t:memoryOwners.deferred.notActionable
-                        proposed: t:memoryOwners.deferred.proposed
-                        _: t:memoryOwners.deferred.unknown
-                sub:
-                  - text: t:memoryOwners.deferred.pendingForget
-                    when: "@pendingAction"
-                  - text:
-                      of: "@updatedAt"
-                      fmt: ago
-                acts:
-                  - label: t:memoryOwners.deferred.withdraw
-                    act: personDeferredAction
-                    args:
-                      receiptId: "@receiptId"
-                      expectedRevision: "@revision"
-                      action: withdraw
-                    when:
-                      of: "@state"
-                      map:
-                        awaiting_confirmation: true
-                        deferred: true
-                        claimed: true
-                        _: false
-                  - label: t:memoryOwners.deferred.forget
-                    act: personDeferredAction
-                    args:
-                      receiptId: "@receiptId"
-                      expectedRevision: "@revision"
-                      action: forget
-                    when:
-                      of: "@state"
-                      map:
-                        awaiting_confirmation: true
-                        deferred: true
-                        claimed: true
-                        withdrawn: true
-                        not_actionable: true
-                        _: false
-                  - label: t:memoryOwners.deferred.proposal
-                    act: personDeferredProposal
-                    args:
-                      id: "@proposalId"
-                      section: "@proposalSection"
-                    when: "@proposalId"
-            - type: button
-              label: t:common.more
-              act: personDeferredMore
-              when: $.deferred.nextCursor
-        - type: view
-          id: memory.matters
-          when:
-            of: $.view
-            map:
-              matters: true
-              _: false
-        - type: box
-          blocks:
-            - type: toolbar
-              when: $.all
-              items:
-                - type: seg
-                  options:
-                    - from: $.all.cats
-                      item:
-                        v: "@v"
-                        label:
-                          of: "@v"
-                          map:
-                            taste: t:memoryOwners.category.taste
-                            profile: t:memoryOwners.layer.primer
-                            person: t:memoryOwners.category.person
-                            entity: t:memoryOwners.category.entity
-                            event: t:settingsUi.contribution.kind.events
-                            meeting: t:memoryOwners.category.meeting
-                            _: "@v"
-                        count: "@count"
-                  value: $.all.cat
-                  act: set
-                  args:
-                    path: cs.m.cat
-                  variant: tabs
-                - type: grow
-                - type: select
-                  change: cafeSel
-                  id: mem-sort
-                  label: t:memory.sortTaste
-                  options:
-                    - v: recent
-                      label: t:memory.sortRecent
-                    - v: hits
-                      label: t:memory.sortHits
-                  value: $.all.sort
-                  when:
-                    of: $.all.cat
-                    map:
-                      taste: true
-                      _: false
-            - type: notice
-              action: "@actions"
-              text: "@text"
-              strong: "@strong"
-              tone: "@tone"
-              from: $.all.corr
-            - type: list
-              id: cafeMem
-              from: $.all.items
-              item:
-                act: memOpen
-                tone:
-                  of: "@state"
-                  map:
-                    retired: past
-                    _: ""
-              row: memory.item
-              next:
-                key: cafeMem
-                act: set
-                args:
-                  path: $.all.limitPath
-                  add: 20
-                when:
-                  - $.all.more
-                  - of: $.all.cat
-                    map:
-                      meeting: false
-                      _: true
-              empty:
-                of: $.all.cat
-                map:
-                  taste:
-                    of: $.all.tasteUnpublished
-                    map:
-                      "true": t:memory.tasteNotPublished
-                      _:
-                        t: chat.memoryEmpty.taste
-                        args:
-                          - t:memoryOwners.category.taste
-                  profile:
-                    t: chat.memoryEmpty.taste
-                    args:
-                      - of: $.all.cat
-                        map:
-                          taste: t:memoryOwners.category.taste
-                          profile: t:memoryOwners.layer.primer
-                          person: t:memoryOwners.category.person
-                          entity: t:memoryOwners.category.entity
-                          event: t:settingsUi.contribution.kind.events
-                          meeting: t:memoryOwners.category.meeting
-                          _: $.all.cat
-                  person:
-                    t: chat.memoryEmpty.taste
-                    args:
-                      - of: $.all.cat
-                        map:
-                          taste: t:memoryOwners.category.taste
-                          profile: t:memoryOwners.layer.primer
-                          person: t:memoryOwners.category.person
-                          entity: t:memoryOwners.category.entity
-                          event: t:settingsUi.contribution.kind.events
-                          meeting: t:memoryOwners.category.meeting
-                          _: $.all.cat
-                  entity:
-                    t: chat.memoryEmpty.taste
-                    args:
-                      - of: $.all.cat
-                        map:
-                          taste: t:memoryOwners.category.taste
-                          profile: t:memoryOwners.layer.primer
-                          person: t:memoryOwners.category.person
-                          entity: t:memoryOwners.category.entity
-                          event: t:settingsUi.contribution.kind.events
-                          meeting: t:memoryOwners.category.meeting
-                          _: $.all.cat
-                  event:
-                    t: chat.memoryEmpty.taste
-                    args:
-                      - of: $.all.cat
-                        map:
-                          taste: t:memoryOwners.category.taste
-                          profile: t:memoryOwners.layer.primer
-                          person: t:memoryOwners.category.person
-                          entity: t:memoryOwners.category.entity
-                          event: t:settingsUi.contribution.kind.events
-                          meeting: t:memoryOwners.category.meeting
-                          _: $.all.cat
-                  meeting:
-                    t: memory.meetingsMissing
-                    args:
-                      - of: $.all.cat
-                        map:
-                          taste: t:memoryOwners.category.taste
-                          profile: t:memoryOwners.layer.primer
-                          person: t:memoryOwners.category.person
-                          entity: t:memoryOwners.category.entity
-                          event: t:settingsUi.contribution.kind.events
-                          meeting: t:memoryOwners.category.meeting
-                          _: $.all.cat
-                  _: $.all.cat
-              when: $.all
-              load: $.all.load
-              error:
-                of: $.all.cat
-                map:
-                  event: t:memory.eventsError
-                  entity: t:memoryOwners.health.indexUnavailable
-                  _: t:frame.loadError
-              retry:
-                act: cafeMemRetry
-                args:
-                  v: eventsErr
-            - type: head
-              variant: detail
-              when: $.detail
-              title:
-                text:
-                  of: $.detail.unavailable
-                  map:
-                    "true":
-                      t: chat.memoryTitle.true
-                      args:
-                        - $.detail.title
-                    "false": $.detail.title
-                    _: $.detail.title
-              help:
-                t: memoryOwners.stateNote
-                args:
-                  - $.detail.state
-              actions:
-                - type: button
-                  primary: true
-                  label: t:memory.confirmSentence
-                  act: cafeMemAct
-                  args:
-                    op: confirm
-                  when: $.detail.candidate
-                - type: button
-                  iconOnly: true
-                  icon: refresh
-                  label: t:memory.reread
-                  act: refresh
-                  args:
-                    k: memory-owner
-                - type: more
-                  variant: row
-                  items:
-                    - label: t:memoryOwners.forget
-                      act: personForget
-                      args:
-                        personId: $.detail.personId
-                        expectedPersonRevision: $.detail.personRevision
-                      tone: danger
-                      when:
-                        of: $.detail.family
-                        map:
-                          person: true
-                          _: false
-                    - label: t:common.edit
-                      act: cafeMemAct
-                      args:
-                        family: $.detail.family
-                        op: edit
-                        id: $.detail.id
-                        expectedRevision: $.detail.revision
-                      when:
-                        - $.detail.active
-                        - of: $.detail.family
-                          map:
-                            person: false
-                            _: true
-                    - label: t:memoryOwners.stateNote.retired
-                      act: cafeMemAct
-                      args:
-                        family: $.detail.family
-                        op: retire
-                        id: $.detail.id
-                        expectedRevision: $.detail.revision
-                      when:
-                        - $.detail.canRetire
-                        - $.detail.taste
-                    - label: t:memoryOwners.stateNote.retired
-                      act: setStatus
-                      args:
-                        entity: $.detail.retireEntity
-                        id: $.detail.id
-                        v: retired
-                        field: status
-                      when:
-                        - $.detail.canRetire
-                        - "!$.detail.taste"
-                    - label: t:chat.forgetTitle.false
-                      act: cafeMemAct
-                      args:
-                        family: $.detail.family
-                        op: forget
-                        id: $.detail.id
-                        expectedRevision: $.detail.revision
-                      tone: danger
-                      when:
-                        - $.detail.family
-                        - of: $.detail.family
-                          map:
-                            person: false
-                            _: true
-                  k: $.detail.id
-                  label: t:common.moreActions
-            - type: notice
-              tone: warn
-              when: $.detail.error
-              text: $.detail.error
-            - type: text
-              variant: meta
-              when: $.detail.receipt
-              text:
-                of: $.detail.receipt
-                map:
-                  unavailable: t:memoryOwners.stateNote.unavailable
-                  pending_approval: t:memoryOwners.stateNote.pending
-                  not_now: t:memoryOwners.stateNote.not_now
-                  partially_materialized: t:memoryOwners.stateNote.partially_materialized
-                  materialized: t:memoryOwners.stateNote.materialized
-                  withdrawn: t:memoryOwners.stateNote.withdrawn
-                  active: t:memoryOwners.state.active
-                  current: t:memoryOwners.state.current
-                  retired: t:memoryOwners.stateNote.retired
-                  pending: t:memoryOwners.stateNote.pending
-                  approving: t:memoryOwners.stateNote.approving
-                  approved: t:memoryOwners.stateNote.approved
-                  rejected: t:memoryOwners.stateNote.rejected
-                  applied: t:memoryOwners.stateNote.applied
-                  replayed: t:memoryOwners.stateNote.replayed
-                  _: $.detail.receipt
-            - type: each
-              from:
-                - {}
-              when: $.detail
-              item:
-                fields:
-                  - field: type
-                    value: $.detail.family
-                  - field: aliases
-                    value: $.detail.person.aliases
-                    when: $.detail.person
-                  - field: openingMode
-                    value:
-                      of: $.detail.profile.usage.error.length
-                      gte: 1
-                      map:
-                        "true": $.detail.profile.usage.error
-                        _:
-                          of: $.detail.profile.usage.openingMode
-                          map:
-                            enabled: enabled
-                            _: onDemand
-                    usageError:
-                      of: $.detail.profile.usage.error.length
-                      gte: 1
-                      map:
-                        "true": true
-                        _: false
-                    when: $.detail.profile
-                  - field: aliases
-                    value: $.detail.entity.attributes.aliases
-                    when: $.detail.entity
-                  - field: stance
-                    value: $.detail.entity.attributes.stance
-                    when: $.detail.entity
-                  - from: $.detail.fields
-                    item: "@"
-              blocks:
-                - type: kv
-                  from: "@fields"
-                  item:
-                    label:
-                      of: "@field"
-                      map:
-                        type: t:common.type
-                        occurredAt: t:memoryOwners.field.occurredAt
-                        duration: t:memoryOwners.field.duration
-                        topic: t:memoryOwners.topic
-                        uncertainty: t:memoryOwners.uncertain
-                        aliases: t:memoryOwners.aliases
-                        asOf: t:memoryOwners.field.asOf
-                        openingMode: t:memoryOwners.openingMode
-                        stance: t:memoryOwners.stance
-                        takeaway: t:memoryOwners.takeaway
-                        quotes: t:memoryOwners.quotes
-                        brakeQuote: t:memoryOwners.quotes
-                        brakeAction: t:memoryOwners.field.brakeAction
-                        brakeRule: t:memoryOwners.field.brakeRule
-                        why: t:memoryOwners.field.why
-                        after: t:skill.content
-                        advice: t:memoryOwners.field.advice
-                        goal: t:memoryOwners.field.goal
-                        _: "@field"
-                    value:
-                      $frag: CAFE_MEMORY_VALUE
-            - type: section
-              title: t:memoryOwners.openingMode
-              when: $.detail.profile.openingReference
-              actions:
-                - type: button
-                  label: t:common.edit
-                  act: cafeMemAct
-                  args:
-                    family: profile
-                    op: opening
-                    id: $.detail.id
-                    expectedRevision: $.detail.revision
-                - type: button
-                  label: t:composer.cancelQuote
-                  act: profileOpening
-                  args:
-                    op: cancel
-                    id: $.detail.id
-                    expectedRevision: $.detail.revision
-              blocks:
-                - type: kv
-                  from:
-                    - k: t:memoryOwners.field.asOf
-                      v: $.detail.profile.openingReference.asOf
-                - type: each
-                  from: $.detail.profile.openingReference.excerpts
-                  item:
-                    relationship:
-                      of: "@kind"
-                      map:
-                        relationship: true
-                        _:
-                          of: "@model.length"
-                          gte: 1
-                          map:
-                            "true": false
-                            _: true
-                  blocks:
-                    - type: label
-                      text:
-                        t: chat.openingLabel
-                        args:
-                          - "@relationship"
-                          - "@model"
-                    - type: text
-                      text: "@text"
-            - type: markdown
-              text: $.detail.body
-              when: $.detail.body
-            - type: section
-              title: t:memoryOwners.claims
-              when: $.detail.person
-              blocks:
-                - type: list
-                  from: $.detail.person.claims
-                  item:
-                    redacted:
-                      of: "@payload.kind"
-                      map:
-                        redacted: true
-                        _: false
-                    assessment:
-                      of: "@payload.kind"
-                      map:
-                        user_assessment: true
-                        _: false
-                    fact:
-                      of: "@payload.kind"
-                      map:
-                        redacted: false
-                        user_assessment: false
-                        _: true
-                    valueText:
-                      of: "@payload.value"
-                      fmt: jsonValue
-                  row:
-                    layout: two
-                    key: "@claimId"
-                    title:
-                      - text: t:memoryOwners.redacted
-                        when: "@redacted"
-                      - text: "@payload.statement"
-                        when: "@assessment"
-                      - parts:
-                          - parts:
-                              - "@payload.predicate"
-                              - ：
-                              - "@valueText"
-                            sep: ""
-                        when: "@fact"
-                    sub:
-                      text:
-                        t: memoryOwners.stateNote
-                        args:
-                          - "@state"
-                    cols:
-                      - control:
-                          type: more
-                          variant: row
-                          items:
-                            - label: t:common.edit
-                              act: cafeMemAct
-                              args:
-                                family: person
-                                op: claim
-                                id: "@claimId"
-                                expectedRevision: "@revision"
-                            - label: t:memoryOwners.personMaintenance.forgetItem
-                              act: personItemForget
-                              args:
-                                kind: claim
-                                id: "@claimId"
-                                expectedRevision: "@revision"
-                            - label: t:memoryOwners.retireClaim
-                              act: setStatus
-                              args:
-                                entity: personClaim
-                                id: "@claimId"
-                                field: status
-                                v: retired
-                          k: "@claimId"
-                          label: t:common.moreActions
-                        when: "@canRetire"
-                        w: icon
-                    expand:
-                      - type: list
-                        from: "@sources"
-                        row: memory.source
-            - type: section
-              title: t:memoryOwners.interactions
-              when: $.detail.person
-              blocks:
-                - type: list
-                  from: $.detail.person.interactions
-                  item:
-                    fields:
-                      - field: occurredAt
-                        value: "@occurredAt"
-                      - field: duration
-                        value: "@duration"
-                      - field: topic
-                        value: "@importanceOrTopic"
-                      - field: uncertainty
-                        value: "@uncertaintyNotes"
-                  row:
-                    layout: two
-                    key: "@eventId"
-                    title: "@title"
-                    sub:
-                      text:
-                        t: memoryOwners.stateNote
-                        args:
-                          - "@state"
-                    expand:
-                      - type: kv
-                        from: "@fields"
-                        item:
-                          label:
-                            of: "@field"
-                            map:
-                              type: t:common.type
-                              occurredAt: t:memoryOwners.field.occurredAt
-                              duration: t:memoryOwners.field.duration
-                              topic: t:memoryOwners.topic
-                              uncertainty: t:memoryOwners.uncertain
-                              aliases: t:memoryOwners.aliases
-                              asOf: t:memoryOwners.field.asOf
-                              openingMode: t:memoryOwners.openingMode
-                              stance: t:memoryOwners.stance
-                              takeaway: t:memoryOwners.takeaway
-                              quotes: t:memoryOwners.quotes
-                              brakeQuote: t:memoryOwners.quotes
-                              brakeAction: t:memoryOwners.field.brakeAction
-                              brakeRule: t:memoryOwners.field.brakeRule
-                              why: t:memoryOwners.field.why
-                              after: t:skill.content
-                              advice: t:memoryOwners.field.advice
-                              goal: t:memoryOwners.field.goal
-                              _: "@field"
-                          value:
-                            $frag: CAFE_MEMORY_VALUE
-                      - type: list
-                        from: "@sources"
-                        row: memory.source
-                      - type: toolbar
-                        items:
-                          - type: button
-                            label: t:common.edit
-                            act: cafeMemAct
-                            when: "@canWrite"
-                            args:
-                              family: person
-                              op: event
-                              id: "@eventId"
-                              expectedRevision: "@revision"
-                          - type: button
-                            label: t:memoryOwners.personMaintenance.forgetItem
-                            act: personItemForget
-                            when: "@canWrite"
-                            args:
-                              kind: event
-                              id: "@eventId"
-                              expectedRevision: "@revision"
-            - type: disclosure
-              key: memory-sources
-              title: t:common.source
-              when:
-                - $.detail.family
-                - of: $.detail.family
-                  map:
-                    person: false
-                    _: true
-              blocks:
-                - type: list
-                  from: $.detail.sources
-                  row: memory.source
-                  empty: t:memoryOwners.sourceMissing
-            - type: disclosure
-              key: memory-usage
-              title: t:memoryOwners.usage
-              when: $.detail.usage
-              blocks:
-                - type: status
-                  tone: warn
-                  text: t:memoryOwners.personMaintenance.usageError
-                  when: $.detail.usage.error
-                - type: button
-                  label: t:common.retry
-                  act: personUsageRefresh
-                  when:
-                    - $.detail.usage.error
-                    - $.detail.person
-                - type: stats
-                  when: "!$.detail.usage.error"
-                  from:
-                    - l: t:memoryOwners.metric.currentOpening
-                      v: $.detail.usage.currentVersion.opening
-                      when: $.detail.profile
-                    - l: t:memoryOwners.metric.currentRead
-                      v: $.detail.usage.currentVersion.read
-                    - l: t:memoryOwners.metric.allOpening
-                      v: $.detail.usage.allVersions.opening
-                      when: $.detail.profile
-                    - l: t:memoryOwners.metric.allRead
-                      v: $.detail.usage.allVersions.read
-                    - l: t:memoryOwners.personMaintenance.directRead
-                      v: $.detail.usage.currentVersion.directRead
-                      when: $.detail.person
-                    - l: t:memoryOwners.personMaintenance.cueDrill
-                      v: $.detail.usage.currentVersion.cueDrill
-                      when: $.detail.person
-                - type: list
-                  from: $.detail.usage.recent
-                  item:
-                    kind:
-                      of: "@kind"
-                      map:
-                        opening: opening
-                        _: read
-                    sub: "@occurredAt"
-                    act:
-                      of: "@threadId.length"
-                      gte: 1
-                      map:
-                        "true": msgJump
-                        _: ""
-                    args:
-                      t: "@threadId"
-                  row:
-                    layout: two
-                    title:
-                      - text:
-                          t: memoryOwners.usageKind
-                          args:
-                            - "@kind"
-                        when:
-                          - "!@preparation"
-                          - "!@object"
-                      - text: "@title"
-                        when: "@object"
-                      - text: "@title"
-                        when:
-                          - "@preparation"
-                          - "@submission"
-                      - text:
-                          of: "@section"
-                          map:
-                            object_map: evolutionFlow.preparation.object_map
-                            success_contract: evolutionFlow.preparation.success_contract
-                            measurement_plan: evolutionFlow.preparation.measurement_plan
-                            baseline_diagnosis: evolutionFlow.preparation.baseline_diagnosis
-                            _: "@section"
-                        when:
-                          - "@preparation"
-                          - "!@submission"
-                    sub:
-                      - text:
-                          of: "@sub"
-                          fmt: ago
-                        when:
-                          - "!@object"
-                          - "!@preparation"
-                      - text:
-                          of: "@choiceState"
-                          map:
-                            explore: t:evolutionFlow.choice.explore
-                            fixed: t:evolutionFlow.choice.fixed
-                            excluded: t:evolutionFlow.choice.excluded
-                            undecided: t:memoryOwners.stateNote.pending
-                            _: "@choiceState"
-                        when: "@object"
-                      - text:
-                          of: "@state"
-                          map:
-                            paused: t:workbench.evoState.paused
-                            terminal: t:workbench.evoState.terminal
-                            needs_expert: t:workbench.evoState.needs_expert
-                            needs_update: t:workbench.evoState.needs_update
-                            source_unavailable: t:workbench.evoState.source_unavailable
-                            source_invalid: t:workbench.evoState.source_invalid
-                            materializing: t:workbench.evoState.materializing
-                            unavailable: t:memoryOwners.stateNote.unavailable
-                            invalid: t:workbench.evoState.invalid
-                            active: ""
-                            submitted: ""
-                            recorded: ""
-                            available: ""
-                            connected: ""
-                            resolved: ""
-                            _: "@state"
-                        when: "@preparation"
-                    act: "@act"
-                    args: "@args"
-                    expand:
-                      - type: kv
-                        from: "@fields"
-            - type: disclosure
-              key: memory-proposals
-              title: t:memoryOwners.proposals
-              when:
-                of: $.detail.owner.proposals.length
-                gte: 0
-              blocks:
-                - type: list
-                  from: $.detail.proposals
-                  row: memory.proposal
-                  empty: t:memoryOwners.noProposals
-            - type: disclosure
-              key: memory-corrections
-              title: t:memoryOwners.corrections
-              when:
-                of: $.detail.owner.correctionProposals.length
-                gte: 0
-              blocks:
-                - type: list
-                  from: $.detail.corrections
-                  row: memory.proposal
-                  empty: t:memoryOwners.noProposals
-            - type: toolbar
-              when: $.recall
-              items:
-                - type: seg
-                  options: $.recall.wins
-                  item:
-                    label:
-                      t: memoryOwners.recall.label
-                      args:
-                        - "@v"
-                  act: set
-                  args:
-                    path: cs.m.win
-            - type: stats
-              when: $.recall
-              from: $.recall.kv
-              item:
-                l:
-                  of: "@metric"
-                  map:
-                    catSearch: t:memory.catSearch
-                    contextPush: t:memoryOwners.metric.contextPush
-                    tasteExact: t:memoryOwners.metric.tasteExact
-                    docs: t:common.artType.file
-                    passages: t:memoryOwners.metric.passages
-                    edges: t:memoryOwners.metric.edges
-                    updatedAt: t:memory.updatedAt
-                    nodes: t:memoryOwners.metric.nodes
-                    relations: t:memoryOwners.metric.relations
-                    depth: t:workspaceOwners.depth
-                    center: t:memoryOwners.metric.center
-                    totalDocs: t:memoryOwners.metric.totalDocs
-                    contradictions: t:memoryOwners.metric.contradictions
-                    stale: t:memoryOwners.metric.stale
-                    currentOpening: t:memoryOwners.metric.currentOpening
-                    currentRead: t:memoryOwners.metric.currentRead
-                    allOpening: t:memoryOwners.metric.allOpening
-                    allRead: t:memoryOwners.metric.allRead
-                    harmfulConsumption: t:memoryOwners.harmfulConsumption
-                    unmetDemandLowerBound: t:memoryOwners.unmetDemandLowerBound
-                    attentionCost: t:memoryOwners.attentionCost
-                    backend: t:memoryOwners.metric.backend
-                    threads: t:memoryOwners.metric.threads
-                    vectors: t:memoryOwners.metric.vectors
-                    model: t:memoryOwners.metric.model
-                    rebuilt: t:memoryOwners.metric.rebuilt
-                    totalFiles: t:workspaceOwners.totalFiles
-                    markdownFiles: t:workspaceOwners.markdownFiles
-                    secretFindings: t:workspaceOwners.secretFindings
-                    statusEdges: t:memoryOwners.metric.relations
-                    statusPassages: t:memoryOwners.metric.passages
-                    _: "@metric"
-                v:
-                  t: chat.axisValue
-                  args:
-                    - "@maturity"
-                    - of: "@maturity"
-                      map:
-                        lower-bound:
-                          of: "@v"
-                          fmt: num
-                        estimated:
-                          of: "@v"
-                          fmt: num
-                        measured:
-                          of: "@v"
-                          fmt: num
-                        _: "@v"
-                warn:
-                  of: "@error"
-                  map:
-                    "true": t:chat.recallWarning.true
-                    _: ""
-                action:
-                  type: button
-                  link: true
-                  label: t:common.retry
-                  act: cafeMemRetry
-                  args:
-                    v: recallErr
-            - type: split
-              variant: aside
-              when: $.recall
-              left:
-                - type: section
-                  title: t:memory.recallLog
-                  keep: true
-                  actions:
-                    - type: select
-                      change: cafeSel
-                      id: mem-src
-                      label: t:common.source
-                      options:
-                        - v: all
-                          label: t:memory.allSources
-                        - v: cat
-                          label: t:memory.catSearch
-                        - v: system
-                          label: t:memory.systemDelivery
-                      value: $.recall.src
-                    - type: select
-                      change: cafeSel
-                      id: mem-who
-                      label: t:common.cat
-                      options:
-                        - v: all
-                          label: t:memory.allCats
-                        - from: $.recall.whoOptions
-                          item:
-                            v: "@v"
-                            label:
-                              t: chat.memberName
-                              args:
-                                - "@name"
-                                - "@handle"
-                      value: $.recall.who
-                  blocks:
-                    - type: list
-                      id: mem-recall
-                      groups: $.recall.groups
-                      group:
-                        title: "@title"
-                        act: thread
-                        args:
-                          id: "@threadId"
-                      row:
-                        layout: two
-                        key: "@key"
-                        lead:
-                          who: "@who"
-                          form: avatar
-                        title:
-                          text:
-                            t: memoryOwners.recall.title
-                            args:
-                              - "@name"
-                              - "@at"
-                              - "@count"
-                        sub:
-                          text:
-                            of: "@searched"
-                            map:
-                              "true": t:memory.catSearch
-                              "false": t:memory.systemDelivery
-                              _: "@searched"
-                        expand:
-                          - type: label
-                            text: t:memory.delivery
-                          - type: text
-                            variant: list
-                            from: "@items"
-                          - type: list
-                            from: "@deliveries"
-                            item:
-                              sub:
-                                of: "@sub"
-                                sep: " · "
-                            row: record.row
-                          - type: toolbar
-                            items:
-                              - type: button
-                                label: t:memory.locateReply
-                                act: msgJump
-                                args:
-                                  mid: "@mid"
-                                  t: "@thread"
-                                when: "@canLocate"
-                      empty: t:memory.noRecall
-                    - type: toolbar
-                      items:
-                        - type: button
-                          label:
-                            t: chat.recallMore
-                            args:
-                              - $.recall.more
-                          act: set
-                          args:
-                            path: cs.m.more
-                            v: "1"
-                            cast: num
-                          disabled: $.recall.noMore
-              right:
-                - type: section
-                  title: t:memory.topTaste
-                  blocks:
-                    - type: list
-                      id: cafeMemTop
-                      from: $.recall.top
-                      row:
-                        layout: line
-                        lead:
-                          text: "@rank"
-                          num: true
-                          variant: meta
-                        title: "@title"
-                        cols:
-                          - v: "@hits"
-                            w: num
-                            tip: t:memory.recallCount
-            - type: toolbar
-              when: $.brakes
-              items:
-                - type: seg
-                  value: $.brakes.range
-                  act: set
-                  args:
-                    path: cs.m.brakeRange
-                  options:
-                    - v: "7"
-                      label: t:memory.last7d
-                    - v: "30"
-                      label: t:memory.last30d
-                    - v: "90"
-                      label: t:memory.last90d
-                    - v: all
-                      label: t:memory.allTime
-                - type: seg
-                  variant: tabs
-                  from: $.brakes.words
-                  item:
-                    label:
-                      of: "@v"
-                      map:
-                        all: t:common.all
-                        _: "@v"
-                  act: set
-                  args:
-                    path: cs.m.brakeWord
-                - type: each
-                  from:
-                    - {}
-                  item:
-                    help:
-                      - from: $.brakes.magicHelp
-                        item:
-                          t: chat.magicWord
-                          args:
-                            - "@word"
-                            - "@meaning"
-                            - "@action"
-                  blocks:
-                    - type: text
-                      help:
-                        of: "@help"
-                        sep: |+
-                          
-            - type: split
-              variant: aside
-              when: $.brakes
-              left:
-                - type: list
-                  id: mem-brakes
-                  from: $.brakes.items
-                  row:
-                    layout: two
-                    key: "@k"
-                    act: set
-                    args:
-                      path: cs.m.brakeSel
-                      v: "@k"
-                    cur: "@cur"
-                    title:
-                      text:
-                        t: memoryOwners.brakes.title
-                        args:
-                          - "@word"
-                          - "@name"
-                          - "@handle"
-                          - "@date"
-                    sub: "@q"
-                - type: box
-                  load: $.brakes.load
-                  error: t:frame.loadError
-                  retry:
-                    act: cafeBrakesMore
-                  blocks: []
-                - type: toolbar
-                  items:
-                    - type: button
-                      label: t:memory.moreBrakes
-                      act: cafeBrakesMore
-                      when: $.brakes.hasMore
-                      disabled: $.brakes.loading
-              right:
-                - type: section
-                  title: t:memory.brakeDetail
-                  when: $.brakes.sel
-                  blocks:
-                    - type: each
-                      from:
-                        - {}
-                      item:
-                        fields:
-                          - field: brakeQuote
-                            value: $.brakes.sel.quote
-                          - field: brakeAction
-                            value: ""
-                            faint: true
-                          - field: brakeRule
-                            value: $.brakes.sel.rule
-                      blocks:
-                        - type: kv
-                          from: "@fields"
-                          item:
-                            label:
-                              of: "@field"
-                              map:
-                                type: t:common.type
-                                occurredAt: t:memoryOwners.field.occurredAt
-                                duration: t:memoryOwners.field.duration
-                                topic: t:memoryOwners.topic
-                                uncertainty: t:memoryOwners.uncertain
-                                aliases: t:memoryOwners.aliases
-                                asOf: t:memoryOwners.field.asOf
-                                openingMode: t:memoryOwners.openingMode
-                                stance: t:memoryOwners.stance
-                                takeaway: t:memoryOwners.takeaway
-                                quotes: t:memoryOwners.quotes
-                                brakeQuote: t:memoryOwners.quotes
-                                brakeAction: t:memoryOwners.field.brakeAction
-                                brakeRule: t:memoryOwners.field.brakeRule
-                                why: t:memoryOwners.field.why
-                                after: t:skill.content
-                                advice: t:memoryOwners.field.advice
-                                goal: t:memoryOwners.field.goal
-                                _: "@field"
-                            value:
-                              $frag: CAFE_MEMORY_VALUE
-                    - type: toolbar
-                      items:
-                        - type: button
-                          link: true
-                          label: t:memory.viewSource
-                          act: msgJump
-                          args:
-                            mid: $.brakes.sel.mid
-                            t: $.brakes.sel.thread
-                          when: $.brakes.sel.canOpen
-            - type: notice
-              tone: warn
-              when: $.library.error
-              text: $.library.error
-            - type: split
-              variant: aside
-              when: $.library
-              left:
-                - type: section
-                  title:
-                    t: memoryOwners.libraries.candTitle
-                    args:
-                      - $.library.candidateCount
-                  keep: true
-                  actions:
-                    - type: seg
-                      value: $.library.tab
-                      options:
-                        - v: pending
-                          label: t:memoryOwners.libraries.label
-                        - v: done
-                          label: t:inbox.tabs.handled
-                      act: set
-                      args:
-                        path: cs.m.lib
-                  blocks:
-                    - type: list
-                      id: mem-cands
-                      when: $.library.pending
-                      from: $.library.cands
-                      empty: t:memory.nothingToCollect
-                      row:
-                        layout: two
-                        key: "@id"
-                        title: "@title"
-                        sub:
-                          - text:
-                              of: "@state"
-                              map:
-                                unavailable: t:memoryOwners.stateNote.unavailable
-                                pending_approval: t:memoryOwners.stateNote.pending
-                                not_now: t:memoryOwners.stateNote.not_now
-                                partially_materialized: t:memoryOwners.stateNote.partially_materialized
-                                materialized: t:memoryOwners.stateNote.materialized
-                                withdrawn: t:memoryOwners.stateNote.withdrawn
-                                active: t:memoryOwners.state.active
-                                current: t:memoryOwners.state.current
-                                retired: t:memoryOwners.stateNote.retired
-                                pending: t:memoryOwners.stateNote.pending
-                                approving: t:memoryOwners.stateNote.approving
-                                approved: t:memoryOwners.stateNote.approved
-                                rejected: t:memoryOwners.stateNote.rejected
-                                applied: t:memoryOwners.stateNote.applied
-                                replayed: t:memoryOwners.stateNote.replayed
-                                _: "@state"
-                          - lit: " · "
-                          - text:
-                              t: chat.emptyValue
-                              args:
-                                - "@visibility"
-                        expand:
-                          - type: text
-                            parts:
-                              - text: "@why"
-                          - type: notice
-                            tone: warn
-                            when: "@widens"
-                            text:
-                              t: memoryOwners.widen
-                              args:
-                                - "@visibility"
-                                - "@targetVisibility"
-                          - type: toolbar
-                            items:
-                              - type: text
-                                for: "@selId"
-                                text: t:memory.collectTo
-                              - type: select
-                                change: cafeSel
-                                id: "@selId"
-                                options:
-                                  - v: ""
-                                    label: t:memoryOwners.chooseCollection
-                                  - from: "@targets"
-                                    item:
-                                      v: "@v"
-                                      label: "@label"
-                                value: "@to"
-                              - type: grow
-                              - type: button
-                                label: t:memory.skipCollect
-                                act: setStatus
-                                args:
-                                  entity: memCand
-                                  field: res
-                                  id: "@id"
-                                  v: "0"
-                              - type: button
-                                label: t:memory.collect
-                                disabled: "@noTarget"
-                                act: setStatus
-                                args:
-                                  entity: memCand
-                                  field: res
-                                  id: "@id"
-                                  v: "1"
-                    - type: list
-                      id: cafeMemDone
-                      when: "!$.library.pending"
-                      from: $.library.done
-                      row:
-                        layout: two
-                        title: "@title"
-                        sub:
-                          text:
-                            of: "@state"
-                            map:
-                              unavailable: t:memoryOwners.stateNote.unavailable
-                              pending_approval: t:memoryOwners.stateNote.pending
-                              not_now: t:memoryOwners.stateNote.not_now
-                              partially_materialized: t:memoryOwners.stateNote.partially_materialized
-                              materialized: t:memoryOwners.stateNote.materialized
-                              withdrawn: t:memoryOwners.stateNote.withdrawn
-                              active: t:memoryOwners.state.active
-                              current: t:memoryOwners.state.current
-                              retired: t:memoryOwners.stateNote.retired
-                              pending: t:memoryOwners.stateNote.pending
-                              approving: t:memoryOwners.stateNote.approving
-                              approved: t:memoryOwners.stateNote.approved
-                              rejected: t:memoryOwners.stateNote.rejected
-                              applied: t:memoryOwners.stateNote.applied
-                              replayed: t:memoryOwners.stateNote.replayed
-                              _: "@state"
-                        cols:
-                          - w: ctl
-                            control:
-                              type: button
-                              label: t:wsTeam.signal.withdraw
-                              act: cafeCandUndo
-                              args:
-                                id: "@id"
-                              when: "@canUndo"
-                        expand:
-                          - type: text
-                            when: "@result"
-                            parts:
-                              - parts:
-                                  - "@result.path"
-                                  - " · "
-                                  - t: memoryOwners.indexResult
-                                    args:
-                                      - "@result.reindexed"
-                                sep: ""
-                - type: section
-                  title:
-                    t: memoryOwners.libraries.collTitle
-                    args:
-                      - $.library.collectionCount
-                  keep: true
-                  actions:
-                    - type: button
-                      iconOnly: true
-                      icon: plus
-                      label: t:memory.newLibrary
-                      act: modal
-                      args:
-                        v: lib
-                  blocks:
-                    - type: list
-                      id: mem-colls
-                      from: $.library.colls
-                      row:
-                        layout: two
-                        key: "@k"
-                        title: "@name"
-                        sub:
-                          - text: "@type"
-                          - text: "@vis"
-                        tone:
-                          of: "@rebuilding"
-                          map:
-                            "true": run
-                            "false":
-                              of: "@archived"
-                              map:
-                                "true": past
-                                "false": ""
-                                _: "@archived"
-                            _: "@rebuilding"
-                        cols:
-                          - v:
-                              of: "@docs"
-                              fmt: num
-                            w: num
-                            tip: t:common.artType.file
-                          - v: "@upd"
-                            w: num
-                            tip: t:memory.updatedAt
-                          - control:
-                              type: more
-                              variant: row
-                              items:
-                                - label: t:memory.rebuildIndex
-                                  act: cafeMemRebuild
-                                  args:
-                                    v: "@name"
-                                - label: t:memoryOwners.collection.unarchive
-                                  act: setStatus
-                                  args:
-                                    entity: coll
-                                    id: "@k"
-                                    field: archived
-                                  when: "@archived"
-                                - label: t:memoryOwners.collection.archive
-                                  act: setStatus
-                                  args:
-                                    entity: coll
-                                    id: "@k"
-                                    field: archived
-                                  tone: danger
-                                  when: "!@archived"
-                              k: "@k"
-                              label: t:memory.libraryActions
-                            w: icon
-                        inline:
-                          - text:
-                              of: "@indexStatus"
-                              map:
-                                indexing: t:chat.indexStatus.indexing
-                                ready: t:chat.indexStatus.ready
-                                "": ""
-                                rebuilding: t:memory.rebuilding
-                                archived: t:common.status.archived
-                                _: "@indexStatus"
-                            variant: meta
-                            when: "@indexStatus"
-                        expand:
-                          - type: list
-                            id: "@documents.id"
-                            label: t:common.artType.file
-                            groups: "@documents.groups"
-                            empty: t:list.empty
-                            next:
-                              key: "@documents.id"
-                              act: set
-                              args:
-                                path: cs.m.docLimits.{id}
-                                id: "@id"
-                                add: 20
-                              when: "@documents.hasMore"
-                              busy: "@documents.load"
-                            row:
-                              layout: two
-                              key: "@anchor"
-                              title: "@title"
-                              sub:
-                                - text: "@updatedAt"
-                                - text: "@status"
-                              act: recallSource
-                              args:
-                                collection: "@collection"
-                                anchor: "@anchor"
-                          - type: box
-                            load: "@documents.load"
-                            error: t:frame.loadError
-                            retry:
-                              act: refresh
-                              args:
-                                k: mem-lib
-                            blocks: []
-              right:
-                - type: section
-                  title: t:memory.index
-                  blocks:
-                    - type: stats
-                      from:
-                        - l: t:common.artType.file
-                          v:
-                            of: $.library.evidence.docs_count
-                            fmt: num
-                        - l: t:memoryOwners.metric.passages
-                          v:
-                            of: $.library.evidence.passages_count
-                            fmt: num
-                        - l: t:memoryOwners.metric.edges
-                          v:
-                            of: $.library.evidence.edges_count
-                            fmt: num
-                        - l: t:memory.updatedAt
-                          v: $.library.evidence.x_demo.rebuildClock
-                    - type: list
-                      id: cafeMemHealth
-                      from:
-                        - metric: warnings
-                        - metric: anchors
-                      item:
-                        warnings:
-                          of: "@metric"
-                          map:
-                            warnings: true
-                            _: false
-                        anchors:
-                          of: "@metric"
-                          map:
-                            anchors: true
-                            _: false
-                        count:
-                          of: "@metric"
-                          map:
-                            warnings: $.library.evidence.configWarnings.length
-                            _: $.library.maintenance.staleAnchors
-                      row:
-                        layout: two
-                        lead:
-                          dot:
-                            of: "@warnings"
-                            map:
-                              "true": warn
-                              _: idle
-                        title:
-                          - text:
-                              t: memory.configReminders
-                              args:
-                                - "@count"
-                            when: "@warnings"
-                          - text:
-                              t: memoryOwners.libraries.maintenanceCount
-                              args:
-                                - "@count"
-                            when: "@anchors"
-                        sub:
-                          - text: t:memoryOwners.libraries.configurationHelp
-                            when: "@warnings"
-                          - text:
-                              t: memoryOwners.libraries.brokenLinkCount
-                              args:
-                                - "@count"
-                            when: "@anchors"
-                    - type: toolbar
-                      items:
-                        - type: button
-                          iconOnly: true
-                          icon: refresh
-                          label: t:memory.reread
-                          act: refresh
-                          args:
-                            k: mem-lib
-            - type: toolbar
-              when: $.graph
-              form: cafeGraph
-              items:
-                - type: search
-                  id: mem-gq
-                  placeholder: t:memory.knowledgePlaceholder
-                  value: $.graph.q
-                  input: cafeField
-                  wide: true
-            - type: toolbar
-              when: $.graph
-              items:
-                - type: text
-                  variant: meta
-                  text: t:memory.candidateNodes
-                - type: each
-                  from: $.graph.nodes
-                  control:
-                    type: chip
-                    label: "@label"
-                    act: set
-                    args:
-                      path: cs.m.node
-                      v: "@v"
-                    pressed: "@on"
-            - type: split
-              variant: aside
-              when: $.graph
-              left:
-                - type: each
-                  from:
-                    - {}
-                  item:
-                    label: t:memoryOwners.graphView.label
-                    view:
-                      - 0
-                      - 0
-                      - 680
-                      - 300
-                    edges: $.graph.graph.edges
-                    nodes:
-                      - from: $.graph.graph.nodes
-                        item:
-                          id: "@id"
-                          x: "@x"
-                          y: "@y"
-                          shape: bubble
-                          text: "@id"
-                          hub: "@selected"
-                          act: set
-                          args:
-                            path: cs.m.node
-                            v: "@id"
-                  blocks:
-                    - type: component
-                      use: graph
-                      props: "@"
-              right:
-                - type: section
-                  title: $.graph.node
-                  help:
-                    of: $.graph.nodeDesc
-                    sep: " · "
-                  keep: true
-                  blocks:
-                    - type: settings
-                      plain: true
-                      from: $.graph.rels
-                - type: section
-                  title: t:memory.stats
-                  blocks:
-                    - type: stats
-                      from:
-                        - l: t:memoryOwners.metric.nodes
-                          v: $.graph.nodeCount
-                        - l: t:memoryOwners.metric.relations
-                          v: $.graph.relationCount
-                        - l: t:workspaceOwners.depth
-                          v: $.graph.depth
-                        - l: t:memoryOwners.metric.center
-                          v: $.graph.node
-                - type: section
-                  title: t:memory.relationTypes
-                  help: t:memory.graphOnly
-                  blocks:
-                    - type: choices
-                      variant: multi
-                      from: $.graph.rel
-                      act: toggle
-                      args:
-                        path: cs.m.rel.{v}
-            - type: section
-              when: $.status
-              title: t:memoryOwners.curation
-              blocks:
-                - type: toolbar
-                  items:
-                    - type: text
-                      variant: meta
-                      text:
-                        t: memoryOwners.curatedBy
-                        args:
-                          - $.status.curation.modelLabel
-                    - type: grow
-                    - type: switch
-                      label: t:memoryOwners.curation
-                      value: $.status.curation.enabled
-                      disabled: $.status.curation.blocked
-                      act: toggle
-                      args:
-                        path: cs.m.curation.enabled
-                - type: notice
-                  tone: warn
-                  when: $.status.curation.error
-                  text: $.status.curation.error
-            - type: section
-              when: $.status
-              title: t:memory.semanticService
-              actions:
-                - type: button
-                  iconOnly: true
-                  icon: refresh
-                  label: t:memory.refreshStatus
-                  act: refresh
-                  args:
-                    k: mem-status
-                - type: button
-                  label: t:memory.rebuildIndex
-                  act: cafeMemRebuild
-                  args:
-                    v: all
-                  note: "4"
-              blocks:
-                - type: list
-                  id: cafeMemSvc
-                  from: $.status.svc
-                  row:
-                    layout: two
-                    key: "@id"
-                    lead:
-                      dot:
-                        of: "@busy"
-                        map:
-                          "true": run
-                          "false":
-                            of: "@hasBlocked"
-                            map:
-                              "true": warn
-                              "false":
-                                of: "@status"
-                                map:
-                                  healthy: ok
-                                  _: idle
-                              _: "@hasBlocked"
-                          _: "@busy"
-                    title: "@id"
-                    sub:
-                      parts:
-                        - text: "@port"
-                          when: "@port"
-                        - lit: " · "
-                          when:
-                            - "@port"
-                            - "@model"
-                        - text: "@model"
-                          when: "@model"
-                      sep: ""
-                    meta:
-                      - control:
-                          type: status
-                          tone: warn
-                          text: "@blocked"
-                        when: "@blocked"
-                    inline:
-                      - text:
-                          of: "@state"
-                          map:
-                            healthy: t:common.status.running
-                            unhealthy: t:common.status.disconnected
-                            not_configured: t:common.status.notConfigured
-                            installing: t:voice.options.installing
-                            starting: t:memoryOwners.service.state.starting
-                            stopping: t:serviceState.stopping
-                            uninstalling: t:serviceState.uninstalling
-                            notInstalled: t:common.status.notInstalled
-                            disabled: t:execDetail.state.cancelled
-                            _: "@state"
-                        variant: meta
-                    cols:
-                      - control:
-                          - type: button
-                            label: t:common.install
-                            act: cafeSvc
-                            args:
-                              id: "@id"
-                              op: install
-                            when: "@canInstall"
-                          - type: button
-                            label: t:mcpPreview.start
-                            act: cafeSvc
-                            args:
-                              id: "@id"
-                              op: start
-                            when: "@canStart"
-                          - type: button
-                            label: t:common.stop
-                            act: cafeSvc
-                            args:
-                              id: "@id"
-                              op: stop
-                            when: "@canStop"
-                      - control:
-                          type: more
-                          variant: row
-                          items:
-                            - label: t:workspaceOwners.configure
-                              act: semanticService
-                              args:
-                                id: "@id"
-                          k: "@id"
-                          label: t:memory.serviceActions
-                        when: "@canConfigure"
-                - type: disclosure
-                  key: mem-logs
-                  title: t:memory.runLog
-                  blocks:
-                    - type: pre
-                      rows: 12
-                      text: $.status.logs
-                      when: $.status.logs
-                    - type: empty
-                      text: t:memory.noLogs
-                      when: "!$.status.logs"
-                - type: notice
-                  tone: warn
-                  when: $.status.warm
-                  strong: t:memory.warmupPending
-                  num:
-                    of:
-                      - 0
-                      - 1
-                      - 2
-                    item:
-                      of: "@"
-                      map:
-                        "0":
-                          of: $.status.passages
-                          fmt: num
-                        "1": " / "
-                        "2":
-                          of: $.status.vectors
-                          fmt: num
-                    sep: ""
-                  action:
-                    type: button
-                    label: t:memory.continueWarmup
-                    act: cafeMemWarm
-            - type: stats
-              when: $.status
-              from:
-                - l: t:memoryOwners.metric.backend
-                  v: $.status.counts.backend
-                - l: t:common.artType.file
-                  v: $.status.counts.documents
-                - l: t:memoryOwners.metric.threads
-                  v: $.status.counts.threads
-                - l: t:memoryOwners.metric.passages
-                  v: $.status.counts.passages
-                - l: t:memoryOwners.metric.vectors
-                  v: $.status.counts.vectors
-                - l: t:memoryOwners.metric.relations
-                  v: $.status.counts.relations
-                - l: t:memoryOwners.metric.rebuilt
-                  v:
-                    t: memoryOwners.metricValue.rebuilt
-                    args:
-                      - of: $.status.evidence.last_rebuild_at
-                        fmt: ago
-                  when: $.status.evidence.last_rebuild_at
-            - type: section
-              when: $.status
-              title: t:wsOps.featureFlags
-              help: t:memory.flagsHelp
-              blocks:
-                - type: list
-                  from: $.status.flags
-                  item:
-                    title:
-                      - text:
-                          of: "@curator"
-                          map:
-                            "true":
-                              t: workbench.flagName.true
-                              args:
-                                - "@name"
-                            _:
-                              of: "@id"
-                              map:
-                                F200_CONSUMPTION_RERANK: t:memory.flagRerank
-                                _: "@name"
-                        tip: "@id"
-                    trail:
-                      - text:
-                          of: "@pending"
-                          map:
-                            "true": t:workbench.flagRestart.true
-                            "false": t:common.effectRestart
-                            _: "@pending"
-                        variant: meta
-                        tone:
-                          of: "@pending"
-                          map:
-                            "true": warn
-                            "false": ""
-                            _: ""
-                        when: "@restartRequired"
-                      - control:
-                          type: select
-                          id: "@selId"
-                          change: wsFlag
-                          args:
-                            g: "@g"
-                          value: "@value"
-                          disabled: "@locked"
-                          tip:
-                            of: "@locked"
-                            map:
-                              "true": t:workbench.flagLocked.true
-                              _: ""
-                          options:
-                            - from: "@options"
-                              item:
-                                v: "@value"
-                                label: "@value"
-                  row: record.row
-            - type: section
-              when: $.status
-              title: t:memory.health
-              actions:
-                - type: button
-                  iconOnly: true
-                  icon: refresh
-                  label: t:common.refresh
-                  act: refresh
-                  args:
-                    k: mem-health
-              blocks:
-                - type: notice
-                  tone: warn
-                  text: t:memoryOwners.health.indexUnavailable
-                  when: $.status.healthUnavailable
-                  action:
-                    type: button
-                    label: t:common.retry
-                    act: refresh
-                    args:
-                      k: mem-health
-                - type: stats
-                  from:
-                    - l: t:memoryOwners.metric.totalDocs
-                      v: $.status.counts.documents
-                    - l: t:memoryOwners.metric.contradictions
-                      v: $.status.counts.contradictions
-                    - l: t:memoryOwners.metric.stale
-                      v:
-                        of:
-                          - 0
-                          - 1
-                          - 2
-                        item:
-                          of: "@"
-                          map:
-                            "0": $.status.counts.stale
-                            "1": " / "
-                            "2": $.status.counts.unverified
-                        sep: ""
-                - type: settings
-                  from:
-                    - field: distribution
-                    - field: anchors
-                    - field: collections
-                    - field: hitRate
-                    - field: drift
-                    - field: warning
-                    - field: usage
-                  item:
-                    label:
-                      of: "@field"
-                      map:
-                        distribution: t:memoryOwners.health.knowledgeDistribution
-                        anchors: t:films.opinionState.open
-                        collections: t:memoryOwners.health.libraryHealth
-                        hitRate: t:memoryOwners.health.searchQuality
-                        drift: t:memoryOwners.health.replayDrift
-                        warning: t:memoryOwners.health.label
-                        usage: t:wsOps.toolUsage
-                    parts:
-                      of: "@field"
-                      map:
-                        distribution:
-                          parts:
-                            - from: $.status.distribution
-                              item:
-                                t: memoryOwners.health.distributionShare
-                                args:
-                                  - "@type"
-                                  - "@pct"
-                          sep: " · "
-                        anchors:
-                          t: memoryOwners.health.brokenLinks
-                          args:
-                            - $.status.staleAnchors
-                        collections:
-                          t: memoryOwners.health.librarySummary
-                          args:
-                            - $.status.collectionCount
-                            - $.status.archivedCount
-                        hitRate:
-                          t: memoryOwners.health.hitRate
-                          args:
-                            - $.status.hitRate
-                        drift:
-                          text: $.status.replayDrift
-                        warning:
-                          status:
-                            tone: warn
-                            text:
-                              t: env.system.count
-                              args:
-                                - $.status.staleAnchors
-                        usage:
-                          parts:
-                            - text:
-                                t: memoryOwners.health.value
-                                args:
-                                  - $.status.searches
-                                  - $.status.reflections
-                            - when: $.status.windowDays
-                              text:
-                                t: memoryOwners.health.recallWindow
-                                args:
-                                  - $.status.recallCount
-                                  - $.status.windowDays
-                          sep: " · "
-            - type: head
-              variant: detail
-              when: $.sdoc
-              title: $.sdoc.title
-              help:
-                t: memory.docSource
-                args:
-                  - $.sdoc.project
-            - type: markdown
-              from: $.sdoc.paras
-              when: $.sdoc
-            - type: section
-              when: $.search
-              title:
-                t: memoryOwners.search.title
-                args:
-                  - $.search.query
-              keep: true
-              actions:
-                - type: button
-                  icon: close
-                  label: t:memory.closeSearch
-                  act: set
-                  args:
-                    path: cs.m.view|cs.m.q|cs.m.searched
-                    v: all||
-              blocks:
-                - type: toolbar
-                  items:
-                    - type: select
-                      change: cafeSel
-                      id: mem-type
-                      label: t:common.type
-                      options:
-                        - v: all
-                          label: t:common.all
-                        - v: memory
-                          label: t:common.memory
-                        - v: documents
-                          label: t:common.artType.file
-                        - v: conversations
-                          label: t:common.threads
-                      value: $.search.type
-                    - type: select
-                      change: cafeSel
-                      id: mem-depth
-                      label: t:workspaceOwners.depth
-                      options:
-                        - v: summary
-                          label: t:evolutionFlow.summary
-                        - v: raw
-                          label: t:workspaceOwners.raw
-                      value: $.search.depth
-                    - type: input
-                      id: mem-limit
-                      num: true
-                      value: $.search.limit
-                      label: t:workspaceOwners.limit
-                      input: cafeMemLimit
-                - type: list
-                  id: cafeMemRes
-                  from: $.search.items
-                  row: memory.item
-                  empty: t:memory.noResults
     member.card.popup:
       vm: memberCard
       bare: true
@@ -11758,11 +9280,6 @@ pdl:
                 _: ""
           row: inbox.item
           empty: t:inbox.noMatch
-    cafe.ws.recall:
-      vm: ynRecall
-      blocks:
-        - type: view
-          id: ynRecall
     cafe.ws.voice:
       vm: cafeWsVoice
       error: t:frame.loadError
@@ -11856,7 +9373,7 @@ pdl:
               text: t:workbench.evoState.paused
               when: $.capture.canResume
             - type: section
-              title: t:memoryOwners.categories.meeting
+              title: t:sharedLabels.misc.categories.meeting
               blocks:
                 - type: settings
                   rows:
@@ -12867,7 +10384,7 @@ pdl:
                     id: ws-xcats
                     options: $.obs.members
                     value: $.obs.xcats
-                    none: t:memory.allCats
+                    none: t:sharedLabels.allCats
                     act: pick
                     args:
                       path: ws.xcats
@@ -13226,29 +10743,10 @@ pdl:
               row: ops.command
         - type: section
           when: $.cmd
-          title: t:common.memory
-          blocks:
-            - type: list
-              from:
-                - command: /remember
-                  description: t:workbench.commands.remember
-                - command: /recall
-                  description: t:workbench.commands.recall
-                - command: /approve
-                  description: t:workbench.commands.approveMemory
-                - command: /archive
-                  description: t:wsSignals.archive
-              row: ops.command
-        - type: section
-          when: $.cmd
           title: t:workbench.commands.knowledgeLibrary
           blocks:
             - type: list
               from:
-                - command: /evidence
-                  description: t:workbench.commands.findEvidence
-                - command: /reflect
-                  description: t:workbench.commands.reflect
                 - command: /signals
                   description: t:workbench.commands.findSignals
               row: ops.command
@@ -13456,7 +10954,7 @@ pdl:
               available: t:member.availability.label.available
               tight: t:members.routing.quotaTight
               limited: t:member.availability.label.limited
-              unavailable: t:memoryOwners.stateNote.unavailable
+              unavailable: t:reviewState.note.unavailable
               unknown: t:member.availability.label.unknown
               _: $.detail.m.av
         - type: section
@@ -13601,7 +11099,7 @@ pdl:
                         options:
                           - t:wsTeam.throttle
                           - t:wsTeam.degraded
-                          - t:memoryOwners.stateNote.unavailable
+                          - t:reviewState.note.unavailable
                         value: t:wsTeam.throttle
                     - kind: field
                       label: t:wsTeam.validFor
@@ -14337,7 +11835,7 @@ pdl:
               id: ws-sig-src
               options:
                 - v: all
-                  label: t:memory.allSources
+                  label: t:sharedLabels.allSources
                 - from: $.list.srcs
                   item:
                     v: "@v"
@@ -14418,7 +11916,7 @@ pdl:
               act: topbarToggleWorkbench
               pressed: $.workbenchExpanded
     chat.header:
-      vm: ynChatHeader
+      vm: chatHeader
       bare: true
       blocks:
         - type: toolbar
@@ -14558,225 +12056,12 @@ pdl:
                       id: "@id"
                     tone: danger
             - type: button
-              key: ynProjectIndex
-              move: chat.header.bar
-              iconOnly: true
-              icon: refresh
-              label: $.projectIndex.shortLabel
-              tip:
-                of: $.projectIndex.working
-                map:
-                  "true": ""
-                  _: $.projectIndex.updateTip
-              busy: $.projectIndex.working
-              act: ynProjectIndex
-              disabled:
-                of: $.projectIndex.canUpdate
-                map:
-                  "true": false
-                  _: true
-              when: "!$.projectIndex.noProject"
-            - type: button
               key: ynWorkbench
               move: chat.header.bar
               icon: panel
               label: 工作台
               act: wsReopen
               when: "!$.panelOpen"
-    memory.matters:
-      vm: memoryMatters
-      error: t:memoryOwners.matter.readError
-      retry:
-        act: matterRead
-      blocks:
-        - type: toolbar
-          items:
-            - type: button
-              label: t:wsMem.allMemory
-              act: matterOpen
-              args:
-                id: ""
-              when: $.detail
-            - type: search
-              id: matter-query
-              value: $.query
-              input: matterQuery
-              placeholder: t:memoryOwners.matter.search
-              when: "!$.detail"
-            - type: input
-              add: true
-              id: matter-new-title
-              label: t:common.add
-              placeholder: t:hub.create.placeholder
-              go: matterSource
-              goLabel: t:common.add
-              when: "!$.detail"
-        - type: box
-          load:
-            of: $.error.length
-            gte: 1
-            map:
-              "true": error
-              _: ""
-          error:
-            of: $.error
-            map:
-              stale_revision: t:memoryOwners.matter.stale
-              not_available: t:memoryOwners.matter.unavailable
-              _: $.error
-          retry:
-            act:
-              of: $.retryable
-              map:
-                "true": matterRetry
-                _: matterRead
-          blocks: []
-        - type: list
-          id: memory-matters
-          when: "!$.detail"
-          from: $.items
-          row: memory.item
-          item:
-            key: "@matterId"
-            title: "@title"
-            sub: "@description"
-            act: matterOpen
-            args:
-              id: "@matterId"
-            state: "@status"
-          empty: t:memoryOwners.matter.empty
-          next:
-            key: memory-matters
-            act: matterRead
-            args:
-              more: true
-            when: $.cursor
-            busy: $.loadingMore
-        - type: head
-          variant: detail
-          title: $.matter.title
-          when: $.matter
-          label:
-            text:
-              of: $.matter.updatedAt
-              fmt: at
-          actions:
-            - type: button
-              label: t:memoryOwners.matter.edit
-              act: matterEdit
-            - type: button
-              label: t:memoryOwners.matter.addSource
-              act: matterSource
-        - type: notice
-          text: t:memoryOwners.matter.sourcesChanged
-          tone: warn
-          when:
-            of: $.summaryStatus
-            map:
-              sources_changed: true
-              _: false
-        - type: text
-          text: $.matter.description
-          when: $.matter.description
-        - type: list
-          id: matter-entries
-          when: $.matter
-          from: $.entries
-          row: matter.entry
-          next:
-            key: matter-entries
-            act: matterRead
-            args:
-              more: true
-            when: $.cursor
-            busy: $.loadingMore
-        - type: toolbar
-          items:
-            - type: button
-              label: t:memoryOwners.matter.retire
-              act: matterChange
-              args:
-                operation: retire
-              when:
-                of: $.matter.status
-                map:
-                  active: true
-                  _: false
-            - type: button
-              label: t:memoryOwners.matter.forget
-              act: matterChange
-              args:
-                operation: forget
-              when: $.matter
-    dlg.matterEdit:
-      title: t:memoryOwners.matter.edit
-      ok: t:common.save
-      fields:
-        - id: matter-title
-          label: t:hub.create.placeholder
-          value: $.title
-          req: true
-          max: 160
-        - id: matter-description
-          label: t:memoryOwners.matter.description
-          value: $.description
-          area: true
-          max: 4000
-    dlg.matterSource:
-      title: t:memoryOwners.matter.addSource
-      ok: t:common.save
-      fields:
-        - id: matter-title
-          label: t:hub.create.placeholder
-          value: $.title
-          req: true
-          max: 160
-          when: $.create
-        - id: matter-description
-          label: t:memoryOwners.matter.description
-          area: true
-          max: 4000
-          when: $.create
-        - id: matter-link
-          label: t:memoryOwners.matter.messageLink
-          value: $.link
-          req: true
-          help: t:memoryOwners.matter.linkTip
-        - id: matter-summary
-          label: t:memoryOwners.matter.summary
-          value: $.summary
-          area: true
-          max: 4000
-          help: t:memoryOwners.matter.summaryTip
-        - id: matter-quote
-          label: t:memoryOwners.matter.quote
-          value: $.quote
-          area: true
-          max: 8000
-    dlg.matterConfirm:
-      title:
-        t: memoryOwners.matter.confirmTitle
-        args:
-          - $.operation
-          - $.title
-      text:
-        t: memoryOwners.matter.confirmText
-        args:
-          - $.operation
-      ok: t:common.confirm
-      danger:
-        of: $.operation
-        map:
-          forget: true
-          _: false
-    dlg.personMaintenance:
-      title: t:memoryOwners.personMaintenance.confirmTitle
-      text:
-        of: $.action
-        map:
-          withdraw: t:memoryOwners.personMaintenance.withdrawConfirm
-          _: t:memoryOwners.personMaintenance.forgetConfirm
-      ok: t:common.confirm
     chat.stream:
       vm: ynChatStream
       blocks:
@@ -15413,7 +12698,7 @@ pdl:
                       t: composerPop.mention.key
                       args:
                         - ""
-                    emptyMemory: t:chat.commands.emptyMemory.
+
                   on:
                     of: $.input.home
                     map:
@@ -15575,7 +12860,7 @@ pdl:
                       _: $.send.reason
                   args:
                     home: $.send.home
-                    emptyMemory: t:chat.commands.emptyMemory.
+
         - type: box
           variant: composer
           key: multi
@@ -15923,9 +13208,9 @@ pdl:
                               pending: t:chat.deliveryState.pending
                               delivered: t:delivery.delivered
                               read: t:delivery.read
-                              busy: t:memoryOwners.stateNote.approving
+                              busy: t:reviewState.note.approving
                               succeeded: t:common.status.completed
-                              running: t:memoryOwners.stateNote.approving
+                              running: t:reviewState.note.approving
                               failed: t:chat.deliveryState.failed
                               unavailable: t:delivery.recovery.unavailable
                               unknown: t:wsTrace.event.result.
@@ -16165,18 +13450,6 @@ pdl:
                         all: global
                         _: thread
                     path: s.wkQ
-                    v: $.find.q
-                  when: $.find.q
-                - type: button
-                  label: t:chat.find.memory
-                  tip:
-                    t: chat.find.memoryTip
-                    args:
-                      - $.find.q
-                  act: open
-                  args:
-                    page: memory
-                    path: cs.m.searched
                     v: $.find.q
                   when: $.find.q
             - type: toolbar
@@ -17080,7 +14353,7 @@ pdl:
                                     _: "@section"
                                 map:
                                   general: t:system.general
-                                  memory: t:common.memory
+
                                   knowledge: t:workbench.commands.knowledgeLibrary
                                   signals: t:chat.commands.group.signals
                                   tasks: t:system.tasks
@@ -17116,12 +14389,12 @@ pdl:
                                   /help: t:chat.commands.description./help
                                   /config: t:chat.commands.description./config
                                   /config set: t:chat.commands.description./config set
-                                  /remember: t:chat.commands.description./remember
-                                  /recall: t:chat.commands.description./recall
-                                  /approve: t:chat.commands.description./approve
-                                  /archive: t:chat.commands.description./archive
-                                  /evidence: t:chat.commands.description./evidence
-                                  /reflect: t:chat.commands.description./reflect
+
+
+
+
+
+
                                   /tasks extract: t:chat.commands.description./tasks extract
                                   /vote: t:chat.commands.description./vote
                                   /game werewolf: t:workbench.commands.startWerewolf
@@ -18415,123 +15688,6 @@ pdl:
                       _: true
                   cast: bool
                 label: t:gameLobby.voiceMode
-    modal.lib:
-      title: t:memory.newLibrary
-      wide: true
-      submitLabel: t:common.create
-      scanLabel:
-        of: $.created
-        map:
-          "true": ""
-          "false": t:chat.scanLabel.false
-          _: $.created
-      blocks:
-        - type: settings
-          rows:
-            - kind: field
-              label: t:common.type
-              id: lib-type
-              control:
-                type: select
-                change: cafeSel
-                id: lib-type
-                options:
-                  - v: project
-                    label: t:threadSettings.project
-                  - v: world
-                    label: t:workspaceOwners.world
-                  - v: domain
-                    label: t:workspaceOwners.domain
-                  - v: research
-                    label: t:workspaceOwners.research
-                  - v: global
-                    label: t:frame.rail
-                value: $.type
-            - kind: field
-              label: t:common.name
-              id: lib-name
-              control:
-                type: input
-                id: lib-name
-                placeholder: t:common.identifier
-                mono: true
-            - kind: field
-              label: t:newLibrary.displayName
-              id: lib-disp
-              control:
-                type: input
-                id: lib-disp
-                placeholder: t:common.name
-            - kind: field
-              label: t:newLibrary.rootPath
-              id: lib-root
-              control:
-                type: input
-                id: lib-root
-                placeholder: ~/workspace/…
-                mono: true
-            - kind: field
-              label: t:newLibrary.visibility
-              id: lib-vis
-              control:
-                type: select
-                change: cafeSel
-                id: lib-vis
-                options:
-                  - v: private
-                    label: t:newLibrary.private
-                  - v: internal
-                    label: t:newLibrary.internal
-                  - v: public
-                    label: t:newLibrary.public
-                value: $.vis
-        - type: stats
-          from:
-            - v: $.scan.totalFiles
-              l: t:workspaceOwners.totalFiles
-            - v: $.scan.markdownFiles
-              l: t:workspaceOwners.markdownFiles
-            - v: $.scan.secretFindings
-              l: t:workspaceOwners.secretFindings
-          when: $.scan
-        - type: notice
-          tone: warn
-          text: $.scan.secretFindings
-          strong: t:workspaceOwners.secretFindings
-          when:
-            of: $.scan.secretFindings
-            gte: 1
-        - type: status
-          tone:
-            of:
-              of: $.scan.safe
-              map:
-                "true": safe
-                _: unsafe
-            map:
-              safe: ok
-              _: warn
-          text:
-            of:
-              of: $.scan.safe
-              map:
-                "true": safe
-                _: unsafe
-            map:
-              safe: t:workspaceOwners.safe
-              unsafe: t:workspaceOwners.unsafe
-              _:
-                of: $.scan.safe
-                map:
-                  "true": safe
-                  _: unsafe
-          when: $.scan
-        - type: status
-          text:
-            t: chat.indexStatus
-            args:
-              - $.indexStatus
-          when: $.indexStatus
     replay.body:
       vm: theater
       readonly: true
@@ -20761,7 +17917,7 @@ pdl:
                         applied: t:workbench.pageActionResult.applied
                         restored: t:chat.threadNote.true
                         no_effect: t:workbench.pageActionResult.no_effect
-                        cancelled: t:memoryOwners.stateNote.withdrawn
+                        cancelled: t:reviewState.note.withdrawn
                         denied: t:workbench.pageActionResult.denied
                         unknown: t:wsTrace.event.result.
                         _: "@value"
@@ -20870,29 +18026,6 @@ pdl:
           - $.name
       text: t:tagManager.delete.text
       ok: t:classify.deleteTag
-    dlg.memoryWiden:
-      title: t:memoryOwners.candidate.title
-      text:
-        t: memoryOwners.widen
-        args:
-          - $.source
-          - $.target
-      ok: t:memoryOwners.candidate.ok
-      danger: false
-    dlg.memoryRebuild:
-      title:
-        t: memoryOwners.rebuild.title
-        args:
-          - t: chat.rebuildTarget
-            args:
-              - $.all
-              - $.name
-      text:
-        t: memoryOwners.rebuild.text
-        args:
-          - $.minutes
-      ok: t:memoryOwners.rebuild.ok
-      danger: true
     dlg.queueSend:
       title: t:queue.send.title
       text:
@@ -20918,24 +18051,6 @@ pdl:
               title: t:queue.send.interruptAndSend
               sub: t:queue.send.interruptHelp
       ok: t:queue.send.ok
-    dlg.memoryForget:
-      title:
-        of: $.person
-        map:
-          "true": t:memoryOwners.forget
-          "false": t:chat.forgetTitle.false
-          _: $.person
-      text: t:memoryOwners.forgetDialog.consequences
-      fields:
-        - id: dlg-ck
-          check: t:memoryOwners.forgetDialog.check
-      ok:
-        of: $.person
-        map:
-          "true": t:memoryOwners.forget
-          "false": t:chat.forgetTitle.false
-          _: $.person
-      danger: true
     dlg.projectClone:
       title: t:workspaceOwners.projectSetup.clone
       fields:
@@ -21017,244 +18132,6 @@ pdl:
       blocks:
         - type: view
           id: accounts.switch
-    dlg.memoryEdit:
-      title:
-        of:
-          of: $.recordKind
-          map:
-            opening: true
-            _: false
-        map:
-          "true": t:memoryOwners.openingMode
-          "false": t:common.edit
-          _:
-            of: $.recordKind
-            map:
-              opening: true
-              _: false
-      ok: t:common.save
-      fields:
-        - id: mem-edit-predicate
-          label: t:memoryOwners.predicate
-          value: $.values.predicate
-          area: true
-          max: 160
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              fact: true
-              _: false
-        - id: mem-edit-value
-          label: t:memoryOwners.value
-          value: $.values.value
-          area: true
-          max: 4000
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              fact: true
-              _: false
-        - id: mem-edit-value
-          label: t:memoryOwners.statement
-          value: $.values.value
-          area: true
-          max: 800
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              assessment: true
-              _: false
-        - id: mem-edit-stance
-          label: t:memoryOwners.stance
-          value: $.values.stance
-          options:
-            - v: endorsed
-              label: t:memoryOwners.endorsed
-            - v: rejected
-              label: t:memoryOwners.rejected
-            - v: uncertain
-              label: t:memoryOwners.uncertain
-          when:
-            of: $.recordKind
-            map:
-              assessment: true
-              _: false
-        - id: mem-edit-headline
-          label: t:memoryOwners.headline
-          value: $.values.headline
-          area: true
-          max: 240
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              person: true
-              _: false
-        - id: mem-edit-topic
-          label: t:memoryOwners.topic
-          value: $.values.topic
-          area: true
-          max: 400
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              person: true
-              _: false
-        - id: mem-edit-notes
-          label: t:memoryOwners.uncertain
-          value:
-            of: $.values.notes
-            sep: |+
-              
-          area: true
-          max: 964
-          when:
-            of: $.recordKind
-            map:
-              person: true
-              _: false
-        - id: mem-edit-asOf
-          label: t:memoryOwners.field.asOf
-          type: date
-          value: $.values.asOf
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              opening: true
-              _: false
-        - from: $.excerpts
-          item:
-            id: "@id"
-            label:
-              of:
-                of: "@kind"
-                map:
-                  relationship: true
-                  _:
-                    of: "@model.length"
-                    gte: 1
-                    map:
-                      "true": false
-                      _: true
-              map:
-                "true":
-                  t: chat.openingLabel.true
-                  args:
-                    - "@model"
-                "false":
-                  t: chat.openingLabel.false
-                  args:
-                    - "@model"
-                _:
-                  of: "@kind"
-                  map:
-                    relationship: true
-                    _:
-                      of: "@model.length"
-                      gte: 1
-                      map:
-                        "true": false
-                        _: true
-            value: "@value"
-            area: true
-            max: 600
-            req: true
-        - id: mem-edit-content
-          label: t:wsSignals.body
-          value: $.values.content
-          area: true
-          max: 20000
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              profile: true
-              _: false
-        - id: mem-edit-summary
-          label: t:wsSignals.body
-          value: $.values.summary
-          area: true
-          max: 1000000
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              event: true
-              _: false
-        - id: mem-edit-name
-          label: t:common.name
-          value: $.values.name
-          area: true
-          max: 200
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              entity: true
-              _: false
-        - id: mem-edit-aliases
-          label: t:memoryOwners.aliases
-          value:
-            of: $.values.aliases
-            sep: |+
-              
-          area: true
-          max: 4020
-          req: false
-          when:
-            of: $.recordKind
-            map:
-              entity: true
-              _: false
-        - id: mem-edit-stance
-          label: t:memoryOwners.stance
-          value: $.values.stance
-          options:
-            - endorsed
-            - rejected
-            - critique_target
-            - deliverable_only
-            - unknown
-          when:
-            of: $.recordKind
-            map:
-              entity: true
-              _: false
-        - id: mem-edit-takeaway
-          label: t:memoryOwners.takeaway
-          value: $.values.takeaway
-          area: true
-          max: 500
-          req: false
-          when:
-            of: $.recordKind
-            map:
-              taste: true
-              _: false
-        - id: mem-edit-scene
-          label: t:memoryOwners.scene
-          value: $.values.scene
-          area: true
-          max: 8000
-          req: true
-          when:
-            of: $.recordKind
-            map:
-              taste: true
-              _: false
-        - from: $.quotes
-          item:
-            id: "@id"
-            label: t:memoryOwners.quotes
-            value: "@value"
-            area: true
-            max: 2000
-            req: true
     dlg.trashPurge:
       title:
         t: app.purge.title
@@ -21543,15 +18420,6 @@ pdl:
       title: t:chat.project.rename.title
     dlg.cafeGroupRename:
       title: t:chat.group.rename.title
-    menu.recallSources:
-      items:
-        - from: "@sources"
-          item:
-            label: "@name"
-            act: recallSource
-            args:
-              anchor: $.anchor
-              collection: "@collection"
     chat.rich.cards:
       bare: true
       blocks:
@@ -23086,7 +19954,7 @@ pdl:
                           running: t:common.status.running
                           error: t:voice.options.tip
                           not_configured: t:common.status.notConfigured
-                          starting: t:memoryOwners.service.state.starting
+                          starting: t:sharedLabels.misc.service.state.starting
                           stopping: t:serviceState.stopping
                           uninstalling: t:serviceState.uninstalling
                           _: "@state"
@@ -23221,7 +20089,7 @@ pdl:
                           sep: ""
                       - type: disclosure
                         key: "@detailKey"
-                        title: t:memory.runLog
+                        title: t:sharedLabels.runLog
                         when: "@installed"
                         blocks:
                           - type: pre
@@ -23229,7 +20097,7 @@ pdl:
                             text: "@logs"
                             when: "@logs"
                           - type: empty
-                            text: t:memory.noLogs
+                            text: t:sharedLabels.noLogs
                             when: "!@logs"
         - type: section
           title: t:voice.glossary
@@ -24947,11 +21815,11 @@ pdl:
           id: c1
           color:
             value: $.lead
-        - label: t:memoryOwners.aliases
+        - label: t:sharedLabels.misc.aliases
           id: ow-alias
           chips:
             vals: $.aliases
-            ph: t:memoryOwners.aliases
+            ph: t:sharedLabels.misc.aliases
             label: t:members.ownerForm.addAlias
         - label:
             lit: t:memberForm.handle
@@ -26229,7 +23097,7 @@ pdl:
               when: $.edit.conflict
               action:
                 - type: button
-                  label: t:memory.reread
+                  label: t:sharedLabels.reread
                   act: fileConflict
                   args:
                     id: $.path
@@ -26865,7 +23733,7 @@ pdl:
           when: $.stale
           action:
             type: button
-            label: t:memory.reread
+            label: t:sharedLabels.reread
             act: worksRestart
         - type: notice
           tone: danger
@@ -27175,7 +24043,7 @@ pdl:
           when: $.stale
           action:
             type: button
-            label: t:memory.reread
+            label: t:sharedLabels.reread
             act: worksRestart
         - type: notice
           tone: danger
@@ -28231,7 +25099,7 @@ pdl:
           req: true
         - id: dlg-why
           value: $.values.why
-          label: t:memoryOwners.field.why
+          label: t:sharedLabels.misc.field.why
           placeholder: t:hub.detail.reason
         - id: dlg-who
           label: t:wsTasks.create.assignee
@@ -29074,7 +25942,7 @@ pdl:
 
           when: $.externalDetail
         - type: button
-          label: t:memory.loadMore
+          label: t:sharedLabels.loadMore
           act: runtimeExternalMore
           args:
             sessionId: $.externalDetail.sessionId
@@ -31149,312 +28017,6 @@ pdl:
               args:
                 path: s.ynLedgerP
                 v: $.nextPage
-    ynRecall:
-      vm: ynRecall
-      blocks:
-        - type: toolbar
-          when: $.filtered
-          items:
-            - type: text
-              text: $.filterBannerText
-            - type: button
-              link: true
-              label: 查看全部召回
-              act: set
-              args:
-                path: ws.recallFor
-                v: ""
-        - type: toolbar
-          when: $.partial
-          items:
-            - type: text
-              text: 部分历史召回或回答关联暂未完整读到。
-            - &a7
-              type: button
-              link: true
-              label: 重新读取
-              act: refresh
-              args:
-                k: recall
-        - type: toolbar
-          when: $.showReadError
-          items:
-            - type: text
-              text: 本次刷新失败，暂时显示上次已加载的记录。
-            - *a7
-        - type: text
-          variant: meta
-          text: 正在更新召回记录…
-          when: $.showRefreshing
-        - type: stats
-          from: $.stats
-          when: $.showStats
-        - type: toolbar
-          when: $.showTabs
-          items:
-            - type: seg
-              value: $.activeTab
-              options: $.tabOpts
-              act: set
-              args:
-                path: s.ynRecallTab
-        - type: empty
-          when: $.isLoading
-          icon: history
-          text: 正在读取本对话的召回记录…
-        - type: empty
-          when: $.isError
-          icon: alert
-          text: 暂时无法读取本对话的召回记录
-          help: 请稍后重试，或切换对话后重新打开。
-          action: *a7
-        - type: empty
-          when: $.isEmpty
-          icon: bookmark
-          text: 这条对话还没有记忆召回记录
-          help: 猫猫查阅记忆后，可在这里查看查询、资料摘要与来源，并定位对应回答。
-        - type: empty
-          when: $.isFilterEmpty
-          text: 这条回答暂未关联到召回详情
-          action:
-            type: button
-            link: true
-            label: 查看全部召回
-            act: set
-            args:
-              path: ws.recallFor
-              v: ""
-        - type: empty
-          when: $.isTabEmpty
-          text: $.tabEmptyText
-          action:
-            type: button
-            link: true
-            label: 切回全部
-            act: set
-            args:
-              path: s.ynRecallTab
-              v: all
-        - type: each
-          from: $.replyGroups
-          blocks:
-            - type: section
-              title: "@title"
-              label:
-                text: "@sub"
-                pos: below
-              actions:
-                - type: button
-                  link: true
-                  label: 定位回答
-                  act: msgJump
-                  args:
-                    mid: "@mid"
-                    t: "@thread"
-                  when: "@canLocate"
-              blocks:
-                - type: box
-                  variant: group
-                  blocks:
-                    - type: each
-                      from: "@items"
-                      blocks:
-                        - type: box
-                          variant: expand
-                          faint: "@muted"
-                          blocks:
-                            - type: text
-                              variant: title
-                              text: "@headline"
-                            - type: text
-                              variant: meta
-                              text: "@statusText"
-                              tone: "@statusTone"
-                            - type: text
-                              variant: meta
-                              text: "@metaLine"
-                            - type: text
-                              variant: para
-                              text: "@reasonText"
-                              when: "@reasonText"
-                            - type: each
-                              from: "@visibleResults"
-                              blocks:
-                                - type: box
-                                  variant: expand
-                                  blocks:
-                                    - type: text
-                                      text: "@title"
-                                      variant: title
-                                      when: "!@canOpen"
-                                    - type: button
-                                      link: true
-                                      label: "@title"
-                                      act: "@act"
-                                      args: "@args"
-                                      when: "@canOpen"
-                                    - type: text
-                                      variant: meta
-                                      text: "@sourceMeta"
-                                    - type: text
-                                      variant: para
-                                      text: "@snippet"
-                                      when: "@snippet"
-                                    - type: text
-                                      variant: meta
-                                      text: "@unavailableReason"
-                                      when: "@unavailableReason"
-                            - type: disclosure
-                              key: "@extraKey"
-                              title: "@extraTitle"
-                              when: "@hasExtraResults"
-                              blocks:
-                                - type: each
-                                  from: "@extraResults"
-                                  blocks:
-                                    - type: box
-                                      variant: expand
-                                      blocks:
-                                        - type: text
-                                          text: "@title"
-                                          variant: title
-                                          when: "!@canOpen"
-                                        - type: button
-                                          link: true
-                                          label: "@title"
-                                          act: "@act"
-                                          args: "@args"
-                                          when: "@canOpen"
-                                        - type: text
-                                          variant: meta
-                                          text: "@sourceMeta"
-                                        - type: text
-                                          variant: para
-                                          text: "@snippet"
-                                          when: "@snippet"
-                                        - type: text
-                                          variant: meta
-                                          text: "@unavailableReason"
-                                          when: "@unavailableReason"
-                            - type: toolbar
-                              when: "@canOpenMatter"
-                              items:
-                                - type: button
-                                  link: true
-                                  label: "@matterBtnLabel"
-                                  act: memoryGroupOpen
-                                  args:
-                                    target: matter
-                                    id: "@matterId"
-        - type: disclosure
-          key: $.unlocatedKey
-          title: $.unlocatedTitle
-          sub: $.unlocatedSub
-          open: $.unlocatedOpen
-          when: $.hasUnlocated
-          blocks:
-            - type: box
-              variant: group
-              blocks:
-                - type: each
-                  from: $.unlocatedItems
-                  blocks:
-                    - type: box
-                      variant: expand
-                      faint: "@muted"
-                      blocks:
-                        - type: text
-                          variant: title
-                          text: "@headline"
-                        - type: text
-                          variant: meta
-                          text: "@statusText"
-                          tone: "@statusTone"
-                        - type: text
-                          variant: meta
-                          text: "@metaLine"
-                        - type: text
-                          variant: para
-                          text: "@reasonText"
-                          when: "@reasonText"
-                        - type: each
-                          from: "@visibleResults"
-                          blocks:
-                            - type: box
-                              variant: expand
-                              blocks:
-                                - type: text
-                                  text: "@title"
-                                  variant: title
-                                  when: "!@canOpen"
-                                - type: button
-                                  link: true
-                                  label: "@title"
-                                  act: "@act"
-                                  args: "@args"
-                                  when: "@canOpen"
-                                - type: text
-                                  variant: meta
-                                  text: "@sourceMeta"
-                                - type: text
-                                  variant: para
-                                  text: "@snippet"
-                                  when: "@snippet"
-                                - type: text
-                                  variant: meta
-                                  text: "@unavailableReason"
-                                  when: "@unavailableReason"
-                        - type: disclosure
-                          key: "@extraKey"
-                          title: "@extraTitle"
-                          when: "@hasExtraResults"
-                          blocks:
-                            - type: each
-                              from: "@extraResults"
-                              blocks:
-                                - type: box
-                                  variant: expand
-                                  blocks:
-                                    - type: text
-                                      text: "@title"
-                                      variant: title
-                                      when: "!@canOpen"
-                                    - type: button
-                                      link: true
-                                      label: "@title"
-                                      act: "@act"
-                                      args: "@args"
-                                      when: "@canOpen"
-                                    - type: text
-                                      variant: meta
-                                      text: "@sourceMeta"
-                                    - type: text
-                                      variant: para
-                                      text: "@snippet"
-                                      when: "@snippet"
-                                    - type: text
-                                      variant: meta
-                                      text: "@unavailableReason"
-                                      when: "@unavailableReason"
-                        - type: toolbar
-                          when: "@canOpenMatter"
-                          items:
-                            - type: button
-                              link: true
-                              label: "@matterBtnLabel"
-                              act: memoryGroupOpen
-                              args:
-                                target: matter
-                                id: "@matterId"
-        - type: toolbar
-          when: $.hasMore
-          items:
-            - type: button
-              link: true
-              label: 加载更早的召回记录
-              act: recallEventsMore
-              args:
-                cursor: $.nextCursor
     ynOpsQuota:
       vm: ynOpsQuota
       blocks:
@@ -31613,7 +28175,7 @@ pdl:
               id: ws-tool-cat
               options:
                 - v: ""
-                  label: t:memory.allCats
+                  label: t:sharedLabels.allCats
                 - from: $.cats
                   item:
                     v: "@id"
@@ -31746,201 +28308,6 @@ pdl:
             - type: text
               variant: meta
               text: $.ruleStatusText
-    ynMaterials:
-      vm: ynMaterials
-      panel:
-        - 项目资料
-        - memory
-        - ""
-        - yn-project
-        - 查看记忆中的项目资料收录状态并试搜
-      blocks:
-        - type: box
-          key: yn-materials
-          when: "!$.sourceOpen"
-          blocks:
-            - type: text
-              variant: para
-              text: 先选择一个项目，再查看项目资料。
-              when: $.noProject
-            - type: head
-              variant: detail
-              title: $.name
-              when: "!$.noProject"
-            - type: status
-              tone: $.tone
-              text: $.statusText
-              when:
-                - "!$.load"
-                - "!$.noProject"
-            - type: text
-              variant: para
-              text: $.description
-              when: $.description
-            - type: text
-              variant: para
-              text:
-                of: $.load
-                map:
-                  loading: 正在读取项目资料状态…
-                  error: 暂时读不到项目资料状态，请重新读取。
-              when: $.load
-            - type: text
-              variant: para
-              text: 正在收进「记忆」的资料库，可以继续聊天。
-              when: $.busy
-            - type: text
-              variant: para
-              text: $.errorText
-              when: $.error
-            - type: disclosure
-              id: yn-materials-error
-              title: 原始错误
-              when: $.error
-              blocks:
-                - type: text
-                  variant: meta
-                  text: $.error
-            - type: text
-              variant: meta
-              text: $.snoozeNotice
-              when: $.snoozeNotice
-            - type: toolbar
-              items:
-                - type: button
-                  primary: true
-                  label: $.updateLabel
-                  act: ynProjectIndex
-                  disabled:
-                    of: $.canUpdate
-                    map:
-                      "true": false
-                      _: true
-                  when:
-                    - "!$.noProject"
-                    - "!$.load"
-                - type: button
-                  label: 重新读取
-                  icon: refresh
-                  act: cafeProjectPrepare
-                  args:
-                    path: $.path
-                    op: refresh
-                  when: $.canRefresh
-                - type: grow
-                - type: button
-                  label: 在记忆中浏览资料库 ›
-                  link: true
-                  act: wsTool
-                  args:
-                    k: mem
-                    path: cs.m.view
-                    v: library
-                  when: $.canBrowse
-            - type: text
-              variant: meta
-              text: $.updateNotice
-              when: $.updateNotice
-            - type: text
-              variant: meta
-              text: $.updateDisabledReason
-              when: $.updateDisabledReason
-            - type: status
-              tone: danger
-              text: $.updateError
-              when: $.updateError
-            - type: section
-              title: 搜索全部资料库
-              when: $.canSearch
-              blocks:
-                - type: toolbar
-                  items:
-                    - type: input
-                      id: yn-materials-q
-                      label: 搜索资料
-                      input: cafeMemQ
-                      value: $.query
-                      placeholder: 输入文档中的词，验证能否搜到
-                      go: ynMaterialsSearch
-                      goLabel: 搜索
-                      icon: search
-                - type: text
-                  variant: meta
-                  text: $.search.summary
-                  when: $.search.summary
-                - type: text
-                  variant: meta
-                  text: 正在检索资料…
-                  when:
-                    - $.search.queried
-                    - of: $.search.load
-                      map:
-                        loading: true
-                        _: false
-                - type: text
-                  variant: para
-                  text: 这次检索没有成功。请重新提交查询。
-                  when:
-                    of: $.search.load
-                    map:
-                      error: true
-                      _: false
-                - type: text
-                  variant: meta
-                  text: 部分资料库暂时未读到，结果可能不全。可重新搜索。
-                  when: $.search.partial
-                - type: text
-                  variant: para
-                  text: 本次返回的结果没有匹配项。可换一个词再试。
-                  when: $.search.empty
-                - type: each
-                  from: $.search.items
-                  blocks:
-                    - type: box
-                      key: yn-materials-hit
-                      blocks:
-                        - type: toolbar
-                          items:
-                            - type: button
-                              link: true
-                              label: "@title"
-                              tip: "@title"
-                              act: "@act"
-                              args: "@args"
-                            - type: text
-                              variant: meta
-                              text: "@source"
-                        - type: text
-                          variant: para
-                          text: "@snippet"
-                          when: "@snippet"
-                - type: button
-                  link: true
-                  label: 在记忆中查看全部结果 ›
-                  act: wsTool
-                  args:
-                    k: mem
-                    path: cs.m.view
-                    v: search
-                  when: $.search.hasItems
-            - type: disclosure
-              id: yn-materials-scope
-              title: 查看收录范围
-              when: "!$.noProject"
-              blocks:
-                - type: text
-                  variant: meta
-                  text: $.path
-                - type: text
-                  variant: para
-                  text: 收录范围由当前项目的扫描规则决定。完整文档在「记忆」的资料库中浏览；资料可被检索，不代表每次回答都会使用。
-        - type: box
-          key: yn-materials-source
-          when: $.sourceOpen
-          blocks:
-            - type: view
-              id: cafe.memory
-              data: $.nativeMemory
   tokens:
     lengths:
       - --unit
@@ -32357,76 +28724,6 @@ pdl:
           --tint-5: "#3d3826"
           --tint-6: "#36332f"
   rows:
-    matter.entry:
-      layout: two
-      key: "@entryId"
-      title:
-        - text: "@summary"
-          when: "@summary"
-        - text: "@quote"
-          when:
-            - "!@summary"
-            - "@quote"
-        - text: t:memoryOwners.matter.sourceChanged
-          when: "@changed"
-      sub:
-        - who: "@speaker"
-          form: name
-          when: "@speaker"
-        - text: t:memoryOwners.matter.threadSource
-          when: "!@speaker"
-        - text:
-            of: "@time"
-            fmt: stamp
-          when: "@time"
-        - text:
-            t: memoryOwners.matter.summaryBy
-            args:
-              - "@summaryBy"
-          when: "@summaryBy"
-        - text: t:memoryOwners.matter.summaryUnknown
-          when:
-            - "@summary"
-            - "!@summaryBy"
-        - text:
-            of: "@pointer"
-            map:
-              explicit: t:memoryOwners.matter.pointer
-              invocation: t:memoryOwners.matter.invocation
-              _: ""
-        - text:
-            of: "@attribution"
-            map:
-              quoted_in_message: t:memoryOwners.matter.quoted
-              _: ""
-        - text:
-            of: "@status"
-            map:
-              superseded: t:memoryOwners.matter.superseded
-              retired: t:memoryOwners.matter.retiredEntry
-              _: ""
-      act: msgJump
-      args: "@jump"
-      acts:
-        - label: t:memoryOwners.matter.replace
-          icon: edit
-          act: matterSource
-          args:
-            entryId: "@entryId"
-          when: "@editable"
-        - label: t:memoryOwners.matter.retireEntry
-          icon: archive
-          act: matterChange
-          args:
-            operation: retire_entry
-            entryId: "@entryId"
-          when: "@editable"
-      expand:
-        - type: text
-          text: "@quote"
-          when:
-            - "@summary"
-            - "@quote"
     thread.row:
       layout: two
       key: "@id"
@@ -32499,75 +28796,6 @@ pdl:
           when: "@time"
       act: "@act"
       args: "@args"
-    memory.item:
-      layout: two
-      key: "@key"
-      lead:
-        text: "@kind"
-        variant: meta
-        when: "@kind"
-      title: "@title"
-      inline:
-        - text:
-            t: memoryOwners.search.rank
-            args:
-              - "@rank"
-          when: "@rank"
-        - text:
-            t: memoryOwners.search.relevance
-            args:
-              - "@relevance.state"
-          when: "@relevance"
-      sub:
-        - parts: "@sub"
-          when: "!@owner"
-        - text:
-            of: "@aliases"
-            sep: " · "
-          when: "@owner"
-        - lit: " · "
-          when:
-            - "@owner"
-            - "@aliases"
-            - of: "@state"
-              map:
-                active: false
-                current: false
-                _: true
-        - text:
-            t: memoryOwners.stateNote
-            args:
-              - "@state"
-          when: "@owner"
-        - lit: " · "
-          when:
-            - "@owner"
-            - "@layer"
-        - text:
-            t: memoryOwners.layer
-            args:
-              - "@layer"
-          when:
-            - "@owner"
-            - "@layer"
-      cols:
-        - v: "@hits"
-          w: num
-          tip: t:memory.recallCount
-          when: "@hits"
-        - v: "@conf"
-          w: num
-          tip: t:memory.confidence
-          when: "@conf"
-        - control: "@ctl"
-          w: icon
-          when: "@ctl"
-      acts:
-        slot: "@slot"
-        ctx: "@ctx"
-      act: "@act"
-      args: "@args"
-      tone: "@tone"
     inbox.item:
       layout: two
       key: "@id"
@@ -32642,8 +28870,8 @@ pdl:
         - text:
             of: "@result"
             map:
-              reject: t:memoryOwners.stateNote.rejected
-              accept: t:memoryOwners.stateNote.materialized
+              reject: t:reviewState.note.rejected
+              accept: t:reviewState.note.materialized
               _: "@result"
           tone: "@resultTone"
           when: "@history"
@@ -32773,23 +29001,23 @@ pdl:
               of: "@field"
               map:
                 type: t:common.type
-                occurredAt: t:memoryOwners.field.occurredAt
-                duration: t:memoryOwners.field.duration
-                topic: t:memoryOwners.topic
-                uncertainty: t:memoryOwners.uncertain
-                aliases: t:memoryOwners.aliases
-                asOf: t:memoryOwners.field.asOf
-                openingMode: t:memoryOwners.openingMode
-                stance: t:memoryOwners.stance
-                takeaway: t:memoryOwners.takeaway
-                quotes: t:memoryOwners.quotes
-                brakeQuote: t:memoryOwners.quotes
-                brakeAction: t:memoryOwners.field.brakeAction
-                brakeRule: t:memoryOwners.field.brakeRule
-                why: t:memoryOwners.field.why
+                occurredAt: t:sharedLabels.misc.field.occurredAt
+                duration: t:sharedLabels.misc.field.duration
+                topic: t:sharedLabels.misc.topic
+                uncertainty: t:sharedLabels.misc.uncertain
+                aliases: t:sharedLabels.misc.aliases
+                asOf: t:sharedLabels.misc.field.asOf
+                openingMode: t:sharedLabels.misc.openingMode
+                stance: t:sharedLabels.misc.stance
+                takeaway: t:sharedLabels.misc.takeaway
+                quotes: t:sharedLabels.misc.quotes
+                brakeQuote: t:sharedLabels.misc.quotes
+                brakeAction: t:sharedLabels.misc.field.brakeAction
+                brakeRule: t:sharedLabels.misc.field.brakeRule
+                why: t:sharedLabels.misc.field.why
                 after: t:skill.content
-                advice: t:memoryOwners.field.advice
-                goal: t:memoryOwners.field.goal
+                advice: t:sharedLabels.misc.field.advice
+                goal: t:sharedLabels.misc.field.goal
                 _: "@field"
           when:
             - "@decide"
@@ -32804,23 +29032,23 @@ pdl:
               of: "@field"
               map:
                 type: t:common.type
-                occurredAt: t:memoryOwners.field.occurredAt
-                duration: t:memoryOwners.field.duration
-                topic: t:memoryOwners.topic
-                uncertainty: t:memoryOwners.uncertain
-                aliases: t:memoryOwners.aliases
-                asOf: t:memoryOwners.field.asOf
-                openingMode: t:memoryOwners.openingMode
-                stance: t:memoryOwners.stance
-                takeaway: t:memoryOwners.takeaway
-                quotes: t:memoryOwners.quotes
-                brakeQuote: t:memoryOwners.quotes
-                brakeAction: t:memoryOwners.field.brakeAction
-                brakeRule: t:memoryOwners.field.brakeRule
-                why: t:memoryOwners.field.why
+                occurredAt: t:sharedLabels.misc.field.occurredAt
+                duration: t:sharedLabels.misc.field.duration
+                topic: t:sharedLabels.misc.topic
+                uncertainty: t:sharedLabels.misc.uncertain
+                aliases: t:sharedLabels.misc.aliases
+                asOf: t:sharedLabels.misc.field.asOf
+                openingMode: t:sharedLabels.misc.openingMode
+                stance: t:sharedLabels.misc.stance
+                takeaway: t:sharedLabels.misc.takeaway
+                quotes: t:sharedLabels.misc.quotes
+                brakeQuote: t:sharedLabels.misc.quotes
+                brakeAction: t:sharedLabels.misc.field.brakeAction
+                brakeRule: t:sharedLabels.misc.field.brakeRule
+                why: t:sharedLabels.misc.field.why
                 after: t:skill.content
-                advice: t:memoryOwners.field.advice
-                goal: t:memoryOwners.field.goal
+                advice: t:sharedLabels.misc.field.advice
+                goal: t:sharedLabels.misc.field.goal
                 _: "@field"
           when: "@other"
         - type: toolbar
@@ -34008,7 +30236,7 @@ pdl:
                 available: t:member.availability.label.available
                 tight: t:members.routing.quotaTight
                 limited: t:member.availability.label.limited
-                unavailable: t:memoryOwners.stateNote.unavailable
+                unavailable: t:reviewState.note.unavailable
                 unknown: t:member.availability.label.unknown
                 _: "@availability"
           when:
@@ -35350,93 +31578,6 @@ pdl:
       tone: "@tone"
       more: "@after"
       moreWhen: "@after"
-    memory.source:
-      layout: two
-      key: "@id"
-      lead:
-        - parts: "@lead"
-          when: "@lead"
-      title:
-        - text:
-            of: "@title"
-            map:
-              "": t:memoryOwners.sourceMissing
-              _: "@title"
-      sub:
-        - text:
-            of: "@sub"
-            fmt: ago
-          when: "@sub"
-      meta:
-        - parts: "@meta"
-          when: "@meta"
-      cols:
-        - v:
-            - parts: "@trail"
-          w: auto
-          when: "@trail"
-        - control: "@controls"
-          when: "@controls"
-      act:
-        of: "@canOpen"
-        map:
-          "true": msgJump
-          _: ""
-      args:
-        t: "@threadId"
-        mid: "@messageId"
-      tone: "@tone"
-      more: "@after"
-      moreWhen: "@after"
-    memory.proposal:
-      layout: two
-      key: "@id"
-      title:
-        text:
-          of: "@title"
-          map:
-            "": t:memoryOwners.proposal
-            _: "@title"
-      sub:
-        text:
-          of: "@state"
-          map:
-            unavailable: t:memoryOwners.stateNote.unavailable
-            pending_approval: t:memoryOwners.stateNote.pending
-            not_now: t:memoryOwners.stateNote.not_now
-            partially_materialized: t:memoryOwners.stateNote.partially_materialized
-            materialized: t:memoryOwners.stateNote.materialized
-            withdrawn: t:memoryOwners.stateNote.withdrawn
-            active: t:memoryOwners.state.active
-            current: t:memoryOwners.state.current
-            retired: t:memoryOwners.stateNote.retired
-            pending: t:memoryOwners.stateNote.pending
-            approving: t:memoryOwners.stateNote.approving
-            approved: t:memoryOwners.stateNote.approved
-            rejected: t:memoryOwners.stateNote.rejected
-            applied: t:memoryOwners.stateNote.applied
-            replayed: t:memoryOwners.stateNote.replayed
-            _: "@state"
-      act:
-        of: "@correction"
-        map:
-          "true": ""
-          _:
-            of: "@canOpen"
-            map:
-              "true": msgJump
-              _: ""
-      args: "@args"
-      cols:
-        - control:
-            type: button
-            icon: jump
-            label: t:workspaceOwners.originalCard
-            act: msgJump
-            args: "@args"
-          when:
-            - "@correction"
-            - "@canOpen"
     cap.item:
       layout: item
       key: "@key"
@@ -36608,9 +32749,6 @@ pdl:
               - t: chat.commands.emptyQuery
                 args:
                   - "@query"
-              - t: chat.commands.emptyMemory
-                args:
-                  - "@query"
           - "@count"
           - "@title"
       time:
@@ -36853,10 +32991,10 @@ pdl:
                             _: closed
                         map:
                           expired: t:wsEval.ledger.verdict.true
-                          withdrawn: t:memoryOwners.stateNote.withdrawn
+                          withdrawn: t:reviewState.note.withdrawn
                           superseded: t:chatCards.ask.ended.superseded
                           defaulted: t:chatCards.ask.ended.defaulted
-                          user_rejected: t:memoryOwners.stateNote.rejected
+                          user_rejected: t:reviewState.note.rejected
                           user_cancelled: t:common.status.cancelled
                           confirmation_unavailable: t:chatCards.ask.ended.confirmation_unavailable
                           host_restarted: t:chatCards.ask.ended.host_restarted
@@ -36895,13 +33033,13 @@ pdl:
                           unknown: t:chat.resultState.unknown
                           resolved: t:wsCommunity.resolved
                           ok: t:chat.resultState.ok
-                          no: t:memoryOwners.stateNote.rejected
+                          no: t:reviewState.note.rejected
                           not_now: t:chat.resultState.not_now
                           partially_materialized: t:chat.resultState.partially_materialized
                           materialized: t:chat.resultState.materialized
-                          withdrawn: t:memoryOwners.stateNote.withdrawn
-                          approved: t:memoryOwners.stateNote.approved
-                          rejected: t:memoryOwners.stateNote.rejected
+                          withdrawn: t:reviewState.note.withdrawn
+                          approved: t:reviewState.note.approved
+                          rejected: t:reviewState.note.rejected
                           confirmed: t:chat.resultState.confirmed
                           skipped: t:chatCards.skip
                           false_positive: t:placement.falsePositive
@@ -37417,10 +33555,10 @@ pdl:
                             _: closed
                         map:
                           expired: t:wsEval.ledger.verdict.true
-                          withdrawn: t:memoryOwners.stateNote.withdrawn
+                          withdrawn: t:reviewState.note.withdrawn
                           superseded: t:chatCards.ask.ended.superseded
                           defaulted: t:chatCards.ask.ended.defaulted
-                          user_rejected: t:memoryOwners.stateNote.rejected
+                          user_rejected: t:reviewState.note.rejected
                           user_cancelled: t:common.status.cancelled
                           confirmation_unavailable: t:chatCards.ask.ended.confirmation_unavailable
                           host_restarted: t:chatCards.ask.ended.host_restarted
@@ -37459,13 +33597,13 @@ pdl:
                           unknown: t:chat.resultState.unknown
                           resolved: t:wsCommunity.resolved
                           ok: t:chat.resultState.ok
-                          no: t:memoryOwners.stateNote.rejected
+                          no: t:reviewState.note.rejected
                           not_now: t:chat.resultState.not_now
                           partially_materialized: t:chat.resultState.partially_materialized
                           materialized: t:chat.resultState.materialized
-                          withdrawn: t:memoryOwners.stateNote.withdrawn
-                          approved: t:memoryOwners.stateNote.approved
-                          rejected: t:memoryOwners.stateNote.rejected
+                          withdrawn: t:reviewState.note.withdrawn
+                          approved: t:reviewState.note.approved
+                          rejected: t:reviewState.note.rejected
                           confirmed: t:chat.resultState.confirmed
                           skipped: t:chatCards.skip
                           false_positive: t:placement.falsePositive
@@ -37774,10 +33912,10 @@ pdl:
                             _: closed
                         map:
                           expired: t:wsEval.ledger.verdict.true
-                          withdrawn: t:memoryOwners.stateNote.withdrawn
+                          withdrawn: t:reviewState.note.withdrawn
                           superseded: t:chatCards.ask.ended.superseded
                           defaulted: t:chatCards.ask.ended.defaulted
-                          user_rejected: t:memoryOwners.stateNote.rejected
+                          user_rejected: t:reviewState.note.rejected
                           user_cancelled: t:common.status.cancelled
                           confirmation_unavailable: t:chatCards.ask.ended.confirmation_unavailable
                           host_restarted: t:chatCards.ask.ended.host_restarted
@@ -37816,13 +33954,13 @@ pdl:
                           unknown: t:chat.resultState.unknown
                           resolved: t:wsCommunity.resolved
                           ok: t:chat.resultState.ok
-                          no: t:memoryOwners.stateNote.rejected
+                          no: t:reviewState.note.rejected
                           not_now: t:chat.resultState.not_now
                           partially_materialized: t:chat.resultState.partially_materialized
                           materialized: t:chat.resultState.materialized
-                          withdrawn: t:memoryOwners.stateNote.withdrawn
-                          approved: t:memoryOwners.stateNote.approved
-                          rejected: t:memoryOwners.stateNote.rejected
+                          withdrawn: t:reviewState.note.withdrawn
+                          approved: t:reviewState.note.approved
+                          rejected: t:reviewState.note.rejected
                           confirmed: t:chat.resultState.confirmed
                           skipped: t:chatCards.skip
                           false_positive: t:placement.falsePositive
@@ -38050,7 +34188,6 @@ pdl:
     chat.node/cbauth: *a1
     chat.node/ask: *a2
     chat.node/proposal: *a3
-    chat.node/memprop: *a3
     chat.node/brief: *a4
     chat.node/summary: *a5
     chat.node/evidence: *a4
@@ -38641,152 +34778,6 @@ pdl:
         $frag: CHAT_FOOTER
       acts:
         $frag: CHAT_ACTS
-    chat.rich/card.memory_group:
-      blocks:
-        - type: box
-          variant: card
-          blocks:
-            - type: text
-              text: "@title"
-            - type: box
-              when: "@group"
-              load: "@group.load"
-              error: t:memoryGroup.unreadable
-              retry:
-                act: memoryGroupRefresh
-                args:
-                  key: "@group.key"
-              blocks:
-                - type: list
-                  id: "@group.key"
-                  from: "@group.rows"
-                  row:
-                    layout: two
-                    key: "@key"
-                    title:
-                      - text: "@ynReceiptTitle"
-                        when: "@ynReceiptTitle"
-                      - text: "@title"
-                        when:
-                          - "!@ynReceiptTitle"
-                          - "@title"
-                      - text:
-                          of: "@target"
-                          map:
-                            matter: t:memoryGroup.matter
-                            person_revision: t:memoryGroup.person
-                            profile: t:memoryGroup.profile
-                            taste: t:memoryGroup.taste
-                            person: t:memoryGroup.person
-                            entity: t:memoryGroup.entity
-                            event_correction: t:memoryGroup.event
-                            _: "@target"
-                        when:
-                          - "!@ynReceiptTitle"
-                          - "!@title"
-                    sub:
-                      - text: "@ynReceiptSummary"
-                        when: "@ynReceiptTitle"
-                      - br: true
-                        when:
-                          - "@ynReceiptTitle"
-                          - "@ynReceiptSummary"
-                      - text: "@title"
-                        when: "@ynReceiptTitle"
-                        variant: meta
-                      - text:
-                          of: "@state"
-                          map:
-                            saved: t:memoryGroup.saved
-                            updated: t:memoryGroup.saved
-                            written: t:memoryGroup.saved
-                            applied: t:memoryGroup.saved
-                            deferred: t:memoryGroup.deferred
-                            joined: t:memoryGroup.joined
-                            deduped: t:memoryGroup.joined
-                            unavailable: t:memoryGroup.unavailable
-                            refused: t:memoryGroup.refused
-                            stale_ignored: t:memoryGroup.refused
-                            _: t:memoryGroup.completed
-                        when: "!@ynReceiptTitle"
-                      - text: "@error"
-                        when: "@error"
-                    acts:
-                      - label: t:common.open
-                        act: memoryGroupOpen
-                        args: "@open"
-                        when: "@canOpen"
-                      - label: t:memoryGroup.change
-                        act: memoryGroupChange
-                        args:
-                          key: "@groupKey"
-                          itemId: "@itemId"
-                          prompt: t:memoryGroup.changePrompt
-                          blocked: t:memoryGroup.changeBlocked
-                        when: "@canChange"
-                    expand:
-                      - type: notice
-                        tone: warn
-                        text: t:memoryGroup.unreadable
-                        when: "@unreadable"
-                      - type: text
-                        text: t:memoryGroup.forgotten
-                        when: "@redacted"
-                      - type: text
-                        text: t:memoryGroup.legacyReceipt
-                        variant: meta
-                        when: "@legacy"
-                      - type: text
-                        variant: meta
-                        when: "@write"
-                        parts:
-                          - text:
-                              of: "@write.op"
-                              map:
-                                create: t:memoryGroup.op.create
-                                append: t:memoryGroup.op.append
-                                edit: t:memoryGroup.op.edit
-                                correct: t:memoryGroup.op.correct
-                                retire_entry: t:memoryGroup.op.retire_entry
-                                retire: t:memoryGroup.op.retire
-                                forget: t:memoryGroup.op.forget
-                                _: "@write.op"
-                          - lit: " · "
-                          - text:
-                              t: memoryGroup.revision
-                              args:
-                                - "@write.revision"
-                          - lit: " · "
-                          - text:
-                              of: "@write.at"
-                              fmt: stamp
-                      - type: notice
-                        tone: warn
-                        text: t:memoryGroup.sourceChanged
-                        when: "@write.sourcesChanged"
-                      - type: component
-                        use: diff
-                        props: "@write.title"
-                        when: "@write.title"
-                      - type: component
-                        use: diff
-                        props: "@write.description"
-                        when: "@write.description"
-                      - type: markdown
-                        text: "@body"
-                        when: "@body"
-                      - type: list
-                        from: "@sources"
-                        row: matter.entry
-                        optional: true
-                      - type: text
-                        text: t:memoryGroup.noNew
-                        when: "@write.joined"
-                      - type: list
-                        from: "@write.previous"
-                        row: matter.entry
-                        label: t:memoryGroup.beforeCorrection
-                        optional: true
     chat.node/ynNotice:
       frame: msg
       card: true

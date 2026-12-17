@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { z } from 'zod';
-import { rememberTools } from '../../mcp-server/dist/tools/remember-tool.js';
+import { rememberTools } from '../../mcp-server/.tmp/integration-tests/tools/remember-tool.mjs';
 
 const pointer = {
   source: 'cat-proposed',

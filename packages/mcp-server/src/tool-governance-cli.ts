@@ -3,6 +3,7 @@ import { access, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { CANONICAL_TOOL_REGISTRY } from './canonical-server-tools.js';
+import { assertReviewedTransfer, verifyReviewedTools } from './reviewed-tool-surface.js';
 import { type AtomicCutoverManifest, validateAtomicCutovers } from './tool-cutover.js';
 import { scanRetiredNames } from './tool-cutover-consumer-scan.js';
 import {
@@ -24,6 +25,7 @@ import {
   compareMcpSurfaceRegistry,
   createMcpSurfaceSnapshot,
   type McpSurfaceSnapshot,
+  type McpSurfaceSnapshotEntry,
   serializeMcpSurfaceSnapshot,
 } from './tool-governance-snapshot.js';
 import type { EvidenceRef, McpToolDefinition, ProtectedToolSnapshot } from './tool-governance-types.js';
@@ -113,9 +115,32 @@ function protectedMap(snapshot: McpSurfaceSnapshot): ReadonlyMap<string, Protect
   );
 }
 
+// Ordinary Host checkouts need no executable plugin. Only a paired release build can refresh the
+// locked rows. Neither the protected branch nor an unverified working copy can supply missing rows.
+async function reviewedEntries(
+  repoRoot: string,
+  refresh: boolean,
+  baseline: McpSurfaceSnapshot | undefined,
+): Promise<readonly McpSurfaceSnapshotEntry[]> {
+  let tools: McpSurfaceSnapshotEntry[];
+  if (refresh) {
+    const exporter = resolve(repoRoot, 'scripts/export-reviewed-tool-surface.mjs');
+    const { stdout } = await run(process.execPath, [exporter], { cwd: repoRoot });
+    tools = JSON.parse(stdout);
+  } else {
+    tools = baseline?.tools.filter((tool) => tool.implementationRef.startsWith('bundle:')) ?? [];
+  }
+  verifyReviewedTools(
+    tools,
+    CANONICAL_TOOL_REGISTRY.map((tool) => tool.name),
+  );
+  return tools;
+}
+
 async function currentSnapshot(
   repoRoot: string,
   protectedBaseSha: string,
+  reviewed: readonly McpSurfaceSnapshotEntry[],
 ): Promise<{
   snapshot: McpSurfaceSnapshot;
   implementations: Awaited<ReturnType<typeof resolveMcpImplementationCatalog>>;
@@ -124,12 +149,13 @@ async function currentSnapshot(
     repoRoot,
     definitions: CANONICAL_TOOL_REGISTRY,
   });
+  const host = createMcpSurfaceSnapshot(CANONICAL_TOOL_REGISTRY, {
+    protectedBaseSha,
+    implementationCatalog: implementations,
+  });
   return {
     implementations,
-    snapshot: createMcpSurfaceSnapshot(CANONICAL_TOOL_REGISTRY, {
-      protectedBaseSha,
-      implementationCatalog: implementations,
-    }),
+    snapshot: { ...host, tools: [...host.tools, ...reviewed].sort((a, b) => a.name.localeCompare(b.name)) },
   };
 }
 
@@ -188,12 +214,12 @@ async function validateCutovers(
   if (!result.ok) throw new Error(`MCP cutover validation failed:\n${JSON.stringify(result.findings, null, 2)}`);
 }
 
-type GovernanceCommand = 'attest-bootstrap' | 'write' | 'check';
+type GovernanceCommand = 'attest-bootstrap' | 'write' | 'write-reviewed' | 'check';
 
 function requestedCommand(args: readonly string[]): GovernanceCommand {
-  if (args.length !== 1) throw new Error('Use exactly one command: attest-bootstrap, write, or check');
+  if (args.length !== 1) throw new Error('Use exactly one command: attest-bootstrap, write, write-reviewed, or check');
   const command = args[0];
-  if (command !== 'attest-bootstrap' && command !== 'write' && command !== 'check') {
+  if (command !== 'attest-bootstrap' && command !== 'write' && command !== 'write-reviewed' && command !== 'check') {
     throw new Error(`Unknown governance command: ${command}`);
   }
   return command;
@@ -218,7 +244,9 @@ async function writeBootstrapAttestation(input: {
 }
 
 async function main(): Promise<void> {
-  const command = requestedCommand(process.argv.slice(2));
+  const requested = requestedCommand(process.argv.slice(2));
+  const refresh = requested === 'write-reviewed';
+  const command = requested === 'write-reviewed' ? 'write' : requested;
   const repoRoot = (await git(process.cwd(), ['rev-parse', '--show-toplevel'])) as string;
   const target = resolveGovernanceTarget(process.env.CAT_CAFE_GATE_BASE_SHA);
   if (target.fetchLatest) await git(repoRoot, ['fetch', 'origin', 'main']);
@@ -251,7 +279,8 @@ async function main(): Promise<void> {
     targetBaselineProtectedBaseSha: previous?.protectedBaseSha,
     targetProof,
   });
-  const current = await currentSnapshot(repoRoot, parsed.bootstrapFrom);
+  const reviewed = await reviewedEntries(repoRoot, refresh, currentBaseline);
+  const current = await currentSnapshot(repoRoot, parsed.bootstrapFrom, reviewed);
   const projectionCandidate = command === 'write' ? current.snapshot : currentBaseline;
   const useProjectedBaseline =
     previous !== undefined &&
@@ -274,6 +303,7 @@ async function main(): Promise<void> {
     const parity = compareMcpSurfaceProtocol(protectedSnapshot, current.snapshot);
     if (parity.length > 0) throw new Error(`Protected-base protocol drift:\n${JSON.stringify(parity, null, 2)}`);
   }
+  assertReviewedTransfer(reviewed, protectedSnapshot.tools);
   await validateDefinitions(repoRoot, protectedSnapshot, current.implementations);
   await validateCutovers(protectedSnapshot, current.snapshot, repoRoot);
   const serialized = serializeMcpSurfaceSnapshot(current.snapshot);

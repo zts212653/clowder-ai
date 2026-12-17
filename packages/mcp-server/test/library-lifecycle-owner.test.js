@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { handleLibraryList, handleLibraryRebuild } from '../dist/tools/library-lifecycle-tools.js';
+import { handleLibraryList, handleLibraryRebuild } from '../.tmp/integration-tests/tools/library-lifecycle-tools.mjs';
 
 // Create and dry-run moved to the owner library page on 2026-11-10; the remaining cat-side calls keep the local user.
 test('each remaining library call carries the configured local user', async () => {

@@ -4,8 +4,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
 import {
-  type ApprovalHubItem,
   type ArtifactReviewView,
+  pluginPdlSchema,
+  pluginPdlSplit,
   type RuntimeInteractionRecord,
   videoProjectDocumentSchema,
   workspaceContentReviewSchema,
@@ -34,12 +35,10 @@ import { request } from '../owner-api';
 import { scriptSources } from '../runtime';
 import type { useChatOwnerBindings } from '../useChatOwnerBindings';
 import { opinionComparison } from '../useFilmBindings';
-import { recallSourceRecords } from '../useRecallBindings';
 import type { SidebarOwner, SidebarSource } from '../useSidebarBindings';
 import { builtinThemes, defaultThemePdl } from './builtin-theme';
 import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from './chat-fixture';
 import {
-  consoleValue,
   fixtureHomeSource,
   fixtureTerminalSource,
   fixtureWorkbenchSource,
@@ -266,6 +265,8 @@ async function boot(
   };
   w.document.getAnimations = () => [];
   w.document.fonts = { ready: Promise.resolve() };
+  w.performance.clearMeasures ??= vi.fn();
+  w.performance.measure ??= vi.fn();
   const context = dom.getInternalVMContext();
   const appendToHead = w.document.head.appendChild.bind(w.document.head);
   w.document.head.appendChild = (node: Node) => {
@@ -335,7 +336,6 @@ async function boot(
   // These renderer cases supply contract VMs; owner-console tests exercise raw receipts and projection.
   const viewFixture = () => (typeof project === 'function' ? project(w.clowderChat) : project);
   Object.assign(ui.voice, viewFixture().voiceState);
-  Object.assign(ui.m, viewFixture().memoryState);
   const fixtureVM: Record<string, string> = {
     team: 'cafeWsTeam',
     signals: 'cafeWsSignals',
@@ -344,11 +344,10 @@ async function boot(
     desktop: 'desktopSystem',
     sources: 'evidenceCards',
     general: 'systemGeneral',
-    memory: 'cafeMemory',
     trash: 'cafeTrash',
   };
   for (const [owner, suffix] of Object.entries(ownerFunctions)) {
-    if (['memoryExplore', 'sources'].includes(owner)) continue;
+    if (owner === 'sources') continue;
     const original = w['project' + suffix];
     w['project' + suffix] = (raw?: object, ...args: unknown[]) => {
       if (raw) return original(raw, ...args);
@@ -1033,201 +1032,6 @@ it.each([
 });
 
 describe('unmodified runtime and project chat bindings', () => {
-  it('locates a deferred person proposal by its exact producer and original card across history pages', async () => {
-    const source = {
-      sourceFeatureId: 'F276',
-      proposalId: 'person-proposal',
-      navigation: { state: 'anchored', approvalCardRef: { threadId: 'pdl-test', messageId: 'reply-1' } },
-    };
-    const reads: unknown[] = [];
-    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
-      const original = port.get;
-      port.get = async (path, params) => {
-        if (path === '/api/approval-hub/pending') return { items: [source] };
-        if (path === '/api/approval-hub/settled/page') {
-          reads.push(params);
-          return params?.cursor
-            ? { items: [source], page: { nextCursor: null } }
-            : { items: [], page: { nextCursor: 'older-person-proposals' } };
-        }
-        return original(path, params);
-      };
-    });
-    try {
-      await w.eval("A.personDeferredProposal({id:'person-proposal',section:'pending'})");
-      expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
-      await w.eval("A.personDeferredProposal({id:'person-proposal',section:'history'})");
-      expect(reads).toEqual([
-        { producer: 'F276', limit: 100, cursor: undefined },
-        { producer: 'F276', limit: 100, cursor: 'older-person-proposals' },
-      ]);
-      expect(action).toHaveBeenLastCalledWith('jump', { t: 'pdl-test', thread: 'pdl-test', mid: 'reply-1' }, undefined);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-
-  it('renders canonical Memory health records and keeps loading and unavailable metrics readable', async () => {
-    const { memory } = ownerData();
-    const read = <T>(data: T) => ({ data, loading: false, error: false });
-    const { dom, w, port, push, errors } = await boot(undefined, undefined, undefined, {}, undefined, {}, { memory });
-    try {
-      w.eval(
-        "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});CS.m.hubTab='feed';CS.m.view='status';go('memory');render(true)",
-      );
-      const health = () => {
-        const page = w.document.querySelector('[data-view="cafe.memory"]') as HTMLElement;
-        expect(page).not.toBeNull();
-        expect(page.textContent).not.toMatch(/undefined|\[object Object\]/);
-        const elements = Array.from(page.querySelectorAll<HTMLElement>('*'));
-        expect(elements.some((element) => element.textContent?.trim() === '/')).toBe(false);
-        return page;
-      };
-      const publish = (reads: Record<string, ReturnType<typeof read>>) => {
-        port.data = {
-          ...port.data,
-          project: { ...(port.data.project as object), memory: { ...memory, explore: { ...memory.explore, reads } } },
-        };
-        push();
-      };
-      const { reads } = memory.explore;
-      publish({
-        ...reads,
-        maintenance: { ...reads.maintenance, loading: true },
-        healthReport: { ...reads.healthReport, loading: true },
-        toolUsage: { ...reads.toolUsage, loading: true },
-      });
-      await w.__settled();
-      expect(w.eval('VM.cafeMemory().load')).toBe('loading');
-      health();
-
-      const generatedAt = '2026-12-10T00:00:00.000Z';
-      const maintenance = read({
-        checks: [
-          { key: 'constitutional', label: 'Constitutional', count: 0 },
-          { key: 'contradictions', label: 'Contradictions', count: 2 },
-          { key: 'overdue', label: 'Overdue', count: 3 },
-          { key: 'unverified', label: 'Unverified', count: 4 },
-          { key: 'stale', label: 'Stale source files', count: 7 },
-          { key: 'orphan', label: 'Orphan links', count: 0 },
-        ],
-        pendingChecks: 4,
-        passedChecks: 2,
-        generatedAt,
-      });
-      const report = read({
-        totalDocs: 1012,
-        byKind: { feature: 1012 },
-        byAuthority: { rule: 1012 },
-        contradictions: { total: 8, unresolved: 2 },
-        staleReview: { warning: 10, overdue: 3 },
-        unverified: 4,
-        backstopRatio: 0.25,
-        compressionRatio: 0.5,
-        generatedAt,
-        staleAnchors: { count: 7, items: [] },
-        orphanEdges: { count: 0 },
-        verificationDebt: { needsReviewCount: 4, escalatedCount: 0, trustedLegacyCount: 0 },
-        searchQuality: {
-          totalSearches: 20,
-          observedSearches: 18,
-          zeroHitCount: 2,
-          lowHitCount: 3,
-          identifierProbeZeroHitCount: 2,
-          recentMisses: [],
-        },
-        replayDrift: { available: true, sampleCount: 12, avgSimilarity: 0.925 },
-        knowledgeFeed: { pendingCount: 0, needsReviewCount: 0 },
-      });
-      const ratio = { value: 25, unit: '%', sampleN: 40, sufficient: true, threshold: 20 };
-      const usage = read({
-        generatedAt,
-        threadCount: 8,
-        distribution: { searchEvidence: ratio, graphResolve: ratio, listRecent: ratio },
-        grepAfterSearchRate: ratio,
-        candidateSelectionDistribution: ratio,
-        listRecentAdoptionRate: ratio,
-        nudgeFailureRate: ratio,
-        expansionFollowupRate: ratio,
-        recallEventStats: { total: 17, consumed: 8, reformulated: 2, abandoned: 4, fellBackToGrep: 3 },
-      });
-      const index = read({
-        backend: 'sqlite',
-        healthy: true,
-        docs_count: 1012,
-        threads_count: 3,
-        passages_count: 9,
-        vectors_count: 9,
-        edges_count: 4,
-        configWarnings: [],
-      });
-      publish({ ...reads, index, maintenance, healthReport: report, toolUsage: usage });
-      await w.__settled();
-      expect(w.eval('VM.cafeMemory().status')).toMatchObject({
-        totalDocs: 1012,
-        maintenance: { contradictions: 2, stale: 3, unverified: 4, staleAnchors: 7 },
-        staleAnchors: 7,
-        hitRate: '87.5%',
-        replayDrift: '92.5%',
-        searches: '20',
-        reflections: '—',
-        recallCount: '17',
-        windowDays: 1,
-      });
-      expect(health().textContent).toContain('3 / 4');
-
-      publish({ ...reads, maintenance: { ...maintenance, data: null }, healthReport: report, toolUsage: usage });
-      await w.__settled();
-      expect(w.eval('VM.cafeMemory().status.maintenance')).toEqual({
-        contradictions: 2,
-        stale: 3,
-        unverified: 4,
-        staleAnchors: 7,
-      });
-      health();
-
-      publish({ ...reads, maintenance, healthReport: reads.healthReport });
-      w.eval("CS.m.view='library';render(true)");
-      await w.__settled();
-      expect(w.eval('VM.cafeMemory().library.maintenance.staleAnchors')).toBe(7);
-      expect(w.document.querySelector('[data-view="cafe.memory"]')?.textContent).toContain(
-        w.eval("tc('memoryOwners.libraries.maintenanceCount', 7)"),
-      );
-
-      publish(reads);
-      w.eval("CS.m.view='status';render(true)");
-      await w.__settled();
-      expect(w.eval('VM.cafeMemory().status.maintenance')).toEqual({
-        contradictions: 0,
-        stale: 0,
-        unverified: 0,
-        staleAnchors: 0,
-      });
-      health();
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-
-  it('provides the v2 memory environment from the existing projected settings owner', async () => {
-    const { dom, w, port, errors } = await boot();
-    try {
-      w.eval("CS.m.hubTab='feed';CS.m.view='status';go('memory');render(true)");
-      await w.__settled();
-      expect(port.get).toHaveBeenCalledWith('/api/config/env-summary');
-      expect(w.eval('VM.cafeMemory().status.environment.variables')).toEqual(environmentSummaryFixture().variables);
-      expect(w.eval('VM.cafeMemory().hubTab')).toBe('feed');
-      const count = port.get.mock.calls.length;
-      for (let i = 0; i < 5; i++) w.eval('VM.cafeMemory()');
-      expect(port.get).toHaveBeenCalledTimes(count);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-
   it('a valid @ is anyone in the one @-mentionable list (members, you, plugins), recognised by any of their handles', async () => {
     const { dom, w } = await boot();
     try {
@@ -1831,8 +1635,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(bootNeeded).toContain('inbox');
       expect(bootNeeded.some((source) => source.startsWith('project.board'))).toBe(false);
       expect(bootNeeded.some((source) => source.startsWith('project.evaluation'))).toBe(false);
-      // The release's project materials control shows the held library catalogue.
-      expect(bootNeeded.some((source) => source.startsWith('project.memory'))).toBe(true);
+      expect(bootNeeded.some((source) => source.startsWith('project.memory'))).toBe(false);
       port.needed.mockClear();
       port.get.mockClear();
       for (let i = 0; i < 20; i++) w.eval('VM.navThreads();VM.chatStream();');
@@ -2348,60 +2151,6 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('r3b36 cafeMemRes projects real graph coordinates from a held search row', async () => {
-    const owners = ownerData();
-    owners.memory.explore.search = {
-      key: JSON.stringify(['Needle', 'all', 'summary', 10]),
-      load: '',
-      data: {
-        groups: [
-          {
-            results: [
-              {
-                id: 'real-result',
-                displayType: 'document',
-                title: 'Real memory result',
-                snippet: 'Actual source',
-                destination: { kind: 'document', anchor: 'actual-anchor', collection: 'actual-collection' },
-                graph: { anchor: 'actual-anchor', collection: 'actual-collection' },
-              },
-            ],
-          },
-        ],
-      },
-    } as unknown as typeof owners.memory.explore.search;
-    const { dom, w, action, buildModels, errors } = await boot(
-      undefined,
-      (_data, ui) => {
-        Object.assign(ui.m, { view: 'search', searched: 'Needle' });
-      },
-      undefined,
-      {},
-      undefined,
-      {},
-      owners,
-    );
-    try {
-      w.eval('go("memory")');
-      await w.__settled();
-      expect(w.document.querySelector('[data-view="cafe.memory"]').textContent).toContain('Real memory result');
-      expect(w.eval('VM.cafeMemory().search.items[0]')).toMatchObject({
-        graph: { anchor: 'actual-anchor', collection: 'actual-collection' },
-        act: 'recallSource',
-        args: { anchor: 'actual-anchor', collection: 'actual-collection' },
-      });
-      w.eval('A.set({path:\'cs.m.node|cs.m.view\',v:\'["actual-collection","actual-anchor"]|graph\'})');
-      await w.__settled();
-      expect(w.eval('CS.m.node')).toBe('["actual-collection","actual-anchor"]');
-      expect(w.eval('CS.m.view')).toBe('graph');
-      expect(action).toHaveBeenCalledWith('memoryGraphNode', {}, undefined);
-      expect(buildModels).not.toHaveBeenCalled();
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
   it('r3b36 lobby stays demo-only and the real composer plus menu draws no game trigger', async () => {
     const { dom, w, port, action, errors } = await boot();
     try {
@@ -2838,15 +2587,12 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('confirms before revealing whispers and sends candidate undo to its original writer', async () => {
-    const { dom, w, action } = await boot(undefined, undefined, undefined, { memoryState: { lib: 'done' } });
+  it('confirms before revealing whispers', async () => {
+    const { dom, w, action } = await boot();
     try {
       w.eval("A.cafeReveal({id:'pdl-test'})");
       await w.eval('S.dialog.on()');
       expect(action).toHaveBeenCalledWith('cafeReveal', { id: 'pdl-test' });
-      await w.eval("A.cafeCandUndo({id:'marker-1'})");
-      expect(action).toHaveBeenCalledWith('cafeCandUndo', { id: 'marker-1' }, undefined);
-      expect(w.eval('CS.m.lib')).toBe('pending');
     } finally {
       await w.__settled();
       dom.window.close();
@@ -3720,7 +3466,6 @@ describe('unmodified runtime and project chat bindings', () => {
       };
       for (const [open, target] of [
         ["go('works', { address: true })", 'works'],
-        ["go('memory', { address: true })", 'memory'],
         ["spaceOpen('settings')", 'members'],
       ]) {
         routeEvent.mockClear();
@@ -3735,11 +3480,6 @@ describe('unmodified runtime and project chat bindings', () => {
         expect(w.location.pathname + w.location.hash).toBe('/#' + target);
         expect(w.eval('S.route')).toBe(target);
         expect(currentPage()).toBe(page);
-
-        if (target === 'memory') {
-          await selectOriginalThread();
-          continue;
-        }
 
         if (target === 'works') document.querySelector<HTMLElement>('[data-entry="home"]')!.click();
         else await w.eval('A.newConversation()');
@@ -4006,8 +3746,6 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval("ENGINE_PARTS.mainPage('members')")).toBe(true);
       w.eval("go('works', { address: true })");
       expect(w.location.pathname + w.location.hash).toBe('/#works');
-      w.eval("go('memory', { address: true })");
-      expect(w.location.pathname + w.location.hash).toBe('/#memory');
       w.eval("spaceOpen('settings')");
       expect(w.location.pathname + w.location.hash).toBe('/#members');
       expect(w.eval("ENGINE_PARTS.mainPage('work')")).toBe(false);
@@ -4195,43 +3933,6 @@ describe('unmodified runtime and project chat bindings', () => {
         ['cardDecide', { mid: 'two', v: 'ok' }],
       ]);
       expect(w.eval('CS.ib.apPick')).toEqual({});
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('registers memory save handlers and waits for the real person forget confirmation', async () => {
-    const { dom, w, action, errors } = await boot();
-    try {
-      for (const name of ['memoryRecordSave', 'personClaimSave', 'personEventSave', 'profileSave']) {
-        w.testMemoryName = name;
-        await w.eval("A[window.testMemoryName]({id:'owner',expectedRevision:'r0',payload:{statement:'Kept'}})");
-        expect(action).toHaveBeenLastCalledWith(name, {
-          id: 'owner',
-          expectedRevision: 'r0',
-          payload: { statement: 'Kept' },
-        });
-      }
-      action.mockRejectedValueOnce(new Error('Revision changed'));
-      w.eval(
-        "dialog({title:'Owner write',ok:'Save',on:function(){return A.profileSave({id:'owner',kind:'profile',expectedRevision:'r0',content:'Edited'});}})",
-      );
-      await w.eval('dialogSubmit()');
-      expect(w.eval('S.dialog.error')).toBe('Revision changed');
-      await w.eval('dialogSubmit()');
-      expect(w.eval('S.dialog')).toBeNull();
-      action.mockClear();
-      w.eval("A.personForget({personId:'person',expectedPersonRevision:'person-r0'})");
-      expect(action).not.toHaveBeenCalled();
-      await w.eval('dialogSubmit()');
-      expect(action).not.toHaveBeenCalled();
-      w.document.getElementById('dlg-ck').checked = true;
-      await w.eval('dialogSubmit()');
-      expect(action).toHaveBeenCalledWith('personForget', {
-        personId: 'person',
-        expectedPersonRevision: 'person-r0',
-        confirmed: true,
-      });
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -4783,90 +4484,6 @@ describe('unmodified runtime and project chat bindings', () => {
         partial: 'false',
       });
       expect(ui.modal).toBeNull();
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-  it.each(['correct', 'transfer'])('submits every entity replacement from the declared %s inputs', async (op) => {
-    const { dom, w, action, errors } = await boot(undefined, (data) => {
-      const block = { v: 1 as const, kind: 'card' as const, id: 'conflict', title: 'Entity conflict' };
-      const item: ApprovalHubItem = {
-        proposalId: 'entity-1',
-        sourceFeatureId: 'F260',
-        ownerUserId: 'owner',
-        requesterCatId: 'codex',
-        summary: 'Entity conflict',
-        resolution: 'open',
-        inlineApprovable: true,
-        navigation: {
-          state: 'anchored',
-          originRef: { kind: 'message', threadId: data.threadId, messageId: 'user-1' },
-          approvalCardRef: { threadId: data.threadId, messageId: 'reply-1' },
-        },
-        detail: {
-          conflict: {
-            fingerprint: 'b'.repeat(64),
-            incoming: { canonicalName: 'New' },
-            candidates: ['first', 'second'].map((key) => ({
-              entityId: 'concept:' + key,
-              canonicalName: key,
-              aliases: [],
-              stance: 'endorsed',
-            })),
-            canonicalReplacementRequiredFor: ['concept:first', 'concept:second'],
-            allowedActions: ['correct', 'transfer', 'reject'],
-          },
-        },
-        materialization: { state: 'not_started' },
-        createdAt: 1,
-      };
-      data.memoryProposals = {
-        'entity-1': {
-          target: { id: 'entity-1', feature: 'F260', threadId: data.threadId, mid: 'reply-1', block },
-          read: {
-            item,
-            status: 'pending',
-            effect: false,
-            evidence: {
-              decisionRef: 'entity-decision',
-              kind: 'approval',
-              summary: item.summary,
-              approval: item,
-              linkedNeedsMe: [],
-            },
-          },
-          current: true,
-          refresh: vi.fn(),
-        },
-      };
-    });
-    try {
-      w.document.querySelector(`[data-act="entityAction"][data-v="${op}"]`).click();
-      await w.__settled();
-      for (const key of ['first', 'second']) {
-        const input = w.document.getElementById('entity-name-reply-1-concept:' + key);
-        expect(input).not.toBeNull();
-        input.value = 'Renamed ' + key;
-        input.dispatchEvent(new w.Event('input', { bubbles: true }));
-      }
-      expect(action.mock.calls.filter(([name]) => name === 'entityResolve')).toHaveLength(0);
-      w.document.querySelector('[data-go="entityName"] [data-act="fieldGo"]').click();
-      await vi.waitFor(() =>
-        expect(action).toHaveBeenCalledWith(
-          'entityResolve',
-          {
-            mid: 'reply-1',
-            fingerprint: 'b'.repeat(64),
-            action: op,
-            replacementCanonicalNames: JSON.stringify({
-              'concept:first': 'Renamed first',
-              'concept:second': 'Renamed second',
-            }),
-          },
-          undefined,
-        ),
-      );
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -5662,7 +5279,41 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it.each(['enabled', 'disabled', 'uninstalled'])('keeps the official Memory sidebar safe when %s', async (state) => {
+  it.each([
+    '#memory',
+    '#memoryPlugin',
+    '#plug-memory',
+    'memory?matter=legacy',
+  ])('does not recreate a retired Memory surface at %s without a plugin', async (address) => {
+    const requested: string[] = [];
+    const { dom, w, errors } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          requested.push(path);
+          if (path === '/api/plugin-manager/plugins') return { plugins: [] };
+          return get(path, params);
+        };
+      },
+      {},
+      ownerData(),
+      address,
+    );
+    try {
+      expect(w.eval("PAGES.memory || PAGES.memoryPlugin || PAGES['plug-memory']")).toBeUndefined();
+      expect(w.document.querySelector('official-memory-workspace, [data-view="cafe.memory"]')).toBeNull();
+      expect(w.document.querySelector('[data-entry="plugin:official.memory/workbench"]')).toBeNull();
+      expect(requested.some((path) => /^\/api\/(memory|plugins\/official\.memory)\b/.test(path))).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each(['enabled', 'disabled', 'uninstalled'])('shows plugin tools only in the workbench when %s', async (state) => {
     const plugin = {
       pluginId: 'official.memory',
       displayName: 'Memory',
@@ -5671,33 +5322,158 @@ describe('unmodified runtime and project chat bindings', () => {
       actions: {},
       source: { kind: 'catalog' },
     };
-    const fragment = {
+    const storagePlugin = {
+      pluginId: 'official.storage-governance',
+      displayName: '存储空间治理',
+      artifact: 'installed',
+      intent: state === 'enabled' ? 'enabled' : 'disabled',
+      actions: {},
+      source: { kind: 'catalog' },
+    };
+    const fixture = {
+      id: 'memory',
+      ns: 'memory',
       inserts: [
         {
           id: 'workbench',
-          anchor: 'nav.cafe',
+          anchor: 'panel.tools',
           at: 'inside',
-          part: 'kids',
-          after: 'memory',
-          node: { title: 'Memory Plugin', icon: 'puzzle', open: { page: 'memoryPlugin' } },
+          node: {
+            title: '记忆',
+            description: '事情、资料库与偏好',
+            group: 'yn-home',
+            icon: 'puzzle',
+            open: { node: 'memory.workspace', page: 'plug-memory' },
+          },
         },
       ],
+      views: {
+        'memory.workspace': {
+          route: 'plug-memory',
+          page: true,
+          panel: ['记忆', 'puzzle', '', 'yn-home', '事情、资料库与偏好'],
+          blocks: [],
+        },
+      },
     };
+    const storageFixture = {
+      ns: 'storageGovernance',
+      inserts: [
+        {
+          id: 'storage-governance',
+          anchor: 'panel.tools',
+          at: 'inside',
+          node: {
+            title: '存储空间治理',
+            description: '磁盘、会话与工位占用',
+            group: 'yn-home',
+            icon: 'box',
+            open: { node: 'storageGovernance.page' },
+          },
+        },
+      ],
+      views: {
+        'storageGovernance.page': {
+          route: 'plug-storage-governance',
+          panel: ['存储空间治理', 'box', '', 'yn-home', '磁盘、会话与工位占用'],
+          blocks: [],
+        },
+      },
+    };
+    const paired = process.env.TEST_PDL_FRAGMENT;
+    const pairedStorage = process.env.TEST_STORAGE_PDL_FRAGMENT;
+    const { index: fragment, subtree } = pluginPdlSplit(
+      pluginPdlSchema.parse(paired ? JSON.parse(readFileSync(paired, 'utf8')) : fixture),
+    );
+    const { index: storageFragment, subtree: storageSubtree } = pluginPdlSplit(
+      pluginPdlSchema.parse(pairedStorage ? JSON.parse(readFileSync(pairedStorage, 'utf8')) : storageFixture),
+    );
     const owners = ownerData();
     let workbenchLoads = 0;
+    let pendingMessageId = '';
     const { dom, w, errors } = await boot(
       undefined,
-      undefined,
+      (data) => {
+        pendingMessageId = data.messages[1].id;
+        data.messages[1].extra = {
+          rich: {
+            v: 1,
+            blocks: [
+              {
+                v: 1,
+                id: 'synthetic-block',
+                kind: 'card',
+                title: 'Synthetic proposal',
+                meta: { approval: { producerId: 'F231', canonicalProposalId: 'pending01' } },
+              },
+            ],
+          },
+        };
+      },
       undefined,
       {},
       (port) => {
         const original = port.get;
         port.get = async (path, params) => {
-          if (path === '/api/plugin-manager/plugins') return { plugins: state === 'uninstalled' ? [] : [plugin] };
-          if (path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index') {
+          if (path === '/api/plugin-manager/plugins')
+            return { plugins: state === 'uninstalled' ? [] : [plugin, storagePlugin] };
+          if (path === `/api/plugin-manager/pdl/${plugin.pluginId}/index`) {
             workbenchLoads++;
             return { fragment };
           }
+          if (path === `/api/plugin-manager/pdl/${plugin.pluginId}`) return subtree;
+          if (path === `/api/plugin-manager/pdl/${storagePlugin.pluginId}/index`) return { fragment: storageFragment };
+          if (path === `/api/plugin-manager/pdl/${storagePlugin.pluginId}`) return storageSubtree;
+          if (path.startsWith('/api/plugins/official.storage-governance/scan'))
+            return { activity: { kind: 'busy', label: '正在扫描' } };
+          if (path.startsWith('/api/plugins/official.storage-governance/panel'))
+            return '<!doctype html><html lang="zh-CN"><title>存储空间治理</title><body><h1>存储空间治理</h1></body></html>';
+          if (path === '/api/plugins/official.memory/kv') return { entries: [] };
+          if (path === '/api/plugins/official.memory/profile')
+            return {
+              readStatus: 'ready',
+              entries: [
+                {
+                  layer: 'primer',
+                  content: 'before',
+                  revision: 'revision-1',
+                  proposals: [
+                    {
+                      status: 'pending',
+                      proposalId: 'pending01',
+                      expectedRevision: 'revision-1',
+                      suggestedContent: 'after',
+                      rationale: 'Fixture',
+                      sourceCatId: 'clerk',
+                      approvalState: 'anchored',
+                      approvalCardRef: { threadId: 'pdl-test', messageId: pendingMessageId },
+                    },
+                  ],
+                },
+              ],
+            };
+          if (path === '/api/approval-hub/pending')
+            return {
+              identity: { ownerUserId: 'sample' },
+              items: [
+                {
+                  sourceFeatureId: 'F231',
+                  proposalId: 'pending01',
+                  ownerUserId: 'sample',
+                  summary: 'Synthetic proposal',
+                  inlineApprovable: false,
+                  resolution: 'open',
+                  requesterCatId: 'clerk',
+                  detail: { targetLayer: 'primer', rationale: 'Fixture' },
+                  materialization: { state: 'not_started' },
+                  decisionMode: 'binary',
+                  navigation: {
+                    state: 'anchored',
+                    approvalCardRef: { threadId: 'pdl-test', messageId: pendingMessageId },
+                  },
+                },
+              ],
+            };
           return original(path, params);
         };
       },
@@ -5707,17 +5483,28 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       const conversationHash = w.location.hash;
       const sidebar = w.document.querySelector('[data-slot="nav.cafe"]');
-      const memoryEntry = sidebar.querySelector('[data-act="open"][data-entry="memory"]');
-      expect(memoryEntry).not.toBeNull();
-      memoryEntry.click();
+      expect(sidebar.querySelector('[data-act="open"][data-entry="memory"]')).toBeNull();
+      expect(sidebar.querySelector('[data-entry="plugin:official.memory/workbench"]')).toBeNull();
+      expect(sidebar.querySelector('[data-entry="plugin:official.storage-governance/storage-governance"]')).toBeNull();
+      if (paired) {
+        const receipts = w.document.querySelectorAll('official-memory-receipt');
+        expect(receipts.length).toBe(state === 'enabled' ? 1 : 0);
+        if (state === 'enabled') {
+          expect(receipts[0].dataset.proposal).toBe('pending01');
+          expect(receipts[0].dataset.thread).toBe('pdl-test');
+        }
+      }
+      w.eval("ENGINE_PARTS.openTab('panel', 'home')");
       await w.__settled();
-      expect(w.location.hash).toBe(conversationHash);
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
       const pluginEntry = w.document.querySelector(
-        '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
+        'aside.panel.ws [data-act="open"][data-entry="plugin:official.memory/workbench"]',
+      );
+      const storageEntry = w.document.querySelector(
+        'aside.panel.ws [data-act="open"][data-entry="plugin:official.storage-governance/storage-governance"]',
       );
       if (state !== 'enabled') {
         expect(pluginEntry).toBeNull();
+        expect(storageEntry).toBeNull();
         expect(workbenchLoads).toBe(0);
         expect(w.location.hash).toBe(conversationHash);
         expect(errors).not.toHaveBeenCalled();
@@ -5725,109 +5512,187 @@ describe('unmodified runtime and project chat bindings', () => {
       }
       expect(workbenchLoads).toBe(1);
       expect(pluginEntry).not.toBeNull();
+      expect(storageEntry).not.toBeNull();
+      if (pairedStorage) {
+        expect(storageEntry.querySelector('[data-rail-activity="busy"]')).not.toBeNull();
+        expect(storageEntry.getAttribute('aria-label')).toContain('正在扫描');
+      }
+      expect(storageEntry.querySelector('.yn-empty-title')?.textContent?.trim()).toBe('存储空间治理');
+      expect(storageEntry.querySelector('.yn-empty-desc')?.textContent?.trim()).toBe('磁盘、会话与工位占用');
+      if (paired) expect(w.clowderChat.emit('plugins:commands')).toContain('/remember');
       pluginEntry.click();
       await w.__settled();
-      expect(w.location.hash).toBe('#memoryPlugin');
-      expect(w.document.querySelector('[data-view="cafe.memory"]')).not.toBeNull();
+      expect(w.location.hash).toBe(conversationHash);
+      expect(w.document.querySelector('[data-view="cafe.memory"]')).toBeNull();
+      if (paired)
+        expect(
+          w.document.querySelector('aside.panel.ws official-memory-workspace')?.shadowRoot?.querySelector('form'),
+        ).toBeTruthy();
       expect(w.document.querySelector('[data-view="page.ext"]')).toBeNull();
-      expect(w.eval("routeSpace('memoryPlugin')")).toBe('cafe');
+      expect(w.eval("routeSpace('plug-memory')")).toBe('cafe');
+      w.eval("ENGINE_PARTS.openTab('panel', 'home')");
+      await w.__settled();
+      w.document
+        .querySelector('aside.panel.ws [data-entry="plugin:official.storage-governance/storage-governance"]')
+        .click();
+      await w.__settled();
+      if (pairedStorage) expect(w.document.querySelector('aside.panel.ws iframe.vw-widget')).not.toBeNull();
+      plugin.intent = 'disabled';
+      storagePlugin.intent = 'disabled';
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      expect(w.document.querySelector('official-memory-workspace')).toBeNull();
+      expect(w.document.querySelector('aside.panel.ws iframe.vw-widget')).toBeNull();
+      expect(w.eval("PAGES['plug-memory']")).toBeUndefined();
+      expect(w.clowderChat.emit('plugins:commands')).toEqual([]);
+      expect(w.eval('PAGES.memory || PAGES.memoryPlugin')).toBeUndefined();
+      plugin.intent = 'enabled';
+      storagePlugin.intent = 'enabled';
+      w.clowderChat.emit('cat-cafe:plugin-operation-changed', {});
+      await w.__settled();
+      w.eval("ENGINE_PARTS.openTab('panel', 'home')");
+      await w.__settled();
+      expect(w.document.querySelectorAll('[data-entry="plugin:official.memory/workbench"]').length).toBe(1);
+      expect(
+        w.document.querySelectorAll('[data-entry="plugin:official.storage-governance/storage-governance"]').length,
+      ).toBe(1);
+      expect(workbenchLoads).toBe(2);
+      if (paired) {
+        w.eval("A.close({ path: 's.panel' })");
+        await w.__settled();
+        expect(w.document.querySelector('aside.panel.ws')).toBeNull();
+        expect(w.document.querySelector('official-memory-receipt')?.dataset.mid).toBe(pendingMessageId);
+        // The second click has no connectedCallback to consume a deferred request.
+        for (const mounted of [false, true]) {
+          if (mounted) {
+            const workspace = w.document.querySelector('official-memory-workspace').shadowRoot;
+            workspace.querySelector('[data-tab=thread]').click();
+            await w.__settled();
+            expect(workspace.querySelector('[data-decision=approve]')).toBeNull();
+          }
+          w.document.querySelector('official-memory-receipt button').click();
+          await w.__settled();
+          expect(
+            w.document
+              .querySelector('aside.panel.ws official-memory-workspace')
+              ?.shadowRoot?.querySelector('[data-decision=approve]'),
+          ).toBeTruthy();
+          expect(w.document.querySelectorAll('official-memory-workspace')).toHaveLength(1);
+        }
+      }
+      // Existing layout overrides predate the Host-only conversation sidebar.
+      w.eval(`(() => {
+        const nav = pdlClone(PDL_SLOTS['nav.cafe']);
+        delete nav.pluginSlot;
+        nav.kids.push({ ref: 'plugin:official.memory/workbench' }, { ref: 'plugin:official.storage-governance/storage-governance' });
+        S.pdlDoc = {full: {slots: {'nav.cafe': nav}}};
+        pdlTreeChanged();
+        pdlTreeChanged();
+        ENGINE_PARTS.openTab('panel', 'home');
+      })()`);
+      await w.__settled();
+      for (const id of ['plugin:official.memory/workbench', 'plugin:official.storage-governance/storage-governance']) {
+        expect(w.eval(`pdlSlotOf('${id}')`)).toBe('panel.tools');
+        expect(w.eval(`pdlMoveOk('${id}', 'nav.cafe')`)).toBe(false);
+        expect(w.document.querySelectorAll(`aside.panel.ws [data-entry="${id}"]`)).toHaveLength(1);
+        expect(w.document.querySelector(`[data-slot="nav.cafe"] [data-entry="${id}"]`)).toBeNull();
+      }
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
     }
   });
-  it.each(['sys:1', 'pkg:v2'])('shows unpublished Taste on the default theme for theme selection %s', async (theme) => {
-    const owners = ownerData();
-    owners.memory.reads.taste = {
-      data: { entries: [], readStatus: 'ready', publicationStatus: 'not_published' },
-      loading: false,
-      error: false,
-    } as never;
-    const { dom, w } = await boot(
+  it('keeps legacy nav.cafe tools in the workbench across saved layouts and a cold open by ref', async () => {
+    const plugin = {
+      pluginId: 'official.storage-governance',
+      displayName: '存储空间治理',
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'catalog' },
+    };
+    // The older package declares a shell cover and a status source, with no panel metadata.
+    const { index, subtree } = pluginPdlSplit(
+      pluginPdlSchema.parse({
+        ns: 'storageGovernance',
+        inserts: [
+          {
+            id: 'storage-governance',
+            anchor: 'nav.cafe',
+            at: 'inside',
+            node: {
+              title: '存储空间治理',
+              icon: 'box',
+              sources: { scanStatus: 'scanStatus' },
+              activity: '@scanStatus.activity',
+              open: { node: 'storageGovernance.page', anchor: 'shell', as: 'cover', backLabel: true },
+            },
+          },
+        ],
+        views: {
+          'storageGovernance.page': {
+            title: '存储空间治理',
+            blocks: [{ type: 'text', variant: 'para', text: { lit: 'legacy storage panel' } }],
+          },
+        },
+        requests: { scanStatus: { path: 'scan', query: { view: 'status' }, refreshMs: 5000 } },
+      }),
+    );
+    let loads = 0;
+    const { dom, w, errors } = await boot(
       undefined,
       undefined,
       undefined,
       {},
       (port) => {
-        const get = port.get;
+        const original = port.get;
         port.get = async (path, params) => {
-          if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
-          if (path === '/api/accounts') return { providers: [] };
-          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
-          return get(path, params);
+          if (path === '/api/plugin-manager/plugins') return { plugins: [plugin] };
+          if (path === '/api/plugin-manager/pdl/official.storage-governance/index') return { fragment: index };
+          if (path === '/api/plugin-manager/pdl/official.storage-governance') {
+            loads++;
+            return subtree;
+          }
+          if (path === '/api/plugins/official.storage-governance/scan') return { activity: null };
+          return original(path, params);
         };
       },
       {},
-      owners,
+      ownerData(),
     );
     try {
-      w.eval('go("memory")');
+      const id = 'plugin:official.storage-governance/storage-governance';
+      const hash = w.location.hash;
+      expect(w.eval(`pdlSlotOf('${id}')`)).toBe('panel.tools');
+      // Legacy themes can open by ref without ever mounting a data-entry element.
+      expect(loads).toBe(0);
+      w.eval(`A.open({ ref: '${id}' })`);
       await w.__settled();
-      expect(w.eval('PACK_LOADED')).toBeNull();
-      const page = w.document.querySelector('[data-view="cafe.memory"]') ?? w.document.body;
-      expect(page?.textContent).toContain('还没有已发布的偏好。');
-      expect(page?.querySelector('[data-act="cafeMemRetry"]')).toBeNull();
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('keeps a Taste outage distinct from an event read failure', async () => {
-    const owners = ownerData();
-    owners.memory.reads.taste = { data: null, loading: false, error: true };
-    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, owners);
-    try {
-      w.eval('go("memory")');
+      expect(loads).toBe(1);
+      expect(w.document.querySelector('aside.panel.ws')?.textContent).toContain('legacy storage panel');
+      const saved = w.eval(`(() => {
+        const nav = pdlClone(PDL_SLOTS['nav.cafe']);
+        delete nav.pluginSlot;
+        nav.kids.push({ ref: '${id}' });
+        S.pdlDoc = { full: { slots: { 'nav.cafe': nav } } };
+        const original = JSON.stringify(S.pdlDoc);
+        pdlTreeChanged();
+        pdlTreeChanged();
+        ENGINE_PARTS.openTab('panel', 'home');
+        return original;
+      })()`);
       await w.__settled();
-      const page = w.document.querySelector('[data-view="cafe.memory"]');
-      expect(page?.textContent).toContain('暂时读不到。');
-      expect(page?.textContent).not.toContain('暂时读不到事件。');
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('keeps a profile opening edit in the declared dialog until its actual writer succeeds and shows its rejection there', async () => {
-    let finish!: () => void;
-    const project = {
-      cafeMemory: {
-        detail: {
-          profile: {
-            openingReference: {
-              asOf: '2026-11-03',
-              excerpts: [{ kind: 'relationship', text: 'Original', source: { threadId: 't', messageId: 'm' } }],
-            },
-          },
-        },
-      },
-    };
-    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, project);
-    try {
-      w.eval("A.cafeMemAct({op:'opening',id:'profile-one',expectedRevision:'rev-1'})");
-      action.mockImplementationOnce(async () => {
-        throw new Error('owner revision rejected');
-      });
-      await w.eval('dialogSubmit(S.dialog)');
-      expect(w.document.querySelector('.dialog')?.textContent).toContain('owner revision rejected');
-      expect(w.document.getElementById('memory-excerpt0')?.value).toBe('Original');
-      action.mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve) => {
-            finish = resolve;
-          }),
-      );
-      const saving = w.eval('dialogSubmit(S.dialog)');
-      await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
-      expect(w.eval('S.dialog')).toBeNull(); // closed while its owner works; the trigger shows progress
-      expect(action).toHaveBeenLastCalledWith('profileOpening', {
-        op: 'edit',
-        id: 'profile-one',
-        expectedRevision: 'rev-1',
-        asOf: '2026-11-03',
-        texts: ['Original'],
-      });
-      finish();
-      await saving;
+      expect(w.eval(`pdlMoveOk('${id}', 'nav.cafe')`)).toBe(false);
+      expect(w.document.querySelector(`[data-slot="nav.cafe"] [data-entry="${id}"]`)).toBeNull();
+      const cards = w.document.querySelectorAll(`aside.panel.ws .yn-empty-item[data-ref="${id}"]`);
+      expect(cards).toHaveLength(1);
+      expect(cards[0].textContent).toContain('存储空间治理');
+      cards[0].click();
       await w.__settled();
-      expect(w.document.querySelector('.dialog')).toBeNull();
+      expect(w.location.hash).toBe(hash);
+      expect(w.document.querySelector('aside.panel.ws')?.textContent).toContain('legacy storage panel');
+      expect(w.eval('JSON.stringify(S.pdlDoc)')).toBe(saved);
+      expect(loads).toBe(1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -6138,382 +6003,6 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(port.post).not.toHaveBeenCalled();
       expect(errors).not.toHaveBeenCalled();
     } finally {
-      dom.window.close();
-    }
-  });
-  it('keeps memory drill-down and confirmed forgetting in the declared side panel after the trigger expires', async () => {
-    const project = {
-      memoryState: { view: 'all', cat: 'profile' },
-      memoryRecallSources: [],
-      cafeMemory: { all: null, detail: { id: 'owner', title: 'Owner detail', fields: [], sections: {} } },
-    };
-    const { dom, w, action, errors } = await boot(undefined, undefined, undefined, project);
-    try {
-      w.eval(
-        "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true); go('memory')",
-      );
-      await w.__settled();
-      const main = w.eval('navTop(ctPages()).id');
-      for (const family of ['profile', 'person', 'event', 'entity', 'taste', 'document']) {
-        w.family = family;
-        await w.eval(
-          'ACT_FROM=document.querySelector(\'[data-lc="panel/mem"] [data-view="cafe.memory"]\'); var opened=A.memOpen({family:window.family,id:\'owner\'}); ACT_FROM=null; opened',
-        );
-        await w.__settled();
-        expect(w.eval("navArg('detail','panel/mem')")).toEqual({ family, id: 'owner' });
-        expect(w.eval('navTop(ctPages()).id')).toBe(main);
-        expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')?.textContent).toContain(
-          'Owner detail',
-        );
-        w.eval("navBack('panel/mem')");
-      }
-      await w.eval("A.memoryGroupOpen({target:'person',id:'owner'})");
-      expect(w.eval("navArg('detail','panel/mem')")).toEqual({ family: 'person', id: 'owner' });
-      w.eval(
-        "ACT_FROM=document.querySelector('[data-lc=\"panel/mem\"] [data-view=\"cafe.memory\"]'); A.personForget({id:'owner',expectedRevision:'r1',requestId:'forget-owner'}); ACT_FROM=null",
-      );
-      const checkbox = w.document.querySelector('#dlg-ck') as HTMLInputElement;
-      checkbox.checked = true;
-      await w.eval('S.dialog.on()');
-      expect(action).toHaveBeenCalledWith('personForget', expect.objectContaining({ id: 'owner', confirmed: true }));
-      expect(w.eval("navDepth('panel/mem')")).toBe(1);
-      expect(w.eval('navTop(ctPages()).id')).toBe(main);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it('opens memory recall sources and chat cards in a closed declared side panel and preserves rejected reads', async () => {
-    const { dom, w, action } = await boot();
-    try {
-      w.eval("pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true)");
-      const main = w.eval('navTop(ctPages()).id');
-      action.mockImplementation(async (name) => (name === 'memoryOpen' ? false : undefined));
-      await w.eval("A.memOpen({family:'person',id:'denied'})");
-      expect(w.eval("navArg('detail','panel/mem')")).toBeUndefined();
-      expect(w.eval("rtCur('panel')")).not.toBe('mem');
-      action.mockImplementation(async () => undefined);
-      await w.eval("A.recallSource({anchor:'source',collection:'library'})");
-      expect(w.eval("rtCur('panel')")).toBe('mem');
-      expect(w.eval("navArg('detail','panel/mem')")).toEqual({
-        family: 'document',
-        id: 'source',
-        collection: 'library',
-      });
-      expect(w.eval('navTop(ctPages()).id')).toBe(main);
-      w.eval("navBack('panel/mem')");
-      await w.eval("A.memoryGroupOpen({target:'matter',id:'matter-owner'})");
-      expect(w.eval("rtCur('panel')")).toBe('mem');
-      expect(w.eval('navTop(ctPages()).id')).toBe(main);
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it('restores the memory list after native back while retaining the held detail for forward', async () => {
-    const profile = {
-      id: 'profile-owner',
-      title: 'Shared profile',
-      type: 'profile',
-      layer: 'corpus',
-      content: 'Profile body',
-      revision: 'r0',
-      status: 'active',
-    };
-    const initial = ownerData().memory;
-    const raw = {
-      ...initial,
-      reads: { ...initial.reads, profile: { data: { entries: [profile] }, loading: false, error: false } },
-      detail: {
-        id: profile.id,
-        family: 'profile',
-        entry: profile,
-        source: { status: 'not_recorded', sources: [] },
-        sources: {},
-        correctionCards: {},
-      },
-      document: null as { collection: string; title: string; content: string } | null,
-    };
-    const { dom, w, errors } = await boot(
-      undefined,
-      undefined,
-      undefined,
-      { memoryState: { view: 'all', cat: 'profile' } },
-      undefined,
-      {},
-      { memory: raw },
-    );
-    try {
-      w.eval(
-        "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true); go('memory')",
-      );
-      await w.eval("A.memOpen({family:'profile',id:'profile-owner'})");
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')?.textContent).toContain(
-        'Profile body',
-      );
-      w.eval("A.back({c:'panel/mem'})");
-      expect(
-        w.document.querySelector('[data-lc="panel/mem"] [data-act="memOpen"][data-id="profile-owner"]'),
-      ).not.toBeNull();
-      w.eval("navForward('panel/mem')");
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')?.textContent).toContain(
-        'Profile body',
-      );
-      await w.eval(
-        "ACT_FROM=document.querySelector('[data-lc=\"panel/mem\"] [data-view=\"cafe.memory\"]'); A.set({path:'cs.m.cat',v:'person'}); ACT_FROM=null",
-      );
-      await w.__settled();
-      expect(w.eval("navArg('detail','panel/mem')")).toBeUndefined();
-      expect(w.eval("navDepth('panel/mem')")).toBe(1);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it('keeps another page detail out of the memory history reader', async () => {
-    const { dom, w, action } = await boot();
-    try {
-      action.mockClear();
-      w.eval("navOpen({f:'members',a:{detail:{family:'person',id:'member-detail'}},into:ctPages(),push:true})");
-      await w.__settled();
-      expect(action.mock.calls.filter(([name]) => name === 'memoryOpen')).toEqual([]);
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it('aligns each memory history layer with its owner and preserves the browse origin', async () => {
-    const initial = ownerData().memory;
-    const entry = (id: string) => ({
-      id,
-      title: id,
-      content: 'Body ' + id,
-      status: 'active',
-      layer: 'corpus',
-      type: 'profile',
-      revision: 'r0',
-    });
-    const raw = { ...initial, detail: null as object | null, document: null as object | null };
-    const { dom, w, action, port, errors } = await boot(
-      undefined,
-      undefined,
-      undefined,
-      { memoryState: { view: 'library', cat: 'profile' } },
-      undefined,
-      {},
-      { memory: raw },
-    );
-    try {
-      w.eval(
-        "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true); go('memory')",
-      );
-      const page = () => w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]');
-      action.mockImplementation(async (name, args) => {
-        if (name !== 'memoryOpen') return;
-        raw.detail =
-          args.family === 'document'
-            ? null
-            : {
-                family: args.family,
-                id: args.id,
-                entry: entry(args.id),
-                source: { status: 'not_recorded', sources: [] },
-                sources: {},
-                correctionCards: {},
-              };
-        raw.document =
-          args.family === 'document'
-            ? {
-                anchor: args.id,
-                collection: args.collection ?? 'inferred',
-                title: args.collection,
-                content: 'Document ' + args.collection,
-              }
-            : null;
-        port.data = { ...port.data, project: { ...(port.data.project as object), memory: { ...raw } } };
-      });
-      await w.eval("A.memOpen({family:'profile',id:'A'})");
-      expect(page()?.textContent).toContain('Body A');
-      await w.eval("A.memOpen({family:'profile',id:'B'})");
-      expect(page()?.textContent).toContain('Body B');
-      w.eval("A.back({c:'panel/mem'})");
-      await vi.waitFor(() => expect(page()?.textContent).toContain('Body A'));
-      expect(page()?.textContent).not.toContain('Body B');
-      w.eval("A.forward({c:'panel/mem'})");
-      await vi.waitFor(() => expect(page()?.textContent).toContain('Body B'));
-      await w.eval("A.memOpen({family:'document',id:'same-anchor',collection:'one'})");
-      await w.eval("A.memOpen({family:'document',id:'same-anchor',collection:'two'})");
-      w.eval("A.back({c:'panel/mem'})");
-      await vi.waitFor(() => expect(page()?.textContent).toContain('Document one'));
-      expect(w.eval("navArg('detail','panel/mem').collection")).toBe('one');
-      await w.eval("A.memOpen({family:'document',id:'inferred-anchor'})");
-      expect(w.eval("navArg('detail','panel/mem').collection")).toBe('inferred');
-      w.eval("navSwitchC('panel/mem','mem',{});");
-      expect(w.eval("navWith('panel/mem',navTop('panel/mem'),function(){return VM.cafeMemory().view;})")).toBe(
-        'library',
-      );
-      await w.eval("A.memOpen({family:'profile',id:'A'})");
-      w.eval("A.back({c:'panel/mem'})");
-      await w.__settled();
-      await w.eval(
-        "ACT_FROM=document.querySelector('[data-lc=\"panel/mem\"] [data-view=\"cafe.memory\"]'); A.set({path:'cs.m.cat',v:'person'}); ACT_FROM=null",
-      );
-      expect(w.eval("navForward('panel/mem')")).toBe(false);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it.each(['panel', 'main'])('leaves memory details for search and matter entry points in %s', async (layout) => {
-    const { dom, w, action, errors } = await boot();
-    try {
-      w.eval(
-        layout === 'panel'
-          ? "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}});render(true)"
-          : "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});render(true)",
-      );
-      w.eval("go('memory')");
-      await w.__settled();
-      const sk = layout === 'panel' ? 'panel/mem' : w.eval('ctPages()');
-      const main = w.eval('navTop(ctPages()).id');
-      w.memoryTestContainer = sk;
-      action.mockImplementation(async (name, args) => {
-        if (name === 'memorySearch' && args.q.trim()) w.eval("CS.m.view='search'");
-      });
-      for (const family of ['profile', 'document']) {
-        for (const entry of ['form', 'handoff', 'matter', 'limit']) {
-          w.memoryTestFamily = family;
-          w.eval("CS.m.view='all'");
-          await w.eval("A.memOpen({family:window.memoryTestFamily,id:'old-selection'})");
-          expect(w.eval("navArg('detail',window.memoryTestContainer)")).toBeDefined();
-          if (entry === 'form') {
-            w.eval("CS.m.q='   '");
-            await w.eval(
-              'FORMS.cafeMemQ(document.querySelector(\'[data-lc="\'+window.memoryTestContainer+\'"] form[data-form="cafeMemQ"]\'))',
-            );
-            expect(w.eval("navArg('detail',window.memoryTestContainer)")).toBeDefined();
-            w.eval("CS.m.q='new query'");
-            await w.eval(
-              'FORMS.cafeMemQ(document.querySelector(\'[data-lc="\'+window.memoryTestContainer+\'"] form[data-form="cafeMemQ"]\'))',
-            );
-          } else if (entry === 'handoff') {
-            await w.eval("A.set({path:'cs.m.searched',v:'from chat'})");
-          } else if (entry === 'matter') {
-            await w.eval("A.memoryGroupOpen({target:'matter',id:'matter-owner'})");
-          } else if (entry === 'limit') {
-            await w.eval(
-              "ACT_FROM=document.querySelector('[data-lc=\"'+window.memoryTestContainer+'\"] [data-view=\"cafe.memory\"]'); var browseChanged=A.set({path:'cs.m.limits.profile',v:CS.m.limits.profile===10?11:10}); ACT_FROM=null; browseChanged",
-            );
-          }
-          await w.__settled();
-          expect(w.eval("navArg('detail',window.memoryTestContainer)"), family + ':' + entry).toBeUndefined();
-          expect(w.eval('navForward(window.memoryTestContainer)')).toBe(false);
-          expect(
-            w.eval(
-              'navWith(window.memoryTestContainer,navTop(window.memoryTestContainer),function(){return VM.cafeMemory().view})',
-            ),
-          ).toBe(entry === 'matter' ? 'matters' : entry === 'form' || entry === 'handoff' ? 'search' : 'all');
-          expect(action).toHaveBeenCalledWith('memoryBrowse', expect.anything(), undefined);
-          if (layout === 'panel') expect(w.eval('navTop(ctPages()).id')).toBe(main);
-        }
-      }
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it.each([
-    'panel',
-    'main',
-  ])('returns from confirmed non-person forgetting in %s and preserves failed writes', async (layout) => {
-    const { dom, w, action, errors } = await boot();
-    try {
-      w.eval(
-        layout === 'panel'
-          ? "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}});render(true)"
-          : "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});render(true)",
-      );
-      w.eval("go('memory')");
-      await w.__settled();
-      const sk = layout === 'panel' ? 'panel/mem' : w.eval('ctPages()');
-      const main = w.eval('navTop(ctPages()).id');
-      w.memoryTestContainer = sk;
-      for (const family of ['taste', 'profile', 'entity', 'event']) {
-        w.memoryTestFamily = family;
-        await w.eval("A.memOpen({family:window.memoryTestFamily,id:'forget-owner'})");
-        w.eval(
-          "ACT_FROM=document.querySelector('[data-lc=\"'+window.memoryTestContainer+'\"] [data-view=\"cafe.memory\"]'); A.cafeMemAct({op:'forget',family:window.memoryTestFamily,id:'forget-owner'}); ACT_FROM=null",
-        );
-        const checkbox = w.document.querySelector('#dlg-ck') as HTMLInputElement;
-        checkbox.checked = true;
-        action.mockImplementation(async (name) => (name === 'cafeMemAct' ? false : undefined));
-        expect(await w.eval('S.dialog.on()')).toBe(false);
-        expect(w.eval("navArg('detail',window.memoryTestContainer).id")).toBe('forget-owner');
-        action.mockImplementation(async () => true);
-        await w.eval('S.dialog.on()');
-        await w.__settled();
-        expect(w.eval("navArg('detail',window.memoryTestContainer)")).toBeUndefined();
-        expect(w.eval('navForward(window.memoryTestContainer)')).toBe(false);
-        if (layout === 'panel') expect(w.eval('navTop(ctPages()).id')).toBe(main);
-      }
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
-  it('renders actual profile opening modes and usage types through the existing memory detail without mutating owner data', async () => {
-    let project = {
-      memoryState: { view: 'all', cat: 'profile', q: '', limits: { profile: 20 } },
-      cafeMemory: {
-        all: null,
-        detail: {
-          id: 'profile-owner',
-          title: 'Owner profile',
-          fields: [],
-          sections: {},
-          profile: {
-            usage: { openingMode: 'enabled' },
-            usageCounts: [],
-            usageRows: [{ id: 'owner-event', title: 'read', kind: 'read', at: 'Owner time', act: '' }],
-          },
-        },
-      },
-    };
-    const { dom, w, errors, port } = await boot(undefined, undefined, undefined, () => project);
-    try {
-      w.eval("pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});go('memory')");
-      await w.eval("A.memOpen({ family:'profile',id:'profile-owner'})");
-      for (const mode of ['enabled', 'on_demand']) {
-        project = {
-          ...project,
-          cafeMemory: {
-            ...project.cafeMemory,
-            detail: {
-              ...project.cafeMemory.detail,
-              profile: { ...project.cafeMemory.detail.profile, usage: { openingMode: mode } },
-            },
-          },
-        };
-        port.data = { ...port.data };
-        w.clowderChat.update(port);
-        await w.__settled();
-        const view = w.eval('VM.cafeMemory()');
-        expect(view.detail.profile.usage.openingMode).toBe(mode);
-        expect(view.detail.profile.usageRows[0]).toMatchObject({ kind: 'read', at: 'Owner time' });
-        expect(w.document.querySelector('[data-view="cafe.memory"] .kvg')?.textContent).toContain(
-          mode === 'enabled' ? '启用' : '按需回看',
-        );
-      }
-      expect(project.cafeMemory.detail.fields).toEqual([]);
-      expect(project.cafeMemory.detail.profile.usageRows[0].title).toBe('read');
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      await w.__settled();
       dom.window.close();
     }
   });
@@ -7068,224 +6557,6 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.document.querySelector('[data-pop="clip.preview"]')).toBeNull();
       expect(errors).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('opens the verified recall source and its original reply through the r135 inline actions', async () => {
-    const events = recallSourceRecords(
-      [
-        {
-          id: 'recall-owner',
-          catId: 'codex',
-          messageId: 'reply-1',
-          query: 'Owner query',
-          timestamp: 1,
-          results: [{ title: 'Owner profile', href: '/memory?family=profile&memoryId=corpus&revision=rev-owner' }],
-        },
-      ],
-      [],
-    );
-    const bench = fixtureWorkbenchSource();
-    const { dom, w, action } = await boot(
-      undefined,
-      undefined,
-      undefined,
-      {},
-      undefined,
-      {},
-      { workbench: { ...bench, recall: { ...bench.recall, events } } },
-    );
-    try {
-      w.eval("ENGINE_PARTS.openTab('panel', 'recall')");
-      await w.__settled();
-      const view = w.document.querySelector('[data-view="cafe.ws.recall"]');
-      const source = view.querySelector('[data-act="memOpen"][data-family="profile"]');
-      expect(source.dataset).toMatchObject({ family: 'profile', id: 'corpus', revision: 'rev-owner' });
-      view.querySelector('[data-act="msgJump"][data-mid="reply-1"]').click();
-      await w.__settled();
-      expect(action).toHaveBeenCalledWith(
-        'jump',
-        expect.objectContaining({ mid: 'reply-1', t: 'pdl-test', thread: 'pdl-test' }),
-        undefined,
-      );
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('reprojects recall metadata after a settings-space visit when the held recall receipt changes', async () => {
-    const data = fixtureData(),
-      bench = fixtureWorkbenchSource();
-    const events = recallSourceRecords(
-      [
-        {
-          id: 'stored-recall',
-          catId: 'codex',
-          messageId: 'reply-1',
-          query: 'Stored evidence',
-          timestamp: data.messages[1].timestamp,
-        },
-      ],
-      data.messages,
-    );
-    const read = {
-      ...bench,
-      recall: { threadId: data.threadId, load: '', page: { readStatus: 'ready', nextCursor: null }, events },
-    };
-    const { dom, w, port, errors, buildModels } = await boot(
-      undefined,
-      undefined,
-      undefined,
-      {},
-      (port) => {
-        const original = port.action;
-        port.action = async (name, args, el) =>
-          name === 'membersRead'
-            ? {
-                accounts: [],
-                templates: [],
-                blank: initialState(),
-                codex: {},
-                strategies: [],
-                runtimes: [],
-                libraries: [],
-                clients: [],
-              }
-            : original(name, args, el);
-      },
-      {},
-      { workbench: read },
-    );
-    try {
-      expect(w.document.querySelector('[data-mid="reply-1"] [data-act="recallOpen"]')).not.toBeNull();
-      expect(() => w.eval('spaceOpen("settings")'), 'switch to settings').not.toThrow();
-      await w.__settled();
-      port.data.project = {
-        workbench: { ...read, recall: { ...read.recall, load: 'loading', page: null, events: [] } },
-      };
-      w.clowderChat.update(port);
-      expect(w.eval('chatRead("chatStream").items[1].meta')).toBeNull();
-      expect(() => w.eval('spaceOpen("cafe")'), 'return to conversation').not.toThrow();
-      await w.__settled();
-      expect(w.document.querySelector('[data-mid="reply-1"] [data-act="recallOpen"]') === null).toBe(true);
-      port.data.project = { workbench: read };
-      w.clowderChat.update(port);
-      await w.__settled();
-      w.document.querySelector('[data-mid="reply-1"] [data-act="recallOpen"]').click();
-      await w.__settled();
-      expect(w.eval('S.ws.recallFor')).toBe('reply-1');
-      expect(w.eval('S.ws.recallExpected')).toBe(1);
-      expect(w.eval('VM.cafeWsRecall().groups[0].key')).toBe('reply-1');
-      expect(w.eval('VM.cafeWsRecall().raw.events[0].id')).toBe('stored-recall');
-      expect(w.eval('VM.cafeWsRecall().threadId')).toBe(data.threadId);
-      w.eval("S.ws.recallSource='push'");
-      expect(w.eval('VM.cafeWsRecall().sourceFilter')).toBe('push');
-      expect(errors).not.toHaveBeenCalled();
-      expect(buildModels).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('filters one reply group, clears the filter and continues the r135 event cursor', async () => {
-    const data = fixtureData();
-    const older = { ...data.messages[1], extra: { stream: { turnInvocationId: 'older' } }, timestamp: 10 };
-    const newer = { ...older, id: 'newer', timestamp: 20, extra: { stream: { turnInvocationId: 'newer' } } };
-    older.toolEvents = ['older-call', 'second-older-call'].map((id, i) => ({
-      id,
-      type: 'tool_use',
-      label: 'search_evidence',
-      detail: JSON.stringify({ query: 'older evidence' }),
-      timestamp: 12 + i,
-      executionRef: 'older',
-      toolUseId: id,
-    }));
-    newer.toolEvents = [
-      {
-        id: 'newer-call',
-        type: 'tool_use',
-        label: 'search_evidence',
-        detail: JSON.stringify({ query: 'newer evidence' }),
-        timestamp: 22,
-        executionRef: 'newer',
-        toolUseId: 'newer-call',
-      },
-    ];
-    const events = recallSourceRecords(
-      [
-        { id: 'older-call', catId: 'codex', invocationId: 'older', query: 'older evidence', timestamp: 12 },
-        { id: 'second-older-call', catId: 'codex', invocationId: 'older', query: 'more older evidence', timestamp: 13 },
-        { id: 'newer-call', catId: 'codex', invocationId: 'newer', query: 'newer evidence', timestamp: 22 },
-      ],
-      [older, newer],
-    );
-    const groups = consoleValue('recallGroups(__events,__data)', { __events: events, __data: data }) as {
-      key: string;
-    }[];
-    const state = { recallFor: null, recallExpected: 0 };
-    const {
-      dom,
-      w,
-      action,
-      data: chatData,
-      port,
-    } = await boot(
-      undefined,
-      (chatData) => {
-        chatData.messages = [chatData.messages[0], older, newer];
-      },
-      undefined,
-      { workbenchState: state },
-      undefined,
-      {},
-      {
-        workbench: {
-          ...fixtureWorkbenchSource(),
-          recall: {
-            threadId: data.threadId,
-            load: '',
-            page: { readStatus: 'ready', nextCursor: 'owner-event-cursor' },
-            events,
-          },
-        },
-      },
-    );
-    try {
-      const recallButton = [...w.document.querySelectorAll('[data-mid="reply-1"] [data-act="recallOpen"]')].find(
-        (button: Element) => button.textContent === w.eval("tc('wsRecall.summary.count',2)"),
-      );
-      expect(recallButton).toBeDefined();
-      recallButton.click();
-      await w.__settled();
-      expect(state.recallFor).toBe('reply-1');
-      expect(state.recallExpected).toBe(2);
-      const view = w.document.querySelector('[data-view="cafe.ws.recall"]');
-      expect(view.textContent).toContain('older evidence');
-      expect(view.textContent).not.toContain('newer evidence');
-      expect(w.eval('VM.cafeWsRecall().groups').map((group: { key: string }) => group.key)).toEqual(['reply-1']);
-      expect(view.querySelector('[data-act="recallEventsMore"]')).toBeNull();
-      view.querySelector('[data-act="set"][data-path="ws.recallFor"]').click();
-      await w.__settled();
-      expect(action).toHaveBeenCalledWith('recallBrowse', {}, undefined);
-      expect(w.eval('VM.cafeWsRecall().groups').map((group: { key: string }) => group.key)).toEqual(
-        groups.map((group) => group.key),
-      );
-      const olderButton = w.document.querySelector('[data-view="cafe.ws.recall"] [data-act="recallEventsMore"]');
-      expect(olderButton).toBeDefined();
-      olderButton.click();
-      await w.__settled();
-      expect(action).toHaveBeenCalledWith(
-        'recallEventsMore',
-        expect.objectContaining({ cursor: 'owner-event-cursor' }),
-        undefined,
-      );
-      expect(w.eval('TOAST_LOG')).toEqual([]);
-      chatData.threadId = 'another-thread';
-      port.threadId = chatData.threadId;
-      port.data = fixtureInput(chatData);
-      port.sidebarData = fixtureSidebar(chatData);
-      w.clowderChat.update(port);
-      await w.__settled();
-      expect(state.recallFor).toBeNull();
     } finally {
       dom.window.close();
     }
@@ -8545,7 +7816,6 @@ describe('unmodified runtime and project chat bindings', () => {
   it.each([
     { kind: 'queueRecallAppend', args: {} },
     { kind: 'fileOverwrite', args: { name: 'owner.txt' } },
-    { kind: 'memoryWiden', args: { source: 'private', target: 'public' } },
     { kind: 'threadStorageTrash', args: { title: '会话夹具', transcript: true, worktrees: 1 } },
     {
       kind: 'routingRedirect',
@@ -9917,14 +9187,7 @@ it('renders r135 file editing and conflict actions without another editor', asyn
   }
 });
 
-it('uses the r135 library form values and Mission Hub suggestion fields through the copied popup shells', async () => {
-  const memoryLibraryForm = {
-    draft: { kind: 'research', name: '', displayName: '', root: '', sensitivity: 'internal' },
-    scan: { totalFiles: 12, markdownFiles: 7, secretFindings: 0, safe: true },
-    created: null,
-    busy: false,
-    error: '',
-  };
+it('uses Mission Hub suggestion fields through the copied popup shells', async () => {
   const board = {
     items: [],
     featureIds: [],
@@ -9935,46 +9198,8 @@ it('uses the r135 library form values and Mission Hub suggestion fields through 
     sop: { id: '', value: null, load: '' },
     dialog: null,
   };
-  const { dom, w, action, errors } = await boot(
-    undefined,
-    undefined,
-    undefined,
-    { memoryLibraryForm },
-    undefined,
-    {},
-    { board },
-  );
+  const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, undefined, {}, { board });
   try {
-    await w.eval("A.modal({ v:'lib'})");
-    await w.__settled();
-    expect(w.eval('MODALS.lib().vm.draft')).toEqual({ name: '', displayName: '', root: '' });
-    expect([...w.document.querySelectorAll('#lib-type option')].map((option) => option.value)).toEqual([
-      'project',
-      'world',
-      'domain',
-      'research',
-      'global',
-    ]);
-    for (const [id, value] of Object.entries({
-      'lib-name': 'owner',
-      'lib-disp': 'Owner library',
-      'lib-root': '/fixture/library',
-    }))
-      w.document.getElementById(id).value = value;
-    await w.eval("SET_AFTER['cs.modal.scan']()");
-    expect(action).toHaveBeenCalledWith(
-      'libraryScan',
-      { name: 'owner', displayName: 'Owner library', root: '/fixture/library' },
-      undefined,
-    );
-    expect(w.document.getElementById('lib-root').value).toBe('/fixture/library');
-    await w.eval('FORMS.cafeModal()');
-    expect(action).toHaveBeenCalledWith(
-      'libraryCreate',
-      { name: 'owner', displayName: 'Owner library', root: '/fixture/library' },
-      undefined,
-    );
-    w.eval('CS.modal=null;render(true)');
     const suggest = w.document.createElement('form');
     suggest.id = 'suggest-form';
     suggest.dataset.k = 'owner-item';
@@ -10049,24 +9274,6 @@ it('renders bound workbench tools and voice settings through the same copied dec
       sttLang: '中文（zh）',
       prompt: '',
     },
-    cafeMemory: {
-      q: '',
-      views: [{ v: 'all', label: '全部记忆', active: true }],
-      all: {
-        list: true,
-        cats: [{ v: 'person', label: '人物', active: true }],
-        items: [
-          {
-            key: 'person',
-            title: 'Owner person',
-            sub: '当前',
-            act: 'memOpen',
-            args: { family: 'person', id: 'person' },
-          },
-        ],
-      },
-    },
-    memoryState: { view: 'all', cat: 'person', q: '', limits: { person: 20 } },
   };
   const { dom, w, action } = await boot(
     undefined,
@@ -10149,7 +9356,6 @@ it('renders bound workbench tools and voice settings through the same copied dec
       ['tasks', 'ws.tasks', 'Original task'],
       ['voice', 'cafe.ws.voice', 'Microphone'],
       ['exec', 'ws.exec', 'Codex'],
-      ['mem', 'cafe.memory', 'Owner person'],
       ['home', 'works.recent', 'Owner recent work'],
       ['board', 'ws.board', 'Owner backlog feature'],
       ['schedule', 'ws.schedule', 'Owner dated work'],
@@ -11869,73 +11075,6 @@ it('keeps a cover write operation after an unknown result and retries that exact
     expect(w.eval('VM.workCover().operation')).toBeNull();
   } finally {
     await w.__settled();
-    dom.window.close();
-  }
-});
-
-it('holds matter pages by source and keeps the request id for an unsure edit retry', async () => {
-  let matter = {
-    matterId: 'matter',
-    title: 'Owner matter',
-    description: 'Owner description',
-    status: 'active',
-    revision: 4,
-    updatedAt: 1,
-  };
-  const writes: Record<string, unknown>[] = [];
-  const { dom, w, port, buildModels, errors } = await boot(
-    undefined,
-    undefined,
-    undefined,
-    {},
-    (port) => {
-      const get = port.get;
-      port.get = vi.fn(async (path, params) =>
-        path === '/api/memory/matters'
-          ? { items: [matter], nextCursor: null }
-          : path === '/api/memory/matters/matter'
-            ? { matter, entries: [], nextCursor: null, summaryStatus: 'current' }
-            : get(path, params),
-      );
-      const post = port.post;
-      port.post = vi.fn(async (path, params, body) => {
-        if (path !== '/api/memory/matters/write') return post(path, params, body);
-        const command = body as Record<string, unknown>;
-        writes.push(structuredClone(command));
-        if (writes.length === 1) throw Object.assign(new Error('unknown receipt'), { status: 503 });
-        matter = { ...matter, title: String(command.title), revision: 5 };
-        return { outcome: 'edited', matter };
-      });
-    },
-    {},
-    { memory: ownerData().memory },
-  );
-  try {
-    expect(port.get).not.toHaveBeenCalledWith('/api/memory/matters', expect.anything());
-    w.eval("go('memory');A.matterOpen({id:''})");
-    await w.__settled();
-    expect(errors).not.toHaveBeenCalled();
-    expect(w.eval('VM.cafeMemory().view')).toBe('matters');
-    expect(w.document.body.textContent).toContain('Owner matter');
-    w.eval("A.matterOpen({id:'matter'})");
-    await w.__settled();
-    w.eval('A.matterEdit()');
-    w.document.getElementById('matter-title').value = 'Changed title';
-    await w.eval('dialogSubmit(S.dialog)');
-    await w.__settled();
-    expect(w.eval('VM.memoryMatters().retryable')).toBe(true);
-    expect(await w.eval('A.matterRetry()')).toBe(true);
-    await w.__settled();
-    expect(writes[1]).toEqual(writes[0]);
-    expect(writes[1]).toMatchObject({
-      operation: 'edit',
-      matterId: 'matter',
-      expectedRevision: 4,
-      title: 'Changed title',
-    });
-    expect(w.eval('VM.memoryMatters().matter.title')).toBe('Changed title');
-    expect(buildModels).not.toHaveBeenCalled();
-  } finally {
     dom.window.close();
   }
 });

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { eventsRoutes } from '../.tmp/integration-tests/routes/events.mjs';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { eventsRoutes } from '../dist/routes/events.js';
 
 it('uses the verified callback principal and validated filters for Event list and detail reads', async (t) => {
   const app = Fastify();
@@ -26,7 +26,7 @@ it('uses the verified callback principal and validated filters for Event list an
     },
   });
   const headers = { 'x-invocation-id': credentials.invocationId, 'x-callback-token': credentials.callbackToken };
-  const path = '/api/memory/events';
+  const path = '/api/plugins/official.memory/events';
   assert.equal((await app.inject({ url: path })).statusCode, 401);
   assert.equal((await app.inject({ url: path, headers: { ...headers, 'x-callback-token': 'wrong' } })).statusCode, 401);
   for (const filter of ['limit=201', 'trigger=invalid']) {
@@ -48,7 +48,7 @@ it('uses the verified callback principal and validated filters for Event list an
   assert.equal(calls[1][0].input.eventId, 'missing-event');
 });
 
-describe('POST /api/memory/events/backfill (F227 PR-2 Task 7)', () => {
+describe('POST /api/plugins/official.memory/events/backfill (F227 PR-2 Task 7)', () => {
   it('forwards authenticated browser and callback backfill under their exact scope, returning 503 when disabled', async (t) => {
     const app = Fastify();
     t.after(() => app.close());
@@ -79,7 +79,7 @@ describe('POST /api/memory/events/backfill (F227 PR-2 Task 7)', () => {
         },
       },
     });
-    const url = '/api/memory/events/backfill';
+    const url = '/api/plugins/official.memory/events/backfill';
     const post = (headers, payload) => app.inject({ method: 'POST', url, headers, payload });
     const callbackHeaders = { 'x-invocation-id': 'backfill-invocation', 'x-callback-token': 'backfill-token' };
     assert.equal((await post({ ...callbackHeaders, 'x-callback-token': 'wrong' })).statusCode, 401);
@@ -126,7 +126,7 @@ it('magic meanings require authentication and forward Host governance through th
       },
     },
   });
-  const url = '/api/memory/magic-words';
+  const url = '/api/plugins/official.memory/magic-words';
   assert.equal((await app.inject({ url })).statusCode, 401);
   assert.equal(calls.length, 0);
   const response = await app.inject({ url, headers: { 'x-fixture-session': '1' } });

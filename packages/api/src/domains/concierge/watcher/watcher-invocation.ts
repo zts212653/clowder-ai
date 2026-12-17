@@ -83,7 +83,8 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
 
   const recovery = run.state.attempt !== undefined;
   const instructions = watcherSystemPrompt(run.session.catId);
-  const catalog = watcherToolSurface();
+  const contribution = owners.contributions?.();
+  const catalog = watcherToolSurface(contribution);
   const raw = await watcherWindow(owners.messages, source, run.state, instructions, catalog.tools, input.signal);
   const { scopeEnv, configuredSurface, parentInvocationId, auth } = await watcherInvocationAuthority(
     owners,
@@ -91,6 +92,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
     source,
     raw.messageIds,
     input.recoveryOnly,
+    { contribution },
   );
   run.window = {
     frontier: raw.frontier,
@@ -159,6 +161,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
       return;
     }
     bridge = await createWatcherNativeBridge({
+      contribution,
       credentials: {
         invocationId: auth.invocationId,
         callbackToken: auth.callbackToken,

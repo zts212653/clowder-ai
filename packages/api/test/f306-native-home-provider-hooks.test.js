@@ -1,13 +1,14 @@
-// Home provider integration: the Claude hook intentionally is not exported.
-// Portable classifier cases and the shared CLI remain in their public suites.
+// Exercise the Bash payload through the shipped CLI and, in source checkouts,
+// the Claude wrapper. A missing wrapper in a source checkout must still fail.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { nativeHookTestEnv } from './helpers/native-hook-programs.js';
+import { nativeHookPrograms, nativeHookTestEnv } from './helpers/native-hook-programs.js';
+
+const hooks = nativeHookPrograms().map(([program, script]) => [program, [script]]);
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'f306-home-provider-')));
 const main = join(root, 'cat-cafe');
@@ -29,12 +30,7 @@ test('real provider hook entries accept the comparison chain and reject a protec
   writeFileSync(join(source, 'file.txt'), 'same\n');
   writeFileSync(join(destination, 'file.txt'), 'same\n');
   const command = `diff -qr ${source} ${destination} && find ${source} -type f && du -sk ${source} ${destination}`;
-  const guard = fileURLToPath(new URL('../../../scripts/native-effect-target-guard.mjs', import.meta.url));
-  const claude = fileURLToPath(new URL('../../../.claude/hooks/runtime-sanctuary-guard.sh', import.meta.url));
-  for (const [binary, args] of [
-    [process.execPath, [guard]],
-    ['/bin/bash', [claude]],
-  ]) {
+  for (const [binary, args] of hooks) {
     const allowed = spawnSync(binary, args, {
       env: nativeHookTestEnv(),
       input: JSON.stringify({ tool_name: 'Bash', cwd: main, tool_input: { command } }),
@@ -51,16 +47,14 @@ test('real provider hook entries accept the comparison chain and reject a protec
       }),
       encoding: 'utf8',
     });
+    assert.equal(blocked.status, 0, blocked.stderr);
     assert.equal(JSON.parse(blocked.stdout).hookSpecificOutput.permissionDecision, 'deny');
   }
   const compared = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
   assert.equal(compared.status, 0, compared.stderr);
   assert.ok(compared.stdout.includes(join(source, 'file.txt')));
   const counted = `diff -qr ${source} ${destination} && find ${source} -type f | wc -l && du -sk ${source} ${destination}`;
-  for (const [binary, args] of [
-    [process.execPath, [guard]],
-    ['/bin/bash', [claude]],
-  ]) {
+  for (const [binary, args] of hooks) {
     const result = spawnSync(binary, args, {
       env: nativeHookTestEnv(),
       input: JSON.stringify({ tool_name: 'Bash', cwd: runtime, tool_input: { command: counted } }),
@@ -74,9 +68,8 @@ test('real provider hook entries accept the comparison chain and reject a protec
   assert.match(countResult.stdout, /^\s*1\s*$/m);
 });
 
-test('real Claude hook entry refuse output syntax before an effect', () => {
-  const claude = fileURLToPath(new URL('../../../.claude/hooks/runtime-sanctuary-guard.sh', import.meta.url));
-  for (const [program, args] of [['/bin/bash', [claude]]]) {
+test('provider hooks refuse protected output syntax before an effect', () => {
+  for (const [program, args] of hooks) {
     for (const command of [
       'git diff HEAD~1',
       'git cat-file -p HEAD~1',
@@ -120,7 +113,7 @@ test('real Claude hook entry refuse output syntax before an effect', () => {
   }
 });
 
-test('real Claude gh entry preserves inherited lookup and refuses inline selectors', async (t) => {
+test('provider hooks accept a canonical gh read and leave inline selectors unproved', () => {
   const gh = join(guardedBin, 'gh');
   const delegate = join(ordinary, 'gh');
   const evilBin = join(ordinary, 'evilbin');
@@ -140,22 +133,17 @@ test('real Claude gh entry preserves inherited lookup and refuses inline selecto
     `env PATH=${evilBin}:${process.env.PATH} CAT_CAFE_REAL_GH_PATH=${delegate} ${gh} pr view 5346`,
   ];
   try {
-    await t.test('real Claude hook accepts canonical read and leaves inline selectors unproved', () => {
-      const hook = fileURLToPath(new URL('../../../.claude/hooks/runtime-sanctuary-guard.sh', import.meta.url));
-      for (const [command, expected] of [
-        [`${gh} pr view 5346`, 'allow'],
-        ...inline.map((command) => [command, 'allow']),
-      ]) {
-        const result = spawnSync('/bin/bash', [hook], {
+    for (const [program, args] of hooks) {
+      for (const command of [`${gh} pr view 5346`, ...inline]) {
+        const result = spawnSync(program, args, {
           env: nativeHookTestEnv(),
           input: JSON.stringify({ tool_name: 'Bash', cwd: runtime, tool_input: { command } }),
           encoding: 'utf8',
         });
         assert.equal(result.status, 0, result.stderr);
-        if (expected === 'allow') assert.equal(result.stdout.trim(), '');
-        else assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, 'deny');
+        assert.equal(result.stdout.trim(), '', command);
       }
-    });
+    }
   } finally {
     if (savedPath === undefined) delete process.env.PATH;
     else process.env.PATH = savedPath;

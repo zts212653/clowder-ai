@@ -85,13 +85,11 @@ export async function diagnosticFetch(
     if (error instanceof Object) {
       const [pathname, search] = path.split('?');
       const query = new URLSearchParams(search);
-      // These three reads have their own error and retry states. Session timeouts still report globally.
+      // These reads have their own error and retry states. Session timeouts still report globally.
       const localTimeout =
         errorKind === 'timeout' &&
         method === 'GET' &&
-        (path === '/api/plugin-manager/pdl' ||
-          (pathname === '/api/artifacts' && query.get('view') === 'recent-works') ||
-          (pathname === '/api/memory/recall' && query.get('days') === '0' && query.has('threadId')));
+        (path === '/api/plugin-manager/pdl' || (pathname === '/api/artifacts' && query.get('view') === 'recent-works'));
       // The home window registers and releases its connection lease automatically.
       const homeLeaseMaintenance =
         (method === 'POST' && pathname === '/api/concierge/home/clients') ||

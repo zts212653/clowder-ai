@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
+import { evidenceRoutes } from '../.tmp/integration-tests/routes/evidence.mjs';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackMemoryRoutes } from '../dist/routes/callback-memory-routes.js';
-import { evidenceRoutes } from '../dist/routes/evidence.js';
+import { registerMessageSearchRoute } from '../dist/routes/message-search-handler.js';
 
 describe('HTTP/callback common message search contract', () => {
   let app;
@@ -56,7 +57,8 @@ describe('HTTP/callback common message search contract', () => {
         return response;
       },
     };
-    await app.register(evidenceRoutes, { messageSearchService });
+    registerMessageSearchRoute(app, messageSearchService);
+    await app.register(evidenceRoutes, {});
     await registerCallbackMemoryRoutes(app, { registry, messageSearchService });
     await app.ready();
   });
@@ -65,7 +67,7 @@ describe('HTTP/callback common message search contract', () => {
 
   it('defaults ordinary human and authenticated cat omission to relevance while preserving explicit time', async () => {
     for (const [path, auth] of [
-      ['/api/evidence/search', { 'x-cat-cafe-user': 'owner' }],
+      ['/api/messages/search', { 'x-cat-cafe-user': 'owner' }],
       ['/api/callbacks/search-evidence', headers],
     ]) {
       for (const [suffix, expected] of [
@@ -80,15 +82,18 @@ describe('HTTP/callback common message search contract', () => {
   });
 
   it('requires identity for message mode while preserving public document searches', async () => {
-    const res = await app.inject('/api/evidence/search?q=piano&resultUnit=message');
+    const res = await app.inject('/api/messages/search?q=piano&resultUnit=message');
     assert.equal(res.statusCode, 401);
     assert.equal(calls.length, 0);
-    assert.equal((await app.inject('/api/evidence/search?q=piano')).statusCode, 200);
+    assert.equal((await app.inject('/api/plugins/official.memory/evidence/search?q=piano')).statusCode, 200);
   });
 
   it('uses the same validated input for human HTTP and invocation-bound callback', async () => {
     const query = 'q=piano&resultUnit=message&scope=threads&threadId=visible&messageSort=relevance&mode=hybrid&limit=3';
-    const human = await app.inject({ url: `/api/evidence/search?${query}`, headers: { 'x-cat-cafe-user': 'owner' } });
+    const human = await app.inject({
+      url: `/api/messages/search?${query}`,
+      headers: { 'x-cat-cafe-user': 'owner' },
+    });
     const cat = await app.inject({ url: `/api/callbacks/search-evidence?${query}`, headers });
     assert.equal(human.statusCode, 200);
     assert.equal(cat.statusCode, 200);
@@ -123,7 +128,7 @@ describe('HTTP/callback common message search contract', () => {
     assert.equal(calls[0].principal.userId, 'owner');
     assert.equal(calls[0].principal.source.messageId, 'exact-question');
     const human = await app.inject({
-      url: '/api/evidence/search?q=piano&resultUnit=message&sourceMessageId=old',
+      url: '/api/messages/search?q=piano&resultUnit=message&sourceMessageId=old',
       headers: { 'x-cat-cafe-user': 'owner' },
     });
     assert.equal(human.statusCode, 200);
@@ -133,7 +138,7 @@ describe('HTTP/callback common message search contract', () => {
   it('denies callback without verified credentials and rejects proxied human headers', async () => {
     assert.equal((await app.inject('/api/callbacks/search-evidence?q=piano&resultUnit=message')).statusCode, 401);
     const res = await app.inject({
-      url: '/api/evidence/search?q=piano&resultUnit=message',
+      url: '/api/messages/search?q=piano&resultUnit=message',
       headers: { 'x-cat-cafe-user': 'owner', 'x-forwarded-for': '192.0.2.1' },
     });
     assert.equal(res.statusCode, 401);
@@ -143,7 +148,7 @@ describe('HTTP/callback common message search contract', () => {
   it('does not silently turn a global message scope into all knowledge or coverage search', async () => {
     for (const bad of ['scope=all', 'dimension=global', 'intent=coverage']) {
       const res = await app.inject({
-        url: `/api/evidence/search?q=piano&resultUnit=message&${bad}`,
+        url: `/api/messages/search?q=piano&resultUnit=message&${bad}`,
         headers: { 'x-cat-cafe-user': 'owner' },
       });
       assert.equal(res.statusCode, 400, bad);

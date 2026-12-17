@@ -3751,8 +3751,17 @@ describe('Callback Routes', () => {
 
   // ---- Memory Plugin callbacks ----
 
+  async function createMemoryApp(ports = {}) {
+    const { registerCallbackMemoryRoutes } = await import(
+      '../.tmp/integration-tests/routes/callback-memory-routes.mjs'
+    );
+    return createApp({
+      registerContributions: (scope) => registerCallbackMemoryRoutes(scope, { registry, ...ports }),
+    });
+  }
+
   test('GET search-evidence returns Plugin evidence in the callback response', async () => {
-    const app = await createApp({
+    const app = await createMemoryApp({
       documentSearch: {
         async attempt(_command, caller) {
           await caller.assertCurrent();
@@ -3795,7 +3804,7 @@ describe('Callback Routes', () => {
 
   test('GET search-evidence sends the query and effective limit under the verified invocation', async () => {
     const calls = [];
-    const app = await createApp({
+    const app = await createMemoryApp({
       documentSearch: {
         async attempt(command, actor) {
           await actor.assertCurrent();
@@ -3823,7 +3832,7 @@ describe('Callback Routes', () => {
   });
 
   test('GET search-evidence degrades when the Plugin invocation fails', async () => {
-    const app = await createApp({
+    const app = await createMemoryApp({
       documentSearch: {
         attempt: async () => ({ status: 'failed', effect: 'unknown', error: new Error('SQLite error') }),
       },
@@ -3838,7 +3847,7 @@ describe('Callback Routes', () => {
   });
 
   test('GET search-evidence returns 401 for invalid credentials', async () => {
-    const app = await createApp();
+    const app = await createMemoryApp();
     const { invocationId } = await registry.create('user-1', 'codex');
 
     const response = await app.inject({
@@ -3852,7 +3861,7 @@ describe('Callback Routes', () => {
 
   test('POST reflect returns the Plugin reflection under the verified invocation', async () => {
     let captured;
-    const app = await createApp({
+    const app = await createMemoryApp({
       async reflectMemory(query, actor) {
         await actor.assertCurrent();
         captured = { query, userId: actor.userId, invocationId: actor.invocationId };
@@ -3878,7 +3887,7 @@ describe('Callback Routes', () => {
   });
 
   test('POST reflect degrades when the Plugin invocation throws', async () => {
-    const app = await createApp({
+    const app = await createMemoryApp({
       async reflectMemory() {
         throw new Error('reflection failure');
       },
@@ -3902,7 +3911,7 @@ describe('Callback Routes', () => {
   });
 
   test('POST reflect returns 401 for invalid credentials', async () => {
-    const app = await createApp();
+    const app = await createMemoryApp();
     const { invocationId } = await registry.create('user-1', 'codex');
 
     const response = await app.inject({

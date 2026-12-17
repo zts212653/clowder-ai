@@ -59,8 +59,6 @@
 .ws-chip-t[data-k="git"] > .ws-chip-l { max-inline-size: none; }
 [data-view="ws.git"] .vw-label:has(> svg[data-i="branch"]) { display: inline-flex; align-items: center; gap: var(--sp-xs); }
 [data-view="replay.body"] #theater { padding-block-end: max(var(--sp-xl), 96px); }
-.panel.ws [data-view="cafe.memory"] > .toolbar > .seg { flex-wrap: wrap; }
-.panel.ws [data-view="cafe.memory"] > .toolbar > .seg > button { flex: none; white-space: nowrap; }
 .panel.ws [data-view="cafe.ws.team"] > .ws-dhead { flex-wrap: nowrap; }
 .panel.ws [data-view="cafe.ws.team"] > .ws-dhead > .grow { min-inline-size: 0; }
 .panel.ws [data-view="cafe.ws.team"] > .ws-dhead > .ws-acts { flex: none; margin-inline-start: auto; }

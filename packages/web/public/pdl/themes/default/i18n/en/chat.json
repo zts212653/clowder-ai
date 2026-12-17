@@ -77,8 +77,12 @@
   "chat": {
     "sidebar": {
       "searchFailed": "Could not search earlier conversations",
-      "grouping": { "unnamed": "Unnamed group" },
-      "tags": { "search": "Search tags" },
+      "grouping": {
+        "unnamed": "Unnamed group"
+      },
+      "tags": {
+        "search": "Search tags"
+      },
       "menu": {
         "label": "Let cats classify ({0} unclassified)",
         "classifyManually": "Classify manually in bulk…",
@@ -132,12 +136,6 @@
         "/help": "List available commands",
         "/config": "View conversation configuration",
         "/config set": "Change a setting, for example /config set thinking high",
-        "/remember": "Ask a cat to remember something",
-        "/recall": "Recall memory by keyword",
-        "/approve": "Confirm a pending memory",
-        "/archive": "Archive a memory",
-        "/evidence": "Search evidence",
-        "/reflect": "Ask a cat to reflect",
         "/tasks extract": "Extract tasks from the conversation",
         "/vote": "Start a vote; /vote status · cast · end",
         "/thread": "Reference a conversation",
@@ -148,23 +146,15 @@
         "vote": "Start a vote",
         "voteStatus": "{0}: {1} votes",
         "noVote": "No vote in progress",
-        "remember": "Remembered: {0}",
-        "recall": "Recall {0}",
         "configSet": "Set: {0}",
         "config": "Conversation configuration",
         "tasks": "Extracted 2 tasks from the conversation",
-        "evidence": "Evidence: {0}",
-        "reflect": "Sol started reflecting; results will be recorded in memory",
-        "approve": "Memory confirmed",
-        "archive": "Memory archived",
         "unknown": "Unknown command. Type / to see available commands",
         "game": "Start Werewolf",
         "undefined": "{2}"
       },
       "body": {
-        "recall": "Found {1} memories.",
         "config": "- Default cat: Sol @sol\n- Send mode: {2}\n- Reasoning effort: default",
-        "evidence": "3 evidence items; highest match 0.82.",
         "game": "{3} · {4}{5}, {1} cats participate. Opus @opus is the judge."
       },
       "query": {
@@ -172,15 +162,9 @@
         "vote": "{0}",
         "voteStatus": "{0}",
         "noVote": "{0}",
-        "remember": "{2}",
-        "recall": "{1}",
         "configSet": "{0}",
         "config": "{0}",
         "tasks": "{0}",
-        "evidence": "{0}",
-        "reflect": "{0}",
-        "approve": "{0}",
-        "archive": "{0}",
         "unknown": "{0}",
         "game": "{0}",
         "undefined": "{0}"
@@ -235,8 +219,7 @@
       "thread": "New conversation · {0}",
       "command": "Run command · {0}",
       "ask": "Answer needed · {0}",
-      "proposal": "Proposal · {0}",
-      "memory": "Memory proposal · {0}"
+      "proposal": "Proposal · {0}"
     },
     "inboxCard": "{0} · {1} · {2}",
     "cardTitle": {
@@ -397,207 +380,6 @@
       "missing": "Not prepared",
       "building": "Preparing",
       "failed": "Preparation failed"
-    }
-  },
-  "memoryOwners": {
-    "health": {
-      "distributionShare": "{0} {1}%",
-      "brokenLinks": "{0} broken links",
-      "libraryHealth": "Library health",
-      "librarySummary": "{0} collections, {1} archived",
-      "searchQuality": "Search quality",
-      "hitRate": "Hit rate {0}",
-      "replayDrift": "Replay similarity",
-      "label": "Broken links",
-      "value": "{0} searches · {1} reflections",
-      "recallWindow": "{0} recalls / {1} day",
-      "indexUnavailable": "Memory indexing is temporarily unavailable.",
-      "knowledgeDistribution": "Knowledge distribution"
-    },
-    "forgetDialog": {
-      "consequences": "After forgetting, cats will no longer recall this item, and it will be removed from recall history.",
-      "check": "I understand this cannot be undone"
-    },
-    "candidate": {
-      "title": "Expand visibility?",
-      "ok": "Include and expand visibility"
-    },
-    "rebuild": {
-      "title": "Rebuild {0}?",
-      "text": "Recall will be slower during rebuilding, which takes about {0} minutes.",
-      "ok": "Rebuild index"
-    },
-    "categories": {
-      "meeting": "Meetings"
-    },
-    "search": {
-      "rank": "Rank {0}",
-      "relevance": {
-        "exact_anchor": "Exact anchor match",
-        "exact_title": "Exact title match",
-        "phrase": "Source phrase match",
-        "unknown": "Relevance not yet determined"
-      }
-    },
-    "category": {
-      "taste": "Preferences",
-      "person": "People",
-      "entity": "Entities",
-      "meeting": "Meetings · not connected yet"
-    },
-    "service": {
-      "state": {
-        "starting": "starting"
-      }
-    },
-    "stateNote": {
-      "unavailable": "Temporarily unavailable",
-      "pending_approval": "Awaiting decision",
-      "not_now": "Deferred",
-      "partially_materialized": "Partially accepted",
-      "materialized": "Accepted",
-      "withdrawn": "Retracted",
-      "active": "",
-      "current": "",
-      "retired": "Retired",
-      "pending": "Awaiting decision",
-      "approving": "Working",
-      "approved": "Approved",
-      "rejected": "Denied",
-      "applied": "Applied",
-      "replayed": "Confirmed",
-      "undefined": ""
-    },
-    "field": {
-      "occurredAt": "Occurred at",
-      "duration": "Duration",
-      "asOf": "Reference as of",
-      "brakeAction": "Next similar task",
-      "brakeRule": "Recorded rule",
-      "why": "Why",
-      "advice": "Suggestion",
-      "goal": "Goal"
-    },
-    "metric": {
-      "passages": "Passages",
-      "relations": "Edges",
-      "totalDocs": "Total documents",
-      "contradictions": "Contradictions",
-      "stale": "Stale · Unverified",
-      "currentOpening": "Current version included",
-      "currentRead": "Current version read",
-      "allOpening": "All versions included",
-      "allRead": "All versions read",
-      "backend": "Backend",
-      "threads": "Threads",
-      "vectors": "Embedded passages",
-      "rebuilt": "Last rebuild"
-    },
-    "fieldValue": {
-      "brakeAction": "Not connected"
-    },
-    "metricValue": {
-      "rebuilt": "{0} ago"
-    },
-    "state": {
-      "active": "Current record",
-      "current": "Current assessment"
-    },
-    "layer": {
-      "primer": "Profiles",
-      "corpus": "Shared facts",
-      "capsule": "Opening summary"
-    },
-    "forget": "Permanently forget person",
-    "retireClaim": "No longer valid",
-    "redacted": "This content was forgotten",
-    "sourceMissing": "Original source not recorded",
-    "claims": "Facts and assessments",
-    "interactions": "Shared experiences",
-    "topic": "Topic and significance",
-    "curatedBy": "Curated by {0}",
-    "aliases": "Aliases",
-    "predicate": "Fact name",
-    "value": "Fact value",
-    "statement": "Assessment",
-    "stance": "Stance",
-    "headline": "Experience",
-    "takeaway": "Takeaway",
-    "scene": "Scene at the time",
-    "quotes": "Original words",
-    "endorsed": "Endorsed",
-    "rejected": "Not endorsed",
-    "uncertain": "Uncertain",
-    "proposal": "Revision proposal",
-    "proposals": "Profile proposals",
-    "corrections": "Correction proposals",
-    "noProposals": "No proposals",
-    "usage": "Context inclusion and read history",
-    "usageKind": {
-      "opening": "Included at opening",
-      "read": "Read"
-    },
-    "openingMode": "Opening reference",
-    "mode": {
-      "onDemand": "Revisit on demand"
-    },
-    "widen": "Visibility expands: {0} → {1}",
-    "curation": "Memory curation",
-    "matter": {
-      "search": "Find a matter",
-      "readError": "This matter is temporarily unavailable.",
-      "empty": "No matters recorded yet.",
-      "stale": "Content changed. Read again.",
-      "unavailable": "Source unavailable. Read again.",
-      "edit": "Edit description",
-      "addSource": "Add source",
-      "description": "Cat's description",
-      "sourcesChanged": "The source was corrected; the summary has not been reviewed. Check the original words and update the description.",
-      "sourceChanged": "The original message was corrected. Select the source again.",
-      "quoted": "Referenced material",
-      "superseded": "Replaced",
-      "retiredEntry": "No longer applicable",
-      "replace": "Replace source",
-      "retireEntry": "Mark no longer applicable",
-      "retire": "Retired",
-      "forget": "Forget this matter",
-      "messageLink": "Message link",
-      "quote": "Quoted text",
-      "confirmTitle": {
-        "forget": "Forget “{0}”?",
-        "retire": "Stop using “{0}”?"
-      },
-      "confirmText": {
-        "forget": "Delete this page and its source links. Original messages are preserved. This cannot be undone.",
-        "retire": "Stop using it in future reviews; preserve the record and sources."
-      }
-    },
-    "deferred": {
-      "title": "Deferred person notes",
-      "error": "Deferred notes unavailable",
-      "empty": "No deferred person notes",
-      "awaiting": "Awaiting confirmation",
-      "deferred": "Deferred",
-      "claimed": "Being organized",
-      "withdrawn": "Withdrawn; content cleared",
-      "notActionable": "Not adopted; content cleared",
-      "proposed": "Converted to a person proposal",
-      "unknown": "Status unknown",
-      "pendingForget": "Permanent forgetting is incomplete",
-      "withdraw": "Withdraw",
-      "forget": "Forget permanently",
-      "proposal": "Open original proposal"
-    },
-    "personMaintenance": {
-      "unknown": "Result unconfirmed; retry continues the same operation.",
-      "retry": "Retry this operation",
-      "usageError": "Read usage unavailable",
-      "directRead": "Direct reads",
-      "cueDrill": "Memory cue opens",
-      "forgetItem": "Forget this content",
-      "confirmTitle": "Confirm person memory action",
-      "withdrawConfirm": "Stop processing and clear this deferred note. The original conversation is retained.",
-      "forgetConfirm": "Permanently forget this content. This cannot be undone. The original conversation is retained."
     }
   },
   "chatMessage": {
@@ -1088,27 +870,6 @@
     "label": "Replay theater",
     "empty": "No replay records yet"
   },
-  "memoryGroup": {
-    "unreadable": "The original record cannot be read",
-    "matter": "Matter",
-    "person": "Person memory",
-    "profile": "Profile",
-    "taste": "Taste",
-    "entity": "Entity",
-    "event": "Event correction",
-    "saved": "Saved",
-    "deferred": "Deferred",
-    "joined": "Joined",
-    "unavailable": "Unavailable",
-    "refused": "Not saved",
-    "completed": "Completed",
-    "forgotten": "Forgotten",
-    "sourceChanged": "Source changed",
-    "source": "View source",
-    "change": "Suggest changes",
-    "changePrompt": "Please revise and resubmit this memory proposal:",
-    "changeBlocked": "The original conversation draft is not ready. Please try again."
-  },
   "proposalRecovery": {
     "uncertain": "Approval outcome is unconfirmed",
     "retryable": "Confirmed pending; approval can be retried",
@@ -1124,5 +885,58 @@
     "open": "View in workbench",
     "cancel": "Cancel hold",
     "cancelTitle": "Cancel {0}'s hold?"
+  },
+  "reviewState": {
+    "note": {
+      "unavailable": "Temporarily unavailable",
+      "pending_approval": "Awaiting decision",
+      "not_now": "Deferred",
+      "partially_materialized": "Partially accepted",
+      "materialized": "Accepted",
+      "withdrawn": "Retracted",
+      "active": "",
+      "current": "",
+      "retired": "Retired",
+      "pending": "Awaiting decision",
+      "approving": "Working",
+      "approved": "Approved",
+      "rejected": "Denied",
+      "applied": "Applied",
+      "replayed": "Confirmed",
+      "undefined": ""
+    },
+    "state": {
+      "active": "Current record",
+      "current": "Current assessment"
+    }
+  },
+  "sharedLabels": {
+    "misc": {
+      "aliases": "Aliases",
+      "field": {
+        "duration": "Duration",
+        "occurredAt": "Occurred at",
+        "brakeRule": "Recorded rule",
+        "asOf": "Reference as of",
+        "brakeAction": "Next similar task",
+        "goal": "Goal",
+        "advice": "Suggestion",
+        "why": "Why"
+      },
+      "stance": "Stance",
+      "takeaway": "Takeaway",
+      "service": {
+        "state": {
+          "starting": "starting"
+        }
+      },
+      "quotes": "Original words",
+      "openingMode": "Opening reference",
+      "uncertain": "Uncertain",
+      "topic": "Topic and significance",
+      "categories": {
+        "meeting": "Meetings"
+      }
+    }
   }
 }

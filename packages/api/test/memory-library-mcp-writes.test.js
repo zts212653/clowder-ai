@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../dist/routes/library.js';
-import { libraryReadProvider } from '../dist/routes/memory/library-read-provider.js';
+import { libraryRoutes } from '../.tmp/integration-tests/routes/library.mjs';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
 
 test('real MCP lifecycle writers reach owner-configured library routes without browser cookies', async () => {
   const content = '/fixture-library/source';
@@ -35,9 +35,9 @@ test('real MCP lifecycle writers reach owner-configured library routes without b
     await app.listen({ host: '127.0.0.1', port: 0 });
     process.env.CAT_CAFE_API_URL = app.listeningOrigin;
     process.env.CAT_CAFE_USER_ID = 'owner';
-    const tools = await import('../../mcp-server/dist/tools/library-lifecycle-tools.js');
+    const tools = await import('../../mcp-server/.tmp/integration-tests/tools/library-lifecycle-tools.mjs');
     // Creating a collection moved to the owner library page (2026-11-10); register it through the same route here.
-    const registered = await fetch(`${app.listeningOrigin}/api/library/register`, {
+    const registered = await fetch(`${app.listeningOrigin}/api/plugins/official.memory/library/register`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-cat-cafe-user': 'owner' },
       body: JSON.stringify({
@@ -89,7 +89,7 @@ test('library local writer accepts only direct owner principals; browser headers
   });
   try {
     for (const action of ['rebuild', 'archive', 'unarchive']) {
-      const url = `/api/library/domain:missing/${action}`;
+      const url = `/api/plugins/official.memory/library/domain:missing/${action}`;
       const inject = (headers = {}, remoteAddress = '127.0.0.1') =>
         app.inject({ method: 'POST', url, headers, remoteAddress });
       assert.equal((await inject()).statusCode, 401);

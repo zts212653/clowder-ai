@@ -35,7 +35,7 @@ export {
 export { SandboxedWidgetFrame } from './SandboxedWidgetFrame';
 export { SelectionQuoteButton } from './SelectionQuoteButton';
 export { ComposerControl, ComposerFrame, HeaderFrame, WorldRailFrame } from './ShellFrame';
-export { CatBallImage, MemoryBookStarIcon, ShellGlyph, type ShellGlyphName, WorksIcon } from './ShellIcons';
+export { CatBallImage, ShellGlyph, type ShellGlyphName, WorksIcon } from './ShellIcons';
 export { StickerArtwork } from './StickerArtwork';
 export { type StickerChoice, StickerPicker, type StickerPickerProps } from './StickerPicker';
 export { sanitizeWidgetHtml } from './sanitize-widget-html';

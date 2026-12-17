@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+import { memoryPageReadRoutes } from '../../../.tmp/integration-tests/routes/memory-page-read.mjs';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { memoryPageReadRoutes } from '../../../dist/routes/memory-page-read.js';
 
 test('owner Recall proxies shared records with signed pagination and no fallback on plugin disable', async (t) => {
   const app = Fastify();
@@ -60,7 +60,7 @@ test('owner Recall proxies shared records with signed pagination and no fallback
       },
     },
   });
-  const url = '/api/memory/recall?days=0&limit=1&threadId=shared';
+  const url = '/api/plugins/official.memory/recall?days=0&limit=1&threadId=shared';
   assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'owner' } })).statusCode, 401);
   const remoteSession = await app.inject({ url: '/api/session', remoteAddress: '192.0.2.3' });
   const cookieHeader = (login) => login.cookies.map(({ name, value }) => `${name}=${value}`).join('; ');

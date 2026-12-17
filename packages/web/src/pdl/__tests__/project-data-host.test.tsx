@@ -45,7 +45,6 @@ const owners = vi.hoisted(() => {
     'replay',
     'voice',
     'reviews',
-    'memory',
     'trash',
     'film',
     'canon',
@@ -92,7 +91,6 @@ vi.mock('../usePreviewBindings', () => ({ usePreviewBindings: () => owners.previ
 vi.mock('../useReplayBindings', () => ({ useReplayBindings: () => owners.replay }));
 vi.mock('../useVoiceBindings', () => ({ useVoiceBindings: () => owners.voice }));
 vi.mock('../useReviewBindings', () => ({ useReviewBindings: () => owners.reviews, ReviewOwnerBinding: () => null }));
-vi.mock('../useMemoryBindings', () => ({ useMemoryBindings: () => owners.memory }));
 vi.mock('../useTrashBindings', () => ({ useTrashBindings: () => owners.trash }));
 vi.mock('@/utils/sidebar-thread-snapshot', () => ({
   invalidateSidebarProjection: vi.fn(async () => true),

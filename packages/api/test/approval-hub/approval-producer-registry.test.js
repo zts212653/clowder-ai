@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { before, describe, it } from 'node:test';
 
 let ApprovalProducerRegistry;
@@ -36,6 +37,44 @@ function completeBindings() {
 }
 
 describe('F246 ApprovalProducerRegistry', () => {
+  it('rejects missing, extra and duplicate producers in the release receipt', async () => {
+    const { verifyReviewedApprovalIds } = await import('../../dist/reviewed-contributions.js');
+    const ids = JSON.parse(
+      readFileSync(new URL('../../governance/reviewed-approval-producers.json', import.meta.url), 'utf8'),
+    );
+    verifyReviewedApprovalIds([...ids].reverse());
+    for (const changed of [ids.slice(1), [...ids, 'extra'], [...ids, ids[0]]]) {
+      assert.throws(() => verifyReviewedApprovalIds(changed), /Unreviewed approval producer set/);
+    }
+  });
+
+  it('withdraws optional producers from direct calls and fan-out until active again', async () => {
+    const bindings = completeBindings();
+    const [id] = APPROVAL_PRODUCER_IDS;
+    let active = true;
+    let calls = 0;
+    bindings[id].available = () => active;
+    bindings[id].adapter.listPending = async () => {
+      calls++;
+      return [];
+    };
+    const registry = new ApprovalProducerRegistry(bindings);
+    await registry.listPendingFor(id, 'owner');
+    active = false;
+    assert.equal(
+      registry.manifest().some((entry) => entry.id === id),
+      false,
+    );
+    await registry.listPending('owner');
+    assert.throws(() => registry.get(id), { statusCode: 404 });
+    await assert.rejects(registry.listPendingFor(id, 'owner'), { statusCode: 404 });
+    assert.equal(calls, 1);
+    active = true;
+    await registry.listPending('owner');
+    assert.equal(calls, 2);
+    assert.equal(registry.manifest().filter((entry) => entry.id === id).length, 1);
+  });
+
   it('projects original expiry and withdrawal through settled history without guessing other closure reasons', async () => {
     const bindings = completeBindings();
     bindings.F225.adapter.listSettled = async () =>

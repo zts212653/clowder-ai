@@ -9,7 +9,6 @@ export const workspaceChromeCopy = defineShellCopy(
       homeTab: '首页',
       modeTabs: {
         dev: '开发',
-        recall: '记忆',
         'product-schedule': '日程',
         schedule: '调度',
         tasks: '毛线球',
@@ -74,7 +73,6 @@ export const workspaceChromeCopy = defineShellCopy(
       homeTab: 'Home',
       modeTabs: {
         dev: 'Development',
-        recall: 'Memory',
         'product-schedule': 'Schedule',
         schedule: 'Scheduling',
         tasks: 'Tasks',

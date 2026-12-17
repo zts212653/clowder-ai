@@ -29,7 +29,6 @@ export const scriptSources = [
   '/pdl-app/owner-projections.js',
   '/pdl-app/members.js',
   '/pdl-app/watcher.js',
-  '/pdl-app/matters.js',
   '/pdl-app/home.js',
   '/pdl-app/sidebar.js',
   '/pdl-app/inbox.js',

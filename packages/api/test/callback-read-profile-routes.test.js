@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { profileRevisionOf } from '@cat-cafe/shared/profile-revision';
 import Fastify from 'fastify';
+import { registerCallbackReadProfileRoutes } from '../.tmp/integration-tests/routes/callback-read-profile-routes.mjs';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackReadProfileRoutes } from '../dist/routes/callback-read-profile-routes.js';
 
 const layers = [
   ['primer', 'primer:maine-coon', 'cat-cafe-profile://relationship/current'],

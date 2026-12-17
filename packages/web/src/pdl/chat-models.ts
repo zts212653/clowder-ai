@@ -20,8 +20,6 @@ import { formatScheduleFields, scheduleEffect, scheduleTask } from '@/components
 import { adaptServiceState } from '@/components/settings/service-ui-adapter';
 import { projectDisplayName } from '@/components/ThreadSidebar/thread-utils';
 import { projectTargetReply } from '@/components/target-response-projection';
-import { deduplicateRecallEvents, groupRecallEvents, recallReplyInvocationId } from '@/hooks/recall-feed-model';
-import { filterRecallEvents } from '@/hooks/recall-tool-events';
 import type { CatData } from '@/hooks/useCatData';
 import type { RoutingPreviewState } from '@/hooks/useRoutingPreview';
 import rawTips from '@/lib/capability-tips.seed.json';
@@ -29,7 +27,6 @@ import { dshModelLabel } from '@/lib/dsh-model-label';
 import type { ChatMessage, QueueEntry, Thread, ToolEvent } from '@/stores/chat-types';
 import { type CloudRecoveryBinding, cloudRecoveryView } from './cloud-models';
 import { deliveryView, supplementView } from './delivery-models';
-import { type MemoryMessageBinding, memoryMessageView } from './memory-message-proposals';
 import { guessAndRenderCardType, type MessageCard } from './message-cards';
 import { wholeSelected } from './message-selection';
 import { type ProposalBinding, proposalView, type ScheduleBinding } from './proposal-models';
@@ -101,7 +98,6 @@ export interface ChatData {
   proposals?: Record<string, ProposalBinding>;
   schedules?: Record<string, ScheduleBinding>;
   cloudRecoveries?: Record<string, CloudRecoveryBinding>;
-  memoryProposals?: Record<string, MemoryMessageBinding>;
   fileUrl?: (url: string) => string;
   contextSearch?: { query: string; files: { path: string }[]; worktreeId: string | null };
   voice?: { state: string; duration: number; text: string; available: boolean };
@@ -381,33 +377,6 @@ export function evidenceMessageCards(
     }),
   );
 }
-function messageRecallCounts(data: ChatData, source: NonNullable<ChatProjectionInput['project']>['workbench']) {
-  const live = data.messages.flatMap((message) =>
-      message.extra?.crossPost || message.lifecycle?.kind === 'input'
-        ? []
-        : filterRecallEvents(message.toolEvents ?? []).map((event) => ({
-            ...event,
-            catId: message.catId,
-            invocationId: recallReplyInvocationId(message),
-            messageId: message.id,
-            replyTimestamp: message.timestamp,
-          })),
-    ),
-    events = deduplicateRecallEvents(
-      live,
-      source?.recall.events.map((event) => ({
-        ...event,
-        messageId: event.reply?.id ?? event.messageId,
-        replyTimestamp: event.reply?.timestamp ?? event.replyTimestamp,
-      })) ?? [],
-    );
-  return Object.fromEntries(
-    groupRecallEvents(events, data.messages).flatMap((group) =>
-      group.messageId ? [[group.messageId, group.events.length]] : [],
-    ),
-  );
-}
-
 function isPluginReplying(message: ChatMessage, timeline: readonly ChatMessage[]) {
   const reply = projectTargetReply(message, timeline);
   return !!reply?.showFrame && !reply.terminal;
@@ -516,9 +485,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             .filter((work) => work.work)
             .map((work) => ({ workId: work.work!.contentRef, version: work.work!.ownerRevision, title: work.name }))
         : [];
-    },
-    get recallCounts() {
-      return messageRecallCounts(raw, project?.workbench);
     },
   };
   const services = () => project?.voice?.services,
@@ -702,12 +668,10 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   // The stream's rows and how one row becomes an item: a list can build (and keep) each item on its own
   const streamParts = () => {
     const evidenceCards = related.evidenceCards,
-      recallCounts = related.recallCounts,
       timeline = messages(),
       rows = sourceMessages(timeline),
       proposalsOf = byMessage(data.proposals, (p) => p.target.mid),
       schedulesOf = byMessage(data.schedules, (s) => s.mid),
-      memoryOf = byMessage(data.memoryProposals, (binding) => binding.target.mid),
       recalledIds = new Set(data.messages.filter((m) => m.extra?.recall).map((m) => m.id));
     const item = (message: (typeof rows)[number], i: number) => {
       const from = messageSender(message),
@@ -746,7 +710,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       const scheduleRecord = schedule?.proposal;
       const scheduleSettled = scheduleRecord?.status === 'approved' || scheduleRecord?.status === 'rejected';
       const cloud = data.cloudRecoveries?.[message.id];
-      const memory = (memoryOf.get(message.id) ?? []).map((key) => data.memoryProposals![key])[0];
       return {
         kind: evidenceCards?.[message.id]
           ? 'evidence'
@@ -754,27 +717,23 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             ? 'workref'
             : cloud
               ? 'cloudRecovery'
-              : memory
-                ? memory.target.feature === 'F276'
-                  ? 'memprop'
-                  : 'proposal'
-                : scheduleRecord
+              : scheduleRecord
+                ? 'proposal'
+                : proposal
                   ? 'proposal'
-                  : proposal
-                    ? 'proposal'
-                    : ask
-                      ? 'ask'
-                      : message.summary
-                        ? 'summary'
-                        : message.type === 'user'
-                          ? 'user'
-                          : frame
-                            ? 'typing'
-                            : message.type === 'system'
-                              ? 'sys'
-                              : replying(message) && !body
-                                ? 'typing'
-                                : 'cat',
+                  : ask
+                    ? 'ask'
+                    : message.summary
+                      ? 'summary'
+                      : message.type === 'user'
+                        ? 'user'
+                        : frame
+                          ? 'typing'
+                          : message.type === 'system'
+                            ? 'sys'
+                            : replying(message) && !body
+                              ? 'typing'
+                              : 'cat',
         picking: ui.multi,
         picked: ui.picked[message.id] ? (wholeSelected(message, ui.picked[message.id]) ? true : 'mixed') : false,
         key: message.id,
@@ -817,85 +776,82 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           })() ??
           (cloud
             ? cloudRecoveryView(cloud)
-            : memory
-              ? memoryMessageView(memory, ui.f)
-              : scheduleRecord
-                ? (() => {
-                    const task = scheduleTask(scheduleRecord);
-                    const language = ui.lang === 'en' ? 'en' : 'zh';
-                    const threadTitle = task.deliveryThreadId
-                      ? (data.threads.find((entry) => entry.id === task.deliveryThreadId)?.title ?? undefined)
-                      : undefined;
-                    const fields = formatScheduleFields(scheduleRecord, {
-                      language,
-                      threadTitle,
-                    });
-                    return {
-                      title: task.display.label,
-                      schedule: scheduleRecord,
-                      task,
-                      ...(fields ? { fields } : {}),
-                      load: schedule!.current || scheduleSettled ? '' : 'loading',
-                      canApproveSchedule: !scheduleSettled && !schedule!.blocked && !schedule!.drifted,
-                      changes: (() => {
-                        const mutation = scheduleRecord.mutation;
-                        if (mutation.kind !== 'update') return [];
-                        const template = schedule!.templates?.find(
-                          (entry) => entry.templateId === mutation.taskSnapshot.templateId,
-                        );
-                        return Object.keys({ ...mutation.taskSnapshot.params, ...mutation.params })
-                          .filter(
-                            (key) =>
-                              JSON.stringify(mutation.taskSnapshot.params[key]) !==
-                              JSON.stringify(mutation.params[key]),
-                          )
-                          .map((key) => ({
-                            key,
-                            description: template?.paramSchema[key]?.description,
-                            before: mutation.taskSnapshot.params[key],
-                            after: mutation.params[key],
-                          }));
-                      })(),
-                      effect: scheduleEffect(scheduleRecord) !== null,
-                      scheduleError: schedule!.error || schedule!.templateError,
-                      canEditInPlace: false,
-                      canRequestChange: false,
-                      decided: scheduleSettled,
-                      result: scheduleSettled
-                        ? {
-                            key: scheduleRecord.proposalId,
-                            status: scheduleRecord.status,
-                            reason: scheduleRecord.status,
-                          }
-                        : null,
-                    };
-                  })()
-                : proposal
-                  ? proposalView(
-                      proposal,
-                      !!ui.editing?.[message.id],
-                      !!ui.asking?.[message.id],
-                      ui.f,
-                      messageRichBlocks(message).find((b) => b.id === proposal.target.blockId),
-                    )
-                  : ask
-                    ? runtimeAskView(
-                        bound
-                          ? record
-                          : record
-                            ? { ...record, record: undefined, failed: record.failed || !!record.record }
-                            : undefined,
-                        message.id,
-                        ui.f,
-                        ui.runtime?.drafts[ask.interactionId]?.values,
-                      )
-                    : message.summary
+            : scheduleRecord
+              ? (() => {
+                  const task = scheduleTask(scheduleRecord);
+                  const language = ui.lang === 'en' ? 'en' : 'zh';
+                  const threadTitle = task.deliveryThreadId
+                    ? (data.threads.find((entry) => entry.id === task.deliveryThreadId)?.title ?? undefined)
+                    : undefined;
+                  const fields = formatScheduleFields(scheduleRecord, {
+                    language,
+                    threadTitle,
+                  });
+                  return {
+                    title: task.display.label,
+                    schedule: scheduleRecord,
+                    task,
+                    ...(fields ? { fields } : {}),
+                    load: schedule!.current || scheduleSettled ? '' : 'loading',
+                    canApproveSchedule: !scheduleSettled && !schedule!.blocked && !schedule!.drifted,
+                    changes: (() => {
+                      const mutation = scheduleRecord.mutation;
+                      if (mutation.kind !== 'update') return [];
+                      const template = schedule!.templates?.find(
+                        (entry) => entry.templateId === mutation.taskSnapshot.templateId,
+                      );
+                      return Object.keys({ ...mutation.taskSnapshot.params, ...mutation.params })
+                        .filter(
+                          (key) =>
+                            JSON.stringify(mutation.taskSnapshot.params[key]) !== JSON.stringify(mutation.params[key]),
+                        )
+                        .map((key) => ({
+                          key,
+                          description: template?.paramSchema[key]?.description,
+                          before: mutation.taskSnapshot.params[key],
+                          after: mutation.params[key],
+                        }));
+                    })(),
+                    effect: scheduleEffect(scheduleRecord) !== null,
+                    scheduleError: schedule!.error || schedule!.templateError,
+                    canEditInPlace: false,
+                    canRequestChange: false,
+                    decided: scheduleSettled,
+                    result: scheduleSettled
                       ? {
-                          title: message.summary.topic,
-                          conclusions: message.summary.conclusions,
-                          openQuestions: message.summary.openQuestions,
+                          key: scheduleRecord.proposalId,
+                          status: scheduleRecord.status,
+                          reason: scheduleRecord.status,
                         }
-                      : null),
+                      : null,
+                  };
+                })()
+              : proposal
+                ? proposalView(
+                    proposal,
+                    !!ui.editing?.[message.id],
+                    !!ui.asking?.[message.id],
+                    ui.f,
+                    messageRichBlocks(message).find((b) => b.id === proposal.target.blockId),
+                  )
+                : ask
+                  ? runtimeAskView(
+                      bound
+                        ? record
+                        : record
+                          ? { ...record, record: undefined, failed: record.failed || !!record.record }
+                          : undefined,
+                      message.id,
+                      ui.f,
+                      ui.runtime?.drafts[ask.interactionId]?.values,
+                    )
+                  : message.summary
+                    ? {
+                        title: message.summary.topic,
+                        conclusions: message.summary.conclusions,
+                        openQuestions: message.summary.openQuestions,
+                      }
+                    : null),
         quote:
           message.replyTo && message.replyPreview
             ? {
@@ -989,7 +945,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           : null,
         meta: frame
           ? { kind: 'typing' }
-          : !tipOnly && (execution || replying(message) || recallCounts?.[message.id])
+          : !tipOnly && (execution || replying(message))
             ? {
                 ...slot,
                 open: ui.execOpen[message.id] ?? !!ui.recordExpanded,
@@ -1000,7 +956,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
                 subagents: execution?.groups[1].items.length ?? 0,
                 processCount: output?.processCount ?? 0,
                 model: message.metadata?.model,
-                recall: recallCounts ? (recallCounts[message.id] ?? 0) : null,
               }
             : null,
         exec: execution,
@@ -1013,7 +968,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             (block) =>
               !cards.some((c) => (c.type === 'evidence' || c.type === 'work') && c.blockId === block.id) &&
               block.id !== proposal?.target.blockId &&
-              block.id !== memory?.target.block.id &&
               block.id !== schedule?.blockId &&
               block.id !== ask?.blockId,
           )
@@ -1072,7 +1026,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           !data.cloudRecoveries?.[message.id] &&
           !proposalsOf.has(message.id) &&
           !schedulesOf.has(message.id) &&
-          !memoryOf.has(message.id) &&
           !related.generations?.[message.id];
         if (!standalone) return item(message, i);
         const picked = ui.picked[message.id];
@@ -1080,7 +1033,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           i,
           data.threadId,
           data.outputs?.[message.id],
-          recallCounts?.[message.id],
           !!message.replyTo && recalledIds.has(message.replyTo),
           ui.multi,
           picked ? (wholeSelected(message, picked) ? true : 'mixed') : false,
@@ -1621,7 +1573,13 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         contextFilter: pop()?.q ?? '',
       };
       if (kind === 'slash') {
-        const commands = CORE_COMMANDS.filter(
+        const offered = typeof window !== 'undefined' ? window.clowderChat?.emit?.('plugins:commands', undefined) : [];
+        const extensions = Array.isArray(offered)
+          ? offered
+              .filter((name): name is string => typeof name === 'string' && !CORE_COMMANDS.some((c) => c.name === name))
+              .map((name) => ({ name, category: 'knowledge', surface: 'web' }))
+          : [];
+        const commands = [...CORE_COMMANDS, ...extensions].filter(
           (c) => c.surface !== 'connector' && c.name.slice(1).startsWith(pop()?.q ?? ''),
         );
         return {

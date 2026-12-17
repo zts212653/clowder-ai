@@ -27,7 +27,7 @@ describe('MCP Perspective Tools', () => {
   });
 
   test('handleRunPerspective encodes plan id and actor cat id into URL', async () => {
-    const { handleRunPerspective } = await import('../dist/tools/perspective-tools.js');
+    const { handleRunPerspective } = await import('../.tmp/integration-tests/tools/perspective-tools.mjs');
 
     /** @type {string | URL | undefined} */
     let capturedUrl;
@@ -57,12 +57,12 @@ describe('MCP Perspective Tools', () => {
     assert.equal(result.isError, undefined);
     assert.ok(capturedUrl, 'expected fetch to be called');
     const parsed = new URL(String(capturedUrl));
-    assert.equal(parsed.pathname, '/api/perspectives/F209/f209-phase-d-orientation/run');
+    assert.equal(parsed.pathname, '/api/plugins/official.memory/perspectives/F209/f209-phase-d-orientation/run');
     assert.equal(parsed.searchParams.get('actorCatId'), 'codex');
   });
 
   test('handleRunPerspective renders run trace, anchors, opened anchors, and degraded metadata', async () => {
-    const { handleRunPerspective } = await import('../dist/tools/perspective-tools.js');
+    const { handleRunPerspective } = await import('../.tmp/integration-tests/tools/perspective-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: true,
@@ -130,7 +130,7 @@ describe('MCP Perspective Tools', () => {
   });
 
   test('handleRunPerspective returns API errors as tool errors', async () => {
-    const { handleRunPerspective } = await import('../dist/tools/perspective-tools.js');
+    const { handleRunPerspective } = await import('../.tmp/integration-tests/tools/perspective-tools.mjs');
 
     globalThis.fetch = async () => ({
       ok: false,

@@ -12,8 +12,6 @@ function projectRecordId(value, path) {
   if ('pageId' in value) return value.pageId;
   if ('externalChatId' in value) return value.externalChatId;
   if (path === 'ops.read.value.sessions' && 'sessionId' in value) return value.sessionId;
-  if (path === 'memory.reads.person.data.entries' && 'personId' in value) return value.personId;
-  if (path === 'memory.reads.entity.data.entries' && 'entityId' in value) return value.entityId;
   if ('decisionRef' in value) return value.decisionRef;
   if ('id' in value) return String(value.id);
   if ('pluginId' in value) return value.pluginId;
@@ -196,13 +194,5 @@ function bindOwnerProjections() {
   };
   VM.cafeWsVoice = function () {
     return projectVoice().cafeWsVoice;
-  };
-  VM.memoryBrowse = function () {
-    return projectMemory().memoryBrowse;
-  };
-  VM.cafeMemory = function () {
-    // The held read survives back/forward; the navigation layer owns whether it is shown.
-    const selected = navArg('detail');
-    return projectMemory(undefined, !selected, selected).cafeMemory;
   };
 }

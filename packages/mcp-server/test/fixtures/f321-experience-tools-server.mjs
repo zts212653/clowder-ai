@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 Object.assign(process.env, JSON.parse(readFileSync(process.argv[2], 'utf8')));
 const { callbackTools } = await import('../../dist/tools/callback-tools.js');
-const { evidenceTools } = await import('../../dist/tools/evidence-tools.js');
+const { evidenceTools } = await import('../../.tmp/integration-tests/tools/evidence-tools.mjs');
 const { fileTools, fileSliceTools } = await import('../../dist/tools/file-tools.js');
 const selected = [
   ...evidenceTools,

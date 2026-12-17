@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-const { mapKindToSourceType } = await import('../dist/routes/evidence-helpers.js');
+const { mapKindToSourceType } = await import('../.tmp/integration-tests/routes/evidence-helpers.mjs');
 
 describe('mapKindToSourceType (F102 Issue 5)', () => {
   it('maps feature kind', () => {

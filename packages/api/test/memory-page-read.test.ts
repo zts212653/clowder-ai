@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryReadProvider } from '../src/routes/memory/library-read-provider.js';
-import { memoryPageReadRoutes } from '../src/routes/memory-page-read.js';
+import { libraryReadProvider } from '../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
+import { memoryPageReadRoutes } from '../.tmp/integration-tests/routes/memory-page-read.mjs';
 
 async function setup() {
   const app = Fastify();
@@ -96,17 +96,17 @@ test('owner read works outside loopback; unauthenticated and other sessions fail
   const { app } = await setup();
   try {
     for (const url of [
-      '/api/memory/catalog',
-      '/api/memory/library-feed',
-      '/api/memory/maintenance',
-      '/api/memory/brakes/e1/source',
+      '/api/plugins/official.memory/catalog',
+      '/api/plugins/official.memory/library-feed',
+      '/api/plugins/official.memory/maintenance',
+      '/api/plugins/official.memory/brakes/e1/source',
     ]) {
       assert.equal((await app.inject({ url, remoteAddress: '10.0.0.2' })).statusCode, 401);
       assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'owner' } })).statusCode, 401);
       assert.equal((await app.inject({ url, headers: { 'x-test-session': 'other' } })).statusCode, 403);
     }
     const res = await app.inject({
-      url: '/api/memory/catalog',
+      url: '/api/plugins/official.memory/catalog',
       headers: { 'x-test-session': 'owner' },
       remoteAddress: '10.0.0.2',
     });
@@ -123,7 +123,10 @@ test('owner read works outside loopback; unauthenticated and other sessions fail
 test('approved candidate is not called collected; private orphan candidate is withheld; source refs are not exported', async () => {
   const { app } = await setup();
   try {
-    const result = await app.inject({ url: '/api/memory/library-feed', headers: { 'x-test-session': 'owner' } });
+    const result = await app.inject({
+      url: '/api/plugins/official.memory/library-feed',
+      headers: { 'x-test-session': 'owner' },
+    });
     assert.equal(result.json().pending.length, 0);
     assert.equal(result.json().processed[0].state, '已批准 · 收录结果没有记录');
     assert.equal(result.body.includes('外人私有'), false);
@@ -135,7 +138,10 @@ test('approved candidate is not called collected; private orphan candidate is wi
 test('maintenance forwards the authenticated owner and returns the plugin categories', async () => {
   const { app, maintenanceCalls } = await setup();
   try {
-    const response = await app.inject({ url: '/api/memory/maintenance', headers: { 'x-test-session': 'owner' } });
+    const response = await app.inject({
+      url: '/api/plugins/official.memory/maintenance',
+      headers: { 'x-test-session': 'owner' },
+    });
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().checks.length, 6);
     assert.equal(response.json().pendingChecks, 1);
@@ -152,7 +158,8 @@ test('disabled maintenance returns 503', async () => {
   try {
     disableMaintenance();
     assert.equal(
-      (await app.inject({ url: '/api/memory/maintenance', headers: { 'x-test-session': 'owner' } })).statusCode,
+      (await app.inject({ url: '/api/plugins/official.memory/maintenance', headers: { 'x-test-session': 'owner' } }))
+        .statusCode,
       503,
     );
   } finally {
@@ -162,7 +169,7 @@ test('disabled maintenance returns 503', async () => {
 
 test('brake source dispatches only its event id under the current owner session', async () => {
   const { app, maintenanceCalls, disableMaintenance } = await setup();
-  const url = '/api/memory/brakes/e1/source';
+  const url = '/api/plugins/official.memory/brakes/e1/source';
   const headers = { 'x-test-session': 'owner' };
   try {
     assert.deepEqual((await app.inject({ url, headers })).json(), {

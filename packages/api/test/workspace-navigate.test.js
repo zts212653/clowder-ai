@@ -223,7 +223,7 @@ describe('POST /api/workspace/navigate (F131)', () => {
     assert.equal(appendedAuditEvents[0].data.catId, undefined);
   });
 
-  it('records audit events for knowledge-feed navigation', async () => {
+  it('rejects the retired knowledge-feed action before broadcast', async () => {
     emittedEvents.length = 0;
     appendedAuditEvents.length = 0;
     const res = await app.inject({
@@ -232,23 +232,9 @@ describe('POST /api/workspace/navigate (F131)', () => {
       headers: NAVIGATE_HEADERS,
       payload: { worktreeId: 'test-wt', action: 'knowledge-feed', threadId: 'thread-knowledge', catId: 'gpt52' },
     });
-    assert.equal(res.statusCode, 200);
-    const body = JSON.parse(res.body);
-    assert.equal(body.ok, true);
-    assert.equal(body.action, 'knowledge-feed');
-    assert.equal(emittedEvents.length, 1);
-    assert.equal(emittedEvents[0].room, 'workspace:global');
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(appendedAuditEvents.length, 1);
-    assert.equal(appendedAuditEvents[0].type, 'workspace_navigate');
-    assert.equal(appendedAuditEvents[0].threadId, 'thread-knowledge');
-    assert.deepEqual(appendedAuditEvents[0].data, {
-      worktreeId: 'test-wt',
-      path: '',
-      action: 'knowledge-feed',
-      line: undefined,
-      catId: undefined,
-    });
+    assert.equal(res.statusCode, 400);
+    assert.equal(emittedEvents.length, 0);
+    assert.equal(appendedAuditEvents.length, 0);
   });
 
   it('omits threadId from events when not provided', async () => {

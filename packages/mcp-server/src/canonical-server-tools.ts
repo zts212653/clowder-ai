@@ -10,19 +10,14 @@ import {
   developmentReturnTools,
   developmentWorkTools,
   entrustedWorkReadTools,
-  eventMemoryTools,
-  evidenceTools,
   externalRuntimeSessionCallbackTools,
   externalRuntimeSessionReadTools,
   fileSliceTools,
   homeStateTools,
   hubActionTools,
-  libraryLifecycleTools,
   limbTools,
-  perspectiveTools,
   pluginManagementTools,
   realtimeCompanionTools,
-  recallMetricsTools,
   richBlockRulesTools,
   runtimeInteractionTools,
   scheduleTools,
@@ -37,8 +32,6 @@ import {
 import { liveMeetingTools } from './tools/live-meeting-tools.js';
 import { memberImageTools } from './tools/member-image-tools.js';
 import { pageActionTools } from './tools/page-action-tools.js';
-import { readMemoryTools } from './tools/read-memory-tools.js';
-import { rememberTools } from './tools/remember-tool.js';
 import { watcherTools } from './tools/watcher-tools.js';
 
 export const CANONICAL_TOOL_SOURCES = {
@@ -61,7 +54,6 @@ export const CANONICAL_TOOL_SOURCES = {
     ...developmentWorkTools,
     ...developmentReturnTools,
     ...suggestionTools,
-    ...eventMemoryTools,
     ...richBlockRulesTools,
     ...runtimeInteractionTools,
     ...scheduleTools,
@@ -69,17 +61,7 @@ export const CANONICAL_TOOL_SOURCES = {
     ...shellTools,
     ...pluginManagementTools,
   ],
-  memory: [
-    ...readMemoryTools,
-    ...rememberTools,
-    ...recallMetricsTools,
-    ...evidenceTools,
-    ...externalRuntimeSessionReadTools,
-    ...fileSliceTools,
-    ...libraryLifecycleTools,
-    ...perspectiveTools,
-    ...sessionChainTools,
-  ],
+  memory: [...externalRuntimeSessionReadTools, ...fileSliceTools, ...sessionChainTools],
   signals: [...signalsTools, ...signalStudyTools],
   limb: [...limbTools],
   audio: [...audioTools, ...realtimeCompanionTools],

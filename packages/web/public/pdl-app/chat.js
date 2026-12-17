@@ -147,16 +147,7 @@ function receiveChat(next) {
   Object.keys(Object.assign({}, previous, next)).forEach(function (key) {
     if (previous && previous[key] === next[key]) return;
     const array = CHAT_ROW_KEYS.includes(key),
-      record = [
-        'questions',
-        'proposals',
-        'schedules',
-        'memoryProposals',
-        'cloudRecoveries',
-        'outputs',
-        'live',
-        'drafts',
-      ].includes(key);
+      record = ['questions', 'proposals', 'schedules', 'cloudRecoveries', 'outputs', 'live', 'drafts'].includes(key);
     if ((array || record) && next[key]) {
       const idFor = function (row) {
         return chatRowId(key, row);
@@ -344,99 +335,6 @@ function chatFindResults() {
       return { mid: m.id, thread: data.threadId };
     });
 }
-function memoryGroupVM(block, read, threadId, key) {
-  const group = block.meta.memoryGroup;
-  return {
-    key: key,
-    load: read ? (read.error ? 'error' : '') : 'loading',
-    rows: read
-      ? read.rows.map(function (entry) {
-          // A row with a write ref shows that write's receipt (fixed content); an older row shows the current page.
-          const row = entry.row,
-            ref = row.matterWriteRef,
-            write =
-              entry.write &&
-              !entry.write.error &&
-              entry.write.matter.revision === ref.revision &&
-              entry.write.operation === ref.operation
-                ? entry.write
-                : null,
-            matter = (entry.matter && entry.matter.matter) || (write && write.matter),
-            person = entry.person;
-          const claim =
-              person &&
-              person.claims.find(function (claim) {
-                return claim.claimId === row.resultRef;
-              }),
-            event =
-              person &&
-              person.interactions.find(function (event) {
-                return event.eventId === row.resultRef;
-              });
-          const original = entry.original,
-            redacted =
-              (claim && (claim.status === 'redacted' || claim.payload.kind === 'redacted')) ||
-              (event && event.status === 'redacted');
-          return {
-            key: row.itemId,
-            target: row.target,
-            title: matter ? matter.title : person ? person.displayName : original ? original.block.title : '',
-            state: row.statusCode >= 400 || row.error || entry.error ? 'refused' : row.status || 'completed',
-            error: row.error || entry.error,
-            unreadable:
-              (!!row.proposalId && !original) ||
-              (row.target === 'person_revision' && !!person && !claim && !event) ||
-              (!!entry.write && !write),
-            redacted: !!redacted,
-            body:
-              redacted || write
-                ? ''
-                : matter
-                  ? matter.description
-                  : original
-                    ? original.block.bodyMarkdown
-                    : claim
-                      ? claim.approvedText ||
-                        claim.payload.statement ||
-                        (claim.payload.value === undefined ? '' : JSON.stringify(claim.payload.value))
-                      : event
-                        ? event.headline
-                        : '',
-            sources: (write ? write.entries : entry.matter ? entry.matter.entries : []).map(function (e) {
-              return matterEntryVM(e, false);
-            }),
-            legacy: !!entry.matter,
-            write: write && {
-              op: write.operation,
-              revision: write.matter.revision,
-              at: write.recordedAt,
-              sourcesChanged: !!write.sourcesChanged,
-              title: write.titleChange ? matterDiff(write.titleChange.before, write.titleChange.after) : null,
-              description: write.descriptionChange
-                ? matterDiff(write.descriptionChange.before, write.descriptionChange.after)
-                : null,
-              previous: (write.previousEntries || []).map(function (e) {
-                return matterEntryVM(e, false);
-              }),
-              joined: write.operation === 'append' && !write.entries.length && !write.descriptionChange,
-            },
-            original: original && original.coordinate,
-            canChange: !!original,
-            canOpen: !!original || !!matter || !!person,
-            open: {
-              target: row.target,
-              id: matter ? matter.matterId : person ? person.personId : '',
-              thread: original ? original.coordinate.threadId : threadId,
-              mid: original && original.coordinate.messageId,
-            },
-            groupKey: key,
-            itemId: row.itemId,
-          };
-        })
-      : [],
-    count: read ? read.rows.length : 0,
-  };
-}
 // A hold notice keeps its actions while the hold is live: a timer wait in the held waits, a managed command in the
 // active executions. Once it ends the notice is only a notice.
 function holdLive(taskId) {
@@ -465,26 +363,6 @@ function chatMessageVM(x) {
       hold: holdLive(taskId),
     });
   }
-  if (x.embeds)
-    x = Object.assign({}, x, {
-      embeds: x.embeds.map(function (entry) {
-        const rich = entry.rich,
-          block = rich && rich.block;
-        if (!block || block.kind !== 'card' || !block.meta || block.meta.kind !== 'memory_group') return entry;
-        const source = projectData('sources'),
-          key = x.mid + ':' + block.id;
-        return Object.assign({}, entry, {
-          rich: Object.assign({}, rich, {
-            group: memoryGroupVM(
-              block,
-              source && source.records.memoryGroups && source.records.memoryGroups[key],
-              chatDataSnapshot.chat.threadId,
-              key,
-            ),
-          }),
-        });
-      }),
-    });
   const view = chatOwnerMessageVM(
     Object.assign({}, x, {
       suggestions: x.watcher ? watcherSuggestions(chatDataSnapshot.chat.threadId, x.mid) : [],
@@ -671,8 +549,6 @@ function chatUpdate(port) {
     // The old composer may never receive compositionend after a conversation switch.
     const composer = document.getElementById('chat-input');
     if (composer && COMPOSING_FIELDS.has(composer)) composer.remove();
-    S.ws.recallFor = null;
-    S.ws.recallPages = 0;
     navStale();
     const target = chatPort.threadId === 'default' ? 'home' : 'chat';
     const openNewConversation = newConversationRequested && target === 'home';
@@ -1017,7 +893,7 @@ window.clowderChat = {
       return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
     };
     ENGINE_PARTS.mainPage = function (route) {
-      return ['home', 'works', 'memory'].includes(route) || (!!PAGES[route] && routeSpace(route) === 'settings');
+      return ['home', 'works'].includes(route) || (!!PAGES[route] && routeSpace(route) === 'settings');
     };
     ENGINE_PARTS.addressParam = function (route, args) {
       return route === 'chat' ? S.thread : args.p;
@@ -1257,68 +1133,14 @@ window.clowderChat = {
         return result;
       });
     };
-    ['cardDecide', 'cardAskToggle', 'cardAsk', 'proposalReadback', 'entityResolve'].forEach(function (name) {
+    ['cardDecide', 'cardAskToggle', 'cardAsk', 'proposalReadback'].forEach(function (name) {
       A[name] = function (d) {
         return chatAction(name, d);
       };
     });
-    A.entityAction = function (d) {
-      CS.f['entity-action-' + d.mid] = d.v;
-      const c = chatRead('chatStream').items.find(function (x) {
-        return x.mid === d.mid;
-      }).card.conflict;
-      c.replacements.forEach(function (row) {
-        CS.f[row.id] = '';
-      });
-      if (c.replacements.length) {
-        render(true);
-        return;
-      }
-      return A.entityResolve({
-        mid: d.mid,
-        fingerprint: c.fingerprint,
-        action: d.v,
-      });
-    };
-    A.entityName = function (d) {
-      const c = chatRead('chatStream').items.find(function (x) {
-          return x.mid === d.mid;
-        }).card.conflict,
-        names = {};
-      for (const row of c.replacements) {
-        const value = row.value.trim();
-        if (!value) {
-          fieldErr(row.id, tc('pcf.fill', row.label));
-          return false;
-        }
-        names[row.key] = value;
-      }
-      return A.entityResolve({
-        mid: d.mid,
-        fingerprint: c.fingerprint,
-        action: c.selected,
-        replacementCanonicalNames: JSON.stringify(names),
-      });
-    };
     A.draftAttachment = function (d) {
       CS.lb = { mid: '', block: '', i: +d.i, target: { kind: 'draftAttachment', i: +d.i } };
       render(true);
-    };
-    A.memoryGroupRefresh = function (d) {
-      return chatAction('memoryGroupRefresh', d);
-    };
-    A.memoryGroupOpen = function (d) {
-      if (d.mid) return A.msgJump({ t: d.thread, mid: d.mid });
-      if (d.target === 'matter') {
-        A.matterOpen({ id: d.id });
-        return go('memory');
-      }
-      return A.memOpen({ family: 'person', id: d.id });
-    };
-    A.memoryGroupChange = function (d) {
-      return chatAction('memoryGroupChange', d).then(function (origin) {
-        if (origin) return A.msgJump({ t: origin.threadId, mid: origin.messageId });
-      });
     };
     A.msgJump = function (d) {
       S.inboxOpen = false;
@@ -1768,7 +1590,7 @@ window.clowderChat = {
     INPUTS.cafeLive = function (e) {
       if (e.target.id === 'ctx-q') return chatAction('contextSearch', { q: e.target.value });
     };
-    // redraw on every keystroke: the works / memory handoff carries the current query
+    // redraw on every keystroke: the works handoff carries the current query
     INPUTS.cafeFindQ = function (e) {
       CS.find.q = e.target.value;
       CS.find.active = false;

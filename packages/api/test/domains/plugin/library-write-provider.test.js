@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../../../dist/routes/library.js';
+import { libraryRoutes } from '../../../.tmp/integration-tests/routes/library.mjs';
 
 test('Library archive HTTP requests enforce the owner and only call the selected plugin writer', async (t) => {
   const app = Fastify();
@@ -42,8 +42,8 @@ test('Library archive HTTP requests enforce the owner and only call the selected
       },
     },
   });
-  const archive = '/api/library/research:age/archive';
-  const unarchive = '/api/library/research:age/unarchive';
+  const archive = '/api/plugins/official.memory/library/research:age/archive';
+  const unarchive = '/api/plugins/official.memory/library/research:age/unarchive';
   const headers = { 'x-cat-cafe-user': owner };
   assert.equal((await app.inject({ method: 'POST', url: archive })).statusCode, 401);
   assert.equal(
@@ -149,7 +149,12 @@ test('Library register, rebuild, sensitivity and bind preview use only the priva
     { method: 'POST', path: 'bind-dry-run', payload: { root: register.root }, status: 200, body: report },
   ];
   for (const { method, path, payload, status, body } of actions) {
-    const response = await app.inject({ method, url: '/api/library/' + path, headers, payload });
+    const response = await app.inject({
+      method,
+      url: '/api/plugins/official.memory/library/' + path,
+      headers,
+      payload,
+    });
     assert.equal(response.statusCode, status, response.body);
     assert.deepEqual(response.json(), body);
   }
@@ -160,14 +165,17 @@ test('Library register, rebuild, sensitivity and bind preview use only the priva
   assert.equal(calls[1].input.force, true);
   const invalid = await app.inject({
     method: 'POST',
-    url: '/api/library/register',
+    url: '/api/plugins/official.memory/library/register',
     headers,
     payload: { ...register, id: '../bad' },
   });
   assert.equal(invalid.statusCode, 400);
   enabled = false;
   for (const { method, path, payload } of actions) {
-    assert.equal((await app.inject({ method, url: '/api/library/' + path, headers, payload })).statusCode, 503);
+    assert.equal(
+      (await app.inject({ method, url: '/api/plugins/official.memory/library/' + path, headers, payload })).statusCode,
+      503,
+    );
   }
 });
 
@@ -218,7 +226,7 @@ test('Library tool usage combines generic event counts with private Owner-only h
       },
     },
   });
-  const url = '/api/library/tool-usage-metrics';
+  const url = '/api/plugins/official.memory/library/tool-usage-metrics';
   assert.equal((await app.inject({ url })).statusCode, 401);
   assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'foreign' } })).statusCode, 403);
   assert.deepEqual(requests, []);

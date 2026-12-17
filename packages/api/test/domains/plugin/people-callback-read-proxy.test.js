@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { registerPeopleCallbackReadRoutes } from '../../../.tmp/integration-tests/routes/memory/people-callback-read-routes.mjs';
 import { AgentKeyRegistry } from '../../../dist/domains/cats/services/agents/agent-key/AgentKeyRegistry.js';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
-import { registerPeopleCallbackReadRoutes } from '../../../dist/routes/memory/people-callback-read-routes.js';
 
 test('People callback reads retain both authenticated consumer types and keep raw credentials in Host', async (t) => {
   const app = Fastify();

@@ -117,7 +117,7 @@ const V3_DESTINATIONS: WorkspaceLauncherDestination[] = [
 
 const MODE_GROUPS: Array<{ label: string; destinations: Array<Exclude<WorkspaceMode, 'dev'>> }> = [
   { label: '组织工作', destinations: ['team', 'product-schedule', 'tasks', 'schedule', 'approval'] },
-  { label: '回看与理解', destinations: ['recall', 'trajectory', 'artifacts'] },
+  { label: '回看与理解', destinations: ['trajectory', 'artifacts'] },
 ];
 
 function modeDestination(mode: Exclude<WorkspaceMode, 'dev'>): WorkspaceLauncherDestination {

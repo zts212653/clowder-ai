@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { memoryCueSourceSummaryRoutes } from '../dist/routes/memory-cue-source-summary.js';
+import { memoryCueSourceSummaryRoutes } from '../.tmp/integration-tests/routes/memory-cue-source-summary.mjs';
 
 test('source summary remains direct-local, owner-scoped and content-free', async (t) => {
   const app = Fastify();
@@ -25,7 +25,7 @@ test('source summary remains direct-local, owner-scoped and content-free', async
       },
     },
   });
-  const url = '/api/memory/cues/source-summary?resolverFamily=taste&sourceAnchor=taste%3Aexample';
+  const url = '/api/plugins/official.memory/cues/source-summary?resolverFamily=taste&sourceAnchor=taste%3Aexample';
   const owner = { 'x-cat-cafe-user': 'owner' };
   assert.equal((await app.inject(url)).statusCode, 401);
   assert.equal((await app.inject({ url, headers: { ...owner, 'x-forwarded-for': '203.0.113.1' } })).statusCode, 401);

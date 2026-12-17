@@ -108,107 +108,65 @@ describe('processCommand overrideThreadId (P1-2 R2)', () => {
       root.unmount();
     });
     container.remove();
+    vi.unstubAllGlobals();
   });
 
-  it('/remember uses overrideThreadId in API call, not store currentThreadId', async () => {
-    const OVERRIDE_THREAD = 'split-pane-target-thread';
-    mockApiFetch.mockResolvedValue({ ok: true, json: async () => ({}) });
-
-    let result: boolean | undefined;
-
+  it.each([
+    ['split-pane', 'split-pane'],
+    [undefined, 'store-current-thread'],
+  ])('sends a plugin command to the captured thread when the override is %s', async (overrideThreadId, expected) => {
+    const emit = vi.fn(async () => true);
+    vi.stubGlobal('clowderChat', { emit });
+    const result = vi.fn();
     await act(async () => {
       root.render(
         React.createElement(CommandRunner, {
-          input: '/remember mykey myvalue',
-          overrideThreadId: OVERRIDE_THREAD,
-          onDone: (r: boolean) => {
-            result = r;
-          },
+          input: '/remember key value',
+          overrideThreadId,
+          onDone: result,
         }),
       );
     });
-
-    expect(result).toBe(true);
-    expect(mockApiFetch).toHaveBeenCalledWith(
-      '/api/memory',
-      expect.objectContaining({
-        method: 'POST',
-      }),
-    );
-
-    // Parse the body to verify threadId
-    const callArgs = mockApiFetch.mock.calls[0];
-    const body = JSON.parse(callArgs[1].body as string);
-    expect(body.threadId).toBe(OVERRIDE_THREAD);
-    expect(body.threadId).not.toBe('store-current-thread');
-    expect(body.key).toBe('mykey');
-    expect(body.value).toBe('myvalue');
-    const store = useChatStore.getState() as unknown as {
-      addMessage: ReturnType<typeof vi.fn>;
-      addMessageToThread: ReturnType<typeof vi.fn>;
-    };
-    expect(store.addMessageToThread).toHaveBeenCalledWith(OVERRIDE_THREAD, expect.objectContaining({ type: 'user' }));
-    expect(store.addMessage).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith('plugins:commands', {
+      name: '/remember',
+      args: 'key value',
+      threadId: expected,
+    });
+    expect(result).toHaveBeenCalledWith(true);
+    expect(mockApiFetch).not.toHaveBeenCalled();
   });
 
-  it('/remember keeps its async result on the captured override after the flat selection changes', async () => {
-    let resolveFetch!: (value: { ok: true; json: () => Promise<object> }) => void;
-    mockApiFetch.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
-    const state = useChatStore.getState() as unknown as {
-      currentThreadId: string;
-      addMessage: ReturnType<typeof vi.fn>;
-      addMessageToThread: ReturnType<typeof vi.fn>;
-    };
-    state.addMessage.mockClear();
-    state.addMessageToThread.mockClear();
+  it('has no built-in handler or write when the contribution is absent', async () => {
+    const result = vi.fn();
+    await act(async () => {
+      root.render(React.createElement(CommandRunner, { input: '/remember key value', onDone: result }));
+    });
+    expect(result).toHaveBeenCalledWith(false);
+    expect(mockApiFetch).not.toHaveBeenCalled();
+  });
 
+  it('keeps the command error on the original split thread across a selection change', async () => {
+    let fail!: (err: Error) => void;
+    const pending = new Promise<boolean>((_, reject) => {
+      fail = reject;
+    });
+    vi.stubGlobal('clowderChat', { emit: () => pending });
+    const state = useChatStore.getState();
     await act(async () => {
       root.render(
         React.createElement(CommandRunner, {
           input: '/remember key value',
           overrideThreadId: 'thread-A',
-          onDone: () => {},
+          onDone: vi.fn(),
         }),
       );
-      await Promise.resolve();
     });
     state.currentThreadId = 'thread-B';
-
     await act(async () => {
-      resolveFetch({ ok: true, json: async () => ({}) });
-      await Promise.resolve();
-      await Promise.resolve();
+      fail(new Error('sample'));
     });
-
-    expect(state.addMessageToThread.mock.calls.every(([threadId]) => threadId === 'thread-A')).toBe(true);
+    expect(state.addMessageToThread).toHaveBeenCalledWith('thread-A', expect.objectContaining({ type: 'system' }));
     expect(state.addMessage).not.toHaveBeenCalled();
-  });
-
-  it('/remember without override falls back to store currentThreadId', async () => {
-    mockApiFetch.mockResolvedValue({ ok: true, json: async () => ({}) });
-
-    let result: boolean | undefined;
-
-    await act(async () => {
-      root.render(
-        React.createElement(CommandRunner, {
-          input: '/remember foo bar',
-          onDone: (r: boolean) => {
-            result = r;
-          },
-        }),
-      );
-    });
-
-    expect(result).toBe(true);
-
-    const callArgs = mockApiFetch.mock.calls[0];
-    const body = JSON.parse(callArgs[1].body as string);
-    expect(body.threadId).toBe('store-current-thread');
+    expect(mockApiFetch).not.toHaveBeenCalled();
   });
 });

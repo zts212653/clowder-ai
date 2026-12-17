@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
+import { recallMetricsRoutes } from '../../../.tmp/integration-tests/routes/recall-metrics.mjs';
 import { sessionAuthPlugin, sessionRoute } from '../../../dist/infrastructure/session-auth.js';
-import { recallMetricsRoutes } from '../../../dist/routes/recall-metrics.js';
 
 test('Recall lifecycle and trajectory diagnostics forward the authenticated owner without falling back to Host storage', async (t) => {
   const app = Fastify();
@@ -72,7 +72,8 @@ test('Recall lifecycle and trajectory diagnostics forward the authenticated owne
   const browser = await signed();
   const foreign = await signed('192.0.2.3');
   const cli = { 'x-cat-cafe-user': ownerUserId };
-  const request = (path, headers, remoteAddress) => app.inject({ url: `/api/recall/${path}`, headers, remoteAddress });
+  const request = (path, headers, remoteAddress) =>
+    app.inject({ url: `/api/plugins/official.memory/recall/${path}`, headers, remoteAddress });
   assert.equal((await request('ledger', { origin, ...cli })).statusCode, 401);
   assert.equal((await request('ledger', cli, '192.0.2.3')).statusCode, 401);
   assert.equal((await request('ledger', { ...foreign, ...cli })).statusCode, 403);
@@ -121,13 +122,13 @@ test('Recall lifecycle and trajectory diagnostics forward the authenticated owne
   const post = (id, signals, headers = browser) =>
     app.inject({
       method: 'POST',
-      url: `/api/recall/trajectories/${id}/signals`,
+      url: `/api/plugins/official.memory/recall/trajectories/${id}/signals`,
       headers,
       payload: { signals },
     });
   const pending = await app.inject({
     method: 'POST',
-    url: '/api/recall/trajectories/verify-pending?days=1',
+    url: '/api/plugins/official.memory/recall/trajectories/verify-pending?days=1',
     headers: cli,
   });
   assert.equal(pending.statusCode, 200);

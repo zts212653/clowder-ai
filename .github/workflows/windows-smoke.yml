@@ -389,6 +389,7 @@ jobs:
         env:
           NODE_ENV: test
           REDIS_URL: redis://127.0.0.1:0
+      - uses: ./.github/actions/prepare-plugin-integration-tests
       - name: Library owner admission and plugin package staging
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs

@@ -48,7 +48,9 @@ function pdlEntryIds() { return Object.keys(pdlEntryIndex()).filter(function (id
 function pdlSlotOf(id) { const x = pdlEntryIndex()[id]; return x ? x.slot : null; }
 /* 移动范围：move 是一个容器 id，或一组容器 id——只能在这些容器的范围里；不写就不限 */
 function pdlMoveOk(id, to) {
-  const e = pdlEntry(id) || pdlNode(id), m = e && e.move; if (!m) return true;
+  const e = pdlEntry(id) || pdlNode(id), m = e && e.move;
+  if (e && e.plugin && PDL_BASE.slots?.[to]?.pluginSlot) return false;
+  if (!m) return true;
   return [].concat(m).some(function (c) { return c === to || pdlSlotWithin(to, c) || pdlNodeWithin(to, c); });
 }
 /* 视图里的容器 to 是不是在容器 c 里面（顺着声明树往上） */

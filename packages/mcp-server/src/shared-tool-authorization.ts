@@ -1,6 +1,6 @@
-import { CANONICAL_TOOL_REGISTRY } from './canonical-server-tools.js';
 import { projectServerFamily } from './canonical-tool-registry.js';
 import type { MemberGatewayCredentialContext, MemberGatewayDeps, MemberToolFamily } from './member-gateway.js';
+import { availableTools } from './server-toolsets.js';
 import { parseSharedInvocationContext, type SharedInvocationContext } from './shared-invocation-context.js';
 
 /** Re-read the original owner before protected work; schema caches never grant authority. */
@@ -26,7 +26,7 @@ export function sharedToolAuthorizer(
       JSON.stringify(parseSharedInvocationContext(fresh.sharedContext)) !== JSON.stringify(sharedContext)
     )
       throw new Error('Invocation context changed');
-    const definition = CANONICAL_TOOL_REGISTRY.find((tool) => tool.name === name);
+    const definition = availableTools(fresh.toolsetEnv).find((tool) => tool.name === name);
     if (!definition || !families.includes(definition.serverFamily as MemberToolFamily))
       throw new Error('Tool is unavailable');
     const currentFamilies = await deps.resolveFamilies({ catId: fresh.catId, sharedContext });
@@ -36,7 +36,7 @@ export function sharedToolAuthorizer(
     const allowed = fresh.toolsetEnv.allowedToolNames;
     if (allowed && !allowed.includes(name)) throw new Error('Tool authorization was revoked');
     if (
-      !projectServerFamily(CANONICAL_TOOL_REGISTRY, definition.serverFamily, fresh.toolsetEnv).some(
+      !projectServerFamily(availableTools(fresh.toolsetEnv), definition.serverFamily, fresh.toolsetEnv).some(
         (tool) => tool.name === name,
       )
     )

@@ -5,11 +5,10 @@ import type { FileData, useWorkspace } from '@/hooks/useWorkspace';
 import { useChatStore } from '@/stores/chatStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
-import { recallSourceRecords, useRecallBindings } from '../useRecallBindings';
 import { useWorkbenchBindings } from '../useWorkbenchBindings';
 import { fixtureData } from './chat-fixture';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
-import { consoleValue, useOwnerProjection } from './owner-console';
+import { useOwnerProjection } from './owner-console';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
 vi.mock('@/hooks/useWorkspaceFileChange', () => ({ useWorkspaceFileChange: vi.fn() }));
@@ -22,7 +21,6 @@ let writes: { path: string; body: Record<string, unknown> }[],
 let task: TaskItem;
 let file: FileData;
 let fileAccess: { local: boolean; canOpen: boolean; canReveal: boolean };
-let recallNext: string | null, recallMoreFailed: boolean;
 const workspace = {
   worktreeId: 'wt',
   worktrees: [{ id: 'wt', root: '/project', branch: 'topic', head: 'abc' }],
@@ -33,9 +31,8 @@ const workspace = {
   fetchSubtree: vi.fn(),
 } as unknown as ReturnType<typeof useWorkspace>;
 beforeEach(() => {
+  vi.mocked(apiFetch).mockClear();
   window.clowderChat = {} as unknown as typeof window.clowderChat;
-  recallNext = null;
-  recallMoreFailed = false;
   writes = [];
   failPatch = false;
   noRuntime = false;
@@ -72,18 +69,6 @@ beforeEach(() => {
       url = new URL(path, 'https://api.test'),
       method = init?.method ?? 'GET';
     if (method !== 'GET') writes.push({ path, body: JSON.parse(String(init?.body ?? '{}')) });
-    if (url.pathname === '/api/memory/recall') {
-      if (url.searchParams.has('cursor') && recallMoreFailed) return response({ error: 'owner_page_failed' }, 503);
-      return response({
-        days: 0,
-        from: 0,
-        to: 1000,
-        readStatus: 'ready',
-        records: [],
-        replies: [],
-        nextCursor: url.searchParams.has('cursor') ? null : recallNext,
-      });
-    }
     if (url.pathname === '/api/tasks' && method === 'GET') return response({ tasks: [task] });
     if (url.pathname.endsWith('/sessions')) return response({ sessions: [] });
     if (url.pathname.endsWith('/invocations')) return response({ invocations: [] });
@@ -144,7 +129,6 @@ async function ready() {
         git: true,
         native: true,
         execution: true,
-        recall: true,
         tasks: true,
         file: true,
       }),
@@ -164,7 +148,6 @@ it('pulls an opened file only when projected and holds its full base while a rea
       git: false,
       native: false,
       execution: false,
-      recall: false,
       file: needed,
     });
   });
@@ -350,7 +333,6 @@ it('keeps status readable when health fails and reports the error only on health
         git: true,
         native: true,
         execution: true,
-        recall: true,
         tasks: true,
         file: true,
       }),
@@ -383,7 +365,6 @@ it('publishes status before a pending health read, and ignores its late result a
         git: true,
         native: false,
         execution: false,
-        recall: false,
       }),
     ),
   );
@@ -659,122 +640,6 @@ it('starts a native review with the chosen session owner and actual target/deliv
   });
   expect(hook.result.current.project().git.reviews).toEqual([]);
 });
-it('opens verified recall sources and resolves the reply by the exact cat turn instead of its parent', () => {
-  const messages = [
-    { ...fixtureData().messages[1], extra: { stream: { invocationId: 'parent', turnInvocationId: 'child' } } },
-  ];
-  const [profile, thread] = consoleValue('recallItems(events, threadId)', {
-    events: recallSourceRecords(
-      [
-        {
-          id: 'recall',
-          catId: 'codex',
-          invocationId: 'child',
-          query: '真实来源',
-          timestamp: 1,
-          results: [
-            {
-              title: 'Owner profile',
-              href: '/memory?family=profile&memoryId=primer%3Arelationship&revision=rev-owner&from=pdl-test',
-            },
-            { title: 'Owner message', href: '/thread/foreign-thread?message=foreign-mid' },
-          ],
-        },
-      ],
-      messages,
-    ),
-    threadId: 'pdl-test',
-  });
-  expect(profile).toMatchObject({
-    act: 'memOpen',
-    args: { family: 'profile', id: 'primer:relationship', revision: 'rev-owner' },
-    ctx: { reply: { mid: 'reply-1', thread: 'pdl-test' } },
-  });
-  expect(thread).toMatchObject({ act: 'msgJump', args: { thread: 'foreign-thread', mid: 'foreign-mid' } });
-});
-it('groups recall by the real cat and child invocation, newest reply first, without using event time as reply identity', () => {
-  const data = fixtureData();
-  const messages = [
-    {
-      ...data.messages[1],
-      id: 'old',
-      timestamp: 10,
-      extra: { stream: { turnInvocationId: 'child-old', invocationId: 'parent' } },
-    },
-    {
-      ...data.messages[1],
-      id: 'new',
-      timestamp: 20,
-      extra: { stream: { turnInvocationId: 'child-new', invocationId: 'parent' } },
-    },
-  ];
-  const event = { id: 'old-event', query: 'old query', catId: 'codex', invocationId: 'child-old', timestamp: 100 };
-  const groups = consoleValue('recallGroups(events, data)', {
-    events: recallSourceRecords(
-      [
-        event,
-        { ...event, id: 'new-event', invocationId: 'child-new', timestamp: 50 },
-        { ...event, id: 'second-old' },
-        { ...event, id: 'other-cat', catId: 'other' },
-      ],
-      messages,
-    ),
-    data: data,
-  });
-  expect(groups.map((group: { key: string; count: number }) => [group.key, group.count])).toEqual([
-    ['unlocated', 0],
-    ['new', 1],
-    ['old', 2],
-  ]);
-  expect(groups[0].who.name).toContain('other');
-  expect(groups[1].who.name).toContain('Codex');
-  expect(groups[2].items.map((item: { ctx: { reply: { mid: string } | null } }) => item.ctx.reply?.mid)).toEqual([
-    'old',
-    'old',
-  ]);
-  expect(groups[0].items[0].ctx.reply).toBeNull();
-  expect(groups[0].items[0].canLocate).toBe(false);
-});
-it('continues the event cursor and retries that exact page after a failed read', async () => {
-  recallNext = 'owner-event-cursor';
-  const hook = await ready();
-  await waitFor(() => expect(hook.result.current.project().cafeWsRecall.events.next).toBe(recallNext));
-  recallMoreFailed = true;
-  await act(() => hook.result.current.action('recallEventsMore', { cursor: recallNext! }));
-  expect(hook.result.current.project().cafeWsRecall).toMatchObject({ load: 'error', events: { next: recallNext } });
-  recallMoreFailed = false;
-  await act(() => hook.result.current.action('refresh', { k: 'recall' }));
-  expect(hook.result.current.project().cafeWsRecall).toMatchObject({ load: '', events: { next: null } });
-  expect(
-    vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).includes('cursor=owner-event-cursor')),
-  ).toHaveLength(2);
-});
-it('does not create recall source links from missing, revoked, corrected or unsupported destinations', () => {
-  const results = [
-    { title: 'Owner only', href: null },
-    {
-      title: 'Corrected',
-      href: '/thread/private',
-      sourceUnavailableReason: 'source_corrected' as const,
-      snippet: 'Old private text',
-    },
-    { title: 'Unavailable', titleStatus: 'unavailable' as const, href: '/thread/private' },
-    { title: 'Unread document route', href: '/memory/search?q=doc-owner' },
-    { title: 'External', href: '//other.test/thread/private' },
-  ];
-  const rows = consoleValue('recallItems(events, threadId)', {
-    events: recallSourceRecords([{ id: 'recall', query: 'Owner search', timestamp: 1, results }], []),
-    threadId: 'pdl-test',
-  });
-  expect(
-    rows.every(
-      (row: { act: string; args: unknown; ctx: { source: unknown } }) =>
-        row.act === '' && row.args === null && row.ctx.source === null,
-    ),
-  ).toBe(true);
-  expect(rows[1].sub).not.toContain('Old private text');
-});
-
 it('uses the existing edit lease and keeps the draft through conflict reload and explicit overwrite', async () => {
   const original = vi.mocked(apiFetch).getMockImplementation()!;
   let conflict = true;
@@ -839,167 +704,6 @@ it('uses the existing edit lease and keeps the draft through conflict reload and
   await act(() => hook.result.current.action('fileCancel', { id: '/project/note.md' }));
   expect(hook.result.current.project().filePage).toMatchObject({ editing: false, body: 'Explicit overwrite' });
   expect(hook.result.current.project().fileDraftDirty).toBe(false);
-});
-
-it('loads the selected reply through event cursors without discarding other reply groups or inventing coordinates', async () => {
-  vi.mocked(apiFetch).mockClear();
-  const data = fixtureData();
-  const reply = {
-    ...data.messages[1],
-    id: 'focus-reply',
-    catId: 'codex',
-    timestamp: 10,
-    extra: { stream: { turnInvocationId: 'child-focus' } },
-  };
-  data.messages = [reply];
-  const state = { recallFor: 'focus-reply', recallExpected: 2 };
-  vi.mocked(apiFetch).mockImplementation(async (path) => {
-    const url = new URL(String(path), 'https://api.test');
-    expect(url.searchParams.get('threadId')).toBe(data.threadId);
-    expect(url.searchParams.get('days')).toBe('0');
-    const older = url.searchParams.has('cursor');
-    return response({
-      days: 0,
-      from: 0,
-      to: 100,
-      readStatus: 'ready',
-      records: (older
-        ? [
-            { id: 'focus-2', invocationId: 'child-focus', query: 'Earlier focus event', catId: 'codex', timestamp: 3 },
-            { id: 'orphan', query: 'Without reply', catId: 'codex', timestamp: 2 },
-          ]
-        : [
-            { id: 'focus-1', invocationId: 'child-focus', query: 'Latest focus event', catId: 'codex', timestamp: 8 },
-            { id: 'other', messageId: 'other-reply', query: 'Other reply event', catId: 'codex', timestamp: 7 },
-          ]
-      ).map((event) => ({ threadId: data.threadId, threadTitle: 'Thread', event })),
-      replies: [{ threadId: data.threadId, messageId: 'other-reply', catId: 'codex', timestamp: 6 }],
-      nextCursor: older ? null : 'actual-event-cursor',
-    });
-  });
-  const hook = renderHook(() =>
-    useOwnerProjection('recall', useRecallBindings(data, state, true), { data, ws: state }),
-  );
-  await waitFor(() => expect(hook.result.current.project().cafeWsRecall.events.next).toBeNull());
-  await waitFor(() =>
-    expect(
-      hook.result.current.project().cafeWsRecall.groups.find((g: { key: string }) => g.key === 'focus-reply')?.count,
-    ).toBe(2),
-  );
-  const model = hook.result.current.project().cafeWsRecall;
-  expect(model).toMatchObject({ filtered: true, filterFor: 'focus-reply' });
-  expect(model.groups.find((g: { key: string }) => g.key === 'other-reply')?.count).toBe(1);
-  expect(model.groups.find((g: { key: string }) => g.key === 'unlocated')?.items[0]).toMatchObject({
-    canLocate: false,
-    mid: undefined,
-  });
-  state.recallFor = '';
-  await act(() => hook.result.current.action('recallBrowse', {}));
-  expect(hook.result.current.project().cafeWsRecall.filtered).toBe(false);
-  expect(apiFetch).toHaveBeenCalledTimes(2);
-});
-
-it("reads a matter the member read on purpose from that invocation's cues", async () => {
-  vi.mocked(apiFetch).mockClear();
-  const data = fixtureData();
-  const state = { recallFor: '', recallExpected: 0 };
-  vi.mocked(apiFetch).mockImplementation(async (path) => {
-    const url = new URL(String(path), 'https://api.test');
-    if (url.pathname.endsWith('/memory-cues')) {
-      expect(JSON.parse(url.searchParams.get('invocationIds')!)).toEqual(['inv-matter']);
-      return response({
-        invocations: [
-          {
-            invocationId: 'inv-matter',
-            status: 200,
-            cues: [
-              {
-                cueId: 'cue-1',
-                matterRead: { status: 'current', matterId: 'm1', title: '发布约定', messageCount: 1, summaryCount: 2 },
-              },
-            ],
-          },
-        ],
-      });
-    }
-    return response({
-      days: 0,
-      from: 0,
-      to: 100,
-      readStatus: 'ready',
-      records: [
-        {
-          threadId: data.threadId,
-          threadTitle: 'Thread',
-          event: {
-            id: 'matter-cue',
-            invocationId: 'inv-matter',
-            cueId: 'cue-1',
-            resolverFamily: 'matter',
-            source: 'pull',
-            cueStatus: 'drilled',
-            query: '',
-            catId: 'codex',
-            timestamp: 5,
-            results: [{ title: '', anchor: 'm1', sourceType: 'matter' }],
-          },
-        },
-      ],
-      replies: [],
-      nextCursor: null,
-    });
-  });
-  const hook = renderHook(() =>
-    useOwnerProjection('recall', useRecallBindings(data, state, true), { data, ws: state }),
-  );
-  await waitFor(() =>
-    expect(hook.result.current.project().cafeWsRecall.groups[0]?.items[0].matter).toEqual({
-      kind: 'both',
-      title: '发布约定',
-      summaries: 2,
-      excerpts: 1,
-      id: 'm1',
-    }),
-  );
-});
-
-it.each([
-  'error',
-  'timeout',
-  'cancelled',
-  'parser_miss',
-  'result_unmerged',
-  'no_results',
-])('keeps recall %s and the empty reason in the owner projection', (status) => {
-  const event = {
-    id: 'outcome',
-    query: 'query',
-    timestamp: 1,
-    source: 'pull',
-    resultStatus: status,
-    resultCount: status === 'no_results' ? 0 : undefined,
-    results: [],
-  };
-  const groups = consoleValue('recallGroups(events, data)', { events: [event], data: fixtureData() });
-  expect(groups[0].items[0]).toMatchObject({ emptyReason: status, empty: true, results: [] });
-  expect(groups[0].items[0].resultStatus).toBe(status === 'result_unmerged' ? 'unrecorded' : status);
-});
-it('projects the recorded recall count and consumed count together', () => {
-  const groups = consoleValue('recallGroups(events, data)', {
-    events: [
-      {
-        id: 'outcome',
-        query: 'query',
-        timestamp: 1,
-        resultStatus: 'counted',
-        resultCount: 9,
-        consumedCount: 2,
-        results: [{ title: 'One preview' }],
-      },
-    ],
-    data: fixtureData(),
-  });
-  expect(groups[0].items[0]).toMatchObject({ resultStatus: 'hits', resultCount: 9, readCount: 2, empty: false });
 });
 
 it('keeps bare-repository commits while status and health require a worktree, and classifies damaged repositories', async () => {

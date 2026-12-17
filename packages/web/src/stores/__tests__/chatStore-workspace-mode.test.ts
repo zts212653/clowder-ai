@@ -47,7 +47,7 @@ describe('chatStore workspaceMode', () => {
 
   it('setWorkspaceMode still works for existing modes', () => {
     const { setWorkspaceMode } = useChatStore.getState();
-    for (const mode of ['dev', 'recall', 'schedule', 'tasks'] as const) {
+    for (const mode of ['dev', 'trajectory', 'schedule', 'tasks'] as const) {
       setWorkspaceMode(mode);
       expect(useChatStore.getState().workspaceMode).toBe(mode);
       expect(useChatStore.getState().rightPanelMode).toBe('workspace');

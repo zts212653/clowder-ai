@@ -27,12 +27,6 @@ export {
   settlePresentLoopToolInputSchema,
 } from './auto-dream-tools.js';
 export {
-  callbackEvidenceSearchInputSchema,
-  callbackReflectInputSchema,
-  handleCallbackReflect,
-  handleCallbackSearchEvidence,
-} from './callback-memory-tools.js';
-export {
   ackMentionsInputSchema,
   admitEntrustedWorkInputSchema,
   callbackTools,
@@ -47,7 +41,6 @@ export {
   handleAdmitEntrustedWork,
   handleCloseEntrustedWork,
   handleCrossPostMessage,
-  handleDrillMemoryCue,
   handleFeatIndex,
   handleGetPendingMentions,
   handleGetThreadCats,
@@ -57,7 +50,6 @@ export {
   handleListThreads,
   handleOfferCustody,
   handlePostMessage,
-  handleRecordMemoryCueOutcome,
   handleRetryCustodyAdmission,
   handleUpdateEntrustedWork,
   handleUpdateTask,
@@ -89,20 +81,6 @@ export {
   readEntrustedWorkInputSchema,
 } from './entrusted-work-read-tools.js';
 export {
-  backfillEventsInputSchema,
-  eventMemoryTools,
-  handleBackfillEvents,
-  handleListEvents,
-  handleTeleport,
-  listEventsInputSchema,
-  teleportInputSchema,
-} from './event-memory-tools.js';
-export {
-  evidenceTools,
-  handleSearchEvidence,
-  searchEvidenceInputSchema,
-} from './evidence-tools.js';
-export {
   externalRuntimeSessionCallbackTools,
   externalRuntimeSessionReadTools,
   externalRuntimeSessionTools,
@@ -133,14 +111,6 @@ export {
   workspaceNavigateInputSchema,
 } from './hub-action-tools.js';
 export {
-  handleLibraryList,
-  handleLibraryRebuild,
-  libraryLifecycleTools,
-  libraryListInputSchema,
-  libraryRebuildInputSchema,
-} from './library-lifecycle-tools.js';
-export { handleLibraryVerify, libraryVerifyInputSchema } from './library-verification-tool.js';
-export {
   handleLimbInvokeTool,
   handleLimbListAvailable,
   handleLimbListTools,
@@ -149,21 +119,6 @@ export {
   limbListToolsInputSchema,
   limbTools,
 } from './limb-tools.js';
-export {
-  handleListMemoryMatters,
-  handleReadMemoryMatter,
-} from './matter-memory-tools.js';
-export {
-  createMemoryCueTools,
-  drillMemoryCueInputSchema,
-  prepareMemoryContextInputSchema,
-  recordMemoryCueOutcomeInputSchema,
-} from './memory-cue-tools.js';
-export {
-  handleRunPerspective,
-  perspectiveTools,
-  runPerspectiveInputSchema,
-} from './perspective-tools.js';
 export {
   createPluginManagementHandlers,
   createPluginManagerHttpClient,
@@ -199,7 +154,6 @@ export {
   realtimeCompanionStopInputSchema,
   realtimeCompanionTools,
 } from './realtime-companion-tools.js';
-export { recallMetricsTools } from './recall-metrics-tool.js';
 // F193 Phase D AC-D1: reflect-tools removed (deprecated)
 export {
   handleGetRichBlockRules,

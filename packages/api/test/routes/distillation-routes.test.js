@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { distillationPluginRoutes } from '../../dist/routes/memory/distillation-plugin-routes.js';
+import { distillationPluginRoutes } from '../../.tmp/integration-tests/routes/memory/distillation-plugin-routes.mjs';
 
 test('Distillation keeps its four authenticated plugin routes and disabled status', async (t) => {
   const app = Fastify();
@@ -34,7 +34,11 @@ test('Distillation keeps its four authenticated plugin routes and disabled statu
       }
     },
   });
-  const patch = { method: 'PATCH', url: '/api/evidence/lesson-1/generalizable', payload: { generalizable: true } };
+  const patch = {
+    method: 'PATCH',
+    url: '/api/plugins/official.memory/evidence/lesson-1/generalizable',
+    payload: { generalizable: true },
+  };
   assert.equal((await app.inject(patch)).statusCode, 401);
   assert.equal((await app.inject({ ...patch, headers: { 'x-fixture-session': 'someone-else' } })).statusCode, 403);
   assert.equal((await app.inject({ ...patch, headers, payload: { generalizable: 'true' } })).statusCode, 400);
@@ -44,23 +48,28 @@ test('Distillation keeps its four authenticated plugin routes and disabled statu
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { ok: true, anchor: 'lesson-1', generalizable });
   }
-  assert.equal((await app.inject({ ...patch, headers, url: '/api/evidence/missing/generalizable' })).statusCode, 404);
+  assert.equal(
+    (await app.inject({ ...patch, headers, url: '/api/plugins/official.memory/evidence/missing/generalizable' }))
+      .statusCode,
+    404,
+  );
   const nomination = { anchor: 'lesson-1', projectPath: '/fixture/project' };
   const submitted = await app.inject({
     method: 'POST',
-    url: '/api/distillation/nominate',
+    url: '/api/plugins/official.memory/distillation/nominate',
     headers,
     payload: nomination,
   });
   assert.equal(submitted.statusCode, 200, submitted.body);
   assert.equal(submitted.json().status, 'pending');
   assert.equal(
-    (await app.inject({ url: '/api/distillation/candidates', headers })).json().candidates[0].id,
+    (await app.inject({ url: '/api/plugins/official.memory/distillation/candidates', headers })).json().candidates[0]
+      .id,
     candidateId,
   );
   const review = await app.inject({
     method: 'POST',
-    url: '/api/distillation/' + candidateId + '/review',
+    url: '/api/plugins/official.memory/distillation/' + candidateId + '/review',
     headers,
     payload: { decision: 'approve', reviewerId: owner },
   });
@@ -78,5 +87,8 @@ test('Distillation keeps its four authenticated plugin routes and disabled statu
     ],
   );
   enabled = false;
-  assert.equal((await app.inject({ url: '/api/distillation/candidates', headers })).statusCode, 503);
+  assert.equal(
+    (await app.inject({ url: '/api/plugins/official.memory/distillation/candidates', headers })).statusCode,
+    503,
+  );
 });

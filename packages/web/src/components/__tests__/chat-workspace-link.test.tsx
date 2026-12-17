@@ -131,7 +131,7 @@ describe('MarkdownContent chat document navigation', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),
     );
-    useChatStore.setState({ workspaceMode: 'recall' });
+    useChatStore.setState({ workspaceMode: 'trajectory' });
     renderContent('[收敛文档](/home/user/cat-cafe/docs/discussions/convergence.md:59)');
     useChatStore.setState({ workspaceWorktreeId: 'cat-cafe-sibling' });
     const action = container.querySelector('button');

@@ -119,7 +119,6 @@ import { F139ApprovalAdapter } from './domains/approval-hub/adapters/F139Approva
 import { F193ApprovalAdapter } from './domains/approval-hub/adapters/F193ApprovalAdapter.js';
 import { F225ApprovalAdapter } from './domains/approval-hub/adapters/F225ApprovalAdapter.js';
 import { F306ApprovalAdapter } from './domains/approval-hub/adapters/F306ApprovalAdapter.js';
-import { createMemoryApprovalAdapter } from './domains/approval-hub/adapters/memory-approval-adapter.js';
 import { installApprovalDecisionReceiptHooks } from './domains/approval-hub/approval-decision-receipt-hooks.js';
 import { createDispatchProposalStore } from './domains/approval-hub/stores/factories/DispatchProposalStoreFactory.js';
 import { createActionSuccessorRecoveryCycle } from './domains/ball-custody/ActionSuccessorRecoveryCycle.js';
@@ -357,8 +356,6 @@ import {
 import { callbackRuntimeInteractionRoutes } from './routes/callback-runtime-interaction-routes.js';
 import { configSecretsRoutes } from './routes/config-secrets.js';
 import { dispatchProposalRoutes } from './routes/dispatch-proposal-routes.js';
-import { entityMemoryOwnerRoutes } from './routes/entity-memory-owner.js';
-import { createEntityProposalReader } from './routes/entity-memory-proposals.js';
 import { registerHumanDispositionFeedbackRoutes } from './routes/human-disposition-feedback-routes.js';
 import {
   accountsRoutes,
@@ -382,8 +379,6 @@ import {
   dossierDistillationRoutes,
   dossierObservationRoutes,
   dossierRoutes,
-  eventsRoutes,
-  evidenceRoutes,
   executionDigestRoutes,
   exportRoutes,
   externalRuntimeSessionsRoutes,
@@ -396,9 +391,6 @@ import {
   homeStateRoutes,
   invocationsRoutes,
   labelsRoutes,
-  libraryRoutes,
-  memoryPublishRoutes,
-  memoryRoutes,
   messageActionsRoutes,
   messageBundleRoutes,
   messagesRoutes,
@@ -413,10 +405,8 @@ import {
   pushRoutes,
   queueRoutes,
   quotaRoutes,
-  recallMetricsRoutes,
   recordThreadSoftDelete,
   refAudioUploadRoutes,
-  reflectRoutes,
   registerCallbackAuthDebugRoute,
   registerCallbackDocsRoutes,
   registerCustodyOfferRoutes,
@@ -457,14 +447,8 @@ import { createLiveTaskAuthority } from './routes/live-task-authority.js';
 import { marketplaceRoutes } from './routes/marketplace.js';
 import { mediaRoutes } from './routes/media-routes.js';
 import { registerMemberMcpRoutes, resolveMemberToolFamiliesForCat } from './routes/member-mcp.js';
-import { entityProposalPluginRoutes } from './routes/memory/entity-proposal-plugin-routes.js';
-import { eventCorrectionPluginRoutes } from './routes/memory/event-correction-plugin-routes.js';
-import { peopleOwnerPluginRoutes } from './routes/memory/people-owner-plugin-routes.js';
-import { registerPeopleProposalDecisions } from './routes/memory/people-proposal-plugin-routes.js';
-import { tasteProposalPluginRoutes } from './routes/memory/taste-proposal-plugin-routes.js';
 import { resolveMessageStickerDirectories } from './routes/message-sticker-runtime-assets.js';
 import { previewRoutes } from './routes/preview.js';
-import { profileMemoryOwnerRoutes } from './routes/profile-memory-owner.js';
 import { resolveActiveInvocations } from './routes/queue.js';
 import { invalidateRecentWorksViewCache } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
@@ -657,6 +641,8 @@ async function initializeApi(
     './domains/plugin/host-surface/memory/profile-memory-provider.js'
   );
   const memoryProvider = new MemoryPluginHost(app.log);
+  const { loadReviewedContributions } = await import('./reviewed-contributions.js');
+  const contributions = await loadReviewedContributions(memoryProvider, app.log);
   const isMemoryReady = () => memoryProvider.isReady();
   // The scheduler readiness probe is set before the server listens.
   let checkSchedulerDb: (() => boolean) | undefined;
@@ -1124,8 +1110,6 @@ async function initializeApi(
   // Redis-backed when available: persists held messages across API restarts (P1-2 review fix)
   const dispatchProposalStore = createDispatchProposalStore(redis);
   const frustrationIssueStore = createFrustrationIssueStore(redis);
-  // F260 Phase A: entity proposal store (Redis when available — Iron Law #5)
-  const entityProposalReads = createEntityProposalReader(memoryProvider);
   const tasteProjectRoot = findMonorepoRoot(process.cwd());
 
   // F155 B-4/B-6: Guide state is runtime-only (in-memory, resets on restart)
@@ -1418,13 +1402,6 @@ async function initializeApi(
   );
   registerMessageSearchAnswerRoute(app, createSearchAnswerPluginReader(memoryProvider));
   const { createMessageNavigationPluginReader } = await import('./routes/message-navigation-source-route.js');
-  const profileMemorySourceReaders = { threadStore, messageStore };
-  const entityMemorySourceReaders = { threadStore, messageStore };
-  const { createMatterCueReadProvider, createMatterRouteProvider } = await import('./routes/memory-matter-provider.js');
-  const matterRouteProvider = createMatterRouteProvider(memoryProvider, (userId) =>
-    socketManager?.emitToUser(userId, 'memory_matter_changed', {}),
-  );
-  const { readMatterReceipt } = createMatterCueReadProvider(memoryProvider);
   startupMilestone('memory-services-ready');
 
   // Rebuild sparse thread list indexes from thread detail hashes after unclean shutdown.
@@ -1488,14 +1465,16 @@ async function initializeApi(
   });
 
   const { createThreadIndexObserver } = await import('./domains/plugin/host-surface/memory/thread-index-observer.js');
-  const observeThreadIndex = createThreadIndexObserver(memoryProvider, privateUserId);
+  const { createTimelineChanges } = await import('./domains/cats/services/stores/shared/timeline-changes.js');
+  const timelineChanges = createTimelineChanges(privateUserId, redis);
+  const observeThreadIndex = createThreadIndexObserver(memoryProvider, privateUserId, timelineChanges);
   appendListener = (message) => {
     if (!message.threadId) return;
     void observeThreadIndex({
       threadId: message.threadId,
       userId: message.userId,
       messageId: message.id,
-    }).catch((error) => app.log.debug({ err: error }, '[memory] message index awaits the next catch-up'));
+    }).catch((error) => app.log.warn({ err: error }, 'Timeline change delivery deferred'));
   };
   messageStore.onTimelineChanged = appendListener;
 
@@ -1851,10 +1830,11 @@ async function initializeApi(
     awakenedLeaseMs: resolvePresentLoopLeaseMs(process.env.CAT_CAFE_F255_AWAKENED_LEASE_MS),
   });
   memoryProvider.onPluginReady(() => {
+    void observeThreadIndex.replay().catch((err) => app.log.warn({ err }, 'Timeline catch-up deferred'));
     startMemoryEmbedding();
     diaryRecovery = diaryRecovery
       .then(async () => {
-        await reconcileDiaryBacklog(autoDream.services.projector, privateUserId);
+        if (isMemoryReady()) await reconcileDiaryBacklog(autoDream.services.projector, privateUserId);
       })
       .catch((error) => app.log.warn({ error }, 'Retained diary projection reconciliation deferred'));
   });
@@ -3248,52 +3228,6 @@ async function initializeApi(
       ...(tipUsage ? { readUsage: (selector) => tipUsage.resolve(selector) } : {}),
     });
   }
-  // F200 Phase B: Recall metrics API
-  await app.register(recallMetricsRoutes, {
-    lifecycleProvider: { ownerUserId: privateUserId, provider: memoryProvider },
-    trajectoryProvider: { ownerUserId: privateUserId, provider: memoryProvider },
-    metricsProvider: memoryProvider,
-    recallThreadEvents: { provider: memoryProvider },
-    readAnchors: memoryProvider.readRecallAnchors.bind(memoryProvider),
-    refreshAnchors: memoryProvider.refreshRecallAnchors.bind(memoryProvider),
-    messageStore,
-    threadStore,
-  });
-  const { memoryCueInvocationReadRoutes } = await import('./routes/memory-cue-invocation-read.js');
-  const { memoryMatterRoutes } = await import('./routes/memory-matter-routes.js');
-  await app.register(memoryMatterRoutes, { provider: matterRouteProvider });
-  const readInvocationCues = memoryProvider.readInvocationCues.bind(memoryProvider);
-  await app.register(memoryCueInvocationReadRoutes, {
-    readMatterReceipt,
-    readInvocationCues,
-    threadStore,
-    invocationRecordStore,
-    turnExecutionStore,
-  });
-  const { memoryCueSourceSummaryRoutes } = await import('./routes/memory-cue-source-summary.js');
-  await app.register(memoryCueSourceSummaryRoutes, { provider: memoryProvider });
-  const { tastePluginBrowserRoutes } = await import('./routes/memory/taste-browser-plugin-routes.js');
-  const { createTasteBrowseProvider } = await import('./domains/plugin/host-surface/memory/taste-browse-provider.js');
-  const tasteBrowse = createTasteBrowseProvider(memoryProvider);
-  await app.register(tastePluginBrowserRoutes, { ownerUserId: privateUserId, provider: memoryProvider });
-  await app.register(peopleOwnerPluginRoutes, { ownerUserId: privateUserId, provider: memoryProvider });
-  await app.register(entityMemoryOwnerRoutes, {
-    ownerUserId: privateUserId,
-    provider: memoryProvider,
-    ownerActionProvider: memoryProvider,
-    proposalStore: entityProposalReads,
-    sourceReaders: entityMemorySourceReaders,
-  });
-  const { readProfileProposalsByTarget, registerProfileProposalPluginDecisions } = await import(
-    './routes/memory/profile-proposal-plugin-routes.js'
-  );
-  await app.register(profileMemoryOwnerRoutes, {
-    ownerUserId: privateUserId,
-    store: profileMemory,
-    ownerActionProvider: memoryProvider,
-    readProposals: readProfileProposalsByTarget(memoryProvider),
-    sourceReaders: profileMemorySourceReaders,
-  });
   // F153 Phase E: Hub embedded observability routes
   const { telemetryRoutes } = await import('./routes/telemetry.js');
   const { getGroundingSampleStore } = await import('./infrastructure/grounding/grounding-sample-singleton.js');
@@ -3458,6 +3392,7 @@ async function initializeApi(
   const watcherPanelLedger = redis ? new RedisWatcherPanelLedger(redis) : new InMemoryWatcherPanelLedger();
   const { WatcherPanelRunner } = await import('./domains/concierge/watcher/panel/watcher-panel-runner.js');
   const watcherPanel = new WatcherPanelRunner({
+    contributions: contributions.tools,
     readOpeningIdentity: profileMemory.readOpeningIdentity,
     userId: privateUserId,
     configs: conciergeConfigStoreShared,
@@ -3494,6 +3429,7 @@ async function initializeApi(
   // Always on: the settings switch (default: only threads the owner picks) decides what is watched.
   const { WatcherSupervisor } = await import('./domains/concierge/watcher/WatcherSupervisor.js');
   watcherSupervisor = new WatcherSupervisor({
+    contributions: contributions.tools,
     panel: watcherPanel,
     maySpeak: watcherMaySpeak,
     userId: privateUserId,
@@ -3885,18 +3821,26 @@ async function initializeApi(
     runtimeSessionStore,
     proposalStore,
     handoffProposalStore,
-    profileProposalProvider: memoryProvider,
-
+    registerContributions: (scope) =>
+      contributions.callbacks(scope, {
+        provider: memoryProvider,
+        registry,
+        agentKeyRegistry,
+        socketManager,
+        messageStore,
+        threadStore,
+        profileRelationshipKey,
+        profileMemory,
+        messageSearchAnswerService,
+        messageSearchService,
+        cloudReturnGrantStore,
+        ownerDisplayName: (userId: string) => (userId === privateUserId ? getCoCreatorConfig().name || userId : userId),
+      }),
     namedCatContentHolder,
-    memoryCueProvider: memoryProvider,
-    matterRouteProvider,
     skillConsumptionDeps: {
       receipts: skillConsumptionReceipts,
     },
     approvalIngress,
-    profileRelationshipKey,
-    profileMemory,
-    profileReadUsageProvider: memoryProvider,
     agentRegistry,
     router,
     invocationRecordStore,
@@ -3918,13 +3862,6 @@ async function initializeApi(
     ...(taskActionSuccessorOrphanRecovery ? { taskActionSuccessorOrphanRecovery } : {}),
     observeThreadIndex,
     messageSearchAnswerService,
-    messageSearchService,
-    peopleProposalProvider: {
-      provider: memoryProvider,
-      ownerDisplayName: (userId) => (userId === privateUserId ? getCoCreatorConfig().name || userId : userId),
-    },
-    documentSearch: memoryProvider,
-    reflectMemory: memoryProvider.reflect.bind(memoryProvider),
     limbRegistry,
     limbPairingStore,
     limbEmbodimentBindingStore,
@@ -3976,6 +3913,7 @@ async function initializeApi(
   // F306 Phase B: member MCP gateway — loopback Streamable HTTP MCP for ACP
   // members (iCode), authenticated per invocation against the live registry.
   registerMemberMcpRoutes(app, {
+    contributions: contributions.tools,
     registry,
     resolveMcpSchemaDelivery: (catId) => registeredSessionServices.get(catId)?.mcpSchemaDelivery,
     resolveMemberToolFamilies: ({ catId, sharedContext }) =>
@@ -4063,9 +4001,6 @@ async function initializeApi(
     socketManager,
     router,
     invocationQueue,
-  });
-  registerProfileProposalPluginDecisions(app, memoryProvider, (userId, proposal) => {
-    socketManager?.emitToUser(userId, 'proposal_updated', proposal);
   });
   // F225: cat-initiated session handoff approve/reject (user-auth commit-point dispatcher)
   await app.register(sessionHandoffApproveRoutes, {
@@ -4193,16 +4128,10 @@ async function initializeApi(
       if (url) return { url };
     },
   });
-  const { memoryCurationProxyRoutes } = await import('./routes/memory/curation-routes.js');
   const { ensureOwnerSystemThread, ownerSystemThreadId } = await import(
     './domains/plugin/host-surface/conversation/owner-system-thread.js'
   );
   const operationsThreadId = ownerSystemThreadId(privateUserId, 'memory_ops');
-  await app.register(memoryCurationProxyRoutes, {
-    ownerUserId: privateUserId,
-    operationsThreadId,
-    provider: memoryProvider,
-  });
   const { createScheduledCodexBackgroundProvider } = await import(
     './domains/plugin/member-sessions/detached/scheduled-codex-background-provider.js'
   );
@@ -5011,17 +4940,13 @@ async function initializeApi(
 
   // F246: Approval Hub — unified operator approval center.
   const approvalProducerRegistry = new ApprovalProducerRegistry({
+    ...contributions.approvals(),
     F128: bindLegacyApprovalProducer(new F128ApprovalAdapter(proposalStore, (id) => threadStore.get(id))),
     F139: bindLegacyApprovalProducer(new F139ApprovalAdapter(scheduleMutationProposalStore)),
     F193: bindLegacyApprovalProducer(new F193ApprovalAdapter(dispatchProposalStore)),
-    F221: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F221', memoryProvider)),
     F225: bindLegacyApprovalProducer(new F225ApprovalAdapter(handoffProposalStore)),
-    F231: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F231', memoryProvider)),
-    F276: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F276', memoryProvider)),
 
     F306: bindLegacyApprovalProducer(new F306ApprovalAdapter(runtimeInteractionRuntime.store)),
-    F321: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F321', memoryProvider)),
-    F260: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F260', memoryProvider)),
   });
   approvalDecisionReceipts = new ApprovalDecisionReceiptService({
     registry: approvalProducerRegistry,
@@ -5656,26 +5581,8 @@ async function initializeApi(
   await app.register(approvalHubRoutes, {
     registry: approvalProducerRegistry,
   });
-  registerPeopleProposalDecisions(app, memoryProvider, (owner, status) =>
-    socketManager?.emitToUser(owner, 'proposal_updated', status),
-  );
   registerHumanDispositionFeedbackRoutes(app, { ledger: humanDispositionLedger, peopleProvider: memoryProvider });
   registerWaitTerminationRoutes(app, { service: waitTerminationService });
-  await app.register(entityProposalPluginRoutes, {
-    provider: memoryProvider,
-    registry,
-    notifyDecision: (owner, decision) => socketManager?.emitToUser(owner, 'proposal_updated', decision),
-  });
-  await app.register(tasteProposalPluginRoutes, {
-    provider: memoryProvider,
-    registry,
-    notifyDecision: (owner, decision) => socketManager?.emitToUser(owner, 'proposal_updated', decision),
-  });
-  await app.register(eventCorrectionPluginRoutes, {
-    provider: memoryProvider,
-    registry,
-    notifyDecision: (owner, decision) => socketManager?.emitToUser(owner, 'proposal_updated', decision),
-  });
   // F246 Phase B: dispatch proposal approve/reject endpoints
   await app.register(dispatchProposalRoutes, {
     store: dispatchProposalStore,
@@ -6125,12 +6032,6 @@ async function initializeApi(
   await app.register((await import('./routes/skills-drift.js')).skillsDriftRoutes);
   await app.register((await import('./routes/mcp-drift.js')).mcpDriftRoutes);
   await app.register((await import('./routes/drift.js')).unifiedDriftRoutes);
-  const { createMemoryRouteProvider } = await import('./routes/memory-route-provider.js');
-  await app.register(memoryRoutes, {
-    memoryStore: createMemoryRouteProvider(memoryProvider),
-    threadStore,
-    deploymentOwnerUserId: privateUserId,
-  });
 
   const resolveLocalSessionScope = (catConfig: CatConfig) => {
     const { clientId, id } = catConfig;
@@ -6454,85 +6355,27 @@ async function initializeApi(
   const { voteRoutes } = await import('./routes/votes.js');
   await app.register(voteRoutes, { threadStore, socketManager, messageStore });
 
-  // Evidence search (SQLite) + reindex endpoint (D-11) + F-4 federated search + F188 rebuild
-  await app.register(evidenceRoutes, {
-    callbackRegistry: registry,
-    evidenceSearchProvider: memoryProvider,
-    publishedOwnerUserId: privateUserId,
-    recordSearchExperiment: (input, signal) => memoryProvider.recordSearchExperiment(input, privateUserId, signal),
-    messageSearchService,
-    messageNavigationSource: createMessageNavigationPluginReader(memoryProvider),
-    readIndexStatus: (options) =>
-      memoryProvider.readIndexStatus('g0', privateUserId, {
-        ...options,
-        generationSelection: documentEmbeddingClient.getGenerationSelection(),
-      }),
-    isProjectIndexAvailable: () => memoryProvider.hasProjectIndexWriter(),
-    getEmbeddingService: documentEmbeddingClient.getService,
-  });
-  // F227: Event Memory query route (GET /api/memory/events)
-  await app.register(eventsRoutes, {
-    ownerAction: { ownerUserId: privateUserId, provider: memoryProvider },
-    eventPageProvider: memoryProvider,
-    socketEmit: (event, data, room) => {
-      socketManager?.broadcastToRoom(room, event, data);
-    },
-    // F227 (砚砚 R2 P1): MCP callback auth for the cat_cafe_teleport callbackPost path.
-    callbackRegistry: registry,
-    agentKeyRegistry,
-    threadStore,
-  });
-  const { perspectivesPluginRoutes } = await import('./routes/memory/perspectives-plugin-routes.js');
-  await app.register(perspectivesPluginRoutes, { ownerUserId: privateUserId, provider: memoryProvider });
-
-  const { f163GovernanceRoutes } = await import('./routes/memory/f163-governance-routes.js');
-  await app.register(f163GovernanceRoutes, {
-    ownerUserId: privateUserId,
-    registry,
-    dispatch: memoryProvider.dispatchGovernance.bind(memoryProvider),
-  });
-
-  const { distillationPluginRoutes } = await import('./routes/memory/distillation-plugin-routes.js');
-  await app.register(distillationPluginRoutes, {
-    ownerUserId: privateUserId,
-    run: (request, userId) =>
-      memoryProvider.dispatchGovernance(request, {
-        userId,
-        catId: 'user',
-        threadId: 'default',
-        invocationId: randomUUID(),
-        assertCurrent: async () => {},
-      }),
-  });
-  await app.register(reflectRoutes, { reflectMemory: memoryProvider.reflect.bind(memoryProvider) });
-
-  const { libraryReadProvider } = await import('./routes/memory/library-read-provider.js');
-  const readLibrary = libraryReadProvider(memoryProvider, privateUserId);
-
-  const { knowledgePluginRoutes } = await import('./routes/memory/knowledge-plugin-routes.js');
-  await app.register(knowledgePluginRoutes, { ownerUserId: privateUserId, run: readLibrary });
-
-  const { memoryPageReadRoutes } = await import('./routes/memory-page-read.js');
-  await app.register(memoryPageReadRoutes, {
-    ownerUserId: privateUserId,
-    readLibrary,
-    searchSources: { pageDocumentsProvider: memoryProvider, readLibrary, tasteBrowse, messageSearchService },
-    recallProvider: memoryProvider,
-    recallSources: { threadStore },
-    readRecallStats: (input) => memoryProvider.readRecallStats(input, privateUserId),
+  // Message-only search keeps the direct session identity and thread visibility checks.
+  const { registerMessageSearchRoute } = await import('./routes/message-search-handler.js');
+  const { registerMessageNavigationSourceRoute } = await import('./routes/message-navigation-source-route.js');
+  registerMessageSearchRoute(app, messageSearchService);
+  registerMessageNavigationSourceRoute(app, createMessageNavigationPluginReader(memoryProvider));
+  await contributions.browser(app, {
     provider: memoryProvider,
+    ownerUserId: privateUserId,
+    threadStore,
+    messageStore,
+    profileMemory,
+    messageSearchService,
+    socketManager,
+    invocationRecordStore,
+    turnExecutionStore,
+    registry,
+    agentKeyRegistry,
+    redisClient,
+    operationsThreadId,
+    documentEmbeddingClient,
   });
-
-  await app.register(libraryRoutes, {
-    readLibrary,
-    libraryWriteProvider: memoryProvider,
-    recallUsageProvider: memoryProvider,
-    privateOwnerUserId: privateUserId,
-    ...(redisClient ? { redis: redisClient } : {}),
-  });
-
-  // Memory governance (publish workflow)
-  await app.register(memoryPublishRoutes, { provider: memoryProvider, registry });
 
   // F142-B: Build unified command registry at startup (AC-B5)
   const commandRegistry = new CommandRegistry(CORE_COMMANDS);

@@ -8,11 +8,11 @@ import type {
   SessionHandoffProposal,
 } from '@cat-cafe/shared';
 import Fastify from 'fastify';
+import { buildProfileUpdateCardBlock } from '../../.tmp/integration-tests/routes/profile-update-card-block.mjs';
 import { buildApprovalCardBlock } from '../../src/domains/approval-hub/buildApprovalCardBlock.js';
 import { buildHandoffProposalCardBlock } from '../../src/domains/cats/services/session/sessionHandoffPropose.js';
 import { MessageStore } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { readCompanionDecisionProjection } from '../../src/routes/companion-decision-read-service.js';
-import { buildProfileUpdateCardBlock } from '../../src/routes/profile-update-card-block.js';
 import { emptyCollectiveSource, informationalOriginalFixture } from './informational-original-card.fixture.js';
 import { approval } from './unified-attention-fixtures.js';
 

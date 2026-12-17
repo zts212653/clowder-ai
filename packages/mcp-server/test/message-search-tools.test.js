@@ -33,7 +33,7 @@ describe('MCP message search mode', () => {
   });
 
   it('uses invocation authentication and the same time/scope/mode request, without caller identity headers', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const result = await handleSearchEvidence({
       query: 'piano',
       resultUnit: 'message',
@@ -55,7 +55,7 @@ describe('MCP message search mode', () => {
   });
 
   it('represents global message scope by threads without a thread ID', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     await handleSearchEvidence({ query: 'piano', resultUnit: 'message', messageSort: 'relevance', mode: 'semantic' });
     assert.equal(call.url.searchParams.get('scope'), 'threads');
     assert.equal(call.url.searchParams.has('threadId'), false);
@@ -65,7 +65,7 @@ describe('MCP message search mode', () => {
 
   it('keeps optional mode, exact strategies and the two documented defaults', async () => {
     const { evidenceTools, handleSearchEvidence, searchEvidenceInputSchema } = await import(
-      '../dist/tools/evidence-tools.js'
+      '../.tmp/integration-tests/tools/evidence-tools.mjs'
     );
     const { z } = await import('zod');
     const schema = z.object(searchEvidenceInputSchema);
@@ -74,7 +74,7 @@ describe('MCP message search mode', () => {
     assert.deepEqual(evidenceTools[0].actionInventory, ['read']);
     assert.deepEqual(evidenceTools[0].annotations, { readOnlyHint: true, destructiveHint: false, openWorldHint: true });
     await handleSearchEvidence({ query: 'piano' });
-    assert.equal(call.url.pathname, '/api/evidence/search');
+    assert.equal(call.url.pathname, '/api/plugins/official.memory/evidence/search');
     assert.equal(call.url.searchParams.has('mode'), false, 'document omission preserves the API lexical default');
     assert.equal(call.url.searchParams.has('resultUnit'), false, 'document requests cannot become message reads');
     await handleSearchEvidence({ query: 'piano', resultUnit: 'message' });
@@ -85,7 +85,7 @@ describe('MCP message search mode', () => {
     for (const mode of ['lexical', 'semantic', 'hybrid']) {
       assert.equal(schema.safeParse({ query: 'piano', mode }).success, true);
       await handleSearchEvidence({ query: 'piano', mode });
-      assert.equal(call.url.pathname, '/api/evidence/search');
+      assert.equal(call.url.pathname, '/api/plugins/official.memory/evidence/search');
       assert.equal(call.url.searchParams.get('mode'), mode);
       await handleSearchEvidence({ query: 'piano', mode, resultUnit: 'message' });
       assert.equal(call.url.pathname, '/api/callbacks/search-evidence');
@@ -98,7 +98,7 @@ describe('MCP message search mode', () => {
     delete process.env.CAT_CAFE_INVOCATION_ID;
     delete process.env.CAT_CAFE_CALLBACK_TOKEN;
     process.env.CAT_CAFE_AGENT_KEY_SECRET = 'message-search-agent-key-test';
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     await handleSearchEvidence({ query: 'piano', resultUnit: 'message', threadId: 'visible' });
     assert.equal(call.url.pathname, '/api/callbacks/search-evidence');
     assert.equal(call.init.headers['x-agent-key-secret'], 'message-search-agent-key-test');

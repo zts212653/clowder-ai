@@ -1,6 +1,5 @@
 export const WORKSPACE_MODES = [
   'dev',
-  'recall',
   'product-schedule',
   'schedule',
   'tasks',
@@ -33,14 +32,6 @@ export const WORKSPACE_MODE_META: Record<WorkspaceMode, WorkspaceModeMeta> = {
     description: '文件、变更、Git、终端与预览',
     group: 'work',
     searchTerms: 'files changes git terminal browser code 文件 变更 终端 浏览器',
-  },
-  recall: {
-    label: '记忆',
-    // F322 §0.5: this is the per-conversation 记忆 (what the cats used in THIS conversation); the world-level 记忆
-    // page lives in the Café sidebar. The old line promised a "ledger" the panel does not show.
-    description: '这条对话里猫用到的记忆',
-    group: 'knowledge',
-    searchTerms: 'memory recall ledger feed 记忆 账本',
   },
   'product-schedule': {
     label: 'Schedule',

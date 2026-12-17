@@ -68,3 +68,59 @@ test('startup and live dirty observations pass only exact owner coordinates to t
     { operation: INDEX_THREADS_OBSERVE, input: { threadId: 'owned-thread', messageId: 'next', immediate: true } },
   ]);
 });
+
+test('Host retains offline timeline changes per owner until the active reader accepts them', async () => {
+  const provider = new MemoryPluginHost();
+  const observe = createThreadIndexObserver(provider, 'owner');
+  const instance = { pluginInstanceId: 'reader' };
+  const packageRecord = {
+    pluginId: 'official.memory',
+    provenance: { kind: 'catalog', catalogId: 'official.memory', packageName: '@clowder-ai/memory-plugin' },
+  };
+  const calls = [];
+  let rejectFirst = true;
+  const actions = {
+    exposes: async () => true,
+    async attempt(id, method, request) {
+      if (method === 'memory.describe') {
+        return {
+          status: 'returned',
+          value: { ...memoryDescriptor(), operations: [...MEMORY_HOST_REQUIRED_OPERATIONS, INDEX_THREADS_OBSERVE] },
+        };
+      }
+      const caller = currentPluginCallContext(id);
+      assert.equal(caller.userId, 'owner');
+      assert.equal(caller.ownerAuthProvenance, 'strict');
+      assert.equal(caller.threadId, request.input.threadId);
+      await caller.assertCurrent();
+      calls.push(request.input.threadId);
+      if (rejectFirst) {
+        rejectFirst = false;
+        throw new Error('temporary read failure');
+      }
+      return { status: 'returned', value: null };
+    },
+  };
+  const change = { threadId: 'lab', userId: 'owner' };
+  await observe({ ...change, messageId: 'first' });
+  await observe({ ...change, messageId: 'second' });
+  await observe({ userId: 'other', threadId: 'foreign' });
+  await observe({ ...change, threadId: 'also-owned' });
+  assert.deepEqual(calls, []);
+  await provider.admit({ instance, packageRecord }, actions);
+  provider.markReady(instance.pluginInstanceId);
+  await assert.rejects(() => observe.replay());
+  assert.deepEqual(calls, ['lab', 'also-owned']);
+  await observe.replay();
+  await observe.replay();
+  assert.deepEqual(calls, ['lab', 'also-owned', 'lab']);
+  provider.beginStop(instance.pluginInstanceId);
+  await provider.finishStop(instance.pluginInstanceId);
+  await observe(change);
+  await observe.replay();
+  assert.equal(calls.length, 3);
+  await provider.admit({ instance, packageRecord }, actions);
+  provider.markReady(instance.pluginInstanceId);
+  await observe.replay();
+  assert.deepEqual(calls, ['lab', 'also-owned', 'lab', 'lab']);
+});

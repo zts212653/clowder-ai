@@ -8,6 +8,7 @@ import Fastify from 'fastify';
 import './helpers/setup-cat-registry.js';
 import { registerCollabToolset } from '../../mcp-server/dist/server-toolsets.js';
 import { handleGetMessage, handlePostMessage } from '../../mcp-server/dist/tools/callback-tools.js';
+import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
 import { AgentKeyRegistry } from '../dist/domains/cats/services/agents/agent-key/AgentKeyRegistry.js';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -174,6 +175,14 @@ async function harness(t, agentKey, cloud = false) {
     cloudReturnGrantStore,
     threadStore,
     messageStore: messages,
+    // The plugin prepares the answer. Host publication consumes the same plan and grant.
+    registerContributions: (scope) =>
+      registerCallbackMemoryRoutes(scope, {
+        registry,
+        threadStore,
+        cloudReturnGrantStore,
+        messageSearchAnswerService: service,
+      }),
     messageSearchAnswerService: service,
     router: {},
     invocationRecordStore: {},

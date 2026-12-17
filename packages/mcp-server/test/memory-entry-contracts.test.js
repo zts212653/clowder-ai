@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CANONICAL_TOOL_REGISTRY } from '../dist/canonical-server-tools.js';
+import { createPersonMemoryLifecycleTools } from '../.tmp/integration-tests/tools/person-memory-lifecycle-tools.mjs';
 import { projectRegistrationContract } from '../dist/tool-registration-contract.js';
-import { createPersonMemoryLifecycleTools } from '../dist/tools/person-memory-lifecycle-tools.js';
+import { pairedTools } from './helpers/paired-tools.mjs';
 
 const retiredNames = [
   'cat_cafe_correct_person_claim', // mcp-cutover-negative-reference: absence
@@ -57,7 +57,7 @@ function revisionTool(requests, response = callbackResult) {
 }
 
 test('person revision replaces three names without absorbing read or destructive tools', () => {
-  const names = CANONICAL_TOOL_REGISTRY.map((tool) => tool.name);
+  const names = pairedTools().map((tool) => tool.name);
   for (const name of retiredNames) assert.equal(names.includes(name), false, `${name} must be retired`);
   const tool = revisionTool([]);
   assert.deepEqual(tool.actionInventory, ['amend_event', 'correct_claim', 'retire_claim']);
@@ -127,7 +127,7 @@ test('revision preserves an upstream refusal instead of reporting a successful c
 });
 
 test('document verification exposes all four state-changing actions as canonical writes', () => {
-  const tool = CANONICAL_TOOL_REGISTRY.find((entry) => entry.name === 'cat_cafe_library_verify');
+  const tool = pairedTools().find((entry) => entry.name === 'cat_cafe_library_verify');
   assert.ok(tool);
   assert.equal(tool.annotations.readOnlyHint, false);
   assert.equal(tool.annotations.destructiveHint, false);
@@ -143,7 +143,7 @@ test('the SDK registration rejects extra authority fields rather than silently s
     ['cat_cafe_library_verify', { anchor: 'F188', action: 'confirm', actor: 'test-cat' }],
   ];
   for (const [name, input] of samples) {
-    const tool = CANONICAL_TOOL_REGISTRY.find((entry) => entry.name === name);
+    const tool = pairedTools().find((entry) => entry.name === name);
     const { inputSchema } = projectRegistrationContract(tool, 'invocation');
     assert.equal(inputSchema.safeParse(input).success, true);
     assert.equal(inputSchema.safeParse({ ...input, ownerUserId: 'foreign' }).success, false);
@@ -156,12 +156,12 @@ test('verification retains its HTTP payload and rejects invalid actions before d
     requests.push({ url: String(url), method: options.method, body: JSON.parse(options.body) });
     return { ok: true, json: async () => ({ ok: true, previousStatus: 'needs_review', newStatus: 'reviewed' }) };
   });
-  const tool = CANONICAL_TOOL_REGISTRY.find((entry) => entry.name === 'cat_cafe_library_verify');
+  const tool = pairedTools().find((entry) => entry.name === 'cat_cafe_library_verify');
   for (const action of ['confirm', 'mark_stale', 'escalate', 'dismiss_review']) {
     const input = { anchor: 'F188', action, actor: 'test-cat' };
     assert.notEqual((await tool.handler(input)).isError, true);
     assert.deepEqual(requests.at(-1).body, input);
-    assert.match(requests.at(-1).url, /\/api\/f163\/verification\/action$/);
+    assert.match(requests.at(-1).url, /\/api\/plugins\/official\.memory\/f163\/verification\/action$/);
     assert.equal(requests.at(-1).method, 'POST');
   }
   for (const input of [

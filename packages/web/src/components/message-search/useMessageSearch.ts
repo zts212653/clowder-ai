@@ -12,7 +12,7 @@ async function requestMessages(
   signal: AbortSignal,
 ): Promise<{ status: 'ready'; response: MessageSearchResponse } | { status: 'forbidden' | 'error' }> {
   try {
-    const result = await apiFetch(`/api/evidence/search?${params}`, { signal });
+    const result = await apiFetch(`/api/messages/search?${params}`, { signal });
     if (!result.ok) return { status: result.status === 401 || result.status === 403 ? 'forbidden' : 'error' };
     return { status: 'ready', response: await result.json() };
   } catch {

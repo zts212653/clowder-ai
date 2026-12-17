@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const REQUIRED_ARCHITECTURE_ANCHORS = [
   'packages/shared/src/approval-producer-catalog.ts',
@@ -45,24 +46,44 @@ function parseCatalogEntryIds(source) {
   );
 }
 
-function parseApiBindingIds(source) {
-  const match = source.match(/new\s+ApprovalProducerRegistry\s*\(\s*\{([\s\S]*?)\n {2}\}\);/);
-  if (!match) return [];
-  return [...match[1].matchAll(/^ {4}(?:['"]([^'"]+)['"]|([A-Za-z][\w-]*))\s*:/gm)].map(
-    (entry) => entry[1] ?? entry[2],
-  );
+function parseApiBindingIds(source, reviewedBindingIds) {
+  const file = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true);
+  const ids = [];
+  function visit(node) {
+    if (ts.isNewExpression(node) && node.expression.getText(file) === 'ApprovalProducerRegistry') {
+      const bindings = node.arguments?.[0];
+      if (!bindings || !ts.isObjectLiteralExpression(bindings)) return;
+      for (const property of bindings.properties) {
+        if (
+          ts.isPropertyAssignment(property) &&
+          (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+        ) {
+          ids.push(property.name.text);
+        } else if (
+          ts.isSpreadAssignment(property) &&
+          property.expression.getText(file) === 'contributions.approvals()'
+        ) {
+          ids.push(...reviewedBindingIds);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return ids;
 }
 
 export function validateApprovalProducerRegistrySources({
   catalogSource,
   apiCompositionSource,
+  reviewedBindingIds = [],
   webRegistrySource,
   architectureSource,
 }) {
   const violations = [];
   const catalogIds = parseCatalogEntryIds(catalogSource);
   const producerOrderIds = parseProducerOrderIds(catalogSource);
-  const bindingIds = parseApiBindingIds(apiCompositionSource);
+  const bindingIds = parseApiBindingIds(apiCompositionSource, reviewedBindingIds);
 
   if (catalogIds.length === 0) {
     violations.push('shared catalog does not declare APPROVAL_PRODUCER_CATALOG entries');
@@ -105,7 +126,13 @@ async function main() {
     readFile(`${root}/packages/web/src/lib/approval-features.ts`, 'utf8'),
     readFile(`${root}/docs/architecture/ownership/cells/approval-index.md`, 'utf8'),
   ]);
+  const { verifyReviewedApprovalIds } = await import('../packages/api/dist/reviewed-contributions.js');
+  const reviewedBindingIds = JSON.parse(
+    await readFile(`${root}/packages/api/governance/reviewed-approval-producers.json`, 'utf8'),
+  );
+  verifyReviewedApprovalIds(reviewedBindingIds);
   const violations = validateApprovalProducerRegistrySources({
+    reviewedBindingIds,
     catalogSource,
     apiCompositionSource,
     webRegistrySource,

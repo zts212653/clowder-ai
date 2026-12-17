@@ -63,6 +63,7 @@ export function toolsetEnvFromInvocation(
 }
 
 export interface MemberMcpRouteDeps {
+  contributions?: () => ToolsetEnv['contribution'];
   registry: { verify(invocationId: string, callbackToken: string): Promise<VerifyResult> };
   resolveMcpSchemaDelivery?(catId: string): AgentAdapterMcpSchemaDelivery | undefined;
   resolveMemberToolFamilies(input: {
@@ -105,7 +106,7 @@ export function registerMemberMcpRoutes(app: FastifyInstance, deps: MemberMcpRou
           threadId: record.threadId,
           userId: record.userId,
           apiBaseUrl: deps.apiBaseUrl,
-          toolsetEnv: toolsetEnvFromInvocation(record, surface),
+          toolsetEnv: { ...toolsetEnvFromInvocation(record, surface), contribution: deps.contributions?.() },
           ...(record.sharedMcpContext ? { sharedContext: record.sharedMcpContext } : {}),
         },
       };

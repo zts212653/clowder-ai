@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { registerCuePluginCallbacks } from '../../../.tmp/integration-tests/routes/memory/cue-callback-routes.mjs';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { registerCallbackAuthHook } from '../../../dist/routes/callback-auth-prehandler.js';
-import { registerCuePluginCallbacks } from '../../../dist/routes/memory/cue-callback-routes.js';
 
 test('Cue callbacks forward existing endpoint shapes and exact invocation scope to one plugin', async (t) => {
   const app = Fastify();

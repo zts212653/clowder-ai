@@ -27,7 +27,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('no_match (zero results) emits navigation nudge with an exact-anchor and recent-browse next step', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({ degraded: false, results: [] }),
@@ -44,7 +44,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('low_hit (no high/mid doc anchors) emits nudge despite having results', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -64,7 +64,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('exact anchor evidence present at high rank → NO nudge (would be noise)', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -89,7 +89,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('exact architecture title evidence present → NO nudge and still emits Read reminder', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -114,7 +114,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('coverage intent emits coverage nudge even with high match-rank doc hits', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -140,7 +140,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('standalone English which does not emit coverage nudge for single-answer lookup', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -164,7 +164,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('English which with source-type target still emits coverage nudge', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -188,7 +188,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('English mention keyword emits coverage nudge for source-map lookups', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -212,7 +212,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('exact title at mid rank → NO nudge (still relevant doc match)', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
@@ -235,7 +235,7 @@ describe('search_evidence nudge (AC-F3 + KD-7)', () => {
   });
 
   test('mixed low match-rank non-doc results → emit nudge (low-hit)', async () => {
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({

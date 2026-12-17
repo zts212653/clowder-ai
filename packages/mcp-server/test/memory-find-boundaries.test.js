@@ -11,11 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
-const DOCS = '/api/evidence/search';
-const GRAPH = '/api/library/graph/resolve';
+const DOCS = '/api/plugins/official.memory/evidence/search';
+const GRAPH = '/api/plugins/official.memory/library/graph/resolve';
 const MATTERS = '/api/callbacks/memory-matters';
 const MESSAGES = '/api/callbacks/search-evidence';
-const RECENT = '/api/library/recent';
+const RECENT = '/api/plugins/official.memory/library/recent';
 const GROUP_PATH = { messages: MESSAGES, graph: GRAPH, matters: MATTERS, recent: RECENT };
 
 const message = (i) => ({
@@ -122,7 +122,8 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
     process.env.CAT_CAFE_AGENT_KEY_FILES = JSON.stringify(files);
   };
 
-  const find = async (input) => (await import('../dist/tools/evidence-tools.js')).handleSearchEvidence(input);
+  const find = async (input) =>
+    (await import('../.tmp/integration-tests/tools/evidence-tools.mjs')).handleSearchEvidence(input);
   const text = (result) => result.content.map((block) => block.text ?? '').join('\n');
   const block = (result, group) => {
     const found = result.content.find((entry) => entry.text?.startsWith(`{"group":"${group}"`));
@@ -297,8 +298,8 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
   ]) {
     test(`${group} continuation from ${JSON.stringify(input)} reopens the same run`, async () => {
       useAgentKeyFiles();
-      const { buildFindContext } = await import('../dist/tools/memory-find.js');
-      const create = (await import(`../dist/tools/${factoryModule}.js`))[factoryName];
+      const { buildFindContext } = await import('../.tmp/integration-tests/tools/memory-find.mjs');
+      const create = (await import(`../.tmp/integration-tests/tools/${factoryModule}.mjs`))[factoryName];
       const original = create(buildFindContext(input));
       const args = original.continueArguments();
       assert.equal(args.continueGroup, group);
@@ -366,7 +367,7 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
       t.mock.timers.enable({ apis: ['setTimeout'] });
       const body = route === MESSAGES ? messagesResponse([message(1)]) : { items: [] };
       routes[route] = slow(9_000, body);
-      const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+      const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
       const pending = handleSearchEvidence({ query: '守望猫' });
       for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
       t.mock.timers.tick(9_000);
@@ -394,8 +395,8 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
   test('a watcher query gets the 16s shared ceiling: a directory answering at 12s arrives in one call', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     routes[MATTERS] = slow(12_000, { items: [] });
-    const { withMemoryReadPolicy } = await import('../dist/tools/memory-read-access.js');
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { withMemoryReadPolicy } = await import('../.tmp/integration-tests/tools/memory-read-access.mjs');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const pending = withMemoryReadPolicy({ watcher: true, readonly: false }, () =>
       handleSearchEvidence({ query: '守望猫' }),
     );
@@ -417,7 +418,7 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
       message: 'no node',
       examples: [],
     });
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const pending = handleSearchEvidence({ query: 'F186' });
     for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
     t.mock.timers.tick(16_000);
@@ -473,7 +474,7 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
     routes[RECENT] = slow(16_500, {
       items: [{ anchor: 'docs/a.md', title: 'A', kind: 'plan', updatedAt: '2026-11-17T00:00:00Z', source: 'docs' }],
     });
-    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { handleSearchEvidence } = await import('../.tmp/integration-tests/tools/evidence-tools.mjs');
     const flush = async () => {
       for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
     };
@@ -497,7 +498,7 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
   // codex61-sol / watcher after #7205: every stop source records its own cause and the first one wins. A caller's
   // cancellation (or the caller's own time limit) is never reported as a shared ceiling the group did not have.
   const findWithSignal = async (input, signal) =>
-    (await import('../dist/tools/evidence-tools.js')).handleSearchEvidence(input, { signal });
+    (await import('../.tmp/integration-tests/tools/evidence-tools.mjs')).handleSearchEvidence(input, { signal });
   const never = (_params, init) =>
     new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
 
@@ -513,7 +514,7 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
     ['default find beside docs', { query: '守望猫' }, 'messages', MESSAGES, null],
   ]) {
     test(`a caller cancellation of a ${label} is reported as cancelled, not as a ceiling`, async () => {
-      const { withMemoryReadPolicy } = await import('../dist/tools/memory-read-access.js');
+      const { withMemoryReadPolicy } = await import('../.tmp/integration-tests/tools/memory-read-access.mjs');
       routes[route] = never;
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 50);
@@ -531,9 +532,9 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
 
   test('the first stop source wins: a later caller cancellation does not overwrite the shared ceiling', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const { GroupRun } = await import('../dist/tools/memory-find-group.js');
-    const { buildFindContext } = await import('../dist/tools/memory-find.js');
-    const { createMessagesGroup } = await import('../dist/tools/memory-find-messages.js');
+    const { GroupRun } = await import('../.tmp/integration-tests/tools/memory-find-group.mjs');
+    const { buildFindContext } = await import('../.tmp/integration-tests/tools/memory-find.mjs');
+    const { createMessagesGroup } = await import('../.tmp/integration-tests/tools/memory-find-messages.mjs');
     routes[MESSAGES] = never;
     const controller = new AbortController();
     const run = new GroupRun(createMessagesGroup(buildFindContext({ query: '守望猫' })), controller.signal);
@@ -545,7 +546,7 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
   });
 
   test('a watcher directory continuation is a lone continuation and is not cut by the shared ceiling', async () => {
-    const { withMemoryReadPolicy } = await import('../dist/tools/memory-read-access.js');
+    const { withMemoryReadPolicy } = await import('../.tmp/integration-tests/tools/memory-read-access.mjs');
     routes[MATTERS] = slow(10_500, { items: [] });
     const result = await withMemoryReadPolicy({ watcher: true, readonly: false }, () =>
       find({ query: '守望猫', matterCursor: 'first', limit: 12 }),
@@ -565,9 +566,9 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
   });
 
   test('the smallest form of an unfinished group still carries its continuation', async () => {
-    const { groupLadder } = await import('../dist/tools/memory-find-group.js');
-    const { buildFindContext } = await import('../dist/tools/memory-find.js');
-    const { createMessagesGroup } = await import('../dist/tools/memory-find-messages.js');
+    const { groupLadder } = await import('../.tmp/integration-tests/tools/memory-find-group.mjs');
+    const { buildFindContext } = await import('../.tmp/integration-tests/tools/memory-find.mjs');
+    const { createMessagesGroup } = await import('../.tmp/integration-tests/tools/memory-find-messages.mjs');
     const group = createMessagesGroup(buildFindContext({ query: '守望猫' }));
     for (const outcome of [
       { status: 'timeout', cause: 'cancelled' },
@@ -583,10 +584,10 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
   // kimi31-pro #7200 R1: a later page that fails or times out must continue from its own cursor, not page 1.
   for (const watcher of [false, true]) {
     test(`a later directory page that fails or times out keeps its own cursor (${watcher ? 'watcher' : 'cats'})`, async () => {
-      const { withMemoryReadPolicy } = await import('../dist/tools/memory-read-access.js');
-      const { groupLadder } = await import('../dist/tools/memory-find-group.js');
-      const { buildFindContext } = await import('../dist/tools/memory-find.js');
-      const { createMattersGroup } = await import('../dist/tools/memory-find-matters.js');
+      const { withMemoryReadPolicy } = await import('../.tmp/integration-tests/tools/memory-read-access.mjs');
+      const { groupLadder } = await import('../.tmp/integration-tests/tools/memory-find-group.mjs');
+      const { buildFindContext } = await import('../.tmp/integration-tests/tools/memory-find.mjs');
+      const { createMattersGroup } = await import('../.tmp/integration-tests/tools/memory-find-matters.mjs');
       const policy = { watcher, readonly: false };
       const input = { query: '守望猫', matterCursor: 'cursor-2', limit: 5 };
       const expected = { query: '守望猫', matterCursor: 'cursor-2', limit: 5 };
@@ -608,8 +609,8 @@ describe('F332 unified find: narrowing matrix, explicit inputs, since and contin
   }
 
   test('the watcher directory continuation stays inside the watcher contract', async () => {
-    const { withMemoryReadPolicy } = await import('../dist/tools/memory-read-access.js');
-    const { searchEvidenceWatcherContract } = await import('../dist/tools/memory-find-watcher.js');
+    const { withMemoryReadPolicy } = await import('../.tmp/integration-tests/tools/memory-read-access.mjs');
+    const { searchEvidenceWatcherContract } = await import('../.tmp/integration-tests/tools/memory-find-watcher.mjs');
     routes[MATTERS] = () => new Response('down', { status: 503 });
     const result = await withMemoryReadPolicy({ watcher: true, readonly: false }, () => find({ query: '守望猫' }));
     const matters = block(result, 'matters');

@@ -2,7 +2,7 @@
 
 /**
  * Clowder AI MCP Server — Memory Surface
- * 只暴露记忆与回溯工具（evidence/graph/recent/session chain）。
+ * Compatibility family for original session history and file slices.
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -24,8 +24,7 @@ function createBaseServer(name: string): McpServer {
 }
 
 /**
- * Create a Memory MCP server instance with evidence search,
- * graph/recent navigation and session chain tools registered.
+ * Retain the existing stdio family name for session and file clients.
  */
 export function createMemoryServer(): McpServer {
   const server = createBaseServer('cat-cafe-memory-mcp');

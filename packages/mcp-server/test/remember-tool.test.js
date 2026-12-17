@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { z } from 'zod';
-import { handleRemember, rememberTools } from '../dist/tools/remember-tool.js';
+import { handleRemember, rememberTools } from '../.tmp/integration-tests/tools/remember-tool.mjs';
 
 const keys = ['CAT_CAFE_API_URL', 'CAT_CAFE_INVOCATION_ID', 'CAT_CAFE_CALLBACK_TOKEN', 'CAT_CAFE_CREDENTIAL_FILE'];
 let saved, originalFetch, requests;
@@ -54,8 +54,14 @@ test('remember makes one authenticated callback with original payloads and retur
   assert.equal(JSON.parse(result.content[0].text).results[0].result.error, 'source_not_eligible');
 });
 // 2026-11-13 You：旧写工具从猫的工具面撤掉，全走 remember。
-test('remember is the only memory write entry on every canonical surface', async () => {
-  const { CANONICAL_TOOL_REGISTRY } = await import('../dist/server-toolsets.js');
+test('remember is the only memory write entry and requires the enabled contribution', async () => {
+  const { availableTools } = await import('../dist/server-toolsets.js');
+  const extension = await import('../.tmp/integration-tests/index.mjs');
+  assert.equal(
+    availableTools({}).some((t) => t.name === 'cat_cafe_remember'),
+    false,
+  );
+  const CANONICAL_TOOL_REGISTRY = availableTools({ contribution: { ...extension, current: () => true } });
   const { projectCanonicalToolRegistry } = await import('../dist/canonical-tool-registry.js');
   const byName = new Map(CANONICAL_TOOL_REGISTRY.map((tool) => [tool.name, tool]));
   assert.ok(
@@ -214,12 +220,16 @@ test('the person target keeps the F276 guidance and excludes owner identity fiel
 });
 
 test('tools/list projects the person temporal union inline inside remember', async () => {
-  const [{ createServer }, { Client }, { InMemoryTransport }] = await Promise.all([
-    import('../dist/index.js'),
-    import('@modelcontextprotocol/sdk/client/index.js'),
-    import('@modelcontextprotocol/sdk/inMemory.js'),
-  ]);
-  const server = createServer();
+  const [{ McpServer }, { registerSessionToolset }, contribution, { Client }, { InMemoryTransport }] =
+    await Promise.all([
+      import('@modelcontextprotocol/sdk/server/mcp.js'),
+      import('../dist/server-toolsets.js'),
+      import('../.tmp/integration-tests/index.mjs'),
+      import('@modelcontextprotocol/sdk/client/index.js'),
+      import('@modelcontextprotocol/sdk/inMemory.js'),
+    ]);
+  const server = new McpServer({ name: 'session', version: '1' });
+  registerSessionToolset(server, ['collab', 'memory'], { contribution: { ...contribution, current: () => true } });
   const client = new Client({ name: 'remember-schema-test', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);

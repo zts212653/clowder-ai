@@ -205,7 +205,6 @@ import { registerCallbackGuideRoutes } from './callback-guide-routes.js';
 import { type HoldBallRouteDeps, registerCallbackHoldBallRoutes } from './callback-hold-ball-routes.js';
 import { registerCallbackImageRoutes } from './callback-image-routes.js';
 import { registerCallbackLimbRoutes } from './callback-limb-routes.js';
-import { registerCallbackMemoryRoutes } from './callback-memory-routes.js';
 import {
   projectCallbackMessageBody,
   projectCallbackMessageCitation,
@@ -228,8 +227,6 @@ import { registerCallbackProposeSessionHandoffRoutes } from './callback-propose-
 import { registerCallbackProposeThreadRoutes } from './callback-propose-thread-routes.js';
 import { coverPublishedMessageReads } from './callback-published-wake-coverage.js';
 import { registerCallbackQuestRoutes } from './callback-quest-routes.js';
-import { type CallbackReadProfileDeps, registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
-import { registerCallbackRememberRoutes } from './callback-remember-routes.js';
 import { registerCallbackRuntimeSessionRoutes } from './callback-runtime-session-routes.js';
 import {
   deriveCallbackActor,
@@ -260,7 +257,6 @@ import { verifyOutboundTerminalCoordinationBinding } from './cross-thread-coordi
 import { type FeatIndexEntry, readFeatIndexEntries } from './feat-index-doc-import.js';
 import { buildThreadIdsByFeatId, normalizeFeatId } from './feature-thread-resolver.js';
 import { guardLiveCarrierRead, isWatcherRead } from './live-carrier-read-guard.js';
-import { registerCuePluginCallbacks } from './memory/cue-callback-routes.js';
 import {
   decodeThreadContextCursor,
   hashThreadContextCursorScope,
@@ -881,25 +877,13 @@ export interface CallbackRoutesOptions {
   proposalStore?: import('../domains/cats/services/stores/ports/ProposalStore.js').IProposalStore;
   /** F225: cat-initiated session handoff proposals (propose endpoint) */
   handoffProposalStore?: import('../domains/cats/services/stores/ports/SessionHandoffProposalStore.js').ISessionHandoffProposalStore;
-  /** F231 Phase C: cat-side profile-update proposals (propose endpoint) */
-  profileProposalProvider?: Pick<
-    import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost,
-    'attempt'
-  >;
-  /** F276: owner-private people and relationship memory proposals. */
-  peopleProposalProvider?: import('./memory/people-proposal-plugin-routes.js').PeopleProposalRouteProvider;
+  registerContributions?: (scope: import('fastify').FastifyInstance) => Promise<void>;
   /** F202: late-bound named-cat content editor shared with the human surface. */
   namedCatContentHolder?: NamedCatContentHolder;
-  /** F287 Phase C: owner-scoped opaque cue drill and content-free outcome callbacks. */
-  memoryCueProvider?: Parameters<typeof registerCuePluginCallbacks>[1];
   /** Revision-bound applied/dismissed receipts for declared skill consumers. */
   skillConsumptionDeps?: CallbackSkillConsumptionDeps;
   /** F246 Phase I: canonical runtime ingress for all approval producers. */
   approvalIngress?: ApprovalIngress;
-  /** F231 KD-19: canonical user/persona profile repository. */
-  profileReadUsageProvider?: CallbackReadProfileDeps['readUsageProvider'];
-  profileRelationshipKey?: CallbackReadProfileDeps['relationshipKey'];
-  profileMemory?: CallbackReadProfileDeps['profileMemory'];
   /** F155 B-4: Independent guide session store */
   guideSessionStore?: import('../domains/guides/GuideSessionRepository.js').IGuideSessionStore;
   /** AgentRegistry for thread-cats MCP callback */
@@ -932,16 +916,7 @@ export interface CallbackRoutesOptions {
   workflowSopStore?: import('../domains/cats/services/stores/ports/WorkflowSopStore.js').IWorkflowSopStore;
   /** #872 P2: keep evidence index in sync when set-thread-metadata changes title. */
   observeThreadIndex?: import('../domains/plugin/host-surface/memory/thread-index-observer.js').ThreadIndexObserver;
-  /** F102: DI memory services — SQLite-backed evidence store */
-  documentSearch?: Pick<
-    import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost,
-    'attempt'
-  >;
-  /** Optional shared publisher; caller authentication remains in callback routes. */
-  messageSearchService?: import('./memory/message-search-provider.js').MessageSearchReader;
-  matterRouteProvider?: import('./memory-matter-routes.js').MatterRouteProvider;
   messageSearchAnswerService?: import('./memory/search-answer-publication-provider.js').SearchAnswerPublicationProvider;
-  reflectMemory?: import('../domains/plugin/host-surface/memory/memory-plugin-host.js').MemoryPluginHost['reflect'];
   /** F254 Phase B: Raw Redis client for freshness notice event log + state store */
   redis?: any;
   /** F167 Phase T: durable accepted A2A dispatch custody. */
@@ -6101,40 +6076,9 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     registerCallbackWithdrawThreadProposalRoutes(app, { registry, proposalStore: opts.proposalStore, socketManager });
   }
 
-  // F332: bounded facade over the original memory submission routes.
-  registerCallbackRememberRoutes(app, { registry, messageStore: opts.messageStore, socketManager });
-
-  // F231 Phase C: Cat-side profile-update proposal callback
-  if (opts.profileProposalProvider) {
-    const { registerProfileProposalPluginCapture } = await import('./memory/profile-proposal-plugin-routes.js');
-    registerProfileProposalPluginCapture(app, opts.profileProposalProvider, registry, (userId, proposal) => {
-      socketManager.emitToUser(userId, 'proposal_created', proposal);
-    });
-  }
-
-  if (opts.peopleProposalProvider) {
-    const { registerPeopleProposalCapture } = await import('./memory/people-proposal-plugin-routes.js');
-    registerPeopleProposalCapture(app, opts.peopleProposalProvider, registry);
-    const { registerPeopleDeferredCallbacks } = await import('./memory/people-deferred-plugin-routes.js');
-    registerPeopleDeferredCallbacks(app, opts.peopleProposalProvider.provider, registry);
-    const { registerPeopleCallbackReadRoutes } = await import('./memory/people-callback-read-routes.js');
-    const { registerPeopleCallbackMutationRoutes } = await import('./memory/people-callback-mutation-routes.js');
-    registerPeopleCallbackReadRoutes(app, opts.peopleProposalProvider.provider, registry, agentKeyRegistry);
-    registerPeopleCallbackMutationRoutes(app, opts.peopleProposalProvider.provider, registry, agentKeyRegistry);
-  }
-
-  if (opts.memoryCueProvider) registerCuePluginCallbacks(app, opts.memoryCueProvider, registry);
-
+  await opts.registerContributions?.(app);
   if (opts.skillConsumptionDeps) {
     registerCallbackSkillConsumptionRoutes(app, opts.skillConsumptionDeps);
-  }
-
-  if (opts.profileRelationshipKey) {
-    registerCallbackReadProfileRoutes(app, {
-      relationshipKey: opts.profileRelationshipKey,
-      readUsageProvider: opts.profileReadUsageProvider,
-      profileMemory: opts.profileMemory,
-    });
   }
 
   // F225: Cat-initiated session handoff propose callback
@@ -6148,17 +6092,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       ...(opts.approvalIngress ? { approvalIngress: opts.approvalIngress } : {}),
     });
   }
-
-  await registerCallbackMemoryRoutes(app, {
-    cloudReturnGrantStore: opts.cloudReturnGrantStore,
-    registry,
-    messageSearchAnswerService: opts.messageSearchAnswerService,
-    documentSearch: opts.documentSearch,
-    messageSearchService: opts.messageSearchService,
-    matterRouteProvider: opts.matterRouteProvider,
-    ...(opts.threadStore ? { threadStore: opts.threadStore } : {}),
-    reflectMemory: opts.reflectMemory,
-  });
 
   // F126: Limb node callback routes
   if (opts.limbRegistry) {

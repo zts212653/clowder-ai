@@ -1,4 +1,4 @@
-export { CatBallImage, MemoryBookStarIcon, ShellGlyph, type ShellGlyphName, WorksIcon } from '@cat-cafe/ui';
+export { CatBallImage, ShellGlyph, type ShellGlyphName, WorksIcon } from '@cat-cafe/ui';
 
 /** You's chosen C from docs/evidence/2026-10-26-f322-undrawn/art/yarn-C.svg. */
 export function YarnBallIcon({ className = 'h-4 w-4' }: { className?: string }) {

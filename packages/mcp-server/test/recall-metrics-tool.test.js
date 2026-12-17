@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
 import { test } from 'node:test';
-import { createServer } from '../dist/index.js';
+import { handleGetRecallMetrics } from '../.tmp/integration-tests/tools/recall-metrics-tool.mjs';
 import { callbackGet } from '../dist/tools/callback-tools.js';
-import { handleGetRecallMetrics } from '../dist/tools/recall-metrics-tool.js';
 import { useInvocationAuth } from './helpers/invocation-auth.js';
+import { pairedServer } from './helpers/paired-tools.mjs';
 
 async function endpoint(t, handler) {
   const server = createHttpServer(handler);
@@ -27,7 +27,7 @@ function configure(t, url) {
 const readBudget = { timeoutMs: 120, maxResponseBytes: 65536 };
 
 test('named metrics tool is registered as a closed aggregate read', () => {
-  const tool = createServer()._registeredTools.cat_cafe_get_recall_metrics;
+  const tool = pairedServer()._registeredTools.cat_cafe_get_recall_metrics;
   assert.ok(tool, 'named metrics read must use the canonical MCP registry');
   assert.equal(tool.inputSchema.parse({}).days, 30);
   for (const input of [
@@ -186,7 +186,7 @@ test('registered metrics calls do not add an unbounded freshness transport after
     response.end('{}');
   });
   configure(t, url);
-  const tool = createServer()._registeredTools.cat_cafe_get_recall_metrics;
+  const tool = pairedServer()._registeredTools.cat_cafe_get_recall_metrics;
   for (let index = 0; index < 5; index++)
     assert.equal((await tool.handler({}, { signal: new AbortController().signal })).isError, undefined);
   assert.deepEqual(paths, Array(5).fill('GET /api/callbacks/get-recall-metrics?days=30'));

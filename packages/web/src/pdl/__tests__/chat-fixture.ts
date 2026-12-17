@@ -47,7 +47,6 @@ export function fixtureInput(data: ChatData) {
       questions: records(data.questions),
       proposals: records(data.proposals),
       schedules: records(data.schedules),
-      memoryProposals: records(data.memoryProposals),
     },
   };
   const previous = fixtureReceipts.get(data) ?? {};

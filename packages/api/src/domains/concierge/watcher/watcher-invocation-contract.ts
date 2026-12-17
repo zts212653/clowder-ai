@@ -9,6 +9,7 @@ import type { createWatcherRequestBoundary } from './watcher-request-boundary.js
 
 /** Shared owner and run shapes must not depend on the functions which consume them. */
 export interface WatcherInvocationOwners extends WatcherCheckpointOwners {
+  contributions?(): import('@cat-cafe/mcp-server/dist/member-gateway.js').ToolsetEnv['contribution'];
   registry: InvocationRegistry;
   messages: IMessageStore;
   threads: IThreadStore;

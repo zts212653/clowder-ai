@@ -305,26 +305,14 @@ describe('pending Workspace navigation', () => {
     expect(getPendingWorkspaceNavigation(storage, 'thread-a')).toBeNull();
   });
 
-  it('consumes a queued knowledge-feed event while Presentation Lock is active', () => {
+  it('rejects legacy knowledge-feed even before queuing', () => {
     const storage = new MemoryStorage();
     const knowledgeFeed: NavigateEvent = {
       ...event('thread-a', 'event-knowledge-feed'),
-      action: 'knowledge-feed',
+      action: 'knowledge-feed' as unknown as NavigateEvent['action'],
       path: '',
     };
-    queuePendingWorkspaceNavigation(storage, knowledgeFeed);
-    const apply = vi.fn(() => true);
-
-    expect(
-      consumePendingWorkspaceNavigation({
-        storage,
-        threadId: 'thread-a',
-        canDisplay: true,
-        presentationLocked: true,
-        apply,
-      }),
-    ).toBe(true);
-    expect(apply).toHaveBeenCalledWith(knowledgeFeed);
+    expect(queuePendingWorkspaceNavigation(storage, knowledgeFeed)).toBe(false);
     expect(getPendingWorkspaceNavigation(storage, 'thread-a')).toBeNull();
   });
 });

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { pairedContribution } from '../../mcp-server/test/helpers/paired-tools.mjs';
+import { registerCallbackRememberRoutes } from '../.tmp/integration-tests/routes/callback-remember-routes.mjs';
+import { registerProfileProposalPluginCapture } from '../.tmp/integration-tests/routes/memory/profile-proposal-plugin-routes.mjs';
+import { tasteProposalPluginRoutes } from '../.tmp/integration-tests/routes/memory/taste-proposal-plugin-routes.mjs';
+import { registerCallbackMatterMemoryRoutes } from '../.tmp/integration-tests/routes/memory-matter-routes.mjs';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackRememberRoutes } from '../dist/routes/callback-remember-routes.js';
-import { registerProfileProposalPluginCapture } from '../dist/routes/memory/profile-proposal-plugin-routes.js';
-import { tasteProposalPluginRoutes } from '../dist/routes/memory/taste-proposal-plugin-routes.js';
-import { registerCallbackMatterMemoryRoutes } from '../dist/routes/memory-matter-routes.js';
 import { nativeWatcherAvailable, watcherNativeFixture } from './helpers/watcher-native-fixture.js';
 import { watcherWorld } from './helpers/watcher-world.js';
 
@@ -12,7 +13,7 @@ test(
   'a quiet native watcher uses code mode to write/read matters and submit profile/taste approval proposals',
   { timeout: 45000, skip: !nativeWatcherAvailable },
   async () => {
-    const w = await watcherWorld();
+    const w = { ...(await watcherWorld()), contributions: pairedContribution };
 
     const calls = [];
     const matterId = 'matter-quiet-watcher-fixture';

@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { libraryRoutes } from '../../../dist/routes/library.js';
-import { f163GovernanceRoutes } from '../../../dist/routes/memory/f163-governance-routes.js';
-import { knowledgePluginRoutes } from '../../../dist/routes/memory/knowledge-plugin-routes.js';
-import { libraryReadProvider } from '../../../dist/routes/memory/library-read-provider.js';
-import { perspectivesPluginRoutes } from '../../../dist/routes/memory/perspectives-plugin-routes.js';
+import { libraryRoutes } from '../../../.tmp/integration-tests/routes/library.mjs';
+import { f163GovernanceRoutes } from '../../../.tmp/integration-tests/routes/memory/f163-governance-routes.mjs';
+import { knowledgePluginRoutes } from '../../../.tmp/integration-tests/routes/memory/knowledge-plugin-routes.mjs';
+import { libraryReadProvider } from '../../../.tmp/integration-tests/routes/memory/library-read-provider.mjs';
+import { perspectivesPluginRoutes } from '../../../.tmp/integration-tests/routes/memory/perspectives-plugin-routes.mjs';
 import {
   registerProfileProposalPluginCapture,
   registerProfileProposalPluginDecisions,
-} from '../../../dist/routes/memory/profile-proposal-plugin-routes.js';
+} from '../../../.tmp/integration-tests/routes/memory/profile-proposal-plugin-routes.mjs';
 
 test('Library graph and recent use the plugin projection and retain local read authority', async (t) => {
   const app = Fastify();
@@ -34,14 +34,23 @@ test('Library graph and recent use the plugin projection and retain local read a
     'owner',
   );
   await app.register(libraryRoutes, { readLibrary });
-  const graph = '/api/library/graph?anchor=F163&depth=0&collections=private%3Aother';
+  const graph = '/api/plugins/official.memory/library/graph?anchor=F163&depth=0&collections=private%3Aother';
   assert.equal((await app.inject({ url: graph, headers: { 'x-forwarded-for': '192.0.2.12' } })).statusCode, 403);
   assert.equal((await app.inject({ url: graph, headers: { host: 'untrusted.example' } })).statusCode, 403);
   assert.equal((await app.inject({ url: graph, remoteAddress: '192.0.2.12' })).statusCode, 403);
   assert.deepEqual((await app.inject(graph)).json(), { nodes: [], edges: [], depth: 0 });
-  assert.equal((await app.inject('/api/library/graph/resolve?query=foo&relations=bad')).statusCode, 400);
-  assert.equal((await app.inject('/api/library/graph/resolve?query=foo&relations=wikilink')).statusCode, 200);
-  assert.deepEqual((await app.inject('/api/library/recent?scope=docs&since=1d&limit=2')).json(), { items: [] });
+  assert.equal(
+    (await app.inject('/api/plugins/official.memory/library/graph/resolve?query=foo&relations=bad')).statusCode,
+    400,
+  );
+  assert.equal(
+    (await app.inject('/api/plugins/official.memory/library/graph/resolve?query=foo&relations=wikilink')).statusCode,
+    200,
+  );
+  assert.deepEqual(
+    (await app.inject('/api/plugins/official.memory/library/recent?scope=docs&since=1d&limit=2')).json(),
+    { items: [] },
+  );
   assert.deepEqual(
     calls.map(({ operation }) => operation),
     ['library.graph', 'library.graph.resolve', 'library.recent'],
@@ -49,7 +58,7 @@ test('Library graph and recent use the plugin projection and retain local read a
   assert.equal('collections' in calls[0].input, false);
   assert.deepEqual(calls[1].input.relations, ['wikilink']);
   enabled = false;
-  assert.equal((await app.inject('/api/library/recent')).statusCode, 503);
+  assert.equal((await app.inject('/api/plugins/official.memory/library/recent')).statusCode, 503);
 });
 
 test('governance routes forward an authenticated owner or invocation and preserve Worker status', async (t) => {
@@ -85,7 +94,7 @@ test('governance routes forward an authenticated owner or invocation and preserv
       return { totalDocs: 2 };
     },
   });
-  const url = '/api/f163/health-report';
+  const url = '/api/plugins/official.memory/f163/health-report';
   assert.equal((await app.inject({ url })).statusCode, 401);
   const headers = { 'x-fixture-owner': 'yes' };
   assert.equal((await app.inject({ url, headers, remoteAddress: '192.0.2.12' })).statusCode, 403);
@@ -94,7 +103,7 @@ test('governance routes forward an authenticated owner or invocation and preserv
   assert.deepEqual(report.json(), { totalDocs: 2 });
   const verification = await app.inject({
     method: 'POST',
-    url: '/api/f163/verification/action',
+    url: '/api/plugins/official.memory/f163/verification/action',
     headers: { 'x-fixture-callback': 'yes' },
     payload: { anchor: 'F163', action: 'confirm', actor: 'body-is-not-authority' },
   });
@@ -136,15 +145,20 @@ test('Knowledge Feed routes dispatch owner reads and writes and survive plugin d
 
   const headers = { 'x-fixture-owner': ownerUserId };
   const payload = { markerId: 'marker-1' };
-  const approve = { method: 'POST', url: '/api/knowledge/approve', payload };
+  const approve = { method: 'POST', url: '/api/plugins/official.memory/knowledge/approve', payload };
   assert.equal((await app.inject(approve)).statusCode, 401);
   assert.equal((await app.inject({ ...approve, headers: { 'x-fixture-owner': 'other-user' } })).statusCode, 403);
   assert.equal(
-    (await app.inject({ url: '/api/knowledge/stats', headers: { 'x-forwarded-for': '192.0.2.12' } })).statusCode,
+    (
+      await app.inject({
+        url: '/api/plugins/official.memory/knowledge/stats',
+        headers: { 'x-forwarded-for': '192.0.2.12' },
+      })
+    ).statusCode,
     401,
   );
   assert.equal(calls.length, 0);
-  const stats = await app.inject({ url: '/api/knowledge/stats', headers });
+  const stats = await app.inject({ url: '/api/plugins/official.memory/knowledge/stats', headers });
   assert.equal(stats.statusCode, 200);
   assert.deepEqual(stats.json(), { pending: 1, settled: 2, total: 3 });
   const approval = await app.inject({ ...approve, headers, remoteAddress: '192.0.2.12' });
@@ -155,7 +169,7 @@ test('Knowledge Feed routes dispatch owner reads and writes and survive plugin d
     ['knowledge.approve', ownerUserId, 'compatibility_fallback'],
   ]);
   enabled = false;
-  assert.equal((await app.inject({ url: '/api/knowledge/feed', headers })).statusCode, 503);
+  assert.equal((await app.inject({ url: '/api/plugins/official.memory/knowledge/feed', headers })).statusCode, 503);
   assert.equal((await app.inject({ ...approve, headers })).statusCode, 503);
 });
 
@@ -287,7 +301,7 @@ test('Perspectives uses the installed owner projection and keeps disabled routes
       },
     },
   });
-  const url = '/api/perspectives/F209/orientation/run?actorCatId=codex';
+  const url = '/api/plugins/official.memory/perspectives/F209/orientation/run?actorCatId=codex';
   assert.equal((await app.inject({ url, remoteAddress: '192.0.2.17' })).statusCode, 401);
   assert.equal((await app.inject({ url, headers: { host: 'untrusted.example' } })).statusCode, 401);
   assert.equal((await app.inject({ url, headers: { 'x-fixture-owner': 'other-owner' } })).statusCode, 403);
@@ -337,7 +351,7 @@ test('F163 query replay is owner-scoped and preserves its historical HTTP errors
       return success;
     },
   });
-  const url = '/api/f163/query-replay';
+  const url = '/api/plugins/official.memory/f163/query-replay';
   const post = (payload, headers, remoteAddress) =>
     app.inject({ method: 'POST', url, headers, payload, remoteAddress });
   const headers = { 'x-test-session': ownerUserId };

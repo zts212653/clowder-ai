@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { projectRecallReplies } from '../src/routes/recall-reply-index.js';
+import { projectRecallReplies } from '../.tmp/integration-tests/routes/recall-reply-index.mjs';
 
 test('reply index retains exact turn and parent identities without copying message content', () => {
   assert.deepEqual(
@@ -35,7 +35,7 @@ test('reply index does not turn human, explicit post, or unbound messages into i
 });
 
 test('reply pagination uses the oldest canonical timeline coordinate, independent of array order', async () => {
-  const { nextRecallReplyCursor } = await import('../src/routes/recall-reply-index.js');
+  const { nextRecallReplyCursor } = await import('../.tmp/integration-tests/routes/recall-reply-index.mjs');
   const messages = Array.from({ length: 500 }, (_, index) => ({
     id: `reply-${String(index).padStart(3, '0')}`,
     timestamp: 1000 + index,

@@ -30,7 +30,6 @@
     "migrate-signals": "node dist/scripts/migrate-signals.js",
     "downgrade:runtime-interaction": "pnpm run build && node dist/scripts/prepare-runtime-interaction-downgrade.js",
     "downgrade:scheduler": "node dist/scripts/scheduler/restore-legacy-scheduler.js",
-    "rebuild-index": "node dist/scripts/rebuild-index.js",
     "project:init": "node dist/scripts/project-init.js",
     "test:redis": "node ./scripts/with-test-home.mjs node ./scripts/run-isolated-redis-tests.mjs",
     "test:plugin-feedback": "node scripts/with-test-home.mjs --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1 node --import tsx --import ./test/helpers/setup-cat-registry.js --test test/plugin-runtime-info.test.ts",

@@ -694,32 +694,34 @@ describe('canonical message lifecycle ingress', () => {
     }
   });
 
-  it('notifies a declared consumer of the durable Queue source identity', async () => {
-    await app.close();
-    const detected = [];
-    dependencies = createDependencies({
-      inputAdmissions: {
-        active: () => true,
-        committed: (entry) => detected.push(entry),
-      },
-    });
-    app = Fastify();
-    await app.register(messagesRoutes, dependencies);
-    await app.ready();
+  for (const active of [true, false]) {
+    it(`records the durable Queue identity with consumer active=${active}`, async () => {
+      await app.close();
+      const detected = [];
+      dependencies = createDependencies({
+        inputAdmissions: {
+          active: () => active,
+          committed: (entry) => detected.push(entry),
+        },
+      });
+      app = Fastify();
+      await app.register(messagesRoutes, dependencies);
+      await app.ready();
 
-    const response = await app.inject({
-      method: 'POST',
-      url: '/api/messages',
-      headers: { 'x-cat-cafe-user': 'user-1', 'content-type': 'application/json' },
-      payload: { content: '这个方案是脚手架', threadId: 'thread-1' },
-    });
-    await new Promise((resolve) => setImmediate(resolve));
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/messages',
+        headers: { 'x-cat-cafe-user': 'user-1', 'content-type': 'application/json' },
+        payload: { content: '这个方案是脚手架', threadId: 'thread-1' },
+      });
+      await new Promise((resolve) => setImmediate(resolve));
 
-    assert.equal(response.statusCode, 202, response.body);
-    assert.equal(detected.length, 1);
-    assert.equal(detected[0].messageId, 'message-1');
-    assert.equal(detected[0].ownerUserId, 'user-1');
-    assert.equal(detected[0].threadId, 'thread-1');
-    assert.deepEqual(Object.keys(detected[0]).sort(), ['catId', 'messageId', 'ownerUserId', 'threadId', 'timestamp']);
-  });
+      assert.equal(response.statusCode, 202, response.body);
+      assert.equal(detected.length, 1);
+      assert.equal(detected[0].messageId, 'message-1');
+      assert.equal(detected[0].ownerUserId, 'user-1');
+      assert.equal(detected[0].threadId, 'thread-1');
+      assert.deepEqual(Object.keys(detected[0]).sort(), ['catId', 'messageId', 'ownerUserId', 'threadId', 'timestamp']);
+    });
+  }
 });

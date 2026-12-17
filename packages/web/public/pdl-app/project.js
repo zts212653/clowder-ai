@@ -2,46 +2,6 @@
 'use strict';
 const projectFiles = {};
 const projectWorks = {};
-function memorySourceContainer(from) {
-  return (from && trigChain(from).lc) || navFocusC();
-}
-function memoryDestination(from) {
-  const entry = pdlPageDecl('memory'),
-    opening = entry && pdlOpenOf(entry, from),
-    region = opening && REGION_TABS[opening.target] ? opening.target : null,
-    key = region && ENGINE_PARTS.rtPageKey(region, entry);
-  return {
-    entry: entry,
-    region: region,
-    key: key,
-    sk: region
-      ? navTabKey(region, key)
-      : opening && opening.target !== ctPages()
-        ? opening.target
-        : memorySourceContainer(from),
-  };
-}
-// Browsing changes end the detail selection after the native leave check commits.
-function memoryBrowseAt(sk, then) {
-  function browse() {
-    NAV.fwd[sk] = [];
-    return chatAction('memoryBrowse').then(function (result) {
-      return result !== false && then ? then() : result;
-    });
-  }
-  if (navArg('detail', sk)) {
-    const base = navStack(sk)[0],
-      args = Object.assign({}, base.a);
-    delete args.detail;
-    return navSwitchC(sk, base.f, args, browse);
-  }
-  return browse();
-}
-function memoryForgetBack(sk) {
-  navStale();
-  navBack(sk);
-  NAV.fwd[sk] = [];
-}
 function projectData(owner) {
   const project = chatDataSnapshot.project;
   return project && project[owner];
@@ -186,9 +146,8 @@ function bindProject() {
     return (await A.open(args)) !== false;
   });
   api.on('workspace:navigate', async function (event) {
-    if (event.action !== 'knowledge-feed') return (await A.wsFile({ p: event.path, w: event.worktreeId })) !== false;
-    pathSet('cs.m.view', 'library');
-    return A.wsTool({ k: 'mem' }) !== false;
+    if (!event.path) return false;
+    return (await A.wsFile({ p: event.path, w: event.worktreeId })) !== false;
   });
   api.on('preview:auto-open', function () {
     return A.wsTool({ k: 'preview' }) !== false;
@@ -401,7 +360,7 @@ function bindProject() {
   };
 
   [
-    ['workbench', workbenchModels, ['tasks', 'files', 'git', 'filePage', 'cafeWsRecall']],
+    ['workbench', workbenchModels, ['tasks', 'files', 'git', 'filePage']],
     ['home', homeModels, ['live', 'execDetail']],
     ['recentWorks', recentWorksModels, ['recentWorks']],
     ['board', boardModels, ['hubPanel']],
@@ -436,14 +395,11 @@ function bindProject() {
   STATE_ROOTS.ss = function () {
     return Object.assign(CS.voice, ACCOUNT_STATE);
   };
-  ['voice', 'memory', 'system', 'works'].forEach(function (key) {
+  ['voice', 'system', 'works'].forEach(function (key) {
     PAGES[key] = function () {
-      return pdlView(key === 'memory' ? 'cafe.memory' : 'page.' + key);
+      return pdlView('page.' + key);
     };
   });
-
-  // The official package places this entry; the Host owns the workbench and its session-scoped reads.
-  PAGES.memoryPlugin = PAGES.memory;
 
   VM.system = function () {
     const desktop = projectDesktop(),
@@ -597,10 +553,8 @@ function bindProject() {
     tasks: 'ws.tasks',
     files: 'ws.files',
     git: 'ws.git',
-    recall: 'cafe.ws.recall',
     voice: 'cafe.ws.voice',
     'works-t': 'ws.works',
-    mem: 'cafe.memory',
     clips: 'cafe.ws.clips',
     terminal: 'ws.terminal',
     home: 'works.recent',
@@ -631,26 +585,6 @@ function bindProject() {
       return pdlView(panels[key]);
     };
   });
-  VM.cafeWsRecall = function () {
-    if (!projectData('workbench')) return null;
-    const model = workbenchModels().cafeWsRecall;
-    return Object.assign({}, model, {
-      groups: model.filtered
-        ? model.groups.filter(function (g) {
-            return g.key === model.filterFor;
-          })
-        : model.groups,
-    });
-  };
-  SET_AFTER['ws.recallFor'] = function () {
-    return chatAction('recallBrowse');
-  };
-  A.recallOpen = function (d) {
-    const item = chatRead('chatStream').items[+d.i];
-    S.ws.recallFor = item && item.mid;
-    S.ws.recallExpected = item ? Number(item.meta.recall) : 0;
-    return ENGINE_PARTS.openTab('panel', 'recall');
-  };
   A.executionLocate = function (d) {
     return chatAction('executionLocate', d).then(function (r) {
       if (r === 'command') return A.execOpen(d);
@@ -1371,17 +1305,6 @@ function bindProject() {
         })
       : null;
   };
-  const memory = VM.cafeMemory;
-  VM.cafeMemory = function () {
-    const model = memory();
-    return model
-      ? Object.assign(
-          {},
-          model,
-          navArg('detail') ? (model.detail || model.sdoc ? { all: null } : {}) : { detail: null, sdoc: null },
-        )
-      : null;
-  };
   SET_AFTER['wc.wt'] = function (v) {
     S.ws.dir = '';
     return chatAction('worktree', { v: v });
@@ -1528,167 +1451,6 @@ function bindProject() {
   SET_AFTER['wc.qMode'] = function () {
     return chatAction('fileSearch', { q: S.ws.q });
   };
-  let memoryNavigationRequest = null;
-  NAV_RESET.push(function (options) {
-    if (options.popupsOnly) return;
-    const target = memoryDestination(),
-      sk = target.region && rtCur(target.region) !== target.key ? null : target.sk,
-      selected = sk && (target.region || navRouteOf(navTop(sk)) === 'memory') && navArg('detail', sk),
-      raw = projectData('memory');
-    if (!selected || !raw) {
-      memoryNavigationRequest = null;
-      return;
-    }
-    const request = sk + '|' + navTop(sk).id + '|' + JSON.stringify(selected);
-    if (memorySelectionMatches(raw, selected)) {
-      if (selected.family === 'document' && !selected.collection) selected.collection = raw.document.collection;
-      memoryNavigationRequest = request;
-      return;
-    }
-    if (request === memoryNavigationRequest) return;
-    memoryNavigationRequest = request;
-    chatAction('memoryOpen', selected);
-  });
-  ['cs.m.cat', 'cs.m.view', 'cs.m.limits.{family}'].forEach(function (path) {
-    SET_AFTER[path] = function () {
-      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
-    };
-  });
-  ['win', 'lib', 'rel.{v}', 'brakeRange', 'brakeWord', 'brakeSel', 'type', 'depth', 'limit'].forEach(function (key) {
-    SET_AFTER['cs.m.' + key] = function () {
-      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
-    };
-  });
-  SET_AFTER['cs.m.docLimits.{id}'] = function (_, d) {
-    return chatAction('libraryDocumentsMore', { id: d.id });
-  };
-  SET_AFTER['cs.m.node'] = function () {
-    return chatAction('memoryGraphNode');
-  };
-
-  SET_AFTER['cs.m.more'] = function () {
-    return chatAction('memoryRecallMore');
-  };
-  SET_AFTER['cs.m.curation.enabled'] = function (v) {
-    return chatAction('memoryCuration', { v: v });
-  };
-  FORMS.cafeGraph = function () {
-    return chatAction('memoryGraph', { q: val('mem-gq') });
-  };
-  // arriving with a query (the chat find's 记忆 handoff) runs the memory search
-  SET_AFTER['cs.m.searched'] = function (v) {
-    CS.m.q = v;
-    if (!v.trim()) return;
-    return memoryBrowseAt(memoryDestination().sk, function () {
-      return chatAction('memorySearch', { q: v });
-    });
-  };
-  FORMS.cafeMemQ = function (form) {
-    const q = CS.m.q;
-    if (!q.trim()) return;
-    return memoryBrowseAt(memorySourceContainer(form), function () {
-      return chatAction('memorySearch', { q: q });
-    });
-  };
-  INPUTS.cafeMemLimit = function (e) {
-    const count = Number(e.target.value);
-    if (!Number.isInteger(count) || count < 1 || count > 20) {
-      fieldErr('mem-limit', tc('workspaceOwners.limitError'));
-      return;
-    }
-    CS.m.limit = count;
-    return memoryBrowseAt(memorySourceContainer(e.target));
-  };
-
-  A.semanticService = function (d) {
-    const service = projectMemory().memoryServices.find(function (s) {
-      return s.id === d.id;
-    });
-    dialog({
-      kind: 'semanticService',
-      args: {
-        id: service.id,
-        port: service.port,
-        models: service.prerequisites ? service.prerequisites.models : [],
-        selectedModel: service.selectedModel,
-      },
-      on: function () {
-        return chatAction('cafeSvc', {
-          id: service.id,
-          op: 'reconfigure',
-          port: val('dlg-port'),
-          model: val('dlg-model'),
-        });
-      },
-    });
-  };
-  const libraryFields = {
-    'lib-type': 'kind',
-    'lib-name': 'name',
-    'lib-disp': 'displayName',
-    'lib-root': 'root',
-    'lib-vis': 'sensitivity',
-  };
-  const modalOpen = A.open,
-    modalSubmit = FORMS.cafeModal;
-  const libraryValues = function () {
-    return { name: val('lib-name'), displayName: val('lib-disp'), root: val('lib-root') };
-  };
-  A.open = function (d, el) {
-    if (d.kind !== 'modal' || d.v !== 'lib') return modalOpen(d, el);
-    CS.modal = { kind: 'lib', scan: false };
-    return chatAction('libraryOpen');
-  };
-  MODALS.lib = function () {
-    const f = projectMemory().memoryLibraryForm;
-    return {
-      vm: {
-        type: f.draft.kind,
-        vis: f.draft.sensitivity,
-        draft: { name: f.draft.name, displayName: f.draft.displayName, root: f.draft.root },
-        scan: f.scan,
-        created: !!f.created,
-        indexStatus: f.created ? f.created.status : '',
-      },
-      error: f.error,
-      submitDisabled: f.busy || !f.scan || !f.scan.safe,
-      submit: !f.created,
-    };
-  };
-  SET_AFTER['cs.modal.scan'] = function () {
-    return chatAction('libraryScan', libraryValues());
-  };
-  FORMS.cafeModal = function () {
-    return CS.modal && CS.modal.kind === 'lib' ? chatAction('libraryCreate', libraryValues()) : modalSubmit();
-  };
-  ENT.memCand = {
-    get: function (id) {
-      return { id: id };
-    },
-    set: function (item, field, v) {
-      return chatPort.action('memoryLibraryDecide', { id: item.id, v: v });
-    },
-  };
-
-  ENT.coll = {
-    get: function (id) {
-      return { id: id };
-    },
-    set: function (item) {
-      return chatPort.action('memoryCollection', { id: item.id, op: 'archive' });
-    },
-  };
-  A.cafeMemRebuild = function (d) {
-    return d.v === 'all' ? chatAction('cafeMemRebuild', d) : chatAction('memoryCollection', { id: d.v, op: 'rebuild' });
-  };
-  A.cafeMemWarm = function (d) {
-    return chatAction('cafeMemWarm', d);
-  };
-  ['taste', 'profile', 'person', 'entity', 'event'].forEach(function (key) {
-    SET_AFTER['cs.m.limits.' + key] = function () {
-      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
-    };
-  });
   INPUTS.wcQ = function (e) {
     return chatAction('fileSearch', { q: e.target.value });
   };
@@ -1706,11 +1468,6 @@ function bindProject() {
   INPUTS.execQ = function (e) {
     return chatAction('execSearch', { q: e.target.value });
   };
-  INPUTS.cafeMemQ = function (e) {
-    CS.m.q = e.target.value;
-    render(true);
-  };
-
   A.wsFile = function (d) {
     editingOfficeFile = null;
     const data = { p: String(d.p).replace(/:\d+(-\d+)?$/, ''), w: d.w || S.ws.wt };
@@ -1843,82 +1600,6 @@ function bindProject() {
   A.runtimeExternalMore = function (d) {
     return chatAction('runtimeExternalMore', d);
   };
-  A.personDeferredAction = function (d) {
-    dialog({
-      kind: 'personMaintenance',
-      args: { action: d.action },
-      on: function () {
-        return chatAction('personMaintenanceWrite', d);
-      },
-    });
-  };
-  A.personItemForget = function (d) {
-    return A.personDeferredAction(Object.assign({}, d, { action: 'redact_item' }));
-  };
-  A.personMaintenanceRetry = function (d) {
-    return chatAction('personMaintenanceRetry', d);
-  };
-  A.personDeferredMore = function (d) {
-    return chatAction('personDeferredMore', d);
-  };
-  A.personDeferredRefresh = function (d) {
-    return chatAction('personDeferredRefresh', d);
-  };
-  A.personUsageRefresh = function (d) {
-    return chatAction('personUsageRefresh', d);
-  };
-  A.personDeferredProposal = async function (d) {
-    let item, cursor;
-    do {
-      const page =
-        d.section === 'history'
-          ? await api.get('/api/approval-hub/settled/page', { producer: 'F276', limit: 100, cursor: cursor })
-          : await api.get('/api/approval-hub/pending');
-      item = page.items.find(function (row) {
-        return row.sourceFeatureId === 'F276' && row.proposalId === d.id;
-      });
-      cursor = d.section === 'history' && page.page.nextCursor;
-    } while (!item && cursor);
-    if (!item || item.navigation.state !== 'anchored') {
-      toast(tc('memoryOwners.matter.unavailable'), null, 'danger');
-      return false;
-    }
-    const ref = item.navigation.approvalCardRef;
-    return A.msgJump({ t: ref.threadId, mid: ref.messageId });
-  };
-  A.memOpen = function (d) {
-    // Capture the source before the owner read: ACT_FROM is cleared after dispatch.
-    const from = ACT_FROM,
-      target = memoryDestination(from),
-      region = target.region,
-      key = region && ENGINE_PARTS.rtPage(region, target.entry),
-      sk = target.sk;
-    return chatAction('memoryOpen', d).then(function (result) {
-      if (result !== false && d.family === 'document' && projectMemory().memoryRecallSources.length > 1)
-        return A.menu(
-          { menu: 'recallSources', anchor: CS.m.recallAnchor, sources: projectMemory().memoryRecallSources },
-          from,
-        );
-      if (result !== false) {
-        if (region) rtOpen(region, key, { from: from });
-        navOpen(
-          {
-            f: 'memory',
-            a: {
-              detail: Object.assign({ id: d.id, family: d.family }, d.collection ? { collection: d.collection } : {}),
-            },
-            into: sk,
-            push: true,
-          },
-          from,
-        );
-      }
-    });
-  };
-  A.recallSource = function (d) {
-    return A.memOpen({ family: 'document', id: d.anchor, collection: d.collection });
-  };
-
   A.wcCreate = function (d) {
     dialog({ kind: 'wcCreate', args: { k: d.k } });
   };
@@ -1959,8 +1640,6 @@ function bindProject() {
     'fileSave',
     'fileCancel',
     'fileConflict',
-    'recallEventsMore',
-    'cafeBrakesMore',
     'cafeSvc',
     'hbReclaim',
     'wsRec',
@@ -1992,9 +1671,7 @@ function bindProject() {
     'sessionRestore',
     'documentListen',
     'workTextReply',
-    'cafeMemRetry',
     'cafeRwRetry',
-    'personClaimRetire',
     'assetCanonRead',
     'assetCanonMore',
     'assetCanonReplace',
@@ -2008,27 +1685,6 @@ function bindProject() {
       return chatAction(name, d);
     };
   });
-  ['personClaimSave', 'personEventSave', 'profileSave', 'memoryRecordSave'].forEach(function (name) {
-    A[name] = function (d) {
-      return Promise.resolve(chatPort.action(name, d)).then(function () {
-        render(true);
-        return true;
-      });
-    };
-  });
-  A.personForget = function (d) {
-    if (d.confirmed === true) return chatPort.action('personForget', d);
-    const sk = memorySourceContainer(ACT_FROM);
-    dialog({
-      kind: 'memoryForget',
-      args: { person: true },
-      on: async function () {
-        if (!ticked('dlg-ck')) throw new Error(tc('chat.notifications.requireAcknowledgment'));
-        if ((await A.personForget(Object.assign({}, d, { confirmed: true }))) === false) return false;
-        memoryForgetBack(sk);
-      },
-    });
-  };
   A.workOpen = function (d) {
     const widget = (reviewsModels().widgetWorks || []).find(function (row) {
       return row.id === (d.id || d.k);
@@ -2119,26 +1775,6 @@ function bindProject() {
       },
     });
   };
-  CHANGES.cafeSel = function (e) {
-    if (e.target.id === 'mem-sort') {
-      CS.m.sort = e.target.value;
-      render(true);
-    }
-    if (e.target.id === 'mem-src' || e.target.id === 'mem-who') {
-      CS.m[e.target.id === 'mem-src' ? 'src' : 'who'] = e.target.value;
-      return memoryBrowseAt(memorySourceContainer(e.target));
-    }
-    if (e.target.id.indexOf('cand-') === 0)
-      return chatAction('memoryLibraryTarget', { id: e.target.id.slice(5), v: e.target.value });
-    if (e.target.id === 'mem-type' || e.target.id === 'mem-depth') {
-      CS.m[e.target.id.slice(4)] = e.target.value;
-      return memoryBrowseAt(memorySourceContainer(e.target));
-    }
-    if (CS.modal && CS.modal.kind === 'lib' && libraryFields[e.target.id]) {
-      const value = e.target.value;
-      return chatAction('libraryDraft', { field: libraryFields[e.target.id], v: value });
-    }
-  };
   INPUTS.workReviewText = function (e) {
     return chatAction('workReviewText', { v: e.target.value });
   };
@@ -2206,125 +1842,6 @@ function bindProject() {
     set: function (x, k, v) {
       return chatAction('workspaceAnnotation', { id: x.id, v: v });
     },
-  };
-  ENT.personClaim = {
-    get: function (id) {
-      return { id: id };
-    },
-    set: function (x) {
-      return chatAction('personClaimRetire', { id: x.id });
-    },
-  };
-
-  A.profileOpening = function (d) {
-    const pending = Promise.resolve()
-      .then(function () {
-        return chatPort.action('profileOpening', d);
-      })
-      .then(function (value) {
-        render(true);
-        return value;
-      })
-      .catch(function (error) {
-        if (error.message === 'memoryOwners.opening.invalid') throw new Error(tc('memoryOwners.opening.invalid'));
-        throw error;
-      });
-    if (d.op === 'cancel')
-      return pending.catch(function (error) {
-        if (error.name !== 'PdlReadError') toast(error.message, null, 'danger');
-        return false;
-      });
-    return pending;
-  };
-  A.cafeMemAct = function (d) {
-    if (d.op === 'opening') {
-      const profile = projectMemory().cafeMemory.detail.profile,
-        opening = profile.openingReference;
-      let dd = {
-        kind: 'memoryEdit',
-        args: {
-          recordKind: 'opening',
-          values: { asOf: opening.asOf },
-          excerpts: opening.excerpts.map(function (item, i) {
-            return { id: 'memory-excerpt' + i, kind: item.kind, model: item.model, value: item.text };
-          }),
-        },
-        on: function () {
-          if (
-            dlgNeed(
-              dd,
-              dd.fields
-                .filter(function (f) {
-                  return f.req;
-                })
-                .map(function (f) {
-                  return f.id;
-                }),
-            )
-          )
-            return false;
-          return A.profileOpening({
-            op: 'edit',
-            id: d.id,
-            expectedRevision: d.expectedRevision,
-            asOf: val('mem-edit-asOf'),
-            texts: opening.excerpts.map(function (_, i) {
-              return val('memory-excerpt' + i);
-            }),
-          });
-        },
-      };
-      dialog(dd);
-      dd = S.dialog;
-      return;
-    }
-    if (d.op === 'forget') {
-      const sk = memorySourceContainer(ACT_FROM);
-      return dialog({
-        kind: 'memoryForget',
-        args: { person: false },
-        on: function () {
-          if (!ticked('dlg-ck')) throw new Error(tc('common.required'));
-          return chatAction('cafeMemAct', d).then(function (result) {
-            if (result === false) return false;
-            memoryForgetBack(sk);
-          });
-        },
-      });
-    }
-    return chatAction('cafeMemAct', d).then(function (result) {
-      const edit = projectMemory().memoryEdit;
-      if (result === false || !edit) return;
-      let dd;
-      dialog({
-        kind: 'memoryEdit',
-        args: edit,
-        on: function () {
-          const values = {};
-          Object.keys(edit.values).forEach(function (key) {
-            values[key] = val('mem-edit-' + key);
-          });
-          edit.quotes.forEach(function (q, i) {
-            values['quote' + i] = val(q.id);
-          });
-          if (
-            dlgNeed(
-              dd,
-              dd.fields
-                .filter(function (f) {
-                  return f.req;
-                })
-                .map(function (f) {
-                  return f.id;
-                }),
-            )
-          )
-            return false;
-          return chatAction('memoryEditSave', { values: JSON.stringify(values) });
-        },
-      });
-      dd = S.dialog;
-    });
   };
   ENT.task = {
     get: function (id) {

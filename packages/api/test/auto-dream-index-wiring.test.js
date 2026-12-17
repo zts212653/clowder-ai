@@ -28,7 +28,16 @@ describe('F255 production bootstrap wiring', () => {
       /ownerUserId: privateUserId/,
     ])
       assert.match(source.slice(source.indexOf('memory: {\n      provider: memoryProvider,')), scope);
-    assert.match(source, /privateOwnerUserId: privateUserId/);
+    assert.match(
+      source,
+      /await contributions\.browser\(app, \{\s*provider: memoryProvider,\s*ownerUserId: privateUserId,/,
+    );
+    const browser = readFileSync(new URL('../.tmp/integration-tests/index.mjs', import.meta.url), 'utf8');
+    assert.match(
+      browser,
+      /registerBrowser\(app, ports\)\s*\{\s*const \{[^}]*ownerUserId: privateUserId[^}]*\} = ports/,
+    );
+    assert.match(browser, /app\.register\(libraryRoutes, \{[^}]*privateOwnerUserId: privateUserId/);
   });
 
   it('boots F255 after scheduler ports exist and before Schedule exposes the template catalog', () => {

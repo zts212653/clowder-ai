@@ -324,12 +324,6 @@ function bindChatOwners() {
     render(true);
     return open ? chatAction('messageBundleOpen', { id: d.id }) : true;
   };
-  A.cafeCandUndo = async function (d) {
-    const ok = await chatAction('cafeCandUndo', d);
-    if (ok !== false) CS.m.lib = 'pending';
-    render(true);
-    return ok;
-  };
   A.cafeQueueOrder = function (d) {
     return chatAction('cafeQueueOrder', { keys: JSON.stringify(d.keys) });
   };

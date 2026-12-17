@@ -25,7 +25,6 @@ const clock = core.match(/^function clockText[^\n]+/m)![0];
 const projections: Record<string, string> = {
   workbench: 'workbenchModels()',
   execution: 'executionModel(__query)',
-  recall: '({cafeWsRecall:recallModel()})',
   terminal: 'terminalModels()',
   home: 'homeModels()',
   recentWorks: 'recentWorksModels()',
@@ -52,8 +51,6 @@ export function fixtureWorkspace() {
     tjMode: 'timeline',
     execQ: '',
     pane: 'mine',
-    recallFor: null,
-    recallExpected: 0,
     execDetail: null,
     scheduleDate: Date.now(),
     scheduleMode: 'month',
@@ -89,7 +86,6 @@ export function fixtureWorkbenchSource(data: ChatData = fixtureData()) {
       detail: null,
       search: { threadId: data.threadId, query: '', load: '', hits: [] },
     },
-    recall: { threadId: data.threadId, load: '', page: { readStatus: 'ready', nextCursor: null }, events: [] },
     fileSearch: { results: [], loading: false, error: null },
     workspace: { worktreeId: null as string | null, worktrees: [], tree: [], loading: false, error: null },
   };
@@ -204,7 +200,7 @@ export function useOwnerProjection<T extends { data: unknown; state?: unknown }>
     console.context.__ui.ws = state.text;
   }
   if (options.ws) console.context.S.ws = options.ws;
-  const key = owner === 'execution' || owner === 'recall' ? 'workbench' : owner;
+  const key = owner === 'execution' ? 'workbench' : owner;
   if (key === 'workbench' && owner !== 'workbench') {
     console.context.__part = binding.data;
     console.push({ workbench: { ...console.read("projectData('workbench')"), [owner]: binding.data } });
@@ -236,8 +232,6 @@ export const ownerFunctions = {
   desktop: 'Desktop',
   sources: 'Sources',
   general: 'General',
-  memory: 'Memory',
-  memoryExplore: 'MemoryExplore',
   trash: 'Trash',
 } as const;
 export function ownerConsole(ui: object = {}, data: ChatData = fixtureData()) {
@@ -257,18 +251,6 @@ export function projectOwner(
     context.CS.voice = binding.state;
     context.chatDataSnapshot.chat.threadId = (binding.data as { threadId: string }).threadId;
   }
-  if (name === 'memory')
-    Object.assign(context.CS, {
-      m: binding.state,
-      memoryEdit: binding.editor,
-      memoryLibraryDraft: binding.libraryDraft,
-    });
-  if (name === 'memoryExplore') {
-    context.CS.m = ui;
-    context.CS.memoryLibraryDraft = binding.draft;
-  }
-  context.receiveProjectData(
-    name === 'memoryExplore' ? { memory: { explore: binding.data } } : { [name]: binding.data },
-  );
+  context.receiveProjectData({ [name]: binding.data });
   return context['project' + ownerFunctions[name]]();
 }

@@ -13,7 +13,7 @@ import {
 import { finalizeWatcherWake } from '../dist/domains/concierge/watcher/watcher-finalization.js';
 import { watcherWorld } from './helpers/watcher-world.js';
 
-async function admitted() {
+async function admitted(contributions) {
   const w = await watcherWorld();
   const [source] = await w.work('original input');
   const session = await w.sessions.getOrCreateActive({
@@ -23,7 +23,12 @@ async function admitted() {
     sessionPurpose: 'watcher',
     chainKey: watcherSessionChainKey(source.userId, 'codex', source.threadId),
   });
-  const owners = { ...w, apiUrl: 'http://127.0.0.1:3102', transcript: { appendDurableEvent: async () => {} } };
+  const owners = {
+    ...w,
+    contributions,
+    apiUrl: 'http://127.0.0.1:3102',
+    transcript: { appendDurableEvent: async () => {} },
+  };
   const run = { session, state: parseWatcherSessionState(session.watcherState), committed: false, prefixTokens: 0 };
   const first = await watcherInvocationAuthority(owners, run, source, []);
   return { w, owners, run, source, session, auth: first.auth };
@@ -39,6 +44,28 @@ test('the execution created before attempt CAS remains the only principal on sam
   const rows = await f.w.executions.listByParent(`watcher-source:codex:${f.source.invocationId}`);
   assert.equal(rows.length, 1);
   assert.equal((await f.w.registry.verify(f.auth.invocationId, f.auth.callbackToken)).ok, true);
+});
+
+test('reentry never grants a newly enabled tool or keeps a retired callback', async () => {
+  const { pairedContribution } = await import('../../mcp-server/test/helpers/paired-tools.mjs');
+  const name = 'cat_cafe_search_evidence';
+  const route = 'GET /api/callbacks/memory-matters';
+  const initiallyOff = await admitted();
+  initiallyOff.owners.contributions = pairedContribution;
+  const initiallyOn = await admitted(pairedContribution);
+  const first = await initiallyOn.w.registry.peekRecord(initiallyOn.auth.invocationId);
+  assert.ok(first.toolExecutionPolicy.allowedToolNames.includes(name));
+  assert.ok(first.toolExecutionPolicy.allowedCallbackRoutes.includes(route));
+  initiallyOn.owners.contributions = () => undefined;
+  for (const f of [initiallyOff, initiallyOn]) {
+    const again = await watcherInvocationAuthority(f.owners, f.run, f.source, []);
+    assert.equal(again.auth.invocationId, f.auth.invocationId);
+    const { policy, tools } = again.configuredSurface;
+    assert.ok(!policy.allowedToolNames.includes(name));
+    assert.ok(!tools.some((tool) => tool.name === name));
+    assert.ok(!policy.allowedCallbackRoutes.includes(route));
+    assert.ok(policy.allowedToolNames.includes('cat_cafe_watcher_nudge'));
+  }
 });
 
 test('startup closes a proved never-started orphan while disabled without creating a replacement execution', async () => {

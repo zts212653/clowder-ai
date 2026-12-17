@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { applyWatcherConfigPatch, catRegistry, createCatId, parseWatcherConfig } from '@cat-cafe/shared';
 import Fastify from 'fastify';
+import { registerCallbacks } from '../.tmp/integration-tests/index.mjs';
+import { tasteProposalPluginRoutes } from '../.tmp/integration-tests/routes/memory/taste-proposal-plugin-routes.mjs';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import {
@@ -75,17 +77,30 @@ test('the panel route fence reads like a member and acts only through the watche
 test('every fenced route names a real callback route', async (t) => {
   const app = Fastify();
   t.after(() => app.close());
+  const registry = new InvocationRegistry();
+  const messageStore = new MessageStore();
+  const provider = {
+    attempt: () => assert.fail('route inspection must not dispatch'),
+    reflect: () => assert.fail('route inspection must not reflect'),
+  };
   await app.register(callbacksRoutes, {
-    registry: new InvocationRegistry(),
-    messageStore: new MessageStore(),
+    registry,
+    messageStore,
     socketManager: {},
-    peopleProposalProvider: {
-      provider: { attempt: () => assert.fail('route inspection must not dispatch') },
-      ownerDisplayName: () => 'Owner',
-    },
+    registerContributions: (scope) =>
+      registerCallbacks(scope, {
+        registry,
+        messageStore,
+        provider,
+        ownerDisplayName: () => 'Owner',
+        profileRelationshipKey: () => 'fixture',
+      }),
   });
+  await app.register(tasteProposalPluginRoutes, { registry, provider });
   await app.ready();
 
+  // Some Host callbacks are installed by optional bootstrap services outside
+  // callbacksRoutes. Check their route sources, plus the live plugin registrations.
   const files = [];
   const walk = (directory) => {
     for (const name of readdirSync(directory)) {
@@ -94,14 +109,16 @@ test('every fenced route names a real callback route', async (t) => {
       else if (path.endsWith('.ts')) files.push(readFileSync(path, 'utf8'));
     }
   };
-  walk(fileURLToPath(new URL('../src', import.meta.url)));
+  walk(fileURLToPath(new URL('../src/routes', import.meta.url)));
   const source = files.join('\n');
   for (const route of WATCHER_PANEL_CALLBACK_ROUTES) {
     const [method, path] = route.split(' ');
-    const registered = path.startsWith('/api/callbacks/person-memory/')
-      ? app.hasRoute({ method, url: path })
-      : source.includes(`'${path}'`) || source.includes(`\`${path}\``);
-    assert.ok(registered, `${route} is registered`);
+    const registered = app.hasRoute({ method, url: path });
+    if (path.startsWith('/api/callbacks/person-memory/')) {
+      assert.ok(registered, `${route} is registered`);
+    } else {
+      assert.ok(registered || source.includes(`'${path}'`) || source.includes(`\`${path}\``), `${route} is registered`);
+    }
   }
 });
 

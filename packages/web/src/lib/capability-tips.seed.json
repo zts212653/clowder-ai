@@ -56,34 +56,6 @@
     "owner": "codex"
   },
   {
-    "id": "feature-f332-matter-recall",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/guides/matter-recall.md",
-      "anchor": "查看和更正参考消息"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/reply-layers/MatterRecallLine.tsx",
-      "anchor": "MatterRecallLine"
-    },
-    "bodySource": {
-      "path": "docs/guides/matter-recall.md",
-      "anchor": "修改已经讨论过的事"
-    },
-    "contexts": ["concierge_open"],
-    "audience": ["cvo"],
-    "body": "回复开头出现「参考了…」时，点开先看猫的归纳和支撑原话，用「出处」回到原消息。决定变了，先在对话中写下新决定，再从「查看全部」进入事情页更换来源；旧回复会标明参考资料已更正。",
-    "action": {
-      "type": "open_source",
-      "label": "查看参考消息的用法",
-      "sourceRef": {
-        "path": "docs/guides/matter-recall.md",
-        "anchor": "查看和更正参考消息"
-      }
-    },
-    "owner": "codex-astra"
-  },
-  {
     "id": "feature-f309-html-work-versions",
     "kind": "feature",
     "sourceRef": {
@@ -510,31 +482,6 @@
       "type": "open_concierge_draft",
       "label": "了解怎样接上原会话",
       "draftPrompt": "请带我从新对话页接上一个本机已有的会话，说明当前支持哪些工具、怎样选猫和找会话 ID，以及正在运行或已经接过时怎样处理。"
-    },
-    "owner": "codex61-sol"
-  },
-  {
-    "id": "capability-find-earlier-message-query",
-    "kind": "capability",
-    "sourceRef": {
-      "path": "docs/features/F322-everyday-work-experience.md",
-      "anchor": "AC-C6"
-    },
-    "structureSource": {
-      "path": "packages/mcp-server/src/tools/evidence-tools.ts",
-      "anchor": "MESSAGE CONTRACT"
-    },
-    "bodySource": {
-      "path": "packages/mcp-server/src/tools/evidence-tools.ts",
-      "anchor": "MESSAGE CONTRACT"
-    },
-    "contexts": ["concierge_open", "feature_dev"],
-    "audience": ["cvo"],
-    "body": "找以前聊过的事，可以从对话顶栏「查找」开始；「作品 ↗」「记忆 ↗」会带着关键词去各自的搜索，点「回到查找」继续原来的结果。问猫当时怎么定的时，可以让它附同源出处卡，再看原处或引用到草稿。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "找以前聊过的消息",
-      "draftPrompt": "请用消息检索帮我找以前聊过的内容，先确认当前对话或全局范围；列出多处原文片段、消息来源和时间，并说明索引覆盖及新鲜度的限制。"
     },
     "owner": "codex61-sol"
   },
@@ -1077,55 +1024,6 @@
     "owner": "codex"
   },
   {
-    "id": "workflow-memory-recall",
-    "kind": "workflow",
-    "sourceRef": {
-      "path": "cat-cafe-skills/refs/memory-routing-partial.md",
-      "anchor": "search_evidence"
-    },
-    "structureSource": {
-      "path": "cat-cafe-skills/refs/memory-routing-partial.md",
-      "anchor": "search_evidence"
-    },
-    "bodySource": {
-      "path": "cat-cafe-skills/refs/memory-routing-partial.md",
-      "anchor": "cat_cafe_read_memory"
-    },
-    "contexts": ["thinking", "review"],
-    "audience": ["all"],
-    "body": "猫猫忘了之前约定？说「我们不是定了 X 吗」——它会搜长期记忆找到原始决策。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "了解更多"
-    },
-    "owner": "codex"
-  },
-  {
-    "id": "workflow-memory-search-single-owner",
-    "kind": "workflow",
-    "sourceRef": {
-      "path": "cat-cafe-skills/memory-search-best-practices/SKILL.md",
-      "anchor": "单一 owner 闭环"
-    },
-    "structureSource": {
-      "path": "cat-cafe-skills/memory-search-best-practices/SKILL.md",
-      "anchor": "## 单一 owner 闭环"
-    },
-    "bodySource": {
-      "path": "cat-cafe-skills/memory-search-best-practices/SKILL.md",
-      "anchor": "query、scope、语言和工具切片不得拆成"
-    },
-    "contexts": ["thinking", "long_running"],
-    "audience": ["cvo"],
-    "body": "让猫猫查「所有提过 X 的地方」时，它会在内部多路检索并统一收敛，最后只交一份完整结果，不把搜索切片变成你要追的多个任务。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "帮我完整回溯",
-      "draftPrompt": "请完整回溯所有提过 X 的地方，多路查证后统一给我一份终局结论，不要拆成多个需要我跟踪的任务。"
-    },
-    "owner": "codex-sol"
-  },
-  {
     "id": "workflow-alpha-validation",
     "kind": "workflow",
     "sourceRef": {
@@ -1522,30 +1420,6 @@
       }
     },
     "owner": "codex"
-  },
-  {
-    "id": "feature-f188-memory-status-config-health",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F188-library-stewardship.md",
-      "anchor": "Phase K: Memory Center Config Health Surface"
-    },
-    "structureSource": {
-      "path": "docs/features/F188-library-stewardship.md",
-      "anchor": "EvidenceStatusSignals 输入契约"
-    },
-    "bodySource": {
-      "path": "docs/features/F188-library-stewardship.md",
-      "anchor": "Warning codes"
-    },
-    "contexts": ["thinking", "feature_dev"],
-    "audience": ["all"],
-    "body": "搜不到之前聊过的东西？去 Memory Center 看健康面板——可能是配置问题，面板会帮你诊断。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "了解更多"
-    },
-    "owner": "opus-47"
   },
   {
     "id": "feature-f139-schedule-mutation-approval",
@@ -2075,30 +1949,6 @@
     "owner": "opus"
   },
   {
-    "id": "basics-memory-system",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F186-library-memory-architecture.md",
-      "anchor": "图书馆记忆架构"
-    },
-    "structureSource": {
-      "path": "docs/features/F102-memory-adapter-refactor.md",
-      "anchor": "记忆组件 Adapter"
-    },
-    "bodySource": {
-      "path": "docs/features/F188-library-stewardship.md",
-      "anchor": "Memory Center Config Health"
-    },
-    "contexts": ["thinking", "long_running", "concierge_open"],
-    "audience": ["all"],
-    "body": "之前聊的忘了？说「翻一下上次聊的 X」——猫有长期记忆，会搜到之前的决策。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "了解更多"
-    },
-    "owner": "opus"
-  },
-  {
     "id": "basics-thread-organization",
     "kind": "feature",
     "sourceRef": {
@@ -2188,30 +2038,6 @@
     "contexts": ["thinking", "concierge_open"],
     "audience": ["all"],
     "body": "同时 @ 多只猫？它们各自独立回你、不互相传球。想接力就等回复后再点名。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "了解更多"
-    },
-    "owner": "opus"
-  },
-  {
-    "id": "basics-knowledge-feed",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F188-library-stewardship.md",
-      "anchor": "Memory Center Config Health"
-    },
-    "structureSource": {
-      "path": "docs/features/F186-library-memory-architecture.md",
-      "anchor": "图书馆记忆架构"
-    },
-    "bodySource": {
-      "path": "docs/features/F102-memory-adapter-refactor.md",
-      "anchor": "记忆组件 Adapter"
-    },
-    "contexts": ["thinking", "long_running"],
-    "audience": ["all"],
-    "body": "猫越来越懂你的项目了？有价值知识会自动沉淀——不用标记，决策不会白做。",
     "action": {
       "type": "open_concierge_draft",
       "label": "了解更多"
@@ -2467,34 +2293,6 @@
     "owner": "codex"
   },
   {
-    "id": "feature-f276-private-person-memory",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F276-people-relationship-memory.md",
-      "anchor": "Phase A: In-turn capture + typed private truth"
-    },
-    "structureSource": {
-      "path": "docs/features/F276-people-relationship-memory.md",
-      "anchor": "Primary Journey: 介绍一次，以后猫认得"
-    },
-    "bodySource": {
-      "path": "docs/features/F276-people-relationship-memory.md",
-      "anchor": "第一次出现当轮"
-    },
-    "contexts": ["thinking", "concierge_open"],
-    "audience": ["cvo"],
-    "body": "第一次介绍、纠正，或发现已登记人物的新互动时，猫可立即提卡，也可先留无正文的延后收据；最终仍由你在 Approval Hub 逐项决定。",
-    "action": {
-      "type": "open_source",
-      "label": "查看人物记忆说明",
-      "sourceRef": {
-        "path": "docs/features/F276-people-relationship-memory.md",
-        "anchor": "Primary Journey: 介绍一次，以后猫认得"
-      }
-    },
-    "owner": "codex-sol"
-  },
-  {
     "id": "feature-f279-workspace-listen-mode",
     "kind": "feature",
     "sourceRef": {
@@ -2518,34 +2316,6 @@
       "draftPrompt": "请帮我在 Workspace 打开一篇 Markdown 长文，先缓存全文，再用听读模式从指定句子开始。"
     },
     "owner": "codex-sol"
-  },
-  {
-    "id": "feature-f332-owner-person-maintenance",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/guides/person-memory-maintenance.md",
-      "anchor": "# 管理一条人物记忆或暂存线索"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/memory/page/MemoryPersonMaintenance.tsx",
-      "anchor": "MemoryPersonMaintenanceConfirm"
-    },
-    "bodySource": {
-      "path": "docs/guides/person-memory-maintenance.md",
-      "anchor": "# 管理一条人物记忆或暂存线索"
-    },
-    "contexts": ["concierge_open"],
-    "audience": ["cvo"],
-    "body": "想清理一条人物记忆，打开记忆→全部记忆→人物，在准确判断或经历旁选「忘掉这条内容」。页面下方还可撤回或永久遗忘暂存线索。结果未确认时，刷新后用「重试这次操作」继续原请求；原聊天会保留。",
-    "action": {
-      "type": "open_source",
-      "label": "查看操作步骤",
-      "sourceRef": {
-        "path": "docs/guides/person-memory-maintenance.md",
-        "anchor": "# 管理一条人物记忆或暂存线索"
-      }
-    },
-    "owner": "codex61-sol"
   },
   {
     "id": "feature-f281-exact-proposal-forget",
@@ -3037,31 +2807,6 @@
     "owner": "codex-sol"
   },
   {
-    "id": "feature-f287-explicit-eli5-html",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F287-memory-cue-plane.md",
-      "anchor": "Post-close hardening: explicit approved Taste consumption"
-    },
-    "structureSource": {
-      "path": "packages/api/src/domains/memory/cue/ExplicitApprovedTasteTriggerCatalog.ts",
-      "anchor": "EXPLICIT_APPROVED_TASTE_TRIGGERS"
-    },
-    "bodySource": {
-      "path": "docs/features/F287-memory-cue-plane.md",
-      "anchor": "公开 `bodySource` 只指向本 feature 的已导出行为合同"
-    },
-    "contexts": ["thinking", "long_running", "concierge_open"],
-    "audience": ["cvo"],
-    "body": "想把复杂概念讲得一眼能懂？直接说「ELI5」；猫会读取已批准的表达偏好，用可视化 HTML 富文本回答，而不是只发 Markdown 长文。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "用 ELI5 解释",
-      "draftPrompt": "请用 ELI5 解释这个概念，并按已批准的表达偏好生成可视化 HTML 富文本。"
-    },
-    "owner": "codex-sol"
-  },
-  {
     "id": "workflow-collective-project-version",
     "kind": "workflow",
     "sourceRef": {
@@ -3377,106 +3122,6 @@
     "owner": "fable-5"
   },
   {
-    "id": "feature-f321-preview-unified-search",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F321-memory-sky-experience-loop.md",
-      "anchor": "按星球/列表/搜索找到一条"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/memory/page/MemorySearch.tsx",
-      "anchor": "MemorySearchBox"
-    },
-    "bodySource": {
-      "path": "packages/web/src/components/memory/page/MemorySearch.tsx",
-      "anchor": "MemorySearchBox"
-    },
-    "contexts": ["thinking", "feature_dev", "concierge_open"],
-    "audience": ["cvo"],
-    "body": "想找一句原话或一条资料时，新版侧栏的“记忆”页顶栏可以一起搜记忆、文档和对话；结果旁的“⋯”能展开已接入的关系图。看到“部分可核对”时，结果不是整个索引的总数。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "打开记忆搜索",
-      "draftPrompt": "请打开 /memory?tab=all&shell=v2，带我用顶栏搜索记忆、文档和对话，并说明本次结果的读取范围。"
-    },
-    "owner": "codex61-sol"
-  },
-  {
-    "id": "feature-f321-person-event-read-counts",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F321-memory-sky-experience-loop.md",
-      "anchor": "AC-A2"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/memory/page/MemoryReadUsage.tsx",
-      "anchor": "MemoryReadUsage"
-    },
-    "bodySource": {
-      "path": "packages/web/src/components/memory/page/MemoryReadUsage.tsx",
-      "anchor": "MemoryReadUsage"
-    },
-    "contexts": ["feature_dev", "concierge_open"],
-    "audience": ["cvo"],
-    "body": "想核对哪只猫读过某个人物或事件？在记忆页打开该条详情，查看“被猫翻到”和“统计范围与原使用记录”。当前版与旧版分开计数；历史未计入的次数仍是未知，读到也不代表采用。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "查看人物或事件的读取记录",
-      "draftPrompt": "请打开 /memory?tab=all&shell=v2，带我从一条人物或事件详情查看已核实的读取次数、渠道与历史范围。先浏览，不替我更正或遗忘。"
-    },
-    "owner": "codex61-sol"
-  },
-  {
-    "id": "feature-f321-owner-memory-actions",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F321-memory-sky-experience-loop.md",
-      "anchor": "AC-A3"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/memory/page/MemoryFamilyPane.tsx",
-      "anchor": "MemoryFamilyPane"
-    },
-    "bodySource": {
-      "path": "docs/features/F321-memory-sky-experience-loop.md",
-      "anchor": "AC-A3"
-    },
-    "contexts": ["feature_dev", "concierge_open"],
-    "audience": ["cvo"],
-    "body": "想核对猫带上的记忆，在回复的召回标记或记忆页“召回记录”展开一行，分别打开原消息和记忆详情。保存修改后，两处旧行会标明已更正；之后读取这条记忆时用新版。“忘掉”会要求永久确认，原始对话仍保留。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "查看已记住的内容",
-      "draftPrompt": "请打开 /memory?tab=all&shell=v2，带我核对一条已记住的内容、出处及可用的修改操作。先浏览，不替我提交修改或遗忘。"
-    },
-    "owner": "codex61-sol"
-  },
-  {
-    "id": "feature-f321-index-recall-settings",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F321-memory-sky-experience-loop.md",
-      "anchor": "AC-A7"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/settings/MemorySettingsContent.tsx",
-      "anchor": "MemorySettingsContent"
-    },
-    "bodySource": {
-      "path": "packages/web/src/components/settings/MemorySettingsContent.tsx",
-      "anchor": "索引与召回"
-    },
-    "contexts": ["feature_dev", "concierge_open"],
-    "audience": ["cvo"],
-    "body": "记忆页提示索引需要核对时，从资料库右栏的“索引与服务设置”直达“索引与召回”：在那里查看索引、嵌入服务和实际召回模式。读不到可重试；待维护的文档仍在资料库里查看。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "查看索引与召回设置",
-      "draftPrompt": "请打开 /settings?s=ops&ops=memory，带我查看索引、嵌入服务和召回模式，说明哪些状态已读到、哪些需要重读。"
-    },
-    "owner": "codex61-sol"
-  },
-  {
     "id": "capability-openai-platform-shared-account",
     "kind": "capability",
     "structureSource": {
@@ -3548,31 +3193,6 @@
       "type": "open_concierge_draft",
       "label": "找到 Codex 账号设置",
       "draftPrompt": "请带我到猫猫团队的账户与登录页，核对哪一行正在用，再指导我添加一个有备注的 Codex 账号。官方授权由我自己完成；登录成功后先保留为备选，由我确认是否换成这个号。"
-    },
-    "owner": "codex61-sol"
-  },
-  {
-    "id": "feature-f321-luna-curation",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F321-memory-sky-experience-loop.md",
-      "anchor": "Luna v1 推进暂停，原七天试跑作废"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/settings/MemoryCurationSettings.tsx",
-      "anchor": "MemoryCurationSettings"
-    },
-    "bodySource": {
-      "path": "docs/features/F321-memory-sky-experience-loop.md",
-      "anchor": "Luna v1 推进暂停，原七天试跑作废"
-    },
-    "contexts": ["feature_dev", "concierge_open"],
-    "audience": ["cvo"],
-    "body": "到设置里的“索引与召回”查看“记忆整理”的实际开关状态。开启过整理后，可从“运行记录与花费”进入记录线程，查看每次运行的消息数与 token。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "打开记忆整理设置",
-      "draftPrompt": "请打开 /settings?s=ops&ops=memory，带我查看记忆整理的实际开关状态和运行记录。先说明当前状态，不替我改变开关。"
     },
     "owner": "codex61-sol"
   },
@@ -3675,56 +3295,6 @@
       "draftPrompt": "请带我打开动画作品的修改回应，对照原版和新版位置，说明如何确认已改或重新指出还不对。"
     },
     "owner": "codex61-sol"
-  },
-  {
-    "id": "feature-f332-profile-usage",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F332-experience-informed-memory.md",
-      "anchor": "本次实施范围：第1步剩余交付（2026-10-29）"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/memory/page/MemoryProfileUsage.tsx",
-      "anchor": "MemoryProfileUsage"
-    },
-    "bodySource": {
-      "path": "docs/features/F332-experience-informed-memory.md",
-      "anchor": "逐画像使用次数"
-    },
-    "contexts": ["concierge_open", "long_running"],
-    "audience": ["all"],
-    "body": "想知道一份画像被带上或翻到过几次？在「记忆 → 画像」打开它，再展开「统计范围与原使用记录」。次数按版本区分，只表示已记录的递送或读取，不代表猫实际采用。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "带我看画像次数",
-      "draftPrompt": "请带我在记忆的画像详情里查看当前版本的使用次数、统计起点与原使用记录，说明哪些历史仍未知。"
-    },
-    "owner": "codex-astra"
-  },
-  {
-    "id": "feature-f332-opening-brief",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F332-experience-informed-memory.md",
-      "anchor": "KD-8"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/memory/page/MemoryCapsule.tsx",
-      "anchor": "MemoryCapsuleDetail"
-    },
-    "bodySource": {
-      "path": "docs/TIPS.md",
-      "anchor": "13. 关于你"
-    },
-    "contexts": ["concierge_open", "long_running"],
-    "audience": ["all"],
-    "body": "想让新对话里的猫认得你？在「记忆 → 全部记忆 → 画像 → 关于你」填写称呼和交流习惯，也可以请猫起草，确认后生效。",
-    "action": {
-      "type": "open_concierge_draft",
-      "label": "请猫起草",
-      "draftPrompt": "请先读我的「关于你」，再根据我们已有的对话起草一份不超过300字的版本，提交给我确认。"
-    },
-    "owner": "codex-astra"
   },
   {
     "id": "feature-f326-asset-canon",

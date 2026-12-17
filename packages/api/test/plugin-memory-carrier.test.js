@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { memoryDescriptor } from '@clowder-ai/plugin-memory-contract';
 import Fastify from 'fastify';
+import { memoryRoutes } from '../.tmp/integration-tests/routes/memory.mjs';
+import { createMemoryRouteProvider } from '../.tmp/integration-tests/routes/memory-route-provider.mjs';
 import { resolveMemoryDataLocations } from '../dist/config/memory-data-locations.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
@@ -18,8 +20,6 @@ import {
   createPluginManagerRuntimeComposition,
 } from '../dist/domains/plugin/index.js';
 import { prepareHostInitialPlugins } from '../dist/domains/plugin/manager/initial-plugin-installation.js';
-import { memoryRoutes } from '../dist/routes/memory.js';
-import { createMemoryRouteProvider } from '../dist/routes/memory-route-provider.js';
 import { registerPluginManagerRoutes } from '../dist/routes/plugin-manager-routes.js';
 import { catalogEntry, manifest, packageArchive } from './plugin-official-package-installer.fixture.js';
 
@@ -147,8 +147,8 @@ test('the Manager updates a memory worker and restores the previous worker with 
   const read = async (key) => {
     const response = await app.inject({
       method: 'GET',
-      url: `/api/memory?threadId=default&key=${key}`,
-      headers: { 'x-cat-cafe-user': 'owner' },
+      url: `/api/plugins/official.memory/kv?threadId=default&key=${key}`,
+      headers: { 'x-test-session-user': 'owner' },
     });
     assert.equal(response.statusCode, 200, response.body);
     return response.json().value;
@@ -156,8 +156,8 @@ test('the Manager updates a memory worker and restores the previous worker with 
   const write = async (key, value) => {
     const response = await app.inject({
       method: 'POST',
-      url: '/api/memory',
-      headers: { 'x-cat-cafe-user': 'owner' },
+      url: '/api/plugins/official.memory/kv',
+      headers: { 'x-test-session-user': 'owner' },
       payload: { threadId: 'default', key, value, updatedBy: 'user' },
     });
     assert.equal(response.statusCode, 201, response.body);

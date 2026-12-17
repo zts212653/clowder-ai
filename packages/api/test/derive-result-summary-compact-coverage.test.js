@@ -52,13 +52,15 @@ async function nearFullPage(renderCoverageToolResponse) {
 }
 
 test('compact coverage rows keep the candidate sourcePath that pairs a real Read', async () => {
-  const { handleSearchEvidence } = await import('@cat-cafe/mcp-server/dist/tools/evidence-tools.js');
-  const { renderCoverageToolResponse } = await import('@cat-cafe/mcp-server/dist/tools/evidence-coverage-response.js');
+  const { handleSearchEvidence } = await import('../../mcp-server/.tmp/integration-tests/tools/evidence-tools.mjs');
+  const { renderCoverageToolResponse } = await import(
+    '../../mcp-server/.tmp/integration-tests/tools/evidence-coverage-response.mjs'
+  );
   const { deriveResultSummary } = await import('../dist/domains/cats/services/tool-usage/derive-result-summary.js');
   const { data, original } = await nearFullPage(renderCoverageToolResponse);
   globalThis.fetch = async (url) => {
     const { pathname } = new URL(String(url));
-    if (pathname === '/api/evidence/search') return Response.json(data);
+    if (pathname === '/api/plugins/official.memory/evidence/search') return Response.json(data);
     if (pathname === '/api/callbacks/memory-matters')
       return Response.json({
         items: [

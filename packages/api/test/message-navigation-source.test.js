@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
-import { evidenceRoutes } from '../dist/routes/evidence.js';
-import { createMessageNavigationPluginReader } from '../dist/routes/message-navigation-source-route.js';
+import {
+  createMessageNavigationPluginReader,
+  registerMessageNavigationSourceRoute,
+} from '../dist/routes/message-navigation-source-route.js';
 
 describe('click-time source navigation through the installed Memory owner', () => {
   let app;
@@ -22,7 +24,7 @@ describe('click-time source navigation through the installed Memory owner', () =
       },
     });
     app = Fastify();
-    await app.register(evidenceRoutes, { messageNavigationSource });
+    registerMessageNavigationSourceRoute(app, messageNavigationSource);
     await app.ready();
   });
   afterEach(() => app.close());

@@ -23,7 +23,6 @@ import type { ChatData } from './chat-models';
 import { readQuickStartRoleModels } from './member-actions';
 import { request, write } from './owner-api';
 import { useExecutionBindings } from './useExecutionBindings';
-import { useRecallBindings } from './useRecallBindings';
 
 interface WorkspacePatch {
   changedFiles: { path: string; status: string }[];
@@ -55,14 +54,12 @@ export function useWorkbenchBindings(
     git: boolean | number;
     native: boolean | number;
     execution: boolean | number;
-    recall: boolean | number;
     tasks?: boolean | number;
     file?: boolean | number;
   } = {
     git: false,
     native: false,
     execution: false,
-    recall: false,
   },
 ) {
   const picker = useRef({
@@ -110,9 +107,6 @@ export function useWorkbenchBindings(
   };
   const state = useRef({
     tkF: 'all',
-    recallPages: 0,
-    recallFor: null as string | null,
-    recallExpected: 0,
     fileMode: 'render',
     gitView: 'status',
     q: '',
@@ -263,7 +257,6 @@ export function useWorkbenchBindings(
   const liveTasks = useTaskStore((s) => (needed.tasks && s.loadedThreadId === data.threadId ? s.tasks : null));
   if (needed.tasks) heldTasks.current = liveTasks;
   const tasks = heldTasks.current;
-  const recall = useRecallBindings(data, state.current, needed.recall);
   const [git, setGit] = useState<{
     id: string;
     data?: GitData;
@@ -530,7 +523,6 @@ export function useWorkbenchBindings(
       return true;
     }
     if (await execution.action(name, args)) return true;
-    if (await recall.action(name, args)) return true;
     if (
       ['fileDraft', 'fileCancel', 'fileSave', 'fileConflict'].includes(name) &&
       args.id !== (opened!.file.absolutePath ?? opened!.file.path)
@@ -815,7 +807,6 @@ export function useWorkbenchBindings(
       git,
       native,
       execution: execution.data,
-      recall: recall.data,
       fileSearch: { results: fileSearch.results, loading: fileSearch.loading, error: fileSearch.error },
       workspace: {
         worktreeId: workspace.worktreeId,
@@ -843,7 +834,6 @@ export function useWorkbenchBindings(
       git,
       native,
       execution.data,
-      recall.data,
       fileSearch.results,
       fileSearch.loading,
       fileSearch.error,

@@ -1,5 +1,5 @@
 /**
- * F188 Phase K — Task 2 + Task 5: /api/evidence/status response integration
+ * F188 Phase K — Task 2 + Task 5: /api/plugins/official.memory/evidence/status response integration
  *
  * Covers:
  *   - healthy + no warnings → functionalStatus='ok' + configWarnings=[]
@@ -16,11 +16,11 @@ import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
 import Fastify from 'fastify';
 
-describe('GET /api/evidence/status — F188 Phase K config warnings', () => {
+describe('GET /api/plugins/official.memory/evidence/status — F188 Phase K config warnings', () => {
   let evidenceRoutes;
 
   before(async () => {
-    ({ evidenceRoutes } = await import('../../dist/routes/evidence.js'));
+    ({ evidenceRoutes } = await import('../../.tmp/integration-tests/routes/evidence.mjs'));
   });
 
   const counts = {
@@ -45,11 +45,11 @@ describe('GET /api/evidence/status — F188 Phase K config warnings', () => {
     });
     await app.ready();
 
-    const before = (await app.inject({ method: 'GET', url: '/api/evidence/status' })).json();
+    const before = (await app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/status' })).json();
     assert.equal(before.passage_vectors_supported, false);
 
     embeddingService = { isReady: () => true };
-    const after = (await app.inject({ method: 'GET', url: '/api/evidence/status' })).json();
+    const after = (await app.inject({ method: 'GET', url: '/api/plugins/official.memory/evidence/status' })).json();
     assert.equal(after.passage_vectors_supported, true);
     assert.ok(!after.configWarnings.some((warning) => warning.code === 'embedding_disabled'));
   });
@@ -94,7 +94,7 @@ describe('GET /api/evidence/status — F188 Phase K config warnings', () => {
         };
       },
     });
-    const url = '/api/evidence/status';
+    const url = '/api/plugins/official.memory/evidence/status';
     const publicResponse = await app.inject({ url });
     assert.equal(publicResponse.statusCode, 200);
     assert.deepEqual(publicResponse.json().configWarnings, []);

@@ -62,7 +62,7 @@ test('Redis message acknowledgement durably records a coordinate before the cons
         messageStore: messages,
         threadStore: h.threads,
         invocationQueue: queue,
-        inputAdmissions: { active: () => true, committed() {} },
+        inputAdmissions: { active: () => false, committed() {} },
         socketManager: { broadcastAgentMessage() {}, broadcastToRoom() {}, emitToUser() {} },
       });
       const response = await app.inject(request);

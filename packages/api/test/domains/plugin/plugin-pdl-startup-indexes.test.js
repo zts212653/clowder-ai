@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 
 const script = await readFile(new URL('../../../../web/public/pdl-app/plugins.js', import.meta.url), 'utf8');
+const engine = await readFile(new URL('../../../../web/public/pdl/engine/core.js', import.meta.url), 'utf8');
 
 test('startup requests only enabled plugin indexes with potential PDL, two at a time', async () => {
   const candidates = [
@@ -20,6 +21,7 @@ test('startup requests only enabled plugin indexes with potential PDL, two at a 
       intent: 'enabled',
       consolePdl: 'none',
     })),
+    { pluginId: 'stopped', artifact: 'installed', intent: 'enabled', live: 'stopped', consolePdl: 'present' },
     ...['known', 'pending', 'legacy'].map((pluginId, i) => ({
       pluginId,
       artifact: 'installed',
@@ -65,7 +67,9 @@ test('startup requests only enabled plugin indexes with potential PDL, two at a 
     setTimeout,
     settleHold: () => {},
   };
-  runInNewContext(`${script}\nbindPluginSpaces();`, state);
+  const enabled = engine.match(/^function plugOn\(.*$/m);
+  assert.ok(enabled, 'use the same plugin activation predicate as the PDL engine');
+  runInNewContext(`${enabled[0]}\n${script}\nbindPluginSpaces();`, state);
   callbacks.get('data')[0]();
   await setImmediate();
   assert.deepEqual(reads, ['known', 'pending']);

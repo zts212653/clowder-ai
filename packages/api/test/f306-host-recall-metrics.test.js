@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { CANONICAL_TOOL_REGISTRY } from '../../mcp-server/dist/canonical-server-tools.js';
-import { createServer } from '../../mcp-server/dist/index.js';
 import { useInvocationAuth } from '../../mcp-server/test/helpers/invocation-auth.js';
+import { pairedServer, pairedTools } from '../../mcp-server/test/helpers/paired-tools.mjs';
+import { registerCallbackMemoryRoutes } from '../.tmp/integration-tests/routes/callback-memory-routes.mjs';
+import { recallMetricsRoutes } from '../.tmp/integration-tests/routes/recall-metrics.mjs';
 import { createApiServer } from '../dist/infrastructure/api-server.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
-import { registerCallbackMemoryRoutes } from '../dist/routes/callback-memory-routes.js';
-import { recallMetricsRoutes } from '../dist/routes/recall-metrics.js';
 
 describe('F306 named Host recall metrics', () => {
   let app;
@@ -21,11 +20,11 @@ describe('F306 named Host recall metrics', () => {
     rewriteReport = undefined;
     app = createApiServer();
     app.addHook('onRequest', async (request) => {
-      if (request.url.startsWith('/api/recall/metrics'))
+      if (request.url.startsWith('/api/plugins/official.memory/recall/metrics'))
         observed.push({ method: request.method, url: request.url, actor: request.headers['x-cat-cafe-user'] });
     });
     app.addHook('onSend', async (request, _reply, payload) => {
-      if (rewriteReport && request.url.startsWith('/api/recall/metrics'))
+      if (rewriteReport && request.url.startsWith('/api/plugins/official.memory/recall/metrics'))
         return JSON.stringify(rewriteReport(JSON.parse(payload)));
       return payload;
     });
@@ -102,7 +101,7 @@ describe('F306 named Host recall metrics', () => {
   it('registered callback returns the same aggregate as the canonical GET, using the verified actor', async () => {
     const original = await app.inject({
       method: 'GET',
-      url: '/api/recall/metrics?days=30',
+      url: '/api/plugins/official.memory/recall/metrics?days=30',
       headers: { 'x-cat-cafe-user': 'default-user' },
     });
     assert.equal(original.statusCode, 200);
@@ -114,7 +113,9 @@ describe('F306 named Host recall metrics', () => {
     });
     assert.equal(result.statusCode, 200);
     assert.deepEqual(result.json(), original.json());
-    assert.deepEqual(observed, [{ method: 'GET', url: '/api/recall/metrics?days=30', actor: 'default-user' }]);
+    assert.deepEqual(observed, [
+      { method: 'GET', url: '/api/plugins/official.memory/recall/metrics?days=30', actor: 'default-user' },
+    ]);
     assert.equal(JSON.stringify(result.json()).includes('private query'), false);
   });
 
@@ -170,7 +171,9 @@ describe('F306 named Host recall metrics', () => {
       headers: credentials,
     });
     assert.equal(admitted.statusCode, 200);
-    assert.deepEqual(observed, [{ method: 'GET', url: '/api/recall/metrics?days=30', actor: 'default-user' }]);
+    assert.deepEqual(observed, [
+      { method: 'GET', url: '/api/plugins/official.memory/recall/metrics?days=30', actor: 'default-user' },
+    ]);
   });
 
   it('runs the registered MCP handler over HTTP to the same canonical aggregate', async (t) => {
@@ -187,11 +190,11 @@ describe('F306 named Host recall metrics', () => {
     const query = { days: 30, catId: 'codex61-sol', toolName: 'cat_cafe_search_evidence' };
     const canonical = await app.inject({
       method: 'GET',
-      url: '/api/recall/metrics?days=30&catId=codex61-sol&toolName=cat_cafe_search_evidence',
+      url: '/api/plugins/official.memory/recall/metrics?days=30&catId=codex61-sol&toolName=cat_cafe_search_evidence',
       headers: { 'x-cat-cafe-user': 'default-user' },
     });
     observed.length = 0;
-    const tool = createServer()._registeredTools.cat_cafe_get_recall_metrics;
+    const tool = pairedServer()._registeredTools.cat_cafe_get_recall_metrics;
     const result = await tool.handler(tool.inputSchema.parse(query), { signal: new AbortController().signal });
     assert.equal(result.isError, undefined);
     assert.deepEqual(JSON.parse(result.content[0].text), canonical.json());
@@ -199,7 +202,7 @@ describe('F306 named Host recall metrics', () => {
     assert.deepEqual(observed, [
       {
         method: 'GET',
-        url: '/api/recall/metrics?days=30&catId=codex61-sol&toolName=cat_cafe_search_evidence',
+        url: '/api/plugins/official.memory/recall/metrics?days=30&catId=codex61-sol&toolName=cat_cafe_search_evidence',
         actor: 'default-user',
       },
     ]);
@@ -219,7 +222,7 @@ describe('F306 named Host recall metrics', () => {
     const denied = await tool.handler(query, { signal: new AbortController().signal });
     assert.equal(denied.isError, true);
     assert.equal(observed.length, callsBeforeDenied);
-    const definition = CANONICAL_TOOL_REGISTRY.find((item) => item.name === 'cat_cafe_get_recall_metrics');
+    const definition = pairedTools().find((item) => item.name === 'cat_cafe_get_recall_metrics');
     assert.equal(definition.policy.resourceFamily, 'recall-metrics');
     assert.deepEqual(definition.operation.boundary.risk, { level: 'read', openWorld: false });
     assert.deepEqual(definition.operation.boundary.authorizationPaths[0].scope, { kind: 'local-runtime' });

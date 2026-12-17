@@ -7,11 +7,11 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { parseRecallMetaFromText } from '@cat-cafe/shared';
 
-const DOCS = '/api/evidence/search';
-const GRAPH = '/api/library/graph/resolve';
+const DOCS = '/api/plugins/official.memory/evidence/search';
+const GRAPH = '/api/plugins/official.memory/library/graph/resolve';
 const MATTERS = '/api/callbacks/memory-matters';
 const MESSAGES = '/api/callbacks/search-evidence';
-const RECENT = '/api/library/recent';
+const RECENT = '/api/plugins/official.memory/library/recent';
 const sorted = (...list) => [...list].sort();
 
 const docsHit = {
@@ -135,7 +135,8 @@ describe('F332 unified find: messages, graph and recent groups', () => {
     globalThis.fetch = originalFetch;
   });
 
-  const find = async (input) => (await import('../dist/tools/evidence-tools.js')).handleSearchEvidence(input);
+  const find = async (input) =>
+    (await import('../.tmp/integration-tests/tools/evidence-tools.mjs')).handleSearchEvidence(input);
   const text = (result) => result.content.map((block) => block.text ?? '').join('\n');
   const block = (result, group) => {
     const found = result.content.find((entry) => entry.text?.startsWith(`{"group":"${group}"`));
@@ -388,7 +389,9 @@ describe('F332 unified find: messages, graph and recent groups', () => {
   });
 
   test('beside a near-full coverage page, every docs row stays and each group is inline or deferred within 24k', async () => {
-    const { renderCoverageToolResponse } = await import('../dist/tools/evidence-coverage-response.js');
+    const { renderCoverageToolResponse } = await import(
+      '../.tmp/integration-tests/tools/evidence-coverage-response.mjs'
+    );
     const coverage = {
       totalHits: 20,
       bySource: { docs: { count: 20, cap: 20 } },

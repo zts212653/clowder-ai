@@ -33,7 +33,7 @@ export interface WorktreeCanonicalizationProbe {
 export interface WorkspaceNavigateBody {
   worktreeId?: string;
   path?: string;
-  action?: 'reveal' | 'open' | 'knowledge-feed';
+  action?: 'reveal' | 'open';
   line?: number;
   threadId?: string;
   catId?: string;
@@ -42,11 +42,7 @@ export interface WorkspaceNavigateBody {
 
 export type WorkspaceNavigateBodyParseResult = { ok: true; body: WorkspaceNavigateBody } | { ok: false; error: string };
 
-const WORKSPACE_NAVIGATE_ACTIONS = new Set<NonNullable<WorkspaceNavigateBody['action']>>([
-  'reveal',
-  'open',
-  'knowledge-feed',
-]);
+const WORKSPACE_NAVIGATE_ACTIONS = new Set<NonNullable<WorkspaceNavigateBody['action']>>(['reveal', 'open']);
 
 function validateOptionalStringFields(candidate: Record<string, unknown>): string | null {
   for (const field of ['worktreeId', 'path', 'threadId', 'catId', 'skillConsumptionHandle'] as const) {
@@ -74,7 +70,7 @@ export function parseWorkspaceNavigateBody(value: unknown): WorkspaceNavigateBod
     (typeof candidate.action !== 'string' ||
       !WORKSPACE_NAVIGATE_ACTIONS.has(candidate.action as NonNullable<WorkspaceNavigateBody['action']>))
   ) {
-    return { ok: false, error: 'action must be reveal, open, or knowledge-feed' };
+    return { ok: false, error: 'action must be reveal or open' };
   }
   if (
     candidate.line !== undefined &&
@@ -186,37 +182,6 @@ async function resolveNavigateTargetRouteResult(input: {
   }
 }
 
-async function handleKnowledgeFeed(
-  body: WorkspaceNavigateBody,
-  deps: WorkspaceNavigateDeps,
-): Promise<WorkspaceNavigateRouteResult> {
-  if (!body.threadId) {
-    return { statusCode: 400, body: { error: 'threadId required for knowledge-feed action' } };
-  }
-  const eventData = {
-    path: '',
-    worktreeId: body.worktreeId ?? '',
-    action: 'knowledge-feed' as const,
-    threadId: body.threadId,
-    eventId: randomUUID(),
-  };
-  const delivery = await emitWorkspaceNavigate(deps, eventData, ['workspace:global']);
-  deps.auditLog
-    .append({
-      type: AuditEventTypes.WORKSPACE_NAVIGATE,
-      threadId: body.threadId,
-      data: {
-        worktreeId: body.worktreeId,
-        path: '',
-        action: 'knowledge-feed',
-        line: undefined,
-        catId: body.catId,
-      },
-    })
-    .catch(() => {});
-  return { statusCode: 200, body: { ok: true, action: 'knowledge-feed', ...delivery } };
-}
-
 async function handleFileNavigation(
   body: WorkspaceNavigateBody,
   deps: WorkspaceNavigateDeps,
@@ -285,5 +250,5 @@ export async function handleWorkspaceNavigateBody(
   body: WorkspaceNavigateBody,
   deps: WorkspaceNavigateDeps,
 ): Promise<WorkspaceNavigateRouteResult> {
-  return body.action === 'knowledge-feed' ? handleKnowledgeFeed(body, deps) : handleFileNavigation(body, deps);
+  return handleFileNavigation(body, deps);
 }
