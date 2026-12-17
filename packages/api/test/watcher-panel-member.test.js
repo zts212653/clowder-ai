@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
+import { pairedContribution } from '../../mcp-server/test/helpers/paired-tools.mjs';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
 import { watcherPanelSessionChainKey } from '../dist/domains/cats/services/session/session-scope.js';
 import { runWatcherPanelMember } from '../dist/domains/concierge/watcher/panel/watcher-panel-member.js';
@@ -30,6 +31,7 @@ async function memberWorld(stream = () => []) {
   };
   const owners = {
     ...w,
+    contributions: pairedContribution,
     transcript: { appendDurableEvent: async () => {} },
     apiUrl: 'http://127.0.0.1:3102',
     service: (catId) => (catId === MEMBER ? service : undefined),
