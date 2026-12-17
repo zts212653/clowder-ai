@@ -1,6 +1,8 @@
 import {
   isChatCommitCandidate,
   isChatPathCandidate,
+  normalizeChatLocalFileUrl,
+  parseChatLineFragment,
   parseLegacyChatPathReference,
   projectMarkdownReadableText,
 } from '@cat-cafe/shared';
@@ -8,29 +10,47 @@ import type { Link, LinkReference, PhrasingContent, Root, RootContent } from 'md
 import { attachReferenceAffixes } from './chat-reference-affixes';
 
 const token =
-  /(^|[\s（(「『【《，。；：、“‘])((?:https?:\/\/[^\s<>[\]）)」』】》，。；、“‘]+)|(?:[~.]?\/[^\s<>[\]）)」』】》，。；、“‘]+)|(?:[\p{L}\p{N}_@.-]+\/[^\s<>[\]）)」』】》，。；、“‘]*)|(?:[\p{L}\p{N}_@.-]+\.[a-zA-Z0-9]{1,12}(?::[1-9]\d*(?::[1-9]\d*)?)?)|(?:[a-fA-F0-9]{7,40}))(?=\[wt:|$|[\s）)」』】》，。；、“‘.,;:!?！？：])/gu;
+  /(^|[\s（(「『【《，。；：、“‘])((?:(?:https?|file):\/\/[^\s<>[\]）)」』】》，。；、“‘]+)|(?:[~.]?\/[^\s<>[\]）)」』】》，。；、“‘]+)|(?:[\p{L}\p{N}_@.-]+\/[^\s<>[\]）)」』】》，。；、“‘]*)|(?:[\p{L}\p{N}_@.-]+\.[a-zA-Z0-9]{1,12}(?::[1-9]\d*(?::[1-9]\d*)?)?)|(?:[a-fA-F0-9]{7,40}))(?=\[wt:|$|[\s）)」』】》，。；、“‘.,;:!?！？：])/gu;
 const candidate = (value: string) =>
   /^https?:\/\//.test(value) || isChatPathCandidate(value) || isChatCommitCandidate(value);
 
-function localLinkReference(value: string): string {
+function resolveLinkReference(value: string): string | null {
   if (/^https?:\/\//.test(value)) return value;
-  const [path, fragment] = value.split('#');
+  if (/^file:\/\//i.test(value)) return normalizeChatLocalFileUrl(value);
+  const hashIndex = value.indexOf('#');
+  const rawPath = hashIndex >= 0 ? value.slice(0, hashIndex) : value;
+  const fragment = hashIndex >= 0 ? value.slice(hashIndex + 1) : undefined;
+  if (!rawPath || (!isChatPathCandidate(rawPath) && !isChatCommitCandidate(rawPath))) return null;
+  const line = parseChatLineFragment(fragment);
+  let decoded = rawPath;
   try {
-    return decodeURIComponent(path) + (/^L[1-9]\d*$/.test(fragment ?? '') ? `:${fragment.slice(1)}` : '');
+    decoded = decodeURIComponent(rawPath);
   } catch {
-    return path;
+    decoded = rawPath;
   }
+  const resolved = line !== null ? `${decoded}:${line}` : decoded;
+  return isChatPathCandidate(resolved) || isChatCommitCandidate(resolved) ? resolved : null;
 }
-function link(value: string, format: 'text' | 'code' | 'link', children?: PhrasingContent[]): Link {
+function link(
+  value: string,
+  format: 'text' | 'code' | 'link',
+  children?: PhrasingContent[],
+  sourceText: string = value,
+): Link {
   return {
     type: 'link',
     url: value,
     children: children ?? [{ type: 'text', value }],
     data: {
-      hProperties: { 'data-chat-reference': value, 'data-chat-format': format, 'data-chat-source-text': value },
+      hProperties: { 'data-chat-reference': value, 'data-chat-format': format, 'data-chat-source-text': sourceText },
     },
   };
 }
+function normalizeInlineReference(value: string): string | null {
+  if (/^file:\/\//i.test(value)) return normalizeChatLocalFileUrl(value);
+  return candidate(value) ? value : null;
+}
+
 function splitText(value: string, node: PhrasingContent, source: string | undefined): PhrasingContent[] {
   const result: PhrasingContent[] = [];
   let end = 0;
@@ -40,10 +60,11 @@ function splitText(value: string, node: PhrasingContent, source: string | undefi
     source !== undefined && sourceStart != null && sourceEnd != null && source.slice(sourceStart, sourceEnd) === value;
   for (const match of value.matchAll(token)) {
     const reference = match[2].replace(/[.,;:!?，。；：、！？]+$/u, '');
-    if (!candidate(reference)) continue;
+    const normalizedReference = normalizeInlineReference(reference);
+    if (!normalizedReference) continue;
     const start = match.index + match[1].length;
     if (start > end) result.push({ type: 'text', value: value.slice(end, start) });
-    const resolved = link(reference, 'text');
+    const resolved = link(normalizedReference, 'text', [{ type: 'text', value: reference }], reference);
     if (/^https?:/.test(reference) && exactText && sourceStart != null) {
       const point = (offset: number) => {
         const lines = source.slice(0, offset).split('\n');
@@ -61,14 +82,15 @@ function splitText(value: string, node: PhrasingContent, source: string | undefi
 
 type Node = Root | RootContent | PhrasingContent;
 function markReference(node: Link, source: string | undefined, original: Link | LinkReference = node) {
-  if (!candidate(node.url)) return;
+  const resolved = resolveLinkReference(node.url);
+  if (!resolved) return;
   const start = original.children[0]?.position?.start.offset,
     end = original.children.at(-1)?.position?.end.offset;
   node.data = {
     ...node.data,
     hProperties: {
       ...node.data?.hProperties,
-      'data-chat-reference': localLinkReference(node.url),
+      'data-chat-reference': resolved,
       'data-chat-format': 'link',
       // Project the label's source, so reference-style links and entities retain their spelling.
       'data-chat-source-text':
@@ -113,16 +135,28 @@ function visit(node: Node, definitions: Map<string, string>, source: string | un
     // GFM's decoded autolink can lose its position; a standalone link occupies the exact paragraph span.
     if (node.type === 'paragraph' && children.length === 1 && child.type === 'link' && !child.position)
       child.position = node.position;
-    if (child.type === 'inlineCode' && candidate(child.value))
-      return [
-        {
-          ...link(child.value, 'code', [{ type: 'text', value: parseLegacyChatPathReference(child.value).reference }]),
-          position: child.position,
-        },
-      ];
+    if (child.type === 'inlineCode') {
+      const fileUrl = /^file:\/\//i.test(child.value) ? normalizeChatLocalFileUrl(child.value) : null;
+      if (fileUrl)
+        return [
+          {
+            ...link(fileUrl, 'code', [{ type: 'text', value: child.value }], child.value),
+            position: child.position,
+          },
+        ];
+      if (candidate(child.value))
+        return [
+          {
+            ...link(child.value, 'code', [
+              { type: 'text', value: parseLegacyChatPathReference(child.value).reference },
+            ]),
+            position: child.position,
+          },
+        ];
+    }
     if (child.type === 'linkReference') {
       const href = definitions.get(child.identifier);
-      if (!href || !candidate(href)) return [child];
+      if (!href || !resolveLinkReference(href)) return [child];
       const resolved = link(href, 'link', child.children);
       resolved.position = child.position;
       markReference(resolved, source, child);
