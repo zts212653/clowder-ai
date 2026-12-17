@@ -47,8 +47,17 @@ interface DesktopUpdateSettings {
 
 type DesktopInterfaceReloadStatus = 'ready' | 'attachment' | 'draft' | 'busy' | 'document' | 'file';
 
+interface DesktopAuthPopupGrant {
+  windowName: string;
+  openerOrigin: string;
+  callbackOrigin: string;
+  destinations: string[];
+}
+
 interface DesktopBridge {
   onPrepareInterfaceReload?: (prepare: () => Promise<DesktopInterfaceReloadStatus>) => () => void;
+  registerAuthPopupGrant?: (grant: DesktopAuthPopupGrant) => Promise<{ id: string; expiresAt: number }>;
+  revokeAuthPopupGrant?: (grantId: string) => Promise<boolean>;
   onStatus(callback: (message: string) => void): () => void;
   onUpdatePrompt(callback: (prompt: DesktopUpdatePromptPayload) => void): () => void;
   onUpdateProgress(callback: (progress: DesktopUpdateProgressPayload | null) => void): () => void;

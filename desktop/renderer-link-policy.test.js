@@ -1,8 +1,10 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('node:test');
 const {
+  createAuthPopupGrantStore,
   createRendererLinkOrigins,
   createVersionedRendererUrl,
+  isAllowedAuthPopupNavigation,
   isAllowedRendererLink,
   isAllowedRendererDownload,
   resolveRendererLinkOrigins,
@@ -16,6 +18,97 @@ describe('renderer popup link policy', () => {
 
   test('allows HTTPS links for the system browser', () => {
     assert.equal(isAllowedRendererLink('https://example.com/releases'), true);
+  });
+
+  test('auth popups require a matching one-time capability grant', () => {
+    let clock = 1_000;
+    const store = createAuthPopupGrantStore({ now: () => clock, ttlMs: 1_000 });
+    const { id } = store.register({
+      windowName: 'collective-human-auth',
+      openerOrigin: 'http://localhost:5201',
+      callbackOrigin: 'http://localhost:5201',
+      destinations: ['https://github.com'],
+    });
+    const details = {
+      url: 'about:blank',
+      frameName: 'collective-human-auth',
+      referrer: { url: 'http://localhost:5201/collective' },
+    };
+    const grant = store.takeForOpen(details);
+    assert.equal(grant?.id, id);
+    assert.equal(grant?.openerOrigin, 'http://localhost:5201');
+    assert.equal(grant?.callbackOrigin, 'http://localhost:5201');
+    assert.deepEqual([...grant.destinations], ['https://github.com']);
+    assert.equal(store.takeForOpen(details), undefined, 'a grant is consumed by the first matching popup');
+
+    const second = store.register({
+      windowName: 'collective-provider-setup',
+      openerOrigin: 'http://localhost:5201',
+      callbackOrigin: 'http://localhost:5201',
+      destinations: ['https://github.com'],
+    });
+    assert.equal(
+      store.takeForOpen({
+        url: 'about:blank',
+        frameName: 'collective-provider-setup',
+        referrer: { url: 'http://localhost:5202/' },
+      }),
+      undefined,
+      'an unregistered opener port must not consume a grant',
+    );
+    assert.equal(
+      store.takeForOpen({
+        url: 'https://evil.example/',
+        frameName: 'collective-provider-setup',
+        referrer: { url: 'http://localhost:5201/' },
+      }),
+      undefined,
+      'only about:blank popups may use a grant',
+    );
+    assert.equal(store.revoke(second.id), true);
+    assert.equal(
+      store.takeForOpen({
+        url: 'about:blank',
+        frameName: 'collective-provider-setup',
+        referrer: { url: 'http://localhost:5201/' },
+      }),
+      undefined,
+    );
+
+    const expiring = store.register({
+      windowName: 'collective-human-auth',
+      openerOrigin: 'http://localhost:5201',
+      callbackOrigin: 'http://localhost:5201',
+      destinations: ['https://github.com'],
+    });
+    clock += 1_001;
+    assert.equal(
+      store.takeForOpen({ ...details, frameName: 'collective-human-auth' }),
+      undefined,
+      'expired grants must not open popups',
+    );
+    assert.equal(store.revoke(expiring.id), false);
+  });
+
+  test('auth popup navigation is bound to the registered callback and destinations', () => {
+    const grant = {
+      callbackOrigin: 'http://localhost:5201',
+      destinations: new Set(['https://github.com']),
+    };
+    assert.equal(isAllowedAuthPopupNavigation('about:blank', grant), true);
+    assert.equal(isAllowedAuthPopupNavigation('https://github.com/login/oauth/authorize', grant), true);
+    assert.equal(isAllowedAuthPopupNavigation('https://github.com/settings/apps/new', grant), true);
+    assert.equal(isAllowedAuthPopupNavigation('http://localhost:5201/?providerConfigured=1', grant), true);
+    assert.equal(
+      isAllowedAuthPopupNavigation('http://localhost:5202/?providerConfigured=1', grant),
+      false,
+      'a sibling loopback port must be rejected',
+    );
+    assert.equal(isAllowedAuthPopupNavigation('http://localhost:5201.evil.example/', grant), false);
+    assert.equal(isAllowedAuthPopupNavigation('https://evil.example/', grant), false);
+    assert.equal(isAllowedAuthPopupNavigation('https://github.com.evil.example/', grant), false);
+    assert.equal(isAllowedAuthPopupNavigation('https://gist.github.com/', grant), false);
+    assert.equal(isAllowedAuthPopupNavigation('file:///private.txt', grant), false);
   });
 
   test('allows links on the exact app, API, and preview loopback origins', () => {

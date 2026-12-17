@@ -2,6 +2,7 @@ import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef } fr
 
 import { type ClientRequest, collectiveClientErrorMessage } from './client-request.js';
 import type { ClientSnapshot, HumanAuthProviderStatus } from './client-types.js';
+import { registerDesktopAuthPopup, revokeDesktopAuthPopup } from './desktop-auth-popup.js';
 import { prepareGitHubAppManifestSubmission } from './github-app-manifest.js';
 import {
   PROVIDER_SETUP_WINDOW_NAME,
@@ -55,16 +56,20 @@ export function useProviderSetup({
   readonly setSnapshot: SnapshotSetter;
 }): () => Promise<void> {
   const providerSetupWindow = useRef<Window | null>(null);
+  const providerSetupGrant = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const onProviderSetupCompletion = async (event: MessageEvent<unknown>) => {
       const result = trustedProviderSetupResult(event, location.origin, providerSetupWindow.current);
       if (!result) return;
       const completedWindow = providerSetupWindow.current;
+      const grantId = providerSetupGrant.current;
       providerSetupWindow.current = null;
+      providerSetupGrant.current = undefined;
       completedWindow?.close();
       if (result.type === 'collective:provider-setup-error') {
         setSnapshot((current) => ({ ...current, error: providerSetupErrorMessage(result.errorCode) }));
+        void revokeDesktopAuthPopup(grantId);
         return;
       }
       try {
@@ -82,6 +87,8 @@ export function useProviderSetup({
         }));
       } catch (error) {
         setSnapshot((current) => ({ ...current, error: collectiveClientErrorMessage(error) }));
+      } finally {
+        void revokeDesktopAuthPopup(grantId);
       }
     };
     window.addEventListener('message', onProviderSetupCompletion);
@@ -93,8 +100,15 @@ export function useProviderSetup({
     if (provider?.ready) return;
     assertProviderSetupSupported(provider);
     providerSetupWindow.current?.close();
+    await revokeDesktopAuthPopup(providerSetupGrant.current);
+    const grantId = await registerDesktopAuthPopup(PROVIDER_SETUP_WINDOW_NAME, ['https://github.com']);
+    providerSetupGrant.current = grantId;
     const openedWindow = window.open('about:blank', PROVIDER_SETUP_WINDOW_NAME, 'popup,width=720,height=760');
-    if (!openedWindow) throw new Error('浏览器阻止了设置窗口，请允许此页面打开窗口后重试');
+    if (!openedWindow) {
+      providerSetupGrant.current = undefined;
+      await revokeDesktopAuthPopup(grantId);
+      throw new Error('浏览器阻止了设置窗口，请允许此页面打开窗口后重试');
+    }
     providerSetupWindow.current = openedWindow;
     try {
       const bootstrapSecret = new URLSearchParams(location.hash.slice(1)).get('bootstrap');
@@ -106,6 +120,8 @@ export function useProviderSetup({
     } catch (error) {
       openedWindow.close();
       if (providerSetupWindow.current === openedWindow) providerSetupWindow.current = null;
+      providerSetupGrant.current = undefined;
+      await revokeDesktopAuthPopup(grantId);
       throw error;
     }
   }, [providers, request]);

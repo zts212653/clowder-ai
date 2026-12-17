@@ -8,6 +8,7 @@ import {
 } from './client-request.js';
 import type { ClientSnapshot, CollectiveMe, HumanAuthBeginResult, SessionResult } from './client-types.js';
 import { closeCollectiveScope, currentCollectiveScope, missingMembershipScope } from './collective-scope-recovery.js';
+import { registerDesktopAuthPopup, revokeDesktopAuthPopup } from './desktop-auth-popup.js';
 import { initializeHumanSession, selectedCollective } from './human-auth-boot.js';
 import {
   entryModeFromHash,
@@ -33,6 +34,7 @@ function resolveHumanAuthIntent(phase: ClientSnapshot['phase'], invitationMode: 
 export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispatch<SetStateAction<ClientSnapshot>>) {
   const token = useRef<string | null>(null);
   const authWindow = useRef<Window | null>(null);
+  const authGrant = useRef<string | undefined>(undefined);
   const sessionGeneration = useRef(0);
 
   // One browser-service request per instance; share the lane across effect replays and refreshes.
@@ -238,10 +240,13 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
       const result = trustedHumanAuthResult(event, location.origin, authWindow.current);
       if (!result) return;
       const completedWindow = authWindow.current;
+      const grantId = authGrant.current;
       authWindow.current = null;
+      authGrant.current = undefined;
       if (result.type === 'collective:human-auth-error') {
         setSnapshot((current) => ({ ...current, error: humanAuthErrorMessage(result.errorCode) }));
         completedWindow?.close();
+        void revokeDesktopAuthPopup(grantId);
         return;
       }
       try {
@@ -249,6 +254,8 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
         completedWindow?.close();
       } catch (error) {
         setSnapshot((current) => ({ ...current, error: collectiveClientErrorMessage(error) }));
+      } finally {
+        void revokeDesktopAuthPopup(grantId);
       }
     };
     window.addEventListener('message', onAuthCompletion);
@@ -275,8 +282,15 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
     if (!provider?.ready) throw new Error('Human 登录尚未配置');
     const intent = resolveHumanAuthIntent(snapshot.phase, invitationMode);
     authWindow.current?.close();
+    await revokeDesktopAuthPopup(authGrant.current);
+    const grantId = await registerDesktopAuthPopup(HUMAN_AUTH_WINDOW_NAME, ['https://github.com']);
+    authGrant.current = grantId;
     const openedWindow = window.open('about:blank', HUMAN_AUTH_WINDOW_NAME, 'popup,width=720,height=760');
-    if (!openedWindow) throw new Error('浏览器阻止了登录窗口，请允许此页面打开窗口后重试');
+    if (!openedWindow) {
+      authGrant.current = undefined;
+      await revokeDesktopAuthPopup(grantId);
+      throw new Error('浏览器阻止了登录窗口，请允许此页面打开窗口后重试');
+    }
     authWindow.current = openedWindow;
     try {
       const result = await request<HumanAuthBeginResult>('/api/auth/github/begin', {
@@ -289,6 +303,8 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
     } catch (error) {
       openedWindow.close();
       if (authWindow.current === openedWindow) authWindow.current = null;
+      authGrant.current = undefined;
+      await revokeDesktopAuthPopup(grantId);
       throw error;
     }
   }, [invitationMode, request, snapshot.phase, snapshot.providers]);
@@ -298,6 +314,8 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
     token.current = null;
     authWindow.current?.close();
     authWindow.current = null;
+    void revokeDesktopAuthPopup(authGrant.current);
+    authGrant.current = undefined;
     sessionStorage.removeItem(`${SESSION_KEY}:${location.origin}`);
     setSnapshot((current) => ({
       ...current,
