@@ -28,9 +28,38 @@ interface BridgeInput {
 interface SessionEntry {
   instructions: string;
   preferences: InvokeOptions['executionPreferences'];
+  executionAccount?: InvokeOptions['executionAccount'];
   opened: Promise<Contract.OpenSessionResult>;
   pendingTurns: number;
   availability: 'current' | 'released' | 'unavailable' | 'release_unconfirmed';
+}
+
+function sameExecutionAccount(
+  previous: InvokeOptions['executionAccount'],
+  current: InvokeOptions['executionAccount'],
+): boolean {
+  return (
+    previous?.accountRef === current?.accountRef &&
+    previous?.authType === current?.authType &&
+    previous?.accountRevision === current?.accountRevision &&
+    previous?.credentialVersion === current?.credentialVersion &&
+    JSON.stringify(previous?.identity ?? null) === JSON.stringify(current?.identity ?? null)
+  );
+}
+
+function isSameAccountCredentialRefresh(
+  previous: InvokeOptions['executionAccount'],
+  current: InvokeOptions['executionAccount'],
+): boolean {
+  if (!previous || !current) return false;
+  if (sameExecutionAccount(previous, current)) return false;
+  if (!previous.accountRef || previous.accountRef !== current.accountRef) return false;
+  if (!previous.authType || previous.authType !== current.authType) return false;
+  if (!previous.accountRevision || !current.accountRevision) return false;
+  if (!previous.credentialVersion || !current.credentialVersion) return false;
+  if (previous.credentialVersion === current.credentialVersion) return false;
+  if (JSON.stringify(previous.identity ?? null) !== JSON.stringify(current.identity ?? null)) return false;
+  return true;
 }
 interface LiveTurn {
   sessionId: string;
@@ -104,6 +133,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       provider.usesExecutionPreferences || provider.requiresReopenForExecutionPreferences
         ? options.executionPreferences
         : undefined;
+    const executionAccount = this.input.passHostOptions ? options.executionAccount : undefined;
     const requireExactResume =
       this.input.requireExactResume || options.requireExactResume || provider.requiresExactSavedResume?.(options);
     const savedResume = provider.requiresExactSavedResume?.(options) ? host.resumeNativeSessionId : undefined;
@@ -126,19 +156,29 @@ export class AgentSessionBridgeService implements Service.AgentService {
       preferencesChanged &&
       provider.restoresHistoryOnIdentityChange &&
       cached?.preferences?.carrier !== preferences?.carrier;
+    const credentialRefreshed = Boolean(
+      cached &&
+        this.input.passHostOptions &&
+        provider.restoresHistoryOnIdentityChange &&
+        isSameAccountCredentialRefresh(cached.executionAccount, executionAccount),
+    );
+    if (credentialRefreshed && requireExactResume) {
+      throw new SessionFailure('resume_unavailable', 'Agent session execution account changed');
+    }
     if (
       cached &&
       cached.availability === 'current' &&
       !savedBindingChanged &&
       !instructionsChanged &&
-      !preferencesChanged
+      !preferencesChanged &&
+      !credentialRefreshed
     ) {
       // Even a cache hit yields before the turn can become active.
       cached.pendingTurns += 1;
       return cached;
     }
     if (cached?.pendingTurns || this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
-    const sameCoordinates = !savedBindingChanged && !instructionsChanged;
+    const sameCoordinates = !savedBindingChanged && !instructionsChanged && !credentialRefreshed;
     let restorePrevious = sameCoordinates && cached !== undefined && cached.availability !== 'current';
     const opened = Promise.resolve().then(async () => {
       let nativeSessionId = host.resumeNativeSessionId;
@@ -159,7 +199,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
             ? 'native_binding_changed'
             : instructionsChanged
               ? 'instructions_changed'
-              : 'execution_preferences_changed';
+              : credentialRefreshed
+                ? 'execution_account_credentials_refreshed'
+                : 'execution_preferences_changed';
           if (cached.availability === 'current') {
             restorePrevious = reason === 'execution_preferences_changed';
             if (restorePrevious) cached.availability = 'release_unconfirmed';
@@ -176,9 +218,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
         }
       }
       if (signal.aborted) throw new SessionFailure('cancelled');
-      if (carrierChanged && nativeSessionId) {
+      if ((carrierChanged || credentialRefreshed) && nativeSessionId) {
         restorePrevious = false;
-        // The old native ID belongs to the released carrier. Let the caller rebuild from Host history.
+        // The old native ID belongs to the released carrier or credential binding. Let the caller rebuild from Host history.
         throw new SessionFailure(requireExactResume ? 'resume_unavailable' : 'resume_requires_history');
       }
       return provider.openSession(
@@ -205,7 +247,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
         signal,
       );
     });
-    const entry: SessionEntry = { instructions, preferences, opened, pendingTurns: 1, availability: 'current' };
+    const entry: SessionEntry = {
+      instructions,
+      preferences,
+      ...(this.input.passHostOptions ? { executionAccount } : {}),
+      opened,
+      pendingTurns: 1,
+      availability: 'current',
+    };
     this.sessions.set(host.sessionId, entry);
     const forget = () => {
       if (this.sessions.get(host.sessionId) !== entry) return;
