@@ -1849,3 +1849,78 @@ test('a signed history plan projects only one physical database into its private
     files: { FIXTURE_HOME: nativeRoot, FIXTURE_DB: null },
   });
 });
+
+async function createPathCacheFixture(command: string) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-path-cache-')));
+  const a = join(root, 'a');
+  const b = join(root, 'b');
+  await Promise.all([mkdir(a), mkdir(b)]);
+  const filename = process.platform === 'win32' ? `${command}.exe` : command;
+  const writeExecutable = async (directory: string) => {
+    const path = join(directory, filename);
+    await writeFile(path, '', { mode: 0o700 });
+    return path;
+  };
+  return { root, a, b, writeExecutable };
+}
+
+test('executable cache re-resolves a deleted first PATH hit without changing PATH', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const previousPath = process.env.PATH;
+  const fixture = await createPathCacheFixture('fixture-cache-same-path');
+  t.after(async () => {
+    t.mock.timers.reset();
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    await rm(fixture.root, { recursive: true, force: true });
+  });
+  const command = 'fixture-cache-same-path';
+  const firstFile = await fixture.writeExecutable(fixture.a);
+  const secondFile = await fixture.writeExecutable(fixture.b);
+  process.env.PATH = [fixture.a, fixture.b].join(delimiter);
+  const first = await verifyPlanExecutable({ source: 'path', command });
+  assert.equal(first?.declared.path, await realpath(firstFile));
+  await rm(firstFile);
+  const second = await verifyPlanExecutable({ source: 'path', command });
+  assert.equal(second?.declared.path, await realpath(secondFile));
+});
+
+test('executable cache invalidates verified hits when PATH changes and the old file remains', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const previousPath = process.env.PATH;
+  const fixture = await createPathCacheFixture('fixture-cache-path-change');
+  t.after(async () => {
+    t.mock.timers.reset();
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    await rm(fixture.root, { recursive: true, force: true });
+  });
+  const command = 'fixture-cache-path-change';
+  const firstFile = await fixture.writeExecutable(fixture.a);
+  const secondFile = await fixture.writeExecutable(fixture.b);
+  process.env.PATH = fixture.a;
+  const first = await verifyPlanExecutable({ source: 'path', command });
+  assert.equal(first?.declared.path, await realpath(firstFile));
+  process.env.PATH = fixture.b;
+  const second = await verifyPlanExecutable({ source: 'path', command });
+  assert.equal(second?.declared.path, await realpath(secondFile));
+});
+
+test('executable cache re-resolves a miss after PATH changes to a providing directory', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const previousPath = process.env.PATH;
+  const fixture = await createPathCacheFixture('fixture-cache-miss');
+  t.after(async () => {
+    t.mock.timers.reset();
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    await rm(fixture.root, { recursive: true, force: true });
+  });
+  const command = 'fixture-cache-miss';
+  const present = await fixture.writeExecutable(fixture.b);
+  process.env.PATH = fixture.a;
+  assert.equal(await verifyPlanExecutable({ source: 'path', command }), undefined);
+  process.env.PATH = fixture.b;
+  const recovered = await verifyPlanExecutable({ source: 'path', command });
+  assert.equal(recovered?.declared.path, await realpath(present));
+});

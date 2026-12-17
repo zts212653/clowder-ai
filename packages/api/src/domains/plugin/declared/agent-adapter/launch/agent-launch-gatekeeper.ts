@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -347,7 +348,11 @@ export function readAgentHostScript(id: string, path: string) {
   return readAgentAssetPaths([{ id, path }], dirname(secretRuntimeScript(path)));
 }
 
-type ResolvedPlanCandidate = { at: number; value: string | null };
+function pathSearchEnvironment() {
+  return process.env.PATH ?? process.env.Path ?? (process.platform === 'win32' ? '' : '/usr/bin:/bin');
+}
+
+type ResolvedPlanCandidate = { at: number; value: string | null; searchPath: string };
 const RESOLVED_PLAN_CANDIDATE_TTL_MS = 2_000;
 const resolvedPlanCandidates = new Map<string, ResolvedPlanCandidate>();
 
@@ -367,14 +372,36 @@ export function verifiedLaunchArguments({
 }
 
 const VERIFIED_EXECUTABLE_TTL_MS = 2_000;
-const verifiedExecutables = new Map<string, { at: number; value: PlanExecutableVerification | undefined }>();
+const verifiedExecutables = new Map<
+  string,
+  { at: number; value: PlanExecutableVerification | undefined; searchPath: string }
+>();
+
+async function isResolvablePathCandidate(candidate: string) {
+  try {
+    if (!(await stat(candidate)).isFile()) return false;
+    await access(candidate, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function resolvePlanCandidate(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
   const cacheKey = JSON.stringify([selection, packageRoot]);
+  const searchPath = pathSearchEnvironment();
   const cached = resolvedPlanCandidates.get(cacheKey);
-  if (cached && Date.now() - cached.at < RESOLVED_PLAN_CANDIDATE_TTL_MS) return cached.value ?? undefined;
+  if (cached && cached.searchPath === searchPath && Date.now() - cached.at < RESOLVED_PLAN_CANDIDATE_TTL_MS) {
+    if (cached.value === null) return undefined;
+    if (
+      selection.source !== 'path' ||
+      ((await isResolvablePathCandidate(cached.value)) && pathSearchEnvironment() === searchPath)
+    )
+      return cached.value;
+  }
+  const resolvedSearchPath = pathSearchEnvironment();
   const value = await resolvePlanExecutable(selection, packageRoot);
-  resolvedPlanCandidates.set(cacheKey, { at: Date.now(), value: value ?? null });
+  resolvedPlanCandidates.set(cacheKey, { at: Date.now(), value: value ?? null, searchPath: resolvedSearchPath });
   return value;
 }
 
@@ -413,14 +440,15 @@ export async function verifyPlanExecutable(
   // just-verified identity is reused briefly. A cache hit still re-stats every admitted path so
   // the caller's fingerprint sees a replacement instead of a stale stamp.
   const cacheKey = JSON.stringify([selection, packageRoot, selectedPath, purpose]);
+  const searchPath = pathSearchEnvironment();
   const cached = verifiedExecutables.get(cacheKey);
-  if (cached && Date.now() - cached.at < VERIFIED_EXECUTABLE_TTL_MS) {
+  if (cached && cached.searchPath === searchPath && Date.now() - cached.at < VERIFIED_EXECUTABLE_TTL_MS) {
     const refreshed = await refreshVerifiedExecutable(cached.value);
-    if (refreshed !== undefined) return refreshed;
+    if (refreshed !== undefined && pathSearchEnvironment() === searchPath) return refreshed;
     verifiedExecutables.delete(cacheKey);
   }
   const value = await verifyPlanExecutableUncached(selection, packageRoot, selectedPath, purpose);
-  verifiedExecutables.set(cacheKey, { at: Date.now(), value });
+  if (pathSearchEnvironment() === searchPath) verifiedExecutables.set(cacheKey, { at: Date.now(), value, searchPath });
   return value;
 }
 
