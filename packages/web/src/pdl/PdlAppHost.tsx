@@ -690,6 +690,28 @@ function ChatBinding({
     },
     [writeInput],
   );
+  const pendingThreadInsert = useRef<{ threadId: string; text: string; dedupe?: string } | null>(null);
+  const focusComposerEnd = useCallback(() => {
+    if (typeof requestAnimationFrame !== 'function') return;
+    requestAnimationFrame(() => {
+      const el = document.getElementById('chat-input') as HTMLTextAreaElement | null;
+      if (!el || el.disabled || el.readOnly) return;
+      el.focus();
+      const end = el.value.length;
+      if (typeof el.setSelectionRange === 'function') el.setSelectionRange(end, end);
+    });
+  }, []);
+  const applyComposerInsert = useCallback(
+    (text: string, dedupe?: string) => {
+      if (!text) return;
+      setInput((currentText) => {
+        if (dedupe && currentText.includes(dedupe)) return currentText;
+        return currentText + (currentText && !/[\s\n]$/.test(currentText) ? ' ' : '') + text;
+      });
+      focusComposerEnd();
+    },
+    [setInput, focusComposerEnd],
+  );
   const [conversation, setConversation] = useState({ threadId, session });
   if (conversation.threadId !== threadId || conversation.session !== session) {
     const text = drafting ? getThreadDraft(threadId) : '';
@@ -714,6 +736,12 @@ function ChatBinding({
     });
   }
   // Picked images stay with their conversation for this session (the five most recent).
+  useEffect(() => {
+    const pending = pendingThreadInsert.current;
+    if (!pending || pending.threadId !== threadId) return;
+    pendingThreadInsert.current = null;
+    applyComposerInsert(pending.text, pending.dedupe);
+  }, [threadId, applyComposerInsert]);
   useLayoutEffect(() => {
     if (apiSessionIdentity.getSnapshot() !== session) return;
     if (images.length) {
@@ -1621,12 +1649,23 @@ function ChatBinding({
         writeInput(args.v);
         return;
       }
-      case 'thread':
+      case 'thread': {
         ui.current.target = '';
         ui.current.reply = null;
         ui.current.pop = null;
+        const insertText = typeof args.insert === 'string' ? args.insert : '';
+        const dedupeToken = typeof args.dedupe === 'string' && args.dedupe ? args.dedupe : undefined;
+        if (insertText) {
+          if (args.id === threadId) {
+            pendingThreadInsert.current = null;
+            applyComposerInsert(insertText, dedupeToken);
+          } else {
+            pendingThreadInsert.current = { threadId: args.id, text: insertText, dedupe: dedupeToken };
+          }
+        }
         pushThreadRouteWithHistory(args.id, window);
         return;
+      }
       case 'send': {
         if (!session.ownerUserId || apiSessionIdentity.getSnapshot() !== session) return false;
         const input = ui.current.draft!['chat-input'];

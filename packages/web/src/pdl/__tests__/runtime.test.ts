@@ -13320,3 +13320,30 @@ it('renders member dropdown picker for dialog fields with members and submits se
     dom.window.close();
   }
 });
+
+it('deduplicates repeated insert actions when dedupe token is already present and forwards insert payload on thread action', async () => {
+  const { dom, w, action, errors } = await boot();
+  try {
+    const input = w.document.getElementById('chat-input') as HTMLTextAreaElement | null;
+    expect(input).not.toBeNull();
+    w.eval(`A.insert({ into: 'chat-input', text: 'Existing draft' });`);
+    w.eval(`A.insert({ into: 'chat-input', text: '[Demo](#plans/plan_1) ', dedupe: '#plans/plan_1' });`);
+    w.eval(`A.insert({ into: 'chat-input', text: '[Demo](#plans/plan_1) ', dedupe: '#plans/plan_1' });`);
+    expect(input?.value).toBe('Existing draft [Demo](#plans/plan_1) ');
+    await w.eval(`A.thread({ id: 'thr_target', insert: '[Demo](#plans/plan_1) ', dedupe: '#plans/plan_1' })`);
+    await w.__settled();
+    expect(action).toHaveBeenCalledWith(
+      'thread',
+      {
+        id: 'thr_target',
+        insert: '[Demo](#plans/plan_1) ',
+        dedupe: '#plans/plan_1',
+      },
+      undefined,
+    );
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
