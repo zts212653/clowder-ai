@@ -58,6 +58,10 @@ function bindAppearance() {
     }
     render(true);
   }
+  // A member (or another tab) changed the theme documents: take them over without reloading the page.
+  api.on('cat-cafe:console-theme-changed', function () {
+    void pdlThemesRefresh();
+  });
   api.on('sources:needed', function (diff) {
     if (diff.added.indexOf('chatBackgrounds') >= 0) settleHold(readLegacy());
   });

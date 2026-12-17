@@ -68,6 +68,7 @@ vi.mock('@/utils/api-client', () => ({
 type EngineData = Window['clowderChat'];
 type FixtureApi = {
   themeReadScope?: Parameters<EngineData['start']>[0]['themeReadScope'];
+  themeBaseline?: (baseline: Record<string, unknown>) => Promise<unknown>;
   readDefaultTheme?: () => Promise<unknown>;
   get: (path: string, params?: Record<string, string>) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
@@ -6096,6 +6097,157 @@ describe('unmodified runtime and project chat bindings', () => {
         homeTr: 58,
       });
       expect(action).not.toHaveBeenCalledWith('appearanceSave', expect.anything());
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('takes over theme documents a member changed without reloading the page', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      expect(w.eval("pdlSlotOf('settings')")).toBe('rail.bottom');
+      w.eval('window.__samePage = true');
+      stored = w.eval(`(function () {
+        const top = pdlClone(PDL_BASE.slots['rail.top']), bottom = pdlClone(PDL_BASE.slots['rail.bottom']);
+        const at = bottom.kids.findIndex(function (k) { return k.id === 'settings'; });
+        top.kids.push(bottom.kids.splice(at, 1)[0]);
+        return { active: 'c1', customs: [{ id: 'c1', name: 'Member edit', skin: 'default', palette: 'cream', from: 'sys:1',
+          full: { slots: { 'rail.top': top, 'rail.bottom': bottom } },
+          base: { v: PDL_BASE_VERSION, slots: { 'rail.top': pdlClone(PDL_BASE.slots['rail.top']), 'rail.bottom': pdlClone(PDL_BASE.slots['rail.bottom']) }, views: {} } }] };
+      })()`);
+      w.clowderChat.emit('cat-cafe:console-theme-changed', { active: 'c1' });
+      await w.__settled();
+      expect(w.eval('pdlThemes().active')).toBe('c1');
+      expect(w.eval("pdlSlotOf('settings')")).toBe('rail.top');
+      expect(w.eval('window.__samePage')).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps the newest theme document when refreshes and local saves overlap', async () => {
+    const reads: Array<(themes: unknown) => void> = [];
+    let live = false;
+    const writes: unknown[] = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      const post = fixture.post;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!live) return Promise.resolve({ themes: { active: 'sys:1', customs: [] } });
+        return new Promise((resolve) => reads.push((themes) => resolve({ themes })));
+      };
+      fixture.post = (path, params, body) => {
+        if (path === '/api/config/console-themes') writes.push((body as { themes: unknown }).themes);
+        return post(path, params, body);
+      };
+    });
+    try {
+      live = true;
+      const named = (name: string) => ({
+        active: 'sys:1',
+        customs: [{ id: 'c1', name, skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }],
+      });
+      const first = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      const second = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      reads[1](named('newer'));
+      reads[0](named('older'));
+      expect(await second).toBe(true);
+      expect(await first).toBe(false);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('newer');
+      // A local save made while a read is in flight wins over that read.
+      const third = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      w.eval("(function () { const t = pdlThemes(); t.customs[0].name = 'local'; pdlThemesSave(t); })()");
+      reads[2](named('stale'));
+      await w.__settled();
+      reads[3](writes[writes.length - 1]);
+      await third;
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('local');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('does not fall back to an older write when a save is queued while a refresh waits', async () => {
+    const reads: Array<(themes: unknown) => void> = [];
+    const posts: Array<{ themes: unknown; done: () => void }> = [];
+    let live = false;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      const post = fixture.post;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!live) return Promise.resolve({ themes: { active: 'sys:1', customs: [] } });
+        return new Promise((resolve) => reads.push((themes) => resolve({ themes })));
+      };
+      fixture.post = (path, params, body) => {
+        if (path !== '/api/config/console-themes' || !live) return post(path, params, body);
+        return new Promise((resolve) =>
+          posts.push({ themes: (body as { themes: unknown }).themes, done: () => resolve(undefined) }),
+        );
+      };
+    });
+    try {
+      live = true;
+      const save = (name: string) =>
+        w.eval(
+          `(function () { const t = pdlThemes(); t.customs = [{ id: 'c1', name: '${name}', skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }]; pdlThemesSave(t); })()`,
+        );
+      // POST A in flight -> refresh starts (waits for A) -> save B queues behind A.
+      save('A');
+      await w.__settled();
+      expect(posts).toHaveLength(1);
+      const refresh = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      save('B');
+      await w.__settled();
+      expect(posts).toHaveLength(1);
+      // A completes: the refresh must not read now (the host still holds A while B is in flight).
+      posts[0].done();
+      await w.__settled();
+      expect(posts).toHaveLength(2);
+      expect(reads).toHaveLength(0);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('B');
+      // B completes: only then is the host read again, and the page keeps B.
+      posts[1].done();
+      await w.__settled();
+      expect(reads).toHaveLength(1);
+      reads[0](posts[1].themes);
+      expect(await refresh).toBe(false);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('B');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('publishes the structure it renders once, for member theme edits', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = async (baseline) => {
+        sent.push(baseline);
+      };
+    });
+    try {
+      await new Promise((r) => w.setTimeout(r, 0));
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      const b = sent[0];
+      expect(b.v).toBe(4);
+      expect(b.pack).toBe('default');
+      expect(Object.keys(b.slots as object)).toContain('rail.top');
+      expect(JSON.stringify(b.slots)).not.toContain('"t:');
+      expect((b.readOnly as Array<{ id: string }>).map((t) => t.id)).toContain('sys:1');
+      w.eval('pdlBaselinePublish()');
+      await w.__settled();
+      expect(sent).toHaveLength(1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();

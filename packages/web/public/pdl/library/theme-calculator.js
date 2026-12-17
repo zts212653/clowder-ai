@@ -169,9 +169,9 @@ function calcOpenTargets(t, label) {
 }
 function calcSlotBoxes(t, label) {
   const boxes = [];
-  pdlTreeWalk(t, function (n) {
-    const slot = (n.slots || []).find(function (s) { const def = pdlSlotDef(s); return def && !def.scope; });
-    if (slot) boxes.push({ key: n.key, slot: slot, label: label(n) });
+  pdlTreeWalk(t, function (n) {   /* 每个放入口的插槽一项（行内插槽、品牌位不算）；容器有几个插槽时带上插槽名 */
+    const slots = (n.slots || []).filter(function (s) { const def = pdlSlotDef(s); return def && !def.scope && def.accepts !== 'brand'; });
+    slots.forEach(function (slot) { boxes.push({ key: n.key, slot: slot, label: slots.length > 1 ? label(n) + ' · ' + (pdlText(pdlSlotDef(slot).label) || slot) : label(n) }); });
   });
   return boxes;
 }

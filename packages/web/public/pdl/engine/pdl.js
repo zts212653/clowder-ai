@@ -750,6 +750,7 @@ function pdlDropWhy(id, from, to) {
   if (DRAG.head) return to === from ? '' : 'pdlDoc.settingsFixed';
   if (!pdlMoveOk(id, to)) return 'pdlDoc.stayInContainer';   /* 声明了移动范围（move）的只能在范围里 */
   if (((pdlEntry(id) || pdlNode(id) || {}).scope === 'row') !== (((pdlSlotDef(to) || {}).scope) === 'row')) return 'pdlDoc.stayInContainer';   /* 行里的操作（要行的数据）只进行的容器 */
+  if (PDL_SLOTS[to] && PDL_SLOTS[to].accepts === 'brand' && from !== to) return 'pdlDoc.stayInContainer';   /* 品牌位只放它自己的标志 */
   if (PDL_SLOTS[to] && PDL_SLOTS[to].accepts === 'page') { const o = pdlOpenOf(id); if (!o || !(o.page || o.node)) return 'pdlDoc.stayInContainer'; }   /* 只收页面的插槽（标签式容器的工具插槽）：只有打开页面 / 视图的入口放得进去 */
   return '';
 }

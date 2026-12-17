@@ -194,6 +194,7 @@ import {
 import { CallbackAuthSystemMessageNotifier } from './callback-auth-system-message.js';
 import { recordCallbackAuthFailure } from './callback-auth-telemetry.js';
 import { registerCallbackBootcampRoutes } from './callback-bootcamp-routes.js';
+import { registerCallbackConsoleThemeRoutes } from './callback-console-theme-routes.js';
 import { type NamedCatContentHolder, registerCallbackContentEditorRoutes } from './callback-content-editor-routes.js';
 import { registerCallbackContinueApprovedTaskRoutes } from './callback-continue-approved-task-routes.js';
 import {
@@ -822,6 +823,8 @@ async function ensureDuplicateCallbackWake(input: {
 
 export interface CallbackRoutesOptions {
   proposalProjectRoot?: string;
+  /** Where the owner's console theme documents live (member theme edits). */
+  consoleThemes?: { projectRoot: string };
   resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
   liveTaskAuthority?: import('./live-task-authority.js').LiveTaskAuthority;
   /** F293: applied scarcity policy; defaults to the active project dossier. */
@@ -6202,6 +6205,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     ...(invocationTracker ? { invocationTracker } : {}),
   });
   registerCallbackImageRoutes(app, { registry, socketManager, threadStore, messageStore });
+  if (opts.consoleThemes) registerCallbackConsoleThemeRoutes(app, { registry, socketManager, ...opts.consoleThemes });
 
   // F155: Guide engine — state-validated routes with ThreadStore authority
   if (opts.threadStore) {

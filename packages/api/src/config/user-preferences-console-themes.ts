@@ -12,3 +12,31 @@ export function saveConsoleThemes(projectRoot: string, ownerUserId: string, them
     { strictRead: true },
   );
 }
+
+/** The structure baseline the owner's console published for one theme package, or null. */
+export function readConsoleThemeBaseline(projectRoot: string, ownerUserId: string, pack: string): unknown {
+  return readUserPreferencesStrict(projectRoot).consoleThemeBaselines?.[ownerUserId]?.[pack] ?? null;
+}
+
+/** Returns false when the stored baseline is already the same (nothing written). */
+export function saveConsoleThemeBaseline(
+  projectRoot: string,
+  ownerUserId: string,
+  pack: string,
+  baseline: Record<string, unknown>,
+): boolean {
+  if (JSON.stringify(readConsoleThemeBaseline(projectRoot, ownerUserId, pack)) === JSON.stringify(baseline))
+    return false;
+  updateUserPreferences(
+    projectRoot,
+    (current) => ({
+      ...current,
+      consoleThemeBaselines: {
+        ...current.consoleThemeBaselines,
+        [ownerUserId]: { ...current.consoleThemeBaselines?.[ownerUserId], [pack]: baseline },
+      },
+    }),
+    { strictRead: true },
+  );
+  return true;
+}

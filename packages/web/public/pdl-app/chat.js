@@ -744,6 +744,8 @@ window.clowderChat = {
     chatPort = port;
     THEME_PACKS.readDefault = readDefaultTheme;
     THEME_PACKS.readScope = port.themeReadScope;
+    // The structure this console renders (see pdlBaselinePublish); members' theme edits are checked against it. Optional host port.
+    if (THEME_DOCS) THEME_DOCS.baseline = port.themeBaseline;
     CS = pdlTrack(port.state, 'CS');
     if (!CS.draft) CS.draft = { 'chat-input': '' };
     receiveSidebar(port.sidebarData);

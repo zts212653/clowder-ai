@@ -148,6 +148,8 @@ interface ConfigRoutesOptions {
   projectRoot?: string;
   /** Built-in console theme packages (shipped with the web console). */
   builtinThemesRoot?: string;
+  /** Tell the owner's other open consoles that the theme documents changed. */
+  onConsoleThemesSaved?: (userId: string, active: string) => void;
   threadStore?: Pick<IThreadStore, 'get' | 'list' | 'getThreadMetadata' | 'atomicMergeThreadMetadata'>;
 }
 
@@ -223,7 +225,7 @@ export async function configRoutes(app: FastifyInstance, opts: ConfigRoutesOptio
   await app.register(configConversationViewRoutes, { projectRoot, threadStore: opts.threadStore });
   await app.register(configChatBackgroundRoutes, { projectRoot, threadStore: opts.threadStore });
   await app.register(configIgnoredItemRoutes, { projectRoot });
-  await app.register(configConsoleThemeRoutes, { projectRoot });
+  await app.register(configConsoleThemeRoutes, { projectRoot, onSaved: opts.onConsoleThemesSaved });
   await app.register(consoleThemePackageRoutes, {
     projectRoot,
     builtinRoot: opts.builtinThemesRoot ?? resolve(findMonorepoRoot(process.cwd()), 'packages/web/public/pdl/themes'),

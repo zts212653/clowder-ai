@@ -104,6 +104,8 @@ export interface ChatPort {
     snapshot: () => import('@/utils/api-session-identity').ApiSessionIdentity;
     subscribe: (listener: () => void) => () => void;
   };
+  /** Publishes the rendered theme structure so member theme edits are validated against it. */
+  themeBaseline?: (baseline: Record<string, unknown>) => Promise<unknown>;
   exportMids?: readonly string[] | null;
   exportReady: Promise<void>;
   state: ChatUiState;

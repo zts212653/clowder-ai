@@ -2525,6 +2525,7 @@ function ChatBinding({
         snapshot: apiSessionIdentity.getSnapshot,
         subscribe: apiSessionIdentity.subscribe,
       },
+      themeBaseline: (baseline) => port.current.post('/api/config/console-themes/baseline', {}, { baseline }),
       exportMids,
       exportReady: exportMids === undefined ? Promise.resolve() : exportReady.current.promise,
       state: ui.current,
@@ -2633,6 +2634,7 @@ function ChatBinding({
       'cat-cafe:custody-offer-updated',
       'cat-cafe:user-mention-updated',
       'cat-cafe:plugin-operation-changed',
+      'cat-cafe:console-theme-changed',
     ];
     const forward = (event: Event) => {
       if (event.type === 'cat-cafe:socket-reconnected') {

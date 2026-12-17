@@ -111,7 +111,29 @@ let THEME_DOCS = null, THEMES_HELD = null, THEMES_WRITE = Promise.resolve();
 function pdlThemes() { return (THEME_DOCS ? THEMES_HELD && pdlClone(THEMES_HELD) : store.get('pdl-themes-v1', null)) || { active: PDL_SYS_THEMES[0]?.id ?? null, customs: [] }; }   /* 每次给一份副本（和读存储一样）：改了要 pdlThemesSave 才算数 */
 function pdlThemesSave(t) {
   if (THEME_DEGRADED) { pdlThemeFallback(); return false; }
-  if (THEME_DOCS) { const j = JSON.stringify(t); if (j === JSON.stringify(pdlThemes())) return; THEMES_HELD = JSON.parse(j); THEMES_WRITE = Promise.resolve(THEME_DOCS.write(t)); }   /* 没变就不写宿主（启动时的整理多半什么都没改） */ else store.set('pdl-themes-v1', t);
+  if (THEME_DOCS) { const j = JSON.stringify(t); if (j === JSON.stringify(pdlThemes())) return; THEMES_HELD = JSON.parse(j); THEMES_GEN++; pdlThemesPut(t, j); }   /* 没变就不写宿主（启动时的整理多半什么都没改） */ else store.set('pdl-themes-v1', t);
+}
+/* 写宿主一次一个：前一份还没写完就排在它后面（后发的不会被先发的盖掉）；没有在写的就当场发出 */
+let THEMES_GEN = 0, THEMES_BUSY = 0, THEMES_SEQ = 0;
+function pdlThemesPut(t, j) {
+  const send = function (doc) { return Promise.resolve(THEME_DOCS.write(doc)).finally(function () { THEMES_BUSY--; }); };
+  THEMES_WRITE = THEMES_BUSY++ ? THEMES_WRITE.catch(function () {}).then(function () { return send(JSON.parse(j)); }) : send(t);
+}
+/* 宿主上的主题文档变了（别的页面、成员在对话里改的）：等自己没写完的先写完，再读回来换上，不刷新页面；换了主题包才整页载入（pdlThemeSync） */
+function pdlThemesRefresh() {
+  if (!THEME_DOCS || THEME_DEGRADED) return Promise.resolve(false);
+  const seq = ++THEMES_SEQ, gen = THEMES_GEN;   /* 发起时就记下本页的写入代数：等旧写入期间又排了新写入，读回来的只会是旧的 */
+  return THEMES_WRITE.catch(function () {}).then(function () {
+    if (seq !== THEMES_SEQ || gen !== THEMES_GEN) return null;   /* 等的时候有了更新的刷新或本页又存了：不读，交给下面丢弃或重读 */
+    return THEME_DOCS.read({ notifyFailure: false });
+  }).then(function (next) {
+    if (seq !== THEMES_SEQ) return false;   /* 后来又有一次刷新：以它为准，这份可能是旧的 */
+    if (gen !== THEMES_GEN) return pdlThemesRefresh();   /* 读的时候本页又改了：等本页写完再读一次，免得旧文档盖掉刚改的 */
+    if (THEME_DEGRADED || !next || JSON.stringify(next) === JSON.stringify(THEMES_HELD)) return false;
+    THEMES_HELD = pdlClone(next);
+    pdlThemeSync(); render(true);
+    return true;
+  }, function () { return false; });
 }
 /* 主题包（spec 主题包）：所有主题都是主题包，一套加载规则。包在两处：内置的随代码发布（只读），导入的由后端解开、按主题 id 存成目录；后端两处一起列出（builtin 标出内置）。
    应用登记 THEME_PACKS = { list() → Promise<[{ id, name, version, contractVersion, builtin }]>,
@@ -274,7 +296,7 @@ const pdlPackBoot = async function (appendScript) {
           const added = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.slice(phases[phase])]));
           added.doc.unshift(function () { if (current(read)) pdlDocBoot(); });
           await pdlStart(added);
-          if (current(read)) render(true);
+          if (current(read)) { render(true); pdlBaselinePublish(); }
         }).catch(console.error);
       }
       recover(reading);
@@ -463,3 +485,23 @@ onStart('boot', function () {
   else if (S.pdlUpgradeFailed) toast(tc('pdlDoc.upgradeFailed'), { label: tc('pdlDoc.upgradeFailedGo'), act: 'open', data: argAttrs({ page: 'appearance' }) });
   else if (S.pdlUpgrade && S.pdlUpgrade.dropped) toast(tc('pdlDoc.upgraded', S.pdlUpgrade.dropped));
 });
+/* 发布这页正在用的结构（主题包的原件：已本地化、片段已展开、含内置插入、不含插件插入的节点）：成员在对话里改主题时，宿主照它算布局、校验能不能放，
+   和这里编辑主题时 pdlBaseFill / pdlDropWhy 看到的一样。没登记 baseline 的宿主不发；同一份只发一次 */
+function pdlBaselineSnapshot() {
+  const slots = {};
+  Object.keys(PDL_BASE.slots || {}).forEach(function (rid) { slots[rid] = pdlRootNow('slots', rid); });
+  return {
+    v: PDL_BASE_VERSION, pack: PACK_LOADED || PACK_BASE, tree: pdlClone(PDL_LAYOUT.tree), slots: slots,
+    tabs: Object.keys(REGION_TABS), popups: Object.keys(PDL_VIEWS).filter(function (id) { return !!PDL_VIEWS[id].popup; }),
+    readOnly: PDL_SYS_THEMES.concat(pdlPackThemes(), pdlThemePacks()).map(function (t) { return { id: t.id, name: pdlRoName(t), skin: t.skin, palette: t.palette, theme: t.theme }; }),
+  };
+}
+let BASELINE_SENT = null;
+function pdlBaselinePublish() {
+  if (!THEME_DOCS || !THEME_DOCS.baseline || THEME_DEGRADED || !PDL_LAYOUT.tree) return;
+  const b = pdlBaselineSnapshot(), j = JSON.stringify(b);
+  if (j === BASELINE_SENT) return;
+  BASELINE_SENT = j;
+  Promise.resolve(THEME_DOCS.baseline(b)).catch(function () { BASELINE_SENT = null; });
+}
+onStart('boot', function () { setTimeout(pdlBaselinePublish, 0); });
