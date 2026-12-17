@@ -32,6 +32,7 @@ export const scriptSources = [
   '/pdl-app/matters.js',
   '/pdl-app/home.js',
   '/pdl-app/sidebar.js',
+  '/pdl-app/inbox-bulk.js',
   '/pdl-app/inbox.js',
   '/pdl-app/accounts.js',
   '/pdl-app/profiles.js',

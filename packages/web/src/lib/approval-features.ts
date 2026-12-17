@@ -24,9 +24,39 @@ export function approvalFeatureMeta(featureId: ApprovalProducerId): ApprovalFeat
 
 export function isApprovalItemBatchDecidable(item: ApprovalHubItem): boolean {
   const hasEntityConflict = item.sourceFeatureId === 'F260' && Boolean(item.detail.conflict);
+  const digest = item.detail?.decisionDigest;
   return (
-    item.resolution === 'open' && item.inlineApprovable && item.decisionMode !== 'claim-select' && !hasEntityConflict
+    isApprovalItemBatchRejectable(item) &&
+    item.sourceFeatureId !== 'F231' &&
+    (item.sourceFeatureId !== 'F221' || (typeof digest === 'string' && digest.trim().length > 0)) &&
+    item.inlineApprovable &&
+    item.decisionMode !== 'claim-select' &&
+    !hasEntityConflict
   );
+}
+
+/** Compare the JSON-visible frozen card with a fresh Hub read, independent of object key order. */
+export function matchesApprovalSnapshot(item: ApprovalHubItem, serialized: string): boolean {
+  const visible: Partial<ApprovalHubItem> = { ...item };
+  delete visible.ownerUserId;
+  function same(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b))
+      return false;
+    const left = a as Record<string, unknown>,
+      right = b as Record<string, unknown>;
+    const keys = Object.keys(left);
+    return (
+      keys.length === Object.keys(right).length &&
+      keys.every((key) => Object.hasOwn(right, key) && same(left[key], right[key]))
+    );
+  }
+  return same(JSON.parse(serialized), JSON.parse(JSON.stringify(visible)));
+}
+
+/** Rejecting a whole pending proposal does not approve its unread diff or selected claims. */
+export function isApprovalItemBatchRejectable(item: ApprovalHubItem): boolean {
+  return item.resolution === 'open' && approvalFeatureMeta(item.sourceFeatureId).decisionSurface === 'approval_hub';
 }
 
 export function countApprovalFeatures(
