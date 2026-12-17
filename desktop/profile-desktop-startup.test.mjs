@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,7 +40,9 @@ test(
       server.listen(Number(process.env.API_SERVER_PORT),'127.0.0.1',()=>globalThis.__clowderStartupMilestone('http-listening'));
     `,
       );
-      const receipt = await profileDesktopStartup(await createProfileSource(root), frozen);
+      // The default profile root is disposable; this test inspects the installed
+      // project layout afterwards, so it opts into retention explicitly.
+      const receipt = await profileDesktopStartup(await createProfileSource(root), frozen, { retainProfileRoot: true });
       trace = receipt.profileRoot;
       assert.ok((await fs.stat(receipt.manifest)).size > 0);
       const project = path.join(trace, 'instance/project');
@@ -201,6 +204,171 @@ test('a listening API without a completion milestone still times out and exits',
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     await assert.rejects(fs.stat(path.join(frozen, 'api/dist/.startup-read-ahead.json')), { code: 'ENOENT' });
   } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+/** Scratch profiles this process left behind, so a leak is attributed to this test. */
+async function createdProfileRoots(before) {
+  const entries = await fs.readdir(os.tmpdir());
+  return entries.filter((name) => !before.has(name) && name.startsWith('clowder-startup-profile-'));
+}
+
+async function writeProfilingFixture(root, frozen, entryCode) {
+  const entry = path.join(frozen, 'api/dist/index.desktop.js');
+  await fs.mkdir(path.dirname(entry), { recursive: true });
+  await fs.mkdir(path.join(frozen, 'dependencies'));
+  await fs.writeFile(path.join(frozen, 'api/package.json'), '{"type":"module"}');
+  await fs.writeFile(entry, entryCode);
+  return createProfileSource(root);
+}
+
+test('a managed startup profile cannot outlive a successful build', { timeout: 30000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-profile-managed-'));
+  const frozen = path.join(root, 'frozen');
+  const before = new Set(await fs.readdir(os.tmpdir()));
+  try {
+    const sourceRoot = await writeProfilingFixture(
+      root,
+      frozen,
+      `${fixtureHttpServer} server.listen(Number(process.env.API_SERVER_PORT),"127.0.0.1",()=>globalThis.__clowderStartupMilestone("http-listening"));`,
+    );
+    const receipt = await profileDesktopStartup(sourceRoot, frozen);
+    assert.ok((await fs.stat(receipt.manifest)).size > 0);
+    assert.equal(receipt.profileRoot, null, 'a managed profile must not be reported after cleanup');
+    assert.deepEqual(
+      await createdProfileRoots(before),
+      [],
+      'a successful build must not leave a clowder-startup-profile-* behind',
+    );
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed managed startup profile keeps its evidence for inspection', { timeout: 15000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-profile-managed-fault-'));
+  const frozen = path.join(root, 'frozen');
+  const before = new Set(await fs.readdir(os.tmpdir()));
+  let retained = [];
+  try {
+    const sourceRoot = await writeProfilingFixture(
+      root,
+      frozen,
+      'console.error("PR1519_PROFILE_ROOT_CAUSE"); process.exit(42);',
+    );
+    await assert.rejects(profileDesktopStartup(sourceRoot, frozen), /build\.log/);
+    retained = await createdProfileRoots(before);
+    assert.equal(retained.length, 1, 'a failed build must keep exactly one inspectable profile tree');
+    assert.ok((await fs.stat(path.join(os.tmpdir(), retained[0], 'build.log'))).size > 0);
+  } finally {
+    for (const name of retained) await fs.rm(path.join(os.tmpdir(), name), { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a caller-supplied startup profile survives a successful build', { timeout: 30000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-profile-retained-'));
+  const frozen = path.join(root, 'frozen');
+  const trace = path.join(root, 'trace');
+  try {
+    const sourceRoot = await writeProfilingFixture(
+      root,
+      frozen,
+      `${fixtureHttpServer} server.listen(Number(process.env.API_SERVER_PORT),"127.0.0.1",()=>globalThis.__clowderStartupMilestone("http-listening"));`,
+    );
+    const receipt = await profileDesktopStartup(sourceRoot, frozen, { profileRoot: trace });
+    assert.equal(receipt.profileRoot, trace);
+    assert.ok((await fs.stat(path.join(trace, 'build.log'))).isFile());
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('managed startup profile cleanup retries transient locks and succeeds', { timeout: 30000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-profile-cleanup-retry-'));
+  const frozen = path.join(root, 'frozen');
+  const before = new Set(await fs.readdir(os.tmpdir()));
+  let attempts = 0;
+  try {
+    const sourceRoot = await writeProfilingFixture(
+      root,
+      frozen,
+      `${fixtureHttpServer} server.listen(Number(process.env.API_SERVER_PORT),"127.0.0.1",()=>globalThis.__clowderStartupMilestone("http-listening"));`,
+    );
+    const receipt = await profileDesktopStartup(sourceRoot, frozen, {
+      cleanupRetryDelayMs: 0,
+      removeDirectory(directory, options) {
+        attempts += 1;
+        if (attempts < 3) throw Object.assign(new Error('fixture lock'), { code: 'EBUSY' });
+        rmSync(directory, options);
+      },
+    });
+    assert.equal(attempts, 3, 'cleanup must retry before giving up');
+    assert.equal(receipt.profileRoot, null);
+    assert.deepEqual(receipt.profileCleanup, { removed: true, attempts: 3 });
+    assert.deepEqual(await createdProfileRoots(before), []);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a locked managed startup profile keeps the path and still reports success', { timeout: 30000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-profile-cleanup-locked-'));
+  const frozen = path.join(root, 'frozen');
+  const before = new Set(await fs.readdir(os.tmpdir()));
+  let retained = [];
+  try {
+    const sourceRoot = await writeProfilingFixture(
+      root,
+      frozen,
+      `${fixtureHttpServer} server.listen(Number(process.env.API_SERVER_PORT),"127.0.0.1",()=>globalThis.__clowderStartupMilestone("http-listening"));`,
+    );
+    const receipt = await profileDesktopStartup(sourceRoot, frozen, {
+      cleanupRetryDelayMs: 0,
+      removeDirectory() {
+        throw Object.assign(new Error('fixture lock'), { code: 'EBUSY' });
+      },
+    });
+    assert.ok((await fs.stat(receipt.manifest)).size > 0, 'the shipped manifest must stay valid');
+    assert.ok(receipt.profileRoot, 'a failed cleanup must report the retained directory');
+    assert.ok((await fs.stat(path.join(receipt.profileRoot, 'build.log'))).isFile());
+    assert.deepEqual(receipt.profileCleanup, { removed: false, attempts: 3, errorCode: 'EBUSY' });
+    retained = await createdProfileRoots(before);
+    assert.deepEqual(retained, [path.basename(receipt.profileRoot)]);
+  } finally {
+    for (const name of retained) await fs.rm(path.join(os.tmpdir(), name), { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a manifest-stage failure names the retained startup profile', { timeout: 30000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'desktop-profile-manifest-fault-'));
+  const frozen = path.join(root, 'frozen');
+  const before = new Set(await fs.readdir(os.tmpdir()));
+  let retained = [];
+  try {
+    const sourceRoot = await writeProfilingFixture(
+      root,
+      frozen,
+      `import fs from 'node:fs';
+      import path from 'node:path';
+      import { pathToFileURL } from 'node:url';
+      const extra = path.join(process.env.CAT_CAFE_DESKTOP_INSTANCE_ROOT, 'extra');
+      fs.mkdirSync(extra, { recursive: true });
+      fs.writeFileSync(path.join(extra, 'data.json'), '{}');
+      await import(pathToFileURL(path.join(extra, 'data.json')).href, { with: { type: 'json' } });
+      ${fixtureHttpServer} server.listen(Number(process.env.API_SERVER_PORT),"127.0.0.1",()=>globalThis.__clowderStartupMilestone("http-listening"));`,
+    );
+    await assert.rejects(profileDesktopStartup(sourceRoot, frozen), (error) => {
+      assert.match(error.message, /Startup trace escaped the frozen program tree/);
+      assert.match(error.message, /Startup profile retained for inspection: .*clowder-startup-profile-/);
+      return true;
+    });
+    retained = await createdProfileRoots(before);
+    assert.equal(retained.length, 1, 'a manifest failure must keep exactly one inspectable profile tree');
+  } finally {
+    for (const name of retained) await fs.rm(path.join(os.tmpdir(), name), { recursive: true, force: true });
     await fs.rm(root, { recursive: true, force: true });
   }
 });
