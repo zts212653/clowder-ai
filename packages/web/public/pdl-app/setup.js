@@ -55,7 +55,9 @@ function bindSetup() {
         m.sel = null;
         m.verify = null;
         m.sessions = [];
-        await A.cafeImRefresh();
+        const refresh = A.cafeImRefresh();
+        popSnapReset('chat.modal', '#im-tool, #im-cat');
+        await refresh;
       }
     } catch (error) {
       if (CS.modal !== m) return;

@@ -281,12 +281,34 @@ treeMatch('[data-focus]', scrimSync, true);
    - 有草稿的表单（成员、MCP、插件配置）：登记在 DIRTY（core.js，formDraft），草稿 vs 原值；离开时丢掉草稿；
    - 其余弹窗里的表单：打开时记下各字段的值（POP_SNAP），离开时比较；提交（submit）后重新记。搜索框里是查询，不算改动。 */
 const POP_SNAP = {};
-function popVals(host) { return Array.prototype.filter.call(host.querySelectorAll('form input, form textarea, form select'), function (el) { return !el.closest('.search'); }).map(function (el) { return el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value; }).join('\u0001'); }
+const POP_FIELD_SEL = 'form input, form textarea, form select, form .switch, form .lr-head[aria-current="true"]';
+function popEntries(host) {
+  const seen = {};
+  return Array.prototype.filter.call(host.querySelectorAll(POP_FIELD_SEL), function (el) { return !el.closest('.search'); }).map(function (el) {
+    const base = el.id ? '#' + el.id : el.name ? '@' + el.name : el.classList.contains('switch') ? '.switch' : el.classList.contains('lr-head') ? '.lr-head' : el.tagName;
+    const n = seen[base] || 0; seen[base] = n + 1;
+    const val = el.classList.contains('switch') ? el.getAttribute('aria-checked') || 'false' : el.classList.contains('lr-head') ? el.dataset.v || el.textContent || 'true' : el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value;
+    return { key: base + ':' + n, el: el, val: val };
+  });
+}
+function popVals(host) { return popEntries(host).map(function (e) { return e.key + '=' + e.val; }).join('\u0001'); }
 function popSnap() {
   const live = {}; let focused = false;
   document.querySelectorAll(POP_SEL).forEach(function (host) { const k = host.dataset.pop; live[k] = 1; if (!(k in POP_SNAP)) { POP_SNAP[k] = popVals(host); focused = popFocus(host) || focused; } });
   Object.keys(POP_SNAP).forEach(function (k) { if (!live[k]) delete POP_SNAP[k]; });
   return focused;
+}
+function popSnapReset(k, selector) {
+  const host = document.querySelector(POP_SEL + '[data-pop="' + CSS.escape(k) + '"]');
+  if (!host || !(k in POP_SNAP)) return;
+  if (!selector) { POP_SNAP[k] = popVals(host); return; }
+  const prev = {};
+  POP_SNAP[k].split('\u0001').forEach(function (item) { const i = item.indexOf('='); if (i > 0) prev[item.slice(0, i)] = item.slice(i + 1); });
+  POP_SNAP[k] = popEntries(host).reduce(function (acc, e) {
+    if (e.el.matches(selector)) acc.push(e.key + '=' + e.val);
+    else if (e.key in prev) acc.push(e.key + '=' + prev[e.key]);
+    return acc;
+  }, []).join('\u0001');
 }
 /* 刚打开的弹窗的默认焦点：有可输入的字段就落在第一个字段；没有就落在声明的按钮上（默认“取消”，focus: 'confirm' 时是确认），回车就按它 */
 function popFocus(host) {
