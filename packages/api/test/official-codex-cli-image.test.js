@@ -24,6 +24,16 @@ test('official Codex CLI sends an uploaded image as --image and preserves stdin'
   const fixture = join(projectRoot, windows ? 'fixture-codex.js' : 'codex');
   const receipt = join(projectRoot, 'image-launch.json');
   const scratch = await realpath(tmpdir());
+  const imageDirectoryGuard = windows
+    ? [
+        `if (dirname(dirname(dirname(image))) !== ${JSON.stringify(scratch)} ||`,
+        '    !/^cat-cafe-agent-launch-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(basename(dirname(dirname(image)))) ||',
+        "    !/^agent-launch-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(basename(dirname(image)))) throw new Error('unexpected image directory');",
+      ]
+    : [
+        `if (dirname(dirname(image)) !== ${JSON.stringify(scratch)} ||`,
+        "    !basename(dirname(image)).startsWith('agent-launch-')) throw new Error('unexpected image directory');",
+      ];
   if (windows) await writeFile(cli, '@node "%~dp0\\fixture-codex.js" %*\r\n');
   await writeFile(
     fixture,
@@ -36,8 +46,7 @@ test('official Codex CLI sends an uploaded image as --image and preserves stdin'
       "const paths = args.flatMap((value, index) => value === '--image' ? [args[index + 1]] : []);",
       "if (paths.length !== 1) throw new Error('expected one image');",
       'const image = await realpath(paths[0]);',
-      `if (dirname(dirname(image)) !== ${JSON.stringify(scratch)} ||
-          !basename(dirname(image)).startsWith('agent-launch-')) throw new Error('unexpected image directory');`,
+      ...imageDirectoryGuard,
       "const digest = createHash('sha256').update(await readFile(image)).digest('hex');",
       "const stdin = Buffer.concat(await Array.fromAsync(process.stdin)).toString('utf8');",
       `await writeFile(${JSON.stringify(receipt)}, JSON.stringify({ image, digest, stdin, tail: args.slice(-2) }), { mode: 0o600 });`,

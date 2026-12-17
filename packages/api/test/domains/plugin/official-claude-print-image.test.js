@@ -138,8 +138,21 @@ async function createClaudeImageFixture(t, hold = false) {
 }
 
 function imageDirectoryIsTurnOwned(launch, scratch) {
-  assert.equal(dirname(launch.addDir), scratch);
-  assert.ok(basename(launch.addDir).startsWith('agent-launch-'));
+  if (process.platform === 'win32') {
+    const privateParent = dirname(launch.addDir);
+    assert.equal(dirname(privateParent), scratch);
+    assert.match(
+      basename(privateParent),
+      /^cat-cafe-agent-launch-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    assert.match(
+      basename(launch.addDir),
+      /^agent-launch-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+  } else {
+    assert.equal(dirname(launch.addDir), scratch);
+    assert.ok(basename(launch.addDir).startsWith('agent-launch-'));
+  }
   assert.equal(dirname(launch.identity), launch.addDir);
 }
 
