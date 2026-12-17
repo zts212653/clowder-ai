@@ -87,3 +87,100 @@ test('atomic adoption retains the resolved recipient without selecting another f
   assert.deepEqual(queue.list('thread', 'owner')[0]?.targets, ['chosen-cat']);
   assert.equal(routeSelections, 0, 'adoption must retain its already-resolved recipient');
 });
+
+test('internal thread_handle plugin wakes retain strict owner provenance while external connector ingress stays unknown', async () => {
+  const cases: Array<{
+    readonly name: string;
+    readonly stored: Record<string, unknown>;
+    readonly expected: 'strict' | 'unknown';
+  }> = [
+    {
+      name: 'internal Host plugin thread_handle wake',
+      stored: {
+        id: 'msg-internal',
+        threadId: 'thread',
+        userId: 'owner',
+        content: 'start plan',
+        from: { kind: 'plugin', instanceId: 'pi_plans' },
+        extra: {
+          pluginMessage: {
+            instanceId: 'pi_plans',
+            revision: 1,
+            provenance: { origin: { kind: 'plugin', instanceId: 'pi_plans' } },
+            elements: [],
+            appendOps: [],
+          },
+        },
+      },
+      expected: 'strict',
+    },
+    {
+      name: 'external connector_binding ingress',
+      stored: {
+        id: 'msg-external',
+        threadId: 'thread',
+        userId: 'owner',
+        content: 'feishu message',
+        from: { kind: 'plugin', instanceId: 'pi_feishu' },
+        extra: {
+          pluginMessage: {
+            instanceId: 'pi_feishu',
+            revision: 1,
+            provenance: { origin: { kind: 'external', connectorId: 'feishu' } },
+            elements: [],
+            appendOps: [],
+          },
+        },
+      },
+      expected: 'unknown',
+    },
+    {
+      name: 'mismatched provenance instanceId fails closed to unknown',
+      stored: {
+        id: 'msg-mismatch',
+        threadId: 'thread',
+        userId: 'owner',
+        content: 'forged wake',
+        from: { kind: 'plugin', instanceId: 'pi_plans' },
+        extra: {
+          pluginMessage: {
+            instanceId: 'pi_plans',
+            revision: 1,
+            provenance: { origin: { kind: 'plugin', instanceId: 'pi_other' } },
+            elements: [],
+            appendOps: [],
+          },
+        },
+      },
+      expected: 'unknown',
+    },
+  ];
+
+  for (const item of cases) {
+    const enqueued: Array<Record<string, unknown>> = [];
+    const delivery = createPluginConversationDelivery({
+      messageStore: { getById: async () => item.stored } as never,
+      queue: {
+        getDurableEntriesForMessages: async () => new Map(),
+        enqueueExistingMessageDurable: async (...args: unknown[]) => {
+          enqueued.push(args[2] as Record<string, unknown>);
+          return { outcome: 'enqueued' };
+        },
+      } as never,
+      router: {
+        resolveConversationTargetsAtAdmission: async () => ['chosen-cat'],
+        resolveSendTargets: async () => ['chosen-cat'],
+      } as never,
+    });
+    await delivery.trigger(
+      'thread',
+      'chosen-cat' as never,
+      'owner',
+      String(item.stored.content),
+      String(item.stored.id),
+      undefined,
+      { exactTarget: true },
+    );
+    assert.equal(enqueued[0]?.ownerAuthProvenance, item.expected, item.name);
+  }
+});

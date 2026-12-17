@@ -2,8 +2,25 @@ import { isDeepStrictEqual } from 'node:util';
 import type { InvocationQueue } from '../../cats/services/agents/invocation/InvocationQueue.js';
 import { queueOwner } from '../../cats/services/agents/invocation/queue-ledger/QueueLedger.js';
 import type { AgentRouter } from '../../cats/services/agents/routing/AgentRouter.js';
-import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
+import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
 import type { MessagingIngressWakeDeps } from '../../messaging/ingress-wake.js';
+
+/**
+ * Host-stamped `thread_handle` plugin wakes (`provenance.origin.kind === 'plugin'`) are
+ * authored inside the owner's Host rather than external connector ingress, so woken members
+ * retain strict local capability projection (e.g. Host-installed plugin MCPs such as plans).
+ * External connector ingress (`connector_binding` / `origin.kind === 'external'`) and
+ * unverified plugin messages fail closed to `'unknown'`.
+ */
+function isInternalPluginThreadWake(stored: StoredMessage): boolean {
+  if (stored.from?.kind !== 'plugin' || typeof stored.from.instanceId !== 'string' || !stored.from.instanceId) {
+    return false;
+  }
+  const provenance = stored.extra?.pluginMessage?.provenance as
+    | { readonly origin?: { readonly kind?: unknown; readonly instanceId?: unknown } }
+    | undefined;
+  return provenance?.origin?.kind === 'plugin' && provenance.origin.instanceId === stored.from.instanceId;
+}
 
 /** Plugin identity changes the source; ordinary conversation admission owns all routing. */
 export function createPluginConversationDelivery(deps: {
@@ -82,7 +99,7 @@ export function createPluginConversationDelivery(deps: {
         kind: 'conversation_input',
         intent: 'execute',
         targetCats,
-        ownerAuthProvenance: 'unknown',
+        ownerAuthProvenance: isInternalPluginThreadWake(stored) ? 'strict' : 'unknown',
       });
       return admitted.outcome === 'full' ? 'full' : 'enqueued';
     },
