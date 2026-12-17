@@ -13,11 +13,11 @@ import type { AgentSessionProvider } from '../../cats/services/agents/session-co
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import type { VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginRuntimeConfigurationPort } from '../manifest-configuration-projection.js';
+import { readDeclaration } from './agent-adapter/read-agent-provider-declaration.js';
 import { resolveAgentClientLibrary } from './agent-client-library.js';
 import { resolvePackageFile } from './declared-resource-paths.js';
-import { readDeclaration } from './read-agent-provider-declaration.js';
 
-export { readDeclaration } from './read-agent-provider-declaration.js';
+export { readDeclaration } from './agent-adapter/read-agent-provider-declaration.js';
 export interface AgentSessionProviderLifecycle {
   activate(admission: PluginRuntimeAdmission): Promise<(() => Promise<void>) | undefined>;
 }

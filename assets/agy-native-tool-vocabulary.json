@@ -1,5 +1,5 @@
 {
-  "qualifiedVersions": ["1.3.4", "1.3.5", "1.5.2"],
+  "qualifiedVersions": ["1.3.4", "1.3.5", "1.5.2", "1.5.16", "1.5.19"],
   "components": [
     "ask_permission",
     "ask_question",
@@ -36,6 +36,7 @@
     "read_file"
   ],
   "mcpResourceTools": ["call_mcp_tool", "list_resources", "read_resource"],
+  "defaultAgentTools": ["update_steps"],
   "fileWriters": [
     "write_to_file",
     "replace_file_content",
@@ -46,7 +47,7 @@
     "edit_file"
   ],
   "commands": ["run_command", "send_command_input", "run_workflow"],
-  "unsupportedEffects": ["notebook_execution"],
+  "unsupportedEffects": ["notebook_execution", "swarm"],
   "delegatedTools": [
     "ask_custom_permission",
     "ask_permission",
@@ -96,6 +97,7 @@
     "search_marketplace",
     "search_web",
     "send_message",
+    "update_steps",
     "view_file",
     "wait",
     "wait_5_seconds",

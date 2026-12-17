@@ -1,3 +1,4 @@
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 /**
  * Concierge A3b Route tests (F229 PR-A3b)
  *
@@ -59,6 +60,7 @@ async function buildApp() {
   });
 
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore,
     conciergeThreadService,
     conciergeRelayStore,

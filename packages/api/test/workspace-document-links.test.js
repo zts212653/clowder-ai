@@ -8,11 +8,12 @@ import Fastify from 'fastify';
 import { EventAuditLog } from '../dist/domains/cats/services/orchestration/EventAuditLog.js';
 import { registerWorktrees } from '../dist/domains/workspace/workspace-security.js';
 import { workspaceRoutes } from '../dist/routes/workspace.js';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 const NAVIGATE_HEADERS = { 'x-cat-cafe-user': 'default-user' };
 
 describe('F293 chat Workspace path links', () => {
-  const app = Fastify();
+  const app = asLocalOwner(Fastify());
   const emittedEvents = [];
   const appendedAuditEvents = [];
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -266,11 +267,12 @@ describe('F293 chat Workspace path links', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/workspace/resolve-document-link',
+      headers: { 'x-cat-cafe-user': '' },
       payload: { href },
     });
 
     assert.equal(res.statusCode, 401);
-    assert.deepEqual(JSON.parse(res.body), { code: 'AUTHENTICATION_REQUIRED' });
+    assert.equal(JSON.parse(res.body).code, 'AUTHENTICATION_REQUIRED');
   });
 
   it('accepts a Codex-native absolute path without worktreeId and emits a relative typed target', async () => {

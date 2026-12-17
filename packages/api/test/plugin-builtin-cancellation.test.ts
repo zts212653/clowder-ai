@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { validateManifest } from '@clowder-ai/plugin-contract';
 import {
   type BundledPluginRuntime,
   BundledPluginRuntimeCarrier,
 } from '../src/domains/plugin/builtin-runtime/carriers/bundled-runtime-carrier.js';
-import { CHATGPT_DOT_PLUGIN_MANIFEST } from '../src/domains/plugin/chatgpt-dot-manifest.js';
 import { ExternalPluginLifecycleService } from '../src/domains/plugin/external-plugin-lifecycle.js';
 import { HostInventoryControlPlane } from '../src/domains/plugin/host-inventory/control-plane.js';
 import { MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory/stores.js';
-import { OFFICIAL_PLUGIN_CATALOG } from '../src/domains/plugin/official-catalog.js';
+
+const builtinManifest = validateManifest({
+  pluginId: 'fixture.builtin-runtime',
+  version: '1.0.0',
+  contractVersion: '0.3.3-candidate.1',
+  name: 'Builtin runtime fixture',
+  features: [{ id: 'fixture', name: 'Fixture', resources: [], capabilities: [] }],
+  runtime: { transport: 'builtin', entrypoint: 'dist/plugin-entrypoint.js' },
+});
+if (!builtinManifest.valid) throw new Error('invalid builtin fixture manifest');
+const BUILTIN_MANIFEST = builtinManifest.manifest;
+const BUILTIN_DIGEST = `sha512-${Buffer.alloc(64, 7).toString('base64')}`;
 
 function deferred() {
   let resolve!: () => void;
@@ -21,12 +32,11 @@ function deferred() {
 async function fixture(runtime: Omit<BundledPluginRuntime, 'claims'>) {
   const store = new MemoryPluginInventoryStore();
   const inventory = new HostInventoryControlPlane(store);
-  const entry = OFFICIAL_PLUGIN_CATALOG.find((row) => row.catalogId === 'chatgpt-dot')!;
   const installed = await inventory.installPackage({
-    manifest: CHATGPT_DOT_PLUGIN_MANIFEST,
-    computedPackageDigest: entry.packageDigest,
-    expectedPackageDigest: entry.packageDigest,
-    packagePluginId: entry.pluginId,
+    manifest: BUILTIN_MANIFEST,
+    computedPackageDigest: BUILTIN_DIGEST,
+    expectedPackageDigest: BUILTIN_DIGEST,
+    packagePluginId: BUILTIN_MANIFEST.pluginId,
     signalSchemas: {},
   });
   await store.transaction((tx) => {
@@ -38,7 +48,7 @@ async function fixture(runtime: Omit<BundledPluginRuntime, 'claims'>) {
   });
   const supervisor = new BundledPluginRuntimeCarrier({
     inventory: store,
-    runtimes: [{ claims: ({ manifest }) => manifest.pluginId === entry.pluginId, ...runtime }],
+    runtimes: [{ claims: ({ manifest }) => manifest.pluginId === BUILTIN_MANIFEST.pluginId, ...runtime }],
   });
   return { store, supervisor, id: installed.pluginInstanceId };
 }

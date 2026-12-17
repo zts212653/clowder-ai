@@ -4,11 +4,12 @@ related_features: [F032, F059, F093, F127, F146]
 topics: [ecosystem, open-source, multi-agent, sharing, pack]
 doc_kind: spec
 created: 2026-03-19
+tips_exempt: "Pack System 入口已退役，此文档保留历史记录。"
 ---
 
 # F129: Pack System — Multi-Agent 共创世界的 Mod 生态
 
-> **Status**: in-progress | **Owner**: Ragdoll | **Priority**: P1
+> **Status**: closed (retired) | **Owner**: Ragdoll | **Priority**: P1
 
 ## Why
 

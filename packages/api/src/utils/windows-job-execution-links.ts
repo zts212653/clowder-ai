@@ -9,7 +9,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import { isClowderJobName } from './windows-job-native.js';
@@ -88,37 +89,74 @@ export function recordWindowsJobExecutionLink(options: {
   return { ...link, path };
 }
 
-/** Executions linked to one job. A link that cannot be read is reported, never silently dropped. */
-export function readWindowsJobExecutionLinks(
-  jobName: string,
-  dataDir?: string,
-): { links: WindowsJobExecutionLinkEntry[]; invalidPaths: string[] } {
+interface WindowsJobLinkGroup {
+  links: WindowsJobExecutionLinkEntry[];
+  invalidPaths: string[];
+}
+
+/** One post-controller directory view for a recovery pass. A filename alone can keep a job protected. */
+export async function readWindowsJobLinkSnapshot(jobNames: readonly string[], dataDir?: string) {
   const directory = resolveWindowsJobLinksDirectory(dataDir);
+  const byJob = new Map<string, WindowsJobLinkGroup>(jobNames.map((name) => [name, { links: [], invalidPaths: [] }]));
+  const byPrefix = new Map([...byJob].map(([name, group]) => [encodeURIComponent(name), group]));
+  const byInvocation = new Map<string, string[]>();
   let names: string[];
   try {
-    names = readdirSync(directory);
+    names = await readdir(directory);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { links: [], invalidPaths: [] };
-    return { links: [], invalidPaths: [directory] };
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    if (!missing) for (const group of byJob.values()) group.invalidPaths.push(directory);
+    return { byJob, jobsLinkedTo: () => (missing ? [] : null) };
   }
-  const prefix = `${encodeURIComponent(jobName)}.`;
-  const entries = names
-    .filter((name) => name.startsWith(prefix) && name.endsWith('.json'))
-    .map((name) => {
-      const path = join(directory, name);
-      let link: WindowsJobExecutionLink | null = null;
-      try {
-        link = parseWindowsJobExecutionLink(JSON.parse(readFileSync(path, 'utf8')));
-      } catch {
-        link = null;
+
+  const candidates = names.flatMap((name) => {
+    if (!name.endsWith('.json')) return [];
+    const stem = name.slice(0, -5);
+    const groups: Array<{ prefix: string; group: WindowsJobLinkGroup }> = [];
+    // Dots are allowed within either encoded segment. Failed bodies still count for every
+    // filename suffix the previous exact invocation lookup would have matched.
+    for (let dot = stem.indexOf('.'); dot !== -1; dot = stem.indexOf('.', dot + 1)) {
+      const prefix = stem.slice(0, dot);
+      const invocation = stem.slice(dot + 1);
+      const jobs = byInvocation.get(invocation);
+      if (jobs) jobs.push(prefix);
+      else byInvocation.set(invocation, [prefix]);
+      const group = byPrefix.get(prefix);
+      if (group) groups.push({ prefix, group });
+    }
+    return groups.length ? [{ name, groups }] : [];
+  });
+  for (let offset = 0; offset < candidates.length; offset += 32) {
+    const batch = await Promise.all(
+      candidates.slice(offset, offset + 32).map(async ({ name, groups }) => {
+        const path = join(directory, name);
+        const link = await readFile(path, 'utf8')
+          .then((text) => parseWindowsJobExecutionLink(JSON.parse(text)))
+          .catch(() => null);
+        return { name, groups, path, link };
+      }),
+    );
+    for (const { name, groups, path, link } of batch) {
+      for (const { prefix, group } of groups) {
+        if (
+          link &&
+          encodeURIComponent(link.jobName) === prefix &&
+          name === linkFileName(link.jobName, link.execution.invocationId)
+        ) {
+          group.links.push({ ...link, path });
+        } else group.invalidPaths.push(path);
       }
-      // The file name must agree with the content, or the link cannot be trusted for this job.
-      const consistent = link?.jobName === jobName && name === linkFileName(jobName, link.execution.invocationId);
-      return { path, link: consistent ? link : null };
-    });
+    }
+  }
   return {
-    links: entries.flatMap(({ path, link }) => (link ? [{ ...link, path }] : [])),
-    invalidPaths: entries.filter(({ link }) => !link).map(({ path }) => path),
+    byJob,
+    jobsLinkedTo(invocationId: string): string[] | null {
+      try {
+        return (byInvocation.get(encodeURIComponent(invocationId)) ?? []).map((name) => decodeURIComponent(name));
+      } catch {
+        return null;
+      }
+    },
   };
 }
 
@@ -127,17 +165,34 @@ export function readWindowsJobExecutionLinks(
  * content cannot be read still counts. A stop needs every one of these jobs closed. Null when the
  * links cannot be listed, since then no set of jobs is known to be complete.
  */
-export function readWindowsJobNamesLinkedTo(invocationId: string, dataDir?: string): string[] | null {
-  let names: string[];
-  try {
-    names = readdirSync(resolveWindowsJobLinksDirectory(dataDir));
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
-  }
+function linkedWindowsJobNames(names: string[], invocationId: string): string[] | null {
   const suffix = `.${encodeURIComponent(invocationId)}.json`;
   // A foreign name that merely ends like this one decodes to a job no closed job matches, so it keeps
   // the protection instead of releasing anything.
-  return names.filter((name) => name.endsWith(suffix)).map((name) => decodeURIComponent(name.slice(0, -suffix.length)));
+  try {
+    return names
+      .filter((name) => name.endsWith(suffix))
+      .map((name) => decodeURIComponent(name.slice(0, -suffix.length)));
+  } catch {
+    return null;
+  }
+}
+
+export async function readWindowsJobNamesLinkedTo(invocationId: string, dataDir?: string): Promise<string[] | null> {
+  try {
+    return linkedWindowsJobNames(await readdir(resolveWindowsJobLinksDirectory(dataDir)), invocationId);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
+}
+
+/** The synchronous lease API needs the same fail-closed directory evidence. */
+export function readWindowsJobNamesLinkedToSync(invocationId: string, dataDir?: string): string[] | null {
+  try {
+    return linkedWindowsJobNames(readdirSync(resolveWindowsJobLinksDirectory(dataDir)), invocationId);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
 }
 
 export function clearWindowsJobExecutionLink(path: string): void {

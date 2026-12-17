@@ -35,6 +35,37 @@ function fixture(t: TestContext) {
   return { input, cat, accounts, save, file: join(dir, 'accounts.json') };
 }
 
+test('an existing AGY ACP role keeps its independent login with the builtin OAuth account reference', (t) => {
+  const f = fixture(t);
+  const root = f.input.workspace.workingProjectRoot;
+  const previousRoot = process.env.CAT_CAFE_CONFIG_ROOT;
+  process.env.CAT_CAFE_CONFIG_ROOT = root;
+  t.after(() => {
+    if (previousRoot === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+    else process.env.CAT_CAFE_CONFIG_ROOT = previousRoot;
+  });
+  const catId = 'agy-acp-saved';
+  const acp = { command: 'agy', startupArgs: ['acp'], transport: 'stdio' };
+  writeFileSync(join(root, 'cat-template.json'), JSON.stringify({ breeds: [{ catId, variants: [{ acp }] }] }));
+  const model = 'gemini-4-argon-high';
+  const catConfig = {
+    ...f.cat,
+    id: catId,
+    clientId: 'google',
+    carrier: 'acp',
+    defaultModel: model,
+    accountRef: 'gemini',
+    agentProvider: 'plugin:official.agent-agy/agy',
+    agyProfile: { enabled: true, carrier: 'acp', profileId: 'saved', model },
+  } as CatConfig;
+
+  const binding = freezeExecutionAccountBinding({ ...f.input, catId, catConfig });
+  assert.equal(binding.resolvedAccount?.syntheticNative, true);
+  assert.equal(binding.executionAccount?.accountRef, 'gemini');
+  assert.deepEqual(binding.registeredAcpLaunch?.config, acp);
+  assert.deepEqual(binding.registeredAcpLaunch?.agyProfile, catConfig.agyProfile);
+});
+
 test('an execution chooses an existing API account without changing the member or the next ordinary invocation', (t) => {
   const f = fixture(t);
   const before = readFileSync(f.file, 'utf8');

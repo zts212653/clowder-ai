@@ -98,8 +98,20 @@ async function putVerifiedPackage(
       'an immutable digest is already bound to another package',
     );
   }
-  if (existing.agentClientMetadata === undefined && verified.package.agentClientMetadata !== undefined)
-    await transaction.packages.put({ ...existing, agentClientMetadata: verified.package.agentClientMetadata });
+  const agentClientMetadata =
+    existing.agentClientMetadata === undefined ? verified.package.agentClientMetadata : existing.agentClientMetadata;
+  // An official verification can restore trust to these same immutable bytes after a local install.
+  const catalogProvenance =
+    existing.provenance?.kind !== 'catalog' && verified.package.provenance?.kind === 'catalog'
+      ? verified.package.provenance
+      : undefined;
+  if (agentClientMetadata !== existing.agentClientMetadata || catalogProvenance) {
+    await transaction.packages.put({
+      ...existing,
+      ...(agentClientMetadata === undefined ? {} : { agentClientMetadata }),
+      ...(catalogProvenance ? { provenance: catalogProvenance } : {}),
+    });
+  }
 }
 
 function createInstance(

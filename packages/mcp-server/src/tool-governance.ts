@@ -136,7 +136,7 @@ export function defineMigrationCandidateMcpTool(input: McpMigrationCandidateInpu
     policy: {
       resourceFamily: governance.resourceFamily,
       schemaDelivery: {
-        policy: 'host-default',
+        policy: governance.schemaDelivery ?? 'host-default',
         ...(governance.targetExposure === 'lazy-discoverable' ? { candidate: 'discoverable' as const } : {}),
         evidenceRef: governance.sourceRef,
       },

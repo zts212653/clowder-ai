@@ -43,19 +43,6 @@ export function decodeTrajectoryOriginRef(value: string | null | undefined): Tra
         viewportOffsetPx: payload.viewportOffsetPx,
       };
     }
-    if (
-      kind === 'eval' &&
-      typeof payload.threadId === 'string' &&
-      typeof payload.eventId === 'string' &&
-      isFiniteOffset(payload.viewportOffsetPx)
-    ) {
-      return {
-        kind,
-        threadId: payload.threadId,
-        eventId: payload.eventId,
-        viewportOffsetPx: payload.viewportOffsetPx,
-      };
-    }
   } catch {
     return undefined;
   }
@@ -143,53 +130,21 @@ function retryOnAnimationFrame(action: () => boolean, attempts = 12): void {
   });
 }
 
-export function findEvalWorkspaceEvent(eventId: string): HTMLElement | undefined {
-  return Array.from(document.querySelectorAll<HTMLElement>('[data-eval-event-id]')).find(
-    (element) => element.dataset.evalEventId === eventId,
-  );
-}
-
-export function findTrajectoryOriginScrollContainer(element?: HTMLElement): HTMLElement | undefined {
-  return (
-    element?.closest<HTMLElement>('[data-trajectory-origin-scroll]') ??
-    document.querySelector<HTMLElement>('[data-eval-workspace-scroll]') ??
-    undefined
-  );
-}
-
 export function restoreTrajectoryOrigin(originRef: TrajectoryOriginRef): void {
   clearInvocationTrajectoryUrl();
   const store = useChatStore.getState();
   if (store.currentThreadId !== originRef.threadId) store.setCurrentThread(originRef.threadId);
   replaceInvocationTrajectoryThreadRoute(originRef.threadId);
-  if (originRef.kind === 'message') {
-    store.setRightPanelOpen(false);
-    retryOnAnimationFrame(() => {
-      const container = document.querySelector<HTMLElement>('[data-chat-container]');
-      return container
-        ? restoreMessageScrollAnchor(container, {
-            messageId: originRef.messageId,
-            viewportOffsetPx: originRef.viewportOffsetPx,
-          })
-        : false;
-    });
-    return;
-  }
-
-  store.setWorkspaceMode('eval');
-  const restoreEvalOrigin = () => {
-    const element = findEvalWorkspaceEvent(originRef.eventId);
-    const container = findTrajectoryOriginScrollContainer(element);
-    if (!element || !container) return false;
-    if (document.activeElement !== element) {
-      const currentOffset = element.getBoundingClientRect().top - container.getBoundingClientRect().top;
-      container.scrollTop = Math.max(0, container.scrollTop + currentOffset - originRef.viewportOffsetPx);
-      element.focus({ preventScroll: true });
-    }
-    return document.activeElement === element;
-  };
-  restoreEvalOrigin();
-  retryOnAnimationFrame(restoreEvalOrigin);
+  store.setRightPanelOpen(false);
+  retryOnAnimationFrame(() => {
+    const container = document.querySelector<HTMLElement>('[data-chat-container]');
+    return container
+      ? restoreMessageScrollAnchor(container, {
+          messageId: originRef.messageId,
+          viewportOffsetPx: originRef.viewportOffsetPx,
+        })
+      : false;
+  });
 }
 
 export function restoreTrajectoryPromptMessage(threadId: string, messageId: string): void {

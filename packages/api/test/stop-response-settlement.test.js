@@ -14,6 +14,11 @@
  * scripted so each journey reaches exactly one path.
  */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/message-from-fixtures.js';
@@ -30,10 +35,19 @@ const { responseProducers } = await import(
   '../dist/domains/cats/services/agents/invocation/response-producer-registry.js'
 );
 
+const { TurnExecutionStartupReconciler } = await import(
+  '../dist/domains/cats/services/agents/invocation/TurnExecutionStartupReconciler.js'
+);
+const { clearWindowsJobExecutionLink, recordWindowsJobExecutionLink } = await import(
+  '../dist/utils/windows-job-execution-links.js'
+);
+
+const { InvocationTracker } = await import('../dist/domains/cats/services/agents/invocation/InvocationTracker.js');
+
 const USER = 'stop-owner';
 const THREAD = 'stop-thread';
 
-async function harness() {
+async function harness({ realTracker = false } = {}) {
   const messageStore = new MessageStore();
   const recordStore = new InvocationRecordStore();
   const turnStore = new InMemoryTurnExecutionStore();
@@ -42,6 +56,7 @@ async function harness() {
   const slots = new Map(); // `${catId}` -> { executionId, userId }
   const tombstones = new Map(); // `${catId}` -> { executionId, userId } of a Stopped slot still tearing down
   const reservations = new Map(); // `${catId}` -> parent execution id this process still runs
+  const abandoned = new Set();
   const owners = [];
   const ownerSnapshot = { complete: true };
   const termination = { stopped: true };
@@ -52,7 +67,7 @@ async function harness() {
   const lockReleases = [];
   const slotReleases = [];
   const prestartRetirements = [];
-  const invocationTracker = {
+  const scriptedTracker = {
     has: (threadId, catId) => threadId === THREAD && (catId === undefined ? slots.size > 0 : slots.has(catId)),
     getUserId: (_threadId, catId) => slots.get(catId)?.userId ?? null,
     getExecutionId: (_threadId, catId) => slots.get(catId)?.executionId,
@@ -60,7 +75,13 @@ async function harness() {
     getCanceledSlotIdentity: (_threadId, catId) => tombstones.get(catId),
     getActiveSlots: (threadId) =>
       threadId === THREAD ? [...slots.keys()].map((catId) => ({ catId, startedAt: Date.now() - 1_000 })) : [],
-    cancel: () => ({ cancelled: false, catIds: [], executionIds: [] }),
+    cancel: (threadId, catId, userId) => {
+      const slot = slots.get(catId);
+      if (threadId !== THREAD || slot?.userId !== userId) return { cancelled: false, catIds: [], executionIds: [] };
+      slots.delete(catId);
+      tombstones.set(catId, slot);
+      return { cancelled: true, catIds: [catId], executionIds: [slot.executionId] };
+    },
     cancelAll: (threadId, userId) => {
       const catIds = [];
       const executionIdByCatId = {};
@@ -73,7 +94,10 @@ async function harness() {
       return { catIds, executionIds: Object.values(executionIdByCatId), executionIdByCatId };
     },
   };
+  const invocationTracker = realTracker ? new InvocationTracker() : scriptedTracker;
   const queueProcessor = {
+    listAbandonedProviderTeardowns: (threadId, userId) =>
+      threadId === THREAD && userId === USER ? [...abandoned] : [],
     canReleaseSlotForUser: () => true,
     hasProcessingSlotReservation: (threadId, catId, executionId) =>
       threadId === THREAD &&
@@ -127,7 +151,13 @@ async function harness() {
    * One running parent run, one running child turn per cat, each with a processing R and a draft.
    * `withoutTurn` leaves the child turn out of the turn store; `withoutResponse` admits no R.
    */
-  function seedRun({ catIds = ['opus'], userId = USER, withoutTurn = false, withoutResponse = false } = {}) {
+  function seedRun({
+    catIds = ['opus'],
+    userId = USER,
+    withoutTurn = false,
+    withoutResponse = false,
+    providerLifecycleTracked = false,
+  } = {}) {
     sequence += 1;
     const created = recordStore.create({
       threadId: THREAD,
@@ -151,6 +181,7 @@ async function harness() {
           userId,
           catId,
           executionKind: 'ordinary',
+          providerLifecycleTracked,
           startedAt,
         });
       }
@@ -191,12 +222,12 @@ async function harness() {
     return { parentId, turns };
   }
 
-  const stopLive = (executionId, catId) =>
+  const stopLive = (executionId, catId, expectedInvocationId) =>
     app.inject({
       method: 'POST',
       url: `/api/threads/${THREAD}/executions/live/${executionId}/cancel`,
       headers: { 'x-cat-cafe-user': USER },
-      payload: { catId },
+      payload: { catId, expectedInvocationId },
     });
   const cancelCat = (catId) =>
     app.inject({
@@ -225,6 +256,8 @@ async function harness() {
     slots,
     tombstones,
     reservations,
+    invocationTracker,
+    abandoned,
     owners,
     ownerSnapshot,
     termination,
@@ -849,3 +882,249 @@ describe('PR-3a: a child the turn store does not know', () => {
     assert.equal(h.recordStore.get(run.parentId).status, 'running');
   });
 });
+
+for (const [action, reason] of [
+  ['exact Stop', 'user_cancel'],
+  ['force reset', 'cancel_all'],
+]) {
+  it(action + ' durably cancels a detached Windows turn without releasing its unverified Job', async (t) => {
+    const h = await harness();
+    t.after(h.close);
+    const run = h.seedRun({ providerLifecycleTracked: true });
+    const { childId, responseId } = run.turns.opus;
+    await h.turnStore.markProviderStarted(childId, Date.now());
+    const link = recordWindowsJobExecutionLink({
+      jobName: 'Local\\ClowderProviderJob-' + randomUUID(),
+      execution: { executionId: run.parentId, invocationId: childId, threadId: THREAD, userId: USER, catId: 'opus' },
+    });
+    t.after(() => clearWindowsJobExecutionLink(link.path));
+    h.slots.set('opus', { executionId: run.parentId, userId: USER });
+    h.reservations.set('opus', run.parentId);
+    h.abandoned.add(run.parentId);
+
+    const response = action === 'exact Stop' ? await h.stopLive(run.parentId, 'opus', childId) : await h.forceReset();
+
+    assert.equal(response.statusCode, 200, response.body);
+    const turn = h.turnStore.get(childId);
+    assert.equal(turn.status, 'canceled');
+    assert.equal(turn.terminalReason, reason);
+    assert.equal(turn.providerTeardownAt, undefined);
+    assert.equal(h.responseOf(responseId).lifecycle.status, 'canceled');
+    assert.equal(h.responseOf(responseId).content, 'opus streamed so far');
+    assert.deepEqual(h.slotReleases, []);
+    const restart = await new TurnExecutionStartupReconciler({ store: h.turnStore }).reconcile({
+      processStartedAt: Date.now(),
+    });
+    assert.deepEqual(restart.invocationIds, []);
+  });
+}
+
+it('exact Stop leaves a Windows turn with a live response producer to that producer', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const run = h.seedRun({ providerLifecycleTracked: true });
+  const { childId, responseId } = run.turns.opus;
+  await h.turnStore.markProviderStarted(childId, Date.now());
+  const link = recordWindowsJobExecutionLink({
+    jobName: 'Local\\ClowderProviderJob-' + randomUUID(),
+    execution: { executionId: run.parentId, invocationId: childId, threadId: THREAD, userId: USER, catId: 'opus' },
+  });
+  t.after(() => clearWindowsJobExecutionLink(link.path));
+  h.slots.set('opus', { executionId: run.parentId, userId: USER });
+  h.reservations.set('opus', run.parentId);
+  h.claimResponse(run, 'opus');
+
+  const response = await h.stopLive(run.parentId, 'opus', childId);
+
+  assert.equal(response.statusCode, 202, response.body);
+  assert.equal(response.json().cancellationRequested, true);
+  assert.equal(h.turnStore.get(childId).status, 'running');
+  assert.equal(h.responseOf(responseId).lifecycle.status, 'processing');
+  assert.deepEqual(h.slotReleases, []);
+});
+
+it(
+  'native Windows Job stays protected after a 30-second confirmation timeout and force reset',
+  { skip: process.platform !== 'win32', timeout: 90_000 },
+  async (t) => {
+    const { createWindowsProviderHostScope, waitForWindowsProviderFinalization } = await import(
+      '../dist/utils/windows-provider-host.js'
+    );
+    const h = await harness();
+    t.after(h.close);
+    const run = h.seedRun({ providerLifecycleTracked: true });
+    const { childId, responseId } = run.turns.opus;
+    const cacheDir = mkdtempSync(join(tmpdir(), 'windows-job-powershell-cache-'));
+    const previousCachePath = process.env.PSModuleAnalysisCachePath;
+    process.env.PSModuleAnalysisCachePath = join(cacheDir, 'ModuleAnalysisCache');
+    let scope;
+    t.after(async () => {
+      if (await scope?.close()) scope.clearEvidence();
+      if (previousCachePath === undefined) delete process.env.PSModuleAnalysisCachePath;
+      else process.env.PSModuleAnalysisCachePath = previousCachePath;
+      rmSync(cacheDir, { recursive: true, force: true });
+    });
+    scope = await createWindowsProviderHostScope({
+      execution: { executionId: run.parentId, invocationId: childId, threadId: THREAD, userId: USER, catId: 'opus' },
+    });
+    const host = await scope.take();
+    const child = host.launch({
+      command: process.execPath,
+      args: ['-e', 'console.log(process.pid); setInterval(() => {}, 1000);'],
+    });
+    const [chunk] = await once(child.stdout, 'data');
+    const writerPid = Number(String(chunk).trim());
+    assert.ok(Number.isSafeInteger(writerPid) && writerPid > 1);
+    assert.equal(process.kill(writerPid, 0), true);
+    await h.turnStore.markProviderStarted(childId, Date.now());
+    h.slots.set('opus', { executionId: run.parentId, userId: USER });
+    h.reservations.set('opus', run.parentId);
+
+    // Lose the verification reply while the real Job and writer stay present.
+    const proof = Promise.withResolvers();
+    const startedAt = performance.now();
+    assert.equal(await waitForWindowsProviderFinalization(scope.execution, () => proof.promise), false);
+    assert.ok(performance.now() - startedAt >= 29_900);
+    h.abandoned.add(run.parentId);
+
+    const response = await h.forceReset();
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(h.turnStore.get(childId).status, 'canceled');
+    assert.equal(h.turnStore.get(childId).terminalReason, 'cancel_all');
+    assert.equal(h.turnStore.get(childId).providerTeardownAt, undefined);
+    assert.equal(h.responseOf(responseId).lifecycle.status, 'canceled');
+    assert.deepEqual(h.slotReleases, []);
+    assert.equal(process.kill(writerPid, 0), true);
+    const repeated = await h.forceReset();
+    assert.equal(repeated.statusCode, 200, repeated.body);
+    assert.deepEqual(h.lockReleases.at(-1).options.preserveHolderExecutionIds, [run.parentId]);
+    assert.deepEqual(h.slotReleases, []);
+    assert.equal(h.lifecycleSnapshots(responseId).length, 1);
+    assert.equal(process.kill(writerPid, 0), true);
+
+    // Fixture cleanup obtains real stop evidence and can complete only its own Job.
+    assert.equal(await scope.close(), true);
+    proof.resolve(true);
+    assert.equal(h.turnStore.get(childId).providerTeardownAt, undefined);
+  },
+);
+
+it('exact Stop cannot report success for an abandoned Windows turn with unverified link identity', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const run = h.seedRun({ providerLifecycleTracked: true });
+  const { childId, responseId } = run.turns.opus;
+  await h.turnStore.markProviderStarted(childId, Date.now());
+  const link = recordWindowsJobExecutionLink({
+    jobName: 'Local\\ClowderProviderJob-' + randomUUID(),
+    execution: { executionId: run.parentId, invocationId: childId, threadId: THREAD, userId: USER, catId: 'codex' },
+  });
+  t.after(() => clearWindowsJobExecutionLink(link.path));
+  h.slots.set('opus', { executionId: run.parentId, userId: USER });
+  h.reservations.set('opus', run.parentId);
+  h.abandoned.add(run.parentId);
+
+  const response = await h.stopLive(run.parentId, 'opus', childId);
+
+  assert.equal(response.statusCode, 503, response.body);
+  assert.equal(h.turnStore.get(childId).status, 'running');
+  assert.equal(h.responseOf(responseId).lifecycle.status, 'processing');
+  assert.deepEqual(h.slotReleases, []);
+});
+
+for (const sameParent of [true, false]) {
+  it(
+    'exact Stop settles its abandoned child without signaling a replacement under ' +
+      (sameParent ? 'the same parent' : 'a new parent'),
+    { timeout: 10_000 },
+    async (t) => {
+      const h = await harness({ realTracker: true });
+      t.after(h.close);
+      const run = h.seedRun({ providerLifecycleTracked: true });
+      const { childId, responseId } = run.turns.opus;
+      await h.turnStore.markProviderStarted(childId, Date.now());
+      const link = recordWindowsJobExecutionLink({
+        jobName: 'Local\\ClowderProviderJob-' + randomUUID(),
+        execution: { executionId: run.parentId, invocationId: childId, threadId: THREAD, userId: USER, catId: 'opus' },
+      });
+      t.after(() => clearWindowsJobExecutionLink(link.path));
+      h.reservations.set('opus', run.parentId);
+      h.abandoned.add(run.parentId);
+
+      const bind = (executionId, invocationId, responseMessageId) => {
+        const controller = h.invocationTracker.start(THREAD, 'opus', USER, ['opus'], executionId);
+        assert.equal(
+          h.invocationTracker.bindLifecycleActiveRun(
+            {
+              threadId: THREAD,
+              targetId: 'opus',
+              invocationId,
+              responseMessageId,
+              inputEntryIds: [],
+              inputMessageIds: [],
+              privateInputEntryIds: [],
+              startedAt: Date.now(),
+            },
+            executionId,
+          ),
+          true,
+        );
+        return controller;
+      };
+      bind(run.parentId, childId, responseId);
+
+      const startedRead = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const get = h.turnStore.get.bind(h.turnStore);
+      let readCount = 0;
+      h.turnStore.get = async (id) => {
+        if (id === childId && ++readCount === 2) {
+          startedRead.resolve();
+          await resume.promise;
+        }
+        return get(id);
+      };
+
+      const stop = h.stopLive(run.parentId, 'opus', childId);
+      let replacement;
+      let replacementChildId;
+      let controller;
+      try {
+        await startedRead.promise;
+        replacement = sameParent ? run : h.seedRun();
+        replacementChildId = sameParent ? 'same-parent-replacement' : replacement.turns.opus.childId;
+        if (sameParent)
+          h.turnStore.createRunning({
+            invocationId: replacementChildId,
+            parentInvocationId: run.parentId,
+            catId: 'opus',
+            threadId: THREAD,
+            userId: USER,
+            executionKind: 'ordinary',
+            startedAt: Date.now(),
+          });
+        controller = bind(
+          replacement.parentId,
+          replacementChildId,
+          sameParent ? 'same-parent-replacement-reply' : replacement.turns.opus.responseId,
+        );
+      } finally {
+        resume.resolve();
+      }
+      const response = await stop;
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(get(childId).status, 'canceled');
+      assert.equal(get(childId).terminalReason, 'user_cancel');
+      assert.equal(get(childId).providerTeardownAt, undefined);
+      assert.equal(h.responseOf(responseId).lifecycle.status, 'canceled');
+      assert.equal(controller.signal.aborted, false);
+      assert.equal(get(replacementChildId).status, 'running');
+      assert.equal(h.recordStore.get(replacement.parentId).status, 'running');
+      assert.deepEqual(
+        h.threadRoom().filter((event) => event.type === 'done'),
+        [],
+      );
+      assert.deepEqual(h.slotReleases, []);
+    },
+  );
+}

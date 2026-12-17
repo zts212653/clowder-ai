@@ -12,10 +12,12 @@ import {
   bindRuntimeClaudeAccounts,
   bindRuntimeCodexAccounts,
   readRuntimeAccountMembers,
+  withRuntimeCatMutationLock,
 } from '../config/runtime-cat-catalog.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
+import type { AgentRoleWrite } from './agent-adapters/member-role-routes.js';
 
 const schema = z
   .object({
@@ -23,13 +25,17 @@ const schema = z
     catId: z.string().min(1).optional(),
     scope: z.enum(['cat', 'family', 'local']),
     includeOverrides: z.boolean().optional(),
+    expectedNativeIdentity: z
+      .object({ userId: z.string().min(1), workspaceId: z.string().min(1) })
+      .strict()
+      .optional(),
     previewToken: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   })
   .strict();
-export function registerCodexBindingRoutes(app: FastifyInstance): void {
+export function registerCodexBindingRoutes(app: FastifyInstance, agentRoleWrite?: AgentRoleWrite): void {
   for (const tool of ['codex', 'claude', 'agy'] as const) {
     const client = tool === 'codex' ? 'openai' : tool === 'agy' ? 'google' : 'anthropic';
     app.get(`/api/accounts/${tool}/members`, async (request, reply) => {
@@ -46,9 +52,11 @@ export function registerCodexBindingRoutes(app: FastifyInstance): void {
     });
     for (const action of ['preview', 'commit'] as const) {
       app.post(`/api/accounts/:profileId/${tool}/binding/${action}`, async (request, reply) => {
-        if (!resolveUserId(request)) return reply.code(401).send({ error: 'Identity required' });
+        const operator = resolveUserId(request);
+        if (!operator) return reply.code(401).send({ error: 'Identity required' });
         const parsed = schema.safeParse(request.body);
-        if (!parsed.success) return reply.code(400).send({ error: 'Invalid binding request' });
+        if (!parsed.success || (tool !== 'codex' && parsed.data.expectedNativeIdentity))
+          return reply.code(400).send({ error: 'Invalid binding request' });
         const root = await resolveAccountProjectRoot(parsed.data.projectPath);
         if (!root) return reply.code(400).send({ error: 'Invalid project path' });
         const { profileId } = request.params as { profileId: string };
@@ -57,6 +65,7 @@ export function registerCodexBindingRoutes(app: FastifyInstance): void {
           catId: parsed.data.catId,
           scope: parsed.data.scope,
           includeOverrides: parsed.data.includeOverrides,
+          expectedNativeIdentity: parsed.data.expectedNativeIdentity,
         };
         try {
           // Account persistence follows the workspace; member mutations follow /api/cats.
@@ -76,7 +85,28 @@ export function registerCodexBindingRoutes(app: FastifyInstance): void {
                 : tool === 'agy'
                   ? bindRuntimeAgyAccounts
                   : bindRuntimeClaudeAccounts;
-            bind(memberRoot, selection, parsed.data.previewToken, root);
+            if (agentRoleWrite) {
+              if (parsed.data.previewToken !== preview.previewToken)
+                return reply.code(409).send({ error: 'Binding preview changed; please review it again' });
+              await withRuntimeCatMutationLock(memberRoot, async () => {
+                const saved = readRuntimeAccountMembers(memberRoot);
+                const summarize =
+                  tool === 'codex'
+                    ? planCodexAccountBinding
+                    : tool === 'agy'
+                      ? planAgyAccountBinding
+                      : planClaudeAccountBinding;
+                if (summarize(root, saved, selection).previewToken !== parsed.data.previewToken)
+                  throw new Error('Binding preview changed; please review it again');
+                await agentRoleWrite(request, reply, operator, {
+                  kind: 'bind',
+                  client,
+                  scope: selection.scope,
+                  accountRef: selection.accountRef,
+                  targetIds: preview.targets.map((target) => target.catId),
+                });
+              });
+            } else bind(memberRoot, selection, parsed.data.previewToken, root);
             reconcileCatRegistry(memberRoot, new Set(Object.keys(toAllCatConfigs(catalog))));
             await configEventBus.emitChangeAsync({
               source: 'cat-config',
@@ -95,7 +125,11 @@ export function registerCodexBindingRoutes(app: FastifyInstance): void {
               : {}),
           };
         } catch (error) {
-          return reply.code(409).send({ error: error instanceof Error ? error.message : 'Binding unavailable' });
+          const status =
+            error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number'
+              ? error.statusCode
+              : 409;
+          return reply.code(status).send({ error: error instanceof Error ? error.message : 'Binding unavailable' });
         }
       });
     }

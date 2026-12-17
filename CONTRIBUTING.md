@@ -23,21 +23,23 @@ designated by a maintainer; the fix must also return to `next` and survive the n
 
 Anyone may contribute review feedback. For an ordinary change within the accepted scope:
 
-1. The author and their agents complete the self-checks and provide verification evidence.
-2. A **different trusted maintainer** reviews it and submits **Approve** from their own GitHub account.
-   They may use their agents to help. A comment saying an agent reviewed it is not a GitHub approval;
-   another agent using the PR author's account cannot approve that author's PR.
-3. All required CI checks pass on an up-to-date branch, blocking findings are fixed, and review
-   conversations are resolved. New commits can dismiss earlier approvals, so recheck the current head.
-4. A maintainer with **Write or higher** access may merge the PR into `next`, without asking the
-   repository owner again for each ordinary change.
+1. The author and their agents complete self-checks and provide verification evidence.
+2. A **different eligible maintainer** reviews the latest commit and submits formal **Approve**
+   using their own GitHub account. An agent's comment does not satisfy that approval requirement;
+   another agent using the author's account cannot approve the author's PR.
+3. Required CI passes, the branch meets the current up-to-date requirement, blocking findings are
+   addressed, and review conversations are resolved. Recheck approval after every new commit.
+4. A maintainer with **Write or higher** access may then merge the PR into `next`.
 
-The current trusted reviewers and protected paths are defined in [CODEOWNERS](CODEOWNERS).
-GitHub requires one eligible **non-author code owner** approval; an arbitrary contributor's approval
-does not satisfy that gate. Sensitive paths require the repository owner's approval. New features,
-architecture, security, data migration and CI/sync changes also require senior maintainer approval
-of the direction, even when their files are outside those paths; see [MAINTAINERS.md §4.3](MAINTAINERS.md#43-review-and-merge-authority).
-Promotion to `main` and releases remain subject to explicit repository-owner authorization.
+[CODEOWNERS](CODEOWNERS) defines the eligible reviewers and retained components. On `next`, GitHub
+requires one eligible **non-author code-owner** approval. Changes to the retained components need
+`zts212653` review; the maintainer team owns all other areas, including core code, dependencies,
+configuration, CI, packaging and public product direction.
+
+The team also runs promotion from `next` to `main` and releases, with `mindfn` coordinating releases.
+Independent approval and required checks apply to that work. See
+[MAINTAINERS.md §4.3](MAINTAINERS.md#43-review-merge-and-release-authority) for the complete division
+of responsibility and the review requirements for retained components.
 
 ## For Beta Testers (Internal Preview)
 
@@ -293,17 +295,18 @@ not another small deletion; record failed attempts as well as the final successf
 任何人都可以提出 review 意见。已接受范围内的普通改动按以下规则处理：
 
 1. 作者和自己的猫先完成自检，提供验证证据。
-2. **另一位受信任维护者**完成审查，用**自己的 GitHub 账号正式 Approve**。
-   维护者可以借助自己的猫；评论里写“猫已审”不等于 GitHub 批准，换一只猫但仍使用作者账号也不能自批。
-3. 分支已跟上目标分支、所有必需 CI 通过、阻塞意见修完、review 讨论全部解决。
-   新提交可能撤销旧批准，合入前须核对当前 HEAD 的审查状态。
-4. 满足以上条件后，具有 **Write 或以上权限**的维护者可自行合入 `next`，普通改动不必每次等仓库所有者。
+2. **另一位有资格的维护者**审查最新提交，使用**自己的 GitHub 账号正式 Approve**。
+   猫的评论不能替代批准，换一只猫但仍使用作者账号也不能自批。
+3. 必需 CI 通过，分支满足当前跟进目标分支的要求，阻塞意见已处理，review 讨论全部解决。
+   每次新增提交后须重新核对批准。
+4. 条件满足后，具有 **Write 或以上权限**的维护者可自行合入 `next`。
 
-当前受信任审查者和受保护路径以 [CODEOWNERS](CODEOWNERS) 为准。
-GitHub 要求至少一位**非作者的代码负责人**批准，任意外部贡献者的批准不能替代它。
-敏感路径必须由仓库所有者批准；新功能、架构、安全、数据迁移及 CI／同步等改动，
-即使文件不在这些路径内，也须由高级维护者确认方向，详见 [MAINTAINERS.md 第 4.3 节](MAINTAINERS.md#43-审查与合入权限)。
-晋升 `main` 和正式发版仍须仓库所有者明确授权。
+[CODEOWNERS](CODEOWNERS) 给出有资格的审查者和保留部件；`next` 要求至少一位**非作者的代码负责人**批准。
+保留部件须由 `zts212653` 审查；其余范围，包括核心代码、依赖、配置、CI、打包及公开产品方向，由维护者团队负责。
+
+`next` 晋升 `main` 和发版也由团队办理，`mindfn`（浪哥）协调发版，仍须满足独立批准和必需检查。
+完整分工及保留部件的审查要求见 [MAINTAINERS.md 第 4.3 节](MAINTAINERS.md#43-审查合入与发版权限)。
+
 
 ## 如何为 Clowder 贡献
 

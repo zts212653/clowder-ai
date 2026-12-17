@@ -18,6 +18,7 @@ function createShutdownController({
   setQuitting,
   setPhase,
   dbg,
+  onRestartRefused,
 }) {
   let quitPromise = null;
   let quitCompleted = false;
@@ -31,15 +32,18 @@ function createShutdownController({
     setUpdatePrompt(null);
   }
 
-  async function stopServices() {
+  async function stopServices(verifyExit = false) {
     const activeServices = getServices();
-    if (!activeServices) return;
+    if (!activeServices) return true;
+    let stopped = false;
     try {
-      await activeServices.stopAll();
+      stopped = (await activeServices.stopAll(verifyExit ? { verifyExit: true, graceful: true } : undefined)) !== false;
+      return stopped;
     } catch (error) {
       dbg(`Service shutdown failed: ${safeErrorMessage(error)}`);
+      return false;
     } finally {
-      if (getServices() === activeServices) setServices(null);
+      if ((!verifyExit || stopped) && getServices() === activeServices) setServices(null);
     }
   }
 
@@ -63,13 +67,22 @@ function createShutdownController({
     }
   }
 
-  function quitApp() {
+  function quitApp({ restart = false } = {}) {
     if (!quitPromise) {
       beginShutdown();
       quitPromise = (async () => {
-        await stopServices();
+        const stopped = await stopServices(restart);
+        if (restart && !stopped) {
+          dbg('Coordinated restart cancelled: owned service exit was not confirmed');
+          setQuitting(false);
+          setPhase('failed');
+          quitPromise = null;
+          await onRestartRefused?.();
+          return;
+        }
         destroyTray();
         quitCompleted = true;
+        if (restart) app.relaunch();
         app.quit();
       })();
     }

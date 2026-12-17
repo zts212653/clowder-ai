@@ -9,6 +9,9 @@ const { CallerDispatchObservationRegistry } = await import(
   '../dist/domains/cats/services/agents/invocation/CallerDispatchObservationRegistry.js'
 );
 const { InvocationTracker } = await import('../dist/domains/cats/services/agents/invocation/InvocationTracker.js');
+const { isWindowsProviderFinalizing, waitForWindowsProviderFinalization } = await import(
+  '../dist/utils/windows-provider-host.js'
+);
 const { InvocationRecordStore } = await import('../dist/domains/cats/services/stores/ports/InvocationRecordStore.js');
 const { ExecutionAdmissionConflict } = await import(
   '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js'
@@ -211,6 +214,43 @@ it('mixed plugin/member queue recipients each take their own execution path', as
   await waitFor(() => deliveries.length === 1 && harness.router.routeExecution.mock.callCount() === 1);
   assert.deepEqual(harness.router.routeExecution.mock.calls[0].arguments[4], ['opus']);
   assert.deepEqual(deliveries, ['pi_test']);
+});
+
+it('persists only per-cat tool totals and verified usage identity from an ordinary Queue execution', async () => {
+  const harness = createHarness({
+    autoDrain: true,
+    async *routeExecution(...args) {
+      await startLifecycle(args, 'turn-usage-counts');
+      const catId = args[4][0];
+      const event = { type: 'tool_use', catId, timestamp: Date.now(), turnInvocationId: 'turn-usage-counts' };
+      yield { ...event, toolName: 'Read', toolUseId: 'read-1', toolInput: { path: 'private-path' } };
+      yield { type: 'tool_use', catId, timestamp: event.timestamp, toolName: 'Read', toolUseId: 'read-1' };
+      yield { ...event, toolName: 'Read', toolUseId: 'read-2' };
+      yield { ...event, toolName: 'mcp:fixture/example' };
+      yield { ...event, toolName: 'Skill' };
+      yield { ...event, type: 'tool_result', toolName: 'Read', toolUseId: 'read-1' };
+      yield {
+        ...event,
+        type: 'done',
+        isFinal: true,
+        metadata: {
+          provider: 'fixture-provider',
+          model: 'fixture-model',
+          usageCarrier: 'fixture-carrier',
+          usage: { outputTokens: 11 },
+        },
+      };
+    },
+  });
+  await admitMessage(harness, { targetCats: ['opus'] });
+  const succeeded = () =>
+    [...harness.invocationRecordStore.records.values()].find(({ status }) => status === 'succeeded');
+  await waitFor(succeeded);
+  assert.deepEqual(succeeded().toolCounts, { opus: { native: 2, mcp: 1, skill: 1 } });
+  assert.deepEqual(succeeded().usageIdentityByCat, {
+    opus: { provider: 'fixture-provider', model: 'fixture-model', carrier: 'fixture-carrier' },
+  });
+  assert.deepEqual(succeeded().usageByCat, { opus: { outputTokens: 11 } });
 });
 
 /** Records and ends the child turn the way invoke-single-cat does, entering the response-pending ledger. */
@@ -427,6 +467,44 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     const remaining = await harness.queue.getDurableEntry('thread-1', queued.entry.id);
     assert.equal(remaining.status, 'queued');
     assert.deepEqual(remaining.targets, ['codex']);
+  });
+
+  it('only the original strict owner admission carries the owner input fact through Queue', async () => {
+    for (const [options, delivery, expected] of [
+      [{ ownerOpening: true }, 'fresh', true],
+      [{ ownerOpening: true }, 'restart', false],
+      [{ ownerOpening: true }, 'duplicate', false],
+      [{}, 'fresh', false],
+      [{ ownerOpening: true, ownerAuthProvenance: 'compatibility_fallback' }, 'fresh', false],
+      [{ ownerOpening: true, sourceCategory: 'scheduled' }, 'fresh', false],
+    ]) {
+      const records = new InvocationRecordStore();
+      if (delivery === 'duplicate') {
+        const create = records.create.bind(records);
+        records.create = async (request) => {
+          assert.equal((await create(request)).outcome, 'created');
+          const existing = await create(request);
+          assert.equal(existing.outcome, 'duplicate');
+          return existing;
+        };
+      }
+      const harness = createHarness({ invocationRecordStore: records });
+      const { entry, message } = await admitMessage(harness, options);
+      if (delivery === 'restart') {
+        Object.defineProperty(harness.queue, 'ownerOpeningGeneration', {
+          value: new InvocationQueue().ownerOpeningGeneration,
+        });
+      }
+      const { started } = await harness.processor.processNext('thread-1', 'user-1');
+      assert.equal(started, true);
+      await waitFor(() => harness.routeCalls.length > 0);
+      const [, , , triggerMessageId, , , call] = harness.routeCalls[0];
+      assert.equal(call.humanDispositionInvocationOrigin, 'queue_replay');
+      assert.equal(call.ownerInput, expected ? 'queued' : undefined, JSON.stringify({ options, delivery }));
+      assert.equal(triggerMessageId, message.id);
+      assert.equal(entry.execution.ownerAuthProvenance, options.ownerAuthProvenance ?? 'strict');
+      assert.equal(call.ownerAuthProvenance, entry.execution.ownerAuthProvenance);
+    }
   });
 
   it('claims and removes admitted work from Queue without leaving a terminal tombstone', async () => {
@@ -1228,6 +1306,62 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     releaseFirst();
     await waitFor(() => calls.length === 2);
     await waitFor(() => harness.queue.getEntrySnapshot('thread-1', 'user-1', second.entry.id) === null);
+  });
+
+  it('keeps same-member work queued across a delayed Windows finalizer and resumes it once', async () => {
+    let confirmExit;
+    const exit = new Promise((resolve) => {
+      confirmExit = resolve;
+    });
+    const calls = [];
+    let firstExecution;
+    let probes = 0;
+    const harness = createHarness({
+      routeExecution: async function* (...args) {
+        const [userId, content, threadId, , cats, , options] = args;
+        const invocationId = `turn-windows-finalizing-${calls.length}`;
+        calls.push(content);
+        await startLifecycle(args, invocationId);
+        if (calls.length === 1) {
+          firstExecution = { executionId: options.parentInvocationId, invocationId, threadId, userId, catId: cats[0] };
+        }
+        try {
+          yield { type: 'done', catId: cats[0], isFinal: true, timestamp: Date.now() };
+        } finally {
+          if (firstExecution.invocationId === invocationId) {
+            await waitForWindowsProviderFinalization(
+              firstExecution,
+              async () => {
+                if (++probes === 1) return false;
+                await exit;
+                return true;
+              },
+              { retryMs: 1 },
+            );
+          }
+        }
+      },
+    });
+    await admitMessage(harness, { content: 'first' });
+    const second = await admitMessage(harness, { content: 'second' });
+
+    try {
+      await harness.processor.requestDrain('thread-1');
+      await waitFor(() => firstExecution && isWindowsProviderFinalizing(firstExecution));
+      await harness.processor.requestDrain('thread-1');
+      assert.deepEqual(calls, ['first']);
+      assert.equal(harness.queue.getEntrySnapshot('thread-1', 'user-1', second.entry.id)?.status, 'queued');
+    } finally {
+      confirmExit();
+    }
+    await waitFor(() => harness.queue.getEntrySnapshot('thread-1', 'user-1', second.entry.id) === null);
+    await waitFor(
+      () =>
+        [...harness.invocationRecordStore.records.values()].filter((record) => record.status === 'succeeded').length ===
+        2,
+    );
+    assert.deepEqual(calls, ['first', 'second']);
+    assert.equal(probes, 2);
   });
 
   it('restores a claimed target when routing fails before the response receiver exists', async () => {

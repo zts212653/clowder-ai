@@ -41,6 +41,8 @@ export interface ActiveExecutionProjection {
   readonly projectPath?: string;
   readonly catId: string;
   readonly kind: ActiveExecutionKind;
+  /** The host is preparing the invocation or verifying provider shutdown after its reply. */
+  readonly phase?: 'preparing' | 'finalizing';
   /** Human running-work UI role from the exact durable child, never a display-name guess. */
   readonly executionKind?: TurnExecutionKind;
   /** Allowlisted category only; raw managed-command text never crosses this boundary. */

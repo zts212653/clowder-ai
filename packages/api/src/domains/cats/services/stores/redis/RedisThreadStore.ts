@@ -25,7 +25,6 @@ import type { StoreReadOptions } from '../ports/StoreReadOptions.js';
 import { awaitStoreRead, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
 import type {
   BootcampStateV1,
-  ConnectorHubStateV1,
   EnsureOnboardingThreadResult,
   ExternalRuntimeAnchorRuntime,
   IThreadStore,
@@ -40,6 +39,7 @@ import type {
   ThreadPluginOwnershipV1,
   ThreadRoutingPolicyV1,
   ThreadSystemKind,
+  UserRequestedTitleResult,
   VotingStateV1,
 } from '../ports/ThreadStore.js';
 import {
@@ -748,7 +748,16 @@ export class RedisThreadStore implements IThreadStore {
 
   async updateTitle(threadId: string, title: string): Promise<void> {
     const key = ThreadKeys.detail(threadId);
-    await this.setDetailFields(key, 'title', title, 'titleSource', 'user', 'titleCatId', '');
+    const changed = await this.redis.eval(
+      `if redis.call('HEXISTS', KEYS[1], 'id') == 0 then return 0 end
+       redis.call('HSET', KEYS[1], 'title', ARGV[1], 'titleSource', 'user', 'titleCatId', '')
+       redis.call('HINCRBY', KEYS[1], 'userTitleRevision', 1)
+       return 1`,
+      1,
+      key,
+      title,
+    );
+    if (changed === 1) await this.applyKeyRetention([key]);
   }
 
   async setSessionImport(threadId: string, value: NonNullable<Thread['sessionImport']>): Promise<void> {
@@ -766,6 +775,7 @@ export class RedisThreadStore implements IThreadStore {
     title: string,
     source: 'temporary' | 'cat',
     catId?: string,
+    intent: 'name' | 'update' = 'name',
   ): Promise<boolean> {
     const key = ThreadKeys.detail(threadId);
     const changed = await this.redis.eval(
@@ -776,9 +786,10 @@ export class RedisThreadStore implements IThreadStore {
       local current = redis.call('HGET', KEYS[1], 'title') or ''
       local source = redis.call('HGET', KEYS[1], 'titleSource')
       if not source then source = current == '' and 'temporary' or 'user' end
-      if source ~= 'temporary' then return 0 end
+      if ARGV[4] == 'name' and source ~= 'temporary' then return 0 end
+      if ARGV[4] == 'update' and source == 'user' then return 0 end
       if ARGV[2] == 'temporary' and current ~= '' then return 0 end
-      redis.call('HSET', KEYS[1], 'title', ARGV[1], 'titleSource', ARGV[2], 'titleCatId', ARGV[3])
+      redis.call('HSET', KEYS[1], 'title', ARGV[1], 'titleSource', ARGV[2], 'titleCatId', ARGV[2] == 'cat' and ARGV[3] or '')
       return 1
     `,
       1,
@@ -786,9 +797,38 @@ export class RedisThreadStore implements IThreadStore {
       title,
       source,
       catId ?? '',
+      source === 'cat' ? intent : 'name',
     );
     if (changed === 1) await this.applyKeyRetention([key]);
     return changed === 1;
+  }
+
+  async setUserRequestedTitle(
+    threadId: string,
+    title: string,
+    expectedUserTitleRevision: number,
+    requestMessageId: string,
+  ): Promise<UserRequestedTitleResult> {
+    const key = ThreadKeys.detail(threadId);
+    const result = await this.redis.eval(
+      `if redis.call('HEXISTS', KEYS[1], 'id') == 0 then return 'not_found' end
+       local deleted = redis.call('HGET', KEYS[1], 'deletedAt')
+       if deleted and deleted ~= '' and deleted ~= '0' then return 'deleted' end
+       local revision = tonumber(redis.call('HGET', KEYS[1], 'userTitleRevision') or '0')
+       if revision ~= tonumber(ARGV[2]) then return 'revision_conflict' end
+       local lastRequestId = redis.call('HGET', KEYS[1], 'lastAppliedTitleRequestId')
+       if lastRequestId and ARGV[3] <= lastRequestId then return 'stale_request' end
+       redis.call('HSET', KEYS[1], 'title', ARGV[1], 'titleSource', 'user', 'titleCatId', '',
+         'lastAppliedTitleRequestId', ARGV[3])
+       return 'applied'`,
+      1,
+      key,
+      title,
+      String(expectedUserTitleRevision),
+      requestMessageId,
+    );
+    if (result === 'applied') await this.applyKeyRetention([key]);
+    return result as UserRequestedTitleResult;
   }
 
   async compareAndSetTitle(threadId: string, expectedTitle: string, nextTitle: string): Promise<boolean> {
@@ -1034,15 +1074,6 @@ export class RedisThreadStore implements IThreadStore {
       await this.deleteDetailFields(key, 'threadKind');
     } else {
       await this.setDetailFields(key, 'threadKind', kind);
-    }
-  }
-
-  async updateConnectorHubState(threadId: string, state: ConnectorHubStateV1 | null): Promise<void> {
-    const key = ThreadKeys.detail(threadId);
-    if (state === null) {
-      await this.deleteDetailFields(key, 'connectorHubState');
-    } else {
-      await this.setDetailFields(key, 'connectorHubState', JSON.stringify(state));
     }
   }
 
@@ -1478,6 +1509,8 @@ export class RedisThreadStore implements IThreadStore {
       title: thread.title ?? '',
       titleSource: thread.titleSource ?? (thread.title ? 'user' : 'temporary'),
       titleCatId: thread.titleCatId ?? '',
+      userTitleRevision: String(thread.userTitleRevision ?? 0),
+      ...(thread.lastAppliedTitleRequestId ? { lastAppliedTitleRequestId: thread.lastAppliedTitleRequestId } : {}),
       ...(thread.sessionImport
         ? {
             sessionImportSessionId: thread.sessionImport.sessionId,
@@ -1558,9 +1591,6 @@ export class RedisThreadStore implements IThreadStore {
     if (thread.systemKind) {
       result.systemKind = thread.systemKind;
     }
-    if (thread.connectorHubState) {
-      result.connectorHubState = JSON.stringify(thread.connectorHubState);
-    }
     if (thread.pluginOwnership) {
       result.pluginOwnership = JSON.stringify(thread.pluginOwnership);
     }
@@ -1599,6 +1629,8 @@ export class RedisThreadStore implements IThreadStore {
             ? 'user'
             : 'temporary',
       ...(data.titleCatId ? { titleCatId: data.titleCatId } : {}),
+      userTitleRevision: Number(data.userTitleRevision ?? 0),
+      ...(data.lastAppliedTitleRequestId ? { lastAppliedTitleRequestId: data.lastAppliedTitleRequestId } : {}),
       ...(data.sessionImportSessionId && data.sessionImportCatId
         ? {
             sessionImport: { sessionId: data.sessionImportSessionId, catId: data.sessionImportCatId },
@@ -1751,12 +1783,12 @@ export class RedisThreadStore implements IThreadStore {
         data.systemKind === 'collective_channel')
     ) {
       result.systemKind = data.systemKind as ThreadSystemKind;
-    }
-    if (data.connectorHubState) {
+    } else if (data.connectorHubState) {
+      // Older Hosts marked IM Hub threads with this field. Keep the stored row readable on rollback.
       try {
-        const parsed = JSON.parse(data.connectorHubState);
-        if (parsed && typeof parsed === 'object' && parsed.v === 1) {
-          result.connectorHubState = parsed as ConnectorHubStateV1;
+        const parsed: unknown = JSON.parse(data.connectorHubState);
+        if (parsed && typeof parsed === 'object' && 'v' in parsed && parsed.v === 1) {
+          result.systemKind = 'connector_hub';
         }
       } catch {
         /* ignore malformed JSON */

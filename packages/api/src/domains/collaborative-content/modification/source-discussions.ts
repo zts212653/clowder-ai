@@ -1,11 +1,11 @@
 import type { ContentModificationRecord, ContentSourceDiscussion } from '@cat-cafe/shared';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import {
   type MediaReviewPrincipal,
   type PublishedMediaAccess,
   withContentTask,
-} from '../../video-studio/content-owner/published-media-access.js';
+} from '../../content-owner/published-media-access.js';
 import { WorkspaceContentSourceError } from '../../workspace/workspace-content-source.js';
 import { ArtifactReviewError } from '../artifact-review/errors.js';
 import type { ArtifactReviewService } from '../artifact-review/service.js';

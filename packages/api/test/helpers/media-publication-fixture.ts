@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCatId } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import { scanAndPublishCodexImages } from '../../src/domains/cats/services/agents/providers/codex-image-scanner.js';
+import { publishGeneratedImage } from '../../src/domains/cats/services/agents/providers/generated-image-publication.js';
 import { CliRawArchive } from '../../src/domains/cats/services/session/CliRawArchive.js';
+import { codexNativeImageOutputs } from '../../src/domains/collaborative-content/modification/media-publication/codex-native-image-origin.js';
 import { mediaMessageFixture } from './media-message-fixture.js';
 
 export async function mediaPublicationFixture(
@@ -140,14 +141,17 @@ export async function mediaPublicationFixture(
   ];
   const archive = new CliRawArchive({ archiveDir: join(nativeRoot, 'raw') });
   for (const entry of envelopes) await archive.append(childId, { transport: 'codex_app_server', ...entry });
-  const images = await scanAndPublishCodexImages({
-    codexSessionId: sessionId,
-    codexHome,
+  const [output] = codexNativeImageOutputs({ invocationId: childId, envelopes }, sessionId);
+  assert.ok(output, 'native producer evidence is required before recovery');
+  const image = await publishGeneratedImage({
+    sourcePath: output.sourcePath,
+    mimeType: 'image/png',
+    publicationKey: `codex-${sessionId}-exec-generated.png`,
+    provider: 'codex',
+    toolName: 'image_gen',
     uploadDir: f.root,
-    nativeSource: { invocationId: childId, envelopes },
+    nativeOrigin: output.origin,
   });
-  assert.equal(images.length, 1, 'real copied pixels and native generation must exist before recovery');
-  const image = images[0]!;
   assert.deepEqual(await readFile(image.absPath), pixels);
   if (options.producerStatus !== 'running') {
     await f.dispatch.releaseProvider(childId, options.producerStatus ?? 'succeeded');

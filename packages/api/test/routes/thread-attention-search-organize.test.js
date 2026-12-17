@@ -71,7 +71,6 @@ describe('F277 search organizing and guarded undo', () => {
     for (const thread of threads) {
       thread.deletedAt = null;
       delete thread.systemKind;
-      delete thread.connectorHubState;
     }
     failOnce = undefined;
     await rm(join(projectRoot, '.cat-cafe'), { recursive: true, force: true });
@@ -221,7 +220,7 @@ describe('F277 search organizing and guarded undo', () => {
     [
       'Hub',
       (thread) => {
-        thread.connectorHubState = { v: 1 };
+        thread.systemKind = 'connector_hub';
       },
     ],
     [
@@ -258,7 +257,6 @@ describe('F277 search organizing and guarded undo', () => {
 
       threads[2].deletedAt = null;
       delete threads[2].systemKind;
-      delete threads[2].connectorHubState;
       absent.clear();
       assert.deepEqual((await snapshot()).groups, original, 'recovering the partner rebuilds the original Group');
     });

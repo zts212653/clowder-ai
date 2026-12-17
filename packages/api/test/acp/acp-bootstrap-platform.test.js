@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { basename, dirname, win32 } from 'node:path';
 import { test } from 'node:test';
-import { resolveAcpBootstrapRoot } from '../../dist/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
+import { resolveAcpBootstrapRoot } from '../../dist/config/acp-bootstrap/acp-bootstrap-cwd.js';
 
 test('Windows ACP bootstrap uses the user temp directory, including a non-system drive', () => {
   // Call the production resolver on every host; no runtime directory is created.

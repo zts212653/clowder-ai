@@ -1,5 +1,5 @@
 import type { AssetCanonMutation, VideoProjectAssetVersion } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { WorkPrincipal } from '../works/types.js';
 import { indexedVersionRef } from './identity.js';
 import { requireCanonAsset } from './mutations.js';

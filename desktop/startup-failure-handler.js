@@ -29,13 +29,14 @@ function createStartupFailureHandler({
       // One failure owns the shutdown: later failures share the same promise, so
       // services are stopped once and the returned promise is never orphaned.
       handling = (async () => {
+        let canRestart = false;
         try {
-          await stopServices();
+          canRestart = (await stopServices()) !== false;
         } catch (stopError) {
           logUnfinished('stop services', stopError);
         }
         try {
-          const outcome = (await showFailure(message, error)) ?? 'quit';
+          const outcome = (await showFailure(message, error, canRestart)) ?? 'quit';
           // A relaunch already replaced this process; quitting here would race it.
           if (outcome === 'relaunch') return;
         } catch (showError) {

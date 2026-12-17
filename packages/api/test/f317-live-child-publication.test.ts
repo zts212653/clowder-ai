@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { CodexAppServerClient } from '../src/domains/cats/services/agents/providers/CodexAppServerClient.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveSubexecutionLog } from '../src/domains/concierge/live/live-subexecution-log.js';
+import { runBundledCodexLive } from './helpers/bundled-codex-live-fixture.mjs';
 
 for (const { childCompletes, recordFailure } of [
   { childCompletes: true, recordFailure: false },
   { childCompletes: false, recordFailure: false },
   { childCompletes: false, recordFailure: true },
 ]) {
-  test(`the actual Live client publishes child facts once and drains unfinished children (completed=${childCompletes},recordFailure=${recordFailure})`, async () => {
+  test(`the packaged Live worker publishes child facts once and closes its connection (completed=${childCompletes},recordFailure=${recordFailure})`, async (t) => {
     const queue: unknown[] = [];
     let waiter: ((result: IteratorResult<unknown>) => void) | undefined;
     let closed = false;
@@ -54,6 +54,7 @@ for (const { childCompletes, recordFailure } of [
           });
         if (message.method === 'turn/start') {
           push({ id: message.id, result: { turn: { id: 'turn', status: 'inProgress' } } });
+          push({ method: 'turn/started', params: { threadId: 'root', turn: { id: 'turn', status: 'inProgress' } } });
           push({
             method: 'item/started',
             params: {
@@ -126,15 +127,13 @@ for (const { childCompletes, recordFailure } of [
       },
       observeSubexecution: log.observe.bind(log),
     };
-    const client = new CodexAppServerClient({ wire, requestTimeoutMs: 1000 });
     const rootEvents: unknown[] = [];
     const consume = async () => {
-      for await (const event of client.run({
-        prompt: { kind: 'frozen', prompt: 'supplied material only' },
-        thread: { kind: 'start' },
-        model: 'test-model',
+      for await (const event of runBundledCodexLive(t, {
+        wire,
+        prompt: 'supplied material only',
+        threadId: 'root',
         live,
-        timeoutMs: 1000,
       }))
         rootEvents.push(event);
     };
@@ -148,11 +147,10 @@ for (const { childCompletes, recordFailure } of [
       ).length,
       recordFailure ? 0 : childCompletes ? 4 : 3,
     );
-    assert.equal(terminated, !childCompletes, 'an unfinished child cannot survive in a returned warm Host');
+    assert.equal(terminated, true, 'the scoped connection closes even while child work remains');
     assert.equal(
       rootEvents.some(
-        (event) =>
-          typeof event === 'object' && event !== null && 'type' in event && event.type === 'app_server.subexecution',
+        (event) => typeof event === 'object' && event !== null && 'type' in event && event.type === 'subexecution',
       ),
       false,
       'child facts already published through the Host cannot also become root collector text',

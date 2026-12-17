@@ -24,7 +24,7 @@ test(
     });
     await producer.app.register(configRoutes, { projectRoot: producer.root, auditLog: { append: async () => {} } });
     await producer.app.register(sessionStrategyConfigRoutes);
-    const { context, page, state } = await scene(1280, false, false, false, {
+    const { context, page, state } = await scene(1280, false, false, {
       catsProducer: producer,
       settingsProducer: producer,
       accounts: [{ id: 'codex', clientId: 'openai', authType: 'oauth', displayName: '隔离测试账号', builtin: true }],
@@ -94,7 +94,7 @@ test(
       initialModel: 'fixture-model',
       retainRoot: true,
     });
-    const { context, page, state } = await scene(1280, false, false, false, { catsProducer: producer });
+    const { context, page, state } = await scene(1280, false, false, { catsProducer: producer });
     try {
       await page.goto('https://f322-members.test/settings?s=members&cat=gemini38');
       await page.getByTestId('member-settings-page').waitFor();

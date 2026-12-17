@@ -1,8 +1,5 @@
 import type { CatId } from '@cat-cafe/shared';
-import type {
-  CodexLiveContextKind,
-  CodexLiveNativeClient,
-} from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveContextKind, LiveNativeClient } from '../companion/live-native-port.js';
 import { LiveCarrierUnavailableError } from '../LiveCarrierOperationGate.js';
 
 export interface LiveContextScope {
@@ -16,7 +13,7 @@ export interface LiveContextScope {
 
 export interface LiveControlledContext {
   readonly scope: LiveContextScope;
-  readonly kind: CodexLiveContextKind;
+  readonly kind: LiveContextKind;
   readonly text: string;
   readonly sourceRefs: readonly string[];
   readonly signal: AbortSignal;
@@ -81,7 +78,7 @@ interface ContextGateDeps {
   matchesInvocation(query: { invocationId: string; catId: string; threadId: string }): boolean;
   householdToolsEnabled(): boolean;
   verifyCompanion(): Promise<boolean>;
-  client(): CodexLiveNativeClient | undefined;
+  client(): LiveNativeClient | undefined;
   run<T>(operation: () => Promise<T>): Promise<T>;
 }
 

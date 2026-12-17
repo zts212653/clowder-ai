@@ -11,6 +11,7 @@ import {
 } from '@cat-cafe/shared';
 import { usePathname } from 'next/navigation';
 import {
+  type ComponentRef,
   type MutableRefObject,
   memo,
   useCallback,
@@ -68,7 +69,10 @@ import { ThreadChatRuntimeProvider, useThreadChatRuntime } from '@/components/th
 import {
   getContextAttachmentDraft,
   getThreadDraft,
+  hasLegacyThreadDraft,
   hasPendingThreadDraft,
+  persistThreadDraftText,
+  readVerifiedLegacyThreadDraft,
   subscribeContextAttachmentDrafts,
   subscribeThreadDrafts,
   syncContextAttachmentDraftToStorage,
@@ -98,12 +102,18 @@ import { useApprovalResult } from '@/lib/use-approval-result';
 import { useActiveExecutionStore } from '@/stores/activeExecutionStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useInputHistoryStore } from '@/stores/inputHistoryStore';
+import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { initSidebarWidth, useSidebarStore } from '@/stores/sidebarStore';
 import { useToastStore } from '@/stores/toastStore';
-import { API_URL, apiFetch } from '@/utils/api-client';
-import { apiSessionIdentity } from '@/utils/api-session-identity';
+import { API_URL, apiFetch, ensureApiSession } from '@/utils/api-client';
+import { type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
+import { createBrowserUuid } from '@/utils/browser-uuid';
 import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
-import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
+import {
+  invalidateSidebarProjection,
+  refreshSidebarThreadSnapshot,
+  scheduleSidebarBackgroundInvalidation,
+} from '@/utils/sidebar-thread-snapshot';
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
 import { composerInsertFromRecall, requestTrueRecall } from '@/utils/true-recall';
 import { getUserId } from '@/utils/userId';
@@ -111,15 +121,16 @@ import { type ChatData, composerTrigger } from './chat-models';
 import { type CloudRecoveryBinding, type CloudRecoveryTarget, cloudRecoveryTargets } from './cloud-models';
 import { readThreadExportAddress } from './export-route';
 import { submitInteractiveGroup } from './interactive-actions';
+import { prepareInterfaceReload } from './interface-reload-guard';
 import {
   createNativeMember,
+  detectNativeMembers,
   pickMemberTemplate,
   prepareNativePartner,
   readMemberCanon,
   readMemberClientSettings,
   readMemberRuntimeModels,
   readMemberSettings,
-  readNativeMembers,
   readVoiceChoices,
   removeMember,
   runMemberProviderSetup,
@@ -146,9 +157,10 @@ import {
   wholeSelection,
 } from './message-selection';
 import { request, write } from './owner-api';
+import { PdlStartupFailure, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
-import { callPluginOperation, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
+import { callPluginOperation, readPluginIndex, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
 import type { ScheduleBinding } from './proposal-models';
 import {
   decideProposal,
@@ -157,9 +169,11 @@ import {
   proposalFromBody,
   proposalPath,
   proposalView,
+  readProposal,
   recheckProposal,
   requestProposalRevision,
 } from './proposal-models';
+import { withQuery } from './request-path';
 import { mountChat } from './runtime';
 import {
   type QuestionBinding,
@@ -182,11 +196,13 @@ import {
   subscribePush,
   unsubscribePush,
 } from './settings-actions';
+import { renameThreadTitleOptimistic } from './thread-rename';
 import type { ChatPort, ChatUiState, SidebarSnapshot } from './types';
 import { useConsoleCommandBindings } from './useConsoleCommandBindings';
 import { useBrakeBindings } from './useOpsBindings';
 import { useReplyBindings } from './useReplyBindings';
-import { type DraftFile, useServerComposerDraft } from './useServerComposerDraft';
+import { type ComposerDraft, type DraftFile, useServerComposerDraft } from './useServerComposerDraft';
+import { WorkspaceXlsxPreviews } from './WorkspaceXlsxPreviews';
 
 const confirmRouting: RoutingConfirmation = (request) => window.clowderChat.confirm('routingRedirect', request);
 
@@ -225,6 +241,12 @@ async function downloadImages(urls: readonly string[], blocks: readonly MessageC
   );
 }
 
+/** Fill remaining slots without removing already saved draft attachments. */
+export function fitRestoredComposerAttachments(restored: File[], added: File[]) {
+  const files = [...restored, ...added].slice(0, 5);
+  return { files, omitted: restored.length + added.length - files.length };
+}
+
 function subscribeDraftOwner(onChange: () => void): () => void {
   const stopText = subscribeThreadDrafts(onChange),
     stopContext = subscribeContextAttachmentDrafts(onChange);
@@ -254,19 +276,21 @@ function writeSendAttempt(threadId: string, attempt: SendAttempt | null) {
  */
 export async function sendHeldDraft(input: {
   threadId: string;
+  owner?: string;
   signature: string;
   keyed: boolean;
   send: (attemptKey: string) => Promise<unknown>;
   hold: (on: boolean) => void;
   clear: () => void;
 }): Promise<boolean> {
-  const prior = readSendAttempt(input.threadId);
+  const attemptScope = JSON.stringify([input.owner, input.threadId]);
+  const prior = readSendAttempt(attemptScope);
   const key = prior?.signature === input.signature ? prior.key : crypto.randomUUID();
-  if (input.keyed) writeSendAttempt(input.threadId, { key, signature: input.signature });
+  if (input.keyed) writeSendAttempt(attemptScope, { key, signature: input.signature });
   input.hold(true);
   try {
     if ((await input.send(key)) === false) return false;
-    writeSendAttempt(input.threadId, null);
+    writeSendAttempt(attemptScope, null);
     input.clear();
     return true;
   } finally {
@@ -282,29 +306,33 @@ export function PdlAppHost() {
     () => true,
     () => false,
   );
-  const exportAddress = readThreadExportAddress(new URL(browserPath, 'https://pdl.invalid'));
+  const address = new URL(browserPath, 'https://pdl.invalid');
+  const exportAddress = readThreadExportAddress(address);
   const threadId = exportAddress?.threadId ?? getThreadIdFromPathname(browserPath);
   const pendingJump = useRef<PendingThreadJump | null>(null);
   // An address that names a message (/thread/:id?message=…&block=… — links in messages, matter sources) opens that
   // thread at that message, and at that card part when it names one, through the same jump as an in-app link. Each
-  // address is taken once.
+  // path and query are taken once. Changing the PDL view hash keeps the reader at the saved offset.
   const addressJump = useRef('');
-  const addressQuery = new URL(browserPath, 'https://pdl.invalid').searchParams;
-  const addressMid = addressQuery.get('message') ?? addressQuery.get('messageId');
-  const addressBlock = addressQuery.get('block');
-  if (addressMid && addressJump.current !== browserPath) {
-    addressJump.current = browserPath;
-    pendingJump.current = { threadId, mid: addressMid, ...(addressBlock ? { block: addressBlock } : {}) };
+  const jumpAddress = address.pathname + address.search;
+  if (addressJump.current !== jumpAddress) {
+    addressJump.current = jumpAddress;
+    const mid = address.searchParams.get('message') ?? address.searchParams.get('messageId');
+    const block = address.searchParams.get('block');
+    if (mid) pendingJump.current = { threadId, mid, ...(block ? { block } : {}) };
   }
   // Where the reader is: once the conversation stops scrolling, the address names the message at the middle of the
   // view (?message=…), or nothing at the latest. A refresh reopens there through the same address jump, which puts
   // that message in the middle again, so the record stays put; writing the address is not itself a jump.
   useEffect(() => {
-    const settle = (event: Event) => {
-      const stream = event.target;
-      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+    const updateAddress = (stream: HTMLElement) => {
+      if (!stream.isConnected) return;
       const url = new URL(window.location.href);
       if (!url.pathname.startsWith('/thread/')) return;
+      if (pendingJump.current?.threadId === getThreadIdFromPathname(url.pathname)) return;
+      const requestedMid = url.searchParams.get('message') ?? url.searchParams.get('messageId');
+      // At a scroll boundary the visible destination can be away from the viewport center.
+      if (requestedMid && requestedMid === window.clowderChat?.messageJumpTarget) return;
       const view = stream.getBoundingClientRect(),
         middle = (view.top + view.bottom) / 2;
       const message =
@@ -318,18 +346,33 @@ export function PdlAppHost() {
       url.searchParams.delete('block');
       if (mid) url.searchParams.set('message', mid);
       else url.searchParams.delete('message');
-      const next = url.pathname + url.search + url.hash;
+      const bookmark = url.pathname + url.search;
+      const next = bookmark + url.hash;
       if (next === browserLocation()) return;
-      addressJump.current = next;
+      addressJump.current = bookmark;
       window.history.replaceState(window.history.state, '', next);
+    };
+    const settle = (event: Event) => {
+      const stream = event.target;
+      if (!(stream instanceof HTMLElement) || stream.id !== 'stream') return;
+      if (!window.clowderChat?.messageJumpPending) {
+        updateAddress(stream);
+        return;
+      }
+      // A message jump can still be correcting the browser's first clamped scroll.
+      requestAnimationFrame(() => {
+        if (!window.clowderChat?.messageJumpPending) updateAddress(stream);
+      });
     };
     document.addEventListener('scrollend', settle, true);
     return () => document.removeEventListener('scrollend', settle, true);
   }, []);
   const [needed, setNeeded] = useState<ReadonlySet<string>>(new Set());
+  const [startup, setStartup] = useState<'loading' | 'ready' | 'failed'>('loading');
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
-      <div id="app" />
+      <div id="app" hidden={startup === 'failed'} />
+      {startup === 'loading' && <PdlStartupStatus />}
       {inBrowser && (
         <ChatBinding
           key={browserPath.includes('#export-') ? browserPath : 'console'}
@@ -337,11 +380,77 @@ export function PdlAppHost() {
           pendingJump={pendingJump}
           needed={needed}
           setNeeded={setNeeded}
+          onStartup={setStartup}
           exportMids={exportAddress?.mids}
         />
       )}
     </ThreadChatRuntimeProvider>
   );
+}
+
+/** Mark the conversation being left without notifying the sidebar on each edit. */
+export function useThreadDraftMarker(threadId: string, session = apiSessionIdentity.getSnapshot()) {
+  const leaving = useMemo(() => ({ current: false, hasCommittedText: false }), [threadId, session]);
+  const setThreadHasDraft = useChatStore((state) => state.setThreadHasDraft);
+  useLayoutEffect(
+    () => () => {
+      if (apiSessionIdentity.getSnapshot() === session) setThreadHasDraft(threadId, leaving.current);
+    },
+    [threadId, leaving, session, setThreadHasDraft],
+  );
+  return leaving;
+}
+
+/** The one shape compared across the sent composer, the current one and the stored one. */
+export function draftSignatureOf(
+  text: string,
+  images: readonly File[],
+  contexts: readonly ContextAttachment[],
+  replyId: string | null,
+): string {
+  return JSON.stringify([
+    text.trim(),
+    images.map((file) => [file.name, file.size, file.lastModified]),
+    contexts,
+    replyId,
+  ]);
+}
+
+export type SentDraftClearResult = 'cleared' | 'kept-new';
+
+const EMPTY_SENT_DRAFT_SIGNATURE = JSON.stringify(['', [], [], null]);
+
+/** A taken send clears the draft that produced it, wherever the owner is now. */
+export function clearSentDraftState(input: {
+  sent: string;
+  currentThreadId: string;
+  sentSignature: string;
+  currentSignature: string;
+  storedSignature: string;
+  clearCurrent: () => void;
+  clearStored: () => void;
+  setHasDraft: (threadId: string, hasDraft: boolean) => void;
+}): SentDraftClearResult {
+  const isNewerDraft = (signature: string) =>
+    signature !== EMPTY_SENT_DRAFT_SIGNATURE && signature !== input.sentSignature;
+  if (input.currentThreadId === input.sent) {
+    // The owner typed or attached something after pressing send: that draft is newer than the receipt.
+    if (isNewerDraft(input.currentSignature)) {
+      input.setHasDraft(input.sent, true);
+      return 'kept-new';
+    }
+    if (input.currentSignature === input.sentSignature) input.clearCurrent();
+    input.setHasDraft(input.sent, false);
+    return 'cleared';
+  }
+  // The same rule for the copy the conversation kept while the owner was elsewhere.
+  if (isNewerDraft(input.storedSignature)) {
+    input.setHasDraft(input.sent, true);
+    return 'kept-new';
+  }
+  if (input.storedSignature === input.sentSignature) input.clearStored();
+  input.setHasDraft(input.sent, false);
+  return 'cleared';
 }
 
 function ChatBinding({
@@ -350,14 +459,22 @@ function ChatBinding({
   exportMids,
   needed,
   setNeeded,
+  onStartup,
 }: {
   threadId: string;
   exportMids?: readonly string[] | null;
   needed: ReadonlySet<string>;
   setNeeded: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
+  onStartup: (state: 'ready' | 'failed') => void;
   pendingJump: MutableRefObject<PendingThreadJump | null>;
 }) {
   const { socketConnected, registerIndexEventHandler } = useThreadChatRuntime([threadId]);
+  const session = useSyncExternalStore(
+    apiSessionIdentity.subscribe,
+    apiSessionIdentity.getSnapshot,
+    apiSessionIdentity.getSnapshot,
+  );
+  const displayedSession = useRef(session);
   const neededNow = useRef(needed);
   neededNow.current = needed;
   // Reconnect makes the same needed sources appear again without losing their held data.
@@ -369,13 +486,24 @@ function ChatBinding({
     socketConnected,
     need('chat.readonly') || need('chat.forwardingBlocked') || need('chat.updateRequired'),
   );
-  const loadEarlier = history.loadEarlier;
+  const [messageWindow, setMessageWindow] = useState<{ id: string; count: number }>();
+  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 10;
+  const clipped = exportMids === undefined && history.messages.length > windowSize;
+  const viewportMessages = useMemo(
+    () => (clipped ? history.messages.slice(-windowSize) : history.messages),
+    [clipped, history.messages, windowSize],
+  );
+  const loadEarlier = useCallback(() => {
+    if (!clipped) return history.loadEarlier();
+    setMessageWindow({ id: threadId, count: windowSize + 20 });
+    return Promise.resolve(true);
+  }, [clipped, history.loadEarlier, threadId, windowSize]);
   const surfaceMessages = useMemo(
     () =>
       exportMids === undefined
-        ? history.messages
+        ? viewportMessages
         : selectMessagesForExport(history.messages, exportMids ?? []).messages,
-    [history.messages, exportMids],
+    [history.messages, viewportMessages, exportMids],
   );
   const { cats, isLoading: catsLoading } = useCatData();
   const hub = useHubSocket();
@@ -394,6 +522,21 @@ function ChatBinding({
     })),
   );
   const queue = useChatStore((s) => s.getThreadState(threadId).queue);
+  const handoffDeadline = Math.min(
+    ...queue.flatMap((entry) => (entry.taskHandoffWait?.phase === 'waiting' ? [entry.taskHandoffWait.deadlineAt] : [])),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(handoffDeadline)) return;
+    let disposed = false;
+    const timer = setTimeout(
+      () => void reconcileThreadWithServer(threadId, () => disposed, 'PdlTaskHandoffDeadline'),
+      Math.max(0, handoffDeadline - Date.now()),
+    );
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [threadId, handoffDeadline]);
   const flaggedDrafts = useChatStore(
     useShallow((s) =>
       Object.fromEntries(
@@ -417,7 +560,7 @@ function ChatBinding({
   );
   const drafts = useMemo(
     () => ({
-      ...flaggedDrafts,
+      ...(displayedSession.current === session ? flaggedDrafts : {}),
       ...Object.fromEntries(
         keptDrafts
           .split('\u0000')
@@ -425,7 +568,7 @@ function ChatBinding({
           .map((id) => [id, true]),
       ),
     }),
-    [flaggedDrafts, keptDrafts],
+    [flaggedDrafts, keptDrafts, session],
   );
   const invocations = useChatStore((s) => s.getThreadState(threadId).catInvocations);
   const live = useChatStore(
@@ -480,9 +623,17 @@ function ChatBinding({
   const pluginTargets = usePluginTargets(need('chat.pluginTargets'));
   // One draft per conversation, kept in browser storage (thread-drafts): read when it opens, written as it changes.
   const drafting = exportMids === undefined;
+  const legacyDraft = useMemo(
+    () => !!(drafting && session.ownerUserId && hasLegacyThreadDraft(threadId)),
+    [drafting, session, threadId],
+  );
   const inputChanged = useRef<() => void>();
   const serverDraft = useRef<ReturnType<typeof useServerComposerDraft>>();
-  const leaving = useRef(false);
+  const leaving = useThreadDraftMarker(threadId, session);
+  // IME composition is transient: keep it in the input state, but do not persist it as a draft.
+  const composingRef = useRef(false);
+  const [composing, setComposing] = useState(false);
+  const draftRevision = useRef(0);
   const [images, setImages] = useState<File[]>(() => threadImageDrafts.get(threadId) ?? []);
   const [replyNotices, setReplyNotices] = useState<ChatData['replyNotices']>([]);
   const [sendingThreads, setSendingThreads] = useState<Record<string, true>>({});
@@ -517,16 +668,21 @@ function ChatBinding({
     clock: Date.now(),
     f: {},
   });
-  const writeInput = useCallback((text: string) => {
-    ui.current.draft!['chat-input'] = text;
-    leaving.current = !!(
-      text.trim() ||
-      current.current.images.length ||
-      current.current.contexts.length ||
-      current.current.reply
-    );
-    inputChanged.current?.();
-  }, []);
+  const writeInput = useCallback(
+    (text: string) => {
+      draftRevision.current += 1;
+      ui.current.draft!['chat-input'] = text;
+      if (!composingRef.current) leaving.hasCommittedText = !!text.trim();
+      leaving.current = !!(
+        leaving.hasCommittedText ||
+        current.current.images.length ||
+        current.current.contexts.length ||
+        current.current.reply
+      );
+      inputChanged.current?.();
+    },
+    [leaving],
+  );
   const setInput = useCallback(
     (value: React.SetStateAction<string>) => {
       writeInput(typeof value === 'function' ? value(ui.current.draft!['chat-input']) : value);
@@ -534,10 +690,13 @@ function ChatBinding({
     },
     [writeInput],
   );
-  const [conversation, setConversation] = useState(threadId);
-  if (conversation !== threadId) {
+  const [conversation, setConversation] = useState({ threadId, session });
+  if (conversation.threadId !== threadId || conversation.session !== session) {
     const text = drafting ? getThreadDraft(threadId) : '';
-    setConversation(threadId);
+    setConversation({ threadId, session });
+    composingRef.current = false;
+    setComposing(false);
+    if (conversation.session !== session) setSendingThreads({});
     setImages(threadImageDrafts.get(threadId) ?? []);
     setContexts(drafting ? [...getContextAttachmentDraft(threadId)] : []);
     setContextQuery('');
@@ -556,36 +715,63 @@ function ChatBinding({
   }
   // Picked images stay with their conversation for this session (the five most recent).
   useLayoutEffect(() => {
+    if (apiSessionIdentity.getSnapshot() !== session) return;
     if (images.length) {
       threadImageDrafts.delete(threadId);
       threadImageDrafts.set(threadId, images);
       for (const oldest of [...threadImageDrafts.keys()].slice(0, -5)) threadImageDrafts.delete(oldest);
     } else threadImageDrafts.delete(threadId);
-  }, [threadId, images]);
-  const reply = store.replyToMessage;
+  }, [threadId, images, session]);
+  const reply = displayedSession.current === session ? store.replyToMessage : null;
   useEffect(() => {
-    if (!drafting) return;
+    if (!drafting || apiSessionIdentity.getSnapshot() !== session) return;
     syncContextAttachmentDraftToStorage(threadId, contexts);
     syncReplyDraftToStorage(threadId, reply);
-  }, [drafting, threadId, contexts, reply]);
+  }, [drafting, threadId, contexts, reply, session]);
   // The same draft is kept on the server, so a refresh or another device continues it.
-  const restoreDraft: Parameters<typeof useServerComposerDraft>[0]['restore'] = (saved, current) => {
+  const restoreDraft: Parameters<typeof useServerComposerDraft>[0]['restore'] = (saved, isCurrent) => {
     setInput(saved.text);
     setContexts(saved.contexts);
-    const message = saved.replyTo && useChatStore.getState().messages.find((m) => m.id === saved.replyTo);
-    if (message)
-      useChatStore
-        .getState()
-        .setReplyTo({ id: message.id, content: message.content, senderCatId: message.catId ?? null, threadId });
-    else useChatStore.getState().clearReplyTo();
+    const state = useChatStore.getState();
+    if (saved.replyTo) {
+      const message = state.messages.find((m) => m.id === saved.replyTo);
+      state.setReplyTo({
+        id: saved.replyTo,
+        content: message?.content ?? '(原消息未加载)',
+        senderCatId: message?.catId ?? null,
+        threadId,
+      });
+    } else state.clearReplyTo();
+    const previousUrls = new Set(images.flatMap((file) => draftFile.get(file)?.url ?? []));
+    const savedUrls = new Set(saved.images.map((block) => block.url));
     return downloadImages(
       saved.images.map((block) => block.url),
       saved.images.filter((block) => block.type === 'file'),
     ).then((files) => {
-      if (!current()) return;
+      if (!isCurrent()) return;
       files.forEach((file, i) => draftFile.set(file, saved.images[i]));
-      // Files picked here and not yet uploaded are not in any saved draft: they stay beside it.
-      setImages((all) => [...files, ...all.filter((file) => !draftFile.has(file))].slice(0, 5));
+      const fitFor = (all: File[]) => {
+        const currentUrls = new Set(all.flatMap((file) => draftFile.get(file)?.url ?? []));
+        const restored = files.filter(
+          (_, i) => !previousUrls.has(saved.images[i].url) || currentUrls.has(saved.images[i].url),
+        );
+        const added = all.filter((file) => {
+          const url = draftFile.get(file)?.url;
+          return !url || (!previousUrls.has(url) && !savedUrls.has(url));
+        });
+        return fitRestoredComposerAttachments(restored, added);
+      };
+      const displayed = current.current.images;
+      const fitted = fitFor(displayed);
+      setImages((all) => (all === displayed ? fitted.files : fitFor(all).files));
+      if (fitted.omitted) {
+        useToastStore.getState().addToast({
+          type: 'info',
+          title: '输入框最多保留 5 个附件',
+          message: `已保存的草稿附件已保留，${fitted.omitted} 个新选附件因上限未加入。`,
+          duration: 6000,
+        });
+      }
     });
   };
   // Words, places and a quote handed to this conversation's input from elsewhere (a file, a work, a recall).
@@ -615,16 +801,24 @@ function ChatBinding({
         threadId,
       });
     }
-    const attachments = [
-      ...new Set([
-        ...(pendingInsert.imageUrls ?? []),
-        ...(pendingInsert.preservedBlocks ?? []).flatMap((block) => (block.type === 'file' ? [block.url] : [])),
-      ]),
-    ];
-    if (attachments.length) {
+    const attachments = new Map<string, DraftFile>();
+    pendingInsert.imageUrls?.forEach((url) => attachments.set(url, { type: 'image', url }));
+    pendingInsert.preservedBlocks?.forEach((block) => {
+      if (block.type === 'file') attachments.set(block.url, block);
+    });
+    if (attachments.size) {
+      const descriptors = [...attachments.values()];
       setPreparingImages(true);
-      downloadImages(attachments, pendingInsert.preservedBlocks)
-        .then((files) => setImages((all) => [...all, ...files].slice(0, 5)))
+      downloadImages([...attachments.keys()], pendingInsert.preservedBlocks)
+        .then((files) => {
+          if (current.current.threadId !== threadId || apiSessionIdentity.getSnapshot() !== session) return;
+          files.forEach((file, index) => draftFile.set(file, descriptors[index]));
+          setImages((all) => {
+            const displayedUrls = new Set(all.flatMap((file) => draftFile.get(file)?.url ?? []));
+            const recalled = files.filter((_, index) => !displayedUrls.has(descriptors[index].url));
+            return [...all, ...recalled].slice(0, 5);
+          });
+        })
         .catch((error: Error) =>
           useToastStore
             .getState()
@@ -632,19 +826,9 @@ function ChatBinding({
         )
         .finally(() => setPreparingImages(false));
     }
-  }, [pendingInsert, threadId, setInput]);
-  // The thread list marks a conversation with a draft when you leave it — typing never touches the list.
-  const setThreadHasDraft = useChatStore((s) => s.setThreadHasDraft);
-  leaving.current = !!(
-    ui.current.draft!['chat-input'].trim() ||
-    images.length ||
-    contexts.length ||
-    store.replyToMessage
-  );
-  useLayoutEffect(() => {
-    const left = threadId;
-    return () => setThreadHasDraft(left, leaving.current);
-  }, [threadId, setThreadHasDraft]);
+  }, [pendingInsert, threadId, setInput, session]);
+  if (!composingRef.current) leaving.hasCommittedText = !!ui.current.draft!['chat-input'].trim();
+  leaving.current = !!(leaving.hasCommittedText || images.length || contexts.length || store.replyToMessage);
   const [questions, setQuestions] = useState<Record<string, QuestionBinding>>({});
   const questionChanged = useCallback(
     (id: string, binding: QuestionBinding) =>
@@ -805,8 +989,9 @@ function ChatBinding({
       },
       threads: store.threads,
       threadsLoading: store.threadsLoading,
-      messages: history.messages,
+      messages: viewportMessages,
       drafts,
+      legacyDraft,
       cats,
       me,
       get input() {
@@ -816,7 +1001,7 @@ function ChatBinding({
       contexts,
       reply: store.replyToMessage,
       loading: history.isLoadingHistory,
-      hasMore: history.hasMore,
+      hasMore: history.hasMore || clipped,
       connected: socketConnected,
       forwardingBlocked: connection.forwardingBlocked,
       projectPins: pinnedProjects,
@@ -832,6 +1017,7 @@ function ChatBinding({
       preparingImages,
       historyEntries: inputHistory.entries,
       readonly: exportMids !== undefined || connection.isReadonly,
+      composerOwnerPending: !session.ownerUserId,
       updateRequired: connection.updateRequired,
       outputs: replyOutput.outputs,
       live,
@@ -850,8 +1036,9 @@ function ChatBinding({
       newProjectId,
       store.threads,
       store.threadsLoading,
-      history.messages,
+      viewportMessages,
       drafts,
+      legacyDraft,
       cats,
       me,
       images,
@@ -859,6 +1046,7 @@ function ChatBinding({
       store.replyToMessage,
       history.isLoadingHistory,
       history.hasMore,
+      clipped,
       socketConnected,
       connection.forwardingBlocked,
       pinnedProjects,
@@ -899,25 +1087,90 @@ function ChatBinding({
   replyCurrent.current = replyOutput;
   const current = useRef(data);
   current.current = data;
+  const reloadActivity = useRef(false);
+  reloadActivity.current = preparingImages || Object.keys(sendingThreads).length > 0;
+  useEffect(() => {
+    const subscribe = window.desktopBridge?.onPrepareInterfaceReload;
+    if (!drafting || !subscribe) return;
+    let composing: Element | null = null;
+    const start = (event: CompositionEvent) => {
+      if (event.target instanceof Element) composing = event.target;
+    };
+    const end = (event: Event) => {
+      if (event.target === composing) composing = null;
+    };
+    document.addEventListener('compositionstart', start, true);
+    document.addEventListener('compositionend', end, true);
+    document.addEventListener('focusout', end, true);
+    const locallyHeldFile = () =>
+      [...threadImageDrafts].some(([id, files]) => files.some((file) => id === 'default' || !draftFile.has(file)));
+    const read = (): ComposerDraft => ({
+      text: ui.current.draft!['chat-input'],
+      images: current.current.images.flatMap((file) => draftFile.get(file) ?? []),
+      contexts: current.current.contexts,
+      ...(current.current.reply ? { replyTo: current.current.reply.id } : {}),
+    });
+    const unsubscribe = subscribe(() =>
+      prepareInterfaceReload({
+        document,
+        workbench: () => project.current?.workbench,
+        composing: () => composing,
+        busy: () => reloadActivity.current,
+        locallyHeldFile,
+        readThreadId: () => current.current.threadId,
+        readDraft: read,
+        persist: async (draft) => {
+          const threadId = current.current.threadId;
+          return threadId === 'default'
+            ? persistThreadDraftText(threadId, draft.text)
+            : ((await serverDraft.current?.persistForReload(draft)) ?? false);
+        },
+      }),
+    );
+    return () => {
+      unsubscribe();
+      document.removeEventListener('compositionstart', start, true);
+      document.removeEventListener('compositionend', end, true);
+      document.removeEventListener('focusout', end, true);
+    };
+  }, [drafting]);
   // A send the server took clears the draft of the conversation it came from, wherever the owner is now.
-  const clearSentDraft = (sent: string) => {
-    if (sent === 'default') {
+  const clearSentDraft = (sent: string, sentSignature: string) => {
+    const result = clearSentDraftState({
+      sent,
+      currentThreadId: current.current.threadId,
+      sentSignature,
+      currentSignature: draftSignatureOf(
+        current.current.input,
+        current.current.images,
+        current.current.contexts,
+        current.current.reply?.id ?? null,
+      ),
+      storedSignature: draftSignatureOf(
+        getThreadDraft(sent),
+        threadImageDrafts.get(sent) ?? [],
+        getContextAttachmentDraft(sent),
+        threadReplyDrafts.get(sent)?.id ?? null,
+      ),
+      clearCurrent: () => {
+        setInput('');
+        setImages([]);
+        setContexts([]);
+        useChatStore.getState().clearReplyTo();
+      },
+      clearStored: () => {
+        syncDraftToStorage(sent, '');
+        threadImageDrafts.delete(sent);
+        syncContextAttachmentDraftToStorage(sent, []);
+        syncReplyDraftToStorage(sent, null);
+      },
+      setHasDraft: (threadId, hasDraft) => useChatStore.getState().setThreadHasDraft(threadId, hasDraft),
+    });
+    if (sent === 'default' && result === 'cleared') {
       homeDirtyRef.current = { title: false, pinned: false };
       ui.current.homeTitle = '';
       ui.current.homePin = false;
     }
-    if (current.current.threadId === sent) {
-      setInput('');
-      setImages([]);
-      setContexts([]);
-      useChatStore.getState().clearReplyTo();
-      return;
-    }
-    syncDraftToStorage(sent, '');
-    serverDraft.current!.clear(sent);
-    threadImageDrafts.delete(sent);
-    syncContextAttachmentDraftToStorage(sent, []);
-    syncReplyDraftToStorage(sent, null);
   };
   const playback = useRef({ state: speech.state, messageId: speech.activeMessageId });
   playback.current = useMemo(
@@ -925,6 +1178,7 @@ function ChatBinding({
     [speech.state, speech.activeMessageId],
   );
   const [engineMounted, setEngineMounted] = useState(false);
+  const [startupFailureId, setStartupFailureId] = useState<string | null>(null);
   useBrakeBindings(engineMounted);
   useConsoleCommandBindings(engineMounted);
   useEffect(() => {
@@ -956,8 +1210,15 @@ function ChatBinding({
       kept = threadReplyDrafts.get(threadId);
     state.setCurrentThread(threadId);
     // Opening a conversation clears the quoted reply; its draft's reply comes back.
+    if (displayedSession.current !== session) {
+      displayedSession.current = session;
+      state.clearReplyTo();
+      for (const id of new Set([...Object.keys(state.threadStates), state.currentThreadId])) {
+        if (state.getThreadState(id).hasDraft) state.setThreadHasDraft(id, false);
+      }
+    }
     if (drafting && kept) state.setReplyTo(kept);
-  }, [drafting, threadId]);
+  }, [drafting, threadId, session]);
   useEffect(() => {
     initSidebarWidth();
   }, []);
@@ -999,27 +1260,63 @@ function ChatBinding({
   }, []);
   const messageCount = history.messages.length;
   const deliveredCount = history.messages.filter((m) => m.deliveredAt !== undefined).length;
+  const latestMessageId = history.messages.at(-1)?.id;
   useEffect(() => {
     if (exportMids !== undefined || !documentVisible || !engineMounted || !need('chat.messages')) return;
-    void request(`/api/threads/${encodeURIComponent(threadId)}/read/latest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-    })
+    let live = true;
+    const generation = apiSessionIdentity.getSnapshot().generation;
+    void request<{ caughtUp: boolean; advanced: boolean; handledMention: boolean }>(
+      `/api/threads/${encodeURIComponent(threadId)}/read/latest`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      },
+    )
       .then((receipt) => {
+        if (generation !== apiSessionIdentity.getSnapshot().generation) return;
+        // The request can commit a read even when the conversation that sent it has since closed.
+        if (!live && !receipt.advanced && !receipt.handledMention) return;
         notifyHandledMentionRead(receipt);
-        return invalidateSidebarProjection();
+        const sidebarRow = useSidebarProjectionStore.getState().rows.find((row) => row.id === threadId);
+        // A no-op receipt with no stale attention has nothing to reconcile.
+        if (
+          receipt.caughtUp &&
+          receipt.advanced === false &&
+          !receipt.handledMention &&
+          !sidebarRow?.unreadCount &&
+          !sidebarRow?.hasUserMention
+        )
+          return;
+        scheduleSidebarBackgroundInvalidation('read_latest');
       })
       .catch((error) => console.debug('[PDL read receipt]', error));
-  }, [threadId, messageCount, deliveredCount, documentVisible, exportMids, engineMounted, need('chat.messages')]);
+    return () => {
+      live = false;
+    };
+  }, [
+    threadId,
+    messageCount,
+    deliveredCount,
+    latestMessageId,
+    documentVisible,
+    exportMids,
+    engineMounted,
+    need('chat.messages'),
+  ]);
 
-  const patchThread = async (id: string, patch: Record<string, unknown>) => {
-    await request(`/api/threads/${encodeURIComponent(id)}`, {
+  const patchThread = async (
+    id: string,
+    patch: Record<string, unknown>,
+    options: { refresh?: boolean } = {},
+  ): Promise<Record<string, unknown>> => {
+    const updated = await request<Record<string, unknown>>(`/api/threads/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    await refreshSidebarThreadSnapshot();
+    if (options.refresh !== false) await refreshSidebarThreadSnapshot();
+    return updated;
   };
   const respondRuntime = async (
     mid: string,
@@ -1057,6 +1354,7 @@ function ChatBinding({
       return;
     }
     const handled = await project.current?.action(name, args, element);
+    if (name === 'settingsPluginsRead') return handled;
     if (handled && !['workReviewDiscuss', 'cafeWorkSrc'].includes(name)) return handled;
     const state = useChatStore.getState();
     const message = current.current.messages.find((m) => m.id === args.mid);
@@ -1090,7 +1388,9 @@ function ChatBinding({
         admissionRef.current!.updatePinned(args.pinned === 'true');
         return admissionRef.current!.importSession(JSON.parse(args.value));
       case 'membersRead': {
-        const meta = await readMemberSettings();
+        const meta = await readMemberSettings({
+          includeRuntimeDetection: args.includeRuntimeDetection !== 'false',
+        });
         return {
           ...meta,
           dshMembers: current.current.cats.filter((cat) => isDshMember(cat, meta.runtimes)).map((cat) => cat.id),
@@ -1103,7 +1403,7 @@ function ChatBinding({
       case 'memberCanonSave':
         return saveMemberCanon(args.id, threadId, args.value, (element as unknown as File | null) ?? undefined);
       case 'nativeDetect':
-        return readNativeMembers(args.journeyId, args.refresh === 'true');
+        return detectNativeMembers(args.journeyId, args.refresh === 'true');
       case 'nativePrepare':
         return prepareNativePartner(JSON.parse(args.value));
       case 'nativeCreate':
@@ -1264,7 +1564,57 @@ function ChatBinding({
         homeDirtyRef.current.pinned = true;
         admissionRef.current?.updatePinned(ui.current.homePin);
         return;
+      case 'cafeLegacyDraftRecover': {
+        const stillHere = () =>
+          args.threadId === threadId &&
+          current.current.threadId === threadId &&
+          apiSessionIdentity.getSnapshot() === session;
+        if (!stillHere() || !drafting || connection.isReadonly) return;
+        const legacy = await readVerifiedLegacyThreadDraft(threadId, session).catch(() => undefined);
+        if (!stillHere()) return;
+        if (!legacy) {
+          useToastStore.getState().addToast({
+            type: 'info',
+            title: '旧草稿仍保留在本机',
+            message: '无法核验这份旧草稿的归属。请用原账号打开原会话。共享会话或归属不明的记录由本机维护者核实后处置。',
+            duration: 8000,
+          });
+          return;
+        }
+        if (!(await window.clowderChat.confirm('legacyDraftRestore', {})) || !stillHere()) return;
+        const host = current.current;
+        if (
+          composingRef.current ||
+          host.input.trim() ||
+          host.images.length ||
+          host.contexts.length ||
+          host.reply ||
+          !serverDraft.current?.holdRecoveredDraft({
+            text: legacy.text,
+            images: [],
+            contexts: legacy.contexts,
+            replyTo: legacy.reply?.id,
+          })
+        ) {
+          useToastStore.getState().addToast({
+            type: 'info',
+            title: '请先处理当前草稿',
+            message: '当前草稿和旧记录均保留在本机。空输入框可以恢复旧稿。',
+            duration: 6000,
+          });
+          return;
+        }
+        setInput(legacy.text);
+        setContexts(legacy.contexts);
+        if (legacy.reply) useChatStore.getState().setReplyTo(legacy.reply);
+        return;
+      }
       case 'compose': {
+        const nextComposing = args.composing === '1';
+        if (composingRef.current !== nextComposing) {
+          composingRef.current = nextComposing;
+          setComposing(nextComposing);
+        }
         const pop = composerTrigger(args.v, Number(args.pos));
         if (pop || ui.current.pop?.typed) ui.current.pop = pop;
         if (pop?.kind === 'ctx') setContextQuery(pop.q!);
@@ -1278,6 +1628,7 @@ function ChatBinding({
         pushThreadRouteWithHistory(args.id, window);
         return;
       case 'send': {
+        if (!session.ownerUserId || apiSessionIdentity.getSnapshot() !== session) return false;
         const input = ui.current.draft!['chat-input'];
         if (runtimeAnswerContext.current) {
           const id = runtimeAnswerContext.current,
@@ -1314,8 +1665,10 @@ function ChatBinding({
             admission.updatePinned(!!ui.current.homePin);
           }
         }
-        await sendHeldDraft({
+        const sentDraftSignature = draftSignatureOf(input, images, contexts, state.replyToMessage?.id ?? null);
+        return sendHeldDraft({
           threadId: sentThread,
+          owner: session.ownerUserId ?? undefined,
           signature: JSON.stringify([
             input.trim(),
             images.map((file) => [file.name, file.size, file.lastModified]),
@@ -1336,26 +1689,40 @@ function ChatBinding({
                     ? { whisper: { visibility: 'whisper', whisperTo: ui.current.whisperTo } }
                     : {}),
                 })
-              : handleSend(
-                  input.trim(),
-                  images.length ? images : undefined,
-                  sentThread,
-                  ui.current.whisper ? { visibility: 'whisper', whisperTo: ui.current.whisperTo } : undefined,
-                  state.replyToMessage?.id,
-                  contexts.length ? contexts : undefined,
-                  ui.current.target ? [ui.current.target] : undefined,
-                  { idempotencyKey: attemptKey },
-                ),
-          hold: (on) =>
+              : (serverDraft.current?.send(sentThread, async (composerDraftRevision, signal) => {
+                  let revision: number | undefined;
+                  const accepted = await handleSend(
+                    input.trim(),
+                    images.length ? images : undefined,
+                    sentThread,
+                    ui.current.whisper ? { visibility: 'whisper', whisperTo: ui.current.whisperTo } : undefined,
+                    state.replyToMessage?.id,
+                    contexts.length ? contexts : undefined,
+                    ui.current.target ? [ui.current.target] : undefined,
+                    {
+                      idempotencyKey: attemptKey,
+                      composerDraftRevision,
+                      composerDraftConsumed: (value) => {
+                        revision = value;
+                      },
+                      signal,
+                    },
+                  );
+                  return accepted ? { revision } : false;
+                }) ?? Promise.resolve(false)),
+          hold: (on) => {
+            if (apiSessionIdentity.getSnapshot() !== session) return;
             setSendingThreads((all) => {
               const next = { ...all };
               if (on) next[sentThread] = true;
               else delete next[sentThread];
               return next;
-            }),
-          clear: () => clearSentDraft(sentThread),
+            });
+          },
+          clear: () => {
+            if (apiSessionIdentity.getSnapshot() === session) clearSentDraft(sentThread, sentDraftSignature);
+          },
         });
-        return;
       }
       case 'stop':
       case 'cafeRunStop': {
@@ -1370,7 +1737,9 @@ function ChatBinding({
         return;
       }
       case 'rename':
-        await patchThread(args.id || threadId, { title: args.v });
+        await renameThreadTitleOptimistic(args.id || threadId, args.v, (id, title) =>
+          patchThread(id, { title }, { refresh: false }),
+        );
         return;
       case 'threadFeatureSave':
         await patchThread(args.id || threadId, { backlogItemId: args.value || null });
@@ -1396,15 +1765,46 @@ function ChatBinding({
         await patchThread(args.id || threadId, { [key]: args.v == null ? !t?.[key] : args.v === 'true' });
         return;
       }
-      case 'threadDelete':
+      case 'threadDelete': {
+        const id = args.id || threadId;
+        const lifecycle = '/api/threads/storage-lifecycle';
+        const owner = apiSessionIdentity.getSnapshot();
         try {
-          await request(`/api/threads/${encodeURIComponent(args.id || threadId)}`, { method: 'DELETE' });
+          const plan = await write<{
+            planId: string;
+            operationId?: string;
+            title: string | null;
+            transcript: boolean;
+            worktrees?: unknown[];
+          }>(lifecycle, { action: 'plan', intent: 'trash', threadId: id }).catch((error: unknown) => {
+            if (error instanceof Error && 'status' in error && error.status === 404) return null;
+            throw error;
+          });
+          if (apiSessionIdentity.getSnapshot() !== owner) return;
+          const confirmed = await window.clowderChat.confirm('threadStorageTrash', {
+            title: plan?.title ?? current.current.threads.find((thread) => thread.id === id)?.title,
+            transcript: plan?.transcript ?? false,
+            worktrees: plan?.worktrees?.length ?? 0,
+          });
+          if (!confirmed || apiSessionIdentity.getSnapshot() !== owner) return;
+          if (plan) {
+            await write(lifecycle, {
+              action: 'apply',
+              planId: plan.planId,
+              operationId: plan.operationId ?? plan.planId,
+              selectedIds: [],
+            });
+          } else {
+            await request(`/api/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          }
         } finally {
           invalidateThreadAttentionPreferences();
           await refreshSidebarThreadSnapshot();
         }
-        if ((args.id || threadId) === threadId) pushThreadRouteWithHistory('default', window);
+        if (id === threadId && apiSessionIdentity.getSnapshot() === owner)
+          pushThreadRouteWithHistory('default', window);
         return;
+      }
       case 'reply':
         ui.current.reply = args.mid || null;
         if (message)
@@ -1567,20 +1967,34 @@ function ChatBinding({
       }
       case 'cafeQueue': {
         const entry = current.current.queue.find((q) => q.id === args.id);
-        if (args.v === 'remove')
-          await request(`/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(args.id)}`, {
-            method: 'DELETE',
-          });
-        else if (args.v === 'recall' && entry?.messageId) {
+        if (args.v === 'remove') {
+          const scope = new URLSearchParams();
+          if (entry?.taskHandoff) {
+            if (!entry.messageId || entry.targetCats.length !== 1) throw new Error('交接范围已变化，请刷新后重试');
+            scope.set('expectedSourceMessageId', entry.messageId);
+            scope.set('expectedTargetCatId', entry.targetCats[0]);
+          }
+          await request(
+            `/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(args.id)}${scope.size ? `?${scope}` : ''}`,
+            {
+              method: 'DELETE',
+            },
+          );
+        } else if (args.v === 'recall' && entry?.messageId) {
           const { input: text, images: kept, contexts: places, reply } = current.current;
           const drafted = text.trim() || kept.length || places.length || reply;
           if (drafted && !(await window.clowderChat.confirm('queueRecallAppend', {}))) return;
-          const recalled = await requestTrueRecall({ threadId, messageId: entry.messageId });
-          if (recalled) {
-            state.setQueue(threadId, recalled.queue);
-            const insert = composerInsertFromRecall(recalled);
-            if (insert) state.setPendingChatInsert(insert);
+          try {
+            const recalled = await requestTrueRecall({ threadId, messageId: entry.messageId });
+            if (recalled) {
+              state.setQueue(threadId, recalled.queue);
+              const insert = composerInsertFromRecall(recalled);
+              if (insert) state.setPendingChatInsert(insert);
+            }
+          } finally {
+            await reconcileThreadWithServer(threadId, () => false, 'PdlQueue');
           }
+          return;
         }
         await reconcileThreadWithServer(threadId, () => false, 'PdlQueue');
         return;
@@ -2001,20 +2415,24 @@ function ChatBinding({
   const actionRef = useRef(action);
   actionRef.current = action;
   const dataPublisher = useRef<() => void>(() => {});
-  const sidebarSnapshot = (): SidebarSnapshot => ({
-    ...(project.current?.sidebarData ?? {
-      owner: null,
-      classification: { phase: 'idle', error: '', newLabels: [], suggestions: [] },
-      attention: [],
-    }),
-    threads: current.current.threads,
-    load: current.current.threadsLoading ? 'loading' : '',
-    threadId: current.current.threadId,
-    executions: current.current.executions,
-    projectPins: [...(current.current.projectPins ?? [])],
-    projectNames: [...(current.current.projectNames ?? [])],
-    timeZone: current.current.me.timeZone,
-  });
+  const sidebarSnapshot = (): SidebarSnapshot => {
+    const source = project.current?.sidebarData;
+    const readState = source?.readState ?? (current.current.threadsLoading ? 'loading' : 'ready');
+    return {
+      ...(source ?? {
+        owner: null,
+        classification: { phase: 'idle', error: '', newLabels: [], suggestions: [] },
+        attention: [],
+      }),
+      threads: current.current.threads,
+      load: readState === 'loading' || readState === 'error' ? readState : '',
+      threadId: current.current.threadId,
+      executions: current.current.executions,
+      projectPins: [...(current.current.projectPins ?? [])],
+      projectNames: [...(current.current.projectNames ?? [])],
+      timeZone: current.current.me.timeZone,
+    };
+  };
   const lastInput = useRef<{ source: ChatData; chat: Record<string, unknown> }>();
   const inputSnapshot = (): ChatPort['data'] => {
     const source = exportSnapshot.current ?? current.current;
@@ -2095,11 +2513,17 @@ function ChatBinding({
       },
     };
   };
+  const xlsxPreviews = useRef<ComponentRef<typeof WorkspaceXlsxPreviews>>(null);
   const port = useRef<ChatPort>(null!);
   if (!port.current)
     port.current = {
       get threadId() {
         return current.current.threadId;
+      },
+      themeReadScope: {
+        ensure: ensureApiSession,
+        snapshot: apiSessionIdentity.getSnapshot,
+        subscribe: apiSessionIdentity.subscribe,
       },
       exportMids,
       exportReady: exportMids === undefined ? Promise.resolve() : exportReady.current.promise,
@@ -2122,16 +2546,19 @@ function ChatBinding({
       },
       richRender,
       terminal,
+      workspaceXlsxPreviews: (slots) => xlsxPreviews.current?.(slots),
       get: (path, params, options) =>
         path === '/api/plugin-manager/pdl'
           ? readPluginSpaces()
           : path.startsWith('/api/plugin-manager/pdl/')
-            ? readPluginSubtree(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length)))
-            : request(path + (params ? `?${new URLSearchParams(params)}` : ''), undefined, options),
+            ? path.endsWith('/index')
+              ? readPluginIndex(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length, -'/index'.length)))
+              : readPluginSubtree(decodeURIComponent(path.slice('/api/plugin-manager/pdl/'.length)))
+            : request(withQuery(path, params), options?.signal ? { signal: options.signal } : undefined, options),
       post: (path, params, body) => {
         const { method = 'POST', ...query } = params;
         return request(
-          path + (Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''),
+          withQuery(path, query),
           {
             method,
             headers: body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
@@ -2232,16 +2659,25 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
-    void mountChat(port.current).then(() => {
-      if (active) {
+    void mountChat(port.current)
+      .then(() => {
+        if (!active) return;
         window.clowderChat.update(port.current);
         setEngineMounted(true);
-      }
-    });
+        onStartup('ready');
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const id = 'PDL-' + createBrowserUuid();
+        const details = error instanceof Error ? (error.stack ?? error.message) : String(error);
+        console.error(`[clowder:renderer-fatal] ${id} ${details}`);
+        setStartupFailureId(id);
+        onStartup('failed');
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onStartup]);
   const projectChanged = useCallback(
     (binding: ProjectBindings) => {
       project.current = binding;
@@ -2279,6 +2715,8 @@ function ChatBinding({
     },
     [publishData],
   );
+  if (startupFailureId) return <PdlStartupFailure errorId={startupFailureId} />;
+
   return (
     <>
       <ComposerInputBinding
@@ -2287,6 +2725,9 @@ function ChatBinding({
         ui={ui}
         inputChanged={inputChanged}
         serverDraft={serverDraft}
+        composing={composing}
+        draftRevision={draftRevision.current}
+        session={session}
         images={images}
         contexts={contexts}
         reply={reply}
@@ -2299,11 +2740,13 @@ function ChatBinding({
         firstMessage={threadId === 'default' && drafting && !!need('chat.input')}
         firstMessageChanged={firstMessageChanged}
       />
+      {exportMids === undefined && <WorkspaceXlsxPreviews ref={xlsxPreviews} />}
       {exportMids === undefined ? (
         <ProjectDataBinding
           data={data}
           needed={needed}
           readGeneration={readGeneration}
+          socketConnected={socketConnected === true}
           workspace={workspace}
           fields={ui.current.f}
           ui={ui.current}
@@ -2379,6 +2822,9 @@ export function ComposerInputBinding({
   ui,
   inputChanged,
   serverDraft,
+  composing = false,
+  draftRevision = 0,
+  session = apiSessionIdentity.getSnapshot(),
   images,
   contexts,
   reply,
@@ -2393,6 +2839,9 @@ export function ComposerInputBinding({
   ui: MutableRefObject<ChatUiState>;
   inputChanged: MutableRefObject<(() => void) | undefined>;
   serverDraft: MutableRefObject<ReturnType<typeof useServerComposerDraft> | undefined>;
+  composing?: boolean;
+  draftRevision?: number;
+  session?: ApiSessionIdentity;
   images: File[];
   contexts: ContextAttachment[];
   reply: ChatData['reply'];
@@ -2417,8 +2866,9 @@ export function ComposerInputBinding({
     () => '',
   );
   useEffect(() => {
-    if (enabled) syncDraftToStorage(threadId, input);
-  }, [enabled, threadId, input]);
+    // Uncommitted IME text is not a draft; the next committed edit writes the complete text.
+    if (enabled && !composing && apiSessionIdentity.getSnapshot() === session) syncDraftToStorage(threadId, input);
+  }, [enabled, threadId, input, composing, session]);
   const draft = useServerComposerDraft({
     threadId,
     enabled: enabled && threadId !== 'default',
@@ -2429,6 +2879,8 @@ export function ComposerInputBinding({
       ...(reply ? { replyTo: reply.id } : {}),
     },
     restore,
+    holdWrites: composing,
+    revision: draftRevision,
   });
   useLayoutEffect(() => {
     serverDraft.current = draft;
@@ -2493,11 +2945,18 @@ export const FirstMessageBinding = memo(function FirstMessageBinding({
   onChange: (admission: NewConversationAdmission, preview: RoutingPreviewState) => void;
 }) {
   const admission = useNewConversationAdmission(openCreatedThread, confirmRouting);
+  const session = useSyncExternalStore(
+    apiSessionIdentity.subscribe,
+    apiSessionIdentity.getSnapshot,
+    apiSessionIdentity.getSnapshot,
+  );
   const preview = useRoutingPreview({
-    enabled: admission.ready,
+    enabled: admission.ready && !!session.ownerUserId && session.ownerUserId === admission.ownerUserId,
     content,
     scope: admission.intent ? { scope: 'new-thread', preferredCats: admission.intent.preferredCats } : null,
+    refreshKey: admission.intent?.projectPath,
     suspended: admission.optionsLocked,
+    sessionIdentity: session,
   });
   useLayoutEffect(() => {
     onChange(admission, preview);
@@ -2550,15 +3009,21 @@ export function ProposalRecordBinding({
   const source = useApprovalResult(
     target.feature,
     target.id,
-    'native',
-    (signal) =>
-      fetchApprovalProducerBody(
-        { owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '', producer: target.feature, proposalId: target.id },
-        proposalPath(target),
-        signal,
-      ),
+    target.feature === 'F231' ? 'message-native' : 'native',
+    (signal, fresh) =>
+      target.feature === 'F231'
+        ? readProposal(target, signal, fresh)
+        : fetchApprovalProducerBody(
+            {
+              owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '',
+              producer: target.feature,
+              proposalId: target.id,
+            },
+            proposalPath(target),
+            signal,
+          ),
     undefined,
-    false,
+    target.feature === 'F231',
   );
   const recoverySource = useApprovalResult<NonNullable<ProposalBinding['recovery']>>(
     target.feature,
@@ -2577,8 +3042,8 @@ export function ProposalRecordBinding({
   );
   const binding = useRef<ProposalBinding | null>(null);
   useEffect(() => {
-    void source.refresh();
-  }, [generation, source.refresh]);
+    if (target.feature !== 'F231' || generation > 1) void source.refresh();
+  }, [generation, source.refresh, target.feature]);
   const record = useMemo(() => {
     if (source.value === undefined) return undefined;
     try {

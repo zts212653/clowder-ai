@@ -10,7 +10,7 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { readAuditLog } from '../dist/config/capabilities/capability-audit.js';
 import {
   readCapabilitiesConfig,
+  resolveServersForCat,
   writeCapabilitiesConfig,
 } from '../dist/config/capabilities/capability-orchestrator.js';
 import { writeMountRules } from '../dist/config/mount/mount-rules-store.js';
@@ -1764,6 +1765,93 @@ describe('GET /api/capabilities (Fastify)', () => {
       await rm(catCafeRoot, { recursive: true, force: true });
       await rm(selectedProject, { recursive: true, force: true });
     }
+  });
+
+  it('bootstraps a Claude tool even when the project disables its Codex namesake', async (t) => {
+    await persistentOwnerFixture(t);
+    const project = await makeTmpDir('mcp-fresh-source-switch');
+    const previousProfile = process.env.USERPROFILE;
+    if (process.platform === 'win32') process.env.USERPROFILE = process.env.HOME;
+    t.after(async () => {
+      if (process.platform === 'win32') {
+        if (previousProfile === undefined) delete process.env.USERPROFILE;
+        else process.env.USERPROFILE = previousProfile;
+      }
+      await rm(project, { recursive: true, force: true });
+    });
+    await mkdir(join(project, '.codex'));
+    await mkdir(join(homedir(), '.claude'));
+    await writeFile(
+      join(project, '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "node"\nargs = ["codex.js"]\nenabled = false\n',
+    );
+    await writeFile(
+      join(homedir(), '.claude', 'mcp.json'),
+      JSON.stringify({ mcpServers: { shared: { command: 'node', args: ['claude.js'] } } }),
+    );
+    const Fastify = (await import('fastify')).default;
+    const { capabilitiesRoutes } = await import('../dist/routes/capabilities.js');
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(capabilitiesRoutes);
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/capabilities?projectPath=${encodeURIComponent(project)}`,
+      headers: AUTH_HEADERS,
+    });
+    assert.equal(response.statusCode, 200, response.payload);
+    const config = await readCapabilitiesConfig(project);
+    assert.ok(config);
+    assert.equal(config.capabilities.find(({ id }) => id === 'shared')?.globalEnabled, true);
+    const claude = resolveServersForCat(config, 'opus').find(({ name }) => name === 'shared');
+    assert.equal(claude?.enabled, true);
+    assert.deepEqual(claude?.args, ['claude.js']);
+    const codex = resolveServersForCat(config, 'codex').find(({ name }) => name === 'shared');
+    assert.equal(codex?.enabled, false);
+    assert.deepEqual(codex?.args, ['codex.js']);
+  });
+
+  it('prefers an enabled project declaration when automatic discovery upgrades a legacy version', async (t) => {
+    await persistentOwnerFixture(t);
+    const project = await makeTmpDir('mcp-discovery-project-priority');
+    // persistentOwnerFixture owns HOME; Node uses USERPROFILE on Windows.
+    const previousProfile = process.env.USERPROFILE;
+    if (process.platform === 'win32') process.env.USERPROFILE = process.env.HOME;
+    t.after(async () => {
+      if (process.platform === 'win32') {
+        if (previousProfile === undefined) delete process.env.USERPROFILE;
+        else process.env.USERPROFILE = previousProfile;
+      }
+      await rm(project, { recursive: true, force: true });
+    });
+    await mkdir(join(project, '.codex'));
+    await mkdir(join(homedir(), '.codex'));
+    await writeFile(
+      join(project, '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "node"\nargs = ["project.js"]\n',
+    );
+    await writeFile(
+      join(homedir(), '.codex', 'config.toml'),
+      '[mcp_servers.shared]\ncommand = "node"\nargs = ["home.js"]\nenabled = false\n',
+    );
+    await writeCapabilitiesConfig(project, { version: 2, discoveryVersion: 1, capabilities: [] });
+
+    const Fastify = (await import('fastify')).default;
+    const { capabilitiesRoutes } = await import('../dist/routes/capabilities.js');
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(capabilitiesRoutes);
+    const result = await app.inject({
+      method: 'GET',
+      url: `/api/capabilities?projectPath=${encodeURIComponent(project)}`,
+      headers: AUTH_HEADERS,
+    });
+    assert.equal(result.statusCode, 200, result.payload);
+    const config = await readCapabilitiesConfig(project);
+    assert.equal(config?.discoveryVersion, 2);
+    const source = config?.capabilities.find(({ id }) => id === 'shared')?.sourceVariants?.[0];
+    assert.equal(source?.enabled, true);
+    assert.deepEqual(source.mcpServer.args, ['project.js']);
   });
 
   it('discovers antigravity MCP from homedir instead of a stale project-local file', async (t) => {

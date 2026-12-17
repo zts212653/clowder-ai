@@ -12,6 +12,7 @@ describe('public export boundary (these files are listed in sync-manifest manage
     '../worktree-reaper.mjs',
     '../worktree-reaper.test.mjs',
     '../worktree-reaper-closure.test.mjs',
+    '../worktree-automatic.test.mjs',
     './worktree-reaper-core.mjs',
     './worktree-reaper-core.test.mjs',
     './worktree-reaper-probes.mjs',
@@ -51,6 +52,17 @@ const classify = (e) => classifyEntry(e, DEFAULT_POLICY, NOW);
 describe('classifyEntry — only declared directories are ever acted on', () => {
   it('quarantines (never deletes) a declared, merged, clean, idle worktree', () => {
     assert.deepEqual(classify(eligible()), { verdict: 'quarantine', reason: 'merged-idle' });
+  });
+
+  it('requires more than seven full idle days for automatic quarantine', () => {
+    const auto = {
+      automatic: true,
+      registered: true,
+      ownerState: { owned: true, pinned: false, working: false },
+      risk: '',
+    };
+    assert.equal(classify(eligible({ ...auto, idleDays: 7 })).reason, 'recently-active');
+    assert.equal(classify(eligible({ ...auto, idleDays: 7 + 1 / DAY })).verdict, 'quarantine');
   });
 
   it('only reports an undeclared worktree, however reapable it looks', () => {
@@ -155,6 +167,7 @@ describe('classifyQuarantined — purge only after the restore window', () => {
     busy: false,
     locked: false,
     quarantinedAt: NOW - 20 * DAY,
+    risk: '',
     trackedChanges: 0,
     untrackedPreserved: 0,
     lastActivityMs: NOW - 30 * DAY,
@@ -165,6 +178,12 @@ describe('classifyQuarantined — purge only after the restore window', () => {
   it('purges entries at least 14 days in quarantine and keeps younger ones, to the millisecond', () => {
     assert.deepEqual(cq(q()), { verdict: 'purge', reason: 'quarantine-expired' });
     assert.deepEqual(cq(q({ quarantinedAt: NOW - 14 * DAY })).verdict, 'purge');
+    assert.equal(cq(q({ automatic: true })).reason, 'awaiting-item-confirmation');
+    const ownerState = { userId: 'a', owned: true, pinned: false, working: false };
+    assert.equal(cq(q({ ownerUserId: 'a' })).reason, 'owner-state-unknown');
+    assert.equal(cq(q({ ownerUserId: 'b', ownerState })).reason, 'owner-state-unknown');
+    assert.equal(cq(q({ ownerUserId: 'a', ownerState: { ...ownerState, pinned: true } })).reason, 'owner-protected');
+    assert.equal(cq(q({ ownerUserId: 'a', ownerState })).verdict, 'purge');
     assert.deepEqual(cq(q({ quarantinedAt: NOW - 14 * DAY + 1 })), { verdict: 'keep', reason: 'in-quarantine' });
   });
   it('never purges busy, locked, or undated entries', () => {
@@ -182,6 +201,8 @@ describe('classifyQuarantined — purge only after the restore window', () => {
     assert.equal(cq(q({ quarantinedAt: at + 500, lastActivityMs: at })).reason, 'changed-in-quarantine');
     assert.equal(cq(q({ trackedChanges: null })).reason, 'status-unknown');
     assert.equal(cq(q({ lastActivityMs: null })).reason, 'activity-unknown');
+    assert.equal(cq(q({ risk: 'ignored=1' })).reason, 'preserved-git-state');
+    assert.equal(cq(q({ risk: null })).reason, 'preserved-git-state');
   });
   it('the current declaration still governs a quarantined entry', () => {
     const later = new Date(NOW - 10 * DAY).toISOString();

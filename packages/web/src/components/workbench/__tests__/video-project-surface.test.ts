@@ -15,7 +15,7 @@ const surface: WorkspaceSurfaceDescriptor = {
   objectRef: { kind: 'video-project', id: contentRef },
   ownerStateRef: { owner: 'f138-video-project', key: JSON.stringify({ contentRef, screeningId: 'first' }) },
   resultTargetRef: { owner: 'f138-video-project', key: contentRef },
-  capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+  capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
 };
 
 describe('video project in the ordinary workbench', () => {
@@ -45,7 +45,7 @@ describe('video project in the ordinary workbench', () => {
     );
     expect(restored.surfaces).toEqual([surface]);
     expect(isArtifactWorkSurface(surface)).toBe(true);
-    expect(isWorkspaceFullWindowSurface(surface, 'v2')).toBe(true);
+    expect(isWorkspaceFullWindowSurface(surface)).toBe(true);
   });
 
   it('refuses a forged project owner coordinate instead of restoring an unrelated object', () => {

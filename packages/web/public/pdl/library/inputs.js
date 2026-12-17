@@ -61,12 +61,17 @@ A.selToggle = function (d, el) {
 const COMBO = {};
 A.comboOpen = function (d, el) {
   const input = document.getElementById(d.for); if (!input) return;
-  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === input.value }; }) }; menuAnchor(el);
+  const cur = input.dataset.cur != null ? input.dataset.cur : input.value;   /* 显示值可以和候选值不同，当前选择由 data-cur 记 */
+  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor(el);
   render(true);
 };
 A.comboPick = function (d) {
   const input = document.getElementById(d.for); S.menu = null; if (!input) { render(true); return; }
-  input.value = d.v; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+  /* 第一个事件可能重绘输入框并显示标签，两个事件都要携带候选值。 */
+  const options = { bubbles: true, detail: { comboValue: d.v } };
+  input.value = d.v;
+  input.dispatchEvent(new CustomEvent('input', options));
+  input.dispatchEvent(new CustomEvent('change', options));
   render(true);
 };
 INPUTS.menuQ = function (e) { if (S.menu) { S.menu.q = e.target.value; render(true); } };
@@ -245,7 +250,7 @@ document.addEventListener('input', function (e) {
 /* 搜索框的放大镜就是“搜”：纯图标按钮（墨色，悬停变强调色）。在表单里就提交表单（回车也提交），不在表单里就把焦点放进框里；不另放“搜索”文字按钮 */
 function searchGo() { return '<button type="button" class="search-go" data-act="searchGo" aria-label="' + h(tc('common.search')) + '" data-tip="' + h(tc('common.search')) + '">' + icon('search', 14) + '</button>'; }
 A.searchGo = function (d, el) { const f = el.closest('form'), i = el.parentElement.querySelector('input'); if (f) f.requestSubmit(); else if (i) i.focus(); };
-function search(id, ph, val, inputKey, cls) { return '<div class="search' + (cls ? ' ' + cls : '') + '">' + searchGo() + '<input class="input" id="' + id + '" placeholder="' + h(ph) + '" aria-label="' + h(ph) + '" value="' + h(val || '') + '"' + (inputKey ? ' data-input="' + inputKey + '"' : '') + '></div>'; }
+function search(id, ph, val, inputKey, cls, data = '') { return '<div class="search' + (cls ? ' ' + cls : '') + '">' + searchGo() + '<input class="input" id="' + id + '" placeholder="' + h(ph) + '" aria-label="' + h(ph) + '" value="' + h(val || '') + '"' + (inputKey ? ' data-input="' + inputKey + '"' : '') + data + '></div>'; }
 /* 返回：唯一的画法（back 含义的图标 + 去处的名字）；没有名字时只有图标，名字进 aria-label */
 /* 缩略图单选的一项（组件库）：一个小窗口（窄栏、侧栏、页面、一张卡片、强调色的一笔），颜色是数据（这套主题在某个外观下的几个值），写成 --u-* 交给样式。
    thumb 给一份就是一个窗口；给两份就左右各半（自动 = 左浅右深）。下面是名字；当前项用标准的选中样式 */
@@ -327,7 +332,28 @@ function taGhost(ta) {
   g.children[0].textContent = v; g.children[1].textContent = hit.slice(v.length);
   ta.dataset.ghost = hit;   /* 滚动对齐交给下面的 scroll 监听：打字时不读 scrollTop（读它会让整页先排一次版） */
 }
-document.addEventListener('input', function (e) { const t = e.target; if (t && t.tagName === 'TEXTAREA' && TA_COMPLETE[t.id]) taGhost(t); }, true);
+let COMPOSER_INPUT_SAMPLE = null;
+document.addEventListener('input', function (e) {
+  const t = e.target;
+  if (!t || t.tagName !== 'TEXTAREA') return;
+  if (e.isTrusted && t.id === 'chat-input') {
+    const pending = COMPOSER_INPUT_SAMPLE;
+    const pathname = window.location.pathname, thread = S.thread;
+    if (!pending || pending.target !== t || pending.pathname !== pathname || pending.thread !== thread) {
+      COMPOSER_INPUT_SAMPLE = { target: t, pathname, thread, start: e.timeStamp, composing: !!e.isComposing };
+    }
+    if (!pending) requestAnimationFrame(function () {
+      const { target, pathname, thread, start, composing } = COMPOSER_INPUT_SAMPLE;
+      COMPOSER_INPUT_SAMPLE = null;
+      if (window.location.pathname !== pathname || S.thread !== thread) return;
+      if (!target.isConnected || document.getElementById('chat-input') !== target) return;
+      const name = 'clowder:composer:input-to-frame';
+      performance.clearMeasures(name);
+      performance.measure(name, { start, end: performance.now(), detail: { composing } });
+    });
+  }
+  if (TA_COMPLETE[t.id]) taGhost(t);
+}, true);
 document.addEventListener('selectionchange', function () { const t = document.activeElement; if (t && t.tagName === 'TEXTAREA' && TA_COMPLETE[t.id]) taGhost(t); });
 document.addEventListener('scroll', function (e) { const t = e.target; if (t && t.tagName === 'TEXTAREA') { const g = t.parentElement.querySelector(':scope > .ta-ghost'); if (g) g.scrollTop = t.scrollTop; } }, true);
 KEY_FNS.push(function (e) {

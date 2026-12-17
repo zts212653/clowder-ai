@@ -19,6 +19,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 function sha256(content) {
   return createHash('sha256').update(content).digest('hex');
@@ -54,7 +55,7 @@ describe('workspace edit endpoints (integration)', () => {
     await writeFile(join(testBase, 'doc.pdf'), Buffer.from('fake-pdf'));
     await writeFile(join(testBase, '.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d]));
 
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceRoutes);
     await app.register(workspaceEditRoutes);
     await app.ready();

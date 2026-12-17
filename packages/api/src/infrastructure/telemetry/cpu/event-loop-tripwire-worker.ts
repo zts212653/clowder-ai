@@ -21,7 +21,7 @@ const sink = openTripwireLog(options.logDir);
 const heartbeat = new BigInt64Array(options.shared, 0, 1);
 const controls = new Int32Array(options.shared, 8, 2);
 const state = new EventLoopTripwireState(options.heartbeatMs, options.thresholdMs);
-const controlTimeline = new ProfilerControlTimeline();
+const controlTimeline = new ProfilerControlTimeline(options.thresholdMs, options.windowMs);
 const session = new Session();
 session.connectToMainThread();
 let bootId = options.bootId;
@@ -284,7 +284,13 @@ const timer = setInterval(() => {
   const expired = current && performance.now() - current.acknowledged >= options.windowMs;
   if (current && (state.current || expired)) {
     queueStop();
-  } else if (!current && healthySince !== undefined && performance.now() - healthySince >= 100 && canArm()) {
+  } else if (
+    !current &&
+    healthySince !== undefined &&
+    performance.now() - healthySince >= 100 &&
+    controlTimeline.canRearm(performance.now()) &&
+    canArm()
+  ) {
     operationQueued = true;
     schedule(async () => {
       try {

@@ -6,6 +6,7 @@ import { isSystemUserMessage, resolveThreadMessageVisibility } from '../visibili
 import {
   parseConnectorSourceField,
   safeParseExtra,
+  safeParseLegacyLifecycleMessageFrom,
   safeParseLifecycleMetadata,
   safeParseMessageFrom,
 } from './redis-message-parsers.js';
@@ -60,7 +61,7 @@ function decodeFields(fields: Array<string | null>): StoredMessage | null {
     ...(origin === 'stream' || origin === 'callback' || origin === 'briefing' ? { origin } : {}),
     ...(sourceField.kind === 'valid' ? { source: sourceField.source } : {}),
     ...(sourceField.kind === 'invalid' ? { sourceParseFailure: true as const } : {}),
-    from: safeParseMessageFrom(from),
+    from: safeParseMessageFrom(from) ?? safeParseLegacyLifecycleMessageFrom(lifecycle ?? undefined),
     lifecycle: safeParseLifecycleMetadata(lifecycle ?? undefined),
     extra: safeParseExtra(extra ?? undefined),
   };

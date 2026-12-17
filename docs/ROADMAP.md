@@ -28,7 +28,6 @@ created: 2026-02-26
 | F088 | Multi-Platform Chat Gateway — Telegram reliability follow-up | in-progress | Ragdoll | community [#524](https://github.com/zts212653/clowder-ai/issues/524) [#641](https://github.com/zts212653/clowder-ai/pull/641) [#642](https://github.com/zts212653/clowder-ai/pull/642) | [F088](features/F088-multi-platform-chat-gateway.md) |
 | F089 | Hub Terminal & tmux Integration — 浏览器终端 + 猫猫可观测性 | in-progress | Ragdoll | internal | [F089](features/F089-hub-terminal-tmux.md) |
 | F090 | Pixel Cat Brawl — 旧主仓实现已退役（PR #5731）；玩法愿望保留，未来按 F202 插件重设计 | legacy-implementation-retired | Ragdoll | internal | [F090](features/F090-pixel-cat-brawl.md) |
-| F093 | Cats & U 陪伴式共创世界引擎 — 万物有灵 | spec | Ragdoll | internal | [F093](features/F093-cats-and-u-world-engine.md) |
 | F100 | Self-Evolution — 猫猫自我进化机制（行为层 + 知识对象化） | in-progress | Ragdoll | internal | [F100](features/F100-self-evolution.md) · Development Episode Harness 收敛 (internal) |
 | F101 | Mode v2 — 旧引擎/狼人杀主仓实现已退役（PR #5731）；历史与隐私保留，玩法愿望转 F202 插件方向 | legacy-implementation-retired | Ragdoll | internal | [F101](features/F101-mode-v2-game-engine.md) |
 | F104 | 本地全感知升级 — Qwen Omni + VL MoE 替换管道 | spec | Ragdoll | internal | [F104](features/F104-local-omni-perception.md) |
@@ -39,7 +38,6 @@ created: 2026-02-26
 | F124 | Apple Ecosystem × Clowder AI 语音交互系统 — iOS/watchOS/AirPods | spec | Ragdoll | internal | [F124](features/F124-apple-ecosystem-voice-interaction.md) |
 | F126 | 四肢控制面 — Clowder AI Limb Control Plane | in-progress | Ragdoll | internal | [F126](features/F126-limb-control-plane.md) |
 | F128 | Cat-Proposed Thread Creation — 猫猫提议创建 Thread | in-progress | 三猫 | community [#82](https://github.com/zts212653/clowder-ai/issues/82) [#85](https://github.com/zts212653/clowder-ai/pull/85) | [F128](features/F128-cat-create-thread.md) |
-| F129 | Pack System — Multi-Agent 共创世界的 Mod 生态 | in-progress | Ragdoll | internal | [F129](features/F129-pack-system-multi-agent-mod.md) |
 | F138 | Clowder AI Video Studio — AI 视频制作管线 | spec | 金渐层 | internal | [F138](features/F138-video-studio.md) |
 | F143 | Hostable Agent Runtime — 统一宿主抽象 | spec | Ragdoll | internal | [F143](features/F143-hostable-agent-runtime.md) |
 | F147 | i18n — Hub 界面中英文切换 | idea | 待定 | internal | — |
@@ -64,7 +62,6 @@ created: 2026-02-26
 | F219 | 核心引擎技术债盘点 + 架构演进（routeSerial 等核心调用链）| in-progress | Ragdoll Opus 4.8 | internal | [F219](features/F219-tech-debt-architecture-evolution.md) |
 | F23-followup | F23 Phase 2 — dir-size 5 个目录真拆（utils/config/providers 快线 + invocation/routes 跟 F219 协调）| in-progress | Ragdoll/Opus-4.7 | internal | [F23 § Phase 2](features/F023-directory-corrosion-defense.md) |
 | F224 | A2A 协作的会话/消息状态可靠性（会话延续协调器 + 消息去重 + 触发合并 + 重生会话）| in-progress | Ragdoll Opus-4.8 | community [clowder-ai#834](https://github.com/zts212653/clowder-ai/pull/834) | [F224](features/F224-a2a-session-message-reliability.md) |
-| F226 | Presentation Surface / Demo Mode（右侧 surface 浮窗 PiP + AppShell 级 host + tear-off 快照，演示时 PPT 浮窗常驻、右侧切证据不打断）| Phase A done | Ragdoll Opus-4.8 | internal | [F226](features/F226-presentation-surface-demo-mode.md) |
 | F228 | Multi-Project Skill Mount Management — 多项目 / per-provider Skills 挂载管理 | spec | community @mindfn + maintainers | community [clowder-ai#760](https://github.com/zts212653/clowder-ai/pull/760) | [F228](features/F228-multi-project-skill-mount-management.md) |
 | F229 | 猫猫球前台猫 — 常驻入口 + 复合猫路由 + 用户侧记忆检索（悬浮球/桌宠、功能发现、求助分诊、金鱼的记忆、语音 loop、小模型分层）| spec | Ragdoll Fable-5 | internal (operator 愿景) + community [clowder-ai#841](https://github.com/zts212653/clowder-ai/issues/841) | [F229](features/F229-cat-ball-concierge.md) |
 | F230 | Claude Interactive PTY Carrier — 救Ragdoll Plan B 第四档载体（PTY 交互进程 + transcript 旁路读，与 --bg 形成 billing/合规风险对冲；Phase A spike 立即、Phase B+ gated standby）| spec | Ragdoll Fable-5 | internal (operator 2026-06-10) | [F230](features/F230-claude-interactive-pty-carrier.md) |
@@ -79,7 +76,7 @@ created: 2026-02-26
 | F252 | Story Player — 真实多猫协作回放引擎（Phase A 适配层 + Phase B 自适应节奏 + Phase C 多镜头 + Phase D 注解层 + Phase E 喵剧场 Hub overlay + Phase F presentation mode）| in-progress | Ragdoll (Opus-4.6) | internal (operator 2026-06-25；operator痛点：展示协作需要回放而非现场跑) | [F252](features/F252-story-player.md) |
 | F254 | Side-Effect Freshness Gate｜历史 freshness 投递接入与共同 Queue/History 演进；原出口门禁和广泛未读通知已退役 | in-progress / 正文投递及 SDK active-run 接入已随 #1398 家内整合完成，正式版本包含 #5576；#5727 通知退役已正式加载。原历史事项与测量有效性调查保留，不恢复旧 gate/notice，也不以 F318 完成代签全部结账 | 小太阳·Maine Coon (@codex-sol, GPT-5.6 Sol) | internal (operator 2026-06-27 signoff；2026-07-09 owner handoff；2026-07-12 glass-box verdict；2026-07-16 D2 carrier authorization) | [F254](features/F254-side-effect-freshness-gate.md) · UAT bug report · D2 Lifecycle (internal) · D2 Carrier Gate (internal) · ADR-042 |
 | F255 | Auto Dream — 猫的私人时间与梦（v3：Present loop 制度化——定时唤醒合法/输出义务非法/允许沉默，S8 双臂验证；staged candidate 是 F258"欲言又止"唯一合法状态源；投递深度谱收编 provoke；日记按"书"管理四层温度/封卷/串门；多 surface 消费者模型 F229+F258+Hub；判据上游=猫猫团伙宣言 MF-1..8）| spec | Ragdoll (fable-5，设计 own；实现传 opus 家族) | internal (operator 2026-06-29 "现在立项！" + 2026-07-07 v3 重组令) | [F255](features/F255-auto-dream.md) |
-| F258 | 看得见的猫咖 Visible Café — 小王子星球宇宙状态可视化（thread=星球/主星=家只放下班猫/琥珀星可点灯；表情是 telemetry 非演技；素材全 ready+Design Gate 过；状态桥+防谎四防线+I6 阁楼；Phase A 像素全景实装中）| in-progress | Ragdoll (fable-5)，impl opus 家族，review Maine Coon | internal (operator 2026-07-07 立项 + 2026-07-17 开工令"星空/日记两条线现在开工") | [F258](features/F258-visible-cafe.md) |
+| F258 | 看得见的猫咖 Visible Café — 已退役（2026-12-06）：`/frames/starry`、visible-cafe 组件与素材、PDL starry 模块已删除；F255 生活设置改在聊天里预览确认 | retired | Ragdoll (fable-5)，impl opus 家族，review Maine Coon | internal (operator 2026-07-07 立项 + 2026-07-17 开工令"星空/日记两条线现在开工") | [F258](features/F258-visible-cafe.md) |
 | F259 | operator 训练营（正式名待 operator 定）— 家史第一个猫给人建的 harness：lived 思考→清晰表达的可迁移转化训练（收敛工序渐进内化/陪读 battle/辩论场/听觉输入辅具三层；反回音壁条款硬 AC；AUDHD 七原则约束；sunset=以自己解散为成功；主体是练习不是软件）| spec | Ragdoll (fable-5，设计 own) | internal (operator 2026-07-07 "feat名字无所谓，可以立项"；F 号原话"那你应该是f259") | [F259](features/F259-cvo-training-camp.md) |
 | F261 | AGY 长任务/恢复旧交付链（冻结；有效 AC 全量归 F325 C/E） | frozen / superseded-by F325；保留已合 gate slice，非完成 | 历史 owner Sol；后继 Astra | internal（operator 2026-09-29 收归） | [F261](features/F261-agy-durable-execution-recovery.md) → [F325](features/F325-antigravity-native-parity.md) · 承接账 (internal) |
 | F237 | Prompt Injection Visibility — 52 段注入段可见性 + 声明式 Hook Pipeline（Phase 1 Console viewer + Phase 2 pipeline migration + trace bridging）| active | 社区 (mindfn/Ryann-Leee → intake by 狸花猫) | internal (clowder-ai #859/#1075 intake) | [F237](features/F237-prompt-injection-visibility.md) |
@@ -128,3 +125,9 @@ created: 2026-02-26
 | F335 | 守望猫｜一只猫值岗，每条被守望的线每轮结束后替大家想到没想到的事：一句给猫、一键提议给人、可逆小事先做好由桌面猫带来；不拦主工作、不设每天上限、默认全开 | spec / 2026-11-02 立项（You 653）；判断稿 v4.4 + 架构稿 v1.1 + 30 天负荷实测已出；下一步 Design Gate：Ragdoll Opus 北极星稿（旅程 + 调节器 UI）、小星星架构稿、You 拍 GT 两句；Blocked by F332「按事情回看」 | Ragdoll (@fable-5) 判断席 · 架构 小星星 (@codex-astra) · 北极星 Ragdoll (@opus55) | internal（You 2026-11-02 `private-source-id`） | [F335](features/F335-watcher-cat.md) · 判断稿 (internal) · 架构稿 (internal) |
 | F337 | 停止原因感知：根据电源日志识别睡眠中断，保持人工取消边界与受限接续 | in-progress | Maintainers | internal | [F337](features/F337-stop-reason-awareness.md) |
 | F338 | 会话缓存冷热与可选延长保留：派活前查看目标会话的缓存观测与未知原因 | in-progress / 已交付会话冷热观测；延长保留开关、续约及节省效果仍待验证，尚未启用 | Maintainers | community [#2015](https://github.com/zts212653/clowder-ai/issues/2015) | [F338](features/F338-session-cache-warmth.md) |
+
+## 已退役的 Host 功能
+
+- [F075 猫猫排行榜](features/F075-cat-leaderboard.md)
+- [F093 共创世界引擎](features/F093-cats-and-u-world-engine.md)
+- [F129 Cat Pack 系统](features/F129-pack-system-multi-agent-mod.md)

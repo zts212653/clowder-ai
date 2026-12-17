@@ -8,8 +8,6 @@ import { useCanonBindings } from './useCanonBindings';
 import { useChatOwnerBindings } from './useChatOwnerBindings';
 import { useDesktopUpdateBindings } from './useDesktopUpdateBindings';
 import { DocumentOwnerBinding, useDocumentBindings } from './useDocumentBindings';
-import { useEvaluationBindings } from './useEvaluationBindings';
-import { useEvolutionBindings } from './useEvolutionBindings';
 import { useFilmBindings } from './useFilmBindings';
 import { useGeneralBindings } from './useGeneralBindings';
 import { useHomeBindings } from './useHomeBindings';
@@ -32,6 +30,7 @@ import { useWorkbenchBindings } from './useWorkbenchBindings';
 
 export interface ProjectBindings {
   data: Record<string, unknown>;
+  workbench: ReturnType<typeof useWorkbenchBindings>;
   sidebarData: SidebarSource;
   sidebarError: unknown;
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => Promise<unknown>;
@@ -42,6 +41,7 @@ export function ProjectDataBinding({
   workspace,
   needed = new Set(),
   readGeneration = 1,
+  socketConnected = false,
   fields,
   target,
   ui,
@@ -50,6 +50,7 @@ export function ProjectDataBinding({
   data: ChatData;
   needed?: ReadonlySet<string>;
   readGeneration?: number;
+  socketConnected?: boolean;
   workspace: ReturnType<typeof useWorkspace>;
   fields: Record<string, unknown>;
   target: () => string;
@@ -70,7 +71,7 @@ export function ProjectDataBinding({
   const home = useHomeBindings(data, workbench.state, need('project.home'));
   const recentWorks = useRecentWorks(data, need('project.recentWorks'));
   const desktop = useDesktopUpdateBindings();
-  const sidebar = useSidebarBindings(data, need('sidebar'));
+  const sidebar = useSidebarBindings(data, Boolean(need('sidebar')), socketConnected);
   const sources = useMessageSourceBindings(data, need('project.sources'));
   const chatOwners = useChatOwnerBindings(data, need('project.chatOwners.proposals'), need('project.chatOwners.vote'));
   const general = useGeneralBindings(data.threadId, ui, (source) => need('project.general.' + source));
@@ -83,13 +84,11 @@ export function ProjectDataBinding({
     ),
   ]);
   const schedule = useScheduleBindings(need('project.schedule'));
-  const evaluation = useEvaluationBindings(data, need('project.evaluation'));
   const signals = useSignalBindings(workbench.state, need('project.signals'));
   const team = useTeamBindings(need('project.team'));
   const ops = useOpsBindings(data, workbench.state, need('project.ops'));
   const preview = usePreviewBindings(data, workspace.worktreeId, need('project.preview'));
   const replay = useReplayBindings(board.replaySources, need('project.replay'));
-  const evolution = useEvolutionBindings(workbench.state, need('project.evolution'));
   const reviews = useReviewBindings(
     data.threadId,
     ui,
@@ -123,13 +122,11 @@ export function ProjectDataBinding({
     settings,
     board,
     schedule,
-    evaluation,
     signals,
     team,
     ops,
     preview,
     replay,
-    evolution,
     voice,
     reviews,
     memory,
@@ -171,8 +168,6 @@ export function ProjectDataBinding({
       m: memory.state,
       memoryEdit: memory.editor,
       memoryLibraryDraft: memory.libraryDraft,
-      evolutionReading: evolution.state,
-      evalDuty: evaluation.state,
     });
     ui.workspace = { workbench: workbench.state, preview: preview.state, reviews: reviews.state };
     const sidebarError = sidebar.error || readFailures.current.get('sidebar');
@@ -180,6 +175,7 @@ export function ProjectDataBinding({
       get data() {
         return collect();
       },
+      workbench,
       sidebarData: sidebarError ? { ...sidebar.data, owner: null } : sidebar.data,
       sidebarError,
       action: async (name, args, element) => {
@@ -215,15 +211,12 @@ export function ProjectDataBinding({
     memory.state,
     memory.editor,
     memory.libraryDraft,
-    evolution.state,
-    evaluation.state,
     workbench.state,
     preview.state,
     reviews.state,
   ]);
   return (
     <>
-      {evolution.ownerView}
       {board.ownerView}
       {need('project.reviews.review') && reviews.reviewId ? (
         <ReviewOwnerBinding

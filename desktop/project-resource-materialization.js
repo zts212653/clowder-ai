@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { performance } = require('node:perf_hooks');
 const {
   lstat,
   readTree,
@@ -37,10 +38,14 @@ function retirePrevious(previous, mirror, log) {
   }
 }
 
+function treeTimings() {
+  return { lookupMs: 0, readMs: 0, sha256Ms: 0, filesRead: 0, bytesRead: 0 };
+}
+
 // Called synchronously before services start, under Desktop's single-instance lock.
 // Reserved siblings never contain configuration/history. Existing real roots
 // without our marker remain owner data and cannot be adopted automatically.
-function materializeResource({ source, destination, installRoot, mirror, removeLink, log }) {
+function materializeResource({ source, destination, installRoot, mirror, removeLink, log, onDocsPreflight }) {
   const started = Date.now();
   const stage = path.join(path.dirname(destination), `.clowder-resource-${mirror}.next`);
   const previous = path.join(path.dirname(destination), `.clowder-resource-${mirror}.previous`);
@@ -54,10 +59,28 @@ function materializeResource({ source, destination, installRoot, mirror, removeL
     log(`Preserving existing non-link mirror ${destination}: unmanaged owner directory`);
     return;
   }
-  const entries = readTree(source, { boundary: fs.realpathSync(installRoot) });
-  if (existing && !existing.isSymbolicLink()) {
-    const { marker, hasOwnerEntries } = inspectManaged(destination, mirror);
-    if (sameTree(marker.entries, entries)) {
+  const hasExistingTree = existing && !existing.isSymbolicLink();
+  // Measure only the two existing verification walks. Publication and recovery have separate costs.
+  const timings =
+    mirror === 'docs' && hasExistingTree && onDocsPreflight
+      ? { source: treeTimings(), destination: treeTimings() }
+      : undefined;
+  const verificationStarted = timings && performance.now();
+  const verificationCpu = timings && process.cpuUsage();
+  const entries = readTree(source, { boundary: fs.realpathSync(installRoot), timings: timings?.source });
+  if (hasExistingTree) {
+    const { marker, hasOwnerEntries } = inspectManaged(destination, mirror, timings?.destination);
+    const matches = sameTree(marker.entries, entries);
+    if (timings) {
+      const { user, system } = process.cpuUsage(verificationCpu);
+      onDocsPreflight({
+        result: matches ? 'verified' : hasOwnerEntries ? 'preserved-extended' : 'refresh-needed',
+        durationMs: Math.round(performance.now() - verificationStarted),
+        cpuMs: (user + system) / 1000,
+        ...timings,
+      });
+    }
+    if (matches) {
       log(`Bundled resource verified: ${destination} (${entries.length} entries, ${Date.now() - started}ms)`);
       return;
     }

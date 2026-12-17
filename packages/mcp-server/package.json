@@ -11,11 +11,11 @@
     "clean": "node ../../scripts/clean-path.mjs dist",
     "lint": "node ./scripts/prepare-secret-runtime.mjs && tsc --noEmit",
     "governance:write": "node ./scripts/prepare-secret-runtime.mjs && tsc && node dist/tool-governance-cli.js write",
-    "governance:check": "pnpm run build && node dist/tool-governance-cli.js check",
+    "governance:check": "pnpm run build && pnpm run governance:check:prepared",
+    "governance:check:prepared": "node dist/tool-governance-cli.js check",
     "test": "pnpm run build && node --import ./test/helpers/isolate-callback-outbox.mjs --import tsx --test test/*.test.js test/*.test.ts"
   },
   "dependencies": {
-    "@cat-cafe/finance": "workspace:*",
     "@cat-cafe/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "yaml": "^2.8.1",

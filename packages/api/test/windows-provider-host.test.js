@@ -11,12 +11,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 const isWindows = process.platform === 'win32';
-const { prepareWindowsProviderHost } = await import(new URL('../dist/utils/windows-provider-host.js', import.meta.url));
+const { prepareWindowsProviderHost, windowsWorkingDirectory } = await import(
+  new URL('../dist/utils/windows-provider-host.js', import.meta.url)
+);
 
 function alive(pid) {
   try {
@@ -157,6 +160,38 @@ test('a host closed before launch never starts its provider', { skip: !isWindows
   assert.throws(() => host.launch({ command: process.execPath, args: ['-e', ''] }), /exited|already_launched/);
 });
 
+test(
+  'a verified cwd and its parent stay in place until the provider Job closes',
+  { skip: !isWindows, timeout: 60_000 },
+  async (t) => {
+    const { dir, dataDir } = fixture(t);
+    const parent = join(dir, 'work');
+    const cwd = join(parent, 'repo');
+    await mkdir(cwd, { recursive: true });
+    const host = await prepareWindowsProviderHost({ dataDir });
+    let closed = false;
+    try {
+      await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), AbortSignal.timeout(20_000));
+      for (const path of [cwd, parent]) {
+        await assert.rejects(rename(path, path + '-renamed'), (error) =>
+          ['EBUSY', 'EPERM', 'EACCES'].includes(error.code),
+        );
+      }
+      const editableFile = join(cwd, 'role.txt');
+      writeFileSync(editableFile, 'ordinary workspace edit');
+      assert.equal(readFileSync(editableFile, 'utf8'), 'ordinary workspace edit');
+      assert.equal((await host.close()).verdict, 'absent');
+      closed = true;
+      for (const path of [cwd, parent]) {
+        await rename(path, path + '-renamed');
+        await rename(path + '-renamed', path);
+      }
+    } finally {
+      if (!closed) await host.close();
+    }
+  },
+);
+
 test('a provider crash code survives the host unchanged', { skip: !isWindows, timeout: 60_000 }, async (t) => {
   const { dataDir, script } = fixture(t);
   // 0xC0000409, the libuv crash code spawnCli recognises after a completed semantic turn.
@@ -185,13 +220,21 @@ test(
   },
 );
 
-const { createWindowsProviderHostScope, bindWindowsProviderHostScope } = await import(
-  new URL('../dist/utils/windows-provider-host.js', import.meta.url)
-);
-const { readWindowsJobExecutionLinks } = await import(
+const {
+  createWindowsProviderHostScope,
+  bindWindowsProviderHostScope,
+  isWindowsProviderFinalizing,
+  waitForWindowsProviderFinalization,
+} = await import(new URL('../dist/utils/windows-provider-host.js', import.meta.url));
+const { readWindowsJobLinkSnapshot } = await import(
   new URL('../dist/utils/windows-job-execution-links.js', import.meta.url)
 );
 const { spawnCli } = await import(new URL('../dist/utils/cli-spawn.js', import.meta.url));
+async function readLinkedExecutions(jobName, dataDir) {
+  const { byJob } = await readWindowsJobLinkSnapshot([jobName], dataDir);
+  return byJob.get(jobName).links;
+}
+
 const EXECUTION = {
   executionId: 'scope-parent',
   invocationId: 'scope-child',
@@ -213,7 +256,7 @@ test(
     });
     assert.notEqual(first.job.jobName, second.job.jobName, 'a later provider gets its own job');
     for (const host of [first, second]) {
-      const { links } = readWindowsJobExecutionLinks(host.job.jobName, dataDir);
+      const links = await readLinkedExecutions(host.job.jobName, dataDir);
       assert.deepEqual(
         links.map((link) => link.execution),
         [EXECUTION],
@@ -225,9 +268,40 @@ test(
       assert.equal(existsSync(host.job.path), true, 'evidence stays until the stop is recorded');
     scope.clearEvidence();
     for (const host of [first, second]) {
-      assert.deepEqual(readWindowsJobExecutionLinks(host.job.jobName, dataDir).links, []);
+      assert.deepEqual(await readLinkedExecutions(host.job.jobName, dataDir), []);
       assert.equal(existsSync(host.job.path), false, 'link and owner record leave together');
     }
+  },
+);
+
+test(
+  'a transient stop probe failure is repaired online with real Windows jobs',
+  { skip: !isWindows, timeout: 90_000 },
+  async (t) => {
+    const { dataDir } = fixture(t);
+    const scope = await createWindowsProviderHostScope({ execution: EXECUTION, dataDir });
+    const host = await scope.take();
+    t.after(() => killOwned(host.job.apiPid));
+    let attempts = 0;
+    const completed = waitForWindowsProviderFinalization(
+      EXECUTION,
+      async () => {
+        if (++attempts === 1) {
+          assert.equal(alive(host.job.apiPid), true);
+          return false;
+        }
+        return scope.close();
+      },
+      { retryMs: 1 },
+    );
+
+    assert.equal(isWindowsProviderFinalizing(EXECUTION), true);
+    assert.equal(await completed, true);
+    assert.equal(attempts, 2);
+    assert.equal(isWindowsProviderFinalizing(EXECUTION), false);
+    assert.equal(alive(host.job.apiPid), false);
+    await assert.rejects(() => scope.take(), /windows_provider_scope_closing/);
+    scope.clearEvidence();
   },
 );
 
@@ -339,7 +413,7 @@ test(
     assert.deepEqual(first.released, []);
     assert.ok(first.preserved.some((entry) => entry.reason.startsWith('teardown_write_failed')));
     assert.equal(existsSync(host.job.path), true, 'a failed write keeps the proof for the retry');
-    assert.equal(readWindowsJobExecutionLinks(host.job.jobName, dataDir).links.length, 1);
+    assert.equal((await readLinkedExecutions(host.job.jobName, dataDir)).length, 1);
 
     const retry = await recordVerifiedWindowsJobTeardowns({ store: flaky, dataDir });
     assert.deepEqual(retry.released, [EXECUTION.invocationId]);
@@ -401,8 +475,8 @@ test('a corrupted controller birth keeps the execution protected', { skip: !isWi
   assert.equal((await store.get(EXECUTION.invocationId)).providerTeardownAt, undefined);
 });
 
-const { createDirectAgentCarrierSession } = await import(
-  new URL('../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js', import.meta.url)
+const { createDirectJsonRpcSession } = await import(
+  new URL('../dist/infrastructure/managed-runner/direct-json-rpc-session.js', import.meta.url)
 );
 
 // Seam 2: a direct app_server session of the turn starts in a linked host, like spawnCli does; a
@@ -427,7 +501,7 @@ for (const owner of ['own', 'other']) {
       const iterator = bindWindowsProviderHostScope(
         () =>
           (async function* () {
-            yield await createDirectAgentCarrierSession({ command: process.execPath, args: [provider], invocationId });
+            yield await createDirectJsonRpcSession({ command: process.execPath, args: [provider], invocationId });
           })(),
         scope,
       );

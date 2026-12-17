@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  createCodexSocketDirectory,
-  removeCodexSocketDirectory,
-} from '../dist/domains/cats/services/agents/providers/CodexUnixWebSocketSession.js';
 import {
   buildUnixProcessSnapshotArgs,
   cliExecutionOwnerRefFromEnvironment,
@@ -120,17 +117,12 @@ test('Linux procfs environment decoding preserves exact token boundaries', () =>
   );
 });
 
-test('production Codex socket directories pass the ownership path validator', async (t) => {
+test('legacy Codex socket paths pass the ownership path validator', (t) => {
   if (process.platform === 'win32') {
     t.skip('Codex Unix socket ownership is unavailable on Windows');
     return;
   }
-  const socketDirectory = createCodexSocketDirectory();
-  try {
-    assert.equal(isValidatedCodexSocketDirectory(socketDirectory), true);
-  } finally {
-    await removeCodexSocketDirectory(socketDirectory);
-  }
+  assert.equal(isValidatedCodexSocketDirectory(join(realpathSync('/tmp'), 'cat-cafe-codex-host-fixture')), true);
 });
 
 test('owner-token projection requires an exact inherited environment token', () => {
@@ -172,26 +164,22 @@ test('group signalling is used only when every live PGID member is owned', () =>
   assert.deepEqual(mixedCalls, [100, 101]);
 });
 
-test('manifest parsing and socket cleanup paths fail closed', async () => {
-  const socketDirectory = createCodexSocketDirectory();
-  try {
-    const valid = parseCliProcessOwnerManifest({
-      v: 1,
-      ownerId: OWNER_ID,
-      createdAt: Date.now(),
-      supervisor: identity(10, 1, 10),
-      socketDirectory,
-    });
-    assert.equal(valid?.socketDirectory, socketDirectory);
-    assert.equal(isValidatedCodexSocketDirectory(join(socketDirectory, 'nested')), false);
-    assert.equal(
-      parseCliProcessOwnerManifest({ ...valid, socketDirectory: join(socketDirectory, '..', 'unrelated') }),
-      null,
-    );
-    assert.equal(parseCliProcessOwnerManifest({ ...valid, ownerId: '../escape' }), null);
-  } finally {
-    await removeCodexSocketDirectory(socketDirectory);
-  }
+test('manifest parsing and socket cleanup paths fail closed', () => {
+  const socketDirectory =
+    process.platform === 'win32' ? undefined : join(realpathSync('/tmp'), 'cat-cafe-codex-host-fixture');
+  const valid = parseCliProcessOwnerManifest({
+    v: 1,
+    ownerId: OWNER_ID,
+    createdAt: Date.now(),
+    supervisor: identity(10, 1, 10),
+    socketDirectory,
+  });
+  assert.ok(valid);
+  assert.equal(valid.socketDirectory, socketDirectory);
+  const unrelated = socketDirectory ? join(socketDirectory, '..', 'unrelated') : join(tmpdir(), 'unrelated');
+  assert.equal(parseCliProcessOwnerManifest({ ...valid, socketDirectory: unrelated }), null);
+  if (socketDirectory) assert.equal(isValidatedCodexSocketDirectory(join(socketDirectory, 'nested')), false);
+  assert.equal(parseCliProcessOwnerManifest({ ...valid, ownerId: '../escape' }), null);
 });
 
 test('owner manifest carries the non-secret parent execution coordinates used after tracker loss', () => {

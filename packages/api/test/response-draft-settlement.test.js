@@ -153,6 +153,22 @@ describe('F117 KD-21 settleResponseFromDraft', () => {
     assert.equal(stored.content, 'own body\n\n执行控制面不可用');
   });
 
+  for (const [status, reason] of [
+    ['failed', 'execution_owner_lost'],
+    ['interrupted', 'process_restart'],
+    ['canceled', 'user_cancel'],
+  ]) {
+    test(`a textless response keeps only its terminal attribution: ${status}`, async () => {
+      const store = new MessageStore();
+      const response = await appendProcessingResponse(store, 'empty-turn');
+      await settle(store, new DraftStore(), [], { invocationId: 'empty-turn', status, reason });
+      const ended = await store.getById(response.id);
+      assert.equal(ended.lifecycle.status, status);
+      assert.equal(ended.lifecycle.reason, reason);
+      assert.equal(ended.content, '');
+    });
+  }
+
   test('an R that is already terminal keeps its body and only sheds the leftover draft', async () => {
     const store = new MessageStore();
     const drafts = new DraftStore();

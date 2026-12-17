@@ -67,7 +67,17 @@ function messageEventType(message: ChatMessage): 'assistant' | 'user' | 'system'
 
 function isReplayableMessage(message: ChatMessage): boolean {
   if (message.type === 'summary') return false;
-  return Boolean(messageContent(message) || message.thinking || message.toolEvents?.length);
+  return Boolean(
+    messageContent(message) ||
+      message.thinking ||
+      message.toolEvents?.length ||
+      message.metadata?.cancellationDiagnostics,
+  );
+}
+
+function visibleMessageContent(message: ChatMessage, content: string): string {
+  if (content || !message.metadata?.cancellationDiagnostics?.localWaitCancelled) return content;
+  return '本地等待已取消；远端任务是否已停止尚未确认，可能仍在运行。';
 }
 
 function makeBaseEvent(
@@ -184,7 +194,7 @@ export function chatMessagesToTranscriptEvents(messages: ChatMessage[], threadId
 
     const baseTimestamp = messageTimestamp(message);
     const wasStreamOrigin = streamOriginMessageIds.has(message.id);
-    const content = narrativeContent(message, wasStreamOrigin);
+    const content = visibleMessageContent(message, narrativeContent(message, wasStreamOrigin));
     const cliStdout = cliStdoutContent(message, wasStreamOrigin);
 
     appendMessageEvent(events, message, threadId, baseTimestamp, content);

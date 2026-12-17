@@ -79,7 +79,7 @@ function matchesConsumerScope(
 }
 
 /** Revalidate the producer-owned admission facts at the last pre-provider boundary. */
-function isCurrentAdmission<TReceipt>(
+export function isCurrentAdmission<TReceipt>(
   envelope: ProviderPromptPresentationEnvelope<TReceipt>,
   context: OpportunityPresentationContext | undefined,
 ): boolean {

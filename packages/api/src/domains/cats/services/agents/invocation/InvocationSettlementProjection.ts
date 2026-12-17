@@ -1,6 +1,5 @@
 import type { QueueInvocationSettlement, TurnExecutionRecord } from '@cat-cafe/shared';
 import { getCliExecutionExit, isCliExecutionRunning } from '../../../../../utils/CliExecutionObservation.js';
-import { getCodexChildLifecycle } from '../providers/CodexAppServerLifecycleRegistry.js';
 
 /** Read-only lineage projection. It neither grants completion nor changes source receipts. */
 export function projectInvocationSettlement(
@@ -25,10 +24,7 @@ export function projectInvocationSettlement(
     catId: scope.catId,
   };
   if (getCliExecutionExit(nativeOwner)) return undefined;
-  const protocol = getCodexChildLifecycle(scope.threadId, scope.catId, scope.executionId, scope.turnInvocationId);
-  const protocolActive =
-    protocol !== undefined && !['completed', 'interrupted', 'failed', 'closing', 'closed'].includes(protocol.stage);
-  if (!protocolActive && !isCliExecutionRunning(nativeOwner)) return undefined;
+  if (!isCliExecutionRunning(nativeOwner)) return undefined;
   const completedTurnInvocationIds = owned
     .filter(
       (child) =>

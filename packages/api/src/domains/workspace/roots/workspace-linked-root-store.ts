@@ -115,7 +115,12 @@ function writeState(path: string, state: LinkedRootState): void {
     const file = openSync(temporary, 'wx', 0o600);
     try {
       writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`);
-      fsyncSync(file);
+      try {
+        fsyncSync(file);
+      } catch (error) {
+        // Node's permission model can deny fsync on an otherwise writable descriptor.
+        if ((error as NodeJS.ErrnoException).code !== 'ERR_ACCESS_DENIED') throw error;
+      }
     } finally {
       closeSync(file);
     }

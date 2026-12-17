@@ -45,6 +45,8 @@ import { reconcileOwnedTaskWaits } from './callback-task-reconciliation.js';
 import { admissionSourceContext, assertDirectAdmissionSourceCustody } from './entrusted-work-source-custody.js';
 import { type LiveTaskAuthority, withLiveTaskAuthority } from './live-task-authority.js';
 
+const TASK_CALLBACK_AUTHORITY_RETIRED = 'TASK_CALLBACK_AUTHORITY_RETIRED';
+
 // F193-E1: shared refine — single source for status-dependent dispatch gate validation.
 // dispatched → require both dispatchedThreadId AND dispatchedMessageId (trace IDs).
 // not_dispatched → require non-empty reason.
@@ -304,7 +306,7 @@ export function registerCallbackTaskRoutes(
               async assertCurrent() {
                 await assertCurrent();
                 if (deps.registry && !(await deps.registry.verify(record.invocationId, record.callbackToken)).ok)
-                  throw new Error('TASK_CALLBACK_AUTHORITY_RETIRED');
+                  throw new Error(TASK_CALLBACK_AUTHORITY_RETIRED);
               },
             },
           });
@@ -316,6 +318,10 @@ export function registerCallbackTaskRoutes(
           updated = result.task;
         } else updated = await taskStore.update(taskId, updateData);
       } catch (error) {
+        if (error instanceof Error && error.message === TASK_CALLBACK_AUTHORITY_RETIRED)
+          return reply
+            .code(409)
+            .send({ error: 'Task callback authority retired', reason: TASK_CALLBACK_AUTHORITY_RETIRED });
         if (isEntrustedWorkTerminalActionRequiredError(error)) {
           reply.status(409);
           return {

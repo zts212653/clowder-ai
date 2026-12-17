@@ -10,7 +10,7 @@ import { stampVisibleTurn } from '../domains/cats/services/agents/invocation/vis
 import { publishGeneratedImage } from '../domains/cats/services/agents/providers/generated-image-publication.js';
 import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import { isDurableOwnerReadEvidence } from '../domains/cats/services/stores/visibility.js';
-import { probeImmutableImage } from '../domains/video-studio/content-owner/published-image-probe.js';
+import { probeImmutableImage } from '../domains/content-owner/published-media/published-image-probe.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { detectImageMime } from '../utils/image-mime.js';
 import { ImagePublicationConflictError, MAX_IMAGE_FILE_SIZE } from '../utils/image-storage.js';

@@ -9,7 +9,6 @@ const { after, test } = require('node:test');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-user-path-'));
 const storeEnvKeys = [
   'EVIDENCE_DB',
-  'WORLD_DB',
   'TASK_OUTCOME_DB',
   'GLOBAL_KNOWLEDGE_DB',
   'LOG_DIR',

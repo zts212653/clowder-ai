@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { applyMigrations } from '../../src/domains/memory/schema.js';
 import { DynamicTaskStore } from '../../src/infrastructure/scheduler/DynamicTaskStore.js';
+import { initializeHostSchedulerSchema } from '../../src/infrastructure/scheduler/schema/host-scheduler-schema.js';
 import { cancelPendingHoldsForThread, retirePendingHoldsForSatisfiedWait } from '../../src/routes/hold-ball-cancel.js';
 import { countHydratedRows, definition, history } from '../helpers/dynamic-task-read-cost-fixture.js';
 
@@ -16,7 +16,7 @@ function hold(id: string, threadId: string) {
 }
 test('user-message cancellation reads only this thread and preserves running managed commands', (t) => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   t.after(() => db.close());
   const store = new DynamicTaskStore(db);
   history(store);
@@ -60,7 +60,7 @@ test('user-message cancellation reads only this thread and preserves running man
 
 test('satisfied-wait retirement retains event matching and thread scope with a native bounded reader', (t) => {
   const db = new Database(':memory:');
-  applyMigrations(db);
+  initializeHostSchedulerSchema(db);
   t.after(() => db.close());
   const store = new DynamicTaskStore(db);
   history(store);

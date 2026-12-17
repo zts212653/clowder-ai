@@ -1,16 +1,13 @@
 export const WORKSPACE_MODES = [
   'dev',
   'recall',
-  'needs-me',
   'product-schedule',
   'schedule',
   'tasks',
   'team',
-  'community',
   'artifacts',
   'approval',
   'trajectory',
-  'eval',
 ] as const;
 
 export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
@@ -45,12 +42,6 @@ export const WORKSPACE_MODE_META: Record<WorkspaceMode, WorkspaceModeMeta> = {
     group: 'knowledge',
     searchTerms: 'memory recall ledger feed 记忆 账本',
   },
-  'needs-me': {
-    label: 'Needs Me',
-    description: '只放需要你判断或修复的事项',
-    group: 'work',
-    searchTerms: 'needs me judgment repair attention 判断 修复 需要我',
-  },
   'product-schedule': {
     label: 'Schedule',
     description: '工作安排、进展与成果',
@@ -75,12 +66,6 @@ export const WORKSPACE_MODE_META: Record<WorkspaceMode, WorkspaceModeMeta> = {
     group: 'work',
     searchTerms: 'team cats roster runtime routing availability preference 猫猫 团队 成员 路由 偏好',
   },
-  community: {
-    label: '社区',
-    description: '开源协作与外部反馈',
-    group: 'knowledge',
-    searchTerms: 'community github issue pull request 社区 开源',
-  },
   artifacts: {
     label: '产物',
     description: '当前 thread 的共享交付物',
@@ -98,12 +83,6 @@ export const WORKSPACE_MODE_META: Record<WorkspaceMode, WorkspaceModeMeta> = {
     description: '逐轮查看猫猫 invocation 与工具现场',
     group: 'governance',
     searchTerms: 'trajectory invocation session tools raw 轨迹 会话 工具 异常',
-  },
-  eval: {
-    label: '评估',
-    description: '证据、结论与待关注项',
-    group: 'governance',
-    searchTerms: 'eval evidence verdict a2a 评估 证据 结论',
   },
 };
 

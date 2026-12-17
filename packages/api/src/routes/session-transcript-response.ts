@@ -21,8 +21,11 @@ function payload(events: Array<TranscriptEvent | EventPlaceholder>, total: numbe
 export function projectRawTranscriptPage(result: ReadEventsResult, sessionId: string) {
   const selected: Array<TranscriptEvent | EventPlaceholder> = [];
   let firstOmittedEventNo: number | undefined;
-  for (const event of result.events) {
-    const candidate = payload([...selected, event], result.total, result.nextCursor?.eventNo);
+  for (const [index, event] of result.events.entries()) {
+    // If the next event does not fit, this is the exact cursor the final page
+    // needs. Count it now, including on the reader's last page.
+    const nextEventNo = result.events[index + 1]?.eventNo ?? result.nextCursor?.eventNo;
+    const candidate = payload([...selected, event], result.total, nextEventNo);
     if (JSON.stringify(candidate).length <= SESSION_EVENT_RESPONSE_MAX_CHARS) {
       selected.push(event);
       continue;

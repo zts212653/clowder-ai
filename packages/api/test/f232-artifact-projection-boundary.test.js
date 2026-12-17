@@ -77,6 +77,7 @@ test(
           sourceMessageId: 'm',
           type: 'file',
           name: 'result.pdf',
+          mime: 'application/pdf',
           url: '/uploads/result.pdf',
           publicationItem: { kind: 'content-block', index: 2 },
         },

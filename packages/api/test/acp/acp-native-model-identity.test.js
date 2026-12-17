@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 test('native ACP adopts the model reported by the first session for message metadata', async () => {
   catRegistry.reset();
@@ -31,23 +31,16 @@ test('native ACP adopts the model reported by the first session for message meta
         sessionId: 'pi-session',
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } },
       };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
   };
-  const pool = {
-    async acquire() {
-      return { client, poolKey: { projectPath: '/tmp', providerProfile: 'pi' }, release() {} };
-    },
-  };
-  const service = new AcpAgentService({
-    catId: 'pi',
-    pool,
-    poolKey: { projectPath: '/tmp', providerProfile: 'pi' },
+  const service = scriptedAcpMember({
+    config: { ...catRegistry.getAllConfigs().pi, mcpSupport: false },
+    client,
     projectRoot: '/tmp',
-    providerName: 'acp',
-    modelName: 'acp',
   });
   const messages = [];
   for await (const message of service.invoke('hello')) messages.push(message);
@@ -80,24 +73,16 @@ test('legacy ACP models are observed on first turn and continuation without repl
         sessionId: 'legacy-session',
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } },
       };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
   };
-  const poolKey = { projectPath: '/tmp', providerProfile: 'pi' };
-  const pool = {
-    async acquire() {
-      return { client, poolKey, release() {} };
-    },
-  };
-  const service = new AcpAgentService({
-    catId: 'pi',
-    pool,
-    poolKey,
+  const service = scriptedAcpMember({
+    config: { ...catRegistry.getAllConfigs().pi, mcpSupport: false },
+    client,
     projectRoot: '/tmp',
-    providerName: 'acp',
-    modelName: 'acp',
   });
   const first = [];
   for await (const message of service.invoke('hello')) first.push(message);

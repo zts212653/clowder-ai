@@ -27,6 +27,7 @@ export type McpMigrationSeed = {
   authority?: MigrationAuthority;
   risk: McpActionBoundary['risk'];
   runtimeProfiles: NonEmptyReadonlyArray<McpRuntimeProfile>;
+  schemaDelivery?: 'always-visible';
   targetExposure?: 'lazy-discoverable';
   standaloneReason?: McpStandaloneReason;
 };
@@ -70,6 +71,7 @@ function resolveMigrationGovernance(
       risk: input.governance.risk,
     },
     runtimeProfiles: input.governance.runtimeProfiles,
+    ...(input.governance.schemaDelivery ? { schemaDelivery: input.governance.schemaDelivery } : {}),
     ...(input.governance.targetExposure ? { targetExposure: input.governance.targetExposure } : {}),
     ...(input.governance.standaloneReason ? { standaloneReason: input.governance.standaloneReason } : {}),
   };
@@ -174,7 +176,7 @@ export function defineMcpCanonicalFactory(
       policy: {
         resourceFamily: governance.resourceFamily,
         schemaDelivery: {
-          policy: 'host-default',
+          policy: governance.schemaDelivery ?? 'host-default',
           ...(governance.targetExposure === 'lazy-discoverable' ? { candidate: 'discoverable' as const } : {}),
           evidenceRef: governance.sourceRef,
         },

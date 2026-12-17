@@ -94,6 +94,72 @@ describe('apiFetch bounded completion', () => {
     });
   });
 
+  it.each([100, 40_834])('waits for the Windows chooser to cancel after %i ms', async (cancelAfterMs) => {
+    const chooser = deferred<Response>();
+    const nativeFetch = vi.fn((url: string) =>
+      url.includes('/api/session') ? Promise.resolve(Response.json({})) : chooser.promise,
+    );
+    vi.stubGlobal('fetch', nativeFetch);
+    const { runContentFileAction } = await import('@/components/content-review/file-action-client');
+    const source = { kind: 'workspace' as const, worktreeId: 'project', path: 'late chooser QA.mdx' };
+
+    const outcome = observe(runContentFileAction(source, 'open-with'));
+    await vi.advanceTimersByTimeAsync(cancelAfterMs);
+    expect(await settledOutcome(outcome)).toEqual({ kind: 'pending' });
+    expect(nativeFetch.mock.calls.filter(([url]) => url.includes('/actions/open-with?'))).toHaveLength(1);
+
+    chooser.resolve(Response.json({ ok: true }));
+    await expect(outcome).resolves.toEqual({ kind: 'resolved', value: undefined });
+  });
+
+  it('still accepts a caller abort during an interactive mutation', async () => {
+    const fetchStarted = deferred<AbortSignal>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init: RequestInit) => {
+        if (url.includes('/api/session')) return Promise.resolve(Response.json({}));
+        fetchStarted.resolve(init.signal!);
+        return new Promise<Response>(() => undefined);
+      }),
+    );
+    const apiFetch = await loadApiFetch();
+    const controller = new AbortController();
+
+    const outcome = observe(
+      apiFetch(
+        '/api/workspace/file/actions/open-with',
+        {
+          method: 'POST',
+          signal: controller.signal,
+        },
+        { mutationTimeoutMs: null },
+      ),
+    );
+    const transportSignal = await fetchStarted.promise;
+    await vi.advanceTimersByTimeAsync(40_834);
+    expect(transportSignal.aborted).toBe(false);
+    controller.abort();
+    expect(transportSignal.aborted).toBe(true);
+    await expect(outcome).resolves.toMatchObject({ kind: 'rejected', error: { name: 'AbortError' } });
+  });
+
+  it.each(['open', 'reveal'] as const)('keeps the default transport deadline for file action %s', async (action) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        url.includes('/api/session') ? Promise.resolve(Response.json({})) : new Promise<Response>(() => undefined),
+      ),
+    );
+    const { runContentFileAction } = await import('@/components/content-review/file-action-client');
+    const source = { kind: 'workspace' as const, worktreeId: 'project', path: 'notes.md' };
+
+    const outcome = observe(runContentFileAction(source, action));
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(await settledOutcome(outcome)).toEqual({ kind: 'pending' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settledOutcome(outcome)).toMatchObject({ kind: 'rejected', error: { name: 'TimeoutError' } });
+  });
+
   it('keeps a long installation pending beyond the ordinary deadline, but still bounds it', async () => {
     globalThis.fetch = vi.fn((url: string) =>
       url.includes('/api/session')

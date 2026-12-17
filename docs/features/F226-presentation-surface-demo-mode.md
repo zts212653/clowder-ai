@@ -3,12 +3,18 @@ feature_ids: [F226]
 related_features: [F063, F190, F195, F102, F139, F160]
 topics: [presentation, demo, workspace, floating-surface, ux]
 doc_kind: spec
+tips_exempt: "2026-12-06 retirement: the floating presentation surface and its entry points are removed; no user-invokable capability remains to surface as a tip."
 created: 2026-06-06
+updated: 2026-12-06
 ---
 
 # F226: Presentation Surface / Demo Mode
 
-> **Status**: Phase A merged (#2126) + 尺寸快捷 enhancement merged (#2131, operator dogfood 验收满意) | **Owner**: Ragdoll Opus-4.8 | **Priority**: P1
+> **Status**: closed — retired 2026-12-06（实现由 #2283 删除；原 Phase A #2126、#2131 保留为历史） | **Owner**: Ragdoll Opus-4.8 | **Priority**: P1
+
+## 退役（2026-12-06）
+
+撕下按钮在 2026-08 工作台改版时就已拿掉，之后这个浮窗没有入口。Workspace 的「锁定」能把工作台冻在当前文件上，做的是同一件事。维护者 2026-12-06 批准下线，#2283 删除浮窗实现（chatStore 里的浮窗状态、样式与夹具）。下文是当时的设计与验收记录，保留为历史。
 
 ## Why
 

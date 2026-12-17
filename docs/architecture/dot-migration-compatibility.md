@@ -1,5 +1,7 @@
 # Dot plugin migration: compatibility and validation
 
+> **Status (2026-12-06):** the Host no longer ships the built-in Dot package or this one-time importer. Only the read-only reader for images already published in historical Dot messages remains; the migration tests named below were deleted with the importer. The retirement note is in F247 Phase G. This page is kept as the history of the migration design.
+
 This describes the paired migration candidate in [Host #1923](https://github.com/zts212653/clowder-ai/pull/1923) and [plugins #209](https://github.com/zts212653/clowder-ai-plugins/pull/209). The [accepted scope in #1932](https://github.com/zts212653/clowder-ai/issues/1932#issuecomment-6760968355) defines ownership, legacy compatibility and off-mode boundaries. Scope acceptance does not approve the implementation, merge or release.
 
 ## Product boundary

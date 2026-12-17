@@ -5,17 +5,22 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import type { RuntimeProviderProfile } from '../src/config/account-resolver.js';
 import { resolveCatRuntimeAccount } from '../src/config/cat-runtime-account.js';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
-import type { AgentCarrierSessionOptions } from '../src/domains/cats/services/types.js';
-import { resolveCurationProvider } from '../src/domains/memory/curation-provider.js';
-import { F320AccountWire } from './helpers/f320-account-wire.js';
+import { createWin32PrivateDirectory } from '../src/config/win32-fs-security.js';
+import { AgentRegistry } from '../src/domains/cats/services/agents/registry/AgentRegistry.js';
+import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { RegisteredSessionAgentService } from '../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { InMemoryTurnExecutionStore } from '../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
+import { createScheduledCodexBackgroundProvider } from '../src/domains/plugin/member-sessions/detached/scheduled-codex-background-provider.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
+import { installSyntheticCodex, nativeId } from './helpers/synthetic-native-codex-1654.js';
 
 function fixture(t: TestContext, accountRef?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'issue-1654-')));
   const home = join(root, '.codex');
-  mkdirSync(home);
+  if (process.platform === 'win32') createWin32PrivateDirectory(home);
+  else mkdirSync(home, { mode: 0o700 });
   writeFileSync(
     join(home, 'config.toml'),
     'model_provider="cc-switch"\nmodel="native-model"\n[model_providers.cc-switch]\n' +
@@ -48,6 +53,8 @@ function fixture(t: TestContext, accountRef?: string) {
     configurationSource: 'native_tool',
     clientId: 'openai',
     carrier: 'app_server',
+    agentProvider: 'plugin:official.agent-codex/codex-app-server',
+    mcpSupport: false,
     defaultModel: '',
     ...(accountRef ? { accountRef } : { accountRef: undefined }),
     cli: { command: 'codex', outputFormat: 'json' },
@@ -72,7 +79,7 @@ test('all native readers bypass an unrelated app default while explicit bindings
 });
 
 for (const accountRef of [undefined, '   ', 'curator-api']) {
-  test(`curation respects native CLI authority with ${accountRef === 'curator-api' ? 'an explicit account' : 'no explicit account'}`, (t) => {
+  test(`curation respects native CLI authority with ${accountRef === 'curator-api' ? 'an explicit account' : 'no explicit account'}`, async (t) => {
     const f = fixture(t, accountRef);
     mkdirSync(join(f.root, '.cat-cafe'));
     writeFileSync(
@@ -91,7 +98,46 @@ for (const accountRef of [undefined, '   ', 'curator-api']) {
       join(f.root, '.cat-cafe', 'credentials.json'),
       JSON.stringify({ codex: { apiKey: 'unrelated-key' }, 'curator-api': { apiKey: 'selected-key' } }),
     );
-    const { options } = resolveCurationProvider(f.root, f.id);
+    const agents = new AgentRegistry();
+    const member = new RegisteredSessionAgentService({
+      catId: f.id,
+      ref: { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' },
+      registry: new SessionImplementationRegistry(),
+    });
+    let options: AgentServiceOptions | undefined;
+    t.mock.method(member, 'forInvocation', () => ({
+      memoryCuration: true,
+      windowsProviderHosts: true,
+      async *invoke(_prompt: string, input?: AgentServiceOptions) {
+        options = input;
+        yield { type: 'text', catId: f.id, content: 'Read-only fixture', timestamp: Date.now() };
+        yield { type: 'done', catId: f.id, timestamp: Date.now() };
+      },
+    }));
+    agents.register(f.id, member);
+    const provider = createScheduledCodexBackgroundProvider({
+      projectRoot: f.root,
+      agents,
+      auditThreadId: () => 'audit-thread',
+      executions: new InMemoryTurnExecutionStore(),
+      async createJob({ execution }) {
+        return {
+          execution,
+          async take() {
+            throw new Error('Fixture must not launch a process');
+          },
+          async close() {
+            return true;
+          },
+          clearEvidence() {},
+        };
+      },
+    });
+    const result = await provider
+      .resolve('fixture-owner', { catId: f.id, threadId: 'original-thread' }, async () => {})
+      .run({ prompt: 'Isolated source', instructions: 'Read only' }, t.signal);
+    assert.equal(result.success, true);
+    assert.ok(options);
     if (accountRef === 'curator-api') {
       assert.equal(options.callbackEnv?.CODEX_AUTH_MODE, 'api_key');
       assert.equal(options.callbackEnv?.OPENAI_API_KEY, 'selected-key');
@@ -108,101 +154,37 @@ for (const accountRef of [undefined, '   ', 'curator-api']) {
   });
 }
 
-for (const kind of ['absent', 'synthetic-oauth', 'synthetic-api', 'unbound-default'] as const) {
-  test(`native capability launch preserves CLI authority with ${kind} account input`, async (t) => {
-    const f = fixture(t);
-    const account: RuntimeProviderProfile | undefined =
-      kind === 'absent'
-        ? undefined
-        : {
-            id: 'codex',
-            client: 'openai',
-            authType: kind === 'synthetic-api' ? 'api_key' : 'oauth',
-            ...(kind.startsWith('synthetic') ? { syntheticNative: true } : {}),
-            ...(kind === 'synthetic-api' ? { apiKey: 'other-key', baseUrl: 'https://other.invalid/v1' } : {}),
-          };
-    const service = new CodexAgentService({
-      catId: f.id,
-      cliCommand: process.execPath,
-      carrierMode: 'app_server',
-      appServerHostPool: {
-        createSession: async (launch: AgentCarrierSessionOptions) => {
-          assert.equal(launch.env?.CODEX_AUTH_MODE, 'auto', 'the CLI owns authentication');
-          assert.equal(launch.env?.CODEX_HOME, f.home);
-          assert.equal(launch.env?.OPENAI_API_KEY, 'native-env-fixture');
-          assert.equal(
-            launch.args.some((arg) => /^model_provider=|^model_providers\./.test(arg)),
-            false,
-          );
-          return new F320AccountWire({ model_provider: 'cc-switch', sqlite_home: f.home });
-        },
-      } as never,
-    });
-    const source = await service.requestNativeCapabilitySource({
-      cwd: f.root,
-      account,
-      invocationId: `issue-1654-${kind}`,
-      timeoutMs: 1000,
-    });
-    assert.equal(source.availability, 'live');
-  });
+const instructions = 'Synthetic #1654 instructions';
+const prompt = 'Synthetic input that never reaches a provider';
+
+async function nativeCli(t: TestContext, f: ReturnType<typeof fixture>, resume?: string) {
+  const exec = await declaredCodexExecFixture(t);
+  const session = { sessionId: 'fixture', prompt };
+  const context = { cwd: f.root, roleId: f.id, instructions, nativeAccountHome: { path: f.home } };
+  assert.equal((await exec.open(session, { ...context, requestedNativeSessionId: resume })).nativeSessionId, resume);
+  return exec.turn(session, { ...context, nativeSessionId: resume });
 }
 
-test('explicit OAuth binding retains its provider and credential boundary', async (t) => {
-  const f = fixture(t, 'selected-oauth');
-  let launch: AgentCarrierSessionOptions | undefined;
-  const service = new CodexAgentService({
-    catId: f.id,
-    cliCommand: process.execPath,
-    carrierMode: 'app_server',
-    appServerHostPool: {
-      createSession: async (options: AgentCarrierSessionOptions) => {
-        launch = options;
-        throw new Error('fixture_launch_captured');
-      },
-    } as never,
-  });
-  await assert.rejects(
-    service.requestNativeCapabilitySource({
-      cwd: f.root,
-      account: { id: 'selected-oauth', client: 'openai', authType: 'oauth' },
-      invocationId: 'issue-1654-explicit',
-      timeoutMs: 1000,
-    }),
-    /fixture_launch_captured/,
-  );
-  assert.equal(launch?.env?.CODEX_AUTH_MODE, 'oauth');
-  assert.equal(launch?.env?.OPENAI_API_KEY, undefined);
-  assert.equal(launch?.inheritParentEnv, false);
-  assert.ok(launch?.args.includes('model_provider="openai"'));
-});
-
-test('native first turn, resume and a recreated service keep the same CLI authority', async (t) => {
+test('native Codex CLI keeps the selected config-file provider on first, resumed and recreated activation', async (t) => {
   const f = fixture(t);
-  for (const resume of [false, true, true]) {
-    const service = new CodexAgentService({
-      catId: f.id,
-      cliCommand: process.execPath,
-      carrierMode: 'app_server',
-      l0CompilerFn: async () => 'fixture instructions',
-      rawArchive: { append: async () => {} },
-    });
-    const wire = new F320AccountWire({ model_provider: 'cc-switch', sqlite_home: f.home });
-    for await (const event of service.invoke('fixture', {
-      workingDirectory: f.root,
-      ...(resume ? { sessionId: 'fixture-thread' } : {}),
-      callbackEnv: { CODEX_AUTH_MODE: 'oauth' },
-      agentCarrierSessionFactory: async (launch) => {
-        assert.equal(launch.env?.CODEX_AUTH_MODE, 'auto', 'a stale app selector cannot take CLI authority');
-        assert.equal(launch.env?.CODEX_HOME, f.home);
-        assert.equal(
-          launch.args.some((arg) => /^model_provider=|^model_providers\./.test(arg)),
-          false,
-        );
-        return wire;
-      },
-    }))
-      assert.notEqual(event.type, 'error', event.error);
-    assert.ok(wire.writes.some((request) => request.method === (resume ? 'thread/resume' : 'thread/start')));
+  const child = await installSyntheticCodex(t, f.root);
+  for (const resume of [undefined, nativeId, nativeId]) {
+    const frames = await nativeCli(t, f, resume);
+    assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
+    assert.ok(frames.some((frame: { value?: { type?: string } }) => frame.value?.type === 'turn.completed'));
+  }
+  const receipts = await child.readReceipts();
+  assert.deepEqual(
+    receipts.map(({ resume }) => resume),
+    [null, nativeId, nativeId],
+  );
+  for (const receipt of receipts) {
+    assert.equal(receipt.provider, 'cc-switch');
+    assert.equal(receipt.home, f.home);
+    assert.equal(receipt.fileBearerPresent, true);
+    assert.equal(receipt.apiKeyPresent, false);
+    assert.equal(receipt.ignoredConfig, false);
+    assert.equal(receipt.forcedProvider, undefined);
+    assert.equal(receipt.modelOverride, false);
   }
 });

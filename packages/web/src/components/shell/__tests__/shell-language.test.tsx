@@ -9,7 +9,6 @@ import {
   useShellLanguage,
   writeShellLanguage,
 } from '../shell-language';
-import { SHELL_PRESENTATION_STORAGE_KEY } from '../shell-presentation';
 
 function Probe() {
   const language = useShellLanguage();
@@ -89,13 +88,6 @@ describe('shell language preference (F322 AC-B7)', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'some-other-key', newValue: 'en' }));
     });
     expect(shown()).toBe('zh');
-  });
-
-  it('is independent of the shell presentation switch: neither write touches the other key', () => {
-    window.localStorage.setItem(SHELL_PRESENTATION_STORAGE_KEY, 'classic');
-    writeShellLanguage('en');
-    expect(window.localStorage.getItem(SHELL_PRESENTATION_STORAGE_KEY)).toBe('classic');
-    expect(SHELL_LANGUAGE_STORAGE_KEY).not.toBe(SHELL_PRESENTATION_STORAGE_KEY);
   });
 
   /** Storage that holds what is there but refuses every write (private mode, quota). */

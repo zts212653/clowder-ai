@@ -1,3 +1,4 @@
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 /**
  * Concierge Phase B Route tests (F229 Phase B)
  *
@@ -48,6 +49,7 @@ async function buildApp() {
   });
 
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore,
     conciergeThreadService,
     conciergeRelayStore,

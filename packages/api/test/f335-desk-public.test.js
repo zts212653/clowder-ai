@@ -28,7 +28,10 @@ import {
 import { createSuggestionIntegration } from '../dist/domains/suggestions/composition.js';
 import { sessionAuthPlugin, sessionRoute } from '../dist/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../dist/routes/concierge.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 const require = createRequire(import.meta.url);
 const kernelContracts = require('../../../desktop/plugin-window/companion-contracts.cjs');
@@ -167,6 +170,7 @@ test('F335 desk public pair: the complete 0.3.3 reply passes the published valid
   await app.register(sessionRoute, { ownerUserId: OWNER });
   companion.register(app);
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: store,
     companionSettings: companion.read,
     conciergeThreadService: new ConciergeThreadService({
@@ -203,6 +207,7 @@ test('F335 desk public pair: the complete 0.3.3 reply passes the published valid
     assertCurrent: async () => {},
   });
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     app,
     ownerUserId: OWNER,
     origin: 'http://localhost:5102',

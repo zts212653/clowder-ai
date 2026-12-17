@@ -23,7 +23,10 @@ import {
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
 import { requirePluginOwnerLocalAccess } from '../src/routes/plugin-access-guards.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 const { toPublishedWindowReply } = createRequire(import.meta.url)('../../../desktop/plugin-window/window.cjs');
 
@@ -52,6 +55,7 @@ async function fixture() {
   const messages = new MessageStore();
   const threads = new ConciergeThreadService({ threadStore: new ThreadStore(), companionSettings: companion.read });
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: config,
     companionSettings: companion.read,
     conciergeThreadService: threads,
@@ -218,7 +222,7 @@ async function fixture() {
       return true;
     },
   };
-  const bridge = new CompanionHostBridge(options);
+  const bridge = new CompanionHostBridge({ ...options, supportsLiveCarrier: fixtureSupportsLiveCarrier });
   const bridges = [bridge];
   const cleanup = async () => {
     try {
@@ -240,7 +244,7 @@ async function fixture() {
     opened,
     cleanup,
     reopen: () => {
-      const next = new CompanionHostBridge(options);
+      const next = new CompanionHostBridge({ ...options, supportsLiveCarrier: fixtureSupportsLiveCarrier });
       bridges.push(next);
       return next;
     },
@@ -275,6 +279,7 @@ test('private text timing binds the Host call and cannot cross a stop during lea
   let authPause: Promise<void> | undefined;
   let entered: (() => void) | undefined;
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ...f.options,
     assertCurrent: async () => {
       await f.options.assertCurrent();
@@ -381,7 +386,11 @@ test('idle typing uses the existing owner conversation and duty cat without prep
 test('beta.21 history exposes only author-matched saved identity while beta.20 remains strict', async (t) => {
   const f = await fixture();
   t.after(f.cleanup);
-  const bridge = new CompanionHostBridge({ ...f.options, publicCompanionV2: true });
+  const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
+    ...f.options,
+    publicCompanionV2: true,
+  });
   t.after(() => bridge.close());
 
   const history = await bridge.request({ kind: 'conversation.read' });

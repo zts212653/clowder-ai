@@ -18,6 +18,7 @@
  * Appends publish complete messages immediately. Lifecycle response admission is only a
  * processing placeholder; both terminal commit paths publish the final body instead.
  * The frontier append path is covered as well as ordinary and idempotent appends.
+ * An ordinary queued user message publishes when it first enters the visible timeline.
  *
  * WHAT IS DELIBERATELY NOT PUBLISHED HERE:
  *  - whispers, fail-closed: being authorised for a thread is not being authorised for a
@@ -27,6 +28,7 @@
  *  - anything that does not project — deleted and tombstoned messages have no envelope.
  */
 
+import { messageFrom } from '../cats/services/stores/message-from.js';
 import {
   type AppendMessageInput,
   DEFAULT_THREAD_ID,
@@ -176,6 +178,18 @@ export function createPublishingMessageStore<T extends IMessageStore>(inner: T, 
     return result;
   }
 
+  const markDelivered: IMessageStore['markDelivered'] = async (id, deliveredAt) => {
+    const current = await inner.getById(id);
+    if (current?.deliveryStatus !== 'queued' || messageFrom(current).kind !== 'user') {
+      return inner.markDelivered(id, deliveredAt);
+    }
+    return withinPublicationSpan(current.threadId, async () => {
+      const delivered = await inner.markDelivered(id, deliveredAt);
+      if (delivered?.deliveryTransitioned) await publish(delivered);
+      return delivered;
+    });
+  };
+
   // Proxied rather than hand-forwarded: `IMessageStore` is a wide port, and a written-out
   // forwarding list would silently stop covering whatever method is added to it next.
   return new Proxy(inner, {
@@ -225,6 +239,7 @@ export function createPublishingMessageStore<T extends IMessageStore>(inner: T, 
             return result;
           });
       }
+      if (property === 'markDelivered') return markDelivered;
       if (property === 'appendAndObservePriorFrontier') {
         return (msg: AppendMessageInput): Promise<ThreadObservedAppendResult> =>
           withinPublicationSpan(msg.threadId ?? DEFAULT_THREAD_ID, async () => {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { invokeSingleCat } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import { collect, options } from './fake-session-provider.js';
 
 function bridgeFor(messages) {
@@ -44,12 +44,10 @@ async function nativeMessages() {
       return 'end_turn';
     },
   };
-  const service = new AcpAgentService({
-    catId: 'codex',
-    providerName: 'Fixture ACP',
+  const service = scriptedAcpMember({
+    config: { id: 'codex', clientId: 'acp', provider: 'Fixture ACP', defaultModel: 'fixture', mcpSupport: false },
+    client,
     projectRoot: '/tmp',
-    poolKey: { projectPath: '/tmp', providerProfile: 'test' },
-    pool: { acquire: async () => ({ client, release() {} }) },
   });
   return collect(service.invoke('hello'));
 }

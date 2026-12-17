@@ -2,8 +2,8 @@ import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   type ProjectContentOwnerService,
-} from '../video-studio/content-owner/service.js';
-import type { ContentSettlementReceiptV1 } from '../video-studio/content-owner/types.js';
+} from '../content-owner/service.js';
+import type { ContentSettlementReceiptV1 } from '../content-owner/types.js';
 import { EditorSessionError, type EditorSessionRecordV1, type EditorSessionService } from './editor-session-service.js';
 import type { PreparedEditorSessionV1 } from './editor-session-types.js';
 import { SemanticOperationReuseError, type SemanticOperationStore } from './semantic-operation-store.js';

@@ -17,8 +17,10 @@ import type { ThreadNativeReviewRunV1, ThreadNativeReviewTarget } from '@/stores
 import { useChatStore } from '@/stores/chatStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
+import { refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import type { FetchSourceResult } from '@/utils/signals-api';
 import type { ChatData } from './chat-models';
+import { readQuickStartRoleModels } from './member-actions';
 import { request, write } from './owner-api';
 import { useExecutionBindings } from './useExecutionBindings';
 import { useRecallBindings } from './useRecallBindings';
@@ -130,8 +132,6 @@ export function useWorkbenchBindings(
     node: null as string | null,
     zoom: 1,
     pan: [0, 0],
-    evalView: 'overview',
-    pawF: 'active',
     sigView: 'list',
     sigDetail: null as string | null,
     pod: 0,
@@ -145,8 +145,6 @@ export function useWorkbenchBindings(
     teamV: 'roster',
     teamSub: null as string | null,
     teamByThread: {} as Record<string, { q: string; f: string }>,
-    evoId: null as string | null,
-    evoReading: {} as Record<string, { view: string; stage: number | null; decision: string; notice: string }>,
     opsView: 'quota',
     rtView: null as string | null,
     rtTab: 'chat' as 'chat' | 'handoff' | 'raw',
@@ -155,7 +153,6 @@ export function useWorkbenchBindings(
     gov: {} as Record<string, boolean | string>,
     rescueSel: {} as Record<string, boolean>,
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,
@@ -172,7 +169,11 @@ export function useWorkbenchBindings(
   const [fileTarget, setFileTarget] = useState<{ worktreeId: string; path: string } | null>(null);
   const [fileAttempt, reloadFile] = useState(0);
   // The file asked for could not be read: the file view says so in place (its data carries load 'error').
-  const [openFailed, setOpenFailed] = useState(false);
+  const [openFailed, setOpenFailed] = useState<{
+    worktreeId: string;
+    path: string;
+    reason: 'missing' | 'denied' | 'failed';
+  } | null>(null);
   const openRequest = useRef(0);
   const fileEdits = useRef<Record<string, { content: string; original: string; baseSha256: string }>>({});
   const [, publishDrafts] = useState(0);
@@ -200,7 +201,7 @@ export function useWorkbenchBindings(
       ticket = ++openRequest.current,
       { worktreeId, path } = fileTarget;
     setOpened((current) => (current?.worktreeId === worktreeId && current.file.path === path ? current : null));
-    setOpenFailed(false);
+    setOpenFailed(null);
     void request<FileData>(`/api/workspace/file?${new URLSearchParams({ worktreeId, path })}`, {
       signal: abort.signal,
     }).then(
@@ -210,10 +211,14 @@ export function useWorkbenchBindings(
         editing.setEditMode(!!fileEdits.current[JSON.stringify([worktreeId, file.path])]);
         editing.setSaveError(null);
       },
-      () => {
+      (error: Error & { status?: number }) => {
         if (abort.signal.aborted || ticket !== openRequest.current) return;
         setOpened(null);
-        setOpenFailed(true);
+        setOpenFailed({
+          worktreeId,
+          path,
+          reason: error.status === 404 ? 'missing' : error.status === 403 ? 'denied' : 'failed',
+        });
       },
     );
     return () => abort.abort();
@@ -234,15 +239,24 @@ export function useWorkbenchBindings(
     await write(path, { ...body, worktreeId: owner.worktreeId, editSessionToken: owner.token }, method);
     await workspace.fetchTree();
   };
-  const [fileInfo, setFileInfo] = useState<{ scope: string; load: string; info?: ContentFileInfo }>({
+  const fileActionPending = useRef(false);
+  const [fileInfo, setFileInfo] = useState<{
+    scope: string;
+    load: string;
+    info?: ContentFileInfo;
+    actionError?: 'missing' | 'denied' | 'failed';
+    busy?: boolean;
+  }>({
     scope: '',
     load: 'loading',
   });
   const [patch, setPatch] = useState<{
     id: string;
-    data: WorkspacePatch;
+    path: string;
+    load: string;
     parsed: ReturnType<typeof parseUnifiedDiff>;
   }>();
+  const [patchTarget, setPatchTarget] = useState<{ id: string; path: string; attempt: number } | null>(null);
   const fileSearch = useWorkspaceSearch(workspace.worktreeId);
   const [taskError, setTaskError] = useState<Error | null>(null);
   const heldTasks = useRef<TaskItem[] | null>(null);
@@ -250,7 +264,13 @@ export function useWorkbenchBindings(
   if (needed.tasks) heldTasks.current = liveTasks;
   const tasks = heldTasks.current;
   const recall = useRecallBindings(data, state.current, needed.recall);
-  const [git, setGit] = useState<{ id: string; data?: GitData; errors?: Record<string, string>; load: string }>({
+  const [git, setGit] = useState<{
+    id: string;
+    data?: GitData;
+    errors?: Record<string, string>;
+    loads?: Record<string, string>;
+    load: string;
+  }>({
     id: '',
     load: 'loading',
   });
@@ -321,62 +341,75 @@ export function useWorkbenchBindings(
       setGit({ id, load: '' });
       return;
     }
-    setGit((current) => (current.id === id ? current : { id, load: 'loading' }));
+    setGit({ id, load: 'loading', loads: { status: 'loading', log: 'loading', health: 'loading' } });
     const query = new URLSearchParams({ worktreeId: id });
-    const read = async () => {
-      const errors: Record<string, string> = {};
-      const result = await Promise.allSettled([
-        request<GitStatusResult>(`/api/workspace/git-status?${query}`, { signal: abort.signal }),
-        request<{ commits: GitCommit[] }>(`/api/workspace/git-log?${query}&limit=20`, { signal: abort.signal }).then(
-          async (log) => ({
-            commits: await Promise.all(
-              log.commits.map(async (commit) => ({
-                ...commit,
-                files: (
-                  await request<CommitDetail>(`/api/workspace/git-show?${query}&hash=${commit.hash}`, {
-                    signal: abort.signal,
-                  })
-                ).files,
-              })),
-            ),
-          }),
-        ),
-        request<GitHealthResult>(`/api/workspace/git-health?${query}`, { signal: abort.signal }),
-        request<WorkspacePatch>(`/api/workspace/diff?${query}`, { signal: abort.signal }),
-      ]);
-      const keys = ['status', 'log', 'health', 'diff'];
-      result.forEach((value, i) => {
-        if (value.status === 'rejected') {
-          const failure = value.reason;
-          errors[keys[i]] =
-            failure.status === 409 && failure.code === 'git_worktree_required'
-              ? failure.code
-              : failure.status === 503 && failure.code === 'git_unavailable'
-                ? failure.code
-                : 'error';
-        }
-      });
+    const read = async <K extends keyof GitData>(key: K, operation: Promise<GitData[K]>) => {
+      let value: GitData[K] | undefined;
+      let failure = '';
+      try {
+        value = await operation;
+      } catch (error) {
+        const e = error as { code?: string; status?: number };
+        failure =
+          e.status === 409 && e.code === 'git_worktree_required'
+            ? e.code
+            : e.status === 503 && ['git_unavailable', 'git_base_unavailable'].includes(e.code ?? '')
+              ? e.code!
+              : 'error';
+      }
       if (abort.signal.aborted) return;
-      const [status, log, health, patch] = result;
-      setGit({
-        id,
-        data: {
-          status: status.status === 'fulfilled' ? status.value : undefined,
-          log: log.status === 'fulfilled' ? log.value : undefined,
-          health: health.status === 'fulfilled' ? health.value : undefined,
-        },
-        errors,
-        load: Object.values(errors).includes('error') ? 'error' : '',
-      });
-      setPatch(
-        patch.status === 'fulfilled'
-          ? { id, data: patch.value, parsed: parseUnifiedDiff(patch.value.diff) }
-          : undefined,
-      );
+      setGit((current) => ({
+        ...current,
+        data: { ...current.data, [key]: value },
+        errors: { ...current.errors, [key]: failure },
+        // The view keeps its picker/tabs; its own notice reports this source's error.
+        loads: { ...current.loads, [key]: '' },
+        load: '',
+      }));
     };
-    void read();
-    return () => abort.abort();
+    void read('status', request<GitStatusResult>(`/api/workspace/git-status?${query}`, { signal: abort.signal }));
+    void read(
+      'log',
+      request<{ commits: GitCommit[] }>(`/api/workspace/git-log?${query}&limit=20`, { signal: abort.signal }).then(
+        async (log) => ({
+          commits: await Promise.all(
+            log.commits.map(async (commit) => ({
+              ...commit,
+              files: (
+                await request<CommitDetail>(`/api/workspace/git-show?${query}&hash=${commit.hash}`, {
+                  signal: abort.signal,
+                })
+              ).files,
+            })),
+          ),
+        }),
+      ),
+    );
+    void read('health', request<GitHealthResult>(`/api/workspace/git-health?${query}`, { signal: abort.signal }));
+    return () => {
+      abort.abort();
+    };
   }, [needed.git, workspace.worktreeId, workspace.worktrees, generation]);
+  useEffect(() => {
+    if (!needed.git || !patchTarget || patchTarget.id !== workspace.worktreeId) {
+      setPatch(undefined);
+      return;
+    }
+    const { id, path } = patchTarget;
+    const abort = new AbortController();
+    setPatch({ id, path, load: 'loading', parsed: [] });
+    void request<WorkspacePatch>(`/api/workspace/diff?${new URLSearchParams({ worktreeId: id, path })}`, {
+      signal: abort.signal,
+    }).then(
+      (result) => {
+        if (!abort.signal.aborted) setPatch({ id, path, load: '', parsed: parseUnifiedDiff(result.diff) });
+      },
+      () => {
+        if (!abort.signal.aborted) setPatch({ id, path, load: 'error', parsed: [] });
+      },
+    );
+    return () => abort.abort();
+  }, [needed.git, workspace.worktreeId, patchTarget, generation]);
   const fileScope = JSON.stringify([opened?.worktreeId, opened?.file.path]);
   useEffect(() => {
     const file = opened?.file,
@@ -396,6 +429,57 @@ export function useWorkbenchBindings(
     };
   }, [needed.file, fileScope, opened?.file.sha256]);
   const action = async (name: string, args: Record<string, string>) => {
+    if (name === 'qsRuntimeModels') return readQuickStartRoleModels(args.value);
+    if (name === 'qsCreateThread') {
+      const thread = await write<{ id: string }>('/api/threads', {
+        title: args.title,
+        idempotencyKey: args.idempotencyKey,
+        preferredCats: JSON.parse(args.cats),
+        ...(args.projectPath ? { projectPath: args.projectPath } : {}),
+      });
+      await refreshSidebarThreadSnapshot();
+      return thread;
+    }
+    if (name === 'qsPickDirectory') {
+      const selected = await write<{ path: string }>('/api/projects/pick-directory', {});
+      if (!selected.path) return { path: '' };
+      const { linked } = await write<{ linked: { root: string } }>('/api/workspace/linked-roots', {
+        name: 'first-show-' + crypto.randomUUID().slice(0, 8),
+        path: selected.path,
+      });
+      return { path: linked.root };
+    }
+    if (name === 'qsWorkspace' || name === 'qsFileSource') {
+      const project = data.threads.find((thread) => thread.id === data.threadId)?.projectPath;
+      if (!project || project === 'default') return { project: '' };
+      if (name === 'qsFileSource') {
+        if (project !== args.project || !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(args.path))
+          return { project: '' };
+        return write<{ kind: string; worktreeId?: string; path?: string }>('/api/workspace/resolve-file-source', {
+          selectedRoot: project,
+          path: args.path,
+        }).then(
+          (result) => (result.kind === 'file' ? result : false),
+          () => false,
+        );
+      }
+      const { locations } = await request<{
+        locations: { root: string; status: string; connection: string }[];
+      }>('/api/workspace/file-locations');
+      const normalize = (path: string) => {
+        const slashes = path.replaceAll('\\', '/').replace(/\/+$/, '');
+        return /^(?:[a-z]:|\/\/)/i.test(slashes) ? slashes.toLowerCase() : slashes;
+      };
+      const path = normalize(project);
+      return {
+        project: locations.some(({ root, status, connection }) => {
+          const base = normalize(root);
+          return status === 'available' && connection === 'connected' && (path === base || path.startsWith(base + '/'));
+        })
+          ? project
+          : '',
+      };
+    }
     if (name === 'projectBrowse') {
       ++completionRead.current;
       picker.current = { ...picker.current, completions: { prefix: '', entries: [] } };
@@ -453,6 +537,16 @@ export function useWorkbenchBindings(
     )
       throw new Error('文件来源已变化，请重新读取');
     switch (name) {
+      case 'gitDiff': {
+        const id = workspace.worktreeId;
+        if (!id || !args.path) return false;
+        setPatchTarget((current) =>
+          args.op !== 'retry' && current?.id === id && current.path === args.path
+            ? current
+            : { id, path: args.path, attempt: (current?.attempt ?? 0) + 1 },
+        );
+        return true;
+      }
       case 'taskCreate': {
         await write<TaskItem>('/api/tasks', {
           threadId: data.threadId,
@@ -520,14 +614,26 @@ export function useWorkbenchBindings(
       case 'fileOpenPath': {
         // A full path outside the registered workspaces: the host resolves its folder as a file location and the file
         // opens there without changing the conversation's workspace. A folder that must be connected first is reported.
-        const result = await write<{ kind: string; worktreeId?: string; path?: string }>(
-          '/api/workspace/resolve-file-source',
-          { path: args.p },
-        );
-        if (result.kind !== 'file' || !result.worktreeId || !result.path)
-          return { code: result.kind === 'connection-required' ? 'connection_required' : result.kind };
-        setFileTarget({ worktreeId: result.worktreeId, path: result.path });
-        return { w: result.worktreeId, p: result.path };
+        try {
+          const result = await write<{ kind: string; root?: string; worktreeId?: string; path?: string }>(
+            '/api/workspace/resolve-file-source',
+            { path: args.p },
+          );
+          if (result.kind === 'connection-required') return { code: 'connection_required', root: result.root };
+          if (result.kind !== 'file' || !result.worktreeId || !result.path) return { code: result.kind };
+          setFileTarget({ worktreeId: result.worktreeId, path: result.path });
+          return { w: result.worktreeId, p: result.path };
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            'status' in error &&
+            error.status === 409 &&
+            'code' in error &&
+            error.code === 'directory_inventory_unavailable'
+          )
+            return { code: error.code };
+          throw error;
+        }
       }
       case 'fileEdit':
         fileEdits.current[fileScope] ??= {
@@ -578,8 +684,7 @@ export function useWorkbenchBindings(
         return true;
       }
       case 'fileChildren':
-        await workspace.fetchSubtree(args.p.replace(/\/$/, ''));
-        return true;
+        return { loaded: await workspace.fetchSubtree(args.p.replace(/\/$/, '')) };
       case 'fileSearch':
         state.current.q = args.q;
         await fileSearch.search(
@@ -587,17 +692,51 @@ export function useWorkbenchBindings(
           state.current.qMode === 'name' ? 'filename' : state.current.qMode === 'content' ? 'content' : 'all',
         );
         return true;
-      case 'worktree': {
-        const { useChatStore } = await import('@/stores/chatStore');
+      case 'worktree':
         useChatStore.getState().setWorkspaceWorktreeId(args.v);
         return true;
-      }
-      case 'fileAction':
-        await runContentFileAction(
-          { kind: 'workspace', worktreeId: args.worktreeId, path: args.path },
-          args.op as 'open' | 'reveal',
-        );
+      case 'workspaceRootSelect':
+        if (args.root) return workspace.fetchWorktrees({ projectRoot: args.root });
+        if (!workspace.worktrees.some((entry) => entry.id === args.id)) return false;
+        useChatStore.getState().setWorkspaceWorktreeId(args.id);
         return true;
+      case 'workspaceRootAdd': {
+        const { linked } = await write<{ linked: { id: string } }>('/api/workspace/linked-roots', {
+          name: args.name,
+          path: args.path,
+        });
+        return workspace.fetchWorktrees({ id: linked.id });
+      }
+      case 'workspaceRootRemove': {
+        const entry = workspace.worktrees.find((root) => root.id === args.id);
+        if (!entry?.removable || entry.connectionEpoch === undefined) return false;
+        const query = new URLSearchParams({ id: entry.id, expectedEpoch: String(entry.connectionEpoch) });
+        await request('/api/workspace/linked-roots?' + query, { method: 'DELETE' });
+        return workspace.fetchWorktrees();
+      }
+      case 'fileAction': {
+        const op = args.op;
+        if ((op !== 'open' && op !== 'reveal' && op !== 'open-with') || fileActionPending.current) return false;
+        const scope = JSON.stringify([args.worktreeId, args.path]);
+        fileActionPending.current = true;
+        setFileInfo((file) => (file.scope === scope ? { ...file, busy: true, actionError: undefined } : file));
+        try {
+          await runContentFileAction({ kind: 'workspace', worktreeId: args.worktreeId, path: args.path }, op);
+        } catch (error) {
+          const code = error instanceof Error ? error.message : '';
+          setFileInfo((file) => {
+            if (file.scope !== scope) return file;
+            if (code === 'default_application_unavailable' && file.info?.canOpenWith)
+              return { ...file, info: { ...file.info, noDefaultApplication: true } };
+            const actionError = code === 'not_found' ? 'missing' : code === 'access_denied' ? 'denied' : 'failed';
+            return { ...file, actionError };
+          });
+        } finally {
+          fileActionPending.current = false;
+          setFileInfo((file) => (file.scope === scope ? { ...file, busy: false } : file));
+        }
+        return true;
+      }
       case 'fileCreate':
         await changeFile(args.kind === 'dir' ? '/api/workspace/dir/create' : '/api/workspace/file/create', {
           path: args.path,
@@ -638,8 +777,8 @@ export function useWorkbenchBindings(
       }
       case 'refresh':
         if (args.k === 'files') {
-          await workspace.fetchTree();
-          return true;
+          const [ready] = await Promise.all([workspace.fetchWorktrees(), workspace.fetchTree()]);
+          return ready;
         }
         if (args.k === 'tasks') {
           const result = await request<{ tasks: TaskItem[] }>(
@@ -681,6 +820,8 @@ export function useWorkbenchBindings(
       workspace: {
         worktreeId: workspace.worktreeId,
         worktrees: workspace.worktrees,
+        projectRoots: workspace.projectRoots,
+        rootsError: workspace.worktreesError,
         tree: workspace.tree,
         loading: workspace.loading,
         error: workspace.error,
@@ -708,6 +849,8 @@ export function useWorkbenchBindings(
       fileSearch.error,
       workspace.worktreeId,
       workspace.worktrees,
+      workspace.projectRoots,
+      workspace.worktreesError,
       workspace.tree,
       workspace.loading,
       workspace.error,

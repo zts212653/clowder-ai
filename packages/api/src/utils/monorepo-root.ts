@@ -73,6 +73,12 @@ export function findMonorepoRoot(start = process.cwd()): string {
   return findMonorepoRootOrNull(start) ?? resolve(start);
 }
 
+/** Built-in runtime assets belong to the installation, even when the API starts in a workspace. */
+export function resolveRuntimeAssetRoot(): string {
+  const configuredRoot = process.env.CAT_CAFE_RUNTIME_ROOT?.trim();
+  return configuredRoot ? resolve(configuredRoot) : findMonorepoRoot();
+}
+
 /**
  * Resolve the git common directory for a project path.
  * Handles both regular repos (.git is a directory) and

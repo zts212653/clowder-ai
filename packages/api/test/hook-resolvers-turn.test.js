@@ -30,11 +30,6 @@ function makeInput(overrides = {}) {
     coCreatorHandles: '`@lang`',
     governanceDigest: '',
     mcpToolsSection: '',
-    packMasksBlock: null,
-    packWorkflowsBlock: null,
-    packGuardrailBlock: null,
-    packDefaultsBlock: null,
-    packWorldDriverSummary: null,
     mode: 'independent',
     chainIndex: null,
     chainTotal: null,
@@ -56,7 +51,6 @@ function makeInput(overrides = {}) {
     bootcampMemberCount: null,
     guidePromptLines: null,
     conciergeLines: null,
-    worldContext: null,
     alwaysOnDocsBlock: null,
     a2aBallCheckContent: null,
     handoffDecisionTreeContent: null,
@@ -303,25 +297,6 @@ describe('Turn resolvers D11-D21, R1-R2, N1', () => {
   it('D17 fires with guide lines', () => {
     const input = makeInput({ guidePromptLines: '## Guide: Getting Started\nStep 1...' });
     assert.equal(new mod.D17Resolver().resolve(input).status, 'fired');
-  });
-
-  it('D18 fires with world context', () => {
-    const input = makeInput({
-      worldContext: {
-        worldName: 'Testworld',
-        worldStatus: 'active',
-        constitutionLine: 'Constitution: Be kind',
-        sceneName: 'Scene1',
-        sceneStatus: 'active',
-        charactersBlock: 'Characters:\n- Alice',
-        canonBlock: '',
-        recentEventsBlock: '',
-        careHintLine: '',
-      },
-    });
-    const result = new mod.D18Resolver().resolve(input);
-    assert.equal(result.status, 'fired');
-    assert.equal(result.vars.WORLD_NAME, 'Testworld');
   });
 
   it('D19 fires with always-on docs', () => {

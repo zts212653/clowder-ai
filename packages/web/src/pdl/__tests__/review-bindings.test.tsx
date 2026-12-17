@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appliedResult, initial, REVIEW_ID } from '@/components/content-review/__tests__/review-command.fixture';
 import { syncContextAttachmentDraftToStorage } from '@/components/thread-drafts';
 import type { ComposerDraftInsert } from '@/stores/chat-types';
+import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { ReviewOwnerBinding, resolveArtifactFileSource, useReviewBindings } from '../useReviewBindings';
 import { fixtureUi } from './chat-fixture';
@@ -28,9 +29,19 @@ const works: ThreadArtifactDTO[] = [
 ];
 let globalWorks: GlobalArtifactDTO[] = [];
 let globalEnabled = false;
-let globalPage = { complete: true, loading: false, error: false, hasMore: false, loadingMore: false, stale: false };
+let globalPage: Record<string, unknown> = {
+  complete: true,
+  loading: false,
+  error: false,
+  hasMore: false,
+  loadingMore: false,
+  stale: false,
+  find: null,
+};
 const globalLoadMore = vi.fn(),
-  globalRestart = vi.fn();
+  globalRestart = vi.fn(),
+  globalFindWorks = vi.fn(),
+  globalFindContinue = vi.fn();
 vi.mock('@/hooks/useGlobalArtifacts', () => ({
   useGlobalArtifacts: (enabled: boolean) => {
     globalEnabled = enabled;
@@ -40,6 +51,8 @@ vi.mock('@/hooks/useGlobalArtifacts', () => ({
       ...globalPage,
       loadMore: globalLoadMore,
       restart: globalRestart,
+      findWorks: globalFindWorks,
+      findContinue: globalFindContinue,
     };
   },
 }));
@@ -140,13 +153,291 @@ it('opens an owned HTML version without message coordinates and retries that sam
   expect(hook.result.current.project().widgetWorks[0].widget).toMatchObject({ load: 'empty', html: null });
   expect(calls[2]).toEqual(calls[0]);
 });
+it.each([
+  401, 403, 404, 500, 503,
+])('clears a retained exact HTML card when resolve-file fails with %s and can retry', async (status) => {
+  const reference = { contentRef: 'work:' + 'b'.repeat(64), ownerRevision: 1 };
+  const artifact: ThreadArtifactDTO = {
+    type: 'widget',
+    name: 'Retained HTML',
+    catId: 'codex',
+    createdAt: 1,
+    sourceMessageId: null,
+    work: { ...reference, currentOwnerRevision: 2 },
+  };
+  let failure = 0;
+  const calls: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    calls.push(String(path));
+    if (failure) return response({ error: 'read_failed' }, failure);
+    if (String(path).startsWith('/api/works/resolve-file?')) return response({ artifact });
+    const body = JSON.parse(String(init?.body));
+    expect(body.threadId).toBe('original-thread');
+    expect(body.command.reference).toEqual(reference);
+    return response(
+      body.command.action === 'read'
+        ? {
+            reference,
+            currentOwnerRevision: 2,
+            description: { mediaType: 'text/html' },
+            version: { title: artifact.name },
+          }
+        : { reference, mediaType: 'text/html', html: '<p>Original fixed version</p>' },
+    );
+  });
+  const hook = renderHook(() => useReviewProjection('host-thread', fixtureUi()));
+  const args = { i: JSON.stringify({ contentRef: reference.contentRef, threadId: 'original-thread' }), rev: '1' };
+  const opened = await act(() => hook.result.current.action('workOpen', args));
+  expect(opened).toEqual({ kind: 'widget', id: expect.any(String), title: artifact.name });
+  expect(hook.result.current.project().widgetWorks).toContainEqual(
+    expect.objectContaining({
+      id: (opened as { id: string }).id,
+      widget: expect.objectContaining({ load: '', html: '<p>Original fixed version</p>' }),
+    }),
+  );
+  failure = status;
+  const before = calls.length;
+  const retried = await act(() => hook.result.current.action('workOpen', args));
+  expect(retried).toEqual(opened);
+  expect(hook.result.current.project().widgetWorks).toContainEqual(
+    expect.objectContaining({
+      id: (opened as { id: string }).id,
+      widget: expect.objectContaining({ load: status < 500 ? 'empty' : 'error', html: null }),
+    }),
+  );
+  expect(calls.slice(before)).toEqual([expect.stringContaining('/api/works/resolve-file?')]);
+  failure = 0;
+  await act(() => hook.result.current.action('cafeWidgetRetry', { k: (opened as { id: string }).id }));
+  expect(hook.result.current.project().widgetWorks).toContainEqual(
+    expect.objectContaining({
+      id: (opened as { id: string }).id,
+      widget: expect.objectContaining({ load: '', html: '<p>Original fixed version</p>' }),
+    }),
+  );
+});
+
+it.each([
+  'other-widget',
+  'workClose',
+  'error',
+  'unavailable',
+])('settles a pending widget without stealing focus after %s', async (interrupt) => {
+  globalWorks = ['block-a', 'block-b'].map((widgetBlockId) => ({
+    type: 'widget',
+    name: widgetBlockId,
+    catId: 'codex',
+    createdAt: 1,
+    sourceMessageId: 'same-message',
+    widgetBlockId,
+    threadId: 'source-thread',
+    threadTitle: 'Source',
+  }));
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    if (String(path).endsWith('/blocks/block-a')) return pending;
+    return response({
+      messageId: 'same-message',
+      block: { id: 'block-b', kind: 'html_widget', v: 1, html: '<p>B</p>' },
+    });
+  });
+  const hook = renderHook(() => useReviewProjection('host-thread', fixtureUi()));
+  await act(() => hook.result.current.action('worksScope', { v: 'global' }));
+  const [a, b] = hook.result.current.project().widgetWorks.map((row: { id: string }) => row.id);
+  let opening!: ReturnType<typeof hook.result.current.action>;
+  await act(() => {
+    opening = hook.result.current.action('workOpen', { id: a });
+  });
+  expect(hook.result.current.project().widgetWorks[0].widget.load).toBe('loading');
+  await act(() => hook.result.current.action(interrupt === 'other-widget' ? 'workOpen' : 'workClose', { id: b }));
+  let result: unknown;
+  await act(async () => {
+    finish(
+      interrupt === 'error'
+        ? response({}, 500)
+        : interrupt === 'unavailable'
+          ? response({}, 403)
+          : response({
+              messageId: 'same-message',
+              block: { id: 'block-a', kind: 'html_widget', v: 1, html: '<p>A</p>' },
+            }),
+    );
+    result = await opening;
+  });
+  expect(result).toBe(false);
+  expect(hook.result.current.project().widgetWorks[0].widget).toMatchObject({
+    load: interrupt === 'error' ? 'error' : interrupt === 'unavailable' ? 'empty' : '',
+    html: ['error', 'unavailable'].includes(interrupt) ? null : '<p>A</p>',
+  });
+});
+
+it('keeps a newer read of the same widget when an older read finishes later', async () => {
+  globalWorks = [
+    {
+      type: 'widget',
+      name: 'A',
+      catId: 'codex',
+      createdAt: 1,
+      sourceMessageId: 'm',
+      widgetBlockId: 'a',
+      threadId: 'source-thread',
+      threadTitle: 'Source',
+    },
+  ];
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(apiFetch)
+    .mockImplementationOnce(() => pending)
+    .mockImplementation(async () =>
+      response({ messageId: 'm', block: { id: 'a', kind: 'html_widget', v: 1, html: '<p>New</p>' } }),
+    );
+  const hook = renderHook(() => useReviewProjection('host-thread', fixtureUi()));
+  await act(() => hook.result.current.action('worksScope', { v: 'global' }));
+  const id = hook.result.current.project().widgetWorks[0].id;
+  let opening!: ReturnType<typeof hook.result.current.action>;
+  await act(() => {
+    opening = hook.result.current.action('workOpen', { id });
+  });
+  await act(() => hook.result.current.action('cafeWidgetRetry', { k: id }));
+  await act(async () => {
+    finish(response({}, 403));
+    await opening;
+  });
+  expect(hook.result.current.project().widgetWorks[0].widget).toMatchObject({ load: '', html: '<p>New</p>' });
+});
+
+it.each([
+  ['resolve-file', 'denial'],
+  ['read-body', 'denial'],
+  ['resolve-file', 'workClose'],
+  ['read-body', 'workClose'],
+])('settles %s after %s without restoring denied content or stealing focus', async (stage, interrupt) => {
+  const reference = { contentRef: 'work:' + 'c'.repeat(64), ownerRevision: 1 };
+  const artifact = {
+    type: 'widget',
+    name: 'A',
+    catId: 'codex',
+    createdAt: 1,
+    sourceMessageId: null,
+    work: { ...reference, currentOwnerRevision: 1 },
+  };
+  let delayed = false,
+    denied = false,
+    waiting = false;
+  let finish!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const bodyResponse = () => response({ reference, mediaType: 'text/html', html: '<p>Fixed</p>' });
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const resolving = String(path).startsWith('/api/works/resolve-file?');
+    const command = resolving ? null : JSON.parse(String(init?.body)).command.action;
+    if (denied) return response({}, 403);
+    if (delayed && (stage === 'resolve-file' ? resolving : command === 'read-body')) {
+      waiting = true;
+      return pending;
+    }
+    return resolving
+      ? response({ artifact })
+      : command === 'read'
+        ? response({
+            reference,
+            currentOwnerRevision: 1,
+            description: { mediaType: 'text/html' },
+            version: { title: 'A' },
+          })
+        : bodyResponse();
+  });
+  const hook = renderHook(() => useReviewProjection('host-thread', fixtureUi()));
+  const args = { i: JSON.stringify({ ...reference, threadId: 'source-thread' }), rev: '1' };
+  await act(() => hook.result.current.action('workOpen', args));
+  delayed = true;
+  let older!: ReturnType<typeof hook.result.current.action>;
+  await act(() => {
+    older = hook.result.current.action('workOpen', args);
+  });
+  expect(waiting).toBe(true);
+  denied = interrupt === 'denial';
+  await act(() => hook.result.current.action(denied ? 'workOpen' : 'workClose', args));
+  let result: unknown;
+  await act(async () => {
+    denied = false;
+    finish(stage === 'resolve-file' ? response({ artifact }) : bodyResponse());
+    result = await older;
+  });
+  expect(result).toBe(false);
+  expect(hook.result.current.project().widgetWorks[0].widget).toMatchObject({
+    load: interrupt === 'denial' ? 'empty' : '',
+    html: interrupt === 'denial' ? null : '<p>Fixed</p>',
+  });
+});
+
+it('ignores a pending widget result after leaving its host thread', async () => {
+  globalWorks = [
+    {
+      type: 'widget',
+      name: 'A',
+      catId: 'codex',
+      createdAt: 1,
+      sourceMessageId: 'm',
+      widgetBlockId: 'a',
+      threadId: 'source-thread',
+      threadTitle: 'Source',
+    },
+  ];
+  let finish!: (response: Response) => void;
+  vi.mocked(apiFetch).mockImplementation(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const host = useChatStore.getState().currentThreadId;
+  const hook = renderHook(() => useReviewProjection('host-thread', fixtureUi()));
+  await act(() => hook.result.current.action('worksScope', { v: 'global' }));
+  const id = hook.result.current.project().widgetWorks[0].id;
+  let opening!: ReturnType<typeof hook.result.current.action>;
+  await act(() => {
+    opening = hook.result.current.action('workOpen', { id });
+  });
+  try {
+    await act(() => {
+      useChatStore.setState({ currentThreadId: 'different-host' });
+    });
+    let result: unknown;
+    await act(async () => {
+      finish(response({ messageId: 'm', block: { id: 'a', kind: 'html_widget', v: 1, html: '<p>Old host</p>' } }));
+      result = await opening;
+    });
+    expect(result).toBe(false);
+    expect(hook.result.current.project().widgetWorks[0].widget.html).toBeNull();
+  } finally {
+    await act(() => {
+      useChatStore.setState({ currentThreadId: host });
+    });
+  }
+});
 beforeEach(() => {
   localStorage.clear();
   globalWorks = [];
   globalEnabled = false;
-  globalPage = { complete: true, loading: false, error: false, hasMore: false, loadingMore: false, stale: false };
+  globalPage = {
+    complete: true,
+    loading: false,
+    error: false,
+    hasMore: false,
+    loadingMore: false,
+    stale: false,
+    find: null,
+  };
   globalLoadMore.mockClear();
   globalRestart.mockClear();
+  globalFindWorks.mockClear();
+  globalFindContinue.mockClear();
   view = structuredClone(initial);
   commands = [];
   failNext = false;
@@ -583,10 +874,12 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
     PATH_STORES: {},
     STATE_ROOTS: {},
     ROUTE_ANCHOR: {},
+    NAV_RESET: [],
     PDL_GUARDS: {},
     PDL_DATA: {},
     PDL_LIVE: {},
     PDL_TABS: {},
+    PDL_COMPONENTS: {},
     ACT_AFTER: {},
     NEAR_VIEW: {},
     rtBind: () => {},
@@ -620,4 +913,128 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
   expect(renderedMarks).toContainEqual(
     expect.objectContaining({ x: 5, y: 6, width: 10, height: 12, label: 'mark preview', from: 2, until: 6 }),
   );
+});
+
+it('prepares a sandboxed workspace HTML work from Render and restores its source on toggle', async () => {
+  const source = { worktreeId: 'wt', path: 'site/index.html' };
+  const content = '<h1>Workspace page</h1><img src="figure.png">';
+  const url = '/api/workspace/file/download?' + new URLSearchParams(source);
+  const html: ThreadArtifactDTO = {
+    type: 'file',
+    name: 'index.html',
+    mime: 'text/html',
+    url,
+    ref: url,
+    catId: 'codex',
+    createdAt: 1,
+    sourceMessageId: 'html-message',
+  };
+  let previewUnavailable = false;
+  vi.mocked(apiFetch).mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/workspace/resolve-file-source') return response({ ...source, kind: 'file' });
+    if (path.startsWith('/api/workspace/file?')) return response({ path: source.path, content, mime: 'text/html' });
+    if (path === '/api/workspace/html-preview') {
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual(source);
+      if (previewUnavailable) return response({ error: 'html_preview_unavailable' }, 403);
+      return response({ id: 'grant', assetPath: '/api/workspace/html-preview/grant/' });
+    }
+    if (path === '/api/workspace/html-preview/grant/')
+      throw new Error('Expected capability revocation, not asset read');
+    if (path === '/api/workspace/html-preview/grant') return new Response(null, { status: 204 });
+    throw new Error('Unexpected API call: ' + path);
+  });
+  const ui = fixtureUi();
+  const hook = renderHook(() => useReviewProjection('thread-local', ui, [html]));
+  await act(() => hook.result.current.action('workOpen', { id: url }));
+  await waitFor(() => expect(hook.result.current.project().work?.text).toMatchObject({ md: content, mode: 'src' }));
+
+  await act(() => hook.result.current.action('workTextMode', { v: 'render' }));
+  await waitFor(() => {
+    const work = hook.result.current.project().work;
+    expect(work?.text).toMatchObject({ md: content, mode: 'render' });
+    expect(work?.htmlPreview?.document).toContain('/api/workspace/html-preview/grant/');
+    expect(work?.htmlPreview?.document).toContain("connect-src 'none'");
+    expect(work?.htmlPreview?.document).toContain(content);
+  });
+
+  await act(() => hook.result.current.action('workTextMode', { v: 'src' }));
+  expect(hook.result.current.project().work?.text).toMatchObject({ md: content, mode: 'src' });
+  expect(hook.result.current.project().work?.htmlPreview).toBeNull();
+  expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/api/workspace/html-preview/grant', { method: 'DELETE' });
+  previewUnavailable = true;
+  await act(() => hook.result.current.action('workTextMode', { v: 'render' }));
+  await waitFor(() =>
+    expect(hook.result.current.project().work?.htmlPreview).toMatchObject({ load: 'error', document: null }),
+  );
+  await act(() => hook.result.current.action('workTextMode', { v: 'src' }));
+  expect(hook.result.current.project().work?.text).toMatchObject({ md: content, mode: 'src' });
+  expect(await act(() => hook.result.current.action('cafeWorkSrc', {}))).toMatchObject({
+    threadId: 'thread-local',
+    mid: 'html-message',
+  });
+});
+
+it('projects the filename find states into worksAll and forwards worksFind/worksFindContinue', async () => {
+  globalWorks = [
+    {
+      ...works[0],
+      threadId: 'global-find',
+      threadTitle: 'Find',
+      name: 'global-find.png',
+      work: { contentRef: 'global-find', ownerRevision: 1, currentOwnerRevision: 1 },
+    },
+  ];
+  globalPage = { ...globalPage, complete: false, hasMore: true };
+  const hook = renderHook(() => useReviewProjection('thread-local', fixtureUi()));
+  await act(() => hook.result.current.action('worksPage', { v: 'true' }));
+
+  globalPage = {
+    ...globalPage,
+    loadingMore: true,
+    find: { term: 'component-inventory.html', pages: 2, hit: false, done: false, running: true },
+  };
+  await act(hook.rerender);
+  let model = hook.result.current.project().worksAll;
+  expect(model.find).toEqual({ term: 'component-inventory.html', pages: 2 });
+  expect(model.load).toBe('');
+  expect(model.findStatus).toBe('progress');
+  expect(model.findBusy).toBe(true);
+  expect(model.findPartial).toBe(false);
+
+  globalPage = {
+    ...globalPage,
+    loadingMore: false,
+    find: { term: 'component-inventory.html', pages: 4, hit: false, done: false, running: false },
+  };
+  await act(hook.rerender);
+  model = hook.result.current.project().worksAll;
+  expect(model.findStatus).toBe('partial');
+  expect(model.findBusy).toBe(false);
+  expect(model.findPartial).toBe(true);
+  await act(() => hook.result.current.action('worksFindContinue', {}));
+  expect(globalFindContinue).toHaveBeenCalledOnce();
+
+  globalPage = {
+    ...globalPage,
+    find: { term: 'component-inventory.html', pages: 6, hit: false, done: true, running: false },
+  };
+  await act(hook.rerender);
+  model = hook.result.current.project().worksAll;
+  expect(model.findStatus).toBe('miss');
+  expect(model.findPartial).toBe(false);
+
+  globalPage = {
+    ...globalPage,
+    find: { term: 'component-inventory.html', pages: 6, hit: true, done: false, running: false },
+  };
+  await act(hook.rerender);
+  model = hook.result.current.project().worksAll;
+  expect(model.findStatus).toBe('');
+  expect(model.findPartial).toBe(false);
+  expect(model.findBusy).toBe(false);
+
+  await act(() => hook.result.current.action('worksFind', { v: 'component-inventory.html' }));
+  expect(globalFindWorks).toHaveBeenCalledWith('component-inventory.html');
 });

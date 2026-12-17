@@ -58,6 +58,7 @@ export const entrustedWorkReadTools = [
     handler: handleReadEntrustedWork,
     governance: {
       implementationExport: 'handleReadEntrustedWork',
+      schemaDelivery: 'always-visible',
       action: 'read',
       risk: { level: 'read', openWorld: false },
       runtimeProfiles: ['full', 'readonly', 'agent-key', 'desktop:live-companion'],

@@ -10,11 +10,13 @@ import type { FastifyPluginAsync } from 'fastify';
 import { validateNewProjectPath } from '../utils/persistent-project-path.js';
 import { isUnderAllowedRoot } from '../utils/project-path.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
+import { addLocalOwnerGate } from './local-owner-gate.js';
 
 /** Characters not allowed in directory names (cross-platform safe) */
 const INVALID_NAME = /[/\\:*?"<>|]/;
 
 export const mkdirRoute: FastifyPluginAsync = async (app) => {
+  addLocalOwnerGate(app, 'Identity required (X-Cat-Cafe-User header)');
   app.post('/api/projects/mkdir', async (request, reply) => {
     const userId = resolveHeaderUserId(request);
     if (!userId) {

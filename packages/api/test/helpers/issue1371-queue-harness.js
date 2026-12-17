@@ -19,7 +19,7 @@ export async function waitFor(predicate) {
   }
 }
 
-export async function harness({ guide = false } = {}) {
+export async function harness({ guide = false, targetCats = ['opus', 'codex'], turnExecutionStore, draftStore } = {}) {
   const queue = new InvocationQueue();
   const tracker = new InvocationTracker();
   const store = new MessageStore();
@@ -103,6 +103,8 @@ export async function harness({ guide = false } = {}) {
     invocationTracker: tracker,
     messageStore: store,
     invocationRecordStore: records,
+    turnExecutionStore,
+    draftStore,
     socketManager,
     router: {
       resolveConversationTargetsAtAdmission: async (targets) => [...targets],
@@ -119,7 +121,7 @@ export async function harness({ guide = false } = {}) {
     sourceId: 'issue1371-prestart-source',
     ...(guide ? { ownerAuthProvenance: 'strict', autoExecute: true } : {}),
     content: 'independent targets',
-    targetCats: ['opus', 'codex'],
+    targetCats,
     intent: 'execute',
   });
   const admitted = await queue.send(
@@ -152,6 +154,8 @@ export async function harness({ guide = false } = {}) {
     queueProcessor: processor,
     messageStore: store,
     invocationRecordStore: records,
+    turnExecutionStore,
+    draftStore,
     socketManager,
   });
   return {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { formatWorktreeNotice } from '@cat-cafe/shared';
@@ -10,6 +10,7 @@ import { PersistedQueueDelivery } from '../src/domains/cats/services/agents/invo
 import { createDeliverFn } from '../src/infrastructure/scheduler/delivery.ts';
 import { WorktreeNoticeStartGuard } from '../src/infrastructure/worktrees/WorktreeNoticeStartGuard.ts';
 import { createPersistedQueueFixture } from './helpers/persisted-queue-fixture.ts';
+import { worktreeNoticeQueryEnv } from './helpers/worktree-notice-cli-fixture.mjs';
 
 function subject(f) {
   const path = f.make();
@@ -40,20 +41,12 @@ function subject(f) {
     key: mergedNoticeKey(f.repo, path, head, 'codex61-sol', sourceRef, head),
     reason: 'busy worktree: cwd pid=fixture',
   };
-  const bin = join(f.root, 'bin');
-  mkdirSync(bin);
-  const gh = join(bin, 'gh');
-  writeFileSync(
-    gh,
-    `#!/usr/bin/env node\nconst h=${JSON.stringify(head)};const a=process.argv.slice(2);if(a[0]==='repo')console.log('fixture/repo');else if(a.includes('--paginate'))console.log(h);else console.log(JSON.stringify({base:{repo:{full_name:'fixture/repo'}},state:'closed',merged:true,head:{sha:h},merge_commit_sha:h,commits:1,html_url:'https://github.com/fixture/repo/pull/42'}));`,
-  );
-  chmodSync(gh, 0o700);
-  const env = { PATH: `${bin}:${process.env.PATH}`, CAT_CAFE_DATA_DIR: join(f.root, 'data') };
+  const env = worktreeNoticeQueryEnv(f, head);
   const release = () =>
     f.finish(path, {
       sourceRef: 'task:original',
       mergedPr: sourceRef,
-      readPr: () => ({ sourceRef, state: 'MERGED', mergedAt: head, commits: [head] }),
+      readPr: () => ({ sourceRef, state: 'MERGED', baseRef: 'main', mergedAt: head, commits: [head] }),
     });
   return { notice, env, release };
 }
@@ -68,13 +61,14 @@ test('a persisted busy reminder is canceled by the actual Queue after its exact 
       autoDrain: false,
       worktreeNoticeStartGuard: { check: (...args) => guard.check(...args) },
     });
-    guard = new WorktreeNoticeStartGuard({
+    const guardOptions = {
       repoRoot: f.repo,
       scriptRoot: resolve('../..'),
       messageStore: runtime.messages,
       getThread: async () => ({ createdBy: 'owner-user' }),
       queryEnv: env,
-    });
+    };
+    guard = new WorktreeNoticeStartGuard(guardOptions);
     const send = createDeliverFn({
       messageStore: runtime.messages,
       persistedQueueDelivery: new PersistedQueueDelivery({
@@ -102,7 +96,12 @@ test('a persisted busy reminder is canceled by the actual Queue after its exact 
     await send(input);
     const old = runtime.queue.list(notice.threadId, notice.userId)[0];
     assert.ok(old);
-    assert.deepEqual(await guard.check(old, notice.owner), { ok: true }, 'a live checkout still needs its owner');
+    const optInGuard = new WorktreeNoticeStartGuard({ ...guardOptions, quarantineUserId: notice.userId });
+    assert.deepEqual(
+      await optInGuard.check(old, notice.owner),
+      { ok: false, reason: 'notice_stale' },
+      'the old private finish command cannot bypass scheduled quarantine',
+    );
     const removed = release();
     assert.equal(existsSync(notice.path), false);
     assert.ok(existsSync(join(removed.archivePath, 'manifest.json')));

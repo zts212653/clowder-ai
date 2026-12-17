@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { WorkspaceContentReviewStore } from '../src/domains/collaborative-content/workspace-review/store.js';
 import { prepareCanonicalWorkspaceReview } from '../src/domains/collaborative-content/workspace-review/workspace-review-preparation.js';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
 import { baseConstraint, fixture, scope } from './collective-markdown.fixture.js';
 
 test('the scoped ledger snapshot preserves annotations, retained history and operation replay after local owner rebinding', async (t) => {

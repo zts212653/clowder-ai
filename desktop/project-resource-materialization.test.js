@@ -92,6 +92,79 @@ test('runtime output added under docs is retained and does not break the next la
   );
 });
 
+test('records the existing docs verification without extra reads or walks', (t) => {
+  const value = fixture(t);
+  prepareProjectMirrors(value);
+  const source = path.join(value.installRoot, 'docs');
+  const destination = path.join(value.projectDir, 'docs');
+  const bundledFile = 'another-consumer.md';
+  const probeFile = PROJECT_MIRROR_PROBES.find(({ mirror }) => mirror === 'docs').relativePath;
+  fs.writeFileSync(path.join(source, bundledFile), 'upgraded bundle');
+  const ownerFile = path.join(destination, 'local-result.md');
+  fs.writeFileSync(ownerFile, 'keep owner content');
+
+  const reads = [];
+  const directories = [];
+  const read = fs.readFileSync;
+  const readdir = fs.readdirSync;
+  const contentRead = t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (typeof file === 'string' && (file.startsWith(source + path.sep) || file.startsWith(destination + path.sep))) {
+      reads.push(file);
+    }
+    return read(file, ...args);
+  });
+  const directoryRead = t.mock.method(fs, 'readdirSync', (file, ...args) => {
+    if (
+      file === source ||
+      file === destination ||
+      file.startsWith(source + path.sep) ||
+      file.startsWith(destination + path.sep)
+    ) {
+      directories.push(file);
+    }
+    return readdir(file, ...args);
+  });
+  const samples = [];
+  prepareProjectMirrors({ ...value, onDocsPreflight: (sample) => samples.push(sample) });
+  contentRead.mock.restore();
+  directoryRead.mock.restore();
+
+  assert.equal(samples.length, 1);
+  const [sample] = samples;
+  assert.equal(sample.result, 'preserved-extended');
+  assert(sample.durationMs >= 0 && sample.cpuMs >= 0);
+  for (const scope of ['source', 'destination']) {
+    assert.equal(sample[scope].filesRead, 2);
+    for (const key of ['lookupMs', 'readMs', 'sha256Ms']) {
+      assert(Number.isFinite(sample[scope][key]) && sample[scope][key] >= 0, key);
+    }
+  }
+  assert.equal(
+    sample.source.bytesRead,
+    Buffer.byteLength('upgraded bundle') + fs.statSync(path.join(source, probeFile)).size,
+  );
+  assert.equal(
+    sample.destination.bytesRead,
+    fs.statSync(path.join(destination, bundledFile)).size + fs.statSync(path.join(destination, probeFile)).size,
+  );
+  const marker = path.join(destination, '.clowder-bundled-resource.json');
+  assert.deepEqual(
+    reads.sort(),
+    [
+      path.join(source, bundledFile),
+      path.join(source, probeFile),
+      path.join(destination, bundledFile),
+      path.join(destination, probeFile),
+      marker,
+      marker,
+    ].sort(),
+  );
+  assert.equal(new Set(directories).size, 6);
+  assert.equal(directories.length, 6);
+  assert.equal(fs.readFileSync(ownerFile, 'utf8'), 'keep owner content');
+  assert.equal(JSON.stringify(sample).includes('local-result.md'), false);
+});
+
 test('unmanaged real directories are preserved, and missing probes still block readiness', async (t) => {
   const value = fixture(t);
   fs.mkdirSync(path.join(value.projectDir, 'docs'), { recursive: true });

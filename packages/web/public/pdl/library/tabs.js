@@ -4,13 +4,17 @@
 /* 工作台区域的外框：专注头、启动面板（工具 + 文件搜索）、并排、每个工具的加载 / 失败 / 过期 / 空状态（状态由组件库统一给出，文案来自 WS_SIMS 数据） */
 /* ───────────── 面板外壳 ───────────── */
 function wsHeadHtml() { return rtFocusHead('panel') || rtChrome('panel'); }
+function rtHeaderActions(r, actions) {
+  if (r !== 'panel' || !integratedPanelToggles()?.workbenchExpanded) return actions;
+  return actions.filter(function (a) { return a.act !== 'close' || a.args?.path !== 's.panel'; });
+}
 /* 专注头（区域声明 chrome.focus：什么时候出现 when、名字后的后缀、头上的操作——操作自己也可以带 when）：当前项的图标 + 名字 + 后缀 · 空白 · 声明的操作。
    什么时候换成专注头、头上有哪些操作都是声明 */
 function rtFocusHead(r) {
   const fc = rtCfg(r).focus; if (!rtWhen(fc, r)) return '';
   const b = REGION_TABS[r], cur = navTabCur(r), vm = rtVM(r);
   return '<div class="panel-head ws-head"' + rtToolsAttr(r) + (cur === rtHome(r) && fc.note ? ' data-note="' + fc.note + '"' : '') + '><span class="ws-focus-t">' + icon(b.icon(cur), 15) + h(b.title(cur)) + '<span class="faint">' + h(fc.suffix) + '</span></span><span class="grow"></span>' +
-    (fc.actions || []).filter(function (a) { return pvOk(a.when, vm, vm); }).map(function (a) { return btn(a.label, { sm: true, act: a.act, data: argAttrs(a.args) }); }).join('') + '</div>';
+    rtHeaderActions(r, fc.actions || []).filter(function (a) { return pvOk(a.when, vm, vm); }).map(function (a) { return btn(a.label, { sm: true, act: a.act, data: argAttrs(a.args) }); }).join('') + '</div>';
 }
 /* 区域的工具插槽（布局声明 chrome.tools）：头和启动面板是它的落点（编辑布局时把页面入口拖进来，引擎按 data-tools 认） */
 function rtToolsAttr(r) { const t = rtCfg(r).tools; return t ? ' data-tools="' + h(t) + '"' : ''; }
@@ -67,8 +71,10 @@ function panelHtml() {
   rtSplitSync(r);
   const cur = navTabCur(r); rtEnsure(r, cur);
   if (b.before) b.before();
+  const toggles = integratedPanelToggles(), head = wsHeadHtml();
+  const header = toggles?.workbenchExpanded ? head.replace(/<\/div>$/, function () { return toggles.workbench + '</div>'; }) : head;
   return '<aside class="panel ws" data-okey="panel" data-c="' + r + '"' + (S.editLayout ? ' data-edit="region"' : '') + ' aria-label="' + h(tc('frame.workbench')) + '">' + resizeHandle({ which: 'panel', side: pdlLayout().order.indexOf('panel') < pdlLayout().order.indexOf('main') ? 'end' : 'start', label: tc('frame.panelDivider'), tip: tc('frame.navResizeTip') }) +
-    wsHeadHtml() + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
+    header + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
 }
 /* 区域的框架提示（绑定方给 { tone, text, act }）：组件库的提示条，“知道了”执行 act */
 function rtNotice(n) { return n ? '<div class="ws-fnotice">' + notice({ tone: n.tone, text: n.text, action: btn(tc('common.gotIt'), { sm: true, act: n.act, data: ' data-v=""' }) }) + '</div>' : '';
@@ -89,12 +95,17 @@ function pdlItem(id, slot) {
   /* 平时什么都不能拖；编辑布局时只有导航结构里的入口能拖（页面内容不在范围里） */
   const cur = pdlCur(id), data = ' data-act="open" data-ref="' + id + '" data-entry="' + id + '" data-from="' + slot + '"' + (S.editLayout && e.movable !== false ? ' data-edit="entry"' : '');
   const n = e.badge && BADGES[e.badge] ? BADGES[e.badge]() : null;   /* 入口的计数（数据给的）：窄栏是角上的点，行是行尾的数 */
+  const count = typeof n === 'object' ? null : n;
+  const activity = railActivity(n, disp === 'icon'), label = activity?.label ? e.title + ' · ' + activity.label : e.title;
   let html;
   if (disp === 'mark') html = '<button type="button" class="rail-mark"' + data + ' aria-label="' + h(e.title) + '" data-tip="' + h(e.title) + '"><img src="' + asset(e.asset) + '" alt=""></button>';
   else if (disp === 'icon') {
-    const dot = e.badge && BADGES[e.badge] ? badge(n, { corner: true }) : '';
-    html = '<button type="button" class="rail-btn' + (S.justAdded && S.justAdded === id ? ' arrive' : '') + '"' + data + ' aria-label="' + h(e.title) + '" data-tip="' + h(e.title) + '"' + (cur ? ' aria-current="page"' : '') + '>' + icon(e.icon, 20) + dot + '</button>';
-  } else html = navRow({ label: e.title, icon: e.icon, attrs: data, current: cur, trail: n ? '<span class="trail num">' + n + '</span>' : '' });
+    const dot = activity?.html || (count ? badge(count, { corner: true }) : '');
+    html = '<button type="button" class="rail-btn' + (S.justAdded && S.justAdded === id ? ' arrive' : '') + '"' + data + ' aria-label="' + h(label) + '" data-tip="' + h(label) + '"' + (cur ? ' aria-current="page"' : '') + '>' + icon(e.icon, 20) + dot + '</button>';
+  } else {
+    const hint = activity?.label ? ' aria-label="' + h(label) + '" data-tip="' + h(label) + '"' : '';
+    html = navRow({ label: e.title, icon: e.icon, attrs: data + hint, current: cur, trail: activity?.html || (count ? '<span class="trail num">' + h(count) + '</span>' : '') });
+  }
   const acts = PDL_SLOTS[slot].itemActions || [];
   return acts.length ? '<div class="nav-row" data-entry="' + id + '" data-from="' + slot + '">' + html + acts.map(function (a) { return ITEM_ACTIONS[a] ? ITEM_ACTIONS[a](id) : ''; }).join('') + '</div>' : html;
 }
@@ -105,7 +116,7 @@ function pdlSlot(slot, p) {
     const ed = S.editLayout;
     return lrSection(pdlHeadLabel(id), ed ? btn(tc('common.rename'), { sm: true, iconOnly: true, icon: 'pen', act: 'rename', cls: 'pdl-head-act', data: argAttrs({ entity: 'navHead', id: id }) }) : '', { v: 'nav', attrs: ' data-head="' + h(id) + '" data-from="' + slot + '"' + (ed ? ' data-edit="head"' : '') });
   };
-  return '<div class="pdl-slot" data-slot="' + slot + '">' + list.map(function (id) { return id[0] === '#' ? head(id) : pdlItem(id, slot); }).join('') + '</div>';
+  return '<div class="pdl-slot" data-slot="' + slot + '">' + list.map(function (id) { return !id ? '' : id[0] === '#' ? head(id) : pdlItem(id, slot); }).join('') + '</div>';   /* 插件引用还没登记成入口时 kids 里是 null：画的时候就地跳过（引用保留，登记后照常画回来） */
 }
 /* 页面插槽里的元素（输入框工具、消息操作……）：一个图标按钮（组件库的 btn）。和状态的绑定都写在入口的声明里（不读应用的状态、不认动作名）：
    open.args 里的 @字段 取这一处的上下文（视图模型给的 ctx）；pressed = { when: '@字段', title, icon }：条件成立时按下（aria-pressed），名字 / 图标换成它的；
@@ -142,12 +153,24 @@ function rtChrome(r) {
   const b = REGION_TABS[r], ts = navTabs(r), c = rtCfg(r), home = c.home, atHome = home && navTabCur(r) === home.key, tabs = rtShownTabs(r), notes = c.notes || {};
   const homeChip = home ? '<span class="ws-chip" role="tab" aria-selected="' + atHome + '"><button type="button" class="ws-chip-t" data-act="tab" data-op="show" data-r="' + r + '" data-k="' + home.key + '" aria-label="' + h(home.label) + '" data-tip="' + h(home.label) + '">' + icon(home.icon, 14) + '</button></span>' : '';
   const vm = rtVM(r);
-  /* 标签条是横向滚动的一行（组件库的 .scroll-x，两端渐隐），不估算放得下几个；当前标签由浏览器滚进视野（scroll-initial-target）。
+  /* 标签条是横向滚动的一行（组件库的 .scroll-x，两端渐隐），不估算放得下几个。
      有标签时末尾一个“全部标签”菜单，列出所有标签（放不下的也能从这里找到） */
   return '<div class="panel-head ws-head"' + rtToolsAttr(r) + '><div class="ws-tabs" role="tablist" aria-label="' + h(tc('frame.openTabs')) + '"' + (atHome && notes.tabs ? ' data-note="' + notes.tabs + '"' : '') + '><div class="ws-strip scroll-x" data-ocontainer="tabs.' + r + '" data-order-act="tab" data-op="order" data-r="' + r + '">' + homeChip + tabs.map(function (t) { return rtChip(r, t); }).join('') + '</div>' +
     (tabs.length ? '<span class="ws-more">' + btn(tc('frame.overflowTabs'), { iconOnly: true, sm: true, icon: 'down', act: 'tab', data: ' data-op="menu" data-r="' + r + '" aria-expanded="' + !!ts.menu + '"' }) + (tabs.some(function (t) { return b.badge(t.k); }) ? badge(true, { corner: true }) : '') + '</span>' : '') + '</div>' +
-    '<span class="ws-headacts"' + (atHome && notes.actions ? ' data-note="' + notes.actions + '"' : '') + '>' + pvControls(c.actions || [], vm, vm) + '</span></div>';
+    '<span class="ws-headacts"' + (atHome && notes.actions ? ' data-note="' + notes.actions + '"' : '') + '>' + pvControls(rtHeaderActions(r, c.actions || []), vm, vm) + '</span></div>';
 }
+/* 只在首次显示或切换时滚到当前标签，保留用户自己滚过的位置。 */
+let rtSelectedTabs = new Map();
+onRender(function () {
+  const selected = new Map();
+  document.querySelectorAll('.ws-strip > .ws-chip[aria-selected="true"]').forEach(function (el) {
+    if (el.closest('.layer-covered')) return;
+    const strip = el.parentElement.dataset.ocontainer, key = el.dataset.okey;
+    if (!rtSelectedTabs.has(strip) || rtSelectedTabs.get(strip) !== key) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    selected.set(strip, key);
+  });
+  rtSelectedTabs = selected;
+});
 /* ───────── 标签式容器组件自己的状态和操作─────────
    引擎只有通用的标签栈（frame.js：打开、显示、关、固定、恢复、排序，每项自己的栈）；全部标签、并排、批量关闭、菜单 / 菜单条 / 把手是这个组件的事，
    登记进同一个动作 tab（TAB_OPS）。变化本身就是反馈，不弹提示；能撤回的给撤销提示 */
@@ -184,7 +207,7 @@ function rtGroups() { const last = WS_GROUPS[WS_GROUPS.length - 1]; return WS_GR
 function rtMenuItems(r) {
   const b = REGION_TABS[r]; if (!b || !b.menu) return [];
   const available = b.menu(), pins = rtMenuSt(r).pins, gs = rtGroups().map(function (g) { return g[0]; });
-  const ks = pdlKids(rtCfg(r).tools).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; });
+  const ks = pdlKids(rtCfg(r).tools).filter(function (id) { return id && id[0] !== '#'; }).map(function (id) { return rtPageKey(r, id); }).filter(function (k) { return available.indexOf(k) >= 0; });   /* kids 里未登记插件引用是 null、组头是 '#…'：菜单只要真实入口，就地跳过，登记后照常恢复 */
   return pins.filter(function (k) { return ks.indexOf(k) >= 0; }).concat(ks.filter(function (k) { return pins.indexOf(k) < 0; }).sort(function (x, y) { return gs.indexOf(rtGroupOf(x)) - gs.indexOf(rtGroupOf(y)) || String(b.title(x)).localeCompare(String(b.title(y)), 'zh'); }));
 }
 function rtMenuSave() { store.set('rtMenu', S.rtMenu); }
@@ -194,7 +217,7 @@ const RT_PAGE = 'pg.';
 function rtPageKey(r, id) { const o = pdlEntry(id).open; return o.node || RT_PAGE + id; }
 /* 一项在菜单里的分组：它自己声明的分组（标签）；主题里没有这个组就放进最后一组（其他），不悄悄消失 */
 function rtGroupOf(k) { const g = PANEL_VIEWS[k][3]; return WS_GROUPS.some(function (x) { return x[0] === g; }) ? g : WS_GROUPS[WS_GROUPS.length - 1][0]; }
-function rtPageEntry(r, k) { return pdlKids(rtCfg(r).tools).find(function (id) { return rtPageKey(r, id) === k; }); }
+function rtPageEntry(r, k) { return pdlKids(rtCfg(r).tools).find(function (id) { return id && id[0] !== '#' && rtPageKey(r, id) === k; }); }   /* kids 里未登记插件引用是 null、组头是 '#…'：就地跳过 */
 function rtPage(r, id) {
   const e = pdlEntry(id), k = rtPageKey(r, id);
   if (e.open.node) return k;
@@ -224,7 +247,7 @@ function rtMenuPinBtn(r) { const on = rtMenuPinned(r); return btn(tc(on ? 'frame
 function rtVM(r) { const b = REGION_TABS[r]; return Object.assign({ menuPinned: rtMenuPinned(r), closed: rtClosed(r), narrow: !!VIEWPORT.narrow, inSpace: space() === panelSpace() }, b && b.chromeVM ? b.chromeVM() : {}); }
 function rtWhen(d, r) { if (!d) return false; const vm = rtVM(r); return pvOk(d.when, vm, vm); }
 function rtStripe(r) {
-  const b = REGION_TABS[r], sc = rtCfg(r).stripe; if (!rtWhen(sc, r)) return '';
+  const b = REGION_TABS[r], sc = rtCfg(r).stripe; if (CT_DRAW[r]?.open?.() || !rtClosed(r) || !rtWhen(sc, r)) return '';
   const ks = rtMenuItems(r); if (!ks.length) return '';
   return '<nav class="rt-stripe" aria-label="' + h(sc.label) + '"' + rtToolsAttr(r) + ' data-okey="stripe.' + r + '" style="--u-dy:' + ((S.stripeDy || {})[r] || 0) + 'px"><div class="scroll float-body">' + ks.map(function (k) {
     const t = b.title(k);

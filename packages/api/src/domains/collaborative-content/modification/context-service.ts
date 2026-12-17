@@ -4,9 +4,9 @@ import type {
   ContentModificationRequest,
 } from '@cat-cafe/shared';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { ArtifactReviewError } from '../artifact-review/errors.js';
 import type { ArtifactReviewService } from '../artifact-review/service.js';
 import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';

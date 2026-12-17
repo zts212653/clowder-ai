@@ -111,7 +111,6 @@ const COCOA = [58, 0.04];
  */
 async function open({ base = 'light', variant = 'default', color = null } = {}) {
   const context = await browser.newContext({ viewport: { width: 800, height: 1400 } });
-  await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
   const errors = [];

@@ -4,11 +4,6 @@ function chatOwnerData() {
   return chatDataSnapshot.project && chatDataSnapshot.project.chatOwners;
 }
 function chatOwnerMessageVM(x) {
-  // 相关处置: only when this signal message has dispositions on record (read by the host)
-  if (x.actsCtx && x.actsCtx.paw) {
-    const counts = chatOwnerData() && chatOwnerData().pawCounts;
-    x = Object.assign({}, x, { actsCtx: Object.assign({}, x.actsCtx, { paw: !!(counts && counts[x.mid]) }) });
-  }
   const message = chatMessageIndex.get(x.mid);
   if (!message || !message.extra) return x;
   const data = chatOwnerData(),
@@ -120,10 +115,205 @@ function syncChatOwners() {
     onboarding = data && data.onboarding;
   if (!onboarding || chatDataEqual(onboarding, chatOnboardingSnapshot)) return;
   chatOnboardingSnapshot = onboarding;
-  S.popOn.guide = !!onboarding.demo.autoEligible && onboarding.demo.status === 'not_started';
-  S.popOn.nativeSetup = !S.popOn.guide && onboarding.entry.status === 'pending';
+  S.popOn.guide ??= false;
+  if (
+    !S.nativeSetup &&
+    !S.popOn.guide &&
+    onboarding.entry.autoEligible &&
+    ['not_started', 'pending'].includes(onboarding.entry.status)
+  )
+    S.popOn.nativeSetup = true;
 }
+const quickStartPresets = ['cafe', 'focus', 'ideas'];
+
+async function syncQuickStartPreview(messages) {
+  const q = S.quickStartShowcase;
+  const canOpen = () =>
+    S.quickStartShowcase === q && q.launched && q.threadId === S.thread && !q.autoOpenedPath && !q.userClosedPanel;
+  if (
+    !q?.launched ||
+    !canOpen() ||
+    q.checkingOutput ||
+    !messages.some(
+      (message) =>
+        message?.type === 'assistant' && !message.isStreaming && q.cats.some((cat) => cat.id === message.catId),
+    )
+  )
+    return;
+  q.checkingOutput = true;
+  try {
+    const file = await chatAction('qsFileSource', { project: q.project, path: q.output });
+    if (file?.worktreeId && canOpen()) {
+      const opened = await A.wsFile({
+        p: file.path,
+        w: file.worktreeId,
+        preview: true,
+        renderHtml: true,
+        allowOpen: canOpen,
+      });
+      if (opened && canOpen()) q.autoOpenedPath = file.path;
+    }
+  } finally {
+    q.checkingOutput = false;
+  }
+}
+
+function bindQuickStartShowcase() {
+  let enterKey;
+  const prefix = 'quickStart.showcase.';
+  const welcome = VM.chatWelcome;
+  const current = function () {
+    const q = S.quickStartShowcase;
+    const chat = chatDataSnapshot.chat;
+    return q?.threadId === S.thread &&
+      q.threadId === chat.threadId &&
+      !q.launched &&
+      !q.dismissed &&
+      !chat.loading &&
+      !chat.messages.length
+      ? q
+      : null;
+  };
+  const setPreset = function (q, id) {
+    q.selectedPresetId = id;
+    q.promptText = tc(prefix + 'preset.' + id + '.prompt');
+  };
+  const createThread = async function (cats, projectPath, idempotencyKey) {
+    const thread = await chatAction('qsCreateThread', {
+      cats: JSON.stringify(cats.map((cat) => cat.id)),
+      title: tc(prefix + 'threadTitle'),
+      idempotencyKey,
+      projectPath,
+    });
+    return thread?.id && (await chatAction('thread', { id: thread.id })) !== false ? thread.id : '';
+  };
+
+  VM.chatWelcome = function () {
+    return { ...welcome(), showQuickStart: !!current() };
+  };
+  VM.quickStartShowcase = function () {
+    const q = current();
+    return (
+      q && {
+        cats: q.cats,
+        relay: q.cats.map((cat) => ({ label: cat.name })),
+        presets: quickStartPresets.map((id) => ({ id, label: tc(prefix + 'preset.' + id + '.label') })),
+        selectedPresetId: q.selectedPresetId,
+        promptText: q.promptText,
+        error: q.error,
+        busy: q.busy,
+        startLabel: tc(prefix + (q.needsWorkspace ? 'connect' : 'start')),
+        startDisabled: !q.promptText.trim() || q.busy || !!chatDataSnapshot.chat.readonly,
+      }
+    );
+  };
+  A.qsEnter = async function (d) {
+    if (d.from !== 'guide' || !d.cats.length) return false;
+    const source = projectChatData();
+    const projectPath = source.newProjectId || source.threads.find((thread) => thread.id === S.thread)?.projectPath;
+    const threadId = await createThread(
+      d.cats,
+      projectPath === 'default' ? undefined : projectPath,
+      (enterKey ??= crypto.randomUUID()),
+    );
+    if (!threadId || !(await A.guideEntryComplete())) {
+      toast(tc(prefix + 'error.thread'));
+      return false;
+    }
+    const q = {
+      threadId,
+      cats: d.cats,
+      output: 'clowder-first-show-' + enterKey.slice(0, 8) + '.html',
+      launched: false,
+      busy: false,
+      error: '',
+    };
+    setPreset(q, quickStartPresets[0]);
+    S.quickStartShowcase = q;
+    enterKey = undefined;
+    render(true);
+    return true;
+  };
+  A.qsPickPreset = function (d) {
+    const q = current();
+    const id = d.id || d.v;
+    if (!q || q.busy || !quickStartPresets.includes(id) || id === q.selectedPresetId) return;
+    setPreset(q, id);
+    render(true);
+  };
+  INPUTS.qsPromptInput = function (event) {
+    const q = current();
+    if (!q || q.busy) return;
+    const empty = !q.promptText.trim();
+    q.promptText = event.target.value;
+    if (empty !== !q.promptText.trim()) render(true);
+  };
+  A.qsSkip = function () {
+    const q = current();
+    if (!q || q.busy) return;
+    q.dismissed = true;
+    render(true);
+    focusField('chat-input');
+  };
+  A.qsStartCollab = async function () {
+    const q = current();
+    if (!q || VM.quickStartShowcase().startDisabled) return false;
+    q.busy = true;
+    q.error = '';
+    render(true);
+    try {
+      const workspace = await chatAction('qsWorkspace');
+      if (q.threadId !== S.thread) return false;
+      if (!workspace?.project) {
+        q.error = tc(prefix + 'error.workspace');
+        if (!q.needsWorkspace) {
+          q.needsWorkspace = true;
+          return false;
+        }
+        const directory = await chatAction('qsPickDirectory');
+        if (!directory?.path || q.threadId !== S.thread) return false;
+        const threadId = await createThread(q.cats, directory.path, crypto.randomUUID());
+        if (!threadId) {
+          q.error = tc(prefix + 'error.thread');
+          return false;
+        }
+        q.threadId = threadId;
+        q.needsWorkspace = false;
+        q.error = '';
+        return true;
+      }
+      const draft = CS.draft['chat-input'];
+      const chat = chatDataSnapshot.chat;
+      if ((draft && draft !== q.submission) || chat.images?.length || chat.contexts?.length || chat.reply) {
+        q.error = tc(prefix + 'error.send');
+        return false;
+      }
+      const content = [
+        q.cats.map((cat) => '@' + cat.handle.replace(/^@/, '')).join(' '),
+        tc(prefix + 'handoff'),
+        q.output,
+        q.promptText.trim(),
+      ].join('\n\n');
+      q.submission = content;
+      if ((await chatAction('compose', { v: content, pos: '0', composing: '0' })) === false || q.threadId !== S.thread)
+        return false;
+      if ((await chatAction('send')) !== true) {
+        q.error = tc(prefix + 'error.send');
+        return false;
+      }
+      q.project = workspace.project;
+      q.launched = true;
+      void syncQuickStartPreview(chatDataSnapshot.chat.messages);
+      return true;
+    } finally {
+      q.busy = false;
+      render(true);
+    }
+  };
+}
+
 function bindChatOwners() {
+  bindQuickStartShowcase();
   A.cafeVoteEnd = function () {
     return chatAction('cafeVoteEnd');
   };
@@ -344,6 +534,7 @@ function bindChatOwners() {
         const r = d.cloud ? { value: { status: d.state } } : reads && reads[d.who];
         return Object.assign({}, d, {
           state: r && r.value ? r.value.status : 'unavailable',
+          remediation: r && r.value && r.value.remediation,
           error: (r && r.error) || '',
           load: !d.cloud && !r,
         });
@@ -370,12 +561,26 @@ function bindChatOwners() {
           const unknown = r.canRepeat && ['unavailable', 'failed'].includes(r.state),
             state = unknown ? 'unknown' : r.state,
             error = data && data.deliveryErrors[key] && data.deliveryErrors[key][r.who],
-            receipt = data && data.repeatReceipts[key] && data.repeatReceipts[key][r.who];
+            receipt = data && data.repeatReceipts[key] && data.repeatReceipts[key][r.who],
+            remedy = r.remediation,
+            plugin = remedy && remedy.kind === 'check_session_plugin';
           return {
             who: r.who,
             state: state,
             transportError: error || r.error,
             detail: r.detail,
+            help: remedy
+              ? tc(
+                  'delivery.recovery.' +
+                    (plugin ? (remedy.pluginDisabled ? 'pluginDisabled' : 'pluginCheck') : remedy.kind),
+                  remedy.pluginId || '',
+                )
+              : error || r.error || (r.detail || []).join(' · '),
+            settingsPage: plugin
+              ? 'extItem-' + remedy.pluginId
+              : remedy && remedy.kind === 'scoped_account_required'
+                ? 'member-' + r.who
+                : '',
             threadId: p.threadId,
             sourceMessageId: p.sourceMessageId,
             canRetry: !r.cloud && !r.error && state === 'failed' && !r.canRepeat,
@@ -414,19 +619,4 @@ function bindChatOwners() {
     if (chatPort.exportMids === undefined) return A.guideAdmission();
   });
   syncChatOwners();
-  A.msgDisposition = async function (d) {
-    const r = await chatAction('msgDisposition', d);
-    if (r === false) return false;
-    S.ws.pawSource = r;
-    S.ws.evalView = 'events';
-    S.ws.pawF = 'all';
-    S.folds['row:paw'] = !r.page.error && r.page.bundles.length === 1 ? r.page.bundles[0].bundleKey : null;
-    ENGINE_PARTS.openTab('panel', 'eval');
-    render(true);
-    return true;
-  };
-  A.pawSourceClear = function () {
-    S.ws.pawSource = null;
-    render(true);
-  };
 }

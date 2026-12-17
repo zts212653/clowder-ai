@@ -29,7 +29,7 @@ interface ThreadMembershipRecord {
 }
 
 export function isThreadAttentionGroupEligible(thread: Thread): boolean {
-  return !thread.deletedAt && thread.id !== 'default' && !thread.systemKind && !thread.connectorHubState;
+  return !thread.deletedAt && thread.id !== 'default' && !thread.systemKind;
 }
 
 function isMembership(value: unknown): value is ThreadAttentionGroupMembershipV1 {

@@ -5,7 +5,6 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createAudioServer } from '../src/audio.js';
 import { createCollabServer } from '../src/collab.js';
-import { createFinanceServer } from '../src/finance.js';
 import { createLimbServer } from '../src/limb.js';
 import { createMemoryServer } from '../src/memory.js';
 import { SERVER_INSTRUCTIONS } from '../src/server-instructions.js';
@@ -17,7 +16,6 @@ const servers = [
   ['signals', createSignalsServer],
   ['limb', createLimbServer],
   ['audio', createAudioServer],
-  ['finance', createFinanceServer],
 ] as const;
 
 describe('F286 provider-native server discovery instructions', () => {

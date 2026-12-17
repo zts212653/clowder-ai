@@ -2,10 +2,12 @@
  * #1838: the native half of Windows API job ownership — the PowerShell/C# bodies and how they are
  * launched. Lifecycle, records and verdicts live in `windows-job-owner.ts`.
  *
- * The bodies are embedded as strings and handed to `-EncodedCommand` rather than shipped as `.ps1`
- * siblings: `tsc` does not copy non-TS assets, so a sibling file would silently go missing from a
- * packaged build and turn every probe into a permanent `unknown`.
+ * The PowerShell bodies are passed through `-EncodedCommand`. The Windows desktop build compiles
+ * the shared C# before packaging so probes can run under the ordinary desktop user's token.
  */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export const JOB_NAME_PREFIX = 'Local\\ClowderApiJob-';
 /** A provider host's job: its record must also name the API controlling it. */
@@ -15,14 +17,40 @@ export function isClowderJobName(name: string): boolean {
   return name.startsWith(JOB_NAME_PREFIX) || name.startsWith(PROVIDER_JOB_NAME_PREFIX);
 }
 export const HELPER_READY = 'JOB_READY_HELPER_OUTSIDE';
+export const HELPER_TIMEOUT = 'JOB_FAILED_TIMEOUT';
+export const WORKING_DIRECTORY_HELD = 'WORKING_DIRECTORY_HELD';
+export const INTEROP_LOAD_FAILURE = 'JOB_FAILED_INTEROP_LOAD';
+/**
+ * #DEF-002: the interop could not be loaded or compiled at all. Unlike a job-creation failure this
+ * is an environment limitation, so the provider host may continue without a kernel job rather than
+ * failing every turn before it starts.
+ */
+export const INTEROP_UNAVAILABLE = 'JOB_FAILED_INTEROP_UNAVAILABLE';
+export const WINDOWS_JOB_INTEROP_DLL = 'native/ClowderJobInterop.dll';
 
-/** Shared C# interop; the helper and the query differ only in what they do with the handle. */
-const JOB_INTEROP = String.raw`
-Add-Type -TypeDefinition @'
+/**
+ * Whether a helper failure means the interop could not be built or loaded at all, as opposed to a
+ * job that was created but could not own its target. Only the former permits degradation.
+ */
+export function isInteropUnavailableReason(reason: string): boolean {
+  return (
+    reason.includes(INTEROP_UNAVAILABLE) ||
+    reason.includes(INTEROP_LOAD_FAILURE) ||
+    reason.startsWith('JOB_FAILED_EXIT:12')
+  );
+}
+
+const INTEROP_USINGS = String.raw`
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+`;
 
+const JOB_INTEROP_SOURCE = String.raw`
 public static class ClowderJobInterop {
   [StructLayout(LayoutKind.Sequential)] struct BasicLimit {
     public long PerProcess, PerJob;
@@ -69,6 +97,37 @@ public static class ClowderJobInterop {
   [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr handle, uint ms);
   [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
 
+  [StructLayout(LayoutKind.Sequential)] struct AttributeTag { public uint Attributes, ReparseTag; }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security,
+    uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out AttributeTag info, uint size);
+
+  public static SafeFileHandle[] HoldDirectoryTree(string path) {
+    var paths = new Stack<string>();
+    for (var dir = new DirectoryInfo(path); dir.Parent != null; dir = dir.Parent)
+      paths.Push(dir.FullName);
+    var handles = new List<SafeFileHandle>();
+    try {
+      foreach (var current in paths) {
+        // FILE_LIST_DIRECTORY, share READ | WRITE, OPEN_EXISTING, open the directory itself.
+        // Leaving FILE_SHARE_DELETE unset prevents renames while the lease is active.
+        var handle = CreateFile(current, 1, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        handles.Add(handle);
+        if (handle.IsInvalid) throw new Win32Exception();
+        AttributeTag info;
+        if (!GetFileInformationByHandleEx(handle, 9, out info, (uint)Marshal.SizeOf(typeof(AttributeTag))))
+          throw new Win32Exception();
+        if ((info.Attributes & 0x410) != 0x10) throw new IOException("Expected a directory without a reparse point");
+      }
+      return handles.ToArray();
+    } catch {
+      foreach (var handle in handles) handle.Dispose();
+      throw;
+    }
+  }
+
   // 0x2000 = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: when the last handle closes, the kernel kills
   // every remaining member. No BREAKAWAY flag is set, so descendants cannot leave the job.
   public static void Configure(IntPtr job) {
@@ -87,13 +146,115 @@ public static class ClowderJobInterop {
     return 0;
   }
 }
-'@
 `;
+
+const VOLUME_INTEROP_SOURCE = String.raw`
+// Check physical volume identity through the same opened directory handle.
+public static class ClowderVolumeIdentity {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern uint GetFinalPathNameByHandle(SafeFileHandle h, StringBuilder path, uint length, uint flags);
+  [DllImport("kernel32.dll", SetLastError=true)]
+  static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int kind, IntPtr data, uint length);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern bool GetVolumeInformationByHandleW(SafeFileHandle h, IntPtr name, uint size, out uint serial, out uint maximum, out uint flags, StringBuilder fs, uint fsSize);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+  static extern uint GetDriveType(string root);
+  public static bool IsRoot(string path) {
+    // OPEN_EXISTING, BACKUP_SEMANTICS + OPEN_REPARSE_POINT; never DELETE_ON_CLOSE.
+    using (var h = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+      if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+      var data = Marshal.AllocHGlobal(65536);
+      try {
+        if (!GetFileInformationByHandleEx(h, 9, data, 8)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        int attributes = Marshal.ReadInt32(data);
+        if ((attributes & 0x400) != 0 || (attributes & 0x10) == 0) return false;
+        if (!GetFileInformationByHandleEx(h, 2, data, 65536)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        int bytes = Marshal.ReadInt32(data);
+        if (bytes != 2 || Marshal.PtrToStringUni(IntPtr.Add(data, 4), 1) != @"\") return false;
+        var final = new StringBuilder(32768);
+        uint length = GetFinalPathNameByHandle(h, final, 32768, 1);
+        if (length == 0 || length >= 32768) throw new Win32Exception(Marshal.GetLastWin32Error());
+        string root = final.ToString();
+        if (!root.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase) || !root.EndsWith(@"}\")) return false;
+        var fs = new StringBuilder(64); uint serial, maximum, flags;
+        if (!GetVolumeInformationByHandleW(h, IntPtr.Zero, 0, out serial, out maximum, out flags, fs, 64))
+          throw new Win32Exception(Marshal.GetLastWin32Error());
+        return fs.ToString() == "NTFS" && (flags & 8) != 0 && GetDriveType(root) == 3;
+      } finally { Marshal.FreeHGlobal(data); }
+    }
+  }
+}
+`;
+
+/** Desktop compiles both types into one DLL. Source checkouts keep each command short. */
+export const WINDOWS_JOB_INTEROP_SOURCE = INTEROP_USINGS + JOB_INTEROP_SOURCE + VOLUME_INTEROP_SOURCE;
 
 /** PowerShell single-quoted literal: only `'` needs doubling, so no injection surface remains. */
 function psLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
+
+/**
+ * Every helper starts in UTF-8. Chinese Windows defaults redirected PowerShell output to the OEM
+ * code page, so a failure reason reached Node as mojibake and hid the real cause from the UAT log.
+ */
+const POWERSHELL_PREAMBLE = `$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+`;
+
+/** Compile-or-load failures carry their own diagnostic; a host may degrade instead of dying. */
+function interopFailureWrapper(interop: string): string {
+  return `try {
+${interop}
+} catch {
+  Write-Output '${INTEROP_UNAVAILABLE}'
+  [Console]::Error.WriteLine(($_ | Out-String))
+  exit 12
+}`;
+}
+
+/**
+ * #DEF-002: load the assembly bytes instead of `Add-Type -LiteralPath`. `Assembly.LoadFrom`
+ * rejects a path on a mapped/network drive (the UAT runtime is on G:) with "loadFromRemoteSources",
+ * and the compiler path is what fails under a restricted token. Loading the bytes avoids both.
+ */
+function loadAssemblyScript(path: string): string {
+  return `try {
+  $interopBytes = [IO.File]::ReadAllBytes(${psLiteral(path)})
+  [void][Reflection.Assembly]::Load($interopBytes)
+} catch {
+  Write-Output '${INTEROP_LOAD_FAILURE}'
+  throw
+}`;
+}
+
+// Old optimized entries can persist after a development build. Only the package receipt declares
+// the new layout, independently of DLL presence, so a missing DLL cannot fall back to compilation.
+const desktopReceipt = new URL('../desktop-bundle.json', import.meta.url);
+const packagedInterop = existsSync(desktopReceipt)
+  ? (JSON.parse(readFileSync(desktopReceipt, 'utf8')) as { windowsJobInterop?: { asset: string } }).windowsJobInterop
+  : undefined;
+const loadPackagedInterop =
+  packagedInterop?.asset === `dist/${WINDOWS_JOB_INTEROP_DLL}`
+    ? loadAssemblyScript(fileURLToPath(new URL(`../${WINDOWS_JOB_INTEROP_DLL}`, import.meta.url)))
+    : undefined;
+
+/**
+ * #DEF-002: source builds compile the same interop once at build time. Loading those bytes skips
+ * CodeDom entirely, which is what fails under a restricted token or a locked down TEMP directory.
+ * The desktop receipt keeps precedence because it pins the shipped asset.
+ */
+const builtInteropPath = fileURLToPath(new URL(`../${WINDOWS_JOB_INTEROP_DLL}`, import.meta.url));
+const loadBuiltInterop =
+  loadPackagedInterop === undefined && existsSync(builtInteropPath) ? loadAssemblyScript(builtInteropPath) : undefined;
+
+const JOB_INTEROP =
+  loadPackagedInterop ?? loadBuiltInterop ?? `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${JOB_INTEROP_SOURCE}'@`;
+export const WINDOWS_VOLUME_INTEROP =
+  loadPackagedInterop ?? loadBuiltInterop ?? `Add-Type -TypeDefinition @'\n${INTEROP_USINGS}${VOLUME_INTEROP_SOURCE}'@`;
 
 /**
  * The helper: spawned before the API admits any provider, it stays OUTSIDE the job it manages and
@@ -123,9 +284,13 @@ export function jobOwnerScript(input: {
     `$OwnerRecordPath = ${psLiteral(input.ownerRecordPath)}`,
     `$ControllerPid = ${input.controllerPid ?? 0}`,
   ].join('\n');
-  return `$ErrorActionPreference = 'Stop'\n${JOB_INTEROP}\n${parameters}\n${String.raw`
+  return `${POWERSHELL_PREAMBLE}Write-Output 'JOB_STAGE interop'
+${interopFailureWrapper(JOB_INTEROP)}
+${parameters}
+${String.raw`
 # Only adopt the exact process this deployment started: exact pid, and the script file name (the
 # recorded CommandLine keeps whatever path form the process was launched with).
+Write-Output 'JOB_STAGE target_identity'
 $targetRow = Get-CimInstance Win32_Process -Filter "ProcessId = $TargetProcessId" -ErrorAction Stop
 if (!$targetRow -or !$targetRow.CommandLine.Contains($ExpectedScript)) { Write-Output 'JOB_FAILED_NOT_OUR_PROCESS'; exit 4 }
 
@@ -134,6 +299,7 @@ if (!$targetRow -or !$targetRow.CommandLine.Contains($ExpectedScript)) { Write-O
 $controller = $null
 if ($ControllerPid -ne 0) {
   if ($targetRow.ParentProcessId -ne $ControllerPid) { Write-Output 'JOB_FAILED_CONTROLLER_NOT_PARENT'; exit 11 }
+  Write-Output 'JOB_STAGE controller_identity'
   $controllerRow = Get-CimInstance Win32_Process -Filter "ProcessId = $ControllerPid" -ErrorAction Stop
   if (!$controllerRow -or !$controllerRow.CreationDate) { Write-Output 'JOB_FAILED_CONTROLLER_IDENTITY'; exit 11 }
   $controller = [ordered]@{
@@ -143,10 +309,12 @@ if ($ControllerPid -ne 0) {
   }
 }
 
+Write-Output 'JOB_STAGE create_job'
 $jobHandle = [ClowderJobInterop]::CreateJobObject([IntPtr]::Zero, $JobName)
 if ($jobHandle -eq [IntPtr]::Zero) { Write-Output 'JOB_FAILED_CREATE'; exit 5 }
 # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_TERMINATE
 $targetHandle = [ClowderJobInterop]::OpenProcess(0x101101, $false, $TargetProcessId)
+$heldDirectories = @()
 
 try {
   if ($targetHandle -eq [IntPtr]::Zero) { Write-Output 'JOB_FAILED_OPEN'; exit 6 }
@@ -161,10 +329,12 @@ try {
     createdAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   }
   if ($controller) { $record['controller'] = $controller }
+  Write-Output 'JOB_STAGE persist_owner'
   $temporaryPath = $OwnerRecordPath + '.' + $PID + '.tmp'
   [System.IO.File]::WriteAllText($temporaryPath, ($record | ConvertTo-Json -Compress))
   [System.IO.File]::Move($temporaryPath, $OwnerRecordPath)
 
+  Write-Output 'JOB_STAGE assign_job'
   if (-not [ClowderJobInterop]::AssignProcessToJobObject($jobHandle, $targetHandle)) {
     Write-Output "JOB_FAILED_ASSIGN $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
     exit 7
@@ -172,6 +342,7 @@ try {
 
   # From here on an exit also ends the API. Both checks are contradictions of a successful assign,
   # so failing them stops a process whose ownership cannot be trusted rather than admitting writers.
+  Write-Output 'JOB_STAGE membership'
   $hostInside = $false
   $helperInside = $false
   if (-not [ClowderJobInterop]::IsProcessInJob($targetHandle, $jobHandle, [ref]$hostInside)) { Write-Output 'JOB_FAILED_MEMBERSHIP_QUERY'; exit 8 }
@@ -182,6 +353,16 @@ try {
   Write-Output 'JOB_READY_HELPER_OUTSIDE'
   [Console]::Out.Flush()
 
+  if ($ControllerPid -ne 0) {
+    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    $request = [Console]::In.ReadLine()
+    if ($request) {
+      $heldDirectories = [ClowderJobInterop]::HoldDirectoryTree(($request | ConvertFrom-Json).path)
+      [Console]::WriteLine('${WORKING_DIRECTORY_HELD}')
+      [Console]::Out.Flush()
+    }
+  }
+
   # Hold the handle until the API is gone; this exit closes it and the kernel reaps the members.
   # WaitForSingleObject takes a UInt32: a bare 0xFFFFFFFF is inferred as Int32 -1 and throws, which
   # would land in finally, close the job and kill the API at startup.
@@ -190,6 +371,7 @@ try {
 } finally {
   [void][ClowderJobInterop]::CloseHandle($targetHandle)
   [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  foreach ($directory in $heldDirectories) { $directory.Dispose() }
 }
 `}`;
 }
@@ -198,28 +380,33 @@ try {
  * The restart-time query. It reports what it observed plus its own session; the TS side alone
  * decides the verdict. Only `absent` with ERROR_FILE_NOT_FOUND (2) can ever become a stop.
  */
-export function jobQueryScript(jobName: string): string {
-  return `$ErrorActionPreference = 'Stop'\n${JOB_INTEROP}\n$JobName = ${psLiteral(jobName)}\n${String.raw`
+export function jobQueryScript(jobNames: readonly string[]): string {
+  const list = jobNames.map(psLiteral).join(',');
+  return `${POWERSHELL_PREAMBLE}${interopFailureWrapper(JOB_INTEROP)}
+$JobNames = @(${list})
+${String.raw`
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
-$jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $JobName)
-if ($jobHandle -eq [IntPtr]::Zero) {
-  # $Error is a read-only automatic variable; use a task-specific name.
-  $jobNativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-  $state = if ($jobNativeError -eq 2) { 'absent' } else { 'unknown' }
-  Write-Output ('{"state":"' + $state + '","nativeError":' + $jobNativeError + ',"sessionId":' + $sessionId + '}')
-  exit 0
-}
-try {
-  $active = 0
-  $queryError = [ClowderJobInterop]::ActiveProcesses($jobHandle, [ref]$active)
-  if ($queryError -ne 0) {
-    Write-Output ('{"state":"unknown","nativeError":' + $queryError + ',"sessionId":' + $sessionId + '}')
-    exit 0
+$jobs = foreach ($JobName in $JobNames) {
+  $jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $JobName)
+  if ($jobHandle -eq [IntPtr]::Zero) {
+    $jobNativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    $state = if ($jobNativeError -eq 2) { 'absent' } else { 'unknown' }
+    @{ jobName = $JobName; sessionId = $sessionId; state = $state; nativeError = $jobNativeError }
+    continue
   }
-  Write-Output ('{"state":"present","activeProcesses":' + $active + ',"sessionId":' + $sessionId + '}')
-} finally {
-  [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  try {
+    $active = 0
+    $queryError = [ClowderJobInterop]::ActiveProcesses($jobHandle, [ref]$active)
+    if ($queryError -ne 0) {
+      @{ jobName = $JobName; sessionId = $sessionId; state = 'unknown'; nativeError = $queryError }
+      continue
+    }
+    @{ jobName = $JobName; sessionId = $sessionId; state = 'present'; activeProcesses = $active }
+  } finally {
+    [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  }
 }
+$jobs | ConvertTo-Json -Compress
 `}`;
 }
 
@@ -231,7 +418,7 @@ try {
 export function controllerQueryScript(controllers: ReadonlyArray<{ pid: number; createdAt: string }>): string {
   // The unary comma keeps each pair a pair: `@(@(1,2))` would flatten a single entry into `@(1,2)`.
   const list = controllers.map(({ pid, createdAt }) => `$Controllers += ,@(${pid},${psLiteral(createdAt)})`).join('\n');
-  return `$ErrorActionPreference = 'Stop'\n$Controllers = @()\n${list}\n${String.raw`
+  return `${POWERSHELL_PREAMBLE}$Controllers = @()\n${list}\n${String.raw`
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $verdicts = [ordered]@{}
 foreach ($entry in $Controllers) {

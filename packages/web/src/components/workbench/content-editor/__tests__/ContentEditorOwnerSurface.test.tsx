@@ -167,7 +167,10 @@ describe('ContentEditorOwnerSurface', () => {
         }),
       );
     });
-    expect(postMessage).toHaveBeenCalledTimes(1);
+    const connectCalls = postMessage.mock.calls.filter(
+      ([msg]) => (msg as { kind?: string }).kind === 'cat-cafe-content-editor-connect',
+    );
+    expect(connectCalls).toHaveLength(1);
     expect(port1.close).toHaveBeenCalledOnce();
     expect(fetchImpl).toHaveBeenCalledWith(
       `http://localhost:3102/api/collaborative-content/editor-sessions/${encodeURIComponent(sessionRef)}`,
@@ -176,18 +179,32 @@ describe('ContentEditorOwnerSurface', () => {
     expect(container.querySelector('[data-testid="content-editor-unavailable"]')).not.toBeNull();
   });
 
-  it('shows revoked authority while retaining the document frame and unsaved edits until explicit reopen', async () => {
-    const fetchImpl = vi.fn(
-      async (input: RequestInfo | URL) =>
-        new Response(
-          JSON.stringify(
-            String(input).endsWith('/editor-bridge')
-              ? { ok: false, error: { code: 'authority_changed', message: 'Plugin disabled' } }
-              : admission(),
-          ),
-          { status: String(input).endsWith('/editor-bridge') ? 409 : 200 },
-        ),
-    );
+  it.each([
+    ['lease rotation', null],
+    ['changed plugin authority', 'authority_changed'],
+    ['a newer document version', 'owner_revision_conflict'],
+  ])('keeps the same editor frame when saving after %s', async (_scenario, deniedCode) => {
+    const renewedToken = `editor_${'c'.repeat(40)}`;
+    let bridgeRequests = 0;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/editor-bridge')) {
+        if (++bridgeRequests === 1) {
+          return new Response(JSON.stringify({ ok: false, error: { code: 'authority_changed' } }), { status: 409 });
+        }
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          sessionToken: renewedToken,
+          operation: 'content.settle',
+        });
+        return new Response(JSON.stringify({ ok: true, value: { ownerRevision: 2 } }));
+      }
+      if (init?.body === '{}') return new Response(JSON.stringify(admission()));
+      expect(JSON.parse(String(init?.body))).toEqual({
+        recovery: { expectedOwnerRevision: 1, previousSessionToken: sessionToken },
+      });
+      return deniedCode
+        ? new Response(JSON.stringify({ ok: false, error: { code: deniedCode } }), { status: 409 })
+        : new Response(JSON.stringify({ sessionRef, sessionToken: renewedToken }));
+    });
     await act(async () => {
       root.render(
         <ContentEditorOwnerSurface
@@ -217,17 +234,26 @@ describe('ContentEditorOwnerSurface', () => {
               v: 1,
               kind: 'cat-cafe-content-editor-request',
               sessionToken,
-              requestId: 'after-disable',
-              operation: 'content.load',
-              payload: {},
+              requestId: 'save-draft',
+              operation: 'content.settle',
+              payload: { expectedOwnerRevision: 1, operationId: 'save-draft', bytes: new Uint8Array([2]).buffer },
             },
           }),
         );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.querySelector('[data-testid="content-editor-disconnected"]')?.textContent).toContain('未保存');
+    const notice = container.querySelector('[data-testid="content-editor-disconnected"]');
     expect(container.querySelector('iframe')).toBe(frame);
-    expect(port1.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ok: false }), []);
+    expect(port1.close).not.toHaveBeenCalled();
+    if (deniedCode) {
+      expect(bridgeRequests).toBe(1);
+      expect(notice?.textContent).toContain('未保存');
+      expect(port1.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ok: false, sessionToken }), []);
+    } else {
+      expect(bridgeRequests).toBe(2);
+      expect(notice).toBeNull();
+      expect(port1.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ok: true, sessionToken }), []);
+    }
   });
 
   it('shows an honest unavailable state and never mounts malformed or mismatched admission data', async () => {
@@ -325,5 +351,80 @@ describe('ContentEditorOwnerSurface', () => {
       expect.objectContaining({ method: 'DELETE', credentials: 'include' }),
     );
     vi.useRealTimers();
+  });
+
+  it('pushes host semantic theme tokens on connect and on live theme/mode changes', async () => {
+    document.documentElement.dataset.theme = 'light';
+    document.documentElement.style.setProperty('--bg-page', '#f5f1ea');
+    document.documentElement.style.setProperty('--accent', '#a9624a');
+    document.documentElement.style.setProperty('--font-text', '"Inter", sans-serif');
+    try {
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response(JSON.stringify(admission()), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      );
+      await act(async () => {
+        root.render(
+          <ContentEditorOwnerSurface
+            target={{ contentRef: 'project:alpha/assets/proposal.docx', sessionRef }}
+            apiBase="http://localhost:3102"
+            fetchImpl={fetchImpl}
+          />,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const iframe = container.querySelector('iframe')!;
+      const nonce = new URLSearchParams(new URL(iframe.src).hash.slice(1)).get('cat-cafe-handshake');
+      const postMessage = vi.spyOn(iframe.contentWindow!, 'postMessage');
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: iframe.contentWindow,
+            origin: 'https://renderer.plugin.invalid',
+            data: { v: 1, kind: 'cat-cafe-content-editor-ready', bridgeVersion: '1.0.0', handshakeNonce: nonce },
+          }),
+        );
+      });
+      const themeCalls = () =>
+        postMessage.mock.calls
+          .map(
+            ([msg]) =>
+              msg as { kind?: string; handshakeNonce?: string; mode?: string; tokens?: Record<string, string> },
+          )
+          .filter((msg) => msg.kind === 'cat-cafe-content-editor-theme');
+
+      expect(themeCalls()).toHaveLength(1);
+      expect(themeCalls()[0]).toMatchObject({
+        v: 1,
+        kind: 'cat-cafe-content-editor-theme',
+        handshakeNonce: nonce,
+        mode: 'light',
+      });
+      expect(themeCalls()[0]?.tokens?.['--bg-page']).toBe('#f5f1ea');
+      expect(themeCalls()[0]?.tokens?.['--font-text']).toBe('"Inter", sans-serif');
+
+      act(() => {
+        document.documentElement.style.setProperty('--bg-page', '#ffffff');
+        document.documentElement.style.setProperty('--font-text', '"Source Serif 4", serif');
+      });
+      await vi.waitFor(() => expect(themeCalls()).toHaveLength(2));
+      expect(themeCalls()[1]?.tokens?.['--bg-page']).toBe('#ffffff');
+      expect(themeCalls()[1]?.tokens?.['--font-text']).toBe('"Source Serif 4", serif');
+
+      act(() => {
+        document.documentElement.dataset.theme = 'dark';
+        document.documentElement.style.setProperty('--bg-page', '#151517');
+      });
+      await vi.waitFor(() => expect(themeCalls()).toHaveLength(3));
+      expect(themeCalls()[2]?.mode).toBe('dark');
+      expect(themeCalls()[2]?.tokens?.['--bg-page']).toBe('#151517');
+    } finally {
+      delete document.documentElement.dataset.theme;
+      document.documentElement.removeAttribute('style');
+    }
   });
 });

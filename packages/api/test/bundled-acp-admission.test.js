@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { bundledAcpFixture, clients } from './helpers/bundled-acp-fixture.js';
+import { after, test } from 'node:test';
+import { bundledAcpFixture, clients, disposeBundledAcpFixture } from './helpers/bundled-acp-fixture.js';
+
+after(() => disposeBundledAcpFixture());
 
 for (const client of clients) {
   test(`${client.id}: real bundled catalog installs, enables and unregisters its declaration`, async (t) => {
@@ -21,7 +23,13 @@ for (const client of clients) {
     assert.equal(result.library.configurationKey, 'connection');
     assert.equal(result.library.defaultClient.id, client.id);
     assert.deepEqual(result.library.clients, [
-      { id: client.id, name: client.id, ref: `plugin:${client.pluginId}/${client.id}`, available: true },
+      {
+        id: client.id,
+        name: client.id,
+        ref: `plugin:${client.pluginId}/${client.id}`,
+        protocolVersion: 1,
+        available: true,
+      },
     ]);
     const local = await f.run(entry, 'local');
     assert.equal(local.status, 201, JSON.stringify(local.body));

@@ -1,8 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createMemberGatewayHandler } from '@cat-cafe/mcp-server/dist/member-gateway.js';
+import type { Transport, TransportSendOptions } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { JSONRPCMessage, RequestId } from '@modelcontextprotocol/sdk/types.js';
 import type { FastifyInstance } from 'fastify';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { PluginRuntimeCarrierRouter } from '../domains/plugin/carrier/runtime-carrier.js';
+import { validateMcpToolsSchema } from '../domains/plugin/declared/mcp-schema-admission.js';
 import { NativePluginActionError } from '../domains/plugin/declared/native-plugin-actions.js';
 import { captureNativeCallbackCurrentness } from './plugin-native-action-currentness.js';
 import type { PluginNativeActionRouteOptions } from './plugin-native-action-routes.js';
@@ -14,6 +17,53 @@ export interface PluginSharedMcpOptions extends PluginNativeActionRouteOptions {
   threadStore: Pick<IThreadStore, 'get'>;
   apiBaseUrl: string;
   deploymentId: string;
+}
+
+export function guardPluginToolsListTransport(transport: Transport): Transport {
+  const listRequestIds = new Set<RequestId>();
+  return new Proxy(transport, {
+    get(target, property) {
+      if (property === 'close')
+        return () => {
+          listRequestIds.clear();
+          return target.close();
+        };
+      if (property === 'send')
+        return async (message: JSONRPCMessage, options?: TransportSendOptions) => {
+          if (
+            'id' in message &&
+            message.id !== undefined &&
+            ('result' in message || 'error' in message) &&
+            listRequestIds.delete(message.id)
+          ) {
+            if (!('result' in message) || validateMcpToolsSchema(message.result)) return target.send(message, options);
+            return target.send(
+              {
+                jsonrpc: '2.0',
+                id: message.id,
+                error: { code: -32603, message: 'Plugin MCP tool schema invalid' },
+              },
+              options,
+            );
+          }
+          return target.send(message, options);
+        };
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+    set(target, property, value) {
+      if (property !== 'onmessage' || typeof value !== 'function') return Reflect.set(target, property, value, target);
+      return Reflect.set(
+        target,
+        property,
+        (message: JSONRPCMessage, ...args: readonly unknown[]) => {
+          if ('method' in message && message.method === 'tools/list' && 'id' in message) listRequestIds.add(message.id);
+          return Reflect.apply(value, target, [message, ...args]);
+        },
+        target,
+      );
+    },
+  });
 }
 
 export function registerPluginSharedMcpRoutes(app: FastifyInstance, options: PluginSharedMcpOptions): void {
@@ -96,7 +146,7 @@ export function registerPluginSharedMcpRoutes(app: FastifyInstance, options: Plu
         return {
           connect: async (transport) => {
             await assertCurrent();
-            await server.connect(transport);
+            await server.connect(guardPluginToolsListTransport(transport));
           },
           close: async () => {
             fence.close();

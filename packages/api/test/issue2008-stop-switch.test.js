@@ -66,7 +66,19 @@ import { stopFixture, waitFor } from './helpers/stop-private-fixture.js';
     let queryCount = 0;
     const probing = findWindowsLiveOwner({
       records: store.listRunningByUser('owner'),
-      store,
+      store: unreadableLinks
+        ? {
+            get(invocationId) {
+              // The controller probe must see the original link. The exact
+              // refresh after that positive proof should then fail closed.
+              clearWindowsJobExecutionLink(link.path);
+              const linksDirectory = resolveWindowsJobLinksDirectory(dataDir);
+              rmdirSync(linksDirectory);
+              writeFileSync(linksDirectory, 'links directory is not readable');
+              return store.get(invocationId);
+            },
+          }
+        : store,
       dataDir,
       execute: async () => {
         if (queryCount++ === 0)
@@ -83,12 +95,7 @@ import { stopFixture, waitFor } from './helpers/stop-private-fixture.js';
     if (teardown) store.recordProviderTeardown('old-turn', 3);
     if (terminal)
       store.transitionTerminal('old-turn', { status: 'canceled', endedAt: 4, terminalReason: 'user_cancel' });
-    if (clearLink) clearWindowsJobExecutionLink(link.path);
-    if (unreadableLinks) {
-      const linksDirectory = resolveWindowsJobLinksDirectory(dataDir);
-      rmdirSync(linksDirectory);
-      writeFileSync(linksDirectory, 'links directory is not readable');
-    }
+    if (clearLink && !unreadableLinks) clearWindowsJobExecutionLink(link.path);
     releaseQuery();
     assert.deepEqual(await probing, blocked ? { invocationId: 'old-turn' } : undefined);
   });

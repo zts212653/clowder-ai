@@ -18,7 +18,7 @@ import { isLocalHumanFileActionRequest } from './media-file-actions.js';
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { CallbackPrincipal } from '@cat-cafe/shared';
@@ -32,8 +32,9 @@ import {
   type SkillConsumptionVerificationFailure,
   WORKSPACE_NAVIGATOR_CONSUMER_ID,
 } from '../domains/cats/services/tool-usage/SkillConsumptionReceiptService.js';
+import { invalidateWorkspaceLinkArtifactCache } from '../domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { compareGitStatusEntries, GitStatusReadError, readGitStatus } from '../domains/workspace/git-status.js';
-import { probeGitWorkTree } from '../domains/workspace/git-worktree-probe.js';
+import { invalidateGitWorktreeCache, probeGitWorkTree } from '../domains/workspace/git-worktree-probe.js';
 import type { PullRequestChangesDependencies } from '../domains/workspace/pull-request-changes.js';
 import { canonicalLinkedRootId, readLinkedRootState } from '../domains/workspace/roots/workspace-linked-root-store.js';
 import { readWorkspaceFileMetadata } from '../domains/workspace/workspace-file-metadata.js';
@@ -60,7 +61,8 @@ import {
   canonicalWorkspaceIdentityRoot,
   durableIdForCanonicalRoot,
 } from '../domains/workspace/workspace-worktree-identity.js';
-import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../utils/request-identity.js';
+import { validateNewProjectPath } from '../utils/persistent-project-path.js';
+import { pathsEqual } from '../utils/project-path.js';
 import {
   type AgentKeyAuthRegistry,
   type CallbackAuthRegistry,
@@ -68,6 +70,7 @@ import {
 } from './callback-auth-prehandler.js';
 import { resolvePrincipalThread } from './callback-scope-helpers.js';
 import { registerWorkspaceMediaFileActions } from './local-media-file-actions.js';
+import { addLocalOwnerGate, resolveLocalOwnerUserId } from './local-owner-gate.js';
 import { sendStoredGifPoster } from './uploaded-gif-poster.js';
 import { registerChatChanges } from './workspace-chat-changes.js';
 import { registerWorkspaceChatReferences } from './workspace-chat-references.js';
@@ -178,15 +181,11 @@ interface WorkspaceRouteOpts extends WorkspaceNavigationEmitter {
   socketEmitToUser?: (userId: string, event: string, data: unknown) => void;
 }
 
-function resolveWorkspaceInteractiveUserId(request: FastifyRequest): string | null {
-  return resolveSessionUserId(request) ?? resolveDirectLocalAuthorizationUserId(request);
-}
-
 type WorkspaceNavigatePrincipal = CallbackPrincipal | { kind: 'interactive'; userId: string };
 
 function resolveWorkspaceNavigatePrincipal(request: FastifyRequest): WorkspaceNavigatePrincipal | null {
   if (request.callbackPrincipal) return request.callbackPrincipal;
-  const userId = resolveWorkspaceInteractiveUserId(request);
+  const userId = resolveLocalOwnerUserId(request);
   return userId ? { kind: 'interactive', userId } : null;
 }
 
@@ -284,40 +283,72 @@ async function attachSkillConsumptionReceipt(
 }
 
 export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (app, opts) => {
-  registerWorkspaceChatReferences(app, resolveWorkspaceInteractiveUserId, opts.threadStore);
-  registerWorkspaceFileActions(app, resolveWorkspaceInteractiveUserId);
-  registerWorkspaceFileDownload(app, resolveWorkspaceInteractiveUserId);
-  registerChatChanges(app, resolveWorkspaceInteractiveUserId, opts.threadStore, opts.pullRequestChangesDependencies);
+  addLocalOwnerGate(app);
+  registerWorkspaceChatReferences(app, resolveLocalOwnerUserId, opts.threadStore);
+  registerWorkspaceFileActions(app, resolveLocalOwnerUserId);
+  registerWorkspaceFileDownload(app, resolveLocalOwnerUserId);
+  registerChatChanges(app, resolveLocalOwnerUserId, opts.threadStore, opts.pullRequestChangesDependencies);
   registerWorkspaceMediaFileActions(app);
   const auditLog = opts.auditLog ?? getEventAuditLog();
   if (opts.callbackRegistry) {
     registerCallbackAuthHook(app, opts.callbackRegistry, { agentKeyRegistry: opts.agentKeyRegistry });
   }
-  registerWorkspaceFileSourceRoutes(app, resolveWorkspaceInteractiveUserId);
-  registerWorkspaceHtmlPreviewRoutes(app, resolveWorkspaceInteractiveUserId);
-  registerWorkspacePullRequestChangesRoutes(
-    app,
-    resolveWorkspaceInteractiveUserId,
-    opts.pullRequestChangesDependencies,
-  );
-  registerWorkspaceRootConnectionRoutes(app, resolveWorkspaceInteractiveUserId);
+  registerWorkspaceFileSourceRoutes(app, resolveLocalOwnerUserId);
+  registerWorkspaceHtmlPreviewRoutes(app, resolveLocalOwnerUserId);
+  registerWorkspacePullRequestChangesRoutes(app, resolveLocalOwnerUserId, opts.pullRequestChangesDependencies);
+  registerWorkspaceRootConnectionRoutes(app, resolveLocalOwnerUserId);
   // GET /api/workspace/worktrees (includes linked roots)
   app.get<{ Querystring: { repoRoot?: string } }>('/api/workspace/worktrees', async (request, reply) => {
     const { repoRoot } = request.query;
+    let canonicalRepoRoot: string | undefined;
     if (repoRoot) {
       if (!isAbsoluteFilesystemPath(repoRoot)) {
         reply.status(400);
         return { error: 'repoRoot must be an absolute path' };
       }
       try {
-        const s = await stat(repoRoot);
+        canonicalRepoRoot = await realpath(repoRoot);
+        const s = await stat(canonicalRepoRoot);
         if (!s.isDirectory()) throw new Error('not a directory');
       } catch {
         reply.status(400);
         return { error: `repoRoot does not exist or is not a directory: ${repoRoot}` };
       }
     }
-    const entries = await listWorktrees(repoRoot || undefined);
+    const owner = workspaceDirectHuman(request, resolveLocalOwnerUserId);
+    const [entries, linked, threads] = await Promise.all([
+      listWorktrees(repoRoot || undefined),
+      getLinkedRootsAsync(),
+      owner ? opts.threadStore?.list(owner) : undefined,
+    ]);
+    const projectPaths = [
+      ...new Set(
+        (threads ?? [])
+          .filter(
+            (thread) =>
+              thread.createdBy === owner &&
+              !thread.deletedAt &&
+              thread.id !== 'default' &&
+              isAbsoluteFilesystemPath(thread.projectPath),
+          )
+          .sort((left, right) => right.lastActiveAt - left.lastActiveAt)
+          .map((thread) => thread.projectPath),
+      ),
+    ];
+    const validatedProjects = await Promise.all(projectPaths.map((path) => validateNewProjectPath(path)));
+    if (
+      canonicalRepoRoot &&
+      validatedProjects.some((project) => project.ok && pathsEqual(project.path, canonicalRepoRoot!)) &&
+      !entries.some((entry) => pathsEqual(resolve(entry.root), canonicalRepoRoot!))
+    ) {
+      // Git may list a containing checkout. Preserve the exact selected, authorized project directory.
+      entries.unshift({
+        id: `project_${createHash('sha256').update(canonicalRepoRoot).digest('hex')}`,
+        root: canonicalRepoRoot,
+        branch: 'exported',
+        head: 'nogit',
+      });
+    }
     // Prefix foreign repo worktree IDs with a short hash to prevent cross-repo collision
     if (repoRoot) {
       const prefix = createHash('sha256').update(repoRoot).digest('hex').slice(0, 6);
@@ -327,13 +358,13 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
         e.canonicalId = canonicalId;
       }
     }
-    const linked = await getLinkedRootsAsync();
     const rootState = readLinkedRootState();
     const all = await Promise.all(
       [...entries, ...linked].map(async (entry) => {
         const resolvedRoot = await canonicalWorkspaceIdentityRoot(entry);
         return {
           ...entry,
+          sourceKind: entry.head === 'linked' ? ('linked' as const) : ('worktree' as const),
           // Discovery relates a display alias to the existing F063 owner; it grants no filesystem access.
           rootIdentity: resolvedRoot ? durableIdForCanonicalRoot(resolvedRoot) : undefined,
           ...(resolvedRoot
@@ -342,8 +373,23 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
         };
       }),
     );
+    const existingRoots = new Set(all.map((entry) => entry.resolvedRoot).filter(Boolean));
+    const projects = validatedProjects.flatMap((project) => {
+      if (!project.ok || existingRoots.has(project.path)) return [];
+      existingRoots.add(project.path);
+      // Selecting a suggestion uses the existing repoRoot registration flow.
+      return [
+        {
+          id: `project_${createHash('sha256').update(project.path).digest('hex')}`,
+          root: project.path,
+          branch: 'exported',
+          head: 'nogit',
+          sourceKind: 'project' as const,
+        },
+      ];
+    });
     registerWorktrees(entries);
-    return { worktrees: all };
+    return { worktrees: [...all, ...projects] };
   });
 
   // GET /api/workspace/tree?worktreeId=&path=&depth=
@@ -383,7 +429,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
   });
 
   app.post<{ Body: { href?: unknown } }>('/api/workspace/resolve-document-link', async (request, reply) => {
-    if (!resolveWorkspaceInteractiveUserId(request)) {
+    if (!resolveLocalOwnerUserId(request)) {
       reply.status(401);
       return { code: 'AUTHENTICATION_REQUIRED' };
     }
@@ -453,8 +499,6 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
   app.get<{
     Querystring: { worktreeId?: string; path?: string; display?: string };
   }>('/api/workspace/file/raw', async (request, reply) => {
-    if (request.query.display === 'gif-poster' && !resolveWorkspaceInteractiveUserId(request))
-      return reply.code(401).send({ error: 'identity_required' });
     const { worktreeId, path: filePath } = request.query;
     if (!worktreeId || !filePath) {
       reply.status(400);
@@ -679,7 +723,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
   app.post<{
     Body: { name?: string; path?: string };
   }>('/api/workspace/linked-roots', async (request, reply) => {
-    if (!workspaceDirectHuman(request, resolveWorkspaceInteractiveUserId))
+    if (!workspaceDirectHuman(request, resolveLocalOwnerUserId))
       return reply.code(401).send({ error: 'identity_required' });
     const { name, path: rootPath } = request.body ?? {};
     if (!name || !rootPath) {
@@ -692,6 +736,8 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
     }
     try {
       const entry = await addLinkedRoot(name, rootPath);
+      invalidateGitWorktreeCache();
+      invalidateWorkspaceLinkArtifactCache();
       return { linked: entry };
     } catch (e) {
       if (e instanceof WorkspaceSecurityError) {
@@ -707,7 +753,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
   app.delete<{
     Querystring: { id?: string; expectedEpoch?: string };
   }>('/api/workspace/linked-roots', async (request, reply) => {
-    const userId = workspaceDirectHuman(request, resolveWorkspaceInteractiveUserId);
+    const userId = workspaceDirectHuman(request, resolveLocalOwnerUserId);
     if (!userId) return reply.code(401).send({ error: 'identity_required' });
     const { id, expectedEpoch } = request.query;
     const epoch = expectedEpoch !== undefined && /^\d+$/.test(expectedEpoch) ? Number(expectedEpoch) : NaN;
@@ -718,6 +764,8 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
     try {
       const removed = await removeLinkedRoot(id, epoch);
       if (removed) {
+        invalidateGitWorktreeCache();
+        invalidateWorkspaceLinkArtifactCache();
         opts.socketEmitToUser?.(userId, 'entrusted_work_projection_invalidated', {
           ownerUserId: userId,
           reason: 'access_revoked',
@@ -734,7 +782,7 @@ export const workspaceRoutes: FastifyPluginAsync<WorkspaceRouteOpts> = async (ap
   app.post<{
     Body: { projectPath: string };
   }>('/api/workspace/reveal-project', async (request, reply) => {
-    if (!isLocalHumanFileActionRequest(request) || !workspaceDirectHuman(request, resolveWorkspaceInteractiveUserId))
+    if (!isLocalHumanFileActionRequest(request) || !workspaceDirectHuman(request, resolveLocalOwnerUserId))
       return reply.code(403).send({ error: 'local_human_required' });
     const { projectPath } = request.body ?? {};
     if (!projectPath) {

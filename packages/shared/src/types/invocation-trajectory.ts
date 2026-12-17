@@ -59,16 +59,9 @@ export type InvocationPromptInputProjection =
       messages: [];
     };
 
-export type TrajectoryOriginRef =
-  | {
-      kind: 'message';
-      threadId: string;
-      messageId: string;
-      viewportOffsetPx: number;
-    }
-  | {
-      kind: 'eval';
-      threadId: string;
-      eventId: string;
-      viewportOffsetPx: number;
-    };
+export type TrajectoryOriginRef = {
+  kind: 'message';
+  threadId: string;
+  messageId: string;
+  viewportOffsetPx: number;
+};

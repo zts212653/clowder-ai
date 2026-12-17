@@ -10,7 +10,7 @@ import { apiFetch } from '@/utils/api-client';
 import { adaptTranscriptEvents } from '../adapter';
 import { mergeSessionEvents } from '../merge-session-events';
 import { buildReplayChatMessages } from '../replay-chat-bridge';
-import { fetchThreadReplayEvents } from '../thread-replay-fetcher';
+import { fetchOlderThreadReplayEvents, fetchThreadReplayEvents } from '../thread-replay-fetcher';
 import type { RawTranscriptEvent } from '../types';
 
 vi.mock('@/utils/api-client', () => ({
@@ -153,7 +153,7 @@ describe('fetchThreadReplayEvents', () => {
         return new Response(JSON.stringify({ sessions: [{ id: 'session_opus', status: 'sealed' }] }), { status: 200 });
       }
 
-      if (path === '/api/messages?threadId=thread_1&limit=10000') {
+      if (path === '/api/messages?threadId=thread_1&limit=200') {
         return new Response(
           JSON.stringify({
             messages: [
@@ -193,7 +193,8 @@ describe('fetchThreadReplayEvents', () => {
       throw new Error(`Unexpected request: ${path}`);
     });
 
-    const events = await fetchThreadReplayEvents('thread_1');
+    const { events, partial } = await fetchThreadReplayEvents('thread_1');
+    expect(partial).toBe(false);
     const replayMessages = buildReplayChatMessages(adaptTranscriptEvents(events));
 
     const narrativeMessages = replayMessages.filter((message) => message.type !== 'system');
@@ -213,7 +214,7 @@ describe('fetchThreadReplayEvents', () => {
         return new Response(JSON.stringify({ sessions: [{ id: 'session_opus', status: 'sealed' }] }), { status: 200 });
       }
 
-      if (path === '/api/messages?threadId=thread_1&limit=10000') {
+      if (path === '/api/messages?threadId=thread_1&limit=200') {
         return new Response(
           JSON.stringify({
             messages: [
@@ -234,7 +235,7 @@ describe('fetchThreadReplayEvents', () => {
         );
       }
 
-      if (path === '/api/messages?threadId=thread_1&limit=10000&before=9000%3Anew_opus') {
+      if (path === '/api/messages?threadId=thread_1&limit=200&before=9000%3Anew_opus') {
         return new Response(
           JSON.stringify({
             messages: [
@@ -267,7 +268,8 @@ describe('fetchThreadReplayEvents', () => {
       throw new Error(`Unexpected request: ${path}`);
     });
 
-    const events = await fetchThreadReplayEvents('thread_1');
+    const { events, partial } = await fetchThreadReplayEvents('thread_1');
+    expect(partial).toBe(false);
     const replayMessages = buildReplayChatMessages(adaptTranscriptEvents(events));
 
     expect(replayMessages.map((message) => [message.type, message.catId, message.content])).toEqual([
@@ -278,4 +280,163 @@ describe('fetchThreadReplayEvents', () => {
     ]);
     expect(events.some((event) => event.event.content === 'older transcript duplicate')).toBe(false);
   });
+
+  it.each([
+    'sessions',
+    'events',
+    'network',
+  ])('keeps canonical messages and marks replay partial when optional %s fail', async (failure) => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?'))
+        return Response.json({ messages: [{ id: 'user', type: 'user', content: 'Still readable', timestamp: 1000 }] });
+      if (path.endsWith('/sessions'))
+        return failure === 'sessions'
+          ? new Response('', { status: 500 })
+          : Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      if (failure === 'network') throw new TypeError('Network unavailable');
+      return new Response('', { status: 500 });
+    });
+    const result = await fetchThreadReplayEvents('thread_1');
+    expect(result.partial).toBe(true);
+    expect(buildReplayChatMessages(adaptTranscriptEvents(result.events))).toMatchObject([
+      { content: 'Still readable' },
+    ]);
+  });
+
+  it('retains successful sessions and pages while skipping oversized source placeholders', async () => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?')) return Response.json({ messages: [] });
+      if (path.endsWith('/sessions'))
+        return Response.json({ sessions: ['good', 'paged'].map((id) => ({ id, status: 'sealed' })) });
+      if (path.includes('cursor=2')) return new Response('', { status: 500 });
+      if (path.includes('/paged/'))
+        return Response.json({
+          events: [
+            makeRawEvent({ event: { type: 'system_info', content: 'First page' } }),
+            { eventNo: 1, oversized: true, eventChars: 50_000, drillDown: {} },
+          ],
+          nextCursor: { eventNo: 2 },
+        });
+      return Response.json({ events: [makeRawEvent({ event: { type: 'system_info', content: 'Healthy session' } })] });
+    });
+    const result = await fetchThreadReplayEvents('thread_1');
+    expect(result.partial).toBe(true);
+    expect(result.events.map((event) => event.event.content)).toEqual(['Healthy session', 'First page']);
+  });
+
+  it('continues after an oversized placeholder and can recover fully on retry', async () => {
+    let oversized = true;
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?')) return Response.json({ messages: [] });
+      if (path.endsWith('/sessions')) return Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      if (path.includes('cursor=1'))
+        return Response.json({
+          events: [makeRawEvent({ eventNo: 1, event: { type: 'system_info', content: 'After' } })],
+        });
+      return Response.json({
+        events: oversized ? [{ eventNo: 0, oversized: true }] : [makeRawEvent()],
+        nextCursor: { eventNo: 1 },
+      });
+    });
+    const partial = await fetchThreadReplayEvents('thread_1');
+    expect(partial.partial).toBe(true);
+    expect(partial.events).toHaveLength(1);
+    oversized = false;
+    const complete = await fetchThreadReplayEvents('thread_1');
+    expect(complete.partial).toBe(false);
+    expect(complete.events).toHaveLength(2);
+  });
+
+  it('keeps canonical message failures fatal even when transcripts are readable', async () => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?')) return new Response('', { status: 403 });
+      if (path.endsWith('/sessions')) return Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      return Response.json({ events: [makeRawEvent()] });
+    });
+    await expect(fetchThreadReplayEvents('thread_1')).rejects.toThrow('Failed to fetch thread messages: 403');
+  });
+
+  it('bounds transcript fetches by source rows, marks the page partial, and stops repeated cursors', async () => {
+    const calls: string[] = [];
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      calls.push(path);
+      if (path.startsWith('/api/messages?')) return Response.json({ messages: [] });
+      if (path.endsWith('/sessions')) return Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      return Response.json({ events: [{ eventNo: 0, oversized: true }], nextCursor: { eventNo: 1 } });
+    });
+
+    const result = await fetchThreadReplayEvents('thread_1', { maxEventsPerSession: 1 });
+
+    expect(result.partial).toBe(true);
+    expect(calls.filter((path) => path.includes('/events?'))).toHaveLength(1);
+  });
+
+  it('passes abort signals through every request and rejects when the request is aborted', async () => {
+    const abort = new AbortController();
+    apiFetchMock.mockImplementation(async (_url, init) => {
+      expect(init?.signal).toBe(abort.signal);
+      abort.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+
+    await expect(fetchThreadReplayEvents('thread_1', { signal: abort.signal })).rejects.toHaveProperty(
+      'name',
+      'AbortError',
+    );
+  });
+
+  it('loads an older message window without refetching sealed-session detail', async () => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === '/api/messages?threadId=thread_1&limit=200&before=5000%3Anewest')
+        return Response.json({
+          messages: [{ id: 'older', type: 'user', content: 'Older turn', timestamp: 1000 }],
+          hasMore: false,
+        });
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    const page = await fetchOlderThreadReplayEvents('thread_1', '5000:newest');
+
+    expect(page.partial).toBe(false);
+    expect(page.events).toHaveLength(1);
+    expect(page.events[0].event.content).toBe('Older turn');
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('publishes canonical bubbles before a sealed transcript finishes and stops later batches on abort', async () => {
+  const transcript = Promise.withResolvers<Response>();
+  const abort = new AbortController();
+  apiFetchMock.mockImplementation(async (url) => {
+    const path = String(url);
+    if (path.startsWith('/api/messages?'))
+      return Response.json({
+        messages: [{ id: 'hub-1', type: 'user', content: 'Canonical first paint', timestamp: 100 }],
+      });
+    if (path.endsWith('/sessions'))
+      return Response.json({
+        sessions: ['a', 'b', 'c'].map((id) => ({ id, status: 'sealed' })),
+      });
+    return (await transcript.promise).clone();
+  });
+  const show = vi.fn();
+  const pending = fetchThreadReplayEvents('thread_1', { signal: abort.signal, onProgress: show });
+  const canceled = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.waitFor(() => {
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(apiFetchMock.mock.calls.filter(([url]) => String(url).includes('/events'))).toHaveLength(2);
+  });
+  expect(buildReplayChatMessages(adaptTranscriptEvents(show.mock.calls[0][0].events))[0]?.content).toBe(
+    'Canonical first paint',
+  );
+  abort.abort();
+  transcript.resolve(Response.json({ events: [] }));
+  await canceled;
+  expect(apiFetchMock.mock.calls.some(([url]) => String(url).includes('/sessions/c/events'))).toBe(false);
 });

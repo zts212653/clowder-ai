@@ -24,7 +24,7 @@ const modulePath = fileURLToPath(new URL('../dist/utils/windows-job-owner.js', i
 const { adoptWindowsApiJob, parseWindowsJobOwnerRecord, queryWindowsJobStopEvidence } = await import(
   pathToFileURL(modulePath).href
 );
-const { readWindowsJobExecutionLinks, recordWindowsJobExecutionLink } = await import(
+const { readWindowsJobLinkSnapshot, recordWindowsJobExecutionLink } = await import(
   new URL('../dist/utils/windows-job-execution-links.js', import.meta.url).href
 );
 const { PROVIDER_JOB_NAME_PREFIX } = await import(new URL('../dist/utils/windows-job-native.js', import.meta.url).href);
@@ -259,23 +259,25 @@ test('executions are linked to a job by name, not by a reusable pid', { timeout:
     const written = recordWindowsJobExecutionLink({ dataDir, jobName: jobA, execution: execution('b') });
     recordWindowsJobExecutionLink({ dataDir, jobName: jobB, execution: execution('c') });
 
-    const a = readWindowsJobExecutionLinks(jobA, dataDir);
+    const { byJob } = await readWindowsJobLinkSnapshot([jobA, jobB], dataDir);
+    const a = byJob.get(jobA);
     assert.deepEqual(a.links.map((link) => link.execution.invocationId).sort(), ['inv-a', 'inv-b']);
     // The full identity survives, so recovery can check it against the ledger.
     assert.deepEqual(a.links.find((link) => link.execution.invocationId === 'inv-b').execution, execution('b'));
     assert.equal(a.invalidPaths.length, 0);
     // A different job's links never leak into this one's evidence.
     assert.deepEqual(
-      readWindowsJobExecutionLinks(jobB, dataDir).links.map((link) => link.execution.invocationId),
+      byJob.get(jobB).links.map((link) => link.execution.invocationId),
       ['inv-c'],
     );
 
     // A torn link and a link whose content names another execution are reported, not dropped.
     writeFileSync(written.path, '{"v":1,"jobName":');
-    const swapped = readWindowsJobExecutionLinks(jobA, dataDir);
-    assert.deepEqual(swapped.invalidPaths, [written.path]);
+    const torn = await readWindowsJobLinkSnapshot([jobA], dataDir);
+    assert.deepEqual(torn.byJob.get(jobA).invalidPaths, [written.path]);
     writeFileSync(written.path, JSON.stringify({ ...written, path: undefined, execution: execution('z') }));
-    assert.deepEqual(readWindowsJobExecutionLinks(jobA, dataDir).invalidPaths, [written.path]);
+    const swapped = await readWindowsJobLinkSnapshot([jobA], dataDir);
+    assert.deepEqual(swapped.byJob.get(jobA).invalidPaths, [written.path]);
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

@@ -92,7 +92,7 @@ test('a configured credential match redacts only that value and records the conf
   const result = await protectSecretToolResult(
     { content: [{ type: 'text', text: `${known} ${unknown}` }] },
     {
-      environment: { TTFUND_APIKEY: known },
+      environment: { PROVIDER_API_KEY: known },
       notify: async (notice) => notices.push(notice),
     },
   );

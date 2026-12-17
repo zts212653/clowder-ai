@@ -8,15 +8,23 @@ import { currentPluginCallContext } from '../../dist/domains/plugin/carrier/plug
 import { NativeMcpLaunches } from '../../dist/domains/plugin/declared/native-mcp-launches.js';
 import { NativePluginActions } from '../../dist/domains/plugin/declared/native-plugin-actions.js';
 import { registerPluginSharedMcpRoutes } from '../../dist/routes/plugin-shared-mcp.js';
-export async function sharedPluginFixture() {
+export async function sharedPluginFixture(
+  pluginId = 'fixture',
+  factories = {},
+  invoke = (_method, context, projects) => ({
+    catId: context.catId,
+    threadId: context.threadId,
+    project: projects[context.catId.endsWith('a') ? 'a' : 'b'],
+  }),
+) {
   const root = await mkdtemp(join(tmpdir(), 'f333-shared-plugin-'));
   const projects = { a: join(root, 'a'), b: join(root, 'b') };
   const config = (blockedCats = []) => ({
     version: 2,
     capabilities: ['ordinary', 'owner'].map((id) => ({
-      id: `plugin:fixture:${id}`,
+      id: `plugin:${pluginId}:${id}`,
       type: 'mcp',
-      pluginId: 'fixture',
+      pluginId,
       source: 'plugin',
       enabled: true,
       blockedCats,
@@ -54,7 +62,7 @@ export async function sharedPluginFixture() {
   const admission = {
     instance: {
       pluginInstanceId: 'instance',
-      pluginId: 'fixture',
+      pluginId,
       packageDigest: 'digest',
       activationState: 'enabled',
       lifecycleState: 'installed',
@@ -82,7 +90,7 @@ export async function sharedPluginFixture() {
     return value;
   };
   const activate = () =>
-    actions.activate(admission, actions.generation('instance'), async (method) => {
+    actions.activate(admission, actions.generation('instance'), async (method, input) => {
       const context = currentPluginCallContext('instance');
       calls.push({ method, catId: context.catId, threadId: context.threadId });
       const pending = waits.get(`${method}:${context.catId}`);
@@ -91,11 +99,7 @@ export async function sharedPluginFixture() {
         await pending.gate;
         await context.assertCurrent();
       }
-      return {
-        catId: context.catId,
-        threadId: context.threadId,
-        project: projects[context.catId.endsWith('a') ? 'a' : 'b'],
-      };
+      return invoke(method, context, projects, input);
     });
   activate();
   const launches = new NativeMcpLaunches(async () => structuredClone(admission), actions);
@@ -107,11 +111,11 @@ export async function sharedPluginFixture() {
       }));
     return server;
   };
-  const refresh = () =>
+  const refresh = (contributionIds = ['ordinary', 'owner']) =>
     launches.activate(
       admission,
       actions.generation('instance'),
-      ['ordinary', 'owner'].map((id) => ({
+      contributionIds.map((id) => ({
         contributionId: id,
         server: {
           name: id,
@@ -122,10 +126,7 @@ export async function sharedPluginFixture() {
           transport: 'stdio',
         },
       })),
-      new Map([
-        ['ordinary', factory('ordinary')],
-        ['owner', factory('owner')],
-      ]),
+      new Map(contributionIds.map((id) => [id, factories[id] ?? factory(id)])),
     );
   refresh();
   const app = Fastify();

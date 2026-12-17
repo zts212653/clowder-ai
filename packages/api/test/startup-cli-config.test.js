@@ -1,14 +1,110 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const { regenerateStartupCliConfigs, resolveStartupCliConfigContext } = await import(
+const { migrateStartupCodexMcpConfig, regenerateStartupCliConfigs, resolveStartupCliConfigContext } = await import(
   '../dist/config/capabilities/startup-cli-config.js'
 );
-const { withCapabilityLock } = await import('../dist/config/capabilities/capability-orchestrator.js');
+const { readCapabilitiesConfig, resolveServersForCat, withCapabilityLock } = await import(
+  '../dist/config/capabilities/capability-orchestrator.js'
+);
+
+for (const discoveryVersion of [1, undefined]) {
+  it(`upgrades legacy discovery before launch (version ${discoveryVersion ?? 'absent'})`, async (t) => {
+    assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1', 'use the isolated test home');
+    const root = await mkdtemp(join(tmpdir(), 'mcp-discovery-v1-'));
+    const home = join(root, 'home');
+    const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const previousHome = process.env[homeKey];
+    process.env[homeKey] = home;
+    t.after(async () => {
+      if (previousHome === undefined) delete process.env[homeKey];
+      else process.env[homeKey] = previousHome;
+      await rm(root, { recursive: true, force: true });
+    });
+    await mkdir(join(root, '.cat-cafe'));
+    await mkdir(join(root, '.codex'));
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
+    const registry = join(root, '.cat-cafe', 'capabilities.json');
+    await writeFile(
+      registry,
+      JSON.stringify({
+        version: 2,
+        discoveryVersion,
+        capabilities: [
+          {
+            id: 'legacy-shared',
+            type: 'mcp',
+            source: 'external',
+            enabled: true,
+            discoveredFrom: 'claude',
+            mcpServer: { command: 'node', args: ['existing-claude.js'] },
+          },
+          {
+            id: 'legacy-saved',
+            type: 'mcp',
+            source: 'external',
+            enabled: true,
+            discoveredFrom: 'codex',
+            mcpServer: { command: 'node', args: ['saved-setting.js'], env: { TOKEN: 'saved-token' } },
+          },
+          {
+            id: 'legacy-disabled',
+            type: 'mcp',
+            source: 'external',
+            enabled: false,
+            globalEnabled: false,
+            discoveredFrom: 'claude',
+            mcpServer: { command: 'node', args: ['disabled-claude.js'] },
+          },
+        ],
+      }),
+    );
+    await writeFile(
+      join(home, '.codex', 'config.toml'),
+      '[mcp_servers.legacy-shared]\ncommand = "node"\nargs = ["home.js"]\nenabled = false\n',
+    );
+    await writeFile(
+      join(root, '.codex', 'config.toml'),
+      '[mcp_servers.legacy-shared]\ncommand = "node"\nargs = ["project.js"]\n' +
+        '[mcp_servers.legacy-saved]\ncommand = "node"\nargs = ["old.js"]\nenv = { TOKEN = "old-token" }\n' +
+        '[mcp_servers.legacy-disabled]\ncommand = "node"\nargs = ["disabled-codex.js"]\n',
+    );
+
+    const env = { CAT_CAFE_CONFIG_ROOT: root };
+    await migrateStartupCodexMcpConfig(root, env);
+    const config = await readCapabilitiesConfig(root);
+    assert.equal(config.discoveryVersion, 2);
+    for (const [catId, script] of [
+      ['opus', 'existing-claude.js'],
+      ['codex', 'project.js'],
+    ]) {
+      const server = resolveServersForCat(config, catId).find(({ name }) => name === 'legacy-shared');
+      assert.equal(server?.enabled, true);
+      assert.deepEqual(server.args, [script]);
+    }
+    const codex = resolveServersForCat(config, 'codex');
+    const saved = codex.find(({ name }) => name === 'legacy-saved');
+    assert.deepEqual(saved?.args, ['saved-setting.js']);
+    assert.equal(saved?.env?.TOKEN, 'saved-token');
+    assert.equal(config.capabilities.find(({ id }) => id === 'legacy-disabled')?.globalEnabled, false);
+    assert.equal(codex.find(({ name }) => name === 'legacy-disabled')?.enabled, false);
+
+    const migrated = await readFile(registry, 'utf8');
+    await migrateStartupCodexMcpConfig(root, env);
+    assert.equal(await readFile(registry, 'utf8'), migrated);
+
+    // A reset to an empty registry remains authoritative even with CLI declarations present.
+    const empty = JSON.stringify({ version: 2, capabilities: [] });
+    await writeFile(registry, empty);
+    await migrateStartupCodexMcpConfig(root, env);
+    assert.equal(await readFile(registry, 'utf8'), empty);
+  });
+}
 
 describe('resolveStartupCliConfigContext', () => {
   it('uses the monorepo root when the API process cwd is packages/api', async () => {

@@ -13,7 +13,6 @@ describe('#1208 invocation-owned capacity snapshot', () => {
   let resolvePreInvocationCapacityAction;
   let sealBeforeInvocationIfNeeded;
   let SessionChainStore;
-  let CodexAgentService;
   let savedConfigs;
 
   function registerTestCat(contextWindow, defaultModel = 'gpt-5.4') {
@@ -47,7 +46,6 @@ describe('#1208 invocation-owned capacity snapshot', () => {
       sealBeforeInvocationIfNeeded,
     } = await import('../../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js'));
     ({ SessionChainStore } = await import('../../dist/domains/cats/services/stores/ports/SessionChainStore.js'));
-    ({ CodexAgentService } = await import('../../dist/domains/cats/services/agents/providers/CodexAgentService.js'));
     savedConfigs = catRegistry.getAllConfigs();
     registerTestCat(200_000);
   });
@@ -361,11 +359,23 @@ describe('#1208 invocation-owned capacity snapshot', () => {
     registerTestCat(undefined, 'gpt-5.3');
     const snapshot = await resolveInvocationCapacitySnapshot({
       catId: TEST_CAT_ID,
-      service: new CodexAgentService({
-        catId: TEST_CAT_ID,
-        model: 'gpt-5.3',
-        carrierMode: 'exec_json',
-      }),
+      service: {
+        contextCapability: () => ({
+          provider: 'openai',
+          carrier: 'exec_json',
+          reportsRuntimeWindow: true,
+          authoritativeUsage: true,
+          usageTelemetry: 'available',
+          nativeWindowControl: true,
+          nativeCompressionControl: true,
+          observesCompression: true,
+        }),
+        contextBindingForCapacity: ({ windowTokens }) => ({
+          model: 'gpt-5.3',
+          windowTokens,
+          source: 'invocation_config',
+        }),
+      },
     });
 
     assert.equal(snapshot.capacity.source, 'catalog');
@@ -401,11 +411,18 @@ describe('#1208 invocation-owned capacity snapshot', () => {
     registerTestCat(undefined, 'gpt-5.3');
     const snapshot = await resolveInvocationCapacitySnapshot({
       catId: TEST_CAT_ID,
-      service: new CodexAgentService({
-        catId: TEST_CAT_ID,
-        model: 'gpt-5.3',
-        carrierMode: 'app_server',
-      }),
+      service: {
+        contextCapability: () => ({
+          provider: 'openai',
+          carrier: 'app_server',
+          reportsRuntimeWindow: false,
+          authoritativeUsage: false,
+          usageTelemetry: 'unavailable',
+          nativeWindowControl: false,
+          nativeCompressionControl: false,
+          observesCompression: true,
+        }),
+      },
     });
 
     assert.equal(snapshot.capacity.source, 'catalog');

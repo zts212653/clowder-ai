@@ -13,8 +13,8 @@ describe('ResolverRegistry', () => {
     registry = await import('../dist/domains/prompt-hooks/resolvers/index.js');
   });
 
-  it('has exactly 44 resolvers registered', () => {
-    assert.equal(registry.RESOLVER_COUNT, 44);
+  it('has exactly 38 resolvers registered', () => {
+    assert.equal(registry.RESOLVER_COUNT, 38);
   });
 
   it('covers all L-series (L1-L7)', () => {
@@ -23,14 +23,17 @@ describe('ResolverRegistry', () => {
     }
   });
 
-  it('covers all S-series (S1-S13)', () => {
-    for (let i = 1; i <= 13; i++) {
+  it('covers the active S-series', () => {
+    for (const i of [1, 2, 4, 5, 6, 8, 9, 13]) {
       assert.ok(registry.getResolver(`S${i}`), `Missing resolver for S${i}`);
     }
   });
 
-  it('covers active D-series (D1-D11, D13-D19 and D21)', () => {
-    for (const i of [...Array.from({ length: 19 }, (_, index) => index + 1).filter((id) => id !== 12), 21]) {
+  it('covers active D-series (D1-D11, D13-D17, D19 and D21)', () => {
+    for (const i of [
+      ...Array.from({ length: 19 }, (_, index) => index + 1).filter((id) => id !== 12 && id !== 18),
+      21,
+    ]) {
       assert.ok(registry.getResolver(`D${i}`), `Missing resolver for D${i}`);
     }
     assert.equal(registry.getResolver('D12'), undefined, 'Activity-summary resolver stays retired');
@@ -50,7 +53,7 @@ describe('ResolverRegistry', () => {
 
   it('all resolvers implement resolve()', () => {
     const ids = registry.getRegisteredResolverIds();
-    assert.equal(ids.length, 44);
+    assert.equal(ids.length, 38);
     for (const id of ids) {
       const resolver = registry.getResolver(id);
       assert.equal(typeof resolver.resolve, 'function', `${id} resolver missing resolve()`);

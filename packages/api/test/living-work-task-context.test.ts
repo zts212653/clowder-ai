@@ -12,7 +12,7 @@ import { ModificationPublicationGrants } from '../src/domains/collaborative-cont
 import { createWorkAuthorizer } from '../src/domains/collaborative-content/works/access.js';
 import { LivingWorkService } from '../src/domains/collaborative-content/works/service.js';
 import { createWorkWorkspaceSource } from '../src/domains/collaborative-content/works/workspace-source.js';
-import { PublishedMediaAccess } from '../src/domains/video-studio/content-owner/published-media-access.js';
+import { PublishedMediaAccess } from '../src/domains/content-owner/published-media-access.js';
 import { registerLivingWorkRoutes } from '../src/routes/living-work-routes.js';
 import { createReviewFixture, reviewHuman } from './helpers/artifact-review-fixture.js';
 import { screeningFixture } from './helpers/video-project-screening.js';

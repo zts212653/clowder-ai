@@ -5,13 +5,13 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { routeParallel } from '../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 import { routingJourneyDeps } from './helpers/routing-journey-deps.js';
 
 for (const source of ['global', 'project', 'thread-window', 'same-bytes', 'serial', 'parallel']) {
@@ -85,9 +85,12 @@ for (const source of ['global', 'project', 'thread-window', 'same-bytes', 'seria
       threadReads = 0;
     let sentServers,
       sessionStarts = 0,
-      turnCloses = 0,
-      releases = 0;
+      turnCloses = 0;
     const client = {
+      agentCapabilities: { sessionCapabilities: { close: {} } },
+      async closeSession() {
+        turnCloses++;
+      },
       async newSession(_cwd, servers) {
         sessionStarts++;
         sentServers = servers;
@@ -104,28 +107,13 @@ for (const source of ['global', 'project', 'thread-window', 'same-bytes', 'seria
       offCapacity() {},
       clearRecentCapacitySignal() {},
     };
-    const service = new AcpAgentService({
-      catId,
-      clientId: 'acp',
+    const service = scriptedAcpMember({
+      config: { ...catRegistry.getAllConfigs()[catId], defaultModel: '' },
+      client,
       projectRoot: host,
-      mcpSupport: true,
-      mcpWhitelist: [serverId],
-      poolKey: { projectPath: host, providerProfile: catId },
-      pool: {
-        async acquire() {
-          return {
-            client,
-            async closeTurn() {
-              turnCloses++;
-            },
-            release() {
-              releases++;
-            },
-          };
-        },
-        async releaseSession() {},
-      },
+      acpConfig: { mcpWhitelist: [serverId] },
     });
+    t.after(() => service.stop());
     const capture = service.captureInvocationOptions.bind(service);
     service.captureInvocationOptions = async (input) => {
       const result = await capture(input);
@@ -163,7 +151,7 @@ for (const source of ['global', 'project', 'thread-window', 'same-bytes', 'seria
       assert.equal(captures, 2);
       assert.equal(sessionStarts, 1);
       assert.equal(turnCloses, 1);
-      assert.equal(releases, 1);
+      assert.equal(service.getMetrics().activeLeaseCount, 0);
       assert.deepEqual(sentServers[0].args, ['--after']);
       return;
     }

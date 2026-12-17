@@ -55,81 +55,116 @@ function prepared() {
   });
 }
 
-it('records the exact cold-start capsule only after the provider observes that native request', async () => {
-  const deliveries = [];
-  const { recorder } = fixture({
-    profileRepository: { readCapsule: () => ({ content: '先讲结果。', revision: 'sha256:fixture-capsule' }) },
-    onProfileOpeningObserved: async (delivery) => deliveries.push(delivery),
-    snapshot: () => ({
-      continuity: { mode: 'cold', contextEpoch: 1, transition: 'fresh', capability: 'exact', compactionRefs: [] },
-      messageSourceRefs: [],
-      nativeInstructionSourceRefs: [],
-      presentations: [],
-    }),
-  });
-  const commit = await recorder.recordPrepared(
-    {
-      ...prepared(),
-      nativeInstructions: [{ body: '身份\n## 主人画像\n\n先讲结果。', injectionDecision: 'native_l0_compiled' }],
-    },
-    { attempt: 1 },
-  );
-  assert.equal(deliveries.length, 0, 'assembly is not delivery');
-  await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
-  assert.equal(deliveries.length, 1);
-  assert.equal(deliveries[0].sourceRevision, 'sha256:fixture-capsule');
-  assert.equal(deliveries[0].scope.ownerUserId, 'user-1');
-  assert.equal(deliveries[0].scope.invocationId, 'inv-1');
-  await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
-  assert.equal(deliveries.length, 1);
+const nativeDecisions = [
+  'native_l0_compiled',
+  'native_l0_compiled_with_signature_boundary',
+  'native_agent_file_compiled',
+];
+const capsuleText = '## 主人画像\n\n先讲结果。';
+const coldSession = () => ({
+  continuity: { mode: 'cold', contextEpoch: 1, transition: 'fresh', capability: 'exact', compactionRefs: [] },
+  messageSourceRefs: [],
+  nativeInstructionSourceRefs: [],
+  presentations: [],
 });
 
-it('does not invent opening delivery for a warm turn, unmatched profile bytes, or an unproven native channel', async () => {
-  for (const injectionDecision of [
-    'native_l0_compiled',
-    'native_l0_compiled_with_signature_boundary',
-    'native_agent_file_compiled',
-  ]) {
-    for (const scenario of ['warm', 'changed-profile', 'unknown-channel', 'near-match']) {
-      const deliveries = [];
-      const { recorder } = fixture({
-        profileRepository: {
-          readCapsule: () => ({
-            content: scenario === 'changed-profile' ? '新版内容。' : '先讲结果。',
-            revision: 'sha256:fixture-capsule',
-          }),
-        },
-        onProfileOpeningObserved: async (delivery) => deliveries.push(delivery),
-        snapshot: () => ({
-          continuity: {
-            mode: scenario === 'warm' ? 'hot' : 'cold',
-            contextEpoch: 1,
-            capability: 'exact',
-            compactionRefs: [],
-          },
-          messageSourceRefs: [],
-          nativeInstructionSourceRefs: [],
-          presentations: [],
-        }),
-      });
-      const commit = await recorder.recordPrepared(
-        {
-          ...prepared(),
-          nativeInstructions: [
-            {
-              body: '## 主人画像\n\n先讲结果。',
-              ...(scenario === 'unknown-channel'
-                ? {}
-                : { injectionDecision: scenario === 'near-match' ? `${injectionDecision}_extra` : injectionDecision }),
-            },
-          ],
-        },
-        { attempt: 1 },
-      );
-      await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
-      assert.equal(deliveries.length, 0, `${injectionDecision}: ${scenario}`);
-    }
+function admitted(text, options = {}) {
+  return {
+    id: 'profile-capsule',
+    fingerprint: 'sha256:fixture-capsule',
+    section: 'identity_context',
+    text,
+    complete: true,
+    lifetime: new AbortController().signal,
+    ...options,
+  };
+}
+
+it('reports an exact admitted fragment only after durable provider observation of a cold native generation', async () => {
+  for (const injectionDecision of nativeDecisions) {
+    const observed = [];
+    const fragment = admitted(capsuleText);
+    const { appended, recorder } = fixture({
+      sessionFragments: [fragment],
+      onSessionFragmentsObserved: (receipts) => {
+        assert.ok(appended.some(({ event }) => event.type === 'request_generation_observed'));
+        observed.push(...receipts);
+      },
+      snapshot: coldSession,
+    });
+    const commit = await recorder.recordPrepared(
+      {
+        ...prepared(),
+        nativeInstructions: [{ body: `身份\n${capsuleText}`, injectionDecision }],
+      },
+      { attempt: 1 },
+    );
+    assert.deepEqual(observed, []);
+    await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
+    await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
+    assert.deepEqual(observed, [
+      {
+        id: fragment.id,
+        fingerprint: fragment.fingerprint,
+        requestGenerationId: commit.requestGenerationId,
+        observedAt: 123,
+        lifetime: fragment.lifetime,
+      },
+    ]);
   }
+});
+
+it('omits observations for warm, altered, truncated, unproven, user-only and revoked fragments', async () => {
+  for (const scenario of ['warm', 'altered', 'truncated', 'unproven', 'user-only', 'revoked']) {
+    const observed = [];
+    const activation = new AbortController();
+    const { recorder } = fixture({
+      sessionFragments: [admitted(capsuleText, { complete: scenario !== 'truncated', lifetime: activation.signal })],
+      onSessionFragmentsObserved: (receipts) => observed.push(...receipts),
+      snapshot: () => {
+        const snapshot = coldSession();
+        return scenario === 'warm' ? { ...snapshot, continuity: { ...snapshot.continuity, mode: 'hot' } } : snapshot;
+      },
+    });
+    const commit = await recorder.recordPrepared(
+      {
+        ...prepared(),
+        message: { body: capsuleText, injectionDecision: 'agy_native_dynamic_l0' },
+        nativeInstructions: [
+          {
+            body: scenario === 'user-only' ? 'agent rules' : capsuleText + (scenario === 'altered' ? '-changed' : ''),
+            injectionDecision: scenario === 'unproven' ? 'unspecified' : 'native_agent_file_compiled',
+          },
+        ],
+        runtime: { provider: 'google', carrier: 'antigravity_cli' },
+      },
+      { attempt: 1 },
+    );
+    if (scenario === 'revoked') activation.abort();
+    await recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' });
+    assert.deepEqual(observed, [], scenario);
+  }
+});
+
+it('withholds the fragment when the observation fails to reach durable storage', async () => {
+  const observed = [];
+  const { recorder } = fixture({
+    sessionFragments: [admitted(capsuleText)],
+    onSessionFragmentsObserved: (receipts) => observed.push(...receipts),
+    snapshot: coldSession,
+    transcriptWriter: {
+      keyedContentDigest: async () => `hmac-sha256:${'a'.repeat(64)}`,
+      appendDurableEvent: async (_session, event) => {
+        if (event.type === 'request_generation_observed') throw new Error('disk full');
+      },
+    },
+  });
+  const commit = await recorder.recordPrepared(
+    { ...prepared(), nativeInstructions: [{ body: capsuleText, injectionDecision: 'native_l0_compiled' }] },
+    { attempt: 1 },
+  );
+  await assert.rejects(recorder.recordObserved(commit, { evidenceRef: 'provider-turn-accepted' }), /disk full/);
+  assert.deepEqual(observed, []);
 });
 
 describe('F299 request-generation recorder', () => {
@@ -142,7 +177,11 @@ describe('F299 request-generation recorder', () => {
       generationOrdinal: 1,
       sessionId: active.id,
     });
-    assert.equal(appended.length, 1);
+    assert.equal(
+      appended.filter(({ event }) => event.type === 'request_generation_assembled').length,
+      1,
+      'exactly one assembled lifecycle event per prepared generation',
+    );
     assert.equal(appended[0].event.envelope.channels[0].body, 'message');
     assert.equal(appended[0].event.envelope.channels[1].body, 'native');
     assert.equal(appended[0].event.envelope.channels[2].accuracy, 'unsupported');
@@ -158,11 +197,7 @@ describe('F299 request-generation recorder', () => {
           appended.push({ session, event, invocationId });
         },
       },
-      profileRepository: {
-        readCapsule: () => ({ content: 'private capsule', path: '/private/capsule' }),
-        scope: (userId, catId) => ({ userId, catId, relationshipKey: 'codex-sol' }),
-        readPrimer: () => null,
-      },
+      sessionFragments: [admitted('## 主人画像\n\nprivate capsule')],
     });
     const request = prepared();
     await recorder.recordPrepared(
@@ -191,11 +226,7 @@ describe('F299 request-generation recorder', () => {
 
   it('does not bind a newer profile revision to already-compiled native bytes', async () => {
     const { appended, recorder } = fixture({
-      profileRepository: {
-        readCapsule: () => ({ content: 'new capsule', path: '/private/capsule' }),
-        scope: (userId, catId) => ({ userId, catId, relationshipKey: 'codex-sol' }),
-        readPrimer: () => null,
-      },
+      sessionFragments: [admitted('## 主人画像\n\nnew capsule')],
     });
     const request = prepared();
     await recorder.recordPrepared(
@@ -245,11 +276,13 @@ describe('F299 request-generation recorder', () => {
     await recorder.recordPrepared(prepared(), { attempt: 2, reason: 'missing_session' });
 
     assert.deepEqual(
-      appended.map(({ event }) => ({
-        sessionId: event.envelope.sessionId,
-        ordinal: event.envelope.generationOrdinal,
-        boundary: event.envelope.retryBoundary,
-      })),
+      appended
+        .filter(({ event }) => event.type === 'request_generation_assembled')
+        .map(({ event }) => ({
+          sessionId: event.envelope.sessionId,
+          ordinal: event.envelope.generationOrdinal,
+          boundary: event.envelope.retryBoundary,
+        })),
       [
         { sessionId: 'session-1', ordinal: 1, boundary: { attempt: 1 } },
         {
@@ -278,22 +311,23 @@ describe('F299 request-generation recorder', () => {
     await recorder.recordTerminal(commit, 'accepted');
     await recorder.recordTerminal(commit, 'error', 'must-not-overwrite');
 
+    const lifecycle = appended.filter(({ event }) => event.type !== 'tool_surface_telemetry');
     assert.deepEqual(
-      appended.map(({ session, event }) => ({ sessionId: session.sessionId, type: event.type })),
+      lifecycle.map(({ session, event }) => ({ sessionId: session.sessionId, type: event.type })),
       [
         { sessionId: 'session-1', type: 'request_generation_assembled' },
         { sessionId: 'session-2', type: 'request_generation_observed' },
         { sessionId: 'session-2', type: 'request_generation_terminal' },
       ],
     );
-    assert.deepEqual(appended[1].event.evidence, {
+    assert.deepEqual(lifecycle[1].event.evidence, {
       provider: 'openai',
       carrier: 'app_server',
       model: 'gpt-5.6-sol',
       runtimeSessionId: 'runtime-1',
       evidenceRef: 'provider_event:inv-1:1:session_init:124',
     });
-    assert.equal(appended[2].event.outcome, 'accepted');
+    assert.equal(lifecycle[2].event.outcome, 'accepted');
   });
 
   it('rejects secret-bearing runtime fields before persisting the assembled event', async () => {
@@ -383,8 +417,9 @@ describe('F299 request-generation recorder', () => {
       { attempt: 2, reason: 'provider_continuation' },
     );
 
-    assert.equal(appended[0].event.envelope.tools.schemaDelivery, undefined);
-    assert.deepEqual(appended[1].event.envelope.tools.schemaDelivery, {
+    const assembled = appended.filter(({ event }) => event.type === 'request_generation_assembled');
+    assert.equal(assembled[0].event.envelope.tools.schemaDelivery, undefined);
+    assert.deepEqual(assembled[1].event.envelope.tools.schemaDelivery, {
       profileClass: 'full',
       profileId: 'full',
       requestedMode: 'provider-native-deferred',
@@ -394,7 +429,7 @@ describe('F299 request-generation recorder', () => {
         digest: `sha256:${'d'.repeat(64)}`,
       },
     });
-    assert.ok(!JSON.stringify(appended[1].event.envelope.tools).includes('cat-cafe-signals'));
+    assert.ok(!JSON.stringify(assembled[1].event.envelope.tools).includes('cat-cafe-signals'));
   });
 
   it('rejects an unproven known schema-delivery claim before durable persistence', async () => {

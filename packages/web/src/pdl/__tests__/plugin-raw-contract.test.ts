@@ -53,7 +53,9 @@ it('projects package descriptions, documentation and provided capabilities witho
     pluginDocumentation: { [plugin.pluginId]: { readmeMarkdown: '# Package README' } },
   };
   const starts: Record<string, (() => unknown)[]> = {};
+  const pending: Promise<unknown>[] = [];
   const context = createContext({
+    AbortController,
     navArg: () => null,
     S: { route: 'extItem', param: plugin.pluginId },
     A: {},
@@ -69,7 +71,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     SET_AFTER: {},
     ENT: {},
     MENU_FNS: {},
-    api: { on: vi.fn() },
+    api: { on: vi.fn(), get: vi.fn(async () => ({ fragment: null })) },
     chatPort: { action: vi.fn() },
     projectionNeeded: new Set(),
     placementData: () => owner,
@@ -81,11 +83,20 @@ it('projects package descriptions, documentation and provided capabilities witho
     PDL_SLOT_REJECTS: {},
     PDL_INSERT_SKIPS: {},
     ENGINE_PARTS: {},
+    clearTimeout,
+    settleHold: (work: Promise<unknown>) => pending.push(work),
+    onRender: () => {},
     onStart: (phase: string, callback: () => unknown) => (starts[phase] ??= []).push(callback),
   });
   runInContext(readFileSync('public/pdl-app/plugins.js', 'utf8'), context);
   runInContext('bindPluginSpaces()', context);
-  await starts.data[0]();
+  expect(runInContext('VM.pluginEntriesLoad()', context)).toBe('loading');
+  context.chatPort.action.mockRejectedValueOnce(new Error('Inventory unavailable'));
+  expect(starts.data[0]()).toBeUndefined();
+  await pending.shift();
+  expect(runInContext('VM.pluginEntriesLoad()', context)).toBe('error');
+  expect(starts.data[0]()).toBeUndefined();
+  await pending.shift();
   const model = runInContext('VM.ext()', context);
   expect(model.groups[0]).toMatchObject({ kind: 'installed' });
   expect(model.sel.desc).toBe(description);
@@ -112,20 +123,10 @@ it('projects package descriptions, documentation and provided capabilities witho
   expect(updated.browserGroups[0].items).toHaveLength(1);
   expect(updated.browserGroups[1].items).toHaveLength(0);
   const companion = { ...plugin, pluginId: 'official.companion', artifact: 'installed' };
-  owner.plugins.plugins = [companion];
+  owner.plugins.plugins = [plugin, companion];
   owner.pluginDetails[companion.pluginId] = companion;
+  context.S.route = 'v2-concierge';
   context.navArg = () => 'companion';
-  context.chatRead = () => ({ cats: [{ id: 'codex', nickname: 'Owner member', roster: { available: true } }] });
-  context.pcfModel = (id: string, form: { installed: boolean; fields: unknown[] }) => ({
-    p: id,
-    installed: form.installed,
-    rows: form.fields,
-  });
   const concierge = runInContext('VM.ext()', context);
   expect(concierge.sel.key).toBe('official.companion');
-  expect(concierge.companion).toMatchObject({
-    p: 'official.companion',
-    installed: true,
-    partners: [{ id: 'codex', name: 'Owner member', on: true }],
-  });
 });

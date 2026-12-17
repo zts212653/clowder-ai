@@ -65,6 +65,29 @@ describe('MCP Evidence Tools', () => {
     assert.equal(capturedInit.headers['x-cat-cafe-user'], 'owner-1');
   });
 
+  test('document GET carries only the current verified invocation pair in HTTP headers', async () => {
+    const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
+    const { withInvocationCredentials } = await import('../dist/tools/invocation-auth.js');
+    globalThis.fetch = async (url, init) => {
+      assert.equal(new URL(String(url)).pathname, '/api/evidence/search');
+      assert.equal(new URL(String(url)).searchParams.has('callbackToken'), false);
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get('x-invocation-id'), 'fixture-invocation');
+      assert.equal(headers.get('x-callback-token'), 'fixture-callback');
+      return { ok: true, json: async () => ({ results: [], degraded: false }) };
+    };
+    await withInvocationCredentials(
+      {
+        invocationId: 'fixture-invocation',
+        callbackToken: 'fixture-callback',
+        userId: 'owner',
+        threadId: 'thread',
+        apiUrl: 'http://127.0.0.1:3004',
+      },
+      () => handleSearchEvidence({ resultUnit: 'document', query: 'matches' }),
+    );
+  });
+
   test('sends x-cat-cafe-thread-id header from CAT_CAFE_THREAD_ID env (F192 trusted origin channel)', async () => {
     const { handleSearchEvidence } = await import('../dist/tools/evidence-tools.js');
     process.env.CAT_CAFE_USER_ID = 'owner-1';

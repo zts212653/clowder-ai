@@ -20,7 +20,7 @@ async function setup(content = 'Original source.') {
   const [source] = await w.work(content);
   const suggestions = createSuggestionIntegration({ messageStore: w.messages });
   const receipts = createWatcherReceipts({ ...w, ...suggestions, changed() {} });
-  const policy = watcherToolSurface({}).policy;
+  const policy = watcherToolSurface().policy;
   const auth = await w.registry.create('watcher-owner', 'codex', w.thread.id, 'watcher-parent', undefined, policy);
   await w.executions.createRunning({
     invocationId: auth.invocationId,

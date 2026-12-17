@@ -4,8 +4,8 @@ related_features: [F178, F061, F174, F236, F237, F172, F202, F309, F310, F317, F
 topics: [cloud-cat, chatgpt-pro, mcp, multi-provider, custom-instructions, github-connector, chrome-extension, native-messaging]
 doc_kind: spec
 description: Productized cloud-cat platform for connecting ChatGPT Pro and future cloud LLM providers into Clowder AI as first-class collaborators.
-updated: 2026-11-17
-tips_exempt: "Renewed 2026-11-17: daily doc guard records PR #6725 (cloud delivery wait collapse and V2 Pro/dot citation rendering), PR #6728 (Personal Chrome 0.1.0-alpha.10 setup archive pin), PR #6730 (post-merge isolation evidence) and PR #6768 (formal boot76 runtime read-only acceptance); existing plugin setup and lifecycle tips remain the entry with no new configuration step."
+updated: 2026-12-06
+tips_exempt: "Renewed 2026-12-06: the built-in ChatGPT Dot package is retired (Phase G note) and its install tip removed; the Personal Chrome entry is unchanged and there is no new user entry."
 description_source: model
 description_author: codex
 description_updated_at: 2026-07-06T11:45:00Z
@@ -645,6 +645,8 @@ gpt-pro（以及未来 claude-cloud / gemini-cloud 等其他 cloud cats），不
 - 插件页在用户首次安装 `gpt-pro` provider 时提示：“需要 Chrome 扩展的一次安装确认；完成后在目标 ChatGPT conversation 点击绑定。”sourceRef 指向本 spec Phase E/F。
 - `@gpt-pro` 无可用 binding 时提示：“先绑定 conversation，或选择复制并打开。”不得只显示内部 `HOST_APPEND_UNAVAILABLE`。
 ### Phase G — dot 独立接入、猫咖内召唤与协作
+
+**2026-12-06 内置点点退役**：operator 批注「这个要是以前的东西好像也能给删了」。Host 不再内置点点包，旧内置点点到插件包的一次性迁移代码、对应测试、点点入口浏览器旅程夹具和 Windows 冒烟里的点点归档离线安装一步一并删除；只保留历史点点消息图片的只读读取。本 Phase 以下记录作为历史保留。F247 本身继续开着：逐文件核过，Pro 云猫与 Personal Chrome 不依赖被删的点点代码。
 
 **2026-10-16 本人续办，G1仍未通过**：正式boot35的Ask734被全文读取并接纳后，canonical终稿711仍指向human708；显式对照744成功不代签自动回程。[PR5626](https://github.com/zts212653/clowder-ai/pull/5626)已合入4901f6ffe9cb6f8e072a06dd43b86f7b41a7aabf：按canonical输入与精确child/response关系绑定唯一Ask，串/并行文字与非文字共用原子终稿/Queue提交，保留原执行来源与sender权限；dot读源补可选rich/thinking。原cloud对a4370df8e5审毕无新问题，实际合入树与验证候选逐字相同。
 

@@ -98,6 +98,20 @@ function fixture(count = 8, onExec) {
   return { store: new RedisThreadStore(redis), ids, hashes, batches, pipelineBatches, reads, members };
 }
 
+test('projects legacy IM Hub rows as system threads in batched and individual reads', async () => {
+  const { store, hashes } = fixture();
+  const legacy = hashes.get('thread:thread_0');
+  legacy.connectorHubState = '{"v":1}';
+
+  const listed = (await store.list('alice')).find(({ id }) => id === 'thread_0');
+  const detail = await store.get('thread_0');
+  for (const thread of [listed, detail]) {
+    assert.equal(thread.systemKind, 'connector_hub');
+    assert.equal(Object.hasOwn(thread, 'connectorHubState'), false);
+  }
+  assert.equal(legacy.systemKind, undefined);
+});
+
 test('2,048-thread navigation stays within a bounded Redis round-trip budget', async (t) => {
   const { store, ids, batches, reads } = fixture(2048);
   const threads = await store.list('alice');

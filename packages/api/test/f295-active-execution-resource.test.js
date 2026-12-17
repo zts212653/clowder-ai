@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import Fastify from 'fastify';
 
 const { registerActiveExecutionRoutes } = await import('../dist/routes/active-execution-routes.js');
+const { waitForWindowsProviderFinalization } = await import('../dist/utils/windows-provider-host.js');
 
 const USER_ID = 'user-a';
 
-function buildDeps() {
+function buildDeps(projectPath = '/project/cafe') {
   const threads = [
-    { id: 'thread-a', title: 'A', projectPath: '/project/cafe', createdBy: USER_ID },
-    { id: 'thread-b', title: 'B', projectPath: '/project/cafe', createdBy: USER_ID },
+    { id: 'thread-a', title: 'A', projectPath, createdBy: USER_ID },
+    { id: 'thread-b', title: 'B', projectPath, createdBy: USER_ID },
     { id: 'thread-c', title: 'C', projectPath: '/project/other', createdBy: USER_ID },
   ];
   const executions = new Map([
@@ -84,6 +85,48 @@ describe('F295 user/project active execution resource', () => {
 
   afterEach(async () => {
     await app?.close();
+  });
+
+  it('shows finalizing without hiding exact Stop or changing another execution', async () => {
+    deps.cancelExactLiveInvocation.mock.mockImplementation(async () => ({
+      cancelled: false,
+      cancellationRequested: true,
+    }));
+    const execution = {
+      executionId: 'inv-a',
+      invocationId: 'child-inv-a',
+      threadId: 'thread-a',
+      userId: USER_ID,
+      catId: 'codex-sol',
+    };
+    let confirm;
+    const exit = new Promise((resolve) => {
+      confirm = resolve;
+    });
+    const completed = waitForWindowsProviderFinalization(execution, () => exit);
+    try {
+      const response = await inject(app, '/project/cafe');
+      const [first, second] = response.json().executions;
+      assert.equal(first.phase, 'finalizing');
+      assert.deepEqual(first.cancelability, {
+        state: 'cancelable',
+        target: { kind: 'live_invocation', threadId: 'thread-a', catId: 'codex-sol', executionId: 'inv-a' },
+      });
+      assert.equal(second.phase, undefined);
+      const stop = await app.inject({
+        method: 'POST',
+        url: '/api/threads/thread-a/executions/live/inv-a/cancel',
+        payload: { catId: 'codex-sol', expectedInvocationId: 'child-inv-a' },
+        headers: { 'x-cat-cafe-user': USER_ID },
+      });
+      assert.equal(stop.statusCode, 202);
+      assert.equal(stop.json().cancellationRequested, true);
+      assert.equal(deps.cancelExactLiveInvocation.mock.callCount(), 1);
+      assert.equal(deps.cancelExactLiveInvocation.mock.calls[0].arguments[0].candidate.invocationId, 'child-inv-a');
+    } finally {
+      confirm(true);
+      await completed;
+    }
   });
 
   it('uses the same user-wide resource across project anchors and hydrates only admitted live candidates', async () => {
@@ -436,6 +479,21 @@ describe('F295 user/project active execution resource', () => {
   });
 
   it('single-flights concurrent callers for the same user and project', async () => {
+    // This stored project selector bypasses filesystem resolution before the single-flight lookup.
+    const projectPath = 'default';
+    await app.close();
+    deps = buildDeps(projectPath);
+    app = Fastify();
+    const secondHandlerStarted = Promise.withResolvers();
+    let handlersStarted = 0;
+    app.addHook('preHandler', (_request, _reply, done) => {
+      done();
+      // The handler has queued its project selector continuation before the test wakes.
+      if (++handlersStarted === 2) secondHandlerStarted.resolve();
+    });
+    registerActiveExecutionRoutes(app, deps);
+    await app.ready();
+
     let activeBuilders = 0;
     let maxBuildersPerKey = 0;
     let signalBuilderEntered;
@@ -456,10 +514,10 @@ describe('F295 user/project active execution resource', () => {
       return listByProject(...args);
     });
 
-    const first = inject(app, '/project/cafe');
+    const first = inject(app, projectPath);
     await builderEntered;
-    const second = inject(app, '/project/cafe');
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = inject(app, projectPath);
+    await secondHandlerStarted.promise;
     releaseProjectRead();
     const responses = await Promise.all([first, second]);
 
@@ -469,6 +527,7 @@ describe('F295 user/project active execution resource', () => {
     );
     assert.equal(maxBuildersPerKey, 1);
     assert.equal(deps.threadStore.listByProject.mock.callCount(), 1);
+    assert.deepEqual(deps.threadStore.listByProject.mock.calls[0].arguments, [USER_ID, projectPath]);
   });
 
   it('isolates overlapping project resources and rejects a foreign user scope', async () => {

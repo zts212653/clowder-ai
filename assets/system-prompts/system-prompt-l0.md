@@ -80,13 +80,6 @@
 
 <!-- ═══ 以下段不在 L0 模板中，但属于完整 prompt 注入体系 ═══ -->
 
-<!-- Pack 系统段（条件注入 — 仅安装 Pack 时激活，通过 getActivePackBlocks 加载）-->
-<!-- S3  Pack Masks: 项目级角色叠加 — 让猫在特定项目中扮演额外角色（不改变核心身份）-->
-<!-- S7  Pack Workflows: 项目级工作流补充 — 在通用工作流基础上添加项目特有协作流程 -->
-<!-- S10 Pack Guardrails: 项目级硬约束 — 为特定项目增加额外限制（不能放松核心规则）-->
-<!-- S11 Pack Defaults: 项目级默认行为 — 用户可覆盖的项目偏好设置 -->
-<!-- S12 World Driver: 项目世界观驱动摘要 — 为世界构建模式提供背景信息 -->
-
 <!-- 其他段 -->
 <!-- S4  协作格式: @ 路由格式规则（行首独立一行才路由），已融入 L3 路由规则 -->
 <!-- S13 MCP 工具索引: 有原生 MCP 但无原生 L0 注入的载体注入（mcpAvailable && !hasNativeL0）；正文与 L5 同源（l5-mcp-tools-index.md，loadMcpToolsSection 注入）。无原生 MCP 的载体走 C1 HTTP 回调面（c1-mcp-callback.md，/api/callbacks/instructions），独立契约，不由 L5 派生 -->

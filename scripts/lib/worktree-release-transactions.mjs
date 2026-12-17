@@ -8,11 +8,12 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
+import { requirePrivateArchiveRoot } from './worktree-private-archive.mjs';
+import { parseWorktreePorcelain } from './worktree-reaper-core.mjs';
 import { busyProcess, git, lifecycleConfig, processRefs } from './worktree-reaper-probes.mjs';
 import { RELEASE_ARCHIVES, verifyReleaseArchive, verifySourceOriginals } from './worktree-release-archive.mjs';
 
@@ -75,8 +76,7 @@ function requireOwnedArchive(root, r) {
   const parent = join(dirname(root), RELEASE_ARCHIVES);
   if (!/^[0-9a-f-]{36}$/.test(r.txn) || r.archivePath !== join(parent, r.txn))
     throw new Error('release transaction archive boundary mismatch');
-  if (existsSync(parent) && (realpathSync(parent) !== parent || lstatSync(parent).uid !== process.getuid?.()))
-    throw new Error('release archive root moved or owner changed');
+  if (existsSync(parent)) requirePrivateArchiveRoot(parent);
   if (existsSync(r.archivePath) && lstatSync(r.archivePath).isSymbolicLink())
     throw new Error('release transaction archive is a symlink');
 }
@@ -126,8 +126,10 @@ function sameCheckout(r) {
 }
 
 /** Called before inventory by the existing sweep. An interrupted removal is never relabelled a normal finish. */
-export function reconcileAutomaticReleases(repo, { now = Date.now(), cwdProbe } = {}) {
-  const pending = automaticReleaseTransactions(repo).filter((r) => r.state === 'pending');
+export function reconcileAutomaticReleases(repo, { now = Date.now(), cwdProbe, userId } = {}) {
+  const pending = automaticReleaseTransactions(repo).filter(
+    (r) => r.state === 'pending' && (!userId || r.origin?.userId === userId),
+  );
   const offset = pending.length ? (Math.floor(now / 300000) % Math.ceil(pending.length / 4)) * 4 : 0;
   const selected = pending.slice(offset, offset + 4);
   const result = { reconciled: 0, warnings: [] };
@@ -143,7 +145,7 @@ export function reconcileAutomaticReleases(repo, { now = Date.now(), cwdProbe } 
       if (
         !existsSync(r.from) &&
         !existsSync(r.removedPath) &&
-        ![r.from, r.removedPath].some((path) => registration.out.split('\n').includes(`worktree ${path}`))
+        !parseWorktreePorcelain(registration.out).some((row) => [r.from, r.removedPath].includes(normalize(row.path)))
       ) {
         const { manifestSha256 } = verifyReleaseTransaction(releaseRoot(repo), r);
         resolved = {

@@ -29,6 +29,20 @@ interface EventSlice {
   eventSlice: string;
   nextCharOffset?: number;
 }
+function mergeInvocationRuns(
+  first: readonly InvocationTrajectorySummary[] | undefined,
+  second: readonly InvocationTrajectorySummary[] | undefined,
+): InvocationTrajectorySummary[] {
+  const seen = new Set<string>();
+  const merged: InvocationTrajectorySummary[] = [];
+  for (const run of [...(first ?? []), ...(second ?? [])]) {
+    const key = `${run.sessionId}\u0000${run.invocationId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(run);
+  }
+  return merged;
+}
 export function useExecutionBindings(
   data: ChatData,
   state: { tjMode: string; execQ?: string },
@@ -57,6 +71,8 @@ export function useExecutionBindings(
     load: string;
     sessions: SessionSummary[];
     runs: InvocationTrajectorySummary[];
+    nextCursor?: string;
+    loadingMore?: boolean;
   }>({ threadId: '', load: 'loading', sessions: [], runs: [] });
   const [detail, setDetail] = useState<(InvocationDetailResponse & { timelineRows: InvocationTimelineRow[] }) | null>(
     null,
@@ -65,26 +81,59 @@ export function useExecutionBindings(
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState({ threadId: '', query: '', load: '', hits: [] as TranscriptHit[] });
   const detailRequest = useRef(0);
+  const pageRequest = useRef<AbortController>();
   const refresh = () => setGeneration((v) => v + 1);
   useEffect(() => {
     if (!needed) return; // Full trajectory and session state on appearance.
     const abort = new AbortController(),
       threadId = data.threadId;
+    const prefix = '/api/threads/' + encodeURIComponent(threadId);
     const load = async () => {
-      try {
-        const [sessions, runs] = await Promise.all([
-          request<{ sessions: SessionSummary[] }>(`/api/threads/${encodeURIComponent(threadId)}/sessions`, {
-            signal: abort.signal,
-          }),
-          request<{ invocations: InvocationTrajectorySummary[] }>(
-            `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=500`,
-            { signal: abort.signal },
-          ),
-        ]);
-        if (!abort.signal.aborted) setRead({ threadId, load: '', sessions: sessions.sessions, runs: runs.invocations });
-      } catch {
-        if (!abort.signal.aborted) setRead({ threadId, load: 'error', sessions: [], runs: [] });
-      }
+      let sessionsSettled = false;
+      let invocationsSettled = false;
+      let sessionsFailed = false;
+      let invocationsFailed = false;
+      void request<{ sessions: SessionSummary[] }>(prefix + '/sessions', { signal: abort.signal }).then(
+        ({ sessions }) => {
+          sessionsSettled = true;
+          if (!abort.signal.aborted) setRead((current) => ({ ...current, threadId, load: '', sessions }));
+        },
+        () => {
+          sessionsSettled = true;
+          sessionsFailed = true;
+          if (!abort.signal.aborted) {
+            setRead((current) => ({
+              ...current,
+              threadId,
+              load: invocationsSettled ? (invocationsFailed ? 'error' : '') : current.load,
+            }));
+          }
+        },
+      );
+      await request<{
+        invocations: InvocationTrajectorySummary[];
+        pinned?: InvocationTrajectorySummary[];
+        nextCursor?: string;
+      }>(prefix + '/invocations?limit=20', { signal: abort.signal }).then(
+        ({ invocations, pinned, nextCursor }) => {
+          invocationsSettled = true;
+          if (!abort.signal.aborted)
+            setRead((current) => ({
+              ...current,
+              threadId,
+              load: '',
+              runs: mergeInvocationRuns(pinned, invocations),
+              nextCursor,
+            }));
+        },
+        () => {
+          invocationsSettled = true;
+          invocationsFailed = true;
+          if (!abort.signal.aborted && sessionsSettled && sessionsFailed) {
+            setRead((current) => ({ ...current, threadId, load: 'error' }));
+          }
+        },
+      );
     };
     const loadExternal = async () => {
       try {
@@ -117,6 +166,8 @@ export function useExecutionBindings(
     poll();
     return () => {
       abort.abort();
+      pageRequest.current?.abort();
+      pageRequest.current = undefined;
       detailRequest.current++;
     };
   }, [needed, data.threadId, generation]);
@@ -199,6 +250,36 @@ export function useExecutionBindings(
       refresh();
       return true;
     }
+    if (name === 'execMore') {
+      if (!read.nextCursor || read.threadId !== data.threadId || pageRequest.current) return true;
+      const cursor = read.nextCursor;
+      const threadId = data.threadId;
+      const abort = new AbortController();
+      pageRequest.current = abort;
+      setRead((current) => ({ ...current, loadingMore: true }));
+      try {
+        const query = new URLSearchParams({ limit: '20', cursor });
+        const next = await request<{ invocations: InvocationTrajectorySummary[]; nextCursor?: string }>(
+          `/api/threads/${encodeURIComponent(threadId)}/invocations?${query}`,
+          { signal: abort.signal },
+        );
+        if (!abort.signal.aborted)
+          setRead((current) => ({
+            ...current,
+            loadingMore: false,
+            runs: mergeInvocationRuns(current.runs, next.invocations),
+            nextCursor: next.nextCursor,
+          }));
+      } catch {
+        if (!abort.signal.aborted) {
+          setRead((current) => ({ ...current, loadingMore: false }));
+          throw new Error('Execution history could not be loaded');
+        }
+      } finally {
+        if (pageRequest.current === abort) pageRequest.current = undefined;
+      }
+      return true;
+    }
     if (name === 'execOpen') {
       setExternalDetail(null);
       const ticket = ++detailRequest.current;
@@ -210,10 +291,12 @@ export function useExecutionBindings(
       let run = opened ?? (read.threadId === threadId ? read.runs.find((r) => r.invocationId === args.v) : undefined);
       const session = args.sessionId ? read.sessions.find((s) => s.id === args.sessionId) : undefined;
       if (!run && !session) {
-        const owner = await request<{ invocations: InvocationTrajectorySummary[] }>(
-          `/api/threads/${encodeURIComponent(threadId)}/invocations?limit=500`,
-        );
-        run = owner.invocations.find((r) => r.invocationId === args.v);
+        const owner = await request<{
+          invocations: InvocationTrajectorySummary[];
+          pinned?: InvocationTrajectorySummary[];
+          nextCursor?: string;
+        }>(`/api/threads/${encodeURIComponent(threadId)}/invocations?limit=20`);
+        run = mergeInvocationRuns(owner.pinned, owner.invocations).find((r) => r.invocationId === args.v);
       }
       if (ticket !== detailRequest.current) return true;
       if ((!run && !session) || (run && (run.threadId !== threadId || (live && run.catId !== live.catId))))

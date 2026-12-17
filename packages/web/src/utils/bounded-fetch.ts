@@ -11,9 +11,9 @@ function timeoutError(): Error {
 /**
  * Bound native fetch even when a test double or broken transport ignores its
  * AbortSignal. A conforming fetch is still cancelled so the loser of the race
- * does not keep consuming browser resources.
+ * does not keep consuming browser resources. Null skips the timer, while the caller can still abort.
  */
-export async function boundedFetch(input: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+export async function boundedFetch(input: string, init: RequestInit, timeoutMs: number | null): Promise<Response> {
   const callerSignal = init.signal;
   if (callerSignal?.aborted) throw abortReason(callerSignal);
 
@@ -30,11 +30,14 @@ export async function boundedFetch(input: string, init: RequestInit, timeoutMs: 
     rejectBoundary(reason);
   };
   callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  const timer = setTimeout(() => {
-    const error = timeoutError();
-    controller.abort(error);
-    rejectBoundary(error);
-  }, timeoutMs);
+  const timer =
+    timeoutMs === null
+      ? undefined
+      : setTimeout(() => {
+          const error = timeoutError();
+          controller.abort(error);
+          rejectBoundary(error);
+        }, timeoutMs);
 
   try {
     return await Promise.race([

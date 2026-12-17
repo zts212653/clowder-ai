@@ -1,4 +1,5 @@
-import { type CompanionReply, validateCompanionReply } from '@clowder-ai/plugin-contract-beta25';
+import type { CompanionReply } from '@clowder-ai/plugin-contract-beta25';
+import { companionContractModules } from '../../../plugin/desktop-window-runtime/companion-contract-modules.js';
 import { CompanionBridgeError } from '../companion-owner-client.js';
 
 /** The original work owner binds project, source and display authority; this consumer accepts no selectors. */
@@ -15,7 +16,8 @@ export function assertCompanionWorkProject(boundProjectPath: string, currentProj
 export async function readCompanionWorkPort(port: CompanionWorkPort | undefined): Promise<CompanionReply> {
   if (port) {
     const reply = await port.read();
-    if (validateCompanionReply(reply) && reply.kind === 'work') return reply;
+    if (companionContractModules['0.1.0-beta.25']().validateCompanionReply(reply) && reply.kind === 'work')
+      return reply;
   }
   return { kind: 'error', code: 'unavailable' };
 }

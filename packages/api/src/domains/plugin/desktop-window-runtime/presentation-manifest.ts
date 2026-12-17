@@ -1,21 +1,14 @@
 import { type PluginManifest, validateManifest } from '@clowder-ai/plugin-contract';
-import { validateManifest as validateDeskManifest } from '@clowder-ai/plugin-contract-033c0';
-import { validateManifest as validatePresentationManifest } from '@clowder-ai/plugin-contract-beta27';
-import { validateManifest as validateLetterManifest } from '@clowder-ai/plugin-contract-beta28';
-import { validateManifest as validateAppAssistManifest } from '@clowder-ai/plugin-contract-beta29';
 import { desktopWindowContribution } from './admission.js';
+import { companionContractModules } from './companion-contract-modules.js';
 import { COMPANION_ARCHIVE_CONTRACTS, type CompanionContract } from './published-companion-v2.js';
 
-type PublishedManifestReader = (value: unknown) => { valid: boolean; manifest?: unknown };
-
 /** The published manifest schema and the exact bridge literal each presentation-era contract line delivers. */
-const PUBLISHED_MANIFESTS: Partial<
-  Record<CompanionContract, { readonly validate: PublishedManifestReader; readonly bridgeVersion: string }>
-> = {
-  '0.1.0-beta.27': { validate: validatePresentationManifest, bridgeVersion: '1.4.0' },
-  '0.1.0-beta.28': { validate: validateLetterManifest, bridgeVersion: '1.5.0' },
-  '0.1.0-beta.29': { validate: validateAppAssistManifest, bridgeVersion: '1.6.0' },
-  '0.3.3-candidate.0': { validate: validateDeskManifest, bridgeVersion: '1.7.0' },
+const PUBLISHED_BRIDGE_VERSIONS: Partial<Record<CompanionContract, string>> = {
+  '0.1.0-beta.27': '1.4.0',
+  '0.1.0-beta.28': '1.5.0',
+  '0.1.0-beta.29': '1.6.0',
+  '0.3.3-candidate.0': '1.7.0',
 };
 
 /** The package manifest as the contract reads it; a plugin's console is its console/pdl.yaml, not the manifest.
@@ -55,22 +48,16 @@ function validateBaseManifest(value: unknown): ReturnType<typeof validateManifes
     };
   }
   const release = COMPANION_ARCHIVE_CONTRACTS.find(
-    (row) => row.version === version && PUBLISHED_MANIFESTS[row.contract] !== undefined,
+    (row) => row.version === version && PUBLISHED_BRIDGE_VERSIONS[row.contract] !== undefined,
   );
-  const reader = release && PUBLISHED_MANIFESTS[release.contract];
-  if (!release || !reader) return legacy;
-  const published = reader.validate(value);
-  const candidate = published.manifest as PluginManifest | undefined;
-  if (
-    !published.valid ||
-    !candidate ||
-    candidate.pluginId !== 'official.companion' ||
-    candidate.version !== release.version
-  )
-    return legacy;
+  if (!release) return legacy;
+  const published = companionContractModules[release.contract]().validateManifest(value);
+  if (!published.valid) return legacy;
+  const candidate = published.manifest as PluginManifest;
+  if (candidate.pluginId !== 'official.companion' || candidate.version !== release.version) return legacy;
   // The Host's old structural type differs only at bridgeVersion here. Do not
   // rewrite manifest bytes or infer archive authority from schema compatibility.
   const body = desktopWindowContribution(candidate);
-  if (!body || String(body.bridgeVersion) !== reader.bridgeVersion) return legacy;
+  if (!body || String(body.bridgeVersion) !== PUBLISHED_BRIDGE_VERSIONS[release.contract]) return legacy;
   return { valid: true, manifest: candidate, errors: [] };
 }

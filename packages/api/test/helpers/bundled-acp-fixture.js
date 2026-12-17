@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,9 +13,10 @@ export const clients = [
   { id: 'relayagent', pluginId: 'relayagent', version: '1.0.0', command: 'python', startupArgs: ['-m', 'relay_acp'] },
 ];
 
-export async function bundledAcpFixture(t) {
+let sharedWorkspacePromise;
+
+async function createSharedWorkspace() {
   const workspace = await mkdtemp(join(tmpdir(), 'bundled-acp-admission-'));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
   // CLI guards resolve the runtime root above packages/api; keep their writes
   // inside this owned fixture on Unix as well as Windows.
   const root = join(workspace, 'packages/api');
@@ -41,7 +42,43 @@ export async function bundledAcpFixture(t) {
   );
   await cp(join(api, '../../cat-template.json'), join(workspace, 'cat-template.json'));
   const packages = join(root, 'dist/domains/plugin/bundled-packages');
-  const original = JSON.parse(await readFile(join(packages, 'index.json'), 'utf8'));
+  const originalIndexRaw = await readFile(join(packages, 'index.json'), 'utf8');
+  const original = JSON.parse(originalIndexRaw);
+  const originalPackageEntries = new Set(await readdir(packages));
+  return { workspace, root, packages, originalIndexRaw, original, originalPackageEntries };
+}
+
+async function resetSharedWorkspace(shared) {
+  await rm(join(shared.root, 'case.json'), { force: true });
+  for (const entry of await readdir(shared.root)) {
+    if (/^project(?:$|-)/.test(entry)) {
+      await rm(join(shared.root, entry), { recursive: true, force: true });
+    }
+  }
+  await writeFile(join(shared.packages, 'index.json'), shared.originalIndexRaw);
+  for (const entry of await readdir(shared.packages)) {
+    if (!shared.originalPackageEntries.has(entry)) {
+      await rm(join(shared.packages, entry), { recursive: true, force: true });
+    }
+  }
+}
+
+export async function disposeBundledAcpFixture() {
+  const pending = sharedWorkspacePromise;
+  sharedWorkspacePromise = undefined;
+  if (!pending) return;
+  const shared = await pending;
+  await rm(shared.workspace, { recursive: true, force: true });
+}
+
+export async function bundledAcpFixture(t) {
+  if (!sharedWorkspacePromise) {
+    sharedWorkspacePromise = createSharedWorkspace();
+  }
+  const shared = await sharedWorkspacePromise;
+  await resetSharedWorkspace(shared);
+  t.after(() => resetSharedWorkspace(shared));
+  const { workspace, root, packages, original } = shared;
   return {
     root,
     async bundle(client, { version = client.version, declaration, runtime, omitDeclaration = false } = {}) {

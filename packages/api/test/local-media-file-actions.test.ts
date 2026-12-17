@@ -9,6 +9,7 @@ import { registerWorktrees } from '../src/domains/workspace/workspace-security.j
 import { uploadsRoutes } from '../src/routes/uploads.js';
 import { workspaceRoutes } from '../src/routes/workspace.js';
 
+const desktopActions = ['darwin', 'win32'].includes(process.platform);
 const human = { host: 'localhost', 'x-cat-cafe-user': 'operator' };
 test('Chinese documents, LICENSE, unknown bytes and scripts keep the same local facts through every entry', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'f309-source-capabilities-'));
@@ -43,10 +44,10 @@ test('Chinese documents, LICENSE, unknown bytes and scripts keep the same local 
       const info = response.json();
       assert.equal(info.local, true, `${name} is a confirmed local object, independently of launch permissions`);
       assert.equal(await realpath(info.path), await realpath(join(root, name)));
-      assert.equal(info.canReveal, process.platform === 'darwin');
+      assert.equal(info.canReveal, desktopActions);
       if (name === 'unknown.bin') assert.equal(info.mime, 'application/octet-stream');
       const launchable = name !== 'run.command' && name !== 'unknown.bin' && name !== 'folder.png';
-      assert.equal(info.canOpen, process.platform === 'darwin' && launchable, `${name} launch capability`);
+      assert.equal(info.canOpen, desktopActions && launchable, `${name} launch capability`);
       facts.push({ path: info.path, mime: info.mime, canOpen: info.canOpen, canReveal: info.canReveal });
     }
     assert.deepEqual(facts[0], facts[1]);
@@ -92,8 +93,15 @@ for (const source of ['upload', 'workspace'] as const) {
     assert.equal(await realpath(info.json().path), await realpath(file));
     assert.equal(info.json().mime, 'text/markdown');
     assert.equal(info.json().worktreeId, undefined, 'upload capabilities must not create an original locator');
+    // A foreign origin is refused at the workspace door; upload bytes stay public, minus local capabilities.
+    const foreign = { ...human, origin: 'https://remote.example' };
+    if (source === 'workspace') {
+      const refused = await app.inject({ method: 'GET', url: endpoint('file-info'), headers: foreign });
+      assert.equal(refused.statusCode, 401);
+      assert.ok(!refused.body.includes(root));
+    }
     for (const headers of [
-      { ...human, origin: 'https://remote.example' },
+      ...(source === 'upload' ? [foreign] : []),
       { ...human, 'x-invocation-id': 'cat', 'x-callback-token': 'callback' },
     ]) {
       const denied = await app.inject({ method: 'GET', url: endpoint('file-info'), headers });
@@ -145,10 +153,12 @@ for (const source of ['upload', 'workspace'] as const) {
       const info = await app.inject({ method: 'GET', url: endpoint(name, 'file-info'), headers: human });
       assert.equal(info.statusCode, 200, info.body);
       assert.equal(info.json().local, true);
-      assert.equal(info.json().canReveal, process.platform === 'darwin');
+      assert.equal(info.json().canReveal, desktopActions);
       assert.equal(info.json().canOpen, false, `${name} must not gain launch capability`);
-      const denied = await app.inject({ method: 'POST', url: endpoint(name, 'open'), headers: human, payload: {} });
-      assert.equal(denied.statusCode, 403);
+      for (const action of ['open', 'open-with']) {
+        const denied = await app.inject({ method: 'POST', url: endpoint(name, action), headers: human, payload: {} });
+        assert.equal(denied.statusCode, 403);
+      }
     }
   });
   for (const media of [
@@ -185,9 +195,31 @@ for (const source of ['upload', 'workspace'] as const) {
       const anonymous = await app.inject({ method: 'GET', url: endpoint('file-info'), headers: { host: 'localhost' } });
       assert.equal(anonymous.statusCode, 401);
       assert.ok(!anonymous.body.includes(file));
+      // Workspace coordinates are the local owner's: a proxied or foreign-origin caller is refused outright.
+      // Upload bytes stay public reads, so there only the local capabilities are withheld.
+      if (source === 'workspace') {
+        for (const headers of [
+          { ...human, 'x-forwarded-for': '192.0.2.4' },
+          { ...human, origin: 'https://remote.example' },
+        ]) {
+          for (const [method, action] of [
+            ['GET', 'file-info'],
+            ['POST', 'reveal'],
+            ['POST', 'open'],
+          ] as const) {
+            const result = await app.inject({ method, url: endpoint(action), headers, payload: {} });
+            assert.equal(result.statusCode, 401);
+            assert.ok(!result.body.includes(file));
+          }
+        }
+      }
       for (const headers of [
-        { ...human, 'x-forwarded-for': '192.0.2.4' },
-        { ...human, origin: 'https://remote.example' },
+        ...(source === 'upload'
+          ? [
+              { ...human, 'x-forwarded-for': '192.0.2.4' },
+              { ...human, origin: 'https://remote.example' },
+            ]
+          : []),
         { ...human, 'x-invocation-id': 'agent', 'x-callback-token': 'secret' },
       ]) {
         const info = await app.inject({ method: 'GET', url: endpoint('file-info'), headers });

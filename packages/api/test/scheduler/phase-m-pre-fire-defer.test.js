@@ -26,10 +26,12 @@ describe('TaskRunnerV2 — Phase M pre-fire defer policy', () => {
 
   beforeEach(async () => {
     db = new Database(':memory:');
-    const { applyMigrations } = await import('../../dist/domains/memory/schema.js');
+    const { initializeHostSchedulerSchema } = await import(
+      '../../dist/infrastructure/scheduler/schema/host-scheduler-schema.js'
+    );
     const { RunLedger } = await import('../../dist/infrastructure/scheduler/RunLedger.js');
     ({ TaskRunnerV2 } = await import('../../dist/infrastructure/scheduler/TaskRunnerV2.js'));
-    applyMigrations(db);
+    initializeHostSchedulerSchema(db);
     ledger = new RunLedger(db);
   });
 

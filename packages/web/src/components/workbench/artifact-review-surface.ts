@@ -22,7 +22,7 @@ export function createArtifactReviewSurface(
       key: round === undefined ? reviewId : JSON.stringify({ reviewId, round }),
     },
     resultTargetRef: { owner: 'thread', key: threadId },
-    capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+    capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
   };
 }
 export function resolveArtifactReviewTarget(

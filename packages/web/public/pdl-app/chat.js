@@ -13,18 +13,37 @@ let projectionNeeded = null;
 const projectionPasses = [];
 let heldNeeded = new Set();
 let chatDataFrame = null;
+const STREAM_REDRAW_DEADLINE_MS = 100;
 // One frame collects every push before it; the engine works out what changed itself (state and view-model values).
-function chatDataRender() {
-  if (chatDataFrame) return chatDataFrame.work;
-  const frame = {};
+function chatDataRender(streamOnly = false) {
+  if (chatDataFrame) {
+    const frame = chatDataFrame;
+    if (!streamOnly && frame.streamOnly) {
+      frame.streamOnly = false;
+      if (frame.deadline !== undefined) frame.id = requestAnimationFrame(frame.draw);
+    }
+    return frame.work;
+  }
+  const frame = { streamOnly };
   chatDataFrame = frame;
   frame.work = settleHold(
     new Promise(function (resolve) {
       frame.done = resolve;
-      frame.id = requestAnimationFrame(function () {
+      frame.draw = function () {
+        if (chatDataFrame !== frame) return;
         chatDataFrame = null;
+        clearTimeout(frame.deadline);
         render(true);
         resolve();
+      };
+      frame.id = requestAnimationFrame(function () {
+        if (!frame.streamOnly || !window.scheduler?.postTask) {
+          frame.draw();
+          return;
+        }
+        // Let Chromium process input and paint before rebuilding the stream, with a bounded wait.
+        frame.deadline = setTimeout(frame.draw, STREAM_REDRAW_DEADLINE_MS);
+        void window.scheduler.postTask(frame.draw, { priority: 'background' });
       });
     }),
   );
@@ -196,9 +215,56 @@ function receiveChat(next) {
   return { value: value, diff: diff };
 }
 function pushChat(next) {
+  const previousMessages = chatMessageIndex;
   const changed = receiveChatData({ chat: next });
-  if (changed.length) chatDataRender();
+  if (changed.length) chatDataRender(streamTextAppend(previousMessages));
   return chatDataDiff;
+}
+function streamTextAppend(previousMessages) {
+  const { collections, fields } = chatDataDiff;
+  const delta = collections.messages;
+  if (
+    !delta ||
+    fields.length ||
+    Object.keys(collections).length !== 1 ||
+    delta.added.length ||
+    delta.removed.length ||
+    delta.orderChanged ||
+    delta.changed.length !== 1
+  )
+    return false;
+  const id = delta.changed[0];
+  const before = previousMessages.get(id),
+    after = chatMessageIndex.get(id);
+  if (
+    !before?.isStreaming ||
+    !after?.isStreaming ||
+    after.content.length <= before.content.length ||
+    !after.content.startsWith(before.content)
+  )
+    return false;
+  const {
+    content: priorText,
+    contentBlocks: priorBlocks,
+    timestamp: priorAt,
+    timelineOrderAt: priorOrder,
+    ...prior
+  } = before;
+  const {
+    content: nextText,
+    contentBlocks: nextBlocks,
+    timestamp: nextAt,
+    timelineOrderAt: nextOrder,
+    ...next
+  } = after;
+  const plainBlocks =
+    priorBlocks?.length === 1 &&
+    nextBlocks?.length === 1 &&
+    priorBlocks[0].type === 'text' &&
+    priorBlocks[0].text === priorText &&
+    nextBlocks[0].type === 'text' &&
+    nextBlocks[0].text === nextText;
+  return (plainBlocks || chatDataEqual(priorBlocks, nextBlocks)) && chatDataEqual(prior, next);
 }
 function receiveChatData(next) {
   // Compare pushed source data; VM reads project from this held snapshot.
@@ -234,6 +300,11 @@ function receiveChatData(next) {
         }),
       );
     }
+    const messages = received?.diff.collections.messages;
+    if (messages && S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === received.value.threadId)
+      queueMicrotask(
+        () => void syncQuickStartPreview(messages.added.concat(messages.changed).map((id) => chatMessageIndex.get(id))),
+      );
     if (changed.includes('playback')) {
       const playback = chatDataSnapshot.playback;
       CS.speaking = playback.state === 'loading' || playback.state === 'playing' ? playback.messageId : null;
@@ -273,7 +344,6 @@ function chatFindResults() {
       return { mid: m.id, thread: data.threadId };
     });
 }
-const chatMarkdown = new Map();
 function memoryGroupVM(block, read, threadId, key) {
   const group = block.meta.memoryGroup;
   return {
@@ -415,18 +485,42 @@ function chatMessageVM(x) {
         });
       }),
     });
-  let body = chatMarkdown.get(x.mid);
-  if (!body || body.md !== x.md) {
-    body = msgMd({ md: x.md });
-    chatMarkdown.set(x.mid, body);
-  }
-  return chatOwnerMessageVM(
+  const view = chatOwnerMessageVM(
     Object.assign({}, x, {
-      html: body.html,
       suggestions: x.watcher ? watcherSuggestions(chatDataSnapshot.chat.threadId, x.mid) : [],
       embeds: x.embeds && x.embeds.concat(watcherRoundEmbed(x)),
     }),
   );
+  // Installed themes can bind @html directly or copy rows with Object.assign / spread.
+  // Keep @html enumerable for row clones, memoized per renderer/source, and excluded from JSON projection snapshots.
+  let htmlRenderer;
+  let htmlSrc;
+  let htmlOut;
+  Object.defineProperty(view, 'html', {
+    enumerable: true,
+    configurable: true,
+    get: function () {
+      const md = this.md;
+      if (md == null) return undefined;
+      const renderer = ENGINE_PARTS.md;
+      if (htmlRenderer === renderer && htmlSrc === md) return htmlOut;
+      htmlRenderer = renderer;
+      htmlSrc = md;
+      htmlOut = mdHtml(md);
+      return htmlOut;
+    },
+  });
+  Object.defineProperty(view, 'toJSON', {
+    configurable: true,
+    value: function () {
+      const copy = {};
+      for (const key of Object.keys(this)) {
+        if (key !== 'html') copy[key] = this[key];
+      }
+      return copy;
+    },
+  });
+  return view;
 }
 function cafeTypedItems() {
   const model = chatRead('chatPop');
@@ -510,11 +604,17 @@ function chatLive(id, turn, threadId) {
   return source[id] === 'done' ? '' : source[id] || '';
 }
 function chatAction(name, d, el) {
+  let previousThread;
   return Promise.resolve()
     .then(function () {
+      if (name === 'thread' && S.route === 'chat') previousThread = S.thread;
       return chatPort.action(name, d || {}, el);
     })
     .then(function (value) {
+      // A switch committed by chatUpdate already drew the new chat synchronously.
+      if (previousThread !== undefined && S.route === 'chat' && previousThread !== S.thread && d?.id === S.thread) {
+        return value;
+      }
       // A host action's effects arrive as data pushes or as changes to CS; the engine works out what changed.
       return chatDataRender().then(function () {
         return value;
@@ -525,10 +625,32 @@ function chatAction(name, d, el) {
       return false;
     });
 }
+const THREAD_ROUTE_EVENT = 'catcafe:thread-route-change';
+let newConversationRequested = false;
+let sidebarThreadTiming = null;
+function notifyThreadRoute() {
+  window.dispatchEvent(new Event(THREAD_ROUTE_EVENT));
+}
+function sidebarThreadRouteChanged(event) {
+  const timing = sidebarThreadTiming;
+  if (!timing) return null;
+  const historyTraversal = event?.type === 'popstate';
+  if (historyTraversal || window.location.pathname !== timing.path) {
+    // An older sidebar choice can still publish before the latest choice reaches the address.
+    if (historyTraversal || timing.addressSeen) sidebarThreadTiming = null;
+    return null;
+  }
+  timing.addressSeen = true;
+  return timing;
+}
+window.addEventListener(THREAD_ROUTE_EVENT, sidebarThreadRouteChanged);
+window.addEventListener('popstate', sidebarThreadRouteChanged);
 function chatUpdate(port) {
+  let streamOnly = false;
   if (port) {
     chatPort = port;
     CS = pdlTrack(port.state, 'CS');
+    const previousMessages = chatMessageIndex;
     const sidebar = receiveSidebar(port.sidebarData),
       changed = receiveChatData(port.data),
       sidebarChanged =
@@ -539,20 +661,59 @@ function chatUpdate(port) {
         sidebar.fields.length;
     if (!(sidebarChanged || changed.length)) return;
     if (sidebarChanged) navStale();
+    streamOnly = !sidebarChanged && changed.length === 1 && changed[0] === 'chat' && streamTextAppend(previousMessages);
   }
   const changed = S.thread !== chatPort.threadId;
   S.thread = chatPort.threadId;
   S.navW = chatPort.navResize.width();
   if (changed) {
+    jumpDrop();
+    // The old composer may never receive compositionend after a conversation switch.
+    const composer = document.getElementById('chat-input');
+    if (composer && COMPOSING_FIELDS.has(composer)) composer.remove();
     S.ws.recallFor = null;
     S.ws.recallPages = 0;
     navStale();
-    go(chatPort.threadId === 'default' ? 'home' : 'chat');
+    const target = chatPort.threadId === 'default' ? 'home' : 'chat';
+    const openNewConversation = newConversationRequested && target === 'home';
+    newConversationRequested = false;
+    // A global page moving to the site root clears the host thread coordinate.
+    if (target === 'home' && !openNewConversation && S.route !== 'chat' && ENGINE_PARTS.mainPage(S.route)) {
+      chatDataRender();
+      return;
+    }
+    const priorFill = ENGINE_PARTS.deferUnitsFill;
+    if (target === 'chat')
+      ENGINE_PARTS.deferUnitsFill = function (id) {
+        return id === 'stream:chat' || id === 'stream:theater';
+      };
+    try {
+      go(target, openNewConversation ? { address: true } : undefined);
+    } finally {
+      ENGINE_PARTS.deferUnitsFill = priorFill;
+    }
+    const timing = sidebarThreadRouteChanged();
+    if (timing && timing.id === S.thread && S.route === target) {
+      requestAnimationFrame(function () {
+        if (sidebarThreadTiming !== timing) return;
+        sidebarThreadTiming = null;
+        if (S.thread !== timing.id || S.route !== target || window.location.pathname !== timing.path) return;
+        const name = 'clowder:thread:sidebar-to-route-frame';
+        performance.clearMeasures(name);
+        performance.measure(name, { start: timing.start, end: performance.now() });
+      });
+    }
     return;
   }
-  chatDataRender();
+  chatDataRender(streamOnly);
 }
 window.clowderChat = {
+  get messageJumpPending() {
+    return JUMP_WAIT !== null || !!CS?.pendingMid;
+  },
+  get messageJumpTarget() {
+    return JUMP_LANDED;
+  },
   update: chatUpdate,
   pushSidebar: pushSidebar,
   pushProject: pushProjectData,
@@ -578,9 +739,11 @@ window.clowderChat = {
       });
     });
   },
-  start: async function (port, projections) {
+  start: async function (port, projections, readDefaultTheme) {
     projectChat = projections;
     chatPort = port;
+    THEME_PACKS.readDefault = readDefaultTheme;
+    THEME_PACKS.readScope = port.themeReadScope;
     CS = pdlTrack(port.state, 'CS');
     if (!CS.draft) CS.draft = { 'chat-input': '' };
     receiveSidebar(port.sidebarData);
@@ -592,6 +755,7 @@ window.clowderChat = {
         const frame = chatDataFrame;
         chatDataFrame = null;
         cancelAnimationFrame(frame.id);
+        clearTimeout(frame.deadline);
         frame.done();
       }
       projectionNeeded = pdlReadSet();
@@ -621,6 +785,7 @@ window.clowderChat = {
         });
       });
     });
+    const workspaceTreeReads = new Set();
     apiProvide({
       get: port.get,
       post: port.post,
@@ -635,6 +800,24 @@ window.clowderChat = {
           });
         }
         if (name === 'tree:open') {
+          if (data.l === 'wcFiles') {
+            const threadId = port.threadId;
+            const worktreeId = S.ws.wt;
+            const scope = JSON.stringify([threadId, worktreeId, data.p]);
+            if (workspaceTreeReads.has(scope)) return;
+            workspaceTreeReads.add(scope);
+            return chatAction('fileChildren', { p: data.p })
+              .then(function (result) {
+                if (result?.loaded || port.threadId !== threadId || S.ws.wt !== worktreeId) return;
+                const open = S.folds[FOLD_TREE + data.l];
+                if (!open?.[data.p]) return;
+                open[data.p] = false;
+                toast(tc('frame.loadError'));
+              })
+              .finally(function () {
+                workspaceTreeReads.delete(scope);
+              });
+          }
           chatAction('fileChildren', { p: data.p }).then(function () {
             (chatEvents['tree:loaded'] || []).forEach(function (fn) {
               fn(data);
@@ -702,27 +885,38 @@ window.clowderChat = {
       };
     };
     VM.chatHeader = function () {
+      const held = {};
       return {
         ...chatRead('chatHeader'),
         editing: !!S.renaming,
         panelOpen: !!S.panel,
         get tasksOpen() {
-          const source = projectData('workbench');
-          return source && source.tasks
-            ? source.tasks.filter(function (t) {
-                return t.status !== 'done';
-              }).length
-            : undefined;
+          if (!('tasksOpen' in held)) {
+            const source = projectData('workbench');
+            held.tasksOpen =
+              source && source.tasks
+                ? source.tasks.filter(function (t) {
+                    return t.status !== 'done';
+                  }).length
+                : undefined;
+          }
+          return held.tasksOpen;
         },
         get worksCount() {
-          const source = projectData('reviews');
-          return source && source.artifacts.complete ? source.artifacts.total : undefined;
+          if (!('worksCount' in held)) {
+            const source = projectData('reviews');
+            held.worksCount = source && source.artifacts.complete ? source.artifacts.total : undefined;
+          }
+          return held.worksCount;
         },
         // Someone runs in this conversation: the header's more menu offers stopping the whole conversation.
         get running() {
-          return chatDataSnapshot.chat.executions.some(function (e) {
-            return e.threadId === chatPort.threadId;
-          });
+          if (!('running' in held)) {
+            held.running = chatDataSnapshot.chat.executions.some(function (e) {
+              return e.threadId === chatPort.threadId;
+            });
+          }
+          return held.running;
         },
       };
     };
@@ -752,14 +946,35 @@ window.clowderChat = {
         }),
       };
     }
+    // The model retains only standalone settled rows. Dynamic owner cards get a fresh item and still execute
+    // chatMessageVM's source reads; cached text rows can retain the final markdown projection as well.
+    const chatStreamViews = new WeakMap();
     VM.chatStream = function () {
-      return { items: chatList('chatStreamParts', chatMessageVM).items };
+      return {
+        items: chatList('chatStreamParts', function (item) {
+          let value = chatStreamViews.get(item);
+          if (!value) {
+            value = chatMessageVM(item);
+            chatStreamViews.set(item, value);
+          }
+          return value;
+        }).items,
+      };
     };
+    function chatTicks(includeExcerpt) {
+      const parts = chatRead('chatTicksParts');
+      return {
+        older: parts.older,
+        ticks: parts.ids.map(function (_, i) {
+          return parts.item(i, includeExcerpt);
+        }),
+      };
+    }
     VM.chatTicks = function () {
-      const list = chatList('chatTicksParts', function (tick) {
-        return tick;
-      });
-      return { older: list.parts.older, ticks: list.items };
+      return chatTicks(true);
+    };
+    VM.chatTickMarkers = function () {
+      return chatTicks(false);
     };
     pdlReads('who', {
       members: function () {
@@ -798,9 +1013,19 @@ window.clowderChat = {
     ENGINE_PARTS.navRestore = function (x) {
       if (x.thread) chatAction('thread', { id: x.thread });
     };
+    ENGINE_PARTS.normalizePage = function (route, id) {
+      return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
+    };
+    ENGINE_PARTS.mainPage = function (route) {
+      return ['home', 'works', 'memory'].includes(route) || (!!PAGES[route] && routeSpace(route) === 'settings');
+    };
     ENGINE_PARTS.addressParam = function (route, args) {
       return route === 'chat' ? S.thread : args.p;
     };
+    ENGINE_PARTS.addressTarget = function (route, hash) {
+      return route !== 'chat' && ENGINE_PARTS.mainPage(route) ? '/' + hash : hash;
+    };
+    ENGINE_PARTS.pathnameChanged = notifyThreadRoute;
     PAGES.chat = function () {
       return pdlView('page.chat');
     };
@@ -831,32 +1056,51 @@ window.clowderChat = {
     INPUTS.cafeCompose = function (e) {
       const ta = e.target,
         before = CS.draft[ta.id] || '',
-        previousPop = CS.pop;
+        previousPop = CS.pop,
+        composing = e.isComposing === true;
       CS.draft[ta.id] = ta.value;
-      return Promise.resolve(chatPort.action('compose', { v: ta.value, pos: String(ta.selectionStart) })).then(
-        function () {
-          if (CS.pop && CS.pop.typed) {
-            const pop = CS.pop,
-              same = previousPop && previousPop.typed && previousPop.kind === pop.kind;
-            spotOpen('caret', ta.parentElement, caretRect(ta), function (spot) {
-              popAnchor('chat.pop', spot);
-              CS.pop = Object.assign(pop, {
-                typed: true,
-                input: ta.id,
-                i: same ? Math.min(previousPop.i, 30) : 0,
-                up: true,
-                span: 5,
-              });
-              const count = cafeTypedItems().length;
-              if (CS.pop.i >= count) CS.pop.i = 0;
-              render(true);
+      return Promise.resolve(
+        chatPort.action('compose', {
+          v: ta.value,
+          pos: String(ta.selectionStart),
+          composing: composing ? '1' : '0',
+        }),
+      ).then(function () {
+        if (CS.pop && CS.pop.typed) {
+          const pop = CS.pop,
+            same = previousPop && previousPop.typed && previousPop.kind === pop.kind;
+          spotOpen('caret', ta.parentElement, caretRect(ta), function (spot) {
+            popAnchor('chat.pop', spot);
+            CS.pop = Object.assign(pop, {
+              typed: true,
+              input: ta.id,
+              i: same ? Math.min(previousPop.i, 30) : 0,
+              up: true,
+              span: 5,
             });
-          } else if ((previousPop && previousPop.typed) || !before.trim() !== !ta.value.trim()) {
+            const count = cafeTypedItems().length;
+            if (CS.pop.i >= count) CS.pop.i = 0;
             render(true);
-          }
-        },
-      );
+          });
+        } else if ((previousPop && previousPop.typed) || !before.trim() !== !ta.value.trim()) {
+          render(true);
+        }
+      });
     };
+    /* Some IMEs end composition without a following input event. Hand the final text to the host
+       without scheduling another render; the input that normally follows still owns the redraw. */
+    document.addEventListener('compositionend', function (e) {
+      const ta = e.target;
+      if (!ta || !ta.dataset || ta.dataset.input !== 'cafeCompose') return;
+      CS.draft[ta.id] = ta.value;
+      void Promise.resolve(
+        chatPort.action('compose', {
+          v: ta.value,
+          pos: String(ta.selectionStart),
+          composing: '0',
+        }),
+      ).catch(function () {});
+    });
     KEY_FNS.push(function (e) {
       if (!CS.pop || !CS.pop.typed || e.target.id !== CS.pop.input || e.isComposing) return false;
       const items = cafeTypedItems();
@@ -882,6 +1126,7 @@ window.clowderChat = {
       'stop',
       'cafeRunStop',
       'cafeQueue',
+      'cafeLegacyDraftRecover',
       'cafeReadAll',
       'cafeWhisper',
       'cafePick',
@@ -948,6 +1193,7 @@ window.clowderChat = {
     });
     A.cafeQueueSend = function (d) {
       const entry = chatRead('chatComposer').queue.items[+d.i];
+      if (entry.taskHandoff) return chatAction('cafeQueueSend', { id: entry.key, mode: 'handoff_check' });
       return dialog({
         kind: 'queueSend',
         args: {
@@ -986,10 +1232,31 @@ window.clowderChat = {
     WHEN['voice.input'] = function () {
       return chatRead('chatComposer').voiceAvailable;
     };
-    A.thread = function (d) {
+    A.thread = function (d, el) {
+      const id = d?.id;
+      if (id && id !== S.thread && el?.isConnected && el.closest('#cafe-nav-scroll')) {
+        sidebarThreadTiming = {
+          id,
+          path: id === 'default' ? '/' : '/thread/' + id,
+          start: performance.now(),
+          addressSeen: false,
+        };
+      } else if (sidebarThreadTiming?.id !== id) {
+        sidebarThreadTiming = null;
+      }
       return chatAction('thread', d);
     };
     A.threadOpen = A.thread;
+    A.newConversation = function () {
+      if (chatPort.threadId === 'default') return go('home', { address: true });
+      newConversationRequested = true;
+      // The host's thread action does not push again when the pathname is already root.
+      if (location.pathname === '/') return notifyThreadRoute();
+      return A.thread({ id: 'default' }).then(function (result) {
+        if (result === false) newConversationRequested = false;
+        return result;
+      });
+    };
     ['cardDecide', 'cardAskToggle', 'cardAsk', 'proposalReadback', 'entityResolve'].forEach(function (name) {
       A[name] = function (d) {
         return chatAction(name, d);
@@ -1096,6 +1363,7 @@ window.clowderChat = {
         reading = owner && owner.vote,
         vote = reading && reading.threadId === chatPort.threadId && reading.value;
       return Object.assign({}, chatRead('chatPage'), {
+        updateNoticeDismissed: !!S.runtimeUpdateDismissed,
         find: n ? { q: n.q, index: n.i + 1, count: n.list.length } : null,
         vote:
           vote && vote.status === 'active'
@@ -1152,6 +1420,9 @@ window.clowderChat = {
     };
     A.streamLatest = function () {
       streamScrollTo(null);
+    };
+    STREAM_OLDER.loading = function () {
+      return chatRead('chatPage').older === 'loading';
     };
     STREAM_OLDER.load = function (done) {
       if (chatRead('chatPage').older !== 'idle') return false;
@@ -1549,7 +1820,7 @@ window.clowderChat = {
       },
     });
     onRender(function () {
-      if (CS.pendingMid) {
+      if (CS.pendingMid && document.getElementById('stream')) {
         const mid = CS.pendingMid,
           block = CS.pendingBlock;
         delete CS.pendingMid;
@@ -1564,7 +1835,7 @@ window.clowderChat = {
       }
     });
     bindAppearance();
-    bindPluginSpaces();
+    const openWhenPluginReady = bindPluginSpaces();
     bindPluginRequests();
     bindOwnerProjections();
     bindProject();
@@ -1582,10 +1853,6 @@ window.clowderChat = {
     bindChatOwners();
     bindPlacement();
     onStart('pdl', pdlNodeSlots);
-    let bootDone;
-    const booted = new Promise(function (resolve) {
-      bootDone = resolve;
-    });
     onStart('boot', async function () {
       settleHold(chatPort.exportReady);
       S.exportMids = chatPort.exportMids;
@@ -1593,20 +1860,27 @@ window.clowderChat = {
       applyAssets();
       // the address after # reopens the page it names (settings, member, plugin…); the thread itself is in the path
       const address = (location.hash || '').replace('#', '');
-      if (chatPort.exportMids === undefined && address && !/^(chat|home|export)(-|$)/.test(address))
-        go(address, { address: true });
-      else
-        go(
-          chatPort.exportMids === undefined
-            ? chatPort.threadId === 'default'
-              ? 'home'
-              : 'chat'
-            : 'export-' + chatPort.threadId,
-        );
-      bootDone();
+      const threadPage = chatPort.threadId === 'default' ? 'home' : 'chat';
+      if (chatPort.exportMids !== undefined) go('export-' + chatPort.threadId);
+      else if (address && !/^(chat|home|export)(-|$)/.test(address)) {
+        const options = { address: true, deferMissing: true };
+        if (go(address, options) === false) {
+          go(threadPage);
+          const fallbackUrl = location.href;
+          const fallbackHash = location.hash;
+          let moved = false;
+          ENGINE_PARTS.addressChanged = function (hash) {
+            if (hash !== fallbackHash) moved = true;
+          };
+          // A round trip may restore the fallback URL. Keep the navigation the user chose meanwhile.
+          openWhenPluginReady(function () {
+            if (!moved && location.href === fallbackUrl && go(address, options) === false) return false;
+            delete ENGINE_PARTS.addressChanged;
+            return true;
+          });
+        }
+      } else go(threadPage);
     });
-    // React loads these classic scripts after the native event; the engine runs its own startup phases.
-    document.dispatchEvent(new Event('DOMContentLoaded'));
-    await booted;
+    await pdlStart();
   },
 };

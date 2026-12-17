@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { WindowsAcpBootstrapError } from '../../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-error.ts';
-import { ensureWindowsAcpBootstrapRoot } from '../../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-roots.ts';
+import { WindowsAcpBootstrapError } from '../../src/config/acp-bootstrap/acp-bootstrap-windows-error.ts';
+import { ensureWindowsAcpBootstrapRoot } from '../../src/config/acp-bootstrap/acp-bootstrap-windows-roots.ts';
 import { parseAgentClientProfiles } from '../../src/domains/cats/services/agents/session-contract/plugin-agent-provider.ts';
 
 test('an unaudited client can discover a candidate only under the full strict verifier', () => {

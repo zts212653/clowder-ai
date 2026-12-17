@@ -1,4 +1,4 @@
-import type { CodexAppServerJsonObject } from '../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { JsonRecord } from '../../../../utils/json-record.js';
 import type { LiveReturnProjection, StoredMessage } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { LiveCompanionCallOptions } from '../live-call-options.js';
 import { recordLiveTranscript } from '../live-transcript.js';
@@ -8,7 +8,7 @@ export function recordCallTranscript(input: {
   nativeThreadId?: string;
   realtimeSessionId?: string;
   nativeTurnId?: string;
-  envelope: CodexAppServerJsonObject;
+  envelope: JsonRecord;
   exposedMessages: Map<string, { kind: 'text' | 'voice'; digest: string }>;
   onOwnerVoice(message: StoredMessage): void;
   onCommitted?(message: StoredMessage): void | Promise<void>;

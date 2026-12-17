@@ -1,5 +1,5 @@
 import { basename, isAbsolute, join, relative } from 'node:path';
-import { MediaOwnerError } from '../../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../../content-owner/media-errors.js';
 
 /** Map an owner upload file name to the registered Workspace root that contains the upload directory. */
 export async function locateUploadedFile(

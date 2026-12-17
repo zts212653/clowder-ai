@@ -56,7 +56,9 @@ type ManagedHoldConnectorVisibilityMessage = Pick<
 >;
 
 /** Classify the protected scheduler namespace before evaluating publication authority. */
-export function isManagedHoldConnectorMessage(msg: ManagedHoldConnectorVisibilityMessage): boolean {
+export function isManagedHoldConnectorMessage(
+  msg: Pick<ManagedHoldConnectorVisibilityMessage, 'from' | 'userId' | 'catId' | 'source'>,
+): boolean {
   return messageFrom(msg).kind === 'system' && msg.source?.connector === 'hold-ball';
 }
 

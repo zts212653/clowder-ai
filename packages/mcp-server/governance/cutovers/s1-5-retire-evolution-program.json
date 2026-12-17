@@ -1,0 +1,78 @@
+{
+  "resource": {
+    "kind": "family",
+    "resourceFamily": "evolution-program"
+  },
+  "retiredNames": [
+    "cat_cafe_advance_evolution_program_change",
+    "cat_cafe_begin_evolution_preparation_work",
+    "cat_cafe_constitute_evolution_program",
+    "cat_cafe_get_evolution_program",
+    "cat_cafe_issue_capability_evolution_measurement",
+    "cat_cafe_link_evolution_program_observation",
+    "cat_cafe_open_evolution_round",
+    "cat_cafe_rebind_evolution_program_measurement",
+    "cat_cafe_record_evolution_evaluation",
+    "cat_cafe_record_request_review_owner_fact",
+    "cat_cafe_start_evolution_program",
+    "cat_cafe_submit_evolution_preparation",
+    "cat_cafe_update_evolution_program"
+  ],
+  "canonicalNames": [],
+  "expectedProfiles": {},
+  "rollbackRevision": "f756380b4edd5e5bae88182a39a8e35684151ff9",
+  "layers": {
+    "mcp-definition": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/src/tools/index.ts", "packages/mcp-server/src/canonical-server-tools.ts"]
+    },
+    "runtime-catalog-profile": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/src/canonical-server-tools.ts",
+        "packages/mcp-server/governance/mcp-surface-baseline.json"
+      ]
+    },
+    "fixture-test": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/test/tool-registration.test.js"]
+    },
+    "eval": {
+      "status": "covered",
+      "consumers": ["packages/api/src/infrastructure/harness-eval", "packages/api/test/harness-eval"]
+    },
+    "observability": {
+      "status": "covered",
+      "consumers": ["packages/api/src/index.ts", "packages/api/src/infrastructure/recovery/registry.json"]
+    },
+    "prompt-l0": {
+      "status": "not-applicable",
+      "rationale": "No exact tool identifier in the governed system prompt or prompt-template sources.",
+      "absenceEvidence": [
+        "cat_cafe_advance_evolution_program_change",
+        "cat_cafe_begin_evolution_preparation_work",
+        "cat_cafe_constitute_evolution_program",
+        "cat_cafe_get_evolution_program",
+        "cat_cafe_issue_capability_evolution_measurement",
+        "cat_cafe_link_evolution_program_observation",
+        "cat_cafe_open_evolution_round",
+        "cat_cafe_rebind_evolution_program_measurement",
+        "cat_cafe_record_evolution_evaluation",
+        "cat_cafe_record_request_review_owner_fact",
+        "cat_cafe_start_evolution_program",
+        "cat_cafe_submit_evolution_preparation",
+        "cat_cafe_update_evolution_program"
+      ]
+    },
+    "skill-convention": {
+      "status": "covered",
+      "consumers": [
+        "cat-cafe-skills/capability-evolution/SKILL.md",
+        "cat-cafe-skills/capability-evolution/refs/evolution-method.md",
+        "cat-cafe-skills/refs/capability-wakeup-index.md",
+        "cat-cafe-skills/manifest.yaml",
+        "packages/web/src/lib/capability-tips.seed.json"
+      ]
+    }
+  }
+}

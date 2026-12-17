@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 
-export const SHARED_MCP_FAMILIES = ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'] as const;
+export const SHARED_MCP_FAMILIES = ['collab', 'memory', 'signals', 'limb', 'audio'] as const;
 export type SharedMcpFamily = (typeof SHARED_MCP_FAMILIES)[number];
 
 /** Host-owned launch projection, persisted with the original invocation principal. */

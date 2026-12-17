@@ -1,10 +1,54 @@
 import { createCatId, type ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { QueueEntry } from '@/stores/chat-types';
 import { chatModels, composerTrigger, evidenceMessageCards, memberRunners } from '../chat-models';
 import { fixtureData, fixtureUi } from './chat-fixture';
 
 describe('chat contract projections', () => {
+  it('keeps progress markers unchanged when only a message body changes', () => {
+    const data = fixtureData();
+    const ui = fixtureUi();
+    const markers = () => {
+      const parts = chatModels(data, ui).chatTicksParts;
+      return parts.ids.map((_, i) => parts.item(i, false));
+    };
+    const previous = markers();
+    const reply = data.messages[1];
+    data.messages[1] = { ...reply, content: 'Longer streamed response' };
+    expect(markers()).toEqual(previous);
+    expect(chatModels(data, ui).chatTicksParts.item(1).excerpt).toBe('Longer streamed response');
+
+    data.messages[1] = { ...data.messages[1], timestamp: reply.timestamp + 1000 };
+    expect(markers()[1]).toMatchObject({ mid: reply.id, time: reply.timestamp + 1000 });
+  });
+
+  it('reads the member catalog once per marker projection and refreshes it for the next snapshot', () => {
+    const data = fixtureData();
+    let cats = data.cats;
+    const readCatalog = vi.fn(() => cats);
+    Object.defineProperty(data, 'cats', { get: readCatalog });
+    const reply = data.messages[1];
+    data.messages.push({ ...reply, id: 'earlier-member-reply', catId: 'earlier-member' });
+
+    const model = chatModels(data, fixtureUi());
+    const before = model.chatTicksParts;
+    expect(before.item(0, false).name).toBe(data.me.name);
+    expect(readCatalog).not.toHaveBeenCalled();
+    expect(before.item(1, false).name).toBe('Codex');
+    expect(before.item(2, false).name).toBe('earlier-member');
+    expect(readCatalog).toHaveBeenCalledTimes(1);
+
+    cats = cats.map((cat) => ({ ...cat, displayName: 'Renamed member' }));
+    const timestamp = reply.timestamp + 1000;
+    data.messages[1] = { ...reply, timestamp };
+    data.messages.push({ ...reply, id: 'appended-reply', timestamp: timestamp + 1000 });
+    const after = model.chatTicksParts;
+    expect(after.ids.at(-1)).toBe('appended-reply');
+    expect(after.item(1, false)).toMatchObject({ mid: reply.id, time: timestamp, name: 'Renamed member' });
+    expect(after.item(3, false)).toMatchObject({ mid: 'appended-reply', name: 'Renamed member' });
+    expect(readCatalog).toHaveBeenCalledTimes(2);
+  });
+
   it('provides raw composer preferences, connection and admission state for both theme contracts', () => {
     const data = fixtureData(),
       ui = fixtureUi();
@@ -295,6 +339,44 @@ describe('chat contract projections', () => {
     expect(vm.chatComposer.notices).toEqual([]);
     data.connected = false;
     expect(chatModels(data, fixtureUi()).cafeHome.state).toBe('disconnected');
+  });
+  it('exposes only the current home routing receipt or its actual pending, failure and empty state', () => {
+    const data = fixtureData(),
+      ui = fixtureUi();
+    data.threadId = 'default';
+    for (const status of ['idle', 'loading', 'error'] as const) {
+      data.routingPreview = { status, targetCats: [], reason: null };
+      expect(chatModels(data, ui).chatComposer.target).toMatchObject({
+        routingStatus: status === 'idle' ? 'loading' : status,
+        name: '',
+        who: null,
+      });
+    }
+    data.routingPreview = { status: 'ready', targetCats: [], reason: { kind: 'default_cat' } };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({ routingStatus: 'ready', name: '', who: null });
+    data.routingPreview = {
+      status: 'ready',
+      targetCats: [createCatId('codex'), createCatId('unlisted-owner')],
+      reason: { kind: 'default_cat' },
+    };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({ name: 'Codex、unlisted-owner', who: null });
+    expect(chatModels(data, ui).chatComposer.target.routingStatus).toBeUndefined();
+    data.routingPreview = {
+      status: 'ready',
+      targetCats: [createCatId('codex')],
+      reason: { kind: 'default_cat' },
+      requiresConfirmation: true,
+    };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({
+      routingStatus: 'confirmation',
+      name: '',
+      who: null,
+      route: { names: [] },
+    });
+    ui.target = 'codex';
+    data.routingPreview = { status: 'error', targetCats: [], reason: null };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({ name: 'Codex', who: 'codex' });
+    expect(chatModels(data, ui).chatComposer.target.routingStatus).toBeUndefined();
   });
   it('keeps Queue previews out of History and retains the real queue entry/target identity', () => {
     const data = fixtureData();

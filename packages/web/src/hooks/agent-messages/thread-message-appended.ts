@@ -1,5 +1,5 @@
 import { fireOwnerMentionNotification, useChatStore } from '@/stores/chatStore';
-import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
+import { scheduleSidebarBackgroundInvalidation } from '@/utils/sidebar-thread-snapshot';
 
 /**
  * PR-3a: the owner-room hint the API sends when a message is stored.
@@ -31,7 +31,7 @@ export function isThreadMessageAppendedHint(value: unknown): value is ThreadMess
 }
 
 export function observeThreadMessageAppended(hint: ThreadMessageAppendedHint): void {
-  void invalidateSidebarProjection();
+  scheduleSidebarBackgroundInvalidation('thread_message_appended');
   if (!hint.mentionsUser) return;
   // Same rule as a message landing in the store: a background thread always notifies, the open
   // thread only while the page is not focused.

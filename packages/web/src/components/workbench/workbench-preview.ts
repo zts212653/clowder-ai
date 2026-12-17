@@ -55,7 +55,6 @@ export function openPreviewSurface(
     previewSurfaceId: surface.id,
     activeSurfaceId: surface.id,
     split: focusInSplit({ ...state, split }, surface.id),
-    sidecar: state.sidecar && sameObject(state.sidecar, surface) ? null : state.sidecar,
     recentlyClosed: [
       ...(current && !sameObject(current, surface) ? [current] : []),
       ...state.recentlyClosed.filter((s) => s.id !== surface.id && !sameObject(s, surface) && s.id !== current?.id),

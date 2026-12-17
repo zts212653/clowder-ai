@@ -122,31 +122,32 @@ describe('F307 child identity history hydration', () => {
     });
     log.rootStarted('root', 'turn-root');
     const common = {
-      type: 'app_server.subexecution' as const,
-      subexecution_id: 'child',
-      root_execution_id: 'root',
-      parent_execution_id: 'root',
-      root_turn_id: 'turn-root',
-      parent_turn_id: 'turn-root',
-      agent_path: '/root/reader',
+      v: 1,
+      kind: 'subexecution',
+      subexecutionId: 'child',
+      rootExecutionId: 'root',
+      parentExecutionId: 'root',
+      rootTurnId: 'turn-root',
+      parentTurnId: 'turn-root',
+      agentPath: '/root/reader',
       depth: 1,
-    };
-    await log.observe({ ...common, event_id: 'started', occurred_at: 1000, stage: 'started' });
+    } satisfies Omit<ProviderSubexecutionSemanticEvent, 'id' | 'occurredAt' | 'stage'>;
+    await log.observe({ ...common, id: 'started', occurredAt: 1000, stage: 'started' });
     await log.observe({
       ...common,
-      event_id: 'result',
-      occurred_at: 1250,
+      id: 'result',
+      occurredAt: 1250,
       stage: 'message',
-      turn_id: 'child-turn',
+      turnId: 'child-turn',
       content: 'Two distinct reports',
-      message_phase: 'final_answer',
+      messagePhase: 'final_answer',
     });
     await log.observe({
       ...common,
-      event_id: 'completed',
-      occurred_at: 1500,
+      id: 'completed',
+      occurredAt: 1500,
       stage: 'completed',
-      turn_id: 'child-turn',
+      turnId: 'child-turn',
     });
     const records = await store.getByThread(threadId);
     apiFetchMock.mockResolvedValue({

@@ -29,6 +29,14 @@ export function sanitizeCapabilityForAudit(entry: CapabilityEntry | null): Capab
   const sanitized: CapabilityEntry = { ...entry };
   if (entry.mcpServer) sanitized.mcpServer = sanitizeMcpServer(entry.mcpServer);
   if (entry.mcpServerOverride) sanitized.mcpServerOverride = sanitizeMcpServer(entry.mcpServerOverride);
+  // Per-source launch configs carry the same env/header credentials as the base
+  // entry; they must cross the same redaction boundary for responses and audit.
+  if (entry.sourceVariants) {
+    sanitized.sourceVariants = entry.sourceVariants.map((variant) => ({
+      ...variant,
+      mcpServer: sanitizeMcpServer(variant.mcpServer),
+    }));
+  }
   return sanitized;
 }
 

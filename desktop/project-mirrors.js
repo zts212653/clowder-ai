@@ -138,6 +138,7 @@ function prepareProjectMirrors({
   projectDir,
   log = () => {},
   rebuildMirrors = [],
+  onDocsPreflight,
   platform = process.platform,
 }) {
   const rebuild = new Set(rebuildMirrors);
@@ -159,7 +160,7 @@ function prepareProjectMirrors({
     if (platform === 'win32' && PHYSICAL_RESOURCES.has(mirror)) {
       // Failure is fatal: a readable probe must not hide an incomplete copy or
       // overwrite a modified resource. Readiness still performs its full reads.
-      preparePhysicalResource({ source, destination, installRoot, mirror, log }, rebuild);
+      preparePhysicalResource({ source, destination, installRoot, mirror, log, onDocsPreflight }, rebuild);
       continue;
     }
     try {

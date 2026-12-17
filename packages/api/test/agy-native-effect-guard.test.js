@@ -109,7 +109,7 @@ test('AGY executable customization aliases are protected while ordinary source i
 });
 
 test('read-only invocations keep existing native and MCP restrictions', () => {
-  for (const name of ['write_to_file', 'run_command', 'call_mcp_tool', 'invoke_subagent']) {
+  for (const name of ['write_to_file', 'run_command', 'call_mcp_tool', 'invoke_subagent', 'update_steps', 'swarm']) {
     assert.equal(decideAgyNativeHookPayload(payload(name, {}), { ...options, readOnly: true }).decision, 'deny');
   }
   assert.equal(
@@ -117,6 +117,30 @@ test('read-only invocations keep existing native and MCP restrictions', () => {
       .decision,
     'allow',
   );
+});
+
+test('AGY 1.5.19 default-agent tools: update_steps is allowed in normal mode only, swarm is denied fail-closed', () => {
+  const stepsArgs = { steps: [{ title: 'Check diff', status: 'in_progress' }] };
+  assert.equal(decideAgyNativeHookPayload(payload('update_steps', stepsArgs), options).decision, 'allow');
+  assert.equal(
+    decideAgyNativeHookPayload(payload('update_steps', stepsArgs), { ...options, readOnly: true }).decision,
+    'deny',
+  );
+  assert.equal(
+    decideAgyNativeHookPayload(payload('update_steps', stepsArgs), { ...options, pluginServerName: 'plugin-x' })
+      .decision,
+    'deny',
+  );
+
+  for (const modeOpts of [
+    options,
+    { ...options, readOnly: true },
+    { ...options, watcherTools: { 'cat-cafe-memory': ['cat_cafe_search_evidence'] } },
+    { ...options, pluginServerName: 'plugin-x' },
+  ]) {
+    const verdict = decideAgyNativeHookPayload(payload('swarm', { action: 'status' }), modeOpts);
+    assert.equal(verdict.decision, 'deny');
+  }
 });
 
 test('the official CLI settings and mounted skill view are host control data, including symlink targets', () => {

@@ -8,6 +8,9 @@ import { WorkspacePreviewReadError } from '../domains/workspace/workspace-previe
 import { WorkspaceSecurityError } from '../domains/workspace/workspace-security.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
 
+export const WORKSPACE_PREVIEW_DESCRIPTOR_HEADER = 'x-clowder-workspace-preview';
+const XLSX_MEDIA_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
 const previewTarget = z.object({ worktreeId: z.string().min(1).max(256), path: z.string().min(1).max(2048) }).strict();
 
 export function registerWorkspaceContentPreviewRoutes(
@@ -23,7 +26,23 @@ export function registerWorkspaceContentPreviewRoutes(
     try {
       const preview = await deps.workspace.open(body.data);
       reply.header('cache-control', 'no-store');
-      return preview ? reply.send(preview) : reply.status(204).send();
+      if (!preview) return reply.status(204).send();
+      const { rendererOrigin, entrypointPath, bridgeVersion, fileName, mediaType } = preview;
+      if (mediaType === XLSX_MEDIA_TYPE) {
+        reply.header(
+          WORKSPACE_PREVIEW_DESCRIPTOR_HEADER,
+          encodeURIComponent(
+            JSON.stringify({
+              rendererOrigin,
+              entrypointPath,
+              bridgeVersion,
+              fileName,
+              mediaType,
+            }),
+          ),
+        );
+      }
+      return reply.send(preview);
     } catch (error) {
       if (error instanceof WorkspacePreviewSelectionError)
         return reply.status(409).send({ error: { code: 'preview_provider_selection_required' } });

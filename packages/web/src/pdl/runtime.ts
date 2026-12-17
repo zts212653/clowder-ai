@@ -1,6 +1,5 @@
 import loadOrder from '../../public/pdl/load-order.json';
 import { chatModels } from './chat-models';
-import { frameRequest } from './frame-bridge';
 import type { ChatPort } from './types';
 
 const { scripts, styles } = loadOrder;
@@ -9,13 +8,18 @@ const { scripts, styles } = loadOrder;
 const build = process.env.NEXT_PUBLIC_CAT_CAFE_BUILD_REVISION;
 const ofBuild = (url: string) => (build ? `${url}?v=${encodeURIComponent(build)}` : url);
 
+async function readDefaultTheme(): Promise<unknown> {
+  const response = await fetch(ofBuild('/vendor/pdl/default-theme.json'), { signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) throw new Error(`Failed to load the built-in PDL theme (${response.status})`);
+  return response.json();
+}
+
 export const scriptSources = [
   ...scripts.map((path) => `/pdl/${path}`),
   '/pdl-app/api.js',
   '/pdl-app/appearance.js',
   '/pdl-app/plugin-config.js',
   '/pdl-app/plugins.js',
-  '/pdl-app/starry.js',
   '/pdl-app/workbench-data.js',
   '/pdl-app/planning-data.js',
   '/pdl-app/work-details.js',
@@ -49,29 +53,40 @@ export function mountChat(port: ChatPort): Promise<void> {
 }
 
 async function startChat(port: ChatPort): Promise<void> {
-  window.clowderFrameRequest = frameRequest;
   if (document.readyState === 'loading')
     await new Promise<void>((resolve) =>
       document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }),
     );
-  for (const path of styles) {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = ofBuild(`/pdl/${path}`);
-    await new Promise<void>((resolve, reject) => {
-      link.onload = () => resolve();
-      link.onerror = () => reject(new Error(`Failed to load ${path}`));
-      document.head.append(link);
-    });
-  }
-  for (const path of scriptSources) {
-    await new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = ofBuild(path);
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error(`Failed to load ${path}`));
-      document.body.append(script);
-    });
-  }
-  await window.clowderChat.start(port, chatModels);
+  await Promise.all(
+    styles.map(
+      (path) =>
+        new Promise<void>((resolve, reject) => {
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = ofBuild(`/pdl/${path}`);
+          link.onload = () => resolve();
+          link.onerror = () => reject(new Error(`Failed to load ${path}`));
+          document.head.append(link);
+        }),
+    ),
+  );
+  await Promise.all(
+    scriptSources.map(
+      (path) =>
+        new Promise<void>((resolve, reject) => {
+          const script = document.createElement('script');
+          // Ordered classic scripts can download concurrently while still evaluating in manifest order.
+          script.async = false;
+          script.src = ofBuild(path);
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error(`Failed to load ${path}`));
+          document.body.append(script);
+        }),
+    ),
+  );
+  await window.clowderChat.start(
+    port,
+    chatModels,
+    process.env.NODE_ENV === 'production' ? readDefaultTheme : undefined,
+  );
 }

@@ -25,7 +25,10 @@ vi.mock('@/utils/api-client', () => ({
     json: async () => ({ queue: [], activeInvocations: [] }),
   })),
 }));
-vi.mock('@/utils/sidebar-thread-snapshot', () => ({ invalidateSidebarProjection: vi.fn() }));
+vi.mock('@/utils/sidebar-thread-snapshot', () => ({
+  invalidateSidebarProjection: vi.fn(),
+  scheduleSidebarBackgroundInvalidation: vi.fn(),
+}));
 vi.mock('@/utils/offline-store', () => ({ saveThreadActiveState: vi.fn(async () => {}) }));
 vi.mock('@/stores/chatStore', () => {
   const thread = {

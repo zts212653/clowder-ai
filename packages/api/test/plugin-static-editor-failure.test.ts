@@ -9,7 +9,11 @@ import { MemoryHostBrokerStore } from '../src/domains/plugin/host-broker/stores.
 import { HostBrokerError } from '../src/domains/plugin/host-broker/types.js';
 import { staticEditorFixture, staticEditorManifest } from './plugin-static-editor.fixture.js';
 
-async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 'lease-renew', observerThrows = false) {
+async function heartbeatFixture(
+  t: TestContext,
+  stage: 'package-verification' | 'slow-verification' | 'lease-renew',
+  observerThrows = false,
+) {
   const f = await staticEditorFixture(staticEditorManifest());
   const installed = await f.install();
   const id = installed.pluginInstanceId;
@@ -29,6 +33,7 @@ async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 
   const broker = new HostBrokerControlPlane({ inventory: f.store, store, now: () => now });
   const locator = new FilesystemVerifiedPluginPackageLocator(join(f.root, 'cache'));
   let armed = false;
+  let verificationCount = 0;
   let verificationGate: Promise<void> | undefined;
   let entered!: () => void;
   const verificationEntered = new Promise<void>((resolve) => {
@@ -44,10 +49,11 @@ async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 
       const pkg = await locator.resolveInstalledPackage(digest);
       const verifyStaticIntegrity = pkg.verifyStaticIntegrity?.bind(pkg);
       const verify = async (work: () => Promise<void>) => {
-        if (armed && stage === 'package-verification') {
+        if (armed && stage !== 'lease-renew') {
+          verificationCount++;
           entered();
           await verificationGate;
-          throw fault;
+          if (stage === 'package-verification') throw fault;
         }
         await work();
       };
@@ -94,6 +100,7 @@ async function heartbeatFixture(t: TestContext, stage: 'package-verification' | 
     secret,
     handle,
     verificationEntered,
+    verificationCount: () => verificationCount,
     arm: () => {
       armed = true;
     },
@@ -170,23 +177,58 @@ test('diagnostic observer failure cannot prevent editor revocation or the durabl
   assert.equal(await f.runtime.resolve(f.id, 'docx'), undefined);
 });
 
-test('an overdue heartbeat reports timer delay separately from a real expired Broker lease', async (t) => {
+test('a ready editor replaces an expired Broker lease after a long scheduling delay', async (t) => {
   const f = await heartbeatFixture(t, 'lease-renew');
-  // No injected exception: the actual Broker rejects renewal after its authority expires.
+  // Real expiration, without injecting a renewal exception.
   f.setTime(71_000);
   t.mock.timers.tick(10_000);
-  const instance = await waitForCrash(f);
-  const report = f.reports[0] as {
-    timerLagMs: number;
-    failedStage: string;
-    occurredAt: number;
-    error: { code: string };
-  };
-  assert.equal(report.timerLagMs, 60_000);
-  assert.equal(report.failedStage, 'lease-renew');
-  assert.equal(report.error.code, 'SESSION_NOT_ACTIVE');
-  assert.equal(report.occurredAt, 71_000);
-  assert.equal(instance.lastRuntimeError?.occurredAt, report.occurredAt);
+  let replacement;
+  const deadline = performance.now() + 5_000;
+  while (!replacement && performance.now() < deadline) {
+    const instance = await f.f.store.read.instances.get(f.id);
+    assert.notEqual(instance?.runtimeState, 'crashed');
+    const current = await f.runtime.resolve(f.id, 'docx');
+    if (current?.executionLease !== f.handle.executionLease) replacement = current;
+    if (!replacement) await turn();
+  }
+  assert.ok(replacement, 'the ready editor should open a freshly admitted surface');
+  assert.equal(replacement.lifecycleRevision, f.handle.lifecycleRevision);
+  assert.equal(replacement.packageDigest, f.handle.packageDigest);
+  assert.equal(f.reports.length, 0);
+  await assert.rejects(f.runtime.features.run(f.handle.executionLease, async () => assert.fail('stale edit')));
+  const sessions = (await f.store.snapshot()).sessions;
+  assert.equal(sessions.filter((session) => session.phase === 'active').length, 1);
+  assert.ok(sessions.some((session) => session.phase === 'closed' && session.closeReason === 'runtime_lease_expired'));
+
+  // A replacement that expires before one healthy periodic heartbeat cannot restart indefinitely.
+  f.setTime(141_000);
+  t.mock.timers.tick(10_000);
+  await waitForCrash(f);
+  assert.equal((await f.store.snapshot()).sessions.length, 2);
+  assert.equal(f.reports.length, 1);
+});
+
+test('a slow successful package check keeps the original ready editor lease usable', async (t) => {
+  const f = await heartbeatFixture(t, 'slow-verification');
+  const release = f.holdVerification();
+  t.after(release);
+  f.arm();
+  f.setTime(15_709); // First heartbeat arrives 4,709 ms late.
+  t.mock.timers.tick(10_000);
+  await f.verificationEntered;
+  for (const now of [25_709, 35_709]) {
+    f.setTime(now);
+    t.mock.timers.tick(10_000);
+    await turn();
+  }
+  f.setTime(45_141); // The successful check takes 29,432 ms on the Host clock.
+  assert.equal(f.verificationCount(), 1, 'a slow check must not accumulate additional scans');
+  f.disarm();
+  release();
+  const [session] = (await f.store.snapshot()).sessions;
+  assert.ok((session?.activeLeaseExpiresAt ?? 0) > 45_141, 'the real Broker lease expired during verification');
+  assert.equal(await f.runtime.features.run(f.handle.executionLease, async () => 'saved'), 'saved');
+  assert.equal(f.reports.length, 0);
 });
 
 test('a failed heartbeat released after stop cannot diagnose or crash the replacement generation', async (t) => {

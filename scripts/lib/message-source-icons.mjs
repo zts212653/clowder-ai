@@ -78,7 +78,8 @@ export function registeredConnectorSvgs(root) {
 /** Resolve constants by TypeScript lexical binding, never by a file-wide name exclusion. */
 function moduleStringBindings(ast, text) {
   const file = ast.fileName;
-  const sameFile = (name) => resolve(name) === file;
+  const resolvedFile = resolve(file);
+  const sameFile = (name) => resolve(name) === resolvedFile;
   const host = {
     getSourceFile: (name) => (sameFile(name) ? ast : undefined),
     getDefaultLibFileName: () => '',

@@ -2,6 +2,46 @@
 'use strict';
 const projectFiles = {};
 const projectWorks = {};
+function memorySourceContainer(from) {
+  return (from && trigChain(from).lc) || navFocusC();
+}
+function memoryDestination(from) {
+  const entry = pdlPageDecl('memory'),
+    opening = entry && pdlOpenOf(entry, from),
+    region = opening && REGION_TABS[opening.target] ? opening.target : null,
+    key = region && ENGINE_PARTS.rtPageKey(region, entry);
+  return {
+    entry: entry,
+    region: region,
+    key: key,
+    sk: region
+      ? navTabKey(region, key)
+      : opening && opening.target !== ctPages()
+        ? opening.target
+        : memorySourceContainer(from),
+  };
+}
+// Browsing changes end the detail selection after the native leave check commits.
+function memoryBrowseAt(sk, then) {
+  function browse() {
+    NAV.fwd[sk] = [];
+    return chatAction('memoryBrowse').then(function (result) {
+      return result !== false && then ? then() : result;
+    });
+  }
+  if (navArg('detail', sk)) {
+    const base = navStack(sk)[0],
+      args = Object.assign({}, base.a);
+    delete args.detail;
+    return navSwitchC(sk, base.f, args, browse);
+  }
+  return browse();
+}
+function memoryForgetBack(sk) {
+  navStale();
+  navBack(sk);
+  NAV.fwd[sk] = [];
+}
 function projectData(owner) {
   const project = chatDataSnapshot.project;
   return project && project[owner];
@@ -94,8 +134,15 @@ function dlgNeed(dd, ids, msg) {
 }
 function receiveTerminalOutput(data) {
   const source = projectData('terminal'),
-    output = source.mine.id === data.id ? source.mine : source.outputs[data.id];
-  output.output += data.data;
+    mine = source.mine.id === data.id,
+    output = mine ? source.mine : source.outputs[data.id],
+    next = Object.assign({}, output, { output: output.output + data.data }),
+    terminal = Object.assign(
+      {},
+      source,
+      mine ? { mine: next } : { outputs: Object.assign({}, source.outputs, { [data.id]: next }) },
+    );
+  receiveProjectData(Object.assign({}, chatDataSnapshot.project, { terminal: terminal }));
 }
 function bindProject() {
   const homeSections = [
@@ -172,7 +219,6 @@ function bindProject() {
       panel = rtCur('panel');
     [
       ['ops', 'gov', 'govPath'],
-      ['evolution', 'sub', 'evoId'],
       ['signals', 'sub', 'sigDetail'],
       ['team', 'sub', 'teamSub'],
     ].forEach(function (item) {
@@ -180,9 +226,6 @@ function bindProject() {
       if (inFocus || panel === item[0])
         S.ws[item[2]] = navArg(item[1], inFocus ? focused : navTabKey('panel', item[0])) || null;
     });
-    if (S.ws.evoId) {
-      S.ws.evoReading[S.ws.evoId] ||= { view: 'judge', stage: null, decision: '', notice: '' };
-    }
   });
   S.sys = store.get('sys', { record: 'collapsed' });
   S.lang = store.get('lang', 'zh');
@@ -197,6 +240,8 @@ function bindProject() {
     },
     set: function (value) {
       if (value == null) {
+        if (S.quickStartShowcase?.launched && S.quickStartShowcase.threadId === S.thread && navTabs('panel').open)
+          S.quickStartShowcase.userClosedPanel = true;
         navTabs('panel').open = false;
         return;
       }
@@ -210,6 +255,62 @@ function bindProject() {
       render(true);
     } else ENGINE_PARTS.openTab('panel', S.lastPanel);
   };
+  VM.panelToggles = function () {
+    return {
+      shown: space() === 'cafe' && chatPort.exportMids === undefined,
+      navExpanded: window.innerWidth <= 960 ? !!S.navOpen : !CS.navHidden,
+      workbenchExpanded: !!rtCur('panel'),
+    };
+  };
+  ENGINE_PARTS.panelToggles = function () {
+    const toggles = VM.panelToggles(),
+      navLabel = tc('chatHeader.openList'),
+      workbenchLabel = tc('frame.workbench');
+    return {
+      shown: toggles.shown,
+      navExpanded: toggles.navExpanded,
+      workbenchExpanded: toggles.workbenchExpanded,
+      nav: btn(navLabel, {
+        icon: 'panelLeft',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: navLabel,
+        tip: navLabel,
+        act: 'topbarToggleNav',
+        data: ' data-panel-toggle="nav"',
+        pressed: toggles.navExpanded,
+      }),
+      workbench: btn(workbenchLabel, {
+        icon: 'panelRight',
+        iconOnly: true,
+        cls: 'panel-toggle',
+        aria: workbenchLabel,
+        tip: workbenchLabel,
+        act: 'topbarToggleWorkbench',
+        data: ' data-panel-toggle="workbench"',
+        pressed: toggles.workbenchExpanded,
+      }),
+    };
+  };
+  A.topbarToggleNav = function () {
+    if (window.innerWidth <= 960) S.navOpen = !S.navOpen;
+    else pathSet('cs.navHidden', !CS.navHidden);
+    render(true);
+  };
+  A.topbarToggleWorkbench = function () {
+    if (!rtCur('panel')) return A.wsReopen();
+    navTabs('panel').open = false;
+    render(true);
+  };
+  KEY_FNS.push(function (e) {
+    if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'b' && key !== '\\') return;
+    if (e.target?.closest?.('input, textarea, [contenteditable="true"]')) return;
+    e.preventDefault();
+    A.topbarToggleNav();
+    return true;
+  });
   // path / v: set one state before opening (the find's query into the works search), as open does
   A.wsTool = function (d) {
     if (d.path) pathSet(d.path, d.v, d);
@@ -223,6 +324,12 @@ function bindProject() {
   A.wsReopen = function () {
     const key = navTabCur('panel');
     return ENGINE_PARTS.openTab('panel', key && PANEL_VIEWS[key] && panelShown(key) ? key : S.lastPanel);
+  };
+  A.wsRootChoose = function (d) {
+    return chatAction('workspaceRootSelect', { id: d.id, root: d.root || '' });
+  };
+  A.wsRootRemove = function (d) {
+    return chatAction('workspaceRootRemove', { id: d.id });
   };
   A.wsPop = function (d, el) {
     S.ws.pop = S.ws.pop === d.v ? null : d.v;
@@ -335,6 +442,9 @@ function bindProject() {
     };
   });
 
+  // The official package places this entry; the Host owns the workbench and its session-scoped reads.
+  PAGES.memoryPlugin = PAGES.memory;
+
   VM.system = function () {
     const desktop = projectDesktop(),
       native = desktop.desktopSystem,
@@ -360,6 +470,11 @@ function bindProject() {
       S.lang = value === 'en' ? 'en' : 'zh';
       CS.lang = S.lang;
       store.set('lang', S.lang);
+      if (typeof pdlThemeRelocalize === 'function') {
+        pdlThemeRelocalize();
+        if (typeof pdlBaseTake === 'function') pdlBaseTake();
+        if (typeof pdlEffectiveSync === 'function') pdlEffectiveSync();
+      }
     }
     if (key === 'record') {
       S.sys.record = value;
@@ -403,15 +518,54 @@ function bindProject() {
     };
   };
   const filePage = VM.filePage;
+  const inlineXlsx = function (file) {
+    return !!(
+      chatPort.workspaceXlsxPreviews &&
+      file &&
+      /\.xlsx$/i.test(file.p) &&
+      !/^(?:[\\/]|[a-z]:)/i.test(file.p) &&
+      workbenchModels().worktrees.some(function (tree) {
+        return tree.id === file.w || tree.rootIdentity === file.w;
+      })
+    );
+  };
+  PDL_COMPONENTS.workspaceXlsxPreview = function (p, sc, root) {
+    const target = pvDeep(p, root, sc);
+    const key = h(JSON.stringify([target.worktreeId, target.path]));
+    return (
+      '<div class="workspace-xlsx-preview" data-live-island data-island="workspace-xlsx:' +
+      key +
+      '" data-workspace-xlsx-preview data-worktree-id="' +
+      h(target.worktreeId) +
+      '" data-path="' +
+      h(target.path) +
+      '"></div>'
+    );
+  };
+  onRender(function () {
+    if (chatPort.workspaceXlsxPreviews) {
+      chatPort.workspaceXlsxPreviews(Array.from(document.querySelectorAll('#app [data-workspace-xlsx-preview]')));
+    }
+  });
   let editingOfficeFile = null;
   VM.filePage = function () {
-    const model = filePage(),
-      docs = documentModels();
+    const selected = projectFiles[S.panel];
+    let model = filePage();
+    const inline = inlineXlsx(selected);
+    // The requested tab can switch before the host publishes that file's snapshot.
+    if (selected && (model?.filePath !== selected.p || model.worktreeId !== selected.w)) {
+      if (!inline) return { load: 'loading' };
+      model = { path: selected.p, name: selected.p.split('/').pop(), filePath: selected.p, worktreeId: selected.w };
+    }
+    if (inline && model.load !== 'error') model = Object.assign({}, model, { inlineXlsx: true, documentFrame: null });
+    const docs = documentModels();
+    const documentEditing = Boolean(model?.documentEditor && editingOfficeFile === model.documentFrame);
     return model
       ? Object.assign({}, model, {
           documentReview: docs.documentReview,
           annotations: docs.documentAnnotations,
-          documentFrame: model.documentEditor && model.documentFrame !== editingOfficeFile ? null : model.documentFrame,
+          documentEditing,
+          documentFrame: documentEditing ? model.documentFrame + '&mode=edit' : model.documentFrame,
         })
       : null;
   };
@@ -453,16 +607,27 @@ function bindProject() {
     live: 'ws.live',
     board: 'ws.board',
     schedule: 'ws.schedule',
-    eval: 'ws.eval',
     signals: 'cafe.ws.signals',
     team: 'cafe.ws.team',
     ops: 'cafe.ws.ops',
     replay: 'ws.replay',
-    evolution: 'cafe.ws.evolution',
     preview: 'ws.preview',
   };
   Object.keys(panels).forEach(function (key) {
     PANELS[key] = function () {
+      const tree = key === 'files' && vmRead('files')?.tree;
+      if (tree) {
+        const loaded = (S.treeLoaded.wcFiles ||= {});
+        const open = S.folds[FOLD_TREE + 'wcFiles'];
+        Object.keys(loaded).forEach(function (path) {
+          if (Object.hasOwn(tree, path)) return;
+          delete loaded[path];
+          if (open) delete open[path];
+        });
+        Object.keys(tree).forEach(function (path) {
+          if (path) loaded[path] = true;
+        });
+      }
       return pdlView(panels[key]);
     };
   });
@@ -537,10 +702,26 @@ function bindProject() {
   A.worksRestart = function () {
     return chatAction('worksRestart');
   };
-
-  A.wsRefluxDelete = function (d) {
-    return chatAction('wsRefluxDelete', d);
+  A.worksFind = function () {
+    /* The search box stores its live term on S.wkQ; Enter submits that term.
+       The declared-key handler already prevents the default form-less Enter. */
+    return chatAction('worksFind', { v: S.wkQ || '' });
   };
+  FORMS.worksFind = A.worksFind;
+  A.worksResetFilters = function () {
+    S.wkQ = '';
+    S.ws.wk.f = 'all';
+    S.ws.wk.cat = '';
+    render(true);
+    return chatAction('worksFind', { v: '' });
+  };
+  A.worksFindCancel = function () {
+    return chatAction('worksFind', { v: '' });
+  };
+  A.worksFindContinue = function () {
+    return chatAction('worksFindContinue');
+  };
+
   A.pvDiscovered = function (d) {
     return chatAction('pvDiscovered', d);
   };
@@ -601,29 +782,6 @@ function bindProject() {
     return chatAction('boardSelect');
   };
   SET_AFTER['ws.hbView'] = SET_AFTER['ws.hbItem'];
-  SET_AFTER['ws.boardV'] = function () {
-    return chatAction('boardBrowse');
-  };
-  CHANGES.wsExtSec = function (e) {
-    S.ws.extSec = e.target.value;
-    return chatAction('boardBrowse');
-  };
-  A.wsExtImport = function (d) {
-    return chatAction('wsExtImport', d);
-  };
-  A.wsImportProject = function () {
-    dialog({
-      kind: 'wsImportProject',
-      on: function () {
-        return chatAction('boardImportProject', {
-          name: val('dlg-n'),
-          path: val('dlg-p'),
-          backlog: val('dlg-b'),
-          description: val('dlg-d'),
-        });
-      },
-    });
-  };
   const openBoardDialog = A.dialog;
   A.dialog = async function (d) {
     if (d.kind === 'vote')
@@ -634,200 +792,8 @@ function bindProject() {
           return A.voteStart(this);
         },
       });
-    if (!['intent', 'triage', 'reflux', 'clarification', 'slice', 'hbSelfClaim', 'frame'].includes(d.kind))
-      return openBoardDialog(d);
     if (d.kind === 'hbSelfClaim') return A.hbClaimDialog(d);
-    if (d.kind === 'frame') {
-      const fields = boardModels().boardFrame,
-        owner = boardModels().boardFrameId;
-      return dialog({
-        kind: 'frame',
-        args: fields,
-        on: function () {
-          return chatAction('boardFrameSave', {
-            id: owner,
-            values: JSON.stringify(
-              Object.fromEntries(
-                ['sponsor', 'motivation', 'successMetric', 'constraints', 'currentWorkflow', 'provenanceMap'].map(
-                  function (k, i) {
-                    return [k, val('dlg-q' + i)];
-                  },
-                ),
-              ),
-            ),
-          });
-        },
-      });
-    }
-    if (d.kind === 'triage') {
-      const card = projectData('board').external.detail.cards.find(function (c) {
-        return c.id === d.cardId;
-      });
-      return dialog({
-        kind: 'triage',
-        args: Object.assign({}, d, { values: card.triage || {}, hasValues: !!card.triage }),
-      });
-    }
-    return A[d.kind](d);
-  };
-  A.intent = function (d) {
-    dialog({ kind: 'intent', args: d });
-  };
-  A.intentSave = function (d) {
-    const keys = [
-        'actor',
-        'contextTrigger',
-        'goal',
-        'objectState',
-        'successSignal',
-        'nonGoal',
-        'sourceTag',
-        'sourceDetail',
-        'decisionOwner',
-        'confidence',
-        'originalText',
-      ],
-      body = Object.fromEntries(
-        keys.map(function (k) {
-          return [k, val('intent-' + k)];
-        }),
-      ),
-      required = keys.filter(function (k) {
-        return k !== 'sourceTag';
-      });
-    if (
-      required.some(function (k) {
-        return !body[k].trim();
-      })
-    ) {
-      dialog({ kind: 'intent', args: Object.assign({}, d, { values: body, hasValues: true }) });
-      dlgNeed(
-        S.dialog,
-        required.map(function (k) {
-          return 'intent-' + k;
-        }),
-      );
-      return false;
-    }
-    body.confidence = +body.confidence;
-    return chatAction('wsIntentSave', { projectId: d.projectId, body: JSON.stringify(body) });
-  };
-  A.triageSave = function (d) {
-    const keys = ['clarity', 'groundedness', 'necessity', 'coupling'],
-      body = Object.fromEntries(
-        keys.map(function (k) {
-          return [k, val('triage-' + k)];
-        }),
-      );
-    body.sizeBand = val('triage-sizeBand');
-    if (
-      keys.some(function (k) {
-        return !body[k].trim();
-      })
-    ) {
-      dialog({ kind: 'triage', args: Object.assign({}, d, { values: body, hasValues: true }) });
-      dlgNeed(
-        S.dialog,
-        keys.map(function (k) {
-          return 'triage-' + k;
-        }),
-      );
-      return false;
-    }
-    keys.forEach(function (k) {
-      body[k] = +body[k];
-    });
-    return chatAction('wsTriageSave', { projectId: d.projectId, cardId: d.cardId, body: JSON.stringify(body) });
-  };
-  A.reflux = function (d) {
-    let dd;
-    dialog({
-      kind: 'reflux',
-      on: function () {
-        if (dlgNeed(dd, ['reflux-title', 'reflux-insight', 'reflux-evidence'])) return false;
-        return chatAction('wsRefluxSave', {
-          projectId: d.projectId,
-          body: JSON.stringify(
-            Object.fromEntries(
-              ['category', 'title', 'insight', 'evidence'].map(function (k) {
-                return [k, val('reflux-' + k)];
-              }),
-            ),
-          ),
-        });
-      },
-    });
-    dd = S.dialog;
-  };
-  A.clarification = function (d) {
-    let dd;
-    dialog({
-      kind: 'clarification',
-      on: function () {
-        const op = picked('clarification-op');
-        if (op === 'answer' && dlgNeed(dd, ['clarification-answer'])) return false;
-        return chatAction('wsClarifySave', {
-          projectId: d.projectId,
-          id: d.id,
-          op: op,
-          answer: val('clarification-answer'),
-        });
-      },
-    });
-    dd = S.dialog;
-  };
-  A.slice = function (d) {
-    const x = d.id
-        ? projectData('board').external.detail.slices.find(function (x) {
-            return x.id === d.id;
-          })
-        : {},
-      values = Object.assign(
-        {
-          name: '',
-          description: '',
-          actor: '',
-          workflow: '',
-          verifiableOutcome: '',
-          sliceType: 'learning',
-          status: 'planned',
-        },
-        x,
-        { cardIds: x.cardIds || [] },
-      );
-    let dd;
-    dialog({
-      kind: 'slice',
-      args: { editing: !!d.id, values: values },
-      on: function () {
-        if (
-          dlgNeed(
-            dd,
-            ['name', 'description', 'actor', 'workflow', 'verifiableOutcome'].map(function (k) {
-              return 'slice-' + k;
-            }),
-          )
-        )
-          return false;
-        const body = Object.fromEntries(
-          ['name', 'description', 'actor', 'workflow', 'verifiableOutcome', 'cardIds', 'sliceType', 'status'].map(
-            function (k) {
-              return [k, val('slice-' + k)];
-            },
-          ),
-        );
-        body.cardIds = body.cardIds
-          .split(',')
-          .map(function (v) {
-            return v.trim();
-          })
-          .filter(Boolean);
-        if (d.id) delete body.sliceType;
-        else delete body.status;
-        return chatAction('wsSliceSave', { projectId: d.projectId, id: d.id, body: JSON.stringify(body) });
-      },
-    });
-    dd = S.dialog;
+    return openBoardDialog(d);
   };
   A.hbClaimDialog = async function (d) {
     await chatAction('boardDialog', Object.assign({}, d, { kind: 'hbSelfClaim' }));
@@ -876,9 +842,6 @@ function bindProject() {
     }
     return chatAction('hbSelfClaim', { id: d.k, body: JSON.stringify(values) });
   };
-  A.wsTriage = function (d) {
-    return A.dialog(Object.assign({ kind: 'triage' }, d));
-  };
   CHANGES.hbClaimCat = function (e) {
     S.dialog.args.values = {
       catId: e.target.value,
@@ -889,12 +852,6 @@ function bindProject() {
     S.dialog.args.hasValues = true;
     S.dialog.args.scope = projectData('board').dialog.scopes[e.target.value];
     render(true);
-  };
-  A.hubSliceOrder = function (d) {
-    return chatAction('hubSliceOrder', {
-      projectId: boardModels().hubPanel.ext.projectId,
-      keys: JSON.stringify(d.keys),
-    });
   };
   A.featOpen = function (d) {
     S.ws.boardV = 'list';
@@ -1012,7 +969,7 @@ function bindProject() {
     S.ws.toolRange = +e.target.value;
     return chatAction('opsBrowse');
   };
-  ['ws.lbRange', 'ws.obsV', 'ws.rtPage'].forEach(function (path) {
+  ['ws.obsV', 'ws.rtPage'].forEach(function (path) {
     SET_AFTER[path] = function () {
       return chatAction('opsBrowse');
     };
@@ -1033,17 +990,7 @@ function bindProject() {
   CHANGES.wsBrakeMin = function (e) {
     return chatAction('opsBrakeSet', { k: 'thresholdMinutes', v: e.target.value });
   };
-  [
-    'opsBrakeSet',
-    'brakeCheckin',
-    'opEvalRun',
-    'filmSync',
-    'evoSubset',
-    'wsGovPrev',
-    'wsGovApply',
-    'wsScan',
-    'wsRescue',
-  ].forEach(function (name) {
+  ['opsBrakeSet', 'brakeCheckin', 'filmSync', 'wsGovPrev', 'wsGovApply', 'wsScan', 'wsRescue'].forEach(function (name) {
     A[name] = function (d) {
       return chatAction(name, d);
     };
@@ -1084,429 +1031,28 @@ function bindProject() {
   VM.cafeWsOps = function () {
     return ownerFailed('ops') ? { load: 'error' } : projectOps().cafeWsOps;
   };
+  const replayStreamViews = new WeakMap();
   VM.theater = function () {
     if (!projectData('replay')) return ownerFailed('replay') ? { load: 'error' } : null;
     const m = replayModels().theater;
     if (!m) return null;
-    return Object.assign({}, m, { items: m.items.map(chatMessageVM) });
-  };
-  function evoRows(values) {
-    return values.map(function (x) {
-      return { title: x };
+    return Object.assign({}, m, {
+      items: m.items.map(function (item) {
+        let value = replayStreamViews.get(item);
+        if (!value) {
+          value = chatMessageVM(item);
+          replayStreamViews.set(item, value);
+        }
+        return value;
+      }),
     });
-  }
-
-  function evoPreparationVM(p) {
-    if (!p.preparation) return null;
-    const sections = p.preparation.sections,
-      result = {};
-    const current = function (key) {
-      return sections[key].current;
-    };
-    const map = current('object_map'),
-      success = current('success_contract'),
-      measurement = current('measurement_plan'),
-      baseline = current('baseline_diagnosis');
-    const body = function (submission) {
-      return submission && submission.submission ? submission.submission.body : null;
-    };
-    const source = function (submission) {
-      return submission && submission.messageId
-        ? { source: true, linkKind: 'message', threadId: submission.threadId, messageId: submission.messageId }
-        : null;
-    };
-    const objectBody = body(map);
-    result.objectMap = objectBody
-      ? {
-          goal: objectBody.goalStatement === p.program.displayName ? '' : objectBody.goalStatement,
-          summary: objectBody.summary !== objectBody.goalStatement ? objectBody.summary : '',
-          revision: map.ref.version,
-          nextAction: objectBody.nextAction,
-          unknowns: evoRows(objectBody.unknowns),
-          source: source(map),
-          items: objectBody.items.map(function (item) {
-            const decision = item.decision,
-              input = decision && decision.responsibility && decision.responsibility.input;
-            return {
-              id: item.itemId,
-              title: item.label,
-              choiceState: decision ? decision.state : '',
-              choice: decision,
-              decider: decision && decision.responsibility ? decision.responsibility.kind : null,
-              approvalAnchor: input || null,
-              status: item.modifiability.state,
-              scope: item.scope,
-              why: item.why,
-              modifiability: item.modifiability,
-              nextAction: item.nextAction,
-              sources: (map.evidenceSources || [])
-                .filter(function (e) {
-                  return e.sourceKey === item.itemId;
-                })
-                .flatMap(function (e) {
-                  return e.refs
-                    .filter(function (r) {
-                      return r.status === 'available' && r.threadId && r.messageId;
-                    })
-                    .map(function (r) {
-                      return { source: true, linkKind: 'message', threadId: r.threadId, messageId: r.messageId };
-                    });
-                })
-                .concat(
-                  input
-                    ? [
-                        {
-                          choiceSource: true,
-                          linkKind: 'message',
-                          threadId: input.threadId,
-                          messageId: input.messageId,
-                        },
-                      ]
-                    : [],
-                ),
-            };
-          }),
-        }
-      : { items: [], unknowns: [], unavailable: true };
-    const successBody = body(success);
-    result.success = successBody
-      ? {
-          summary: successBody.summary,
-          revision: success.ref.version,
-          source: source(success),
-          criteria: successBody.criteria.map(function (c) {
-            return {
-              id: c.criterionId,
-              text: c.label,
-              title: c.label,
-              sub: c.utilityClaim !== c.label ? c.utilityClaim : '',
-              evidenceRefs: c.gtSourceKeys,
-              observationUnit: c.observationUnit,
-              estimator: c.estimator,
-              counterexample: c.counterexample,
-              validityBounds: c.validityBounds,
-              nextAction: c.nextAction,
-            };
-          }),
-        }
-      : { criteria: [], unavailable: true };
-    const measureBody = body(measurement);
-    result.measurement = measureBody
-      ? {
-          summary: measureBody.summary,
-          revision: measurement.ref.version,
-          source: source(measurement),
-          gtSources: measureBody.gtSources.map(function (g) {
-            return {
-              title: g.label,
-              sub: g.validity.detail,
-              collection: g.collection,
-              validity: g.validity,
-              missingOrDisputed: g.missingOrDisputed,
-              sources: (measurement.evidenceSources || [])
-                .filter(function (e) {
-                  return e.sourceKey === g.sourceKey;
-                })
-                .flatMap(function (e) {
-                  return e.refs
-                    .filter(function (r) {
-                      return r.status === 'available' && r.threadId && r.messageId;
-                    })
-                    .map(function (r) {
-                      return { source: true, linkKind: 'message', threadId: r.threadId, messageId: r.messageId };
-                    });
-                }),
-            };
-          }),
-          conditions: measureBody.conditions.map(function (c) {
-            return { title: c.label, sub: c.scope, modifiability: c.modifiability };
-          }),
-          comparison: measureBody.comparison,
-          unknowns: evoRows(measureBody.unknowns),
-        }
-      : { gtSources: [], conditions: [], comparison: [], unknowns: [], unavailable: true };
-    const baselineBody = body(baseline);
-    result.baseline = baselineBody
-      ? {
-          summary: baselineBody.summary,
-          source: source(baseline),
-          facts: baselineBody.facts.map(function (f) {
-            return { title: f.label, sub: f.limitation };
-          }),
-          explanations: baselineBody.competingExplanations.map(function (e) {
-            return { title: e.hypothesis, sub: e.discriminatingNextStep };
-          }),
-        }
-      : { unavailable: true, facts: [], explanations: [] };
-    return result;
-  }
-
-  const evolutionStages = [
-    'constituting',
-    'instrumenting',
-    'observing',
-    'evaluating',
-    'attributing',
-    'awaiting_intervention',
-    'awaiting_approval',
-    'writing_back',
-    'revalidating',
-    'deciding',
-  ];
-  function evolutionSource(ref, label, href) {
-    const u = href && /^\/thread\//.test(href) ? new URL(href, 'https://owner.invalid') : null;
-    return {
-      title: label,
-      ref: ref,
-      linkKind: u ? 'message' : href && /^https?:\/\//.test(href) ? 'url' : 'none',
-      threadId: u && decodeURIComponent(u.pathname.slice('/thread/'.length)),
-      messageId: u && (u.searchParams.get('messageId') || u.searchParams.get('message')),
-      url: href,
-    };
-  }
-  function evolutionUseVM(p, raw) {
-    if (!raw || !raw.catalog) return { unavailable: true, versions: [], receipts: [], observations: [], unknowns: [] };
-    const catalog = raw.catalog,
-      selected = raw.selected,
-      current = raw.versions.filter(function (v) {
-        return v.sourceCurrent;
-      }),
-      parent = current.length === 1 && current[0].parents.length === 1 ? current[0].parents[0] : null,
-      title = function (ref) {
-        const v = catalog.versions.find(function (v) {
-          return projectRefIdentity(v.versionRef) === projectRefIdentity(ref);
-        });
-        return { title: v && v.title, hasTitle: !!(v && v.title) };
-      };
-    return {
-      unavailable: false,
-      receipt:
-        selected &&
-        selected.uses.find(function (u) {
-          return u.use === 'applied';
-        }),
-      currentTitles: raw.versions
-        .filter(function (v) {
-          return v.adopted;
-        })
-        .map(function (v) {
-          return { title: v.title, hasTitle: !!v.title };
-        }),
-      selected: !!selected,
-      selectedTitle: selected ? title(selected.versionRef) : null,
-      diff: raw.diff ? raw.diff.summary : '',
-      receipts: selected
-        ? selected.uses.map(function (u) {
-            return Object.assign(evolutionSource(u.receiptRef, '', u.ownerHref), {
-              use: u.use,
-              receipt: u,
-              occurredAt: Date.parse(u.occurredAt),
-            });
-          })
-        : [],
-      observations: selected
-        ? selected.evidence.map(function (e) {
-            return Object.assign(evolutionSource(e.evidenceRef, e.label, e.ownerHref), {
-              evidence: true,
-              hasTitle: !!e.label,
-              status: e.status,
-              verified: e.status === 'verified',
-            });
-          })
-        : [],
-      rollback: parent ? { programId: p.program.programId, versionRef: JSON.stringify(parent) } : null,
-      versions: catalog.versions.map(function (v) {
-        return {
-          title: v.title,
-          hasTitle: !!v.title,
-          programId: p.program.programId,
-          versionRef: JSON.stringify(v.versionRef),
-          parentRef: v.parentEdges.map(function (e) {
-            return e.parentVersionRef;
-          }),
-        };
-      }),
-      unknowns: catalog.blockers || [],
-    };
-  }
-  function evolutionDetail(models) {
-    const id = S.ws.evoId,
-      p = models.evolutionOwner;
-    if (!p) return { unavailable: true };
-    const program = p.program,
-      reading = S.ws.evoReading[id],
-      view = reading.view,
-      actualStage = evolutionStages.indexOf(program.stage),
-      stage = reading.stage == null ? actualStage : +reading.stage;
-    const preparation = evoPreparationVM(p),
-      exploration = models.evolutionExploration,
-      use = evolutionUseVM(p, models.evolutionAssets),
-      change = p.lineage && p.lineage.current;
-    const d = {
-      id: id,
-      name: program.displayName,
-      hasName: !!program.displayName,
-      unavailable: false,
-      cycle: program.cycle,
-      view: view,
-      sub: p.origin ? p.origin.title : '',
-      paused: program.lifecycle === 'paused',
-      notice: reading.notice,
-      lifecycle: {
-        mutable: program.lifecycle === 'active' || program.lifecycle === 'paused',
-        revision: program.sequence,
-        canPause: program.lifecycle === 'active',
-        canResume: program.lifecycle === 'paused',
-      },
-      stage: stage,
-      actualStage: actualStage,
-      owner: p,
-      preparation: preparation,
-      exploration: exploration,
-      use: use,
-      useReceipt: use.receipt,
-      progressRequest: {
-        owner: p.origin ? p.origin.createdByCatId : null,
-        canRequest:
-          program.lifecycle === 'active' &&
-          program.stage !== 'awaiting_approval' &&
-          !!p.origin &&
-          !!p.origin.createdByCatId,
-        deliveryState: reading.progressReceipt ? reading.progressReceipt.status : '',
-      },
-      renaming: !!S.renaming && S.renaming.entity === 'evo' && S.renaming.id === id,
-    };
-    d.judge = {
-      change: {
-        proposalRef: change ? change.proposalRef : null,
-        expectedRevision: program.sequence,
-        status: change ? change.status : '',
-        stage: program.stage,
-        refs: change || null,
-        receipt: change ? change.outcomeReceiptRef || change.interventionReceiptRef || null : null,
-        notice: reading.notice,
-        canDecide: models.evolutionCanDecide,
-        canReview: !!change && !!p.origin,
-        canSync:
-          program.lifecycle === 'active' &&
-          !!change &&
-          (change.status === 'pending' || ['writing_back', 'revalidating'].indexOf(program.stage) >= 0),
-      },
-      headline: p.attribution ? p.attribution.headline : '',
-      evidence: p.attribution
-        ? p.attribution.evidence.map(function (e) {
-            return evolutionSource(e, e.label);
-          })
-        : [],
-      competing: p.attribution
-        ? p.attribution.competingAttributions.concat(p.attribution.notAssessedLayers).map(function (e) {
-            return { title: e.label };
-          })
-        : [],
-      unknowns: p.attribution
-        ? evoRows(
-            p.attribution.whyNotChange.concat(
-              p.attribution.gate.blockers.map(function (b) {
-                return b.label;
-              }),
-            ),
-          )
-        : [],
-      eyes: p.observation
-        ? p.observation.connectedEyes.map(function (e) {
-            return evolutionSource(e.ownerSurfaceRef, e.sourceKind, e.ownerHref);
-          })
-        : [],
-      gaps: p.observation
-        ? p.observation.gaps.map(function (e) {
-            return { title: e.message };
-          })
-        : [],
-      automaticStatus: p.observation && p.observation.trigger && p.observation.trigger.automaticStatus,
-      nextEvaluation:
-        p.observation && p.observation.nextEvaluationAt ? Date.parse(p.observation.nextEvaluationAt) : null,
-      decide: reading.decision,
-    };
-    d.hist = {
-      preparation: p.preparation
-        ? Object.values(p.preparation.sections).flatMap(function (s) {
-            return s.history.concat(s.current ? [s.current] : []).map(function (entry) {
-              return {
-                ref: entry.ref,
-                revision: entry.ref.version,
-                state: entry.status,
-                sourceAnchor: entry.messageId ? { threadId: entry.threadId, messageId: entry.messageId } : null,
-                canOpen: !!entry.messageId,
-                title: entry.submission ? entry.submission.title : '',
-                submission: entry.submission,
-                section: entry.section,
-              };
-            });
-          })
-        : [],
-      versions: use.versions,
-      rounds: p.cycles.map(function (c) {
-        return { cycle: c.cycle, decision: c.decision, at: c.closedAt || c.openedAt };
-      }),
-    };
-    return d;
-  }
-  VM.cafeWsEvo = function () {
-    if (ownerFailed('evolution')) return { load: 'error' };
-    const models = projectEvolution(),
-      m = models.cafeWsEvo;
-    if (!m) return null;
-    return Object.assign({}, m, { detail: S.ws.evoId ? evolutionDetail(models) : null });
   };
-
-  ENT.evo = {
-    get: function () {
-      return projectEvolution().evolutionOwner.program;
-    },
-    name: 'displayName',
-    inline: 'evo-name',
-    rename: function (program, value) {
-      return chatPort.action('evolutionRename', { programId: program.programId, v: value });
-    },
-  };
-  ['evoLifecycle', 'evoChangeSync', 'wsEvoDecide', 'evoRequest'].forEach(function (name) {
-    A[name] = function (d) {
-      return chatAction(name, d);
-    };
-  });
-  A.wsEvoApprove = function () {
-    const p = projectEvolution().evolutionOwner;
-    return A.msgJump({ t: p.origin.threadId });
-  };
-  CHANGES.cafeSel = function (e) {
-    if (e.target.id === 'evo-decide') {
-      S.ws.evoReading[S.ws.evoId].decision = e.target.value;
-      render(true);
-    } else return chatAction('evoSelect', { field: e.target.id, v: e.target.value });
-  };
-  INPUTS.evoRequest = function (e) {
-    return chatAction('evoDraft', { v: e.target.value });
-  };
-  A.evoPublication = function (d) {
-    return chatAction('evoPublication', d);
-  };
-  A.wsEvoNew = function () {
-    const threadId = S.route === 'chat' ? S.thread : null;
-    if (!threadId) return;
-    const operationId = PLATFORM.uuid();
-    const form = {
-      kind: 'wsEvoNew',
-      on: function () {
-        if (dlgNeed(form, ['dlg-in'])) return false;
-        return chatPort.action('evolutionNew', { threadId: threadId, operationId: operationId, v: val('dlg-in') });
-      },
-    };
-    dialog(form);
-  };
-
   A.theater = function (d) {
     S.theater = { thread: d.id || S.thread, storyId: d.storyId };
     return chatAction('replayOpen', { id: S.theater.thread, ...(d.storyId ? { storyId: d.storyId } : {}) });
+  };
+  A.rpOlder = function () {
+    return chatAction('rpOlder');
   };
   A.rpPlay = function () {
     return chatAction('rpPlay');
@@ -1783,6 +1329,34 @@ function bindProject() {
     return projectTeam().cafeWsTeam;
   };
   const git = VM.git;
+  const gitFold = A.fold;
+  A.fold = function (d, el) {
+    const result = gitFold(d, el);
+    if (
+      d.f === 'row' &&
+      ['staged', 'unstaged', 'untracked'].some(function (label) {
+        return d.l === tc('wsCode.git.listId', label);
+      }) &&
+      rowOpen(d.l, d.k)
+    ) {
+      const model = workbenchModels().git;
+      if (
+        model.groups.some(function (group) {
+          return (
+            d.l === tc('wsCode.git.listId', group.label) &&
+            group.items.some(function (row) {
+              return row.path === d.k;
+            })
+          );
+        })
+      )
+        return chatAction('gitDiff', { path: d.k });
+    }
+    return result;
+  };
+  A.gitDiff = function (d) {
+    return chatAction('gitDiff', d);
+  };
   VM.git = function () {
     const model = git();
     return model
@@ -1800,7 +1374,13 @@ function bindProject() {
   const memory = VM.cafeMemory;
   VM.cafeMemory = function () {
     const model = memory();
-    return model ? Object.assign({}, model, navArg('detail') ? { all: null } : { detail: null }) : null;
+    return model
+      ? Object.assign(
+          {},
+          model,
+          navArg('detail') ? (model.detail || model.sdoc ? { all: null } : {}) : { detail: null, sdoc: null },
+        )
+      : null;
   };
   SET_AFTER['wc.wt'] = function (v) {
     S.ws.dir = '';
@@ -1948,14 +1528,35 @@ function bindProject() {
   SET_AFTER['wc.qMode'] = function () {
     return chatAction('fileSearch', { q: S.ws.q });
   };
+  let memoryNavigationRequest = null;
+  NAV_RESET.push(function (options) {
+    if (options.popupsOnly) return;
+    const target = memoryDestination(),
+      sk = target.region && rtCur(target.region) !== target.key ? null : target.sk,
+      selected = sk && (target.region || navRouteOf(navTop(sk)) === 'memory') && navArg('detail', sk),
+      raw = projectData('memory');
+    if (!selected || !raw) {
+      memoryNavigationRequest = null;
+      return;
+    }
+    const request = sk + '|' + navTop(sk).id + '|' + JSON.stringify(selected);
+    if (memorySelectionMatches(raw, selected)) {
+      if (selected.family === 'document' && !selected.collection) selected.collection = raw.document.collection;
+      memoryNavigationRequest = request;
+      return;
+    }
+    if (request === memoryNavigationRequest) return;
+    memoryNavigationRequest = request;
+    chatAction('memoryOpen', selected);
+  });
   ['cs.m.cat', 'cs.m.view', 'cs.m.limits.{family}'].forEach(function (path) {
     SET_AFTER[path] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   ['win', 'lib', 'rel.{v}', 'brakeRange', 'brakeWord', 'brakeSel', 'type', 'depth', 'limit'].forEach(function (key) {
     SET_AFTER['cs.m.' + key] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   SET_AFTER['cs.m.docLimits.{id}'] = function (_, d) {
@@ -1977,10 +1578,17 @@ function bindProject() {
   // arriving with a query (the chat find's 记忆 handoff) runs the memory search
   SET_AFTER['cs.m.searched'] = function (v) {
     CS.m.q = v;
-    return chatAction('memorySearch', { q: v });
+    if (!v.trim()) return;
+    return memoryBrowseAt(memoryDestination().sk, function () {
+      return chatAction('memorySearch', { q: v });
+    });
   };
-  FORMS.cafeMemQ = function () {
-    return chatAction('memorySearch', { q: CS.m.q });
+  FORMS.cafeMemQ = function (form) {
+    const q = CS.m.q;
+    if (!q.trim()) return;
+    return memoryBrowseAt(memorySourceContainer(form), function () {
+      return chatAction('memorySearch', { q: q });
+    });
   };
   INPUTS.cafeMemLimit = function (e) {
     const count = Number(e.target.value);
@@ -1989,7 +1597,7 @@ function bindProject() {
       return;
     }
     CS.m.limit = count;
-    return chatAction('memoryBrowse');
+    return memoryBrowseAt(memorySourceContainer(e.target));
   };
 
   A.semanticService = function (d) {
@@ -2078,7 +1686,7 @@ function bindProject() {
   };
   ['taste', 'profile', 'person', 'entity', 'event'].forEach(function (key) {
     SET_AFTER['cs.m.limits.' + key] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   INPUTS.wcQ = function (e) {
@@ -2117,13 +1725,35 @@ function bindProject() {
       if (!owner)
         return chatAction('fileOpenPath', { p: data.p }).then(function (result) {
           if (!result || !result.w) {
-            toast(
-              tc(
-                result && result.code === 'connection_required'
-                  ? 'workbench.file.needsConnection'
-                  : 'workbench.file.unreadable',
-              ),
-            );
+            if (result?.code === 'directory_inventory_unavailable') {
+              dialog({
+                title: tc('work.sourceInventory'),
+                text: tc('workbench.file.inventoryRetry'),
+                ok: tc('common.retry'),
+                on: function () {
+                  return A.wsFile(d).then(function () {
+                    return true;
+                  });
+                },
+              });
+              return false;
+            }
+            const needsConnection = result?.code === 'connection_required';
+            if (needsConnection && result.root) {
+              dialog({
+                title: tc('workbench.file.needsConnection'),
+                text: tc('workbench.file.connectionRequiredHint'),
+                doc: {
+                  id: 'workspace-connection-directory',
+                  text: result.root,
+                  acts: [{ label: tc('composerPop.copyPath'), act: 'copy', args: { v: result.root } }],
+                },
+                ok: tc('common.close'),
+                ack: true,
+              });
+            } else {
+              toast(tc(needsConnection ? 'workbench.file.needsConnection' : 'workbench.file.unreadable'));
+            }
             return false;
           }
           rtOpen('panel', projectFileKey(result), { preview: !!d.preview });
@@ -2133,8 +1763,15 @@ function bindProject() {
       data.p = data.p.slice(owner.root.length + 1);
       data.w = owner.id;
     }
+    if (inlineXlsx(data)) {
+      // The tab switch starts the file lookup alongside preview.
+      rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
+      render(true);
+      return Promise.resolve(true);
+    }
     return chatAction('fileOpen', data).then(function (result) {
-      if (result !== false) {
+      if (result !== false && (!d.allowOpen || d.allowOpen())) {
+        if (d.renderHtml) S.ws.fileMode = 'render';
         rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
         render(true);
         return true;
@@ -2149,7 +1786,8 @@ function bindProject() {
     if (!panelScoped(key)) S.lastPanel = key;
     const data = projectFiles[key],
       model = data && workbenchModels().filePage;
-    if (data && (!model || model.filePath !== data.p || model.worktreeId !== data.w)) chatAction('fileOpen', data);
+    if (data && (!model || model.load === 'error' || model.filePath !== data.p || model.worktreeId !== data.w))
+      chatAction('fileOpen', data);
   };
   REGION_TABS.panel.restore = function (key) {
     if (projectFiles[key]) projectFileKey(projectFiles[key]);
@@ -2160,19 +1798,6 @@ function bindProject() {
       sk = frame === d.k || frame === 'ws.' + d.k ? at : navTabKey('panel', d.k);
     if (d.k === 'signals')
       return chatAction('signalOpen', { id: d.v }).then(function (result) {
-        if (result !== false)
-          navOpen({
-            f: navTop(sk).f,
-            a: { sub: d.v },
-            into: sk,
-            push: true,
-          });
-      });
-    if (d.k === 'evolution')
-      return chatAction(
-        'evolutionOpen',
-        Object.assign({ id: d.v }, d.versionRef === undefined ? {} : { versionRef: d.versionRef }),
-      ).then(function (result) {
         if (result !== false)
           navOpen({
             f: navTop(sk).f,
@@ -2196,9 +1821,6 @@ function bindProject() {
   A.traceMsg = function (d) {
     return A.msgJump({ mid: d.k });
   };
-  A.evoVersion = function (d) {
-    return A.wsSub({ k: 'evolution', v: d.programId, versionRef: d.versionRef });
-  };
   A.runOpen = function (d) {
     ENGINE_PARTS.openTab('panel', 'exec');
     return A.wsSub({ k: 'exec', v: d.k });
@@ -2214,6 +1836,9 @@ function bindProject() {
           push: true,
         });
     });
+  };
+  A.execMore = function () {
+    return chatAction('execMore');
   };
   A.runtimeExternalMore = function (d) {
     return chatAction('runtimeExternalMore', d);
@@ -2262,20 +1887,32 @@ function bindProject() {
     return A.msgJump({ t: ref.threadId, mid: ref.messageId });
   };
   A.memOpen = function (d) {
-    const sk = navFocusC();
+    // Capture the source before the owner read: ACT_FROM is cleared after dispatch.
+    const from = ACT_FROM,
+      target = memoryDestination(from),
+      region = target.region,
+      key = region && ENGINE_PARTS.rtPage(region, target.entry),
+      sk = target.sk;
     return chatAction('memoryOpen', d).then(function (result) {
       if (result !== false && d.family === 'document' && projectMemory().memoryRecallSources.length > 1)
         return A.menu(
           { menu: 'recallSources', anchor: CS.m.recallAnchor, sources: projectMemory().memoryRecallSources },
-          ACT_FROM,
+          from,
         );
-      if (result !== false)
-        navOpen({
-          f: 'memory',
-          a: { detail: { id: d.id, family: d.family } },
-          into: sk,
-          push: true,
-        });
+      if (result !== false) {
+        if (region) rtOpen(region, key, { from: from });
+        navOpen(
+          {
+            f: 'memory',
+            a: {
+              detail: Object.assign({ id: d.id, family: d.family }, d.collection ? { collection: d.collection } : {}),
+            },
+            into: sk,
+            push: true,
+          },
+          from,
+        );
+      }
     });
   };
   A.recallSource = function (d) {
@@ -2325,7 +1962,6 @@ function bindProject() {
     'recallEventsMore',
     'cafeBrakesMore',
     'cafeSvc',
-    'wsRiskDetect',
     'hbReclaim',
     'wsRec',
     'transcriptCorrect',
@@ -2382,14 +2018,14 @@ function bindProject() {
   });
   A.personForget = function (d) {
     if (d.confirmed === true) return chatPort.action('personForget', d);
+    const sk = memorySourceContainer(ACT_FROM);
     dialog({
       kind: 'memoryForget',
       args: { person: true },
       on: async function () {
         if (!ticked('dlg-ck')) throw new Error(tc('chat.notifications.requireAcknowledgment'));
-        await A.personForget(Object.assign({}, d, { confirmed: true }));
-        navStale();
-        navBack(navFocusC());
+        if ((await A.personForget(Object.assign({}, d, { confirmed: true }))) === false) return false;
+        memoryForgetBack(sk);
       },
     });
   };
@@ -2397,18 +2033,21 @@ function bindProject() {
     const widget = (reviewsModels().widgetWorks || []).find(function (row) {
       return row.id === (d.id || d.k);
     });
-    if (widget) {
+    return chatAction('workOpen', d).then(function (result) {
+      if (result === false) return result;
+      // The owner may resolve a fixed chat reference that is absent from the current catalogue.
+      const opened = result && result.kind === 'widget' ? result : widget;
+      if (!opened) return result;
       let key = Object.keys(projectWorks).find(function (k) {
-        return projectWorks[k] === widget.id;
+        return projectWorks[k] === opened.id;
       });
       if (!key) key = 'work:' + Object.keys(projectWorks).length;
-      projectWorks[key] = widget.id;
-      PANEL_VIEWS[key] = [widget.title, 'code', '', 'work', widget.id];
-      return chatAction('workOpen', { id: widget.id }).then(function (result) {
-        if (result !== false) rtOpen('panel', key);
-      });
-    }
-    return chatAction('workOpen', d);
+      projectWorks[key] = opened.id;
+      PANEL_VIEWS[key] = [opened.title, 'code', '', 'work', opened.id];
+      rtOpen('panel', key);
+      render(true);
+      return result;
+    });
   };
   PANELS.work = function () {
     return pdlView('page.work');
@@ -2487,13 +2126,13 @@ function bindProject() {
     }
     if (e.target.id === 'mem-src' || e.target.id === 'mem-who') {
       CS.m[e.target.id === 'mem-src' ? 'src' : 'who'] = e.target.value;
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(e.target));
     }
     if (e.target.id.indexOf('cand-') === 0)
       return chatAction('memoryLibraryTarget', { id: e.target.id.slice(5), v: e.target.value });
     if (e.target.id === 'mem-type' || e.target.id === 'mem-depth') {
       CS.m[e.target.id.slice(4)] = e.target.value;
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(e.target));
     }
     if (CS.modal && CS.modal.kind === 'lib' && libraryFields[e.target.id]) {
       const value = e.target.value;
@@ -2639,15 +2278,20 @@ function bindProject() {
       dd = S.dialog;
       return;
     }
-    if (d.op === 'forget')
+    if (d.op === 'forget') {
+      const sk = memorySourceContainer(ACT_FROM);
       return dialog({
         kind: 'memoryForget',
         args: { person: false },
         on: function () {
           if (!ticked('dlg-ck')) throw new Error(tc('common.required'));
-          return chatAction('cafeMemAct', d);
+          return chatAction('cafeMemAct', d).then(function (result) {
+            if (result === false) return false;
+            memoryForgetBack(sk);
+          });
         },
       });
+    }
     return chatAction('cafeMemAct', d).then(function (result) {
       const edit = projectMemory().memoryEdit;
       if (result === false || !edit) return;
@@ -3056,6 +2700,9 @@ function bindProject() {
   };
   A.mediaSelectionSave = function () {
     return chatAction('mediaSelectionSave');
+  };
+  SET_AFTER['cs.ws.mode'] = function (value) {
+    return chatAction('workTextMode', { v: value });
   };
   SET_AFTER['cs.lb'] = function (value) {
     if (!value) return chatAction('workClose');

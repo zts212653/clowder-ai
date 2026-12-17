@@ -1,5 +1,6 @@
 import type { TaskItem, UpdateTaskInput } from '@cat-cafe/shared';
 import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
+import { AuthInvocationKeys } from '../domains/cats/services/agents/invocation/auth-invocation-keys.js';
 import type { InvocationRecord } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
 import {
@@ -8,6 +9,8 @@ import {
 } from '../domains/cats/services/stores/ports/OrdinaryTaskMutation.js';
 import type { ITaskStore } from '../domains/cats/services/stores/ports/TaskStore.js';
 import type { TaskMutationWriteFence } from '../domains/cats/services/stores/ports/TaskStoreContract.js';
+import { MessageKeys } from '../domains/cats/services/stores/redis-keys/message-keys.js';
+import { TurnExecutionKeys } from '../domains/cats/services/stores/redis-keys/turn-execution-keys.js';
 
 /** Actor identity and source assignment are checked at the aggregate write, not a preliminary GET. */
 export async function updateOrdinaryTaskFromCallback(input: {
@@ -93,9 +96,10 @@ export async function updateOrdinaryTaskFromCallback(input: {
     },
     {
       watchKeys: [
-        `invoc:${record.invocationId}`,
-        ...(sourceId ? [`msg:${sourceId}`] : []),
-        ...(assignmentId ? [`msg:${assignmentId}`] : []),
+        AuthInvocationKeys.record(record.invocationId),
+        TurnExecutionKeys.record(record.invocationId),
+        ...(sourceId ? [MessageKeys.detail(sourceId)] : []),
+        ...(assignmentId ? [MessageKeys.detail(assignmentId)] : []),
       ],
       assertCurrent: async () => {
         await input.fence.assertCurrent();

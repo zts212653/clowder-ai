@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { subscribeHostTheme } from '@/components/workbench/host-theme-tokens';
 import { API_URL } from '@/utils/api-client';
 import type { ContentEditorTarget } from '../real-surface-adapters';
 import { attachEditorBridgePort } from './bridge-client';
@@ -40,7 +41,7 @@ export function ContentEditorOwnerSurface({
   const loadCountRef = useRef(0);
   const [admission, setAdmission] = useState<MountedEditorAdmission | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'connected' | 'unavailable'>('loading');
-  const [disconnected, setDisconnected] = useState(false);
+  const [disconnected, setDisconnected] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,7 +52,7 @@ export function ContentEditorOwnerSurface({
     loadCountRef.current = 0;
     setAdmission(null);
     setState('loading');
-    setDisconnected(false);
+    setDisconnected(null);
     void fetchImpl(
       `${normalizeApiBase(apiBase)}/api/collaborative-content/editor-sessions/${encodeURIComponent(target.sessionRef)}/resume`,
       {
@@ -127,7 +128,9 @@ export function ContentEditorOwnerSurface({
         expectedSessionToken: admission.sessionToken,
         apiBase: normalizeApiBase(apiBase),
         fetchImpl,
-        onUnavailable: () => setDisconnected(true),
+        sessionRef: admission.sessionRef,
+        onUnavailable: setDisconnected,
+        onSaved: () => setDisconnected(null),
       });
       connectedRef.current = true;
       frameWindow.postMessage(
@@ -146,6 +149,24 @@ export function ContentEditorOwnerSurface({
     window.addEventListener('message', receiveReady);
     return () => window.removeEventListener('message', receiveReady);
   }, [admission, apiBase, fetchImpl]);
+
+  useEffect(() => {
+    if (!admission || state !== 'connected') return;
+    return subscribeHostTheme((snapshot) => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || revokedRef.current) return;
+      frameWindow.postMessage(
+        {
+          v: 1,
+          kind: 'cat-cafe-content-editor-theme',
+          handshakeNonce: admission.handshakeNonce,
+          mode: snapshot.mode,
+          tokens: snapshot.tokens,
+        },
+        admission.rendererOrigin,
+      );
+    });
+  }, [admission, state]);
 
   const handleLoad = useCallback(() => {
     loadCountRef.current += 1;
@@ -185,7 +206,9 @@ export function ContentEditorOwnerSurface({
           data-testid="content-editor-disconnected"
           role="status"
         >
-          连接已中断，暂时无法保存；未保存的修改仍留在下方编辑器中。重新打开会恢复上次保存的版本。
+          {disconnected === 'owner_revision_conflict'
+            ? '协作文档已有新版本，未保存的修改仍留在下方编辑器中。请先保留这些修改，再打开最新版本。'
+            : '连接已中断，暂时无法保存；未保存的修改仍留在下方编辑器中。重新打开会恢复上次保存的版本。'}
           <a href="/settings?s=plugins" className="ml-2 text-cafe-accent underline">
             打开插件设置
           </a>

@@ -10,11 +10,12 @@
    - 展开区左边缘对齐标题，不对齐前导 */
 'use strict';
 /* list / cards 共用续读尾标（唯一一个）：服务端的下一页（声明的 next）和本地的下一页（渐进显示）都是它。
-   还有下一批时末尾是一个 ⋯（悬停“查看更多”），点它就读下一批；滚到附近也会自动读（服务端的下一页、本地的下一页一样；节点重画不续读，离开附近再进入或向下滚轮才触发下一批） */
+   还有下一批时末尾是一个 ⋯（悬停“查看更多”），点它就读下一批；滚到附近也会自动读（服务端的下一页、本地的下一页一样；节点重画不续读，离开附近再进入或向下滚轮才触发下一批）。
+   auto 字段默认开：声明 auto: false（按 pvOk 的判定）时附近只看不动，⋯ 手点续读不变（检索中的列表用这个，零匹配时尾部一直可见，不自己一路扫下去） */
 const LIST_NEXT = {};
 function listNextHtml(decl, sc, root) {
   const d = pv(decl, sc, root); if (!d) return '';
-  return listNextTail(pv(d.key, sc, root), { act: pv(d.act, sc, root), args: pvArgsObj(d.args, sc, root), enabled: pvOk(d.when, sc, root), busy: !!pv(d.busy, sc, root) });
+  return listNextTail(pv(d.key, sc, root), { act: pv(d.act, sc, root), args: pvArgsObj(d.args, sc, root), enabled: pvOk(d.when, sc, root), busy: !!pv(d.busy, sc, root), auto: pvOk(d.auto, sc, root) });
 }
 function listNextTail(k, x) {
   LIST_NEXT[k] = x;
@@ -24,6 +25,7 @@ A.listNextGo = function (d) { const x = LIST_NEXT[d.k]; if (x && x.enabled && !x
 function listNextRead(el, near) {
   const d = LIST_NEXT[el.dataset.listNext];
   if (!near) { el._nextRead = false; return; }
+  if (d.auto === false) return;
   if (!d.enabled || d.busy || el._nextRead || !el.checkVisibility()) return;
   el._nextRead = true; actFn(d.act)(d.args, el);
 }
@@ -84,9 +86,10 @@ function lrow(o) {
   /* 展开指示：行本身点了做别的事（树的选中）时，指示是它自己的开合按钮（twAct：开合的参数） */
   const tw = o.twisty ? (o.twisty === 'leaf' ? '<span class="tw" aria-hidden="true"></span>' : o.twAct ? '<button type="button" class="tw" data-open="' + (o.twisty === 'open') + '" data-act="fold" data-f="tree"' + o.twAct + ' aria-label="' + h(tc('common.expand')) + '">' + icon('right', 14) + '</button>' : twisty(o.twisty === 'open')) : '';
   const actsHtml = nActs ? '<span class="lr-acts' + (o.swap ? ' swap' : '') + '">' + (o.actsHtml || acts.map(lrAct).join('')) + '</span>' : '';
-  /* 按行对齐的尾部：第一行尾（时间）、第二行尾（角标）；swap 时悬停操作就出现在第一行尾的位置上（同一位置互斥） */
-  /* 行尾的提示（数量 / 状态在前、时间在最右）是一个整体：总在标题那一行、并排；有悬停操作时和操作互斥 */
-  const aside = o.aside ? '<span class="lr-aside"><span class="lr-aside-d' + (o.swap ? ' swap-d' : '') + '">' + (o.aside[1] ? '<span class="lr-aside-b">' + o.aside[1] + '</span>' : '') + '<span class="lr-aside-t">' + (o.aside[0] || '') + '</span></span>' + (o.swap ? actsHtml : '') + '</span>' : '';
+  /* 提示标记始终可见，同一槽位只切换时间和操作。 */
+  const badgeHtml = o.aside && o.aside[1] ? '<span class="lr-aside-b">' + o.aside[1] + '</span>' : '';
+  const stamp = o.aside ? '<span class="lr-aside-t' + (o.swap && nActs ? ' swap-d' : '') + '">' + (o.aside[0] || '') + '</span>' : '';
+  const aside = o.aside ? '<span class="lr-aside">' + (o.swap ? badgeHtml + '<span class="lr-aside-swap">' + stamp + actsHtml + '</span>' : '<span class="lr-aside-d">' + badgeHtml + stamp + '</span>') + '</span>' : '';
   const tone = (o.tone ? ' ' + o.tone : '') + (o.cur ? ' selected' : '');
   return '<div class="lr' + tone + (canOpen || o.act ? ' click' : '') + (o.disabled ? ' off' : '') + (o.hook ? ' ' + o.hook : '') + '"' + ' data-layout="' + L + '"' + (o.swap ? ' data-swap' : '') + (o.rootAttrs || '') + (o.orderable && o.key != null ? ' data-okey="' + h(o.key) + '" data-edit="order"' : '') + (canOpen ? ' data-open="' + !!o.open + '"' + (o.titleWrap && o.titleWrap !== 'auto' ? ' data-title-wrap="' + h(o.titleWrap) + '"' : '') : '') + (o.note ? ' data-note="' + o.note + '"' : '') + ' style="--acts:' + (nActs && !o.swap && !cols.length ? 'calc(' + nActs + ' * var(--ctl-s) + var(--sp-s))' : '0px') + ';--c:' + (o.color || 'initial') + (o.depth != null ? ';--d:' + o.depth : '') + '">' +
     (o.pre ? '<span class="lr-pre' + (o.preLive ? ' live' : '') + '">' + o.pre + '</span>' : '') +
@@ -238,7 +241,7 @@ function threadRow(v, rn, root, movable) {
   const state = [];
   if (v.hub) state.push({ text: tc('threadRow.meta.hub') });
   if (v.bedroom) state.push({ text: tc('threadRow.meta.bedroom') });
-  if (v.runs && v.runs.length) state.push({ runs: v.runs.map(function (r) { return { who: r.who, status: r.status, tone: 'run', text: tc('threadRow.meta.run', whoInfo(r.who).name, Math.max(1, Math.round((r.secs || 0) / 60))) }; }) });
+  if (v.runs && v.runs.length) state.push({ runs: v.runs.map(function (r) { return { who: r.who, status: r.status, tone: r.finalizing ? 'warn' : 'run', text: r.finalizing ? tc('threadRow.meta.finalizing', whoInfo(r.who).name) : tc('threadRow.meta.run', whoInfo(r.who).name, Math.max(1, Math.round((r.secs || 0) / 60))) }; }) });
   else if (v.failed) state.push({ text: tc('common.status.error'), tone: 'err' });
   else if (v.running && v.who) state.push({ text: tc('threadRow.meta.running', whoInfo(v.who).name) });
   else if (v.pending) state.push({ text: tc('threadRow.meta.pending'), tone: 'warn' });
@@ -258,9 +261,9 @@ function threadRow(v, rn, root, movable) {
     actsHtml: rn && rn.more ? (rn.acts || []).map(function (c) { return pvControl(c, v, root); }).join('') + rowMore(menuLive(rowMenuItems(rn.more.items, v, root)), v.id, pv(rn.more.label, v, root)) : '',   /* 悬停时换上来的：声明的操作按钮（acts）+ 更多 */
     acts: rn && rn.more ? [] : [{ icon: 'more', label: tc('threadRow.more', v.title), act: 'menu', data: ' data-menu="' + (rn && rn.menu || '') + '" data-k="' + h(v.id) + '"' }],
     /* 置顶是左上角的标记；主题声明了 pin 就是开关：置顶了一直在，没置顶时悬停这一行才出现，点一下切换（不占行尾的操作位，不挡标题） */
-    pre: rn && rn.pin ? '<button type="button" class="lr-pin"' + actAttrs(rn.pin.act, pvArgsObj(rn.pin.args, v, root)) + ' aria-pressed="' + !!v.pinned + '" data-tip="' + h(pv(rn.pin.label, v, root)) + '" aria-label="' + h(pv(rn.pin.label, v, root)) + '">' + icon('pin', 12) + '</button>'
+    pre: v.hidePin ? '' : rn && rn.pin ? '<button type="button" class="lr-pin"' + actAttrs(rn.pin.act, pvArgsObj(rn.pin.args, v, root)) + ' aria-pressed="' + !!v.pinned + '" data-tip="' + h(pv(rn.pin.label, v, root)) + '" aria-label="' + h(pv(rn.pin.label, v, root)) + '">' + icon('pin', 12) + '</button>'
       : v.pinned ? '<span data-tip="' + h(tc('threadRow.pinned')) + '" aria-label="' + h(tc('threadRow.pinned')) + '">' + icon('pin', 12) + '</span>' : '',
-    preLive: !!(rn && rn.pin) });
+    preLive: !!(rn && rn.pin && !v.hidePin) });
 }
 /* 行 / 行内的更多按钮仍是同一个 rowMore；只把菜单项与插槽按声明展开。 */
 function rowMenuItems(items, data, root) { return items.flatMap(function (it) { return it.slot ? pdlMenuItems(it.slot, pvArgsObj(it.args, data, root)) : pvMenu([it], data, root); }); }
@@ -307,12 +310,16 @@ function gsection(o) {
     '<div class="gsec-rows">' + (rows.slice(0, n).join('') || (o.empty || '')) + (rows.length > n ? '<div class="gsec-x">' + rows.slice(n).join('') + '</div>' : '') + fold + '</div>' +
     '<div class="gsec-peek">' + (o.peek || []).join('') + peekFold + '</div></div></section>';
 }
-function secMoreTg(key, more, extra) { return foldTg(more, 'fold', ' data-f="more" data-k="' + h(key) + '"', more ? '' : tc('fold.moreHtml', '<span class="num">' + extra + '</span>'), more ? tc('common.collapse') : '', 'bottom'); }
+function secMoreTg(key, more, extra) { return foldTg(more, 'fold', ' data-f="more" data-k="' + h(key) + '"', more ? '' : tc('fold.moreHtml', '<span class="num">' + extra + '</span>'), more ? tc('common.collapse') : tc('fold.moreHtml', extra), 'bottom'); }
 /* 段的收起 / 展开：本地更新（段的属性 + 表头箭头），不重画整页。对话组、项目的表头也走它（状态各自存，DOM 一样改） */
 function secFlip(el, collapsed) {
   const sec = el && el.closest('.gsec'); if (!sec) { render(true); return; }
   sec.toggleAttribute('data-collapsed', collapsed);
-  const b = sec.querySelector(':scope > .gsec-h .cafe-ghead'); if (b) { b.setAttribute('aria-expanded', String(!collapsed));  }
+  const b = sec.querySelector(':scope > .gsec-h .cafe-ghead');
+  if (b) {
+    b.setAttribute('aria-expanded', String(!collapsed));
+    b.querySelector('.tw')?.setAttribute('data-open', String(!collapsed));
+  }
 }
 function foldSec(d, el) { const st = secSt(d.k, true); st.c = !secCollapsed(d.k, d.dflt === '1'); secSave(); secFlip(el, st.c); };
 function foldMore(d, el) {

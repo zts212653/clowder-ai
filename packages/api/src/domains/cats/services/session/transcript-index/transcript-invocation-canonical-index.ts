@@ -17,7 +17,9 @@ export function updateCanonicalInvocationIndex(
     .update(
       JSON.stringify([
         TRANSCRIPT_INVOCATION_PROJECTION_VERSION,
-        'ordered-overlap-v3-pointer-cache',
+        input.session.status === 'sealed' && input.includeLive
+          ? 'sealed-prefix-v1'
+          : 'ordered-overlap-v3-pointer-cache',
         input.session,
         input.includeLive,
         signatures,
@@ -86,6 +88,22 @@ export function updateCanonicalInvocationIndex(
     db.exec(`INSERT INTO canonical
       SELECT merge_no, source, seq, merge_no, invocation_id, byte_offset, byte_length, ''
       FROM active ORDER BY merge_no`);
+  } else if (input.session.status === 'sealed') {
+    // A failed cleanup leaves some or all of the archived prefix in live.
+    // Keep every published row in order, then append only excess live occurrences.
+    db.exec(`INSERT INTO canonical
+      SELECT seq, source, seq, seq, invocation_id, byte_offset, byte_length, ''
+      FROM source_events WHERE source = 0 ORDER BY seq;
+      WITH published AS (
+        SELECT hash, COUNT(*) AS copies FROM source_events WHERE source = 0 GROUP BY hash
+      ), ranked AS (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY hash ORDER BY merge_no) AS occurrence FROM active
+      ), suffix AS (
+        SELECT ranked.*, (SELECT COUNT(*) FROM canonical) - 1 + ROW_NUMBER() OVER (ORDER BY merge_no) AS final_no
+        FROM ranked LEFT JOIN published USING (hash) WHERE occurrence > COALESCE(copies, 0)
+      )
+      INSERT INTO canonical
+      SELECT final_no, source, seq, final_no, invocation_id, byte_offset, byte_length, '' FROM suffix ORDER BY final_no`);
   } else {
     db.exec(`INSERT INTO canonical
       SELECT merge_no, source, seq, merge_no, invocation_id, byte_offset, byte_length, ''

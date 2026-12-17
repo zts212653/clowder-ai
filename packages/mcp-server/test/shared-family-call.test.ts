@@ -7,7 +7,7 @@ import test from 'node:test';
 import { createMemberGatewayHandler } from '../src/member-gateway.js';
 import { SHARED_MCP_FAMILIES } from '../src/shared-invocation-context.js';
 
-test('all six shared families execute under their original owner; live policy and display never come from another request', async (t) => {
+test('all five shared families execute under their original owner; live policy and display never come from another request', async () => {
   const root = mkdtempSync(join(tmpdir(), 'shared-family-calls-'));
   let apiUrl = '';
   const observed = new Set<string>();
@@ -63,18 +63,6 @@ test('all six shared families execute under their original owner; live policy an
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   apiUrl = `http://127.0.0.1:${address.port}`;
-  const originalFetch = globalThis.fetch;
-  const oldKey = process.env.FRED_API_KEY;
-  process.env.FRED_API_KEY = 'fixture-fred-key';
-  t.mock.method(globalThis, 'fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = new URL(String(input));
-    if (url.hostname === 'api.stlouisfed.org') {
-      assert.equal(url.searchParams.get('api_key'), 'fixture-fred-key');
-      observed.add(`finance:${url.searchParams.get('series_id')}`);
-      return Promise.resolve(new Response(JSON.stringify({ observations: [{ date: '2026-10-25', value: '12.5' }] })));
-    }
-    return originalFetch(input, init);
-  });
   const rpc = async (owner: string, family: string, method: string, params: unknown) => {
     const response = await fetch(`${apiUrl}/mcp?shared=1&family=${family}`, {
       method: 'POST',
@@ -100,7 +88,6 @@ test('all six shared families execute under their original owner; live policy an
         ['signals', 'signal_list_inbox', {}],
         ['limb', 'limb_list_available', {}],
         ['audio', 'cat_cafe_audio_list_sources', {}],
-        ['finance', 'cat_cafe_finance_query', { provider: 'fred', fred: { seriesId: `FIXTURE_${owner}` } }],
       ] as const;
       for (const [family, name, args] of cases) {
         const body = await rpc(owner, family, 'tools/call', { name, arguments: args });
@@ -114,7 +101,6 @@ test('all six shared families execute under their original owner; live policy an
         '/api/audio/sources',
       ])
         assert.ok(observed.has(`${owner}:${endpoint}`));
-      assert.ok(observed.has(`finance:FIXTURE_${owner}`));
     }
     // The co-creator name is templated into cat_cafe_remember's taste payload (memory family).
     const first = JSON.stringify(await rpc('A', 'memory', 'tools/list', {}));
@@ -131,9 +117,6 @@ test('all six shared families execute under their original owner; live policy an
     const denied = await rpc('A', 'collab', 'tools/call', { name: 'cat_cafe_list_threads', arguments: {} });
     assert.ok(denied.error || denied.result?.isError);
   } finally {
-    t.mock.restoreAll();
-    if (oldKey === undefined) delete process.env.FRED_API_KEY;
-    else process.env.FRED_API_KEY = oldKey;
     server.closeAllConnections();
     await new Promise<void>((done) => server.close(() => done()));
     rmSync(root, { recursive: true, force: true });

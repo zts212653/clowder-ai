@@ -14,7 +14,7 @@ for (const [language, width, offset] of [
   test(`Native connection Save validates, persists and reads back (${language}/${width}/${offset})`, async () => {
     const { nativeMemberProducer } = await import('./f322-members-native-producer.fixture.mjs');
     const producer = await nativeMemberProducer();
-    const { context, page, state } = await scene(width, language === 'en', false, false, {
+    const { context, page, state } = await scene(width, language === 'en', false, {
       catsProducer: producer,
       accounts: [
         {

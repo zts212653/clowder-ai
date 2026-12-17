@@ -100,6 +100,14 @@ export async function applySessionConfiguration(
   client: SessionConfigurationClient,
   session: { sessionId: string; configOptions?: unknown; models?: unknown },
   preferences: { model?: string; effort?: string },
+  {
+    reselectModel = false,
+    beforeSend,
+  }: {
+    reselectModel?: boolean;
+    /** Local validation passed; the caller may persist its intent before the provider write. */
+    beforeSend?: (kind: 'model' | 'thought_level') => void;
+  } = {},
 ) {
   let current = session;
   for (const [kind, requested] of [
@@ -110,7 +118,8 @@ export async function applySessionConfiguration(
     // means no preference; role inheritance is normalized before this boundary.
     if (requested === undefined) continue;
     const option = resolveSessionOption(current, kind, requested);
-    if (option.unchanged) continue;
+    if (option.unchanged && !(kind === 'model' && reselectModel)) continue;
+    beforeSend?.(kind);
     const response = await client.setSessionConfigOption(session.sessionId, option.configId, option.value);
     if (!record(response) || !Array.isArray(response.configOptions)) throw new Error(`ACP ${kind} 未返回实际配置`);
     current = { ...current, configOptions: response.configOptions };
@@ -118,4 +127,55 @@ export async function applySessionConfiguration(
     if (!adopted.unchanged) throw new Error(`ACP 未采用 ${kind} 覆盖`);
   }
   return current;
+}
+
+type Session = { sessionId: string; configOptions?: unknown; models?: unknown };
+type Preferences = { model?: string; effort?: string };
+// A concrete client belongs to one spawn generation (account + profile). Cwd and
+// requested model are separate cache keys; no defaults cross identities/workspaces.
+const defaults = new WeakMap<SessionConfigurationClient, Map<string, Preferences>>();
+
+function key(cwd: string, model?: string) {
+  return JSON.stringify([cwd, model || '']);
+}
+function cache(client: SessionConfigurationClient) {
+  let result = defaults.get(client);
+  if (!result) {
+    result = new Map();
+    defaults.set(client, result);
+  }
+  return result;
+}
+/** Called only on an untouched session/new result, before role effort overrides. */
+export async function captureNativeDefaults(
+  client: SessionConfigurationClient,
+  session: Session,
+  cwd: string,
+  model?: string,
+) {
+  cache(client).set(key(cwd), replayableSessionPreferences(session));
+  const selected = model ? await applySessionConfiguration(client, session, { model }) : session;
+  const result = replayableSessionPreferences(selected);
+  cache(client).set(key(cwd, model), result);
+  return result;
+}
+
+export async function defaultsForNativeResume(
+  client: SessionConfigurationClient,
+  cwd: string,
+  preferences: Preferences,
+  probe: () => Promise<Session>,
+): Promise<Preferences> {
+  if (preferences.model && preferences.effort) return {};
+  const existing = cache(client).get(key(cwd, preferences.model));
+  if (existing) return existing;
+  // ACP has no universal "clear override". A prompt-free session reports native
+  // defaults; the caller subsequently loads the original conversation, never
+  // adopting this diagnostic session as its history or prompt target.
+  const session = await probe();
+  try {
+    return await captureNativeDefaults(client, session, cwd, preferences.model);
+  } finally {
+    await client.closeSession?.(session.sessionId);
+  }
 }

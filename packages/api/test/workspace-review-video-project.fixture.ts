@@ -6,7 +6,7 @@ import type { VideoProjectDocumentV1 } from '@cat-cafe/shared';
 import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { WorkspaceContentReviewError } from '../src/domains/collaborative-content/workspace-review/errors.js';
 import { VideoProjectReviewService } from '../src/domains/collaborative-content/workspace-review/video-project-review-service.js';
-import type { ContentSettlementReceiptV1 } from '../src/domains/video-studio/content-owner/types.js';
+import type { ContentSettlementReceiptV1 } from '../src/domains/content-owner/types.js';
 import type { VideoProjectPrincipal } from '../src/domains/video-studio/project/service.js';
 
 export const principal = { userId: 'operator', actor: { kind: 'human' as const, actorId: 'operator' } };

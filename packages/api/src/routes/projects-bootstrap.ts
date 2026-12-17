@@ -1,21 +1,27 @@
 import type { FastifyPluginAsync } from 'fastify';
-import type { BootstrapProgress, ExpeditionBootstrapService } from '../domains/memory/ExpeditionBootstrapService.js';
-import type { IndexStateManager } from '../domains/memory/IndexStateManager.js';
+import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
+import type {
+  ProjectBootstrapStarter,
+  ProjectIndexProvider,
+} from '../domains/plugin/host-surface/memory/project-index-provider.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolveDirectLocalAuthorizationUserId, resolveHeaderUserId } from '../utils/request-identity.js';
+import { addLocalOwnerGate } from './local-owner-gate.js';
 
 interface SocketManagerLike {
   emitToUser(userId: string, event: string, data: unknown): void;
 }
 
 export interface BootstrapRoutesOptions {
-  stateManager: IndexStateManager;
-  bootstrapService: { bootstrap: ExpeditionBootstrapService['bootstrap'] };
+  stateManager: ProjectIndexProvider;
+  bootstrapService: { bootstrap: ProjectBootstrapStarter };
+  isMemoryReady?: () => boolean;
   socketManager: SocketManagerLike;
-  getFingerprint?: (projectPath: string) => string;
+  getFingerprint?: (projectPath: string) => string | Promise<string>;
 }
 
 export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions> = async (app, opts) => {
+  addLocalOwnerGate(app, 'Identity required');
   const { stateManager, bootstrapService, socketManager } = opts;
 
   app.get<{ Querystring: { projectPath?: string; fingerprint?: string } }>(
@@ -39,8 +45,13 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
         return { error: 'Project path not allowed' };
       }
 
-      const fingerprint = request.query.fingerprint ?? opts.getFingerprint?.(validated);
-      return stateManager.getState(validated, fingerprint);
+      const fingerprint = request.query.fingerprint ?? (await opts.getFingerprint?.(validated));
+      try {
+        return await stateManager.getState(validated, fingerprint, userId);
+      } catch (error) {
+        if (!(error instanceof MemoryProviderCallError)) throw error;
+        return reply.code(503).send({ error: 'memory_unavailable' });
+      }
     },
   );
 
@@ -62,12 +73,13 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
       reply.status(403);
       return { error: 'Project path not allowed' };
     }
+    if (opts.isMemoryReady?.() === false) return reply.code(503).send({ error: 'memory_unavailable' });
 
     // Fire-and-forget: respond immediately, bootstrap runs async
     bootstrapService
       .bootstrap(validated, {
         ownerUserId: userId,
-        onProgress: (p: BootstrapProgress) => {
+        onProgress: (p) => {
           socketManager.emitToUser(userId, 'index:progress', { projectPath: validated, ...p });
         },
       })
@@ -87,6 +99,9 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
       })
       .catch((err) => {
         app.log.warn({ err, projectPath: validated }, 'Memory bootstrap failed (non-blocking)');
+        if (err instanceof MemoryProviderCallError) {
+          socketManager.emitToUser(userId, 'index:failed', { projectPath: validated, error: 'memory_unavailable' });
+        }
       });
 
     reply.status(202);
@@ -112,8 +127,11 @@ export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions>
       return { error: 'Project path not allowed' };
     }
 
-    stateManager.snooze(validated);
-    const state = stateManager.getState(validated);
-    return { snoozedUntil: state.snoozed_until };
+    try {
+      return { snoozedUntil: await stateManager.snoozeForOwner(validated, userId) };
+    } catch (error) {
+      if (!(error instanceof MemoryProviderCallError)) throw error;
+      return reply.code(503).send({ error: 'memory_unavailable' });
+    }
   });
 };

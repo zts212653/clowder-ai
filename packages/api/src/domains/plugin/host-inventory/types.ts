@@ -66,7 +66,7 @@ export interface PluginPackageRecord {
   readonly signalSchemas: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   /** Optional display source captured from this admitted digest; absent on legacy inventory. */
   readonly agentClientMetadata?: PluginAgentClientMetadata;
-  /** Admission origin is immutable package metadata, not an inference from current catalog reachability. */
+  /** Admission origin is bound to verified package evidence, independent of current catalog reachability. */
   readonly provenance?: PluginPackageProvenance;
   readonly packageState: PackageState;
   readonly verifiedAt: number;

@@ -6,14 +6,14 @@ import { readCorrectionResult } from '@/components/memory/page/read-correction-r
 import { readPersonMemorySource } from '@/components/rich/person-memory-proposal-source';
 import { readDomainApprovalResult } from '@/components/rich/read-domain-approval-result';
 import { readDomainApprovalSource } from '@/components/rich/read-domain-approval-source';
-import { readEvalRepairPending, readEvalRepairResult } from '@/components/rich/read-eval-repair';
+import { approvalResolutionForStatus } from '@/components/shell/mailbox/approval-match';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { useApprovalResult } from '@/lib/use-approval-result';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { write } from './owner-api';
 
 export interface MemoryMessageTarget {
-  feature: 'F193' | 'F221' | 'F260' | 'F266' | 'F321' | 'F276';
+  feature: 'F193' | 'F221' | 'F260' | 'F321' | 'F276';
   id: string;
   threadId: string;
   mid: string;
@@ -21,24 +21,6 @@ export interface MemoryMessageTarget {
 }
 export async function readMemoryMessage(target: MemoryMessageTarget, signal: AbortSignal, fresh = false) {
   const coordinate = { threadId: target.threadId, messageId: target.mid };
-  if (target.feature === 'F266') {
-    const item = await readEvalRepairPending(target.id, coordinate, undefined, target.block, fresh);
-    if (item) return { item, status: 'pending', evidence: item, effect: false };
-    const result = await readEvalRepairResult(target.id, coordinate, undefined, target.block, fresh);
-    return result
-      ? {
-          item: null,
-          status:
-            result.terminal.resolution === 'accepted'
-              ? 'approved'
-              : result.terminal.resolution === 'rejected'
-                ? 'rejected'
-                : 'withdrawn',
-          evidence: result.terminal,
-          effect: !!result.effect,
-        }
-      : null;
-  }
   if (target.feature === 'F276') {
     const source = await readPersonMemorySource(target.id, coordinate, target.block, undefined, undefined, fresh);
     return source
@@ -87,11 +69,20 @@ export async function readMemoryMessage(target: MemoryMessageTarget, signal: Abo
       { owner: source.ownerUserId, producer: target.feature, proposalId: target.id },
       '/api/taste-proposals/' + encodeURIComponent(target.id),
       { signal, fresh },
-    )) as { proposal: TasteProposal };
-    const proposal = body.proposal;
-    if (proposal.id !== target.id || proposal.threadId !== target.threadId || proposal.userId !== source.ownerUserId)
+    )) as { proposalId?: unknown; status?: unknown } | null;
+    if (
+      body?.proposalId !== target.id ||
+      typeof body.status !== 'string' ||
+      approvalResolutionForStatus(body.status) !== source.item.resolution
+    )
       throw new Error('提议来源已变化');
-    return { item: source.item, status: proposal.status, evidence: proposal, effect: false };
+    const status = body.status as TasteProposal['status'];
+    return {
+      item: source.item,
+      status,
+      evidence: { proposalId: target.id, status, detail: source.item.detail },
+      effect: false,
+    };
   }
   const result = await readDomainApprovalResult(target.block, coordinate, undefined, !fresh);
   return result
@@ -248,11 +239,11 @@ export function MemoryMessageOwnerBinding({
     'message-native',
     (signal, fresh) => readMemoryMessage(target, signal, fresh),
     undefined,
-    false,
+    target.feature === 'F221',
   );
   useEffect(() => {
-    void source.refresh();
-  }, [generation, source.refresh]);
+    if (target.feature !== 'F221' || generation > 1) void source.refresh();
+  }, [generation, source.refresh, target.feature]);
   useLayoutEffect(() => {
     changed({
       target,

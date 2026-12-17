@@ -1,0 +1,22 @@
+{
+  "status": "passed",
+  "cwd": "/Users/yuki/Documents/AINest/cat-cafe-memory-owner-navigation/packages/web/",
+  "origin": "http://127.0.0.1:63794",
+  "cursors": ["0", "last-window", "0", "0", "gap", "fail-window"],
+  "searches": ["inside-profile", "source", "source", "inside-document", "inside-document", "inside-document"],
+  "forgetWrites": [
+    {
+      "action": "hard_forget",
+      "expectedRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed": true,
+      "requestId": "04cbafa6-d7b2-461f-bc7e-2ababc6a5656"
+    },
+    {
+      "action": "hard_forget",
+      "expectedRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed": true,
+      "requestId": "04cbafa6-d7b2-461f-bc7e-2ababc6a5656"
+    }
+  ],
+  "errors": []
+}

@@ -122,7 +122,8 @@ function Assert-ApiDesktopBundle {
         (Join-Path $ApiRoot 'dist/index.desktop.js'),
         (Join-Path $ApiRoot 'dist/agent-hooks/index.desktop.js'),
         (Join-Path $ApiRoot 'dist/.startup-read-ahead.json'),
-        (Join-Path $ApiRoot 'dist/desktop-bundle.json')
+        (Join-Path $ApiRoot 'dist/desktop-bundle.json'),
+        (Join-Path $ApiRoot 'dist/native/ClowderJobInterop.dll')
     )
     foreach ($file in $required) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -136,7 +137,12 @@ function Assert-ApiDesktopBundle {
     if ($receipt.entry -ne 'dist/index.desktop.js' -or $receipt.agentHooks.entry -ne 'dist/agent-hooks/index.desktop.js') {
         throw "Desktop API bundle receipt does not name both optimized entries."
     }
-    Write-Ok "Desktop API bundle complete (optimized entry + startup manifest + installer hooks)"
+    $interop = 'dist/native/ClowderJobInterop.dll'
+    $interopHash = (Get-FileHash -LiteralPath (Join-Path $ApiRoot $interop) -Algorithm SHA256).Hash
+    if ($receipt.windowsJobInterop.asset -ne $interop -or $receipt.windowsJobInterop.sha256 -ne $interopHash) {
+        throw "Desktop API bundle receipt does not match $interop."
+    }
+    Write-Ok "Desktop API bundle complete (optimized entry + startup manifest + installer hooks + Windows Job interop)"
 }
 
 # Step 1: Build web app
@@ -188,8 +194,20 @@ if (-not $SkipBundleDeps) {
     New-Item -ItemType Directory -Path $bundledDir -Force | Out-Null
     $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')
     $nextDeploy = Join-Path $bundledDir "deploy-$stamp"
-    node (Join-Path $ProjectRoot "desktop/scripts/frozen-runtime-deploy.mjs") $ProjectRoot $nextDeploy
-    if ($LASTEXITCODE -ne 0) { throw "Frozen runtime export failed" }
+    # Packaging redundancy is removed in the export layer, so the installer
+    # archive, the portable zip and startup profiling all share one file set.
+    # Each item is opt-in; the archive layer only compresses and records integrity.
+    # An explicit caller value wins (e.g. CAT_CAFE_PRUNE_SWC=0 keeps SWC);
+    # only unset knobs fall back to the release default.
+    . (Join-Path $ProjectRoot 'desktop/scripts/invoke-with-process-env.ps1')
+    Invoke-WithProcessEnv -Defaults @{
+        CAT_CAFE_PRUNE_SWC = '1'
+        CAT_CAFE_PRUNE_PLATFORM = '1'
+        CAT_CAFE_PRUNE_MAPS = '1'
+    } -Action {
+        node (Join-Path $ProjectRoot "desktop/scripts/frozen-runtime-deploy.mjs") $ProjectRoot $nextDeploy
+        if ($LASTEXITCODE -ne 0) { throw "Frozen runtime export failed" }
+    }
     if (Test-Path -LiteralPath $deployRoot) {
         Move-Item -LiteralPath $deployRoot -Destination (Join-Path $bundledDir "deploy-before-$stamp")
     }
@@ -464,6 +482,10 @@ foreach ($stamp in @('api/dist/.build-commit', 'web/.next/.build-commit')) {
 $archiveDir = Join-Path $bundledDir "archives"
 if (Test-Path $archiveDir) { Remove-Item $archiveDir -Recurse -Force }
 New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
+# Compression-only knob: identical file set, smaller archive, slower build.
+# Same scoping rule as the prune knobs: an explicit caller level wins.
+. (Join-Path $ProjectRoot 'desktop/scripts/invoke-with-process-env.ps1')
+Invoke-WithProcessEnv -Defaults @{ RUNTIME_ARCHIVE_GZIP_LEVEL = '9' } -Action {
 
 $archiveTargets = @(
     @{ Name = "deploy-dependencies"; Src = Join-Path $deployRoot "dependencies" },
@@ -502,12 +524,17 @@ foreach ($t in $archiveTargets) {
         if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
         if ($t.Name -eq 'deploy-api') {
             $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
-            foreach ($requiredEntry in @('./dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json')) {
+            $requiredApiEntries = @(
+                './dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json',
+                './dist/scripts/agy-account-login.js', './dist/scripts/kimi-account-login.js',
+                './dist/native/ClowderJobInterop.dll'
+            )
+            foreach ($requiredEntry in $requiredApiEntries) {
                 if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
                     throw "deploy-api archive missing required entry: $requiredEntry"
                 }
             }
-            Write-Ok "deploy-api archive contains optimized desktop entry and startup manifest"
+            Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest, Windows Job interop and native account launchers"
         }
         continue
     }
@@ -533,6 +560,7 @@ foreach ($t in $archiveTargets) {
 }
 & node (Join-Path $ProjectRoot 'desktop/scripts/verify-runtime-archives.mjs') $ProjectRoot
 if ($LASTEXITCODE -ne 0) { throw 'Runtime archive gate failed; no installer may be compiled.' }
+}
 Write-Ok "Archives ready under bundled/archives/"
 
 # Step 7: Compile Inno Setup installer

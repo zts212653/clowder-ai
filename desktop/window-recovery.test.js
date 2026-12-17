@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { resolveWindowRecoveryAction } = require('./window-recovery');
+const { createWindowRecoveryController, resolveWindowRecoveryAction } = require('./window-recovery');
 
 test('focuses the existing main window without starting another owner', () => {
   assert.equal(
@@ -28,4 +28,27 @@ test('ignores launches after an orderly shutdown begins', () => {
     resolveWindowRecoveryAction({ phase: 'quitting', hasMainWindow: true, hasSplashWindow: true, isQuitting: true }),
     'ignore',
   );
+});
+
+test('reopening a destroyed renderer creates only one replacement window over the existing services', async () => {
+  const calls = [];
+  const services = {};
+  const state = {
+    phase: 'ready',
+    services,
+    mainWindow: {
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => true },
+      destroy: () => {
+        calls.push('destroy');
+        state.mainWindow = null;
+      },
+    },
+  };
+  const { recreateMainWindowIfReady } = createWindowRecoveryController({
+    getState: () => state,
+    createMainWindow: async () => calls.push(state.services),
+  });
+  assert.deepEqual(await Promise.all([recreateMainWindowIfReady(), recreateMainWindowIfReady()]), [true, true]);
+  assert.deepEqual(calls, ['destroy', services]);
 });

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 
 const mockApiFetch = vi.fn();
 const mockSaveSidebarSnapshot = vi.fn(async () => {});
@@ -53,6 +54,7 @@ function ok(): Response {
 
 describe('Sidebar conditional snapshot side-effect boundary', () => {
   beforeEach(() => {
+    observeApiSessionOwner('sidebar-reader');
     vi.clearAllMocks();
     __resetSidebarRefreshForTests();
     useSidebarProjectionStore.setState({

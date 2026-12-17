@@ -8,12 +8,20 @@ description: "看得见的猫咖：小王子星球宇宙状态可视化——thr
 description_source: human
 description_author: fable-5
 description_updated_at: 2026-07-07T16:45:00Z
+user_journey_exempt: "2026-12-06 退役：/starry 页面、/frames/starry 与 visible-cafe 组件已删除，没有用户还能走的旅程；依据见「退役（2026-12-06）」一节。"
+tips_exempt: "2026-12-06 退役：/starry 页面、/frames/starry 与 visible-cafe 组件已删除，没有用户入口可以提示；依据见「退役（2026-12-06）」一节。"
 ---
 
 # F258: 看得见的猫咖 Visible Café — 小王子星球宇宙
 
-> **Status**: in-progress | **Owner**: Ragdoll (fable-5，spec/设计) | **Priority**: P1
+> **Status**: retired (2026-12-06) | **Owner**: Ragdoll (fable-5，spec/设计) | **Priority**: —
 > 实现按既有 directive 传 opus 家族，Maine Coon (gpt-5.5) review，Siamese (gemini-3.5) 视觉守门。
+
+## 退役（2026-12-06）
+
+猫猫星球（`/frames/starry` 及其页面、visible-cafe 组件与素材、在场状态桥、PDL 的 starry 模块和 v2「加入或创建空间」按钮）已删除。operator 原话：「是的，这个东西之前的这个也一直没考虑好，我感觉这个也可以删了。」
+
+F255 本身保留，只去掉它在星球上的展示：生活与作息改在聊天里预览、确认（`cat_cafe_preview_cat_life_settings`，见 F255「退役边界（2026-12-06）」）；日记仍可由猫用 `cat_cafe_list_diaries` / `cat_cafe_read_diary` 读，人这边的日记阅读界面随星球一起去掉了。下文是退役前的设计记录。
 
 Architecture cell: `visible-cafe-render` + `hub-action-surface`
 Map delta: none — Activity Bar 只暴露既有 `/starry` route，不新增状态、事实源或并行渲染边界。

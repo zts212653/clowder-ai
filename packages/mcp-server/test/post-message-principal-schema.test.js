@@ -42,7 +42,8 @@ describe('post_message principal-specific public schema', () => {
     process.env.CAT_CAFE_CALLBACK_TOKEN = 'token-schema-contract';
 
     const { createCollabServer } = await import('../dist/collab.js');
-    const tool = postMessageTool(createCollabServer());
+    const server = createCollabServer();
+    const tool = postMessageTool(server);
 
     assert.equal(
       Object.hasOwn(tool.inputSchema.shape, 'threadId'),
@@ -63,6 +64,8 @@ describe('post_message principal-specific public schema', () => {
       'registration must reject forbidden threadId instead of silently stripping it before the handler fence',
     );
     assert.match(tool.description, /invocation-token registration uses the current thread and omits threadId/i);
+    assert.match(tool.description, /needs no action lease/);
+    assert.match(server._registeredTools.cat_cafe_cross_post_message.description, /needs no action lease/);
   });
 
   test('agent-key-only registration requires threadId because there is no current invocation thread', async () => {

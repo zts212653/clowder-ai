@@ -10,21 +10,21 @@ import {
   workReferenceCardSchema,
   workReferenceSchema,
 } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import { workPublicationContentRef } from '../../video-studio/content-owner/publication.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import { workPublicationContentRef } from '../../content-owner/publication.js';
 import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
   type ProjectContentOwnerService,
-} from '../../video-studio/content-owner/service.js';
-import type { ContentStream } from '../../video-studio/content-owner/stream-content.js';
+} from '../../content-owner/service.js';
+import type { ContentStream } from '../../content-owner/stream-content.js';
 import {
   type ContentSettlementReceiptV1,
   type ContentSourcePublicationV1,
   isWorkPublicationScope,
   type WorkPublicationScopeV1,
-} from '../../video-studio/content-owner/types.js';
+} from '../../content-owner/types.js';
 import { type WorkListReader, withWorkCatalogueRead } from './catalogue-read.js';
 import type { WorkCatalogueReadObserver } from './catalogue-read-timing.js';
 import type { WorkCoverService } from './cover/cover-service.js';

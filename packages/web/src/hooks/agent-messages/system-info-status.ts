@@ -8,6 +8,7 @@ import type { SystemInfoPort } from './system-info-port';
 import {
   appServerStageStatus,
   governanceBlockedMessage,
+  isRecord,
   parseAppServerLifecycle,
   parseLivenessWarning,
   parseProviderCapability,
@@ -183,6 +184,20 @@ const STATUS_PROJECTORS = new Map<string, StatusProjector>([
   ['app_server_lifecycle', projectAppServerLifecycle],
   ['provider_capability', projectProviderCapability],
   ['governance_blocked', projectGovernanceBlocked],
+  [
+    'default_workspace',
+    (parsed, _msg, port) => {
+      const notice = parsed.notice;
+      if (
+        isRecord(notice) &&
+        typeof notice.id === 'string' &&
+        typeof notice.content === 'string' &&
+        typeof notice.timestamp === 'number'
+      ) {
+        port.addRow({ id: notice.id, type: 'system', content: notice.content, timestamp: notice.timestamp });
+      }
+    },
+  ],
   [
     // F148: the persisted typed card keeps its stored id and stays non-routing.
     'context_briefing',

@@ -3,7 +3,7 @@
  *
  * On API startup, sweeps Redis for orphaned invocation records
  * left by a crashed/restarted process. Converges:
- * - running → failed(error=process_restart)
+ * - running → the exact child Stop outcome, or failed(error=process_restart)
  * - stale queued (> 5min) → failed(error=process_restart)
  * Also clears associated TaskProgress snapshots.
  *
@@ -176,16 +176,29 @@ export class StartupReconciler {
         const record = await store.get(id);
         if (!record) continue;
         if (cutoff && record.createdAt >= cutoff) continue;
-        if (await this.hasRunningChild(record)) continue;
+        const children = await this.readChildren(record);
+        if (children.some((child) => child.status === 'running')) continue;
+        const latestByCat = new Map(
+          children
+            .filter((child) => child.executionKind === 'ordinary')
+            .sort((a, b) => a.startedAt - b.startedAt)
+            .map((child) => [child.catId, child]),
+        );
+        const canceled =
+          record.targetCats.length > 0 &&
+          record.targetCats.every((catId) => {
+            const child = latestByCat.get(catId);
+            return child?.status === 'canceled' && child.userStopRequestedAt !== undefined;
+          });
         const lastScanAt = record.updatedAt;
         const updated = await store.update(id, {
-          status: 'failed',
+          status: canceled ? 'canceled' : 'failed',
           expectedStatus: 'running',
-          error: 'process_restart',
+          ...(canceled ? {} : { error: 'process_restart' }),
         });
         if (updated) {
           running++;
-          this.recordInvocationDied(record, lastScanAt);
+          if (!canceled) this.recordInvocationDied(record, lastScanAt);
           taskProgressCleared += await this.clearTaskProgress(record.threadId, record.targetCats);
           // Safe: markDelivered is a no-op for non-queued messages (undefined/delivered/canceled),
           // so already-visible messages won't be re-scored. Only catches the edge case where
@@ -227,7 +240,7 @@ export class StartupReconciler {
       try {
         const record = await store.get(id);
         if (!record || record.createdAt > staleThreshold) continue;
-        if (await this.hasRunningChild(record)) continue;
+        if ((await this.readChildren(record)).some((child) => child.status === 'running')) continue;
         const updated = await store.update(id, {
           status: 'failed',
           expectedStatus: 'queued',
@@ -244,11 +257,11 @@ export class StartupReconciler {
     return { queued, messagesRecovered };
   }
 
-  private async hasRunningChild(record: InvocationRecord): Promise<boolean> {
+  private async readChildren(record: InvocationRecord) {
     // Legacy callers without a child ledger retain their existing orphan sweep.
     // Production supplies this ledger: unavailable or inconsistent truth must
     // leave the callback-auth projection and its progress untouched.
-    if (!this.deps.turnExecutionStore) return false;
+    if (!this.deps.turnExecutionStore) return [];
     const children = await this.deps.turnExecutionStore.listByParent(record.id);
     for (const child of children) {
       if (
@@ -263,7 +276,7 @@ export class StartupReconciler {
         throw new Error(`Unknown child lifecycle for parent ${record.id}`);
       }
     }
-    return children.some((child) => child.status === 'running');
+    return children;
   }
 
   private async clearTaskProgress(threadId: string, targetCats: CatId[]): Promise<number> {

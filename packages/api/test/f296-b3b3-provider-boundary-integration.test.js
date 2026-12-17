@@ -1,8 +1,5 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { invokeKnownHostSession as invokeSingleCat } from './helpers/known-host-session-fixture.js';
 
@@ -49,7 +46,8 @@ test('F296 B3b-3 typed compact_boundary consumes a same-invocation legacy unknow
   };
   const service = {
     contextCapability: () => CLAUDE_PRINT,
-    async *invoke() {
+    async *invoke(_prompt, options) {
+      await options.recordCompactionCarrier('fixture-claude-project-hook-v1');
       yield {
         type: 'provider_signal',
         catId: 'opus',
@@ -77,6 +75,10 @@ test('F296 B3b-3 typed compact_boundary consumes a same-invocation legacy unknow
     registry: {
       create: async () => ({ invocationId: 'inv-f296-compact', callbackToken: 'token-f296' }),
       verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
+      async setExpectedCompactionCarrier(id, carrier) {
+        assert.equal(id, 'inv-f296-compact');
+        assert.equal(carrier, 'fixture-claude-project-hook-v1');
+      },
     },
     sessionManager: {
       get: async () => 'claude-runtime-1',
@@ -97,22 +99,20 @@ test('F296 B3b-3 typed compact_boundary consumes a same-invocation legacy unknow
     apiUrl: 'http://127.0.0.1:3004',
   };
 
-  await withCompactionCarrierRoot(writeCarrierFixtureRoot(), async () => {
-    for await (const _message of invokeSingleCat(deps, {
-      catId: 'opus',
-      service,
-      prompt: 'placeholder',
-      contextPromptFactory: async () => ({ prompt: 'trusted cold prompt', promptMessageIds: [] }),
-      userId: 'owner-1',
-      ownerAuthProvenance: 'unknown',
-      threadId: 'thread-f296',
-      invocationOrigin: 'interactive',
-      routeTopology: 'serial',
-      isLastCat: true,
-    })) {
-      // consume the complete provider path
-    }
-  });
+  for await (const _message of invokeSingleCat(deps, {
+    catId: 'opus',
+    service,
+    prompt: 'placeholder',
+    contextPromptFactory: async () => ({ prompt: 'trusted cold prompt', promptMessageIds: [] }),
+    userId: 'owner-1',
+    ownerAuthProvenance: 'unknown',
+    threadId: 'thread-f296',
+    invocationOrigin: 'interactive',
+    routeTopology: 'serial',
+    isLastCat: true,
+  })) {
+    // consume the complete provider path
+  }
 
   assert.equal(observations.length, 1);
   assert.equal(observations[0].event.eventId, 'context-compaction:logical-session-1:1');
@@ -123,7 +123,6 @@ test('F296 B3b-3 typed compact_boundary consumes a same-invocation legacy unknow
 async function invokeBoundaryWithReadiness({
   hookAuthenticationReady,
   carrierReady = true,
-  claudeProjectHookCarrierReady = () => carrierReady,
   threadStore,
   activeRecord: suppliedActiveRecord,
   boundaryCount = 1,
@@ -151,6 +150,8 @@ async function invokeBoundaryWithReadiness({
     contextCapability: () => carrierCapability,
     async *invoke(_prompt, options) {
       receivedOptions = options;
+      if (carrierCapability.carrier === 'print_sdk' && carrierReady)
+        await options.recordCompactionCarrier('fixture-claude-project-hook-v1');
       for (let index = 0; index < boundaryCount; index += 1) {
         boundaryEmitted = true;
         yield {
@@ -167,6 +168,7 @@ async function invokeBoundaryWithReadiness({
     registry: {
       create: async () => ({ invocationId: 'inv-f296-no-hook-auth', callbackToken: 'token-f296' }),
       verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
+      setExpectedCompactionCarrier: async () => {},
     },
     sessionManager: {
       get: async () => 'claude-runtime-1',
@@ -185,7 +187,6 @@ async function invokeBoundaryWithReadiness({
       update: async () => activeRecord,
     },
     hookAuthenticationReady,
-    claudeProjectHookCarrierReady,
     ...(claudeCompactionHooks ? { claudeCompactionHooks } : {}),
     contextEpochOwner: {
       async resolve(input) {
@@ -210,22 +211,20 @@ async function invokeBoundaryWithReadiness({
   };
 
   const messages = [];
-  await withCompactionCarrierRoot(carrierReady ? writeCarrierFixtureRoot() : emptyCarrierRoot(), async () => {
-    for await (const message of invokeSingleCat(deps, {
-      catId: 'opus',
-      service,
-      prompt: 'placeholder',
-      contextPromptFactory: async () => ({ prompt: 'trusted cold prompt', promptMessageIds: [] }),
-      userId: 'owner-1',
-      ownerAuthProvenance: 'unknown',
-      threadId: 'thread-f296',
-      invocationOrigin: 'interactive',
-      routeTopology: 'serial',
-      isLastCat: true,
-    })) {
-      messages.push(message);
-    }
-  });
+  for await (const message of invokeSingleCat(deps, {
+    catId: 'opus',
+    service,
+    prompt: 'placeholder',
+    contextPromptFactory: async () => ({ prompt: 'trusted cold prompt', promptMessageIds: [] }),
+    userId: 'owner-1',
+    ownerAuthProvenance: 'unknown',
+    threadId: 'thread-f296',
+    invocationOrigin: 'interactive',
+    routeTopology: 'serial',
+    isLastCat: true,
+  })) {
+    messages.push(message);
+  }
   const terminalError = messages.find((message) => message.type === 'error');
   return { terminalError, postBoundarySessionReads, receivedOptions };
 }
@@ -292,35 +291,6 @@ test('Claude compact_boundary rejects a torn observation whose sequence no longe
     /authoritative_compaction_unsupported:hook_invocation_attestation_unavailable/,
   );
 });
-
-function writeCarrierFixtureRoot() {
-  const root = mkdtempSync(join(tmpdir(), 'f296-carrier-root-'));
-  mkdirSync(join(root, '.claude', 'hooks'), { recursive: true });
-  writeFileSync(
-    join(root, '.claude', 'hooks', 'f24-compaction.mjs'),
-    [
-      '// fixture canonical Node carrier',
-      '"use /api/sessions/seal";',
-      'CAT_CAFE_INVOCATION_ID CAT_CAFE_CALLBACK_TOKEN CAT_CAFE_CREDENTIAL_FILE',
-      'X-Invocation-Id X-Callback-Token X-Clowder-Compaction-Carrier',
-    ].join('\n'),
-  );
-  return root;
-}
-
-function emptyCarrierRoot() {
-  return mkdtempSync(join(tmpdir(), 'f296-empty-carrier-root-'));
-}
-
-function withCompactionCarrierRoot(root, run) {
-  const previous = process.env.CAT_CAFE_COMPACTION_CARRIER_ROOT;
-  process.env.CAT_CAFE_COMPACTION_CARRIER_ROOT = root;
-  return run().finally(() => {
-    if (previous === undefined) delete process.env.CAT_CAFE_COMPACTION_CARRIER_ROOT;
-    else process.env.CAT_CAFE_COMPACTION_CARRIER_ROOT = previous;
-    rmSync(root, { recursive: true, force: true });
-  });
-}
 
 test('one authenticated seal observation cannot authorize two compact boundaries in the same invocation', async () => {
   let observations = 0;
@@ -391,7 +361,6 @@ test('F117 K2: the Agent SDK boundary is proven by the in-process hooks it was h
     carrierCapability: CLAUDE_SDK,
     claudeCompactionHooks: hooks.claudeCompactionHooks,
     hookAuthenticationReady: false,
-    claudeProjectHookCarrierReady: () => false,
     threadStore: null,
     activeRecord: ATTESTED_BY_THIS_INVOCATION,
     observeCompaction: async () => {
@@ -422,7 +391,6 @@ test('F117 K2: without an in-process observation from this invocation the Agent 
     carrierCapability: CLAUDE_SDK,
     claudeCompactionHooks: hooks.claudeCompactionHooks,
     hookAuthenticationReady: false,
-    claudeProjectHookCarrierReady: () => false,
     threadStore: null,
   });
 
@@ -442,7 +410,6 @@ test('F117 K2: the print carrier is never handed in-process hooks and keeps its 
   const { terminalError, receivedOptions } = await invokeBoundaryWithReadiness({
     claudeCompactionHooks: hooks.claudeCompactionHooks,
     hookAuthenticationReady: false,
-    claudeProjectHookCarrierReady: () => true,
     threadStore: null,
   });
 

@@ -28,6 +28,18 @@ export const workspaceContentLocatorSchema = z
   .strict();
 export type WorkspaceContentLocator = z.infer<typeof workspaceContentLocatorSchema>;
 
+/** Parse file coordinates only. Callers check the origin and the workspace owner authorizes access. */
+export function workspaceContentLocatorFromFileUrl(url: URL): WorkspaceContentLocator | null {
+  if (!['/api/workspace/file/raw', '/api/workspace/file/download'].includes(url.pathname)) return null;
+  if ([...url.searchParams.keys()].some((key) => key !== 'worktreeId' && key !== 'path')) return null;
+  if (url.searchParams.getAll('worktreeId').length !== 1 || url.searchParams.getAll('path').length !== 1) return null;
+  const value = { worktreeId: url.searchParams.get('worktreeId'), path: url.searchParams.get('path') };
+  const parsed = workspaceContentLocatorSchema.safeParse(value);
+  return parsed.success && parsed.data.worktreeId === value.worktreeId && parsed.data.path === value.path
+    ? parsed.data
+    : null;
+}
+
 export const workspaceContentActorSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('human'), actorId: id }).strict(),
   z.object({ kind: z.literal('cat'), actorId: id }).strict(),

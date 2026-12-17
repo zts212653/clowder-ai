@@ -1,7 +1,7 @@
 /** Complete, read-only linked-checkout inventory. Capacity is a different projection. */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, sep } from 'node:path';
 import { validateOrigin } from './worktree-origin.mjs';
 import { worktreePrBinding } from './worktree-pr.mjs';
 import { quarantineRoot } from './worktree-quarantine.mjs';
@@ -59,7 +59,7 @@ export function worktreeInventory(repo, { now = Date.now() } = {}) {
       return (
         path !== primary &&
         !isProtected(basename(path), undefined, basename(primary)) &&
-        !path.startsWith(`${quarantine}/`)
+        !path.startsWith(quarantine + sep)
       );
     })
     .map((r) => {

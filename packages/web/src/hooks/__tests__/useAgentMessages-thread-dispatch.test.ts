@@ -15,6 +15,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from 'zustand/vanilla';
 import { useAgentMessages } from '@/hooks/useAgentMessages';
 
 const mockAddMessage = vi.fn();
@@ -299,5 +300,36 @@ describe('useAgentMessages — F173 Phase E single dispatch (KD-1 handler unific
       });
       expect(mockAddMessageToThread).not.toHaveBeenCalled();
     });
+  });
+
+  it.each(['thread-active', 'thread-background'])('keeps one live default-workspace row in %s', async (threadId) => {
+    const { chatStoreCreator } = await vi.importActual<typeof import('@/stores/chatStore')>('@/stores/chatStore');
+    const store = createStore(chatStoreCreator);
+    store.setState({ currentThreadId: 'thread-active' });
+    mockAddMessage.mockImplementation((row) => store.getState().addMessage(row));
+    mockAddMessageToThread.mockImplementation((id, row) => store.getState().addMessageToThread(id, row));
+    act(() => {
+      root.render(React.createElement(Harness));
+    });
+    const notice = { id: 'workspace-notice-1', content: '本次使用默认工作区：G:\\workspace', timestamp: 1234 };
+    const content = JSON.stringify({ type: 'default_workspace', notice });
+    act(() => {
+      for (const catId of ['opus', 'codex']) {
+        captured?.handleAgentMessage({ type: 'system_info', catId, threadId, content, timestamp: 1234 });
+      }
+    });
+
+    const row = { ...notice, type: 'system' as const };
+    if (threadId === 'thread-active') {
+      expect(mockAddMessage.mock.calls).toEqual([[row], [row]]);
+    } else {
+      expect(mockAddMessageToThread.mock.calls).toEqual([
+        [threadId, row],
+        [threadId, row],
+      ]);
+    }
+    expect(store.getState().getThreadState(threadId).messages).toMatchObject([row]);
+    mockAddMessage.mockReset();
+    mockAddMessageToThread.mockReset();
   });
 });

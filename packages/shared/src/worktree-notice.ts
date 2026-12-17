@@ -7,6 +7,7 @@ export const WORKTREE_NOTICE_KINDS = [
   'retention-head-changed',
   'merged-unfinished',
   'merged-removed',
+  'merged-quarantined',
   'merged-removal-interrupted',
   'merged-retirement-blocked',
 ] as const;
@@ -48,6 +49,11 @@ export const WORKTREE_NOTICE_COPY: { zh: NoticeDictionary; en: NoticeDictionary 
       title: '已合入工位需要核对收尾',
       description: '代码已合入，自动清理遇到阻碍，需要负责人核对原因并完成收尾。',
       status: '待核对',
+    },
+    'merged-quarantined': {
+      title: '已合入工位已隔离',
+      description: '原文件和 Git 工位登记已保留。请用原账号打开存储治理插件的工位隔离清单恢复。永久清理须逐项确认。',
+      status: '可恢复',
     },
     'merged-removed': {
       title: '工位已回收',
@@ -92,6 +98,12 @@ export const WORKTREE_NOTICE_COPY: { zh: NoticeDictionary; en: NoticeDictionary 
       description:
         'The code was merged, but automatic cleanup encountered an obstacle. Its owner needs to check the reason and finish it.',
       status: 'Needs a check',
+    },
+    'merged-quarantined': {
+      title: 'Merged checkout quarantined',
+      description:
+        'The original files and Git registration are retained. Use the restore command to move it back. Permanent removal needs individual confirmation.',
+      status: 'Restorable',
     },
     'merged-removed': {
       title: 'Worktree reclaimed',
@@ -142,7 +154,7 @@ export function formatWorktreeNotice(notice: WorktreeNotice): string {
     `工位路径：${notice.path}`,
     `来源：${notice.sourceRef}`,
     ...(notice.archivePath ? [`恢复归档：${notice.archivePath}`] : []),
-    ...(notice.restore ? [`恢复命令：${notice.restore}`] : []),
+    ...(notice.restore && notice.kind !== 'merged-quarantined' ? [`恢复命令：${notice.restore}`] : []),
     ...(notice.reason ? [`核对原因：${notice.reason}`] : []),
   ].join('\n\n');
 }

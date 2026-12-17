@@ -16,6 +16,7 @@ test('client reuse is opt-in and never inherits the host platform data environme
       dsh: 'DSH_HOME',
       kimi: 'KIMI_CODE_HOME',
       pi: 'PI_CODING_AGENT_DIR',
+      opencode: 'CAT_CAFE_OPENCODE_DATA_HOME',
       npmCache: 'npm_config_cache',
     };
     const config = Object.fromEntries(Object.keys(names).map((key) => [key, path.join(root, key)]));
@@ -59,13 +60,16 @@ test('ordinary desktop launches resolve the current user client homes without co
     const home = path.join(root, 'user');
     const claude = path.join(home, '.claude');
     const codex = path.join(home, '.codex');
+    const gemini = path.join(home, '.gemini');
     fs.mkdirSync(claude, { recursive: true });
     fs.mkdirSync(codex, { recursive: true });
+    fs.mkdirSync(gemini, { recursive: true });
     const resolved = resolveDefaultClientHomes(
       {
         USERPROFILE: home,
         CLAUDE_CONFIG_DIR: '',
         CODEX_HOME: '',
+        GEMINI_CLI_HOME: '',
         KIMI_CODE_HOME: '',
         PI_CODING_AGENT_DIR: '',
         npm_config_cache: '',
@@ -74,7 +78,26 @@ test('ordinary desktop launches resolve the current user client homes without co
     );
     assert.equal(resolved.CLAUDE_CONFIG_DIR, fs.realpathSync.native(claude));
     assert.equal(resolved.CODEX_HOME, fs.realpathSync.native(codex));
+    assert.equal(resolved.GEMINI_CLI_HOME, fs.realpathSync.native(home));
     assert.equal(Object.hasOwn(resolved, 'HOME'), false);
+
+    const explicitGemini = path.join(root, 'explicit-gemini');
+    fs.mkdirSync(explicitGemini);
+    assert.equal(
+      resolveDefaultClientHomes(
+        {
+          USERPROFILE: home,
+          GEMINI_CLI_HOME: explicitGemini,
+          CLAUDE_CONFIG_DIR: '',
+          CODEX_HOME: '',
+          KIMI_CODE_HOME: '',
+          PI_CODING_AGENT_DIR: '',
+          npm_config_cache: '',
+        },
+        home,
+      ).GEMINI_CLI_HOME,
+      fs.realpathSync.native(explicitGemini),
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -99,3 +122,32 @@ test('default Pi binding reads settings and authentication from the agent direct
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'ordinary Windows launches use the existing OpenCode XDG root only for that client',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'client-homes-opencode-'));
+    try {
+      const defaultData = path.join(root, '.local', 'share');
+      const override = path.join(root, 'xdg');
+      fs.mkdirSync(path.join(defaultData, 'opencode'), { recursive: true });
+      fs.mkdirSync(override);
+      assert.equal(
+        resolveDefaultClientHomes({ USERPROFILE: root }, root).CAT_CAFE_OPENCODE_DATA_HOME,
+        fs.realpathSync.native(defaultData),
+      );
+      assert.equal(
+        resolveDefaultClientHomes({ USERPROFILE: root, XDG_DATA_HOME: override }, root).CAT_CAFE_OPENCODE_DATA_HOME,
+        undefined,
+      );
+      fs.mkdirSync(path.join(override, 'opencode'));
+      const resolved = resolveDefaultClientHomes({ USERPROFILE: root, XDG_DATA_HOME: override }, root);
+      assert.equal(resolved.CAT_CAFE_OPENCODE_DATA_HOME, fs.realpathSync.native(override));
+      assert.equal(resolved.XDG_DATA_HOME, undefined);
+      assert.equal(resolved.HOME, undefined);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

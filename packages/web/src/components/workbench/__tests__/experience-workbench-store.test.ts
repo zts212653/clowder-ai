@@ -127,12 +127,10 @@ describe('F307 experience adapter on the shared Workbench kernel', () => {
     expect(projectWorkbench(split, 390)).toEqual({
       kind: 'stack',
       visibleSurfaceIds: [BROWSER_SURFACE.id],
-      sidecarSurfaceId: null,
     });
     expect(projectWorkbench(split, 1024)).toEqual({
       kind: 'split',
       visibleSurfaceIds: [BROWSER_SURFACE.id, FILE_SURFACE.id],
-      sidecarSurfaceId: null,
     });
     expect(split.split).not.toBeNull();
   });

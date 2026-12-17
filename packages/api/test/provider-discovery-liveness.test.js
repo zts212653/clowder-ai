@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createMemoizedHostVersionProbe } from '../dist/domains/cats/services/agents/providers/mcp-schema-delivery-capability.js';
+import { createMemoizedHostVersionProbe } from '../dist/scripts/f286-schema-delivery/probe.js';
 
 test('R10: concurrent cold host versions await one asynchronous probe', async () => {
   let calls = 0;

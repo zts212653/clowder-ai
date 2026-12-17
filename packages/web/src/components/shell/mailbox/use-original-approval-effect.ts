@@ -1,5 +1,4 @@
 import { correctionEffectConfirmed } from '@/components/memory/page/read-correction-result';
-import { readEvalRepairResult } from '@/components/rich/read-eval-repair';
 import { readScheduleSource, scheduleEffect } from '@/components/rich/read-schedule-approval';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { approvalResultRead } from '@/lib/approval-result-read';
@@ -16,7 +15,6 @@ export type OriginalApprovalEffect =
   | 'schedule-created'
   | 'schedule-deleted'
   | 'schedule-updated'
-  | 'repair-started'
   | DomainApprovalEffect;
 
 /** A producer's owner GET can confirm its historical effect even when the generic Hub adapter has no effect projection. */
@@ -29,7 +27,7 @@ export function useOriginalApprovalEffect(
   const eligible =
     model.state.kind === 'decided' &&
     model.state.terminal?.resolution === 'accepted' &&
-    ['F225', 'F231', 'F221', 'F193', 'F260', 'F321', 'F139', 'F266'].includes(feature);
+    ['F225', 'F231', 'F221', 'F193', 'F260', 'F321', 'F139'].includes(feature);
   const canonical =
     model.state.kind === 'decided'
       ? (model.state.terminal?.domainEffect ?? canonicalDomainEffect(approval))
@@ -39,8 +37,6 @@ export function useOriginalApprovalEffect(
     approval.navigation.state === 'anchored'
       ? domainAttemptEffect(attempt, session.ownerUserId, feature, approval.navigation.approvalCardRef)
       : undefined;
-  const repair =
-    feature === 'F266' && approval.materialization.state === 'succeeded' ? ('repair-started' as const) : null;
   const proof =
     approval.materialization.state === 'succeeded' &&
     approval.materialization.effectProofRef === approval.detail.canonicalEffectProofRef
@@ -67,23 +63,12 @@ export function useOriginalApprovalEffect(
     if (approval.detail.mutationKind === 'delete') retained = 'schedule-deleted';
     if (approval.detail.mutationKind === 'update') retained = 'schedule-updated';
   }
-  const enabled = eligible && readEnabled && !canonical && !receipt && !repair && !retained;
+  const enabled = eligible && readEnabled && !canonical && !receipt && !retained;
   const result = useApprovalResult<OriginalApprovalEffect | null>(
     feature,
     enabled ? approval.proposalId : null,
     'effect',
     async (signal) => {
-      if (feature === 'F266') {
-        if (approval.navigation.state !== 'anchored') return null;
-        return (
-          (
-            await readEvalRepairResult(approval.proposalId, approval.navigation.approvalCardRef, {
-              ...approval,
-              ownerUserId: session.ownerUserId,
-            })
-          )?.effect ?? null
-        );
-      }
       if (feature === 'F139') {
         if (approval.navigation.state !== 'anchored') return null;
         const proposal = await readScheduleSource(approval.proposalId, approval.navigation.approvalCardRef, {
@@ -118,5 +103,5 @@ export function useOriginalApprovalEffect(
     },
     session.ownerUserId,
   );
-  return eligible ? (canonical ?? receipt ?? repair ?? retained ?? result.value ?? null) : null;
+  return eligible ? (canonical ?? receipt ?? retained ?? result.value ?? null) : null;
 }

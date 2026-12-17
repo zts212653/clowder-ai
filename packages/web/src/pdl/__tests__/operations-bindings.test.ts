@@ -1,21 +1,18 @@
 import type { BacklogItem, EntrustedWorkOwnerReadV1 } from '@cat-cafe/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { EvalHubSummary } from '@/components/HubEvalTypes';
 import {
   cancelHoldWait,
   cancelProjectedExecution,
   refreshActiveExecutionProjection,
 } from '@/hooks/useActiveExecutionProjection';
 import { useActiveExecutionStore } from '@/stores/activeExecutionStore';
-import { useMissionControlStore } from '@/stores/missionControlStore';
 import { apiFetch } from '@/utils/api-client';
 import { useBoardBindings } from '../useBoardBindings';
-import { useEvaluationBindings } from '../useEvaluationBindings';
 import { useHomeBindings } from '../useHomeBindings';
 import { useScheduleBindings } from '../useScheduleBindings';
 import { fixtureData } from './chat-fixture';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
-import { projectOwner, useOwnerProjection } from './owner-console';
+import { useOwnerProjection } from './owner-console';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
 vi.mock('@/hooks/useActiveExecutionProjection', () => ({
@@ -33,7 +30,6 @@ const projection = vi.hoisted(() => ({
 vi.mock('@/hooks/useEntrustedWorkProjection', () => ({ useEntrustedWorkProjection: () => projection }));
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 let backlog: BacklogItem[], writes: { path: string; body: Record<string, unknown> }[], rejectWrite: boolean;
-let summary: EvalHubSummary;
 let managedExitCode: number | null | undefined;
 let managedRecovery: Record<string, unknown> = { version: 1, attempts: 0, nextAttemptAt: 99 };
 beforeEach(() => {
@@ -43,7 +39,6 @@ beforeEach(() => {
   rejectWrite = false;
   managedExitCode = undefined;
   writes = [];
-  useMissionControlStore.getState().setItems([]);
   useActiveExecutionStore.setState({ hydration: 'ready', unavailableProjectPaths: [], waits: [] });
   backlog = [
     {
@@ -67,41 +62,6 @@ beforeEach(() => {
       },
     },
   ] as unknown as BacklogItem[];
-  summary = {
-    repoProjectPath: '/eval-owner',
-    repoWorktreeId: 'eval-wt',
-    counts: { total: 1, actionable: 1, keepObserve: 0, stale: 1 },
-    domains: [
-      {
-        domainId: 'eval:test',
-        displayName: 'Owner eval',
-        systemThreadId: 'system-eval',
-        frequency: 'daily',
-        evalCatId: 'codex',
-        evalCatHandle: '@codex',
-        enabled: true,
-        hasVerdict: true,
-        latestVerdictId: 'verdict',
-        latestVerdict: 'fix',
-      },
-    ],
-    items: [
-      {
-        id: 'verdict',
-        domainId: 'eval:test',
-        verdict: 'fix',
-        operatorNarrative: {
-          headline: 'Owner headline',
-          summary: 'Owner finding',
-          action: 'Repair',
-          nextCheck: 'Recheck',
-        },
-        reeval: { status: 'pending_owner' },
-        lifecycle: { closureStatus: 'open', ownerResponseStatus: 'not_started', stale: false },
-        source: { verdictPath: 'custom/verdict.md', bundleDir: 'custom/packet' },
-      },
-    ],
-  } as EvalHubSummary;
   vi.mocked(apiFetch).mockImplementation(async (raw, init) => {
     const path = String(raw),
       url = new URL(path, 'https://api.test'),
@@ -110,13 +70,10 @@ beforeEach(() => {
       const body = JSON.parse(String(init?.body ?? '{}'));
       writes.push({ path: url.pathname, body });
       if (rejectWrite) return response({ error: 'owner_conflict' }, 409);
-      if (url.pathname === '/api/paw-feel/duty')
-        return response({ config: { systemThreadId: 'thread_eval_friction', version: 5, ...body } });
       if (url.pathname.endsWith('/decide-claim'))
         backlog = [{ ...backlog[0], status: 'dispatched', dispatchedThreadId: 'dispatched-owner' }];
       return response({ ok: true });
     }
-    if (url.pathname === '/api/external-projects') return response({ projects: [] });
     if (url.pathname === '/api/runtime-deployment/waits')
       return response({
         scope: 'all',
@@ -173,29 +130,6 @@ beforeEach(() => {
         phases: [{ id: 'p1', name: 'Real phase', acs: [{ id: 'ac', text: 'Actual AC', done: true }] }],
       });
     if (url.pathname.endsWith('/workflow-sop')) return response({ error: 'not_found' }, 404);
-    if (url.pathname === '/api/eval-hub/summary') return response(summary);
-    if (url.pathname === '/api/eval-hub/available-cats')
-      return response({
-        cats: [
-          { catId: 'codex', handle: '@codex', family: 'openai' },
-          { catId: 'backup', handle: '@backup', family: 'other' },
-        ],
-      });
-    if (url.pathname === '/api/paw-feel/duty')
-      return response({
-        config: { systemThreadId: 'thread_eval_friction', version: 4, primaryCatId: 'codex', backupCatId: 'backup' },
-      });
-    if (url.pathname === '/api/paw-feel/inbox')
-      return response({
-        projectionStatus: 'available',
-        degraded: false,
-        items: [],
-        bundles: [],
-        counts: {},
-        issueCounts: {},
-        bundleCounts: { total: 0 },
-        denominator: {},
-      });
     throw new Error('Unexpected operation owner ' + path);
   });
 });
@@ -361,83 +295,6 @@ it('projects board phases, canonical suggestions and guarded owner receipts rath
   await act(() => hook.result.current.action('boardSelect', {}));
   await waitFor(() => expect(hook.result.current.project().hubPanel.load).toBe(''));
   expect(hook.result.current.project().hubPanel.feats[0].sel?.sop).toBeNull();
-});
-
-it.each([
-  ['trigger', 'trigger-now'],
-  ['generate', 'generate-now'],
-])('runs the real eval %s command and reloads its summary only after acknowledgement', async (op, endpoint) => {
-  const { result } = renderHook(() => useEvaluationBindings(fixtureData(), true));
-  await waitFor(() =>
-    expect(
-      projectOwner('evaluation', result.current, { evalView: 'events', pawF: 'active' }, fixtureData(), undefined).eval
-        .load,
-    ).toBe(''),
-  );
-  const base = vi.mocked(apiFetch).getMockImplementation()!;
-  let acknowledge!: () => void;
-  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
-    if (String(path).endsWith(endpoint) && !rejectWrite)
-      await new Promise<void>((resolve) => {
-        acknowledge = resolve;
-      });
-    return base(path, init);
-  });
-  summary = {
-    ...summary,
-    items: summary.items.map((item) => ({
-      ...item,
-      operatorNarrative: { ...item.operatorNarrative, headline: 'Fresh owner result' },
-    })),
-  };
-  let pending!: Promise<boolean>;
-  await act(() => {
-    pending = result.current.action('opEvalRun', { k: 'eval:test', op });
-  });
-  expect(
-    projectOwner('evaluation', result.current, { evalView: 'events', pawF: 'active' }, fixtureData(), undefined).eval
-      .act?.[0].title,
-  ).toBe('Owner headline');
-  await act(async () => {
-    acknowledge();
-    await pending;
-  });
-  expect(writes.at(-1)).toEqual({ path: `/api/eval-domains/eval%3Atest/${endpoint}`, body: {} });
-  expect(
-    projectOwner('evaluation', result.current, { evalView: 'events', pawF: 'active' }, fixtureData(), undefined).eval
-      .act?.[0].title,
-  ).toBe('Fresh owner result');
-  rejectWrite = true;
-  const reads = vi.mocked(apiFetch).mock.calls.filter(([p]) => String(p) === '/api/eval-hub/summary').length;
-  await act(async () => {
-    await expect(result.current.action('opEvalRun', { k: 'eval:test', op })).rejects.toThrow('owner_conflict');
-  });
-  expect(vi.mocked(apiFetch).mock.calls.filter(([p]) => String(p) === '/api/eval-hub/summary')).toHaveLength(reads);
-});
-
-it('uses the existing eval derivation and actual source files and preserves the duty owner version on conflict', async () => {
-  const ui = { evalView: 'events', pawF: 'active' },
-    hook = renderHook(() => useEvaluationBindings(fixtureData(), true));
-  await waitFor(() =>
-    expect(projectOwner('evaluation', hook.result.current, ui, fixtureData(), undefined).eval.load).toBe(''),
-  );
-  const model = projectOwner('evaluation', hook.result.current, ui, fixtureData(), undefined).eval;
-  expect(model.act?.[0]).toMatchObject({
-    title: 'Owner headline',
-    files: { verdict: '/eval-owner/custom/verdict.md', snapshot: '/eval-owner/custom/packet/snapshot.json' },
-  });
-  rejectWrite = true;
-  await act(async () => {
-    await expect(hook.result.current.action('opDutySave', { field: 'backup', v: 'backup @backup' })).rejects.toThrow(
-      'owner_conflict',
-    );
-  });
-  expect(writes.at(-1)?.body).toEqual({ expectedVersion: 4, primaryCatId: 'codex', backupCatId: 'backup' });
-  rejectWrite = false;
-  await act(() => hook.result.current.action('opDutySave', { field: 'backup', v: 'backup @backup' }));
-  await act(() => hook.result.current.action('opDutySave', { field: 'backup', v: 'backup @backup' }));
-  expect(writes.at(-1)?.body.expectedVersion).toBe(5);
-  expect(await hook.result.current.action('evalDomainEnabled', { k: 'eval:test' })).toBe(false);
 });
 
 it('deduplicates current Work identities and uses actual start/deadline dates, leaving wakeups out of the calendar', () => {

@@ -17,6 +17,42 @@ const scrollEnd = source.indexOf('/* 跳到某条消息', scrollStart);
 assert.ok(scrollStart >= 0 && scrollEnd > scrollStart);
 const productionJump = source.slice(scrollStart, scrollEnd) + source.slice(start, end);
 
+test('an in-flight history page keeps an unopened message jump pending', async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="stream" style="height:100px;overflow:auto"><div data-stream></div></div>');
+    await page.addScriptTag({
+      content: `
+      const ENGINE_PARTS = {}, marks = [], receipts = [];
+      let loading = true;
+      const STREAM_OLDER = { loading: () => loading, load: () => false };
+      function motionOff() { return true; }
+      function land(_el, mid) { marks.push(mid); }
+      ${productionJump}
+    `,
+    });
+    await page.evaluate(() => scrollToMessage('from-history', (ok) => receipts.push(ok)));
+    assert.deepEqual(
+      await page.evaluate(() => receipts),
+      [],
+      'an already running history page is not an exhausted history',
+    );
+    await page.evaluate(() => {
+      loading = false;
+      document.querySelector('[data-stream]').innerHTML = '<div data-mid="from-history">Exact target</div>';
+      JUMP_WAIT.check();
+    });
+    await page.waitForFunction(() => marks.includes('from-history'));
+    assert.deepEqual(await page.evaluate(() => receipts), [true]);
+  } finally {
+    await browser.close();
+  }
+});
+
 test('the latest message jump wins, including an immediately completed destination', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -238,6 +274,7 @@ test('native user scrolling owns the viewport throughout history loading and smo
                 type: 'touchMove',
                 touchPoints: [{ x: r.x + 200, y: r.y + 280 }],
               });
+              await page.waitForTimeout(100);
               await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
               await cdp.detach();
             }
@@ -282,6 +319,51 @@ test('native user scrolling owns the viewport throughout history loading and smo
         }
       });
     }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('a far message arrival survives the stream growing immediately after the first scroll', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    await page.setContent(
+      '<style>#stream{height:500px;overflow:auto;display:flex;flex-direction:column-reverse;overflow-anchor:none}' +
+        '[data-stream]{flex:none}[data-mid]{height:120px;scroll-margin:0}</style>' +
+        '<div id="stream"><div data-stream="chat">' +
+        Array.from({ length: 12 }, (_, i) => '<div data-mid="msg-' + i + '">Message ' + i + '</div>').join('') +
+        '</div></div>',
+    );
+    await page.addScriptTag({
+      content:
+        'const ENGINE_PARTS={}, STREAM_OLDER={load:null}; function motionOff(){return false;}' +
+        'const marks=[]; function land(el,mid){marks.push(mid);}\n' +
+        productionJump,
+    });
+    await page.evaluate(() => {
+      const native = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (options) {
+        native.call(this, options);
+        if (this.dataset.mid !== 'msg-3' || document.querySelector('#growth')) return;
+        requestAnimationFrame(() => {
+          const added = document.createElement('div');
+          added.id = 'growth';
+          added.style.height = '677px';
+          document.querySelector('[data-stream]').append(added);
+        });
+      };
+      scrollToMessage('msg-3');
+    });
+    await page.locator('#growth').waitFor();
+    const result = await page.evaluate(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const stream = document.querySelector('#stream').getBoundingClientRect();
+      const card = document.querySelector('[data-mid="msg-3"]').getBoundingClientRect();
+      return { marks, distance: Math.abs((card.top + card.bottom - stream.top - stream.bottom) / 2) };
+    });
+    assert.deepEqual(result.marks, ['msg-3']);
+    assert.ok(result.distance < 2, JSON.stringify(result));
   } finally {
     await browser.close();
   }

@@ -24,6 +24,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 const MAX_PREVIEW_BYTES = 1024 * 1024; // must match the route/helper constant
 
@@ -66,7 +67,7 @@ describe('workspace /file OOM guard (F063)', () => {
     // whitelisted video extension (existing early-return path) — regression guard
     await writeFile(join(base, 'demo.mp4'), Buffer.from([0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70]));
 
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceRoutes);
     await app.ready();
   });
@@ -183,7 +184,7 @@ describe('route/watcher sha256 consistency for small media (F063 P1, codex revie
     await writeFile(join(base, 'song.mp3'), SMALL_MP3);
     await writeFile(join(base, 'pic.jpg'), SMALL_JPG);
 
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceRoutes);
     await app.ready();
   });

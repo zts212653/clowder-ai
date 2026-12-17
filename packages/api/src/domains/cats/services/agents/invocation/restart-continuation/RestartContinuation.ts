@@ -72,9 +72,12 @@ export interface RestartContinuationResult {
    * reply anyway. `interrupted_again`: the cut-off turn was itself a continuation; a cat whose work
    * keeps taking the runtime down must not be woken into the same crash again. `superseded`: the cat
    * already has a newer turn in that thread — it ran again, finished, or was stopped by a person, and
-   * that newer fact wins over this older automatic wake.
+   * that newer fact wins over this older automatic wake. `user_stopped`: Stop was requested
+   * for this exact turn before the restart, even if the provider had not confirmed exit.
    */
-  readonly skipped: Array<ContinuationRef & { readonly reason: 'queued_work' | 'interrupted_again' | 'superseded' }>;
+  readonly skipped: Array<
+    ContinuationRef & { readonly reason: 'queued_work' | 'interrupted_again' | 'superseded' | 'user_stopped' }
+  >;
   readonly failed: Array<ContinuationRef & { readonly error: string }>;
   /** Folded into a newer cut-off turn of the same member in the same thread, in this same call. */
   readonly coalesced: string[];
@@ -119,6 +122,10 @@ export async function continueInterruptedCats(
   for (const turn of read.latest) {
     const ref = { threadId: turn.threadId, catId: turn.catId, interruptedInvocationId: turn.invocationId };
     try {
+      if (turn.userStopRequestedAt !== undefined) {
+        result.skipped.push({ ...ref, reason: 'user_stopped' });
+        continue;
+      }
       if (await triggeredByContinuation(deps.messages, turn)) {
         result.skipped.push({ ...ref, reason: 'interrupted_again' });
         continue;

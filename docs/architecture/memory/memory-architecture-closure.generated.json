@@ -288,7 +288,7 @@
       },
       "typedCuePredicate": {
         "state": "exempt",
-        "summary": "No bounded invocation consumer or typed relevance predicate exists; the owner-visible /starry reader remains pull-only.",
+        "summary": "No bounded invocation consumer or typed relevance predicate exists; diary reads stay pull-only (the owner /starry shelf was retired on 2026-12-06).",
         "evidenceLevel": "main",
         "evidenceRefs": [
           "feature-discussions/2026-09-03-f312-phase-e-standing-reflex-e0.md",
@@ -297,7 +297,7 @@
       },
       "presentationDrill": {
         "state": "implemented",
-        "summary": "The diary reader presents current entries and stored detail on owner pull.",
+        "summary": "Cats read current entries and stored detail on pull through cat_cafe_list_diaries and cat_cafe_read_diary; the owner /starry shelf was retired on 2026-12-06.",
         "evidenceLevel": "main",
         "evidenceRefs": [
           "docs/architecture/memory-system-overview.md"

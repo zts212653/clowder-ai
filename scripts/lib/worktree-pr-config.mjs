@@ -23,7 +23,7 @@ export function writePrBinding(entry, sourceRef, history, validate) {
     };
     set('prSource', sourceRef);
     if (history !== undefined) set('prBindingHistory', JSON.stringify(history));
-    const finalFd = openSync(lock, 'r');
+    const finalFd = openSync(lock, 'r+');
     try {
       fsyncSync(finalFd);
     } finally {

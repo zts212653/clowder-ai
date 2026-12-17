@@ -3,7 +3,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatVoiceFeatureControls } from '@/components/ChatVoiceFeatureControls';
 import { writeShellLanguage } from '@/components/shell/shell-language';
-import { writeShellPresentation } from '@/components/shell/shell-presentation';
 import { useChatStore } from '@/stores/chatStore';
 import { useToastStore } from '@/stores/toastStore';
 import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
@@ -75,7 +74,6 @@ beforeEach(() => {
   useVoiceSessionStore.setState({ session: null });
   useToastStore.setState({ toasts: [] });
   useChatStore.setState({ rightPanelMode: 'status' });
-  writeShellPresentation('v2');
   writeShellLanguage('zh');
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -85,7 +83,6 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
-  writeShellPresentation('classic');
 });
 
 async function render(props: Partial<React.ComponentProps<typeof ChatVoiceFeatureControls>> = {}) {
