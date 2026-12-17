@@ -489,10 +489,22 @@ function pdlCtMove(k, target, zone) {
   });
   return true;
 }
-/* 单个按钮改开到哪（迁移承载也是它）：改的是按钮自己的 open（锚点 = 选的容器，层级 0），在当前主题文档里 */
+/* 单个按钮改开到哪（迁移承载也是它）：空串 = 跟随容器，'float' = 浮窗（需视图声明 popup），容器键 = 开到该容器并归一 as */
 function pdlOpenRebind(id, to) {
   const e = pdlEntry(id), o = pdlOpenOf(id); if (!e || !o || o.forced) return false;
-  const open = Object.assign({}, e.open, { anchor: to, as: o.as }); delete open.depth;
+  const open = Object.assign({}, e.open);
+  delete open.depth;
+  if (!to) {
+    delete open.anchor; delete open.as;
+  } else if (to === 'float') {
+    const nd = open.node ? PDL_VIEWS[open.node] : null;
+    if (e.open.as !== 'float' && !(nd && nd.popup)) return false;
+    delete open.anchor;
+    open.as = 'float';
+  } else {
+    open.anchor = to;
+    open.as = REGION_TABS[to] ? 'beside' : (o.as === 'float' || o.as === 'beside' ? 'cover' : (o.as || 'cover'));
+  }
   pdlNodeSet(id, { open: open });
   return true;
 }
@@ -924,7 +936,7 @@ function pdlAnchorSpec(leaf, unique) {
 /* 编辑布局是只读的：点什么都不打开（不会误点进去、不会误触发），悬停展开、提示也关掉；只有编辑条、弹窗的 ×、分组改名这些编辑控件照常 */
 document.addEventListener('click', function (e) {
   if (!S.editLayout || !e.target.closest) return;
-  if (e.target.closest('[data-pop="editbar"], .edit-leaf, .pdl-head-act, [data-act="close"][data-popup]')) return;
+  if (e.target.closest('[data-pop="editbar"], [data-pop="calc"], .edit-leaf, .pdl-head-act, [data-act="close"][data-popup]')) return;
   e.stopImmediatePropagation(); e.preventDefault();
 }, true);
 function editShow(list) { document.querySelectorAll('.edit-home').forEach(function (x) { x.classList.remove('edit-home'); }); Array.prototype.forEach.call(list || [], function (x) { if (x) x.classList.add('edit-home'); }); }
