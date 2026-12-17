@@ -113,12 +113,42 @@ export function createMatterRouteProvider(
     }
 
     return {
-      catalog: (_actor, options = {}) => {
-        const { query, cursor, limit, management } = options;
-        return invoke(
+      catalog: async (actor, options = {}) => {
+        const { query, cursor, limit, management, threadId } = options;
+        const catalog = await invoke(
           { operation: 'matter.catalog', input: { query, cursor, limit, management } },
           matterOutputSchemas['matter.catalog'],
         );
+        if (actor.viewer.type !== 'user' || !threadId) return catalog;
+
+        // Only enrich this authorized page. The plugin groups callback reads itself.
+        // project checks source visibility without generating a read receipt.
+        const items = await Promise.all(
+          catalog.items.map(async (item) => {
+            if ('unavailable' in item) return item;
+            const { matterId, revision, status } = item;
+            const page = await invoke(
+              { operation: 'matter.project', input: { matterId } },
+              matterOutputSchemas['matter.project'],
+            ).catch((error: unknown) => {
+              // Preserve explicit access rejections and request failures.
+              if (!(error instanceof MemoryProviderCallError)) throw error;
+              return null;
+            });
+            if (!page || page.matter.matterId !== matterId || page.matter.revision !== revision) {
+              return { matterId, revision, status, unavailable: true as const };
+            }
+            return {
+              ...item,
+              hasThreadSource: page.entries.some(
+                (entry) =>
+                  entry.status === 'active' && entry.sourceStatus !== 'changed' && entry.source.threadId === threadId,
+              ),
+            };
+          }),
+        );
+        await caller.assertCurrent();
+        return { ...catalog, items };
       },
       read: (_actor, matterId, options = {}) =>
         invoke({ operation: 'matter.read', input: { matterId, options } }, matterOutputSchemas['matter.read']),

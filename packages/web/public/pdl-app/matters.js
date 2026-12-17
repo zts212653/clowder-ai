@@ -1,7 +1,45 @@
 'use strict';
 let matterData = { catalogs: {}, details: {} };
+function matterCatalogId(query = CS.m.matterQuery || '') {
+  return JSON.stringify([typeof S === 'undefined' ? '' : S.thread || '', query]);
+}
 function matterSourceKey(detail) {
-  return 'matters:' + (detail ? 'detail:' + CS.m.matterId : 'catalog:' + (CS.m.matterQuery || ''));
+  return 'matters:' + (detail ? 'detail:' + CS.m.matterId : 'catalog:' + matterCatalogId());
+}
+function matterDirectoryCount() {
+  const id = matterCatalogId('');
+  if (projectionNeeded) projectionNeeded.add('matters:catalog:' + id);
+  const page = projectData('matters')?.catalogs[id];
+  if (!page?.data || page.error) return null;
+  const n = page.data.items.length;
+  return page.data.nextCursor ? String(n) + '+' : n;
+}
+function matterCard(item) {
+  const author = item.descriptionAuthor;
+  return {
+    ...item,
+    key: item.matterId,
+    title: item.title || tc('memoryOwners.matter.unavailable'),
+    act: 'matterOpen',
+    args: { id: item.matterId },
+    card: {
+      title: item.title || tc('memoryOwners.matter.unavailable'),
+      label:
+        item.summaryStatus === 'sources_changed'
+          ? tc('memoryOwners.card.sourcesChanged')
+          : item.status === 'retired'
+            ? tc('memoryOwners.card.retired')
+            : '',
+      body: item.description || '',
+      cat: author?.kind === 'agent' ? author.catId : null,
+      meta: Number.isSafeInteger(item.entryCount) ? tc('memoryOwners.card.entryCount', item.entryCount) : '',
+      time: item.updatedAt,
+      sections: [],
+      quotes: [],
+      tags: [],
+      sources: [],
+    },
+  };
 }
 // One matter entry (the matter page and a memory card's write receipt): the source is a quote coordinate or a
 // return pointer (thread only / thread + message); a summary is the writer's reading, not the original words.
@@ -51,7 +89,7 @@ function matterDiff(before, after) {
 }
 function matterState(detail) {
   const raw = projectData('matters'),
-    id = detail ? CS.m.matterId : CS.m.matterQuery || '';
+    id = detail ? CS.m.matterId : matterCatalogId();
   return raw && raw[detail ? 'details' : 'catalogs'][id];
 }
 function matterPublish() {
@@ -65,7 +103,8 @@ async function matterPull(detail, id, more) {
   let state = { data: previous && previous.data, loading: true, error: '' };
   matterData = Object.assign({}, matterData, { [field]: Object.assign({}, matterData[field], { [id]: state }) });
   matterPublish();
-  const params = detail ? { history: 'true', limit: '30' } : { query: id, limit: '12' };
+  const [threadId, query] = detail ? [] : JSON.parse(id);
+  const params = detail ? { history: 'true', limit: '30' } : { query, ...(threadId ? { threadId } : {}), limit: '12' };
   if (more) params.cursor = previous.data.nextCursor;
   try {
     const result = await api.get(
@@ -97,7 +136,8 @@ VM.memoryMatters = function () {
   const detail = !!CS.m.matterId;
   if (projectionNeeded) projectionNeeded.add(matterSourceKey(detail));
   const page = matterState(detail),
-    data = page && page.data;
+    data = page && page.data,
+    items = !detail && data ? data.items.map(matterCard) : [];
   return {
     detail: detail,
     query: CS.m.matterQuery || '',
@@ -106,7 +146,11 @@ VM.memoryMatters = function () {
     retryable: !!CS.m.matterPending,
     loadingMore: !!page && page.loading && !!data,
     cursor: data && data.nextCursor,
-    items: !detail && data ? data.items : [],
+    items,
+    groups: [
+      { title: tc('memoryOwners.card.relatedMatters'), items: items.filter((item) => item.hasThreadSource) },
+      { title: tc('memoryOwners.card.recentMatters'), items: items.filter((item) => !item.hasThreadSource) },
+    ].filter((group) => group.items.length),
     matter: detail && data ? data.matter : null,
     entries:
       detail && data
@@ -135,7 +179,7 @@ A.matterRead = function (d) {
   const detail = !!CS.m.matterId,
     page = matterState(detail);
   if (page && page.loading) return;
-  return settleHold(matterPull(detail, detail ? CS.m.matterId : CS.m.matterQuery || '', !!d.more));
+  return settleHold(matterPull(detail, detail ? CS.m.matterId : matterCatalogId(), !!d.more));
 };
 async function matterWrite(command) {
   const state = CS.m;

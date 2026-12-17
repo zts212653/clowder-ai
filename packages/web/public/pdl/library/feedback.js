@@ -2,7 +2,7 @@
 /* 状态与提示：状态、提示条、数量、徽标、进度、提示（toast）、撤销条、读取状态（骨架 / 出错 / 空）、提示轮换 */
 'use strict';
 /* 数量：唯一的画法（分段、分类、组头、工具入口、提示翻页里的“几个”）。弱色小字，不是要你看的计数徽标（那是 badge） */
-function qty(n, warn) { return '<span class="c num' + (warn ? ' warn' : '') + '">' + h(n) + '</span>'; }
+function qty(n, warn) { return '<span class="c num' + (warn ? ' warn' : '') + (n === 0 ? ' zero' : '') + '">' + h(n) + '</span>'; }
 /* 状态：圆点 + 文字；地方不够时文字省略（全文由外层的提示给出） */
 /* 严重度（tone）：组件库唯一的一套四档——info 提示 / ok 正常 / warn 留意 / danger 出错。所有带严重度的组件都只写 data-tone，颜色由 [data-tone] → --tone-c 给出；
    严重度不是“多显眼”（那是注意力层级，暂缓），也不是计数（计数徽标是中性的） */

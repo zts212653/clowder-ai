@@ -50,13 +50,35 @@ export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRout
     });
   }
 
-  app.get('/api/memory/profile', async (request, reply) => {
+  app.get<{ Querystring: { preview?: string } }>('/api/memory/profile', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
     const owner = authorizeRead(request, reply, opts.ownerUserId);
     if (!owner) return;
     const entries = await Promise.all(
-      (await opts.store.list(owner)).map(async (entry) =>
-        projectEntry(entry, await proposalsFor(request, reply, owner, proposalTarget(entry))),
-      ),
+      (await opts.store.list(owner)).map(async (entry) => {
+        const projected = projectEntry(entry, await proposalsFor(request, reply, owner, proposalTarget(entry)));
+        if (request.query.preview !== 'true') return projected;
+        // Keep the two optional observations independent and pinned to the listed revision.
+        const [usage, source] = await Promise.allSettled([
+          opts.store.usage(owner, entry.id, entry.revision),
+          opts.store
+            .provenance(owner, entry.id, entry.revision)
+            .then((result) =>
+              result.outcome === 'found'
+                ? projectProfileMemorySource(result.coordinates, owner, opts.sourceReaders)
+                : null,
+            ),
+        ]);
+        return {
+          ...projected,
+          preview: {
+            ...(usage.status === 'fulfilled' && usage.value.outcome === 'found'
+              ? { readCount: usage.value.usage.allVersions.read }
+              : {}),
+            ...(source.status === 'fulfilled' && source.value ? { sources: source.value } : {}),
+          },
+        };
+      }),
     );
     const capsuleSetup = entries.some((entry) => entry.id === 'capsule')
       ? undefined
@@ -64,6 +86,7 @@ export const profileMemoryOwnerRoutes: FastifyPluginAsync<ProfileMemoryOwnerRout
           revision: profileRevisionOf(''),
           proposals: await proposalsFor(request, reply, owner, PROFILE_CAPSULE_RELATIVE_PATH),
         };
+    request.assertSessionCurrent?.();
     return { readStatus: 'ready', entries, ...(capsuleSetup ? { capsuleSetup } : {}) };
   });
 

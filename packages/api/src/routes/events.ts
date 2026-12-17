@@ -64,6 +64,7 @@ function readMagicWordGovernance() {
 
 /** Query params — z.coerce handles GET string → number; enums reuse shared arrays. */
 const listSchema = z.object({
+  preview: z.enum(['true', 'false']).optional(),
   trigger: z.enum(EVENT_TRIGGERS).optional(),
   cat: z.string().min(1).optional(),
   type: z.string().min(1).optional(),
@@ -95,10 +96,11 @@ async function runEventPage(
   reply: FastifyReply,
   userId: string,
   command: EventPageDispatch,
+  preview = false,
 ) {
   const acknowledgement = 'acknowledgement' in command.input ? command.input.acknowledgement : undefined;
   const actor = acknowledgement?.principal;
-  const outcome = await provider.attempt(command, {
+  const caller = {
     userId,
     catId: actor?.catId ?? 'user',
     threadId: actor?.kind === 'invocation' ? actor.threadId : 'default',
@@ -107,7 +109,8 @@ async function runEventPage(
       if (request.raw.aborted || reply.raw.destroyed) throw new Error('Event view request closed');
       request.assertSessionCurrent?.();
     },
-  });
+  };
+  const outcome = await provider.attempt(command, caller);
   if (outcome.status === 'failed') throw new MemoryProviderCallError(outcome.effect);
   const result = eventPageResultSchemas[command.operation].safeParse(outcome.value);
   if (!result.success) throw new MemoryProviderCallError('unknown');
@@ -115,7 +118,34 @@ async function runEventPage(
     const { status, ...body } = result.data;
     return reply.code(status).send(body);
   }
-  return result.data;
+  const page = result.data;
+  if (!preview || !('events' in page) || request.callbackPrincipal || resolveSessionUserId(request) !== userId) {
+    return page;
+  }
+  reply.header('Cache-Control', 'private, no-store');
+  if (page.events.some((event) => event.ownerUserId !== userId)) {
+    return reply.code(403).send({ error: 'owner scope required' });
+  }
+
+  // Source visibility and revision checks belong to the same plugin operation used by detail reads.
+  const unavailable = { status: 'unavailable', sources: [] } as const;
+  const previews = await Promise.all(
+    page.events.map(async ({ eventId, revision }) => {
+      const source = await provider.attempt({ operation: 'event.view.source', input: { eventId, revision } }, caller);
+      if (source.status === 'failed') return unavailable;
+      const parsed = eventPageResultSchemas['event.view.source'].safeParse(source.value);
+      if (!parsed.success) return unavailable;
+      if ('error' in parsed.data && parsed.data.status !== 401 && parsed.data.status !== 403) return unavailable;
+      return parsed.data;
+    }),
+  );
+  await caller.assertCurrent();
+  const denied = previews.find((source) => 'error' in source);
+  if (denied) return reply.code(denied.status).send({ error: denied.error });
+  return {
+    ...page,
+    events: page.events.map((event, index) => ({ ...event, preview: { sources: previews[index] } })),
+  };
 }
 
 export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app, opts) => {
@@ -151,14 +181,22 @@ export const eventsRoutes: FastifyPluginAsync<EventsRoutesOptions> = async (app,
       return { error: 'Invalid query parameters', details: parsed.error.issues };
     }
 
-    return runEventPage(opts.eventPageProvider, request, reply, owner, {
-      operation: 'event.view.list',
-      input: {
-        filters: parsed.data,
-        callbackEnvelope: Boolean(request.callbackPrincipal),
-        acknowledgement: eventViewAcknowledgement(request),
+    const { preview, ...filters } = parsed.data;
+    return runEventPage(
+      opts.eventPageProvider,
+      request,
+      reply,
+      owner,
+      {
+        operation: 'event.view.list',
+        input: {
+          filters,
+          callbackEnvelope: Boolean(request.callbackPrincipal),
+          acknowledgement: eventViewAcknowledgement(request),
+        },
       },
-    });
+      preview === 'true',
+    );
   });
 
   app.get<{
