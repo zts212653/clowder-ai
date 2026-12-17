@@ -2112,3 +2112,197 @@ describe('B6: canceled hook skips recordResponse in dispatchViaQueue', () => {
     assert.equal(hooks.size, 0, 'Hook should be cleaned up after unregister');
   });
 });
+
+describe('B6: callbackTo drain wakeup failure isolation', () => {
+  let app;
+  let mockRegistry, mockSocket, mockMessageStore, mockInvocationRecordStore;
+  let mockInvocationTracker, mockRouter;
+  let invocationQueue, mockQueueProcessor;
+  let creds;
+  let logRecords;
+
+  beforeEach(async () => {
+    resetMultiMentionOrchestrator();
+    mockRegistry = createMockRegistry();
+    mockSocket = createMockSocketManager();
+    mockMessageStore = createMockMessageStore();
+    mockInvocationRecordStore = createMockInvocationRecordStore();
+    mockInvocationTracker = createMockInvocationTracker();
+    mockRouter = createMockRouter();
+    invocationQueue = adaptInvocationQueue(new InvocationQueue());
+    mockQueueProcessor = createMockQueueProcessor();
+    logRecords = [];
+    creds = mockRegistry.register('opus', 'thread-1', 'user-1');
+    appendTestLifecycleResponseSource(mockMessageStore, creds);
+
+    app = Fastify({
+      logger: {
+        level: 'warn',
+        stream: {
+          write(chunk) {
+            for (const line of String(chunk).split('\n')) {
+              if (!line.trim()) continue;
+              logRecords.push(JSON.parse(line));
+            }
+          },
+        },
+      },
+    });
+    registerCallbackAuthHook(app, mockRegistry);
+    const { registerMultiMentionRoutes } = await import('../dist/routes/callback-multi-mention-routes.js');
+    registerMultiMentionRoutes(app, {
+      registry: mockRegistry,
+      messageStore: mockMessageStore,
+      socketManager: mockSocket,
+      router: mockRouter,
+      invocationRecordStore: mockInvocationRecordStore,
+      invocationTracker: mockInvocationTracker,
+      invocationQueue,
+      queueProcessor: mockQueueProcessor,
+    });
+    await app.ready();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  async function settleDrainTicks() {
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  test('catches rejected requestDrain wakeup after persisting summary once without unhandledRejection', async () => {
+    const drainCalls = [];
+    mockQueueProcessor.requestDrain = (threadId) => {
+      drainCalls.push(threadId);
+      return Promise.reject(new Error('callback drain wakeup rejected'));
+    };
+
+    const unhandledRejections = [];
+    const onUnhandledRejection = (reason) => {
+      unhandledRejections.push(reason instanceof Error ? reason.message : String(reason));
+    };
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/callbacks/multi-mention',
+        headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+        payload: {
+          targets: ['codex'],
+          question: 'Sensitive question body',
+          callbackTo: 'opus',
+        },
+      });
+
+      assert.equal(res.statusCode, 200, res.body);
+      const { requestId } = res.json();
+      logRecords.length = 0;
+      const [queuedEntry] = invocationQueue.list('thread-1', 'user-1');
+      mockQueueProcessor.simulateComplete(`${queuedEntry.id}:codex`, 'succeeded', 'Sensitive reply content');
+
+      await settleDrainTicks();
+
+      assert.deepEqual(
+        unhandledRejections,
+        [],
+        `rejected requestDrain must not leak unhandledRejection, got: ${unhandledRejections.join(' | ')}`,
+      );
+      assert.deepEqual(drainCalls, ['thread-1']);
+
+      const flushMsgs = mockMessageStore.getMessages().filter((m) => m.content?.includes('Multi-Mention 结果汇总'));
+      assert.equal(flushMsgs.length, 1);
+      assert.ok(flushMsgs[0].content.includes('Sensitive reply content'));
+
+      const broadcasts = mockSocket.getRoomEvents().filter((e) => e.event === 'connector_message');
+      assert.equal(broadcasts.length, 1);
+
+      const callbackEntries = invocationQueue
+        .list('thread-1', 'user-1')
+        .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+      assert.equal(callbackEntries.length, 1);
+      assert.deepEqual(callbackEntries[0].targets, ['opus']);
+      assert.equal(callbackEntries[0].payload.messageId, flushMsgs[0].id);
+
+      const warnLogs = logRecords.filter((entry) => entry.level === 40);
+      const errorLogs = logRecords.filter((entry) => entry.level >= 50);
+      assert.equal(errorLogs.length, 0);
+      assert.equal(warnLogs.length, 1);
+      assert.equal(warnLogs[0].msg, '[F086] Multi-mention callback drain wakeup failed');
+      assert.equal(warnLogs[0].requestId, requestId);
+      assert.equal(warnLogs[0].threadId, 'thread-1');
+      assert.equal(warnLogs[0].err, 'callback drain wakeup rejected');
+      assert.equal('userId' in warnLogs[0], false);
+      assert.equal('callbackTo' in warnLogs[0], false);
+      assert.equal('content' in warnLogs[0], false);
+      assert.equal('question' in warnLogs[0], false);
+      assert.equal(JSON.stringify(warnLogs[0]).includes('Sensitive question body'), false);
+      assert.equal(JSON.stringify(warnLogs[0]).includes('Sensitive reply content'), false);
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection);
+    }
+  });
+
+  test('catches synchronous requestDrain throw without aborting summary broadcast or failing flush', async () => {
+    const drainCalls = [];
+    mockQueueProcessor.requestDrain = (threadId) => {
+      drainCalls.push(threadId);
+      throw new Error('callback drain sync throw');
+    };
+
+    const unhandledRejections = [];
+    const onUnhandledRejection = (reason) => {
+      unhandledRejections.push(reason instanceof Error ? reason.message : String(reason));
+    };
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/callbacks/multi-mention',
+        headers: { 'x-invocation-id': creds.invocationId, 'x-callback-token': creds.callbackToken },
+        payload: {
+          targets: ['codex'],
+          question: 'Sync throw check',
+          callbackTo: 'opus',
+        },
+      });
+
+      assert.equal(res.statusCode, 200, res.body);
+      const { requestId } = res.json();
+      logRecords.length = 0;
+      const [queuedEntry] = invocationQueue.list('thread-1', 'user-1');
+      mockQueueProcessor.simulateComplete(`${queuedEntry.id}:codex`, 'succeeded', 'Completed before sync throw');
+
+      await settleDrainTicks();
+
+      assert.deepEqual(unhandledRejections, []);
+      assert.deepEqual(drainCalls, ['thread-1']);
+
+      const flushMsgs = mockMessageStore.getMessages().filter((m) => m.content?.includes('Multi-Mention 结果汇总'));
+      assert.equal(flushMsgs.length, 1);
+      assert.ok(flushMsgs[0].content.includes('Completed before sync throw'));
+
+      const broadcasts = mockSocket.getRoomEvents().filter((e) => e.event === 'connector_message');
+      assert.equal(broadcasts.length, 1);
+
+      const callbackEntries = invocationQueue
+        .list('thread-1', 'user-1')
+        .filter((e) => e.from?.kind === 'external' && e.from.connectorId === 'multi-mention-result');
+      assert.equal(callbackEntries.length, 1);
+
+      const warnLogs = logRecords.filter((entry) => entry.level === 40);
+      const errorLogs = logRecords.filter((entry) => entry.level >= 50);
+      assert.equal(errorLogs.length, 0);
+      assert.equal(warnLogs.length, 1);
+      assert.equal(warnLogs[0].msg, '[F086] Multi-mention callback drain wakeup failed');
+      assert.equal(warnLogs[0].requestId, requestId);
+      assert.equal(warnLogs[0].threadId, 'thread-1');
+      assert.equal(warnLogs[0].err, 'callback drain sync throw');
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection);
+    }
+  });
+});

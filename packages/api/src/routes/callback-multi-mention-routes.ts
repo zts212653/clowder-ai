@@ -718,7 +718,14 @@ async function flushResult(
         exactTargets: true,
       });
       if (admitted.outcome === 'enqueued' && !admitted.deduped) {
-        void deps.queueProcessor?.requestDrain?.(threadId);
+        void Promise.resolve()
+          .then(() => deps.queueProcessor?.requestDrain?.(threadId))
+          .catch((err) => {
+            log.warn(
+              { requestId, threadId, err: err instanceof Error ? err.message : String(err) },
+              '[F086] Multi-mention callback drain wakeup failed',
+            );
+          });
       }
     } catch (error) {
       if (!(error instanceof QueueAdmissionTargetUnavailableError)) throw error;
