@@ -30,6 +30,37 @@ try {
     [void]$matchPrefixes.Add($rawPrefix)
   }
 } catch {}
+try {
+  $aliasPath = ([string]$AppDir).Replace('/', '\')
+  if ($aliasPath -match '^[A-Za-z]:\\') {
+    if ($aliasPath.EndsWith('\')) { $aliasPath = $aliasPath.Substring(0, $aliasPath.Length - 1) }
+    if ($aliasPath.Length -gt 3 -and $aliasPath -match '^[A-Za-z]:\\' -and
+        $aliasPath.Substring(2).IndexOf(':') -lt 0 -and $aliasPath -notmatch '[<>"|?*\x00-\x1F]') {
+      $aliasSegments = @($aliasPath.Substring(3).Split('\'))
+      $validAliasPath = $true
+      $hasAliasSegment = $false
+      foreach ($segment in $aliasSegments) {
+        if (-not $segment -or $segment -eq '.' -or $segment -eq '..' -or
+            $segment.EndsWith('.') -or $segment.EndsWith(' ')) {
+          $validAliasPath = $false
+          break
+        }
+        if ($segment -match '^[^~\\/:*?"<>|\s.]*~\d+(?:\.[^~\\/:*?"<>|\s.]+)?$') {
+          $hasAliasSegment = $true
+        }
+      }
+      if ($validAliasPath -and $hasAliasSegment) {
+        $resolvedAliasPath = Resolve-CachedInstallPath $aliasPath
+        if ($resolvedAliasPath -and ($resolvedAliasPath -ieq $installRoot)) {
+          $aliasPrefix = $aliasPath + '\'
+          if ($matchPrefixes -notcontains $aliasPrefix) {
+            [void]$matchPrefixes.Add($aliasPrefix)
+          }
+        }
+      }
+    }
+  }
+} catch {}
 
 function Get-CandidateProcessDetails([int[]]$ProcessIds) {
   $details = @{}
