@@ -194,7 +194,6 @@ import {
 import { CallbackAuthSystemMessageNotifier } from './callback-auth-system-message.js';
 import { recordCallbackAuthFailure } from './callback-auth-telemetry.js';
 import { registerCallbackBootcampRoutes } from './callback-bootcamp-routes.js';
-import { registerCallbackConsoleThemeRoutes } from './callback-console-theme-routes.js';
 import { type NamedCatContentHolder, registerCallbackContentEditorRoutes } from './callback-content-editor-routes.js';
 import { registerCallbackContinueApprovedTaskRoutes } from './callback-continue-approved-task-routes.js';
 import {
@@ -256,6 +255,7 @@ import { registerCallbackWithdrawThreadProposalRoutes } from './callback-withdra
 import { registerCallbackWorkflowSopRoutes } from './callback-workflow-sop-routes.js';
 import { isCatHiddenWatcherCallbackCard } from './canceled-watcher-callback.js';
 import { registerCompanionWorkReadRoutes } from './companion-work-read.js';
+import { registerCallbackConsoleThemeRoutes } from './console-themes/callback-console-theme-routes.js';
 import { resolveCrossThreadCoordination } from './cross-thread-coordination.js';
 import { verifyOutboundTerminalCoordinationBinding } from './cross-thread-coordination-outbound.js';
 import { type FeatIndexEntry, readFeatIndexEntries } from './feat-index-doc-import.js';

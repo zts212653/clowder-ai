@@ -8,8 +8,8 @@ import { readConsoleThemes } from '../../src/config/user-preferences-console-the
 import { InvocationRegistry } from '../../src/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import type { SocketManager } from '../../src/infrastructure/websocket/index.js';
 import { registerCallbackAuthHook } from '../../src/routes/callback-auth-prehandler.js';
-import { registerCallbackConsoleThemeRoutes } from '../../src/routes/callback-console-theme-routes.js';
 import { configConsoleThemeRoutes } from '../../src/routes/config-console-themes.js';
+import { registerCallbackConsoleThemeRoutes } from '../../src/routes/console-themes/callback-console-theme-routes.js';
 
 const baseline = {
   v: 4,

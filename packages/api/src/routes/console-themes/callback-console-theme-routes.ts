@@ -6,9 +6,9 @@ import {
   readConsoleThemeBaseline,
   readConsoleThemes,
   saveConsoleThemes,
-} from '../config/user-preferences-console-themes.js';
-import { readUserPreferencesStrict } from '../config/user-preferences-store.js';
-import type { InvocationRegistry } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
+} from '../../config/user-preferences-console-themes.js';
+import { readUserPreferencesStrict } from '../../config/user-preferences-store.js';
+import type { InvocationRegistry } from '../../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import {
   activateTheme,
   describeStructure,
@@ -23,9 +23,9 @@ import {
   themesSize,
   validateBaseline,
   validateThemesState,
-} from '../domains/console-themes/documents.js';
-import type { SocketManager } from '../infrastructure/websocket/index.js';
-import { requireCallbackAuth } from './callback-auth-prehandler.js';
+} from '../../domains/console-themes/documents.js';
+import type { SocketManager } from '../../infrastructure/websocket/index.js';
+import { requireCallbackAuth } from '../callback-auth-prehandler.js';
 
 export const CONSOLE_THEME_CHANGED = 'console_theme_changed';
 
