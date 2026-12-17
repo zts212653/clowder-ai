@@ -310,11 +310,19 @@ function bindSidebar() {
       projects.get(t.projectPath).push(t);
       if (open[t.projectPath] === undefined) open[t.projectPath] = true;
     });
+    function isUnassigned(path) {
+      return !path || path === 'default';
+    }
     const namesByPath = new Map(
       Array.from(projects.keys(), function (path) {
-        const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
+        const parts = (path || '').replace(/[\\/]+$/, '').split(/[\\/]/);
         const name =
-          names.get(path) || (path === 'default' ? tc('chat.sidebar.grouping.unnamed') : parts.at(-1) || path);
+          names.get(path) ||
+          (isUnassigned(path)
+            ? tc('threadRow.unassigned')
+            : /^[a-z]:[\\/]+$/i.test(path)
+              ? path
+              : parts.at(-1) || path);
         return [path, name];
       }),
     );
@@ -331,12 +339,13 @@ function bindSidebar() {
         .map(function (entry) {
           const path = entry[0],
             list = entry[1],
+            unassigned = isUnassigned(path),
             shortName = namesByPath.get(path),
-            parent = path
+            parent = (path || '')
               .replace(/[\\/]+$/, '')
               .split(/[\\/]/)
               .at(-2),
-            name = nameCounts.get(shortName) > 1 ? shortName + ' · ' + (parent || path) : shortName;
+            name = !unassigned && nameCounts.get(shortName) > 1 ? shortName + ' · ' + (parent || path) : shortName;
           return {
             key: 'proj:' + path,
             override: open[path],
@@ -346,8 +355,9 @@ function bindSidebar() {
               id: path,
               path: path,
               name: name,
+              unassigned: unassigned,
               fixed: pins.has(path),
-              tip: path,
+              tip: unassigned ? '' : path,
               open: open[path],
               n: list.length,
               add: { label: 'home' },

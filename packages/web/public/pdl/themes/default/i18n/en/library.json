@@ -138,6 +138,7 @@
     "jump": "Jump to original"
   },
   "threadRow": {
+    "unassigned": "Uncategorized",
     "name": "Conversation name",
     "section": {
       "pinned": "Pinned",
