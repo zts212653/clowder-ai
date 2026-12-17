@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { pairedContribution } from '../../mcp-server/test/helpers/paired-tools.mjs';
 import { watcherSessionChainKey } from '../dist/domains/cats/services/session/session-scope.js';
 import { watcherRetirementPort } from '../dist/domains/concierge/watcher/retirement/watcher-retirement-port.js';
 import { saveWatcherState } from '../dist/domains/concierge/watcher/watcher-checkpoint.js';
@@ -47,7 +48,8 @@ test(
   'real CLI retires the pinned physical native without a model request, then a new native handles existing unread work',
   { timeout: 60000, skip: !nativeWatcherAvailable },
   async () => {
-    const w = await watcherWorld();
+    // The owner name changes the schema of a contributed memory tool.
+    const w = { ...(await watcherWorld()), contributions: pairedContribution };
     const f = await watcherNativeFixture(w, {
       configure: ({ app, state }) => {
         state.name = 'Original fixture owner';
