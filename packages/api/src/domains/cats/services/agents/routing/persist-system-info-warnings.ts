@@ -81,7 +81,7 @@ function parseVisibleNotice(
       const sessionId = typeof parsed.sessionId === 'string' && parsed.sessionId ? parsed.sessionId : undefined;
       const change = parsed.identityChanged === true ? '角色身份' : '原生配置';
       return {
-        content: `${displayName} 的${change}已更新，会话 #${sessionSeq} 已封存（原历史已保留）；本轮已在新会话中继续`,
+        content: `${displayName} 的${change}已更新，会话 #${sessionSeq} 已封存（原历史已保留）；正在尝试在新会话中继续`,
         connector: 'native-session-seal',
         label: '会话续接',
         icon: '🔄',

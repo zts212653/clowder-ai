@@ -141,6 +141,31 @@ describe('F252 adapter — system_info thinking events', () => {
     expect(result).toEqual([]);
   });
 
+  it('replays native_binding_changed seal notices with in-progress wording rather than premature continuation success', () => {
+    const events = [
+      makeEvent(1, 1000, {
+        type: 'system_info',
+        content: JSON.stringify({
+          type: 'session_seal_requested',
+          catId: 'gemini38',
+          sessionId: 'sess-archived-before-create-failure',
+          sessionSeq: 1,
+          reason: 'native_binding_changed',
+        }),
+      }),
+    ];
+    const result = adaptTranscriptEvents(events);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      type: 'system',
+      role: 'system',
+      content: 'gemini38 的原生配置已更新，会话 #1 已封存（原历史已保留）；正在尝试在新会话中继续',
+    });
+    expect(result[0].content).not.toMatch(/已在新会话中继续/);
+    expect(result[0].content).not.toMatch(/带上历史/);
+  });
+
   it('preserves visible governance blocked system_info as formatted system replay content', () => {
     const events = [
       makeEvent(1, 1000, {

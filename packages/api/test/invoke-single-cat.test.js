@@ -5518,6 +5518,214 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       await writer.flush(newInfo);
     });
 
+  it('does not prematurely claim continuation succeeded when native seal archives but replacement creation fails or is cancelled', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const { SessionSealer } = await import('../dist/domains/cats/services/session/SessionSealer.js');
+    const { TranscriptWriter } = await import('../dist/domains/cats/services/session/TranscriptWriter.js');
+    const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+    const { persistUserFacingSystemInfoNotices, userFacingSystemInfoNoticeContent } = await import(
+      '../dist/domains/cats/services/agents/routing/persist-system-info-warnings.js'
+    );
+    const { isUserFacingSystemInfoContent } = await import(
+      '../dist/domains/cats/services/agents/routing/route-helpers.js'
+    );
+
+    const cases = [
+      {
+        name: 'config-create-failure',
+        errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+        restoresHistoryOnIdentityChange: false,
+        cancelDuringCreate: false,
+        expectedChange: '原生配置',
+        expectedIdentityChanged: undefined,
+      },
+      {
+        name: 'identity-create-failure',
+        errorCode: 'resume_requires_history',
+        restoresHistoryOnIdentityChange: true,
+        cancelDuringCreate: false,
+        expectedChange: '角色身份',
+        expectedIdentityChanged: true,
+      },
+      {
+        name: 'config-create-cancelled',
+        errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+        restoresHistoryOnIdentityChange: false,
+        cancelDuringCreate: true,
+        expectedChange: '原生配置',
+        expectedIdentityChanged: undefined,
+      },
+    ];
+
+    for (const tc of cases) {
+      const base = join(testGlobalConfigRoot, `native-seal-create-fail-${tc.name}`);
+      await mkdir(join(base, 'workspace'), { recursive: true });
+      const workspace = await realpath(join(base, 'workspace'));
+      const dataDir = join(base, 'transcripts');
+      const writer = new TranscriptWriter({ dataDir });
+      const chain = new SessionChainStore();
+      const threadId = `native-seal-fail-${tc.name}`;
+      const old = await chain.create({ catId: 'gemini38', threadId, userId: 'owner' });
+      await chain.update(old.id, { cliSessionId: 'old-native-session' });
+      const oldInfo = { sessionId: old.id, threadId: old.threadId, catId: old.catId, seq: old.seq };
+      await writer.appendDurableEvent(
+        oldInfo,
+        { type: 'text', content: 'PRESERVED-THREAD-HISTORY' },
+        'prior-invocation',
+      );
+      const oldDirectory = join(dataDir, 'threads', old.threadId, old.catId, 'sessions', old.id);
+      const messageStore = new MessageStore();
+      const input = await messageStore.append({
+        userId: 'owner',
+        threadId,
+        from: { kind: 'user', userId: 'owner' },
+        content: 'LATEST-MESSAGE-ONLY',
+        mentions: ['gemini38'],
+        timestamp: Date.now(),
+      });
+      const abortController = new AbortController();
+      const getOrCreateActive = chain.getOrCreateActive.bind(chain);
+      chain.getOrCreateActive = (request) => {
+        if (chain.get(old.id).status === 'sealed') {
+          if (tc.cancelDuringCreate) {
+            abortController.abort(new Error('user_cancelled_replacement'));
+            return new Promise(() => {});
+          }
+          throw new Error('native_replacement_store_offline');
+        }
+        return getOrCreateActive(request);
+      };
+
+      let sessionId = 'old-native-session';
+      const service = {
+        injectsL0Natively: () => true,
+        l0CompilerFn: dummyL0CompilerFn,
+        restoresHistoryOnIdentityChange: tc.restoresHistoryOnIdentityChange,
+        retryPolicy: { nativeResumeMismatchCode: 'AGY_NATIVE_RESUME_MISMATCH' },
+        contextCapability: () => ({
+          provider: 'google',
+          carrier: 'agy_stream_json',
+          reportsRuntimeWindow: false,
+          authoritativeUsage: true,
+          usageTelemetry: 'available',
+          nativeWindowControl: false,
+          nativeCompressionControl: true,
+          observesCompression: true,
+          reason: 'native seal failure regression fixture',
+        }),
+        freshnessCarrierCapability: () => ({
+          provider: 'google',
+          carrier: 'agy_stream_json',
+          deliverySemantics: 'unsupported',
+          activeInvocationGuidance: 'unsupported',
+        }),
+        async *invokeWithContinuityPreflight(_preflight, options) {
+          assert.equal(options.sessionId, 'old-native-session', `${tc.name}: replacement attempt must never launch`);
+          yield {
+            type: 'error',
+            catId: old.catId,
+            errorCode: tc.errorCode,
+            error: 'Native binding changed',
+            timestamp: Date.now(),
+          };
+          yield { type: 'done', catId: old.catId, errorCode: tc.errorCode, timestamp: Date.now() };
+        },
+      };
+
+      const messages = await collect(
+        invokeSingleCat(
+          {
+            ...makeDeps(),
+            messageStore,
+            transcriptWriter: writer,
+            sessionChainStore: chain,
+            sessionSealer: new SessionSealer(chain, writer),
+            sessionManager: {
+              get: async () => sessionId,
+              delete: async () => {
+                sessionId = undefined;
+              },
+              store: async (_u, _c, _t, id) => {
+                sessionId = id;
+              },
+              resolveWorkingDirectory: () => workspace,
+            },
+            threadStore: {
+              get: async () => ({ projectPath: workspace, createdBy: 'owner' }),
+              updateParticipantActivity: async () => {},
+            },
+          },
+          {
+            catId: 'gemini38',
+            service,
+            prompt: input.content,
+            promptMessageIds: [input.id],
+            userId: 'owner',
+            threadId,
+            isLastCat: true,
+            signal: abortController.signal,
+            rebuildPromptAfterSessionSeal: async () => input.content,
+          },
+        ),
+      );
+
+      // Archiving succeeded, while replacement session creation failed / was cancelled.
+      assert.equal((await chain.get(old.id)).status, 'sealed', `${tc.name}: prior session must be archived/sealed`);
+      assert.equal((await chain.get(old.id)).sealReason, 'native_binding_changed');
+      assert.equal(
+        (await chain.getChain(old.catId, threadId, 'owner')).length,
+        1,
+        `${tc.name}: no replacement created`,
+      );
+      const archived = (await readFile(join(oldDirectory, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(archived[0].event.content, 'PRESERVED-THREAD-HISTORY');
+      assert.equal(
+        messages.some((m) => m.type === 'text'),
+        false,
+        `${tc.name}: failed replacement cannot produce assistant text`,
+      );
+      assert.ok(
+        messages.some((m) => m.type === 'error'),
+        `${tc.name}: replacement failure/cancellation must surface an error`,
+      );
+
+      const userFacingContents = messages
+        .filter(
+          (m) => m.type === 'system_info' && typeof m.content === 'string' && isUserFacingSystemInfoContent(m.content),
+        )
+        .map((m) => m.content);
+      assert.equal(userFacingContents.length, 1, `${tc.name}: exactly one seal notice emitted after archiving`);
+      const payload = JSON.parse(userFacingContents[0]);
+      assert.equal(payload.type, 'session_seal_requested');
+      assert.equal(payload.reason, 'native_binding_changed');
+      assert.equal(payload.identityChanged, tc.expectedIdentityChanged);
+
+      // Persist the emitted notice just like route-serial/route-parallel does on turn completion.
+      await persistUserFacingSystemInfoNotices({
+        messageStore,
+        threadId,
+        catId: old.catId,
+        contents: userFacingContents,
+      });
+
+      const persistedNotices = (await messageStore.getByThread(threadId)).filter(
+        (row) => row.source?.connector === 'native-session-seal',
+      );
+      assert.equal(persistedNotices.length, 1, `${tc.name}: seal notice persisted for history replay`);
+      assert.equal(persistedNotices[0].ttlSeconds, undefined);
+
+      const expectedPattern = new RegExp(
+        `${tc.expectedChange}已更新，会话 #1 已封存（原历史已保留）；正在尝试在新会话中继续`,
+      );
+      const renderedNotice = userFacingSystemInfoNoticeContent(userFacingContents[0], old.catId);
+      assert.equal(renderedNotice, persistedNotices[0].content);
+      assert.match(persistedNotices[0].content, expectedPattern);
+      assert.doesNotMatch(persistedNotices[0].content, /已在新会话中继续/);
+      assert.doesNotMatch(persistedNotices[0].content, /本轮已在新会话中继续/);
+      assert.doesNotMatch(persistedNotices[0].content, /带上历史/);
+    }
+  });
+
   it('F325 refuses Native replacement without history or after visible provider output', async () => {
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const { SessionSealer } = await import('../dist/domains/cats/services/session/SessionSealer.js');
