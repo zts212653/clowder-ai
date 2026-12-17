@@ -23,8 +23,8 @@ afterEach(() => {
 });
 
 test('a failed directory read is retried after recovery instead of replayed as already read', async () => {
-  const { handleSearchEvidence } = await import('@cat-cafe/mcp-server/dist/tools/evidence-tools.js');
-  const { withMemoryReadPolicy } = await import('@cat-cafe/mcp-server/dist/tools/memory-read-access.js');
+  const { handleSearchEvidence } = await import('../../mcp-server/.tmp/integration-tests/tools/evidence-tools.mjs');
+  const { withMemoryReadPolicy } = await import('../../mcp-server/.tmp/integration-tests/tools/memory-read-access.mjs');
   const { watcherDirectoryReader } = await import(
     '../dist/domains/concierge/watcher/context/watcher-directory-read.js'
   );

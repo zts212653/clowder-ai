@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { pairedContribution } from '../../mcp-server/test/helpers/paired-tools.mjs';
 import { watcherSessionChainKey } from '../dist/domains/cats/services/session/session-scope.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';
 import { estimateTokens } from '../dist/utils/token-counter.js';
@@ -48,7 +49,7 @@ test(
             ],
           ],
         };
-    const w = await watcherWorld();
+    const w = { ...(await watcherWorld()), contributions: pairedContribution };
     const events = [],
       requests = [];
     const f = await watcherNativeFixture(w, {

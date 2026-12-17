@@ -182,7 +182,9 @@ describe('F167 scheduler-origin exemption over real callback routes', () => {
       expected: 200,
       async register(app, provider, registry) {
         const { registerCallbackAuthHook } = await load('routes/callback-auth-prehandler');
-        const { registerProfileProposalPluginCapture } = await load('routes/memory/profile-proposal-plugin-routes');
+        const { registerProfileProposalPluginCapture } = await import(
+          '../../.tmp/integration-tests/routes/memory/profile-proposal-plugin-routes.mjs'
+        );
         registerCallbackAuthHook(app, registry);
         registerProfileProposalPluginCapture(app, provider, registry, () => {});
       },
@@ -213,7 +215,9 @@ describe('F167 scheduler-origin exemption over real callback routes', () => {
       action: 'entity.propose',
       expected: 200,
       async register(app, provider, registry) {
-        const { entityProposalPluginRoutes } = await load('routes/memory/entity-proposal-plugin-routes');
+        const { entityProposalPluginRoutes } = await import(
+          '../../.tmp/integration-tests/routes/memory/entity-proposal-plugin-routes.mjs'
+        );
         await app.register(entityProposalPluginRoutes, { provider, registry });
       },
       body: {
@@ -234,7 +238,9 @@ describe('F167 scheduler-origin exemption over real callback routes', () => {
       action: 'taste.propose',
       expected: 409,
       async register(app, provider, registry) {
-        const { tasteProposalPluginRoutes } = await load('routes/memory/taste-proposal-plugin-routes');
+        const { tasteProposalPluginRoutes } = await import(
+          '../../.tmp/integration-tests/routes/memory/taste-proposal-plugin-routes.mjs'
+        );
         await app.register(tasteProposalPluginRoutes, { provider, registry });
       },
       body: {

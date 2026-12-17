@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
 import './setup-cat-registry.js';
+import { registerCallbackMemoryRoutes } from '../../.tmp/integration-tests/routes/callback-memory-routes.mjs';
 import { InvocationQueue } from '../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { PersistedQueueDelivery } from '../../dist/domains/cats/services/agents/invocation/PersistedQueueDelivery.js';
@@ -102,7 +103,8 @@ export async function schedulerReadFixture(t) {
     messageStore: messages,
     threadStore: threads,
     invocationQueue: queue,
-    messageSearchService,
+    registerContributions: (scope) =>
+      registerCallbackMemoryRoutes(scope, { registry, messageSearchService, threadStore: threads }),
     queueProcessor: {
       adoptExposedQueuedEntries: async () => {
         stats.adoptions++;
