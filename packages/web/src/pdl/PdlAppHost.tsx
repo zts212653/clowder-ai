@@ -2505,6 +2505,7 @@ function ChatBinding({
       outputPreference: { mode: preference.mode, status: preference.status, error: preference.error },
       admission: admissionRef.current && {
         ready: admissionRef.current.ready,
+        loadFailed: admissionRef.current.loadFailed,
         optionsLocked: admissionRef.current.optionsLocked,
         preferredCats: admissionRef.current.intent?.preferredCats ?? [],
         title: admissionRef.current.intent?.title ?? '',

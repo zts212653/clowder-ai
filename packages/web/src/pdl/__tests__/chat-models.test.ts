@@ -758,6 +758,52 @@ it('holds the composer while its conversation is sending', () => {
   expect(chatModels(data, fixtureUi()).chatComposer.locked).toBe(true);
 });
 
+it('keeps only the home draft editable when admission is pending, and restores the full lock while options are locked', () => {
+  const data = fixtureData();
+  data.threadId = 'default';
+  data.input = '先清掉 @dsh-desktop 再发';
+
+  const pending = chatModels(data, fixtureUi(), { admission: { ready: false } });
+  expect(pending.chatComposer.locked).toBe(true);
+  expect(pending.chatComposer.input.locked).toBe(false);
+  expect(pending.chatComposer.send.disabled).toBe(true);
+  expect(pending.chatComposer.notices.some((notice) => notice.id === 'home-admission')).toBe(true);
+
+  const creating = chatModels(data, fixtureUi(), { admission: { ready: true, optionsLocked: true } });
+  expect(creating.chatComposer.locked).toBe(true);
+  expect(creating.chatComposer.input.locked).toBe(true);
+  expect(creating.chatComposer.send.disabled).toBe(true);
+  expect(creating.chatComposer.notices.some((notice) => notice.id === 'home-admission')).toBe(false);
+
+  const ready = chatModels(data, fixtureUi(), { admission: { ready: true } });
+  expect(ready.chatComposer.locked).toBe(false);
+  expect(ready.chatComposer.input.locked).toBe(false);
+  expect(ready.chatComposer.send.disabled).toBe(false);
+  expect(ready.chatComposer.notices.some((notice) => notice.id === 'home-admission')).toBe(false);
+});
+
+it('distinguishes an empty loading draft from a failed read and an unresolved mention', () => {
+  const data = fixtureData();
+  data.threadId = 'default';
+  data.input = '';
+
+  const loading = chatModels(data, fixtureUi(), { admission: { ready: false } });
+  const loadingIds = loading.chatComposer.notices.map((notice) => notice.id);
+  expect(loadingIds).toContain('home-admission-loading');
+  expect(loadingIds).not.toContain('home-admission');
+  expect(loadingIds).not.toContain('home-admission-load-failed');
+
+  const failed = chatModels(data, fixtureUi(), { admission: { ready: false, loadFailed: true } });
+  const failedIds = failed.chatComposer.notices.map((notice) => notice.id);
+  expect(failedIds).toContain('home-admission-load-failed');
+  expect(failedIds).not.toContain('home-admission');
+  expect(failedIds).not.toContain('home-admission-loading');
+
+  data.input = '先清掉 @dsh-desktop 再发';
+  const mention = chatModels(data, fixtureUi(), { admission: { ready: false } });
+  expect(mention.chatComposer.notices.map((notice) => notice.id)).toContain('home-admission');
+});
+
 it('lists only this conversation members when viewing as one member, and everyone when choosing a target', () => {
   const data = fixtureData(),
     ui = fixtureUi();

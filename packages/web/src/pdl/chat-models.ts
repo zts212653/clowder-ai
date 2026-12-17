@@ -337,6 +337,7 @@ export interface ChatProjectionInput {
   outputPreference?: { mode: string; status: string; error: unknown };
   admission?: {
     ready?: boolean;
+    loadFailed?: boolean;
     optionsLocked?: boolean;
     preferredCats?: string[];
     title?: string;
@@ -1102,7 +1103,22 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     return parts.ids.map((_, i) => parts.item(i));
   };
   const chosen = () => sourceMessages().filter((item) => ui.picked[item.id]);
+  const admissionPending = data.threadId === 'default' && !!input?.admission && !input.admission.ready;
+  const admissionOptionsLocked = data.threadId === 'default' && !!input?.admission && !!input.admission.optionsLocked;
+  const admissionLocked = admissionPending || admissionOptionsLocked;
+  const admissionLoadFailed = admissionPending && !!input?.admission?.loadFailed;
+  // Only an @ token in a loaded-but-not-ready draft can be called "unresolved";
+  // empty drafts are simply loading, and a failed read must say so instead.
+  const admissionHasMention = /(^|\s)@[^\s@]/.test(data.input);
+  const admissionNotice = !admissionPending
+    ? null
+    : admissionLoadFailed
+      ? { id: 'home-admission-load-failed', text: '新对话草稿读取失败，可直接编辑后重发' }
+      : admissionHasMention
+        ? { id: 'home-admission', text: '草稿里的 @ 暂时无法解析，可直接修改或清空后重发' }
+        : { id: 'home-admission-loading', text: '正在读取新对话草稿…' };
   const notices = () => [
+    ...(admissionNotice ? [admissionNotice] : []),
     ...(data.legacyDraft &&
     !locked() &&
     !data.input.trim() &&
@@ -1139,8 +1155,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     !!data.composerOwnerPending ||
     !!data.sending ||
     data.preparingImages ||
-    data.uploadStatus === 'uploading' ||
-    (data.threadId === 'default' && !!input?.admission && (!input.admission.ready || !!input.admission.optionsLocked));
+    data.uploadStatus === 'uploading';
   const reply = () =>
     data.reply
       ? {
@@ -1472,7 +1487,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
         homePin: !!(input?.admission?.pinned ?? ui.homePin),
         multi: ui.multi,
         picked: chosen().length,
-        locked: locked(),
+        locked: locked() || admissionLocked,
         top: true,
         notices: notices(),
         runners: memberRunners(activeExecutionRows(data, ui).filter((x) => x.actions.thread === data.threadId)),
@@ -1543,7 +1558,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           whisper: ui.whisper,
           history: data.historyEntries,
           value: data.input,
-          locked: locked(),
+          locked: locked() || admissionOptionsLocked,
           draft: {
             any: !!(draftReply || ctx().length || attachments().length || ui.whisper),
             reply: draftReply,
@@ -1593,7 +1608,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             stop,
             stopping: false,
             // A message needs words or a context attachment; attachments alone are not one (the server refuses them).
-            disabled: locked() || (ui.whisper && !ui.whisperTo.length) || (empty && !stop),
+            disabled: locked() || admissionLocked || (ui.whisper && !ui.whisperTo.length) || (empty && !stop),
             reason: data.readonly
               ? 'readonly'
               : data.preparingImages || data.uploadStatus === 'uploading'
