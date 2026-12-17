@@ -237,4 +237,40 @@ describe('import session modal unsaved changes guard (#2404)', () => {
       dom.window.close();
     }
   }, 30_000);
+
+  it('closes cleanly when an edit made during load is reverted after defaults fill', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { dom, w, evalIn } = await bootImportConsole({ delayLocalSessions: gate });
+    try {
+      const opening = evalIn('A.importOpen()') as Promise<void>;
+      await w.__settled();
+
+      const input = w.document.getElementById('im-title') as HTMLInputElement;
+      input.value = 'Temporary title';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+      release();
+      await opening;
+      await w.__settled();
+
+      // Revert the user edit back to its original empty value; defaults filled
+      // into #im-tool and #im-cat must not cause a false unsaved-changes prompt.
+      const currentInput = w.document.getElementById('im-title') as HTMLInputElement;
+      currentInput.value = '';
+      currentInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+      await w.__settled();
+
+      evalIn("popClose('chat.modal')");
+      await w.__settled();
+
+      expect(evalIn('S.popConfirm')).toBeFalsy();
+      expect(evalIn('CS.modal')).toBeNull();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  }, 30_000);
 });

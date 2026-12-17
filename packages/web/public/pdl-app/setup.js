@@ -49,8 +49,6 @@ function bindSetup() {
       if (CS.modal !== m) return;
       m.catIds = catIds;
       if (!m.cat || !catIds.includes(m.cat)) {
-        const host = document.querySelector('.pop-host[data-pop="chat.modal"]');
-        const wasDirty = !!(host && leaveDirty(host));
         const first = cats(m)[0];
         m.tool = first ? first.clientId : '';
         m.cat = first ? first.id : '';
@@ -58,7 +56,7 @@ function bindSetup() {
         m.verify = null;
         m.sessions = [];
         const refresh = A.cafeImRefresh();
-        if (!wasDirty) popSnapReset('chat.modal');
+        popSnapReset('chat.modal', '#im-tool, #im-cat');
         await refresh;
       }
     } catch (error) {
