@@ -13,9 +13,9 @@ const {
   waitForStartupSplash,
 } = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
+const { installAuthPopupGrantBridge } = require('./auth-popup-grants');
 const { prepareDesktopLaunch, initializeDesktopInstance, createDesktopLogger } = require('./runtime-config');
 const {
-  createAuthPopupGrantStore,
   createRendererLinkOrigins,
   createVersionedRendererUrl,
   resolveRendererLinkOrigins,
@@ -41,8 +41,7 @@ const {
 if (process.platform === 'win32') app.setAppUserModelId(DESKTOP_APP_ID);
 const PROJECT_ROOT = resolveProjectRootFromDir(__dirname);
 const { runtime: desktopRuntime, appOrigin: APP_ORIGIN, apiOrigin: API_ORIGIN } = prepareDesktopLaunch(app, dialog);
-// Loading ServiceManager resolves the profile and creates its log directory.
-const ServiceManager = require('./service-manager');
+const ServiceManager = require('./service-manager'); // resolves the profile and creates its log directory
 const APP_URL = APP_ORIGIN;
 const createBaseRendererLinkOrigins = () =>
   createRendererLinkOrigins({
@@ -81,25 +80,7 @@ let isQuitting = false;
 let quitSource = null;
 let startupPhase = 'booting';
 const startupController = new AbortController();
-const authPopupGrants = createAuthPopupGrantStore();
-function isTrustedAuthPopupSender(event) {
-  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
-  try {
-    return new URL(event.senderFrame?.url).origin === APP_ORIGIN;
-  } catch {
-    return false;
-  }
-}
-// Capabilities register exact popup origins/destinations per authorization; the
-// generic shell only validates the registered values and revokes them on close.
-ipcMain.handle('desktop-auth-popup:register', (event, input) => {
-  if (!isTrustedAuthPopupSender(event)) throw new Error('Untrusted auth popup sender');
-  return authPopupGrants.register(input);
-});
-ipcMain.handle('desktop-auth-popup:revoke', (event, id) => {
-  if (!isTrustedAuthPopupSender(event)) throw new Error('Untrusted auth popup sender');
-  return authPopupGrants.revoke(id);
-});
+installAuthPopupGrantBridge({ ipcMain, getMainWindow: () => mainWindow, appOrigin: APP_ORIGIN });
 const reloadInterface = createInterfaceReloadHandler({ dialog, MessageChannelMain: electron.MessageChannelMain });
 const checkForUpdatesManually = createManualUpdateHandler({
   getUpdatePrompt: () => updatePrompt,
@@ -139,7 +120,6 @@ async function createMainWindow() {
     appOrigin: APP_ORIGIN,
     apiOrigin: API_ORIGIN,
     getLinkOrigins: () => rendererLinkOrigins,
-    authPopupGrants,
     shell,
     dbg,
   });
@@ -263,7 +243,6 @@ app.on('second-instance', (_event, commandLine, _workingDirectory, identity) =>
 app.on('ready', async () => {
   startupTimeline.mark('electron-ready');
   dbg('app ready event fired');
-
   if (!ensureValidMacInstallLocation({ app, dialog })) {
     return;
   }

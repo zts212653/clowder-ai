@@ -3,6 +3,7 @@ const {
   isAllowedRendererLink,
   isAllowedRendererDownload,
 } = require('./renderer-link-policy');
+const { getAuthPopupGrants } = require('./auth-popup-grants');
 const { isExpectedOrigin } = require('./update-prompt-controller');
 const { safeErrorMessage, safeHost } = require('./update-network-diagnostics');
 
@@ -13,7 +14,15 @@ const AUTH_POPUP_WEB_PREFERENCES = Object.freeze({
 });
 
 /** Keep renderer navigation policy separate from the desktop startup lifecycle. */
-function installRendererNavigation({ window, appOrigin, apiOrigin, getLinkOrigins, authPopupGrants, shell, dbg }) {
+function installRendererNavigation({
+  window,
+  appOrigin,
+  apiOrigin,
+  getLinkOrigins,
+  authPopupGrants = getAuthPopupGrants(),
+  shell,
+  dbg,
+}) {
   const pendingAuthPopups = new Map();
   const guardAppNavigation = (event) => {
     if (event.isMainFrame === false || isExpectedOrigin(event.url, appOrigin)) return;
