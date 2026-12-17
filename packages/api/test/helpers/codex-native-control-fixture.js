@@ -8,7 +8,9 @@ export async function setupCodexNativeControls(t) {
   const runtime = await setupBundledOfficialAgentRuntime(t, ['official.agent-codex'], {
     resolveAgentAdapterV2Transport(...args) {
       const transport = codex(...args);
-      if (transport && args[1].id === 'codex-app-server') dispatch = args[2];
+      if (transport && (args[1].id === 'codex' || args[1].id === 'codex-app-server'))
+        dispatch = (action, params, signal, ports) =>
+          args[2](action, { carrier: 'app_server', ...params }, signal, ports);
       return transport;
     },
   });
