@@ -19,6 +19,7 @@ import {
   type WorktreeEntry,
 } from '../domains/workspace/workspace-security.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { pathsEqual } from '../utils/project-path.js';
 import { workspaceDirectHuman } from './workspace-direct-human.js';
 
 function isDiskRoot(dirPath: string): boolean {
@@ -40,8 +41,9 @@ function mergeEntries(base: WorktreeEntry[], extra: WorktreeEntry[]): WorktreeEn
 /**
  * Cold-start project-root discovery for an owner-authenticated external project thread.
  * Validates the persisted `thread.projectPath` via `resolvePersistentProjectPath`, rejects
- * disk roots and denied subdirectories of already-registered roots, and reuses the same
- * foreign-repo scoping and registration logic as `GET /api/workspace/worktrees?repoRoot=...`.
+ * disk roots and denied subdirectories of already-registered roots, restricts auto-registration
+ * strictly to the confirmed project root (never parent checkouts or sibling worktrees), and
+ * isolates Git discovery failures to the failing project.
  */
 async function resolveThreadProjectScope(
   rawProjectPath: string | null | undefined,
@@ -81,14 +83,23 @@ async function resolveThreadProjectScope(
     return { projectPath: null, entries: baseEntries };
   }
 
-  const rawWorktrees = await listWorktrees(resolvedProject);
-  const safeWorktrees: WorktreeEntry[] = [];
+  let rawWorktrees: WorktreeEntry[];
+  try {
+    rawWorktrees = await listWorktrees(resolvedProject);
+  } catch {
+    discoveredCache.set(rawProjectPath, { projectPath: null, extra: [] });
+    return { projectPath: null, entries: baseEntries };
+  }
+
+  const confirmedProjectEntries: WorktreeEntry[] = [];
   for (const entry of rawWorktrees) {
     const verifiedRoot = await resolvePersistentProjectPath(entry.root);
     if (!verifiedRoot || isDiskRoot(verifiedRoot) || isDenylisted(verifiedRoot)) continue;
-    safeWorktrees.push({ ...entry, root: verifiedRoot });
+    if (!pathsEqual(verifiedRoot, resolvedProject)) continue;
+    confirmedProjectEntries.push({ ...entry, root: verifiedRoot });
+    break;
   }
-  const scoped = scopeForeignWorktreeEntries(safeWorktrees, resolvedProject, resolvedProject, true);
+  const scoped = scopeForeignWorktreeEntries(confirmedProjectEntries, resolvedProject, resolvedProject, true);
   registerWorktrees(scoped);
   discoveredCache.set(rawProjectPath, { projectPath: resolvedProject, extra: scoped });
   return { projectPath: resolvedProject, entries: mergeEntries(baseEntries, scoped) };
@@ -119,7 +130,10 @@ export function registerWorkspaceChatReferences(
       const thread = await threads?.get(group.threadId);
       const readable = thread?.createdBy === userId;
       const scope = readable
-        ? await resolveThreadProjectScope(thread.projectPath, entries, discoveredCache)
+        ? await resolveThreadProjectScope(thread.projectPath, entries, discoveredCache).catch(() => ({
+            projectPath: null,
+            entries,
+          }))
         : { projectPath: null, entries };
       const results: Awaited<ReturnType<typeof readChatReference>>[] = [];
       let next = 0;
