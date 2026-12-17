@@ -96,6 +96,13 @@ export interface PluginThreadHost {
     threadId: string,
     patch: { readonly title?: string; readonly preferredCats?: readonly string[] },
   ): Promise<PluginThreadSummary>;
+  /**
+   * Add the routable subset of `catIds`. Known-but-unavailable members are skipped
+   * instead of failing the batch; an all-unavailable batch is an intentional
+   * successful no-op. The returned summary is the thread state, not a per-id join
+   * result, so callers must compare `getCats(threadId).notRoutable` with their
+   * requested list before reporting every member as joined.
+   */
   addParticipants(input: {
     readonly threadId: string;
     readonly catIds: readonly string[];

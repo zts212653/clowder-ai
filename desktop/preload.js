@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('desktopBridge', {
           ipcRenderer.on('desktop-interface-reload:prepare', listener);
           return () => ipcRenderer.removeListener('desktop-interface-reload:prepare', listener);
         },
+        registerAuthPopupGrant: (grant) => ipcRenderer.invoke('desktop-auth-popup:register', grant),
+        revokeAuthPopupGrant: (grantId) => ipcRenderer.invoke('desktop-auth-popup:revoke', grantId),
       }
     : {}),
   onStatus: (callback) => {

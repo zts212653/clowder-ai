@@ -15,6 +15,7 @@ const {
 const { installRendererNavigation } = require('./renderer-navigation');
 const { prepareDesktopLaunch, initializeDesktopInstance, createDesktopLogger } = require('./runtime-config');
 const {
+  createAuthPopupGrantStore,
   createRendererLinkOrigins,
   createVersionedRendererUrl,
   resolveRendererLinkOrigins,
@@ -80,6 +81,25 @@ let isQuitting = false;
 let quitSource = null;
 let startupPhase = 'booting';
 const startupController = new AbortController();
+const authPopupGrants = createAuthPopupGrantStore();
+function isTrustedAuthPopupSender(event) {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+  try {
+    return new URL(event.senderFrame?.url).origin === APP_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+// Capabilities register exact popup origins/destinations per authorization; the
+// generic shell only validates the registered values and revokes them on close.
+ipcMain.handle('desktop-auth-popup:register', (event, input) => {
+  if (!isTrustedAuthPopupSender(event)) throw new Error('Untrusted auth popup sender');
+  return authPopupGrants.register(input);
+});
+ipcMain.handle('desktop-auth-popup:revoke', (event, id) => {
+  if (!isTrustedAuthPopupSender(event)) throw new Error('Untrusted auth popup sender');
+  return authPopupGrants.revoke(id);
+});
 const reloadInterface = createInterfaceReloadHandler({ dialog, MessageChannelMain: electron.MessageChannelMain });
 const checkForUpdatesManually = createManualUpdateHandler({
   getUpdatePrompt: () => updatePrompt,
@@ -119,6 +139,7 @@ async function createMainWindow() {
     appOrigin: APP_ORIGIN,
     apiOrigin: API_ORIGIN,
     getLinkOrigins: () => rendererLinkOrigins,
+    authPopupGrants,
     shell,
     dbg,
   });

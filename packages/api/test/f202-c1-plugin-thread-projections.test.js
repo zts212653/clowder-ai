@@ -319,3 +319,21 @@ test('joining a batch skips known-but-unavailable members instead of rejecting t
     /catIds must be a unique array/,
   );
 });
+
+test('an all-unavailable join succeeds as a no-op and stays visible through getCats', async () => {
+  const f = fixture();
+  const thread = await f.host.create({ title: 'all unavailable', participants: ['a'] });
+  const summary = await f.host.addParticipants({ threadId: thread.id, catIds: ['offline'] });
+  assert.equal(summary.id, thread.id, 'the call returns the current thread summary');
+  const cats = await f.host.getCats(thread.id);
+  assert.deepEqual(
+    cats.participants.map((cat) => cat.catId),
+    ['a'],
+    'no unavailable member was added',
+  );
+  assert.deepEqual(
+    cats.notRoutable.map((cat) => cat.catId),
+    ['offline'],
+    'callers need this projection to surface the skipped member',
+  );
+});
