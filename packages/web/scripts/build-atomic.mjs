@@ -30,7 +30,7 @@ function build() {
     // small UAT machines (0xC0000409); a larger bounded heap keeps it deterministic
     // while the caller's own NODE_OPTIONS still wins.
     const nodeOptions = process.env.NODE_OPTIONS ?? '';
-    const child = spawn(process.execPath, [nextBin, 'build'], {
+    const child = spawn(process.execPath, [nextBin, 'build', ...process.argv.slice(2)], {
       cwd: webRoot,
       // next.config.js maps this to distDir; nothing is written to `.next` yet.
       env: {
