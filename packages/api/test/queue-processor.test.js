@@ -5,6 +5,8 @@ import { canonicalTestMessageInput, canonicalTestQueueInput } from './helpers/me
 
 const { InvocationQueue } = await import('../dist/domains/cats/services/agents/invocation/InvocationQueue.js');
 const { QueueProcessor } = await import('../dist/domains/cats/services/agents/invocation/QueueProcessor.js');
+const { queueRetryReason } = await import('../dist/domains/cats/services/agents/invocation/queue-retry-deferrals.js');
+const { createInitialPluginSetup } = await import('../dist/domains/plugin/manager/initial-plugin-setup.js');
 const { CallerDispatchObservationRegistry } = await import(
   '../dist/domains/cats/services/agents/invocation/CallerDispatchObservationRegistry.js'
 );
@@ -391,6 +393,121 @@ function bindActiveRun(
 }
 
 describe('QueueProcessor over the source-row pending Queue', () => {
+  it('holds only a restarting recipient before claim and wakes the restored row once registration settles', async (t) => {
+    const h = createHarness();
+    const { entry } = await admitMessage(h, { targetCats: ['opus', 'codex'] });
+    const claim = t.mock.method(h.queue, 'markProcessingGroupAcrossUsersDurable');
+    const claimedTargets = () => claim.mock.calls.map((call) => call.arguments[1].targetCats);
+    const registered = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    const setup = createInitialPluginSetup({
+      signal,
+      async run() {},
+      onFailure: (error) => assert.fail(String(error)),
+      pendingRestartResume: (id) => (id === 'codex' ? registered.promise : undefined),
+    });
+    h.processor.holdRestoredTargets(
+      h.queue.listScopes(),
+      (id) => (setup.isPluginPending(id) ? setup.waitForPlugin(id) : undefined),
+      signal,
+    );
+    await h.processor.requestDrain('thread-1');
+    await waitFor(() => h.routeCalls.length === 1 && h.queue.list('thread-1', 'user-1')[0]?.targets.length === 1);
+    await h.processor.requestDrain('thread-1');
+    assert.deepEqual(claimedTargets(), [['opus']]);
+    assert.deepEqual((await h.queue.getDurableEntry('thread-1', entry.id)).targets, ['codex']);
+    assert.equal(h.processor.queueRetryAt(entry.id), undefined);
+    registered.resolve();
+    await waitFor(() => h.queue.list('thread-1', 'user-1').length === 0);
+    assert.deepEqual(claimedTargets(), [['opus'], ['codex']]);
+    assert.deepEqual(
+      h.routeCalls.map((args) => args[4]),
+      [['opus'], ['codex']],
+    );
+  });
+
+  it('holds the first new message sent during restart without blocking another conversation', async () => {
+    const h = createHarness();
+    const pending = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    h.processor.holdRestoredTargets([], (id) => (id === 'codex' ? pending.promise : undefined), signal);
+    const { entry } = await admitMessage(h, { targetCats: ['codex'] });
+    await h.processor.requestDrain('thread-1');
+    assert.equal(h.routeCalls.length, 0);
+    assert.equal(h.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id).status, 'queued');
+    assert.equal(h.processor.queueRetryAt(entry.id), undefined);
+    await admitMessage(h, { threadId: 'thread-2', targetCats: ['opus'] });
+    await h.processor.requestDrain('thread-2');
+    await waitFor(() => h.routeCalls.length === 1);
+    assert.deepEqual(h.routeCalls[0][4], ['opus']);
+    await h.processor.requestDrain('thread-1');
+    pending.resolve();
+    await waitFor(() => h.queue.list('thread-1', 'user-1').length === 0);
+    assert.deepEqual(
+      h.routeCalls.map((args) => args[4]),
+      [['opus'], ['codex']],
+    );
+  });
+
+  it('rechecks a targetless conversation when its resolved recipient finishes restarting', async () => {
+    const h = createHarness();
+    const pending = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    h.processor.holdRestoredTargets([], (id) => (id === 'opus' ? pending.promise : undefined), signal);
+    const { entry } = await admitMessage(h, { targetCats: [] });
+    await h.processor.requestDrain('thread-1');
+    assert.deepEqual(h.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id).targets, []);
+    assert.equal(h.routeCalls.length, 0);
+    pending.resolve();
+    await waitFor(() => h.queue.list('thread-1', 'user-1').length === 0);
+    assert.equal(h.routeCalls.length, 1);
+    assert.deepEqual(h.routeCalls[0][4], ['opus']);
+  });
+
+  it('rechecks routing when a restart wait expires without a registration', async () => {
+    const h = createHarness();
+    const { entry, message } = await admitMessage(h);
+    const pending = Promise.withResolvers();
+    const signal = new AbortController().signal;
+    const setup = createInitialPluginSetup({
+      signal,
+      async run() {},
+      onFailure: (error) => assert.fail(String(error)),
+      pendingRestartResume: () => pending.promise,
+    });
+    h.processor.holdRestoredTargets(h.queue.listScopes(), (id) => setup.waitForPlugin(id, 25), signal);
+    await h.processor.requestDrain('thread-1');
+    assert.equal(h.routeCalls.length, 0);
+    h.router.resolveExplicitTargets = async () => [];
+    await waitFor(() => h.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id) === null);
+    assert.equal(setup.isPluginPending('opus'), true);
+    assert.equal(h.routeCalls.length, 0);
+    const input = await h.messageStore.getById(message.id);
+    assert.equal(input.lifecycle.dispatchRefs[0].phase, 'settled');
+  });
+
+  for (const action of ['withdrawal', 'shutdown']) {
+    it(`does not wake a restored adapter after ${action}`, async (t) => {
+      const h = createHarness();
+      const { entry } = await admitMessage(h);
+      const pending = Promise.withResolvers();
+      const controller = new AbortController();
+      h.processor.holdRestoredTargets(h.queue.listScopes(), () => pending.promise, controller.signal);
+      await h.processor.requestDrain('thread-1');
+      if (action === 'shutdown') controller.abort();
+      else {
+        assert.ok(await h.queue.claimQueuedEntryForWithdrawal('thread-1', 'user-1', entry.id));
+        const removed = await h.queue.commitClaimedWithdrawal('thread-1', entry.id);
+        h.processor.registerCallerDispatchQueueWithdrawal(removed);
+      }
+      const wake = t.mock.method(h.processor, 'requestDrain');
+      pending.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(wake.mock.callCount(), 0);
+      assert.equal(h.routeCalls.length, 0);
+    });
+  }
+
   it('reconciles a stale Queue target that already has a durable response without reentering the provider', async () => {
     const harness = createHarness();
     const admitted = await admitMessage(harness, { targetCats: ['opus', 'codex'] });
@@ -596,6 +713,55 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     assert.equal(projected.source?.meta?.taskId, 'hold-ball-test-1');
     const stored = await harness.messageStore.getById(admitted.message.id);
     assert.equal(stored.deliveredAt, claimedAt, 'connector notices share the durable dequeue clock');
+  });
+
+  it('native dispatcher readiness refreshes Append only for a matching pending input', async (t) => {
+    const preparing = Promise.withResolvers();
+    const turn = Promise.withResolvers();
+    const h = createHarness({
+      routeExecution: async function* (...args) {
+        await startLifecycle(args, 'preparing-append');
+        preparing.resolve(args[6].onAgentClientActiveRunReady);
+        await turn.promise;
+        yield { type: 'done', catId: 'opus', isFinal: true, timestamp: Date.now() };
+      },
+    });
+    t.after(() => turn.resolve());
+    await admitMessage(h);
+    await h.processor.requestDrain('thread-1');
+    const ready = await preparing.promise;
+    const dispatch = mock.fn();
+    const bind = (append) =>
+      ready({
+        catId: 'opus',
+        dispatcher: {
+          invocationId: 'preparing-append',
+          capabilities: { append, steer: true },
+          handle: { provider: 'openai_codex', carrier: 'codex_app_server', threadId: 'native', turnId: 'turn' },
+          dispatch,
+        },
+      });
+    const refreshes = () =>
+      h.socketManager.emitToUser.mock.calls.filter(
+        (call) => call.arguments[1] === 'queue_updated' && call.arguments[2].action === 'append_ready',
+      );
+    bind(true)();
+    assert.equal(refreshes().length, 0, 'no pending message');
+    const followup = await admitMessage(h);
+    bind(false)();
+    assert.equal(refreshes().length, 0, 'Steer alone does not enable Append');
+    const release = bind(true);
+    t.after(release);
+    assert.equal(refreshes().length, 1);
+    const [owner, , event] = refreshes()[0].arguments;
+    assert.equal(owner, 'user-1');
+    assert.equal(event.threadId, 'thread-1');
+    assert.deepEqual(
+      event.queue.map((row) => row.id),
+      [followup.entry.id],
+    );
+    assert.equal(event.queue[0].lifecycleActions, undefined, 'only GET /queue can issue the fences');
+    assert.equal(dispatch.mock.calls.length, 0, 'readiness must not send the pending message');
   });
 
   it('native dispatcher readiness wakes guidance queued during provider preparation', async () => {
@@ -2052,6 +2218,99 @@ describe('QueueProcessor over the source-row pending Queue', () => {
     );
   });
 
+  async function exerciseDeferredSteer(t, action) {
+    const { default: Fastify } = await import('fastify');
+    const { queueRoutes } = await import('../dist/routes/queue.js');
+    const teardown = Promise.withResolvers();
+    const started = [];
+    const h = createHarness({
+      routeExecution: async function* (...args) {
+        await startLifecycle(args, `turn-steer-${started.length}`);
+        started.push(args[3]);
+        if (started.length === 1) await teardown.promise;
+        yield { type: 'done', catId: 'opus', isFinal: true, timestamp: Date.now() };
+      },
+    });
+    const app = Fastify();
+    t.after(() => app.close());
+    t.after(() => teardown.resolve());
+    await app.register(queueRoutes, {
+      threadStore: { get: async () => ({ createdBy: 'user-1', participants: ['opus', 'codex'] }) },
+      invocationQueue: h.queue,
+      queueProcessor: h.processor,
+      invocationTracker: h.invocationTracker,
+      socketManager: h.socketManager,
+      messageStore: h.messageStore,
+    });
+    const hold = await admitMessage(h, { content: 'hold' });
+    await h.processor.requestDrain('thread-1');
+    await waitFor(() => started.length === 1);
+    const next = await admitMessage(h, { content: 'next' });
+    if (action === 'targetless') {
+      h.router.resolveConversationTargetsAtAdmission.mock.mockImplementation(async () => ['codex']);
+    }
+    const edited = await admitMessage(h, { content: 'edited', targetCats: action === 'targetless' ? [] : ['opus'] });
+    const parent = h.invocationTracker.getExecutionId('thread-1', 'opus');
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/threads/thread-1/queue/${edited.entry.id}/steer`,
+      headers: { 'x-cat-cafe-user': 'user-1' },
+      payload: { targetCatId: 'opus' },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().reason, 'prior_turn_stopping');
+    assert.deepEqual(
+      h.router.routeExecution.mock.calls.map((call) => call.arguments[4]),
+      [['opus']],
+      'no fallback member may take the selected message while its recipient tears down',
+    );
+    const waiting = await h.queue.getDurableEntry('thread-1', edited.entry.id);
+    assert.equal(waiting?.status, 'queued');
+    assert.deepEqual(waiting.targets, ['opus']);
+    assert.equal(waiting.claimedFromTargetless, undefined);
+    assert.equal(waiting.delivery.steerRequestedAt, undefined);
+    if (action === 'withdraw') {
+      const removed = await app.inject({
+        method: 'DELETE',
+        url: `/api/threads/thread-1/queue/${edited.entry.id}`,
+        headers: { 'x-cat-cafe-user': 'user-1' },
+      });
+      assert.equal(removed.statusCode, 200, removed.body);
+    }
+    if (action === 'stop') h.processor.suppressAutoResume('thread-1', 'opus', [parent]);
+    await h.processor.requestDrain('thread-1');
+    assert.deepEqual(started, [hold.message.id]);
+    teardown.resolve();
+    await waitFor(() => !h.processor.hasProcessingSlotReservation('thread-1', 'opus'));
+    if (action === 'stop') {
+      assert.deepEqual(started, [hold.message.id]);
+      assert.deepEqual(
+        h.queue.list('thread-1', 'user-1').map((entry) => entry.id),
+        [next.entry.id, edited.entry.id],
+      );
+      return;
+    }
+    const expected =
+      action === 'withdraw'
+        ? [hold.message.id, next.message.id]
+        : [hold.message.id, edited.message.id, next.message.id];
+    await waitFor(() => started.length === expected.length);
+    assert.deepEqual(started, expected);
+    if (action === 'targetless') {
+      assert.deepEqual(h.router.routeExecution.mock.calls[1].arguments[4], ['opus']);
+      assert.equal(h.router.resolveConversationTargetsAtAdmission.mock.callCount(), 0);
+    }
+    assert.deepEqual(h.queue.list('thread-1', 'user-1'), []);
+  }
+
+  it('hands a deferred Steer to the selected row before older queued work after provider teardown', (t) =>
+    exerciseDeferredSteer(t, 'insert'));
+  it('keeps the selected recipient of a targetless deferred Steer instead of rerouting during teardown', (t) =>
+    exerciseDeferredSteer(t, 'targetless'));
+  it('does not replay a deferred Steer withdrawn while the old producer was stopping', (t) =>
+    exerciseDeferredSteer(t, 'withdraw'));
+  it('respects a stop fence raised during a deferred Steer', (t) => exerciseDeferredSteer(t, 'stop'));
+
   it('commits an exact Steer target out of Queue before provider execution', async () => {
     let harness;
     let observedStatus;
@@ -2531,11 +2790,128 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
     await waitFor(() => queuedIds(harness).length === 0);
   });
 
+  it('publishes an automatic retry wait and clears its timer on exact withdrawal', async () => {
+    const harness = createHarness({
+      routeExecution: async function* () {
+        throw new Error('backend_failure: service temporarily overloaded');
+      },
+    });
+    const { entry, message } = await admitMessage(harness);
+    await harness.processor.requestDrain('thread-1');
+    await waitFor(() => harness.log.warn.mock.calls.some(({ arguments: [info] }) => info.retryAt));
+    const updates = harness.socketManager.emitToUser.mock.calls
+      .filter(({ arguments: [, event] }) => event === 'queue_updated')
+      .map(({ arguments: [, , snapshot] }) => snapshot);
+    const pending = updates.at(-1).queue.find((row) => row.id === entry.id);
+    assert.equal(pending.status, 'queued');
+    assert.equal(pending.messageId, message.id);
+    assert.ok(pending.retryAt > Date.now());
+    assert.equal(pending.retryAt, harness.processor.queueRetryAt(entry.id));
+    assert.equal((await harness.queue.getDurableEntry('thread-1', entry.id)).retryAt, undefined);
+    assert.equal(
+      harness.socketManager.broadcastAgentMessage.mock.calls.some(({ arguments: [event] }) => event.type === 'error'),
+      false,
+    );
+    const claimed = await harness.queue.claimQueuedEntryForWithdrawal('thread-1', 'user-1', entry.id);
+    assert.ok(claimed);
+    const removed = await harness.queue.commitClaimedWithdrawal('thread-1', entry.id);
+    harness.processor.registerCallerDispatchQueueWithdrawal(removed);
+    assert.equal(harness.processor.queueRetryAt(entry.id), undefined);
+  });
+
+  for (const [kind, error] of [
+    ['permanent failure', Object.assign(new Error('permission denied'), { code: 'EACCES' })],
+    ['exhausted retry', new Error('backend_failure: service temporarily overloaded')],
+  ]) {
+    it('publishes one durable delivery failure for a pre-admission ' + kind, async () => {
+      const harness = createHarness({
+        processorOptions: { retryDeferral: { maxRetryAttempts: 0 } },
+        routeExecution: async function* () {
+          throw error;
+        },
+      });
+      const { entry, message } = await admitMessage(harness);
+      await harness.processor.requestDrain('thread-1');
+      await waitFor(() => harness.queue.getEntrySnapshotAcrossUsers('thread-1', entry.id) === null);
+      const source = await harness.messageStore.getById(message.id);
+      assert.equal(source.lifecycle.dispatchRefs.length, 1);
+      const [ref] = source.lifecycle.dispatchRefs;
+      assert.equal(ref.phase, 'settled');
+      const failure = await harness.messageStore.getById(ref.statusMessageId);
+      assert.equal(failure.lifecycle.kind, 'delivery_failure');
+      assert.equal(failure.lifecycle.inputMessageId, message.id);
+      assert.equal(failure.lifecycle.sourceEntryId, entry.id);
+      assert.match(failure.content, /未送达/);
+      assert.equal(
+        harness.socketManager.broadcastAgentMessage.mock.calls.some(({ arguments: [event] }) => event.type === 'error'),
+        false,
+      );
+    });
+  }
+
+  it('removes a permanent failure and delivers its timed-out sibling on retry', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_790_000_000_000 });
+    const attempts = [];
+    const harness = createHarness({
+      processorOptions: { retryDeferral: { baseDelayMs: 100 } },
+      routeExecution: async function* (...args) {
+        const targets = args[4];
+        attempts.push([...targets]);
+        if (attempts.length === 1) {
+          yield { type: 'error', catId: 'opus', errorCode: 'EACCES', error: '配置不可读', timestamp: Date.now() };
+          yield {
+            type: 'error',
+            catId: 'codex',
+            errorCode: 'preflight_timeout',
+            error: 'Permission denied',
+            timestamp: Date.now(),
+          };
+          return;
+        }
+        await startLifecycle(args, 'recovered-codex');
+        yield { type: 'done', catId: targets[0], isFinal: true, timestamp: Date.now() };
+      },
+    });
+    const source = await admitMessage(harness, { targetCats: ['opus', 'codex'] });
+    const diagnostics = () => harness.log.warn.mock.calls.map(({ arguments: [details] }) => details);
+
+    await harness.processor.requestDrain('thread-1');
+    for (let turn = 0; turn < 300 && !diagnostics().some(({ retryAt }) => retryAt); turn++)
+      await new Promise(setImmediate);
+
+    assert.deepEqual(attempts, [['opus', 'codex']]);
+    assert.deepEqual((await harness.queue.getDurableEntry('thread-1', source.entry.id)).targets, ['codex']);
+    assert.deepEqual(diagnostics().find(({ failedTargetIds }) => failedTargetIds)?.failedTargetIds, ['opus']);
+    const retry = diagnostics().find(({ retryAt }) => retryAt);
+    assert.equal(retry?.retryReason, 'preflight_timeout');
+    assert.equal(retry.retryDelayMs, 100);
+    t.mock.timers.tick(retry.retryDelayMs);
+    for (let turn = 0; turn < 300 && harness.queue.getEntrySnapshotAcrossUsers('thread-1', source.entry.id); turn++)
+      await new Promise(setImmediate);
+
+    assert.deepEqual(attempts, [['opus', 'codex'], ['codex']]);
+    assert.equal(await harness.queue.getDurableEntry('thread-1', source.entry.id), null);
+    assert.deepEqual(
+      harness.messageStore.getById(source.message.id).lifecycle.dispatchRefs.map(({ targetId }) => targetId),
+      ['codex'],
+    );
+  });
+
+  it('keeps retry classification stable when structured errors change their display text', () => {
+    for (const message of ['Permission denied', '显示文案已更新']) {
+      assert.equal(queueRetryReason(message, 'preflight_timeout'), 'preflight_timeout');
+      assert.equal(queueRetryReason(message, 'EACCES'), 'permanent_failure');
+      assert.equal(queueRetryReason(message, 'backend_failure'), 'backend_failure');
+      assert.equal(queueRetryReason(new ExecutionAdmissionConflict(message, true)), 'backend_failure');
+      assert.equal(queueRetryReason(new ExecutionAdmissionConflict(message)), 'backend_failure');
+    }
+  });
+
   it('retries eight preflight timeouts within a minute each and reports retry waits separately from busy slots', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_790_000_000_000 });
     const attempts = [];
     const harness = createHarness({
-      processorOptions: {},
+      processorOptions: { retryDeferral: { maxRetryAttempts: 12 } },
       routeExecution: async function* (...args) {
         const [, content, , , targetCats] = args;
         attempts.push(content);
@@ -2631,7 +3007,7 @@ describe('F117 soak: a waiting entry does not stop its thread’s queue', () => 
       let sharedAttempts = 0;
       const deliveries = [];
       const harness = createHarness({
-        processorOptions: {},
+        processorOptions: { retryDeferral: { maxRetryAttempts: 12 } },
         routeExecution: async function* (...args) {
           const [, content, , , targets] = args;
           if (content === 'shared source') sharedAttempts++;

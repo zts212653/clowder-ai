@@ -208,6 +208,7 @@ import {
   safeParsePluginMessage,
   safeParseToolEvents,
   serializeExtra,
+  serializeMessageContentBlocks,
 } from './redis-message-parsers.js';
 import { parseRedisNumber } from './redis-number.js';
 import { readAuthoritativeHash } from './redis-pipeline-reply.js';
@@ -1874,7 +1875,7 @@ export class RedisMessageStore {
       'lifecycle',
       msg.lifecycle ? JSON.stringify(msg.lifecycle) : '',
       'contentBlocks',
-      msg.contentBlocks ? JSON.stringify(msg.contentBlocks) : '',
+      msg.contentBlocks ? serializeMessageContentBlocks(msg.contentBlocks) : '',
       'toolEvents',
       msg.toolEvents ? JSON.stringify(msg.toolEvents) : '',
       'metadata',

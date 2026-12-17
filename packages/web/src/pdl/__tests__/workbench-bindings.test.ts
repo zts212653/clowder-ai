@@ -1,7 +1,7 @@
 import { createCatId, type TaskItem } from '@cat-cafe/shared';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { FileData, useWorkspace } from '@/hooks/useWorkspace';
+import type { FileData, useWorkspace, WorktreeEntry } from '@/hooks/useWorkspace';
 import { useChatStore } from '@/stores/chatStore';
 import { useTaskStore } from '@/stores/taskStore';
 import { apiFetch } from '@/utils/api-client';
@@ -33,6 +33,7 @@ const workspace = {
   fetchSubtree: vi.fn(),
 } as unknown as ReturnType<typeof useWorkspace>;
 beforeEach(() => {
+  vi.mocked(apiFetch).mockClear();
   window.clowderChat = {} as unknown as typeof window.clowderChat;
   recallNext = null;
   recallMoreFailed = false;
@@ -120,6 +121,9 @@ beforeEach(() => {
         connectionProof: 'fixture-proof',
       });
     if (url.pathname === '/api/workspace/file') return response(file);
+    if (url.pathname === '/api/workspace/html-preview')
+      return response({ id: 'frame', assetPath: '/api/workspace/html-preview/frame/document.html' });
+    if (url.pathname === '/api/workspace/html-preview/frame' && method === 'DELETE') return response({});
     if (url.pathname.endsWith('/file-info'))
       return response({ ...fileAccess, path: '/project/note.md', filename: 'note.md' });
     if (url.pathname === '/api/workspace/file/actions/open') return response({ ok: true });
@@ -153,6 +157,141 @@ async function ready() {
   await waitFor(() => expect(hook.result.current.project().git.gitLoading).toBe(false));
   return hook;
 }
+function entry(id: string): WorktreeEntry {
+  return { id, root: '/project', branch: 'main', head: 'abc' };
+}
+/** A workspace owner whose inventory changes only through discovery, like the real hook. */
+function discoveryWorkspace({
+  worktreeId = null,
+  listed = [],
+  fetched = null,
+}: {
+  worktreeId?: string | null;
+  listed?: WorktreeEntry[];
+  fetched?: WorktreeEntry[] | null;
+} = {}) {
+  const current = [...listed];
+  const owner = {
+    ...workspace,
+    worktreeId,
+    worktrees: listed,
+    resolveWorktreeId: (id: string | null | undefined) =>
+      id ? (current.find((candidate) => candidate.id === id)?.id ?? null) : null,
+    fetchWorktrees: vi.fn(async () => {
+      if (!fetched) return false;
+      current.splice(0, current.length, ...fetched);
+      useChatStore.getState().setWorkspaceWorktreeId(fetched[0]?.id ?? null);
+      return true;
+    }),
+  };
+  return owner as unknown as ReturnType<typeof useWorkspace> & { fetchWorktrees: typeof owner.fetchWorktrees };
+}
+async function openRelativeAndWait(
+  owner: ReturnType<typeof discoveryWorkspace>,
+  expected: string,
+  args: Record<string, string> = { p: 'note.md' },
+) {
+  const hook = renderHook(() =>
+    useWorkbenchBindings(fixtureData(), owner, {
+      git: false,
+      native: false,
+      execution: false,
+      recall: false,
+      file: true,
+    }),
+  );
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpen', args)).toEqual({ w: expected });
+  });
+  await waitFor(() => expect(hook.result.current.data.opened?.worktreeId).toBe(expected));
+  return hook;
+}
+it('resolves a relative chat file before the first workbench visit', async () => {
+  useChatStore.setState({ workspaceWorktreeId: null });
+  const lazy = discoveryWorkspace({ fetched: [entry('project')] });
+  const hook = renderHook(() =>
+    useWorkbenchBindings(fixtureData(), lazy, {
+      git: false,
+      native: false,
+      execution: false,
+      recall: false,
+      file: true,
+    }),
+  );
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpen', { p: 'note.md' })).toEqual({ w: 'project' });
+  });
+  expect(lazy.fetchWorktrees).toHaveBeenCalledOnce();
+  await waitFor(() => expect(hook.result.current.data.opened?.worktreeId).toBe('project'));
+});
+
+it('does not open a stale worktree after the conversation changes during discovery', async () => {
+  const lazy = discoveryWorkspace();
+  const hook = renderHook(() => useWorkbenchBindings(fixtureData(), lazy));
+  await expect(hook.result.current.action('fileOpen', { p: 'note.md' })).rejects.toThrow('请先选择工作区');
+  expect(lazy.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(hook.result.current.data.opened).toBeNull();
+});
+
+it('replaces a stale non-empty worktree id with the conversation inventory', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'stale-thread' });
+  const owner = discoveryWorkspace({
+    worktreeId: 'stale-thread',
+    listed: [entry('current')],
+    fetched: [entry('current')],
+  });
+  await openRelativeAndWait(owner, 'current');
+  expect(owner.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('current');
+  const fileReads = vi
+    .mocked(apiFetch)
+    .mock.calls.map(([url]) => String(url))
+    .filter((url) => url.startsWith('/api/workspace/file?'));
+  expect(fileReads.length).toBeGreaterThan(0);
+  expect(fileReads.every((url) => url.includes('worktreeId=current'))).toBe(true);
+  expect(fileReads.some((url) => url.includes('stale-thread'))).toBe(false);
+});
+
+it('fetches the conversation inventory before trusting a non-empty id with no loaded list', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'valid' });
+  const owner = discoveryWorkspace({ worktreeId: 'valid', fetched: [entry('valid')] });
+  await openRelativeAndWait(owner, 'valid');
+  expect(owner.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('valid');
+});
+
+it('fails closed without a file read when the conversation inventory cannot be fetched', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'stale-thread' });
+  const owner = discoveryWorkspace({ worktreeId: 'stale-thread' });
+  const hook = renderHook(() =>
+    useWorkbenchBindings(fixtureData(), owner, {
+      git: false,
+      native: false,
+      execution: false,
+      recall: false,
+      file: true,
+    }),
+  );
+  vi.mocked(apiFetch).mockClear();
+  await expect(hook.result.current.action('fileOpen', { p: 'note.md' })).rejects.toThrow('请先选择工作区');
+  expect(owner.fetchWorktrees).toHaveBeenCalledOnce();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('preserves an explicit owner worktree id without consulting the conversation inventory', async () => {
+  useChatStore.setState({ workspaceWorktreeId: 'stale-thread' });
+  const owner = discoveryWorkspace({ worktreeId: 'stale-thread', listed: [entry('current')] });
+  await openRelativeAndWait(owner, 'owner-detail', { p: 'note.md', w: 'owner-detail' });
+  expect(owner.fetchWorktrees).not.toHaveBeenCalled();
+  expect(useChatStore.getState().workspaceWorktreeId).toBe('stale-thread');
+  expect(
+    vi
+      .mocked(apiFetch)
+      .mock.calls.map(([url]) => String(url))
+      .some((url) => url.startsWith('/api/workspace/file?') && url.includes('worktreeId=owner-detail')),
+  ).toBe(true);
+});
+
 it('pulls an opened file only when projected and holds its full base while a reappearance pull is pending', async () => {
   let needed: boolean | number = false,
     commit!: () => void;
@@ -504,6 +643,26 @@ it.each([
   expect(page?.actions.error).toEqual(result === 'fail' ? { t: 'workbench.file.actionFailed' } : undefined);
 });
 
+it('renders the exact HTML document grant in the workbench and revokes it on file change', async () => {
+  file = { ...file, path: 'design/My File.html', mime: 'text/html', content: '<h1>Real document</h1>' };
+  const hook = await ready();
+  await act(() => hook.result.current.action('fileOpen', { p: file.path, w: 'wt' }));
+  await waitFor(() =>
+    expect(hook.result.current.project().filePage).toMatchObject({
+      documentFrame: '/api/workspace/html-preview/frame/document.html',
+      htmlPreview: true,
+      mode: 'render',
+    }),
+  );
+  expect(writes.filter((entry) => entry.path === '/api/workspace/html-preview')).toEqual([
+    { path: '/api/workspace/html-preview', body: { worktreeId: 'wt', path: file.path, document: true } },
+  ]);
+  file = { ...file, path: 'note.md', mime: 'text/markdown', content: '# next file' };
+  await act(() => hook.result.current.action('fileOpen', { p: file.path, w: 'wt' }));
+  await waitFor(() => expect(hook.result.current.project().filePage?.documentFrame).toBeNull());
+  expect(apiFetch).toHaveBeenCalledWith('/api/workspace/html-preview/frame', { method: 'DELETE' });
+});
+
 it('keeps the requested workspace alias or durable ID in the returned file model', async () => {
   const hook = await ready();
   const durableId = 'f063_root_v1_' + 'a'.repeat(64);
@@ -515,6 +674,23 @@ it('keeps the requested workspace alias or durable ID in the returned file model
       '/api/workspace/file?' + new URLSearchParams({ worktreeId, path: file.path }),
     );
   }
+});
+
+it.each(['raw', 'download'])('opens a workspace %s link using the original worktree and filename', async (kind) => {
+  const hook = await ready();
+  const worktreeId = 'document-owner';
+  file = { ...file, path: 'docs/A B+%20&C.md' };
+  const params = new URLSearchParams({ worktreeId, path: file.path });
+  const url = '/api/workspace/file/' + kind + '?' + params;
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpenPath', { p: url })).toEqual({ w: worktreeId, p: file.path });
+  });
+  await waitFor(() => expect(hook.result.current.data.opened).toMatchObject({ worktreeId, file }));
+  await act(async () => {
+    expect(await hook.result.current.action('fileOpenPath', { p: url + '&path=other' })).toEqual({ code: 'not_found' });
+  });
+  expect(hook.result.current.project().filePage).toMatchObject({ worktreeId, filePath: file.path });
+  expect(writes).toEqual([]);
 });
 
 it('reports the exact directory from an unconnected link and keeps the authorized preview open', async () => {
@@ -1028,22 +1204,31 @@ it('uses a connected file location matching the active conversation and resolves
   const original = vi.mocked(apiFetch).getMockImplementation()!;
   const locations = [{ root: '/project', status: 'available', connection: 'required' }];
   const project = '/project/nested';
+  let generated = false;
   const data = fixtureData();
   data.threads = [{ ...data.threads[0]!, id: data.threadId, projectPath: project }];
   vi.mocked(apiFetch).mockImplementation((path, input) => {
     if (path === '/api/workspace/file-locations') return Promise.resolve(response({ locations }));
     if (path === '/api/workspace/resolve-file-source')
       return Promise.resolve(
-        response({ kind: 'file', worktreeId: 'durable', path: 'nested/clowder-first-show-deadbeef.html' }),
+        response(
+          generated
+            ? { kind: 'file', worktreeId: 'durable', path: 'nested/clowder-first-show-deadbeef.html' }
+            : { kind: 'missing' },
+        ),
       );
     return original(path, input);
   });
   const { result } = renderHook(() => useWorkbenchBindings(data, workspace));
-  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project: '' });
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project: '', recommended: project });
   locations[0]!.connection = 'connected';
-  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project });
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project, recommended: project });
   await result.current.action('qsFileSource', { project: '/project/other', path: 'clowder-first-show-deadbeef.html' });
   await result.current.action('qsFileSource', { project, path: '../clowder-first-show-deadbeef.html' });
+  await expect(
+    result.current.action('qsFileSource', { project, path: 'clowder-first-show-deadbeef.html' }),
+  ).resolves.toBe(false);
+  generated = true;
   await expect(
     result.current.action('qsFileSource', { project, path: 'clowder-first-show-deadbeef.html' }),
   ).resolves.toMatchObject({
@@ -1051,9 +1236,28 @@ it('uses a connected file location matching the active conversation and resolves
     path: 'nested/clowder-first-show-deadbeef.html',
   });
   const sources = vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/workspace/resolve-file-source');
-  expect(sources).toHaveLength(1);
+  expect(sources).toHaveLength(2);
   expect(JSON.parse(String(sources[0]?.[1]?.body))).toEqual({
     selectedRoot: project,
+    probe: true,
     path: 'clowder-first-show-deadbeef.html',
   });
+});
+
+it('checks the recommendation against the authorized catalog for a default conversation', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const project = 'G:\\Isolated Project';
+  const data = fixtureData();
+  data.threads = [{ ...data.threads[0]!, id: data.threadId, projectPath: 'default' }];
+  vi.mocked(apiFetch).mockImplementation((path, input) => {
+    if (path === '/api/projects/cwd') return Promise.resolve(response({ path: project }));
+    if (path === '/api/workspace/file-locations')
+      return Promise.resolve(
+        response({ locations: [{ root: 'g:/isolated project', status: 'available', connection: 'connected' }] }),
+      );
+    return original(path, input);
+  });
+  const { result } = renderHook(() => useWorkbenchBindings(data, workspace));
+  await expect(result.current.action('qsWorkspace', {})).resolves.toEqual({ project, recommended: project });
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/api/projects/pick-directory')).toBe(false);
 });

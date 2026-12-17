@@ -75,11 +75,15 @@ export function captureInvocationPluginMcpCurrentness(
     .map(({ capabilityId, pluginId, isCurrent }) => ({ capabilityId, pluginId, isCurrent }));
 }
 
-export function invocationPluginMcpHttpPaths(servers: Record<string, Record<string, unknown>>): Record<string, string> {
+export function invocationPluginMcpHttpPaths(
+  servers: Record<string, Record<string, unknown>>,
+  onUnavailable?: (serverName: string, reasonCode: PluginMcpToolIssue['reasonCode']) => void,
+): Record<string, string> {
   const result: Record<string, string> = {};
   for (const entry of invocationView.getStore()?.view?.entries ?? []) {
-    const server = servers[entry.capabilityId.replaceAll(':', '__')];
-    if (!server || !entry.sharedHttpPath || !entry.isCurrent()) continue;
+    const name = entry.capabilityId.replaceAll(':', '__');
+    const server = servers[name];
+    if (!server || !entry.isCurrent()) continue;
     const env = server.env as Record<string, unknown> | undefined;
     if (
       server.command !== entry.server.command ||
@@ -87,7 +91,15 @@ export function invocationPluginMcpHttpPaths(servers: Record<string, Record<stri
       env?.CLOWDER_PLUGIN_ACTION_TOKEN !== entry.server.env.CLOWDER_PLUGIN_ACTION_TOKEN
     )
       continue;
-    result[entry.capabilityId.replaceAll(':', '__')] = entry.sharedHttpPath;
+    if (entry.sharedHttpPath) result[name] = entry.sharedHttpPath;
+    else if (entry.sharedHttpUnavailableReason) {
+      onUnavailable?.(
+        name,
+        entry.sharedHttpUnavailableReason === 'tool_schema_invalid'
+          ? 'tool_schema_invalid'
+          : 'plugin_activation_unavailable',
+      );
+    }
   }
   return result;
 }

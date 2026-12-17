@@ -24,6 +24,10 @@ export interface OnboardingTemplateDraft {
   roleDescription: string;
   personality: string;
   teamStrengths?: string;
+  /** Neutral client hints (clientId / runtime id / contribution id) used by data-driven team assignment. */
+  preferredProviders?: string[];
+  /** Role participates in the default first-run team unless set to false. */
+  defaultSelected?: boolean;
 }
 
 export interface OnboardingClientDraft {
@@ -165,7 +169,11 @@ function isTemplateDraft(value: unknown): value is OnboardingTemplateDraft {
     typeof value.color.secondary === 'string' &&
     typeof value.roleDescription === 'string' &&
     typeof value.personality === 'string' &&
-    (value.teamStrengths === undefined || typeof value.teamStrengths === 'string')
+    (value.teamStrengths === undefined || typeof value.teamStrengths === 'string') &&
+    (value.preferredProviders === undefined ||
+      (Array.isArray(value.preferredProviders) &&
+        value.preferredProviders.every((provider) => typeof provider === 'string'))) &&
+    (value.defaultSelected === undefined || typeof value.defaultSelected === 'boolean')
   );
 }
 

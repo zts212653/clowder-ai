@@ -91,6 +91,8 @@ public static class ClowderJobInterop {
   [DllImport("kernel32.dll", SetLastError = true)]
   public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
   [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern bool TerminateProcess(IntPtr process, uint exitCode);
+  [DllImport("kernel32.dll", SetLastError = true)]
   public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
   [DllImport("kernel32.dll", SetLastError = true)]
   public static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool inside);
@@ -284,14 +286,25 @@ export function jobOwnerScript(input: {
     `$OwnerRecordPath = ${psLiteral(input.ownerRecordPath)}`,
     `$ControllerPid = ${input.controllerPid ?? 0}`,
   ].join('\n');
-  return `${POWERSHELL_PREAMBLE}Write-Output 'JOB_STAGE interop'
+  return `${POWERSHELL_PREAMBLE}$ProgressPreference = 'SilentlyContinue'
+Write-Output 'JOB_STAGE interop'
 ${interopFailureWrapper(JOB_INTEROP)}
 ${parameters}
 ${String.raw`
 # Only adopt the exact process this deployment started: exact pid, and the script file name (the
 # recorded CommandLine keeps whatever path form the process was launched with).
 Write-Output 'JOB_STAGE target_identity'
-$targetRow = Get-CimInstance Win32_Process -Filter "ProcessId = $TargetProcessId" -ErrorAction Stop
+# Query both identities once. Under concurrent cold starts a second full CIM request can exhaust
+# the helper's deadline even after its first request has found the right host.
+$filter = "ProcessId = $TargetProcessId"
+if ($ControllerPid -ne 0) { $filter += " OR ProcessId = $ControllerPid" }
+$rows = Get-CimInstance Win32_Process -Filter $filter -Property ProcessId,ParentProcessId,CommandLine,CreationDate -ErrorAction Stop
+$targetRow = $null
+$controllerRow = $null
+foreach ($row in $rows) {
+  if ($row.ProcessId -eq $TargetProcessId) { $targetRow = $row }
+  if ($row.ProcessId -eq $ControllerPid) { $controllerRow = $row }
+}
 if (!$targetRow -or !$targetRow.CommandLine.Contains($ExpectedScript)) { Write-Output 'JOB_FAILED_NOT_OUR_PROCESS'; exit 4 }
 
 # A provider host's job outlives nothing but the host, so its record also names the API that can
@@ -300,7 +313,6 @@ $controller = $null
 if ($ControllerPid -ne 0) {
   if ($targetRow.ParentProcessId -ne $ControllerPid) { Write-Output 'JOB_FAILED_CONTROLLER_NOT_PARENT'; exit 11 }
   Write-Output 'JOB_STAGE controller_identity'
-  $controllerRow = Get-CimInstance Win32_Process -Filter "ProcessId = $ControllerPid" -ErrorAction Stop
   if (!$controllerRow -or !$controllerRow.CreationDate) { Write-Output 'JOB_FAILED_CONTROLLER_IDENTITY'; exit 11 }
   $controller = [ordered]@{
     pid       = $ControllerPid
@@ -407,6 +419,203 @@ $jobs = foreach ($JobName in $JobNames) {
   }
 }
 $jobs | ConvertTo-Json -Compress
+`}`;
+}
+
+export interface OrphanProviderJobTarget {
+  jobName: string;
+  apiPid: number;
+  helperPid: number;
+  sessionId: number;
+  createdAt: number;
+  controller: { pid: number; createdAt: string };
+}
+
+/**
+ * Verify and terminate only the exact provider-host process while its job handle is open. Every
+ * identity check is bound to that handle (or to the same owner-record timestamp); a PID alone is
+ * never accepted and no process is terminated by PID after the native read. Refusals return a
+ * diagnosis and leave the job and every process untouched. The helper and controller are outside
+ * the provider job and are never eligible for termination.
+ */
+export function orphanProviderJobTerminationScript(targets: readonly OrphanProviderJobTarget[]): string {
+  const list = targets
+    .map(
+      (target) =>
+        `$Targets += ,([ordered]@{ jobName = ${psLiteral(target.jobName)}; apiPid = ${target.apiPid}; helperPid = ${target.helperPid}; sessionId = ${target.sessionId}; createdAt = ${target.createdAt}; controllerPid = ${target.controller.pid} })`,
+    )
+    .join('\n');
+  return `${POWERSHELL_PREAMBLE}${interopFailureWrapper(JOB_INTEROP)}
+$ProviderJobPrefix = ${psLiteral(PROVIDER_JOB_NAME_PREFIX)}
+$Targets = @()
+${list}
+${String.raw`
+function Invoke-OrphanTarget($target, $currentSessionId, $providerJobPrefix) {
+  $jobName = [string]$target.jobName
+  $result = [ordered]@{
+    jobName = $jobName
+    action = 'unknown'
+    state = 'unknown'
+    reason = ''
+    activeProcesses = 0
+  }
+  if (-not $jobName.StartsWith($providerJobPrefix, [StringComparison]::Ordinal) -or $jobName.Length -le $providerJobPrefix.Length) {
+    $result.reason = 'job_not_provider_host'
+    return $result
+  }
+  if ($currentSessionId -ne [int]$target.sessionId) {
+    # Local\ jobs are only visible in their own session; absence from here is never proof.
+    $result.reason = 'session_mismatch'
+    return $result
+  }
+  $jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $jobName)
+  if ($jobHandle -eq [IntPtr]::Zero) {
+    $openError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    if ($openError -eq 2) {
+      $result.action = 'absent'
+      $result.state = 'absent'
+      $result.reason = 'job_absent'
+    } else {
+      $result.reason = "job_open_failed:$openError"
+      $result.nativeError = $openError
+    }
+    return $result
+  }
+  try {
+    $active = 0
+    $queryError = [ClowderJobInterop]::ActiveProcesses($jobHandle, [ref]$active)
+    if ($queryError -ne 0) {
+      $result.reason = "job_query_failed:$queryError"
+      $result.nativeError = $queryError
+      return $result
+    }
+    $result.state = 'present'
+    $result.action = 'refused'
+    $result.activeProcesses = $active
+    if ($target.apiPid -eq $target.helperPid -or $target.apiPid -eq $target.controllerPid -or $target.helperPid -eq $target.controllerPid) {
+      $result.reason = 'owner_pid_alias'
+      return $result
+    }
+    if ($active -le 0) {
+      $result.reason = 'job_has_no_active_processes'
+      return $result
+    }
+    try {
+      $rows = Get-CimInstance Win32_Process -Filter "ProcessId = $($target.apiPid) OR ProcessId = $($target.helperPid) OR ProcessId = $($target.controllerPid)" -Property ProcessId,CreationDate -ErrorAction Stop
+    } catch {
+      $result.reason = 'process_identity_query_failed'
+      return $result
+    }
+    $hostRow = $null
+    $helperRow = $null
+    $controllerRow = $null
+    foreach ($row in $rows) {
+      if ($row.ProcessId -eq $target.apiPid) { $hostRow = $row }
+      if ($row.ProcessId -eq $target.helperPid) { $helperRow = $row }
+      if ($row.ProcessId -eq $target.controllerPid) { $controllerRow = $row }
+    }
+    $createdAtLimit = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$target.createdAt + 2000).UtcDateTime
+    if (!$hostRow -or !$hostRow.CreationDate) {
+      $result.reason = 'host_process_missing'
+      return $result
+    }
+    if ($hostRow.CreationDate.ToUniversalTime() -gt $createdAtLimit) {
+      $result.reason = 'host_process_newer_than_owner_record'
+      return $result
+    }
+    if (!$helperRow -or !$helperRow.CreationDate) {
+      $result.reason = 'helper_process_missing'
+      return $result
+    }
+    if ($helperRow.CreationDate.ToUniversalTime() -gt $createdAtLimit) {
+      $result.reason = 'helper_process_newer_than_owner_record'
+      return $result
+    }
+    $hostHandle = [ClowderJobInterop]::OpenProcess(0x101101, $false, [int]$target.apiPid)
+    if ($hostHandle -eq [IntPtr]::Zero) {
+      $result.reason = 'host_open_failed'
+      return $result
+    }
+    try {
+      $hostInside = $false
+      if (-not [ClowderJobInterop]::IsProcessInJob($hostHandle, $jobHandle, [ref]$hostInside)) {
+        $result.reason = 'host_membership_query_failed'
+        return $result
+      }
+      if (-not $hostInside) {
+        $result.reason = 'host_not_in_job'
+        return $result
+      }
+      $helperHandle = [ClowderJobInterop]::OpenProcess(0x1000, $false, [int]$target.helperPid)
+      if ($helperHandle -eq [IntPtr]::Zero) {
+        $result.reason = 'helper_open_failed'
+        return $result
+      }
+      try {
+        $helperInside = $false
+        if (-not [ClowderJobInterop]::IsProcessInJob($helperHandle, $jobHandle, [ref]$helperInside)) {
+          $result.reason = 'helper_membership_query_failed'
+          return $result
+        }
+        if ($helperInside) {
+          $result.reason = 'helper_in_job'
+          return $result
+        }
+      } finally {
+        [void][ClowderJobInterop]::CloseHandle($helperHandle)
+      }
+      if ($controllerRow) {
+        $controllerHandle = [ClowderJobInterop]::OpenProcess(0x1000, $false, [int]$target.controllerPid)
+        if ($controllerHandle -eq [IntPtr]::Zero) {
+          $result.reason = 'controller_open_failed'
+          return $result
+        }
+        try {
+          $controllerInside = $false
+          if (-not [ClowderJobInterop]::IsProcessInJob($controllerHandle, $jobHandle, [ref]$controllerInside)) {
+            $result.reason = 'controller_membership_query_failed'
+            return $result
+          }
+          if ($controllerInside) {
+            $result.reason = 'controller_in_job'
+            return $result
+          }
+        } finally {
+          [void][ClowderJobInterop]::CloseHandle($controllerHandle)
+        }
+      }
+      $verifierInside = $false
+      $verifierHandle = [Diagnostics.Process]::GetCurrentProcess().Handle
+      if (-not [ClowderJobInterop]::IsProcessInJob($verifierHandle, $jobHandle, [ref]$verifierInside)) {
+        $result.reason = 'verifier_membership_query_failed'
+        return $result
+      }
+      if ($verifierInside) {
+        $result.reason = 'verifier_in_job'
+        return $result
+      }
+      if (-not [ClowderJobInterop]::TerminateProcess($hostHandle, 1)) {
+        $result.reason = "terminate_failed:$([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+        return $result
+      }
+      $result.action = 'terminated'
+      $result.reason = 'verified_host_terminated'
+      $result.terminatedPid = [int]$target.apiPid
+      return $result
+    } finally {
+      [void][ClowderJobInterop]::CloseHandle($hostHandle)
+    }
+  } finally {
+    [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  }
+}
+
+$currentSessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$results = @()
+foreach ($target in $Targets) {
+  $results += Invoke-OrphanTarget $target $currentSessionId $ProviderJobPrefix
+}
+Write-Output (ConvertTo-Json -InputObject @($results) -Compress -Depth 4)
 `}`;
 }
 

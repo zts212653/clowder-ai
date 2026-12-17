@@ -19474,12 +19474,11 @@
         "full"
       ],
       "schemaDelivery": {
-        "candidate": "discoverable",
         "evidenceRef": "file:packages/mcp-server/src/tools/plugin-management-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginCall",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "plugin_get",
@@ -19526,7 +19525,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginGet",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "plugin_install",
@@ -19736,7 +19735,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginInstall",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "plugin_list",
@@ -19772,7 +19771,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginList",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "plugin_list_tools",
@@ -19814,12 +19813,11 @@
         "readonly"
       ],
       "schemaDelivery": {
-        "candidate": "discoverable",
         "evidenceRef": "file:packages/mcp-server/src/tools/plugin-management-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginListTools",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "plugin_search",
@@ -19865,7 +19863,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginSearch",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "plugin_set_enabled",
@@ -19923,7 +19921,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginSetEnabled",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "plugin_uninstall",
@@ -19976,7 +19974,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/plugin-management-tools.js#handlePluginUninstall",
-      "protectedImplementationDigest": "sha256:69b0e9eadd60dcae9575f43996fe87c9f7623ab659b1b4443500ebb429e92773"
+      "protectedImplementationDigest": "sha256:2abcd2661f33a75feefc7050e82a4221fe69240e87069034c11e5fe00d0c0aa0"
     },
     {
       "name": "signal_delete_article",

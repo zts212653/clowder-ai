@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
-import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { NodeExternalPluginProcessAdapter } from '../external-runtime/node-process-adapter.js';
+import { publishPackageDirectory } from '../package-directory-publish.js';
 
 interface Options {
   readonly desktopRoot: string;
@@ -103,7 +104,7 @@ export class DesktopWindowComponent {
       await run('electron', staging);
       await this.verifiedExecutable(staging, spec.version);
       try {
-        await rename(staging, spec.directory);
+        await publishPackageDirectory(staging, spec.directory);
       } catch (error) {
         if (
           !(

@@ -15,7 +15,7 @@ import {
   WorkspaceContentSourceError,
   type WorkspaceContentSourceService,
 } from '../domains/workspace/workspace-content-source.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveSessionUserId } from '../utils/request-identity.js';
 import { parseMediaByteRange } from './media-byte-range.js';
 import { workspaceDirectHuman } from './workspace-direct-human.js';
@@ -50,7 +50,7 @@ export interface VideoProjectRoutesOptions {
 /** Browser facade: session Human identity only. Cat callback commands use separate authenticated composition. */
 export const videoProjectRoutes: FastifyPluginAsync<VideoProjectRoutesOptions> = async (app, options) => {
   app.addHook('preHandler', async (request, reply) => {
-    if (!isDirectLoopbackRequest(request) || !workspaceDirectHuman(request, resolveSessionUserId))
+    if (!isTrustedLocalConsoleRequest(request) || !workspaceDirectHuman(request, resolveSessionUserId))
       return reply.code(401).send({ error: 'Authentication required' });
   });
   app.get('/api/video-projects', async (request, reply) =>

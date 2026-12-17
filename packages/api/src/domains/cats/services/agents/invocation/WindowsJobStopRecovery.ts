@@ -15,6 +15,8 @@
  * reported by exact invocation id.
  */
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { CliExecutionOwnerRef } from '../../../../../utils/cli-process-ownership.js';
 import {
   clearWindowsJobExecutionLink,
@@ -22,6 +24,12 @@ import {
   readWindowsJobNamesLinkedTo,
   type WindowsJobExecutionLinkEntry,
 } from '../../../../../utils/windows-job-execution-links.js';
+import {
+  type OrphanProviderJobTarget,
+  orphanProviderJobTerminationScript,
+  PROVIDER_JOB_NAME_PREFIX,
+  powershellArgs,
+} from '../../../../../utils/windows-job-native.js';
 import {
   clearWindowsJobOwner,
   queryWindowsControllers,
@@ -161,6 +169,319 @@ export async function pendingWindowsJobLink(
   )
     ? 'linked'
     : 'unknown';
+}
+
+export interface OrphanWindowsJobTermination {
+  attempted: boolean;
+  stopped: boolean;
+  jobNames: string[];
+  terminatedPids: number[];
+  remaining: Array<{ jobName: string; verdict: WindowsJobStopVerdict; reason: string; activeProcesses: number }>;
+}
+
+const execFileAsync = promisify(execFile);
+const ORPHAN_TERMINATION_OPTIONS = { timeout: 10_000, windowsHide: true, maxBuffer: 1024 * 1024 };
+const ORPHAN_POLL_ATTEMPTS = 10;
+const ORPHAN_POLL_INTERVAL_MS = 200;
+
+interface NativeOrphanRow {
+  jobName: string;
+  action: 'absent' | 'terminated' | 'refused' | 'unknown';
+  state: WindowsJobStopVerdict;
+  reason: string;
+  activeProcesses: number;
+  terminatedPid?: number;
+}
+
+function parseNativeOrphanRows(
+  stdout: string,
+  targets: readonly OrphanProviderJobTarget[],
+): Map<string, NativeOrphanRow> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
+  } catch {
+    return null;
+  }
+  const values = Array.isArray(parsed) ? parsed : [parsed];
+  if (values.length !== targets.length) return null;
+  const rows = new Map<string, NativeOrphanRow>();
+  for (const value of values) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    const row = value as Record<string, unknown>;
+    if (
+      typeof row.jobName !== 'string' ||
+      typeof row.reason !== 'string' ||
+      (row.action !== 'absent' &&
+        row.action !== 'terminated' &&
+        row.action !== 'refused' &&
+        row.action !== 'unknown') ||
+      (row.state !== 'absent' && row.state !== 'present' && row.state !== 'unknown') ||
+      typeof row.activeProcesses !== 'number' ||
+      !Number.isSafeInteger(row.activeProcesses) ||
+      row.activeProcesses < 0 ||
+      rows.has(row.jobName)
+    )
+      return null;
+    const target = targets.find((entry) => entry.jobName === row.jobName);
+    if (!target) return null;
+    if (row.action === 'terminated') {
+      if (row.terminatedPid !== target.apiPid) return null;
+    } else if (row.terminatedPid !== undefined) {
+      return null;
+    }
+    if (row.action === 'absent' && row.state !== 'absent') return null;
+    if (row.action === 'refused' && row.state !== 'present') return null;
+    rows.set(row.jobName, {
+      jobName: row.jobName,
+      action: row.action,
+      state: row.state,
+      reason: row.reason.slice(0, 500),
+      activeProcesses: row.activeProcesses,
+      ...(typeof row.terminatedPid === 'number' ? { terminatedPid: row.terminatedPid } : {}),
+    });
+  }
+  return targets.every((target) => rows.has(target.jobName)) ? rows : null;
+}
+
+async function ownerActivity(
+  isOwnerActive: (() => boolean | Promise<boolean>) | undefined,
+): Promise<'inactive' | 'active_owner_present' | 'active_owner_unverified' | 'active_owner_unknown'> {
+  if (typeof isOwnerActive !== 'function') return 'active_owner_unverified';
+  try {
+    return (await isOwnerActive()) ? 'active_owner_present' : 'inactive';
+  } catch {
+    return 'active_owner_unknown';
+  }
+}
+
+/**
+ * Bounded hard fallback for an orphaned provider-host job. Only a present, exact
+ * provider-host Job with an exclusive execution link, one complete owner record,
+ * no active owner, and a recorded host process proven to be inside that same kernel
+ * job is terminated. The native step binds the membership check and termination to
+ * the opened process handle, so a stale/forged pid is never signalled; helper and
+ * controller are verified outside the job and are never termination targets. Any
+ * incomplete, ambiguous, mismatched, cross-session or legacy API-job evidence is
+ * preserved and diagnosed. The caller must record provider teardown and re-read
+ * the execution afterwards; this function never settles a turn or removes evidence.
+ */
+export async function terminateOrphanWindowsJobHosts(options: {
+  executionId: string;
+  /** Links are keyed by the child invocation id, not the parent execution id. */
+  invocationIds: readonly string[];
+  dataDir?: string;
+  execute?: WindowsJobQueryExecute;
+  /** Required fail-closed gate: the caller proves no live tracker/producer remains. */
+  isOwnerActive?: () => boolean | Promise<boolean>;
+}): Promise<OrphanWindowsJobTermination> {
+  const invocationIds = [...new Set(options.invocationIds.filter((id) => typeof id === 'string' && id.length > 0))];
+  const executionId = options.executionId;
+  if (typeof executionId !== 'string' || executionId.length === 0) {
+    return {
+      attempted: false,
+      stopped: false,
+      jobNames: [],
+      terminatedPids: [],
+      remaining: [{ jobName: '', verdict: 'unknown', reason: 'execution_id_missing', activeProcesses: 0 }],
+    };
+  }
+  const jobNameSet = new Set<string>();
+  for (const invocationId of invocationIds) {
+    const names = await readWindowsJobNamesLinkedTo(invocationId, options.dataDir);
+    if (names === null)
+      return {
+        attempted: true,
+        stopped: false,
+        jobNames: [],
+        terminatedPids: [],
+        remaining: [{ jobName: '', verdict: 'unknown', reason: 'links_unreadable', activeProcesses: 0 }],
+      };
+    for (const name of names) jobNameSet.add(name);
+  }
+  const jobNames = [...jobNameSet];
+  if (jobNames.length === 0) {
+    return { attempted: false, stopped: false, jobNames: [], terminatedPids: [], remaining: [] };
+  }
+  const snapshot = await readWindowsJobLinkSnapshot(jobNames, options.dataDir);
+  let snapshotStable = true;
+  for (const invocationId of invocationIds) {
+    const names = snapshot.jobsLinkedTo(invocationId);
+    if (names === null || names.some((name) => !jobNameSet.has(name))) {
+      snapshotStable = false;
+      break;
+    }
+  }
+  const owners = await readWindowsJobOwnerRecords(options.dataDir);
+  const recordsByJob = new Map<string, WindowsJobOwnerEntry[]>();
+  for (const record of owners.records) {
+    if (!jobNameSet.has(record.jobName)) continue;
+    recordsByJob.set(record.jobName, [...(recordsByJob.get(record.jobName) ?? []), record]);
+  }
+  const remainingStates = new Map<
+    string,
+    { verdict: WindowsJobStopVerdict; reason: string; activeProcesses: number }
+  >();
+  const targets: OrphanProviderJobTarget[] = [];
+  for (const jobName of jobNames) {
+    if (!snapshotStable) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'link_set_unstable', activeProcesses: 0 });
+      continue;
+    }
+    const group = snapshot.byJob.get(jobName);
+    if (!group || group.invalidPaths.length > 0) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'link_unreadable', activeProcesses: 0 });
+      continue;
+    }
+    if (group.links.length === 0) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'link_missing', activeProcesses: 0 });
+      continue;
+    }
+    if (
+      group.links.some(
+        (link) => link.execution.executionId !== executionId || !invocationIds.includes(link.execution.invocationId),
+      )
+    ) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'link_foreign_execution', activeProcesses: 0 });
+      continue;
+    }
+    if (!jobName.startsWith(PROVIDER_JOB_NAME_PREFIX) || jobName.length <= PROVIDER_JOB_NAME_PREFIX.length) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'job_not_provider_host', activeProcesses: 0 });
+      continue;
+    }
+    if (owners.invalidPaths.length > 0) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'owner_records_unreadable', activeProcesses: 0 });
+      continue;
+    }
+    const matchingRecords = recordsByJob.get(jobName) ?? [];
+    if (matchingRecords.length === 0) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'owner_record_missing', activeProcesses: 0 });
+      continue;
+    }
+    if (matchingRecords.length > 1) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'owner_record_ambiguous', activeProcesses: 0 });
+      continue;
+    }
+    const record = matchingRecords[0];
+    if (!record.controller) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'controller_missing', activeProcesses: 0 });
+      continue;
+    }
+    if (
+      record.apiPid === record.helperPid ||
+      record.apiPid === record.controller.pid ||
+      record.helperPid === record.controller.pid
+    ) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'owner_pid_alias', activeProcesses: 0 });
+      continue;
+    }
+    if (record.apiPid === process.pid || record.helperPid === process.pid) {
+      remainingStates.set(jobName, { verdict: 'unknown', reason: 'owner_pid_self', activeProcesses: 0 });
+      continue;
+    }
+    targets.push({
+      jobName,
+      apiPid: record.apiPid,
+      helperPid: record.helperPid,
+      sessionId: record.sessionId,
+      createdAt: record.createdAt,
+      controller: record.controller,
+    });
+  }
+
+  const terminatedPids: number[] = [];
+  const terminatedJobs: OrphanProviderJobTarget[] = [];
+  if (targets.length > 0) {
+    const activity = await ownerActivity(options.isOwnerActive);
+    if (activity !== 'inactive') {
+      for (const target of targets)
+        remainingStates.set(target.jobName, { verdict: 'unknown', reason: activity, activeProcesses: 0 });
+    } else {
+      const args = powershellArgs(orphanProviderJobTerminationScript(targets));
+      try {
+        const { stdout } = await (options.execute ?? execFileAsync)('powershell.exe', args, ORPHAN_TERMINATION_OPTIONS);
+        const rows = parseNativeOrphanRows(stdout, targets);
+        if (!rows) {
+          for (const target of targets)
+            remainingStates.set(target.jobName, {
+              verdict: 'unknown',
+              reason: 'native_result_incomplete',
+              activeProcesses: 0,
+            });
+        } else {
+          for (const target of targets) {
+            const row = rows.get(target.jobName);
+            if (!row) continue;
+            if (row.action === 'terminated') {
+              terminatedPids.push(target.apiPid);
+              terminatedJobs.push(target);
+            } else {
+              remainingStates.set(target.jobName, {
+                verdict: row.action === 'absent' ? 'absent' : row.state,
+                reason: row.reason,
+                activeProcesses: row.activeProcesses,
+              });
+            }
+          }
+        }
+      } catch (error) {
+        const reason = `native_termination_failed:${String(error)}`.slice(0, 500);
+        for (const target of targets)
+          remainingStates.set(target.jobName, { verdict: 'unknown', reason, activeProcesses: 0 });
+      }
+    }
+  }
+
+  if (terminatedJobs.length > 0) {
+    const records = terminatedJobs.map(({ jobName, sessionId }) => ({ jobName, sessionId }));
+    let states = new Map<string, { verdict: WindowsJobStopVerdict; reason: string; activeProcesses: number }>();
+    for (let attempt = 0; attempt < ORPHAN_POLL_ATTEMPTS; attempt += 1) {
+      const verdicts = await queryWindowsJobsStopEvidence(records, {
+        ...(options.execute ? { execute: options.execute } : {}),
+      });
+      states = new Map(verdicts.map(({ job, evidence }) => [job.jobName, evidence]));
+      if (terminatedJobs.every(({ jobName }) => states.get(jobName)?.verdict === 'absent')) break;
+      await new Promise((resolve) => setTimeout(resolve, ORPHAN_POLL_INTERVAL_MS));
+    }
+    for (const { jobName } of terminatedJobs) {
+      const state = states.get(jobName);
+      if (state?.verdict === 'absent') {
+        remainingStates.set(jobName, {
+          verdict: 'absent',
+          reason: 'job_closed_after_verified_host_termination',
+          activeProcesses: 0,
+        });
+      } else if (state?.verdict === 'present') {
+        remainingStates.set(jobName, {
+          verdict: 'present',
+          reason: 'job_still_present_after_verified_host_termination',
+          activeProcesses: state.activeProcesses,
+        });
+      } else {
+        remainingStates.set(jobName, {
+          verdict: 'unknown',
+          reason: state?.reason ?? 'job_query_after_termination_failed',
+          activeProcesses: 0,
+        });
+      }
+    }
+  }
+
+  const remaining = jobNames.map((jobName) => ({
+    jobName,
+    ...(remainingStates.get(jobName) ?? {
+      verdict: 'unknown' as const,
+      reason: 'job_not_processed',
+      activeProcesses: 0,
+    }),
+  }));
+  return {
+    attempted: true,
+    stopped: remaining.every((job) => job.verdict === 'absent'),
+    jobNames,
+    terminatedPids,
+    remaining,
+  };
 }
 
 export async function recordVerifiedWindowsJobTeardowns(options: {

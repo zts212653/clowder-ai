@@ -16,6 +16,7 @@ const group = features ? 'feature' : 'agent';
 const { packages } = JSON.parse(await readFile(join(directory, `${group}-archives.json`), 'utf8'));
 assert.ok(Array.isArray(packages) && packages.length === (features ? 6 : 7), `invalid ${group} archive count`);
 const sourceRoot = fileURLToPath(new URL('../src/domains/plugin/', import.meta.url));
+const receiptPath = join(sourceRoot, `bundled-${group}-archive-inputs.json`);
 const targets = new Set();
 const staged = await Promise.all(
   packages.map(async (row) => {
@@ -48,11 +49,16 @@ const staged = await Promise.all(
   }),
 );
 
+const output = { packages: staged.map(({ row }) => row) };
+if (features) {
+  assert.equal(
+    output.packages.filter((row) => row.pluginId === 'official.feedback').length,
+    1,
+    'feature packages must contain exactly one public feedback package',
+  );
+}
 for (const { target, bytes } of staged) {
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, bytes);
 }
-await writeFile(
-  join(sourceRoot, `bundled-${group}-archive-inputs.json`),
-  `${JSON.stringify({ packages: staged.map(({ row }) => row) }, null, 2)}\n`,
-);
+await writeFile(receiptPath, `${JSON.stringify(output, null, 2)}\n`);

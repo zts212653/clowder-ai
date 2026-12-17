@@ -1,11 +1,15 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { lstatSync, realpathSync } from 'node:fs';
+import { lstat, realpath } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import { areWin32DirectoriesAclPrivate } from '../../../../../config/win32-fs-security.js';
+import {
+  areWin32DirectoriesAclPrivate,
+  areWin32DirectoriesAclPrivateAsync,
+} from '../../../../../config/win32-fs-security.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import { observeCliExecutionProcess } from '../../../../../utils/CliExecutionObservation.js';
 import { readCliExecutionStopEvidence } from '../../../../../utils/cli-execution-stop-evidence.js';
@@ -73,6 +77,26 @@ export function isPrivateDirectorySecure(directories: readonly string[]): boolea
       return false;
     }
   });
+}
+
+/** Async launch-path form: the Windows ACL query must never block the API event loop. */
+export async function isPrivateDirectorySecureAsync(directories: readonly string[]): Promise<boolean> {
+  if (process.platform === 'win32') return areWin32DirectoriesAclPrivateAsync(directories);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  const results = await Promise.all(
+    directories.map(async (directory) => {
+      try {
+        const info = await lstat(directory);
+        if (!info.isDirectory() || info.isSymbolicLink()) return false;
+        if ((await realpath(directory)) !== directory) return false;
+        if (uid !== undefined && info.uid !== uid) return false;
+        return (info.mode & 0o077) === 0;
+      } catch {
+        return false;
+      }
+    }),
+  );
+  return results.every(Boolean);
 }
 
 export function launchPlatformAgentAdapterProcess(
@@ -192,6 +216,58 @@ export function launchPlatformAgentAdapterProcess(
       await closed;
       if (observation.verdict !== 'absent')
         throw new HostProviderLaunchRejected('Native provider Job exit is unconfirmed');
+    },
+  };
+}
+
+/**
+ * A read-only discovery probe (`detect`) is a host-verified, one-shot executable whose only result
+ * is read from stdio. It does not need the durable Job owner record or the surrogate provider host:
+ * both exist so a long-lived provider tree stays attributable across API restarts, and their
+ * PowerShell ownership handshake costs seconds per probe on a cold Windows host — more than the
+ * probe itself, and enough to time out every adapter that spawns one.
+ *
+ * This host keeps the admission properties the probe needs (verified command, private home cwd,
+ * constrained environment, piped stdio, no shell) and reaps the launched tree on terminate.
+ */
+export function createWindowsDiscoveryHost(dataDir = resolveCatCafeDataRoot()): WindowsProviderHost {
+  let child: ChildProcess | undefined;
+  let exited: Promise<void> | undefined;
+  return {
+    dataDir,
+    async holdWorkingDirectory(_expected, signal) {
+      // The probe's cwd is the fresh private home created for this launch; it is never renamed.
+      signal.throwIfAborted();
+    },
+    launch(plan) {
+      if (child) throw new Error('windows_discovery_host_already_launched');
+      child = spawn(plan.command, [...plan.args], {
+        ...(plan.cwd === undefined ? {} : { cwd: plan.cwd }),
+        ...(plan.env === undefined ? {} : { env: plan.env }),
+        ...(plan.shell === undefined ? {} : { shell: plan.shell }),
+        stdio: [plan.stdin === 'ignore' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      exited = once(child, 'exit').then(
+        () => undefined,
+        () => undefined,
+      );
+      return child;
+    },
+    async close() {
+      if (!child || child.exitCode !== null || child.signalCode !== null)
+        return { verdict: 'absent', activeProcesses: 0, reason: 'windows_discovery_process_not_running' };
+      const pid = child.pid;
+      if (pid !== undefined)
+        await new Promise<void>((resolve) => {
+          // A discovery helper can start its own CLI; `/T` reaps that tree with the probe.
+          execFile('taskkill.exe', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
+        });
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await Promise.race([exited ?? Promise.resolve(), delay(5_000, undefined, { ref: false })]);
+      return child.exitCode !== null || child.signalCode !== null
+        ? { verdict: 'absent', activeProcesses: 0, reason: 'windows_discovery_process_reaped' }
+        : { verdict: 'unknown', activeProcesses: 0, reason: 'windows_discovery_process_still_running' };
     },
   };
 }

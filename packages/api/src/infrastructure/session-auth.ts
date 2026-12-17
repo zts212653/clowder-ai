@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type {} from '@fastify/cookie';
 import type { FastifyInstance } from 'fastify';
 import fp from 'fastify-plugin';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 
 export function resolveSessionCookieName(env: NodeJS.ProcessEnv = process.env): string {
   const name = env.CAT_CAFE_SESSION_COOKIE_NAME?.trim() || 'cat_cafe_session';
@@ -136,7 +136,10 @@ function sessionRoutePlugin(app: FastifyInstance, opts: SessionRouteOptions, don
 
     const fwdProto = (request.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim().toLowerCase();
     const isSecure = request.protocol === 'https' || fwdProto === 'https';
-    const localOwner = isDirectLoopbackRequest(request);
+    // The supported desktop topology proxies /api from the local page server; its
+    // loopback forwarding headers are expected. Trust the same local-browser boundary
+    // as privileged routes so a local session is minted as the owner.
+    const localOwner = isTrustedLocalConsoleRequest(request);
     const bootstrapUserId = localOwner
       ? ownerUserId
       : ownerUserId === DEFAULT_USER_ID

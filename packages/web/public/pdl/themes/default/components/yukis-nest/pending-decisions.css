@@ -428,6 +428,8 @@ input[type="file"].input:hover::-webkit-file-upload-button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border-radius: 0;
   background: none;
@@ -449,6 +451,15 @@ input[type="file"].input:hover::-webkit-file-upload-button {
   background: none;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+.yn-trow-pending-ctx {
+  min-width: 0;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--yn-muted);
+  font-weight: 400;
 }
 .yn-trow-pending-arrow {
   opacity: 0.7;
@@ -647,6 +658,9 @@ input[type="file"].input:hover::-webkit-file-upload-button {
   border-radius: var(--r-m, 8px);
   cursor: pointer;
   z-index: 2;
+}
+[data-fold="bottom"][data-foldable="1"] > .fold-tg {
+  position: relative;
 }
 [data-fold][data-foldable="1"] > .fold-tg {
   z-index: 3;

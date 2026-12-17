@@ -11,6 +11,7 @@ import { type OfficialPluginCatalogEntry, officialPluginPresentationMatches } fr
 import type { OfficialPluginCatalogProvider } from './official-catalog-provider.js';
 import { PackageConsoleDiskCache } from './package-assets/console-disk-cache.js';
 import {
+  type PluginManagerInstalledIcon,
   type PluginManagerPackageAsset,
   PluginManagerPackageAssetError,
   type PluginManagerPackageAssetPort,
@@ -29,6 +30,7 @@ import {
 } from './package-assets/validation.js';
 
 export type {
+  PluginManagerInstalledIcon,
   PluginManagerPackageAsset,
   PluginManagerPackageAssetErrorCode,
   PluginManagerPackageAssetPort,
@@ -67,7 +69,35 @@ interface ConsoleLoadProgress {
 
 // Leave a slot for healthy reads while two cold archives are still staging.
 const CONSOLE_LOAD_CONCURRENCY = 3;
+// Icons are immutable per digest, but the cache must stay bounded: a batch of installed
+// ids is a small finite set, while arbitrary single-icon reads can name anything.
+const MAX_ICON_CACHE_ENTRIES = 128;
 let consoleLoadSequence = 0;
+
+function copyIconAsset(asset: PluginManagerPackageAsset): PluginManagerPackageAsset {
+  return { ...asset, bytes: Buffer.from(asset.bytes) };
+}
+
+type InstalledIdentity = ReturnType<typeof inventoryIdentity>;
+
+function installedIconCacheKey(packageDigest: string, identity: InstalledIdentity): string {
+  return JSON.stringify(['installed', packageDigest, identity.pluginId, identity.version, identity.icon ?? null]);
+}
+
+function isMissingIcon(error: unknown): boolean {
+  return (
+    error instanceof PluginManagerPackageAssetError &&
+    (error.code === 'ASSET_NOT_FOUND' || error.code === 'PLUGIN_NOT_FOUND')
+  );
+}
+
+/**
+ * A declared-but-absent icon is immutable for its package digest, so remember the answer.
+ * Unknown plugin ids are not remembered: arbitrary ids must not grow the cache.
+ */
+function isCacheableIconMiss(error: unknown): boolean {
+  return error instanceof PluginManagerPackageAssetError && error.code === 'ASSET_NOT_FOUND';
+}
 
 export class PluginManagerPackageAssetService
   implements PluginManagerPackageAssetPort, PluginManagerPackageDocumentationPort
@@ -75,6 +105,7 @@ export class PluginManagerPackageAssetService
   private readonly fetchArchive: (entry: OfficialPluginCatalogEntry) => Promise<Uint8Array>;
   private readonly catalogPackages: FilesystemVerifiedPluginPackageLocator;
   private readonly readmeCache = new Map<string, Promise<string | undefined>>();
+  private readonly iconCache = new Map<string, Promise<PluginManagerPackageAsset>>();
   private readonly consoleDiskCache: PackageConsoleDiskCache;
   private readonly consoleCache = new Map<
     string,
@@ -100,7 +131,12 @@ export class PluginManagerPackageAssetService
     const installed = instance
       ? snapshot.packages.find((candidate) => candidate.packageDigest === instance.packageDigest)
       : undefined;
-    if (installed) return this.readInstalledIcon(installed);
+    if (installed) {
+      const identity = inventoryIdentity(installed);
+      return this.cachedIcon(installedIconCacheKey(installed.packageDigest, identity), () =>
+        this.readInstalledIcon(installed, identity),
+      );
+    }
 
     let entry: OfficialPluginCatalogEntry | undefined;
     try {
@@ -111,15 +147,62 @@ export class PluginManagerPackageAssetService
       });
     }
     if (!entry) {
-      const asset = await this.options.repositoryAssets?.readIcon(pluginId);
-      if (asset) return asset;
-      throw new PluginManagerPackageAssetError('PLUGIN_NOT_FOUND', `unknown plugin ${pluginId}`);
+      return this.cachedIcon(`repository:${pluginId}`, async () => {
+        const asset = await this.options.repositoryAssets?.readIcon(pluginId);
+        if (asset) return asset;
+        throw new PluginManagerPackageAssetError('PLUGIN_NOT_FOUND', `unknown plugin ${pluginId}`);
+      });
     }
     const catalogIcon = objectIcon(entry.presentation?.icon);
-    if (entry.presentation !== undefined && catalogIcon === undefined) {
-      throw new PluginManagerPackageAssetError('ASSET_NOT_FOUND', 'plugin does not declare a package icon');
-    }
+    return this.cachedIcon(`catalog:${entry.packageDigest}`, async () => {
+      if (entry.presentation !== undefined && catalogIcon === undefined) {
+        throw new PluginManagerPackageAssetError('ASSET_NOT_FOUND', 'plugin does not declare a package icon');
+      }
+      return this.readCatalogIcon(entry, catalogIcon);
+    });
+  }
 
+  async readInstalledIcons(pluginIds: readonly string[]): Promise<readonly PluginManagerInstalledIcon[]> {
+    if (pluginIds.length === 0) return [];
+    const requested = new Set(pluginIds);
+    // One authoritative snapshot: installed truth for this batch, never a catalog or repository probe.
+    const snapshot = await this.options.inventory.snapshot();
+    const packagesByDigest = new Map<string, PluginPackageRecord>(
+      snapshot.packages.map((record) => [record.packageDigest, record] as const),
+    );
+    const installed = new Map<string, PluginPackageRecord>();
+    for (const instance of snapshot.instances) {
+      if (instance.lifecycleState !== 'installed' || !requested.has(instance.pluginId)) continue;
+      const record = packagesByDigest.get(instance.packageDigest);
+      if (record) installed.set(instance.pluginId, record);
+    }
+    const settled = await Promise.allSettled(
+      [...installed].map(async ([pluginId, record]): Promise<PluginManagerInstalledIcon> => {
+        // The cache key carries the current identity so a changed manifest cannot reuse an old read.
+        const identity = inventoryIdentity(record);
+        const asset = await this.cachedIcon(installedIconCacheKey(record.packageDigest, identity), () =>
+          this.readInstalledIcon(record, identity),
+        );
+        return { pluginId, packageDigest: record.packageDigest, asset };
+      }),
+    );
+    const icons: PluginManagerInstalledIcon[] = [];
+    for (const result of settled) {
+      if (result.status === 'fulfilled') {
+        icons.push(result.value);
+        continue;
+      }
+      // A missing declared icon is a normal omission; verification or read failures are not.
+      if (isMissingIcon(result.reason)) continue;
+      throw result.reason;
+    }
+    return icons;
+  }
+
+  private async readCatalogIcon(
+    entry: OfficialPluginCatalogEntry,
+    catalogIcon: ReturnType<typeof objectIcon>,
+  ): Promise<PluginManagerPackageAsset> {
     try {
       const expected = {
         pluginId: entry.pluginId,
@@ -150,10 +233,40 @@ export class PluginManagerPackageAssetService
     }
   }
 
-  private async readInstalledIcon(installed: PluginPackageRecord): Promise<PluginManagerPackageAsset> {
+  /**
+   * Icons are immutable for a package digest. Keep a successful read (and a definitive
+   * missing-icon answer) so a list render does not re-open the archive once per image, while
+   * evicting every other failure so a repaired package or transient read can recover.
+   */
+  private cachedIcon(
+    identity: string,
+    load: () => Promise<PluginManagerPackageAsset>,
+  ): Promise<PluginManagerPackageAsset> {
+    const existing = this.iconCache.get(identity);
+    if (existing) {
+      // Refresh recency so a bounded cache evicts the least recently used icon.
+      this.iconCache.delete(identity);
+      this.iconCache.set(identity, existing);
+      return existing.then(copyIconAsset);
+    }
+    const pending = load().catch((error: unknown) => {
+      if (!isCacheableIconMiss(error)) this.iconCache.delete(identity);
+      throw error;
+    });
+    this.iconCache.set(identity, pending);
+    if (this.iconCache.size > MAX_ICON_CACHE_ENTRIES) {
+      const oldest = this.iconCache.keys().next();
+      if (!oldest.done) this.iconCache.delete(oldest.value);
+    }
+    return pending.then(copyIconAsset);
+  }
+
+  private async readInstalledIcon(
+    installed: PluginPackageRecord,
+    expected: InstalledIdentity = inventoryIdentity(installed),
+  ): Promise<PluginManagerPackageAsset> {
     if (this.options.packages.readInstalledStaticFile) {
       try {
-        const expected = inventoryIdentity(installed);
         const file = await this.options.packages.readInstalledStaticFile(
           installed.packageDigest,
           (manifest) => verifiedPackageIcon(manifest, expected).src,
@@ -174,7 +287,7 @@ export class PluginManagerPackageAssetService
       });
     });
     try {
-      return await readVerifiedIcon(located, inventoryIdentity(installed));
+      return await readVerifiedIcon(located, expected);
     } finally {
       await located.release();
     }
@@ -192,9 +305,17 @@ export class PluginManagerPackageAssetService
     }
   }
 
-  async readConsolePdl(packageDigest: string): Promise<NonNullable<PluginManagerListItem['consolePdl']>> {
+  async readConsolePdl(
+    packageDigest: string,
+    declared?: boolean,
+  ): Promise<NonNullable<PluginManagerListItem['consolePdl']>> {
     const receipt = (await this.consoleDiskCache.read(packageDigest, true))?.receipt;
-    return receipt ? (receipt.hasConsole ? 'present' : 'none') : 'unknown';
+    if (receipt) return receipt.hasConsole ? 'present' : 'none';
+    // Bundled packages record console files in the build-time index. Answer from
+    // that declaration instead of unzipping every installed package during the
+    // first list; registry packages without a receipt stay `unknown`.
+    if (declared !== undefined) return declared ? 'present' : 'none';
+    return 'unknown';
   }
 
   /** The installed package's console files (app.js, i18n), read beside its manifest's pdl section. */

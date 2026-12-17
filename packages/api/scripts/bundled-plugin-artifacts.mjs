@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { canonicalGzip } from './canonical-gzip.mjs';
 
 /** A deterministic USTAR containing only the producer's regular files. No filesystem metadata enters the SRI. */
@@ -28,6 +29,27 @@ export function tarArchive(files) {
     blocks.push(header, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512));
   }
   return Buffer.concat([...blocks, Buffer.alloc(1024)]);
+}
+
+/**
+ * Whether a built package ships Host console files (`package/console/pdl.yaml`).
+ * Recording this in the bundled index keeps `consolePdl` off the first-paint
+ * decode path: install receipts never unzip a package to answer it.
+ */
+export function archiveHasHostConsole(bytes) {
+  const tar = gunzipSync(bytes);
+  for (let offset = 0; offset + 512 <= tar.length; ) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) return false;
+    const name = header.toString('utf8', 0, 100).replace(/\0.*$/u, '');
+    const prefix = header.toString('utf8', 345, 500).replace(/\0.*$/u, '');
+    if ((prefix ? `${prefix}/${name}` : name) === 'package/console/pdl.yaml') return true;
+    const sizeField = header.toString('ascii', 124, 136).replace(/\0.*$/u, '').trim();
+    const size = sizeField ? Number.parseInt(sizeField, 8) : 0;
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('bundled archive has an invalid tar entry size');
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  return false;
 }
 
 /** Build outputs from canonical manifests and regular SVG inputs; callers validate the manifest schema. */
@@ -95,6 +117,7 @@ export async function generateBundledPluginArtifacts(
         archiveUrl: `builtin://${catalogId}/${manifest.version}`,
         packageDigest,
         archivePath,
+        hasConsole: archiveHasHostConsole(bytes),
       });
       continue;
     }
@@ -160,6 +183,7 @@ export async function generateBundledPluginArtifacts(
       archiveUrl: `builtin://${catalogId}/${manifest.version}`,
       packageDigest: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
       archivePath,
+      hasConsole: archiveHasHostConsole(bytes),
     });
   }
   recordFile(

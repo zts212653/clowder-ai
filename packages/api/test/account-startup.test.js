@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -120,5 +121,71 @@ describe('accountStartupHook (clowder-ai#340 fail-fast)', () => {
     await writeFile(join(globalRoot, '.cat-cafe', 'credentials.json'), '{not valid json', 'utf-8');
 
     assert.throws(() => accountStartupHook(projectRoot), /credentials read failed/i);
+  });
+
+  it('creates a missing env-selected workspace root before reading credentials (F136 bootstrap)', async () => {
+    const runtimeRoot = await mkdtemp(join(tmpdir(), 'acct-startup-runtime-'));
+    const externalProject = await mkdtemp(join(tmpdir(), 'acct-startup-external-'));
+    const workspaceRoot = join(await mkdtemp(join(tmpdir(), 'acct-startup-ws-parent-')), 'clowder-workspace');
+    const previousRuntime = process.env.CAT_CAFE_RUNTIME_ROOT;
+    const previousWorkspace = process.env.CAT_CAFE_WORKSPACE_ROOT;
+    const previousGlobalOverride = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+    try {
+      delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+      process.env.CAT_CAFE_RUNTIME_ROOT = runtimeRoot;
+      process.env.CAT_CAFE_WORKSPACE_ROOT = workspaceRoot;
+      const { accountStartupHook } = await import(`../dist/config/account-startup.js?t=${Date.now()}-6`);
+      const { resetMigrationState } = await import('../dist/config/catalog-accounts.js');
+      resetMigrationState();
+      assert.equal(existsSync(workspaceRoot), false);
+      const result = accountStartupHook(externalProject);
+      assert.equal(result.accountCount, 0);
+      assert.equal(existsSync(workspaceRoot), true, 'startup must mkdir -p the default workspace root');
+    } finally {
+      if (previousRuntime === undefined) delete process.env.CAT_CAFE_RUNTIME_ROOT;
+      else process.env.CAT_CAFE_RUNTIME_ROOT = previousRuntime;
+      if (previousWorkspace === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+      else process.env.CAT_CAFE_WORKSPACE_ROOT = previousWorkspace;
+      if (previousGlobalOverride === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+      else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = previousGlobalOverride;
+      await rm(runtimeRoot, { recursive: true, force: true });
+      await rm(externalProject, { recursive: true, force: true });
+    }
+  });
+
+  it('reports an actionable workspace bootstrap error instead of F136 credentials failure', async () => {
+    const runtimeRoot = await mkdtemp(join(tmpdir(), 'acct-startup-runtime-'));
+    const externalProject = await mkdtemp(join(tmpdir(), 'acct-startup-external-'));
+    const blocker = join(await mkdtemp(join(tmpdir(), 'acct-startup-blocker-')), 'not-a-directory');
+    await writeFile(blocker, 'file blocks mkdir', 'utf-8');
+    const previousRuntime = process.env.CAT_CAFE_RUNTIME_ROOT;
+    const previousWorkspace = process.env.CAT_CAFE_WORKSPACE_ROOT;
+    const previousGlobalOverride = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+    try {
+      delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+      process.env.CAT_CAFE_RUNTIME_ROOT = runtimeRoot;
+      process.env.CAT_CAFE_WORKSPACE_ROOT = join(blocker, 'clowder-workspace');
+      const { accountStartupHook } = await import(`../dist/config/account-startup.js?t=${Date.now()}-7`);
+      const { resetMigrationState } = await import('../dist/config/catalog-accounts.js');
+      resetMigrationState();
+      assert.throws(
+        () => accountStartupHook(externalProject),
+        (error) => {
+          assert.match(error.message, /accounts root unavailable/);
+          assert.match(error.message, /CAT_CAFE_WORKSPACE_ROOT/);
+          assert.doesNotMatch(error.message, /F136 startup: credentials read failed/);
+          return true;
+        },
+      );
+    } finally {
+      if (previousRuntime === undefined) delete process.env.CAT_CAFE_RUNTIME_ROOT;
+      else process.env.CAT_CAFE_RUNTIME_ROOT = previousRuntime;
+      if (previousWorkspace === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+      else process.env.CAT_CAFE_WORKSPACE_ROOT = previousWorkspace;
+      if (previousGlobalOverride === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+      else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = previousGlobalOverride;
+      await rm(runtimeRoot, { recursive: true, force: true });
+      await rm(externalProject, { recursive: true, force: true });
+    }
   });
 });

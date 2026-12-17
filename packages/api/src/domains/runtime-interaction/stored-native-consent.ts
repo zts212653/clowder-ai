@@ -2,7 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RuntimeInteractionOwner } from '@cat-cafe/shared';
-import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../config/win32-fs-security.js';
+import {
+  areWin32DirectoriesAclPrivateAsync,
+  hardenWin32PrivateDirectoryAclAsync,
+} from '../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../utils/project-path.js';
 import type { RuntimeInteractionPort } from './ports/RuntimeInteractionPort.js';
@@ -38,7 +41,11 @@ export async function requireStoredNativeConsent(input: {
       return undefined;
     });
     if (!directory) return;
-    if (!directory.isDirectory() || !pathsEqual(await realpath(root), root) || !areWin32DirectoriesAclPrivate([root]))
+    if (
+      !directory.isDirectory() ||
+      !pathsEqual(await realpath(root), root) ||
+      !(await areWin32DirectoriesAclPrivateAsync([root]))
+    )
       throw new Error('Native consent storage is unsafe');
     const file = await lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
@@ -81,7 +88,7 @@ export async function requireStoredNativeConsent(input: {
       throw new Error('The owner decision is unavailable');
 
     const created = await mkdir(root, { recursive: true, mode: 0o700 });
-    if (created) hardenWin32PrivateDirectoryAcl(root);
+    if (created) await hardenWin32PrivateDirectoryAclAsync(root);
     const latest = await inspect();
     if (latest !== undefined) {
       if (latest === accepted && decision.decisionId === 'retain') return;

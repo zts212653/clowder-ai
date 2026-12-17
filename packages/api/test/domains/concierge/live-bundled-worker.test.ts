@@ -17,10 +17,15 @@ import { officialAgentArchiveFixture } from '../../helpers/official-agent-archiv
 const stopScenarios = ['normal stop', 'stop before native dispatch', 'natural completion during stop'] as const;
 
 for (const scenario of stopScenarios)
-  test(`bundled Codex Worker owns the admitted Live thread: ${scenario}`, (t) => verifyBundledLiveStop(t, scenario));
+  test(`bundled Codex Worker owns the admitted Live thread: ${scenario}`, { timeout: 120_000 }, (t) =>
+    verifyBundledLiveStop(t, scenario),
+  );
 
 async function verifyBundledLiveStop(t: TestContext, scenario: (typeof stopScenarios)[number]) {
   const { declaration, admission } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+  assert.equal(declaration.id, 'codex');
+  assert.deepEqual([...declaration.carriers].sort(), ['app_server', 'cli']);
+  assert.ok(declaration.legacyRefs?.includes('plugin:official.agent-codex/codex-app-server'));
   const f = await executionFixture(t, '// placeholder', { manifest: admission.packageRecord.manifest });
   const archive = join(
     import.meta.dirname,
@@ -63,7 +68,7 @@ async function verifyBundledLiveStop(t: TestContext, scenario: (typeof stopScena
   const signal = new AbortController().signal;
   const openPorts = projectAgentAdapterPorts(declaration, 'openSession', signal, {
     async openProcess(request) {
-      assert.deepEqual(request, { hostSessionId: sessionId, args: ['app-server'] });
+      assert.deepEqual(request, { hostSessionId: sessionId, planId: 'codex-app-server', args: [] });
       return {
         stdout: output[Symbol.asyncIterator](),
         stderr: stderr[Symbol.asyncIterator](),
@@ -133,10 +138,11 @@ async function verifyBundledLiveStop(t: TestContext, scenario: (typeof stopScena
   });
   const open = await f.runtime.invoke(
     'instance',
-    'codex-app-server.openSession',
+    'codex.openSession',
     {
       sessionId,
       cwd,
+      carrier: 'app_server',
       nativePolicy: { sandbox: 'read-only', approvalPolicy: 'never' },
       liveMcpServers: [],
     },
@@ -176,8 +182,8 @@ async function verifyBundledLiveStop(t: TestContext, scenario: (typeof stopScena
   });
   const stream = await f.runtime.invoke(
     'instance',
-    'codex-app-server.startTurn',
-    { sessionId, invocationId: sessionId, prompt: 'initial call' },
+    'codex.startTurn',
+    { sessionId, invocationId: sessionId, prompt: 'initial call', carrier: 'app_server' },
     { signal, nativeRuntime },
   );
   const iterator = stream[Symbol.asyncIterator]();

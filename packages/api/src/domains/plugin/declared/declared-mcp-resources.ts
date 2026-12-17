@@ -1,7 +1,6 @@
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, resolve, toNamespacedPath } from 'node:path';
 import process from 'node:process';
-import { isDeepStrictEqual } from 'node:util';
 import type { CapabilityEntry } from '@cat-cafe/shared';
 import type { ConfigurationField, McpContribution } from '@clowder-ai/plugin-contract';
 import { installMcpCapability, removeMcpCapability } from '../../../config/capabilities/capability-mcp-service.js';
@@ -14,6 +13,8 @@ import {
 import { packageDirectoryName } from '../external-runtime/filesystem-package-locator.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { effectivePluginConfigurationValue } from '../manager/plugin-configuration-values.js';
+import { publishPackageDirectory } from '../package-directory-publish.js';
+import { resolveDeclaredPackage } from '../package-resolution/declared-package-resolution.js';
 import { pluginResourceRoot, resolvePackageFile } from './declared-resource-paths.js';
 import type { DeclaredStaticResourceHost } from './declared-static-resources.js';
 import type { DeclaredMcpLaunch } from './native-mcp-launches.js';
@@ -108,44 +109,11 @@ async function stablePackageRoot(
   host: DeclaredStaticResourceHost,
   contributions: readonly McpContribution[],
 ): Promise<string> {
-  const packageName = admission.packageRecord.provenance?.packageName;
-  if (packageName !== undefined && host.mcpPackages !== undefined) {
-    const provenance = admission.packageRecord.provenance;
-    if (provenance === undefined) throw new Error('package provenance is required when packageName is present');
-    const materialized = await host.mcpPackages.resolve({
-      pluginInstanceId: admission.instance.pluginInstanceId,
-      pluginId: admission.packageRecord.pluginId,
-      packageDigest: admission.packageRecord.packageDigest,
-      packageName,
-      sourceKind: provenance.kind,
-      // a locally admitted package that ships its node_modules uses them, as the runtime start does
-      ...(provenance.dependencyClosure === undefined ? {} : { dependencyClosure: provenance.dependencyClosure }),
-    });
-    try {
-      if (!isDeepStrictEqual(materialized.manifest, admission.packageRecord.manifest)) {
-        throw new ExternalPluginRuntimeError(
-          'PACKAGE_AUTHORITY_MISMATCH',
-          'materialized package manifest differs from the admitted package record',
-        );
-      }
-      await materialized.verifyIntegrity();
-      return await materializeMcpPackage(host, admission, materialized.rootDir, contributions, {
-        ...(materialized.dependencyRoot === undefined ? {} : { dependencyRoot: materialized.dependencyRoot }),
-      });
-    } finally {
-      await materialized.release();
-    }
-  }
-  const located = await host.packages.resolveInstalledPackage(admission.packageRecord.packageDigest);
+  const located = await resolveDeclaredPackage(admission, host);
   try {
-    if (!isDeepStrictEqual(located.manifest, admission.packageRecord.manifest)) {
-      throw new ExternalPluginRuntimeError(
-        'PACKAGE_AUTHORITY_MISMATCH',
-        'located package manifest differs from the admitted package record',
-      );
-    }
-    await located.verifyIntegrity();
-    return await materializeMcpPackage(host, admission, located.rootDir, contributions);
+    return await materializeMcpPackage(host, admission, located.rootDir, contributions, {
+      ...(located.dependencyRoot === undefined ? {} : { dependencyRoot: located.dependencyRoot }),
+    });
   } finally {
     await located.release();
   }
@@ -220,7 +188,7 @@ async function materializeMcpPackage(
       await resolvePackageFile(target, contribution.runtime.entrypoint, 'MCP entrypoint');
     }
     try {
-      await rename(target, stableRoot);
+      await publishPackageDirectory(target, stableRoot);
     } catch (error) {
       if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       if (!(await validMcpMaterialization(stableRoot, admission, contributions))) throw error;

@@ -2,6 +2,26 @@ import { z } from 'zod';
 
 // E22's manifest data envelope. The copied engine owns PDL component/view semantics.
 const declaration = z.record(z.unknown());
+/**
+ * A neutral front-end intent a plugin may handle. The Host never knows intent
+ * names or plugin ids: it looks for any enabled plugin that declared the same
+ * name and opens the view declared here with a one-shot prefill object.
+ *
+ *   intents:
+ *     issueReport:
+ *       open: { node: <plugin view id>, as: float }
+ */
+const pluginIntentName = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/);
+const pluginIntent = z
+  .object({
+    open: z
+      .object({
+        node: z.string().min(1).max(200),
+        as: z.enum(['float', 'cover', 'beside']).optional(),
+      })
+      .strict(),
+  })
+  .passthrough();
 export const pluginPdlSchema = z
   .object({
     id: z.string().min(1).optional(),
@@ -19,6 +39,8 @@ export const pluginPdlSchema = z
     i18n: z.record(z.record(z.unknown())).optional(),
     rows: z.record(declaration).optional(),
     requests: z.record(declaration).optional(),
+    // Named front-end intents (e.g. issueReport) the plugin can receive from the Host.
+    intents: z.record(pluginIntentName, pluginIntent).optional(),
     components: z
       .object({ js: z.array(z.string()), css: z.array(z.string()) })
       .strict()

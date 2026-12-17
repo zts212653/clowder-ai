@@ -1,5 +1,6 @@
 import { PluginArchiveReplacementOfferSchema } from '@cat-cafe/shared';
 import { apiFetch } from '@/utils/api-client';
+import { waitForInitialMemory } from '@/utils/memory-startup';
 
 /** Mark a failed owner read; presentation stays at ProjectDataBinding's model boundary. */
 export function failRead(error: unknown): never {
@@ -11,6 +12,32 @@ export function failRead(error: unknown): never {
   failure.name = 'PdlReadError';
   throw failure;
 }
+/** A bare image request cannot carry the owner API headers. Retry only declared plugin artwork. */
+export async function recoverPluginIcon(image: HTMLImageElement) {
+  const path = image.getAttribute('src');
+  const id = path?.match(/^\/api\/plugin-manager\/plugins\/([a-z0-9][a-z0-9._-]*)\/icon$/i)?.[1];
+  if (!id || !path || !image.parentElement?.classList.contains('glyph')) return;
+  const response = await apiFetch(path).catch(() => undefined);
+  const type = response?.headers.get('content-type')?.split(';')[0];
+  const blob =
+    response?.ok && (type === 'image/svg+xml' || type === 'image/png')
+      ? await response.blob().catch(() => undefined)
+      : undefined;
+  if (!image.isConnected || image.getAttribute('src') !== path) return;
+  if (blob) {
+    const url = URL.createObjectURL(blob);
+    image.src = url;
+    const decoded = await image.decode().then(
+      () => true,
+      () => false,
+    );
+    URL.revokeObjectURL(url);
+    if (decoded || image.getAttribute('src') !== url) return;
+  }
+  image.parentElement?.querySelector(':scope > .img-fallback')?.remove();
+  image.replaceWith((id.split(/[.-]/).at(-1) || id)[0].toUpperCase());
+}
+
 /** Application API boundary shared by VM/action bindings; the copied facade is unchanged. */
 export async function request<T = Record<string, unknown>>(
   path: string,
@@ -18,6 +45,8 @@ export async function request<T = Record<string, unknown>>(
   options?: Parameters<typeof apiFetch>[2],
 ): Promise<T> {
   try {
+    const startup = (init?.method ?? 'GET') === 'GET' && waitForInitialMemory(path, init?.signal);
+    if (startup) await startup;
     const response = await apiFetch(path, init, options);
     if (response.status === 204 && response.ok) return undefined as T;
     // A plugin route may answer with its own page (text/html); everything else is JSON.

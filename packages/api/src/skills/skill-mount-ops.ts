@@ -6,7 +6,7 @@
  * for per-mount-point toggle reconciliation.
  */
 
-import { lstat, mkdir, rm } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,7 @@ import {
   buildProjectSkillMountTargets,
   createSkillSymlink,
   ensureSharedSkillRefsMount,
+  removeManagedSkillMount,
   SHARED_SKILL_REFS_ALIAS,
   symlinkTargetFor,
 } from '../utils/skill-mount.js';
@@ -60,7 +61,7 @@ export async function mountSkillSymlinks(
         }
         const linkPath = join(dir, skillName);
         if ((await classifyMountPath(linkPath, skillsSource, skillName)) === 'managed') {
-          await rm(linkPath);
+          await removeManagedSkillMount(linkPath);
           result.unmounted.push({ skillName, mountPointId: target.id, path: linkPath });
         }
       }
@@ -129,7 +130,7 @@ export async function unmountSkillSymlinks(
     }
     const linkPath = join(dir, skillName);
     if ((await classifyMountPath(linkPath, skillsSource, skillName)) === 'managed') {
-      await rm(linkPath);
+      await removeManagedSkillMount(linkPath);
       result.unmounted.push({ skillName, mountPointId: 'cleanup', path: linkPath });
     }
   }

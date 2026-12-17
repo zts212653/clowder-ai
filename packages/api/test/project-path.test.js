@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 const {
@@ -60,7 +60,11 @@ describe('denylist mode (default)', () => {
   });
 
   it('rejects paths under denied system directories', () => {
-    if (process.platform === 'darwin') {
+    if (process.platform === 'win32') {
+      const systemRoot = process.env.SYSTEMROOT ?? 'C:\\Windows';
+      assert.strictEqual(isUnderAllowedRoot(systemRoot), false);
+      assert.strictEqual(isUnderAllowedRoot(join(systemRoot, 'System32', 'drivers')), false);
+    } else if (process.platform === 'darwin') {
       assert.strictEqual(isUnderAllowedRoot('/dev/null'), false);
       assert.strictEqual(isUnderAllowedRoot('/sbin/mount'), false);
       assert.strictEqual(isUnderAllowedRoot('/System/Library'), false);
@@ -420,7 +424,7 @@ describe('PROJECT_ALLOWED_ROOTS legacy mode', () => {
 
   it('switches to allowlist mode when env var is set', () => {
     delete process.env.PROJECT_ALLOWED_ROOTS_APPEND;
-    process.env.PROJECT_ALLOWED_ROOTS = '/opt/projects:/srv/data';
+    process.env.PROJECT_ALLOWED_ROOTS = [resolve('/opt/projects'), resolve('/srv/data')].join(delimiter);
     assert.strictEqual(isDenylistMode(), false);
     assert.strictEqual(isUnderAllowedRoot('/opt/projects/my-app'), true);
     assert.strictEqual(isUnderAllowedRoot('/srv/data/files'), true);
@@ -428,9 +432,9 @@ describe('PROJECT_ALLOWED_ROOTS legacy mode', () => {
     assert.strictEqual(isUnderAllowedRoot('/tmp/foo'), false);
   });
 
-  it('handles multiple colon-separated paths', () => {
+  it('handles multiple paths separated by the platform delimiter', () => {
     delete process.env.PROJECT_ALLOWED_ROOTS_APPEND;
-    process.env.PROJECT_ALLOWED_ROOTS = `/opt/a:/opt/b:${homedir()}`;
+    process.env.PROJECT_ALLOWED_ROOTS = [resolve('/opt/a'), resolve('/opt/b'), homedir()].join(delimiter);
     assert.strictEqual(isUnderAllowedRoot('/opt/a/x'), true);
     assert.strictEqual(isUnderAllowedRoot('/opt/b/y'), true);
     assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'z')), true);
@@ -444,15 +448,25 @@ describe('PROJECT_ALLOWED_ROOTS legacy mode', () => {
     assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'projects')), true);
   });
 
-  it('append mode includes os.tmpdir() (macOS /var/folders fix — sync public gate)', () => {
-    // On macOS, os.tmpdir() returns /var/folders/…/T/ which resolves to
-    // /private/var/folders/…/T/ — NOT under /tmp or /private/tmp.
-    // Tests that mkdtemp() into tmpdir() must be allowed when
-    // PROJECT_ALLOWED_ROOTS_APPEND=true (the sync public gate mode).
-    process.env.PROJECT_ALLOWED_ROOTS = '/some/custom/root';
+  it('append mode respects platform defaults and explicitly allowed temporary roots', () => {
+    const custom = resolve('/some/custom/root');
+    process.env.PROJECT_ALLOWED_ROOTS = custom;
     process.env.PROJECT_ALLOWED_ROOTS_APPEND = 'true';
+    assert.strictEqual(isUnderAllowedRoot(join(custom, 'project')), true);
 
     const resolvedTmpdir = realpathSync(tmpdir());
+    if (process.platform === 'win32') {
+      // Windows defaults to the user profile. An isolated USERPROFILE may itself be under TEMP.
+      const outside = join(`${homedir()}-other`, 'Temp');
+      assert.deepStrictEqual(new Set(getAllowedRoots()), new Set([homedir(), custom]));
+      assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'Temp', 'project')), true);
+      assert.strictEqual(isUnderAllowedRoot(join(outside, 'project')), false);
+      process.env.PROJECT_ALLOWED_ROOTS = [custom, outside, resolvedTmpdir].join(delimiter);
+      assert.strictEqual(isUnderAllowedRoot(join(outside, 'project')), true);
+      assert.strictEqual(isUnderAllowedRoot(join(homedir(), 'project')), true);
+    }
+
+    // Unix defaults include the real temporary root, including macOS /private/var/folders/…/T/.
     const testPath = join(resolvedTmpdir, 'some-test-project');
     assert.strictEqual(
       isUnderAllowedRoot(testPath),

@@ -80,3 +80,50 @@ export function isTrustedLocalApiRequest(request: FastifyRequest): boolean {
 
   return hasTrustedLocalOrigin(request.headers.origin);
 }
+
+function stripAddressDecorations(raw: string): string {
+  let value = raw.trim().replace(/^"|"$/g, '');
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']');
+    if (end > 1) value = value.slice(1, end);
+  }
+  if (value.startsWith('for=')) value = value.slice(4);
+  // IPv4 with a port, or an IPv6 address whose port must not be split on the last colon.
+  const ipv4 = /^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/.exec(value);
+  return ipv4 ? ipv4[1] : value.toLowerCase();
+}
+
+/**
+ * Client addresses a local proxy forwarded on behalf of. Their presence means the
+ * loopback peer is a proxy, not the browser, so a loopback peer alone cannot be trusted.
+ */
+function forwardedClientAddresses(request: FastifyRequest): string[] | undefined {
+  const addresses: string[] = [];
+  const forwardedFor = request.headers['x-forwarded-for'];
+  if (typeof forwardedFor === 'string') {
+    addresses.push(...forwardedFor.split(',').map(stripAddressDecorations).filter(Boolean));
+  }
+  const realIp = request.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) addresses.push(stripAddressDecorations(realIp));
+  const forwarded = request.headers.forwarded;
+  if (typeof forwarded === 'string') {
+    for (const element of forwarded.split(',')) {
+      const match = /(?:^|;)\s*for=(?:"?([^";]+)"?)/i.exec(element);
+      if (match?.[1]) addresses.push(stripAddressDecorations(match[1]));
+    }
+  }
+  return addresses.length ? addresses : undefined;
+}
+
+/**
+ * True only for a browser on this machine, either direct or behind a reverse proxy
+ * that is itself local: a loopback peer/host/origin, and every forwarded client
+ * address loopback. A same-machine Tailscale or remote proxy forwarding a non-loopback
+ * client is rejected, so the local-only boundary keeps holding as topologies grow.
+ */
+export function isTrustedLocalConsoleRequest(request: FastifyRequest): boolean {
+  if (!isTrustedLocalApiRequest(request)) return false;
+  const forwarded = forwardedClientAddresses(request);
+  if (forwarded === undefined) return true;
+  return forwarded.every((address) => LOOPBACK_ADDRS.has(address));
+}

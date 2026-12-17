@@ -49,7 +49,7 @@ interface ChatOwnerData {
   repeatReceipts: Record<string, Record<string, unknown>>;
   deliveryErrors: Record<string, Record<string, string>>;
   proposalErrors: Record<string, string>;
-  onboarding?: { demo: OnboardingReceipt; entry: OnboardingReceipt };
+  onboarding?: { demo?: OnboardingReceipt; entry?: OnboardingReceipt };
 }
 
 /** Source-owner responses are pushed as data; all cards, dialogs and popovers project in the app. */
@@ -131,7 +131,15 @@ export function useChatOwnerBindings(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             title: block.title,
-            bodyMarkdown: [block.bodyMarkdown, value.issue.userDescription].filter(Boolean).join('\n\n'),
+            // The card's first screen only carries the hint; the collected
+            // diagnostics live in meta and still belong in the public report.
+            bodyMarkdown: [
+              block.bodyMarkdown,
+              typeof block.meta?.detailsMarkdown === 'string' ? block.meta.detailsMarkdown : '',
+              value.issue.userDescription,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
           }),
           signal,
         }).catch(() => undefined);
@@ -313,12 +321,23 @@ export function useChatOwnerBindings(
         await write('/api/config/ignored-items', JSON.parse(args.value), 'PATCH');
         return true;
       case 'guideAdmission': {
-        const [demo, entry] = await Promise.all([
+        const [demo, entry] = await Promise.allSettled([
           request<OnboardingReceipt>('/api/config/onboarding'),
           request<OnboardingReceipt>('/api/config/onboarding/entry'),
         ]);
-        setRead((s) => ({ ...s, onboarding: { demo, entry } }));
-        return { demo, entry };
+        // Each receipt is its own fact: a failed read must not discard the sibling that
+        // succeeded, nor replace a receipt the workspace already confirmed with unknown.
+        setRead((current) => {
+          const next = {
+            ...current.onboarding,
+            ...(demo.status === 'fulfilled' ? { demo: demo.value } : {}),
+            ...(entry.status === 'fulfilled' ? { entry: entry.value } : {}),
+          };
+          return next.demo || next.entry ? { ...current, onboarding: next } : current;
+        });
+        if (demo.status === 'rejected') throw demo.reason;
+        if (entry.status === 'rejected') throw entry.reason;
+        return { demo: demo.value, entry: entry.value };
       }
       case 'guideDismiss':
       case 'guideNext':

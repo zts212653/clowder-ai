@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createHostOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/host-official-catalog.js';
 import {
   parseInitialPluginSelection,
@@ -23,6 +25,69 @@ const entry = {
   version: '1.0.0',
   packageDigest: 'test-digest',
 };
+
+const bundledAgentIds = [
+  'official.agent-a2a',
+  'official.agent-agy',
+  'official.agent-claude-code',
+  'official.agent-codex',
+  'official.agent-dsh',
+  'official.agent-kimi',
+  'official.agent-opencode',
+];
+const publicFeatureIds = [
+  'official.feedback',
+  'dev.clowder.genoffice-docx',
+  'official.github-operations',
+  'official.memory',
+  'official.quick-phrases',
+  'official.storage-governance',
+];
+const apiRoot = fileURLToPath(new URL('../../..', import.meta.url));
+const sourceDefinitionsUrl = new URL('../../../src/domains/plugin/bundled-plugin-definitions.ts', import.meta.url).href;
+const sourceDefinitionsProbe = `
+const { BUNDLED_PLUGIN_DEFINITIONS } = await import(${JSON.stringify(sourceDefinitionsUrl)});
+process.stdout.write(JSON.stringify(BUNDLED_PLUGIN_DEFINITIONS.map(({ catalogId, manifest, prebuilt, defaultEnabled, producer }) => ({
+  catalogId,
+  pluginId: manifest.pluginId,
+  version: manifest.version,
+  defaultEnabled,
+  packageName: producer.packageName,
+  sha256: prebuilt?.sha256,
+  size: prebuilt?.size,
+  sri: prebuilt?.sri,
+}))));
+`;
+
+function probeSourceDefinitions() {
+  return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', sourceDefinitionsProbe], {
+    cwd: apiRoot,
+    encoding: 'utf8',
+    env: { ...process.env },
+    windowsHide: true,
+  });
+}
+
+test('source bundled definitions select seven agents and six features without default disable flags', () => {
+  const result = probeSourceDefinitions();
+  assert.equal(result.status, 0, result.stderr);
+  const definitions = JSON.parse(result.stdout);
+  const ids = definitions.map(({ pluginId }) => pluginId);
+  assert.equal(definitions.length, 13);
+  assert.deepEqual(ids.filter((id) => id.startsWith('official.agent-')).sort(), [...bundledAgentIds].sort());
+  assert.deepEqual(ids.filter((id) => !id.startsWith('official.agent-')).sort(), [...publicFeatureIds].sort());
+  assert.equal(definitions.filter(({ pluginId }) => pluginId.startsWith('official.feedback')).length, 1);
+  assert.equal(
+    definitions.find(({ pluginId }) => pluginId === 'official.feedback')?.packageName,
+    '@clowder-ai/feedback',
+  );
+  for (const { pluginId, defaultEnabled, sha256, size, sri } of definitions) {
+    assert.equal(defaultEnabled, undefined, `${pluginId} must not ship an actual default-enabled policy`);
+    assert.match(sha256, /^[a-f0-9]{64}$/);
+    assert.equal(Number.isInteger(size) && size > 0, true);
+    assert.match(sri, /^sha512-[A-Za-z0-9+/]{86}==$/);
+  }
+});
 
 for (const platform of ['win32', 'darwin', 'linux']) {
   test(`initial installation filters by ${platform} before looking up the release`, async (t) => {
@@ -151,7 +216,7 @@ test('taxonomy enriches bundled and registry discovery without authorizing relea
   assert.ok(snapshot.entries.every((item) => item.taxonomy === undefined));
 });
 
-test('official cold start and failed catalog refresh keep seven Agent entries after taxonomy returns 404', async () => {
+test('official cold start and failed catalog refresh classify all platform bundles after taxonomy returns 404', async () => {
   const catalog = createHostOfficialPluginCatalog(
     async () => {
       throw new Error('Offline catalog');
@@ -163,7 +228,30 @@ test('official cold start and failed catalog refresh keep seven Agent entries af
   );
   const cold = catalog.localSnapshot();
   assert.equal(cold.status, 'bootstrap');
-  assert.equal(cold.entries.filter((entry) => entry.taxonomy?.category === 'agent').length, 7);
+  const bundled = cold.entries.filter((entry) => entry.bundledFormat === 'archive');
+  const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
+  assert.equal(bundled.length, windowsX64 ? 13 : 7);
+  assert.deepEqual(
+    bundled.filter((entry) => !entry.taxonomy).map((entry) => entry.pluginId),
+    [],
+  );
+  const engines = bundled.filter((entry) => entry.taxonomy?.category === 'agent');
+  assert.equal(engines.length, 7);
+  assert.deepEqual(engines.map((entry) => entry.pluginId).sort(), [...bundledAgentIds].sort());
+  assert.equal(bundled.length - engines.length, windowsX64 ? 6 : 0);
+  if (windowsX64) {
+    const feedback = bundled.find((entry) => entry.pluginId === 'official.feedback');
+    assert.ok(feedback);
+    assert.equal(feedback.distribution, 'bundled');
+    assert.deepEqual(feedback.taxonomy, {
+      category: 'core',
+      setupLevel: 'zero-config',
+      capabilityTags: ['panel'],
+      platforms: ['win32', 'darwin', 'linux'],
+      summaryZh: '整理截图与诊断信息并生成脱敏反馈',
+    });
+    assert.equal(bundled.filter((entry) => entry.pluginId.startsWith('official.feedback')).length, 1);
+  }
   const offline = await catalog.snapshot();
   assert.equal(offline.status, 'degraded');
   assert.deepEqual(offline.entries, cold.entries);

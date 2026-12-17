@@ -6,7 +6,10 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
-import { openRegisteredNativeMemberRuntime } from '../../scripts/helpers/registered-native-member.mjs';
+import {
+  openBundledAgentRuntime,
+  openRegisteredNativeMemberRuntime,
+} from '../../scripts/helpers/registered-native-member.mjs';
 
 test('the F333 smoke admits shipped official Workers through Manager without a legacy carrier fallback', async (t) => {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
@@ -26,11 +29,12 @@ test('the F333 smoke admits shipped official Workers through Manager without a l
   });
   const members = [
     ['smoke-claude-cli', 'anthropic', 'cli', 'official.agent-claude-code', 'claude-code'],
-    ['smoke-claude-sdk', 'anthropic', 'sdk', 'official.agent-claude-code', 'claude-sdk'],
-    ['smoke-codex', 'openai', 'app_server', 'official.agent-codex', 'codex-app-server'],
+    ['smoke-claude-sdk', 'anthropic', 'sdk', 'official.agent-claude-code', 'claude-code'],
+    ['smoke-codex', 'openai', 'app_server', 'official.agent-codex', 'codex'],
+    ['smoke-codex-cli', 'openai', 'cli', 'official.agent-codex', 'codex'],
     ['smoke-agy', 'google', 'cli', 'official.agent-agy', 'agy'],
     ['smoke-opencode-acp', 'opencode', 'acp', 'official.agent-opencode', 'opencode'],
-    ['smoke-opencode-run-json', 'opencode', 'cli', 'official.agent-opencode', 'opencode-run-json'],
+    ['smoke-opencode-run-json', 'opencode', 'cli', 'official.agent-opencode', 'opencode'],
   ];
   const configs = Object.fromEntries(
     members.map(([id, clientId, carrier]) => [
@@ -62,8 +66,34 @@ test('the F333 smoke admits shipped official Workers through Manager without a l
     assert.equal(plugin.packageDigest, BUNDLED_PACKAGE_ARCHIVES[pluginId].packageDigest);
     assert.equal(plugin.live, 'running');
   }
+  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex' };
+  const appServer = host.registry.resolve(ref, { catId: 'smoke-codex' });
+  const cli = host.registry.resolve(ref, { catId: 'smoke-codex-cli' });
+  assert.equal(appServer?.contextIdentity?.carrier, 'app_server');
+  assert.equal(appServer?.sessionLifetime, 'turn');
+  assert.equal(appServer?.contextCapability, undefined);
+  assert.equal(cli?.contextIdentity?.carrier, 'exec_json');
+  assert.equal(typeof cli?.contextCapability, 'function');
   assert.equal(await host.tryGetService('smoke-retired'), undefined);
   const { plugin } = await host.manager.get('official.agent-agy');
   await host.manager.setEnabled('official.agent-agy', { enabled: false, expectedRevision: plugin.lifecycleRevision });
   assert.equal(await host.tryGetService('smoke-agy'), undefined);
+});
+
+test('a bundled Agent contribution re-registers after reopening the same project', async (t) => {
+  assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
+  const parent = resolve(tmpdir());
+  const projectRoot = await mkdtemp(join(parent, 'registered-restart-'));
+  const pluginId = 'official.agent-codex';
+  const options = { projectRoot, pluginIds: [pluginId] };
+  let host;
+  t.after(async () => {
+    await host?.close();
+    assert.equal(dirname(projectRoot), parent);
+    await rm(projectRoot, { recursive: true, force: true, maxRetries: 3 });
+  });
+  host = await openBundledAgentRuntime(options);
+  await host.close();
+  host = await openBundledAgentRuntime(options);
+  assert.ok(host.registry.has({ pluginId, contributionId: 'codex' }), 'codex');
 });

@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { SessionRecord } from '@cat-cafe/shared';
 import {
-  matchesRuntimeOfficialAgentProvider,
+  codexAdapterRef,
+  matchesRuntimeOfficialAgentCarrier,
   officialAgentBindings,
+  resolveTrustedExecutionCarrier,
+  type TrustedExecutionCarrier,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { FrozenExecutionBinding } from './execution-account-binding.js';
 
@@ -52,14 +55,24 @@ export function resolveCodexImportedHistory(
   record: Pick<SessionRecord, 'externalImport' | 'hostExecutionBoundary'> | null | undefined,
   boundary: Boundary | undefined,
   nativeSessionId: string | undefined,
+  ...carrierArgs: [] | [carrier: TrustedExecutionCarrier | string | null | undefined]
 ) {
-  const legacy = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  const suppliedCarrier = carrierArgs[0];
+  const resolution =
+    carrierArgs.length === 0
+      ? resolveTrustedExecutionCarrier({ boundary })
+      : suppliedCarrier === null || suppliedCarrier === undefined
+        ? ({ ok: false, reason: 'missing' } as const)
+        : typeof suppliedCarrier === 'string'
+          ? resolveTrustedExecutionCarrier({ resolution: { ok: true, carrier: suppliedCarrier }, boundary })
+          : resolveTrustedExecutionCarrier({ resolution: suppliedCarrier, boundary });
   if (
     !nativeSessionId ||
     record?.externalImport?.cliSessionId !== nativeSessionId ||
     record.externalImport.clientId !== 'openai' ||
     !boundary ||
-    !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, legacy)
+    !resolution.ok ||
+    !matchesRuntimeOfficialAgentCarrier(boundary.implementationKey, codexAdapterRef, resolution.carrier, 'app_server')
   )
     return;
   const previous = record.hostExecutionBoundary;

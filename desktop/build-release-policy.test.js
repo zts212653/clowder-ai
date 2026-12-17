@@ -15,6 +15,14 @@ function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const directory of ['desktop/scripts', 'desktop/node_modules/electron', 'dist'])
     fs.mkdirSync(path.join(root, directory), { recursive: true });
+  for (const helper of [
+    'release-version-policy.mjs',
+    'build-middleware-gate.ps1',
+    'runtime-middleware-guard.mjs',
+    'offline-cache.ps1',
+  ])
+    fs.copyFileSync(path.join(__dirname, 'scripts', helper), path.join(root, 'desktop/scripts', helper));
+  fs.copyFileSync(path.join(__dirname, 'runtime-middleware.json'), path.join(root, 'desktop/runtime-middleware.json'));
   fs.writeFileSync(path.join(root, 'desktop/package.json'), JSON.stringify({ version: '1.14.0' }));
   fs.writeFileSync(
     path.join(root, 'desktop/package-lock.json'),
@@ -83,6 +91,7 @@ test('every Electron build runs npm ci even when the installed Electron version 
     root,
     `$ErrorActionPreference = 'Stop'
 $ProjectRoot = ${quote(root)}
+$env:ELECTRON_BUILDER_CACHE = ${quote(path.join(root, 'builder-cache'))}
 ${mocks}
 function npm { $global:LASTEXITCODE = 0; Set-Content -LiteralPath ${quote(path.join(root, 'npm-args.txt'))} -Value ($args -join ' ') }
 function node { $global:LASTEXITCODE = 0; Set-Content -LiteralPath ${quote(path.join(root, 'node-args.txt'))} -Value ($args -join ' ') }
@@ -146,4 +155,39 @@ test('diagnostic reuse is marked in the manifest and cannot masquerade as a rele
   assert.equal(record.diagnosticOnly, true);
   assert.equal(record.skippedElectronBuild, true);
   assert.equal(record.installer, null);
+});
+
+test('manifest records locked middleware provenance and the portable Redis version', { skip: !windows }, (t) => {
+  const root = fixture(t);
+  const redisSha = 'a'.repeat(64);
+  const nodeSha = 'b'.repeat(64);
+  const result = run(
+    root,
+    manifestScript(
+      root,
+      `$script:PortableRedisVersion = '8.12.2'
+$script:MiddlewareManifest = [ordered]@{
+  redis = [ordered]@{ version = '8.12.2'; minMajor = 7; binarySha256 = '${redisSha}' }
+  node = [ordered]@{ version = '24.16.0'; sha256 = '${nodeSha}' }
+  electron = [ordered]@{ version = '35.7.5' }
+}`,
+    ),
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const record = JSON.parse(fs.readFileSync(path.join(root, 'dist/build-manifest.json'), 'utf8'));
+  assert.equal(record.version, '1.14.0');
+  assert.equal(record.portableRedisVersion, '8.12.2');
+  assert.deepEqual(record.middleware.redis, { version: '8.12.2', minMajor: 7, binarySha256: redisSha });
+  assert.deepEqual(record.middleware.node, { version: '24.16.0', sha256: nodeSha });
+  assert.deepEqual(record.middleware.electron, { version: '35.7.5' });
+});
+
+test('build script delegates Redis to the locked gate and has no latest-release lookup', () => {
+  assert.doesNotMatch(source, /releases\/latest/);
+  assert.match(source, /build-middleware-gate\.ps1/);
+  assert.match(source, /MiddlewareCacheDir/);
+  assert.match(source, /Initialize-ReleaseVersion/);
+  assert.match(source, /\$catCafeVersion = \$script:ReleaseVersion/);
+  assert.match(source, /\$zipVersion = \$script:ReleaseVersion/);
+  assert.match(source, /portableRedisVersion\s*=\s*\$script:PortableRedisVersion/);
 });

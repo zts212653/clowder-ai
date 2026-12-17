@@ -12,7 +12,9 @@ function cellsHtml(o) {
 }
 /* 页头：返回、（可选）前导头像、标题 + 标注 + ?、下方一行数据（sub）；右边操作。标题带 data-title：组件声明的标题位（返回的提示取它的字，引擎只认这个标记） */
 function pageHead(o) {
-  const h1 = '<h1 class="page-title" data-title' + (o.titleNote ? ' data-note="' + o.titleNote + '"' : '') + '>' + o.title + annotLabel(o.label, 'after') + helpTip(o.help || o.desc) + '</h1>';
+  /* 标题取已经由 pvText 转义的标题文字，帮助按钮保留独立的无障碍名称。 */
+  const name = o.title && (o.help || o.desc) ? ' aria-label="' + o.title + '"' : '';
+  const h1 = '<h1 class="page-title" data-title' + name + (o.titleNote ? ' data-note="' + o.titleNote + '"' : '') + '>' + o.title + annotLabel(o.label, 'after') + helpTip(o.help || o.desc) + '</h1>';
   const id = (o.status ? '<div class="head-line">' + h1 + o.status + '</div>' : h1) + annotLabel(o.label, 'below') + (o.sub ? '<div class="vw-label below">' + o.sub + '</div>' : '');   /* 行内状态紧跟标题（头的统一排法） */
   return '<header class="page-head">' + (o.back || '') + '<div class="grow">' +
     (o.lead ? '<div class="page-id">' + o.lead + '<div class="grow">' + id + '</div></div>' : id) + '</div>' +

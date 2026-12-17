@@ -212,6 +212,7 @@ test('Profile proposal paths forward verified scope and keep the private index r
     },
   };
   const notify = (owner, proposal) => updates.push([owner, proposal.proposalId]);
+  let waitCount = 0;
   registerProfileProposalPluginCapture(
     app,
     provider,
@@ -220,6 +221,11 @@ test('Profile proposal paths forward verified scope and keep the private index r
       verify: async (invocation, token) => ({ ok: invocation === 'invocation-profile' && token === 'fixture-token' }),
     },
     notify,
+    async () => {
+      waitCount++;
+      // A new invocation supersedes this callback while the plugin is still activating.
+      if (waitCount === 1) current = false;
+    },
   );
   registerProfileProposalPluginDecisions(app, provider, notify);
 
@@ -234,11 +240,14 @@ test('Profile proposal paths forward verified scope and keep the private index r
       targetLayer: 'capsule',
     },
   };
-  current = false;
+  assert.equal((await app.inject({ ...callback, payload: {} })).statusCode, 400);
+  assert.equal(waitCount, 0);
   assert.deepEqual((await app.inject(callback)).json(), { status: 'stale_ignored' });
+  assert.equal(waitCount, 1);
   assert.equal(calls.length, 0);
   current = true;
   const retry = await app.inject(callback);
+  assert.equal(waitCount, 2);
   assert.equal(retry.statusCode, 503);
   assert.equal(retry.headers['retry-after'], '1');
   assert.equal(calls[0][1].invocationLatest, true);

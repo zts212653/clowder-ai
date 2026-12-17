@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
@@ -10,6 +10,15 @@ import { prepareInitialPluginInstallation } from '../../../dist/domains/plugin/m
 import { tarArchive } from '../../../scripts/bundled-plugin-artifacts.mjs';
 import { bundledBuildFixture } from '../../helpers/bundled-plugin-build-fixture.js';
 
+async function exists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function featureFixture(index) {
   const pluginId = `test.feature-${index}`;
   const packageName = `@clowder-ai/fixture-feature-${index}`;
@@ -17,7 +26,7 @@ function featureFixture(index) {
   const manifest = {
     pluginId,
     version,
-    contractVersion: '0.3.3-candidate.1',
+    contractVersion: '0.4.0-candidate.0',
     name: `Feature fixture ${index}`,
     features: [{ id: 'fixture', name: 'Fixture', resources: [] }],
     runtime: { transport: 'builtin', entrypoint: 'dist/index.js' },
@@ -53,7 +62,7 @@ function featureFixture(index) {
   return { receipt, bytes };
 }
 
-test('source builds seven Agents and feature staging verifies both digests before building thirteen offline archives', async (t) => {
+test('seven Agents and six staged features verify both digests and one public feedback before building thirteen archives', async (t) => {
   const source = new URL('../../../src/domains/plugin/', import.meta.url);
   const dist = new URL('../../../dist/domains/plugin/', import.meta.url);
   const fixture = await bundledBuildFixture(t);
@@ -63,8 +72,9 @@ test('source builds seven Agents and feature staging verifies both digests befor
   const agentReceipt = JSON.parse(await readFile(new URL(agentInput, source), 'utf8'));
   await cp(new URL('bundled-plugin-definitions.js', dist), join(fixture.pluginRoot, 'bundled-plugin-definitions.js'));
   await cp(new URL(agentInput, source), join(fixture.pluginRoot, agentInput));
-  await cp(new URL(featureInput, source), join(fixture.pluginRoot, featureInput));
-  await cp(new URL(featureInput, source), join(stagedSource, featureInput));
+  // Start with no staged feature inputs: the production build must reject this public release state.
+  await writeFile(join(fixture.pluginRoot, featureInput), JSON.stringify({ packages: [] }));
+  await writeFile(join(stagedSource, featureInput), JSON.stringify({ packages: [] }));
   const { packages: agents } = agentReceipt;
   for (const { pluginId, version } of agents) {
     const relative = `bundled-packages/${pluginId}/${version}`;
@@ -76,45 +86,138 @@ test('source builds seven Agents and feature staging verifies both digests befor
     assert.equal(result.status, 0, result.stderr);
   };
   const bundled = async () => JSON.parse(await readFile(indexPath, 'utf8'));
-  build();
-  assert.deepEqual(Object.keys(await bundled()).sort(), agents.map(({ pluginId }) => pluginId).sort());
+
+  const missingFeatures = fixture.build();
+  assert.notEqual(missingFeatures.status, 0);
+  assert.match(missingFeatures.stderr, /bundled feature selection must contain exactly 6 packages/);
+  assert.equal(await exists(indexPath), false, 'rejected build must not publish bundled artifacts');
+  assert.deepEqual(JSON.parse(await readFile(join(stagedSource, featureInput), 'utf8')).packages, []);
+  assert.deepEqual(JSON.parse(await readFile(join(fixture.pluginRoot, featureInput), 'utf8')).packages, []);
   assert.equal(agents.length, 7);
 
+  // Use the real public release feature packages and their production receipts.
+  const productionFeatureReceipts = JSON.parse(await readFile(new URL(featureInput, source), 'utf8'));
+  const receipts = productionFeatureReceipts.packages;
+  assert.equal(receipts.length, 6);
+  assert.equal(
+    receipts.filter(
+      ({ pluginId, packageName }) => pluginId === 'official.feedback' && packageName === '@clowder-ai/feedback',
+    ).length,
+    1,
+  );
+  const features = await Promise.all(
+    receipts.map(async (receipt) => ({
+      receipt,
+      bytes: await readFile(new URL(`bundled-packages/${receipt.pluginId}/${receipt.version}/package.tgz`, source)),
+    })),
+  );
   const incoming = join(fixture.root, 'incoming');
   await mkdir(incoming);
-  const features = Array.from({ length: 6 }, (_, i) => featureFixture(i));
   for (const { receipt, bytes } of features) await writeFile(join(incoming, receipt.filename), bytes);
-  const receipts = features.map(({ receipt }) => receipt);
+
   const receiptPath = join(incoming, 'feature-archives.json');
+  const writeReceipts = (packages) => writeFile(receiptPath, JSON.stringify({ packages }));
   const stage = () =>
     spawnSync(
       process.execPath,
       [join(fixture.root, 'scripts/stage-bundled-agent-archives.mjs'), incoming, '--features'],
       { windowsHide: true, encoding: 'utf8' },
     );
+  const assertNoPartialStaging = async (attemptedReceipts) => {
+    assert.deepEqual(JSON.parse(await readFile(join(stagedSource, featureInput), 'utf8')).packages, []);
+    for (const { pluginId, version } of attemptedReceipts) {
+      assert.equal(
+        await exists(join(stagedSource, 'bundled-packages', pluginId, version)),
+        false,
+        `rejected staging must not write ${pluginId}`,
+      );
+    }
+  };
+  const realPluginIds = receipts.map(({ pluginId }) => pluginId);
+
+  // Wrong count: fewer and more than six feature receipts.
+  await writeReceipts(receipts.slice(0, 5));
+  const tooFew = stage();
+  assert.notEqual(tooFew.status, 0);
+  assert.match(tooFew.stderr, /invalid feature archive count/);
+  await assertNoPartialStaging(receipts);
+
+  const extra = featureFixture('extra');
+  await writeFile(join(incoming, extra.receipt.filename), extra.bytes);
+  await writeReceipts([...receipts, extra.receipt]);
+  const excess = stage();
+  assert.notEqual(excess.status, 0);
+  assert.match(excess.stderr, /invalid feature archive count/);
+  await assertNoPartialStaging([...receipts, extra.receipt]);
+
+  // Six valid feature packages without the public feedback identity must be rejected.
+  const replacement = featureFixture('replacement');
+  await writeFile(join(incoming, replacement.receipt.filename), replacement.bytes);
+  const withoutFeedback = [replacement.receipt, ...receipts.filter(({ pluginId }) => pluginId !== 'official.feedback')];
+  assert.equal(withoutFeedback.length, 6);
+  assert.equal(
+    withoutFeedback.some(({ pluginId }) => pluginId === 'official.feedback'),
+    false,
+  );
+  await writeReceipts(withoutFeedback);
+  const missingFeedback = stage();
+  assert.notEqual(missingFeedback.status, 0);
+  assert.match(missingFeedback.stderr, /feature packages must contain exactly one public feedback package/);
+  await assertNoPartialStaging(withoutFeedback);
+
+  // Tampered producer digests in receipts must be rejected before any staged writes.
   for (const [key, digest, message] of [
     ['sha256', '0'.repeat(64), /producer SHA-256/],
     ['sri', `sha512-${Buffer.alloc(64).toString('base64')}`, /producer SRI/],
   ]) {
-    await writeFile(
-      receiptPath,
-      JSON.stringify({ packages: [{ ...receipts[0], [key]: digest }, ...receipts.slice(1)] }),
-    );
+    await writeReceipts([{ ...receipts[0], [key]: digest }, ...receipts.slice(1)]);
     const rejected = stage();
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, message);
-    assert.deepEqual(JSON.parse(await readFile(join(stagedSource, featureInput), 'utf8')), { packages: [] });
+    await assertNoPartialStaging(receipts);
   }
-  await writeFile(receiptPath, JSON.stringify({ packages: receipts }));
+
+  // Tampered archive bytes with an unchanged receipt must also be rejected without partial writes.
+  await writeFile(
+    join(incoming, receipts[0].filename),
+    Buffer.concat([features[0].bytes.subarray(0, -1), Buffer.from([features[0].bytes.at(-1) ^ 0xff])]),
+  );
+  await writeReceipts(receipts);
+  const tamperedIncoming = stage();
+  assert.notEqual(tamperedIncoming.status, 0);
+  assert.match(tamperedIncoming.stderr, /producer SHA-256/);
+  await assertNoPartialStaging(receipts);
+  await writeFile(join(incoming, receipts[0].filename), features[0].bytes);
+
+  await writeReceipts(receipts);
   const result = stage();
   assert.equal(result.status, 0, result.stderr);
+  const stagedReceipts = JSON.parse(await readFile(join(stagedSource, featureInput), 'utf8'));
+  assert.deepEqual(stagedReceipts.packages, receipts);
+  for (const { receipt, bytes } of features) {
+    const target = join(stagedSource, 'bundled-packages', receipt.pluginId, receipt.version, 'package.tgz');
+    assert.equal(
+      createHash('sha256')
+        .update(await readFile(target))
+        .digest('hex'),
+      receipt.sha256,
+    );
+    assert.equal(await exists(target), true);
+    assert.deepEqual(await readFile(target), bytes);
+  }
+
   // TypeScript copies the staged source receipt into the distribution.
   await cp(join(stagedSource, featureInput), join(fixture.pluginRoot, featureInput));
   build();
   const index = await bundled();
   assert.equal(Object.keys(index).length, 13);
+  assert.deepEqual(Object.keys(index).sort(), [...agents, ...receipts].map(({ pluginId }) => pluginId).sort());
   for (const { receipt, bytes } of features) {
     const entry = index[receipt.pluginId];
+    assert.equal(entry.catalogId, receipt.pluginId);
+    assert.equal(entry.pluginId, receipt.pluginId);
+    assert.equal(entry.version, receipt.version);
+    assert.equal(entry.archivePath, `${receipt.pluginId}/${receipt.version}/package.tgz`);
     assert.equal(entry.packageDigest, receipt.sri);
     assert.deepEqual(await readFile(join(fixture.pluginRoot, 'bundled-packages', entry.archivePath)), bytes);
   }
@@ -135,6 +238,8 @@ test('source builds seven Agents and feature staging verifies both digests befor
       platform: 'win32',
       statePath: join(fixture.root, mode + '.json'),
       bundledDefaults: bundled,
+      // Exercise the startup pool used by the Host, including optional discovery after local admission.
+      priorityBundledIds: new Set(agents.map(({ pluginId }) => pluginId)),
       inventory: {
         read: {
           instances: {
@@ -182,7 +287,7 @@ test('source builds seven Agents and feature staging verifies both digests befor
     await ready.activate();
     assert.equal(installedFrom.local.length, mode === 'source' ? 7 : 13);
     assert.equal(installedFrom.remote.length, mode === 'source' ? 6 : 0);
-    assert.equal(enabled.length, 13);
+    assert.deepEqual(enabled.sort(), Object.keys(index).sort());
   }
 
   const [feature] = features;

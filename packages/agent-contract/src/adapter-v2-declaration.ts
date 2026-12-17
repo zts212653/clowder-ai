@@ -454,6 +454,8 @@ export const agentAdapterOptions = z.strictObject({
   effortOptions: z.array(choice).max(32).optional(),
   thinkingEnabled: z.boolean().optional(),
   serviceTiers,
+  defaultServiceTier: z.enum(['standard', 'fast']).optional(),
+  defaultServiceTierLabel: label.optional(),
 });
 export const agentAdapterAccount = z.strictObject({
   protocols: z.array(label).max(16),

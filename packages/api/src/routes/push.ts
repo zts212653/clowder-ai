@@ -4,7 +4,7 @@ import { requireOwnerWrite, resolveSessionUserId } from '../config/owner-write-g
 import { AuditEventTypes, getEventAuditLog } from '../domains/cats/services/orchestration/EventAuditLog.js';
 import type { PushNotificationService } from '../domains/cats/services/push/PushNotificationService.js';
 import type { IPushSubscriptionStore } from '../domains/cats/services/stores/ports/PushSubscriptionStore.js';
-import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import {
   describeEndpoint,
   type PushDeliverySnapshot,
@@ -116,8 +116,10 @@ export const pushRoutes: FastifyPluginAsync<PushRoutesOptions> = async (app, opt
 
   // POST /api/push/generate-vapid — owner-only one-shot keypair generation.
   app.post('/api/push/generate-vapid', async (request, reply) => {
-    // Reject proxied requests — reverse proxy loopback IP doesn't mean direct client.
-    if (!isDirectLoopbackRequest(request)) {
+    // Reject requests whose forwarded client is not this machine. The supported
+    // desktop topology proxies /api from the local page server, so its loopback
+    // forwarding headers still identify a local owner.
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'VAPID key generation endpoint is loopback-only' };
     }

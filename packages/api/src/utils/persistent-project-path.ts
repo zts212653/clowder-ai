@@ -207,12 +207,13 @@ export async function redirectRuntimeProjectPath(
  */
 export async function migrateStoredProjectPath(
   rawPath: string,
-  options: PersistentProjectPathOptions = {},
+  options: PersistentProjectPathOptions & { onUnavailable?: (path: string) => void } = {},
 ): Promise<string | null> {
   if (isStoredProjectPathSentinel(rawPath)) return rawPath;
 
   const result = await resolvePersistentProjectPathDetailed(rawPath, options);
   if (result.ok) return result.remappedFrom ? result.path : rawPath;
+  options.onUnavailable?.(rawPath);
 
   const runtimeRootRaw = options.runtimeRoot ?? process.env.CAT_CAFE_RUNTIME_ROOT;
   if (!runtimeRootRaw) return rawPath;

@@ -53,6 +53,8 @@ export interface EnrichedQueueEntry {
   routingWarnings?: readonly CatRoutingError[];
   intent: string;
   status: 'queued' | 'processing';
+  /** Only an active, process-local automatic wait has a retry time. */
+  retryAt?: number;
   /** Pending-target delivery preference; actual delivery lives in History dispatchRefs. */
   authorIntentByTarget?: Record<string, QueueAuthorIntentReceipt>;
   createdAt: number;
@@ -185,13 +187,23 @@ async function buildMessageEnrichment(
 export async function enrichQueueEntries(
   entries: QueueEntry[],
   messageStore: IMessageStore | null | undefined,
+  retryAt?: (entryId: string) => number | undefined,
 ): Promise<EnrichedQueueEntry[]> {
-  const projected = entries.filter(isPublicQueueEntry).map(projectPublicQueueEntry);
+  const projected = projectPendingQueue(entries, retryAt);
   return enrichProjectedQueueEntries(
     projected,
     messageStore,
     new Map(entries.map((entry) => [entry.id, structuredClone(entry)])),
   );
+}
+
+function projectPendingQueue(entries: QueueEntry[], retryAt?: (entryId: string) => number | undefined) {
+  return entries.filter(isPublicQueueEntry).map((entry) => {
+    const row = projectPublicQueueEntry(entry);
+    const until = row.status === 'queued' ? retryAt?.(row.id) : undefined;
+    if (until !== undefined) row.retryAt = until;
+    return row;
+  });
 }
 
 async function enrichProjectedQueueEntries(
@@ -230,7 +242,8 @@ export async function emitQueueUpdated(
   threadId: string,
   entries: QueueEntry[],
   action: string,
+  retryAt?: (entryId: string) => number | undefined,
 ): Promise<void> {
-  const queue = entries.filter(isPublicQueueEntry).map(projectPublicQueueEntry);
+  const queue = projectPendingQueue(entries, retryAt);
   socketManager.emitToUser(userId, 'queue_updated', { threadId, queue, action });
 }

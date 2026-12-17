@@ -210,6 +210,8 @@ button.reply-ref:hover { color: var(--fg-strong); }
 /* 带色调的卡片（告警卡片）：底色仍是卡片自己的面（按角色），色调只画在左边一条和标题前的标记上 */
 .vw-card[data-tone] { box-shadow: inset var(--sp-xs) 0 0 var(--tone-c); }
 .vw-card[data-tone] .vw-card-t::before { content: ""; width: var(--sp-s); height: var(--sp-s); border-radius: var(--r-full); background: var(--tone-c); flex: none; }
+/* 带自己的状态图标时不再画那颗圆点：一个含义只留一个标记 */
+.vw-card[data-tone] .vw-card-t:has(> .vw-ic)::before { display: none; }
 /* 这张表是共用的：任何带 data-status 的执行指示（头像的圈、侧栏一行的圆点）只从这里挑预设的名字（--mo-ring 圈、--mo-row 圆点）；颜色、幅度、次数都在预设里。
    状态变了先放完这一圈（--mo-hold，见 motion.js 的全局节拍） */
 [data-status="spawning"], [data-status="pending"] { --mo-ring: mo-spawning; --mo-row: mo-row-light; }
@@ -222,6 +224,11 @@ button.reply-ref:hover { color: var(--fg-strong); }
 .msg.cat[data-act] > .cat-bubble { cursor: pointer; }
 /* 卡片模板 */
 .msg.cat > .vw-card { align-self: stretch; }
+/* 卡片就是消息正文（data-surface="none"）时，宽度不再由内容撑开：给一个和阅读列协调的舒展上限（12 栏里的 7 栏 = 480px） */
+.msg.cat[data-surface="none"] { width: min(100%, var(--span-7)); }
+/* 卡片消息的悬停工具条放到卡片下方：绝不压住作者行和卡片标题 */
+.msg[data-surface="none"] > .cafe-acts.theirs,
+.msg[data-surface="none"] > .cafe-acts.mine { top: auto; bottom: calc(-1 * (var(--ctl-s) + var(--sp-xs))); right: 0; left: auto; }
 /* 提示（纯提示，悬停才出现的文字）：一个全局浮层，悬停 --tip-delay 后出现在目标旁边，离开、按下、滚动立刻消失。
    文字来自 data-tip；help 的 ? 也是它。不用原生 title（原生的延迟由系统决定，改不了） */
 .ui-tip { position: fixed; position-anchor: var(--u-anchor); position-visibility: always; position-area: bottom; margin-block: var(--sp-xs); position-try-fallbacks: flip-block, bottom span-right, bottom span-left, top span-right, top span-left; z-index: var(--z-tip); max-width: min(calc(80 * var(--unit)), calc(100vw - 2 * var(--sp-s))); overflow-wrap: anywhere; padding: var(--sp-xs) var(--sp-s); border-radius: var(--r-s); background: var(--fg-strong); color: var(--bg-page); font-size: var(--fs-s); line-height: 1.5; white-space: pre-line; pointer-events: none; opacity: 0; visibility: hidden; box-shadow: var(--shadow-raised); }

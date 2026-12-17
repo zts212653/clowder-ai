@@ -7,9 +7,25 @@ import { pathToFileURL } from 'node:url';
 
 async function modules(scope) {
   const load = name => import(pathToFileURL(join(scope, name, 'lib/index.js')).href);
+  const missing = error => error && (error.code === 'ERR_MODULE_NOT_FOUND' || error.code === 'MODULE_NOT_FOUND');
+  const required = async name => {
+    try { return await load(name); } catch (error) {
+      if (missing(error)) throw Error('dsh_setup_runtime_module_missing');
+      throw error;
+    }
+  };
+  // Official and custom-provider LLM bundles are optional in a profile. Load
+  // them on demand and let inspect report a specific missing-bundle code only
+  // when the active profile actually references that bundle.
+  const optional = async name => {
+    try { return await load(name); } catch (error) {
+      if (missing(error)) return undefined;
+      throw error;
+    }
+  };
   const [boot, local, credentials, official, protocol, pi] = await Promise.all([
-    load('dsh-app-boot'), load('dsh-credentials-local'), load('dsh-credentials'), load('dsh-llm-deepseek-api-key'),
-    load('dsh-llm-deepseek'), load('dsh-llm-pi-ai'),
+    required('dsh-app-boot'), required('dsh-credentials-local'), required('dsh-credentials'),
+    optional('dsh-llm-deepseek-api-key'), optional('dsh-llm-deepseek'), optional('dsh-llm-pi-ai'),
   ]);
   return { boot, local, credentials, official, protocol, pi };
 }
@@ -59,6 +75,16 @@ function plain(value) {
   return value === null || typeof value !== 'object' ||
     (!Object.hasOwn(value, '__jsExpr') && Object.values(value).every(plain));
 }
+function officialOptions(api, config, snapshot) {
+  if (config.apiKeyEnv === null || config.modelsTimeoutMs === null || config.modelsMaxAgeMs === null)
+    throw Error('dsh_config_manual');
+  if (api.official.resolveAdapterOptions) return api.official.resolveAdapterOptions(config, snapshot);
+  // Desktop 0.3 separates the mount's credential and listing policy from protocol options.
+  const { apiKeyEnv, modelsTimeoutMs, modelsMaxAgeMs, ...options } = api.protocol.plainOptions(api.official.Config(config));
+  api.protocol.resolveListingTiming({ modelsTimeoutMs, modelsMaxAgeMs }, 'llm-deepseek-api-key');
+  const { models } = api.protocol.resolveAdapterOptions(options, snapshot);
+  return { models, apiKeyEnv: api.credentials.credentialRef(apiKeyEnv) };
+}
 export async function inspect(source) {
   const api = await modules(source.nativeScope);
   const snapshot = environment(source, api);
@@ -98,6 +124,7 @@ export async function inspect(source) {
     if (!matches.length || matches[0].disabled === true) return undefined;
     const expected = { credentials: 'dsh-credentials-local', 'llm-deepseek': 'dsh-llm-deepseek-api-key', 'llm-pi-ai': 'dsh-llm-pi-ai' }[id];
     if (expected && matches[0].name !== '@deepseek-ai/' + expected) throw Error('dsh_config_manual');
+    if (id === 'llm-deepseek' && matches[0].config === null) throw Error('dsh_config_manual');
     const value = matches[0].config ?? {};
     if (!plain(value)) throw Error('dsh_config_expression');
     return value;
@@ -110,6 +137,10 @@ export async function inspect(source) {
   const officialConfig = config('llm-deepseek');
   const llm = config('llm-pi-ai') ?? {};
   const selected = config('agent-default-model') ?? {};
+  const customProviders = Object.entries(llm.providers ?? {});
+  if (officialConfig !== undefined && (!api.official || !api.protocol))
+    throw Error('dsh_setup_official_bundle_missing');
+  if (customProviders.length && !api.pi) throw Error('dsh_setup_pi_bundle_missing');
   const inject = (id, declared) => {
     const extra = rows.find(row => row.id === id)?.inject ?? [];
     if (!Array.isArray(extra) || !extra.every(name => typeof name === 'string')) throw Error('dsh_config_manual');
@@ -117,14 +148,19 @@ export async function inspect(source) {
   };
   const providers = [];
   if (officialConfig !== undefined) {
-    const connection = api.official.resolveAdapterOptions(officialConfig, snapshot);
+    const connection = officialOptions(api, officialConfig, snapshot);
     providers.push({
       id: 'deepseek-official', credential: configured(connection.apiKeyEnv) ? 'configured' : 'missing',
       models: connection.models.map(model => ({ id: model.id, label: model.name ?? model.id })),
     });
   }
-  for (const [id, value] of Object.entries(llm.providers ?? {})) {
+  for (const [id, value] of customProviders) {
     if (id === 'deepseek-official') throw Error('dsh_config_ambiguous');
+    // Desktop may report both fields. The pi-ai configuration accepts only input.
+    for (const model of value.models ?? []) {
+      if (Array.isArray(model.input) && Array.isArray(model.inputModalities) &&
+          model.inputModalities.every(kind => kind === 'text' || kind === 'image')) delete model.inputModalities;
+    }
     providers.push({ id,
       credential: value.apiKeyEnv === undefined
         ? store.records.has('llm-pi-ai/' + id) ? 'configured' : 'native_auth'
@@ -138,9 +174,11 @@ export async function inspect(source) {
   files.push(credentialPath, join(source.nativeCwd, '.env'), join(source.nativeHome, '.env'));
   const revision = createHash('sha256').update(JSON.stringify(files.map(path => [path, read(path)]))).digest('hex');
   return { source, credentialPath, officialConfig, llm, providers, revision,
-    officialFields: [...Object.keys(api.protocol.deepSeekConfigFields), ...Object.keys(api.protocol.modelListingConfigFields), 'apiKeyEnv'],
-    officialInject: inject('llm-deepseek', api.official.inject),
-    customInject: inject('llm-pi-ai', api.pi.inject),
+    officialFields: api.protocol
+      ? [...Object.keys(api.protocol.deepSeekConfigFields ?? {}), ...Object.keys(api.protocol.modelListingConfigFields ?? {}), 'apiKeyEnv']
+      : [],
+    officialInject: api.official ? inject('llm-deepseek', api.official.inject ?? []) : [],
+    customInject: api.pi ? inject('llm-pi-ai', api.pi.inject ?? []) : [],
     provider: route?.id,
     model: route?.models.find(model => model.id === selected.model)?.id ?? route?.models[0]?.id,
   };
@@ -149,7 +187,9 @@ export async function inspect(source) {
 export async function apply(ctx, config) {
   const api = await modules(config.nativeScope);
   const snapshot = environment(config, api);
-  ctx.root.set('launchEnvironment', snapshot);
+  // Cordis 0.3 uses a symbol. Reading the old string key on a plugin context throws.
+  const { Context } = await import(pathToFileURL(join(config.nativeScope, 'cordis/lib/index.js')).href);
+  ctx[Context.root ?? 'root'].set('launchEnvironment', snapshot);
   class ReadOnlyCredentials extends api.credentials.CredentialProvider {
     async resolve(ref) { return resolveReference(ref, document(config.credentialPath, api), snapshot); }
     async describe(ref) {
@@ -176,11 +216,20 @@ export async function apply(ctx, config) {
 }
 
 if (process.argv[2] === 'inspect') {
+  // This one-shot subprocess owns no Desktop state. Finish after flushing its
+  // reply even when a native package keeps the Electron Node event loop alive.
+  const report = value => process.stdout.write(JSON.stringify(value) + '\n', error => process.exit(error ? 1 : 0));
   inspect(JSON.parse(process.argv[3])).then(
-    value => process.stdout.write(JSON.stringify(value)),
-    error => process.stdout.write(JSON.stringify({
-      error: /^dsh_[a-z_]+$/.test(error.message) ? error.message : 'dsh_setup_unavailable',
-    })),
+    report,
+    error => {
+      const message = error && typeof error.message === 'string' ? error.message : '';
+      const code = /^dsh_[a-z_]+$/.test(message)
+        ? message
+        : error && (error.code === 'ERR_MODULE_NOT_FOUND' || error.code === 'MODULE_NOT_FOUND')
+          ? 'dsh_setup_runtime_module_missing'
+          : 'dsh_setup_runtime_crashed';
+      report({ error: code });
+    },
   );
 }
 `;

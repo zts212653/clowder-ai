@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
+import {
+  BUNDLED_AGENT_DEFINITIONS,
+  BUNDLED_FEATURE_DEFINITIONS,
+  BUNDLED_PLUGIN_DEFINITIONS,
+} from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { HostInventoryControlPlane } from '../dist/domains/plugin/host-inventory/control-plane.js';
 import { MemoryPluginInventoryStore } from '../dist/domains/plugin/host-inventory/stores.js';
 import { compareOfficialPluginVersions } from '../dist/domains/plugin/manager/official-catalog-provider.js';
@@ -30,9 +34,23 @@ test('compares arbitrarily large SemVer numeric identifiers without precision lo
 });
 
 test('seven canonical Agent releases install through the exact offline bundled catalog', async (t) => {
+  const { packages } = JSON.parse(
+    await readFile(new URL('../src/domains/plugin/bundled-agent-archive-inputs.json', import.meta.url), 'utf8'),
+  );
+  const index = JSON.parse(
+    await readFile(new URL('../dist/domains/plugin/bundled-packages/index.json', import.meta.url), 'utf8'),
+  );
   const agentIds = new Set(BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId));
   const entries = OFFICIAL_BUNDLED_DEFAULTS.filter((entry) => agentIds.has(entry.pluginId));
   const pluginIds = entries.map(({ pluginId }) => pluginId).sort();
+  assert.deepEqual(packages.map(({ pluginId }) => pluginId).sort(), pluginIds);
+  assert.deepEqual(
+    Object.keys(index)
+      .filter((id) => id.startsWith('official.agent-'))
+      .sort(),
+    pluginIds,
+  );
+  for (const { pluginId, sri } of packages) assert.equal(index[pluginId].packageDigest, sri, pluginId);
   assert.deepEqual(pluginIds, [
     'official.agent-a2a',
     'official.agent-agy',
@@ -65,4 +83,24 @@ test('seven canonical Agent releases install through the exact offline bundled c
     assert.equal(record.provenance.catalogId, entry.catalogId);
   }
   assert.deepEqual((await store.read.instances.list()).map(({ pluginId }) => pluginId).sort(), pluginIds);
+});
+
+test('public bundled metadata ships seven agents and six features with no default disable policy', () => {
+  assert.equal(BUNDLED_AGENT_DEFINITIONS.length, 7);
+  assert.equal(BUNDLED_FEATURE_DEFINITIONS.length, 6);
+  assert.equal(BUNDLED_PLUGIN_DEFINITIONS.length, 13);
+  for (const definition of BUNDLED_PLUGIN_DEFINITIONS) {
+    assert.equal(definition.defaultEnabled, undefined, definition.manifest.pluginId);
+    const entry = OFFICIAL_BUNDLED_DEFAULTS.find(({ pluginId }) => pluginId === definition.manifest.pluginId);
+    if (entry !== undefined) assert.equal(entry.defaultEnabled, undefined, entry.pluginId);
+  }
+  const featureIds = BUNDLED_FEATURE_DEFINITIONS.map(({ manifest }) => manifest.pluginId).sort();
+  assert.deepEqual(featureIds, [
+    'dev.clowder.genoffice-docx',
+    'official.feedback',
+    'official.github-operations',
+    'official.memory',
+    'official.quick-phrases',
+    'official.storage-governance',
+  ]);
 });

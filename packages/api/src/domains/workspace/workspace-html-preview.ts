@@ -36,6 +36,7 @@ interface PreviewGrant {
   worktreeId: string;
   root: string;
   directory: string;
+  document?: { path: string; assetBase: string };
   expiresAt: number;
   assertSessionCurrent?: () => void;
 }
@@ -45,27 +46,39 @@ export class WorkspaceHtmlPreviews {
   private readonly grants = new Map<string, PreviewGrant>();
   constructor(private readonly now: () => number = Date.now) {}
 
-  async prepare(userId: string, worktreeId: string, path: string, assertSessionCurrent?: () => void) {
+  async prepare(
+    userId: string,
+    worktreeId: string,
+    path: string,
+    assertSessionCurrent?: () => void,
+    documentOrigin?: string,
+  ) {
     if (!/\.html?$/i.test(path)) throw new WorkspaceSecurityError('HTML file required', 'DENIED');
     const source = createWorkspaceContentSource(userId);
     const locator = await source.resolveFileLocator({ principal: { userId }, locator: { worktreeId, path } });
     const { root } = await resolveWorkspaceContentRoot(locator.worktreeId);
     const canonicalRoot = await realpath(root);
     const selected = await realpath(await resolveWorkspaceFilesystemPath(canonicalRoot, locator.path));
+    if (documentOrigin && !/\.html?$/i.test(selected)) {
+      throw new WorkspaceSecurityError('HTML document required', 'DENIED');
+    }
     assertSessionCurrent?.();
     for (const [id, grant] of this.grants) if (grant.expiresAt <= this.now()) this.grants.delete(id);
     const oldest = this.grants.keys().next().value;
     if (this.grants.size >= MAX_GRANTS && oldest !== undefined) this.grants.delete(oldest);
     const id = randomUUID();
+    const assetPath = `/api/workspace/html-preview/${id}/`;
     this.grants.set(id, {
       userId,
       worktreeId: locator.worktreeId,
       root: canonicalRoot,
       directory: dirname(selected),
+      document: documentOrigin ? { path: selected, assetBase: documentOrigin + assetPath } : undefined,
       expiresAt: this.now() + IDLE_MS,
       assertSessionCurrent,
     });
-    return { id, assetPath: `/api/workspace/html-preview/${id}/` };
+    // Keep the directory for relative assets. A named document survives the Web proxy's slash redirect.
+    return { id, assetPath: documentOrigin ? assetPath + 'document.html' : assetPath };
   }
 
   revoke(userId: string, id: string): boolean {
@@ -77,7 +90,11 @@ export class WorkspaceHtmlPreviews {
     this.grants.clear();
   }
 
-  async openAsset(id: string, path: string): Promise<{ handle: FileHandle; size: number; mime: string }> {
+  async openAsset(
+    id: string,
+    path: string,
+    frame = false,
+  ): Promise<{ handle: FileHandle; size: number; mime: string; assetBase?: string }> {
     const grant = this.grants.get(id);
     if (!grant || grant.expiresAt <= this.now()) {
       this.grants.delete(id);
@@ -89,16 +106,19 @@ export class WorkspaceHtmlPreviews {
       this.grants.delete(id);
       throw new WorkspaceSecurityError('Preview is no longer open', 'NOT_FOUND');
     }
-    if (!path || path.length > 4096 || isAbsolute(path) || /[\\\0]/.test(path))
+    const document = path === 'document.html' ? grant.document : undefined;
+    if ((document && !frame) || !path || path.length > 4096 || isAbsolute(path) || /[\\\0]/.test(path))
       throw new WorkspaceSecurityError('Invalid asset path', 'DENIED');
     const current = await resolveWorkspaceContentRoot(grant.worktreeId);
     if ((await realpath(current.root)) !== grant.root)
       throw new WorkspaceSecurityError('Preview directory changed', 'DENIED');
-    const resolved = await realpath(await resolveWorkspaceFilesystemPath(grant.root, join(grant.directory, path)));
+    const requested = document?.path ?? join(grant.directory, path);
+    const resolved = await realpath(await resolveWorkspaceFilesystemPath(grant.root, requested));
+    if (document && resolved !== document.path) throw new WorkspaceSecurityError('Document changed', 'DENIED');
     const within = relative(grant.directory, resolved);
     if (!within || within === '..' || within.startsWith(`..${sep}`))
       throw new WorkspaceSecurityError('Asset outside preview directory', 'DENIED');
-    const mime = ASSET_MIME[extname(resolved).toLowerCase()];
+    const mime = document ? 'text/html; charset=utf-8' : ASSET_MIME[extname(resolved).toLowerCase()];
     if (!mime) throw new WorkspaceSecurityError('Unsupported page asset', 'DENIED');
     const handle = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
@@ -112,7 +132,7 @@ export class WorkspaceHtmlPreviews {
       if (info.size > MAX_ASSET_BYTES) throw new WorkspaceSecurityError('Asset exceeds preview limit', 'DENIED');
       grant.assertSessionCurrent?.();
       grant.expiresAt = this.now() + IDLE_MS;
-      return { handle, size: info.size, mime };
+      return { handle, size: info.size, mime, assetBase: document?.assetBase };
     } catch (error) {
       await handle.close();
       throw error;

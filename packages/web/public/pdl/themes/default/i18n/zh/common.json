@@ -40,7 +40,7 @@
   "type": "类型",
   "refresh": "刷新",
   "reject": "拒绝",
-  "approve": "同意",
+  "approve": "批准",
   "accept": "接受",
   "prev": "上一页",
   "next": "下一页",
@@ -153,6 +153,8 @@
   }
  },
  "platform": {
+  "clipboardCopied": "已复制",
+  "clipboardFailed": "复制失败，请检查剪贴板权限或手动复制。",
   "clipboardImage": {
    "invalid": "仅支持复制 8 MB 以内的 PNG 图片"
   }

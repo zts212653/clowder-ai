@@ -101,7 +101,7 @@ for (const accountRef of [undefined, '   ', 'curator-api']) {
     const agents = new AgentRegistry();
     const member = new RegisteredSessionAgentService({
       catId: f.id,
-      ref: { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' },
+      ref: { pluginId: 'official.agent-codex', contributionId: 'codex' },
       registry: new SessionImplementationRegistry(),
     });
     let options: AgentServiceOptions | undefined;

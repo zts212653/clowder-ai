@@ -41,13 +41,27 @@ test('isolated desktop Redis probing, spawn and API env all use the same owned p
     const apiEnv = manager._buildApiEnv(base);
     assert.equal(Object.hasOwn(apiEnv, 'PREVIEW_GATEWAY_PORT'), false);
     assert.equal(apiEnv.CAT_CAFE_RUNTIME_ROOT, base);
-    assert.equal(apiEnv.CAT_CAFE_WORKSPACE_ROOT, path.join(base, 'project'));
+    // The API refuses a default workspace under CAT_CAFE_RUNTIME_ROOT (this test sets the runtime
+    // root to `base`), so the launcher falls back to a writable user folder instead of the old
+    // in-runtime `<userData>/project`.
+    assert.equal(apiEnv.CAT_CAFE_WORKSPACE_ROOT, path.join(os.homedir(), 'clowder-workspace'));
+    assert.equal(apiEnv.CAT_CAFE_WORKSPACE_ROOT.startsWith(base + path.sep), false);
     assert.deepEqual(probes, [6367, 6367]);
     assert.equal(starts[0][2][1], '6367');
     const redisArgs = starts[0][2];
-    assert.equal(
-      redisArgs[redisArgs.indexOf('--save') + 1],
-      process.platform === 'win32' ? '3600 1 300 100 60 10000' : '60 1',
+    const savePairs = [];
+    for (let i = 0; i < redisArgs.length; i += 1) {
+      if (redisArgs[i] === '--save') savePairs.push([redisArgs[i + 1], redisArgs[i + 2]]);
+    }
+    assert.deepEqual(
+      savePairs,
+      process.platform === 'win32'
+        ? [
+            ['3600', '1'],
+            ['300', '100'],
+            ['60', '10000'],
+          ]
+        : [['60', '1']],
     );
     assert.equal(redisArgs[redisArgs.indexOf('--appendonly') + 1], 'yes');
     // Observe the env received by a real, test-owned Node child; no API/Redis starts.
@@ -73,16 +87,36 @@ test('isolated desktop Redis probing, spawn and API env all use the same owned p
   }
 });
 
-test('ordinary API env preserves an explicit owner workspace', () => {
+test('ordinary API env preserves an explicit owner workspace outside the runtime root', () => {
   const workspace = process.env.CAT_CAFE_WORKSPACE_ROOT;
   const base = path.join(moduleRoot, 'explicit-workspace');
+  const ownerWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-owner-workspace-'));
   try {
-    process.env.CAT_CAFE_WORKSPACE_ROOT = path.join(base, 'owner-workspace');
+    process.env.CAT_CAFE_WORKSPACE_ROOT = ownerWorkspace;
     const manager = new ServiceManager(base, { frontendPort: 5158, apiPort: 3158, redisPort: 6367 });
-    assert.equal(manager._buildApiEnv(base).CAT_CAFE_WORKSPACE_ROOT, path.join(base, 'owner-workspace'));
+    assert.equal(manager._buildApiEnv(base).CAT_CAFE_WORKSPACE_ROOT, ownerWorkspace);
   } finally {
     if (workspace === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
     else process.env.CAT_CAFE_WORKSPACE_ROOT = workspace;
+    fs.rmSync(ownerWorkspace, { recursive: true, force: true });
+  }
+});
+
+test('a packaged data root inside the runtime root never becomes the default workspace', () => {
+  const runtimeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-packaged-runtime-'));
+  const packagedDataRoot = path.join(runtimeRoot, 'user-state', 'S-1-5-21-test');
+  fs.mkdirSync(packagedDataRoot, { recursive: true });
+  const workspaceBackup = process.env.CAT_CAFE_WORKSPACE_ROOT;
+  try {
+    delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+    const manager = new ServiceManager(runtimeRoot, { frontendPort: 5158, apiPort: 3158, redisPort: 6367 });
+    const apiEnv = manager._buildApiEnv(packagedDataRoot);
+    assert.equal(apiEnv.CAT_CAFE_RUNTIME_ROOT, runtimeRoot);
+    assert.equal(apiEnv.CAT_CAFE_WORKSPACE_ROOT.startsWith(runtimeRoot + path.sep), false);
+  } finally {
+    if (workspaceBackup === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+    else process.env.CAT_CAFE_WORKSPACE_ROOT = workspaceBackup;
+    fs.rmSync(runtimeRoot, { recursive: true, force: true });
   }
 });
 
@@ -201,12 +235,14 @@ for (const contamination of [
       );
       await new Promise((resolve) => manager.procs.probe.once('exit', resolve));
       const captured = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
+      const isolatedWorkspace = manager._buildApiEnv(base).CAT_CAFE_WORKSPACE_ROOT;
       assert.deepEqual(captured, {
         CODEX_HOME: path.join(base, 'home', '.codex'),
         REDIS_URL: 'redis://localhost:6367',
         CAT_CAFE_RUNTIME_ROOT: base,
-        CAT_CAFE_WORKSPACE_ROOT: path.join(base, 'project'),
-        ALLOWED_WORKSPACE_DIRS: path.join(base, 'project'),
+        // The default workspace must stay outside the runtime root even for an isolated instance.
+        CAT_CAFE_WORKSPACE_ROOT: isolatedWorkspace,
+        ALLOWED_WORKSPACE_DIRS: isolatedWorkspace,
         PREVIEW_GATEWAY_PORT: '0',
       });
     } finally {
@@ -277,15 +313,19 @@ test('explicit client homes reach the real API child while persistence and ordin
       opencode: realClient,
     }),
   );
+  const parentXdgDataHome = path.join(base, 'parent-xdg-data');
+  fs.mkdirSync(parentXdgDataHome);
   const input = {
     CAT_CAFE_DESKTOP_INSTANCE_ROOT: base,
     FRONTEND_PORT: '5158',
     API_SERVER_PORT: '3158',
     REDIS_PORT: '6367',
+    XDG_DATA_HOME: parentXdgDataHome,
   };
   const previous = Object.fromEntries(Object.keys(input).map((key) => [key, process.env[key]]));
   try {
     Object.assign(process.env, input);
+    assert.equal(process.env.XDG_DATA_HOME, parentXdgDataHome, 'parent XDG_DATA_HOME must be a non-empty temp path');
     const manager = new ServiceManager(base, { frontendPort: 5158, apiPort: 3158, redisPort: 6367 });
     for (const name of ['api', 'probe']) {
       const result = path.join(base, `${name}.json`);
@@ -313,7 +353,7 @@ test('explicit client homes reach the real API child while persistence and ordin
       await new Promise((resolve) => manager.procs[name].once('exit', resolve));
       const env = JSON.parse(fs.readFileSync(result, 'utf8'));
       assert.equal(env.HOME, path.join(base, 'home'));
-      assert.equal(env.XDG_DATA_HOME, process.env.XDG_DATA_HOME);
+      assert.equal(env.XDG_DATA_HOME, undefined, 'isolated child must not inherit parent XDG_DATA_HOME');
       assert.equal(env.REDIS_URL, 'redis://localhost:6367');
       assert.equal(env.CAT_CAFE_DATA_DIR, path.join(base, 'data'));
       assert.equal(

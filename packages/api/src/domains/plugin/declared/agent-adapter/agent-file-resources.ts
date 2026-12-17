@@ -20,10 +20,15 @@ export async function ensureAgentProfileDirectory(root: string, relative: string
     const next = resolve(directory, part);
     if (pathsEqual(next, directory) || !isPathUnderRoots(next, [directory]))
       throw new Error('Agent profile directory is outside its declared scope');
-    await mkdir(next, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EEXIST') throw error;
+    const existing = await lstat(next).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
     });
-    if (!(await lstat(next)).isDirectory() || !pathsEqual(await realpath(next), next))
+    if (!existing) {
+      await mkdir(next, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') throw error;
+      });
+    }
+    if (!(existing ?? (await lstat(next))).isDirectory() || !pathsEqual(await realpath(next), next))
       throw new Error('Agent profile directory is linked');
     directory = next;
   }

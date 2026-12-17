@@ -55,7 +55,7 @@ export function memberModelValueLabel(
   return label !== value ? `${label} · ${english ? 'Model ID' : '模型 ID'}` : value;
 }
 
-const DSH_DESKTOP_ADAPTER_REF = 'plugin:official.agent-dsh/dsh';
+export const DSH_DESKTOP_ADAPTER_REF = 'plugin:official.agent-dsh/dsh';
 
 export function isDshMember(
   cat: Pick<CatData, 'clientId' | 'acp' | 'agentProvider'>,

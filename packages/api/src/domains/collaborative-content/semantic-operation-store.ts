@@ -63,11 +63,14 @@ export class SemanticOperationStore {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
-      const parent = await open(directory, 'r');
-      try {
-        await parent.sync();
-      } finally {
-        await parent.close();
+      // Windows supports flushing the intent file above, but not the directory handle.
+      if (process.platform !== 'win32') {
+        const parent = await open(directory, 'r');
+        try {
+          await parent.sync();
+        } finally {
+          await parent.close();
+        }
       }
     } finally {
       await unlink(temporary).catch((error) => {

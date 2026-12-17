@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, type Stats } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,6 +12,7 @@ import { parse as parseYaml } from 'yaml';
 import { createModuleLogger } from '../../../infrastructure/logger.js';
 import { validateHostPluginManifest as validateManifest } from '../desktop-window-runtime/presentation-manifest.js';
 import type { SealReadDiagnostics } from '../diagnostics/observation-work.js';
+import { publishPackageDirectory, removePackageDirectory } from '../package-directory-publish.js';
 import { PLUGIN_ARCHIVE_BUDGET } from './archive-preflight.js';
 import { preflightStagedPluginArchive } from './archive-preflight-worker.js';
 import {
@@ -26,6 +28,7 @@ const execFileAsync = promisify(execFile);
 const PACKAGE_ARCHIVE_FILENAME = 'package.tgz';
 const PACKAGE_MANIFEST_FILENAMES = ['plugin.yaml', 'manifest.json'] as const;
 const NPM_ARCHIVE_ROOT = 'package';
+const TREE_INSPECTION_BATCH_SIZE = 8;
 const log = createModuleLogger('plugin/package-staging');
 const RETIRED_NATIVE_PREFIX = '.native-retired-';
 const RETIRED_BY_THIS_HOST = `${RETIRED_NATIVE_PREFIX}${randomUUID()}-`;
@@ -52,7 +55,7 @@ async function reapRetiredNativeStages(parent: string): Promise<void> {
 
 async function removeReleasedPackage(root: string): Promise<void> {
   try {
-    await rm(root, { recursive: true, force: true });
+    await removePackageDirectory(root);
   } catch (error) {
     const { code, syscall, path } = error as NodeJS.ErrnoException;
     if (
@@ -101,6 +104,7 @@ interface StageVerifiedPackageArchiveInput {
   readonly packagesRoot: string;
   /** The caller allocated this private materialization root for this package only. */
   readonly ownsPackagesRoot?: true;
+  readonly temporaryEditorStage?: boolean;
   readonly packageDigest: string;
   readonly tarBin: string;
   readonly signal?: AbortSignal;
@@ -114,13 +118,10 @@ function runtimeError(message: string, cause?: unknown): ExternalPluginRuntimeEr
 }
 
 async function sha512File(path: string): Promise<Buffer> {
-  return new Promise((resolveDigest, reject) => {
-    const hash = createHash('sha512');
-    const stream = createReadStream(path);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.once('error', reject);
-    stream.once('end', () => resolveDigest(hash.digest()));
-  });
+  // Readable 'end' can precede the Windows file handle closing.
+  const hash = createHash('sha512');
+  await pipeline(createReadStream(path), hash);
+  return hash.read() as Buffer;
 }
 
 export async function sealArchive(source: string, destination: string, signal?: AbortSignal): Promise<void> {
@@ -213,18 +214,24 @@ async function snapshotPackageTree(rootDir: string, size?: PackageTreeSize): Pro
     if (!directory) break;
     const entries = (await readdir(directory)).sort((left, right) => left.localeCompare(right));
     if (size) size.directoriesVisited++;
-    for (const entry of entries) {
-      const path = resolve(directory, entry);
-      const inspected = await inspectPackageTreePath(rootDir, path);
-      if (inspected.directory) {
-        directories.push(inspected.directory);
-        pending.push(path);
-      }
-      if (inspected.file) {
-        files.push(inspected.file);
-        if (size) {
-          size.filesHashed++;
-          size.bytesHashed += inspected.file.size;
+    for (let i = 0; i < entries.length; i += TREE_INSPECTION_BATCH_SIZE) {
+      const checks = entries
+        .slice(i, i + TREE_INSPECTION_BATCH_SIZE)
+        .map((entry) => inspectPackageTreePath(rootDir, resolve(directory, entry)));
+      // Drain all open reads before cleanup, then consume results in the original sorted order.
+      for (const result of await Promise.allSettled(checks)) {
+        if (result.status === 'rejected') throw result.reason;
+        const inspected = result.value;
+        if (inspected.directory) {
+          directories.push(inspected.directory);
+          pending.push(resolve(rootDir, inspected.directory));
+        }
+        if (inspected.file) {
+          files.push(inspected.file);
+          if (size) {
+            size.filesHashed++;
+            size.bytesHashed += inspected.file.size;
+          }
         }
       }
     }
@@ -277,7 +284,9 @@ export async function stageVerifiedPackageContent(
   input.signal?.throwIfAborted();
   await mkdir(input.packagesRoot, { recursive: true });
   await reapRetiredNativeStages(input.ownsPackagesRoot ? dirname(input.packagesRoot) : input.packagesRoot);
-  const stageParent = await mkdtemp(resolve(input.packagesRoot, '.runtime-stage-'));
+  const stageParent = input.temporaryEditorStage
+    ? await mkdtemp(resolve(await realpath(tmpdir()), 'clowder-editor-stage-'))
+    : await mkdtemp(resolve(input.packagesRoot, '.runtime-stage-'));
   const releaseRoot = input.ownsPackagesRoot ? input.packagesRoot : stageParent;
   const sealedArchivePath = resolve(stageParent, PACKAGE_ARCHIVE_FILENAME);
   const partialRoot = resolve(stageParent, 'partial');
@@ -348,7 +357,7 @@ export async function stageVerifiedPackageContent(
     const size = input.onTreeProgress ? { directoriesVisited: 0, filesHashed: 0, bytesHashed: 0 } : undefined;
     if (size) input.onTreeProgress?.(size);
     const admittedSnapshot = await snapshotPackageTree(partialRoot, size);
-    await rename(partialRoot, readyRoot);
+    await publishPackageDirectory(partialRoot, readyRoot, input.signal);
 
     const verifyIntegrity = async () => {
       if (released) throw runtimeError('staged package was released');

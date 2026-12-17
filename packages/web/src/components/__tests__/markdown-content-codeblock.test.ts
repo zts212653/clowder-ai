@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
+
 import React from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MarkdownContent } from '@/components/MarkdownContent';
 
 Object.assign(globalThis as Record<string, unknown>, { React });
@@ -10,6 +13,32 @@ function render(content: string): string {
 }
 
 describe('MarkdownContent code block copy button', () => {
+  it('waits for the clipboard, reports a denial and permits a successful retry', async () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const pending = Promise.withResolvers<void>();
+    const writeText = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      await React.act(async () => root.render(React.createElement(MarkdownContent, { content: '~~~js\nhello\n~~~' })));
+      const copy = host.querySelector('button')!;
+      await React.act(async () => copy.click());
+      expect(writeText).toHaveBeenCalledWith(host.querySelector('pre')!.textContent);
+      expect(copy.textContent).not.toBe('已复制');
+      await React.act(async () => pending.reject(new DOMException('Clipboard denied', 'NotAllowedError')));
+      expect(copy.textContent).toContain('复制失败');
+      await React.act(async () => copy.click());
+      expect(copy.textContent).toBe('已复制');
+    } finally {
+      React.act(() => root.unmount());
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('renders copy button outside <pre> so textContent is clean', () => {
     const html = render('```js\nconsole.log("hello")\n```');
     // Button should be in a wrapper div, not inside <pre>

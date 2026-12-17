@@ -5,7 +5,6 @@ import {
   kimiScopedAcpMemberPreparation,
 } from './config/native-accounts/kimi-member-preparation.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
-import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import {
   SessionImplementationRegistry,
@@ -34,9 +33,11 @@ import {
 import {
   agyAdapterRef,
   codexAdapter,
+  codexAdapterRef,
   kimiAdapter,
-  matchesRuntimeOfficialAgentProvider,
+  matchesRuntimeOfficialAgentCarrier,
   resolveRuntimeMemberSessionRef,
+  resolveTrustedExecutionCarrier,
 } from './domains/plugin/declared/agent-adapter-official-clients.js';
 import { declaredAgentSessionProviders } from './domains/plugin/declared/declared-agent-session-providers.js';
 import { windowsPluginAgentBindingFailure } from './domains/plugin/declared/windows-plugin-agent-binding.js';
@@ -45,10 +46,7 @@ import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surfac
 import { createPluginConversationDelivery } from './domains/plugin/host-surface/plugin-conversation-delivery.js';
 import { catRegistryMentionPatterns } from './infrastructure/connectors/mention-parser.js';
 import { assertRecoveryCurrent } from './infrastructure/recovery/recovery-deadline.js';
-import {
-  codexV2F322RoleRef,
-  isCodexAppServerHistoryImport,
-} from './routes/agent-adapters/legacy-native-history-import.js';
+import { isCodexAppServerHistoryImport } from './routes/agent-adapters/legacy-native-history-import.js';
 /**
  * Clowder AI API Server
  * 后端 API 入口
@@ -325,8 +323,9 @@ import { createRuntimeInteractionRuntime } from './domains/runtime-interaction/r
 import { appendServiceLog } from './domains/services/service-lifecycle.js';
 import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
-import { invalidateWorkspaceLinkArtifactCache } from './domains/workspace/artifacts/workspace-link-artifact-cache.js';
 import { createApiServer } from './infrastructure/api-server.js';
+import { PLUGIN_HOST_DESCRIPTOR, preparePluginHostBoot } from './infrastructure/boot/plugin-host-isolation.js';
+import { type SubsystemState, SubsystemSupervisor } from './infrastructure/boot/subsystem-supervisor.js';
 import { CommandRegistry } from './infrastructure/commands/CommandRegistry.js';
 import { parseManifestSlashCommands } from './infrastructure/commands/manifest-commands.js';
 import { registerMessageReadDiagnostics } from './infrastructure/message-read-diagnostics-plugin.js';
@@ -338,8 +337,11 @@ import type { startEventLoopTripwire } from './infrastructure/telemetry/cpu/even
 import { initializeWithEventLoopTripwire } from './infrastructure/telemetry/cpu/event-loop-tripwire-startup.js';
 import { startProcessCpuCapture } from './infrastructure/telemetry/cpu/process-cpu-capture.js';
 import { SocketManager } from './infrastructure/websocket/index.js';
+import { createAdapterNativeToolCapabilityReader } from './routes/agent-adapters/adapter-native-tool-capability.js';
 import { createDshConnectionDiagnostic } from './routes/agent-adapters/dsh-connection-diagnostic.js';
 import { avatarsRoutes } from './routes/avatars.js';
+import { registerBootStatusRoutes } from './routes/boot/boot-status.js';
+import { registerHealthRoutes } from './routes/boot/health.js';
 import {
   appendA2ASourceWithLedgerAdmission,
   commitRecoveredFailedResponse,
@@ -453,6 +455,7 @@ import {
   workspaceGitRoutes,
   workspaceRoutes,
 } from './routes/index.js';
+import { legacyMigrationRoutes } from './routes/legacy-migration/legacy-migration.js';
 import { createLiveTaskAuthority } from './routes/live-task-authority.js';
 import { marketplaceRoutes } from './routes/marketplace.js';
 import { mediaRoutes } from './routes/media-routes.js';
@@ -466,7 +469,7 @@ import { resolveMessageStickerDirectories } from './routes/message-sticker-runti
 import { previewRoutes } from './routes/preview.js';
 import { profileMemoryOwnerRoutes } from './routes/profile-memory-owner.js';
 import { resolveActiveInvocations } from './routes/queue.js';
-import { invalidateRecentWorksViewCache } from './routes/recent-works-view.js';
+import { observeRecentWorkPublication } from './routes/recent-works-view.js';
 import { runtimeDeploymentRoutes } from './routes/runtime-deployment-routes.js';
 import { createSessionCompactionSurface } from './routes/session-compaction-surface.js';
 import { createSealOnPreCompact } from './routes/session-seal-handler.js';
@@ -477,7 +480,11 @@ import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
 import { WORKSPACE_PREVIEW_DESCRIPTOR_HEADER } from './routes/workspace-content-preview-routes.js';
-import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
+import {
+  ApiInstanceLease,
+  ApiInstanceLeaseError,
+  type ApiInstanceLeaseInvalidation,
+} from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
 import { resolveMemoryRepoPaths } from './utils/memory-root.js';
@@ -555,6 +562,24 @@ async function initializeApi(
   const { saveSpan } = await import('./utils/member-save-diagnostics.js');
 
   const app = createApiServer({ logger: customLogger as unknown as import('fastify').FastifyBaseLogger });
+  // Tiered startup bulkhead. Only Tier 0 failures may terminate the process;
+  // Tier 1/2 failures are recorded here and the API keeps serving.
+  const bootSupervisor = new SubsystemSupervisor({
+    onDegraded: (state: SubsystemState) => {
+      app.log.warn(
+        {
+          bootSubsystem: state.id,
+          tier: state.tier,
+          status: state.status,
+          errorCode: state.errorCode,
+          message: state.message,
+          recoveryHint: state.recoveryHint,
+          affectedPath: state.affectedPath,
+        },
+        '[boot] subsystem degraded; API continues serving',
+      );
+    },
+  });
   app.addHook('onClose', async () => eventLoopTripwire.close());
   reportAcpHostPolicy(app.log, acpHostPolicy);
   const messageReadDiagnostics = registerMessageReadDiagnostics(app);
@@ -600,6 +625,8 @@ async function initializeApi(
   // F156 D-1: Cookie parsing + session-based identity (replaces userId self-reporting)
   await app.register(fastifyCookie);
   await app.register(sessionAuthPlugin);
+  // Tier 0: reaching this point means basic session authentication is installed.
+  bootSupervisor.markOk('session-auth', 0);
   await app.register(sessionRoute, { ownerUserId: privateUserId });
   registerMemberSaveDiagnostics(app, runtimeDeploymentRevision ?? undefined);
   registerConnectionDiagnostics(app);
@@ -624,30 +651,23 @@ async function initializeApi(
     backend: 'initializing' | 'redis' | 'memory';
     durability: 'initializing' | 'durable' | 'degraded_memory';
   } = { backend: 'initializing', durability: 'initializing' };
-  const desktopStartupId = process.env.CAT_CAFE_DESKTOP_STARTUP_ID;
-  const healthHandler = async (request: FastifyRequest, reply: FastifyReply) => {
-    if (desktopStartupId && request.headers['x-clowder-desktop-probe'] === '1') {
-      reply.header('x-clowder-desktop-startup-id', desktopStartupId);
-    }
-    return {
-      status: 'ok' as const,
-      timestamp: Date.now(),
-      deploymentRevision: runtimeDeploymentRevision,
-      ...(runtimeDeploymentContext
-        ? {
-            deploymentSubjectRef: runtimeDeploymentSubjectRef(
-              runtimeDeploymentContext.installationId,
-              runtimeDeploymentContext.deploymentId,
-            ),
-            deploymentBootId: runtimeDeploymentContext.bootId,
-            deploymentBootSequence: runtimeDeploymentContext.bootSequence,
-          }
-        : {}),
-      callbackAuth: callbackAuthCapability,
-    };
-  };
-  app.get('/health', healthHandler);
-  app.get('/api/health', healthHandler);
+  registerHealthRoutes(app, {
+    ...(process.env.CAT_CAFE_DESKTOP_STARTUP_ID ? { desktopStartupId: process.env.CAT_CAFE_DESKTOP_STARTUP_ID } : {}),
+    readDeploymentRevision: () => runtimeDeploymentRevision,
+    readRuntimeDeploymentContext: () => runtimeDeploymentContext,
+    readCallbackAuthCapability: () => callbackAuthCapability,
+    readBootSummary: () => ({ mode: bootSupervisor.mode, degradedCount: bootSupervisor.degradedCount }),
+  });
+  // Tier 0 kernel surface + optional read-only legacy storage summary.
+  registerBootStatusRoutes(app, {
+    readBootStatus: () => bootSupervisor.snapshot(),
+    readLegacyStorage: async () => {
+      const { readLegacyStorageStatus } = await import('./infrastructure/legacy-migration-sources.js');
+      return readLegacyStorageStatus();
+    },
+  });
+  bootSupervisor.markOk('health-routes', 0);
+  bootSupervisor.markOk('boot-status-routes', 0);
 
   // F152: Readiness check — verifies dependencies are reachable.
   const { callMemoryOwner, MEMORY_PACKAGE_NAME, MEMORY_PLUGIN_ID, MemoryPluginHost } = await import(
@@ -787,11 +807,9 @@ async function initializeApi(
     if (!leaseResult.acquired) {
       await apiInstanceLease.release().catch(() => {});
       await redis.quit().catch(() => {});
-      const holder = leaseResult.holder;
-      const holderHint = holder
-        ? ` holder=${holder.instanceId} pid=${holder.pid} host=${holder.hostname} port=${holder.apiPort}`
-        : '';
-      throw new Error(`[api] Redis namespace already has a live API instance; refusing to start.${holderHint}`);
+      // Structured refusal: keep the Redis singleton safety semantics, but let
+      // Desktop diagnostics key on API_INSTANCE_LEASE_HELD and show PID/start time.
+      throw new ApiInstanceLeaseError(leaseResult.holder);
     }
     app.log.info(
       `[api] API namespace lease acquired (${leaseResult.holder?.instanceId ?? 'unknown'}) on redis=${redisUrl ?? 'memory'}`,
@@ -988,11 +1006,7 @@ async function initializeApi(
     readDiagnostics: messageReadDiagnostics,
     onAppend: (msg) => {
       appendListener?.(msg);
-      const worksChanged = hasRecentWorkPublication(msg);
-      if (worksChanged || msg.extra?.systemKind === 'content_modification_receipt') {
-        if (worksChanged) invalidateWorkspaceLinkArtifactCache();
-        invalidateRecentWorksViewCache(msg.userId);
-      }
+      const worksChanged = observeRecentWorkPublication(msg);
       if (
         rawMessageStore instanceof RedisMessageStore &&
         (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
@@ -1502,7 +1516,7 @@ async function initializeApi(
   const priorTimelineListener = messageStore.onTimelineChanged;
   messageStore.onTimelineChanged = (message) => {
     priorTimelineListener?.(message);
-    const worksChanged = hasRecentWorkPublication(message);
+    const worksChanged = observeRecentWorkPublication(message);
     if (
       rawMessageStore instanceof RedisMessageStore &&
       (worksChanged || message.extra?.systemKind === 'content_modification_receipt')
@@ -2146,7 +2160,7 @@ async function initializeApi(
   const portDiscovery = new PortDiscoveryService();
   if (PREVIEW_GATEWAY_ENABLED) {
     try {
-      await previewGateway.start();
+      await previewGateway.start({ allowPortFallback: process.env.PREVIEW_GATEWAY_PORT === undefined });
       app.log.info(`[preview] Gateway started on port ${previewGateway.actualPort}`);
     } catch (err) {
       app.log.warn(`[preview] Gateway failed to start: ${(err as Error).message}`);
@@ -2282,7 +2296,9 @@ async function initializeApi(
     catalogLog: app.log,
     async reconcileCats() {
       app.log.info('[api] F136: Cat catalog changed, syncing agent registry...');
-      await syncAgentRegistry(reconcileCatRegistry(resolveActiveProjectRoot(), new Set()));
+      // Reconcile routes before acknowledging the save. Prompt compilation is lazy at admission,
+      // so each new member need not recompile the entire roster during team creation.
+      await syncAgentRegistry(reconcileCatRegistry(resolveActiveProjectRoot(), new Set()), false);
     },
     cats: catRegistry,
     ingestService: new CloudAssistantReturnIngestService({
@@ -3151,6 +3167,7 @@ async function initializeApi(
   let memberCanonService:
     | import('./domains/collaborative-content/asset-canon/member-service.js').MemberCanonService
     | undefined;
+  let adapterCapabilityReader: ReturnType<typeof createAdapterNativeToolCapabilityReader> | undefined;
   await app.register(catsRoutes, {
     readOpeningIdentity: profileMemory.readOpeningIdentity,
     ...(redis ? { connectionCheckRedis: redis } : {}),
@@ -3158,6 +3175,10 @@ async function initializeApi(
     isAgentProviderRegistered: (provider) => {
       const ref = parsePluginAgentRef(provider);
       return !!ref && sessionImplementations.has(ref);
+    },
+    readAgentAdapterCapability: (provider) => {
+      adapterCapabilityReader ??= createAdapterNativeToolCapabilityReader(pluginRuntime.agentAdaptersV2);
+      return adapterCapabilityReader(provider);
     },
     memberAssets: () => memberCanonService,
     agentRoleRead: (...args) => agentRoleRead(...args),
@@ -3168,6 +3189,7 @@ async function initializeApi(
     dshDesktopOnboardingOwned: (command) => dshDesktopOnboardingOwned(command),
     readAdapterModelCatalog: (...args) => pluginRuntime.agentAdaptersV2.modelCatalog(...args),
     readDshConnectionGeneration: () => readDshConnectionGeneration(),
+    readDshConnectionGenerationDetail: () => readDshConnectionGenerationDetail(),
     runDshConnectionDiagnostic: createDshConnectionDiagnostic((...args) =>
       pluginRuntime.agentAdaptersV2.openDiagnostic(...args),
     ),
@@ -3532,6 +3554,7 @@ async function initializeApi(
     (userId) => collectiveAttentionReader?.(userId) ?? Promise.resolve({ status: 503, body: {} });
   await app.register(companionDecisionRoutes, {
     collectiveAccountability: readCollectiveAttention,
+    isMemoryPublisher: (instanceId) => memoryProvider.isCurrentPublisher(instanceId),
     ownerUserId: privateUserId,
     messageStore,
     threadStore,
@@ -3828,6 +3851,7 @@ async function initializeApi(
     app.log.info('[api] F167: hold quota store using SQLite :memory: (MEMORY_STORE=1 degraded)');
   }
 
+  const waitForMemory = () => initialPluginSetup.waitForPlugin(MEMORY_PLUGIN_ID, 20_000);
   const callbackOpts = {
     ordinaryTaskHandoffs,
     taskRecovery: taskRecoveryReadModel,
@@ -3886,6 +3910,7 @@ async function initializeApi(
     proposalStore,
     handoffProposalStore,
     profileProposalProvider: memoryProvider,
+    waitForMemory,
 
     namedCatContentHolder,
     memoryCueProvider: memoryProvider,
@@ -4044,6 +4069,20 @@ async function initializeApi(
     observeThreadIndex,
     conciergeThreadService: conciergeThreadServiceShared,
   });
+  // Legacy data migration (owner-only). Reads sealed legacy roots read-only and
+  // imports selected entities into the active epoch through the formal stores.
+  await app.register(legacyMigrationRoutes, {
+    ownerUserId: privateUserId,
+    projectRoot: resolveActiveProjectRoot(),
+    dataDir:
+      process.env.CAT_CAFE_DATA_DIR?.trim() ||
+      process.env.CAT_CAFE_LEGACY_MIGRATION_STATE_DIR?.trim() ||
+      join(resolveActiveProjectRoot(), '.cat-cafe'),
+    uploadDir: getDefaultUploadDir(process.env.UPLOAD_DIR),
+    threadStore,
+    messageStore,
+    apiBaseUrl: `http://127.0.0.1:${PORT}`,
+  });
   await app.register(routingPreviewRoutes, { threadStore, router });
   await app.register(labelsRoutes, { labelStore, threadStore });
   await app.register(threadBranchRoutes, {
@@ -4094,10 +4133,22 @@ async function initializeApi(
   const capabilityInitialization = await initializeFirstRunCapabilities(pluginCapabilityRoot, runtimeEntrypointRoot);
   if (capabilityInitialization.status === 'unreadable') {
     app.log.warn('[api] Existing capabilities are unreadable; preserved without enabling default tools');
+  } else if (capabilityInitialization.status === 'initialized') {
+    app.log.info('[api] Initialized the persistent capabilities registry before plugin activation');
   }
 
   const { createPluginManagerRuntimeComposition } = await import('./domains/plugin/runtime-composition.js');
   const pluginProjectRoot = resolveActiveProjectRoot();
+  // Tier 2 plugin host: read-only preflight before the runtime composition is
+  // bound to persistence. Safe mode or a damaged inventory switches to an empty
+  // per-launch directory, leaving every original file byte-for-byte untouched.
+  const pluginHostBoot = preparePluginHostBoot({ projectRoot: pluginProjectRoot, supervisor: bootSupervisor });
+  if (pluginHostBoot.fallbackPaths) process.once('exit', () => pluginHostBoot.cleanup());
+  if (pluginHostBoot.mode === 'safe') {
+    app.log.info('[boot] safe mode: plugin host startup skipped; zero-plugin safe state');
+  } else if (pluginHostBoot.mode === 'degraded') {
+    app.log.warn('[boot] plugin host degraded; using zero-plugin fallback directory');
+  }
   const { buildDeliveryPresentation } = await import('./domains/messaging/lifecycle-delivery.js');
   const frontendBaseUrl = resolveFrontendBaseUrl(process.env, app.log);
   const deliveryThreadMeta = async (threadId: string) => {
@@ -4360,6 +4411,7 @@ async function initializeApi(
       unregister: (taskId) => taskRunnerV2.unregister(taskId),
     },
     projectRoot: pluginProjectRoot,
+    ...(pluginHostBoot.fallbackPaths ? { paths: pluginHostBoot.fallbackPaths } : {}),
     stateClient: pluginStateClient,
     capabilityProjectRoot: pluginCapabilityRoot,
     binaryProjectRoot: runtimeEntrypointRoot,
@@ -4819,6 +4871,7 @@ async function initializeApi(
   };
   const initialPluginSetup = createInitialPluginSetup({
     signal: initialPluginController.signal,
+    pendingRestartResume: (pluginId) => pluginRuntime.lifecycle.pendingRestartResume(pluginId),
     async run(progress) {
       try {
         const prepared = await prepareHostInitialPlugins({
@@ -4852,7 +4905,6 @@ async function initializeApi(
     },
   });
   waitForInitialPluginSetup = initialPluginSetup.waitForActive;
-  initialPluginSetup.retry();
   const { pluginManagerUploadRoutes, registerPluginManagerRoutes } = await import('./routes/plugin-manager-routes.js');
   const { registerPluginMarketplaceRoutes } = await import('./routes/plugin-marketplace-routes.js');
   const { registerAgentClientLibraryRoutes } = await import('./routes/agent-client-library-routes.js');
@@ -4873,6 +4925,7 @@ async function initializeApi(
     readDshAdapterDesktop,
     dshDesktopOnboardingOwned,
     readDshConnectionGeneration,
+    readDshConnectionGenerationDetail,
   } = registerAgentAccessRoutes(app, {
     // F-first-run: readiness settles as soon as priority bundled adapters
     // finish activating, never blocked by deferred feature plugins or remote
@@ -4886,6 +4939,7 @@ async function initializeApi(
     inventory: pluginRuntime.inventoryStore,
     packages: pluginRuntime.packages,
     registry: sessionImplementations,
+    waitForPlugin: initialPluginSetup.waitForPlugin,
     configuration: pluginRuntime.configuration,
     agentAdaptersV2: pluginRuntime.agentAdaptersV2,
     probe: readAcpModelCatalog,
@@ -4991,11 +5045,49 @@ async function initializeApi(
       (entry) => [entry.pluginId, entry],
     ),
   );
-  const externalPluginRecovery = await pluginRuntime.recoverAfterRestart({
-    desktopWindowsAfter: hostListening,
-    skipResume: (installed) => isBundledArchivePromotion(bundledUpgradeTargets.get(installed.pluginId), installed),
-  });
-  await diaryRecovery;
+  let externalPluginRecovery = { brokerSessions: 0, inventoryInstances: 0, resumeRequested: 0 };
+  let pluginHostRuntimeDegraded = pluginHostBoot.skipHostStartup;
+  if (!pluginHostBoot.skipHostStartup) {
+    // Tier 2: plugin host recovery behind its own bulkhead. A failure after the
+    // read-only preflight still must not abort the API or run unverified plugins.
+    const pluginRecovery = await bootSupervisor.isolate(
+      PLUGIN_HOST_DESCRIPTOR,
+      () =>
+        pluginRuntime.recoverAfterRestart({
+          desktopWindowsAfter: hostListening,
+          skipResume: (installed) =>
+            isBundledArchivePromotion(bundledUpgradeTargets.get(installed.pluginId), installed),
+        }),
+      {
+        describeFailure: () => ({
+          errorCode: 'PLUGIN_HOST_RECOVERY_FAILED',
+          message: '插件宿主启动或插件恢复失败，已切换到零插件降级模式；原始插件数据未修改。',
+          recoveryHint: '请查看桌面日志中的插件宿主错误后重启桌面版；此失败不会阻止主界面使用。',
+        }),
+      },
+    );
+    if (pluginRecovery.status === 'ok') externalPluginRecovery = pluginRecovery.value;
+    else pluginHostRuntimeDegraded = true;
+  }
+  // Safe mode and degraded zero-plugin mode never run initial plugin discovery,
+  // installation or activation. Settle the agent readiness gate so routes and the
+  // main UI do not wait for plugins that will not start this launch.
+  if (pluginHostRuntimeDegraded) {
+    settleBundledAgents('failed');
+  } else {
+    initialPluginSetup.retry();
+  }
+  await bootSupervisor.isolate(
+    {
+      id: 'diary-recovery',
+      tier: 2,
+      recoveryHint: '历史日记投影恢复失败，不影响当前界面；重启桌面版后会再次尝试。',
+    },
+    async () => {
+      await diaryRecovery;
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过历史日记投影恢复。' },
+  );
   app.log.info(
     `[api] K-2 plugin runtime recovered ` +
       `(sessions=${externalPluginRecovery.brokerSessions}, instances=${externalPluginRecovery.inventoryInstances}, ` +
@@ -5007,21 +5099,43 @@ async function initializeApi(
     mediaDir: getDefaultConnectorMediaDir(process.env.CONNECTOR_MEDIA_DIR),
   });
   const { pluginWebhookForwardingRoutes } = await import('./routes/plugin/plugin-webhook-forwarding-routes.js');
-  await app.register(pluginWebhookForwardingRoutes, { webhooks: pluginRuntime.supervisor });
+  await app.register(pluginWebhookForwardingRoutes, {
+    webhooks: pluginRuntime.supervisor,
+    waitForPlugin: initialPluginSetup.waitForPlugin,
+    isPluginPending: initialPluginSetup.isPluginPending,
+  });
 
   // F246: Approval Hub — unified operator approval center.
+  // Exclude Memory only after setup and inventory confirm absence. All five producers
+  // share the same probe so concurrent reads during startup make one inventory query.
+  const isMemoryApprovalAbsent = async () => {
+    if (initialPluginSetup.snapshot().status !== 'complete') return false;
+    if (initialPluginSetup.isPluginPending(MEMORY_PLUGIN_ID)) return false;
+    try {
+      const current = await pluginRuntime.inventoryStore.read.instances.getCurrent(MEMORY_PLUGIN_ID);
+      if (!current) return true;
+      return (
+        current.lifecycleState === 'installed' &&
+        current.activationState === 'disabled' &&
+        current.runtimeState === 'stopped' &&
+        current.lastRuntimeError === undefined
+      );
+    } catch {
+      return false;
+    }
+  };
   const approvalProducerRegistry = new ApprovalProducerRegistry({
     F128: bindLegacyApprovalProducer(new F128ApprovalAdapter(proposalStore, (id) => threadStore.get(id))),
     F139: bindLegacyApprovalProducer(new F139ApprovalAdapter(scheduleMutationProposalStore)),
     F193: bindLegacyApprovalProducer(new F193ApprovalAdapter(dispatchProposalStore)),
-    F221: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F221', memoryProvider)),
+    F221: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F221', memoryProvider, isMemoryApprovalAbsent)),
     F225: bindLegacyApprovalProducer(new F225ApprovalAdapter(handoffProposalStore)),
-    F231: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F231', memoryProvider)),
-    F276: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F276', memoryProvider)),
+    F231: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F231', memoryProvider, isMemoryApprovalAbsent)),
+    F276: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F276', memoryProvider, isMemoryApprovalAbsent)),
 
     F306: bindLegacyApprovalProducer(new F306ApprovalAdapter(runtimeInteractionRuntime.store)),
-    F321: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F321', memoryProvider)),
-    F260: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F260', memoryProvider)),
+    F321: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F321', memoryProvider, isMemoryApprovalAbsent)),
+    F260: bindLegacyApprovalProducer(createMemoryApprovalAdapter('F260', memoryProvider, isMemoryApprovalAbsent)),
   });
   approvalDecisionReceipts = new ApprovalDecisionReceiptService({
     registry: approvalProducerRegistry,
@@ -5668,6 +5782,7 @@ async function initializeApi(
   });
   await app.register(tasteProposalPluginRoutes, {
     provider: memoryProvider,
+    waitForMemory,
     registry,
     notifyDecision: (owner, decision) => socketManager?.emitToUser(owner, 'proposal_updated', decision),
   });
@@ -5957,10 +6072,12 @@ async function initializeApi(
     memoryBootstrapService: expeditionBootstrapService,
     socketManager: socketManager ?? undefined,
   });
+  // A cold install can span several status reads. Each wait stays below the 30s GET budget.
   await app.register(projectsBootstrapRoutes, {
     stateManager: indexStateManager,
     bootstrapService: expeditionBootstrapService,
     isMemoryReady,
+    waitForMemory,
     socketManager: socketManager!,
     getFingerprint,
   });
@@ -6107,7 +6224,7 @@ async function initializeApi(
   });
   await app.register(previewRoutes, {
     portDiscovery,
-    gatewayPort: PREVIEW_GATEWAY_ENABLED ? previewGateway.actualPort || PREVIEW_GATEWAY_PORT : 0,
+    gatewayPort: previewGateway.actualPort,
     runtimePorts,
     socketEmit: (event, data, room) => {
       socketManager?.broadcastToRoom(room, event, data);
@@ -6155,12 +6272,17 @@ async function initializeApi(
   const usesLegacyCodexGateway = (
     config: CatConfig | undefined,
     account: ReturnType<typeof resolveCatRuntimeAccount> | undefined,
-  ) =>
-    process.platform === 'win32' &&
-    matchesRuntimeOfficialAgentProvider(config?.agentProvider, codexV2F322RoleRef) &&
-    account?.authType === 'api_key' &&
-    Boolean(account.baseUrl) &&
-    !codexApiSharesConversationState(account.authType, account.baseUrl);
+  ) => {
+    const carrier = resolveTrustedExecutionCarrier({ catConfig: config });
+    return (
+      process.platform === 'win32' &&
+      carrier.ok &&
+      matchesRuntimeOfficialAgentCarrier(config?.agentProvider, codexAdapterRef, carrier.carrier, 'app_server') &&
+      account?.authType === 'api_key' &&
+      Boolean(account.baseUrl) &&
+      !codexApiSharesConversationState(account.authType, account.baseUrl)
+    );
+  };
   const captureLocalImportBinding = async (input: { catId: CatId; threadId: string; userId: string }) => {
     const { captureImportedSessionBinding } = await import(
       './domains/cats/services/agents/invocation/import-execution-boundary.js'
@@ -6286,8 +6408,14 @@ async function initializeApi(
     },
     resolveImportExecutionBoundary: async (input, metadata) => {
       const binding = await captureLocalImportBinding(input);
+      const carrier = resolveTrustedExecutionCarrier({
+        executionPreferences: binding.executionPreferences,
+        catConfig: binding.catConfig,
+        boundary: binding.hostExecutionBoundary,
+      });
       const codexHistory =
-        process.platform === 'win32' && isCodexAppServerHistoryImport(binding.catConfig?.agentProvider, metadata);
+        process.platform === 'win32' &&
+        isCodexAppServerHistoryImport(binding.catConfig?.agentProvider, metadata, carrier);
       if (
         codexHistory &&
         (usesLegacyCodexGateway(binding.catConfig, binding.resolvedAccount) ||
@@ -6507,7 +6635,7 @@ async function initializeApi(
   await app.register(reflectRoutes, { reflectMemory: memoryProvider.reflect.bind(memoryProvider) });
 
   const { libraryReadProvider } = await import('./routes/memory/library-read-provider.js');
-  const readLibrary = libraryReadProvider(memoryProvider, privateUserId);
+  const readLibrary = libraryReadProvider(memoryProvider, privateUserId, () => memoryProvider.state());
 
   const { knowledgePluginRoutes } = await import('./routes/memory/knowledge-plugin-routes.js');
   await app.register(knowledgePluginRoutes, { ownerUserId: privateUserId, run: readLibrary });
@@ -6516,6 +6644,9 @@ async function initializeApi(
   await app.register(memoryPageReadRoutes, {
     ownerUserId: privateUserId,
     readLibrary,
+    memoryStatus: () => memoryProvider.state(),
+    initialMemoryPending: () => initialPluginSetup.isPluginPending(MEMORY_PLUGIN_ID),
+    waitForMemory,
     searchSources: { pageDocumentsProvider: memoryProvider, readLibrary, tasteBrowse, messageSearchService },
     recallProvider: memoryProvider,
     recallSources: { threadStore },
@@ -6697,139 +6828,218 @@ async function initializeApi(
   app.addHook('onClose', async () => detachManagedWaitEvents?.());
 
   // New managed HTTP launches must never race their persistent stdio migration.
-  const migratedCodexServers = await migrateStartupCodexMcpConfig(process.cwd());
-  if (migratedCodexServers.length) {
+  // Tier 2: config rewriting is skipped in safe mode and never blocks listening.
+  const codexConfigMigration = await bootSupervisor.isolate(
+    {
+      id: 'codex-mcp-config-migration',
+      tier: 2,
+      recoveryHint: 'Codex MCP 配置迁移失败，不影响当前界面；修复配置后重启桌面版即可重试。',
+    },
+    () => migrateStartupCodexMcpConfig(process.cwd()),
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过 Codex MCP 配置迁移。' },
+  );
+  if (codexConfigMigration.status === 'ok' && codexConfigMigration.value.length) {
     app.log.info(
-      { serverNames: migratedCodexServers },
+      { serverNames: codexConfigMigration.value },
       '[api] migrated owned Codex stdio entries; explicit rollback profile preserved',
     );
   }
 
+  // Tier 2: best-effort stale CLI process owner cleanup, before the listener.
+  await bootSupervisor.isolate(
+    {
+      id: 'orphan-owner-reapers',
+      tier: 2,
+      recoveryHint: '历史 CLI 进程所有者清理失败，不影响当前界面；重启桌面版后会再次尝试。',
+    },
+    async () => {
+      const { reapStaleCliProcessOwners } = await import('./utils/cli-process-owner-reaper.js');
+      const { reapStaleClaudeBgJobOwners } = await import('./utils/claude-bg-job-owner-reaper.js');
+      const configuredOwnerGrace = Number.parseInt(process.env.CAT_CAFE_SUPERVISOR_KILL_GRACE_MS ?? '3000', 10);
+      const ownerKillGraceMs =
+        Number.isSafeInteger(configuredOwnerGrace) && configuredOwnerGrace > 0 ? configuredOwnerGrace : 3_000;
+      const ownerRecoveryLog = {
+        info: (message: string) => app.log.info(message),
+        warn: (message: string) => app.log.warn(message),
+      };
+      const ownerRecovery = await reapStaleCliProcessOwners({
+        dataDir: process.env.CAT_CAFE_DATA_DIR,
+        killGraceMs: ownerKillGraceMs,
+        log: ownerRecoveryLog,
+      });
+      if (ownerRecovery.foundOwners > 0 || ownerRecovery.invalidManifests > 0) {
+        app.log.info({ result: ownerRecovery }, '[api] CLI process owner startup recovery completed');
+      }
+      const claudeBgOwnerRecovery = await reapStaleClaudeBgJobOwners({
+        dataDir: process.env.CAT_CAFE_DATA_DIR,
+        killGraceMs: ownerKillGraceMs,
+        log: ownerRecoveryLog,
+      });
+      if (claudeBgOwnerRecovery.foundOwners > 0 || claudeBgOwnerRecovery.invalidManifests > 0) {
+        app.log.info({ result: claudeBgOwnerRecovery }, '[api] Claude bg job owner startup recovery completed');
+      }
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过历史 CLI 进程所有者清理。' },
+  );
+
   // #603: Preload governance overlay (.local / .local-override)
-  // Start listening
+  await bootSupervisor.isolate(
+    {
+      id: 'governance-overlay',
+      tier: 2,
+      recoveryHint: '治理覆盖层加载失败，已使用内置策略；请检查本地治理覆盖配置后重启桌面版。',
+    },
+    async () => {
+      const { initGovernanceOverlay } = await import('./domains/cats/services/context/SystemPromptBuilder.js');
+      await initGovernanceOverlay();
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过治理覆盖层加载。' },
+  );
+
+  // Start listening — Tier 0. Only failures of the kernel surface may exit.
   let address: string;
+  bootSupervisor.register({ id: 'http-listener', tier: 0 });
   try {
-    const { reapStaleCliProcessOwners } = await import('./utils/cli-process-owner-reaper.js');
-    const { reapStaleClaudeBgJobOwners } = await import('./utils/claude-bg-job-owner-reaper.js');
-    const configuredOwnerGrace = Number.parseInt(process.env.CAT_CAFE_SUPERVISOR_KILL_GRACE_MS ?? '3000', 10);
-    const ownerKillGraceMs =
-      Number.isSafeInteger(configuredOwnerGrace) && configuredOwnerGrace > 0 ? configuredOwnerGrace : 3_000;
-    const ownerRecoveryLog = {
-      info: (message: string) => app.log.info(message),
-      warn: (message: string) => app.log.warn(message),
-    };
-    const ownerRecovery = await reapStaleCliProcessOwners({
-      dataDir: process.env.CAT_CAFE_DATA_DIR,
-      killGraceMs: ownerKillGraceMs,
-      log: ownerRecoveryLog,
-    });
-    if (ownerRecovery.foundOwners > 0 || ownerRecovery.invalidManifests > 0) {
-      app.log.info({ result: ownerRecovery }, '[api] CLI process owner startup recovery completed');
-    }
-    const claudeBgOwnerRecovery = await reapStaleClaudeBgJobOwners({
-      dataDir: process.env.CAT_CAFE_DATA_DIR,
-      killGraceMs: ownerKillGraceMs,
-      log: ownerRecoveryLog,
-    });
-    if (claudeBgOwnerRecovery.foundOwners > 0 || claudeBgOwnerRecovery.invalidManifests > 0) {
-      app.log.info({ result: claudeBgOwnerRecovery }, '[api] Claude bg job owner startup recovery completed');
-    }
-    const { initGovernanceOverlay } = await import('./domains/cats/services/context/SystemPromptBuilder.js');
-    await initGovernanceOverlay();
     address = await listenBeforeTurnExecutionRecovery({
       listen: async () => {
         const listening = await app.listen({ port: PORT, host: HOST });
-        startupMilestone('http-listening');
-        processCpuCapture = startProcessCpuCapture({
-          enabled: process.env.CAT_CAFE_CPU_CAPTURE_ONCE === '1',
-          dataDir: process.env.CAT_CAFE_DATA_DIR ?? join(homedir(), '.cat-cafe'),
-          logger: app.log,
-        });
+        // The kernel is now reachable; every later step is isolated below.
+        bootSupervisor.markOk('http-listener', 0);
+        await bootSupervisor.isolate(
+          {
+            id: 'post-listen-capture',
+            tier: 2,
+            recoveryHint: '启动诊断采集未开启，不影响当前界面；请查看桌面日志后重启桌面版。',
+          },
+          () => {
+            startupMilestone('http-listening');
+            processCpuCapture = startProcessCpuCapture({
+              enabled: process.env.CAT_CAFE_CPU_CAPTURE_ONCE === '1',
+              dataDir: process.env.CAT_CAFE_DATA_DIR ?? join(homedir(), '.cat-cafe'),
+              logger: app.log,
+            });
+          },
+          { skipInSafeMode: true, skipMessage: '安全模式：已跳过 CPU 采样等启动诊断采集。' },
+        );
         releaseHostListening();
         return listening;
       },
       recover: async () => {
-        if (!redis) return;
-        const {
-          authRecovery,
-          liveOwnersComplete,
-          childRecovery,
-          startupRecovery,
-          windowsJobTeardowns,
-          windowsJobEvidence,
-        } = await recoverPriorProcessExecutions({
-          processStartedAt: PROCESS_START_AT,
-          turnExecutionStore,
-          listLiveExecutionOwners: () => cliExecutionOwnerService.listLive(),
-          settleEndedTurnResponse: (turn) => settleTurnResponse(turn, responseOutcomeForEndedTurn(turn)),
-          windowsJobDataDir: process.env.CAT_CAFE_DATA_DIR,
-          orphans: {
-            invocationRecordStore,
-            taskProgressStore,
-            log: app.log,
-            messageStore,
-            socketManager: socketManager ?? undefined,
-            invocationQueue,
-            ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
-          },
-          markStartupRecoveryComplete: () => registry.markStartupRecoveryComplete(),
-        });
-        if (windowsJobTeardowns.preserved.length > 0) {
-          app.log.warn(
-            { windowsJobStopEvidence: windowsJobTeardowns.preserved },
-            '[api] Preserved Windows provider executions whose stop could not be verified',
-          );
+        if (bootSupervisor.isSafeMode) {
+          bootSupervisor.markSkipped('history-recovery', 1, {
+            errorCode: 'SAFE_MODE_HISTORY_RECOVERY_SKIPPED',
+            message: '安全模式：已跳过历史执行恢复与调度器自动唤醒。',
+            recoveryHint: '退出安全模式并重启桌面版后恢复历史执行状态；原始数据未改动。',
+          });
+          return;
         }
-        if (!liveOwnersComplete) {
-          app.log.warn(
-            { callbackAuthLifecycle: { kind: 'live_execution_owner_snapshot_incomplete' } },
-            '[api] Preserved prior running TurnExecutions because external process liveness was unknown',
-          );
+        if (!redis) {
+          bootSupervisor.markOk('history-recovery', 1);
+          return;
         }
-        // History-only Append outcomes must recover even when no Queue row remains.
-        for (const threadId of await messageStore.listUnresolvedAppendThreadIds()) {
-          void queueProcessor.reconcileAppendDeliveries(threadId);
-        }
-        for (const scope of startupRecovery.queueResumeScopes) {
-          try {
-            await queueProcessor.requestDrain(scope.threadId);
-          } catch (error) {
-            app.log.warn(
-              { error, threadId: scope.threadId, userId: scope.userId },
-              '[api] Failed to resume reconciled durable Queue scope',
-            );
-          }
-        }
-        // F048 Phase C: after the Queue resumed, wake each cat this restart cut off, once, in its thread.
-        const restartContinuation = await continueRestartInterruptedCats(
-          {
-            turns: turnExecutionStore,
-            messages: messageStore,
-            queue: invocationQueue,
-            deliver: schedulerDeliver,
-            log: app.log,
-          },
-          childRecovery.invocationIds,
-        );
-        // F337: continuations still owed — sleeps promised before this restart, and turns the previous
-        // stop cut off — recovered from the durable owed set (delivery is idempotent and skips cats
-        // that already ran again).
-        const owedContinuation = await recoverOwedContinuations({
-          turns: turnExecutionStore,
-          scheduler: hostSleepContinuation,
-          log: app.log,
-        }).catch((error: unknown) => ({ error: String(error) }));
-        app.log.info(
-          {
+        try {
+          const {
             authRecovery,
+            liveOwnersComplete,
             childRecovery,
             startupRecovery,
-            restartContinuation,
-            owedContinuation,
-            windowsJobRecovery: { released: windowsJobTeardowns.released, ...windowsJobEvidence },
-          },
-          '[api] F298 callback auth + TurnExecution + Queue/History startup recovery completed',
-        );
+            windowsJobTeardowns,
+            windowsJobEvidence,
+          } = await recoverPriorProcessExecutions({
+            processStartedAt: PROCESS_START_AT,
+            turnExecutionStore,
+            listLiveExecutionOwners: () => cliExecutionOwnerService.listLive(),
+            settleEndedTurnResponse: (turn) => settleTurnResponse(turn, responseOutcomeForEndedTurn(turn)),
+            windowsJobDataDir: process.env.CAT_CAFE_DATA_DIR,
+            orphans: {
+              invocationRecordStore,
+              taskProgressStore,
+              log: app.log,
+              messageStore,
+              socketManager: socketManager ?? undefined,
+              invocationQueue,
+              ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
+            },
+            markStartupRecoveryComplete: () => registry.markStartupRecoveryComplete(),
+          });
+          if (windowsJobTeardowns.preserved.length > 0) {
+            app.log.warn(
+              { windowsJobStopEvidence: windowsJobTeardowns.preserved },
+              '[api] Preserved Windows provider executions whose stop could not be verified',
+            );
+          }
+          if (!liveOwnersComplete) {
+            app.log.warn(
+              { callbackAuthLifecycle: { kind: 'live_execution_owner_snapshot_incomplete' } },
+              '[api] Preserved prior running TurnExecutions because external process liveness was unknown',
+            );
+          }
+          // A restored member can be routable before its declared adapter finishes restarting.
+          const adapterStarts = new Map<string, Promise<void>>();
+          queueProcessor.holdRestoredTargets(
+            startupRecovery.queueResumeScopes,
+            (catId) => {
+              const ref = parsePluginAgentRef(registeredSessionServices.get(catId)?.implementationKey);
+              if (!ref || sessionImplementations.has(ref) || !initialPluginSetup.isPluginPending(ref.pluginId)) return;
+              const pending = adapterStarts.get(ref.pluginId) ?? initialPluginSetup.waitForPlugin(ref.pluginId);
+              adapterStarts.set(ref.pluginId, pending);
+              return pending;
+            },
+            initialPluginController.signal,
+          );
+          // History-only Append outcomes must recover even when no Queue row remains.
+          for (const threadId of await messageStore.listUnresolvedAppendThreadIds()) {
+            void queueProcessor.reconcileAppendDeliveries(threadId);
+          }
+          for (const scope of startupRecovery.queueResumeScopes) {
+            try {
+              await queueProcessor.requestDrain(scope.threadId);
+            } catch (error) {
+              app.log.warn(
+                { error, threadId: scope.threadId, userId: scope.userId },
+                '[api] Failed to resume reconciled durable Queue scope',
+              );
+            }
+          }
+          // F048 Phase C: after the Queue resumed, wake each cat this restart cut off, once, in its thread.
+          const restartContinuation = await continueRestartInterruptedCats(
+            {
+              turns: turnExecutionStore,
+              messages: messageStore,
+              queue: invocationQueue,
+              deliver: schedulerDeliver,
+              log: app.log,
+            },
+            childRecovery.invocationIds,
+          );
+          // F337: continuations still owed — sleeps promised before this restart, and turns the previous
+          // stop cut off — recovered from the durable owed set (delivery is idempotent and skips cats
+          // that already ran again).
+          const owedContinuation = await recoverOwedContinuations({
+            turns: turnExecutionStore,
+            scheduler: hostSleepContinuation,
+            log: app.log,
+          }).catch((error: unknown) => ({ error: String(error) }));
+          app.log.info(
+            {
+              authRecovery,
+              childRecovery,
+              startupRecovery,
+              restartContinuation,
+              owedContinuation,
+              windowsJobRecovery: { released: windowsJobTeardowns.released, ...windowsJobEvidence },
+            },
+            '[api] F298 callback auth + TurnExecution + Queue/History startup recovery completed',
+          );
+          bootSupervisor.markOk('history-recovery', 1);
+        } catch (error) {
+          bootSupervisor.markDegraded('history-recovery', 1, {
+            errorCode: 'HISTORY_RECOVERY_FAILED',
+            message: '历史执行恢复失败，已继续提供 API 服务（回调准入保持关闭）。',
+            recoveryHint: '请查看桌面日志中的历史恢复错误后重启桌面版；历史数据未被删除。',
+          });
+          throw error;
+        }
       },
       onRecoveryError: (error) => {
         app.log.warn(
@@ -6841,8 +7051,14 @@ async function initializeApi(
     await apiInstanceLease?.release().catch(() => {});
     throw err;
   }
-  if (runtimeDeploymentContext) {
-    try {
+  await bootSupervisor.isolate(
+    {
+      id: 'deployment-readiness',
+      tier: 2,
+      recoveryHint: '部署就绪状态记录失败，不影响当前界面；请查看桌面日志中的运行时部署错误。',
+    },
+    async () => {
+      if (!runtimeDeploymentContext) return;
       const readiness = await checkReadiness();
       if (readiness.status === 'ready') {
         await runtimeDeploymentContext.ledger.markReady({
@@ -6853,10 +7069,9 @@ async function initializeApi(
       } else {
         app.log.warn({ readiness }, '[F323] API listened but deployment readiness remains unknown');
       }
-    } catch (error) {
-      app.log.error({ error }, '[F323] failed to persist API readiness; deployment waits remain armed');
-    }
-  }
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过部署就绪状态写入。' },
+  );
   app.log.info(`[api] Server running on ${address}`);
   app.log.info(`[ws] WebSocket server ready`);
 
@@ -6871,384 +7086,544 @@ async function initializeApi(
 
   // F118 post-close: stale age only admits a candidate. A serialized explicit
   // reaper must also prove the exact provider/child owner absent or terminal.
-  const INVOCATION_OWNER_REAPER_INTERVAL_MS = 5 * 60_000;
-  try {
-    await invocationOwnerReaper.runOnce();
-  } catch (err) {
-    app.log.warn({ err }, '[api] F118 invocation owner reaper startup sweep failed (best-effort)');
-  }
-  invocationOwnerReaperTimer = startSerializedInvocationOwnerReaperInterval({
-    reaper: invocationOwnerReaper,
-    intervalMs: INVOCATION_OWNER_REAPER_INTERVAL_MS,
-    onError: (err) => {
-      app.log.warn({ err }, '[api] F118 invocation owner reaper sweep failed (best-effort)');
+  await bootSupervisor.isolate(
+    {
+      id: 'invocation-owner-reaper',
+      tier: 1,
+      recoveryHint: '后台执行所有者回收未启动，不影响当前界面；重启桌面版后会再次尝试。',
     },
-  });
-  invocationOwnerReaperTimer.unref();
+    async () => {
+      const INVOCATION_OWNER_REAPER_INTERVAL_MS = 5 * 60_000;
+      try {
+        await invocationOwnerReaper.runOnce();
+      } catch (err) {
+        app.log.warn({ err }, '[api] F118 invocation owner reaper startup sweep failed (best-effort)');
+      }
+      invocationOwnerReaperTimer = startSerializedInvocationOwnerReaperInterval({
+        reaper: invocationOwnerReaper,
+        intervalMs: INVOCATION_OWNER_REAPER_INTERVAL_MS,
+        onError: (err) => {
+          app.log.warn({ err }, '[api] F118 invocation owner reaper sweep failed (best-effort)');
+        },
+      });
+      invocationOwnerReaperTimer.unref();
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过后台执行所有者回收。' },
+  );
 
   // F145 P0: Kill orphan agent-browser headless Chrome processes from previous sessions.
-  try {
-    const { cleanOrphanAgentBrowserChrome } = await import('./utils/orphan-chrome-cleaner.js');
-    await cleanOrphanAgentBrowserChrome(app.log);
-  } catch (err) {
-    app.log.warn(`[api] Orphan Chrome cleanup failed (best-effort): ${String(err)}`);
-  }
-
-  const RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS = Number.parseInt(
-    process.env.CAT_CAFE_RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS ?? '30000',
-    10,
-  );
-  try {
-    await runtimeSessionSealReaper.runOnce();
-  } catch (err) {
-    app.log.warn({ err }, '[api] F211 runtime session seal reaper startup sweep failed (best-effort)');
-  }
-  runtimeSessionSealReaperTimer = startSerializedRuntimeSessionSealReaperInterval({
-    runtimeSessionSealReaper,
-    intervalMs:
-      Number.isSafeInteger(RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS) && RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS > 0
-        ? RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS
-        : 30_000,
-    onError: (err) => {
-      app.log.warn({ err }, '[api] F211 runtime session seal recovery failed');
+  await bootSupervisor.isolate(
+    {
+      id: 'orphan-chrome-cleanup',
+      tier: 2,
+      recoveryHint: '历史无头浏览器清理失败，不影响当前界面；可手动结束残留的 Chrome 进程。',
     },
-  });
-  runtimeSessionSealReaperTimer.unref();
+    async () => {
+      const { cleanOrphanAgentBrowserChrome } = await import('./utils/orphan-chrome-cleaner.js');
+      await cleanOrphanAgentBrowserChrome(app.log);
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过历史无头浏览器清理。' },
+  );
+
+  await bootSupervisor.isolate(
+    {
+      id: 'runtime-session-reaper',
+      tier: 1,
+      recoveryHint: '运行时会话封存回收未启动，不影响当前界面；重启桌面版后会再次尝试。',
+    },
+    async () => {
+      const RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS = Number.parseInt(
+        process.env.CAT_CAFE_RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS ?? '30000',
+        10,
+      );
+      try {
+        await runtimeSessionSealReaper.runOnce();
+      } catch (err) {
+        app.log.warn({ err }, '[api] F211 runtime session seal reaper startup sweep failed (best-effort)');
+      }
+      runtimeSessionSealReaperTimer = startSerializedRuntimeSessionSealReaperInterval({
+        runtimeSessionSealReaper,
+        intervalMs:
+          Number.isSafeInteger(RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS) && RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS > 0
+            ? RUNTIME_SESSION_SEAL_REAPER_INTERVAL_MS
+            : 30_000,
+        onError: (err) => {
+          app.log.warn({ err }, '[api] F211 runtime session seal recovery failed');
+        },
+      });
+      runtimeSessionSealReaperTimer.unref();
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过运行时会话封存回收。' },
+  );
 
   // F118 Hardening: Global session reaper — startup sweep + periodic scan.
   // Reconciles sessions stuck in 'sealing' state that the per-invoke lazy
   // reaper would never visit (e.g., threads with no subsequent invocations).
-  const GLOBAL_REAPER_INTERVAL_MS = 5 * 60_000;
-  try {
-    await sessionSealer.reconcileAllStuck();
-  } catch (err) {
-    app.log.warn({ err }, '[api] F118 global reaper startup sweep failed (best-effort)');
-  }
-  const globalReaperTimer = setInterval(async () => {
-    try {
-      await sessionSealer.reconcileAllStuck();
-    } catch (err) {
-      app.log.warn({ err }, '[api] F118 global session recovery failed');
-    }
-  }, GLOBAL_REAPER_INTERVAL_MS);
-  globalReaperTimer.unref();
+  await bootSupervisor.isolate(
+    {
+      id: 'global-session-reaper',
+      tier: 1,
+      recoveryHint: '全局会话回收未启动，不影响当前界面；重启桌面版后会再次尝试。',
+    },
+    async () => {
+      const GLOBAL_REAPER_INTERVAL_MS = 5 * 60_000;
+      try {
+        await sessionSealer.reconcileAllStuck();
+      } catch (err) {
+        app.log.warn({ err }, '[api] F118 global reaper startup sweep failed (best-effort)');
+      }
+      const globalReaperTimer = setInterval(async () => {
+        try {
+          await sessionSealer.reconcileAllStuck();
+        } catch (err) {
+          app.log.warn({ err }, '[api] F118 global session recovery failed');
+        }
+      }, GLOBAL_REAPER_INTERVAL_MS);
+      globalReaperTimer.unref();
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过全局会话回收。' },
+  );
 
   // Log server startup to audit log (best-effort: don't crash if audit dir unwritable)
-  const auditLog = getEventAuditLog();
-  try {
-    await auditLog.append({
-      type: AuditEventTypes.SERVER_STARTED,
-      data: { address, port: PORT, host: HOST, redis: redisClient ? 'connected' : 'memory' },
-    });
-  } catch (err) {
-    app.log.warn(`[api] Audit log write failed (best-effort): ${String(err)}`);
-  }
+  let auditLog: ReturnType<typeof getEventAuditLog> | undefined;
+  await bootSupervisor.isolate(
+    {
+      id: 'audit-log',
+      tier: 1,
+      recoveryHint: '启动审计日志写入失败，不影响当前界面；请检查审计日志目录是否可写。',
+    },
+    async () => {
+      auditLog = getEventAuditLog();
+      await auditLog.append({
+        type: AuditEventTypes.SERVER_STARTED,
+        data: { address, port: PORT, host: HOST, redis: redisClient ? 'connected' : 'memory' },
+      });
+    },
+  );
 
   // Best-effort: regenerate CLI configs at startup so runtime-derived env
   // (Gemini placeholders, Antigravity sidecar key files) reaches CLI config.
-  try {
-    const result = await regenerateStartupCliConfigs(process.cwd());
-    if (result.generated) {
-      app.log.info('[api] CLI configs regenerated at startup');
-    }
-  } catch (err) {
-    app.log.warn(`[api] CLI config regeneration failed (best-effort): ${String(err)}`);
-  }
+  await bootSupervisor.isolate(
+    {
+      id: 'cli-config-sync',
+      tier: 2,
+      recoveryHint: 'CLI 配置同步失败，不影响当前界面；请检查本地 CLI 配置目录权限后重启桌面版。',
+    },
+    async () => {
+      const result = await regenerateStartupCliConfigs(process.cwd());
+      if (result.generated) {
+        app.log.info('[api] CLI configs regenerated at startup');
+      }
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过 CLI 配置同步。' },
+  );
 
-  // clowder-ai#340: Account startup — fail-fast (LL-043 / migration conflict / corrupt credentials).
-  // Errors propagate to main().catch → process.exit(1).
-  {
-    const { accountStartupHook } = await import('./config/account-startup.js');
-    const startupResult = accountStartupHook(findMonorepoRoot(process.cwd()));
-    app.log.info(`[api] clowder-ai#340 accounts: ${startupResult.accountCount} account(s) loaded`);
+  // Account startup used to be fail-fast (LL-043 / migration conflict / corrupt credentials).
+  // Tier 2 bulkhead: an unreadable account store now degrades the accounts subsystem instead of
+  // killing the already-listening API. Safe mode skips migration and validation entirely.
+  const accountBoot = await bootSupervisor.isolate(
+    {
+      id: 'accounts',
+      tier: 2,
+      recoveryHint:
+        '请先备份账号与凭据文件（credentials.json、accounts.json、provider-profiles.json），修复后重启桌面版；也可在启动失败弹窗选择“以安全模式启动（仅本次，保留数据）”。原始数据未被删除。',
+    },
+    async () => {
+      const { accountStartupHook } = await import('./config/account-startup.js');
+      return accountStartupHook(findMonorepoRoot(process.cwd()));
+    },
+    {
+      skipInSafeMode: true,
+      skipErrorCode: 'SAFE_MODE_ACCOUNTS_SKIPPED',
+      skipMessage: '安全模式：已跳过账号迁移与账号启动校验；历史账号数据未改动。',
+      describeFailure: (error) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        if (/credentials read failed/i.test(reason)) {
+          return {
+            errorCode: 'ACCOUNT_CREDENTIALS_UNREADABLE',
+            message: '账号凭据文件无法读取或格式损坏，已跳过账号启动校验；原始数据未改动。',
+          };
+        }
+        if (/LL-043/i.test(reason)) {
+          return {
+            errorCode: 'ACCOUNT_LEGACY_MIGRATION_FAILED',
+            message: '旧版账号配置迁移失败或迁移结果为空，已跳过账号启动校验；原始数据未改动。',
+          };
+        }
+        if (/migration|conflict/i.test(reason)) {
+          return {
+            errorCode: 'ACCOUNT_MIGRATION_CONFLICT',
+            message: '账号配置迁移发生冲突，已跳过账号启动校验；原始数据未改动。',
+          };
+        }
+        return {
+          errorCode: 'ACCOUNT_STARTUP_FAILED',
+          message: '账号启动校验失败，已跳过账号启动校验；原始数据未改动。',
+        };
+      },
+    },
+  );
+  if (accountBoot.status === 'ok') {
+    const startupResult = accountBoot.value;
+    app.log.info(`[api] accounts: ${startupResult.accountCount} account(s) loaded`);
     for (const diagnostic of startupResult.unavailableAccounts) {
       app.log.warn({ ...diagnostic }, '[api] account unavailable; other accounts remain usable');
     }
+  } else if (accountBoot.status === 'skipped') {
+    app.log.info('[boot] safe mode: accounts startup validation skipped; original data untouched');
   }
 
-  // F140 Phase 3b: connector invoke trigger (auto-invoke cat after review feedback delivery via polling)
-  type StreamingHookPort = Parameters<typeof queueProcessor.setStreamingHook>[0];
-  const composeStreamingHook = (): StreamingHookPort => {
-    const lifecycle = pluginRuntime.lifecycleDelivery;
-    const project = async (operation: string, call: () => Promise<void>): Promise<void> => {
-      try {
-        await call();
-      } catch (err) {
-        app.log.warn({ err, operation }, '[messaging] streaming projection failed');
-      }
-    };
-    return {
-      async onStreamStart(threadId, catId, invocationId) {
-        if (catId && invocationId)
-          await project('lifecycle.started', () => lifecycle.onStreamStart(threadId, catId, invocationId));
-      },
-      async onStreamChunk() {},
-      async onStreamEnd(threadId, text, invocationId) {
-        if (invocationId) await project('lifecycle.ended', () => lifecycle.onStreamEnd(threadId, text, invocationId));
-      },
-      async onClosureCatchingUp(threadId, catId, invocationId) {
-        if (invocationId)
-          await project('lifecycle.catching_up', () => lifecycle.onClosureCatchingUp(threadId, catId, invocationId));
-      },
-      async onClosureBlocked(threadId, catId, reason, invocationId) {
-        if (invocationId)
-          await project('lifecycle.blocked', () => lifecycle.onClosureBlocked(threadId, catId, reason, invocationId));
-      },
-      async cleanupPlaceholders() {},
-      async notifyDeliveryBatchDone(threadId, chainDone, status, invocationId) {
-        await project('lifecycle.settled', () =>
-          lifecycle.notifyDeliveryBatchDone(threadId, chainDone, status, invocationId),
+  // Tier 2 streaming hooks + limb delivery + managed wake wiring. In safe mode none
+  // of these optional carriers are attached; a failure only degrades this group.
+  const wiringSocketManager = socketManager;
+  await bootSupervisor.isolate(
+    {
+      id: 'runtime-wiring',
+      tier: 2,
+      recoveryHint: '流式回调、Limb 或唤醒接线失败，核心界面仍可使用；请查看桌面日志后重启桌面版。',
+    },
+    async () => {
+      if (!wiringSocketManager) throw new Error('SocketManager is not initialized');
+      // F140 Phase 3b: connector invoke trigger (auto-invoke cat after review feedback delivery via polling)
+      type StreamingHookPort = Parameters<typeof queueProcessor.setStreamingHook>[0];
+      const composeStreamingHook = (): StreamingHookPort => {
+        const lifecycle = pluginRuntime.lifecycleDelivery;
+        const project = async (operation: string, call: () => Promise<void>): Promise<void> => {
+          try {
+            await call();
+          } catch (err) {
+            app.log.warn({ err, operation }, '[messaging] streaming projection failed');
+          }
+        };
+        return {
+          async onStreamStart(threadId, catId, invocationId) {
+            if (catId && invocationId)
+              await project('lifecycle.started', () => lifecycle.onStreamStart(threadId, catId, invocationId));
+          },
+          async onStreamChunk() {},
+          async onStreamEnd(threadId, text, invocationId) {
+            if (invocationId)
+              await project('lifecycle.ended', () => lifecycle.onStreamEnd(threadId, text, invocationId));
+          },
+          async onClosureCatchingUp(threadId, catId, invocationId) {
+            if (invocationId)
+              await project('lifecycle.catching_up', () =>
+                lifecycle.onClosureCatchingUp(threadId, catId, invocationId),
+              );
+          },
+          async onClosureBlocked(threadId, catId, reason, invocationId) {
+            if (invocationId)
+              await project('lifecycle.blocked', () =>
+                lifecycle.onClosureBlocked(threadId, catId, reason, invocationId),
+              );
+          },
+          async cleanupPlaceholders() {},
+          async notifyDeliveryBatchDone(threadId, chainDone, status, invocationId) {
+            await project('lifecycle.settled', () =>
+              lifecycle.notifyDeliveryBatchDone(threadId, chainDone, status, invocationId),
+            );
+          },
+        };
+      };
+      const pluginLifecycleHook = composeStreamingHook();
+      queueProcessor.setStreamingHook(pluginLifecycleHook);
+
+      const { LimbTranscriptCatDelivery } = await import('./domains/limb/LimbTranscriptCatDelivery.js');
+      const { deliverConnectorMessage: deliverLimbTranscript } = await import(
+        './infrastructure/email/deliver-connector-message.js'
+      );
+      limbTranscriptDelivery = new LimbTranscriptCatDelivery({
+        isKnownCat: (catId) => catRegistry.tryGet(catId) !== undefined,
+        deliverFn: deliverLimbTranscript,
+        deliveryDeps: { delivery: persistedQueueDelivery },
+      });
+      const { LimbOutboundDeliveryHook } = await import('./domains/limb/LimbOutboundDeliveryHook.js');
+      const limbOutboundDelivery = new LimbOutboundDeliveryHook({
+        bindingStore: limbEmbodimentBindingStore,
+        limbRegistry,
+      });
+
+      // holdBallDeps is built before composition finishes, and the route reads these at request time
+      // through the object reference, so late binding is safe.
+      // Post-commit notification for an already-durable wake. Both effects are best-effort and
+      // independent; see managed-wake-admitted-notifier.ts for why the drain must not be sequenced
+      // behind the broadcast.
+      const wakeQueueEmitter = wiringSocketManager;
+      const notifyManagedWakeAdmitted = createManagedWakeAdmittedNotifier({
+        ...(wakeQueueEmitter
+          ? {
+              broadcastQueueUpdate: (threadId: string, userId: string) =>
+                emitQueueUpdated(
+                  wakeQueueEmitter,
+                  userId,
+                  threadId,
+                  invocationQueue.list(threadId, userId),
+                  'enqueued',
+                ),
+            }
+          : {}),
+        ...(queueProcessor.requestDrain
+          ? { requestDrain: (threadId: string) => queueProcessor.requestDrain?.(threadId) }
+          : {}),
+        log: { warn: (context, message) => app.log.warn(context, message) },
+      });
+
+      const admitManagedWake = createManagedCommandWakeAdmission({
+        queue: invocationQueue,
+        messageStore,
+        notifyAdmitted: notifyManagedWakeAdmitted,
+      });
+      // Physical embodiment is independent of IM packages and their subscriptions.
+      const embodimentOutbound: NonNullable<typeof callbackOpts.outboundHook> = {
+        async deliver(threadId, content, catId, _rich, _meta, _origin, triggerMessageId) {
+          try {
+            await limbOutboundDelivery.deliver(threadId, content, catId as CatId | undefined, triggerMessageId);
+          } catch (err) {
+            app.log.error({ err, threadId, catId }, 'Physical limb outbound delivery failed');
+          }
+        },
+      };
+      queueProcessor.setOutboundHook(embodimentOutbound);
+      callbackOpts.outboundHook = embodimentOutbound;
+      (messagesOpts as { outboundHook?: typeof embodimentOutbound }).outboundHook = embodimentOutbound;
+      queueProcessor.setThreadMetaLookup(deliveryThreadMeta);
+
+      // F167 Phase P: late-bind invokeTrigger into holdBallDeps for wakeWhen command completion.
+      // holdBallDeps is defined before invokeTrigger exists, but the route handler reads
+      // deps.invokeTrigger at request time (closure over object reference), so late binding is safe.
+      if (callbackOpts.holdBallDeps) {
+        const holdBallDeps = callbackOpts.holdBallDeps as unknown as Record<string, unknown>;
+        // The route has no Queue handle of its own; composition hands it the one admission port.
+        holdBallDeps.admitManagedWake = admitManagedWake;
+        const { ManagedCommandWakeRecoverySweep } = await import(
+          './domains/ball-custody/ManagedCommandWakeRecoverySweep.js'
         );
-      },
-    };
-  };
-  const pluginLifecycleHook = composeStreamingHook();
-  queueProcessor.setStreamingHook(pluginLifecycleHook);
+        const recovery = new ManagedCommandWakeRecoverySweep({
+          dynamicTaskStore,
+          messageStore,
+          socketManager: wiringSocketManager,
+          taskRunner: taskRunnerV2,
+          invocationRecordStore,
+          actionSuccessorLeaseStore,
+          admitWake: admitManagedWake,
+          isCommandRunnerActive: isManagedWakeRunnerActive,
+          canNotifyOwner: async ({ threadId, userId, catId }) => {
+            const thread = await threadStore.get(threadId);
+            return !!thread && !thread.deletedAt && thread.createdBy === userId && !!catRegistry.tryGet(catId);
+          },
+          ...createManagedCommandWakeCarrierAdapter({
+            messageStore,
+            invocationRecordStore,
+            invocationQueue,
+          }),
+        });
+        managedCommandWakeRecovery = recovery;
+        const { attachManagedCommandWaitLifecycleEvents } = await import(
+          './domains/ball-custody/managed-command-wait-lifecycle-events.js'
+        );
+        detachManagedWaitEvents = attachManagedCommandWaitLifecycleEvents(
+          messageStore,
+          (message) => recovery.onMessageLifecycleChanged(message),
+          { warn: (context, message) => app.log.warn(context, message) },
+        );
+        (callbackOpts.holdBallDeps as unknown as Record<string, unknown>).managedCommandWakeRecovery = recovery;
+        taskRunnerV2.setManagedCommandWakeRecovery((taskId) => recovery.recordFallbackDue(taskId));
 
-  const { LimbTranscriptCatDelivery } = await import('./domains/limb/LimbTranscriptCatDelivery.js');
-  const { deliverConnectorMessage: deliverLimbTranscript } = await import(
-    './infrastructure/email/deliver-connector-message.js'
+        taskRunnerV2.registerRecoveryLoop({
+          id: 'managed-command-wake',
+          intervalMs: 30_000,
+          observe: observeRecoveryLoop,
+          runOnce: async () => ({ ...(await recovery.runOnce()) }),
+        });
+      }
+
+      // F139 Phase 4b: late-bind invokeTrigger so templates can wake cats
+
+      // F167 Phase M: late-bind busy checker for pre-fire defer (hold_ball activation).
+      // Same thread-busy signal as delivery-batch-done (messages.ts:1822 /
+      // When a hold wake fires while the cat is mid-work, the scheduler re-arms the
+      // once-task instead of delivering a stale wake ("history replay").
+      taskRunnerV2.setBusyChecker(
+        (threadId) => invocationTracker.has(threadId) || queueProcessor.isThreadBusy(threadId),
+      );
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过流式回调、Limb 与唤醒接线。' },
   );
-  limbTranscriptDelivery = new LimbTranscriptCatDelivery({
-    isKnownCat: (catId) => catRegistry.tryGet(catId) !== undefined,
-    deliverFn: deliverLimbTranscript,
-    deliveryDeps: { delivery: persistedQueueDelivery },
-  });
-  const { LimbOutboundDeliveryHook } = await import('./domains/limb/LimbOutboundDeliveryHook.js');
-  const limbOutboundDelivery = new LimbOutboundDeliveryHook({
-    bindingStore: limbEmbodimentBindingStore,
-    limbRegistry,
-  });
 
-  // holdBallDeps is built before composition finishes, and the route reads these at request time
-  // through the object reference, so late binding is safe.
-  // Post-commit notification for an already-durable wake. Both effects are best-effort and
-  // independent; see managed-wake-admitted-notifier.ts for why the drain must not be sequenced
-  // behind the broadcast.
-  const wakeQueueEmitter = socketManager;
-  const notifyManagedWakeAdmitted = createManagedWakeAdmittedNotifier({
-    ...(wakeQueueEmitter
-      ? {
-          broadcastQueueUpdate: (threadId: string, userId: string) =>
-            emitQueueUpdated(wakeQueueEmitter, userId, threadId, invocationQueue.list(threadId, userId), 'enqueued'),
-        }
-      : {}),
-    ...(queueProcessor.requestDrain
-      ? { requestDrain: (threadId: string) => queueProcessor.requestDrain?.(threadId) }
-      : {}),
-    log: { warn: (context, message) => app.log.warn(context, message) },
-  });
-
-  const admitManagedWake = createManagedCommandWakeAdmission({
-    queue: invocationQueue,
-    messageStore,
-    notifyAdmitted: notifyManagedWakeAdmitted,
-  });
-  // Physical embodiment is independent of IM packages and their subscriptions.
-  const embodimentOutbound: NonNullable<typeof callbackOpts.outboundHook> = {
-    async deliver(threadId, content, catId, _rich, _meta, _origin, triggerMessageId) {
-      try {
-        await limbOutboundDelivery.deliver(threadId, content, catId as CatId | undefined, triggerMessageId);
-      } catch (err) {
-        app.log.error({ err, threadId, catId }, 'Physical limb outbound delivery failed');
+  await bootSupervisor.isolate(
+    {
+      id: 'deployment-wait-recovery',
+      tier: 2,
+      recoveryHint: '部署等待恢复未启动，不影响当前界面；重启桌面版后会再次尝试。',
+    },
+    async () => {
+      const deliveryDeps = { delivery: persistedQueueDelivery };
+      const waitEventLogModule = await import('./domains/ball-custody/WaitLifecycleEventLog.js');
+      const waitEventLog = redisClient
+        ? new waitEventLogModule.RedisWaitLifecycleEventLog(redisClient)
+        : new waitEventLogModule.MemoryWaitLifecycleEventLog();
+      if (runtimeDeploymentContext) {
+        const [{ DeploymentWaitLifecycleService }, { DeploymentWaitRecoverySweep }] = await Promise.all([
+          import('./domains/runtime-deployment/DeploymentWaitLifecycleService.js'),
+          import('./domains/runtime-deployment/DeploymentWaitRecoverySweep.js'),
+        ]);
+        const deploymentWaitLifecycle = new DeploymentWaitLifecycleService({
+          taskStore,
+          messageStore,
+          handoffProposalStore,
+          sessionChainStore,
+          authorizationRegistry: registry,
+          deliveryDeps,
+          eventLog: waitEventLog,
+          log: app.log,
+          bootId: runtimeDeploymentContext.bootId,
+          turnExecutionStore,
+          currentObservation: async (outcome) => {
+            const deploymentId = outcome.subjectRef.split(':')[2];
+            if (!deploymentId) return null;
+            return runtimeDeploymentContext.provider.observe({
+              deploymentId,
+              ...(outcome.deploymentMatch?.kind === 'revision_included' && outcome.deploymentMatch.targetRevision
+                ? { targetRevision: outcome.deploymentMatch.targetRevision }
+                : {}),
+            });
+          },
+        });
+        deploymentWaitLifecycleHolder.current = deploymentWaitLifecycle;
+        const deploymentWaitRecovery = new DeploymentWaitRecoverySweep(
+          taskStore,
+          runtimeDeploymentContext.provider,
+          deploymentWaitLifecycle,
+          app.log,
+        );
+        deploymentWaitRecoveryLoop = deploymentWaitRecovery;
+        runDeploymentWaitRecovery = async () => {
+          const result = await deploymentWaitRecovery.run();
+          if (result.checked > 0 || result.recovered > 0) {
+            app.log.info({ result }, '[F323] deployment wait recovery sweep completed');
+          }
+        };
+        await runDeploymentWaitRecovery();
+        deploymentWaitRecovery.startPeriodic();
       }
     },
-  };
-  queueProcessor.setOutboundHook(embodimentOutbound);
-  callbackOpts.outboundHook = embodimentOutbound;
-  (messagesOpts as { outboundHook?: typeof embodimentOutbound }).outboundHook = embodimentOutbound;
-  queueProcessor.setThreadMetaLookup(deliveryThreadMeta);
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过部署等待恢复。' },
+  );
 
-  // F167 Phase P: late-bind invokeTrigger into holdBallDeps for wakeWhen command completion.
-  // holdBallDeps is defined before invokeTrigger exists, but the route handler reads
-  // deps.invokeTrigger at request time (closure over object reference), so late binding is safe.
-  if (callbackOpts.holdBallDeps) {
-    const holdBallDeps = callbackOpts.holdBallDeps as unknown as Record<string, unknown>;
-    // The route has no Queue handle of its own; composition hands it the one admission port.
-    holdBallDeps.admitManagedWake = admitManagedWake;
-    const { ManagedCommandWakeRecoverySweep } = await import(
-      './domains/ball-custody/ManagedCommandWakeRecoverySweep.js'
-    );
-    const recovery = new ManagedCommandWakeRecoverySweep({
-      dynamicTaskStore,
-      messageStore,
-      socketManager,
-      taskRunner: taskRunnerV2,
-      invocationRecordStore,
-      actionSuccessorLeaseStore,
-      admitWake: admitManagedWake,
-      isCommandRunnerActive: isManagedWakeRunnerActive,
-      canNotifyOwner: async ({ threadId, userId, catId }) => {
-        const thread = await threadStore.get(threadId);
-        return !!thread && !thread.deletedAt && thread.createdBy === userId && !!catRegistry.tryGet(catId);
-      },
-      ...createManagedCommandWakeCarrierAdapter({
-        messageStore,
-        invocationRecordStore,
-        invocationQueue,
-      }),
-    });
-    managedCommandWakeRecovery = recovery;
-    const { attachManagedCommandWaitLifecycleEvents } = await import(
-      './domains/ball-custody/managed-command-wait-lifecycle-events.js'
-    );
-    detachManagedWaitEvents = attachManagedCommandWaitLifecycleEvents(
-      messageStore,
-      (message) => recovery.onMessageLifecycleChanged(message),
-      { warn: (context, message) => app.log.warn(context, message) },
-    );
-    (callbackOpts.holdBallDeps as unknown as Record<string, unknown>).managedCommandWakeRecovery = recovery;
-    taskRunnerV2.setManagedCommandWakeRecovery((taskId) => recovery.recordFallbackDue(taskId));
-
-    taskRunnerV2.registerRecoveryLoop({
-      id: 'managed-command-wake',
-      intervalMs: 30_000,
-      observe: observeRecoveryLoop,
-      runOnce: async () => ({ ...(await recovery.runOnce()) }),
-    });
-  }
-
-  // F139 Phase 4b: late-bind invokeTrigger so templates can wake cats
-
-  // F167 Phase M: late-bind busy checker for pre-fire defer (hold_ball activation).
-  // Same thread-busy signal as delivery-batch-done (messages.ts:1822 /
-  // When a hold wake fires while the cat is mid-work, the scheduler re-arms the
-  // once-task instead of delivering a stale wake ("history replay").
-  taskRunnerV2.setBusyChecker((threadId) => invocationTracker.has(threadId) || queueProcessor.isThreadBusy(threadId));
-
-  {
-    const deliveryDeps = { delivery: persistedQueueDelivery };
-    const waitEventLogModule = await import('./domains/ball-custody/WaitLifecycleEventLog.js');
-    const waitEventLog = redisClient
-      ? new waitEventLogModule.RedisWaitLifecycleEventLog(redisClient)
-      : new waitEventLogModule.MemoryWaitLifecycleEventLog();
-    if (runtimeDeploymentContext) {
-      const [{ DeploymentWaitLifecycleService }, { DeploymentWaitRecoverySweep }] = await Promise.all([
-        import('./domains/runtime-deployment/DeploymentWaitLifecycleService.js'),
-        import('./domains/runtime-deployment/DeploymentWaitRecoverySweep.js'),
-      ]);
-      const deploymentWaitLifecycle = new DeploymentWaitLifecycleService({
-        taskStore,
-        messageStore,
-        handoffProposalStore,
-        sessionChainStore,
-        authorizationRegistry: registry,
-        deliveryDeps,
-        eventLog: waitEventLog,
-        log: app.log,
-        bootId: runtimeDeploymentContext.bootId,
-        turnExecutionStore,
-        currentObservation: async (outcome) => {
-          const deploymentId = outcome.subjectRef.split(':')[2];
-          if (!deploymentId) return null;
-          return runtimeDeploymentContext.provider.observe({
-            deploymentId,
-            ...(outcome.deploymentMatch?.kind === 'revision_included' && outcome.deploymentMatch.targetRevision
-              ? { targetRevision: outcome.deploymentMatch.targetRevision }
-              : {}),
-          });
-        },
-      });
-      deploymentWaitLifecycleHolder.current = deploymentWaitLifecycle;
-      const deploymentWaitRecovery = new DeploymentWaitRecoverySweep(
-        taskStore,
-        runtimeDeploymentContext.provider,
-        deploymentWaitLifecycle,
-        app.log,
-      );
-      deploymentWaitRecoveryLoop = deploymentWaitRecovery;
-      runDeploymentWaitRecovery = async () => {
-        const result = await deploymentWaitRecovery.run();
-        if (result.checked > 0 || result.recovered > 0) {
-          app.log.info({ result }, '[F323] deployment wait recovery sweep completed');
+  // Tier 2: scheduler/template hydration reads historical SQLite state; isolate it and
+  // skip it entirely in safe mode so a bad history row cannot abort startup.
+  await bootSupervisor.isolate(
+    {
+      id: 'scheduler-hydration',
+      tier: 2,
+      recoveryHint: '历史定时任务或模板恢复失败，当前界面仍可使用；请查看桌面日志后重启桌面版。',
+    },
+    async () => {
+      // F139 Phase 3B: Hydrate pack templates from SQLite into TemplateRegistry
+      const { isF255PresentLoopBuiltinRef } = await import('./infrastructure/scheduler/f255-template-boundary.js');
+      const packDefs = packTemplateStore.listAll();
+      let packHydrated = 0;
+      for (const def of packDefs) {
+        if (isF255PresentLoopBuiltinRef(def.builtinTemplateRef)) {
+          app.log.warn(`[api] F255: refused Present Loop pack delegate "${def.templateId}" during hydration`);
+          continue;
         }
-      };
-      await runDeploymentWaitRecovery();
-      deploymentWaitRecovery.startPeriodic();
-    }
-  }
+        const builtin = templateRegistry.get(def.builtinTemplateRef);
+        if (builtin) {
+          templateRegistry.register({
+            templateId: def.templateId,
+            label: def.label,
+            category: def.category,
+            description: def.description,
+            subjectKind: def.subjectKind,
+            defaultTrigger: def.defaultTrigger,
+            paramSchema:
+              def.paramSchema as import('./infrastructure/scheduler/templates/types.js').TaskTemplate['paramSchema'],
+            createSpec: builtin.createSpec,
+          });
+          packHydrated++;
+        }
+      }
+      if (packHydrated > 0) app.log.info(`[api] F139: hydrated ${packHydrated} pack template(s)`);
 
-  // F139 Phase 3B: Hydrate pack templates from SQLite into TemplateRegistry
-  const { isF255PresentLoopBuiltinRef } = await import('./infrastructure/scheduler/f255-template-boundary.js');
-  const packDefs = packTemplateStore.listAll();
-  let packHydrated = 0;
-  for (const def of packDefs) {
-    if (isF255PresentLoopBuiltinRef(def.builtinTemplateRef)) {
-      app.log.warn(`[api] F255: refused Present Loop pack delegate "${def.templateId}" during hydration`);
-      continue;
-    }
-    const builtin = templateRegistry.get(def.builtinTemplateRef);
-    if (builtin) {
-      templateRegistry.register({
-        templateId: def.templateId,
-        label: def.label,
-        category: def.category,
-        description: def.description,
-        subjectKind: def.subjectKind,
-        defaultTrigger: def.defaultTrigger,
-        paramSchema:
-          def.paramSchema as import('./infrastructure/scheduler/templates/types.js').TaskTemplate['paramSchema'],
-        createSpec: builtin.createSpec,
-      });
-      packHydrated++;
-    }
-  }
-  if (packHydrated > 0) app.log.info(`[api] F139: hydrated ${packHydrated} pack template(s)`);
+      // F139 Phase 3A: Hydrate dynamic tasks from SQLite before starting
+      if (waitTerminationService) {
+        const recoveredTerminations = await waitTerminationService.recoverExecutionProjections();
+        if (recoveredTerminations > 0) {
+          app.log.info({ recoveredTerminations }, '[api] F280: recovered terminal wait execution projections');
+        }
+      }
+      const hydrated = taskRunnerV2.hydrateDynamic(dynamicTaskStore, templateRegistry);
+      if (hydrated > 0) app.log.info(`[api] F139: hydrated ${hydrated} dynamic task(s)`);
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过定时任务与模板恢复。' },
+  );
 
-  // F139 Phase 3A: Hydrate dynamic tasks from SQLite before starting
-  if (waitTerminationService) {
-    const recoveredTerminations = await waitTerminationService.recoverExecutionProjections();
-    if (recoveredTerminations > 0) {
-      app.log.info({ recoveredTerminations }, '[api] F280: recovered terminal wait execution projections');
-    }
-  }
-  const hydrated = taskRunnerV2.hydrateDynamic(dynamicTaskStore, templateRegistry);
-  if (hydrated > 0) app.log.info(`[api] F139: hydrated ${hydrated} dynamic task(s)`);
-
-  // F233 PR4: realtime blocked-task probe. Side effects live here, not in projector/rebuild.
-  if (ballCustodyIngest && ballCustodyProjectionStore) {
-    const { getOwnerUserId } = await import('./config/cat-config-loader.js');
-    const [
-      { BallCustodyProbeScheduler },
-      { DefaultBallCustodyProbeEvaluator },
-      { SchedulerBallCustodyWakeSender },
-      { createBallCustodyProbeTaskSpec },
-    ] = await Promise.all([
-      import('./domains/ball-custody/BallCustodyProbeScheduler.js'),
-      import('./domains/ball-custody/BallCustodyProbeEvaluator.js'),
-      import('./domains/ball-custody/BallCustodyWakeSender.js'),
-      import('./domains/ball-custody/BallCustodyProbeTaskSpec.js'),
-    ]);
-    const probeIntervalMs = Number.parseInt(process.env.F233_BALL_CUSTODY_PROBE_INTERVAL_MS ?? '', 10);
-    const probeScheduler = new BallCustodyProbeScheduler({
-      projectionStore: ballCustodyProjectionStore,
-      taskStore,
-      ballCustody: ballCustodyIngest,
-      probeEvaluator: new DefaultBallCustodyProbeEvaluator({ redis }),
-      wakeSender: new SchedulerBallCustodyWakeSender({
-        deliver: schedulerDeliver,
-        readPersistedContent: async (messageId) => (await messageStore.getById(messageId))?.content ?? null,
-        defaultUserId: getOwnerUserId(),
-        logger: { warn: app.log.warn.bind(app.log) },
-      }),
-      logger: { warn: app.log.warn.bind(app.log), info: app.log.info.bind(app.log) },
-    });
-    taskRunnerV2.register(
-      createBallCustodyProbeTaskSpec({
-        scheduler: probeScheduler,
-        ...(Number.isFinite(probeIntervalMs) && probeIntervalMs > 0 ? { intervalMs: probeIntervalMs } : {}),
-        log: { warn: app.log.warn.bind(app.log), info: app.log.info.bind(app.log) },
-      }),
-    );
-    app.log.info('[api] F233 PR4: ball-custody probe scheduler registered');
-  }
+  // Tier 2: realtime blocked-task probe. Side effects live here, not in projector/rebuild.
+  await bootSupervisor.isolate(
+    {
+      id: 'ball-custody-probe',
+      tier: 2,
+      recoveryHint: '托管任务探针未启动，不影响当前界面；重启桌面版后会再次尝试。',
+    },
+    async () => {
+      if (ballCustodyIngest && ballCustodyProjectionStore) {
+        const { getOwnerUserId } = await import('./config/cat-config-loader.js');
+        const [
+          { BallCustodyProbeScheduler },
+          { DefaultBallCustodyProbeEvaluator },
+          { SchedulerBallCustodyWakeSender },
+          { createBallCustodyProbeTaskSpec },
+        ] = await Promise.all([
+          import('./domains/ball-custody/BallCustodyProbeScheduler.js'),
+          import('./domains/ball-custody/BallCustodyProbeEvaluator.js'),
+          import('./domains/ball-custody/BallCustodyWakeSender.js'),
+          import('./domains/ball-custody/BallCustodyProbeTaskSpec.js'),
+        ]);
+        const probeIntervalMs = Number.parseInt(process.env.F233_BALL_CUSTODY_PROBE_INTERVAL_MS ?? '', 10);
+        const probeScheduler = new BallCustodyProbeScheduler({
+          projectionStore: ballCustodyProjectionStore,
+          taskStore,
+          ballCustody: ballCustodyIngest,
+          probeEvaluator: new DefaultBallCustodyProbeEvaluator({ redis }),
+          wakeSender: new SchedulerBallCustodyWakeSender({
+            deliver: schedulerDeliver,
+            readPersistedContent: async (messageId) => (await messageStore.getById(messageId))?.content ?? null,
+            defaultUserId: getOwnerUserId(),
+            logger: { warn: app.log.warn.bind(app.log) },
+          }),
+          logger: { warn: app.log.warn.bind(app.log), info: app.log.info.bind(app.log) },
+        });
+        taskRunnerV2.register(
+          createBallCustodyProbeTaskSpec({
+            scheduler: probeScheduler,
+            ...(Number.isFinite(probeIntervalMs) && probeIntervalMs > 0 ? { intervalMs: probeIntervalMs } : {}),
+            log: { warn: app.log.warn.bind(app.log), info: app.log.info.bind(app.log) },
+          }),
+        );
+        app.log.info('[api] F233 PR4: ball-custody probe scheduler registered');
+      }
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过托管任务探针。' },
+  );
 
   // F304: the failed F233 Phase C collector is retired. Historical trajectory
   // stores and read routes remain available for Story compatibility.
 
-  // F139: Start unified scheduler (all registered specs)
-  taskRunnerV2.start();
-  app.log.info(`[api] F139: unified scheduler started (${taskRunnerV2.getRegisteredTasks().join(', ')})`);
+  // F139: Start unified scheduler (all registered specs). Tier 2; safe mode never
+  // starts automatic wakeups.
+  await bootSupervisor.isolate(
+    {
+      id: 'scheduler',
+      tier: 2,
+      recoveryHint: '后台调度器未启动，当前界面仍可使用；重启桌面版后会再次尝试。',
+    },
+    async () => {
+      taskRunnerV2.start();
+      app.log.info(`[api] F139: unified scheduler started (${taskRunnerV2.getRegisteredTasks().join(', ')})`);
+    },
+    { skipInSafeMode: true, skipMessage: '安全模式：已跳过调度器启动与自动唤醒。' },
+  );
 
   // Graceful shutdown handler: persist Redis before exit
   let shuttingDown = false;
@@ -7266,13 +7641,16 @@ async function initializeApi(
 
       // Log shutdown to audit log FIRST (before any cleanup that might fail)
       try {
-        await auditLog.append({
+        await auditLog?.append({
           type: AuditEventTypes.SERVER_SHUTDOWN,
           data: { signal, graceful: true },
         });
       } catch {
         // Audit log write failed, but continue with shutdown
       }
+
+      // Stop periodic recovery before a Windows snapshot can block new Redis requests.
+      taskRunnerV2.stop();
 
       // Trigger Redis BGSAVE to persist in-memory data before exit
       if (redisClient) {
@@ -7286,8 +7664,6 @@ async function initializeApi(
           app.log.error(`[api] Redis BGSAVE failed: ${String(err)}`);
         }
       }
-
-      taskRunnerV2.stop();
 
       // Stop event bus subscribers
       cloudConversations.stop();
@@ -7322,6 +7698,9 @@ async function initializeApi(
 
       // Close Fastify server
       await app.close();
+      // The plugin runtime shutdown hook above closed its state worker; remove the
+      // per-launch fallback directory now (OS temp cleanup is best effort).
+      pluginHostBoot.cleanup();
 
       try {
         await apiInstanceLease?.release();

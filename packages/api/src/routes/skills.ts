@@ -15,7 +15,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { readCapabilitiesConfig } from '../config/capabilities/capability-orchestrator.js';
 import { readMountRules } from '../config/mount/mount-rules-store.js';
 import { parseManifestSkillMeta, resolveSkillMcpStatuses, type SkillMcpDependency } from '../skills/skill-meta.js';
-import { redirectRuntimeProjectPath, resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
+import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import {
   buildMountPointDirCandidates,
@@ -24,6 +24,7 @@ import {
   resolveMainRepoPath,
 } from '../utils/skill-mount.js';
 import { checkStaleness, listSourceSkillNames, type SkillsStaleness } from '../utils/skill-source.js';
+import { resolvePersistentStateRootFor } from '../utils/state/state-root.js';
 
 interface SkillMount {
   claude: boolean;
@@ -122,12 +123,9 @@ export const skillsRoutes: FastifyPluginAsync<SkillsRouteOptions> = async (app, 
   const CAT_CAFE_SKILLS_SRC = opts.skillsSourceDir ?? resolveSkillsSourceDir();
   const sourceRepoRoot = dirname(CAT_CAFE_SKILLS_SRC);
   const [defaultProjectRoot, mainProjectRoot] = await Promise.all([
-    redirectRuntimeProjectPath(sourceRepoRoot),
-    redirectRuntimeProjectPath(opts.mainProjectRoot ?? (await resolveMainRepoPath())),
+    resolvePersistentStateRootFor(sourceRepoRoot),
+    resolvePersistentStateRootFor(opts.mainProjectRoot ?? (await resolveMainRepoPath())),
   ]);
-  if (!defaultProjectRoot || !mainProjectRoot) {
-    throw new Error('Unable to resolve persistent project roots for skills');
-  }
 
   app.get('/api/skills', async (request, reply) => {
     const userId = resolveUserId(request);

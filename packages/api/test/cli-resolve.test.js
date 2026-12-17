@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
 const {
   resolveCliCommand,
   resolveCliCommandOrBare,
+  formatCliVersionIncompatibleError,
   formatCliNotFoundError,
+  getCliResolutionDiagnostics,
   invalidateCliCommand,
+  parseWindowsRegistryPathQuery,
+  readWindowsRegistryPath,
   selectWindowsPathEntry,
 } = await import('../dist/utils/cli-resolve.js');
 
@@ -21,7 +25,7 @@ test('formatCliNotFoundError returns install hint for known CLI', () => {
 });
 
 test('formatCliNotFoundError returns native installer hint for agy', () => {
-  const msg = formatCliNotFoundError('agy');
+  const msg = formatCliNotFoundError('agy', 'linux');
   assert.match(msg, /agy CLI 未找到/);
   assert.match(msg, /https:\/\/antigravity\.google\/cli\/install\.sh/);
 });
@@ -102,7 +106,11 @@ test(
       invalidateCliCommand(cmdName);
 
       const result = resolveCliCommand(cmdName);
-      assert.equal(result, exePath, 'Windows resolver must prefer the native .exe over extensionless PATH hits');
+      assert.equal(
+        result?.toLowerCase(),
+        exePath.toLowerCase(),
+        'Windows resolver must prefer the native .exe over extensionless PATH hits',
+      );
     } finally {
       invalidateCliCommand(cmdName);
       if (originalPath === undefined) delete process.env.PATH;
@@ -193,7 +201,7 @@ test(
       process.env.APPDATA = join(tempRoot, 'roaming');
       process.env.LOCALAPPDATA = join(tempRoot, 'local');
       invalidateCliCommand('agy');
-      const result = resolveCliCommand('agy');
+      const result = resolveCliCommand('agy', { skipPathProbe: true });
       assert.equal(result, fakeAgy, 'should find official Windows AGY native binary path');
     } finally {
       invalidateCliCommand('agy');
@@ -201,6 +209,56 @@ test(
       else process.env.APPDATA = originalAppData;
       if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA;
       else process.env.LOCALAPPDATA = originalLocalAppData;
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'resolveCliCommand reports attempted Windows fallbacks and warns once for a missing CLI',
+  { skip: process.platform !== 'win32' && 'Windows-only (CLI diagnostics)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-diagnostics-'));
+    const command = `missing-cli-${process.pid}-${Date.now()}`;
+    const originalAppData = process.env.APPDATA;
+    const originalLocalAppData = process.env.LOCALAPPDATA;
+    const originalWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      process.env.APPDATA = join(tempRoot, 'roaming');
+      process.env.LOCALAPPDATA = join(tempRoot, 'local');
+      invalidateCliCommand(command);
+      assert.equal(resolveCliCommand(command, { skipPathProbe: true }), null);
+      const diagnostics = getCliResolutionDiagnostics(command);
+      assert.equal(diagnostics.found, null);
+      assert.ok(
+        diagnostics.attempted.includes(join(tempRoot, 'roaming', 'npm', `${command}.cmd`)),
+        'attempted list should contain the roaming npm shim candidate',
+      );
+      assert.ok(
+        diagnostics.attempted.includes(join(tempRoot, 'local', 'npm', `${command}.cmd`)),
+        'attempted list should contain the local npm shim candidate',
+      );
+      assert.equal(warnings.length, 1, 'missing command logs one structured warning');
+      assert.match(warnings[0], /cli_resolution_failed/);
+      assert.ok(warnings[0].includes(command));
+      assert.match(formatCliNotFoundError(command), /CLI 未找到/);
+      assert.match(formatCliVersionIncompatibleError(command, 'schema v1'), /已安装，但版本或元数据不兼容/);
+      // A second failure in the same process is not spammed.
+      invalidateCliCommand(command);
+      assert.equal(resolveCliCommand(command, { skipPathProbe: true }), null);
+      assert.equal(warnings.length, 1);
+    } finally {
+      console.warn = originalWarn;
+      invalidateCliCommand(command);
+      for (const [key, value] of [
+        ['APPDATA', originalAppData],
+        ['LOCALAPPDATA', originalLocalAppData],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
       rmSync(tempRoot, { recursive: true, force: true });
     }
   },
@@ -527,3 +585,112 @@ test(
     }
   },
 );
+
+test(
+  'Windows PATH skips extensionless bare files and prefers .exe > .cmd > .bat within a directory',
+  { skip: process.platform !== 'win32' && 'Windows-only (where.exe precedence)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-win-precedence-'));
+    const binDir = join(tempRoot, 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const cmdName = `fake-win-precedence-${process.pid}-${Date.now()}`;
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = binDir;
+      writeFileSync(join(binDir, cmdName), 'bare', 'utf8');
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), null, 'extensionless bare file alone is not runnable');
+      writeFileSync(join(binDir, `${cmdName}.bat`), '@echo off\r\n');
+      writeFileSync(join(binDir, `${cmdName}.cmd`), '@echo off\r\n');
+      writeFileSync(join(binDir, `${cmdName}.exe`), 'MZ');
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.exe`));
+      rmSync(join(binDir, `${cmdName}.exe`));
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.cmd`));
+      rmSync(join(binDir, `${cmdName}.cmd`));
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(binDir, `${cmdName}.bat`));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand(cmdName);
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'Windows PATH directory order wins over a later directory with a higher-priority extension',
+  { skip: process.platform !== 'win32' && 'Windows-only (PATH directory order)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-win-dir-order-'));
+    const firstDir = join(tempRoot, 'first');
+    const secondDir = join(tempRoot, 'second');
+    mkdirSync(firstDir, { recursive: true });
+    mkdirSync(secondDir, { recursive: true });
+    const cmdName = `fake-win-dir-order-${process.pid}-${Date.now()}`;
+    writeFileSync(join(firstDir, `${cmdName}.bat`), '@echo off\r\n');
+    writeFileSync(join(secondDir, `${cmdName}.exe`), 'MZ');
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = `${firstDir}${delimiter}${secondDir}`;
+      invalidateCliCommand(cmdName);
+      assert.equal(resolveCliCommand(cmdName), join(firstDir, `${cmdName}.bat`));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand(cmdName);
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'Windows registry PATH fallback resolves a CLI only after the process PATH misses',
+  { skip: process.platform !== 'win32' && 'Windows-only (registry PATH fallback)' },
+  () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'cli-resolve-registry-'));
+    const emptyPath = join(tempRoot, 'empty-path');
+    const registryDir = join(tempRoot, 'registry-bin');
+    const cmdName = `sample-cli-${process.pid}-${Date.now()}`;
+    mkdirSync(emptyPath, { recursive: true });
+    mkdirSync(registryDir, { recursive: true });
+    writeFileSync(join(registryDir, `${cmdName}.bat`), '@echo off\r\n');
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = emptyPath;
+      invalidateCliCommand(cmdName);
+      assert.equal(
+        resolveCliCommand(cmdName, { readRegistryPath: () => [registryDir] }),
+        join(registryDir, `${cmdName}.bat`),
+      );
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      invalidateCliCommand(cmdName);
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test('registry PATH parsing expands only supplied env values and preserves user-before-machine order', () => {
+  const parsed = parseWindowsRegistryPathQuery(
+    'HKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\bin;"C:\\Tools";%MISSING%\r\n',
+  );
+  assert.equal(parsed, '%USERPROFILE%\\bin;"C:\\Tools";%MISSING%');
+  const env = { USERPROFILE: 'C:\\Users\\me', CAT_CAFE_DISABLE_REGISTRY_PATH: '' };
+  const future = Date.now() + 120_000;
+  const dirs = readWindowsRegistryPath(env, {
+    now: future,
+    readValue: (key) => (key.startsWith('HKCU') ? '%USERPROFILE%\\bin;"C:\\Tools"' : 'C:\\Windows\\System32;C:\\Tools'),
+  });
+  assert.deepEqual(dirs, ['C:\\Users\\me\\bin', 'C:\\Tools', 'C:\\Windows\\System32']);
+  assert.deepEqual(
+    readWindowsRegistryPath(
+      { ...env, CAT_CAFE_DISABLE_REGISTRY_PATH: '1' },
+      { now: future + 1, readValue: () => 'C:\\x' },
+    ),
+    [],
+  );
+});

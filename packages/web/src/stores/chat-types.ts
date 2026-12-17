@@ -756,6 +756,7 @@ export interface QueueEntry {
     source?: import('@cat-cafe/shared').ConnectorSource;
   };
   /** Server-owned executable recovery projection; absent only on legacy cached snapshots. */
+  retryAt?: number;
   recoveryActions?: QueueRecoveryAction[];
   taskHandoff?: boolean;
   taskHandoffWait?: {
@@ -953,6 +954,8 @@ export type WorkspaceSurface = 'home' | 'files' | 'changes' | 'git' | 'terminal'
 export interface WorkspacePreviewState {
   port?: number;
   path: string;
+  /** Opaque Host document URL for an authorized workspace HTML file preview. */
+  document?: string;
 }
 
 /** F063: Presentation Lock — frozen workspace snapshot for demo mode */

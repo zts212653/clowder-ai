@@ -3781,5 +3781,30 @@
       }
     },
     "owner": "codex61-sol"
+  },
+  {
+    "id": "capability-legacy-data-migration",
+    "kind": "capability",
+    "sourceRef": {
+      "path": "cat-cafe-skills/legacy-data-migration/SKILL.md",
+      "anchor": "只读铁律"
+    },
+    "structureSource": {
+      "path": "packages/web/src/components/legacy-migration/LegacyMigrationPanel.tsx",
+      "anchor": "LegacyMigrationPanel"
+    },
+    "bodySource": {
+      "path": "cat-cafe-skills/legacy-data-migration/SKILL.md",
+      "anchor": "推荐流程"
+    },
+    "contexts": ["concierge_open"],
+    "audience": ["all"],
+    "body": "旧版数据只读封存。进「设置 · 数据与迁移」或顶部旧数据提示，让默认助手先只读盘点角色、模型与会话；确认映射和范围后才导入，旧文件不会被改动。",
+    "action": {
+      "type": "open_concierge_draft",
+      "label": "带我盘点旧版数据",
+      "draftPrompt": "请先只读盘点旧版数据源，汇报旧角色、离线模型映射建议、旧会话范围与损坏记录；在我确认模型映射和会话范围前不要导入，确认后再受控导入并汇报结果。"
+    },
+    "owner": "codex"
   }
 ]

@@ -169,10 +169,12 @@ function checkDiskSpace(dir, assetSize) {
  * Read the install type from desktop-config.json.
  * @param {string} appPath — app.getAppPath()
  * @param {string} userDataRoot
+ * @param {string} [projectRoot] — optional project root whose .cat-cafe/desktop-config.json is checked first
  * @returns {string} 'installer' | 'portable' | 'unknown'
  */
-function getInstallType(appPath, userDataRoot) {
+function getInstallType(appPath, userDataRoot, projectRoot) {
   const candidates = [
+    ...(projectRoot ? [path.join(projectRoot, '.cat-cafe', 'desktop-config.json')] : []),
     path.join(path.dirname(appPath), '..', '..', '.cat-cafe', 'desktop-config.json'),
     path.join(userDataRoot, '.cat-cafe', 'desktop-config.json'),
   ];

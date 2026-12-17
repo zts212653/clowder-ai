@@ -422,6 +422,14 @@ function scheduleModels() {
     },
   };
 }
+/* The preview address is the clean locator a person can read: a localhost endpoint for a
+   served page, or the same-origin relative path of a document (never localhost:0). */
+function previewAddress(tab) {
+  if (!tab) return '';
+  if (tab.document) return tab.path || '';
+  if (!tab.port) return '';
+  return 'localhost:' + tab.port + (tab.path && tab.path !== '/' ? tab.path : '');
+}
 function previewModels() {
   const source = projectData('preview'),
     ui = S.pv,
@@ -443,6 +451,7 @@ function previewModels() {
       host: tab ? 'localhost' : '',
       port: tab && tab.port,
       path: tab && tab.path,
+      address: previewAddress(tab),
       tabs: ui.tabs.map(function (t) {
         return {
           k: t.id,
@@ -454,11 +463,13 @@ function previewModels() {
         };
       }),
       src: source.src,
-      page: !!(tab && tab.port),
+      // A document tab is a page too: it hides the discovered-service list and the
+      // address bar shows its relative path instead of an empty localhost:0.
+      page: !!(tab && (tab.port || tab.document)),
       down: !!(tab && tab.port && source.health.key === source.threadId + ':' + tab.port && !source.health.reachable),
       warn: source.warn,
       connection: source.hmr,
-      noShot: !source.src || !source.ready || source.capturing,
+      noShot: !source.src || !source.ready || source.capturing || !!(tab && tab.document),
       consoleOpen: ui.consoleOpen,
       noClear: !entries.length,
       filter: ui.filter,

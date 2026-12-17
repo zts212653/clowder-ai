@@ -110,7 +110,7 @@ async function createHistoryInspector(t: TestContext) {
   const lease = await new ModuleExecutionWorker().lease('declared-codex-rollout-inspect');
   t.after(() => lease.close());
   const worker = await (await lease.call('definition', join(packageRoot, 'src', 'index.mjs'), {})).start();
-  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
+  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex' };
   const registry = bundledAgentRegistry({
     ref,
     pluginInstanceId: 'declared-codex-rollout-inspect',
@@ -119,11 +119,15 @@ async function createHistoryInspector(t: TestContext) {
     resolveTransport: createCodexAppServerTransport(),
     shipped: true,
     lifetime: t.signal,
-    invoke: (_instance, action, input, context) => worker.actions['codex-app-server.' + action](input, context),
+    invoke: (_instance, action, input, context) =>
+      worker.actions['codex.' + action]({ ...input, carrier: 'app_server' }, context),
   });
   const inspect = registry.resolve(ref, { catId: createCatId('codex-history-fixture') })?.inspectLocalSession;
   assert.ok(inspect);
-  const layout = manifest.adapters.find(({ id }) => id === ref.contributionId)?.legacyHistoryLayout;
+  const adapter = manifest.adapters.find(({ id }) => id === ref.contributionId);
+  assert.ok(adapter && 'legacyRefs' in adapter);
+  assert.ok(adapter.legacyRefs?.includes('plugin:official.agent-codex/codex-app-server'));
+  const layout = adapter.legacyHistoryLayout;
   assert.ok(layout);
   return {
     layout,

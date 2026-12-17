@@ -37,7 +37,7 @@ describe('F222 Phase C: shouldTrigger — a2a_timeout', () => {
 // ── Card builder: new signal types ─────────────────────────
 
 describe('F222 Phase C: card builder — a2a_timeout', () => {
-  it('shows "猫猫响应超时" trigger label', () => {
+  it('shows the timeout headline and the next step on the first screen', () => {
     const card = buildFrustrationIssueCard({
       issueId: 'fi_timeout',
       status: 'draft',
@@ -49,14 +49,14 @@ describe('F222 Phase C: card builder — a2a_timeout', () => {
       context: { recentMessages: [] },
       createdAt: Date.now(),
     });
-    const triggerField = card.fields.find((f) => f.label === '触发类型');
-    assert.equal(triggerField.value, '猫猫响应超时');
-    assert.ok(card.bodyMarkdown.includes('没有及时响应'));
+    assert.equal(card.title, '成员响应超时');
+    assert.ok(card.bodyMarkdown.includes('对方可能正忙'));
+    assert.match(card.meta.detailsMarkdown, /等待 65 秒/);
   });
 });
 
 describe('F222 Phase C: card builder — retry_burst', () => {
-  it('shows "重复操作" trigger label', () => {
+  it('shows the historical retry headline and keeps the count in details', () => {
     const card = buildFrustrationIssueCard({
       issueId: 'fi_retry',
       status: 'draft',
@@ -68,9 +68,9 @@ describe('F222 Phase C: card builder — retry_burst', () => {
       context: { recentMessages: [] },
       createdAt: Date.now(),
     });
-    const triggerField = card.fields.find((f) => f.label === '触发类型');
-    assert.equal(triggerField.value, '重复操作');
-    assert.ok(card.bodyMarkdown.includes('重复发送'));
+    assert.equal(card.title, '检测到重复发送');
+    assert.ok(card.bodyMarkdown.includes('历史记录'));
+    assert.match(card.meta.detailsMarkdown, /重复 3 次/);
   });
 });
 

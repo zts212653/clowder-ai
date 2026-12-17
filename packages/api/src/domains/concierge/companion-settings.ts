@@ -1,4 +1,4 @@
-import { catRegistry } from '@cat-cafe/shared';
+import { catRegistry, clampBallSize } from '@cat-cafe/shared';
 import { isCatAvailable } from '../../config/cat-config-loader.js';
 import { sliceUnicodeSafe } from '../../utils/unicode-safe-slice.js';
 import type { HostPluginConfigurationService } from '../plugin/manager/plugin-manager-configuration.js';
@@ -35,16 +35,19 @@ export async function readCompanionSettings(
   configuration: Pick<HostPluginConfigurationService, 'readActionInput'>,
   supportsLiveCarrier: SupportsLiveCarrier,
 ): Promise<CompanionSettings> {
-  const values = (await configuration.readActionInput(COMPANION_PLUGIN_ID)) as Record<string, string>;
+  // The optional plugin may be absent (no manifest defaults), or expose only some settings.
+  const { dutyCatProfileId, displayName, personaTone, proactivePolicy, behaviorEnabled, skin, ballSize } =
+    await configuration.readActionInput(COMPANION_PLUGIN_ID);
   return {
-    dutyCatProfileId: catRegistry.has(values.dutyCatProfileId)
-      ? values.dutyCatProfileId
-      : defaultMember(supportsLiveCarrier),
-    displayName: line(values.displayName, 50),
-    personaTone: line(values.personaTone, 200),
-    proactivePolicy: values.proactivePolicy as CompanionSettings['proactivePolicy'],
-    behaviorEnabled: values.behaviorEnabled === 'true',
-    skin: values.skin as CompanionSettings['skin'],
-    ballSize: Math.min(192, Math.max(43, Number(values.ballSize))),
+    dutyCatProfileId:
+      typeof dutyCatProfileId === 'string' && catRegistry.has(dutyCatProfileId)
+        ? dutyCatProfileId
+        : defaultMember(supportsLiveCarrier),
+    displayName: line(typeof displayName === 'string' ? displayName : '猫猫球', 50),
+    personaTone: line(typeof personaTone === 'string' ? personaTone : '温暖、简短、不啰嗦', 200),
+    proactivePolicy: proactivePolicy === 'ambient' ? 'ambient' : 'quiet-badge',
+    behaviorEnabled: (behaviorEnabled ?? 'true') === 'true',
+    skin: (skin ?? 'xianxian-codex') as CompanionSettings['skin'],
+    ballSize: clampBallSize(Number(ballSize)),
   };
 }

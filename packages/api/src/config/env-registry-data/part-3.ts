@@ -78,6 +78,14 @@ export const ENV_DEFINITIONS_3: readonly EnvDefinition[] = [
     hubVisible: false,
   },
   {
+    name: 'CAT_CAFE_STATE_ROOT',
+    defaultValue: '(未设置 → 回落 CAT_CAFE_CONFIG_ROOT 或项目根)',
+    description: 'API 可写状态根目录（Desktop 在打包安装中显式提供，与 cwd 解耦）',
+    category: 'server',
+    sensitive: false,
+    hubVisible: false,
+  },
+  {
     name: 'CAT_CAFE_GLOBAL_CONFIG_ROOT',
     defaultValue: '(未设置 → homedir())',
     description: '全局配置根目录（accounts / credentials 查找路径的父目录，实际路径为 <ROOT>/.cat-cafe/）',

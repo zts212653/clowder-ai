@@ -12,7 +12,7 @@
 import type { EntityConflictResolutionRequest, HumanDispositionFeedbackInput } from '@cat-cafe/shared';
 import { useToastStore } from '@/stores/toastStore';
 import { apiFetch } from '@/utils/api-client';
-import { beginDecisionAttempt, isScheduleDriftBlocked } from './approval-decision-attempts';
+import { beginDecisionAttempt, type DecisionActionKind, isScheduleDriftBlocked } from './approval-decision-attempts';
 import {
   applyConflictFeedback,
   type DecisionErrorBody,
@@ -26,6 +26,11 @@ import {
 } from './approval-decision-http';
 import type { DecisionStoreSlice, SliceUpdate } from './approval-decision-types';
 import { readDomainWriteEffect } from './approval-domain-effect';
+import {
+  isPendingReadStale,
+  PENDING_READ_UNAVAILABLE_MESSAGE,
+  type PendingReadAvailability,
+} from './approval-pending-read';
 import { createPersonMemoryDecisionActions, type PersonMemoryDecisionActions } from './approval-person-memory-actions';
 
 export interface ApprovalDecisionActions extends PersonMemoryDecisionActions {
@@ -40,13 +45,39 @@ export function createApprovalDecisionActions(
   get: () => DecisionStoreSlice,
 ): ApprovalDecisionActions {
   const findItem = (proposalId: string) => get().items.find((candidate) => candidate.proposalId === proposalId);
+  /** A pending 503 keeps the cached cards, but they are not a canonical basis for a write. */
+  const staleRefusal = () => {
+    const stale = isPendingReadStale(get() as DecisionStoreSlice & PendingReadAvailability);
+    return stale ? PENDING_READ_UNAVAILABLE_MESSAGE : null;
+  };
+  const refuseStale = (proposalId: string, action: DecisionActionKind): boolean => {
+    const refusal = staleRefusal();
+    if (!refusal) return false;
+    beginDecisionAttempt(set, proposalId, action, findItem(proposalId)).refused(refusal);
+    set({ error: refusal });
+    return true;
+  };
 
+  const personMemory = createPersonMemoryDecisionActions(set, get);
   return {
-    ...createPersonMemoryDecisionActions(set, get),
+    ...personMemory,
+    approvePersonMemory: async (proposalId, selectedDraftIds, undoReceiptRequestId) => {
+      if (refuseStale(proposalId, 'person-memory-approve')) return;
+      return personMemory.approvePersonMemory(proposalId, selectedDraftIds, undoReceiptRequestId);
+    },
+    notNowPersonMemory: async (proposalId) => {
+      if (refuseStale(proposalId, 'person-memory-not-now')) return;
+      return personMemory.notNowPersonMemory(proposalId);
+    },
+    withdrawPersonMemory: async (proposalId) => {
+      if (refuseStale(proposalId, 'person-memory-withdraw')) return;
+      return personMemory.withdrawPersonMemory(proposalId);
+    },
 
     approveProposal: async (proposalId: string, displayedDigest?: string) => {
       const item = findItem(proposalId);
       if (item && isScheduleDriftBlocked(item, get().scheduleDriftBlocked)) return;
+      if (refuseStale(proposalId, 'approve')) return;
       const attempt = beginDecisionAttempt(set, proposalId, 'approve', item);
       set((s) => ({ deciding: { ...s.deciding, [proposalId]: 'approving' as const } }));
       try {
@@ -93,6 +124,7 @@ export function createApprovalDecisionActions(
 
     rejectProposal: async (proposalId: string, feedback?: HumanDispositionFeedbackInput) => {
       const item = findItem(proposalId);
+      if (refuseStale(proposalId, 'reject')) return false;
       const attempt = beginDecisionAttempt(set, proposalId, 'reject', item);
       set((s) => ({ deciding: { ...s.deciding, [proposalId]: 'rejecting' as const }, error: null }));
       try {
@@ -138,6 +170,7 @@ export function createApprovalDecisionActions(
 
     resolveEntityConflict: async (proposalId, resolution) => {
       const item = findItem(proposalId);
+      if (refuseStale(proposalId, 'entity-resolve')) return;
       const attempt = beginDecisionAttempt(set, proposalId, 'entity-resolve', item);
       set((state) => ({ deciding: { ...state.deciding, [proposalId]: 'resolving' as const } }));
       try {

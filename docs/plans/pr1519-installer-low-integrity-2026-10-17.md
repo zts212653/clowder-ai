@@ -7,6 +7,8 @@ created: 2026-10-17
 
 # PR #1519 安装包安装失败：完整性标签诊断与修复
 
+> 历史记录（2026-10-17）：本文中的 `-SkipPortableZip` / Inno EXE 命令仅用于当时安装器诊断，不是当前 Windows 主推分发路径。当前受限终端/无商业签名环境请优先按 [desktop/WINDOWS-PACKAGING.md](../../desktop/WINDOWS-PACKAGING.md) 使用 `build-release.ps1 -SkipInstaller` 纯便携发布。
+
 ## 现象（两层，先后出现）
 
 1. **第一层**：双击交付 EXE，在进入向导前弹出

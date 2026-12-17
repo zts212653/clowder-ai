@@ -19,5 +19,11 @@ export interface BuiltinPluginPackageMaterializer {
     readonly packageName?: string;
     readonly sourceKind: PluginPackageProvenance['kind'];
     readonly dependencyClosure?: PluginDependencyClosure;
+    /** Keep the verified tree across stop/start; release becomes a refcounted lease. */
+    readonly retain?: boolean;
   }): Promise<MaterializedBuiltinPluginPackage>;
+  /** Drop a retained stage after uninstall/update; absent materializers never retain. */
+  invalidateRetained?(pluginInstanceId: string, packageDigest: string): Promise<void> | void;
+  /** Host shutdown cleanup for retained materializations; absent materializers never retain. */
+  clearRetained?(): Promise<void>;
 }

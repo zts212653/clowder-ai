@@ -20,8 +20,11 @@ test('bundled theme supports customization and plugin lifecycle', { timeout: 900
   const { chromium } = require('playwright');
   const { build } = createRequire(require.resolve('vitest/package.json'))('vite');
   const order = JSON.parse(await fs.readFile(path.join(root, 'packages/web/public/pdl/load-order.json'), 'utf8'));
-  const runtime = await fs.readFile(path.join(root, 'packages/web/src/pdl/runtime.ts'), 'utf8');
-  const app = [...runtime.matchAll(/'\/pdl-app\/([^']+)'/g)].map((x) => 'pdl-app/' + x[1]);
+  // pdl-assets.ts is the one manifest for the engine and app scripts; runtime.ts only re-exports it.
+  const assets = await fs.readFile(path.join(root, 'packages/web/src/pdl/pdl-assets.ts'), 'utf8');
+  const app = [...new Set([...assets.matchAll(/['"](\/pdl-app\/[^'"]+)['"]/g)].map(([, file]) => file.slice(1)))];
+  assert.ok(app.length > 0, 'pdl-assets.ts must list the app layer');
+  assert.ok(app.includes('pdl-app/api.js'), 'pdl-assets.ts must list the app API layer');
   const scripts = [...order.scripts.map((x) => 'pdl/' + x), ...app];
   const result = await build({
     root,
@@ -103,14 +106,24 @@ test('bundled theme supports customization and plugin lifecycle', { timeout: 900
     await page.goto('https://theme2286.test/#chat-pdl-test');
     await page.waitForFunction('window.themeReady||window.themeError');
     assert.equal(await page.evaluate('window.themeError'), undefined);
-    assert.equal(await page.evaluate('pdlThemes().active'), 'sys:1');
-    assert.equal(await page.evaluate('PDL_THEME.version'), 'release-0.0.1');
-    assert.equal(await page.evaluate('pdlThemeName()'), '系统主题1');
-    assert.deepEqual(await page.evaluate('PACK_LIST.map(p=>p.id)'), []);
-    assert.equal(await page.evaluate('themeCalls.some(p => p.includes("/packages/v2"))'), false);
+    assert.equal(await page.evaluate('pdlThemes().active'), 'pkg:dsh-system');
+    assert.equal(await page.evaluate('PDL_THEME.version'), '0.3.1');
+    assert.equal(await page.evaluate('pdlThemeName()'), 'DSH Workbench · 系统底包');
+    assert.deepEqual(await page.evaluate('PACK_LIST.map(p=>p.id)'), ['dsh-system']);
+    const packageReads = await page.evaluate(() =>
+      window.themeCalls.filter((path) => path.startsWith('/api/console-themes/packages')),
+    );
+    assert.ok(packageReads.includes('/api/console-themes/packages/dsh-system'));
+    assert.equal(
+      packageReads.some((path) => !/^\/api\/console-themes\/packages(?:\/(?:default|dsh-system))?$/.test(path)),
+      false,
+      'a fresh owner must not import or probe another theme package',
+    );
     assert.ok(await page.locator('#chat-input').count());
     await page.waitForFunction(() => [...document.images].every((img) => img.complete && img.naturalWidth > 0));
-    report.checks.push('Fresh owner starts bundled release without import or v2 package request');
+    report.checks.push(
+      'Fresh owner starts the defaultSelected built-in package without import or unrelated package request',
+    );
     for (const [width, mode] of [
       [1440, 'light'],
       [1440, 'dark'],
@@ -135,17 +148,17 @@ test('bundled theme supports customization and plugin lifecycle', { timeout: 900
     report.frames.push('home.png');
     report.checks.push('Home and chat render at desktop/mobile widths in light and dark modes');
     await page.evaluate('go("appearance");render(true)');
-    await page.getByText('系统主题1', { exact: true }).waitFor({ state: 'visible' });
+    await page.getByText('DSH Workbench · 系统底包', { exact: true }).waitFor({ state: 'visible' });
     await page.screenshot({ path: path.join(out, 'appearance.png') });
     report.frames.push('appearance.png');
-    report.checks.push('Appearance lists the bundled default as 系统主题1');
+    report.checks.push('Appearance lists the bundled default package as DSH Workbench · 系统底包');
     await page.evaluate(
       'go("chat"); pdlDocEdit(function(full){full.tokens=full.tokens||{};full.tokens.base=Object.assign({},full.tokens.base,{"--owner-marker":"17px"});});render(true)',
     );
     const personal = await page.evaluate('pdlThemeActive()');
     assert.ok(personal.id);
     assert.equal(personal.full.tokens.base['--owner-marker'], '17px');
-    assert.equal(personal.from, 'sys:1');
+    assert.equal(personal.from, 'pkg:dsh-system');
     report.checks.push('Native customization creates an owner copy from the new default and retains edited token');
     await verifyPluginLifecycle(page);
     report.checks.push('Plugin route, frame, popup and bridge retire on disable and uninstall without a 404');

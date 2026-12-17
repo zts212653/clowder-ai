@@ -13,7 +13,11 @@ import {
 import { DEFAULT_INVOCATION_SLOT_TTL_MS } from './InvocationTracker.js';
 import { type ExitedChildRecovery, retireExitedChildExecutions } from './RetireExitedChildExecutions.js';
 import type { ReconcileZombieResult, ZombieRecord } from './reconcileZombies.js';
-import { pendingWindowsJobLink } from './WindowsJobStopRecovery.js';
+import {
+  type OrphanWindowsJobTermination,
+  pendingWindowsJobLink,
+  terminateOrphanWindowsJobHosts,
+} from './WindowsJobStopRecovery.js';
 
 interface InvocationOwnerReaperLog {
   info(obj: unknown, message?: string): void;
@@ -34,6 +38,14 @@ export interface InvocationOwnerReaperOptions extends ExitedChildRecovery {
   /** Pre-provider reservations are safe to recover without probing provider lifecycle. */
   reapStalePrestartReservations?: (now?: number) => number | Promise<number>;
   windowsJobDataDir?: string;
+  /** A job whose execution has no live tracker/producer may be force-terminated after this grace. */
+  windowsJobOrphanGraceMs?: number;
+  /** Test seam; defaults to terminating the recorded provider-host pid for the execution's jobs. */
+  terminateOrphanWindowsJobHost?: (
+    executionId: string,
+    invocationIds: readonly string[],
+    isOwnerActive?: () => boolean | Promise<boolean>,
+  ) => Promise<OrphanWindowsJobTermination>;
   ownerLeaseTtlMs?: number;
   now?: () => number;
   log: InvocationOwnerReaperLog;
@@ -61,11 +73,14 @@ export class InvocationOwnerReaper {
   private readonly now: () => number;
   private readonly ownerLeaseTtlMs: number;
   private readonly health: InvocationOwnerHealthReporter;
+  private readonly windowsJobOrphanGraceMs: number;
+  private readonly windowsPendingSweeps = new Map<string, number>();
 
   constructor(private readonly options: InvocationOwnerReaperOptions) {
     this.now = options.now ?? (() => Date.now());
     this.health = new InvocationOwnerHealthReporter(options.invocationRecordStore, options.log);
     this.ownerLeaseTtlMs = options.ownerLeaseTtlMs ?? DEFAULT_INVOCATION_SLOT_TTL_MS;
+    this.windowsJobOrphanGraceMs = options.windowsJobOrphanGraceMs ?? 10 * 60 * 1_000;
     // Match the actual work owner's lease SLA, or the member's configured maximum busy-output allowance.
     // CLI_TIMEOUT_MS=0 disables its timeout; it does not authorize inventing a terminal result here.
   }
@@ -167,8 +182,127 @@ export class InvocationOwnerReaper {
       probe.children.map((child) => pendingWindowsJobLink(child, this.options.windowsJobDataDir)),
     );
     if (pendingJobs.some((state) => state !== 'none')) {
+      let recovered = false;
+      const ageMs = now - candidate.startedAt;
+      const sweepCount = (this.windowsPendingSweeps.get(candidate.executionId) ?? 0) + 1;
+      this.windowsPendingSweeps.set(candidate.executionId, sweepCount);
+      this.options.log.info(
+        {
+          event: 'invocation_owner_reaper_windows_job_pending',
+          executionId: candidate.executionId,
+          threadId: candidate.threadId,
+          invocationIds: probe.children.map((child) => child.invocationId),
+          pendingJobs,
+          sweepCount,
+          ageMs,
+        },
+        '[F118] Windows provider-host job still pending; owner retained',
+      );
+      const isOwnerActive = (): boolean =>
+        [...candidate.targetCats].some(
+          (catId) =>
+            this.options.invocationTracker.classifyExecutionId(candidate.threadId, catId, candidate.executionId) ===
+              'matching' ||
+            this.options.hasActiveQueueProducer?.(
+              candidate.threadId,
+              candidate.userId,
+              catId,
+              candidate.executionId,
+            ) === true,
+        );
+      const liveTracker = [...candidate.targetCats].some(
+        (catId) =>
+          this.options.invocationTracker.classifyExecutionId(candidate.threadId, catId, candidate.executionId) ===
+          'matching',
+      );
+      const liveProducer = [...candidate.targetCats].some((catId) =>
+        this.options.hasActiveQueueProducer?.(candidate.threadId, candidate.userId, catId, candidate.executionId),
+      );
+      if (!liveTracker && !liveProducer && ageMs >= this.windowsJobOrphanGraceMs) {
+        try {
+          const invocationIds = probe.children.map((child) => child.invocationId);
+          const terminate =
+            this.options.terminateOrphanWindowsJobHost ??
+            ((executionId: string, childInvocationIds: readonly string[], active: () => boolean | Promise<boolean>) =>
+              terminateOrphanWindowsJobHosts({
+                executionId,
+                invocationIds: childInvocationIds,
+                dataDir: this.options.windowsJobDataDir,
+                isOwnerActive: active,
+              }));
+          const termination = await terminate(candidate.executionId, invocationIds, isOwnerActive);
+          if (termination.stopped) {
+            const store = this.options.turnExecutionStore;
+            let recorded = 0;
+            for (const child of probe.children) {
+              if (child.providerStartedAt === undefined || child.providerTeardownAt !== undefined) continue;
+              await store.recordProviderTeardown?.(child.invocationId, now);
+              recorded += 1;
+            }
+            this.options.log.warn(
+              {
+                event: 'invocation_owner_reaper_orphan_host_terminated',
+                executionId: candidate.executionId,
+                threadId: candidate.threadId,
+                ageMs,
+                pendingJobs,
+                terminatedPids: termination.terminatedPids,
+                recordedTeardowns: recorded,
+              },
+              '[F118] orphan Windows provider-host job terminated; re-probing execution',
+            );
+            if (recorded > 0) {
+              probe = await this.probeCandidate(candidate);
+              if (!probe) {
+                result.deferredUnknown += 1;
+                return;
+              }
+              const after = await Promise.all(
+                probe.children.map((child) => pendingWindowsJobLink(child, this.options.windowsJobDataDir)),
+              );
+              if (!after.some((state) => state !== 'none')) {
+                recovered = true;
+                this.windowsPendingSweeps.delete(candidate.executionId);
+              }
+            }
+          } else {
+            this.options.log.warn(
+              {
+                event: 'invocation_owner_reaper_orphan_host_termination_unconfirmed',
+                executionId: candidate.executionId,
+                threadId: candidate.threadId,
+                ageMs,
+                pendingJobs,
+                termination,
+              },
+              '[F118] orphan Windows provider-host job did not terminate; retaining owner',
+            );
+          }
+        } catch (err) {
+          this.options.log.warn(
+            {
+              event: 'invocation_owner_reaper_orphan_host_termination_failed',
+              executionId: candidate.executionId,
+              err,
+            },
+            '[F118] orphan Windows provider-host termination failed; retaining owner',
+          );
+        }
+      }
+      if (!recovered) {
+        result.deferredUnknown += 1;
+        await this.warnUnknown({
+          executionId: candidate.executionId,
+          reason: 'windows_job_stop_unconfirmed',
+          pendingJobs,
+          childInvocationIds: probe?.children.map((child) => child.invocationId) ?? [],
+        });
+        return;
+      }
+    }
+    this.windowsPendingSweeps.delete(candidate.executionId);
+    if (!probe) {
       result.deferredUnknown += 1;
-      await this.warnUnknown({ executionId: candidate.executionId, reason: 'windows_job_stop_unconfirmed' });
       return;
     }
     if (probe.verdict === 'active') {

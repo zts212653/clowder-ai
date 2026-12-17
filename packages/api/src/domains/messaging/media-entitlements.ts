@@ -227,6 +227,7 @@ export class FileMediaEntitlementPort implements MediaEntitlementPort {
       await handle.close();
     }
     await rename(temporary, this.path);
+    if (process.platform === 'win32') return;
     const dir = await open(directory, 'r');
     try {
       await dir.sync();

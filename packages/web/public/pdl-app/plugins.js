@@ -14,6 +14,10 @@ function bindPluginSpaces() {
     inventoryRetryTimer;
   // plugin id → the fragment it is registered with: install, update and uninstall re-register only what changed
   const registered = {};
+  // Installed rows from the inventory this bind reads directly. placementData() carries the host projection,
+  // which the host publishes on its own schedule (startup snapshots are coalesced until the boot flush); a
+  // fragment must not be dropped just because its row has not reached that snapshot yet.
+  let inventoryRows = new Map();
   let companion = { load: 'loading' };
   // The export view has no project data: no plugin identities to resolve.
   const normalizePluginRows = function (value) {
@@ -25,7 +29,14 @@ function bindPluginSpaces() {
   };
   const mutationErrors = {};
   const initialSetupPath = '/api/plugin-manager/initial-setup';
-  let initialSetup, watchingInitialSetup, initialSetupTimer, initialSetupRead, initialSetupRetry;
+  let initialSetup, watchingInitialSetup, initialSetupTimer, initialSetupRead, initialSetupRetry, initialSetupError;
+
+  function setupRequestError(error) {
+    if (error?.status === 404) return 'unsupported';
+    if (error?.status === 401 || error?.status === 403) return 'denied';
+    if (error?.status === 408 || error?.status === 504 || error?.name === 'TimeoutError') return 'timeout';
+    return 'disconnected';
+  }
 
   async function refreshInitialSetup() {
     if (initialSetupRead) return initialSetupRead;
@@ -33,24 +44,58 @@ function bindPluginSpaces() {
     initialSetupRead = api
       .get(initialSetupPath)
       .then(function (next) {
+        if (!next) return;
         const refreshList = initialSetup && next.completed > initialSetup.completed;
         initialSetup = next;
+        initialSetupError = '';
         if (refreshList) settleHold(read());
         render(true);
       })
-      .catch(function () {
-        // A disconnected or older Host has no setup status to display.
+      .catch(function (error) {
+        initialSetupError = setupRequestError(error);
+        initialSetup = undefined;
+        render(true);
       })
       .finally(function () {
         initialSetupRead = undefined;
-        if (watchingInitialSetup && initialSetup && initialSetup.status !== 'complete') {
+        if (
+          watchingInitialSetup &&
+          initialSetup &&
+          initialSetup.status !== 'complete' &&
+          !initialSetupError &&
+          !initialSetupRetry
+        ) {
           initialSetupTimer = setTimeout(refreshInitialSetup, 2_000);
         }
       });
     return initialSetupRead;
   }
 
+  let viewingCatalog = false,
+    catalogLoaded = false,
+    catalogRepaintPending = false;
+  // One request per URL in flight: the theme start, the PDL phase and a catalog entry can all
+  // ask for the same inventory in the same tick. A coalesced caller shares the first read.
+  const singleFlightReads = new Map();
+  function readOnce(key, read) {
+    const pending = singleFlightReads.get(key);
+    if (pending) return pending;
+    const promise = Promise.resolve()
+      .then(read)
+      .finally(function () {
+        singleFlightReads.delete(key);
+      });
+    singleFlightReads.set(key, promise);
+    return promise;
+  }
   onRender(function () {
+    const needsCatalog = ['ext', 'extItem', 'market', 'marketItem'].includes(S.route);
+    if (needsCatalog && !viewingCatalog) {
+      // Paint from the inventory we already have. Online discovery runs beside it and only settles into the rows.
+      if (!loaded) settleHold(pendingInventoryRead || loadInventory(0));
+      discoverCatalog();
+    }
+    viewingCatalog = needsCatalog;
     if (S.route !== 'ext' && S.route !== 'extItem') {
       watchingInitialSetup = false;
       clearTimeout(initialSetupTimer);
@@ -64,20 +109,22 @@ function bindPluginSpaces() {
   A.initialPluginSetupRetry = function () {
     if (initialSetupRetry) return initialSetupRetry;
     clearTimeout(initialSetupTimer);
+    initialSetupError = '';
     initialSetupRetry = api
       .post(initialSetupPath + '/retry', {}, {})
       .then(function (next) {
         initialSetup = next;
-        render(true);
         settleHold(read());
       })
-      .catch(function () {
-        // Keep the warning and retry button available if the request failed.
+      .catch(function (error) {
+        initialSetupError = setupRequestError(error);
       })
       .finally(function () {
         initialSetupRetry = undefined;
-        return refreshInitialSetup();
+        render(true);
+        if (!initialSetupError) return refreshInitialSetup();
       });
+    render(true);
     return initialSetupRetry;
   };
   // Install / update / uninstall in flight, per plugin: the button itself shows it until the request settles.
@@ -344,6 +391,10 @@ function bindPluginSpaces() {
     failed.forEach(retryIndex);
     redrawIndexRetries();
   };
+  // Explicit retry for the online directory while the local rows stay on screen.
+  A.pluginsCatalogRetry = function () {
+    return discoverCatalog(true);
+  };
   VM.pluginEntriesLoad = function () {
     if (chatPort.exportMids !== undefined) return '';
     if (load) return load;
@@ -389,7 +440,11 @@ function bindPluginSpaces() {
   async function readInventory(startupAttempt) {
     let current;
     try {
-      current = await chatPort.action('settingsPluginsRead', { inventoryOnly: 'true' });
+      // Installed entries and the last known catalog are authoritative locally. Online discovery runs beside this
+      // read (discoverCatalog), never through it, so the catalog page paints without waiting for the network.
+      current = await readOnce('settingsPluginsRead:local', function () {
+        return chatPort.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'true' });
+      });
       if (current === false) return;
     } catch (error) {
       if (loaded) return;
@@ -404,11 +459,17 @@ function bindPluginSpaces() {
       if (started) void chatDataRender();
       return;
     }
-    const rows = normalizePluginRows(current) ?? pluginRows();
+    applyInventory(normalizePluginRows(current) ?? pluginRows(), startupAttempt);
+    // The local read is authoritative only for local rows. If it replaced a fresh online pass (an invalidation
+    // after install/update), the next catalog entry must be allowed to rediscover the online directory.
+    catalogLoaded = false;
+  }
+  function applyInventory(rows, startupAttempt) {
     let changed = receivePlugins(rows) || load !== '';
     const installed = new Map(
       rows.filter((plugin) => plugin.artifact === 'installed').map((plugin) => [plugin.pluginId, plugin]),
     );
+    inventoryRows = installed;
     for (const [id, entry] of indexes) {
       const plugin = installed.get(id);
       if (
@@ -431,10 +492,65 @@ function bindPluginSpaces() {
     loaded = true;
     load = '';
     readIndexes();
-    if (started && (register() || changed)) void chatDataRender();
+    if (started ? register() || changed : changed) {
+      // Before the PDL phase the rows are already in state; paint them once the phase starts instead of dropping it.
+      if (started) void chatDataRender();
+      else catalogRepaintPending = true;
+    }
   }
-  onStart('data', function () {
-    // Optional plugin contributions may arrive after the conversation shell.
+  // One online discovery pass at a time. It waits for a local inventory pass to settle (the settings binding keeps
+  // only the newest read), is never held by the page's settle signal, and a later invalidation does not queue
+  // another serial pass: the next explicit catalog entry retries.
+  let catalogDiscovery;
+  // True after a discovery pass that did not complete online: the rows on screen are local/last-known. The page
+  // keeps them usable and says why the online directory is missing instead of implying a complete catalog.
+  let catalogStale = false;
+  // The open catalog shows the stale notice, so a state-only change must repaint even when every row is unchanged.
+  // A closed catalog repaints from the same state on its next entry.
+  function repaintCatalogState() {
+    if (!viewingCatalog) return;
+    if (started) void chatDataRender();
+    else catalogRepaintPending = true;
+  }
+  function discoverCatalog(force) {
+    if (chatPort.exportMids !== undefined || (catalogLoaded && !force)) return catalogDiscovery;
+    if (catalogDiscovery) return catalogDiscovery;
+    catalogDiscovery = (async function () {
+      while (pendingInventoryRead || inventoryRefreshPromise) {
+        const current = pendingInventoryRead || inventoryRefreshPromise;
+        await current.catch(function () {});
+      }
+      let current;
+      try {
+        current = await readOnce('settingsPluginsRead:online', function () {
+          return chatPort.action('settingsPluginsRead', { inventoryOnly: 'true', local: 'false' });
+        });
+      } catch {
+        // Offline or slow: the local/built-in rows stay complete and usable. Only a failure with
+        // nothing to show is announced as a failed read.
+        catalogStale = pluginRows().length === 0;
+        if (started) void chatDataRender();
+        return;
+      }
+      if (current === false) return;
+      // Only a complete online success marks the catalog loaded. The Host serves a local projection while discovery
+      // is over budget, and it reports that as loading/degraded, so the next catalog entry retries discovery.
+      catalogLoaded = placementData()?.plugins?.catalog?.status === 'fresh';
+      const stale = catalogStale;
+      // Degraded/loading means online discovery is still running while the local directory is
+      // served; the page must not claim the last read failed when rows are on screen.
+      catalogStale = !catalogLoaded && pluginRows().length === 0;
+      applyInventory(normalizePluginRows(current) ?? pluginRows(), undefined);
+      if (catalogStale !== stale) repaintCatalogState();
+    })()
+      .catch(function () {})
+      .finally(function () {
+        catalogDiscovery = undefined;
+      });
+    return catalogDiscovery;
+  }
+  onStart('theme', function () {
+    // Read inventory alongside the theme. Registration still waits for the PDL phase.
     settleHold(loadInventory(0));
   });
   // A plugin's contributions that did not take effect in this theme (host key, missed insert)
@@ -450,28 +566,43 @@ function bindPluginSpaces() {
       );
     return lines.length ? lines : null;
   }
+  function pluginRow(id) {
+    const pushed = pluginRows().find(function (item) {
+      return item.pluginId === id;
+    });
+    return pushed || inventoryRows.get(id);
+  }
   function register() {
     let changed = false;
+    // Resolve anchors against the complete set of changes in this inventory pass.
+    let layoutChanged = false;
+    const invalidateLayout = () => {
+      layoutChanged = true;
+    };
     Object.keys(registered).forEach(function (id) {
       if (plugOn(id) && registered[id].fragment === JSON.stringify(fragments[id])) return;
       registered[id].releaseFrames();
-      pdlUnregister(id);
+      pdlUnregister(id, invalidateLayout);
       delete registered[id];
       changed = true;
     });
     Object.keys(fragments).forEach(function (id) {
-      const plugin = pluginRows().find(function (item) {
-        return item.pluginId === id;
-      });
+      const plugin = pluginRow(id);
       if (registered[id] || !plugin || !plugOn(id)) return;
       const fragment = JSON.stringify(fragments[id]);
-      pdlRegister(JSON.parse(fragment), id, plugin); // registration tags what it reads: keep the read fragment as read
+      pdlRegister(JSON.parse(fragment), id, plugin, invalidateLayout); // registration tags what it reads: keep the read fragment as read
       registered[id] = { fragment, releaseFrames: frames(id) };
       changed = true;
     });
     if (changed) {
+      if (layoutChanged) pdlTreeChanged();
       navStale();
       const order = new Map(pluginRows().map((plugin, i) => [plugin.pluginId, i]));
+      // A row the pushed projection has not caught up with still ranks after the rows it did publish.
+      let next = order.size;
+      inventoryRows.forEach(function (plugin) {
+        if (!order.has(plugin.pluginId)) order.set(plugin.pluginId, next++);
+      });
       const rank = (id) => order.get(id) ?? -1;
       PDL_PLUGINS.sort((a, b) => rank(a) - rank(b));
       Object.values(PDL_REPLACES).forEach((items) => items.sort((a, b) => rank(a.pk) - rank(b.pk)));
@@ -481,9 +612,13 @@ function bindPluginSpaces() {
   }
   onStart('pdl', function () {
     started = true;
-    register();
+    if (register() || catalogRepaintPending) {
+      catalogRepaintPending = false;
+      void chatDataRender();
+    }
   });
   // A registered plugin is its index; the engine reads its subtree the first time one of its nodes is projected.
+  ENGINE_PARTS.pluginRender = chatDataRender;
   ENGINE_PARTS.pluginLoad = function (id) {
     const signal = indexes.get(id)?.controller.signal;
     if (!signal || !plugOn(id)) return Promise.resolve({});
@@ -569,16 +704,30 @@ function bindPluginSpaces() {
   VM.ext = function () {
     if (navArg('pluginId')) S.extSel = ownerPluginId(navArg('pluginId'));
     const category = S.extCategory || 'all';
-    const setup = initialSetup && {
+    const failed = initialSetup?.status === 'partial' || initialSetup?.status === 'failed';
+    const failures = (initialSetup?.failed || []).map(function ({ pluginId, reason }) {
+      const plugin = pluginRows().find((row) => row.pluginId === pluginId);
+      return (
+        (plugin?.displayName || pluginId) + ' · ' + tc('pluginInitialSetup.reasons.' + reason) + ' (' + reason + ')'
+      );
+    });
+    const setup = {
       ...initialSetup,
-      running: initialSetup.status === 'running',
-      needsRetry: initialSetup.status === 'partial' || initialSetup.status === 'failed',
+      running: !!initialSetupRetry || initialSetup?.status === 'running',
+      needsRetry: failed && !initialSetupRetry && !['unsupported', 'denied'].includes(initialSetupError),
+      failureText: [tc('pluginInitialSetup.failed'), ...failures].join(' '),
+      notice: initialSetupError
+        ? tc('pluginInitialSetup.' + initialSetupError)
+        : initialSetup?.usingBundledCatalog && initialSetup.status === 'complete'
+          ? tc('pluginInitialSetup.bundled')
+          : '',
     };
     if (!loaded)
       return { load: load, q: S.extQuery || '', scope: S.extScope || 'all', category, browserGroups: [], setup };
     const query = S.extQuery || '';
     const needle = query.trim().toLowerCase();
-    const matches = pluginRows().filter(function (plugin) {
+    const plugins = pluginRows();
+    const matches = plugins.filter(function (plugin) {
       if (category !== 'all' && (category === 'bundled' ? !plugin.bundled : plugin.category !== category)) return false;
       if (!needle) return true;
       const desc = description(plugin);
@@ -594,7 +743,7 @@ function bindPluginSpaces() {
     const chosen = choose(matches),
       selected = chosen && row(chosen);
     const scope = S.extScope || 'all',
-      catalog = pluginRows().map(row),
+      catalog = plugins.map(row),
       rows = matches.map(row);
     const groups = [
       { kind: 'attention', items: rows.filter((p) => p.attentionReason || p.hasUpdate) },
@@ -603,11 +752,13 @@ function bindPluginSpaces() {
     ];
     return {
       load: load,
+      catalogStale: catalogStale,
       scope: scope,
       category,
       setup,
       counts: {
         all: catalog.length,
+        bundled: plugins.filter((plugin) => plugin.bundled).length,
         attention: catalog.filter((p) => p.attentionReason || p.hasUpdate).length,
         installed: catalog.filter((p) => p.installed).length,
         available: catalog.filter((p) => p.artifact === 'absent').length,
@@ -853,7 +1004,11 @@ function bindPluginSpaces() {
         : names.length === 1
           ? tc('pluginTaxonomy.onlyPlatform', names[0])
           : names.join(' · ');
+    const defaultDisabled = installed && plugin.bundled === true && plugin.intent !== 'enabled';
     const taxonomyBadges = [
+      defaultDisabled
+        ? tc('pluginTaxonomy.bundledDisabled')
+        : installed && !plugin.bundled && tc('pluginTaxonomy.notBundled'),
       plugin.category && tcOf('pluginTaxonomy.category', plugin.category),
       plugin.setupLevel && tcOf('pluginTaxonomy.setup', plugin.setupLevel),
       ...(plugin.capabilityTags || []).map((tag) => tcOr('pluginTaxonomy.capability.' + tag, tag)),
@@ -1144,6 +1299,8 @@ function bindPluginSpaces() {
   A.mkRefresh = async function () {
     await api.post('/api/plugin-manager/marketplaces/refresh', {}, {});
     await read();
+    // The explicit refresh is the one place that waits for online discovery: the new marketplace rows land in this pass.
+    await discoverCatalog(true);
     return marketRead();
   };
 
@@ -1344,6 +1501,8 @@ function bindPluginRequests() {
   const held = {},
     pending = {};
   const refreshTimers = new Map();
+  const FOCUS_HANDOFF_MS = 15000;
+  let focusHandoff = null;
   let projected = new Set();
   function request(pk, name) {
     const r = (PDL_PLUGIN_REQ[pk] || {})[name];
@@ -1427,6 +1586,12 @@ function bindPluginRequests() {
         function (v) {
           const before = projectData(key) || {};
           pushProjectData({ [key]: { load: '', value: merge(before.value, v) } });
+          // A read may hand back public host actions once (a freshly issued card opens its panel).
+          // The plugin owns the once-only receipt; this layer only executes the declared actions.
+          if (v && !v.error)
+            (v.act ? [{ act: v.act, args: v.args }] : []).concat(v.acts || []).forEach(function (a) {
+              if (PLUGIN_PUBLIC.acts.indexOf(a.act) >= 0) actFn(a.act)(a.args || {});
+            });
         },
         function () {
           pushProjectData({ [key]: { load: 'error' } });
@@ -1511,7 +1676,7 @@ function bindPluginRequests() {
     });
     return out;
   };
-  async function write(pk, name, input) {
+  async function write(pk, name, input, trigger) {
     const r = request(pk, name);
     let res;
     pending[pk] = (pending[pk] || 0) + 1;
@@ -1527,6 +1692,8 @@ function bindPluginRequests() {
     }
     if (res && res.error) toast(res.error, null, 'danger');
     else if (res && res.message) toast(res.message);
+    // The new frame may signal ready while a slower card refresh is still in flight.
+    if (trigger) recordFocusHandoff(pk, trigger, res);
     // A write may hand back public host actions (act / args, or a list in acts: open the new thread and the panel).
     if (res && !res.error)
       (res.act ? [{ act: res.act, args: res.args }] : []).concat(res.acts || []).forEach(function (a) {
@@ -1535,8 +1702,10 @@ function bindPluginRequests() {
     if (r.method && r.method !== 'GET') await reread(pk);
     return res;
   }
-  A.plugin = function (d) {
-    return write(d.plugin, d.request, d);
+  A.plugin = function (d, trigger) {
+    // A new explicit card click retires the previous handoff; only the write it starts may record one.
+    if (trigger) focusHandoff = null;
+    return write(d.plugin, d.request, d, handoffTrigger(trigger));
   };
   // also: other keys set in the same step (a project change resets the pick; locate also picks the tab)
   A.plugSet = function (d) {
@@ -1570,12 +1739,16 @@ function bindPluginRequests() {
   };
   /*
    * The bridge plugin pages already use (clowder-plugin-ui/v1): the frame's window.name is the node's nonce; http goes
-   * to the plugin's own routes, clipboard to the platform, close closes the node; close.guard makes the host send
-   * before-close when leaving and wait for close (go on) or close.cancel (stay).
+   * to the plugin's own routes, clipboard to the platform, close closes the node, and openUrl opens a clicked HTTPS
+   * link in a new tab only for an HTML view that declared bridge.openUrl. close.guard makes the host send before-close
+   * when leaving and wait for close (go on) or close.cancel (stay).
    */
   const CHANNEL = 'clowder-plugin-ui/v1',
     nonces = {},
     guards = {},
+    // A ready marks a fresh document in this frame's browsing context. Replies captured by an older document must not
+    // be posted to the new one: WindowProxy survives navigation, so the old event.source now targets the new page.
+    frameEpochs = new WeakMap(),
     frameThemes = new WeakMap();
   const PLUGIN_THEME_TOKENS = [
     '--bg-page',
@@ -1815,10 +1988,82 @@ function bindPluginRequests() {
     if (!nodes.length) return null;
     return Promise.all(nodes.map(frameCloseWait));
   });
+  // A card click that opens one of this plugin's own nodes beside the workbench may hand focus to the frame
+  // that click opened. Record only that click, validate again on the frame's ready, and consume at most once.
+  // The frame is focused by the host before the child focuses a field; this grants no new bridge permission.
+  function handoffTrigger(trigger) {
+    if (!trigger || typeof trigger.matches !== 'function' || !trigger.isConnected) return null;
+    if (trigger.getAttribute('data-act') !== 'plugin') return null;
+    const stream = trigger.closest('#stream');
+    if (!stream || stream.closest('[inert], .layer-covered, [hidden], [aria-hidden="true"]')) return null;
+    if (trigger.closest('[inert], .layer-covered, [hidden], [aria-hidden="true"]')) return null;
+    if (typeof navigator === 'undefined' || navigator.userActivation?.isActive !== true) return null;
+    if (typeof document === 'undefined' || document.hidden || document.visibilityState === 'hidden') return null;
+    if (document.activeElement !== trigger) return null;
+    return trigger;
+  }
+  function handoffFrames(plugin, node) {
+    const decl = PDL_VIEWS[node];
+    if (!decl || decl.plugin !== plugin) return null;
+    if (decl.type === 'frame') return [node];
+    const frames = [];
+    (Array.isArray(decl.blocks) ? decl.blocks : []).forEach(function (block) {
+      if (!block || block.type !== 'view' || typeof block.id !== 'string') return;
+      const view = PDL_VIEWS[block.id];
+      if (view && view.type === 'frame' && view.plugin === plugin) frames.push(block.id);
+    });
+    return frames.length ? frames : null;
+  }
+  function handoffOpen(res) {
+    if (!res || res.error) return null;
+    return (
+      (res.act ? [{ act: res.act, args: res.args }] : [])
+        .concat(Array.isArray(res.acts) ? res.acts : [])
+        .find(function (a) {
+          return (
+            a &&
+            a.act === 'open' &&
+            a.args &&
+            a.args.anchor === 'panel' &&
+            a.args.as === 'beside' &&
+            typeof a.args.node === 'string'
+          );
+        }) || null
+    );
+  }
+  function recordFocusHandoff(plugin, trigger, res) {
+    focusHandoff = null;
+    const from = handoffTrigger(trigger),
+      open = handoffOpen(res);
+    if (!from || !open) return;
+    // The node's block declaration can arrive with the plugin subtree after this write; the ready resolves it.
+    if (PDL_VIEWS[open.args.node]?.plugin !== plugin) return;
+    focusHandoff = { plugin: plugin, trigger: from, node: open.args.node, at: Date.now() };
+  }
+  function takeFocusHandoff(plugin, node, el) {
+    const handoff = focusHandoff;
+    if (!handoff || handoff.plugin !== plugin) return;
+    const frames = handoffFrames(plugin, handoff.node);
+    if (!frames || frames.indexOf(node) < 0) return; // a wrong node does not consume the clicked target
+    focusHandoff = null; // a ready may consume the handoff once, whether or not every check below passes
+    const view = PDL_VIEWS[node];
+    if (!view || view.type !== 'frame' || view.plugin !== plugin) return;
+    // Host focus must never become the user activation that opens a URL or thread from the frame.
+    if (view.bridge?.openUrl === true || view.bridge?.openThread === true) return;
+    if (!el.isConnected || !el.hasAttribute('srcdoc')) return;
+    if (Date.now() - handoff.at > FOCUS_HANDOFF_MS) return;
+    if (!handoffTrigger(handoff.trigger)) return;
+    if (el.closest('[inert], .layer-covered, [hidden], [aria-hidden="true"]')) return;
+    // Only the visible, active workbench panel counts: a hidden or covered copy must not take focus.
+    const panel = el.closest('.panel.ws');
+    if (!panel || panel.closest('[inert], .layer-covered, [hidden], [aria-hidden="true"]')) return;
+    el.focus({ preventScroll: true });
+  }
   A.pluginFrameMessage = function (m, el, event) {
     const node = el.dataset.frameKey,
       pk = PDL_VIEWS[node]?.plugin,
-      origin = frameOrigin(el);
+      origin = frameOrigin(el),
+      activated = typeof navigator !== 'undefined' && navigator.userActivation?.isActive === true;
     if (
       !plugOn(pk) ||
       !nonces[node] ||
@@ -1829,12 +2074,15 @@ function bindPluginRequests() {
     )
       return;
     if (m.type === 'ready') {
+      frameEpochs.set(el, (frameEpochs.get(el) || 0) + 1);
       frameThemes.delete(el);
       sendTheme(el, m.nonce, origin);
+      takeFocusHandoff(pk, node, el);
       return;
     }
+    const epoch = frameEpochs.get(el) || 0;
     const reply = function (r) {
-      if (!el.isConnected || !plugOn(pk)) return;
+      if (!el.isConnected || !plugOn(pk) || (frameEpochs.get(el) || 0) !== epoch) return;
       event.source.postMessage(
         Object.assign({ channel: CHANNEL, nonce: m.nonce, requestId: m.requestId }, r),
         origin === 'null' ? '*' : origin,
@@ -1863,11 +2111,64 @@ function bindPluginRequests() {
       return;
     }
     Promise.resolve()
-      .then(function () {
+      .then(async function () {
+        if (m.type === 'openUrl') {
+          // Only a plugin's own HTML view may ask for this, and only while the user's click is still active.
+          if (!el.hasAttribute('srcdoc') || PDL_VIEWS[node]?.bridge?.openUrl !== true)
+            throw new Error('openUrl is not granted to this view');
+          if (!activated || el.ownerDocument.activeElement !== el)
+            throw new Error('User activation is required to open a URL');
+          if (
+            typeof m.value !== 'string' ||
+            !m.value.length ||
+            m.value.length > 2048 ||
+            /[\s\u0000-\u001f\u007f-\u009f\\]/u.test(m.value)
+          )
+            throw new Error('Invalid openUrl target');
+          let target;
+          try {
+            target = new URL(m.value);
+          } catch {
+            throw new Error('Invalid openUrl target');
+          }
+          if (target.protocol !== 'https:' || target.username || target.password || target.href.length > 2048)
+            throw new Error('Invalid openUrl target');
+          // The existing host action opens a new tab with noopener,noreferrer; anything but its receipt is a failure.
+          const opened = await chatPort.action('platform:openUrl', { url: target.href });
+          if (opened !== true) throw new Error('Open URL is unavailable');
+          return true;
+        }
+        if (m.type === 'openThread') {
+          // Only a plugin's own HTML view may ask for this, only while the user's click is still active, and only
+          // for a thread at this page's own http(s) origin. The value is one raw thread id, never a URL.
+          if (!el.hasAttribute('srcdoc') || PDL_VIEWS[node]?.bridge?.openThread !== true)
+            throw new Error('openThread is not granted to this view');
+          if (!activated || el.ownerDocument.activeElement !== el)
+            throw new Error('User activation is required to open a thread');
+          if (typeof m.value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(m.value))
+            throw new Error('Invalid openThread target');
+          const page = new URL(location.href);
+          if (page.protocol !== 'http:' && page.protocol !== 'https:') throw new Error('Open thread is unavailable');
+          // The host builds the link itself so a plugin can never supply an origin, path or query.
+          const url = new URL('/thread/' + encodeURIComponent(m.value), location.origin).href;
+          const opened = await chatPort.action('platform:openUrl', { url: url });
+          if (opened !== true) throw new Error('Open thread is unavailable');
+          return true;
+        }
+        if (m.type === 'intent') {
+          // A plugin view may claim only an intent its own package declared. The prefill is
+          // deleted by the claim, so a later manual open never receives stale context.
+          if (!el.hasAttribute('srcdoc')) throw new Error('Intent is only available to a plugin HTML view');
+          const name = m.value;
+          if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name))
+            throw new Error('Invalid intent name');
+          if (!plugOn(pk) || !(PDL_PLUGIN_INTENTS[pk] || {})[name])
+            throw new Error('Intent is not granted to this view');
+          return pdlIntentClaim(pk, name);
+        }
         if (m.type === 'http' && plugOn(pk)) return http(pk, m.request);
         if (m.type === 'clipboard.text') {
-          PLATFORM.clipboard(m.value);
-          return true;
+          return PLATFORM.clipboard(m.value).then(() => true);
         }
         if (m.type === 'download') {
           if (!plugOn(pk)) return;

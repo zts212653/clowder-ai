@@ -8,6 +8,7 @@ import type { PluginInstanceRecord, PluginPackageRecord } from '../host-inventor
 import { requireInventoryWriterLease } from '../host-inventory/writer-lease.js';
 import { importLegacyState, openStateDatabase } from './database-opening.js';
 import { readFeatureActivation, readFeatures } from './feature-records.js';
+import { migrateLegacyPackageDisplayRows } from './legacy-display-migration.js';
 import type { StateDomain, StateEntity, StateIndex, StateQuery } from './protocol.js';
 import { cachedContract, contentHash, decodeRecord, recordColumns } from './records.js';
 
@@ -38,6 +39,15 @@ export class PluginStateDatabase {
   ) {
     this.writer = openStateDatabase(path);
     importLegacyState(domain, path, this.writer, (entity, value) => this.write(entity, value));
+    // Pre-existing rows may still hold removed display-only fields from an older build.
+    // Migrating them here keeps stored json/hash consistent before the reader is used;
+    // rows that cannot be migrated are left to the read-time degrade path.
+    if (domain === 'inventory')
+      migrateLegacyPackageDisplayRows({
+        path,
+        database: this.writer,
+        write: (entity, value) => this.write(entity, value),
+      });
     this.changed.clear();
     this.reader = new Database(`${path}.state.sqlite`, { readonly: true });
   }

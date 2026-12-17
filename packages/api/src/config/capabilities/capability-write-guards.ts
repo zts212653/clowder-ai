@@ -1,5 +1,5 @@
 import type { FastifyRequest } from 'fastify';
-import { isLoopbackAddress } from '../../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../../utils/loopback-request.js';
 import { resolveOwnerGate } from '../../utils/owner-gate.js';
 import { REDACTED_CAPABILITY_SECRET } from './capability-redaction.js';
 
@@ -71,26 +71,6 @@ function isLoopbackHost(value: string): boolean {
   return value === 'localhost' || value === '127.0.0.1' || value === '::1';
 }
 
-const PROXY_FORWARDING_HEADERS = [
-  'forwarded',
-  'x-forwarded-for',
-  'x-forwarded-host',
-  'x-forwarded-proto',
-  'x-real-ip',
-  'x-client-ip',
-  'cf-connecting-ip',
-  'true-client-ip',
-] as const;
-
-function hasHeaderValue(value: string | string[] | undefined): boolean {
-  if (Array.isArray(value)) return value.some((item) => item.trim().length > 0);
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-function hasProxyForwardingHeaders(request: FastifyRequest): boolean {
-  return PROXY_FORWARDING_HEADERS.some((header) => hasHeaderValue(request.headers[header]));
-}
-
 function hasTrustedLocalOrigin(value: string | undefined): boolean {
   if (!value?.trim()) return false;
   try {
@@ -108,15 +88,12 @@ function isApiBoundToLocalhost(): boolean {
 
 function isDirectLocalCapabilityRequest(request: FastifyRequest): boolean {
   if (!isApiBoundToLocalhost()) return false;
-  if (!isLoopbackAddress(request.ip)) return false;
-  if (hasProxyForwardingHeaders(request)) return false;
-
-  // Host is client-supplied; it only narrows requests after the peer socket is loopback.
-  const host = firstHeaderValue(request.headers.host) ?? request.hostname;
-  const normalized = normalizeHostForLoopbackCheck(host);
-  if (!isLoopbackHost(normalized)) return false;
-
-  return true;
+  // The supported desktop topology proxies /api from the local page server, so loopback
+  // forwarding headers are expected. Use the same trusted-local boundary as the other local Host guards:
+  // loopback peer/host/origin plus loopback forwarded clients; remote or forwarded-remote
+  // callers still fail. A plain "no forwarding headers" check makes every proxied plugin
+  // credential route 403 even when the browser has an owner session.
+  return isTrustedLocalConsoleRequest(request);
 }
 
 export function isLocalCapabilityReadRequest(request: FastifyRequest): boolean {

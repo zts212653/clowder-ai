@@ -108,6 +108,27 @@ test('caches a small theme without starting a worker and offloads a larger repla
   assert.equal(workerStarts, 1);
 });
 
+test('exposes defaultSelected only for built-in packages and strips it from custom packages', async (t) => {
+  const roots = await fixture(t);
+  await mkdir(join(roots.builtin, 'default-pack'), { recursive: true });
+  await mkdir(join(roots.custom, 'custom-pack'), { recursive: true });
+  await writeFile(
+    join(roots.builtin, 'default-pack', 'theme.yaml'),
+    `${header('default-pack')}defaultSelected: true\npdl: {views: {}}\n`,
+  );
+  await writeFile(
+    join(roots.custom, 'custom-pack', 'theme.yaml'),
+    `${header('custom-pack')}defaultSelected: true\npdl: {views: {}}\n`,
+  );
+
+  assert.deepEqual(await listPackages(roots), [
+    { ...identity('default-pack'), defaultSelected: true, builtin: true },
+    identity('custom-pack'),
+  ]);
+  assert.equal((await readPackage(roots, 'default-pack')).defaultSelected, true);
+  assert.equal((await readPackage(roots, 'custom-pack')).defaultSelected, undefined);
+});
+
 test('skips empty and broken package folders while listing healthy built-in and custom themes', async (t) => {
   const roots = await fixture(t);
   await mkdir(join(roots.builtin, 'healthy'), { recursive: true });

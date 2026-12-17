@@ -1,7 +1,7 @@
 import { governanceErrorSchema, perspectiveRunSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import type { FastifyPluginAsync } from 'fastify';
 import type { MemoryPluginHost } from '../../domains/plugin/host-surface/memory/memory-plugin-host.js';
-import { isDirectLoopbackRequest, isTrustedLocalApiRequest } from '../../utils/loopback-request.js';
+import { isTrustedLocalConsoleRequest } from '../../utils/loopback-request.js';
 import { resolveSessionUserId } from '../../utils/request-identity.js';
 
 export const perspectivesPluginRoutes: FastifyPluginAsync<{
@@ -12,7 +12,7 @@ export const perspectivesPluginRoutes: FastifyPluginAsync<{
     Params: { featureId: string; slug: string };
     Querystring: { actorCatId?: string };
   }>('/api/perspectives/:featureId/:slug/run', async (request, reply) => {
-    const local = isDirectLoopbackRequest(request) && isTrustedLocalApiRequest(request);
+    const local = isTrustedLocalConsoleRequest(request);
     const owner = resolveSessionUserId(request) ?? (local ? ownerUserId : null);
     if (!owner) return reply.code(401).send({ error: 'Session required' });
     if (owner !== ownerUserId) return reply.code(403).send({ error: 'The configured owner is required' });

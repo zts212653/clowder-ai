@@ -29,17 +29,29 @@ function Resolve-PortableRedisBinaries {
     param([string]$ProjectRoot)
     if (-not $ProjectRoot) { return $null }
     $layout = Resolve-PortableRedisLayout -ProjectRoot $ProjectRoot
-    if (-not (Test-Path $layout.Current)) { return $null }
-    $redisServer = Get-ChildItem $layout.Current -Recurse -Filter "redis-server.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-    $redisCli = Get-ChildItem $layout.Current -Recurse -Filter "redis-cli.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $redisServer) { return $null }
-    Add-ProcessPathPrefix -Directory $redisServer.Directory.FullName
-    [pscustomobject]@{
-        Source = "project-local"
-        ServerPath = $redisServer.FullName
-        CliPath = if ($redisCli) { $redisCli.FullName } else { $null }
-        BinDir = $redisServer.Directory.FullName
+    # A checkout (and an installer before its first bootstrap) keeps the portable Redis in
+    # bundled/redis; .cat-cafe/redis/windows/current only exists after the install step copies it.
+    # Without this fallback a fresh source checkout reports "Redis is not installed" even though
+    # the shipped binary is right there, leaving the services down until it is started by hand.
+    $candidates = @(
+        @{ Path = $layout.Current; Source = "project-local" },
+        @{ Path = (Join-Path $ProjectRoot "bundled\redis"); Source = "bundled" },
+        @{ Path = (Join-Path $ProjectRoot "bundled\redis\windows"); Source = "bundled" }
+    )
+    foreach ($candidate in $candidates) {
+        if (-not (Test-Path $candidate.Path)) { continue }
+        $redisServer = Get-ChildItem $candidate.Path -Recurse -Filter "redis-server.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $redisServer) { continue }
+        $redisCli = Get-ChildItem $candidate.Path -Recurse -Filter "redis-cli.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        Add-ProcessPathPrefix -Directory $redisServer.Directory.FullName
+        return [pscustomobject]@{
+            Source = $candidate.Source
+            ServerPath = $redisServer.FullName
+            CliPath = if ($redisCli) { $redisCli.FullName } else { $null }
+            BinDir = $redisServer.Directory.FullName
+        }
     }
+    return $null
 }
 
 function Resolve-GlobalRedisBinaries {

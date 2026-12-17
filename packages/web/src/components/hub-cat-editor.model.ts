@@ -4,6 +4,7 @@ import {
   type CliEffortPreset,
   getCatCarrierOptions,
   getCliEffortOptionsForProvider,
+  type MemberClientId,
   resolveMemberIdentity,
   builtinAccountIdForClient as sharedBuiltinAccountIdForClient,
 } from '@cat-cafe/shared';
@@ -14,16 +15,7 @@ import { defaultAcpCommandForClient, defaultAcpStartupArgsForClient, serializeCo
 import { defaultMcpSupportForClient } from './hub-cat-editor.protocols';
 import type { CatStrategyEntry, StrategyType } from './hub-strategy-types';
 
-export type ClientId =
-  | 'anthropic'
-  | 'openai'
-  | 'google'
-  | 'kimi'
-  | 'opencode'
-  | 'antigravity'
-  | 'catagent'
-  | 'a2a'
-  | 'acp';
+export type ClientId = MemberClientId;
 /** @deprecated Use ClientId instead. */
 export type ClientValue = ClientId;
 export type SessionChainValue = 'true' | 'false';
@@ -395,28 +387,113 @@ export function autoSlug(name: string, currentId?: string): string {
   return `cat-${rand}`;
 }
 
-export function standaloneMemberRuntime(ref?: string | null) {
-  switch (ref) {
-    case 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk':
-    case 'plugin:official.agent-claude-code/claude-sdk':
-      return { clientId: 'anthropic', carrier: 'sdk' } as const;
-    case 'plugin:local.agent-codex-app-server-candidate/codex-app-server':
-    case 'plugin:official.agent-codex/codex-app-server':
-      return { clientId: 'openai', carrier: 'app_server' } as const;
-    case 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json':
-    case 'plugin:official.agent-opencode/opencode-run-json':
-      return { clientId: 'opencode', carrier: 'cli' } as const;
-  }
+export interface StandaloneMemberDeclaration {
+  ref?: string | null;
+  clientId?: string | null;
+  carriers?: readonly string[] | null;
+  isFirstParty?: boolean;
+}
+
+export interface StandaloneMemberContext extends StandaloneMemberDeclaration {
+  carrier?: string | null;
+  adapter?: StandaloneMemberDeclaration | null;
+}
+
+export interface StandaloneMemberRuntime {
+  clientId: 'anthropic' | 'openai' | 'opencode';
+  carrier: 'sdk' | 'app_server' | 'cli';
+}
+
+const legacyStandaloneMemberDeclarations = [
+  {
+    refs: ['plugin:local.agent-claude-code-sdk-candidate/claude-sdk', 'plugin:official.agent-claude-code/claude-sdk'],
+    runtime: { clientId: 'anthropic', carrier: 'sdk' },
+  },
+  {
+    refs: [
+      'plugin:local.agent-codex-app-server-candidate/codex-app-server',
+      'plugin:official.agent-codex/codex-app-server',
+    ],
+    runtime: { clientId: 'openai', carrier: 'app_server' },
+  },
+  {
+    refs: [
+      'plugin:local.agent-opencode-run-json-candidate/opencode-run-json',
+      'plugin:official.agent-opencode/opencode-run-json',
+    ],
+    runtime: { clientId: 'opencode', carrier: 'cli' },
+  },
+] as const satisfies readonly { refs: readonly string[]; runtime: StandaloneMemberRuntime }[];
+
+const legacyStandaloneMemberRuntimes = new Map<string, StandaloneMemberRuntime>(
+  legacyStandaloneMemberDeclarations.flatMap(({ refs, runtime }) => refs.map((ref) => [ref, runtime] as const)),
+);
+
+const standaloneMemberRuntimeByClient = new Map<string, StandaloneMemberRuntime>(
+  legacyStandaloneMemberDeclarations.map(({ runtime }) => [runtime.clientId, runtime]),
+);
+const pluginAgentRefPattern = /^plugin:[a-z0-9][a-z0-9._-]{0,127}\/[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function declarationForContext(
+  ref: string,
+  context?: StandaloneMemberContext | null,
+): StandaloneMemberDeclaration | undefined {
+  if (!context) return;
+  const declaration =
+    context.adapter ?? (context.ref !== undefined || context.carriers !== undefined ? context : undefined);
+  if (!declaration) return;
+  if (typeof declaration.ref !== 'string' || declaration.ref !== ref) return;
+  if (typeof declaration.clientId !== 'string' || declaration.clientId.trim() === '') return;
+  if (declaration.isFirstParty !== true) return;
+  if (!Array.isArray(declaration.carriers)) return;
+  return declaration;
+}
+
+export function standaloneMemberRuntime(
+  ref?: string | null,
+  context?: StandaloneMemberContext | null,
+): StandaloneMemberRuntime | undefined {
+  if (!ref) return;
+  const legacy = legacyStandaloneMemberRuntimes.get(ref);
+  if (legacy) return legacy;
+  if (!pluginAgentRefPattern.test(ref)) return;
+  const declaration = declarationForContext(ref, context);
+  const clientId = context?.clientId;
+  const carrier = context?.carrier;
+  if (!declaration || !clientId || !carrier) return;
+  if (declaration.ref !== ref || declaration.clientId !== clientId || declaration.isFirstParty !== true) return;
+  if (!Array.isArray(declaration.carriers) || !declaration.carriers.includes(carrier)) return;
+  const runtime = standaloneMemberRuntimeByClient.get(clientId);
+  if (!runtime || runtime.carrier !== carrier) return;
+  return runtime;
 }
 
 export function validateStandaloneMemberRuntime(
   form: HubCatEditorFormState,
   accountAuthType?: 'oauth' | 'api_key' | null,
+  adapter?: StandaloneMemberDeclaration | null,
 ): void {
-  const runtime = standaloneMemberRuntime(form.acpAgentProvider);
-  if (!runtime) return;
-  if (runtime.clientId !== form.clientId || runtime.carrier !== form.carrier)
-    throw new Error('所选 Agent 插件与当前客户端或载体不兼容，请重新选择。');
+  const runtime = standaloneMemberRuntime(form.acpAgentProvider, { ...form, adapter });
+  if (runtime) {
+    if (runtime.clientId !== form.clientId || runtime.carrier !== form.carrier)
+      throw new Error('所选 Agent 插件与当前客户端或载体不兼容，请重新选择。');
+  } else {
+    if (adapter?.isFirstParty === true) {
+      if (typeof adapter.clientId !== 'string' || adapter.clientId.trim() === '')
+        throw new Error('所选 Agent 插件与当前客户端或载体不兼容，请重新选择。');
+      if (standaloneMemberRuntimeByClient.has(adapter.clientId)) {
+        if (
+          adapter.ref !== form.acpAgentProvider ||
+          !pluginAgentRefPattern.test(form.acpAgentProvider ?? '') ||
+          adapter.clientId !== form.clientId ||
+          !Array.isArray(adapter.carriers) ||
+          !adapter.carriers.includes(form.carrier)
+        )
+          throw new Error('所选 Agent 插件与当前客户端或载体不兼容，请重新选择。');
+      }
+    }
+    return;
+  }
 
   const nativeProfileCarrier =
     (form.acpAgentProvider === 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk' &&
@@ -453,12 +530,16 @@ export function validateStandaloneMemberRuntime(
     throw new Error('独立 OpenCode 需要本机工具模式，且不支持受管账户、逐项审批、附加 CLI 参数或成员环境覆盖。');
 }
 
-export function isManagedStandaloneClaudeSdkRole(cat?: CatData | null): boolean {
+function isManagedClaudeSdkCarrier(cat?: CatData | null): cat is CatData {
+  return cat?.clientId === 'anthropic' && cat.carrier === 'sdk' && cat.configurationSource !== 'native_tool';
+}
+
+export function isManagedStandaloneClaudeSdkRole(
+  cat?: CatData | null,
+  adapter?: StandaloneMemberDeclaration | null,
+): boolean {
   return (
-    cat?.clientId === 'anthropic' &&
-    cat.carrier === 'sdk' &&
-    cat.configurationSource !== 'native_tool' &&
-    standaloneMemberRuntime(cat.agentProvider)?.carrier === 'sdk'
+    isManagedClaudeSdkCarrier(cat) && standaloneMemberRuntime(cat.agentProvider, { ...cat, adapter })?.carrier === 'sdk'
   );
 }
 
@@ -535,9 +616,13 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     acpMaxLiveProcesses: acpConfig?.pool?.maxLiveProcesses !== undefined ? String(acpConfig.pool.maxLiveProcesses) : '',
     acpIdleTtlMinutes:
       acpConfig?.pool?.idleTtlMs !== undefined ? String(Math.round(acpConfig.pool.idleTtlMs / 60_000)) : '',
-    executionApproval: isManagedStandaloneClaudeSdkRole(cat)
-      ? cat?.executionApproval
-      : (cat?.executionApproval ?? 'auto'),
+    executionApproval:
+      isManagedStandaloneClaudeSdkRole(cat) ||
+      (isManagedClaudeSdkCarrier(cat) &&
+        typeof cat.agentProvider === 'string' &&
+        cat.agentProvider.startsWith('plugin:'))
+        ? cat?.executionApproval
+        : (cat?.executionApproval ?? 'auto'),
     mcpSupport: cat?.mcpSupport ?? defaultMcpSupportForClient(clientId),
     sessionChain: String(cat?.sessionChain ?? true) as SessionChainValue,
     contextWindow: cat?.contextWindow ? String(cat.contextWindow) : '',

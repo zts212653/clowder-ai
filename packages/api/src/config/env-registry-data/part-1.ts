@@ -102,6 +102,16 @@ export const ENV_DEFINITIONS_1: readonly EnvDefinition[] = [
     runtimeEditable: false,
   },
   {
+    name: 'CAT_CAFE_SAFE_MODE',
+    defaultValue: '0',
+    description:
+      '以安全模式启动 API：跳过插件宿主、账号迁移与非核心后台恢复（仅本次启动；桌面端通过启动失败弹窗或 --safe-mode 透传）',
+    category: 'server',
+    sensitive: false,
+    hubVisible: false,
+    runtimeEditable: false,
+  },
+  {
     name: 'PREVIEW_GATEWAY_PORT',
     defaultValue: '4100',
     description: 'Preview Gateway 端口（F120 独立 origin 反向代理）',

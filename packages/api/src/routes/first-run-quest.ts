@@ -1,6 +1,7 @@
 /**
  * F171: First-Run Quest routes.
  * GET  /api/first-run/available-clients  — detect installed CLI clients
+ * GET  /api/first-run/team-defaults      — optional deployment default-team policy
  * GET  /api/first-run/quest              — get current quest thread
  * POST /api/first-run/quest              — create quest thread
  * POST /api/first-run/connectivity-test  — probe provider API connectivity
@@ -12,6 +13,7 @@ import { builtinAccountIdForClient, type ClientId, protocolForClient } from '@ca
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
+import { loadTeamDefaultsPolicy } from '../config/defaults/team-defaults-policy.js';
 import { detectAvailableClients } from '../domains/cats/services/first-run-quest/client-detection.js';
 import type { FirstRunQuestStateV1, IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
@@ -329,6 +331,16 @@ export const firstRunQuestRoutes: FastifyPluginAsync<FirstRunQuestRoutesOptions>
     }
     const clients = await detectAvailableClients();
     return { clients };
+  });
+
+  /** Optional deployment policy; an absent or invalid policy leaves the public defaults untouched. */
+  app.get('/api/first-run/team-defaults', async (request, reply) => {
+    const userId = resolveUserId(request);
+    if (!userId) {
+      reply.status(401);
+      return { error: 'Identity required' };
+    }
+    return { policy: (await loadTeamDefaultsPolicy()) ?? null };
   });
 
   /** Find the user's quest thread (most recent). */

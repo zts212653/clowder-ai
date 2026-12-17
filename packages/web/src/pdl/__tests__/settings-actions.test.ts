@@ -222,14 +222,128 @@ function browserPush() {
       getRegistration: vi.fn(async () => registration as typeof registration | undefined),
       register: vi.fn(),
     },
-    permission = vi.fn(async () => 'granted');
+    permission = vi.fn(async () => 'granted'),
+    serviceWorkerRead = vi.fn(),
+    navigatorStub = { userAgent: 'Synthetic test browser' };
+  Object.defineProperty(navigatorStub, 'serviceWorker', {
+    get: () => {
+      serviceWorkerRead();
+      return serviceWorker;
+    },
+  });
   document.documentElement.dataset.catCafePwaRetirement = 'enabled';
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('PushManager', class {});
   vi.stubGlobal('Notification', { permission: 'granted', requestPermission: permission });
-  vi.stubGlobal('navigator', { serviceWorker, userAgent: 'Synthetic test browser' });
-  return { subscription, registration, serviceWorker, permission };
+  vi.stubGlobal('navigator', navigatorStub);
+  return { subscription, registration, serviceWorker, serviceWorkerRead, permission };
 }
+it('reports push as unsupported when an opaque frame denies the serviceWorker getter', async () => {
+  const { permission } = browserPush();
+  vi.stubGlobal('navigator', {
+    get serviceWorker() {
+      throw new DOMException('Sandboxed frame', 'SecurityError');
+    },
+  });
+  expect(await readPushClient()).toMatchObject({ isSupported: false, worker: 'unsupported', isSubscribed: false });
+  expect(permission).not.toHaveBeenCalled();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('reports an unavailable worker instead of leaking SecurityError when an opaque frame denies the getter', async () => {
+  const { permission } = browserPush();
+  const read = vi.fn(() => {
+    throw new DOMException('Sandboxed frame', 'SecurityError');
+  });
+  vi.stubGlobal(
+    'navigator',
+    Object.defineProperty({ userAgent: 'Synthetic test browser' }, 'serviceWorker', { get: read }),
+  );
+  vi.mocked(apiFetch).mockRejectedValue(new Error('VAPID must not be fetched'));
+  await expect(subscribePush()).rejects.toThrow('Service Worker unavailable');
+  await expect(unsubscribePush()).rejects.toThrow('Service Worker unavailable');
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(permission).not.toHaveBeenCalled();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('does not read the worker, request permission or fetch VAPID while the PWA is disabled', async () => {
+  const { serviceWorkerRead, permission } = browserPush();
+  document.documentElement.dataset.catCafePwaRetirement = 'disabled';
+  expect(await readPushClient()).toEqual({
+    isSupported: false,
+    permission: 'granted',
+    isSubscribed: false,
+    worker: 'disabled',
+  });
+  await expect(subscribePush()).rejects.toThrow('PWA disabled');
+  await expect(unsubscribePush()).rejects.toThrow('PWA disabled');
+  expect(serviceWorkerRead).not.toHaveBeenCalled();
+  expect(permission).not.toHaveBeenCalled();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('does not read the worker, request permission or fetch VAPID when push is unsupported', async () => {
+  const { serviceWorkerRead, permission } = browserPush();
+  vi.stubGlobal('isSecureContext', false);
+  vi.mocked(apiFetch).mockRejectedValue(new Error('VAPID must not be fetched'));
+  expect(await readPushClient()).toMatchObject({ isSupported: false, worker: 'unsupported', isSubscribed: false });
+  await expect(subscribePush()).rejects.toThrow('Service Worker unavailable');
+  await expect(unsubscribePush()).rejects.toThrow('Service Worker unavailable');
+  expect(serviceWorkerRead).not.toHaveBeenCalled();
+  expect(permission).not.toHaveBeenCalled();
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('converts an asynchronous getRegistration SecurityError into an unavailable worker without VAPID work', async () => {
+  const { serviceWorker } = browserPush();
+  serviceWorker.getRegistration.mockRejectedValue(new DOMException('Sandboxed frame', 'SecurityError'));
+  vi.mocked(apiFetch).mockResolvedValue(Response.json({ key: 'AQIDBA', enabled: true }));
+  expect(await readPushClient()).toMatchObject({ isSupported: false, worker: 'unsupported', isSubscribed: false });
+  await expect(subscribePush()).rejects.toThrow('Service Worker unavailable');
+  await expect(unsubscribePush()).rejects.toThrow('Service Worker unavailable');
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('rethrows non-SecurityError failures from the worker getter', async () => {
+  browserPush();
+  vi.stubGlobal('navigator', {
+    get serviceWorker() {
+      throw new Error('Worker registry failed');
+    },
+  });
+  vi.mocked(apiFetch).mockRejectedValue(new Error('VAPID must not be fetched'));
+  await expect(readPushClient()).rejects.toThrow('Worker registry failed');
+  await expect(subscribePush()).rejects.toThrow('Worker registry failed');
+  await expect(unsubscribePush()).rejects.toThrow('Worker registry failed');
+});
+
+it('rethrows non-SecurityError failures from the worker registration', async () => {
+  const { serviceWorker } = browserPush();
+  serviceWorker.getRegistration.mockRejectedValue(new Error('Worker registry failed'));
+  vi.mocked(apiFetch).mockRejectedValue(new Error('VAPID must not be fetched'));
+  await expect(subscribePush()).rejects.toThrow('Worker registry failed');
+  await expect(unsubscribePush()).rejects.toThrow('Worker registry failed');
+});
+
+it('rethrows a SecurityError-shaped plain object instead of treating it as a denied frame', async () => {
+  const { serviceWorker } = browserPush();
+  const shaped = { name: 'SecurityError' };
+  serviceWorker.getRegistration.mockRejectedValue(shaped);
+  await expect(readPushClient()).rejects.toBe(shaped);
+  await expect(subscribePush()).rejects.toBe(shaped);
+  await expect(unsubscribePush()).rejects.toBe(shaped);
+  vi.stubGlobal('navigator', {
+    userAgent: 'Synthetic test browser',
+    get serviceWorker() {
+      throw shaped;
+    },
+  });
+  await expect(readPushClient()).rejects.toBe(shaped);
+  await expect(subscribePush()).rejects.toBe(shaped);
+  await expect(unsubscribePush()).rejects.toBe(shaped);
+});
+
 it('reuses the existing worker subscription for registration and cancellation with the actual endpoint', async () => {
   const { subscription, registration, serviceWorker, permission } = browserPush();
   vi.mocked(apiFetch).mockImplementation(async (path) =>

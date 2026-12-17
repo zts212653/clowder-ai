@@ -136,72 +136,79 @@ test('only the current registered V2 activation gives discovery an inspect-only 
   unregisterSecond();
 });
 
-test('catalog uses only the current declared V2 transport and releases its open process grant on unregister', async () => {
-  const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-sdk' };
-  const {
-    admission,
-    declaration: { protocolVersion, ...entry },
-  } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
-  admission.packageRecord.provenance.dependencyClosure = 'shipped';
-  const declaration = { protocolVersion, adapters: [entry] };
-  const activation = new AbortController();
-  const registry = new SessionImplementationRegistry();
-  const started = Promise.withResolvers();
-  const finished = Promise.withResolvers();
-  const snapshot = {
-    status: 'live',
-    models: [{ value: 'sonnet', label: 'Sonnet', efforts: [{ value: 'high', label: 'high' }] }],
-    defaultModel: 'sonnet',
-    defaultModelSource: 'tool_config',
-  };
-  let hold = false;
-  let startCount = 0;
-  let decline = false;
-  const access = createAgentAdapterV2Access(
-    { readCurrentAuthority: async () => admission },
-    {
-      agentAdapterV2: () => declaration,
-      operationActivationSignal: () => activation.signal,
-      async invoke(_id, action, params, { nativeRuntime, signal }) {
-        assert.equal(action, 'claude-sdk.catalog');
-        assert.deepEqual(params, {
-          requestId: params.requestId,
-          planId: entry.launchPlan.find(({ action }) => action === 'catalog').id,
-        });
-        assert.match(params.requestId, /^[0-9a-f-]{36}$/i);
-        assert.deepEqual(Object.keys(nativeRuntime), ['openProcess']);
-        startCount += 1;
-        if (hold) {
-          started.resolve(signal);
-          return finished.promise;
-        }
-        return decline ? { ...snapshot, credential: 'must-not-cross' } : snapshot;
+test(
+  'catalog uses only the current declared V2 transport and releases its open process grant on unregister',
+  { timeout: 60_000 },
+  async () => {
+    const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
+    const {
+      admission,
+      declaration: { protocolVersion, ...entry },
+    } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
+    assert.deepEqual([...entry.carriers].sort(), ['cli', 'sdk']);
+    assert.ok(entry.legacyRefs?.includes('plugin:official.agent-claude-code/claude-sdk'));
+    assert.ok(entry.legacyRefs?.includes('plugin:local.agent-claude-code-sdk-candidate/claude-sdk'));
+    admission.packageRecord.provenance.dependencyClosure = 'shipped';
+    const declaration = { protocolVersion, adapters: [entry] };
+    const activation = new AbortController();
+    const registry = new SessionImplementationRegistry();
+    const started = Promise.withResolvers();
+    const finished = Promise.withResolvers();
+    const snapshot = {
+      status: 'live',
+      models: [{ value: 'sonnet', label: 'Sonnet', efforts: [{ value: 'high', label: 'high' }] }],
+      defaultModel: 'sonnet',
+      defaultModelSource: 'tool_config',
+    };
+    let hold = false;
+    let startCount = 0;
+    let decline = false;
+    const access = createAgentAdapterV2Access(
+      { readCurrentAuthority: async () => admission },
+      {
+        agentAdapterV2: () => declaration,
+        operationActivationSignal: () => activation.signal,
+        async invoke(_id, action, params, { nativeRuntime, signal }) {
+          assert.equal(action, 'claude-code.catalog');
+          assert.deepEqual(params, {
+            requestId: params.requestId,
+            planId: entry.launchPlan.find(({ action }) => action === 'catalog').id,
+          });
+          assert.match(params.requestId, /^[0-9a-f-]{36}$/i);
+          assert.deepEqual(Object.keys(nativeRuntime), ['openProcess']);
+          startCount += 1;
+          if (hold) {
+            started.resolve(signal);
+            return finished.promise;
+          }
+          return decline ? { ...snapshot, credential: 'must-not-cross' } : snapshot;
+        },
       },
-    },
-  );
-  const target = { cwd: process.cwd(), command: 'claude', model: 'sonnet[1m]' };
-  assert.equal(await access.catalogGeneration(ref, target.cwd), undefined);
-  assert.equal(await access.catalog(ref, target), undefined);
-  const unregister = access.registerSession(admission, registry);
-  const generation = await access.catalogGeneration(ref, target.cwd);
-  assert.ok(generation);
-  assert.equal(await access.catalog(ref, { ...target, generation: 'stale' }), undefined);
-  assert.equal(startCount, 0);
-  assert.deepEqual(await access.catalog(ref, { ...target, generation }), snapshot);
-  decline = true;
-  await assert.rejects(access.catalog(ref, target));
-  decline = false;
-  hold = true;
-  const pending = access.catalog(ref, target);
-  const operationSignal = await started.promise;
-  unregister();
-  finished.resolve(snapshot);
-  await assert.rejects(pending, { code: 'INSTANCE_NOT_RUNNABLE' });
-  assert.equal(operationSignal.aborted, true);
-  assert.equal(await access.catalogGeneration(ref, target.cwd), undefined);
-  assert.equal(await access.catalog(ref, target), undefined);
-  assert.equal(startCount, 3);
-});
+    );
+    const target = { cwd: process.cwd(), command: 'claude', model: 'sonnet[1m]' };
+    assert.equal(await access.catalogGeneration(ref, target.cwd), undefined);
+    assert.equal(await access.catalog(ref, target), undefined);
+    const unregister = access.registerSession(admission, registry);
+    const generation = await access.catalogGeneration(ref, target.cwd);
+    assert.ok(generation);
+    assert.equal(await access.catalog(ref, { ...target, generation: 'stale' }), undefined);
+    assert.equal(startCount, 0);
+    assert.deepEqual(await access.catalog(ref, { ...target, generation }), snapshot);
+    decline = true;
+    await assert.rejects(access.catalog(ref, target));
+    decline = false;
+    hold = true;
+    const pending = access.catalog(ref, target);
+    const operationSignal = await started.promise;
+    unregister();
+    finished.resolve(snapshot);
+    await assert.rejects(pending, { code: 'INSTANCE_NOT_RUNNABLE' });
+    assert.equal(operationSignal.aborted, true);
+    assert.equal(await access.catalogGeneration(ref, target.cwd), undefined);
+    assert.equal(await access.catalog(ref, target), undefined);
+    assert.equal(startCount, 3);
+  },
+);
 
 test('V2 detection exposes admitted readiness and refuses unavailable or unregistered workers', async (t) => {
   const app = Fastify();
@@ -282,7 +289,19 @@ test('V2 detection exposes admitted readiness and refuses unavailable or unregis
 
   state = { status: 'unavailable' };
   assert.equal((await post({ adapterRef })).statusCode, 503);
-  assert.deepEqual((await post({})).json().partialFailures, [{ id: adapterRef }]);
+  // Request a fresh aggregate probe: selected probes bypass the shared TTL cache while aggregate
+  // reads reuse the earlier completed probe for this adapter generation unless refresh is explicit.
+  const unavailableAggregate = (await post({ refresh: true })).json();
+  assert.equal(
+    unavailableAggregate.partialFailures,
+    undefined,
+    'unavailable is a candidate state, not a probe failure',
+  );
+  assert.equal(
+    unavailableAggregate.candidates.find(({ id }) => id === adapterRef)?.installed,
+    false,
+    'the unavailable adapter is still projected truthfully',
+  );
   unregister();
   assert.equal((await post({ adapterRef })).statusCode, 503);
   instance.activationState = 'disabled';

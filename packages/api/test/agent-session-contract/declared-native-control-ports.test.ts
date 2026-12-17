@@ -12,8 +12,13 @@ test('declared native compaction receives scoped preparation only for its existi
   const bundle = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === 'official.agent-claude-code');
   assert.ok(bundle);
   const declaration = agentAdapterDeclaration.parse(bundle.producer.adapterDeclaration);
-  const entry = agentAdapterEntries(declaration).find(({ id }) => id === 'claude-sdk');
+  const entry = agentAdapterEntries(declaration).find(({ id }) => id === 'claude-code');
   assert.ok(entry && 'launchPlan' in entry);
+  assert.deepEqual([...entry.carriers].sort(), ['cli', 'sdk']);
+  assert.ok('legacyRefs' in entry && entry.legacyRefs?.includes('plugin:official.agent-claude-code/claude-sdk'));
+  assert.ok(
+    'legacyRefs' in entry && entry.legacyRefs?.includes('plugin:local.agent-claude-code-sdk-candidate/claude-sdk'),
+  );
 
   const execution = new AbortController();
   const request = new AbortController();

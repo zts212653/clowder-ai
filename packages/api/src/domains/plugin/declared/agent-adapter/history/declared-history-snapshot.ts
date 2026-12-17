@@ -5,7 +5,7 @@ import { copyFile, link, lstat, open, opendir, realpath, unlink } from 'node:fs/
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
+import { type CatConfig, catRegistry, type SessionRecord } from '@cat-cafe/shared';
 import type { AgentAdapterEntry } from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
@@ -322,6 +322,21 @@ export async function captureDeclaredHistoryFile(
   return located;
 }
 
+export function nativeHistoryImportIssue(
+  policy: NativeHistoryFile['policy'],
+  role: Pick<CatConfig, 'configurationSource' | 'mcpSupport'>,
+  authType: string | undefined,
+) {
+  if (
+    role.configurationSource === 'managed_account' &&
+    authType === policy.accountType &&
+    (!policy.requiresMcpDisabled || role.mcpSupport === false)
+  )
+    return;
+  const account = policy.accountType === 'api_key' ? 'API Key' : 'OAuth';
+  return `Windows 上可查看该成员的历史。要接上会话，请选择使用托管 ${account}${policy.requiresMcpDisabled ? ' 且已关闭 MCP' : ''} 的成员。`;
+}
+
 export async function prepareDeclaredHistoryImport(
   binding: ImportBinding,
   metadata: LocalSessionMetadata,
@@ -343,9 +358,7 @@ export async function prepareDeclaredHistoryImport(
     !executionPreferences?.model ||
     boundary.accountRef !== executionAccount.accountRef ||
     !cwd ||
-    executionAccount.authType !== source.policy.accountType ||
-    catConfig.configurationSource !== 'managed_account' ||
-    (source.policy.requiresMcpDisabled && catConfig.mcpSupport !== false)
+    nativeHistoryImportIssue(source.policy, catConfig, executionAccount.authType)
   )
     throw new Error('Native history import has no admitted execution scope');
   const physicalCwd = await realpath(cwd);

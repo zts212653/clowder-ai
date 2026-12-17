@@ -305,16 +305,29 @@ function bindSidebar() {
     Object.keys(projectOpenPrefs).forEach(function (path) {
       if (open[path] === undefined) open[path] = projectOpenPrefs[path];
     });
+    // A historical thread may have stored the default workspace's absolute path while newer ones
+    // store 'default'. Both name the same physical workspace and must share one project group.
+    const defaultPath = data.defaultWorkspace && data.defaultWorkspace.path;
+    const normalizePath = function (value) {
+      return String(value || '')
+        .replace(/[\\/]+$/, '')
+        .replace(/\\/g, '/')
+        .toLowerCase();
+    };
+    const projectGroup = function (path) {
+      if (!path || path === 'default') return 'default';
+      return defaultPath && normalizePath(path) === normalizePath(defaultPath) ? 'default' : path;
+    };
     listed.forEach(function (t) {
-      if (!projects.has(t.projectPath)) projects.set(t.projectPath, []);
-      projects.get(t.projectPath).push(t);
-      if (open[t.projectPath] === undefined) open[t.projectPath] = true;
+      const groupPath = projectGroup(t.projectPath);
+      if (!projects.has(groupPath)) projects.set(groupPath, []);
+      projects.get(groupPath).push(t);
+      if (open[groupPath] === undefined) open[groupPath] = true;
     });
     const namesByPath = new Map(
       Array.from(projects.keys(), function (path) {
         const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
-        const name =
-          names.get(path) || (path === 'default' ? tc('chat.sidebar.grouping.unnamed') : parts.at(-1) || path);
+        const name = names.get(path) || (path === 'default' ? tc('chat.projectEmpty.true') : parts.at(-1) || path);
         return [path, name];
       }),
     );
@@ -401,14 +414,49 @@ function bindSidebar() {
     const r = S.renaming;
     if (r) return A.rename({ entity: r.entity, id: r.id, v: val('row-rename') });
   };
+  /* 待决行的可见语境：扫一遍 nav 段，按短标题分组；同名或空标题时在最前面补真实
+     id 末 6 位，末 6 位仍撞则用完整 id，窄行省略时先保住区分符。 */
+  function markPendingNav(sections) {
+    const groups = new Map();
+    (sections || []).forEach(function (section) {
+      (section.rows || []).forEach(function (r) {
+        if (!r || !r.pending) return;
+        const title = Array.from(String(r.title == null ? '' : r.title).trim());
+        r.pendingTitle = title.length > 20 ? title.slice(0, 20).join('') + '…' : title.join('');
+        if (!groups.has(r.pendingTitle)) groups.set(r.pendingTitle, []);
+        groups.get(r.pendingTitle).push(r);
+      });
+    });
+    groups.forEach(function (list) {
+      if (list.length === 1 && list[0].pendingTitle) return;
+      const tails = new Map();
+      list.forEach(function (r) {
+        const tail = String(r.id == null ? '' : r.id).slice(-6);
+        tails.set(tail, (tails.get(tail) || 0) + 1);
+      });
+      list.forEach(function (r) {
+        const id = String(r.id == null ? '' : r.id);
+        r.pendingRef = tails.get(id.slice(-6)) > 1 ? id : id.slice(-6);
+      });
+    });
+  }
   VM.navThreads = function () {
     const data = sidebarData();
     if (data.load) return { load: data.load };
-    if (data.readState === 'empty') return { readEmpty: true, sections: [] };
+    const workspace = data.defaultWorkspace;
+    if (data.readState === 'empty') return { readEmpty: true, sections: [], workspace };
     const stale = data.readState === 'stale',
       readNotice = stale ? tc('sidebarHistory.stale') : '',
-      model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
+      model = Object.assign({}, baseNav(), {
+        workspace,
+        group: CS.group,
+        route: S.route,
+        tag: CS.tag,
+        stale,
+        readNotice,
+      }),
       o = owner();
+    markPendingNav(model.sections);
     if (CS.group !== 'recent' || !o) return model;
     const groupRows = groups(o),
       groupedIds = new Set(
@@ -439,7 +487,14 @@ function bindSidebar() {
         ]
       : [];
     groupRows.forEach(function (g) {
+      // 同一 id 被重复输入时只保留一个可用目标；别的分组各自保留自己的入口。
+      const seen = new Set();
       let list = g.ids
+        .filter(function (id) {
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        })
         .map(function (id) {
           return rowsById.get(id);
         })
@@ -639,9 +694,15 @@ function bindSidebar() {
     if (CS.navHidden) pathSet('cs.navHidden', false);
     if (window.innerWidth <= 960) S.navOpen = true;
     if (space() !== 'cafe') go(chatPort.threadId === 'default' ? 'home' : 'chat', { address: true });
+    /* 折叠入口（侧栏收起时的搜索图标 / Ctrl+K）会随侧栏展开一起消失：先正常展开重画，再把 navFind
+       锚到展开后真正的搜索按钮上，最后才打开弹窗。否则 popPush 会按 at: trigger 锚到正在消失的入口，
+       重画后弹窗被连带收起，nav-q 也随之消失、焦点落空。 */
+    if (!el || el.closest?.('[data-nav-collapsed-search]')) {
+      if (!document.querySelector('.nav [data-act="searchOpen"]')) render(true);
+      popAnchorAt('navFind', '.nav [data-act="searchOpen"]');
+    }
     CS.navFind = true;
     render(true);
-    if (!el?.isConnected) popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
     focusField('nav-q');
   };
   VM.navFind = function () {
@@ -780,7 +841,20 @@ function bindSidebar() {
     if (!t) return;
     const g = grouped(t.id);
     if (g) (groupPrefs[g.id] || (groupPrefs[g.id] = {})).open = true;
-    if (CS.group === 'project') CS.projOpen[t.projectPath] = true;
+    if (CS.group === 'project') {
+      const def = sidebarData().defaultWorkspace && sidebarData().defaultWorkspace.path;
+      const norm = function (value) {
+        return String(value || '')
+          .replace(/[\\/]+$/, '')
+          .replace(/\\/g, '/')
+          .toLowerCase();
+      };
+      CS.projOpen[
+        !t.projectPath || t.projectPath === 'default' || (def && norm(t.projectPath) === norm(def))
+          ? 'default'
+          : t.projectPath
+      ] = true;
+    }
     if (CS.tag && (CS.tag === '__none' ? (t.labels || []).length : !(t.labels || []).includes(CS.tag))) CS.tag = null;
     if (
       (CS.group === 'pinned' && !t.pinned) ||

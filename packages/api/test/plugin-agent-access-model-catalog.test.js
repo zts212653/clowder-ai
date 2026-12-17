@@ -228,14 +228,23 @@ test('Claude discards metadata if its own generation changes after the probe sta
   );
 });
 
-test('enabled verified declarations keep the SDK catalog and the first equivalent contribution in a package', async (t) => {
+test('enabled verified declarations keep the SDK catalog and group canonical and legacy refs of one contribution', async (t) => {
   const fixtures = [
-    { pluginId: 'official.agent-codex', clientId: 'openai', ids: ['codex', 'codex-app-server'], expected: 'codex' },
+    {
+      pluginId: 'official.agent-codex',
+      clientId: 'openai',
+      ids: ['codex', 'codex-app-server'],
+      carriers: ['app_server', 'cli'],
+      legacyRef: 'plugin:official.agent-codex/codex-app-server',
+      expected: 'codex',
+    },
     {
       pluginId: 'official.agent-claude-code',
       clientId: 'anthropic',
       ids: ['claude-code', 'claude-sdk'],
-      expected: 'claude-sdk',
+      carriers: ['sdk', 'cli'],
+      legacyRef: 'plugin:official.agent-claude-code/claude-sdk',
+      expected: 'claude-code',
     },
   ];
   const registrations = new Map();
@@ -259,12 +268,18 @@ test('enabled verified declarations keep the SDK catalog and the first equivalen
     () => async () => assert.fail('catalog selection must never invoke a native operation'),
   );
   const registry = new SessionImplementationRegistry();
-  for (const { pluginId, clientId, ids, expected } of fixtures) {
+  for (const { pluginId, clientId, ids, carriers, legacyRef, expected } of fixtures) {
     const partial = ids.map((id) => officialAgentArchiveFixture(pluginId, id));
+    for (const { declaration } of partial) {
+      assert.equal(declaration.id, expected);
+      assert.deepEqual(declaration, partial[0].declaration);
+    }
+    assert.deepEqual([...partial[0].declaration.carriers].sort(), [...carriers].sort());
+    assert.ok(partial[0].declaration.legacyRefs?.includes(legacyRef));
     const { admission } = partial[0];
     admission.instance.pluginInstanceId = pluginId;
     admission.packageRecord.provenance.dependencyClosure = 'shipped';
-    const adapters = partial.map(({ declaration }) => declaration);
+    const adapters = [...new Map(partial.map(({ declaration }) => [declaration.id, declaration])).values()];
     const activation = new AbortController();
     t.after(() => activation.abort());
     registrations.set(pluginId, { admission, declaration: { protocolVersion: 2, adapters }, activation });

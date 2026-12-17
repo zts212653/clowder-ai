@@ -133,6 +133,7 @@ test('the real compiled hooks bundle preserves owner admission, complete health 
   const shared = fs.realpathSync(path.join(sourceApi, 'node_modules/@cat-cafe/shared'));
   const names = [
     '@cat-cafe/shared',
+    '@cat-cafe/mcp-server',
     'pino',
     'smol-toml',
     'yaml',

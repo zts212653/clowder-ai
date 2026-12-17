@@ -24,6 +24,7 @@ import {
   MemoryProviderCallError,
 } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { IEmbeddingService } from '../domains/services/EmbeddingService.js';
+import { isTrustedLocalConsoleRequest } from '../utils/loopback-request.js';
 import { resolveDirectLocalAuthorizationUserId, resolveSessionUserId } from '../utils/request-identity.js';
 import {
   type CallbackAuthRegistry,
@@ -635,9 +636,10 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
   });
 
   app.post('/api/evidence/reindex', async (request, reply) => {
-    // P1 fix: localhost-only guard — this mutates index state
-    const remoteIp = request.ip;
-    if (remoteIp !== '127.0.0.1' && remoteIp !== '::1' && remoteIp !== '::ffff:127.0.0.1') {
+    // Same-machine guard — this mutates index state. The console reaches it
+    // through the local page server, so a loopback-proxied local page is allowed and
+    // a forwarded remote client is not.
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'reindex only allowed from localhost' };
     }
@@ -682,11 +684,9 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
   // Passage embedding warmup trigger — re-starts background embedding for passages
   // that don't have vectors yet. Safe to call repeatedly (skips already-embedded).
   app.post('/api/evidence/warmup', async (request, reply) => {
-    // Use the same direct-IP guard as /reindex and /rebuild — isDirectLoopbackRequest
-    // was overly strict here (rejects when any proxy-forwarding header is present,
-    // even though the request genuinely originates from localhost).
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    // Same-machine guard as /reindex and /rebuild: the packaged console arrives
+    // through the local page-server proxy, which is still this machine.
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -713,8 +713,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
 
   // F188 Phase A: Full rebuild endpoint (AC-A1)
   app.post('/api/evidence/rebuild', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }
@@ -742,8 +741,7 @@ export const evidenceRoutes: FastifyPluginAsync<EvidenceRoutesOptions> = async (
 
   // F188 Phase A: Rebuild status endpoint (AC-A2)
   app.get<{ Params: { taskId: string } }>('/api/evidence/rebuild/:taskId', async (request, reply) => {
-    const ip = request.ip;
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isTrustedLocalConsoleRequest(request)) {
       reply.status(403);
       return { error: 'Forbidden: localhost only' };
     }

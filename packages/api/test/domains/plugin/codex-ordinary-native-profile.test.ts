@@ -243,7 +243,8 @@ test('an ordinary saved UUID with no matching native account receipt never enter
     },
     new AbortController().signal,
   );
-  assert.deepEqual(operations, [], 'the Host launch plan does not duplicate the Worker inventory request');
+  const hostInventory = ['initialize', 'notifications/initialized', 'tools/list'];
+  assert.deepEqual(operations, hostInventory, 'the Host launch plan performs one admitted MCP inventory');
   assert.deepEqual(mcpPlan.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true }]);
   const mcpArgs: string[] = await signedCodexAppServerArgs(t, mcpPlan);
   assert.ok(mcpArgs.some((arg) => arg.includes('env_http_headers')));
@@ -267,6 +268,7 @@ test('an ordinary saved UUID with no matching native account receipt never enter
     code: 'failed',
     reason: 'Ownership of the saved Codex OAuth history could not be verified',
   });
+  assert.deepEqual(operations, hostInventory, 'the Worker does not duplicate the Host MCP inventory request');
   const early = createCodexAppServerTransport()(
     officialPackage.admission,
     officialPackage.declaration,
@@ -386,8 +388,10 @@ test('one ordinary-capable archive retains managed OAuth and API-key imports, wh
   const sent: { resume: unknown; accountProofPort: boolean }[] = [];
   const handled = { ok: false, code: 'failed', reason: 'fixture reached the selected module' };
   const { packageRoot, manifest } = await loadCodexFixturePackage(t);
-  const declaration = manifest.adapters.find(({ id }) => id === 'codex-app-server');
+  const declaration = manifest.adapters.find(({ id }) => id === 'codex');
   assert.ok(declaration);
+  assert.deepEqual([...declaration.carriers].sort(), ['app_server', 'cli']);
+  assert.ok(declaration.legacyRefs?.includes('plugin:official.agent-codex/codex-app-server'));
   const transport = resolver(
     officialPackage.admission,
     { ...declaration, protocolVersion: manifest.protocolVersion },

@@ -9,7 +9,7 @@ export interface ExitedChildRecovery {
   /** Synchronous exact-owner fence. Missing/ambiguous control must return false. */
   fenceExitedExecution?: (candidate: OwnerCandidate, children: readonly TurnExecutionRecord[]) => boolean;
   turnExecutionStore: Pick<ITurnExecutionStore, 'listByParent'> &
-    Partial<Pick<ITurnExecutionStore, 'transitionTerminal'>>;
+    Partial<Pick<ITurnExecutionStore, 'transitionTerminal' | 'recordProviderTeardown'>>;
 }
 
 const FINALIZATION_GRACE_MS = 5 * 60 * 1_000;

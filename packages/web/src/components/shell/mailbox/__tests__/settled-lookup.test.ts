@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/utils/api-client', () => ({ apiFetch: mocks.apiFetch }));
 
+import { describeReconcile } from '../approval-reconcile-view';
 import { lookupSettled, SETTLED_LOOKUP_LIMIT, SETTLED_LOOKUP_PATH } from '../settled-lookup';
 
 /**
@@ -217,4 +218,47 @@ it.each([
     feature === 'F193' ? 'dispatch-delivered' : 'entity-written',
   );
   expect(result.kind === 'found' && result.terminal.effectUnknown).not.toBe(true);
+});
+
+describe('F221 settled proof', () => {
+  const f221 = { ...ask, sourceFeatureId: 'F221' };
+  const withProof = (proof: string) =>
+    row({
+      sourceFeatureId: 'F221',
+      materialization: { state: 'succeeded', effectProofRef: proof },
+      detail: { canonicalEffectProofRef: proof },
+    });
+
+  it('keeps an approved row without the producer proof rereadable', async () => {
+    answer({ items: [row({ sourceFeatureId: 'F221' })] });
+    const result = await lookupSettled(f221);
+    expect(result.kind === 'found' && result.terminal).toMatchObject({ resolution: 'accepted', effectUnknown: true });
+    const view = describeReconcile(
+      { kind: 'decided', terminal: result.kind === 'found' ? result.terminal : { resolution: 'accepted' } },
+      { language: 'zh', sourceFeatureId: 'F221' },
+    );
+    expect(view.line).toContain('效果暂未确认');
+    expect(view.canReread).toBe(true);
+  });
+
+  it('accepts the exact non-empty vignette proof', async () => {
+    answer({ items: [withProof('taste-proposal:p-1:vignette:clean-signal')] });
+    const result = await lookupSettled(f221);
+    expect(result.kind === 'found' && result.terminal).toMatchObject({
+      resolution: 'accepted',
+      domainEffect: 'taste-written',
+    });
+    expect(result.kind === 'found' && result.terminal.effectUnknown).not.toBe(true);
+  });
+
+  it.each([
+    ['an empty slug', 'taste-proposal:p-1:vignette:'],
+    ['a whitespace-only slug', 'taste-proposal:p-1:vignette:   '],
+    ['another proposal id', 'taste-proposal:other:vignette:clean-signal'],
+  ])('does not treat %s as a written taste', async (_name, proof) => {
+    answer({ items: [withProof(proof)] });
+    const result = await lookupSettled(f221);
+    expect(result.kind === 'found' && result.terminal).toMatchObject({ resolution: 'accepted', effectUnknown: true });
+    expect(result.kind === 'found' && result.terminal.domainEffect).toBeUndefined();
+  });
 });

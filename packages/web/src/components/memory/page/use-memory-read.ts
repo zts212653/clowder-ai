@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/utils/api-client';
+import { waitForInitialMemory } from '@/utils/memory-startup';
 import { memoryDate, memoryTime } from './memory-time';
 
 export interface MemoryRead<T> {
@@ -23,7 +24,7 @@ export function useMemoryRead<T>(
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
     if (!needed) return;
-    let cancelled = false;
+    const abort = new AbortController();
     setState((state) => ({
       request,
       data: state.request.path === request.path ? state.data : null,
@@ -32,25 +33,26 @@ export function useMemoryRead<T>(
     }));
     const read = () => {
       if (document.hidden) return;
-      const pending = request.attempt
-        ? apiFetch(request.path, undefined, { afterCurrentGet: true })
-        : apiFetch(request.path);
+      const load = () =>
+        request.attempt ? apiFetch(request.path, undefined, { afterCurrentGet: true }) : apiFetch(request.path);
+      const startup = waitForInitialMemory(request.path, abort.signal);
+      const pending = startup ? startup.then(load) : load();
       void pending
         .then(async (response) => {
           if (!response.ok) throw new Error('Read unavailable');
           const raw: unknown = await response.json();
           if (request.validate && !request.validate(raw)) throw new Error('Invalid read response');
-          if (!cancelled) setState({ request, data: raw as T, loading: false, error: false });
+          if (!abort.signal.aborted) setState({ request, data: raw as T, loading: false, error: false });
         })
         .catch(() => {
-          if (!cancelled) setState({ request, data: null, loading: false, error: true });
+          if (!abort.signal.aborted) setState({ request, data: null, loading: false, error: true });
         });
     };
     read();
     const timer = interval ? setInterval(read, interval) : undefined;
     document.addEventListener('visibilitychange', read);
     return () => {
-      cancelled = true;
+      abort.abort();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', read);
     };

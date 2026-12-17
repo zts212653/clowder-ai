@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -7,11 +8,14 @@ import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveAccountStoreTopology } from '../../../../../config/account-store-topology.js';
-import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
+import {
+  createWin32PrivateChildDirectoryAsync,
+  createWin32PrivateDirectoryAsync,
+} from '../../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
-import { parseShimFile } from '../../../../../utils/cli-spawn-win.js';
+import { parseShimTarget } from '../../../../../utils/cli-spawn-win.js';
 import { startCliSessionSpan } from '../../../../../utils/native-cli/cli-session-span.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../../utils/project-path.js';
 import { sanitizeCliStderr } from '../../../../../utils/sanitize-cli-stderr.js';
@@ -29,9 +33,12 @@ import { ensureAgentProfileDirectory } from '../agent-file-resources.js';
 import {
   confirmProviderRetired,
   createUnixProviderHost,
-  isPrivateDirectorySecure,
+  createWindowsDiscoveryHost,
+  isPrivateDirectorySecureAsync,
   launchPlatformAgentAdapterProcess,
 } from './agent-adapter-platform-process.js';
+import { readHostNativeEnvironment } from './host-launch-environment.js';
+import { admitsNativeProfileHelper, type NativeProfileAuthority } from './native-profile-authority.js';
 
 type Source = Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest' | 'lifecycleState'>;
 type PackageRecord = Pick<
@@ -78,6 +85,11 @@ type LaunchScope = {
   prompt?: string;
   instructions?: string;
   sessionHome?: string;
+  /**
+   * The verified bundled admission for this contribution. The transport supplies it only when the
+   * launch owns a real member profile; it is never derived from a plan or a plugin-provided value.
+   */
+  nativeProfileAuthority?: NativeProfileAuthority;
   accountEnv?: Readonly<Record<string, string | null>>;
   accountSlots?: { apiKey?: string; endpoint?: string };
   registeredAcpLaunch?: {
@@ -109,6 +121,12 @@ type LaunchScope = {
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
+  /**
+   * A read-only discovery probe (`detect`). On Windows it skips the surrogate provider host and
+   * its PowerShell Job ownership handshake, which cost seconds per probe; the verified executable
+   * still runs in the private home with the constrained environment and is reaped on terminate.
+   */
+  discovery?: boolean;
 };
 
 function refuse(reason: string): never {
@@ -116,11 +134,37 @@ function refuse(reason: string): never {
 }
 export { refuse as refuseAgentLaunch };
 
-export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
-  const root = await realpath(base);
+const privateLaunchBases = new Map<string, Promise<string>>();
+
+function privateLaunchBase(root: string) {
+  const cached = privateLaunchBases.get(root);
+  if (cached) return cached;
+  const base = (async () => {
+    const directory = resolve(root, `cat-cafe-agent-launch-${randomUUID()}`);
+    await createWin32PrivateDirectoryAsync(directory);
+    return directory;
+  })().catch((error) => {
+    privateLaunchBases.delete(root);
+    throw error;
+  });
+  privateLaunchBases.set(root, base);
+  return base;
+}
+
+export async function createAgentLaunchHome(base?: string): Promise<string> {
+  const root = await realpath(base ?? tmpdir());
   if (process.platform !== 'win32') return mkdtemp(resolve(root, 'agent-launch-'));
+  if (base === undefined) {
+    // Cold detection creates several private homes at once. One process-lifetime private parent
+    // inherits its DACL to each child, so each launch pays a directory mkdir instead of a second
+    // `whoami` + two `icacls` round-trips while the first probe is already waiting on the clock.
+    const privateBase = await privateLaunchBase(root);
+    const home = resolve(privateBase, `agent-launch-${randomUUID()}`);
+    await createWin32PrivateChildDirectoryAsync(privateBase, home);
+    return home;
+  }
   const home = resolve(root, `agent-launch-${randomUUID()}`);
-  createWin32PrivateDirectory(home);
+  await createWin32PrivateDirectoryAsync(home);
   return home;
 }
 
@@ -164,7 +208,7 @@ export async function requirePrivateLaunchDirectory(
     !isAbsolute(path) ||
     !(stat ?? (await lstat(path))).isDirectory() ||
     !pathsEqual(path, await realpath(path)) ||
-    !isPrivateDirectorySecure([path])
+    !(await isPrivateDirectorySecureAsync([path]))
   )
     refuse(reason);
   return path;
@@ -189,7 +233,7 @@ async function ensurePrivateAgentProfileDirectory(root: string, relativePath: st
       if (error.code !== 'ENOENT') throw error;
     });
     if (!existing) {
-      if (process.platform === 'win32') createWin32PrivateDirectory(directory);
+      if (process.platform === 'win32') await createWin32PrivateDirectoryAsync(directory);
       else
         await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'EEXIST') throw error;
@@ -201,7 +245,7 @@ async function ensurePrivateAgentProfileDirectory(root: string, relativePath: st
     directories.push(directory);
     parent = directory;
   }
-  if (!isPrivateDirectorySecure(directories)) refuse('Agent profile directory is not private');
+  if (!(await isPrivateDirectorySecureAsync(directories))) refuse('Agent profile directory is not private');
   return parent;
 }
 
@@ -265,7 +309,8 @@ async function resolvePhysicalExecutable(path: string) {
 }
 
 async function resolvePlanExecutable({ source, command }: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
-  if (source === 'path') return resolveCliPathEntry(command, { absoluteOnly: true });
+  // Only the gatekeeper extracts verified targets from npm PowerShell shims, without a shell.
+  if (source === 'path') return resolveCliPathEntry(command, { absoluteOnly: true, npmShim: true });
   return resolveAgentPackageFile(command, packageRoot);
 }
 
@@ -303,14 +348,117 @@ export function readAgentHostScript(id: string, path: string) {
   return readAgentAssetPaths([{ id, path }], dirname(secretRuntimeScript(path)));
 }
 
+function pathSearchEnvironment() {
+  return process.env.PATH ?? process.env.Path ?? (process.platform === 'win32' ? '' : '/usr/bin:/bin');
+}
+
+type ResolvedPlanCandidate = { at: number; value: string | null; searchPath: string };
+const RESOLVED_PLAN_CANDIDATE_TTL_MS = 2_000;
+const resolvedPlanCandidates = new Map<string, ResolvedPlanCandidate>();
+
+type VerifiedExecutable = { readonly path: string; readonly stamp: string };
+type PlanExecutableVerification = {
+  readonly declared: VerifiedExecutable;
+  readonly executable: VerifiedExecutable;
+  readonly script?: VerifiedExecutable;
+  readonly fixedArgs?: readonly string[];
+};
+
+export function verifiedLaunchArguments({
+  script,
+  fixedArgs = [],
+}: Pick<PlanExecutableVerification, 'script' | 'fixedArgs'>) {
+  return script ? [script.path, ...fixedArgs] : fixedArgs;
+}
+
+const VERIFIED_EXECUTABLE_TTL_MS = 2_000;
+const verifiedExecutables = new Map<
+  string,
+  { at: number; value: PlanExecutableVerification | undefined; searchPath: string }
+>();
+
+async function isResolvablePathCandidate(candidate: string) {
+  try {
+    if (!(await stat(candidate)).isFile()) return false;
+    await access(candidate, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolvePlanCandidate(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
+  const cacheKey = JSON.stringify([selection, packageRoot]);
+  const searchPath = pathSearchEnvironment();
+  const cached = resolvedPlanCandidates.get(cacheKey);
+  if (cached && cached.searchPath === searchPath && Date.now() - cached.at < RESOLVED_PLAN_CANDIDATE_TTL_MS) {
+    if (cached.value === null) return undefined;
+    if (
+      selection.source !== 'path' ||
+      ((await isResolvablePathCandidate(cached.value)) && pathSearchEnvironment() === searchPath)
+    )
+      return cached.value;
+  }
+  const resolvedSearchPath = pathSearchEnvironment();
+  const value = await resolvePlanExecutable(selection, packageRoot);
+  resolvedPlanCandidates.set(cacheKey, { at: Date.now(), value: value ?? null, searchPath: resolvedSearchPath });
+  return value;
+}
+
+/** Re-read the current file identity behind an already admitted path without re-walking PATH. */
+async function restampVerifiedExecutable(entry: VerifiedExecutable) {
+  try {
+    const info = await lstat(entry.path, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink()) return undefined;
+    return { path: entry.path, stamp: [info.dev, info.ino, info.size, info.mtimeNs].join(':') };
+  } catch {
+    return undefined;
+  }
+}
+
+async function refreshVerifiedExecutable(value: PlanExecutableVerification | undefined) {
+  if (!value) return value;
+  const declared = await restampVerifiedExecutable(value.declared);
+  if (!declared || declared.stamp !== value.declared.stamp) return undefined;
+  const executable = await restampVerifiedExecutable(value.executable);
+  if (!executable) return undefined;
+  const script = value.script ? await restampVerifiedExecutable(value.script) : undefined;
+  if (value.script && !script) return undefined;
+  return { ...value, declared, executable, ...(script ? { script } : {}) };
+}
+
 export async function verifyPlanExecutable(
   selection: AgentAdapterLaunchPlan['executable'],
   packageRoot?: string,
   selectedPath?: string,
+  purpose: 'process' | 'nativeInput' = 'process',
 ) {
   if (selectedPath && (selection.source !== 'path' || !isAbsolute(selectedPath)))
     refuse('Agent discovery command is outside its admitted executable path');
-  const candidate = selectedPath ?? (await resolvePlanExecutable(selection, packageRoot));
+  // Several adapters from one package probe the same native command in a burst. Re-resolving the
+  // whole PATH and physical package tree for each of them costs more than the probe itself, so a
+  // just-verified identity is reused briefly. A cache hit still re-stats every admitted path so
+  // the caller's fingerprint sees a replacement instead of a stale stamp.
+  const cacheKey = JSON.stringify([selection, packageRoot, selectedPath, purpose]);
+  const searchPath = pathSearchEnvironment();
+  const cached = verifiedExecutables.get(cacheKey);
+  if (cached && cached.searchPath === searchPath && Date.now() - cached.at < VERIFIED_EXECUTABLE_TTL_MS) {
+    const refreshed = await refreshVerifiedExecutable(cached.value);
+    if (refreshed !== undefined && pathSearchEnvironment() === searchPath) return refreshed;
+    verifiedExecutables.delete(cacheKey);
+  }
+  const value = await verifyPlanExecutableUncached(selection, packageRoot, selectedPath, purpose);
+  if (pathSearchEnvironment() === searchPath) verifiedExecutables.set(cacheKey, { at: Date.now(), value, searchPath });
+  return value;
+}
+
+async function verifyPlanExecutableUncached(
+  selection: AgentAdapterLaunchPlan['executable'],
+  packageRoot: string | undefined,
+  selectedPath: string | undefined,
+  purpose: 'process' | 'nativeInput',
+): Promise<PlanExecutableVerification | undefined> {
+  const candidate = selectedPath ?? (await resolvePlanCandidate(selection, packageRoot));
   if (!candidate) return;
   // Package-sourced files stay symlink-strict; externally installed PATH executables pin to their realpath.
   const declared =
@@ -320,15 +468,36 @@ export async function verifyPlanExecutable(
     return { declared, executable, script: declared };
   }
   const windows = process.platform === 'win32';
-  const shimPath =
-    windows && selection.source === 'path' && /\.cmd$/i.test(declared.path) ? parseShimFile(declared.path) : null;
-  const shim = shimPath ? await resolvePhysicalExecutable(shimPath) : undefined;
+  const target =
+    windows && selection.source === 'path' && /\.(?:cmd|bat|ps1)$/i.test(declared.path)
+      ? parseShimTarget(declared.path)
+      : null;
+  // A version-selecting batch launcher cannot always be reduced to a static target.
+  // Preserve its pinned file identity as package helper input only. The Host still launches an executable.
+  if (
+    purpose === 'nativeInput' &&
+    windows &&
+    selection.source === 'path' &&
+    !target &&
+    /\.(cmd|bat)$/i.test(declared.path)
+  ) {
+    const batch = await readFile(declared.path, 'utf8');
+    const forwards = batch.split(/\r?\n/).some((line) => {
+      const call = line.trim().match(/^@?(?:call\s+)?(?:"([^"]+)"|(\S+))\s+(.*?)%\*$/i);
+      if (!call) return false;
+      const command = call[1] ?? call[2];
+      if (/(?:^|[\\/])node(?:\.exe)?$/i.test(command)) return /(?:\.[cm]?js|%\w+%)"?\s+$/i.test(call[3]);
+      return /\.(?:exe|cmd|bat)$/i.test(command) || /^%\w+%$/.test(command);
+    });
+    if (forwards) return { declared, executable: declared };
+  }
+  const shim = target ? await resolvePhysicalExecutable(target.path) : undefined;
   const script = shim && !/\.exe$/i.test(shim.path) ? shim : undefined;
   const node = script ? resolveCliPathEntry('node.exe', { absoluteOnly: true }) : undefined;
   if (script && !node) refuse('Agent launch shim requires a host Node executable');
   const executable = node ? await resolvePhysicalExecutable(node) : (shim ?? declared);
   if (windows && !/\.exe$/i.test(executable.path)) refuse('Agent launch requires a direct executable');
-  return { declared, executable, script };
+  return { declared, executable, script, fixedArgs: target?.args };
 }
 
 export function createAgentLaunchInspection(
@@ -343,8 +512,11 @@ export function createAgentLaunchInspection(
           ? [executable, { source: 'path', command: executable.nativeInput.command }]
           : [executable],
       );
+      // Parallel plans otherwise repeat the same PATH walk before the first verification populates the cache.
+      // This inspection has one package root. Keep every distinct executable declaration under that root.
+      const unique = new Map(executables.map((executable) => [JSON.stringify(executable), executable]));
       const resolved = await Promise.all(
-        executables.map((executable) => verifyPlanExecutable(executable, packageRoot)),
+        Array.from(unique.values(), (executable) => verifyPlanExecutable(executable, packageRoot)),
       );
       signal.throwIfAborted();
       return { status: resolved.every(Boolean) ? 'ready' : 'not-installed' };
@@ -391,7 +563,12 @@ export async function captureAgentLaunchInput(
           script: undefined,
         }
       : nativeInput.command
-        ? await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, nativeCommand)
+        ? await verifyPlanExecutable(
+            { source: 'path', command: nativeInput.command },
+            undefined,
+            nativeCommand,
+            'nativeInput',
+          )
         : undefined;
   if ((nativeInput?.registeredAcp || nativeInput?.command) && !helperCommand)
     refuse('Agent helper native executable is unavailable');
@@ -404,6 +581,7 @@ export async function captureAgentLaunchInput(
     workspace: directory,
     prompt,
   });
+  if (candidate.fixedArgs) args.unshift(...candidate.fixedArgs);
   const frozenInput = plan.frozenStdin && (plan.frozenStdin.input === 'prompt' ? prompt : instructions);
   if (plan.frozenStdin && frozenInput === undefined) refuse('Agent launch frozen input is unavailable');
   const stdin =
@@ -435,7 +613,10 @@ export async function captureAgentLaunchInput(
     args,
     stdin,
     fingerprint,
-    helperCommand,
+    helperCommand: helperCommand && {
+      ...helperCommand,
+      args: registeredAcpLaunch?.args ?? verifiedLaunchArguments(helperCommand),
+    },
   };
 }
 
@@ -589,9 +770,15 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       let inputFile: string | undefined;
       const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
       if (nativeInput && scope.prepareHelperInput) {
+        const nativeCwd = scope.registeredAcpLaunch?.cwd;
+        // A verified native CWD can be outside the Host's write scope. The helper's input
+        // belongs in the private launch area in that case, while the native CWD stays verified.
         helperBase =
-          scope.registeredAcpLaunch?.cwd ??
-          (nativeInput.runDirectory ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory) : undefined);
+          nativeCwd && (process.permission?.has('fs.write', nativeCwd) ?? true)
+            ? nativeCwd
+            : nativeInput.runDirectory
+              ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory)
+              : undefined;
         helperHome = await createAgentLaunchHome(helperBase);
         inputFile = resolve(helperHome, 'input.json');
         preparedHelper = await scope.prepareHelperInput(nativeInput, helperHome, home, signal);
@@ -600,9 +787,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           JSON.stringify({
             ...preparedHelper.metadata,
             command: frozen.helperCommand?.executable.path,
-            args:
-              scope.registeredAcpLaunch?.args ??
-              (frozen.helperCommand?.script ? [frozen.helperCommand.script.path] : []),
+            args: frozen.helperCommand?.args ?? [],
             ...(scope.registeredAcpLaunch && {
               registeredAcp: {
                 cwd: scope.registeredAcpLaunch.cwd,
@@ -627,7 +812,9 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       host = hostScope
         ? await hostScope.take()
         : windows
-          ? await prepareWindowsProviderHost()
+          ? scope.discovery
+            ? createWindowsDiscoveryHost()
+            : await prepareWindowsProviderHost()
           : createUnixProviderHost();
       if (windows && host.job) preparedHelper?.bindWindowsJob?.(host.job);
       if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
@@ -659,6 +846,19 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         ...Object.values(preparedHelper?.credentialSlots ?? {}),
       ];
       const redact = secrets.length ? redactAgentCredentialOutput(secrets) : undefined;
+      // Only a real member startTurn helper whose admission still matches the bundled archive may
+      // receive Windows identity plus credential-free proxy/CA values. The authority comes from the
+      // verified inventory, not from a plan flag or a plugin-provided name. Isolated probes and
+      // unbound launches keep the empty result, so no boundary is widened implicitly.
+      const hostNativeEnvironment = readHostNativeEnvironment(process.env, {
+        platform: process.platform,
+        home,
+        authorized:
+          scope.sessionHome !== undefined &&
+          frozen.helperCommand !== undefined &&
+          scope.nativeProfileAuthority !== undefined &&
+          admitsNativeProfileHelper(scope.nativeProfileAuthority, plan),
+      });
       const env = buildChildEnv(
         {
           ...Object.fromEntries(systemKeys.map((key) => [key, process.env[key] ?? null])),
@@ -666,6 +866,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           ...accountEnv,
           ...scope.diagnosticEnv,
           ...preparedHelper?.credentialSlots,
+          ...hostNativeEnvironment,
           GIT_TERMINAL_PROMPT: '0',
           ...(inputFile ? { AGENT_ADAPTER_INPUT_FILE: inputFile } : {}),
           HOME: home,

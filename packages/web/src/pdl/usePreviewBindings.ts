@@ -2,7 +2,7 @@
 import { buildPreviewGatewayUrl, previewVisiblePageAttestationSchema } from '@cat-cafe/shared';
 import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { getPreviewBridgeOrigin } from '@/components/workspace/preview-bridge-origin';
-import { parsePreviewUrl } from '@/components/workspace/preview-url-utils';
+import { parsePreviewUrl, previewUrlMessage } from '@/components/workspace/preview-url-utils';
 import { useHmrStatus } from '@/components/workspace/useHmrStatus';
 import type { ConsoleEntry } from '@/components/workspace/usePreviewBridge';
 import {
@@ -12,6 +12,7 @@ import {
 } from '@/components/workspace/usePreviewBridge';
 import { previewVisiblePageAdmissionController as admission } from '@/lib/preview-visible-page-admission-controller';
 import { useChatStore } from '@/stores/chatStore';
+import { apiFetch } from '@/utils/api-client';
 import type { ChatData } from './chat-models';
 import { request, write } from './owner-api';
 
@@ -19,6 +20,11 @@ interface PreviewTab {
   id: string;
   port: number;
   path: string;
+  /** Authorized workspace HTML document URL. Takes precedence over the gateway frame. */
+  document?: string;
+  grantId?: string;
+  /** Bumped when the same document is opened again, so a cached page reloads. */
+  revision?: number;
 }
 type PreviewConsoleEntry = ConsoleEntry & { id: string };
 interface DiscoveredService {
@@ -27,6 +33,15 @@ interface DiscoveredService {
   reachable: boolean;
   worktreeId: string;
   discoveredAt: number;
+}
+/** A same-origin plugin page (for example a PaaS credential) rendered as a document tab. */
+const PLUGIN_PAGE = /^\/api\/plugins\/[^/?#]+\/[^?#]*/;
+function isPluginPage(address: string) {
+  return PLUGIN_PAGE.test(address);
+}
+/** Plugin pages are cacheable only by URL; a revision keeps the same tab refreshing on demand. */
+function refreshableDocument(document: string, revision: number) {
+  return isPluginPage(document) ? document + (document.includes('?') ? '&' : '?') + '_pv=' + revision : document;
 }
 export function usePreviewBindings(data: ChatData, worktreeId: string | null = null, needed: boolean | number = false) {
   const { threadId } = data;
@@ -72,9 +87,10 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
   const pending = useSyncExternalStore(admission.subscribe, admission.getSnapshot, () => null);
   const tab = ui.tabs.find((t) => t.id === ui.active);
   const src =
-    tab?.port && gateway.port && health.key === `${threadId}:${tab.port}` && health.reachable
+    (tab?.document ? refreshableDocument(tab.document, tab.revision ?? 0) : '') ||
+    (tab?.port && gateway.port && health.key === `${threadId}:${tab.port}` && health.reachable
       ? buildPreviewGatewayUrl(gateway.port, tab.port, tab.path)
-      : '';
+      : '');
   const hmr = useHmrStatus(gateway.port, tab?.port ?? 0, Boolean(visible));
   const live = useRef({
     threadId,
@@ -146,6 +162,13 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
       ++epoch.current;
       capture.current?.reject(new Error('预览已切换对话'));
       capture.current = null;
+      ui.tabs.forEach((item) => {
+        if (item.grantId) {
+          void apiFetch(`/api/workspace/html-preview/${encodeURIComponent(item.grantId)}`, {
+            method: 'DELETE',
+          }).catch(() => undefined);
+        }
+      });
       ui.tabs = [];
       ui.active = '';
       setEntries([]);
@@ -153,18 +176,29 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
       ownerThread.current = threadId;
     }
     if (!target) return;
-    if (!target.port) {
+    if (!target.port && !target.document) {
       changed((n) => n + 1);
       return;
     }
-    let item = ui.tabs.find((t) => t.port === target.port && t.path === target.path);
+    let item = ui.tabs.find((t) =>
+      target.document ? t.document === target.document : t.port === target.port && t.path === target.path,
+    );
     if (!item) {
-      item = { id: crypto.randomUUID(), port: target.port, path: target.path };
+      item = {
+        id: crypto.randomUUID(),
+        port: target.port ?? 0,
+        path: target.path,
+        ...(target.document ? { document: target.document } : {}),
+      };
       ui.tabs.push(item);
     }
     ui.active = item.id;
     ready.current = false;
     changed((n) => n + 1);
+    if (!target.port) {
+      changed((n) => n + 1);
+      return;
+    }
     const pending = probe(target.port),
       stamp = epoch.current;
     void pending.catch((error) => {
@@ -172,7 +206,7 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
       ui.warn = error.message;
       changed((n) => n + 1);
     });
-  }, [threadId, target?.port, target?.path]);
+  }, [threadId, target?.port, target?.path, target?.document]);
   useEffect(() => {
     requestAdmission();
   }, [pending, visible, src]);
@@ -194,10 +228,96 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
     );
     return () => abort.abort();
   }, [visible, worktreeId, discoveryAttempt]);
+  const revokePreviewGrant = (target: PreviewTab | undefined) => {
+    if (!target?.grantId) return;
+    void apiFetch(`/api/workspace/html-preview/${encodeURIComponent(target.grantId)}`, {
+      method: 'DELETE',
+    }).catch(() => undefined);
+  };
+  const previewError = (message: string) => new Error(message);
+  // A chat link to a same-origin plugin page opens in the workbench page preview.
+  // Re-opening bumps the revision so the frame reloads the latest signed voucher.
+  const openDocument = (relative: string) => {
+    capture.current?.reject(previewError('预览地址已变化'));
+    capture.current = null;
+    ready.current = false;
+    let item = ui.tabs.find((t) => t.document === relative) ?? ui.tabs.find((t) => t.document && t.path === relative);
+    if (item) {
+      item.port = 0;
+      item.path = relative;
+      item.document = relative;
+      item.revision = (item.revision ?? 0) + 1;
+    } else {
+      item = { id: crypto.randomUUID(), port: 0, path: relative, document: relative, revision: 1 };
+      ui.tabs.push(item);
+    }
+    ui.active = item.id;
+    ui.warn = '';
+    receipt.current = null;
+    useChatStore.getState().setWorkspacePreview({ port: undefined, path: relative, document: relative });
+    changed((n) => n + 1);
+  };
   const navigate = async (address: string) => {
-    const parsed = parsePreviewUrl(address);
-    if (!parsed.valid || !parsed.port) throw new Error(parsed.error);
+    if (isPluginPage(address)) {
+      openDocument(address);
+      return;
+    }
+    const workspaceRoots = data.defaultWorkspace?.path ? [data.defaultWorkspace.path] : [];
+    const parsed = parsePreviewUrl(address, { workspaceRoots });
+    if (!parsed.valid) throw previewError(parsed.error ?? previewUrlMessage(parsed.errorCode ?? 'invalid_url'));
     const owner = threadId;
+    if (parsed.filePath) {
+      if (!worktreeId) throw previewError(previewUrlMessage('workspace_file_outside'));
+      let grant: { id?: unknown; assetPath?: unknown };
+      try {
+        grant = await write<{ id?: unknown; assetPath?: unknown }>('/api/workspace/html-preview', {
+          worktreeId,
+          path: parsed.filePath,
+          document: true,
+        });
+      } catch {
+        throw previewError(previewUrlMessage('workspace_file_outside'));
+      }
+      if (
+        typeof grant?.id !== 'string' ||
+        typeof grant.assetPath !== 'string' ||
+        !grant.assetPath.startsWith(`/api/workspace/html-preview/${encodeURIComponent(grant.id)}/`)
+      ) {
+        throw previewError(previewUrlMessage('workspace_file_outside'));
+      }
+      if (live.current.threadId !== owner || useChatStore.getState().currentThreadId !== owner) return;
+      capture.current?.reject(previewError('预览地址已变化'));
+      capture.current = null;
+      const current = ui.tabs.find((t) => t.id === ui.active);
+      if (current) {
+        if (current.grantId && current.grantId !== grant.id) revokePreviewGrant(current);
+        current.port = 0;
+        current.path = parsed.filePath;
+        current.document = grant.assetPath;
+        current.grantId = grant.id;
+      } else {
+        const next = {
+          id: crypto.randomUUID(),
+          port: 0,
+          path: parsed.filePath,
+          document: grant.assetPath,
+          grantId: grant.id,
+        };
+        ui.tabs.push(next);
+        ui.active = next.id;
+      }
+      ui.warn = '';
+      receipt.current = null;
+      ready.current = false;
+      useChatStore.getState().setWorkspacePreview({
+        port: undefined,
+        path: parsed.filePath,
+        document: grant.assetPath,
+      });
+      changed((n) => n + 1);
+      return;
+    }
+    if (!parsed.port) throw previewError(previewUrlMessage('invalid_url'));
     const result = await write<{ allowed: boolean; reason?: string }>('/api/preview/open', { port: parsed.port });
     if (!result.allowed) throw new Error(result.reason ?? '端口未获准');
     const path = parsed.path ?? '/';
@@ -207,8 +327,11 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
     capture.current = null;
     const current = ui.tabs.find((t) => t.id === ui.active);
     if (current) {
+      revokePreviewGrant(current);
       current.port = parsed.port;
       current.path = path;
+      current.document = undefined;
+      current.grantId = undefined;
     } else {
       const next = { id: crypto.randomUUID(), port: parsed.port, path };
       ui.tabs.push(next);
@@ -319,11 +442,18 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
       await navigate(args.v);
       return true;
     }
+    if (name === 'pvDocument') {
+      const address = args.v;
+      if (!isPluginPage(address)) throw previewError('页面预览地址无效');
+      openDocument(address);
+      return true;
+    }
     if (name === 'pvRetry' || (name === 'refresh' && args.k === 'preview')) {
       if (tab?.port) await probe(tab.port);
       return true;
     }
     if (name === 'pvShot') {
+      if (tab?.document) throw new Error('HTML 文件预览暂不支持截图');
       if (!frame.current || !src || !ready.current || capture.current) throw new Error('预览尚未就绪');
       receipt.current = null;
       const result = new Promise<void>((resolve, reject) => {
@@ -353,12 +483,18 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
       capture.current = null;
       ready.current = false;
       const owner = ui.tabs.find((t) => t.id === ui.active);
-      if (owner) useChatStore.getState().setWorkspacePreview({ port: owner.port || undefined, path: owner.path });
+      if (owner)
+        useChatStore.getState().setWorkspacePreview({
+          port: owner.port || undefined,
+          path: owner.path,
+          ...(owner.document ? { document: owner.document } : {}),
+        });
       changed((n) => n + 1);
       return true;
     }
     if (name === 'pvTabClose') {
       const closing = ui.tabs.find((t) => t.id === args.id);
+      revokePreviewGrant(closing);
       if (closing?.port && !ui.tabs.some((t) => t.id !== closing.id && t.port === closing.port))
         await write('/api/preview/close', { port: closing.port });
       if (live.current.threadId !== threadId || useChatStore.getState().currentThreadId !== threadId) return true;
@@ -371,7 +507,11 @@ export function usePreviewBindings(data: ChatData, worktreeId: string | null = n
       if (ui.active === args.id) {
         ui.active = ui.tabs.at(-1)?.id ?? '';
         const next = ui.tabs.at(-1);
-        useChatStore.getState().setWorkspacePreview({ port: next?.port || undefined, path: next?.path ?? '/' });
+        useChatStore.getState().setWorkspacePreview({
+          port: next?.port || undefined,
+          path: next?.path ?? '/',
+          ...(next?.document ? { document: next.document } : {}),
+        });
       }
       changed((n) => n + 1);
       return true;

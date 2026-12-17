@@ -60,15 +60,13 @@ function copyMessageProjection(item, changes) {
   /* ==========================================================================
    * Yuki's Nest · Shim 02: Pending Decisions Bar, Tick & Cross-Page Jump
    * @layer: transitional-shim
-   * @direct-api: GET /api/concierge/work/decisions
+   * @host-contract: inboxPendingItems, inboxPendingCount, msgJump
    * @shim-until: T6 — 待 PR #2131 (V1) 与 C8 (.cafe-tick.wait 默认样式) 随运行宿主就位并实测通过后，
    *              与 skins/05-composer.css (.yn-pending-*) 一并退役删除。
    * ========================================================================== */
 
-  let decisionsByThread = Object.create(null);
-  let cursorByThread = Object.create(null);
-  let jumpedByThread = Object.create(null);
-  let fetchInFlight = null;
+  const cursorByThread = Object.create(null);
+  const jumpedByThread = Object.create(null);
 
   function bumpRevision() {
     if (!bundledThemeOwnsHooks()) return;
@@ -78,166 +76,29 @@ function copyMessageProjection(item, changes) {
     if (typeof navStale === 'function') navStale();
   }
 
-  function extractThreadId(r) {
-    if (!r || r.userMention) return '';
-    if (r.approval && r.approval.resolution && r.approval.resolution !== 'open') return '';
-    const nav = r.approval && r.approval.navigation;
-    return (
-      (r.originalApprovalCard && r.originalApprovalCard.cardRef && r.originalApprovalCard.cardRef.threadId) ||
-      (r.runtimeInteraction && r.runtimeInteraction.cardRef && r.runtimeInteraction.cardRef.threadId) ||
-      (r.choiceRequest && r.choiceRequest.cardRef && r.choiceRequest.cardRef.threadId) ||
-      (nav && nav.state === 'anchored'
-        ? (nav.approvalCardRef && nav.approvalCardRef.threadId) || (nav.originRef && nav.originRef.threadId) || ''
-        : nav && nav.state === 'legacy_unanchored'
-          ? nav.legacyThreadId || ''
-          : '')
-    );
-  }
-
-  function decisionCardRef(r) {
-    if (!r) return null;
-    const nav = r.approval && r.approval.navigation;
-    return (
-      (r.originalApprovalCard && r.originalApprovalCard.cardRef) ||
-      (r.runtimeInteraction && r.runtimeInteraction.cardRef) ||
-      (r.choiceRequest && r.choiceRequest.cardRef) ||
-      (nav && nav.state === 'anchored' ? nav.approvalCardRef || nav.originRef : null)
-    );
-  }
-
   function formatShortDate(ms) {
     if (!ms || !Number.isFinite(ms)) return '';
     const d = new Date(ms);
     return (d.getMonth() + 1) + '/' + d.getDate();
   }
 
-  function normalizeItem(r, tid) {
-    const ref = decisionCardRef(r);
-    const blockTitle = r.originalApprovalCard && r.originalApprovalCard.block && r.originalApprovalCard.block.title;
-    const rawSummary = (r.summary || (r.runtimeInteraction && r.runtimeInteraction.title) || '').replace(/^Taste\s*\[[^\]]+\]:\s*/i, '');
-    const title = blockTitle
-      ? (rawSummary ? blockTitle + '：' + rawSummary : blockTitle)
-      : (rawSummary || tr('有一项待你确认的提议', 'A proposal is waiting for your decision'));
-    const createdAt = (r.approval && r.approval.createdAt) || (r.runtimeInteraction && r.runtimeInteraction.createdAt) || 0;
-    const expiresAt = (r.approval && r.approval.expiresAt) || 0;
-    const now = typeof api !== 'undefined' && typeof api.now === 'function' ? api.now() : Date.now();
-    return {
-      decisionRef: r.decisionRef || (ref && ref.messageId) || '',
-      threadId: tid,
-      mid: (ref && ref.messageId) || '',
-      block: (ref && ref.blockId) || '',
-      title: title,
-      createdAt: createdAt,
-      expiresAt: expiresAt,
-      stale: Boolean(expiresAt && expiresAt < now),
-      dateLabel: formatShortDate(createdAt),
-    };
-  }
-
-  function recordDecisionRow(map, r, tid) {
-    if (!tid || !r) return;
-    const list = map[tid] || (map[tid] = []);
-    const item = normalizeItem(r, tid);
-    const existingIdx = list.findIndex(function (x) {
-      return (x.decisionRef && x.decisionRef === item.decisionRef) || (x.mid && x.mid === item.mid && x.block === item.block);
-    });
-    if (existingIdx >= 0) {
-      list[existingIdx] = item;
-    } else {
-      list.push(item);
-      list.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-    }
-  }
-
-  if (typeof inboxDecisionThreadId === 'function') {
-    const origDecisionThreadId = inboxDecisionThreadId;
-    inboxDecisionThreadId = function (r) {
-      if (!bundledThemeOwnsHooks()) return origDecisionThreadId.apply(this, arguments);
-      const tid = origDecisionThreadId(r);
-      if (tid && r) {
-        const before = JSON.stringify(decisionsByThread[tid] || []);
-        recordDecisionRow(decisionsByThread, r, tid);
-        const after = JSON.stringify(decisionsByThread[tid] || []);
-        if (before !== after) bumpRevision();
-      }
-      return tid;
-    };
-  }
-
-  async function fetchAllDecisions() {
-    if (!bundledThemeOwnsHooks()) return decisionsByThread;
-    if (fetchInFlight) return fetchInFlight;
-    if (typeof api !== 'object' || !api || typeof api.get !== 'function') return decisionsByThread;
-    fetchInFlight = (async function () {
-      try {
-        const nextMap = Object.create(null);
-        for (let offset = 0; offset < 200; offset += 20) {
-          const pageData = await api.get('/api/concierge/work/decisions', {
-            view: 'unified',
-            includeUserMentions: 'true',
-            mentionPeriod: 'week',
-            limit: 20,
-            offset: offset,
-          });
-          if (!bundledThemeOwnsHooks()) return decisionsByThread;
-          if (!pageData || !Array.isArray(pageData.items)) break;
-          pageData.items.forEach(function (r) {
-            const tid = typeof inboxDecisionThreadId === 'function' ? inboxDecisionThreadId(r) : extractThreadId(r);
-            if (tid) recordDecisionRow(nextMap, r, tid);
-          });
-          if (!pageData.page || !pageData.page.hasMore || !pageData.items.length) break;
-        }
-        const changed = JSON.stringify(decisionsByThread) !== JSON.stringify(nextMap);
-        decisionsByThread = nextMap;
-        if (changed) {
-          bumpRevision();
-          if (typeof chatDataRender === 'function') chatDataRender();
-          else if (typeof render === 'function') render(true);
-        }
-      } catch (e) {
-        /* 忽略网络瞬断，保留已有缓存 */
-      } finally {
-        fetchInFlight = null;
-      }
-      return decisionsByThread;
-    })();
-    return fetchInFlight;
-  }
-
-  if (typeof onStart === 'function') {
-    onStart('boot', function () {
-      fetchAllDecisions();
-    });
-  }
-  if (typeof START_BOOT !== 'undefined' && START_BOOT) {
-    fetchAllDecisions();
-  }
-  if (typeof api === 'object' && api && typeof api.on === 'function') {
-    [
-      'session:changed',
-      'cat-cafe:entrusted-work-projection-invalidated',
-      'cat-cafe:ignored-item-preferences-updated',
-      'cat-cafe:collective-attention-invalidated',
-      'cat-cafe:proposal-created',
-      'cat-cafe:proposal-updated',
-      'cat-cafe:runtime-interaction-updated',
-      'cat-cafe:custody-offer-updated',
-    ].forEach(function (ev) {
-      api.on(ev, function () {
-        fetchAllDecisions();
-      });
-    });
-  }
-
   function getThreadDecisions(threadId) {
-    if (!threadId) return [];
-    const list = decisionsByThread[threadId] || [];
-    const count = typeof inboxPendingCount === 'function' ? inboxPendingCount(threadId) : list.length;
-    if (count <= 0 && !list.length) return [];
-    if (!list.length && count > 0) {
-      fetchAllDecisions();
-    }
-    return list;
+    return inboxPendingItems(threadId).map(function (item) {
+      const summary = (item.summary || '').replace(/^Taste\s*\[[^\]]+\]:\s*/i, '');
+      const title = item.title
+        ? (summary ? item.title + '：' + summary : item.title)
+        : (summary || tr('有一项待你确认的提议', 'A proposal is waiting for your decision'));
+      return {
+        review: item.review,
+        triage: item.triage,
+        decisionRef: item.decisionRef,
+        mid: item.ref?.messageId,
+        block: item.ref?.blockId,
+        title: title,
+        stale: Boolean(item.expiresAt && item.expiresAt < api.now()),
+        dateLabel: formatShortDate(item.createdAt),
+      };
+    });
   }
 
   function currentDecision(threadId) {
@@ -294,17 +155,15 @@ function copyMessageProjection(item, changes) {
 
   async function jumpToThreadDecision(tid, el, stepDelta) {
     if (!tid) return;
-    let list = decisionsByThread[tid] || [];
-    if (!list.length) {
-      await fetchAllDecisions();
-      list = decisionsByThread[tid] || [];
-    }
+    const list = getThreadDecisions(tid);
     if (list.length) {
       if (typeof stepDelta === 'number' && stepDelta !== 0 && list.length > 1) {
         const cur = cursorByThread[tid] || 0;
         cursorByThread[tid] = ((cur + stepDelta) % list.length + list.length) % list.length;
       }
       const state = currentDecision(tid);
+      if (state.item?.triage && typeof A.cafeIbTriage === 'function') return A.cafeIbTriage({ id: state.item.decisionRef });
+      if (state.item?.review && typeof A.cafeIbReview === 'function') return A.cafeIbReview({ id: state.item.decisionRef });
       if (state.item && state.item.mid && typeof A.msgJump === 'function') {
         jumpedByThread[tid] = true;
         bumpRevision();
@@ -325,7 +184,7 @@ function copyMessageProjection(item, changes) {
     if (curTid !== tid && typeof A.thread === 'function') {
       await A.thread({ id: tid });
     }
-    if (typeof A.inboxToggle === 'function') return A.inboxToggle({}, el);
+    if (typeof A.inboxToggle === 'function') return A.inboxToggle({ view: 'main' }, el);
   }
 
   if (typeof A === 'object' && A) {
@@ -367,6 +226,7 @@ function copyMessageProjection(item, changes) {
           count: count || state.list.length,
           index: state.index,
           mid: (state.item && state.item.mid) || '',
+          triage: !!state.item?.triage,
           title: (state.item && state.item.title) || '',
           jumped: Boolean(tid && jumpedByThread[tid]),
         },
@@ -463,7 +323,7 @@ function copyMessageProjection(item, changes) {
             ' aria-label="' + h(tr('下一项待决定', 'Next pending decision')) + '">›</button>' +
             '</span>'
           : '';
-      const goLabel = item && item.mid ? tr('去决定 ↑', 'Locate ↑') : tr('查看待决 ›', 'Open inbox ›');
+      const goLabel = item?.review || item?.triage ? tr('查看并决定', 'Review') : item && item.mid ? tr('去决定 ↑', 'Locate ↑') : tr('查看待决 ›', 'Open inbox ›');
       const backHtml = jumpedByThread[tid]
         ? '<button type="button" class="yn-back-latest"' +
           actAttrs('ynBackLatest', { t: tid }) +
@@ -484,6 +344,7 @@ function copyMessageProjection(item, changes) {
         '>' +
         h(goLabel) +
         '</button>' +
+        (item?.mid ? '<button type="button" class="yn-decide-btn" data-act="inboxToggle" data-view="main">' + h(tr('待办', 'Inbox')) + '</button>' : '') +
         '</div>' +
         backHtml +
         '</div>';
@@ -536,9 +397,8 @@ function copyMessageProjection(item, changes) {
     executions.forEach(function (e) {
       if (!e || e.threadId !== tid || !e.catId) return;
       const prev = runningByCat[e.catId] || { who: e.catId, secs: 0, status: '', activity: '' };
-      if (e.startedAt && !prev.secs) {
-        prev.secs = Math.max(0, Math.floor((Date.now() - e.startedAt) / 1000));
-      }
+      // Always re-derive from the live start time: the running line ticks each second.
+      if (e.startedAt) prev.secs = Math.max(0, Math.floor((Date.now() - e.startedAt) / 1000));
       if (e.activity) prev.activity = e.activity;
       prev.finalizing = e.phase ? e.phase === 'finalizing' : !!prev.finalizing;
       runningByCat[e.catId] = prev;
@@ -659,7 +519,9 @@ function copyMessageProjection(item, changes) {
           return it;
         }
 
-        const liveAct = (run && run.activity) || tr('正在回复…', 'Replying…');
+        const liveSecs = run && run.secs > 0 ? run.secs : 0;
+        const liveAct =
+          ((run && run.activity) || tr('正在回复…', 'Replying…')) + (liveSecs > 0 ? ' · ' + liveSecs + 's' : '');
         if (!it.meta) {
           touched = true;
           return copyMessageProjection(it, {
@@ -864,14 +726,20 @@ function copyMessageProjection(item, changes) {
           row.pendingLabel ||
           (typeof tc === 'function' ? tc('threadRow.pending', row.pending) || tc('threadRow.meta.pending') : '') ||
           tr('等你决定', 'To decide');
+        /* 同名/空白标题的语境由侧栏 nav 投影一次标好；主题只读 row 字段，不再逐行扫描 sections。 */
+        const pendingTitle = typeof row.pendingTitle === 'string' ? row.pendingTitle : '';
+        const pendingRef = typeof row.pendingRef === 'string' ? row.pendingRef : '';
+        const visibleContext = [pendingRef && '#' + pendingRef, pendingTitle].filter(Boolean).join(' · ');
         segments.push(
           '<span class="cafe-err yn-trow-pending" role="button" tabindex="0"' +
             actAttrs('ynPendingJump', { id: row.id }) +
             ' data-tip="' +
-            h(tr('点击直接定位到会话内的待决定卡片', 'Jump directly to the pending decision card')) +
+            h(tr('点击直接定位到会话内的待决定卡片', 'Jump directly to the pending decision card') +
+              (visibleContext ? ' · ' + visibleContext : '')) +
             '">' +
             '<span class="dot" data-tone="warn"></span>' +
             h(pendingText) +
+            (visibleContext ? '<span class="yn-trow-pending-ctx">' + h(visibleContext) + '</span>' : '') +
             '<span class="yn-trow-pending-arrow">›</span></span>'
         );
       }
@@ -1360,7 +1228,7 @@ VM.ynBrowsePop = function () {
   VM.ynTools = function () {
     return { tools: Object.keys(PANEL_VIEWS).filter(function (k) { return PANEL_VIEWS[k][3] && available(k); }).map(function (k) {
       const d = PANEL_VIEWS[k];
-      return { key: k, title: title(k), icon: d[1], desc: d[4] };
+      return { key: k, title: title(k), icon: d[1], desc: rtToolSub(k) || d[4] };
     }) };
   };
   const originalRecent = rtHomeRecent;
@@ -1370,7 +1238,8 @@ VM.ynBrowsePop = function () {
     const group = function (label, keys) {
       const shown = keys.filter(available);
       return shown.length ? '<div class="yn-empty-sec"><div class="yn-empty-label">' + h(label) + '</div><div class="yn-empty-list">' + shown.map(function (k) {
-        return '<button type="button" class="yn-empty-item" data-act="open"' + argAttrs(visitArgs(k)) + ' aria-label="' + h(title(k)) + '" aria-description="' + h(PANEL_VIEWS[k][4]) + '"><span class="yn-empty-ic">' + icon(PANEL_VIEWS[k][1], 15) + '</span><span class="yn-empty-main"><span class="yn-empty-title">' + h(title(k)) + '</span><span class="yn-empty-desc">' + h(PANEL_VIEWS[k][4]) + '</span></span></button>';
+        const desc = rtToolSub(k) || PANEL_VIEWS[k][4] || '';
+        return '<button type="button" class="yn-empty-item" data-act="open"' + argAttrs(visitArgs(k)) + ' aria-label="' + h(title(k)) + '" aria-description="' + h(desc) + '"><span class="yn-empty-ic">' + icon(PANEL_VIEWS[k][1], 15) + '</span><span class="yn-empty-main"><span class="yn-empty-title">' + h(title(k)) + '</span><span class="yn-empty-desc">' + h(desc) + '</span></span></button>';
       }).join('') + '</div></div>' : '';
     };
     const extra = Object.keys(PANEL_VIEWS).filter(function (k) { return PANEL_VIEWS[k][3] && threadTools.indexOf(k) < 0 && codeTools.indexOf(k) < 0 && k !== 'board'; });

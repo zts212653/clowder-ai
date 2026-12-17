@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCodexAppServerTransport } from '../../../dist/config/native-accounts/codex-app-server-session.js';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { createRuntimeModelCatalog } from '../../../dist/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
-import { codexAdapter } from '../../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import {
+  codexAdapter,
+  officialAgentBindings,
+  resolveRuntimeMemberSessionRef,
+} from '../../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import {
   OFFICIAL_BUNDLED_CATALOG_ENTRIES,
   OFFICIAL_BUNDLED_MANIFESTS,
@@ -17,6 +21,7 @@ import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
 } from '../../../dist/domains/plugin/runtime-composition.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
 
 async function codexFixture(t, resolveAgentAdapterV2Transport) {
   const temp = resolve(tmpdir());
@@ -64,7 +69,24 @@ test('the official bundled Codex supplies managed login and models without legac
   const authority = await runtime.inventoryStore.readCurrentAuthority(pluginId);
   assert.equal(authority.packageRecord.provenance.kind, 'catalog');
   assert.equal(authority.instance.packageDigest, entry.packageDigest);
-  const appServer = { pluginId, contributionId: 'codex-app-server' };
+  const legacyOfficialRef = 'plugin:official.agent-codex/codex-app-server';
+  const appServer = { pluginId, contributionId: codexAdapter.contributionId };
+  const legacyEntry = officialAgentBindings.metadata(legacyOfficialRef);
+  assert.ok(legacyEntry);
+  assert.deepEqual(legacyEntry.ref, appServer);
+  assert.deepEqual([...legacyEntry.memberCarriers].sort(), ['app_server', 'cli']);
+  assert.deepEqual(
+    resolveRuntimeMemberSessionRef({ clientId: 'openai', carrier: 'app_server', agentProvider: legacyOfficialRef }),
+    appServer,
+  );
+  assert.deepEqual(
+    resolveRuntimeMemberSessionRef({ clientId: 'openai', carrier: 'cli', agentProvider: legacyOfficialRef }),
+    appServer,
+  );
+  assert.deepEqual(
+    resolveRuntimeMemberSessionRef({ clientId: 'openai', carrier: 'sdk', agentProvider: legacyOfficialRef }),
+    { pluginId: '!invalid', contributionId: '!invalid' },
+  );
   assert.equal(registry.has(codexAdapter), true);
   assert.equal(registry.has(appServer), true);
   assert.equal(await runtime.inventoryStore.readCurrentAuthority('official.agent-access'), undefined);
@@ -96,6 +118,17 @@ console.log(JSON.stringify({ models: [
       : `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`,
     { mode: 0o755 },
   );
+  const previousPath = process.env.PATH;
+  process.env.PATH = [projectRoot, previousPath ?? ''].filter(Boolean).join(delimiter);
+  invalidateCliCommand('codex');
+  t.after(() => {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    invalidateCliCommand('codex');
+  });
+  const resolvedFixture = resolveCliCommand('codex');
+  assert.ok(resolvedFixture);
+  assert.equal(await realpath(resolvedFixture), await realpath(command));
   const modelCatalog = createRuntimeModelCatalog(runtime.agentAdaptersV2);
   const target = {
     kind: 'codex',
@@ -104,13 +137,25 @@ console.log(JSON.stringify({ models: [
     cwd: projectRoot,
     model: 'fixture',
   };
+  const expectedCatalog = {
+    status: 'live',
+    models: [{ value: 'fixture', label: 'fixture', efforts: [{ value: 'low', label: 'low' }] }],
+    defaultServiceTier: 'standard',
+    defaultServiceTierLabel: '标准',
+  };
   const generation = await modelCatalog.modelCatalogGeneration({ clientId: 'openai' }, projectRoot);
   const appServerGeneration = await modelCatalog.modelCatalogGeneration(appServer, projectRoot);
   assert.ok(generation);
   assert.ok(appServerGeneration);
   for (const ref of [codexAdapter, appServer]) {
     assert.equal(await runtime.agentAdaptersV2.catalogGeneration(ref, projectRoot, true), undefined);
-    assert.equal(await runtime.agentAdaptersV2.catalog(ref, { cwd: projectRoot }), undefined);
+    await rm(transcript, { force: true });
+    const defaultCatalog = await runtime.agentAdaptersV2.catalog(ref, { cwd: projectRoot });
+    assert.deepEqual(defaultCatalog, expectedCatalog);
+    assert.deepEqual(JSON.parse(await readFile(transcript, 'utf8')), {
+      argv: ['debug', 'models'],
+      cwd: projectRoot,
+    });
     assert.equal(await runtime.agentAdaptersV2.catalog(ref, { cwd: projectRoot, command: '' }), undefined);
   }
   for (const selection of [
@@ -119,10 +164,7 @@ console.log(JSON.stringify({ models: [
   ]) {
     await rm(transcript, { force: true });
     const catalog = await modelCatalog.discoverModelCatalog({ ...target, ...selection });
-    assert.deepEqual(catalog, {
-      status: 'live',
-      models: [{ value: 'fixture', label: 'fixture', efforts: [{ value: 'low', label: 'low' }] }],
-    });
+    assert.deepEqual(catalog, expectedCatalog);
     assert.deepEqual(JSON.parse(await readFile(transcript, 'utf8')), { argv: ['debug', 'models'], cwd: projectRoot });
   }
 

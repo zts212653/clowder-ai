@@ -52,6 +52,7 @@ export function registerWorkspaceFileSourceRoutes(
         root: z.string().min(1).max(4096).optional(),
         worktreeId: z.string().min(1).max(256).optional(),
         selectedRoot: z.string().min(1).max(4096).optional(),
+        probe: z.literal(true).optional(),
         selectionEpoch: z.number().int().nonnegative().optional(),
         expectedUserId: z.string().min(1).max(256).optional(),
       })
@@ -61,6 +62,7 @@ export function registerWorkspaceFileSourceRoutes(
       !body.success ||
       body.data.path.includes('\0') ||
       (body.data.root && body.data.worktreeId) ||
+      (body.data.probe && (!body.data.selectedRoot || isAbsolute(body.data.path) || body.data.worktreeId)) ||
       (body.data.selectedRoot && (body.data.root || body.data.selectedRoot.includes('\0'))) ||
       (!body.data.root && !body.data.worktreeId && !body.data.selectedRoot && !isAbsolute(body.data.path))
     )
@@ -77,6 +79,7 @@ export function registerWorkspaceFileSourceRoutes(
           body.data.selectionEpoch,
           undefined,
           roots,
+          body.data.probe,
         );
       let absolutePath = body.data.path;
       if (!body.data.root && !body.data.worktreeId) {

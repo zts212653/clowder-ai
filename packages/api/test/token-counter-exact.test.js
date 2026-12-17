@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { encodingForModel, getEncodingNameForModel } from 'js-tiktoken';
-import { countBytePairTokens } from '../dist/utils/ordinary-token-counter.js';
+import { countBytePairTokens, prepareOrdinaryTokenCounter } from '../dist/utils/ordinary-token-counter.js';
 import { estimateTokens, estimateTokensFromMessages } from '../dist/utils/token-counter.js';
 
 const reference = encodingForModel('gpt-4o');
@@ -45,6 +45,33 @@ function populateRanks(ranks, piece, pick) {
 describe('exact ordinary-token budget contract', () => {
   it('keeps the existing gpt-4o vocabulary, not the old misleading cl100k comment', () => {
     assert.equal(getEncodingNameForModel('gpt-4o'), 'o200k_base');
+  });
+
+  it('shares cold vocabulary preparation and lets other requests run between batches', async () => {
+    const preparing = prepareOrdinaryTokenCounter();
+    assert.equal(prepareOrdinaryTokenCounter(), preparing);
+    let ready = false;
+    const completed = preparing.then(() => {
+      ready = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ready, false);
+    await completed;
+    assert.equal(prepareOrdinaryTokenCounter(), preparing);
+  });
+
+  it('a synchronous count finishes the same vocabulary without observing a partial rank table', async () => {
+    const counter = await import('../dist/utils/ordinary-token-counter.js?interleaved');
+    let ready = false;
+    const preparing = counter.prepareOrdinaryTokenCounter().then(() => {
+      ready = true;
+    });
+    const text = 'Concurrent 调度 🐾 <|endoftext|> multilingual tokenizer';
+    assert.equal(counter.countOrdinaryTokens(text), originalCount(text));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ready, true);
+    await preparing;
+    assert.equal(counter.countOrdinaryTokens(text), originalCount(text));
   });
 
   it('matches original counts across regex, Unicode and control-literal boundaries', () => {

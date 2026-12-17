@@ -1,5 +1,6 @@
 import {
   type AssetCanonItem,
+  allocateTeamModels,
   type CatCarrier,
   type CatVoiceOption,
   type CharacterAssetBinding,
@@ -7,19 +8,23 @@ import {
   type MemberVisualAssets,
   type PluginManagerDetail,
   type PluginManagerDetailResponse,
+  parseTeamDefaultsPolicy,
 } from '@cat-cafe/shared';
 import type { CoCreatorConfig, ConfigData } from '@/components/config-viewer-types';
 import { buildNativeCreationPayload } from '@/components/first-run-quest/native-creation-payload';
 import type { NativePartner } from '@/components/first-run-quest/native-onboarding';
 import {
   buildQuickStartTeam,
+  detectedCarriers,
   type QuickStartRoleSlot,
   type QuickStartRuntime,
   type QuickStartServiceTier,
+  quickStartCarriers,
 } from '@/components/first-run-quest/quick-start-team';
 import type { TemplateCard } from '@/components/first-run-quest/TemplateStep';
 import type { AccountsResponse } from '@/components/hub-accounts.types';
 import { serializeCommandArgs } from '@/components/hub-cat-editor.acp';
+import { usesAgyAcp } from '@/components/hub-cat-editor.agy';
 import { uploadAvatarAsset } from '@/components/hub-cat-editor.client';
 import {
   agyAdapterRef,
@@ -37,11 +42,7 @@ import {
 } from '@/components/hub-cat-editor.model';
 import type { CatStrategyEntry } from '@/components/hub-strategy-types';
 import { readAgentAccessDetection } from '@/components/settings/members/agent-access-discovery';
-import {
-  DSH_SETUP_TIMEOUT_MS,
-  type DshInspection,
-  dshSetupRequest,
-} from '@/components/settings/members/dsh-setup-client';
+import { dshSetupRequest, type PreparedDshConnection } from '@/components/settings/members/dsh-setup-client';
 import {
   type MemberDraft,
   persistMemberDraft,
@@ -177,26 +178,59 @@ export async function readVoiceChoices() {
 
 export async function readMemberSettings(options?: { includeRuntimeDetection?: boolean }) {
   const includeRuntimeDetection = options?.includeRuntimeDetection ?? true;
-  const [accounts, templates, snapshot, strategies, discovered, directory, libraries, l0, { cats }] = await Promise.all(
-    [
-      request<AccountsResponse>('/api/accounts'),
-      request<{ templates: TemplateCard[] }>('/api/cat-templates'),
-      request<{ config: ConfigData }>('/api/config'),
-      request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-      includeRuntimeDetection ? readMemberRuntimes().catch(() => []) : Promise.resolve([]),
-      request<{
-        clients: { id: (typeof CLIENT_OPTIONS)[number]['value']; label: string }[];
-        windowsPluginOnlyRouting?: boolean;
-      }>('/api/agent-access/v1/clients').catch(() => null),
-      request<AgentClientDirectory>('/api/agent-providers'),
-      // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
-      request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
-        () => null,
-      ),
-      refreshCatsNow().catch(() => ({ cats: [] })),
-    ],
-  );
-  const runtimes = memberRuntimeTools(discovered, libraries.libraries).map((runtime) => ({
+  const [accounts, templates, snapshot, strategies, discovery, directory, libraries, l0, { cats }] = await Promise.all([
+    request<AccountsResponse>('/api/accounts'),
+    request<{ templates: TemplateCard[] }>('/api/cat-templates'),
+    request<{ config: ConfigData }>('/api/config'),
+    request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
+    includeRuntimeDetection ? readMemberRuntimes().catch(() => null) : null,
+    request<{
+      clients: { id: (typeof CLIENT_OPTIONS)[number]['value']; label: string }[];
+      windowsPluginOnlyRouting?: boolean;
+    }>('/api/agent-access/v1/clients').catch(() => null),
+    request<AgentClientDirectory>('/api/agent-providers'),
+    // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
+    request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
+      () => null,
+    ),
+    refreshCatsNow().catch(() => ({ cats: [] })),
+  ]);
+  // The library authorizes adapter references. A live probe can narrow each
+  // declaration, including a single adapter that implements multiple modes.
+  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
+  const discovered = discovery?.candidates ?? [];
+  const excluded = new Set(discovery?.partialFailures?.map(({ id }) => id));
+  const probedCarriers = new Map<string, readonly CatCarrier[]>();
+  for (const candidate of discovered) {
+    if (!candidate.installed) excluded.add(candidate.id);
+    const live = detectedCarriers(candidate);
+    const refs = candidate.carrierRefs;
+    if (refs) {
+      for (const ref of new Set(Object.values(refs))) {
+        if (ref) probedCarriers.set(ref, candidate.installed && live ? live.filter((mode) => refs[mode] === ref) : []);
+      }
+    } else if (candidate.installed && live) probedCarriers.set(candidate.id, live);
+  }
+  const usableLibraries = libraries.libraries.map((library) => ({
+    ...library,
+    clients: library.clients.flatMap((client) => {
+      if (!discovery || excluded.has(client.ref)) return [];
+      const live = probedCarriers.get(client.ref);
+      // Only v2 adapters participate in discovery. Manual profiles retain their own configuration.
+      if (!live) {
+        if (
+          windowsPluginOnlyRouting &&
+          client.protocolVersion === 2 &&
+          !discovered.some((row) => row.id === client.ref)
+        )
+          return [];
+        return [client];
+      }
+      const carriers = client.carriers?.filter((mode) => live.includes(mode)) ?? live;
+      return carriers.length ? [{ ...client, carriers }] : [];
+    }),
+  }));
+  const runtimes = memberRuntimeTools(discovered, usableLibraries).map((runtime) => ({
     ...runtime,
     ...(runtime.dshDesktop
       ? {
@@ -213,7 +247,6 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
       label,
     ]),
   );
-  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
   const declared = runtimes.filter((runtime) => runtime.id.startsWith('plugin:'));
   const saved = cats.map((cat) => initialState(cat));
   const clients = new Set([
@@ -225,7 +258,7 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
     accounts: accounts.providers,
     l0,
     templates: templates.templates,
-    blank: initialState(),
+    blank: { ...initialState(), agyTrustedWorkspaces: accounts.projectPath },
     codex: toCodexRuntimeSettings(snapshot.config),
     strategies: strategies.cats.map((entry) => ({ id: entry.catId, form: toStrategyForm(entry) })),
     libraries: libraries.libraries,
@@ -236,7 +269,9 @@ export async function readMemberSettings(options?: { includeRuntimeDetection?: b
     clients: [...clients].map((id) => {
       const adapters = declared.filter((runtime) => runtime.clientId === id);
       const carriers = [...new Set(adapters.flatMap<CatCarrier>((runtime) => runtime.memberCarriers ?? ['acp']))];
-      const historicalOnly = windowsPluginOnlyRouting && !adapters.length;
+      const historicalOnly =
+        !adapters.length &&
+        (windowsPluginOnlyRouting || discovered.some((item) => item.clientId === id && item.carrierRefs));
       return {
         id,
         acpMaxDefault: defaultAcpPoolMaxProcesses(id),
@@ -269,62 +304,72 @@ export async function saveMemberStrategy(catId: string, form: StrategyFormState)
 }
 
 export async function runMemberProviderSetup(op: string, body: string) {
-  const response = await apiFetch(
-    `/api/cats/dsh-setup/${op}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
-    op === 'inspect' || op === 'prepare' ? { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS } : undefined,
-  );
-  const receipt = await response.json();
-  if (!response.ok) throw Object.assign(new Error(receipt.error), { profiles: receipt.profiles });
-  return op === 'prepare'
-    ? {
-        ...receipt,
-        launch: {
-          acpCommand: receipt.command,
-          acpStartupArgs: serializeCommandArgs(receipt.startupArgs),
-          defaultModel: '',
-          cliEffort: '',
-        },
-      }
-    : receipt;
+  if (op === 'inspect' || op === 'test') return dshSetupRequest(op, body);
+  if (op !== 'prepare') throw new Error('dsh_setup_unavailable');
+  const receipt = await dshSetupRequest<PreparedDshConnection>(op, body);
+  return {
+    ...receipt,
+    launch: {
+      acpCommand: receipt.command,
+      acpStartupArgs: serializeCommandArgs(receipt.startupArgs),
+      defaultModel: '',
+      cliEffort: '',
+    },
+  };
 }
 
-export async function readMemberRuntimeModels(body: string): Promise<MemberCatalog> {
-  const target = JSON.parse(body);
-  if (target.dshDesktop) {
-    const inspection = await dshSetupRequest<DshInspection>('inspect', { runtimeId: target.runtimeId }).catch(
-      (error: Error) => error,
-    );
-    if (inspection instanceof Error) {
-      return {
-        status: 'unavailable',
-        models: [],
-        message: /^dsh_[a-z_]+$/.test(inspection.message) ? inspection.message : 'default',
-      };
-    }
-    const models = inspection.providers.flatMap((provider) =>
-      provider.credential === 'missing'
-        ? []
-        : provider.models.map((model) => ({
-            value: JSON.stringify([provider.id, model.id]),
-            label: `${model.label} · ${provider.id}`,
-          })),
-    );
-    const defaultModel = models.find(({ value }) => value === JSON.stringify([inspection.provider, inspection.model]));
-    return {
-      status: models.length ? 'configured' : 'unavailable',
-      models,
-      ...(defaultModel
-        ? { defaultModel: defaultModel.value, defaultModelLabel: defaultModel.label, defaultModelSource: 'tool_config' }
-        : {}),
-      ...(!models.length ? { message: 'dsh_setup_credential_missing' } : {}),
-    };
-  }
-  return request<MemberCatalog>(target.ref ? '/api/agent-providers/models' : '/api/cats/runtime-models', {
+/**
+ * Model catalog POSTs are expensive probes. A plugin-backed plain read can join an identical
+ * in-flight read; an explicit refresh, a no-ref runtime read, or a different
+ * ref/account/member/model/custom-startup context still goes to the Host. No result outlives its
+ * read or its observed owner session.
+ */
+const pendingRuntimeModelReads = new Map<string, Promise<unknown>>();
+// A probe can hang on a slow adapter. The join table is bounded: evicting an entry only stops later
+// callers from joining that read, it never cancels or rejects the caller that started it.
+const PENDING_RUNTIME_MODEL_READS_LIMIT = 32;
+
+function runtimeModelContext(target: Record<string, unknown>): string {
+  const context = Object.entries(target).filter(([field]) => field !== 'refresh');
+  return JSON.stringify(Object.fromEntries(context.sort(([left], [right]) => left.localeCompare(right))));
+}
+
+function readRuntimeModelCatalog<T = MemberCatalog>(body: string): Promise<T> {
+  const target = JSON.parse(body) as Record<string, unknown> & { ref?: string; refresh?: boolean };
+  const path = target.ref ? '/api/agent-providers/models' : '/api/cats/runtime-models';
+  const init = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body,
-  });
+  };
+  // A no-ref runtime read resolves the active project from request context that the body does not
+  // carry, so it is never shared across callers; explicit refresh always reaches the Host too.
+  if (!target.ref || target.refresh === true) return request<T>(path, init);
+  // The plugin route authorizes and caches the probe per session operator, which the body cannot
+  // carry either: a read started under another observed session is never joined.
+  const key = `${apiSessionIdentity.getSnapshot().generation}:${runtimeModelContext(target)}`;
+  const pending = pendingRuntimeModelReads.get(key) as Promise<T> | undefined;
+  if (pending) return pending;
+  const read = request<T>(path, init);
+  if (pendingRuntimeModelReads.size >= PENDING_RUNTIME_MODEL_READS_LIMIT) {
+    const oldest = pendingRuntimeModelReads.keys().next().value;
+    if (oldest !== undefined) pendingRuntimeModelReads.delete(oldest);
+  }
+  pendingRuntimeModelReads.set(key, read);
+  const settle = () => {
+    if (pendingRuntimeModelReads.get(key) === read) pendingRuntimeModelReads.delete(key);
+  };
+  read.then(settle, settle);
+  return read;
+}
+
+/**
+ * One model catalog path for every surface. A plugin-backed client (including the DSH Desktop
+ * adapter) reads the same `options` / `catalog` contract as the settings page; there is no
+ * separate first-run inspection branch.
+ */
+export async function readMemberRuntimeModels(body: string): Promise<MemberCatalog> {
+  return readRuntimeModelCatalog(body);
 }
 
 export async function detectNativeMembers(journeyId: string, refresh: boolean) {
@@ -341,18 +386,21 @@ export async function detectNativeMembers(journeyId: string, refresh: boolean) {
       occupiedAliases: [],
       singleClientReuseMode: false,
     };
-  const [templates, roster, accounts] = await Promise.all([
+  const [templates, roster, accounts, teamDefaults] = await Promise.all([
     request<{ templates: TemplateCard[] }>('/api/cat-templates'),
     request<{ cats: CatData[] }>('/api/cats'),
     request<AccountsResponse>('/api/accounts'),
+    request<{ policy?: unknown }>('/api/first-run/team-defaults').catch(() => undefined),
   ]);
   const rejected = new Set(accounts.unavailableAccounts?.map(({ accountRef }) => accountRef));
+  const teamDefaultsPolicy = parseTeamDefaultsPolicy(teamDefaults?.policy);
   const plan = buildQuickStartTeam(
     detected.candidates,
     templates.templates,
     roster.cats,
     accounts.providers.filter(({ id }) => !rejected.has(id)),
     journeyId,
+    teamDefaultsPolicy,
   );
   return {
     readiness: detected.readiness,
@@ -373,6 +421,19 @@ type QuickStartRoleModelsInput = {
   accountRef?: string;
 };
 
+type QuickStartModelCatalog = Omit<MemberCatalog, 'models'> & {
+  models: Array<
+    MemberCatalog['models'][number] & {
+      serviceTiers?: QuickStartServiceTier[];
+      defaultServiceTier?: QuickStartServiceTier;
+      defaultServiceTierLabel?: string;
+    }
+  >;
+  serviceTiers?: QuickStartServiceTier[];
+  defaultServiceTier?: QuickStartServiceTier;
+  defaultServiceTierLabel?: string;
+};
+
 export async function readQuickStartRoleModels(body: string) {
   const input: QuickStartRoleModelsInput = JSON.parse(body);
   const result = await resolveQuickStartRoleModels(input);
@@ -380,7 +441,7 @@ export async function readQuickStartRoleModels(body: string) {
   return (
     await resolveQuickStartRoleModels({
       ...input,
-      slot: { ...result.selection.slot, selected: true },
+      slot: { ...result.selection.slot, selected: input.slot.selected || input.slot.initialModelIndex !== undefined },
       model: result.initialModel,
     })
   ).selection;
@@ -389,57 +450,67 @@ export async function readQuickStartRoleModels(body: string) {
 async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const { slot, runtime, model, customModel, carrier, accountRef } = input;
   const { initialModelIndex, ...savedSlot } = slot;
+  const teamModel = slot.teamModelDefault;
   const sameRuntime = slot.runtime?.id === runtime.id;
-  const carriers = runtime.capabilities?.carriers ??
-    runtime.memberCarriers ?? [runtime.memberCarrier ?? (runtime.acp ? 'acp' : 'cli')];
+  const { carriers, recommended } = quickStartCarriers(runtime);
   const currentCarrier = carrier ?? (sameRuntime ? slot.form.carrier : undefined);
-  const nextCarrier = currentCarrier && carriers.includes(currentCarrier) ? currentCarrier : carriers[0];
+  const nextCarrier = currentCarrier && carriers.includes(currentCarrier) ? currentCarrier : recommended;
+  const support = runtime.supportsNativeTool;
+  const nativeCarrierReady =
+    runtime.nativeReady && (typeof support === 'object' ? support[nextCarrier] : support) !== false;
   const accountChoices = runtime.accounts;
   const requestedAccount = accountRef ?? (sameRuntime ? slot.form.accountRef : '');
   const managed =
     accountChoices.find(({ id }) => id === requestedAccount) ?? (runtime.nativeReady ? undefined : accountChoices[0]);
   const sameBinding = sameRuntime && slot.form.carrier === nextCarrier && slot.form.accountRef === (managed?.id ?? '');
+  // Some clients persist the literal sentinel `default` as a model id; it must never reach a
+  // display label or a selector value.
+  const concreteModel = (value: string | undefined) => (value && value !== 'default' ? value : undefined);
+  const inheritedModel = concreteModel(slot.form.defaultModel);
   const form = {
     ...slot.form,
     ...runtimeDefaults({ ...runtime, memberCarrier: nextCarrier }),
     configurationSource: managed ? ('managed_account' as const) : ('native_tool' as const),
     accountRef: managed?.id ?? '',
-    defaultModel: model ?? (sameBinding ? slot.form.defaultModel : ''),
+    defaultModel: model ?? (sameBinding ? (inheritedModel ?? '') : ''),
     cliEffort: sameBinding ? slot.form.cliEffort : '',
     agyTrustedWorkspaces: slot.form.agyTrustedWorkspaces,
   };
-  const catalog = runtime.id.startsWith('plugin:')
-    ? await request<
-        Omit<MemberCatalog, 'models'> & {
-          models: Array<MemberCatalog['models'][number] & { serviceTiers?: QuickStartServiceTier[] }>;
-          serviceTiers?: QuickStartServiceTier[];
-        }
-      >('/api/agent-providers/models', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ref: runtime.id, model: form.defaultModel || undefined, accountRef: managed?.id }),
-      }).catch(() => undefined)
+  const adapterRef = form.acpAgentProvider;
+  const catalog = adapterRef
+    ? await readRuntimeModelCatalog<QuickStartModelCatalog>(
+        JSON.stringify({ ref: adapterRef, model: form.defaultModel || undefined, accountRef: managed?.id }),
+      ).catch(() => undefined)
     : undefined;
   const fallbackModels = (managed?.models ?? runtime.models).map((value) => ({ value, label: value }));
   const modelOptions = catalog?.models.length ? catalog.models : fallbackModels;
   const requiresModel = !!(runtime.requiresExplicitModel || managed?.requiresModel);
   const modelValues = [...new Set(modelOptions.map(({ value }) => value).filter(Boolean))];
   let initialModel: string | undefined;
-  if (initialModelIndex !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
-    if (requiresModel) {
-      initialModel = modelValues[initialModelIndex % modelValues.length];
-    } else if (initialModelIndex > 0 && modelValues.length > 1) {
-      const defaultModel =
-        (managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel) || modelValues[0];
+  const recommendation = initialModelIndex ?? teamModel?.index ?? (!sameRuntime && requiresModel ? 0 : undefined);
+  if (recommendation !== undefined && model === undefined && !form.defaultModel && modelValues.length) {
+    const reportedModel = managed ? catalog?.defaultModel : runtime.configuredModel || catalog?.defaultModel;
+    if (teamModel) {
+      initialModel = allocateTeamModels(teamModel.policy, modelValues, teamModel.index + 1)[teamModel.index];
+    }
+    if (initialModel === undefined && requiresModel) {
+      initialModel =
+        recommendation === 0 && reportedModel && modelValues.includes(reportedModel)
+          ? reportedModel
+          : modelValues[recommendation % modelValues.length];
+    } else if (initialModel === undefined && recommendation > 0 && modelValues.length > 1) {
+      const defaultModel = reportedModel || modelValues[0];
       const alternatives = modelValues.filter((value) => value !== defaultModel);
       if (modelValues.includes(defaultModel)) alternatives.push(defaultModel);
-      initialModel = alternatives[(initialModelIndex - 1) % alternatives.length];
+      initialModel = alternatives[(recommendation - 1) % alternatives.length];
     }
   }
-  const selected = catalog?.models.find(
-    ({ value }) => value === (form.defaultModel || catalog.defaultModel || runtime.configuredModel),
-  );
-  const effortOptions = selected?.efforts ?? catalog?.effortOptions ?? runtime.capabilities?.effortOptions ?? null;
+  const modelId =
+    concreteModel(form.defaultModel) || concreteModel(catalog?.defaultModel) || concreteModel(runtime.configuredModel);
+  const selected = catalog?.models.find(({ value }) => value === modelId);
+  const catalogModel = catalog?.selectedModel || catalog?.defaultModel;
+  const catalogEfforts = !catalogModel || catalogModel === modelId ? catalog?.effortOptions : undefined;
+  const effortOptions = selected?.efforts ?? catalogEfforts ?? runtime.capabilities?.effortOptions ?? null;
   if (form.cliEffort && !effortOptions?.some(({ value }) => value === form.cliEffort)) form.cliEffort = '';
   const activeTiers = managed
     ? undefined
@@ -450,6 +521,11 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
   const speedOptions = activeTiers
     ?.filter((tier) => tier !== 'fast' || supportsFast)
     .map((value) => ({ value, label: value }));
+  const defaultServiceTier = catalog?.defaultServiceTier ?? selected?.defaultServiceTier ?? activeTiers?.[0];
+  const defaultServiceTierLabel =
+    catalog?.defaultServiceTierLabel ??
+    selected?.defaultServiceTierLabel ??
+    (defaultServiceTier === 'standard' || defaultServiceTier === 'fast' ? defaultServiceTier : undefined);
   const modelRequired = requiresModel && !form.defaultModel;
   const selection = {
     slot: {
@@ -458,7 +534,7 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
       form,
       customModel: !!form.defaultModel && (customModel ?? (sameBinding && slot.customModel)),
       serviceTier,
-      selectable: runtime.selectable && !modelRequired,
+      selectable: runtime.selectable && (nativeCarrierReady || !!managed) && !modelRequired,
     },
     capabilities: {
       modelOptions,
@@ -470,15 +546,37 @@ async function resolveQuickStartRoleModels(input: QuickStartRoleModelsInput) {
             fastDisabledReason: runtime.capabilities?.serviceTiers?.includes('fast') && !supportsFast,
           }
         : undefined,
-      carrierOptions: carriers.length > 1 ? carriers.map((value) => ({ value, label: value })) : undefined,
+      carrierOptions:
+        (runtime.installed !== false || managed) && carriers.length > 1
+          ? carriers.map((value) => ({ value, label: value }))
+          : undefined,
       accountOptions: [
         ...(runtime.nativeReady ? [{ value: '', label: '' }] : []),
         ...accountChoices.map(({ id, label }) => ({ value: id, label })),
       ],
-      defaultModelLabel: managed ? catalog?.defaultModelLabel : runtime.configuredModel || catalog?.defaultModelLabel,
+      defaultModel:
+        concreteModel(catalog?.defaultModel) ||
+        (!managed ? concreteModel(runtime.configuredModel) : undefined) ||
+        modelOptions.find(({ value }) => concreteModel(value))?.value,
+      defaultModelLabel:
+        concreteModel(catalog?.defaultModelLabel) ||
+        (!managed ? concreteModel(runtime.configuredModel) : undefined) ||
+        modelOptions.find(({ value }) => value === concreteModel(catalog?.defaultModel))?.label ||
+        modelOptions.find(({ value }) => concreteModel(value))?.label,
+      defaultModelStatus:
+        catalog?.defaultModelStatus === 'unavailable'
+          ? 'unavailable'
+          : concreteModel(catalog?.defaultModel) ||
+              (!managed && concreteModel(runtime.configuredModel)) ||
+              modelOptions.some(({ value }) => concreteModel(value))
+            ? 'reported'
+            : (catalog?.defaultModelStatus ??
+              (adapterRef && (!catalog || catalog.status === 'unavailable') ? 'unavailable' : undefined)),
       defaultEffortLabel: managed
         ? catalog?.defaultEffortLabel
         : runtime.configuredEffort || catalog?.defaultEffortLabel,
+      defaultServiceTier,
+      defaultServiceTierLabel,
     },
   };
   return { selection, initialModel };
@@ -490,18 +588,28 @@ export function prepareNativePartner(partner: NativePartner) {
   return prepareNativeMember(partner.form, undefined, partner.runtime);
 }
 
-async function readMemberAdapter(ref?: string | null) {
+const pendingTeamDirectories = new Map<string, Promise<AgentClientDirectory>>();
+
+async function readMemberAdapter(ref?: string | null, journeyId?: string) {
   if (!ref) return undefined;
-  const { libraries } = await request<AgentClientDirectory>('/api/agent-providers');
+  let directory = journeyId ? pendingTeamDirectories.get(journeyId) : undefined;
+  if (!directory) {
+    directory = request<AgentClientDirectory>('/api/agent-providers');
+    if (journeyId) {
+      directory = directory.finally(() => pendingTeamDirectories.delete(journeyId));
+      pendingTeamDirectories.set(journeyId, directory);
+    }
+  }
+  const { libraries } = await directory;
   return libraries.flatMap((library) => library.clients).find((client) => client.ref === ref && client.available);
 }
 
 export async function createNativeMember(
-  partner: Pick<QuickStartRoleSlot, 'creationRequestKey' | 'creationForm' | 'form' | 'serviceTier'>,
+  partner: Pick<QuickStartRoleSlot, 'creationRequestKey' | 'form' | 'serviceTier'>,
   journeyId: string,
 ) {
-  const form = partner.creationForm ?? partner.form;
-  const adapter = await readMemberAdapter(form.acpAgentProvider);
+  const form = partner.form;
+  const adapter = await readMemberAdapter(form.acpAgentProvider, journeyId);
   const payload = buildNativeCreationPayload(form, { adapter });
   if (partner.serviceTier) payload.cli = { ...(payload.cli as object | undefined), serviceTier: partner.serviceTier };
   const receipt = await request<{ cat: CatData }>(
@@ -586,10 +694,20 @@ export async function saveMember(
     form.carrier === 'acp' ? form.acpAgentProvider : null,
   ).find((row) => row.id === form.accountRef);
   if (form.accountRef && !account) throw new Error('runtime.readError');
+  const personalAgy = form.acpAgentProvider === agyAdapterRef && usesAgyAcp(form);
+  if (personalAgy && !account && (!baseline || (baseline.accountRef && baseline.agyProfile?.carrier === 'acp')))
+    throw new Error('此 AGY 隔离配置需要个人 OAuth，请重新选择账号后保存。');
   const context = { accountAuthType: account?.authType ?? null, adapter };
   const value = baseline
     ? form
     : { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) };
+  // An isolated profile needs the selected account's model ID even when following its default.
+  if (!baseline && personalAgy && account && !value.defaultModel) {
+    const catalog = await readMemberRuntimeModels(
+      JSON.stringify({ ref: agyAdapterRef, accountRef: account.id, refresh: false }),
+    );
+    value.defaultModel = catalog.defaultModel ?? '';
+  }
   const prefix = `member-draft:v1:${API_URL}:${apiSessionIdentity.getSnapshot().ownerUserId}:${accounts.projectPath}:`;
   const sourceKey = baseline?.id ?? 'new';
   let key = prefix + sourceKey;

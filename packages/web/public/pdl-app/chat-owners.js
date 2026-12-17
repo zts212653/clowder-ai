@@ -3,6 +3,29 @@
 function chatOwnerData() {
   return chatDataSnapshot.project && chatDataSnapshot.project.chatOwners;
 }
+function frustrationIssueBlock(mid) {
+  const message = chatMessageIndex.get(mid);
+  const blocks = message && message.extra && message.extra.rich && message.extra.rich.blocks;
+  return (
+    (blocks || []).find(function (block) {
+      return block && block.meta && block.meta.kind === 'frustration_auto_issue';
+    }) || null
+  );
+}
+function frustrationIssuePayload(mid) {
+  const block = frustrationIssueBlock(mid);
+  if (!block) return null;
+  const meta = block.meta || {};
+  return {
+    source: 'auto-diagnostic',
+    issueId: meta.issueId == null ? '' : String(meta.issueId),
+    threadId: String((chatDataSnapshot.chat && chatDataSnapshot.chat.threadId) || ''),
+    title: String(block.title || ''),
+    summary: String(block.bodyMarkdown || ''),
+    hint: String(block.bodyMarkdown || ''),
+    detailsMarkdown: typeof meta.detailsMarkdown === 'string' ? meta.detailsMarkdown : '',
+  };
+}
 function chatOwnerMessageVM(x) {
   const message = chatMessageIndex.get(x.mid);
   if (!message || !message.extra) return x;
@@ -27,17 +50,57 @@ function chatOwnerMessageVM(x) {
         : r && r.offer
           ? { mid: x.mid, offerId: r.offer.offerId, sourceMessageRevision: r.sourceMessageRevision }
           : { mid: x.mid };
+    const meta = (frustration && ownerBlock.meta) || {},
+      contextCount = frustration ? Math.max(0, Number(meta.contextCount) || 0) : 0,
+      details = frustration && typeof meta.detailsMarkdown === 'string' ? meta.detailsMarkdown : '',
+      userReport = frustration && meta.signalType === 'user_report',
+      first = frustration ? frustration.bodyMarkdown : '';
     const card = {
       ownerKind: kind,
+      // The card owns its status icon/colour; the generic proposal card template
+      // only draws them when the owner provides them.
+      ownerFrustration: !!frustration,
+      titleIcon: frustration ? (userReport ? 'megaphone' : 'alert') : '',
+      titleTone: frustration ? (userReport ? 'info' : 'warn') : '',
+      tone: !frustration
+        ? ''
+        : userReport
+          ? 'info'
+          : ownerBlock.tone === 'warning'
+            ? 'warn'
+            : ownerBlock.tone === 'danger'
+              ? 'danger'
+              : '',
       title: frustration ? frustration.title : message.content,
       offer: r && r.offer,
-      first: frustration ? frustration.bodyMarkdown : '',
+      first,
+      // New cards show the hint directly and fold only the diagnostics. A card
+      // persisted before this change has no diagnostics meta: keep its previous
+      // folded rendering instead of blowing the old body open on the first screen.
+      directHint: !!frustration && !!details,
       firstKey: x.mid + ':owner',
+      // Diagnostics stay out of the first screen; the template folds them behind
+      // a single lightweight "view context" row.
+      contextCount,
+      details,
+      detailsKey: x.mid + ':owner:ctx',
+      detailsTitle: !details
+        ? ''
+        : contextCount > 0
+          ? tc('chatCards.frustrationContext', String(contextCount))
+          : tc('chatCards.frustrationDetails'),
       decisions: pending
-        ? (frustration ? ['confirm', 'false-positive', 'skip'] : ['accept', 'refuse']).map(function (v) {
+        ? (frustration ? ['skip', 'false-positive', 'confirm'] : ['accept', 'refuse']).map(function (v) {
             return Object.assign({}, coordinates, { v: v, id: v === 'confirm' ? 'frustration-' + x.mid : '' });
           })
         : [],
+      canConfirm: !!frustration && pending,
+      // Neutral label: any enabled plugin that declared the issueReport intent can take it.
+      confirmLabel: !frustration
+        ? ''
+        : typeof pdlIntentAvailable === 'function' && pdlIntentAvailable('issueReport')
+          ? tc('chatCards.frustrationFeedback')
+          : tc('placement.frustrationConfirm'),
       noticeText: (pending && data.proposalErrors[x.mid]) || (read && read.error) || '',
       // A confirmed failure continues as a public report in the same card: the GitHub plugin's issue draft card
       // (review, edit, create, publish, backlink) starts from the report the host cleaned.
@@ -116,13 +179,20 @@ function syncChatOwners() {
   if (!onboarding || chatDataEqual(onboarding, chatOnboardingSnapshot)) return;
   chatOnboardingSnapshot = onboarding;
   S.popOn.guide ??= false;
+  const entry = onboarding.entry;
+  // A dismissed first-run entry stays dismissed for this page session after the user closes it.
+  // On the next launch an empty team offers the same detection entry again, so a zero-member
+  // state can never be locked out of "一键检测 / 组建团队".
   if (
     !S.nativeSetup &&
     !S.popOn.guide &&
-    onboarding.entry.autoEligible &&
-    ['not_started', 'pending'].includes(onboarding.entry.status)
-  )
+    !S.guideDismissedThisSession &&
+    entry?.autoEligible &&
+    ['not_started', 'pending', 'dismissed'].includes(entry?.status)
+  ) {
+    if (!S.nativeSetupFrom) S.nativeSetupFrom = 'auto';
     S.popOn.nativeSetup = true;
+  }
 }
 const quickStartPresets = ['cafe', 'focus', 'ideas'];
 
@@ -134,10 +204,11 @@ async function syncQuickStartPreview(messages) {
     !q?.launched ||
     !canOpen() ||
     q.checkingOutput ||
-    !messages.some(
-      (message) =>
-        message?.type === 'assistant' && !message.isStreaming && q.cats.some((cat) => cat.id === message.catId),
-    )
+    (messages &&
+      !messages.some(
+        (message) =>
+          message?.type === 'assistant' && !message.isStreaming && q.relay.some((cat) => cat.id === message.catId),
+      ))
   )
     return;
   q.checkingOutput = true;
@@ -155,6 +226,12 @@ async function syncQuickStartPreview(messages) {
     }
   } finally {
     q.checkingOutput = false;
+    if (canOpen() && Date.now() < q.previewUntil && !q.previewTimer) {
+      q.previewTimer = setTimeout(() => {
+        q.previewTimer = undefined;
+        if (canOpen()) void syncQuickStartPreview();
+      }, 4_000);
+    }
   }
 }
 
@@ -162,21 +239,73 @@ function bindQuickStartShowcase() {
   let enterKey;
   const prefix = 'quickStart.showcase.';
   const welcome = VM.chatWelcome;
+  const receiptKey = 'clowder:pending-showcase';
+  let receipt;
+  try {
+    receipt = JSON.parse(sessionStorage.getItem(receiptKey));
+  } catch {
+    // Tab storage is optional. A fresh team still works without it.
+  }
+  const remember = function (q) {
+    receipt = null;
+    try {
+      if (!q) return sessionStorage.removeItem(receiptKey);
+      const owner = chatPort.themeReadScope?.snapshot().ownerUserId;
+      if (!owner) return;
+      const cats = q.cats.map(({ id, model, effort, speed }) => ({ id, model, effort, speed }));
+      sessionStorage.setItem(receiptKey, JSON.stringify({ owner, threadId: q.threadId, output: q.output, cats }));
+    } catch {
+      // A denied write must not interrupt entry or delivery.
+    }
+  };
+  const resume = function (chat) {
+    if (
+      !receipt?.owner ||
+      receipt.owner !== chatPort.themeReadScope?.snapshot().ownerUserId ||
+      receipt.threadId !== S.thread ||
+      !/^clowder-first-show-[a-f0-9]{8}\.html$/.test(receipt.output) ||
+      !Array.isArray(receipt.cats) ||
+      !receipt.cats.length
+    )
+      return;
+    const thread = projectChatData().threads.find((row) => row.id === S.thread && !row.deletedAt);
+    if (thread?.preferredCats?.length !== receipt.cats.length) return;
+    const cats = receipt.cats.map((slot) => {
+      const cat = chat.cats.find((item) => item.id === slot?.id);
+      if (!cat?.mentionPatterns?.[0] || !thread.preferredCats.includes(cat.id)) return;
+      return { ...slot, name: cat.nickname || cat.displayName || cat.name, handle: cat.mentionPatterns[0] };
+    });
+    if (cats.some((cat) => !cat)) return;
+    const project = thread.projectPath && thread.projectPath !== 'default' ? thread.projectPath : '';
+    const q = showcase(S.thread, cats, { project, recommended: project }, receipt.output);
+    receipt = null;
+    return q;
+  };
   const current = function () {
-    const q = S.quickStartShowcase;
     const chat = chatDataSnapshot.chat;
-    return q?.threadId === S.thread &&
-      q.threadId === chat.threadId &&
-      !q.launched &&
-      !q.dismissed &&
-      !chat.loading &&
-      !chat.messages.length
-      ? q
-      : null;
+    if (chat.threadId !== S.thread || chat.loading || chat.messages.length) return null;
+    if (receipt && !S.quickStartShowcase) S.quickStartShowcase = resume(chat);
+    const q = S.quickStartShowcase;
+    return q && q.threadId === S.thread && !q.launched && !q.dismissed ? q : null;
   };
   const setPreset = function (q, id) {
     q.selectedPresetId = id;
     q.promptText = tc(prefix + 'preset.' + id + '.prompt');
+  };
+  const showcase = function (threadId, cats, workspace, output) {
+    const q = {
+      threadId,
+      cats,
+      relay: cats.slice(0, 2),
+      workspace,
+      boundProject: workspace?.project || '',
+      output,
+      launched: false,
+      busy: false,
+      error: '',
+    };
+    setPreset(q, quickStartPresets[0]);
+    return q;
   };
   const createThread = async function (cats, projectPath, idempotencyKey) {
     const thread = await chatAction('qsCreateThread', {
@@ -187,6 +316,21 @@ function bindQuickStartShowcase() {
     });
     return thread?.id && (await chatAction('thread', { id: thread.id })) !== false ? thread.id : '';
   };
+  const bindWorkspace = async function (q, path) {
+    if (path === q.boundProject) return true;
+    if (q.binding?.path !== path) q.binding = { path, key: crypto.randomUUID() };
+    const threadId = await createThread(q.cats, path, q.binding.key);
+    if (!threadId) {
+      q.error = tc(prefix + 'error.thread');
+      return false;
+    }
+    q.binding = undefined;
+    q.threadId = threadId;
+    q.boundProject = path;
+    q.submission = '';
+    remember(q);
+    return true;
+  };
 
   VM.chatWelcome = function () {
     return { ...welcome(), showQuickStart: !!current() };
@@ -196,40 +340,44 @@ function bindQuickStartShowcase() {
     return (
       q && {
         cats: q.cats,
-        relay: q.cats.map((cat) => ({ label: cat.name })),
+        relay: q.relay,
         presets: quickStartPresets.map((id) => ({ id, label: tc(prefix + 'preset.' + id + '.label') })),
         selectedPresetId: q.selectedPresetId,
         promptText: q.promptText,
         error: q.error,
         busy: q.busy,
-        startLabel: tc(prefix + (q.needsWorkspace ? 'connect' : 'start')),
+        workspacePath: q.workspace?.recommended || '',
+        workspaceConnected: !!q.workspace?.project,
+        workspaceNeedsConnection: !!q.workspace?.recommended && !q.workspace.project,
+        startLabel: tc(prefix + (q.busy ? 'busy' : 'start')),
         startDisabled: !q.promptText.trim() || q.busy || !!chatDataSnapshot.chat.readonly,
       }
     );
   };
   A.qsEnter = async function (d) {
-    if (d.from !== 'guide' || !d.cats.length) return false;
+    // First-run is decided by the workspace (no cats yet / onboarding still pending), not by which
+    // page opened the builder, so a detour through Settings → Members still gets the welcome showcase.
+    if ((d.from !== 'guide' && d.firstRun !== true) || !d.cats.length) return false;
     const source = projectChatData();
     const projectPath = source.newProjectId || source.threads.find((thread) => thread.id === S.thread)?.projectPath;
-    const threadId = await createThread(
-      d.cats,
-      projectPath === 'default' ? undefined : projectPath,
-      (enterKey ??= crypto.randomUUID()),
-    );
+    // Only an explicitly chosen external project becomes the thread's projectPath. The default
+    // workspace keeps the same 'default' sentinel as 新对话 so the sidebar cannot split the same
+    // physical workspace into two project groups.
+    const explicitProject = projectPath && projectPath !== 'default' ? projectPath : '';
+    const workspace = await chatAction('qsWorkspace', { project: explicitProject || 'default' });
+    const boundProject = explicitProject ? workspace?.project || explicitProject : 'default';
+    const threadId = await createThread(d.cats, boundProject, (enterKey ??= crypto.randomUUID()));
     if (!threadId || !(await A.guideEntryComplete())) {
       toast(tc(prefix + 'error.thread'));
       return false;
     }
-    const q = {
+    S.quickStartShowcase = showcase(
       threadId,
-      cats: d.cats,
-      output: 'clowder-first-show-' + enterKey.slice(0, 8) + '.html',
-      launched: false,
-      busy: false,
-      error: '',
-    };
-    setPreset(q, quickStartPresets[0]);
-    S.quickStartShowcase = q;
+      d.cats,
+      workspace,
+      'clowder-first-show-' + enterKey.slice(0, 8) + '.html',
+    );
+    remember(S.quickStartShowcase);
     enterKey = undefined;
     render(true);
     return true;
@@ -252,8 +400,37 @@ function bindQuickStartShowcase() {
     const q = current();
     if (!q || q.busy) return;
     q.dismissed = true;
+    remember(null);
     render(true);
     focusField('chat-input');
+  };
+  A.qsSelectWorkspace = async function (d) {
+    const q = current();
+    if (!q || q.busy) return false;
+    q.busy = true;
+    q.error = '';
+    render(true);
+    try {
+      const workspace = await chatAction('qsWorkspace', { project: d.path });
+      if (q.threadId !== S.thread) return false;
+      if (!workspace) {
+        q.error = tc(prefix + 'error.workspaceRead');
+        return false;
+      }
+      const selection = workspace.project ? { path: workspace.project } : await chatAction('qsConnectWorkspace', d);
+      if (q.threadId !== S.thread) return false;
+      if (!selection?.path) {
+        q.error = tc(prefix + 'error.connect');
+        return false;
+      }
+      const path = selection.path;
+      if (!(await bindWorkspace(q, path))) return false;
+      q.workspace = { project: path, recommended: path };
+      return true;
+    } finally {
+      q.busy = false;
+      render(true);
+    }
   };
   A.qsStartCollab = async function () {
     const q = current();
@@ -264,46 +441,43 @@ function bindQuickStartShowcase() {
     try {
       const workspace = await chatAction('qsWorkspace');
       if (q.threadId !== S.thread) return false;
-      if (!workspace?.project) {
-        q.error = tc(prefix + 'error.workspace');
-        if (!q.needsWorkspace) {
-          q.needsWorkspace = true;
-          return false;
-        }
-        const directory = await chatAction('qsPickDirectory');
-        if (!directory?.path || q.threadId !== S.thread) return false;
-        const threadId = await createThread(q.cats, directory.path, crypto.randomUUID());
-        if (!threadId) {
-          q.error = tc(prefix + 'error.thread');
-          return false;
-        }
-        q.threadId = threadId;
-        q.needsWorkspace = false;
-        q.error = '';
-        return true;
+      q.workspace = workspace;
+      if (!workspace) {
+        q.error = tc(prefix + 'error.workspaceRead');
+        return false;
       }
+      if (!workspace.project) {
+        q.error = tc(prefix + 'error.workspace');
+        return false;
+      }
+      if (workspace.project !== q.boundProject) return await bindWorkspace(q, workspace.project);
       const draft = CS.draft['chat-input'];
       const chat = chatDataSnapshot.chat;
       if ((draft && draft !== q.submission) || chat.images?.length || chat.contexts?.length || chat.reply) {
         q.error = tc(prefix + 'error.send');
         return false;
       }
+      const [maker, reviewer] = q.relay;
       const content = [
-        q.cats.map((cat) => '@' + cat.handle.replace(/^@/, '')).join(' '),
-        tc(prefix + 'handoff'),
-        q.output,
+        '@' + maker.handle.replace(/^@/, ''),
+        tc(prefix + 'deliverable', q.output),
         q.promptText.trim(),
-      ].join('\n\n');
+        reviewer ? tc(prefix + 'handoff', '@' + reviewer.handle.replace(/^@/, '')) : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       q.submission = content;
       if ((await chatAction('compose', { v: content, pos: '0', composing: '0' })) === false || q.threadId !== S.thread)
         return false;
-      if ((await chatAction('send')) !== true) {
+      if ((await chatAction('qsSend', { target: maker.id, threadId: q.threadId })) !== true) {
         q.error = tc(prefix + 'error.send');
         return false;
       }
       q.project = workspace.project;
       q.launched = true;
-      void syncQuickStartPreview(chatDataSnapshot.chat.messages);
+      remember(null);
+      q.previewUntil = Date.now() + 4 * 60_000;
+      void syncQuickStartPreview();
       return true;
     } finally {
       q.busy = false;
@@ -374,7 +548,20 @@ function bindChatOwners() {
   };
   A.proposalOwnerDecide = async function (d) {
     const r = await chatAction('proposalOwnerDecide', d);
-    return r !== false && r.ok;
+    const ok = r !== false && r.ok;
+    // The record is already confirmed; handing the context to a plugin is a neutral,
+    // best-effort follow-up. No plugin means the local record alone, without an error.
+    if (ok && d && d.op === 'confirm') {
+      const payload = frustrationIssuePayload(d.mid);
+      if (payload) {
+        try {
+          A.openPluginIntent({ name: 'issueReport', payload: payload });
+        } catch {
+          // Keep the confirmed record; a plugin handoff failure must not undo it.
+        }
+      }
+    }
+    return ok;
   };
   A.proposalOwnerRefresh = function (d) {
     return chatAction('proposalOwnerRefresh', d);
@@ -533,7 +720,7 @@ function bindChatOwners() {
       targets = message.delivery.map(function (d) {
         const r = d.cloud ? { value: { status: d.state } } : reads && reads[d.who];
         return Object.assign({}, d, {
-          state: r && r.value ? r.value.status : 'unavailable',
+          state: d.responseState || (r && r.value ? r.value.status : 'unavailable'),
           remediation: r && r.value && r.value.remediation,
           error: (r && r.error) || '',
           load: !d.cloud && !r,
@@ -598,6 +785,7 @@ function bindChatOwners() {
   };
   ['guideDismiss', 'guideEntryDismiss'].forEach(function (name) {
     A[name] = function () {
+      S.guideDismissedThisSession = true;
       return chatAction(name);
     };
   });
@@ -605,6 +793,8 @@ function bindChatOwners() {
     const entry = await chatAction('guideNext');
     if (entry === false) return false;
     S.popOn.guide = false;
+    // The user entered the setup from the guide; a skip from this popup closes the guide.
+    S.nativeSetupFrom = 'guide';
     S.popOn.nativeSetup = entry.status === 'pending';
     render(true);
     return true;

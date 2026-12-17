@@ -350,6 +350,24 @@ describe('PreviewGateway', () => {
     assert.equal(result.status, 101);
   });
 
+  it('can use an assigned port when the implicit gateway port is occupied', async (t) => {
+    const alternate = new PreviewGateway({ port: fakeDevServer.port });
+    t.after(() => alternate.stop());
+    await alternate.start({ allowPortFallback: true });
+    assert.ok(alternate.actualPort > 0);
+    assert.notEqual(alternate.actualPort, fakeDevServer.port);
+    const response = await httpGetWithHost(
+      alternate.actualPort,
+      'preview-' + otherFakeDevServer.port + '.localhost',
+      '/',
+    );
+    assert.equal(response.status, 200);
+    assert.match(response.body, /Hello from dev server/);
+    await alternate.stop();
+    assert.equal(alternate.actualPort, 0);
+    assert.ok(fakeDevServer.server.listening);
+  });
+
   it('rejects start when configured port is already in use', async () => {
     const blocker = http.createServer();
     await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
@@ -358,6 +376,7 @@ describe('PreviewGateway', () => {
     const blockedGateway = new PreviewGateway({ port: blockedPort });
 
     await assert.rejects(blockedGateway.start(), /EADDRINUSE/);
+    assert.equal(blockedGateway.actualPort, 0);
     await blockedGateway.stop();
     await new Promise((resolve) => blocker.close(() => resolve()));
   });

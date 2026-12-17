@@ -829,6 +829,15 @@ export class AgentRouter {
   ): Promise<CatId[]> {
     const pluginIds = new Set((await this.addressedPlugins?.list(true))?.map((plugin) => plugin.id) ?? []);
     const requestedMemberIds = requestedCatIds.filter((id) => !pluginIds.has(id));
+    // A queued recipient can lose its service before the first dispatch. Rebuild
+    // through the existing admission writer before filtering that exact member out.
+    if (
+      options?.bound &&
+      this.refreshServices &&
+      requestedMemberIds.some((id) => this.isRetryableTargetUnavailable(id))
+    ) {
+      await this.refreshServices().catch(() => log.warn('Queued member service refresh failed'));
+    }
     // First admission validates the whole explicit request. A bound Queue row
     // instead settles each recipient, so an invalid sibling cannot cancel healthy work.
     const resolvedMembers = options?.bound
@@ -891,8 +900,8 @@ export class AgentRouter {
 
   /** Pick a deterministic fallback cat when policy filters out all candidates. */
   private pickFallbackCat(exclude: Set<string>): CatId | null {
-    const def = getDefaultCatId() as string;
-    if (!exclude.has(def) && this.isRoutableCat(def)) return def as CatId;
+    const def = getDefaultCatId((id) => this.isRoutableCat(id));
+    if (!exclude.has(def) && this.isRoutableCat(def)) return def;
 
     return null;
   }
@@ -1356,7 +1365,7 @@ export class AgentRouter {
       return project([validPreferred[0]], 'preferred_cat');
     }
 
-    return project([getDefaultCatId()], 'default_cat');
+    return project([getDefaultCatId((id) => this.isRoutableCat(id))], 'default_cat');
   }
 
   /** Read-only projection for the v2 composer; never mutates participants. */

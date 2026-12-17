@@ -357,7 +357,10 @@ export const pluginManagementTools = [
       action: 'list-tools',
       risk: { level: 'read', openWorld: true },
       runtimeProfiles: ['full', 'readonly'],
-      targetExposure: 'lazy-discoverable',
+      // This is the generic Host bridge to every plugin's declared direct tools.
+      // It must be eager: a deferred-tool search that misses it leaves a valid
+      // plugin capability unreachable for the whole session.
+      schemaDelivery: 'always-visible',
       standaloneReason: {
         disposition: 'accepted-boundary',
         kind: 'resource-entry',
@@ -376,7 +379,7 @@ export const pluginManagementTools = [
       action: 'invoke',
       risk: { level: 'write', openWorld: true },
       runtimeProfiles: ['full'],
-      targetExposure: 'lazy-discoverable',
+      schemaDelivery: 'always-visible',
       standaloneReason: {
         disposition: 'accepted-boundary',
         kind: 'resource-entry',

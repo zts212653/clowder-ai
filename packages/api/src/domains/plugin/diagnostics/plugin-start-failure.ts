@@ -1,9 +1,10 @@
 import { createModuleLogger } from '../../../infrastructure/logger.js';
 import { MessagingError } from '../../messaging/contract/host-types.js';
 import { type PackageStagingPhase, packageStagingPhase } from '../external-runtime/package-staging-diagnostics.js';
-import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import { ExternalPluginRuntimeError, isPackageStageBusy } from '../external-runtime/types.js';
 import { PluginInventoryError, type PluginRuntimeErrorRecord } from '../host-inventory/types.js';
 import { ManifestConfigurationProjectionError } from '../manifest-configuration-projection.js';
+import { PACKAGE_RENAME_RETRIES } from '../package-directory-publish.js';
 import { type HostErrorRecognition, type SafeErrorProjection, safeErrorProjection } from './safe-error-projection.js';
 
 /** F202 W2-6b — where a runtime start was attempted when it failed. */
@@ -30,6 +31,7 @@ export interface PluginStartFailureReport {
   readonly error: SafeErrorProjection;
   /** Closed Host-only phase; absent for errors outside verified archive staging. */
   readonly stagingPhase?: PackageStagingPhase;
+  readonly stageRename?: { from: 'partial'; to: 'ready'; retries: number; code: string };
 }
 
 export type PluginStartFailureObserver = (report: PluginStartFailureReport) => void;
@@ -76,6 +78,10 @@ export function pluginStartFailureReport(input: {
   readonly error: unknown;
 }): PluginStartFailureReport {
   const stagingPhase = packageStagingPhase(input.error);
+  const code =
+    stagingPhase === 'tree' && isPackageStageBusy(input.error)
+      ? (input.error.cause as NodeJS.ErrnoException | undefined)?.code
+      : undefined;
   return {
     pluginId: input.pluginId,
     pluginInstanceId: input.pluginInstanceId,
@@ -84,6 +90,9 @@ export function pluginStartFailureReport(input: {
     category: classifyStartFailure(input.error),
     error: safeErrorProjection(input.error, HOST_RECOGNITION),
     ...(stagingPhase ? { stagingPhase } : {}),
+    ...(code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
+      ? { stageRename: { from: 'partial', to: 'ready', retries: PACKAGE_RENAME_RETRIES, code } }
+      : {}),
   };
 }
 

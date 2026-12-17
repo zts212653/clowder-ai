@@ -100,9 +100,9 @@ export async function* readListenSynthesisEvents(response: Response): AsyncItera
 
 export const listenModeApi: ListenModeApi = {
   async load(identity) {
-    const params = new URLSearchParams(identity);
+    const params = new URLSearchParams({ ...identity, optional: '1' });
     const response = await apiFetch(`/api/tts/listen/document?${params}`);
-    if (response.status === 404) return null;
+    if (response.status === 204 || response.status === 404) return null;
     await requireOk(response, '读取听读进度失败');
     return (await response.json()) as LoadedListenDocument;
   },

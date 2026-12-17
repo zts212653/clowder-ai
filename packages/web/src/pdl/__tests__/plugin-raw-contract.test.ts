@@ -73,6 +73,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     MENU_FNS: {},
     api: { on: vi.fn(), get: vi.fn(async () => ({ fragment: null })) },
     chatPort: { action: vi.fn() },
+    chatDataRender: async () => {},
     projectionNeeded: new Set(),
     placementData: () => owner,
     pcfState: () => ({}),
@@ -92,10 +93,10 @@ it('projects package descriptions, documentation and provided capabilities witho
   runInContext('bindPluginSpaces()', context);
   expect(runInContext('VM.pluginEntriesLoad()', context)).toBe('loading');
   context.chatPort.action.mockRejectedValueOnce(new Error('Inventory unavailable'));
-  expect(starts.data[0]()).toBeUndefined();
+  expect(starts.theme[0]()).toBeUndefined();
   await pending.shift();
   expect(runInContext('VM.pluginEntriesLoad()', context)).toBe('error');
-  expect(starts.data[0]()).toBeUndefined();
+  expect(starts.theme[0]()).toBeUndefined();
   await pending.shift();
   const model = runInContext('VM.ext()', context);
   expect(model.groups[0]).toMatchObject({ kind: 'installed' });

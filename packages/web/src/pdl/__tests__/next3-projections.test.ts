@@ -48,6 +48,8 @@ it('includes dispatched history targets and their read/uncertain receipts beside
       status: 'queued',
     } as QueueEntry,
   ];
+  // The queue source is still a Queue preview, so History must not also render it as a delivered message.
+  data.messages[0].queuedEntryId = 'queue';
   expect(chatModels(data, fixtureUi()).chatComposer.queue!.items[0].delivery).toEqual([
     { id: 'other', queued: true, dispatch: null, failure: undefined },
     { id: 'codex', queued: false, dispatch, failure },

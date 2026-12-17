@@ -9,10 +9,13 @@ import { redactClaudeLaunchToken } from '../../../../../config/claude-token-acco
 import { resolveDesktopNativeHistoryRoot } from '../../../../../utils/native-cli/desktop-native-history-root.js';
 import {
   agyAdapterRef,
-  codexV2OAuthRoleRef,
+  codexAdapterRef,
   kimiAdapterRef,
+  matchesRuntimeOfficialAgentCarrier,
   matchesRuntimeOfficialAgentProvider,
-  openCodeRunJsonAdapterRef,
+  officialAgentBindings,
+  openCodeAdapterRef,
+  resolveTrustedExecutionCarrier,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
@@ -202,6 +205,10 @@ import { resolveManagedWorkInvocationBinding } from './managed-work-invocation-b
 import { projectNativeGoalMessage } from './native-goal-observation.js';
 import { isActiveWorkContinuation } from './native-session/provider-continuation.js';
 import { appendTranscriptPathHints } from './native-session/transcript-path-hints.js';
+import {
+  parseProviderUpstreamError,
+  providerModelDiagnostics,
+} from './provider-diagnostics/provider-upstream-error.js';
 import { promptGenerationId } from './provider-presentation-delivery.js';
 import { createRequestGenerationRecorder } from './request-generation-recorder.js';
 import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-member-launch.js';
@@ -346,6 +353,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { projectTextUploads } from '../routing/context-attachment-prompt.js';
 import { HostProviderLaunchRejected } from '../session-contract/types.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
@@ -1147,8 +1155,18 @@ export async function prepareInvocationExecutionBinding(
         catConfig?.clientId === 'openai' &&
           catConfig.carrier === 'app_server' &&
           usesNativeToolConfiguration(catConfig) &&
-          matchesRuntimeOfficialAgentProvider(declaredImplementation?.key, codexV2OAuthRoleRef) &&
-          matchesRuntimeOfficialAgentProvider(catConfig.agentProvider, codexV2OAuthRoleRef) &&
+          matchesRuntimeOfficialAgentCarrier(
+            declaredImplementation?.key,
+            codexAdapterRef,
+            catConfig.carrier,
+            'app_server',
+          ) &&
+          matchesRuntimeOfficialAgentCarrier(
+            catConfig.agentProvider,
+            codexAdapterRef,
+            catConfig.carrier,
+            'app_server',
+          ) &&
           !input.toolExecutionPolicy &&
           !input.liveCompanion,
       ),
@@ -1386,6 +1404,22 @@ export async function* invokeSingleCat(deps: InvocationDeps, params: InvocationP
   }
 }
 
+/** The consolidated OpenCode contribution serves both ACP and CLI run-json; only the trusted CLI carrier is run-json. */
+export function isOpenCodeRunJsonExecution(
+  binding: Pick<
+    FrozenExecutionBinding,
+    'implementation' | 'executionPreferences' | 'catConfig' | 'hostExecutionBoundary'
+  >,
+): boolean {
+  const resolution = resolveTrustedExecutionCarrier({
+    executionPreferences: binding.executionPreferences,
+    catConfig: binding.catConfig,
+    boundary: binding.hostExecutionBoundary,
+  });
+  if (!resolution.ok) return false;
+  return matchesRuntimeOfficialAgentCarrier(binding.implementation?.key, openCodeAdapterRef, resolution.carrier, 'cli');
+}
+
 async function* invokePreparedSingleCat(deps: InvocationDeps, params: InvocationParams): AsyncIterable<AgentMessage> {
   const { registry, sessionManager, threadStore, apiUrl } = deps;
   const { catId, userId, threadId, isLastCat, signal: callerSignal } = params;
@@ -1406,9 +1440,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       : params.toolExecutionPolicy;
   const scopedMemberLaunch = captureScopedMemberLaunch(params, frozenExecutionBinding.workspace.workingDirectory);
   const isScopedMember = scopedMemberLaunch !== undefined;
-  const usesOpenCodeRunJson =
-    !isScopedMember &&
-    matchesRuntimeOfficialAgentProvider(frozenExecutionBinding.implementation?.key, openCodeRunJsonAdapterRef);
+  const executionCarrier = resolveTrustedExecutionCarrier({
+    executionPreferences: frozenExecutionBinding.executionPreferences,
+    catConfig: frozenExecutionBinding.catConfig,
+    boundary: frozenExecutionBinding.hostExecutionBoundary,
+  });
+  const usesOpenCodeRunJson = !isScopedMember && isOpenCodeRunJsonExecution(frozenExecutionBinding);
   const requiresStrictSavedResume =
     !isScopedMember &&
     service.requiresExactSavedResume?.({
@@ -1670,9 +1707,43 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     clearDispatchFailure();
     return cut;
   };
+  let providerUpstreamErrorLogged = false;
+  let firstProviderMessageAt: number | undefined;
+  const logProviderUpstreamError = (out: AgentMessage): void => {
+    if (providerUpstreamErrorLogged) return;
+    providerUpstreamErrorLogged = true;
+    const raw =
+      typeof (out as { error?: unknown }).error === 'string'
+        ? String((out as { error?: unknown }).error)
+        : typeof (out as { content?: unknown }).content === 'string'
+          ? String((out as { content?: unknown }).content)
+          : '';
+    const parsed = parseProviderUpstreamError(raw, out.errorCode);
+    const metadata = (out as { metadata?: Record<string, unknown> }).metadata;
+    const preferences = frozenExecutionBinding.executionPreferences;
+    const member = frozenExecutionBinding.catConfig;
+    log.warn(
+      {
+        event: 'provider_upstream_error',
+        invocationId,
+        threadId,
+        catId,
+        userId,
+        ...parsed,
+        ...providerModelDiagnostics(metadata?.model, preferences?.model, member?.defaultModel),
+        configurationSource: preferences?.configurationSource ?? member?.configurationSource,
+        errorDisposition: 'terminal',
+        elapsedMs: Date.now() - startTime,
+        ...(firstProviderMessageAt !== undefined ? { firstResponseMs: firstProviderMessageAt - startTime } : {}),
+        error: raw.slice(0, 500),
+      },
+      '[F118] provider upstream error reported',
+    );
+  };
   const noteProviderFailure = async (out: AgentMessage): Promise<void> => {
     const resolved = await resolveHostCut();
     if (!resolved) {
+      logProviderUpstreamError(out);
       turnExecutionFailureReason ??= 'provider_execution_failed';
       return;
     }
@@ -3180,20 +3251,58 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         'Resolved OpenCode runtime inputs',
       );
     }
+    // F203 Phase I: compile L0 for OpenCode BEFORE the runtime config condition.
+    // OpenCodeAgentService.injectsL0Natively() = true, so the route layer omits
+    // the static identity prepend. We MUST ensure every OpenCode invocation path gets compiled L0
+    // in the runtime config's instructions array — otherwise the cat loses its
+    // identity/governance/roster post-compaction.
+    //
+    // The L0 file is written into the per-invocation config dir (no separate
+    // dir leak — cleaned up together with the runtime config in finally).
     let openCodeL0Instructions: string | undefined;
+    let openCodeL0InstructionPaths: string[] | undefined;
+    let refreshOpenCodeL0: ((snapshot?: FrozenL0Input) => Promise<void>) | undefined;
     if (provider === 'opencode') {
-      const compiler = (hasL0CompilerSeam(service) && service.l0CompilerFn) || compileL0ViaSubprocess;
-      const instructions = await compiler({
-        catId: catId as string,
-        userId,
-        frozenInput: frozenExecutionBinding.frozenL0Input,
-        requireFrozenInput: true,
-      }).catch((error: unknown) => {
-        throw new Error('F203 fail-closed: cannot compile L0 for OpenCode cat ' + catId + ': ' + String(error), {
-          cause: error,
-        });
-      });
-      if (usesOpenCodeRunJson) openCodeL0Instructions = instructions;
+      try {
+        // Use service's injectable l0CompilerFn if available (test seam, like Claude/Codex),
+        // otherwise fall back to the subprocess compiler (production path).
+        // l0CompilerFn via typed guard (no `any` — L0InjectableAgentService in types.ts).
+        // hasL0CompilerSeam guarantees l0CompilerFn is a function (type guard checks typeof),
+        // but TS narrows to `L0CompilerFn | undefined`. Use `?? compileL0ViaSubprocess` as
+        // the undefined branch is unreachable post-guard — avoids biome noNonNullAssertion.
+        const compilerFn = (hasL0CompilerSeam(service) && service.l0CompilerFn) || compileL0ViaSubprocess;
+
+        const safeCatId = (catId as string).replace(/[^a-zA-Z0-9._-]+/g, '-');
+        const safeInvocationId = invocationId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+        const configDir = join(projectRoot, '.cat-cafe', `oc-config-${safeCatId}-${safeInvocationId}`);
+        const l0Path = join(configDir, 'system-prompt-l0.md');
+        const opencodeInstructionsPath = resolve(projectRoot, 'OPENCODE.md');
+        openCodeL0InstructionPaths = [l0Path, opencodeInstructionsPath];
+        let compiledDigest: string | undefined;
+        refreshOpenCodeL0 = async (snapshot) => {
+          if (snapshot && snapshot.inputDigest === compiledDigest) return;
+          const l0Content = await compilerFn({ catId, userId, frozenInput: snapshot, requireFrozenInput: true });
+          openCodeL0Instructions = l0Content;
+          mkdirSync(configDir, { recursive: true });
+          writeFileSync(l0Path, l0Content, 'utf8');
+          compiledDigest = snapshot?.inputDigest;
+          log.debug(
+            { catId, invocationId, l0Path, l0Bytes: l0Content.length },
+            'Compiled L0 for OpenCode (F203 Phase I)',
+          );
+        };
+        await refreshOpenCodeL0(projectNativeOpening().snapshot);
+      } catch (err) {
+        // Fail-closed: L0 compilation failure = cat invocation without identity is dangerous.
+        // Log and throw — do not proceed with a naked invocation.
+        log.error(
+          { catId, invocationId, err: err instanceof Error ? err.message : String(err) },
+          'F203 Phase I: L0 compilation failed for OpenCode — fail-closed, aborting invocation',
+        );
+        throw new Error(
+          `F203 fail-closed: cannot compile L0 for OpenCode cat ${catId as string}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
 
     let capacityBecameActionableAfterNativeBinding = false;
@@ -3466,6 +3575,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // (independent of injectSystemPrompt). Staging content goes to runtime
     // prompt path, NOT compiled native L0 (砚砚 PR #2221 R1 P2 boundary).
     const stagingPrepend = isScopedMember ? '' : buildStagingPrepend(catId);
+    const adapter = officialAgentBindings.metadata(frozenExecutionBinding.implementation?.key);
+    const uploads =
+      !isScopedMember && adapter && !adapter.remoteHttp
+        ? projectTextUploads(params.contentBlocks)
+        : { blocks: params.contentBlocks, text: '' };
     let promptWithInvocationAdditions = '';
     let effectivePrompt = '';
     let projectionDeltaSize: 'small' | 'large' | undefined;
@@ -3488,6 +3602,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       // F070-P2: missionPrefix (dispatch context) is prepended for external projects.
       const composedPrompt = [
         prompt,
+        uploads.text,
         firstReplyNamingInstruction,
         ...invocationPromptAdditions,
         ...presentationSegments,
@@ -3832,6 +3947,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       activeSessionRecordForResume,
       hostExecutionBoundary,
       exactResumeId,
+      executionCarrier,
     );
     const baseOptions: AgentServiceOptions = {
       ...(legacyAgyDataRoot && deps.sessionChainStore
@@ -3909,7 +4025,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         : {}),
       ...(workingDirectory ? { workingDirectory } : {}),
-      ...(params.contentBlocks ? { contentBlocks: params.contentBlocks } : {}),
+      ...(uploads.blocks?.length ? { contentBlocks: uploads.blocks } : {}),
       ...(params.uploadDir ? { uploadDir: params.uploadDir } : {}),
       ...(deps.resolveTrustedImagePath ? { resolveTrustedImagePath: deps.resolveTrustedImagePath } : {}),
       ...(signal ? { signal } : {}),
@@ -4018,15 +4134,30 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     };
 
     const processMessage = async (msg: AgentMessage): Promise<AgentMessage[]> => {
-      if (
-        msg.type === 'done' &&
-        msg.metadata?.usage &&
-        hostExecutionBoundary &&
-        hostExecutionBoundary.carrier !== 'undeclared'
-      ) {
-        msg = { ...msg, metadata: { ...msg.metadata, usageCarrier: hostExecutionBoundary.carrier } };
+      if (msg.type === 'done' && msg.metadata && hostExecutionBoundary) {
+        const { clientId, carrier } = hostExecutionBoundary;
+        msg = {
+          ...msg,
+          metadata: {
+            ...msg.metadata,
+            clientId: clientId !== 'undeclared' ? clientId : undefined,
+            carrier: carrier !== 'undeclared' && carrier !== 'other' ? carrier : catConfig?.carrier,
+            ...(msg.metadata.usage && carrier !== 'undeclared' ? { usageCarrier: carrier } : {}),
+          },
+        };
       }
       msg = redactClaudeLaunchToken(msg, resolvedAccount?.claude ? accountEnv?.CLAUDE_CODE_OAUTH_TOKEN : undefined);
+      if (
+        msg.type === 'error' &&
+        msg.errorCode === 'resume_unavailable' &&
+        sessionId &&
+        activeSessionRecordForResume?.cliSessionId === sessionId &&
+        deps.sessionSealer
+      ) {
+        const guidance =
+          '无法续接原生会话。请核对原客户端的登录授权和项目目录后重试。如需改用新会话，请在工作台为该成员选择「封存会话」，再重新发送。';
+        msg = { ...msg, error: msg.error ? `${guidance}（${msg.error}）` : guidance };
+      }
       if (executionAccount && msg.metadata)
         msg = {
           ...msg,
@@ -5555,6 +5686,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         deferredSessionInit = undefined;
         yield* streamProcessedOutputs(message);
       };
+      if (refreshOpenCodeL0) await refreshOpenCodeL0(frozenL0Input);
       if (openingWithdrawn()) {
         attempt -= 1;
         continue;
@@ -5883,6 +6015,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           await onRecallInputUpdate?.(iterResult.value);
           continue;
         }
+        firstProviderMessageAt ??= Date.now();
         let msg = await protectNativeProviderResult(iterResult.value, options);
         if (
           msg.providerTeardown === 'unconfirmed' &&
@@ -6899,7 +7032,22 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ) {
           result = await commitTerminal(!scope && unclosedServiceIterators.size === 0 ? terminal.endedAt : undefined);
         }
-        if (scope && canConfirmWindowsExit) {
+        // A user Stop must still terminate the provider host even when the provider
+        // iterator could not be closed within its 1s grace: otherwise the host/job stays
+        // alive, the execution never releases, and the owner reaper keeps deferring with
+        // windows_job_stop_unconfirmed. The host close is bounded by waitForWindows... .
+        const stopForcedWindowsClose = Boolean(scope && callerSignal?.aborted);
+        if (scope && !canConfirmWindowsExit && stopForcedWindowsClose) {
+          log.warn(
+            {
+              invocationId,
+              unclosedServiceIterators: unclosedServiceIterators.size,
+              providerTeardownUnconfirmed,
+            },
+            'Closing Windows provider host after Stop despite an unclosed provider iterator',
+          );
+        }
+        if (scope && (canConfirmWindowsExit || stopForcedWindowsClose)) {
           let loggedPendingExit = false;
           let pendingVerification: (() => Promise<number | undefined>) | undefined;
           const confirmed = await waitForWindowsProviderFinalization(

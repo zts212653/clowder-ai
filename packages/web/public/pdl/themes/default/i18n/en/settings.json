@@ -1,6 +1,8 @@
 {
-  "pluginInitialSetup": {"running":"Preparing essential plugins ({0}/{1} completed)…","failed":"Some essential plugins are still missing. Check your connection and try again.","retry":"Retry setup"},
+  "pluginInitialSetup": {"running":"Preparing essential plugins ({0}/{1} completed)…","failed":"Some essential plugins are still missing.","retry":"Retry setup","bundled":"The remote catalog is unavailable. Using the bundled catalog. Essential plugins are ready.","unsupported":"This service has no plugin setup endpoint. Check that Web and the service are on matching versions.","denied":"You do not have permission to read or retry plugin setup. Check your sign-in and admin access.","timeout":"The plugin setup request timed out. Reopen Plugins to check progress.","disconnected":"Plugin setup status is unavailable. Check the service and reopen Plugins.","reasons":{"install-failed":"Installation failed","activation-failed":"Startup failed","release-unavailable":"Release unavailable","catalog-unavailable":"Catalog unavailable"}},
   "pluginTaxonomy": {
+    "bundledDisabled": "Built-in · Not enabled",
+    "notBundled": "Not bundled with this version",
     "searchPlaceholder": "Search plugins by name, purpose, or tag",
     "noMatches": "No plugins match this category.",
     "category": {
@@ -80,6 +82,8 @@
     "l0Title": "L0 system prompt template"
   },
   "members": {
+    "defaultCat": "Default responder",
+    "defaultMissing": "No active default. Choose a responder.",
     "avatarCorrection": {
       "open": "Canonical avatar",
       "upload": "Upload new version"
@@ -111,6 +115,7 @@
     "quotaLeft": "{0}% left",
     "quotaOut": "Exhausted",
     "notifications": {
+      "nameRequired": "Name is required.",
       "pushSaved": "Push configuration saved; key input cleared."
     }
   },
@@ -347,6 +352,7 @@
     "modelAccess": "Model & connection",
     "handle": "@ Names",
     "identity": "Identity",
+    "voiceSection": "Member voice",
     "voiceHelp": "Install and enable the voice service in Voice settings before configuring a member's voice.",
     "context": "Context",
     "advanced": "Advanced",
@@ -766,6 +772,8 @@
       "config": "Incomplete configuration",
       "update": "Update available"
     },
+    "installNamed": "Install {0}",
+    "updateNamed": "Update {0}",
     "needAct": {
       "update": "Update"
     },
@@ -784,6 +792,13 @@
   },
   "nativeSetup": {
     "followNative": "Use local default",
+    "followsLocal": "follows local",
+    "followNativeModel": "{0} (follows local)",
+    "followNativeEffort": "{0} (follows local)",
+    "followNativeSpeed": "{0} (follows local)",
+    "loadingModels": "Loading models…",
+    "creating": "Creating cats ({0}/{1})…",
+    "creatingRow": "Creating…",
     "modelDefaultHint": "Local default model {0}",
     "effortDefaultHint": "Local default reasoning effort {0}",
     "effort": "Reasoning effort",
@@ -792,6 +807,9 @@
     "continue": "Create the remaining {0} cats",
     "title": "Build your cat team",
     "detect": "Detect again",
+    "detecting": "Detecting…",
+    "detectingDetail": "Detecting local clients…",
+    "retryingDetail": "Local client detection is incomplete. Recovering automatically…",
     "create": "Create {0} cats",
     "created": "Created",
     "ready": "Available",
@@ -827,13 +845,17 @@
     "handle": "@ handle",
     "speed": "Speed",
     "carrier": "Connection method",
-    "managedEffort": "Model-managed",
+    "currentCarrier": "Current connection method · {0}",
+    "managedEffort": "Client default","effortNotReported":"This model does not report selectable reasoning levels. The client setting applies.","effortUnavailable":"The model catalog could not be read. Detect again to load reasoning levels.",
     "fast": "Fast",
     "standard": "Standard",
     "modelRequired": "Choose or enter a model for this connection.", "fastUnavailable": "This model does not support Fast. Speed was reset to its default.",
     "singleClient": "One client is available. Team members can share it and choose their own model and reasoning effort.",
-    "noClients": "No clients are ready. Sign in to an installed client or go to plugin settings.",
+    "noClients": "No clients are ready. Follow the guidance for each client and detect again.","missingCommand":"Local command {0} was not found. Install the client or add its directory to the service PATH, then detect again.","probeFailed":"The {0} probe did not complete. Check the service PATH, client version and execution permissions, then detect again.",
+    "signInHint": "Sign in using the local client ({0}), then run detection again.",
+    "inlineSetupHint": "Pick a model below or copy the sign-in command, then detect again. This client has no separate web settings form.",
     "openSettings": "Open plugin settings",
+    "openAccounts": "Open accounts",
     "roles": {
       "architect": "Architecture and implementation",
       "reviewer": "Review and verification",

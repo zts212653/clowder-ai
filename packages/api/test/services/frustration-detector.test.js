@@ -245,16 +245,18 @@ describe('F222: buildFrustrationIssueCard', () => {
     assert.equal(card.tone, 'warning');
   });
 
-  it('includes signal-specific fields', () => {
+  it('puts the reason in the headline and the actionable hint on the first screen', () => {
     const card = buildFrustrationIssueCard(mockIssue);
-    const fieldLabels = card.fields.map((f) => f.label);
-    assert.ok(fieldLabels.includes('触发类型'));
-    assert.ok(fieldLabels.includes('错误类型'));
+    assert.equal(card.title, '检测到异常 · 登录状态失效');
+    assert.equal(card.bodyMarkdown, 'Check your API key');
   });
 
-  it('includes error logs in body', () => {
+  it('keeps the reason code, logs and recent messages in the folded details', () => {
     const card = buildFrustrationIssueCard(mockIssue);
-    assert.ok(card.bodyMarkdown.includes('401 Unauthorized'));
+    assert.match(card.meta.detailsMarkdown, /auth_failed/);
+    assert.match(card.meta.detailsMarkdown, /401 Unauthorized/);
+    assert.match(card.meta.detailsMarkdown, /你：help me with auth/);
+    assert.equal(card.meta.contextCount, 1);
   });
 });
 
@@ -453,7 +455,7 @@ describe('F222 UX-3: evaluate — user_report', () => {
       createdAt: Date.now(),
     };
     const card = buildFrustrationIssueCard(mockIssue);
-    assert.ok(card.title.includes('问题反馈'), 'title should mention user feedback');
+    assert.ok(card.title.includes('记录这次问题'), 'title should name the record action');
     assert.ok(!card.title.includes('可能出了问题'), 'should NOT use auto-detection wording');
   });
 
@@ -472,6 +474,7 @@ describe('F222 UX-3: evaluate — user_report', () => {
     });
     assert.ok(!/📢|🔍/u.test(userReport.title), `title must not embed emoji; got ${userReport.title}`);
     assert.equal(userReport.meta.signalType, 'user_report');
+    assert.ok(!/🐱|👤|⚙️/u.test(userReport.bodyMarkdown));
     const auto = buildFrustrationIssueCard({
       issueId: 'fi_svg2',
       status: 'draft',
@@ -485,9 +488,10 @@ describe('F222 UX-3: evaluate — user_report', () => {
     });
     assert.ok(!/📢|🔍/u.test(auto.title), `title must not embed emoji; got ${auto.title}`);
     assert.equal(auto.meta.signalType, 'cli_error');
+    assert.ok(!/🐱|👤|⚙️/u.test(auto.bodyMarkdown));
   });
 
-  it('card fields include rejected tool name', () => {
+  it('folded details include the rejected tool name', () => {
     const mockIssue = {
       issueId: 'fi_ur_field',
       status: 'draft',
@@ -500,10 +504,8 @@ describe('F222 UX-3: evaluate — user_report', () => {
       createdAt: Date.now(),
     };
     const card = buildFrustrationIssueCard(mockIssue);
-    const fieldLabels = card.fields.map((f) => f.label);
-    assert.ok(fieldLabels.includes('被拒绝的操作'));
-    const toolField = card.fields.find((f) => f.label === '被拒绝的操作');
-    assert.equal(toolField.value, 'dangerous_rm');
+    assert.match(card.meta.detailsMarkdown, /被拒绝的操作/);
+    assert.match(card.meta.detailsMarkdown, /dangerous_rm/);
   });
 
   it('P1 regression: consecutive user_report in same thread is NOT deduped', async () => {
