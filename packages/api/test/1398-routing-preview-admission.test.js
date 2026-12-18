@@ -2,6 +2,7 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
@@ -15,9 +16,9 @@ import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadSt
 import { messagesRoutes } from '../dist/routes/messages.js';
 import { routingPreviewRoutes } from '../dist/routes/routing-preview.js';
 
-async function fixture(t, { legacyTargetless = false } = {}) {
+async function fixture(t, { legacyTargetless = false, extraCats = [] } = {}) {
   const agents = new AgentRegistry();
-  for (const catId of ['opus', 'codex', 'gemini']) {
+  for (const catId of ['opus', 'codex', 'gemini', ...extraCats]) {
     agents.register(catId, {
       async *invoke() {
         throw new Error('Admission must not invoke a provider');
@@ -70,6 +71,129 @@ async function fixture(t, { legacyTargetless = false } = {}) {
       timestamp: Date.now(),
     });
   return { app, agents, router, queue, messages, threads, thread, reply, mention };
+}
+
+test('visible breed mention previews and admits all available members across breed IDs', async (t) => {
+  const f = await fixture(t, { extraCats: ['sonnet'] });
+  const configs = catRegistry.getAllConfigs();
+  const breedDisplayName = '俄罗斯蓝猫';
+  t.mock.method(catRegistry, 'getAllConfigs', () => ({
+    ...configs,
+    opus: { ...configs.opus, breedId: 'blue-max', breedDisplayName },
+    codex: { ...configs.codex, breedId: 'blue-flash', breedDisplayName },
+    gemini: { ...configs.gemini, breedId: 'blue-unavailable', breedDisplayName },
+    sonnet: { ...configs.sonnet, breedId: 'blue-pro', breedDisplayName: `${breedDisplayName} Pro` },
+  }));
+  f.agents.markUnavailable('gemini', { code: 'rejected-account-binding', message: 'unavailable member fixture' });
+  f.router.refreshFromRegistry(f.agents);
+
+  const preview = (content) =>
+    f.app.inject({
+      method: 'POST',
+      url: '/api/routing/preview',
+      headers: { 'x-cat-cafe-user': 'owner' },
+      payload: { scope: 'thread', threadId: f.thread.id, content },
+    });
+  const content = '@全体俄罗斯蓝猫 你好';
+  for (const [text, expected] of [
+    [content, ['opus', 'codex']],
+    ['@全体俄罗斯蓝猫 @codex 你好', ['opus', 'codex']],
+    ['@全体俄罗斯蓝猫 Pro，你好', ['sonnet']],
+    ['@全体，你好', ['opus', 'codex', 'sonnet']],
+    ['@all-blue-max 你好', ['opus']],
+    ['@codex继续', ['codex']],
+  ]) {
+    const result = await preview(text);
+    assert.equal(result.statusCode, 200, result.body);
+    assert.deepEqual(result.json().targetCats, expected, text);
+  }
+
+  const sent = await f.app.inject({
+    method: 'POST',
+    url: '/api/messages',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: { threadId: f.thread.id, content, idempotencyKey: randomUUID() },
+  });
+  assert.equal(sent.statusCode, 202, sent.body);
+  assert.deepEqual(f.queue.list(f.thread.id, 'owner')[0].targets, ['opus', 'codex']);
+});
+
+for (const { name, content, unavailable, targets, reason } of [
+  {
+    name: 'an unavailable family uses the ordinary fallback and never broadcasts',
+    content: '@全体俄罗斯蓝猫 你好',
+    unavailable: ['opus', 'codex'],
+    targets: ['gemini'],
+    reason: 'recent_replier',
+  },
+  {
+    name: 'a partly available family only queues its available member',
+    content: '@全体俄罗斯蓝猫，你好',
+    unavailable: ['opus'],
+    targets: ['codex'],
+    reason: 'current_message_mentions',
+  },
+  {
+    name: 'extra Chinese text after a family name does not match a group mention',
+    content: '@全体俄罗斯蓝猫咪 你好',
+    unavailable: [],
+    targets: ['gemini'],
+    reason: 'recent_replier',
+  },
+  {
+    name: 'an unknown word after the global alias does not trigger a broadcast',
+    content: '@全体队友 你好',
+    unavailable: [],
+    targets: ['gemini'],
+    reason: 'recent_replier',
+  },
+]) {
+  test(name, async (t) => {
+    const f = await fixture(t, { extraCats: ['sonnet'] });
+    const configs = catRegistry.getAllConfigs();
+    const breedDisplayName = '俄罗斯蓝猫';
+    t.mock.method(catRegistry, 'getAllConfigs', () => ({
+      ...configs,
+      opus: { ...configs.opus, breedId: 'blue-max', breedDisplayName },
+      codex: { ...configs.codex, breedId: 'blue-flash', breedDisplayName },
+    }));
+    for (const catId of unavailable) {
+      f.agents.markUnavailable(catId, { code: 'rejected-account-binding', message: 'unavailable member fixture' });
+    }
+    f.router.refreshFromRegistry(f.agents);
+    f.reply('gemini');
+
+    const preview = await f.app.inject({
+      method: 'POST',
+      url: '/api/routing/preview',
+      headers: { 'x-cat-cafe-user': 'owner' },
+      payload: { scope: 'thread', threadId: f.thread.id, content },
+    });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.deepEqual(preview.json().targetCats, targets);
+    assert.equal(preview.json().reason.kind, reason);
+
+    const request = {
+      method: 'POST',
+      url: '/api/messages',
+      headers: { 'x-cat-cafe-user': 'owner' },
+      payload: { threadId: f.thread.id, content, idempotencyKey: randomUUID() },
+    };
+    const sent = await f.app.inject(request);
+    assert.equal(sent.statusCode, 202, sent.body);
+    assert.deepEqual(
+      f.messages.getById(sent.json().userMessageId).mentions,
+      reason === 'recent_replier' ? [] : targets,
+    );
+    assert.deepEqual(f.queue.list(f.thread.id, 'owner')[0].targets, targets);
+    const replay = await f.app.inject(request);
+    assert.equal(replay.statusCode, 202, replay.body);
+    assert.equal(replay.json().userMessageId, sent.json().userMessageId);
+    assert.deepEqual(
+      f.queue.list(f.thread.id, 'owner').map((entry) => entry.targets),
+      [targets],
+    );
+  });
 }
 
 test('legacy targetless Queue recovery applies the original content policy', async (t) => {

@@ -38,3 +38,41 @@ export function formatCatDisplayName(cat: CatDisplayNameData): string {
   if (!variantLabel || displayName.toLowerCase().includes(variantLabel.toLowerCase())) return displayName;
   return `${displayName}（${variantLabel}）`;
 }
+
+interface BreedMentionMember {
+  readonly breedId?: string;
+  readonly displayName: string;
+  readonly breedDisplayName?: string;
+}
+
+interface BreedMentionGroup<T> {
+  readonly displayName: string;
+  readonly members: T[];
+}
+
+/** Human-facing breed names can be shared by multiple configured breed IDs. */
+export function collectBreedMentionGroups<T extends BreedMentionMember>(cats: readonly T[]) {
+  const byBreedId = new Map<string, BreedMentionGroup<T>>();
+  for (const cat of cats) {
+    if (!cat.breedId) continue;
+    const group = byBreedId.get(cat.breedId);
+    if (group) {
+      group.members.push(cat);
+    } else {
+      byBreedId.set(cat.breedId, { displayName: cat.breedDisplayName ?? cat.displayName, members: [cat] });
+    }
+  }
+
+  const byDisplayName = new Map<string, BreedMentionGroup<T>>();
+  for (const { displayName, members } of byBreedId.values()) {
+    const key = displayName.toLowerCase();
+    const group = byDisplayName.get(key);
+    if (group) {
+      group.members.push(...members);
+    } else {
+      byDisplayName.set(key, { displayName, members: [...members] });
+    }
+  }
+
+  return { byBreedId, byDisplayName };
+}

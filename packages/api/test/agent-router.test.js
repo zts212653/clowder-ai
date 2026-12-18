@@ -2974,9 +2974,9 @@ describe('F078: Group mentions', () => {
       }),
     );
 
-    const { targetCats } = await router.resolveTargetsAndIntent('@全体布偶猫咪 hi');
-    // 咪 is not a boundary char — should NOT match @全体布偶猫
-    assert.equal(targetCats.length, 1, '@全体布偶猫咪 should not trigger breed group');
+    const { targetCats, hasMentions } = await router.resolveTargetsAndIntent('@全体布偶猫咪 hi');
+    assert.equal(hasMentions, false);
+    assert.deepEqual(targetCats, ['opus']);
   });
 
   test('@thread + explicit @gemini unions both (group mention does not short-circuit)', async () => {

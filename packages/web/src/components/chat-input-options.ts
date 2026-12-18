@@ -1,3 +1,4 @@
+import { collectBreedMentionGroups } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import { formatCatDisplayName } from '@/lib/cat-display-name';
 import { catColorVar } from '@/lib/cat-slug';
@@ -44,28 +45,15 @@ const STATIC_GROUP_MENTIONS: CatOption[] = [
 /** Build breed-scoped group mention options (e.g. @全体布偶猫) from cat data.
  *  Only generates options for breeds with 2+ available cats. */
 function buildBreedGroupOptions(cats: CatData[]): CatOption[] {
-  const breedMap = new Map<string, { displayName: string; color: string; count: number }>();
-  for (const cat of cats) {
-    if (!cat.breedId || !isAvailable(cat)) continue;
-    const existing = breedMap.get(cat.breedId);
-    if (existing) {
-      existing.count++;
-    } else {
-      breedMap.set(cat.breedId, {
-        displayName: cat.breedDisplayName ?? cat.displayName,
-        color: catColorVar(cat.id, 'primary'),
-        count: 1,
-      });
-    }
-  }
-  return [...breedMap.entries()]
-    .filter(([, info]) => info.count >= 2)
-    .map(([breedId, info]) => ({
-      id: `breed:${breedId}`,
-      label: `@全体${info.displayName}`,
-      desc: `${info.displayName}全体 (${info.count}只)`,
-      insert: `@全体${info.displayName} `,
-      color: info.color,
+  const { byDisplayName } = collectBreedMentionGroups(cats.filter(isAvailable));
+  return [...byDisplayName]
+    .filter(([, group]) => group.members.length >= 2)
+    .map(([key, { displayName, members }]) => ({
+      id: `breed:${key}`,
+      label: `@全体${displayName}`,
+      desc: `${displayName}全体（${members.length} 只已启用）`,
+      insert: `@全体${displayName} `,
+      color: catColorVar(members[0].id, 'primary'),
       avatar: '',
       isGroup: true,
     }));

@@ -61,6 +61,18 @@ describe('chat input mention option labels', () => {
     expect(geminiOption?.label).toBe('@暹罗猫');
     expect(geminiOption?.insert).toBe('@暹罗 ');
   });
+
+  it('offers one group mention for available cats sharing a displayed breed across IDs', () => {
+    const breedDisplayName = '俄罗斯蓝猫';
+    const options = buildCatOptions([
+      { ...FAKE_CATS[0], id: 'qoder-max', breedId: 'qoder', breedDisplayName },
+      { ...FAKE_CATS[0], id: 'qoder-flash', breedId: 'qoder-flash', breedDisplayName },
+      { ...MIXED_CATS[2], id: 'qoder-disabled', breedId: 'qoder-disabled', breedDisplayName },
+    ]);
+    const groups = options.filter((option) => option.label === '@全体俄罗斯蓝猫');
+
+    expect(groups).toMatchObject([{ insert: '@全体俄罗斯蓝猫 ', desc: '俄罗斯蓝猫全体（2 只已启用）' }]);
+  });
 });
 
 describe('buildCatOptions vs buildWhisperOptions split', () => {

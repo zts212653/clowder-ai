@@ -19,7 +19,7 @@
  */
 
 import type { CatId, CatRoutingError, MessageContent } from '@cat-cafe/shared';
-import { catRegistry, deploymentDefaults, escapeRegExp } from '@cat-cafe/shared';
+import { catRegistry, collectBreedMentionGroups, deploymentDefaults, escapeRegExp } from '@cat-cafe/shared';
 import type {
   RoutingPreviewReason,
   RoutingPreviewReasonKind,
@@ -79,6 +79,7 @@ const routeTracer = trace.getTracer('cat-cafe-api', '0.1.0');
 
 const MENTION_TOKEN_BOUNDARY_RE = /[\s,.:;!?()[\]{}<>，。！？、：；（）【】《》「」『』〈〉]/;
 const HANDLE_CONTINUATION_RE = /[a-z0-9_.-]/;
+const GROUP_MENTION_CONTINUATION_RE = /^[\p{L}\p{M}\p{N}]/u;
 const QUOTE_BEFORE_MENTION_RE = /["'“”‘’]/;
 const DOMAIN_SUFFIX_START_RE = /[\p{L}\p{N}]/u;
 const BARE_URL_PREFIX_BEFORE_MENTION_RE = /(?:^|[^a-z0-9_-])(?:[a-z0-9-]+\.)+[a-z0-9-]+(?:\/[^\s@]*)*\/$/i;
@@ -994,14 +995,6 @@ export class AgentRouter {
     return { mentions, routing_warnings };
   }
 
-  private buildGroupMentionKeywordPatterns(): string[] {
-    const keywords = ['@全体参与者', '@thread', '@本帖', '@全体', '@all'];
-    for (const [breedId, info] of this.collectBreedGroups()) {
-      keywords.push(`@全体${info.displayName}`, `@all-${breedId}`);
-    }
-    return keywords.map((keyword) => keyword.toLowerCase()).sort((a, b) => b.length - a.length);
-  }
-
   private parseMentions(message: string): { mentions: CatId[]; routing_warnings: CatRoutingError[] } {
     const raw = this.parseMentionsRaw(message);
     return {
@@ -1010,30 +1003,13 @@ export class AgentRouter {
     };
   }
 
-  private collectBreedGroups(): Map<string, { displayName: string; catIds: CatId[] }> {
-    const breedMap = new Map<string, { displayName: string; catIds: CatId[] }>();
-    for (const [catId, config] of Object.entries(catRegistry.getAllConfigs())) {
-      if (!config.breedId || !Object.hasOwn(this.services, catId)) continue;
-      const existing = breedMap.get(config.breedId);
-      if (existing) {
-        existing.catIds.push(catId as CatId);
-      } else {
-        breedMap.set(config.breedId, {
-          displayName: config.breedDisplayName ?? config.displayName,
-          catIds: [catId as CatId],
-        });
-      }
-    }
-    return breedMap;
-  }
-
   /**
    * F078: Parse group mentions (@all, @全体, @全体{breed}, @all-{breed}, @thread, @本帖, @全体参与者).
    * Returns matched CatIds or null if no group mention found.
    * Called BEFORE individual parseMentions — group patterns are longer and take priority.
    *
-   * P1 fix: uses token boundary check (same regex as parseMentions) to avoid
-   * substring collisions like @allison→@all or @threadsafe→@thread.
+   * Group aliases must end before any word continuation, including Chinese text.
+   * This keeps an unknown family or a longer word from matching @全体 or a shorter family.
    * User-authored group mentions share the individual mention scanner, so a
    * valid token works inline while quotes, code blocks, and URLs remain inert.
    */
@@ -1051,7 +1027,13 @@ export class AgentRouter {
       forEachUserMentionCandidate(lowerMessage, (candidate) => {
         if (found >= 0) return;
         const end = matchMentionPatternEnd(lowerMessage, candidate, lowerPattern);
-        if (end !== null && isMentionEndBoundary(lowerMessage, end)) found = candidate;
+        if (
+          end !== null &&
+          isMentionEndBoundary(lowerMessage, end) &&
+          !GROUP_MENTION_CONTINUATION_RE.test(lowerMessage.slice(end))
+        ) {
+          found = candidate;
+        }
       });
       return found;
     };
@@ -1080,11 +1062,19 @@ export class AgentRouter {
       });
     }
 
-    // Breed-scoped patterns: @全体{displayName} and @all-{breedId}
-    for (const [breedId, info] of this.collectBreedGroups()) {
-      const catIds = info.catIds;
-      patterns.push({ pattern: `@全体${info.displayName}`, resolve: async () => this.filterRoutableCats(catIds) });
-      patterns.push({ pattern: `@all-${breedId}`, resolve: async () => this.filterRoutableCats(catIds) });
+    const { byBreedId, byDisplayName } = collectBreedMentionGroups(Object.values(catRegistry.getAllConfigs()));
+    // Match known aliases even when no member can run. Only expansion filters delivery targets.
+    for (const [displayName, { members }] of byDisplayName) {
+      patterns.push({
+        pattern: `@全体${displayName}`,
+        resolve: async () => this.filterRoutableCats(members.map((cat) => cat.id)),
+      });
+    }
+    for (const [breedId, { members }] of byBreedId) {
+      patterns.push({
+        pattern: `@all-${breedId}`,
+        resolve: async () => this.filterRoutableCats(members.map((cat) => cat.id)),
+      });
     }
 
     // Global @all / @全体 (shortest — must be last)
