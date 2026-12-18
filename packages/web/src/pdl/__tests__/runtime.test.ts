@@ -6524,6 +6524,62 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('reads theme calculator parameters again when the palette values change elsewhere, not after its own edits', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval('calcEnsure(); S.calc.P.__marker = true');
+      // Its own adjustment (which may copy the system theme first) keeps the parameters it just wrote.
+      w.eval('calcApply(); calcEnsure()');
+      expect(w.eval('S.calc.P.__marker')).toBe(true);
+      // The same theme and mode, but the palette values changed elsewhere (another tab, a member).
+      w.eval(
+        "themeValsEdit(S.tweaks.skin, function (v) { v[S.calc.mode] = Object.assign({}, v[S.calc.mode], { accent: 'oklch(0.5 0.2 30)' }); })",
+      );
+      w.eval('calcEnsure()');
+      expect(w.eval('S.calc.P.__marker')).toBeUndefined();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('still reloads into a remotely selected package after a local theme write failed', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    let failWrites = false;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      const post = fixture.post;
+      fixture.get = (path, params) => {
+        if (path === '/api/config/console-themes') return Promise.resolve({ themes: stored });
+        if (path === '/api/console-themes/packages') return Promise.resolve({ packages: [{ id: 'fresh-pack' }] });
+        return get(path, params);
+      };
+      fixture.post = (path, params, body) =>
+        failWrites && path === '/api/config/console-themes'
+          ? Promise.reject(new Error('offline'))
+          : post(path, params, body);
+    });
+    const unhandled = vi.fn();
+    w.addEventListener('unhandledrejection', unhandled);
+    try {
+      await w.__settled();
+      failWrites = true;
+      w.eval(
+        "(function () { const t = pdlThemes(); t.customs = [{ id: 'c1', name: 'Local', skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }]; pdlThemesSave(t); })()",
+      );
+      await w.__settled();
+      await expect(w.eval('THEMES_WRITE') as Promise<unknown>).rejects.toThrow('offline');
+      const reload = vi.fn();
+      dom.virtualConsole.on('jsdomError', reload);
+      stored = { active: 'pkg:fresh-pack', customs: [] };
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      await w.__settled();
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('ignores a float open whose view has no popup', async () => {
     const { dom, w, errors } = await boot();
     try {

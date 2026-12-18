@@ -60,16 +60,20 @@ function calcPairs() { return [
 /* ── 面板 ── */
 S.calc = { open: false, P: null, mode: null, fold: {}, tab: 'colors', ct: null };   /* tab：配色 / 背景 / 结构；ct：结构页里选中的容器。拖动、×、Esc 都来自弹窗框架（PDL_POPUPS.calc） */
 function calcMode() { return stMode(); }
-function calcEnsure() {   /* 换了浅深或换了主题：重新读当前主题的参数（不沿用上一套主题的） */
-  const mode = calcMode(), themeId = pdlThemes().active;
-  if (S.calc.P && S.calc.mode === mode && S.calc.themeId === themeId) return;
+/* 参数从当前配色的值算出来；值被别处改了（别的页面、成员在对话里）也要重读，不然下一次调整会拿旧参数盖掉 */
+function calcValsKey(mode) { return JSON.stringify(themeVals(S.tweaks.skin)[mode] || null); }
+function calcEnsure() {   /* 换了浅深、换了主题或配色的值变了：重新读当前主题的参数（不沿用旧的） */
+  const mode = calcMode(), themeId = pdlThemes().active, vals = calcValsKey(mode);
+  if (S.calc.P && S.calc.mode === mode && S.calc.themeId === themeId && S.calc.vals === vals) return;
   S.calc.P = calcRead();
   S.calc.mode = mode;
   S.calc.themeId = themeId;
+  S.calc.vals = vals;
 }
 function calcApply() {
   const T = calcTokens(S.calc.P, S.calc.mode === 'dark'), mode = S.calc.mode;
   themeValsEdit(S.tweaks.skin, function (v) { v[mode] = Object.assign(v[mode] || {}, T); });   /* 内置配色：改动进当前主题文档（系统主题上先自动复制出自定义主题） */
+  S.calc.themeId = pdlThemes().active; S.calc.vals = calcValsKey(mode);   /* 自己刚写的（含自动复制出的主题）：参数就是它，不重读 */
   const de = document.documentElement; Object.keys(T).forEach(function (k) { de.style.setProperty('--' + k, T[k]); });
   calcReadouts();
 }

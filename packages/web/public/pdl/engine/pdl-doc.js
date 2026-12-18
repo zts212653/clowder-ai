@@ -118,6 +118,7 @@ let THEMES_GEN = 0, THEMES_BUSY = 0, THEMES_SEQ = 0;
 function pdlThemesPut(t, j) {
   const send = function (doc) { return Promise.resolve(THEME_DOCS.write(doc)).finally(function () { THEMES_BUSY--; }); };
   THEMES_WRITE = THEMES_BUSY++ ? THEMES_WRITE.catch(function () {}).then(function () { return send(JSON.parse(j)); }) : send(t);
+  THEMES_WRITE.catch(function () {});   /* 写失败由宿主接口提示；这里只是不留未处理的 rejection（THEMES_WRITE 本身仍是失败状态，等它的人照样知道） */
 }
 /* 宿主上的主题文档变了（别的页面、成员在对话里改的）：等自己没写完的先写完，再读回来换上，不刷新页面；换了主题包才整页载入（pdlThemeSync） */
 function pdlThemesRefresh() {
@@ -318,7 +319,7 @@ const pdlPackBoot = async function (appendScript) {
 };
 function pdlThemeFallback() { toast(tc('pdlStartup.themeFallback'), { label: tc('pdlStartup.reload'), act: 'pdlThemeReload' }); }
 A.pdlThemeReload = function () { location.reload(); };
-function pdlThemeGo(t) { if (pdlThemesSave(t) !== false) THEMES_WRITE.then(function () { location.reload(); }); }
+function pdlThemeGo(t) { if (pdlThemesSave(t) !== false) THEMES_WRITE.then(function () { location.reload(); }, function () {}); }   /* 没存上：不载入（载入会回到旧的选择），也不留未处理的 rejection */
 function pdlThemeActive() { const t = pdlThemes(); return t.customs.find(function (c) { return c.id === t.active; }) || null; }
 function pdlSysTheme(id) { return PDL_SYS_THEMES.concat(pdlPackThemes(), pdlThemePacks()).find(function (x) { return x.id === id; }) || null; }   /* 只读主题：系统主题 + 主题插件带来的主题 + 装好的主题包 */
 /* 当前主题的名字（主题页、主题计算器标题都用它） */
@@ -359,7 +360,7 @@ function pdlDocBoot() {
 function pdlThemeSync() {
   const t = pdlThemes(), c = THEME_DEGRADED ? null : pdlThemeActive();
   const pack = pdlActivePack(t);
-  if (!THEME_DEGRADED && pack !== PACK_LOADED) { THEMES_WRITE.then(function () { location.reload(); }); return; }   /* 换包：存完再整页载入 */
+  if (!THEME_DEGRADED && pack !== PACK_LOADED) { THEMES_WRITE.catch(function () {}).then(function () { location.reload(); }); return; }   /* 换包：等本页的写入落定（失败也一样）再整页载入 */
   S.pdlDoc = c ? { full: c.full, base: c.base } : null;
   const ro = (THEME_DEGRADED ? null : pdlSysTheme(t.active)) || PDL_SYS_THEMES[0];
   S.pdlSkin = c ? (c.skin || 'default') : ro.skin;
