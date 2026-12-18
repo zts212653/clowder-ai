@@ -66,9 +66,8 @@ async function collect(iterable) {
   return messages;
 }
 
-// Only the Worker is synthetic. The Host adapter, session bridge, sealer and
-// execution store all take the same path as a rejected native resume.
-function replayWorker({ attempts, coverage, beforeLaunch, sent, seen, exposed }) {
+// Exercise the Host adapter and session bridge with an in-process Worker.
+function replayWorker({ attempts, coverage, beforeLaunch, sent, seen, exposed, rejectResume, silent }) {
   return async (action, params, _signal, host) => {
     if (action === 'describe') return { title: 'Fixture' };
     if (action === 'openSession') {
@@ -77,17 +76,17 @@ function replayWorker({ attempts, coverage, beforeLaunch, sent, seen, exposed })
         instructions: params.instructions,
         coverage: coverage(),
       });
-      if (params.resume) {
+      if (params.resume && rejectResume) {
         return { ok: false, code: 'resume_unavailable', reason: 'Binding changed', identityStatus: 'stale' };
       }
-      return { ok: true, binding: { state: 'bound', nativeSessionId: 'new-native' } };
+      return { ok: true, binding: { state: 'bound', nativeSessionId: params.resume?.nativeSessionId ?? 'new-native' } };
     }
     assert.equal(action, 'startTurn');
     beforeLaunch?.();
     await host.recordPreparedWorkerTurn?.(host.instructions);
     sent.push({ prompt: params.prompt, coverage: coverage(), seen: [...seen], exposed: [...exposed] });
     return (async function* () {
-      yield { type: 'output', text: 'recovered' };
+      if (!silent) yield { type: 'output', text: 'recovered' };
       yield { type: 'done', outcome: 'completed' };
     })();
   };
@@ -344,8 +343,19 @@ describe('invokeSingleCat durable child execution lifecycle', () => {
     ]);
   });
 
-  for (const scenario of ['unchanged ids', 'reprojected history', 'conflicting writer']) {
-    test(`a rejected resume seals before launching with session instructions and final coverage (${scenario})`, async (t) => {
+  const firstIds = ['current', 'initial-only'];
+  const historyIds = ['history', 'earlier', 'current'];
+  for (const { scenario, rejectResume, silent = false, conflict = false, finalIds } of [
+    { scenario: 'accepted', rejectResume: false, finalIds: firstIds },
+    { scenario: 'silent', rejectResume: false, silent: true, finalIds: firstIds },
+    { scenario: 'unchanged ids', rejectResume: true, finalIds: firstIds },
+    { scenario: 'reprojected history', rejectResume: true, finalIds: historyIds },
+    { scenario: 'conflicting writer', rejectResume: true, conflict: true, finalIds: historyIds },
+  ]) {
+    const outcome = rejectResume ? 'a rejected resume replays history' : 'a successful resume keeps its binding';
+    const expectedSessions = rejectResume ? ['old-native', undefined] : ['old-native'];
+    const receipts = silent ? [] : [finalIds];
+    test(`${outcome} with session instructions and final coverage (${scenario})`, async (t) => {
       const { AgentSessionBridgeService } = await import(
         '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js'
       );
@@ -368,8 +378,6 @@ describe('invokeSingleCat durable child execution lifecycle', () => {
       const writer = new TranscriptWriter({ dataDir: await mkdtemp(join(auditDir, 'replay-')) });
       const deps = makeDeps(store, invocationId);
       deps.sessionManager.get = async () => 'old-native';
-      const firstIds = ['current', 'initial-only'];
-      const replayIds = scenario === 'unchanged ids' ? firstIds : ['history', 'earlier', 'current'];
       const coverage = () => store.get(invocationId)?.causal?.coveredMessageIds;
       const attempts = [];
       const sent = [];
@@ -381,15 +389,14 @@ describe('invokeSingleCat durable child execution lifecycle', () => {
           portableRef: 'fixture',
           recordsPreparedInput: () => true,
           invoke: replayWorker({
+            rejectResume,
+            silent,
             attempts,
             coverage,
             sent,
             seen,
             exposed,
-            beforeLaunch:
-              scenario === 'conflicting writer'
-                ? () => store.bindCoveredMessageIds(invocationId, ['foreign'])
-                : undefined,
+            beforeLaunch: conflict ? () => store.bindCoveredMessageIds(invocationId, ['foreign']) : undefined,
           }),
         },
         t.signal,
@@ -424,7 +431,7 @@ describe('invokeSingleCat durable child execution lifecycle', () => {
             prompt: 'placeholder',
             systemPrompt: 'SESSION-IDENTITY',
             contextPromptFactory: async ({ replaySealedHistory, deferSeenUntilPromptExposure }) => {
-              const ids = replaySealedHistory ? replayIds : firstIds;
+              const ids = replaySealedHistory ? finalIds : firstIds;
               const acknowledgeSeenCursor = async () => {
                 seen.push(ids);
               };
@@ -443,8 +450,8 @@ describe('invokeSingleCat durable child execution lifecycle', () => {
         ),
       );
       const error = messages.find((message) => message.type === 'error')?.error;
-      assert.equal((await chain.get(prior.id)).sealReason, 'native_binding_changed', error);
-      if (scenario === 'conflicting writer') {
+      assert.equal((await chain.get(prior.id)).sealReason, rejectResume ? 'native_binding_changed' : undefined, error);
+      if (conflict) {
         assert.match(error, /turn_execution_prompt_coverage_conflict/);
         assert.deepEqual(coverage(), ['foreign']);
         assert.deepEqual(sent, []);
@@ -453,23 +460,26 @@ describe('invokeSingleCat durable child execution lifecycle', () => {
         return;
       }
       assert.equal(error, undefined);
-      assert.equal(attempts[1]?.instructions, 'SESSION-IDENTITY');
-      assert.ok(messages.some((message) => message.type === 'text' && message.content === 'recovered'));
+      assert.equal(attempts.at(-1)?.instructions, 'SESSION-IDENTITY');
+      assert.equal(
+        messages.some((message) => message.type === 'text' && message.content === 'recovered'),
+        !silent,
+      );
       assert.deepEqual(
         attempts.map((attempt) => attempt.sessionId),
-        ['old-native', undefined],
+        expectedSessions,
       );
       assert.equal(attempts[0].coverage, undefined);
       assert.equal(sent.length, 1);
-      assert.match(sent[0].prompt, /SEALED-HISTORY CURRENT-INPUT/);
+      assert.equal(sent[0].prompt.includes('SEALED-HISTORY'), rejectResume);
       assert.equal(sent[0].prompt.match(/CURRENT-INPUT/g)?.length, 1);
       assert.doesNotMatch(sent[0].prompt, /SESSION-IDENTITY/);
-      assert.deepEqual(sent[0].coverage, replayIds);
+      assert.deepEqual(sent[0].coverage, finalIds);
       assert.deepEqual(sent[0].seen, []);
       assert.deepEqual(sent[0].exposed, []);
-      assert.deepEqual(coverage(), replayIds);
-      assert.deepEqual(seen, [replayIds]);
-      assert.deepEqual(exposed, [replayIds]);
+      assert.deepEqual(coverage(), finalIds);
+      assert.deepEqual(seen, receipts);
+      assert.deepEqual(exposed, receipts);
       assert.equal(store.get(invocationId).status, 'succeeded');
     });
   }

@@ -1061,7 +1061,7 @@ export interface InvocationParams {
   readonly outputFenced?: boolean;
   /** Exact persisted message bodies exposed to this child invocation's prompt. */
   readonly promptMessageIds?: readonly string[];
-  /** Persists per-target body exposure after child identity exists and before provider start. */
+  /** Persists per-target body exposure after child creation. Deferred projections wait for visible provider output. */
   readonly onPromptMessagesExposed?: (input: {
     threadId: string;
     userId: string;
