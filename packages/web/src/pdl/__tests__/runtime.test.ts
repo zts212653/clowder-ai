@@ -6431,20 +6431,38 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
   it.each([
-    ['document', '/api/config/console-themes', 'sys:2'],
-    ['catalog', '/api/console-themes/packages', 'pkg:fresh-pack'],
-    ['baseline', '/api/config/console-themes/baseline', 'sys:1'],
-  ])('reconciles a failed live theme %s request through the API client', async (kind, failedPath, active) => {
+    { kind: 'document', status: 503, scenario: 'HTTP recovery' },
+    { kind: 'catalog', status: 503, scenario: 'HTTP recovery' },
+    { kind: 'baseline', status: 503, scenario: 'HTTP recovery' },
+    { kind: 'document', status: 401, scenario: 'same owner' },
+    { kind: 'catalog', status: 401, scenario: 'same owner' },
+    { kind: 'baseline', status: 401, scenario: 'same owner' },
+    { kind: 'document', status: 401, scenario: 'notice during renewal' },
+    { kind: 'document', status: 401, scenario: 'owner changed' },
+    { kind: 'catalog', status: 401, scenario: 'owner changed' },
+    { kind: 'baseline', status: 401, scenario: 'owner changed' },
+    { kind: 'document', status: 401, scenario: 'second 401' },
+  ])('reconciles a failed live theme $kind request after $status ($scenario)', async ({ kind, status, scenario }) => {
     const client = await vi.importActual<typeof import('@/utils/api-client')>('@/utils/api-client');
     const { apiSessionIdentity } = await import('@/utils/api-session-identity');
     const documentPath = '/api/config/console-themes';
     const catalogPath = '/api/console-themes/packages';
+    const failedPath =
+      kind === 'baseline' ? documentPath + '/baseline' : kind === 'catalog' ? catalogPath : documentPath;
+    const active = kind === 'catalog' ? 'pkg:fresh-pack' : 'sys:2';
     const pending = kind === 'baseline' ? 'BASELINE_WRITE' : 'THEMES_READ';
     let live = false;
     let attempts = 0;
+    let onRenewal: (() => void) | undefined;
     const fetch = vi.fn(async (url: string) => {
-      if (url.endsWith('/api/session')) return Response.json({ userId: 'owner' });
-      if (url.endsWith(failedPath) && ++attempts === 1) return Response.json({}, { status: 503 });
+      if (url.endsWith('/api/session')) {
+        const notify = onRenewal;
+        onRenewal = undefined;
+        notify?.();
+        return Response.json({ userId: attempts && scenario === 'owner changed' ? 'other' : 'owner' });
+      }
+      if (url.endsWith(failedPath) && ++attempts <= (scenario === 'second 401' ? 2 : 1))
+        return Response.json({}, { status });
       if (url.endsWith(documentPath)) return Response.json({ themes: { active, customs: [] } });
       if (url.endsWith(catalogPath)) return Response.json({ packages: [{ id: 'fresh-pack' }] });
       return Response.json({});
@@ -6472,18 +6490,31 @@ describe('unmodified runtime and project chat bindings', () => {
         vi.stubGlobal('Event', w.Event);
         expect(w.eval('THEME_DEGRADED')).toBe(false);
         live = true;
-        if (kind !== 'baseline') w.clowderChat.emit('cat-cafe:console-theme-changed', { active });
-        await vi.waitFor(() => expect(attempts).toBe(1));
+        const notice = () => w.clowderChat.emit('cat-cafe:console-theme-changed', { active });
+        if (scenario === 'notice during renewal') onRenewal = notice;
+        if (kind !== 'baseline') notice();
+        await vi.waitFor(() => expect(attempts).toBeGreaterThan(0));
         await w.eval(pending);
-        expect(w.eval('pdlThemes().active')).toBe('sys:1');
-        // The real client must detect and confirm recovery without a socket event.
-        await client.apiFetch('/api/cats');
-        await vi.waitFor(() => expect(attempts).toBe(2));
-        await w.eval(pending);
-        expect(w.eval('pdlThemes().active')).toBe(active);
+        if (status === 503) {
+          expect(w.eval('pdlThemes().active')).toBe('sys:1');
+          // The real client must detect and confirm recovery without a socket event.
+          await client.apiFetch('/api/cats');
+          await vi.waitFor(() => expect(attempts).toBe(2));
+          await w.eval(pending);
+        }
+        const changed = scenario === 'owner changed';
+        expect(apiSessionIdentity.getSnapshot().ownerUserId).toBe(changed ? 'other' : 'owner');
+        const applied = kind !== 'baseline' && !changed && scenario !== 'second 401';
+        expect(w.eval('pdlThemes().active')).toBe(applied ? active : 'sys:1');
+        expect(attempts).toBe(changed ? 1 : 2);
+        if (kind === 'catalog')
+          expect(fetch.mock.calls.filter(([url]) => url.endsWith(documentPath))).toHaveLength(changed ? 1 : 2);
         await client.apiFetch('/api/cats');
         await w.__settled();
-        expect(attempts).toBe(2);
+        expect(attempts).toBe(changed ? 1 : 2);
+        expect(fetch.mock.calls.filter(([url]) => url.endsWith('/api/session'))).toHaveLength(
+          scenario === 'second 401' ? 3 : 2,
+        );
         expect(errors).not.toHaveBeenCalled();
       } finally {
         dom.window.close();

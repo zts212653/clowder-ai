@@ -115,22 +115,39 @@ function pdlThemesSave(t) {
 }
 /* 写宿主一次一个：前一份还没写完就排在它后面（后发的不会被先发的盖掉）；没有在写的就当场发出 */
 let THEMES_GEN = 0, THEMES_BUSY = 0, THEMES_SEQ = 0;
-let THEMES_REFRESH_PENDING = false, THEMES_READ = Promise.resolve(false);
+let THEMES_REFRESH_PENDING = false, THEMES_READ = Promise.resolve(false), THEMES_SESSION = null;
 function pdlThemesPut(t, j) {
   const send = function (doc) { return Promise.resolve(THEME_DOCS.write(doc)).finally(function () { THEMES_BUSY--; }); };
   THEMES_WRITE = THEMES_BUSY++ ? THEMES_WRITE.catch(function () {}).then(function () { return send(JSON.parse(j)); }) : send(t);
   THEMES_WRITE.catch(function () {});   /* 写失败由宿主接口提示；这里只是不留未处理的 rejection（THEMES_WRITE 本身仍是失败状态，等它的人照样知道） */
 }
+/* 401 会让旧请求中止。只有宿主重新确认同一账号，才能用新会话重试。 */
+function pdlThemeSessionRenewed(previous) {
+  const now = THEME_PACKS?.readScope?.snapshot();
+  return !!previous?.ownerUserId && previous !== now && previous.ownerUserId === now?.ownerUserId;
+}
 /* 宿主上的主题文档变了（别的页面、成员在对话里改的）：等自己没写完的先写完，再读回来换上，不刷新页面；换了主题包才整页载入（pdlThemeSync） */
-function pdlThemesRefresh() {
+function pdlThemesRefresh(retryRenewal = true) {
   if (!THEME_DOCS) return Promise.resolve(false);
   if (THEME_DEGRADED) { THEMES_REFRESH_PENDING = true; return Promise.resolve(false); }   /* 启动读取得到的可能是通知前的文档，恢复后再读 */
   THEMES_REFRESH_PENDING = false;
   const seq = ++THEMES_SEQ, gen = THEMES_GEN;   /* 发起时就记下本页的写入代数：等旧写入期间又排了新写入，读回来的只会是旧的 */
   /* 文档和目录属于同一次会话。API 客户端据此确认 HTTP 恢复，换会话后丢弃旧结果。 */
   const scope = THEME_PACKS?.readScope, sessionIdentity = scope?.snapshot();
+  const renew = function (previous) {
+    if (seq !== THEMES_SEQ || !retryRenewal || !pdlThemeSessionRenewed(previous)) return false;
+    return pdlThemesRefresh(false);
+  };
+  /* 续期时账号会短暂为空。此时收到的新通知要等同一账号重新确认。 */
+  if (scope && !sessionIdentity.ownerUserId) {
+    const previous = THEMES_SESSION;
+    /* 让宿主先登记这次续期，避免重入时再次发起认证。 */
+    THEMES_READ = Promise.resolve().then(function () { return scope.ensure(); }).then(function () { return renew(previous); }, function () { return false; });
+    return THEMES_READ;
+  }
+  THEMES_SESSION = sessionIdentity;
   const options = { notifyFailure: false, afterCurrentGet: true, sessionIdentity };
-  const current = function () { return seq === THEMES_SEQ && (!scope || (!!sessionIdentity.ownerUserId && sessionIdentity === scope.snapshot())); };
+  const current = function () { return seq === THEMES_SEQ && (!scope || sessionIdentity === scope.snapshot()); };
   const failed = function () {
     if (current()) THEMES_REFRESH_PENDING = true;   /* 只重试最近一次刷新，旧请求的失败不影响新结果 */
     return false;
@@ -153,7 +170,10 @@ function pdlThemesRefresh() {
       pdlThemeSync(); render(true);
       return true;
     }, failed);
-  }, failed);
+  }, failed).then(function (changed) {
+    /* 即使只有目录请求中止，也要从文档重新读起。只补读一次，避免连续 401 循环。 */
+    return changed || renew(sessionIdentity);
+  });
   return THEMES_READ;
 }
 /* 恢复通知可能早于失败回调。等待当前读取落定，降级启动则由启动恢复流程统一补读。 */
@@ -271,6 +291,7 @@ const pdlPackBoot = async function (appendScript) {
   }
   function applyChoice(choice) {
     holdChoice(choice);
+    THEMES_SESSION = scope?.snapshot();
     if (choice.pack) { pdlPackApply(choice.pack, appendScript); PACK_LOADED = choice.id; }
     THEME_DEGRADED = false;
     if (choice.missing && choice.themes.active === 'pkg:' + choice.id) {
@@ -535,9 +556,15 @@ function pdlBaselinePublish() {
   const b = pdlBaselineSnapshot(), j = JSON.stringify(b);
   if (j === BASELINE_SENT) return;
   BASELINE_SENT = j;
-  BASELINE_WRITE = BASELINE_WRITE.then(function () {
+  BASELINE_WRITE = BASELINE_WRITE.then(async function () {
     if (BASELINE_SENT !== j) return;
-    return THEME_DOCS.baseline(b);
+    const sessionIdentity = THEME_PACKS?.readScope?.snapshot();
+    try {
+      await THEME_DOCS.baseline(b);
+    } catch (error) {
+      if (BASELINE_SENT !== j || !pdlThemeSessionRenewed(sessionIdentity)) throw error;
+      await THEME_DOCS.baseline(b);
+    }
   }).catch(function () {
     if (BASELINE_SENT === j) BASELINE_SENT = null;
   });
