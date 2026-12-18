@@ -1231,7 +1231,7 @@ describe('F32-b P4c: Sonnet variant in project config', () => {
     assert.deepEqual(fable.mentionPatterns, ['@fable5', '@fable-5', '@claude-fable-5', '@宪宪5', '@布偶猫5']);
   });
 
-  it('total cat count is 27 (fork 26-cat union roster + upstream gemini38 variant)', () => {
+  it('total cat count is 37 (fork 26-cat union roster + upstream gemini38 variant + 5 Trae variants + 5 CodeBuddy variants)', () => {
     // Use template directly to avoid catalog overlay pollution from earlier tests
     const templatePath =
       process.env.CAT_TEMPLATE_PATH ??
@@ -1240,8 +1240,9 @@ describe('F32-b P4c: Sonnet variant in project config', () => {
     const all = toAllCatConfigs(config);
     // Upstream-integration merge: this roster is the UNION of both sides —
     // fork's 26-cat roster (previous union + main-only cats) plus upstream's
-    // gemini38 variant under gemini35. Neither side's cats may be dropped.
-    assert.equal(Object.keys(all).length, 27);
+    // gemini38 variant under gemini35, plus the 5 Trae CLI ACP variants and
+    // the 5 CodeBuddy CLI ACP variants. Neither side's cats may be dropped.
+    assert.equal(Object.keys(all).length, 37);
     assert.ok(all.gemini38, 'upstream gemini38 variant is present');
     assert.ok(all.opus);
     assert.ok(all.sonnet);
@@ -1281,6 +1282,36 @@ describe('F32-b P4c: Sonnet variant in project config', () => {
     assert.equal(all.qoder.mcpSupport, true, 'Qoder carries the ordinary family MCP surface');
     assert.equal(all.qoder.cli?.command, 'qodercn', 'Qoder spawns the qodercn CLI');
     assert.deepEqual(all.qoder.mentionPatterns, ['@qoder', '@银线']);
+    assert.equal(all.trae.clientId, 'acp', 'Trae is a generic ACP member');
+    assert.equal(all.trae.carrier, 'acp');
+    assert.equal(all.trae.configurationSource, 'native_tool');
+    assert.equal(all.trae.defaultModel, 'Coze-2.2-Turbo');
+    assert.deepEqual(all.trae.mentionPatterns, ['@trae', '@trae-coze', '@coze']);
+    assert.equal(all['trae-deepseek'].defaultModel, 'DeepSeek-V4.1-Flash');
+    assert.equal(all['trae-deepseek'].variantLabel, 'DeepSeek 4.1 Flash (Trae)');
+    assert.equal(all['trae-minimax-m4'].defaultModel, 'MiniMax-M4');
+    assert.equal(all['trae-minimax-m31-flash'].defaultModel, 'MiniMax-M3.1-Flash');
+    assert.equal(all['trae-glm-53-flash'].defaultModel, 'GLM-5.3-Flash');
+    assert.equal(all['trae-glm-53-flash'].variantLabel, 'GLM 5.3 Flash (Trae)');
+    for (const id of ['trae', 'trae-deepseek', 'trae-minimax-m4', 'trae-minimax-m31-flash', 'trae-glm-53-flash']) {
+      assert.equal(all[id].mcpSupport, true, `${id} carries the ordinary family MCP surface`);
+      assert.equal(config.roster?.[id]?.available, true, `${id} roster entry is available`);
+    }
+    assert.equal(all.codebuddy.clientId, 'acp', 'CodeBuddy is a generic ACP member');
+    assert.equal(all.codebuddy.carrier, 'acp');
+    assert.equal(all.codebuddy.configurationSource, 'native_tool');
+    assert.equal(all.codebuddy.defaultModel, 'hy4std');
+    assert.deepEqual(all.codebuddy.mentionPatterns, ['@codebuddy', '@codebuddy-hy4', '@cbc']);
+    assert.equal(all['codebuddy-deepseek'].defaultModel, 'deepseek-v4.1-flash');
+    assert.equal(all['codebuddy-deepseek'].variantLabel, 'DeepSeek 4.1 Flash (CodeBuddy)');
+    assert.equal(all['codebuddy-glm'].defaultModel, 'glm-5.4');
+    assert.equal(all['codebuddy-kimi'].defaultModel, 'kimi-k3.1-pro');
+    assert.equal(all['codebuddy-minimax'].defaultModel, 'minimax-m4');
+    assert.equal(all['codebuddy-minimax'].variantLabel, 'MiniMax M4 (CodeBuddy)');
+    for (const id of ['codebuddy', 'codebuddy-deepseek', 'codebuddy-glm', 'codebuddy-kimi', 'codebuddy-minimax']) {
+      assert.equal(all[id].mcpSupport, true, `${id} carries the ordinary family MCP surface`);
+      assert.equal(config.roster?.[id]?.available, true, `${id} roster entry is available`);
+    }
   });
 
   it('keeps Gemini 3.6 disabled and registers Gemini 3.8 as a separate current cat', () => {

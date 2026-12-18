@@ -169,6 +169,30 @@
       "roleDescription": "官方 DeepSeek Harness（dsh）ACP 自动化入口，与 OpenCode 渊渊分路",
       "personality": "插件化、组合优先，把 harness 本身当工件",
       "teamStrengths": "DeepSeek 官方 harness、headless/ACP 自动化"
+    },
+    {
+      "id": "trae",
+      "name": "Trae",
+      "avatar": "/avatars/default.png",
+      "color": {
+        "primary": "#3B6EF6",
+        "secondary": "#DCE5FF"
+      },
+      "roleDescription": "Trae CLI（traecli）本地 ACP 成员，角色描述待定",
+      "personality": "性格由本人自述，暂留白",
+      "teamStrengths": "待定"
+    },
+    {
+      "id": "codebuddy",
+      "name": "CodeBuddy",
+      "avatar": "/avatars/default.png",
+      "color": {
+        "primary": "#0F9D8F",
+        "secondary": "#D5F2EE"
+      },
+      "roleDescription": "CodeBuddy CLI（codebuddy）本地 ACP 成员，角色描述待定",
+      "personality": "性格由本人自述，暂留白",
+      "teamStrengths": "待定"
     }
   ],
   "clientDefaults": {
@@ -353,6 +377,76 @@
       "lead": false,
       "available": true,
       "evaluation": "Qoder CN（Qwen 家族）俄罗斯蓝猫银线；家里首个 L2 受控工具面（六工具经 Seatbelt 沙箱 + 只读 memory）"
+    },
+    "trae": {
+      "family": "trae",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "Trae CLI（traecli）ACP 成员，默认 Coze-2.2-Turbo；角色定位与文字描述待定"
+    },
+    "trae-deepseek": {
+      "family": "trae",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "Trae CLI（traecli）ACP 成员，DeepSeek-V4.1-Flash（Trae provider，与渊渊/衡衡分路）"
+    },
+    "trae-minimax-m4": {
+      "family": "trae",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "Trae CLI（traecli）ACP 成员，MiniMax-M4（Trae provider，与灵灵分路）"
+    },
+    "trae-minimax-m31-flash": {
+      "family": "trae",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "Trae CLI（traecli）ACP 成员，MiniMax-M3.1-Flash（Trae provider，与灵灵分路）"
+    },
+    "trae-glm-53-flash": {
+      "family": "trae",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "Trae CLI（traecli）ACP 成员，GLM-5.3-Flash（Trae provider，与谱谱/小狸花分路）"
+    },
+    "codebuddy": {
+      "family": "codebuddy",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "CodeBuddy CLI（codebuddy）ACP 成员，默认 hy4std；角色定位与文字描述待定"
+    },
+    "codebuddy-deepseek": {
+      "family": "codebuddy",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "CodeBuddy CLI（codebuddy）ACP 成员，DeepSeek-V4.1-Flash（CodeBuddy provider，独立分路）"
+    },
+    "codebuddy-glm": {
+      "family": "codebuddy",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "CodeBuddy CLI（codebuddy）ACP 成员，GLM-5.4（CodeBuddy provider，独立分路）"
+    },
+    "codebuddy-kimi": {
+      "family": "codebuddy",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "CodeBuddy CLI（codebuddy）ACP 成员，Kimi-K3.1-Pro（CodeBuddy provider，独立分路）"
+    },
+    "codebuddy-minimax": {
+      "family": "codebuddy",
+      "roles": ["coder"],
+      "lead": false,
+      "available": true,
+      "evaluation": "CodeBuddy CLI（codebuddy）ACP 成员，MiniMax-M4（CodeBuddy provider，独立分路）"
     }
   },
   "reviewPolicy": {
@@ -1399,6 +1493,418 @@
             "command": "qodercn",
             "outputFormat": "json"
           },
+          "contextBudget": {
+            "maxPromptTokens": 400000,
+            "maxContextTokens": 360000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        }
+      ]
+    },
+    {
+      "id": "trae",
+      "catId": "trae",
+      "name": "Trae",
+      "displayName": "Trae",
+      "avatar": "/avatars/default.png",
+      "color": {
+        "primary": "#3B6EF6",
+        "secondary": "#DCE5FF"
+      },
+      "mentionPatterns": ["@trae", "@trae-coze", "@coze"],
+      "roleDescription": "Trae CLI（traecli）本地 ACP 成员，角色描述待定",
+      "teamStrengths": "待定",
+      "caution": "走 traecli acp serve（stdio）；native_tool 复用 ~/.trae 登录，需本机已 traecli login。defaultModel 必须是 Trae 选项值（Coze-2.2-Turbo / DeepSeek-V4.1-Flash / MiniMax-M4 / MiniMax-M3.1-Flash / GLM-5.3-Flash），写错会启动失败。头像与角色文字待定。",
+      "defaultVariantId": "trae-coze",
+      "variants": [
+        {
+          "id": "trae-coze",
+          "variantLabel": "Coze 2.2 Turbo",
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "Coze-2.2-Turbo",
+          "mcpSupport": true,
+          "acp": {
+            "command": "traecli",
+            "startupArgs": ["acp", "serve"],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 300000,
+            "maxContextTokens": 270000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "trae-deepseek",
+          "catId": "trae-deepseek",
+          "variantLabel": "DeepSeek 4.1 Flash (Trae)",
+          "mentionPatterns": ["@trae-deepseek"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "DeepSeek-V4.1-Flash",
+          "mcpSupport": true,
+          "acp": {
+            "command": "traecli",
+            "startupArgs": ["acp", "serve"],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 300000,
+            "maxContextTokens": 270000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "trae-minimax-m4",
+          "catId": "trae-minimax-m4",
+          "variantLabel": "MiniMax M4 (Trae)",
+          "mentionPatterns": ["@trae-minimax-m4"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "MiniMax-M4",
+          "mcpSupport": true,
+          "acp": {
+            "command": "traecli",
+            "startupArgs": ["acp", "serve"],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 300000,
+            "maxContextTokens": 270000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "trae-minimax-m31-flash",
+          "catId": "trae-minimax-m31-flash",
+          "variantLabel": "MiniMax M3.1 Flash (Trae)",
+          "mentionPatterns": ["@trae-minimax-m31-flash"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "MiniMax-M3.1-Flash",
+          "mcpSupport": true,
+          "acp": {
+            "command": "traecli",
+            "startupArgs": ["acp", "serve"],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 300000,
+            "maxContextTokens": 270000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "trae-glm-53-flash",
+          "catId": "trae-glm-53-flash",
+          "variantLabel": "GLM 5.3 Flash (Trae)",
+          "mentionPatterns": ["@trae-glm-53-flash"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "GLM-5.3-Flash",
+          "mcpSupport": true,
+          "acp": {
+            "command": "traecli",
+            "startupArgs": ["acp", "serve"],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 300000,
+            "maxContextTokens": 270000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        }
+      ]
+    },
+    {
+      "id": "codebuddy",
+      "catId": "codebuddy",
+      "name": "CodeBuddy",
+      "displayName": "CodeBuddy",
+      "avatar": "/avatars/default.png",
+      "color": {
+        "primary": "#0F9D8F",
+        "secondary": "#D5F2EE"
+      },
+      "mentionPatterns": ["@codebuddy", "@codebuddy-hy4", "@cbc"],
+      "roleDescription": "CodeBuddy CLI（codebuddy）本地 ACP 成员，角色描述待定",
+      "teamStrengths": "待定",
+      "caution": "走 codebuddy --acp（stdio）；native_tool 复用宿主登录态（凭证在 ~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/），需本机已 codebuddy login。defaultModel 必须与账号可用模型 id 精确一致，startupArgs 显式 --model，避免默认回落；写错会启动失败。头像与角色文字待定。",
+      "defaultVariantId": "codebuddy-hy4",
+      "variants": [
+        {
+          "id": "codebuddy-hy4",
+          "variantLabel": "Hy4",
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "hy4std",
+          "mcpSupport": true,
+          "acp": {
+            "command": "codebuddy",
+            "startupArgs": [
+              "--acp",
+              "--no-session-persistence",
+              "--setting-sources",
+              "user",
+              "--permission-mode",
+              "default",
+              "--strict-mcp-config",
+              "--model",
+              "hy4std"
+            ],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 400000,
+            "maxContextTokens": 360000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "codebuddy-deepseek",
+          "catId": "codebuddy-deepseek",
+          "variantLabel": "DeepSeek 4.1 Flash (CodeBuddy)",
+          "mentionPatterns": ["@codebuddy-deepseek"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "deepseek-v4.1-flash",
+          "mcpSupport": true,
+          "acp": {
+            "command": "codebuddy",
+            "startupArgs": [
+              "--acp",
+              "--no-session-persistence",
+              "--setting-sources",
+              "user",
+              "--permission-mode",
+              "default",
+              "--strict-mcp-config",
+              "--model",
+              "deepseek-v4.1-flash"
+            ],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 400000,
+            "maxContextTokens": 360000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "codebuddy-glm",
+          "catId": "codebuddy-glm",
+          "variantLabel": "GLM 5.4 (CodeBuddy)",
+          "mentionPatterns": ["@codebuddy-glm"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "glm-5.4",
+          "mcpSupport": true,
+          "acp": {
+            "command": "codebuddy",
+            "startupArgs": [
+              "--acp",
+              "--no-session-persistence",
+              "--setting-sources",
+              "user",
+              "--permission-mode",
+              "default",
+              "--strict-mcp-config",
+              "--model",
+              "glm-5.4"
+            ],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 400000,
+            "maxContextTokens": 360000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "codebuddy-kimi",
+          "catId": "codebuddy-kimi",
+          "variantLabel": "Kimi K3.1 Pro (CodeBuddy)",
+          "mentionPatterns": ["@codebuddy-kimi"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "kimi-k3.1-pro",
+          "mcpSupport": true,
+          "acp": {
+            "command": "codebuddy",
+            "startupArgs": [
+              "--acp",
+              "--no-session-persistence",
+              "--setting-sources",
+              "user",
+              "--permission-mode",
+              "default",
+              "--strict-mcp-config",
+              "--model",
+              "kimi-k3.1-pro"
+            ],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
+          "contextBudget": {
+            "maxPromptTokens": 400000,
+            "maxContextTokens": 360000,
+            "maxMessages": 200,
+            "maxContentLengthPerMsg": 100000
+          }
+        },
+        {
+          "id": "codebuddy-minimax",
+          "catId": "codebuddy-minimax",
+          "variantLabel": "MiniMax M4 (CodeBuddy)",
+          "mentionPatterns": ["@codebuddy-minimax"],
+          "clientId": "acp",
+          "configurationSource": "native_tool",
+          "defaultModel": "minimax-m4",
+          "mcpSupport": true,
+          "acp": {
+            "command": "codebuddy",
+            "startupArgs": [
+              "--acp",
+              "--no-session-persistence",
+              "--setting-sources",
+              "user",
+              "--permission-mode",
+              "default",
+              "--strict-mcp-config",
+              "--model",
+              "minimax-m4"
+            ],
+            "mcpWhitelist": [
+              "cat-cafe-collab",
+              "cat-cafe-memory",
+              "cat-cafe-signals",
+              "cat-cafe-limb",
+              "cat-cafe-audio"
+            ],
+            "pool": {
+              "maxLiveProcesses": 1
+            }
+          },
+          "personality": "性格由本人自述，暂留白",
+          "strengths": ["coding", "tool-use"],
+          "teamStrengths": "待定",
           "contextBudget": {
             "maxPromptTokens": 400000,
             "maxContextTokens": 360000,
