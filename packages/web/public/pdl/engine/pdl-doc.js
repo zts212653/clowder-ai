@@ -133,15 +133,15 @@ function pdlThemesRefresh() {
     if (THEME_DEGRADED || !next || JSON.stringify(next) === JSON.stringify(THEMES_HELD)) return false;
     /* 换到了本页包列表里没有的包（别的页面刚导入的）：先读一次包列表，不然认不出这个包、不会换包载入 */
     const want = pdlDesiredPack(next), stale = !!want && want !== PACK_BASE && !!THEME_PACKS && !PACK_LIST.some(function (p) { return p.id === want; });
-    return (stale ? THEME_PACKS.list({ notifyFailure: false }).then(function (list) {
-      PACK_LIST = (list || []).filter(function (p) { return p.id !== PACK_BASE; });
-    }, function () {}) : Promise.resolve()).then(function () {
+    const catalog = stale ? THEME_PACKS.list({ notifyFailure: false, afterCurrentGet: true }) : Promise.resolve();
+    return catalog.then(function (list) {
       if (seq !== THEMES_SEQ) return false;
       if (gen !== THEMES_GEN) return pdlThemesRefresh();
+      if (stale) PACK_LIST = (list || []).filter(function (p) { return p.id !== PACK_BASE; });
       THEMES_HELD = pdlClone(next);
       pdlThemeSync(); render(true);
       return true;
-    });
+    }, function () { return false; });   /* 包列表没读到：保留当前文档，重连时仍能重试这次换包 */
   }, function () { return false; });
 }
 /* 主题包（spec 主题包）：所有主题都是主题包，一套加载规则。包在两处：内置的随代码发布（只读），导入的由后端解开、按主题 id 存成目录；后端两处一起列出（builtin 标出内置）。
@@ -217,7 +217,7 @@ const pdlPackBoot = async function (appendScript) {
       choice.catalog = packages;
       publishCatalog(choice);
       if (typeof render === 'function') render(true);
-      if (START_BOOT) pdlBaselinePublish();   /* 包列表晚于第一屏到：成员可选的只读主题跟着更新 */
+      if (typeof START_BOOT !== 'undefined' && START_BOOT) pdlBaselinePublish();   /* 包列表晚于第一屏到：成员可选的只读主题跟着更新 */
     }, function () {}).finally(function () { releaseCatalogOwner?.(); });
     choice.themes = await preferences;
     if (!current(read)) return null;

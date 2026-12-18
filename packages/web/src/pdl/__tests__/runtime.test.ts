@@ -6439,18 +6439,44 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('reads the package list before applying a remote switch to a package this page has not seen', async () => {
-    let stored: unknown = { active: 'sys:1', customs: [] };
-    let packages: Array<{ id: string }> = [];
-    const lists = vi.fn();
+  it('discards a late package list when a newer theme refresh wins', async () => {
+    let active = 'sys:1';
+    const late = Promise.withResolvers<unknown>();
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
       const get = fixture.get;
       fixture.get = (path, params) => {
-        if (path === '/api/config/console-themes') return Promise.resolve({ themes: stored });
+        if (path === '/api/config/console-themes') return Promise.resolve({ themes: { active, customs: [] } });
         if (path === '/api/console-themes/packages') {
-          lists();
-          return Promise.resolve({ packages });
+          return active === 'pkg:older' ? late.promise : Promise.resolve({ packages: [{ id: 'current' }] });
         }
+        return get(path, params);
+      };
+    });
+    try {
+      await w.__settled();
+      active = 'pkg:older';
+      const older = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      active = 'sys:2';
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+      late.resolve({ packages: [{ id: 'older' }] });
+      expect(await older).toBe(false);
+      expect(w.eval('pdlThemes().active')).toBe('sys:2');
+      expect(w.eval('PACK_LIST.map(p => p.id)')).toEqual(['current']);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads the package list before applying a remote switch to a package this page has not seen', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    let packages: Array<{ id: string }> = [];
+    const lists = vi.fn(async (_options?: { afterCurrentGet?: boolean }) => ({ packages }));
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params, options) => {
+        if (path === '/api/config/console-themes') return Promise.resolve({ themes: stored });
+        if (path === '/api/console-themes/packages') return lists(options);
         return get(path, params);
       };
     });
@@ -6462,9 +6488,14 @@ describe('unmodified runtime and project chat bindings', () => {
       // Another tab imported a package and a member activated it; this page's catalog predates the import.
       packages = [{ id: 'fresh-pack' }];
       stored = { active: 'pkg:fresh-pack', customs: [] };
+      // A failed catalog request must leave the same document eligible for a retry on reconnect.
+      lists.mockRejectedValueOnce(new Error('catalog unavailable'));
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(false);
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
       expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
       await w.__settled();
-      expect(lists).toHaveBeenCalledTimes(1);
+      expect(lists).toHaveBeenCalledTimes(2);
+      expect(lists).toHaveBeenLastCalledWith(expect.objectContaining({ afterCurrentGet: true }));
       expect(w.eval('pdlActivePack(pdlThemes())')).toBe('fresh-pack');
       // A package change reloads the page (jsdom reports the navigation it does not implement).
       await vi.waitFor(() => expect(reload).toHaveBeenCalled());
