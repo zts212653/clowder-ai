@@ -174,7 +174,7 @@ import {
   requestProposalRevision,
 } from './proposal-models';
 import { withQuery } from './request-path';
-import { mountChat } from './runtime';
+import { listenForThemeChanges, mountChat } from './runtime';
 import {
   type QuestionBinding,
   readRuntimeRecord,
@@ -2634,7 +2634,6 @@ function ChatBinding({
       'cat-cafe:custody-offer-updated',
       'cat-cafe:user-mention-updated',
       'cat-cafe:plugin-operation-changed',
-      'cat-cafe:console-theme-changed',
     ];
     const forward = (event: Event) => {
       if (event.type === 'cat-cafe:socket-reconnected') {
@@ -2662,7 +2661,9 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
-    void mountChat(port.current)
+    const mounted = mountChat(port.current);
+    const releaseThemeChanges = listenForThemeChanges(window, mounted);
+    void mounted
       .then(() => {
         if (!active) return;
         window.clowderChat.update(port.current);
@@ -2679,6 +2680,7 @@ function ChatBinding({
       });
     return () => {
       active = false;
+      releaseThemeChanges();
     };
   }, [onStartup]);
   const projectChanged = useCallback(

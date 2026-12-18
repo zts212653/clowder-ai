@@ -31,7 +31,7 @@ import { screening as filmScreening } from '../../../../shared/src/__tests__/vid
 import { chatModels, composerTrigger } from '../chat-models';
 import { detectNativeMembers } from '../member-actions';
 import { request } from '../owner-api';
-import { scriptSources } from '../runtime';
+import { listenForThemeChanges, scriptSources } from '../runtime';
 import type { useChatOwnerBindings } from '../useChatOwnerBindings';
 import { opinionComparison } from '../useFilmBindings';
 import { recallSourceRecords } from '../useRecallBindings';
@@ -6102,6 +6102,64 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('reconciles a member save during startup after the preference read and before mount completes', async () => {
+    const mounted = Promise.withResolvers<void>();
+    const read = Promise.withResolvers<void>();
+    let active = 'sys:1';
+    let release = () => {};
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture, target) => {
+      release = listenForThemeChanges(target, mounted.promise);
+      const get = fixture.get;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        read.resolve();
+        return Promise.resolve({ themes: { active, customs: [] } });
+      };
+      fixture.readDefaultTheme = async () => {
+        await read.promise;
+        active = 'sys:2';
+        target.dispatchEvent(new target.Event('cat-cafe:console-theme-changed'));
+        return builtinThemes.read('default');
+      };
+    });
+    try {
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+      mounted.resolve();
+      await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('sys:2'));
+      release();
+      active = 'sys:1';
+      w.dispatchEvent(new w.Event('cat-cafe:console-theme-changed'));
+      await w.__settled();
+      expect(w.eval('pdlThemes().active')).toBe('sys:2');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      release();
+      dom.window.close();
+    }
+  });
+  it('replays a theme notice after a degraded startup recovers the first preference read', async () => {
+    const late = Promise.withResolvers<unknown>();
+    let first = true;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!first) return Promise.resolve({ themes: { active: 'sys:2', customs: [] } });
+        first = false;
+        return late.promise;
+      };
+    });
+    try {
+      expect(w.eval('THEME_DEGRADED')).toBe(true);
+      w.clowderChat.emit('cat-cafe:console-theme-changed', undefined);
+      late.resolve({ themes: { active: 'sys:1', customs: [] } });
+      await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('sys:2'), { timeout: 3000 });
+      expect(w.eval('THEME_DEGRADED')).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('takes over theme documents a member changed without reloading the page', async () => {
     let stored: unknown = { active: 'sys:1', customs: [] };
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
@@ -6125,6 +6183,44 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('pdlThemes().active')).toBe('c1');
       expect(w.eval("pdlSlotOf('settings')")).toBe('rail.top');
       expect(w.eval('window.__samePage')).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('drops private slots and open targets from the previous custom theme on a remote switch', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      const customs = w.eval(`['a', 'b'].map(function (id) {
+        const src = pdlSlotOf('memory'), slot = pdlClone(PDL_BASE.slots[src]);
+        const entry = slot.kids.splice(slot.kids.findIndex(k => k.id === 'memory'), 1)[0];
+        entry.open = { page: 'memory', node: 'mem', anchor: 'main', as: id === 'a' ? 'cover' : 'float' };
+        const full = { slots: { [src]: slot, ['ct:' + id]: { display: 'icon', accepts: '*', kids: [entry] } } };
+        const base = pdlBaseNew();
+        pdlBaseFill(full, base);
+        return { id, name: id, full, base, from: 'sys:1', skin: 'default', palette: 'cream' };
+      })`);
+      const activate = async (active: string) => {
+        stored = { active, customs };
+        expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+        await w.__settled();
+      };
+      const original = w.eval("pdlSlotOf('memory')");
+      await activate('a');
+      expect(w.eval("pdlSlotOf('memory')")).toBe('ct:a');
+      expect(w.eval("pdlOpenOf('memory').as")).toBe('cover');
+      await activate('b');
+      expect(w.eval("pdlSlotOf('memory')")).toBe('ct:b');
+      expect(w.eval("pdlOpenOf('memory').as")).toBe('float');
+      expect(w.eval("pdlSlotDef('ct:a')")).toBeNull();
+      await activate('sys:1');
+      expect(w.eval("pdlSlotOf('memory')")).toBe(original);
+      expect(w.eval("pdlSlotDef('ct:b')")).toBeNull();
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();

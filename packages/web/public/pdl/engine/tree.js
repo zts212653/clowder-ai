@@ -18,6 +18,8 @@ function pdlEffectiveSync() {
   const full = S.pdlDoc && S.pdlDoc.full;
   Object.keys(PDL_BASE).forEach(function (kind) {
     const reg = PDL_ROOTS[kind](), base = PDL_BASE[kind], ov = (full && full[kind]) || {};
+    /* 切换文档时丢掉上一份独有的内容容器，否则入口索引会先命中旧位置。视图另有插件登记。 */
+    if (kind === 'slots') Object.keys(reg).forEach(function (rid) { if (!base[rid] && !ov[rid]) delete reg[rid]; });
     Object.keys(base).forEach(function (rid) { reg[rid] = ov[rid] ? pdlClone(ov[rid]) : base[rid]; });   /* 文档里那份保持干净：插件插入只落在拷贝上 */
     Object.keys(ov).forEach(function (rid) { if (!base[rid]) reg[rid] = pdlClone(ov[rid]); });   /* 用户自己加的容器 */
   });

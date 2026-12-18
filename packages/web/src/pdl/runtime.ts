@@ -47,6 +47,27 @@ export const scriptSources = [
 
 let startup: Promise<void> | undefined;
 
+// The preference snapshot can precede a slow package read. Listen immediately, but let
+// the engine finish applying the snapshot before reconciling any changes received meanwhile.
+export function listenForThemeChanges(target: Window, mounted: Promise<void>) {
+  const event = 'cat-cafe:console-theme-changed';
+  let active = true;
+  const changed = async () => {
+    try {
+      await mounted;
+    } catch {
+      // The host reports startup failures. There is no engine to refresh.
+      return;
+    }
+    if (active) target.clowderChat.emit(event, undefined);
+  };
+  target.addEventListener(event, changed);
+  return () => {
+    active = false;
+    target.removeEventListener(event, changed);
+  };
+}
+
 export function mountChat(port: ChatPort): Promise<void> {
   startup ??= startChat(port);
   return startup;
