@@ -24,6 +24,8 @@ export interface CliSpawnOptions {
   managedArgvFlags?: readonly string[];
   /** stdout parser mode. Defaults to NDJSON for existing CLI providers. */
   outputMode?: 'ndjson' | 'plainText';
+  /** Optional byte limit for a plain-text probe's buffered stdout. */
+  maxStdoutBytes?: number;
   /** Working directory for the process */
   cwd?: string;
   /**

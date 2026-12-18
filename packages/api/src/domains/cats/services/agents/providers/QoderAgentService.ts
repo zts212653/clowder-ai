@@ -71,6 +71,12 @@ import { neutralizeAtTokensForFileExpansion } from './at-token-neutralization.js
 import { type RawArchiveSink, sanitizeRawEvent } from './codex-audit-hooks.js';
 import { resolveProviderMcpConfigResolution } from './provider-mcp-config.js';
 import {
+  listQoderModels,
+  type QoderCustomModelIdentity,
+  type QoderModelListInput,
+  resolveQoderCustomModelIdentity,
+} from './qoder-custom-model-identity.js';
+import {
   checkQoderProtocolVersion,
   extractQoderUsage,
   isQoderResultErrorEvent,
@@ -201,6 +207,8 @@ export interface QoderAgentServiceConfig {
   model: string;
   /** 可选覆盖 binary（默认 resolveCliCommand('qodercn')；测试注入用） */
   binary?: string;
+  /** Read-only native catalog seam; used only for provider/model custom IDs. */
+  listModels?: (input: QoderModelListInput) => Promise<string>;
   /** 注入 spawn（测试；生产走共享 spawnCli 的默认 spawn） */
   spawnFn?: SpawnFn;
   /** 注入 profile 审计文件系统（测试；默认真实 fs） */
@@ -446,6 +454,7 @@ export function qoderInitGate(
   initEvent: unknown,
   requestedModel: string,
   expected: QoderInitExpectation = DISABLED_INIT_EXPECTATION,
+  customIdentity?: QoderCustomModelIdentity,
 ): { ok: true; cliDrift?: string; model?: string } | { ok: false; reason: string } {
   const version = checkQoderProtocolVersion(initEvent);
   if (!version.ok) return version;
@@ -498,11 +507,15 @@ export function qoderInitGate(
       };
     }
   }
+  // Custom model IDs are mapped only by this member's native --list-models catalog.
+  // Built-in names and the catalog-proven display name still match case-sensitively.
   // P1④ 精确匹配（大小写敏感）。L1 夹具实测：未认证 CLI 回报小写 auto（auth-error），
   // 静默回落回报 Auto（silent-model-fallback）——任何与请求值不同的字符串（含大小写
   // 漂移）都是 fail closed；配置值必须等于 CLI 精确回报值。
   const actualModel = e.model;
-  if (typeof actualModel !== 'string' || actualModel !== requestedModel) {
+  const catalogBoundDisplayName =
+    customIdentity?.requestedModel === requestedModel ? customIdentity.displayName : undefined;
+  if (typeof actualModel !== 'string' || (actualModel !== requestedModel && actualModel !== catalogBoundDisplayName)) {
     return {
       ok: false,
       reason: `model ${String(actualModel)} != requested ${requestedModel} (exact-match: silent fallback or case drift)`,
@@ -1115,6 +1128,44 @@ export class QoderAgentService implements AgentService {
       binary = resolved;
     }
 
+    let customIdentity: QoderCustomModelIdentity | undefined;
+    if (this.config.model.includes('/')) {
+      try {
+        const catalog = await (this.config.listModels ?? listQoderModels)({
+          binary,
+          profileDir: this.config.profileDir,
+          workingDirectory,
+          env: buildChildEnv(
+            buildQoderEnvOverrides({
+              profileDir: this.config.profileDir,
+              accountEnv: options?.accountEnv,
+            }),
+            { workingDirectory },
+          ),
+          ...(signal ? { signal } : {}),
+        });
+        customIdentity = resolveQoderCustomModelIdentity(catalog, this.config.model);
+      } catch (error) {
+        if (signal?.aborted) {
+          yield this.error('qoder invoke cancelled during model catalog query');
+          return;
+        }
+        const code = error instanceof Error ? error.message : 'qoder_custom_model_catalog_unavailable';
+        const hint =
+          code === 'qoder_custom_model_unavailable'
+            ? `请在此成员的 Qoder 配置目录 ${this.config.profileDir} 中用 /model 添加并验证该模型，再重试。`
+            : code === 'qoder_custom_model_identity_unverifiable'
+              ? '当前 CLI 目录输出不能验证完整模型 ID；请保留现有配置，不要重复添加模型。'
+              : '未能读取或验证此成员的模型目录，请检查 CLI 状态后重试。';
+        yield this.error(`qoder invoke rejected: ${code}: ${this.config.model}. ${hint}`);
+        return;
+      }
+    }
+    if (signal?.aborted) {
+      yield this.error('qoder invoke aborted before provider-request recorder');
+      return;
+    }
+
     const configuredToolAccess = this.config.toolAccess ?? 'disabled';
     const toolAccess: QoderToolAccess =
       configuredToolAccess === 'disabled' || options?.toolExecutionPolicy?.mode === 'read_only'
@@ -1361,7 +1412,7 @@ export class QoderAgentService implements AgentService {
         ? options.spawnCliOverride(cliOpts)
         : spawnCli(cliOpts, this.config.spawnFn ? { spawnFn: this.config.spawnFn } : undefined);
 
-      yield* this.consumeStream(events, expectedInit, toolAccess, options);
+      yield* this.consumeStream(events, expectedInit, toolAccess, options, customIdentity);
     } catch (err) {
       yield this.error(`qoder spawn failed: ${String(err)}`);
     } finally {
@@ -1377,6 +1428,7 @@ export class QoderAgentService implements AgentService {
     expectedInit: QoderInitExpectation,
     toolAccess: QoderToolAccess,
     options?: AgentServiceOptions,
+    customIdentity?: QoderCustomModelIdentity,
   ): AsyncIterable<AgentMessage> {
     const { catId, model } = this.config;
     let initSeen = false;
@@ -1420,7 +1472,7 @@ export class QoderAgentService implements AgentService {
 
       const e = event as Record<string, unknown>;
       if (e.type === 'system' && e.subtype === 'init') {
-        const gate = qoderInitGate(event, model, expectedInit);
+        const gate = qoderInitGate(event, model, expectedInit, customIdentity);
         if (!gate.ok) {
           resultError = `qoder init gate failed (fail closed): ${gate.reason}`;
           break; // 触发 spawnCli finally 的共享有界终止

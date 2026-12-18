@@ -335,6 +335,112 @@ test('qoderInitGate: version, permissionMode, tools, mcp, model all enforced (mi
   assert.equal(qoderInitGate({ ...good, model: 'Auto' }, 'qwen-max').ok, false, 'silent Auto fallback red');
 });
 
+test('custom model init accepts only the display name bound to the requested ID in this profile catalog', () => {
+  const id = 'bailian/qwen4.0-max-tp';
+  const displayName = 'Qwen-4.0-Max (Alibaba Cloud Model Studio)';
+  const init = { protocol_version: '1.4.0', permissionMode: 'default', model: displayName, tools: [], mcp_servers: [] };
+  const identity = { requestedModel: id, displayName };
+  assert.equal(qoderInitGate(init, id, undefined, identity).ok, true);
+  assert.equal(qoderInitGate(init, id).ok, false, 'a similar-looking name is not proof of a model binding');
+  assert.equal(qoderInitGate({ ...init, model: 'Auto' }, id, undefined, identity).ok, false);
+  assert.equal(qoderInitGate(init, 'bailian/another-model', undefined, identity).ok, false);
+});
+
+test('invoke resolves custom model identity before launch and preserves its CLI model ID', async () => {
+  const id = 'bailian/qwen4.0-max-tp';
+  const displayName = 'Qwen-4.0-Max (Alibaba Cloud Model Studio)';
+  let lookedUp = false;
+  let spawned = 0;
+  const svc = makeSvc({
+    model: id,
+    listModels: async (input) => {
+      assert.equal(input.profileDir, '/p');
+      lookedUp = true;
+      return `MODEL\nAuto\n${displayName} (${id})\n`;
+    },
+    spawnFn: (_cmd, args) => {
+      assert.equal(lookedUp, true, 'catalog evidence must precede model launch');
+      assert.equal(args[args.indexOf('-m') + 1], id);
+      spawned++;
+      return fakeChild(
+        fixtureLines('success').map((line) => {
+          const event = JSON.parse(line);
+          if (event.subtype === 'init') event.model = displayName;
+          return JSON.stringify(event);
+        }),
+      );
+    },
+  });
+  const out = await runInvoke(svc, 'reply ok', { workingDirectory: '/tmp' });
+  assert.equal(spawned, 1);
+  assert.ok(
+    out.some((m) => m.type === 'done'),
+    JSON.stringify(out),
+  );
+  assert.equal(out.find((m) => m.type === 'done').metadata.requestedModel, id);
+});
+
+test('an unconfigured custom model returns an actionable error before any inference or prompt recording', async () => {
+  const id = 'bailian/qwen3.8-flash-tp';
+  let spawned = 0;
+  let recorded = 0;
+  const svc = makeSvc({
+    model: id,
+    listModels: async () => 'MODEL\nAuto\nQwen3.8-Flash\n',
+    spawnFn: () => {
+      spawned++;
+      return fakeChild([]);
+    },
+  });
+  const out = await runInvoke(svc, 'reply ok', {
+    workingDirectory: '/tmp',
+    beforeProviderLaunch: async () => {
+      recorded++;
+    },
+  });
+  assert.equal(spawned, 0);
+  assert.equal(recorded, 0);
+  assert.equal(out[0]?.type, 'error');
+  assert.match(out[0]?.error ?? '', /qoder_custom_model_unavailable/);
+  assert.ok(out[0].error.includes(id));
+});
+
+test('cancellation during custom catalog discovery never records or launches a model prompt', async () => {
+  const controller = new AbortController();
+  let recorded = 0;
+  let spawned = 0;
+  const svc = makeSvc({
+    model: 'bailian/model',
+    listModels: async () => {
+      controller.abort();
+      return 'MODEL\nCustom (bailian/model)\n';
+    },
+    spawnFn: () => {
+      spawned++;
+      return fakeChild([]);
+    },
+  });
+  const out = await runInvoke(svc, 'cancelled prompt', {
+    workingDirectory: '/tmp',
+    signal: controller.signal,
+    beforeProviderLaunch: async () => {
+      recorded++;
+    },
+  });
+  assert.equal(recorded, 0);
+  assert.equal(spawned, 0);
+  assert.ok(out[0]?.error?.includes('aborted'));
+  assert.ok(!out[0]?.error?.includes('/model'));
+});
+
+test('an unverifiable long custom ID never asks the operator to add the model again', async () => {
+  const id = `provider/${'x'.repeat(55)}`;
+  const svc = makeSvc({ model: id, listModels: async () => `MODEL\nCustom (${id.slice(0, 39)}…)\n` });
+  const out = await runInvoke(svc, 'reply ok', { workingDirectory: '/tmp' });
+  assert.match(out[0]?.error ?? '', /identity_unverifiable/);
+  assert.ok(!out[0]?.error?.includes('/model 添加'));
+});
+
 test('L2: init gate accepts only the exact basic + readonly-memory surface and a connected memory server', () => {
   const expectedTools = [
     ...QODER_BASIC_TOOLS,

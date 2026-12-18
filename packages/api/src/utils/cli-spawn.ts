@@ -761,7 +761,8 @@ export async function* spawnCli(
     let plainTextResult: { stdout: string } | undefined;
 
     if (options.outputMode === 'plainText') {
-      const stdoutChunks: string[] = [];
+      const stdoutChunks: Buffer[] = [];
+      let stdoutBytes = 0;
       const plaintext = (stdoutDrain.stream as AsyncIterable<Buffer | string>)[Symbol.asyncIterator]();
       let pendingNext = plaintext.next();
 
@@ -823,7 +824,12 @@ export async function* spawnCli(
         const { done, value } = raceResult.result;
         if (done) break;
 
-        stdoutChunks.push(value.toString());
+        const chunk = typeof value === 'string' ? Buffer.from(value) : value;
+        stdoutBytes += chunk.byteLength;
+        if (options.maxStdoutBytes !== undefined && stdoutBytes > options.maxStdoutBytes) {
+          throw new Error('CLI plain-text stdout exceeds the configured byte limit');
+        }
+        stdoutChunks.push(chunk);
         if (terminationStreamDrainDeadline === undefined) {
           resetTimeout();
           if (probe) probe.notifyActivity();
@@ -834,7 +840,8 @@ export async function* spawnCli(
         lastEventType = 'stdout';
         pendingNext = plaintext.next();
       }
-      plainTextResult = { stdout: stdoutChunks.join('') };
+      // A UTF-8 character may span chunks; decode only after joining raw bytes.
+      plainTextResult = { stdout: Buffer.concat(stdoutChunks, stdoutBytes).toString('utf8') };
     } else {
       const ndjson = parseNDJSON(stdoutDrain.stream)[Symbol.asyncIterator]();
       let pendingNext = ndjson.next();
