@@ -10,7 +10,7 @@ import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
 
 interface NativeSessionControlRouteOptions extends FastifyPluginOptions {
-  readonly enabled: boolean;
+  readonly enabled: boolean | ((catId: string) => boolean);
   readonly agentRegistry: AgentRegistry;
   readonly contextEpochOwner: ContextEpochOwner;
   readonly deliveryCursorStore: Pick<DeliveryCursorStore, 'getCursor' | 'getSeenCursor'>;
@@ -21,9 +21,13 @@ interface NativeSessionControlRouteOptions extends FastifyPluginOptions {
 
 interface NativeSessionControlRequest {
   Params: { threadId: string; catId: string };
+  Body: { sessionId?: string } | undefined;
 }
 
 interface NativeCompactionTarget {
+  readonly recordId: string;
+  readonly workingDirectory?: string;
+  readonly policyRevision: string;
   readonly catId: string;
   readonly threadId: string;
   readonly userId: string;
@@ -36,8 +40,24 @@ export async function nativeSessionControlRoutes(
   app: FastifyInstance,
   options: NativeSessionControlRouteOptions,
 ): Promise<void> {
+  const compacting = new Set<string>();
+  app.get<{ Params: { threadId: string } }>(
+    '/api/threads/:threadId/native-compaction-capabilities',
+    async (request, reply) => {
+      const userId = resolveStrictUserId(request);
+      if (!userId) return reply.status(401).send({ error: 'Identity required' });
+      const thread = await options.threadStore.get(request.params.threadId);
+      if (!thread) return reply.status(404).send({ error: 'Thread not found' });
+      if (!canAccessThread(thread, userId)) return reply.status(403).send({ error: 'Access denied' });
+      return {
+        catIds: [...options.agentRegistry.getAllEntries()]
+          .filter(([catId, service]) => compactionEnabled(options, catId) && !!service.requestNativeCompaction)
+          .map(([catId]) => catId),
+      };
+    },
+  );
   app.post<NativeSessionControlRequest>('/api/threads/:threadId/sessions/:catId/compact-native', (request, reply) =>
-    handleNativeCompaction(request, reply, options),
+    handleNativeCompaction(request, reply, options, compacting),
   );
 }
 
@@ -45,9 +65,13 @@ async function handleNativeCompaction(
   request: FastifyRequest<NativeSessionControlRequest>,
   reply: FastifyReply,
   options: NativeSessionControlRouteOptions,
+  compacting: Set<string>,
 ): Promise<unknown> {
   const target = await resolveNativeCompactionTarget(request, reply, options);
   if (!target) return;
+  const key = JSON.stringify([target.userId, target.threadId, target.catId]);
+  if (compacting.has(key)) return reply.status(409).send({ error: 'Session is busy', code: 'NATIVE_SESSION_BUSY' });
+  compacting.add(key);
   try {
     // Evidence canary, not a transactional guard: observeCompaction commits the
     // epoch transition before the second snapshot. A mismatch fails this UAT
@@ -59,24 +83,47 @@ async function handleNativeCompaction(
     const onObserved: NonNullable<
       Parameters<NonNullable<typeof target.service.requestNativeCompaction>>[0]['onObserved']
     > = async (event) => {
-      observedDecision = await options.contextEpochOwner.observeCompaction({
-        userId: target.userId,
-        catId: target.catId,
-        threadId: target.threadId,
-        event,
-      });
-      observedEventId = event.eventId;
+      if (observedEventId !== event.eventId) {
+        observedDecision = await options.contextEpochOwner.observeCompaction({
+          userId: target.userId,
+          catId: target.catId,
+          threadId: target.threadId,
+          event,
+        });
+        observedEventId = event.eventId;
+        if (!observedDecision.replayed)
+          await options.sessionChainStore.recordCompressionEvent(target.recordId, target.policyRevision, event.eventId);
+      }
+      if (event.contextUsage) {
+        const { usedTokens, windowTokens } = event.contextUsage;
+        await options.sessionChainStore.update(target.recordId, {
+          contextHealth: {
+            usedTokens,
+            windowTokens,
+            fillRatio: usedTokens / windowTokens,
+            source: 'exact',
+            measuredAt: Date.now(),
+          },
+        });
+      }
     };
     const event = await target.service.requestNativeCompaction?.({
       sessionId: target.sessionId,
       invocationId: `native-compact-${randomUUID()}`,
       timeoutMs: 120_000,
       userId: target.userId,
+      workingDirectory: target.workingDirectory,
       ...(target.nativeSessionBinding ? { nativeSessionBinding: target.nativeSessionBinding } : {}),
       onObserved,
     });
     if (!event) return reply.status(409).send(unsupported());
-    if (observedEventId !== event.eventId) await onObserved(event);
+    if ('outcome' in event) {
+      const after = await readCursorSnapshot(options.deliveryCursorStore, target);
+      if (after.delivery !== cursorsBefore.delivery || after.seen !== cursorsBefore.seen)
+        return reply.status(502).send({ code: 'NATIVE_COMPACTION_CURSOR_CHANGED', error: 'Cursor state changed' });
+      return reply.send({ outcome: 'not_needed', cursorState: 'preserved' });
+    }
+    await onObserved(event);
     const decision = observedDecision!;
     const cursorsAfter = await readCursorSnapshot(options.deliveryCursorStore, target);
     if (cursorsBefore.delivery !== cursorsAfter.delivery || cursorsBefore.seen !== cursorsAfter.seen) {
@@ -92,6 +139,7 @@ async function handleNativeCompaction(
       contextEpoch: decision.contextEpoch,
       contextMode: decision.contextMode,
       cursorState: 'preserved',
+      ...(event.contextUsageStatus ? { contextUsageStatus: event.contextUsageStatus } : {}),
     });
   } catch (error) {
     const unavailable = isNativeSessionUnavailable(error);
@@ -99,6 +147,8 @@ async function handleNativeCompaction(
       error: unavailable ? 'Native session unavailable' : 'Provider compaction failed',
       code: unavailable ? 'NATIVE_SESSION_UNAVAILABLE' : 'NATIVE_COMPACTION_FAILED',
     });
+  } finally {
+    compacting.delete(key);
   }
 }
 
@@ -119,7 +169,7 @@ async function resolveNativeCompactionTarget(
   reply: FastifyReply,
   options: NativeSessionControlRouteOptions,
 ): Promise<NativeCompactionTarget | null> {
-  if (!options.enabled) return reply.status(404).send({ error: 'Not found' });
+  if (!compactionEnabled(options, request.params.catId)) return reply.status(404).send({ error: 'Not found' });
   const userId = resolveStrictUserId(request);
   if (!userId) return reply.status(401).send({ error: 'Identity required' });
   const { threadId, catId } = request.params;
@@ -135,7 +185,12 @@ async function resolveNativeCompactionTarget(
   if (!session?.cliSessionId || !service.requestNativeCompaction) {
     return reply.status(409).send(unsupported());
   }
+  if (request.body?.sessionId && request.body.sessionId !== session.cliSessionId)
+    return reply.status(409).send({ error: 'Native session changed', code: 'NATIVE_SESSION_CHANGED' });
   return {
+    recordId: session.id,
+    workingDirectory: session.workingDirectory,
+    policyRevision: session.appliedPolicy?.revision ?? 'native-control',
     userId,
     threadId,
     catId,
@@ -145,11 +200,17 @@ async function resolveNativeCompactionTarget(
   };
 }
 
+function compactionEnabled(options: NativeSessionControlRouteOptions, catId: string): boolean {
+  return typeof options.enabled === 'function' ? options.enabled(catId) : options.enabled;
+}
+
 function isNativeSessionUnavailable(error: unknown): boolean {
   return (
     error instanceof Error &&
     (error.message === 'codex_native_session_owner_unavailable' ||
       error.message === 'agy_native_session_owner_unavailable' ||
+      error.message === 'mcode_native_session_owner_unavailable' ||
+      error.message === 'ACP session has an active lease; refusing concurrent ownership' ||
       error.message.includes('already has an active host lease'))
   );
 }

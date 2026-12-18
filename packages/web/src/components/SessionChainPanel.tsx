@@ -123,6 +123,13 @@ export interface SessionChainProjection {
   unsealedCountByCat: ReadonlyMap<string, number>;
   hasRecentCompact: boolean;
   compactingSessionId: string | null;
+  /** null/absent means this deployment's capability has not been confirmed. */
+  nativeCompactionCatIds?: ReadonlySet<string> | null;
+  nativeCompactionResult?: {
+    sessionId: string;
+    outcome: 'observed' | 'not_needed';
+    contextUsageStatus?: 'unavailable';
+  } | null;
   sealingSessionId: string | null;
   restoringSessionId: string | null;
   onCompact: (session: SessionSummary) => Promise<void>;
@@ -252,6 +259,16 @@ export function SessionChainPanel({
   const [restoringSessionId, setRestoringSessionId] = useState<string | null>(null);
   const [sealingSessionId, setSealingSessionId] = useState<string | null>(null);
   const [compactingSessionId, setCompactingSessionId] = useState<string | null>(null);
+  const [compactionCapability, setCompactionCapability] = useState<{
+    threadId: string;
+    catIds: ReadonlySet<string>;
+  } | null>(null);
+  const [compactionResult, setCompactionResult] = useState<{
+    threadId: string;
+    sessionId: string;
+    outcome: 'observed' | 'not_needed';
+    contextUsageStatus?: 'unavailable';
+  } | null>(null);
   const [actionFailure, setActionFailure] = useState<SessionActionFailure | null>(null);
   const actionError = actionFailure?.message ?? null;
   const [chainCollapsed, setChainCollapsed] = useState(false);
@@ -336,6 +353,29 @@ export function SessionChainPanel({
       cancelled = true;
     };
   }, [threadId, sealSignal, refreshKey, completionRevision]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCompactionCapability(null);
+    const loadCapability = async () => {
+      try {
+        const response = await apiFetch(`/api/threads/${threadId}/native-compaction-capabilities`);
+        if (!response.ok) return;
+        const data = (await response.json()) as { catIds?: unknown };
+        if (!Array.isArray(data.catIds) || !data.catIds.every((id): id is string => typeof id === 'string')) return;
+        if (!cancelled) setCompactionCapability({ threadId, catIds: new Set(data.catIds) });
+      } catch {
+        // A failed capability read leaves this action unavailable; a session ID is not support evidence.
+      }
+    };
+    void loadCapability();
+    return () => {
+      cancelled = true;
+    };
+  }, [threadId, sealSignal, refreshKey, completionRevision]);
+
+  const nativeCompactionCatIds = compactionCapability?.threadId === threadId ? compactionCapability.catIds : null;
+  const nativeCompactionResult = compactionResult?.threadId === threadId ? compactionResult : null;
 
   const visibleSessions = loadedThreadId === threadId ? sessions : [];
   const unsealedSessions = visibleSessions.filter((s) => s.status === 'active');
@@ -443,20 +483,33 @@ export function SessionChainPanel({
     if (
       compactingSessionId ||
       !session.cliSessionId ||
+      !nativeCompactionCatIds?.has(session.catId) ||
       runningCatIds.has(session.catId) ||
       hasMultipleUnsealedRecords(session.catId)
     )
       return;
     setActionFailure(null);
+    setCompactionResult(null);
     setCompactingSessionId(session.id);
     try {
       const response = await apiFetch(`/api/threads/${threadId}/sessions/${session.catId}/compact-native`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: session.cliSessionId }),
       });
       if (!response.ok) {
         setActionFailure(await readSessionActionFailure(response, 'compact'));
         return;
       }
+      const result = (await response.json()) as { outcome?: unknown; contextUsageStatus?: unknown };
+      if (result.outcome !== 'observed' && result.outcome !== 'not_needed')
+        throw new Error('Unknown compaction result');
+      setCompactionResult({
+        threadId,
+        sessionId: session.id,
+        outcome: result.outcome,
+        ...(result.contextUsageStatus === 'unavailable' ? { contextUsageStatus: 'unavailable' as const } : {}),
+      });
       setRefreshKey((key) => key + 1);
     } catch {
       setActionFailure({ operation: 'compact', message: '原生压缩请求失败' });
@@ -478,6 +531,8 @@ export function SessionChainPanel({
       unsealedCountByCat,
       hasRecentCompact,
       compactingSessionId,
+      nativeCompactionCatIds,
+      nativeCompactionResult,
       sealingSessionId,
       restoringSessionId,
       onCompact: handleNativeCompact,
@@ -524,6 +579,12 @@ export function SessionChainPanel({
         >
           {isV2 ? sessionActionErrorCopy(actionFailure, t) : actionError}
         </div>
+      )}
+      {nativeCompactionResult && (
+        <p role="status" className="mb-2 px-2 text-micro text-cafe-muted">
+          {nativeCompactionResult.outcome === 'not_needed' ? t.compactNotNeeded : t.compactObserved}
+          {nativeCompactionResult.contextUsageStatus === 'unavailable' && <> · {t.compactUsageUnavailable}</>}
+        </p>
       )}
 
       {/* Post-compact safety alert */}
@@ -658,14 +719,22 @@ export function SessionChainPanel({
                       data-testid={`compact-native-session-${session.id}`}
                       onClick={() => void handleNativeCompact(session)}
                       disabled={
-                        compactingSessionId !== null || isStale || invocationIsActive || multipleUnsealedRecords
+                        compactingSessionId !== null ||
+                        isStale ||
+                        invocationIsActive ||
+                        multipleUnsealedRecords ||
+                        !nativeCompactionCatIds?.has(session.catId)
                       }
                       title={
-                        invocationIsActive
-                          ? t.stopBeforeCompact
-                          : multipleUnsealedRecords
-                            ? t.verifyTarget
-                            : t.compactHint
+                        !nativeCompactionCatIds
+                          ? t.compactCapabilityUnknown
+                          : !nativeCompactionCatIds.has(session.catId)
+                            ? t.compactUnsupported
+                            : invocationIsActive
+                              ? t.stopBeforeCompact
+                              : multipleUnsealedRecords
+                                ? t.verifyTarget
+                                : t.compactHint
                       }
                       className="rounded border border-cafe-subtle px-2 py-0.5 text-micro text-cafe-secondary hover:bg-cafe-surface-elevated disabled:cursor-not-allowed disabled:opacity-50"
                     >

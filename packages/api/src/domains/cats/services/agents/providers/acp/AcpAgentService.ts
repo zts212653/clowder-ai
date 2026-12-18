@@ -67,6 +67,7 @@ import { AcpSessionBindingError } from './active-session-cache.js';
 import { createAgyAcpPermissionHandler } from './agy/agy-acp-permission.js';
 import { type AgyAcpConfig, prepareAgyAcpSession, selectAgyAcpModel } from './agy/agy-acp-session.js';
 import { type AcpRequestInputBridge, createAcpRequestInputBridge } from './icode/runtime-interaction-adapter.js';
+import { requestMcodeCompaction } from './mcode-native-compaction.js';
 import { captureNativeDefaults, defaultsForNativeResume } from './native-session-defaults.js';
 import { applySessionConfiguration } from './session-configuration.js';
 import type {
@@ -148,6 +149,7 @@ type PromptPhase =
   | 'busy_backoff';
 
 export interface AcpAgentServiceConfig {
+  nativeCompaction?: 'minimax_code';
   antigravity?: AgyAcpConfig;
   catId: CatId;
   pool: AcpProcessPool;
@@ -204,6 +206,7 @@ export interface AcpAgentServiceConfig {
 export type GeminiAcpAdapterConfig = AcpAgentServiceConfig;
 
 export class AcpAgentService implements AgentService {
+  readonly requestNativeCompaction?: AgentService['requestNativeCompaction'];
   private readonly antigravity?: AgyAcpConfig;
   readonly catId: CatId;
   private readonly pool: AcpProcessPool;
@@ -258,6 +261,26 @@ export class AcpAgentService implements AgentService {
     this.omitSessionMcpServers = config.omitSessionMcpServers === true;
     this.idleTtlMs = config.idleTtlMs ?? DEFAULT_ACP_IDLE_TTL_MS;
     this.agentBusyRetryDelaysMs = config.agentBusyRetryDelaysMs ?? DEFAULT_AGENT_BUSY_RETRY_DELAYS_MS;
+    if (config.nativeCompaction === 'minimax_code') {
+      this.requestNativeCompaction = async (input) => {
+        const lease = await this.pool.acquire(this.poolKey, { sessionId: input.sessionId });
+        try {
+          if (lease.canResumeRequestedSession === false) throw new Error('mcode_native_session_owner_unavailable');
+          this.pool.rememberSession?.(this.poolKey, input.sessionId, lease);
+          return requestMcodeCompaction({
+            ...input,
+            workingDirectory: input.workingDirectory ?? this.projectRoot,
+            client: lease.client as unknown as Parameters<typeof requestMcodeCompaction>[0]['client'],
+            // A deadline can return before a delayed session/load settles. Keep
+            // its lease until the actual operation drains, preventing a new writer.
+            onSettled: () => lease.release(),
+          });
+        } catch (error) {
+          lease.release();
+          throw error;
+        }
+      };
+    }
   }
 
   /**
@@ -307,7 +330,7 @@ export class AcpAgentService implements AgentService {
       authoritativeUsage: true,
       usageTelemetry: this.observedUsageUpdate ? 'available' : 'conditional',
       nativeWindowControl,
-      nativeCompressionControl: false,
+      nativeCompressionControl: this.requestNativeCompaction !== undefined,
       observesCompression: false,
       reason: this.observedUsageUpdate
         ? `Active ACP agent emitted authoritative usage_update telemetry${

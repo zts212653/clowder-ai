@@ -113,6 +113,11 @@ interface PoolEntry {
   idleTimer: ReturnType<typeof setTimeout> | null;
 }
 
+interface SessionReservation {
+  token: symbol;
+  keys: Set<string>;
+}
+
 function serializeKey(key: PoolKey): string {
   return `${key.projectPath}::${key.providerProfile}`;
 }
@@ -135,6 +140,8 @@ export class AcpProcessPool {
   private readonly rejectActiveSessionLease: boolean;
   private readonly entries = new Map<string, PoolEntry[]>();
   private readonly sessionOwners = new Map<string, PoolEntry>();
+  private readonly activeSessionLeases = new Map<string, symbol>();
+  private readonly leaseReservations = new WeakMap<AcpLease, SessionReservation>();
   /** Persisted session ids that must never be loaded again after unacknowledged local termination. */
   private readonly sealedSessions = new Set<string>();
   private readonly clientFactory: AcpClientFactory;
@@ -190,6 +197,46 @@ export class AcpProcessPool {
     if (this.closed) throw new Error('Pool is closed');
     if (this.retiring) throw new Error('Pool is retired');
 
+    if (!this.rejectActiveSessionLease) return this.acquireCarrier(poolKey, options);
+    // Claim the logical session before the first await, including cold spawn,
+    // retirement and session/load. Carrier affinity is only known afterwards.
+    const reservation: SessionReservation = { token: Symbol(), keys: new Set() };
+    if (options.sessionId?.trim()) this.reserveSession(poolKey, options.sessionId.trim(), reservation);
+    const releaseReservation = () => {
+      for (const key of reservation.keys) {
+        if (this.activeSessionLeases.get(key) === reservation.token) this.activeSessionLeases.delete(key);
+      }
+    };
+    try {
+      const carrier = await this.acquireCarrier(poolKey, options);
+      const lease: AcpLease = {
+        ...carrier,
+        release: () => {
+          try {
+            carrier.release();
+          } finally {
+            releaseReservation();
+          }
+        },
+      };
+      this.leaseReservations.set(lease, reservation);
+      return lease;
+    } catch (error) {
+      releaseReservation();
+      throw error;
+    }
+  }
+
+  private reserveSession(poolKey: PoolKey, sessionId: string, reservation: SessionReservation): void {
+    const key = serializeSessionKey(poolKey, sessionId);
+    const owner = this.activeSessionLeases.get(key);
+    if (owner && owner !== reservation.token)
+      throw new Error('ACP session has an active lease; refusing concurrent ownership');
+    this.activeSessionLeases.set(key, reservation.token);
+    reservation.keys.add(key);
+  }
+
+  private async acquireCarrier(poolKey: PoolKey, options: AcpAcquireOptions): Promise<AcpLease> {
     const key = serializeKey(poolKey);
     await this.waitForRetirement(key);
     let entries = this.entries.get(key) ?? [];
@@ -218,8 +265,6 @@ export class AcpProcessPool {
       } else {
         const owner = this.sessionOwners.get(sessionKey);
         if (owner && !owner.turnCloseFailed && owner.state === 'ready' && owner.client.isAlive) {
-          if (this.rejectActiveSessionLease && owner.leaseCount > 0)
-            throw new Error('ACP session has an active lease; refusing concurrent ownership');
           if (!this.supportsMultiplexing && owner.client.isSafeForSingleFlightReuse === false) {
             this.sealSession(poolKey, sessionId);
             canResumeRequestedSession = false;
@@ -342,6 +387,8 @@ export class AcpProcessPool {
       return;
     }
 
+    const reservation = this.leaseReservations.get(lease);
+    if (reservation) this.reserveSession(poolKey, trimmedSessionId, reservation);
     this.sessionOwners.set(sessionKey, entry);
   }
 
@@ -414,6 +461,7 @@ export class AcpProcessPool {
     await this.retirements.drain().catch((error: unknown) => failures.push(error));
     await Promise.allSettled(this.inFlightSpawns);
     this.sessionOwners.clear();
+    this.activeSessionLeases.clear();
     this.sealedSessions.clear();
     this._metrics.liveProcessCount = 0;
     this._metrics.activeLeaseCount = 0;

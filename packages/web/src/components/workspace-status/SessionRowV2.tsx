@@ -108,12 +108,27 @@ export function SessionRowV2({
         </p>
       )}
       {ambiguous && session.status === 'sealed' && <p className="status-v2-muted">{t.restoreAmbiguity}</p>}
+      {owner.nativeCompactionResult?.sessionId === session.id && (
+        <p role="status" className="status-v2-muted">
+          {owner.nativeCompactionResult.outcome === 'not_needed' ? chain.compactNotNeeded : chain.compactObserved}
+          {owner.nativeCompactionResult.contextUsageStatus === 'unavailable' && <> · {chain.compactUsageUnavailable}</>}
+        </p>
+      )}
       <div className="status-v2-actions">
         {unsealed && session.cliSessionId && (
           <button
             type="button"
             data-testid={`compact-native-session-${session.id}`}
-            disabled={cannotTarget || owner.compactingSessionId !== null}
+            disabled={
+              cannotTarget || owner.compactingSessionId !== null || !owner.nativeCompactionCatIds?.has(session.catId)
+            }
+            title={
+              !owner.nativeCompactionCatIds
+                ? chain.compactCapabilityUnknown
+                : !owner.nativeCompactionCatIds.has(session.catId)
+                  ? chain.compactUnsupported
+                  : undefined
+            }
             onClick={() => void owner.onCompact(session)}
           >
             {owner.compactingSessionId === session.id ? chain.compacting : t.compact}

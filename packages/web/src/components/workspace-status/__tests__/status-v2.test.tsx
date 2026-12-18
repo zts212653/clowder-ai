@@ -10,8 +10,12 @@ const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock('@/utils/api-client', () => ({ apiFetch: (...args: unknown[]) => fetchMock(...args) }));
 vi.mock('@/hooks/useCatData', () => ({
   useCatData: () => ({
-    cats: ['codex61-sol', 'opus55', 'gemini'].map((id) => ({ id, displayName: id })),
-    getCatById: (id: string) => ({ id, displayName: id }),
+    cats: ['codex61-sol', 'opus55', 'gemini'].map((id) => ({
+      id,
+      displayName: id,
+      color: { primary: '#5B8C5A', secondary: '#D4E6D3' },
+    })),
+    getCatById: (id: string) => ({ id, displayName: id, color: { primary: '#5B8C5A', secondary: '#D4E6D3' } }),
   }),
   formatCatName: (cat: { displayName: string }) => cat.displayName,
 }));

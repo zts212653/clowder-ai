@@ -1,0 +1,98 @@
+{
+  "cliVersion": "0.8.8",
+  "boundary": "Isolated MINIMAX_DATA_DIR; native models and API handler real; Hub stores and pool client lease supplied by isolated fixture; no daily sessions or configuration mutated",
+  "results": [
+    {
+      "model": "minimax/MiniMax-M3#none-thinking",
+      "sessionId": "mvs_71f169f226b44e31b29e62e0e0ff113c",
+      "emptyOutcome": {
+        "eventId": "context-compaction:mcode:mvs_71f169f226b44e31b29e62e0e0ff113c:empty-minimax/MiniMax-M3#none-thinking",
+        "runtimeSessionId": "mvs_71f169f226b44e31b29e62e0e0ff113c",
+        "evidenceRef": "mcode_acp_compact:mvs_71f169f226b44e31b29e62e0e0ff113c:empty-minimax/MiniMax-M3#none-thinking",
+        "contextUsage": {
+          "usedTokens": 20435,
+          "windowTokens": 512000
+        }
+      },
+      "compactOutcome": {
+        "outcome": "observed",
+        "transition": "context_compacted",
+        "replayed": false,
+        "contextEpoch": 2,
+        "contextMode": "cold",
+        "cursorState": "preserved"
+      },
+      "continuedSameSession": true,
+      "nonceRetained": true
+    },
+    {
+      "model": "minimax/MiniMax-M4",
+      "sessionId": "mvs_7d3941ae86bb4a828bd2fe0e4bba4b03",
+      "emptyOutcome": {
+        "contextUsage": {
+          "usedTokens": 20347,
+          "windowTokens": 400000
+        },
+        "eventId": "context-compaction:mcode:mvs_7d3941ae86bb4a828bd2fe0e4bba4b03:empty-minimax/MiniMax-M4",
+        "runtimeSessionId": "mvs_7d3941ae86bb4a828bd2fe0e4bba4b03",
+        "evidenceRef": "mcode_acp_compact:mvs_7d3941ae86bb4a828bd2fe0e4bba4b03:empty-minimax/MiniMax-M4"
+      },
+      "compactOutcome": {
+        "outcome": "observed",
+        "transition": "context_compacted",
+        "replayed": false,
+        "contextEpoch": 2,
+        "contextMode": "cold",
+        "cursorState": "preserved"
+      },
+      "continuedSameSession": true,
+      "nonceRetained": true
+    },
+    {
+      "model": "minimax/MiniMax-M3.1-Flash",
+      "sessionId": "mvs_d0166d0431ff4ffebef790c184239bc6",
+      "emptyOutcome": {
+        "contextUsage": {
+          "usedTokens": 26248,
+          "windowTokens": 512000
+        },
+        "eventId": "context-compaction:mcode:mvs_d0166d0431ff4ffebef790c184239bc6:empty-minimax/MiniMax-M3.1-Flash",
+        "runtimeSessionId": "mvs_d0166d0431ff4ffebef790c184239bc6",
+        "evidenceRef": "mcode_acp_compact:mvs_d0166d0431ff4ffebef790c184239bc6:empty-minimax/MiniMax-M3.1-Flash"
+      },
+      "compactOutcome": {
+        "outcome": "observed",
+        "transition": "context_compacted",
+        "replayed": false,
+        "contextEpoch": 2,
+        "contextMode": "cold",
+        "cursorState": "preserved"
+      },
+      "continuedSameSession": true,
+      "nonceRetained": true
+    },
+    {
+      "model": "minimax/DeepSeek-Flash",
+      "sessionId": "mvs_c35f69444fcc46ab801fcf33dae0df15",
+      "emptyOutcome": {
+        "contextUsage": {
+          "usedTokens": 25912,
+          "windowTokens": 400000
+        },
+        "eventId": "context-compaction:mcode:mvs_c35f69444fcc46ab801fcf33dae0df15:empty-minimax/DeepSeek-Flash",
+        "runtimeSessionId": "mvs_c35f69444fcc46ab801fcf33dae0df15",
+        "evidenceRef": "mcode_acp_compact:mvs_c35f69444fcc46ab801fcf33dae0df15:empty-minimax/DeepSeek-Flash"
+      },
+      "compactOutcome": {
+        "outcome": "observed",
+        "transition": "context_compacted",
+        "replayed": false,
+        "contextEpoch": 2,
+        "contextMode": "cold",
+        "cursorState": "preserved"
+      },
+      "continuedSameSession": true,
+      "nonceRetained": true
+    }
+  ]
+}

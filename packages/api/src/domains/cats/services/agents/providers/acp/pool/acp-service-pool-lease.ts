@@ -171,5 +171,15 @@ export function bindAcpServicePoolLease<T extends AgentService>(
     return view;
   };
   service.invoke = (prompt, options) => prepare().invoke(prompt, options);
+  const compact = service.requestNativeCompaction?.bind(service);
+  if (compact)
+    service.requestNativeCompaction = async (input) => {
+      lease.beginWork();
+      try {
+        return await compact(input);
+      } finally {
+        await lease.endWork();
+      }
+    };
   return Object.assign(service, { forInvocation: prepare, disposeHostService: () => lease.release() });
 }

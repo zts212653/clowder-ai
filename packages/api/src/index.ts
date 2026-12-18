@@ -7051,7 +7051,12 @@ async function main(): Promise<void> {
   });
   const { nativeSessionControlRoutes } = await import('./routes/native-session-control-routes.js');
   await app.register(nativeSessionControlRoutes, {
-    enabled: process.env.CAT_CAFE_DEPLOYMENT_ID === 'alpha',
+    enabled: (catId) => {
+      if (process.env.CAT_CAFE_DEPLOYMENT_ID === 'alpha') return true;
+      if (!agentRegistry.has(catId)) return false;
+      const capability = agentRegistry.get(catId).contextCapability?.();
+      return capability?.carrier === 'acp' && capability.nativeCompressionControl === true;
+    },
     sessionChainStore,
     threadStore,
     agentRegistry,

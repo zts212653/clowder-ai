@@ -6,7 +6,12 @@ import { writeShellLanguage } from '@/components/shell/shell-language';
 
 const mocks = vi.hoisted(() => ({ shell: 'v2', fetch: vi.fn() }));
 vi.mock('@/components/shell/shell-presentation', () => ({ useShellPresentation: () => mocks.shell }));
-vi.mock('@/utils/api-client', () => ({ apiFetch: (...args: unknown[]) => mocks.fetch(...args) }));
+vi.mock('@/utils/api-client', () => ({
+  apiFetch: (...args: unknown[]) =>
+    String(args[0]).endsWith('/native-compaction-capabilities')
+      ? Promise.resolve({ ok: true, json: async () => ({ catIds: ['codex'] }) })
+      : mocks.fetch(...args),
+}));
 vi.mock('@/hooks/useCatData', () => ({ useCatData: () => ({ cats: [], getCatById: () => undefined }) }));
 vi.mock('@/components/CloudConversationLink', () => ({ CloudConversationLink: () => null }));
 
@@ -65,6 +70,7 @@ const cases = [
     '后端原始压缩错误',
     'Wait for this Agent’s work to finish before compacting.',
   ],
+  ['compact', 'NATIVE_SESSION_CHANGED', 409, '后端原始会话已变化', 'The session changed; refresh and try again.'],
   [
     'compact',
     'NATIVE_COMPACTION_UNSUPPORTED',

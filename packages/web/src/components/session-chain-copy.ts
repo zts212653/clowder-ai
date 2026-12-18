@@ -49,6 +49,7 @@ export function sessionActionErrorCopy(failure: SessionActionFailure, t: typeof 
     active_session_changed: t.activeSessionChanged,
     session_switch_busy: t.restoreBusy,
     NATIVE_SESSION_BUSY: t.compactBusy,
+    NATIVE_SESSION_CHANGED: t.sessionChanged,
     NATIVE_COMPACTION_UNSUPPORTED: t.compactUnsupported,
     NATIVE_SESSION_UNAVAILABLE: t.nativeUnavailable,
     NATIVE_COMPACTION_CURSOR_CHANGED: t.compactCursorChanged,

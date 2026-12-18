@@ -20,7 +20,10 @@ afterAll(() => {
 let mockApiFetch: ReturnType<typeof vi.fn<(...args: unknown[]) => unknown>>;
 
 vi.mock('@/utils/api-client', () => ({
-  apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+  apiFetch: (...args: unknown[]) =>
+    String(args[0]).endsWith('/native-compaction-capabilities')
+      ? Promise.resolve({ ok: true, json: async () => ({ catIds: Object.keys(MOCK_CATS) }) })
+      : mockApiFetch(...args),
 }));
 
 // Stub ContextHealthBar and TokenCacheBar to avoid pulling in their dependencies
@@ -178,6 +181,8 @@ describe('F24: SessionChainPanel', () => {
     await flushFetch();
     expect(mockApiFetch).toHaveBeenCalledWith('/api/threads/thread-1/sessions/codex/compact-native', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'native-1' }),
     });
   });
 

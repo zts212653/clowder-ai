@@ -714,6 +714,17 @@ final-generation card 与 mapper-only canonical subject 均有真实 route fixtu
 | S3 | compacted epoch | 同一只猫 | provider 发出 compaction → epoch+1 → 重发可信定向包但不重放已读消息 | compaction transition fixture |
 | S4 | missing truth source | 新猫 | artifact 已删除或 subject 已 supersede → 导航显示未定位 + drill 入口 | stale artifact fixture |
 
+### MiniMax Code 手动原生压缩适配（PR #93）
+
+- **Scope unit**: user × cat × thread × native session；适用于米可 3、米可 4、米可 31 与墨墨。
+- **Entry**: 当前成员的会话侧栏。仅部署已开放、服务声明支持、原会话可精确定位且闲置时，启用现有压缩按钮；能力未知或不支持时禁用并解释原因。
+- **Flow**: 点击按钮 → 校验用户归属与卡片期待的原生 ID → 在首次 acquire/load 前与普通发送共用会话占用 → 加载原 ID 并执行 `/compact` → 按原生命令回执反馈结果 → 刷新原记录后继续向同一个原生 ID 发送消息。
+- **Results**: 明确完成才提交 compaction observation，推进既有 epoch 并在原 SessionChainStore 记录一次压缩；明确无需压缩时不推进 epoch、不增加计数。失败保留原历史并给出错误，不隐式新建替代会话。
+- **Usage boundary**: 只采用 `/compact` 事件流实际回传的有效用量；缺失时保留压缩成功，单独提示“用量暂未更新”。不再为可选用量发送 `/context` 或其他 prompt，避免读超时触发取消并封存已完成压缩的会话。真正的 load/compact 超时仍取消精确 ID，并保留池的封存保护。
+- **Evidence**: [真实 ACP 客户端的同 ID 续聊与取消回归](../../packages/api/test/acp/mcode-compaction-continuation.test.js)、[控制器回归](../../packages/api/test/acp/mcode-native-compaction.test.ts)、[四模型隔离原生验收](../../review-notes/2026-12-18-mcode-compact/native-results.json)及[验证边界](../../review-notes/2026-12-18-mcode-compact/validation.md)。cursor 前后快照仍只具有上文所述 evidence canary 的证明力。
+
+本节是既有 `compact-native` 入口的成员适配记录，复用原 session/epoch owner；不更改 F296 的既有状态、owner 或已关闭 AC，也不扩大全局 hot-carrier 承诺。本适配的合入、Alpha 与日用激活进度由 [PR #93](https://github.com/08mamba24/clowder-ai/pull/93) 和原 Task `0001797567798325-000571-a8d2ff0d` 跟踪，不能由 F296 原终态推断本适配已上线。
+
 ## Acceptance Criteria
 
 <!-- 每条 AC trace 回 Why：冷启动防假权威、热续防重复、压缩后防错误去重；均须由非作者通过测试输出或 prompt snapshot 复核。 -->

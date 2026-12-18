@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import type { CatConfig } from '@cat-cafe/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -283,6 +284,9 @@ async function ensureAcpPool(
         }
       : {
           ...acpConfig,
+          ...(basename(acpConfig.command).replace(/\.(?:cmd|exe)$/i, '') === 'mcode'
+            ? { rejectActiveSessionLease: true }
+            : {}),
           // DSH background turns and ZCode native warm sessions outlive a Hub
           // lease; catalog config cannot opt them back into multiplexing.
           supportsMultiplexing: resolveEffectiveAcpSupportsMultiplexing(acpConfig),
@@ -484,6 +488,9 @@ export async function createAcpServiceForConfig(
   // AcpAgentService so capability toggles take effect without registry rebuild.
   return bindAcpServicePoolLease(
     new AcpAgentService({
+      ...(basename(acpConfig.command).replace(/\.(?:cmd|exe)$/i, '') === 'mcode'
+        ? { nativeCompaction: 'minimax_code' as const }
+        : {}),
       ...(spawn.antigravity ? { antigravity: spawn.antigravity, agentBusyRetryDelaysMs: [] } : {}),
       catId,
       pool,
