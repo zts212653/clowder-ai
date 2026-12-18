@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { memoryDescriptor } from '@clowder-ai/plugin-memory-contract';
-import { INDEX_THREADS_OBSERVE } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { INDEX_THREADS_OBSERVE, INDEX_THREADS_WRITE } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { createTimelineChanges } from '../dist/domains/cats/services/stores/shared/timeline-changes.js';
 import { currentPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
 import {
@@ -201,6 +201,128 @@ test('stopping during delivery retains an obligation for the next activation', a
   await start();
   await observe.replay();
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1], { threadId: 'edit', messageId: undefined, immediate: true });
+  assert.deepEqual(calls[1], { threadId: 'edit', immediate: true });
   assert.deepEqual(await Array.fromAsync(changes.pending()), []);
+});
+
+async function activateReader(provider, operation, calls, onDispatch) {
+  const instance = { pluginInstanceId: 'capability-reader' };
+  const packageRecord = {
+    pluginId: 'official.memory',
+    provenance: { kind: 'catalog', catalogId: 'official.memory', packageName: '@clowder-ai/memory-plugin' },
+  };
+  await provider.admit(
+    { instance, packageRecord },
+    {
+      exposes: async () => true,
+      async attempt(_id, method, request) {
+        if (method === 'memory.describe') {
+          return {
+            status: 'returned',
+            value: { ...memoryDescriptor(), operations: [...MEMORY_HOST_REQUIRED_OPERATIONS, operation] },
+          };
+        }
+        calls.push(request);
+        await onDispatch?.();
+        return { status: 'returned', value: null };
+      },
+    },
+  );
+  provider.markReady(instance.pluginInstanceId);
+}
+
+test('a writer without observe skips new marks and replay until a compatible activation', async () => {
+  const provider = new MemoryPluginHost();
+  const changes = createTimelineChanges('owner');
+  const calls = [];
+  let scans = 0;
+  const observe = createThreadIndexObserver(provider, 'owner', {
+    ...changes,
+    pending() {
+      scans++;
+      return changes.pending();
+    },
+  });
+  await observe({ userId: 'owner', threadId: 'offline', messageId: 'old' });
+  const before = await Array.fromAsync(changes.pending());
+  assert.equal(before.length, 1);
+  await activateReader(provider, INDEX_THREADS_WRITE, calls);
+  await observe({ userId: 'owner', threadId: 'new', messageId: 'ignored' });
+  await observe({ userId: 'owner', threadId: 'offline', immediate: true });
+  await observe.replay();
+  assert.deepEqual(calls, []);
+  assert.equal(scans, 0);
+  assert.deepEqual(await Array.fromAsync(changes.pending()), before);
+
+  await activateReader(provider, INDEX_THREADS_OBSERVE, calls);
+  await observe.replay();
+  assert.deepEqual(calls, [{ operation: INDEX_THREADS_OBSERVE, input: { threadId: 'offline', immediate: true } }]);
+  assert.deepEqual(await Array.fromAsync(changes.pending()), []);
+});
+
+test('the dispatch boundary rejects undeclared observe even when thread writes are available', async () => {
+  const provider = new MemoryPluginHost();
+  const calls = [];
+  await activateReader(provider, INDEX_THREADS_WRITE, calls);
+  const result = await provider.attempt(
+    { operation: INDEX_THREADS_OBSERVE, input: { threadId: 'owned' } },
+    { userId: 'owner', catId: 'user', threadId: 'owned', ownerAuthProvenance: 'strict', assertCurrent: async () => {} },
+  );
+  assert.equal(result.status, 'failed');
+  assert.equal(result.effect, 'not_started');
+  assert.deepEqual(calls, []);
+});
+
+test('a reader replaced while marking or yielding cannot deliver to the new activation', async () => {
+  const provider = new MemoryPluginHost();
+  const changes = createTimelineChanges('owner');
+  const calls = [];
+  const observe = createThreadIndexObserver(provider, 'owner', {
+    ...changes,
+    async mark(threadId) {
+      const revision = await changes.mark(threadId);
+      await activateReader(provider, INDEX_THREADS_WRITE, calls);
+      return revision;
+    },
+  });
+  await activateReader(provider, INDEX_THREADS_OBSERVE, calls);
+  await observe({ userId: 'owner', threadId: 'edited', messageId: 'old' });
+  await activateReader(provider, INDEX_THREADS_OBSERVE, calls);
+  const replay = observe.replay();
+  await activateReader(provider, INDEX_THREADS_OBSERVE, calls);
+  await replay;
+  assert.deepEqual(calls, []);
+  assert.equal((await Array.fromAsync(changes.pending())).length, 1);
+  await observe.replay();
+  assert.deepEqual(calls, [{ operation: INDEX_THREADS_OBSERVE, input: { threadId: 'edited', immediate: true } }]);
+});
+
+test('replay refreshes under the owner with a separate deadline and only acknowledges after completion', async (t) => {
+  const provider = new MemoryPluginHost();
+  const changes = createTimelineChanges('owner');
+  const observe = createThreadIndexObserver(provider, 'owner', changes);
+  await observe({ userId: 'owner', threadId: 'large', messageId: 'stale', immediate: true });
+  const calls = [];
+  const entered = Promise.withResolvers();
+  const accepted = Promise.withResolvers();
+  await activateReader(provider, INDEX_THREADS_OBSERVE, calls, () => {
+    entered.resolve();
+    return accepted.promise;
+  });
+  const timeout = t.mock.method(AbortSignal, 'timeout');
+  const replay = observe.replay();
+  await entered.promise;
+  try {
+    assert.equal((await Array.fromAsync(changes.pending())).length, 1);
+  } finally {
+    accepted.resolve();
+  }
+  await replay;
+  assert.deepEqual(calls, [{ operation: INDEX_THREADS_OBSERVE, input: { threadId: 'large', immediate: true } }]);
+  assert.deepEqual(await Array.fromAsync(changes.pending()), []);
+  await observe({ userId: 'owner', threadId: 'live', messageId: 'current' });
+  assert.deepEqual(
+    timeout.mock.calls.map((call) => call.arguments[0]),
+    [120_000, 5_000],
+  );
 });

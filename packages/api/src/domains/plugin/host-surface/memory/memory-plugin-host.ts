@@ -24,6 +24,7 @@ import {
   INDEX_PROJECT_DOCUMENTS,
   INDEX_SUMMARY_COMMIT,
   INDEX_SUMMARY_MAINTAIN,
+  INDEX_THREADS_OBSERVE,
   INDEX_THREADS_RECALL,
   INDEX_THREADS_WRITE,
   INDEX_VECTORS_COMMIT,
@@ -338,6 +339,7 @@ export class MemoryPluginHost {
     searchAnswerWrite: boolean;
     projectIndex: boolean;
     threadIndex: boolean;
+    threadObserve: boolean;
     threadRecall: boolean;
     summaryCommit: boolean;
     vectorIndex: boolean;
@@ -402,6 +404,7 @@ export class MemoryPluginHost {
       projectIndex: offered.operations.includes(INDEX_PROJECT_DOCUMENTS),
       searchAnswerWrite: offered.operations.includes(SEARCH_ANSWER_WRITE),
       threadIndex: offered.operations.includes(INDEX_THREADS_WRITE),
+      threadObserve: offered.operations.includes(INDEX_THREADS_OBSERVE),
       threadRecall: offered.operations.includes(INDEX_THREADS_RECALL),
       summaryCommit: [INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN].every((op) => offered.operations.includes(op)),
       vectorMaintenance: offered.operations.includes(INDEX_VECTORS_MAINTAIN),
@@ -459,6 +462,11 @@ export class MemoryPluginHost {
 
   canWriteSearchAnswers() {
     return this.#binding?.ready === true && this.#binding.searchAnswerWrite;
+  }
+
+  /** Undefined while unbound: keep changes until a reader declares its capabilities. */
+  supportsThreadObservation(): boolean | undefined {
+    return this.#binding?.threadObserve;
   }
 
   activationSignal(): AbortSignal | undefined {
@@ -666,6 +674,7 @@ export class MemoryPluginHost {
       (Object.hasOwn(tasteWriteOutputSchemas, request.operation) && !binding.tasteWrite) ||
       (request.operation === INDEX_PROJECT_DOCUMENTS && !binding.projectIndex) ||
       (request.operation === INDEX_THREADS_WRITE && !binding.threadIndex) ||
+      (request.operation === INDEX_THREADS_OBSERVE && !binding.threadObserve) ||
       (request.operation === INDEX_THREADS_RECALL && !binding.threadRecall) ||
       (request.operation === SEARCH_ANSWER_WRITE && !binding.searchAnswerWrite) ||
       ((request.operation === INDEX_SUMMARY_COMMIT || request.operation === INDEX_SUMMARY_MAINTAIN) &&
