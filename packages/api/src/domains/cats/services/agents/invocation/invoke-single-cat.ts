@@ -1061,7 +1061,7 @@ export interface InvocationParams {
   readonly outputFenced?: boolean;
   /** Exact persisted message bodies exposed to this child invocation's prompt. */
   readonly promptMessageIds?: readonly string[];
-  /** Persists per-target body exposure after child identity exists and before provider start. */
+  /** Persists per-target body exposure after child creation. Deferred projections wait for visible provider output. */
   readonly onPromptMessagesExposed?: (input: {
     threadId: string;
     userId: string;
@@ -1443,7 +1443,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     !frozenExecutionBinding.registeredAcpLaunch &&
     (!selectsAcp || isRegisteredKimi) &&
     (isRegisteredKimiPrint || service.restoresHistoryOnIdentityChange === true);
-  const deferKimiPromptCoverage = isRegisteredKimiPrint && Boolean(params.contextPromptFactory);
 
   // F247 KD-17: cloud-only cats skip provider CLI dispatch, but still own a
   // normal durable child invocation. The bounded Host transport branch runs
@@ -1597,8 +1596,6 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     if (bound.outcome === 'conflict' || bound.outcome === 'not_found')
       throw new Error(`turn_execution_prompt_coverage_${bound.outcome}:${invocationId}`);
   };
-  let awaitingKimiPromptExposure = deferKimiPromptCoverage;
-  let acknowledgeProjectedSeenCursor: (() => Promise<void>) | undefined;
   const recordedPromptMessageIds = new Set<string>();
   const exposeCurrentPromptMessages = async (): Promise<void> => {
     if (!params.onPromptMessagesExposed) return;
@@ -3313,6 +3310,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     let nativeAuthContinuation: NativeAuthContinuation | undefined;
     let replayNativeReplacementHistory = false;
     let pendingL0ResumeNotice: { previousSessionId: string; replacementRecordId: string } | undefined;
+    // A rejected resume can replace this projection before any input is sent.
+    // Keep the launch boundary across both attempts: only the prepared request
+    // owns immutable coverage, and only visible output advances the seen cursor.
+    const deferPromptCoverage =
+      Boolean(params.contextPromptFactory) &&
+      (isRegisteredKimiPrint ||
+        (restoresRegisteredIdentityHistory && Boolean(sessionId) && !requiresStrictSavedResume));
+    let awaitingPromptExposure = deferPromptCoverage;
+    let acknowledgeProjectedSeenCursor: (() => Promise<void>) | undefined;
     const applyContextPromptFactory = async (): Promise<boolean> => {
       if (!params.contextPromptFactory) return false;
       if (!contextContinuityHandshake || !contextEpochDecision) {
@@ -3349,14 +3355,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         handshake: contextContinuityHandshake,
         decision: contextEpochDecision,
         ...(replaySealedHistory ? { replaySealedHistory } : {}),
-        ...(deferKimiPromptCoverage ? { deferSeenUntilPromptExposure: true } : {}),
+        ...(deferPromptCoverage ? { deferSeenUntilPromptExposure: true } : {}),
       });
       acknowledgeProjectedSeenCursor = projection.acknowledgeSeenCursor;
       prompt = projection.prompt;
       promptMessageIds = [...new Set(projection.promptMessageIds ?? [])];
       projectionDeltaSize = projection.deltaSize;
       syncAnchorPromptMessageIds();
-      if (!deferKimiPromptCoverage) {
+      if (!deferPromptCoverage) {
         await bindCurrentPromptCoverage();
         await exposeCurrentPromptMessages();
       }
@@ -5598,7 +5604,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               },
             }
           : {}),
-        ...(generationRecorder || deps.turnLifecycleHooks || deferKimiPromptCoverage
+        ...(generationRecorder || deps.turnLifecycleHooks || deferPromptCoverage
           ? {
               beforeProviderLaunch: async (prepared) => {
                 options.signal?.throwIfAborted();
@@ -5713,7 +5719,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                     };
                   } else submittedHookPrompt = undefined;
                 }
-                if (deferKimiPromptCoverage) await bindCurrentPromptCoverage();
+                if (deferPromptCoverage) await bindCurrentPromptCoverage();
                 options.signal?.throwIfAborted();
                 handoffCommitted = true;
                 return committed;
@@ -5926,10 +5932,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           if (openingAccepted && deferredSessionInit) yield* publishAcceptedSessionInit();
         }
         if (currentRequestGenerationCommit) await observeCurrentRequestGeneration(msg);
-        if (awaitingKimiPromptExposure && isUserVisibleSessionOutput(msg)) {
+        if (awaitingPromptExposure && isUserVisibleSessionOutput(msg)) {
           await exposeCurrentPromptMessages();
           await acknowledgeProjectedSeenCursor?.();
-          awaitingKimiPromptExposure = false;
+          awaitingPromptExposure = false;
         }
         if (suppressedNativeAuthError && msg.type === 'done') break;
         if (
@@ -6541,9 +6547,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           prompt = await params.rebuildPromptAfterSessionSeal();
         }
         if (hasTargetContinuityHandshake) {
-          // The identity belongs to exactly one channel. The rebuild below owns
-          // it, so make sure no earlier attempt left it on the options channel.
-          delete baseOptions.systemPrompt;
+          // Session instructions never enter the rebuilt prompt bytes. Only
+          // prompt-injected carriers must clear the duplicate options channel.
+          if (!service.usesSessionInstructions) delete baseOptions.systemPrompt;
           if (!params.contextPromptFactory && !params.rebuildPromptAfterSessionSeal) {
             throw new Error('context_continuity_cold_rebuild_unavailable');
           }
