@@ -162,6 +162,24 @@ describe('chat connection recovery without a page reload', () => {
     expect(socket.connect).toHaveBeenCalledTimes(1);
   });
 
+  it('announces the initial socket connection separately from reconnects', () => {
+    const connected = vi.fn();
+    const reconnected = vi.fn();
+    window.addEventListener('cat-cafe:socket-connected', connected);
+    window.addEventListener('cat-cafe:socket-reconnected', reconnected);
+    try {
+      mount();
+      expect(connected).toHaveBeenCalledTimes(1);
+      expect(reconnected).not.toHaveBeenCalled();
+      act(() => socket.serverEvent('connect'));
+      expect(connected).toHaveBeenCalledTimes(1);
+      expect(reconnected).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('cat-cafe:socket-connected', connected);
+      window.removeEventListener('cat-cafe:socket-reconnected', reconnected);
+    }
+  });
+
   it('refreshes the HTTP authority before reconnect and its approval catch-up', async () => {
     let release!: () => void;
     const invalidation = vi.fn();

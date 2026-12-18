@@ -6104,6 +6104,7 @@ describe('unmodified runtime and project chat bindings', () => {
   });
   it.each([
     { events: ['cat-cafe:console-theme-changed'] },
+    { events: ['cat-cafe:socket-connected'] },
     { events: ['cat-cafe:socket-reconnected'] },
     { events: ['cat-cafe:console-theme-changed', 'cat-cafe:socket-reconnected', 'cat-cafe:console-theme-changed'] },
   ])('reconciles a member save during startup on $events before mount completes', async ({ events }) => {
@@ -6710,13 +6711,17 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('rereads theme documents after the socket reconnects', async () => {
+  it.each([
+    'cat-cafe:socket-connected',
+    'cat-cafe:socket-reconnected',
+  ])('rereads theme documents on %s after mount', async (event) => {
     let stored: unknown = { active: 'sys:1', customs: [] };
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
       const get = fixture.get;
       fixture.get = (path, params) =>
         path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
     });
+    const release = listenForThemeChanges(w, Promise.resolve());
     try {
       w.eval('window.__samePage = true');
       // Saved elsewhere while this page was offline: its change notice never arrived.
@@ -6724,12 +6729,13 @@ describe('unmodified runtime and project chat bindings', () => {
         active: 'c1',
         customs: [{ id: 'c1', name: 'Saved offline', skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }],
       };
-      w.clowderChat.emit('cat-cafe:socket-reconnected', undefined);
+      w.dispatchEvent(new w.Event(event));
       await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('c1'));
       expect(w.eval('pdlThemes().customs[0].name')).toBe('Saved offline');
       expect(w.eval('window.__samePage')).toBe(true);
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      release();
       dom.window.close();
     }
   });
@@ -6787,6 +6793,26 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("A.tab({ op: 'show', r: 'panel', k: rtHome('panel') })");
       await w.__settled();
       expect(tool('git').dataset.edit).toBeUndefined();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('resets the rail cell on calculator moves and honors new drag positions', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      const cell = () => (w.document.querySelector('.rail [data-ckey="memory"]') as HTMLElement | null)?.dataset;
+      w.eval("pdlNodeMove('memory', 'rail.bottom', undefined, {cell: {anchor: 'end', cell: 7, t: 1}}); render(true)");
+      await w.__settled();
+      expect(cell()).toMatchObject({ anchor: 'end', cell: '7' });
+      w.eval("A.calcEntryMoveTo({id: 'memory', to: 'rail.top'})");
+      await w.__settled();
+      expect(w.eval("pdlSlotOf('memory')")).toBe('rail.top');
+      expect(cell()?.anchor).toBe('start');
+      expect(w.eval("pdlCells('rail').memory")).toBeUndefined();
+      w.eval("pdlNodeMove('memory', 'rail.bottom', undefined, {cell: {anchor: 'end', cell: 4, t: 2}}); render(true)");
+      await w.__settled();
+      expect(cell()).toMatchObject({ anchor: 'end', cell: '4' });
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();

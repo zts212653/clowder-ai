@@ -124,6 +124,7 @@ function pdlNodeMove(id, to, after, props) {
   pdlDocNodes(function (own) {
     const ra = own(a.kind, a.rid), list = pdlPathGet(ra, a.path.slice(0, -1)), n = list.splice(a.path[a.path.length - 1], 1)[0];
     const rb = own(b.kind, b.rid), box = b.path.length ? pdlPathGet(rb, b.path) : rb, kids = box.kids || box.items || box.blocks || (box.kids = []);
+    if (a.kind === 'slots' && a.rid !== b.rid) delete n.cell;   /* 原插槽的格子位置失效，拖动指定的新位置由下面的 props 写入 */
     Object.keys(props || {}).forEach(function (k) { if (props[k] == null) delete n[k]; else n[k] = props[k]; });
     pdlKidsPlace(kids, n, after);
   });

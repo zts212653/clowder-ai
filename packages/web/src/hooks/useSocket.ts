@@ -500,6 +500,8 @@ export function useSocket(
         window.dispatchEvent(new Event('cat-cafe:socket-reconnected'));
       } else {
         hasConnectedOnceRef.current = true;
+        // The theme snapshot may predate the first subscription to owner events.
+        window.dispatchEvent(new Event('cat-cafe:socket-connected'));
       }
     });
 

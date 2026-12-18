@@ -7,6 +7,7 @@ import {
   parseEntryOps,
   type ThemeBaseline,
   ThemeDocError,
+  type ThemesState,
   validateBaseline,
   validateThemesState,
 } from '../../../src/domains/console-themes/documents.js';
@@ -55,7 +56,7 @@ const baseline: ThemeBaseline = {
     'locked.slot': { accepts: '*', kids: [{ id: 'pinned', open: { page: 'pinned' } }] },
   },
 };
-const empty = { active: 'sys:1', customs: [] };
+const empty: ThemesState = { active: 'sys:1', customs: [] };
 const rejects = (fn: () => unknown, pattern: RegExp) =>
   assert.throws(fn, (e: unknown) => e instanceof ThemeDocError && pattern.test(e.message));
 type Slots = Record<string, { kids: { id?: string; title?: string; open?: Record<string, unknown> }[] }>;
@@ -84,6 +85,20 @@ describe('console theme documents', () => {
       (again.state.customs[0].full.slots as Slots)['rail.bottom'].kids.map((k) => k.id ?? 'placeholder'),
       ['docs', 'inbox', 'memory', 'pinned-doc', '#group', 'placeholder', 'docs-copy'],
     );
+  });
+
+  it('drops a saved rail cell only when changing slots and preserves the source document', () => {
+    const { state } = edit([{ op: 'move', id: 'memory', toSlot: 'rail.bottom', after: null }]);
+    const bottom = (state.customs[0].full.slots as Slots)['rail.bottom'].kids;
+    const memory = structuredClone(bottom[0]);
+    const placed = { ...memory, cell: { anchor: 'end', cell: 7, t: 1 } };
+    bottom[0] = placed;
+    const reordered = edit([{ op: 'move', id: 'memory', toSlot: 'rail.bottom', after: 'inbox' }], state);
+    const original = structuredClone(reordered.state);
+    assert.deepEqual((original.customs[0].full.slots as Slots)['rail.bottom'].kids[1], placed);
+    const moved = edit([{ op: 'move', id: 'memory', toSlot: 'rail.top' }], reordered.state);
+    assert.deepEqual((moved.state.customs[0].full.slots as Slots)['rail.top'].kids, [memory]);
+    assert.deepEqual(reordered.state, original);
   });
 
   it('applies open targets like the structure tab', () => {

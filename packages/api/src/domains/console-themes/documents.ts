@@ -395,6 +395,8 @@ function applyEntryOps(b: ThemeBaseline, custom: CustomTheme, ops: EntryOp[]): v
       if (why) fail(why, why.startsWith('unknown') ? 404 : 400);
       const [moved] = hit.kids.splice(hit.idx, 1);
       if (!isRecord(ownSlots[op.toSlot]) && !b.slots[op.toSlot]) fail(`slot ${op.toSlot} is not part of this theme`);
+      // A saved rail cell overrides the destination slot's default anchor.
+      if (hit.slot !== op.toSlot && isRecord(moved)) delete moved.cell;
       placeKid(own(op.toSlot).kids as unknown[], moved, op.after);
     } else if (op.op === 'open') {
       const hit = locate(s, op.id);
