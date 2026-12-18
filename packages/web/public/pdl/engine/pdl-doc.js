@@ -115,7 +115,7 @@ function pdlThemesSave(t) {
 }
 /* 写宿主一次一个：前一份还没写完就排在它后面（后发的不会被先发的盖掉）；没有在写的就当场发出 */
 let THEMES_GEN = 0, THEMES_BUSY = 0, THEMES_SEQ = 0;
-let THEMES_REFRESH_PENDING = false, THEMES_READ = Promise.resolve(false), THEMES_SESSION = null;
+let THEMES_REFRESH_PENDING = false, THEMES_READ = Promise.resolve(false), THEMES_SESSION = null, THEMES_RELEASE = null;
 function pdlThemesPut(t, j) {
   const send = function (doc) { return Promise.resolve(THEME_DOCS.write(doc)).finally(function () { THEMES_BUSY--; }); };
   THEMES_WRITE = THEMES_BUSY++ ? THEMES_WRITE.catch(function () {}).then(function () { return send(JSON.parse(j)); }) : send(t);
@@ -126,23 +126,38 @@ function pdlThemeSessionRenewed(previous) {
   const now = THEME_PACKS?.readScope?.snapshot();
   return !!previous?.ownerUserId && previous !== now && previous.ownerUserId === now?.ownerUserId;
 }
+/* 续期本身也可能失败，下一次确认账号时不一定有 HTTP 恢复事件。只等第一次确认，换账号就丢弃。 */
+function pdlWaitThemeOwner(ownerId, resume) {
+  const scope = THEME_PACKS?.readScope;
+  if (!ownerId || !scope || scope.snapshot().ownerUserId) return null;
+  const release = scope.subscribe(function () {
+    const owner = scope.snapshot().ownerUserId;
+    if (!owner) return;
+    release();
+    if (owner === ownerId) resume();
+  });
+  return release;
+}
 /* 宿主上的主题文档变了（别的页面、成员在对话里改的）：等自己没写完的先写完，再读回来换上，不刷新页面；换了主题包才整页载入（pdlThemeSync） */
 function pdlThemesRefresh(retryRenewal = true) {
   if (!THEME_DOCS) return Promise.resolve(false);
   if (THEME_DEGRADED) { THEMES_REFRESH_PENDING = true; return Promise.resolve(false); }   /* 启动读取得到的可能是通知前的文档，恢复后再读 */
+  THEMES_RELEASE?.(); THEMES_RELEASE = null;
   THEMES_REFRESH_PENDING = false;
   const seq = ++THEMES_SEQ, gen = THEMES_GEN;   /* 发起时就记下本页的写入代数：等旧写入期间又排了新写入，读回来的只会是旧的 */
   /* 文档和目录属于同一次会话。API 客户端据此确认 HTTP 恢复，换会话后丢弃旧结果。 */
   const scope = THEME_PACKS?.readScope, sessionIdentity = scope?.snapshot();
   const renew = function (previous) {
-    if (seq !== THEMES_SEQ || !retryRenewal || !pdlThemeSessionRenewed(previous)) return false;
-    return pdlThemesRefresh(false);
+    if (seq !== THEMES_SEQ || !retryRenewal) return false;
+    if (pdlThemeSessionRenewed(previous)) return pdlThemesRefresh(false);
+    THEMES_RELEASE = pdlWaitThemeOwner(previous?.ownerUserId, function () { void pdlThemesRefresh(false).catch(console.error); });
+    return false;
   };
   /* 续期时账号会短暂为空。此时收到的新通知要等同一账号重新确认。 */
   if (scope && !sessionIdentity.ownerUserId) {
     const previous = THEMES_SESSION;
     /* 让宿主先登记这次续期，避免重入时再次发起认证。 */
-    THEMES_READ = Promise.resolve().then(function () { return scope.ensure(); }).then(function () { return renew(previous); }, function () { return false; });
+    THEMES_READ = Promise.resolve().then(function () { return scope.ensure(); }).catch(function () {}).then(function () { return renew(previous); });
     return THEMES_READ;
   }
   THEMES_SESSION = sessionIdentity;
@@ -404,12 +419,14 @@ function pdlThemeSync() {
   const t = pdlThemes(), c = THEME_DEGRADED ? null : pdlThemeActive();
   const pack = pdlActivePack(t);
   if (!THEME_DEGRADED && pack !== PACK_LOADED) { THEMES_WRITE.catch(function () {}).then(function () { location.reload(); }); return; }   /* 换包：等本页的写入落定（失败也一样）再整页载入 */
+  const previousTree = S.pdlDoc?.full?.layout?.tree;
   S.pdlDoc = c ? { full: c.full, base: c.base } : null;
   const ro = (THEME_DEGRADED ? null : pdlSysTheme(t.active)) || PDL_SYS_THEMES[0];
   S.pdlSkin = c ? (c.skin || 'default') : ro.skin;
   const pal = c ? (c.palette || themeDefault()) : ro.palette;   /* 配色跟着主题走（不再单独选） */
   if (S.tweaks.skin !== pal) { S.tweaks.skin = pal; if (!THEME_DEGRADED) store.set('tweaks', S.tweaks); }
   PDL_THEME_SYNC.forEach(function (f) { f(); });
+  if (previousTree && typeof navRetireContainers === 'function') navRetireContainers(previousTree);
   /* 主题文档改了（背景、字号、布局……）：投影里留着的层跟着作废——露出来的时候按新的一版重画，
      不然被盖住的对话主窗口还留着旧背景 */
   if (typeof navStale === 'function') navStale();
@@ -551,26 +568,38 @@ function pdlBaselineSnapshot() {
 }
 /* 一份一份地发（上一份落定再发下一份）：旧的一份不会晚于新的一份写到宿主；排队期间又有更新的，旧的就不发了 */
 let BASELINE_SENT = null, BASELINE_WRITE = Promise.resolve();
-function pdlBaselinePublish() {
+function pdlBaselinePublish(retryRenewal = true) {
   if (!THEME_DOCS || !THEME_DOCS.baseline || THEME_DEGRADED || !PDL_LAYOUT.tree) return;
-  const b = pdlBaselineSnapshot(), j = JSON.stringify(b);
-  if (j === BASELINE_SENT) return;
-  BASELINE_SENT = j;
+  const b = pdlBaselineSnapshot(), json = JSON.stringify(b);
+  const scope = THEME_PACKS?.readScope;
+  const owner = scope?.snapshot().ownerUserId || THEMES_SESSION?.ownerUserId;
+  if (BASELINE_SENT?.json === json && BASELINE_SENT.owner === owner && !BASELINE_SENT.failed) return;
+  BASELINE_SENT?.release?.();
+  const publication = BASELINE_SENT = { json, owner, failed: false };
+  function waitForOwner(retry) {
+    publication.failed = true;
+    publication.release = pdlWaitThemeOwner(owner, function () { pdlBaselinePublish(retry); });
+  }
   BASELINE_WRITE = BASELINE_WRITE.then(async function () {
-    if (BASELINE_SENT !== j) return;
-    const sessionIdentity = THEME_PACKS?.readScope?.snapshot();
+    if (BASELINE_SENT !== publication) return;
+    const sessionIdentity = scope?.snapshot();
+    if (owner && owner !== sessionIdentity?.ownerUserId) return waitForOwner(retryRenewal);
     try {
       await THEME_DOCS.baseline(b);
     } catch (error) {
-      if (BASELINE_SENT !== j || !pdlThemeSessionRenewed(sessionIdentity)) throw error;
+      if (BASELINE_SENT !== publication || !retryRenewal) throw error;
+      if (!pdlThemeSessionRenewed(sessionIdentity)) return waitForOwner(false);
       await THEME_DOCS.baseline(b);
     }
   }).catch(function () {
-    if (BASELINE_SENT === j) BASELINE_SENT = null;
+    publication.failed = true;
   });
 }
 /* 恢复通知可能先于请求失败到达。等在途发布落定，再按当前语言和主题重取快照。 */
 function pdlBaselineRecover() {
-  void BASELINE_WRITE.then(function () { if (BASELINE_SENT === null) pdlBaselinePublish(); });
+  void BASELINE_WRITE.then(function () {
+    if (BASELINE_SENT && !BASELINE_SENT.failed) return;
+    if (!BASELINE_SENT?.owner || BASELINE_SENT.owner === THEME_PACKS?.readScope?.snapshot().ownerUserId) pdlBaselinePublish();
+  });
 }
 onStart('boot', function () { setTimeout(pdlBaselinePublish, 0); });

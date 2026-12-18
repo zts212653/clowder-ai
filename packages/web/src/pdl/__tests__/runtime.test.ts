@@ -6102,23 +6102,29 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('reconciles a member save during startup after the preference read and before mount completes', async () => {
+  it.each([
+    { events: ['cat-cafe:console-theme-changed'] },
+    { events: ['cat-cafe:socket-reconnected'] },
+    { events: ['cat-cafe:console-theme-changed', 'cat-cafe:socket-reconnected', 'cat-cafe:console-theme-changed'] },
+  ])('reconciles a member save during startup on $events before mount completes', async ({ events }) => {
     const mounted = Promise.withResolvers<void>();
     const read = Promise.withResolvers<void>();
     let active = 'sys:1';
+    let reads = 0;
     let release = () => {};
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture, target) => {
       release = listenForThemeChanges(target, mounted.promise);
       const get = fixture.get;
       fixture.get = (path, params) => {
         if (path !== '/api/config/console-themes') return get(path, params);
+        reads++;
         read.resolve();
         return Promise.resolve({ themes: { active, customs: [] } });
       };
       fixture.readDefaultTheme = async () => {
         await read.promise;
         active = 'sys:2';
-        target.dispatchEvent(new target.Event('cat-cafe:console-theme-changed'));
+        for (const event of events) target.dispatchEvent(new target.Event(event));
         return builtinThemes.read('default');
       };
     });
@@ -6126,10 +6132,12 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('pdlThemes().active')).toBe('sys:1');
       mounted.resolve();
       await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('sys:2'));
+      expect(reads).toBe(2);
       release();
       active = 'sys:1';
-      w.dispatchEvent(new w.Event('cat-cafe:console-theme-changed'));
+      for (const event of events) w.dispatchEvent(new w.Event(event));
       await w.__settled();
+      expect(reads).toBe(2);
       expect(w.eval('pdlThemes().active')).toBe('sys:2');
       expect(errors).not.toHaveBeenCalled();
     } finally {
@@ -6221,6 +6229,50 @@ describe('unmodified runtime and project chat bindings', () => {
       await activate('sys:1');
       expect(w.eval("pdlSlotOf('memory')")).toBe(original);
       expect(w.eval("pdlSlotDef('ct:b')")).toBeNull();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('opens Memory on the first click after its previous layout container disappears', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      const customs = w.eval(`['privatebox', 'main'].map(function (id) {
+        const src = pdlSlotOf('memory'), slot = pdlClone(PDL_BASE.slots[src]);
+        slot.kids.find(k => k.id === 'memory').open = { node: 'cafe.memory', anchor: id, as: 'cover' };
+        const tree = pdlClone(pdlTree());
+        if (id === 'privatebox') tree.kids.push({ key: id, dir: 'column', span: 'fit', slots: ['ct:' + id] });
+        const full = { layout: { tree }, slots: { [src]: slot } };
+        const base = pdlBaseNew();
+        pdlBaseFill(full, base);
+        return { id, name: id, full, base, from: 'sys:1', skin: 'default', palette: 'cream' };
+      })`);
+      const activate = async (active: string) => {
+        stored = { active, customs };
+        expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+        await w.__settled();
+      };
+      await activate('privatebox');
+      expect(w.eval("ctNode('privatebox')")).toBeTruthy();
+      const open = () => w.eval("pdlOpenNode(pdlOpenOf('memory'), null, 'memory')");
+      open();
+      await w.__settled();
+      expect(w.eval("navFrameAt('node:cafe.memory')")).toBe('privatebox');
+      const main = w.eval("navTop('main').id");
+      const local = w.eval("navTop('view-local').id");
+      await activate('main');
+      expect(w.eval("pdlOpenOf('memory').target")).toBe('main');
+      expect(w.eval("navTop('main').id")).toBe(main);
+      open();
+      await w.__settled();
+      expect(w.eval("navTop('main').f")).toBe('node:cafe.memory');
+      expect(w.eval('NAV.st.privatebox')).toBeUndefined();
+      expect(w.eval("navTop('view-local').id")).toBe(local);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
@@ -6442,6 +6494,15 @@ describe('unmodified runtime and project chat bindings', () => {
     { kind: 'catalog', status: 401, scenario: 'owner changed' },
     { kind: 'baseline', status: 401, scenario: 'owner changed' },
     { kind: 'document', status: 401, scenario: 'second 401' },
+    { kind: 'document', status: 401, scenario: 'failed renewal with notice' },
+    { kind: 'document', status: 401, scenario: 'failed renewal' },
+    { kind: 'catalog', status: 401, scenario: 'failed renewal' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal while queued' },
+    { kind: 'document', status: 401, scenario: 'failed renewal, owner changed' },
+    { kind: 'catalog', status: 401, scenario: 'failed renewal, owner changed' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal, owner changed' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal while queued, owner changed' },
   ])('reconciles a failed live theme $kind request after $status ($scenario)', async ({ kind, status, scenario }) => {
     const client = await vi.importActual<typeof import('@/utils/api-client')>('@/utils/api-client');
     const { apiSessionIdentity } = await import('@/utils/api-session-identity');
@@ -6451,6 +6512,9 @@ describe('unmodified runtime and project chat bindings', () => {
       kind === 'baseline' ? documentPath + '/baseline' : kind === 'catalog' ? catalogPath : documentPath;
     const active = kind === 'catalog' ? 'pkg:fresh-pack' : 'sys:2';
     const pending = kind === 'baseline' ? 'BASELINE_WRITE' : 'THEMES_READ';
+    const failedRenewal = scenario.startsWith('failed renewal');
+    const changed = scenario.endsWith('owner changed');
+    let sessions = 0;
     let live = false;
     let attempts = 0;
     let onRenewal: (() => void) | undefined;
@@ -6459,7 +6523,8 @@ describe('unmodified runtime and project chat bindings', () => {
         const notify = onRenewal;
         onRenewal = undefined;
         notify?.();
-        return Response.json({ userId: attempts && scenario === 'owner changed' ? 'other' : 'owner' });
+        if (++sessions === 2 && failedRenewal) return Response.json({}, { status: 503 });
+        return Response.json({ userId: attempts && changed ? 'other' : 'owner' });
       }
       if (url.endsWith(failedPath) && ++attempts <= (scenario === 'second 401' ? 2 : 1))
         return Response.json({}, { status });
@@ -6491,7 +6556,11 @@ describe('unmodified runtime and project chat bindings', () => {
         expect(w.eval('THEME_DEGRADED')).toBe(false);
         live = true;
         const notice = () => w.clowderChat.emit('cat-cafe:console-theme-changed', { active });
-        if (scenario === 'notice during renewal') onRenewal = notice;
+        if (scenario === 'notice during renewal' || scenario === 'failed renewal with notice') onRenewal = notice;
+        if (scenario.startsWith('failed renewal while queued')) {
+          onRenewal = () =>
+            w.eval("PACK_LIST = [{ id: 'queued', name: 'Queued', version: '1' }]; pdlBaselinePublish()");
+        }
         if (kind !== 'baseline') notice();
         await vi.waitFor(() => expect(attempts).toBeGreaterThan(0));
         await w.eval(pending);
@@ -6502,19 +6571,25 @@ describe('unmodified runtime and project chat bindings', () => {
           await vi.waitFor(() => expect(attempts).toBe(2));
           await w.eval(pending);
         }
-        const changed = scenario === 'owner changed';
+        if (failedRenewal) {
+          expect(apiSessionIdentity.getSnapshot().ownerUserId).toBeNull();
+          expect(w.eval('pdlThemes().active')).toBe('sys:1');
+          expect(attempts).toBe(1);
+          // Only session confirmation arrives. No socket or HTTP recovery event is synthesized.
+          await client.ensureApiSession();
+          await w.eval(pending);
+        }
         expect(apiSessionIdentity.getSnapshot().ownerUserId).toBe(changed ? 'other' : 'owner');
         const applied = kind !== 'baseline' && !changed && scenario !== 'second 401';
         expect(w.eval('pdlThemes().active')).toBe(applied ? active : 'sys:1');
         expect(attempts).toBe(changed ? 1 : 2);
         if (kind === 'catalog')
           expect(fetch.mock.calls.filter(([url]) => url.endsWith(documentPath))).toHaveLength(changed ? 1 : 2);
+        if (changed) w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
         await client.apiFetch('/api/cats');
         await w.__settled();
         expect(attempts).toBe(changed ? 1 : 2);
-        expect(fetch.mock.calls.filter(([url]) => url.endsWith('/api/session'))).toHaveLength(
-          scenario === 'second 401' ? 3 : 2,
-        );
+        expect(sessions).toBe(failedRenewal || scenario === 'second 401' ? 3 : 2);
         expect(errors).not.toHaveBeenCalled();
       } finally {
         dom.window.close();

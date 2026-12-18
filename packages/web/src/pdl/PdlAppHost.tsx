@@ -2637,9 +2637,9 @@ function ChatBinding({
     ];
     const forward = (event: Event) => {
       if (event.type === 'cat-cafe:socket-reconnected') {
+        // listenForThemeChanges forwards the reconnect itself, including during mount.
         setReadGeneration((generation) => generation + 1);
         window.clowderChat.emit('sources:needed', { added: [...neededNow.current], removed: [] });
-        window.clowderChat.emit(event.type, undefined);
       } else window.clowderChat.emit(event.type, (event as CustomEvent).detail);
     };
     events.forEach((event) => window.addEventListener(event, forward));

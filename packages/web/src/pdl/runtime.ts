@@ -50,21 +50,33 @@ let startup: Promise<void> | undefined;
 // The preference snapshot can precede a slow package read. Listen immediately, but let
 // the engine finish applying the snapshot before reconciling any changes received meanwhile.
 export function listenForThemeChanges(target: Window, mounted: Promise<void>) {
-  const event = 'cat-cafe:console-theme-changed';
+  const changed = 'cat-cafe:console-theme-changed';
+  const reconnected = 'cat-cafe:socket-reconnected';
   let active = true;
-  const changed = async () => {
+  let pending: string | undefined;
+  const forward = async (event: Event) => {
+    if (pending) {
+      // A reconnect also recovers baseline publication, so it covers both signals.
+      if (event.type === reconnected) pending = reconnected;
+      return;
+    }
+    pending = event.type;
     try {
       await mounted;
     } catch {
       // The host reports startup failures. There is no engine to refresh.
       return;
     }
-    if (active) target.clowderChat.emit(event, undefined);
+    const type = pending;
+    pending = undefined;
+    if (active) target.clowderChat.emit(type, undefined);
   };
-  target.addEventListener(event, changed);
+  target.addEventListener(changed, forward);
+  target.addEventListener(reconnected, forward);
   return () => {
     active = false;
-    target.removeEventListener(event, changed);
+    target.removeEventListener(changed, forward);
+    target.removeEventListener(reconnected, forward);
   };
 }
 
