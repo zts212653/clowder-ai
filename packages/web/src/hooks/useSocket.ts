@@ -500,6 +500,8 @@ export function useSocket(
         window.dispatchEvent(new Event('cat-cafe:socket-reconnected'));
       } else {
         hasConnectedOnceRef.current = true;
+        // The theme snapshot may predate the first subscription to owner events.
+        window.dispatchEvent(new Event('cat-cafe:socket-connected'));
       }
     });
 
@@ -651,6 +653,9 @@ export function useSocket(
     });
     socket.on('plugin_operation_changed', (data: { pluginId: string }) => {
       window.dispatchEvent(new CustomEvent('cat-cafe:plugin-operation-changed', { detail: data }));
+    });
+    socket.on('console_theme_changed', (data: { active: string }) => {
+      window.dispatchEvent(new CustomEvent('cat-cafe:console-theme-changed', { detail: data }));
     });
     socket.on('memory_matter_changed', () => {
       window.dispatchEvent(new Event(MEMORY_CHANGED));

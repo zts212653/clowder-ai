@@ -13,11 +13,17 @@ function pdlNodeId(x) { return x.type ? x.key || null : x.id || x.key || x.ref |
    被当前自定义主题改过的按 id 换成文档里的那份；换完重新套一遍插件的插入。读的地方不用分辨。 */
 const PDL_BASE = {};
 function pdlBaseTake() { Object.keys(PDL_ROOTS).forEach(function (kind) { PDL_BASE[kind] = Object.assign({}, PDL_ROOTS[kind]()); }); }
+/* 换语言只更新主题原有的内容容器。此时登记表里还可能有用户自己的容器和插件视图。 */
+function pdlBaseRelocalize() {
+  Object.keys(PDL_BASE.slots || {}).forEach(function (rid) { PDL_BASE.slots[rid] = PDL_SLOTS[rid]; });
+}
 onStart('data', pdlBaseTake);
 function pdlEffectiveSync() {
   const full = S.pdlDoc && S.pdlDoc.full;
   Object.keys(PDL_BASE).forEach(function (kind) {
     const reg = PDL_ROOTS[kind](), base = PDL_BASE[kind], ov = (full && full[kind]) || {};
+    /* 切换文档时丢掉上一份独有的内容容器，否则入口索引会先命中旧位置。视图另有插件登记。 */
+    if (kind === 'slots') Object.keys(reg).forEach(function (rid) { if (!base[rid] && !ov[rid]) delete reg[rid]; });
     Object.keys(base).forEach(function (rid) { reg[rid] = ov[rid] ? pdlClone(ov[rid]) : base[rid]; });   /* 文档里那份保持干净：插件插入只落在拷贝上 */
     Object.keys(ov).forEach(function (rid) { if (!base[rid]) reg[rid] = pdlClone(ov[rid]); });   /* 用户自己加的容器 */
   });
@@ -118,6 +124,7 @@ function pdlNodeMove(id, to, after, props) {
   pdlDocNodes(function (own) {
     const ra = own(a.kind, a.rid), list = pdlPathGet(ra, a.path.slice(0, -1)), n = list.splice(a.path[a.path.length - 1], 1)[0];
     const rb = own(b.kind, b.rid), box = b.path.length ? pdlPathGet(rb, b.path) : rb, kids = box.kids || box.items || box.blocks || (box.kids = []);
+    if (a.kind === 'slots' && a.rid !== b.rid) delete n.cell;   /* 原插槽的格子位置失效，拖动指定的新位置由下面的 props 写入 */
     Object.keys(props || {}).forEach(function (k) { if (props[k] == null) delete n[k]; else n[k] = props[k]; });
     pdlKidsPlace(kids, n, after);
   });

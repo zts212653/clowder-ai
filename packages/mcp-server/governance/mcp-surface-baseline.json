@@ -15542,6 +15542,241 @@
       "protectedImplementationDigest": "sha256:b44ddcbd812af8daa58166168622e9265eb17c2d3c10b2049b9d83d761773613"
     },
     {
+      "name": "cat_cafe_theme_activate",
+      "serverFamily": "collab",
+      "resourceFamily": "console-theme",
+      "actions": [
+        "update"
+      ],
+      "activeState": "canonical",
+      "description": "Switch the owner's active console theme (a system theme, an installed theme package or a custom theme). Nothing is deleted. Use when: the owner asks to switch or restore a theme. Switching to another package reloads open consoles.",
+      "descriptionDigest": "sha256:81649ca1c876b50c9fd5dfb575211674c8bba4f204ee4ba8b40da9e4be0654cd",
+      "descriptionCharacters": 230,
+      "descriptionTokensCl100kBase": 48,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Theme id from the summary: sys:<n>, pkg:<package id> or a custom theme id.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "inputSchemaDigest": "sha256:7d8099c712d6d8bb772f847042164b17a0917898de7d7b29a473473c16f5402f",
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "runtimeProfiles": [
+        "full"
+      ],
+      "schemaDelivery": {
+        "evidenceRef": "file:packages/mcp-server/src/tools/console-theme-tools.ts",
+        "policy": "host-default"
+      },
+      "implementationRef": "module:./tools/console-theme-tools.js#handleThemeActivate",
+      "protectedImplementationDigest": "sha256:a99cd194ac711626765db4b9f7ed44fea2ad4a0e708e19722a91a1f5d7f62807"
+    },
+    {
+      "name": "cat_cafe_theme_edit",
+      "serverFamily": "collab",
+      "resourceFamily": "console-theme",
+      "actions": [
+        "update"
+      ],
+      "activeState": "canonical",
+      "description": "Adjust the owner's console entries like the theme calculator does: move an entry to another slot, set where it opens (follow container / popup / a container), or hide/show it. A built-in theme is first copied into a custom theme that becomes active (the owner can switch back any time); open consoles update without reloading. Use when: the owner asks for a console layout change in conversation. Output: the edited theme id/name and whether it was created. GOTCHA: edits the console refuses (move range, page-only slots, forced containers, essential entries, views without a popup) are refused here too, with the reason.",
+      "descriptionDigest": "sha256:230b7b305b394dcb7ae52aac783c19cfbc656be11fb15b8b7a0c0fd90c4f3265",
+      "descriptionCharacters": 621,
+      "descriptionTokensCl100kBase": 128,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "createNew": {
+            "description": "Copy the theme into a new custom theme before editing.",
+            "type": "boolean"
+          },
+          "entryOps": {
+            "description": "Entry edits, applied in order.",
+            "items": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "after": {
+                      "description": "Sibling entry id to follow; null = first; omit = last.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "description": "Entry id from the structure section.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "move",
+                      "type": "string"
+                    },
+                    "toSlot": {
+                      "description": "Target slot id.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "id",
+                    "toSlot"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "open",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "Where it opens: null = follow its container, \"float\" = popup window, or a container key.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "id",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "hidden": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "hide",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "id",
+                    "hidden"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "name": {
+            "description": "Name of the new copy, or rename the edited custom theme.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "themeId": {
+            "description": "Edit this custom theme instead of the active one.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "entryOps"
+        ],
+        "type": "object"
+      },
+      "inputSchemaDigest": "sha256:482d5a134cba0daad2a1a9befcb6622b3746cf1fc5e26ebe187c6452cd9cc8f5",
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "runtimeProfiles": [
+        "full"
+      ],
+      "schemaDelivery": {
+        "evidenceRef": "file:packages/mcp-server/src/tools/console-theme-tools.ts",
+        "policy": "host-default"
+      },
+      "implementationRef": "module:./tools/console-theme-tools.js#handleThemeEdit",
+      "protectedImplementationDigest": "sha256:a99cd194ac711626765db4b9f7ed44fea2ad4a0e708e19722a91a1f5d7f62807"
+    },
+    {
+      "name": "cat_cafe_theme_inspect",
+      "serverFamily": "collab",
+      "resourceFamily": "console-theme",
+      "actions": [
+        "read"
+      ],
+      "activeState": "canonical",
+      "description": "Read the owner's console theme: the active theme, the themes to switch to and (section 'structure') the layout containers and the entries in every slot, with their open settings. Use when: the owner asks you to move a console entry, change where it opens, hide it, or switch themes — read ids here first. NOT for: chat backgrounds or colours. GOTCHA: plugin entries are inserted by the browser and are not listed; the structure comes from what the console last published, so if it says it has none, ask the owner to open the console with that theme once.",
+      "descriptionDigest": "sha256:c139b163dea391243e7e0c3fa5badf584fd03d7aa1bc52b42f51522d97772335",
+      "descriptionCharacters": 554,
+      "descriptionTokensCl100kBase": 120,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "section": {
+            "description": "summary (default): active theme and the themes to switch to. structure: also containers and the entries in every slot.",
+            "enum": [
+              "summary",
+              "structure"
+            ],
+            "type": "string"
+          },
+          "themeId": {
+            "description": "Describe this theme instead of the active one (structure section).",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "inputSchemaDigest": "sha256:6023102bf927b2834a7529681def24e7dbe75e938b761b0a64742b34dbd2491f",
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "runtimeProfiles": [
+        "full",
+        "readonly"
+      ],
+      "schemaDelivery": {
+        "evidenceRef": "file:packages/mcp-server/src/tools/console-theme-tools.ts",
+        "policy": "host-default"
+      },
+      "implementationRef": "module:./tools/console-theme-tools.js#handleThemeInspect",
+      "protectedImplementationDigest": "sha256:a99cd194ac711626765db4b9f7ed44fea2ad4a0e708e19722a91a1f5d7f62807"
+    },
+    {
       "name": "cat_cafe_update_bootcamp_state",
       "serverFamily": "collab",
       "resourceFamily": "guide-bootcamp",

@@ -111,7 +111,92 @@ let THEME_DOCS = null, THEMES_HELD = null, THEMES_WRITE = Promise.resolve();
 function pdlThemes() { return (THEME_DOCS ? THEMES_HELD && pdlClone(THEMES_HELD) : store.get('pdl-themes-v1', null)) || { active: PDL_SYS_THEMES[0]?.id ?? null, customs: [] }; }   /* 每次给一份副本（和读存储一样）：改了要 pdlThemesSave 才算数 */
 function pdlThemesSave(t) {
   if (THEME_DEGRADED) { pdlThemeFallback(); return false; }
-  if (THEME_DOCS) { const j = JSON.stringify(t); if (j === JSON.stringify(pdlThemes())) return; THEMES_HELD = JSON.parse(j); THEMES_WRITE = Promise.resolve(THEME_DOCS.write(t)); }   /* 没变就不写宿主（启动时的整理多半什么都没改） */ else store.set('pdl-themes-v1', t);
+  if (THEME_DOCS) { const j = JSON.stringify(t); if (j === JSON.stringify(pdlThemes())) return; THEMES_HELD = JSON.parse(j); THEMES_GEN++; pdlThemesPut(t, j); }   /* 没变就不写宿主（启动时的整理多半什么都没改） */ else store.set('pdl-themes-v1', t);
+}
+/* 写宿主一次一个：前一份还没写完就排在它后面（后发的不会被先发的盖掉）；没有在写的就当场发出 */
+let THEMES_GEN = 0, THEMES_BUSY = 0, THEMES_SEQ = 0;
+let THEMES_REFRESH_PENDING = false, THEMES_READ = Promise.resolve(false), THEMES_SESSION = null, THEMES_RELEASE = null;
+function pdlThemesPut(t, j) {
+  const send = function (doc) { return Promise.resolve(THEME_DOCS.write(doc)).finally(function () { THEMES_BUSY--; }); };
+  THEMES_WRITE = THEMES_BUSY++ ? THEMES_WRITE.catch(function () {}).then(function () { return send(JSON.parse(j)); }) : send(t);
+  THEMES_WRITE.catch(function () {});   /* 写失败由宿主接口提示；这里只是不留未处理的 rejection（THEMES_WRITE 本身仍是失败状态，等它的人照样知道） */
+}
+/* 401 会让旧请求中止。只有宿主重新确认同一账号，才能用新会话重试。 */
+function pdlThemeSessionRenewed(previous) {
+  const now = THEME_PACKS?.readScope?.snapshot();
+  return !!previous?.ownerUserId && previous !== now && previous.ownerUserId === now?.ownerUserId;
+}
+/* 续期本身也可能失败，下一次确认账号时不一定有 HTTP 恢复事件。只等第一次确认，换账号就丢弃。 */
+function pdlWaitThemeOwner(ownerId, resume) {
+  const scope = THEME_PACKS?.readScope;
+  if (!ownerId || !scope || scope.snapshot().ownerUserId) return null;
+  const release = scope.subscribe(function () {
+    const owner = scope.snapshot().ownerUserId;
+    if (!owner) return;
+    release();
+    if (owner === ownerId) resume();
+  });
+  return release;
+}
+/* 宿主上的主题文档变了（别的页面、成员在对话里改的）：等自己没写完的先写完，再读回来换上，不刷新页面；换了主题包才整页载入（pdlThemeSync） */
+function pdlThemesRefresh(retryRenewal = true) {
+  if (!THEME_DOCS) return Promise.resolve(false);
+  if (THEME_DEGRADED) { THEMES_REFRESH_PENDING = true; return Promise.resolve(false); }   /* 启动读取得到的可能是通知前的文档，恢复后再读 */
+  THEMES_RELEASE?.(); THEMES_RELEASE = null;
+  THEMES_REFRESH_PENDING = false;
+  const seq = ++THEMES_SEQ, gen = THEMES_GEN;   /* 发起时就记下本页的写入代数：等旧写入期间又排了新写入，读回来的只会是旧的 */
+  /* 文档和目录属于同一次会话。API 客户端据此确认 HTTP 恢复，换会话后丢弃旧结果。 */
+  const scope = THEME_PACKS?.readScope, sessionIdentity = scope?.snapshot();
+  const renew = function (previous) {
+    if (seq !== THEMES_SEQ || !retryRenewal) return false;
+    if (pdlThemeSessionRenewed(previous)) return pdlThemesRefresh(false);
+    THEMES_RELEASE = pdlWaitThemeOwner(previous?.ownerUserId, function () { void pdlThemesRefresh(false).catch(console.error); });
+    return false;
+  };
+  /* 续期时账号会短暂为空。此时收到的新通知要等同一账号重新确认。 */
+  if (scope && !sessionIdentity.ownerUserId) {
+    const previous = THEMES_SESSION;
+    /* 让宿主先登记这次续期，避免重入时再次发起认证。 */
+    THEMES_READ = Promise.resolve().then(function () { return scope.ensure(); }).catch(function () {}).then(function () { return renew(previous); });
+    return THEMES_READ;
+  }
+  THEMES_SESSION = sessionIdentity;
+  const options = { notifyFailure: false, afterCurrentGet: true, sessionIdentity };
+  const current = function () { return seq === THEMES_SEQ && (!scope || sessionIdentity === scope.snapshot()); };
+  const failed = function () {
+    if (current()) THEMES_REFRESH_PENDING = true;   /* 只重试最近一次刷新，旧请求的失败不影响新结果 */
+    return false;
+  };
+  THEMES_READ = THEMES_WRITE.catch(function () {}).then(function () {
+    if (!current() || gen !== THEMES_GEN) return null;   /* 等的时候有了更新的刷新或本页又存了：不读，交给下面丢弃或重读 */
+    return THEME_DOCS.read(options);   /* 不复用在途的 GET：它可能是通知之前发出的，读到的是旧文档 */
+  }).then(function (next) {
+    if (!current()) return false;
+    if (gen !== THEMES_GEN) return pdlThemesRefresh();   /* 读的时候本页又改了：等本页写完再读一次，免得旧文档盖掉刚改的 */
+    if (THEME_DEGRADED || !next || JSON.stringify(next) === JSON.stringify(THEMES_HELD)) return false;
+    /* 换到了本页包列表里没有的包（别的页面刚导入的）：先读一次包列表，不然认不出这个包、不会换包载入 */
+    const want = pdlDesiredPack(next), stale = !!want && want !== PACK_BASE && !!THEME_PACKS && !PACK_LIST.some(function (p) { return p.id === want; });
+    const catalog = stale ? THEME_PACKS.list(options) : Promise.resolve();
+    return catalog.then(function (list) {
+      if (!current()) return false;
+      if (gen !== THEMES_GEN) return pdlThemesRefresh();
+      if (stale) PACK_LIST = (list || []).filter(function (p) { return p.id !== PACK_BASE; });
+      THEMES_HELD = pdlClone(next);
+      pdlThemeSync(); render(true);
+      return true;
+    }, failed);
+  }, failed).then(function (changed) {
+    /* 即使只有目录请求中止，也要从文档重新读起。只补读一次，避免连续 401 循环。 */
+    return changed || renew(sessionIdentity);
+  });
+  return THEMES_READ;
+}
+/* 恢复通知可能早于失败回调。等待当前读取落定，降级启动则由启动恢复流程统一补读。 */
+function pdlThemesRecover() {
+  const read = THEMES_READ;
+  void read.then(function () {
+    if (read === THEMES_READ && THEMES_REFRESH_PENDING && !THEME_DEGRADED) return pdlThemesRefresh();
+  }).catch(console.error);
 }
 /* 主题包（spec 主题包）：所有主题都是主题包，一套加载规则。包在两处：内置的随代码发布（只读），导入的由后端解开、按主题 id 存成目录；后端两处一起列出（builtin 标出内置）。
    应用登记 THEME_PACKS = { list() → Promise<[{ id, name, version, contractVersion, builtin }]>,
@@ -186,6 +271,7 @@ const pdlPackBoot = async function (appendScript) {
       choice.catalog = packages;
       publishCatalog(choice);
       if (typeof render === 'function') render(true);
+      if (typeof START_BOOT !== 'undefined' && START_BOOT) pdlBaselinePublish();   /* 包列表晚于第一屏到：成员可选的只读主题跟着更新 */
     }, function () {}).finally(function () { releaseCatalogOwner?.(); });
     choice.themes = await preferences;
     if (!current(read)) return null;
@@ -220,6 +306,7 @@ const pdlPackBoot = async function (appendScript) {
   }
   function applyChoice(choice) {
     holdChoice(choice);
+    THEMES_SESSION = scope?.snapshot();
     if (choice.pack) { pdlPackApply(choice.pack, appendScript); PACK_LOADED = choice.id; }
     THEME_DEGRADED = false;
     if (choice.missing && choice.themes.active === 'pkg:' + choice.id) {
@@ -274,7 +361,10 @@ const pdlPackBoot = async function (appendScript) {
           const added = Object.fromEntries(Object.entries(START).map(([phase, hooks]) => [phase, hooks.slice(phases[phase])]));
           added.doc.unshift(function () { if (current(read)) pdlDocBoot(); });
           await pdlStart(added);
-          if (current(read)) render(true);
+          if (current(read)) {
+            render(true); pdlBaselinePublish();
+            if (THEMES_REFRESH_PENDING) await pdlThemesRefresh();
+          }
         }).catch(console.error);
       }
       recover(reading);
@@ -287,7 +377,7 @@ const pdlPackBoot = async function (appendScript) {
 };
 function pdlThemeFallback() { toast(tc('pdlStartup.themeFallback'), { label: tc('pdlStartup.reload'), act: 'pdlThemeReload' }); }
 A.pdlThemeReload = function () { location.reload(); };
-function pdlThemeGo(t) { if (pdlThemesSave(t) !== false) THEMES_WRITE.then(function () { location.reload(); }); }
+function pdlThemeGo(t) { if (pdlThemesSave(t) !== false) THEMES_WRITE.then(function () { location.reload(); }, function () {}); }   /* 没存上：不载入（载入会回到旧的选择），也不留未处理的 rejection */
 function pdlThemeActive() { const t = pdlThemes(); return t.customs.find(function (c) { return c.id === t.active; }) || null; }
 function pdlSysTheme(id) { return PDL_SYS_THEMES.concat(pdlPackThemes(), pdlThemePacks()).find(function (x) { return x.id === id; }) || null; }   /* 只读主题：系统主题 + 主题插件带来的主题 + 装好的主题包 */
 /* 当前主题的名字（主题页、主题计算器标题都用它） */
@@ -328,13 +418,15 @@ function pdlDocBoot() {
 function pdlThemeSync() {
   const t = pdlThemes(), c = THEME_DEGRADED ? null : pdlThemeActive();
   const pack = pdlActivePack(t);
-  if (!THEME_DEGRADED && pack !== PACK_LOADED) { THEMES_WRITE.then(function () { location.reload(); }); return; }   /* 换包：存完再整页载入 */
+  if (!THEME_DEGRADED && pack !== PACK_LOADED) { THEMES_WRITE.catch(function () {}).then(function () { location.reload(); }); return; }   /* 换包：等本页的写入落定（失败也一样）再整页载入 */
+  const previousTree = S.pdlDoc?.full?.layout?.tree;
   S.pdlDoc = c ? { full: c.full, base: c.base } : null;
   const ro = (THEME_DEGRADED ? null : pdlSysTheme(t.active)) || PDL_SYS_THEMES[0];
   S.pdlSkin = c ? (c.skin || 'default') : ro.skin;
   const pal = c ? (c.palette || themeDefault()) : ro.palette;   /* 配色跟着主题走（不再单独选） */
   if (S.tweaks.skin !== pal) { S.tweaks.skin = pal; if (!THEME_DEGRADED) store.set('tweaks', S.tweaks); }
   PDL_THEME_SYNC.forEach(function (f) { f(); });
+  if (previousTree && typeof navRetireContainers === 'function') navRetireContainers(previousTree);
   /* 主题文档改了（背景、字号、布局……）：投影里留着的层跟着作废——露出来的时候按新的一版重画，
      不然被盖住的对话主窗口还留着旧背景 */
   if (typeof navStale === 'function') navStale();
@@ -386,7 +478,7 @@ ENT.themePack = {   /* 卸载主题包（后端删它的目录）：正在用它
     return THEME_PACKS.remove(p.id).then(function () {
       const t = pdlThemes(), on = pdlActivePack(t) === p.id;
       PACK_LIST = PACK_LIST.filter(function (x) { return x.id !== p.id; });
-      if (on) { t.active = PDL_SYS_THEMES[0].id; pdlThemeGo(t); } else render(true);
+      if (on) { t.active = PDL_SYS_THEMES[0].id; pdlThemeGo(t); } else { render(true); pdlBaselinePublish(); }
     });
   }
 };
@@ -436,7 +528,7 @@ A.pdlThemeImport = function () {
     if (!f) return Promise.resolve({ error: tc('pdlDoc.importNoFile') });
     return THEME_PACKS.install(f).then(function (r) {
       if (r.custom) { const why = pdlThemePackWhy(r.custom); if (why) return { error: why }; pdlThemeAdd(r.custom); return; }
-      return THEME_PACKS.list().then(function (list) { PACK_LIST = list; if (PACK_LOADED === r.id) location.reload(); else render(true); });
+      return THEME_PACKS.list().then(function (list) { PACK_LIST = list; if (PACK_LOADED === r.id) location.reload(); else { render(true); pdlBaselinePublish(); } });
     }, function () { return { error: tc('pdlDoc.importBad') }; });
   } });
 };
@@ -463,3 +555,51 @@ onStart('boot', function () {
   else if (S.pdlUpgradeFailed) toast(tc('pdlDoc.upgradeFailed'), { label: tc('pdlDoc.upgradeFailedGo'), act: 'open', data: argAttrs({ page: 'appearance' }) });
   else if (S.pdlUpgrade && S.pdlUpgrade.dropped) toast(tc('pdlDoc.upgraded', S.pdlUpgrade.dropped));
 });
+/* 发布这页正在用的结构（主题包的原件：已本地化、片段已展开、含内置插入、不含插件插入的节点）：成员在对话里改主题时，宿主照它算布局、校验能不能放，
+   和这里编辑主题时 pdlBaseFill / pdlDropWhy 看到的一样。没登记 baseline 的宿主不发；同一份只发一次 */
+function pdlBaselineSnapshot() {
+  const slots = {};
+  Object.keys(PDL_BASE.slots || {}).forEach(function (rid) { slots[rid] = pdlRootNow('slots', rid); });
+  return {
+    v: PDL_BASE_VERSION, pack: PACK_LOADED || PACK_BASE, tree: pdlClone(PDL_LAYOUT.tree), slots: slots,
+    tabs: Object.keys(REGION_TABS), popups: Object.keys(PDL_VIEWS).filter(function (id) { return !!PDL_VIEWS[id].popup; }),
+    readOnly: PDL_SYS_THEMES.concat(pdlPackThemes(), pdlThemePacks()).map(function (t) { return { id: t.id, name: pdlRoName(t), skin: t.skin, palette: t.palette, theme: t.theme }; }),
+  };
+}
+/* 一份一份地发（上一份落定再发下一份）：旧的一份不会晚于新的一份写到宿主；排队期间又有更新的，旧的就不发了 */
+let BASELINE_SENT = null, BASELINE_WRITE = Promise.resolve();
+function pdlBaselinePublish(retryRenewal = true) {
+  if (!THEME_DOCS || !THEME_DOCS.baseline || THEME_DEGRADED || !PDL_LAYOUT.tree) return;
+  const b = pdlBaselineSnapshot(), json = JSON.stringify(b);
+  const scope = THEME_PACKS?.readScope;
+  const owner = scope?.snapshot().ownerUserId || THEMES_SESSION?.ownerUserId;
+  if (BASELINE_SENT?.json === json && BASELINE_SENT.owner === owner && !BASELINE_SENT.failed) return;
+  BASELINE_SENT?.release?.();
+  const publication = BASELINE_SENT = { json, owner, failed: false };
+  function waitForOwner(retry) {
+    publication.failed = true;
+    publication.release = pdlWaitThemeOwner(owner, function () { pdlBaselinePublish(retry); });
+  }
+  BASELINE_WRITE = BASELINE_WRITE.then(async function () {
+    if (BASELINE_SENT !== publication) return;
+    const sessionIdentity = scope?.snapshot();
+    if (owner && owner !== sessionIdentity?.ownerUserId) return waitForOwner(retryRenewal);
+    try {
+      await THEME_DOCS.baseline(b);
+    } catch (error) {
+      if (BASELINE_SENT !== publication || !retryRenewal) throw error;
+      if (!pdlThemeSessionRenewed(sessionIdentity)) return waitForOwner(false);
+      await THEME_DOCS.baseline(b);
+    }
+  }).catch(function () {
+    publication.failed = true;
+  });
+}
+/* 恢复通知可能先于请求失败到达。等在途发布落定，再按当前语言和主题重取快照。 */
+function pdlBaselineRecover() {
+  void BASELINE_WRITE.then(function () {
+    if (BASELINE_SENT && !BASELINE_SENT.failed) return;
+    if (!BASELINE_SENT?.owner || BASELINE_SENT.owner === THEME_PACKS?.readScope?.snapshot().ownerUserId) pdlBaselinePublish();
+  });
+}
+onStart('boot', function () { setTimeout(pdlBaselinePublish, 0); });

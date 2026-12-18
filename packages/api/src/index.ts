@@ -3833,6 +3833,7 @@ async function initializeApi(
     taskRecovery: taskRecoveryReadModel,
     ...(routingContextRuntime ? { routingSelection: routingContextRuntime.selectionService } : {}),
     proposalProjectRoot: resolveActiveProjectRoot(),
+    consoleThemes: { projectRoot: resolveActiveProjectRoot() },
     companionCollectiveAccountability: readCollectiveAttention,
     resolveTrustedImagePath: async (hmrId: string) => {
       try {
@@ -5968,6 +5969,8 @@ async function initializeApi(
   await app.register(debugInvocationExportRoutes, { projectRoot: findMonorepoRoot(process.cwd()) });
   await app.register(configRoutes, {
     threadStore,
+    onConsoleThemesSaved: (userId: string, active: string) =>
+      socketManager?.emitToUser(userId, 'console_theme_changed', { active }),
     builtinThemesRoot: join(runtimeEntrypointRoot, 'packages/web/public/pdl/themes'),
   });
   await app.register(configSecretsRoutes);

@@ -73,6 +73,8 @@ export interface UserPreferences {
   ignoredItems?: IgnoredItemPreferences;
   /** The console's custom themes per owner: the theme documents and which one is active. No TTL. */
   consoleThemes?: Record<string, unknown>;
+  /** Per owner and theme package: the structure baseline the console published (member theme edits work on it). */
+  consoleThemeBaselines?: Record<string, Record<string, unknown>>;
   disabledPluginPromptHooks?: string[];
   /** F321: background curation preference and its durable first-enable boundary. */
   memoryCuration?: { enabled: boolean; startedAt?: number; curatorCatId?: string };

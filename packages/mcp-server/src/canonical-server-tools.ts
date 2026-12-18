@@ -1,4 +1,5 @@
 import { buildCanonicalToolRegistry, type CanonicalToolSources } from './canonical-tool-registry.js';
+import { consoleThemeTools } from './tools/console-theme-tools.js';
 import { homeActionTools } from './tools/home-action-tools.js';
 import {
   artifactReviewTools,
@@ -56,6 +57,7 @@ export const CANONICAL_TOOL_SOURCES = {
     ...homeActionTools,
     ...liveMeetingTools,
     ...memberImageTools,
+    ...consoleThemeTools,
     ...skillConsumptionTools,
     ...entrustedWorkReadTools,
     ...developmentWorkTools,

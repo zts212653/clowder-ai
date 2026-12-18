@@ -1,5 +1,6 @@
 import { PluginArchiveReplacementOfferSchema } from '@cat-cafe/shared';
 import { apiFetch } from '@/utils/api-client';
+import { apiSessionIdentity } from '@/utils/api-session-identity';
 
 /** Mark a failed owner read; presentation stays at ProjectDataBinding's model boundary. */
 export function failRead(error: unknown): never {
@@ -53,3 +54,11 @@ export async function request<T = Record<string, unknown>>(
 }
 export const write = <T = Record<string, unknown>>(path: string, body: unknown, method = 'POST') =>
   request<T>(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+// A failed baseline POST can be the only interruption that needs an HTTP recovery event.
+export const publishThemeBaseline = (baseline: Record<string, unknown>) =>
+  request(
+    '/api/config/console-themes/baseline',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ baseline }) },
+    { sessionIdentity: apiSessionIdentity.getSnapshot() },
+  );

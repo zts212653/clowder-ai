@@ -16,3 +16,4 @@
 .calc-sw { width: var(--ctl-xs); height: var(--av-s); border-radius: var(--r-xs); display: grid; place-items: center; font-size: var(--fs-xs); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
 .calc-mark { min-width: var(--ctl-l); text-align: right; }
 .calc-bad { color: var(--danger); font-weight: 600; }
+.calc-entry-ctls { display: flex; align-items: center; gap: var(--sp-xs); flex-wrap: wrap; justify-content: flex-end; }

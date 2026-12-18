@@ -255,6 +255,7 @@ import { registerCallbackWithdrawThreadProposalRoutes } from './callback-withdra
 import { registerCallbackWorkflowSopRoutes } from './callback-workflow-sop-routes.js';
 import { isCatHiddenWatcherCallbackCard } from './canceled-watcher-callback.js';
 import { registerCompanionWorkReadRoutes } from './companion-work-read.js';
+import { registerCallbackConsoleThemeRoutes } from './console-themes/callback-console-theme-routes.js';
 import { resolveCrossThreadCoordination } from './cross-thread-coordination.js';
 import { verifyOutboundTerminalCoordinationBinding } from './cross-thread-coordination-outbound.js';
 import { type FeatIndexEntry, readFeatIndexEntries } from './feat-index-doc-import.js';
@@ -822,6 +823,8 @@ async function ensureDuplicateCallbackWake(input: {
 
 export interface CallbackRoutesOptions {
   proposalProjectRoot?: string;
+  /** Where the owner's console theme documents live (member theme edits). */
+  consoleThemes?: { projectRoot: string };
   resolveTrustedImagePath?: (hmrId: string) => Promise<string | undefined>;
   liveTaskAuthority?: import('./live-task-authority.js').LiveTaskAuthority;
   /** F293: applied scarcity policy; defaults to the active project dossier. */
@@ -6202,6 +6205,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     ...(invocationTracker ? { invocationTracker } : {}),
   });
   registerCallbackImageRoutes(app, { registry, socketManager, threadStore, messageStore });
+  if (opts.consoleThemes) registerCallbackConsoleThemeRoutes(app, { registry, socketManager, ...opts.consoleThemes });
 
   // F155: Guide engine — state-validated routes with ThreadStore authority
   if (opts.threadStore) {

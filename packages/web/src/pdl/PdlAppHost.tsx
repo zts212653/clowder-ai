@@ -156,7 +156,7 @@ import {
   selectedItems,
   wholeSelection,
 } from './message-selection';
-import { request, write } from './owner-api';
+import { publishThemeBaseline, request, write } from './owner-api';
 import { PdlStartupFailure, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
@@ -174,7 +174,7 @@ import {
   requestProposalRevision,
 } from './proposal-models';
 import { withQuery } from './request-path';
-import { mountChat } from './runtime';
+import { listenForThemeChanges, mountChat } from './runtime';
 import {
   type QuestionBinding,
   readRuntimeRecord,
@@ -2525,6 +2525,7 @@ function ChatBinding({
         snapshot: apiSessionIdentity.getSnapshot,
         subscribe: apiSessionIdentity.subscribe,
       },
+      themeBaseline: publishThemeBaseline,
       exportMids,
       exportReady: exportMids === undefined ? Promise.resolve() : exportReady.current.promise,
       state: ui.current,
@@ -2636,6 +2637,7 @@ function ChatBinding({
     ];
     const forward = (event: Event) => {
       if (event.type === 'cat-cafe:socket-reconnected') {
+        // listenForThemeChanges forwards the reconnect itself, including during mount.
         setReadGeneration((generation) => generation + 1);
         window.clowderChat.emit('sources:needed', { added: [...neededNow.current], removed: [] });
       } else window.clowderChat.emit(event.type, (event as CustomEvent).detail);
@@ -2659,7 +2661,9 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
-    void mountChat(port.current)
+    const mounted = mountChat(port.current);
+    const releaseThemeChanges = listenForThemeChanges(window, mounted);
+    void mounted
       .then(() => {
         if (!active) return;
         window.clowderChat.update(port.current);
@@ -2676,6 +2680,7 @@ function ChatBinding({
       });
     return () => {
       active = false;
+      releaseThemeChanges();
     };
   }, [onStartup]);
   const projectChanged = useCallback(

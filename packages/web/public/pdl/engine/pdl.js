@@ -489,10 +489,22 @@ function pdlCtMove(k, target, zone) {
   });
   return true;
 }
-/* 单个按钮改开到哪（迁移承载也是它）：改的是按钮自己的 open（锚点 = 选的容器，层级 0），在当前主题文档里 */
+/* 单个按钮改开到哪（迁移承载也是它）：空串 = 跟随容器，'float' = 浮窗（需视图声明 popup），容器键 = 开到该容器并归一 as */
 function pdlOpenRebind(id, to) {
   const e = pdlEntry(id), o = pdlOpenOf(id); if (!e || !o || o.forced) return false;
-  const open = Object.assign({}, e.open, { anchor: to, as: o.as }); delete open.depth;
+  const open = Object.assign({}, e.open);
+  delete open.depth;
+  if (!to) {
+    delete open.anchor; delete open.as;
+  } else if (to === 'float') {
+    const nd = open.node ? PDL_VIEWS[open.node] : null;
+    if (e.open.as !== 'float' && !(nd && nd.popup)) return false;
+    delete open.anchor;
+    open.as = 'float';
+  } else {
+    open.anchor = to;
+    open.as = REGION_TABS[to] ? 'beside' : (o.as === 'float' || o.as === 'beside' ? 'cover' : (o.as || 'cover'));
+  }
   pdlNodeSet(id, { open: open });
   return true;
 }
@@ -654,7 +666,7 @@ function pdlOnEvent(e) {
 function pdlOpenNode(o, el, id) {
   const nd = o.node ? PDL_VIEWS[o.node] : null; if (o.node && nd && nd.plugin && !plugOn(nd.plugin)) return;
   if (nd && nd.plugin) pdlPluginNeed(nd.plugin);
-  if (o.as === 'float') { S.popOn[nd.popup] = !S.popOn[nd.popup]; render(true); return; }   /* 浮窗之间不互斥（弹窗栈管层级） */
+  if (o.as === 'float' && nd && nd.popup) { S.popOn[nd.popup] = !S.popOn[nd.popup]; render(true); return; }   /* 浮窗之间不互斥（弹窗栈管层级） */
   if (REGION_TABS[o.target]) { rtReveal(o.target, o.node || ENGINE_PARTS.rtPage(o.target, id)); return; }   /* 标签式容器：变成它的一项 */
   const f = nd ? 'node:' + o.node : o.page;
   if (o.as === 'beside') { const on = NAV.on[o.target] = NAV.on[o.target] || []; if (on.indexOf(f) < 0) on.push(f); render(true); return; }   /* 并排：已经开着就不再开一份；关由它自己（close { beside }） */
@@ -738,6 +750,7 @@ function pdlDropWhy(id, from, to) {
   if (DRAG.head) return to === from ? '' : 'pdlDoc.settingsFixed';
   if (!pdlMoveOk(id, to)) return 'pdlDoc.stayInContainer';   /* 声明了移动范围（move）的只能在范围里 */
   if (((pdlEntry(id) || pdlNode(id) || {}).scope === 'row') !== (((pdlSlotDef(to) || {}).scope) === 'row')) return 'pdlDoc.stayInContainer';   /* 行里的操作（要行的数据）只进行的容器 */
+  if (PDL_SLOTS[to] && PDL_SLOTS[to].accepts === 'brand' && from !== to) return 'pdlDoc.stayInContainer';   /* 品牌位只放它自己的标志 */
   if (PDL_SLOTS[to] && PDL_SLOTS[to].accepts === 'page') { const o = pdlOpenOf(id); if (!o || !(o.page || o.node)) return 'pdlDoc.stayInContainer'; }   /* 只收页面的插槽（标签式容器的工具插槽）：只有打开页面 / 视图的入口放得进去 */
   return '';
 }
@@ -821,7 +834,7 @@ EDGE_DRAG.push({
       if (kind === 'head') { DRAG.head = el.dataset.head; DRAG.id = el.dataset.head; DRAG.from = el.dataset.from; }
       else if (kind === 'entry') { DRAG.id = el.dataset.entry; DRAG.from = el.dataset.from || null; }
       else { const slot = el.closest('[data-tools]').dataset.tools; DRAG.id = ENGINE_PARTS.rtPageEntry(pdlSlotBox(slot), el.dataset.k); DRAG.from = slot; }
-      if (DRAG.from && !DRAG.head && !document.getElementById('pdl-bin')) document.body.insertAdjacentHTML('beforeend', ENGINE_PARTS.dragBin(tc('entryLayout.actions.dragBin', PDL_SLOTS[DRAG.from].label)));
+      if (DRAG.from && !DRAG.head && !document.getElementById('pdl-bin')) document.body.insertAdjacentHTML('beforeend', ENGINE_PARTS.dragBin(tc('entryLayout.actions.dragBin', pdlText(PDL_SLOTS[DRAG.from].label))));
       return {
         move: function (e) {
           follow(e); clearMarks(); const u = under(e, el);
@@ -921,10 +934,12 @@ function pdlAnchorSpec(leaf, unique) {
   }
   return plain;
 }
-/* 编辑布局是只读的：点什么都不打开（不会误点进去、不会误触发），悬停展开、提示也关掉；只有编辑条、弹窗的 ×、分组改名这些编辑控件照常 */
+/* 编辑布局是只读的：点页面入口不触发导航，悬停展开、提示也关掉；编辑条、主题计算器、工作台的标签切换和启动面板（搜索、分组，里面的工具只拖不开）、弹窗的 ×、分组改名照常 */
 document.addEventListener('click', function (e) {
   if (!S.editLayout || !e.target.closest) return;
-  if (e.target.closest('[data-pop="editbar"], .edit-leaf, .pdl-head-act, [data-act="close"][data-popup]')) return;
+  if (e.target.closest('[data-pop="editbar"], [data-pop="calc"], .edit-leaf, .pdl-head-act, [data-act="close"][data-popup], [data-act="wsPop"], .ws-chip-t')) return;
+  if (popWithin('calc', e.target)) return;   /* 主题计算器打开的菜单（移到、打开位置）挂在全局弹窗层，不在计算器里面：按归属放行 */
+  if (e.target.closest('[data-pop="ws.launcher"]') && !e.target.closest('[data-edit]')) return;
   e.stopImmediatePropagation(); e.preventDefault();
 }, true);
 function editShow(list) { document.querySelectorAll('.edit-home').forEach(function (x) { x.classList.remove('edit-home'); }); Array.prototype.forEach.call(list || [], function (x) { if (x) x.classList.add('edit-home'); }); }

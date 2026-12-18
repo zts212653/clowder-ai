@@ -130,6 +130,17 @@ function navDrop(ls) {
     LAYER_SCROLL.delete(l.id);
   });
 }
+/* 只清理由布局树移除的容器。视图内部也有独立的栈，不能按新树的键一概过滤。 */
+function navRetireContainers(previous) {
+  const current = ctNodes();
+  pdlTreeWalk(previous, function (node) {
+    const c = node.key;
+    if (current[c]) return;
+    navDrop(NAV.st[c] || []);
+    (NAV.kept[c] || []).forEach(function (x) { navDrop(x.st); });
+    delete NAV.st[c]; delete NAV.fwd[c]; delete NAV.kept[c]; delete NAV.on[c]; delete NAV.tabs[c];
+  });
+}
 function navForgetFrames(frames) {
   const keep = function (l) { return !frames.has(l.f); };
   const prune = function (ls) {

@@ -5,7 +5,7 @@
 function checkInd(on) { return '<span class="box' + (on ? ' on' : '') + '" aria-hidden="true">' + icon('check', 12) + '</span>'; }
 /* 设置行里的选择（Keeper 式：当前值 + 上下箭头）。change 交给 CHANGES 里的键；data 是附加属性（比如 ' data-k="font"'）。
    选项可以是 [值, 文字] 或直接是文字。 */
-function pick(id, opts, val, label, change, data) { return sel(id, opts, val, { label: label, change: change, data: data }); }   /* 设置行里的值：就是下拉本身（下拉只有一个样子） */
+function pick(id, opts, val, label, change, data, extra) { return sel(id, opts, val, Object.assign({ label: label, change: change, data: data }, extra)); }   /* 设置行里的值：就是下拉本身（下拉只有一个样子） */
 /* 下拉：选项可以是字符串（值 = 显示文字），也可以是 { v, label }——值是模型里的枚举，文字来自文案；功能代码只比较枚举 */
 /* 下拉（组件库唯一一个，只有一个样子：宽度是最宽的那个选项，不按所在的表单 / 筛选 / 设置行换样子）。
    选项可以是字符串、[值, 文字] 或 { v, label }——值是模型里的枚举，文字来自文案；功能代码只比较枚举 */

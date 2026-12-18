@@ -30,8 +30,8 @@ import { digest as filmDigest, project as filmDocument } from '../../../../share
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
 import { detectNativeMembers } from '../member-actions';
-import { request } from '../owner-api';
-import { scriptSources } from '../runtime';
+import { publishThemeBaseline, request } from '../owner-api';
+import { listenForThemeChanges, scriptSources } from '../runtime';
 import type { useChatOwnerBindings } from '../useChatOwnerBindings';
 import { opinionComparison } from '../useFilmBindings';
 import { recallSourceRecords } from '../useRecallBindings';
@@ -68,8 +68,9 @@ vi.mock('@/utils/api-client', () => ({
 type EngineData = Window['clowderChat'];
 type FixtureApi = {
   themeReadScope?: Parameters<EngineData['start']>[0]['themeReadScope'];
+  themeBaseline?: (baseline: Record<string, unknown>) => Promise<unknown>;
   readDefaultTheme?: () => Promise<unknown>;
-  get: (path: string, params?: Record<string, string>) => Promise<unknown>;
+  get: Parameters<EngineData['start']>[0]['get'];
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
 };
@@ -6096,6 +6097,962 @@ describe('unmodified runtime and project chat bindings', () => {
         homeTr: 58,
       });
       expect(action).not.toHaveBeenCalledWith('appearanceSave', expect.anything());
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each([
+    { events: ['cat-cafe:console-theme-changed'] },
+    { events: ['cat-cafe:socket-connected'] },
+    { events: ['cat-cafe:socket-reconnected'] },
+    { events: ['cat-cafe:console-theme-changed', 'cat-cafe:socket-reconnected', 'cat-cafe:console-theme-changed'] },
+  ])('reconciles a member save during startup on $events before mount completes', async ({ events }) => {
+    const mounted = Promise.withResolvers<void>();
+    const read = Promise.withResolvers<void>();
+    let active = 'sys:1';
+    let reads = 0;
+    let release = () => {};
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture, target) => {
+      release = listenForThemeChanges(target, mounted.promise);
+      const get = fixture.get;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        reads++;
+        read.resolve();
+        return Promise.resolve({ themes: { active, customs: [] } });
+      };
+      fixture.readDefaultTheme = async () => {
+        await read.promise;
+        active = 'sys:2';
+        for (const event of events) target.dispatchEvent(new target.Event(event));
+        return builtinThemes.read('default');
+      };
+    });
+    try {
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+      mounted.resolve();
+      await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('sys:2'));
+      expect(reads).toBe(2);
+      release();
+      active = 'sys:1';
+      for (const event of events) w.dispatchEvent(new w.Event(event));
+      await w.__settled();
+      expect(reads).toBe(2);
+      expect(w.eval('pdlThemes().active')).toBe('sys:2');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      release();
+      dom.window.close();
+    }
+  });
+  it('replays a theme notice after a degraded startup recovers the first preference read', async () => {
+    const late = Promise.withResolvers<unknown>();
+    let first = true;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!first) return Promise.resolve({ themes: { active: 'sys:2', customs: [] } });
+        first = false;
+        return late.promise;
+      };
+    });
+    try {
+      expect(w.eval('THEME_DEGRADED')).toBe(true);
+      w.clowderChat.emit('cat-cafe:console-theme-changed', undefined);
+      late.resolve({ themes: { active: 'sys:1', customs: [] } });
+      await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('sys:2'), { timeout: 3000 });
+      expect(w.eval('THEME_DEGRADED')).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('takes over theme documents a member changed without reloading the page', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      expect(w.eval("pdlSlotOf('settings')")).toBe('rail.bottom');
+      w.eval('window.__samePage = true');
+      stored = w.eval(`(function () {
+        const top = pdlClone(PDL_BASE.slots['rail.top']), bottom = pdlClone(PDL_BASE.slots['rail.bottom']);
+        const at = bottom.kids.findIndex(function (k) { return k.id === 'settings'; });
+        top.kids.push(bottom.kids.splice(at, 1)[0]);
+        return { active: 'c1', customs: [{ id: 'c1', name: 'Member edit', skin: 'default', palette: 'cream', from: 'sys:1',
+          full: { slots: { 'rail.top': top, 'rail.bottom': bottom } },
+          base: { v: PDL_BASE_VERSION, slots: { 'rail.top': pdlClone(PDL_BASE.slots['rail.top']), 'rail.bottom': pdlClone(PDL_BASE.slots['rail.bottom']) }, views: {} } }] };
+      })()`);
+      w.clowderChat.emit('cat-cafe:console-theme-changed', { active: 'c1' });
+      await w.__settled();
+      expect(w.eval('pdlThemes().active')).toBe('c1');
+      expect(w.eval("pdlSlotOf('settings')")).toBe('rail.top');
+      expect(w.eval('window.__samePage')).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('drops private slots and open targets from the previous custom theme on a remote switch', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      const customs = w.eval(`['a', 'b'].map(function (id) {
+        const src = pdlSlotOf('memory'), slot = pdlClone(PDL_BASE.slots[src]);
+        const entry = slot.kids.splice(slot.kids.findIndex(k => k.id === 'memory'), 1)[0];
+        entry.open = { page: 'memory', node: 'mem', anchor: 'main', as: id === 'a' ? 'cover' : 'float' };
+        const full = { slots: { [src]: slot, ['ct:' + id]: { display: 'icon', accepts: '*', kids: [entry] } } };
+        const base = pdlBaseNew();
+        pdlBaseFill(full, base);
+        return { id, name: id, full, base, from: 'sys:1', skin: 'default', palette: 'cream' };
+      })`);
+      const activate = async (active: string) => {
+        stored = { active, customs };
+        expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+        await w.__settled();
+      };
+      const original = w.eval("pdlSlotOf('memory')");
+      await activate('a');
+      expect(w.eval("pdlSlotOf('memory')")).toBe('ct:a');
+      expect(w.eval("pdlOpenOf('memory').as")).toBe('cover');
+      await activate('b');
+      expect(w.eval("pdlSlotOf('memory')")).toBe('ct:b');
+      expect(w.eval("pdlOpenOf('memory').as")).toBe('float');
+      expect(w.eval("pdlSlotDef('ct:a')")).toBeNull();
+      await activate('sys:1');
+      expect(w.eval("pdlSlotOf('memory')")).toBe(original);
+      expect(w.eval("pdlSlotDef('ct:b')")).toBeNull();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('opens Memory on the first click after its previous layout container disappears', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      const customs = w.eval(`['privatebox', 'main'].map(function (id) {
+        const src = pdlSlotOf('memory'), slot = pdlClone(PDL_BASE.slots[src]);
+        slot.kids.find(k => k.id === 'memory').open = { node: 'cafe.memory', anchor: id, as: 'cover' };
+        const tree = pdlClone(pdlTree());
+        if (id === 'privatebox') tree.kids.push({ key: id, dir: 'column', span: 'fit', slots: ['ct:' + id] });
+        const full = { layout: { tree }, slots: { [src]: slot } };
+        const base = pdlBaseNew();
+        pdlBaseFill(full, base);
+        return { id, name: id, full, base, from: 'sys:1', skin: 'default', palette: 'cream' };
+      })`);
+      const activate = async (active: string) => {
+        stored = { active, customs };
+        expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+        await w.__settled();
+      };
+      await activate('privatebox');
+      expect(w.eval("ctNode('privatebox')")).toBeTruthy();
+      const open = () => w.eval("pdlOpenNode(pdlOpenOf('memory'), null, 'memory')");
+      open();
+      await w.__settled();
+      expect(w.eval("navFrameAt('node:cafe.memory')")).toBe('privatebox');
+      const main = w.eval("navTop('main').id");
+      const local = w.eval("navTop('view-local').id");
+      await activate('main');
+      expect(w.eval("pdlOpenOf('memory').target")).toBe('main');
+      expect(w.eval("navTop('main').id")).toBe(main);
+      open();
+      await w.__settled();
+      expect(w.eval("navTop('main').f")).toBe('node:cafe.memory');
+      expect(w.eval('NAV.st.privatebox')).toBeUndefined();
+      expect(w.eval("navTop('view-local').id")).toBe(local);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps the newest theme document when refreshes and local saves overlap', async () => {
+    const reads: Array<(themes: unknown) => void> = [];
+    let live = false;
+    const writes: unknown[] = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      const post = fixture.post;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!live) return Promise.resolve({ themes: { active: 'sys:1', customs: [] } });
+        return new Promise((resolve) => reads.push((themes) => resolve({ themes })));
+      };
+      fixture.post = (path, params, body) => {
+        if (path === '/api/config/console-themes') writes.push((body as { themes: unknown }).themes);
+        return post(path, params, body);
+      };
+    });
+    try {
+      live = true;
+      const named = (name: string) => ({
+        active: 'sys:1',
+        customs: [{ id: 'c1', name, skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }],
+      });
+      const first = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      const second = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      reads[1](named('newer'));
+      reads[0](named('older'));
+      expect(await second).toBe(true);
+      expect(await first).toBe(false);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('newer');
+      // A local save made while a read is in flight wins over that read.
+      const third = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      w.eval("(function () { const t = pdlThemes(); t.customs[0].name = 'local'; pdlThemesSave(t); })()");
+      reads[2](named('stale'));
+      await w.__settled();
+      reads[3](writes[writes.length - 1]);
+      await third;
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('local');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('does not fall back to an older write when a save is queued while a refresh waits', async () => {
+    const reads: Array<(themes: unknown) => void> = [];
+    const posts: Array<{ themes: unknown; done: () => void }> = [];
+    let live = false;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      const post = fixture.post;
+      fixture.get = (path, params) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!live) return Promise.resolve({ themes: { active: 'sys:1', customs: [] } });
+        return new Promise((resolve) => reads.push((themes) => resolve({ themes })));
+      };
+      fixture.post = (path, params, body) => {
+        if (path !== '/api/config/console-themes' || !live) return post(path, params, body);
+        return new Promise((resolve) =>
+          posts.push({ themes: (body as { themes: unknown }).themes, done: () => resolve(undefined) }),
+        );
+      };
+    });
+    try {
+      live = true;
+      const save = (name: string) =>
+        w.eval(
+          `(function () { const t = pdlThemes(); t.customs = [{ id: 'c1', name: '${name}', skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }]; pdlThemesSave(t); })()`,
+        );
+      // POST A in flight -> refresh starts (waits for A) -> save B queues behind A.
+      save('A');
+      await w.__settled();
+      expect(posts).toHaveLength(1);
+      const refresh = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      save('B');
+      await w.__settled();
+      expect(posts).toHaveLength(1);
+      // A completes: the refresh must not read now (the host still holds A while B is in flight).
+      posts[0].done();
+      await w.__settled();
+      expect(posts).toHaveLength(2);
+      expect(reads).toHaveLength(0);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('B');
+      // B completes: only then is the host read again, and the page keeps B.
+      posts[1].done();
+      await w.__settled();
+      expect(reads).toHaveLength(1);
+      reads[0](posts[1].themes);
+      expect(await refresh).toBe(false);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('B');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('publishes the structure it renders once, for member theme edits', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = async (baseline) => {
+        sent.push(baseline);
+      };
+    });
+    try {
+      await new Promise((r) => w.setTimeout(r, 0));
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      const b = sent[0];
+      expect(b.v).toBe(4);
+      expect(b.pack).toBe('default');
+      expect(Object.keys(b.slots as object)).toContain('rail.top');
+      expect(JSON.stringify(b.slots)).not.toContain('"t:');
+      expect((b.readOnly as Array<{ id: string }>).map((t) => t.id)).toContain('sys:1');
+      w.eval('pdlBaselinePublish()');
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('republishes localized baseline slots without promoting custom containers on a language change', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = async (baseline) => {
+        sent.push(baseline);
+      };
+    });
+    try {
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      const title = () => w.eval("pdlEntry('settings').title");
+      const before = title();
+      w.eval("pdlDocEdit(full => { full.slots = { 'ct:private': { kids: [] } }; })");
+      expect(w.eval("pdlSlotDef('ct:private')")).toBeTruthy();
+      w.eval("CHANGES.sysPick({ target: { dataset: { k: 'lang' }, value: 'en' } })");
+      await w.__settled();
+      expect(title()).not.toBe(before);
+      expect(sent).toHaveLength(2);
+      const slots = sent[1].slots as Record<string, { kids: Array<{ id: string; title: string }> }>;
+      expect(slots['rail.bottom'].kids.find((item) => item.id === 'settings')?.title).toBe(title());
+      expect(slots['ct:private']).toBeUndefined();
+      expect(w.eval("pdlSlotDef('ct:private')")).toBeTruthy();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each(['socket', 'http'])('retries a failed baseline publication on %s recovery', async (via) => {
+    const first = Promise.withResolvers<void>();
+    const publish = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = publish;
+    });
+    try {
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+      const recover = () => {
+        if (via === 'socket') w.clowderChat.emit('cat-cafe:socket-reconnected', undefined);
+        else w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+      };
+      // HTTP recovery may reach this page before the failed POST settles.
+      if (via === 'http') recover();
+      first.reject(new Error('offline'));
+      await w.eval('BASELINE_WRITE');
+      if (via === 'socket') recover();
+      await w.__settled();
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(publish.mock.calls[1][0]).toEqual(publish.mock.calls[0][0]);
+      recover();
+      await w.__settled();
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('retries a failed live theme read on HTTP recovery without a socket reconnect', async () => {
+    let active = 'sys:1';
+    const read = vi.fn(async () => ({ themes: { active, customs: [] } }));
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) => (path === '/api/config/console-themes' ? read() : get(path, params));
+    });
+    try {
+      read.mockClear();
+      active = 'sys:2';
+      read.mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }));
+      w.clowderChat.emit('cat-cafe:console-theme-changed', { active });
+      await w.__settled();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+      const recover = () => w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+      recover();
+      await w.__settled();
+      expect(w.eval('pdlThemes().active')).toBe('sys:2');
+      recover();
+      await w.__settled();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each([
+    { kind: 'document', status: 503, scenario: 'HTTP recovery' },
+    { kind: 'catalog', status: 503, scenario: 'HTTP recovery' },
+    { kind: 'baseline', status: 503, scenario: 'HTTP recovery' },
+    { kind: 'document', status: 401, scenario: 'same owner' },
+    { kind: 'catalog', status: 401, scenario: 'same owner' },
+    { kind: 'baseline', status: 401, scenario: 'same owner' },
+    { kind: 'document', status: 401, scenario: 'notice during renewal' },
+    { kind: 'document', status: 401, scenario: 'owner changed' },
+    { kind: 'catalog', status: 401, scenario: 'owner changed' },
+    { kind: 'baseline', status: 401, scenario: 'owner changed' },
+    { kind: 'document', status: 401, scenario: 'second 401' },
+    { kind: 'document', status: 401, scenario: 'failed renewal with notice' },
+    { kind: 'document', status: 401, scenario: 'failed renewal' },
+    { kind: 'catalog', status: 401, scenario: 'failed renewal' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal while queued' },
+    { kind: 'document', status: 401, scenario: 'failed renewal, owner changed' },
+    { kind: 'catalog', status: 401, scenario: 'failed renewal, owner changed' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal, owner changed' },
+    { kind: 'baseline', status: 401, scenario: 'failed renewal while queued, owner changed' },
+  ])('reconciles a failed live theme $kind request after $status ($scenario)', async ({ kind, status, scenario }) => {
+    const client = await vi.importActual<typeof import('@/utils/api-client')>('@/utils/api-client');
+    const { apiSessionIdentity } = await import('@/utils/api-session-identity');
+    const documentPath = '/api/config/console-themes';
+    const catalogPath = '/api/console-themes/packages';
+    const failedPath =
+      kind === 'baseline' ? documentPath + '/baseline' : kind === 'catalog' ? catalogPath : documentPath;
+    const active = kind === 'catalog' ? 'pkg:fresh-pack' : 'sys:2';
+    const pending = kind === 'baseline' ? 'BASELINE_WRITE' : 'THEMES_READ';
+    const failedRenewal = scenario.startsWith('failed renewal');
+    const changed = scenario.endsWith('owner changed');
+    let sessions = 0;
+    let live = false;
+    let attempts = 0;
+    let onRenewal: (() => void) | undefined;
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/session')) {
+        const notify = onRenewal;
+        onRenewal = undefined;
+        notify?.();
+        if (++sessions === 2 && failedRenewal) return Response.json({}, { status: 503 });
+        return Response.json({ userId: attempts && changed ? 'other' : 'owner' });
+      }
+      if (url.endsWith(failedPath) && ++attempts <= (scenario === 'second 401' ? 2 : 1))
+        return Response.json({}, { status });
+      if (url.endsWith(documentPath)) return Response.json({ themes: { active, customs: [] } });
+      if (url.endsWith(catalogPath)) return Response.json({ packages: [{ id: 'fresh-pack' }] });
+      return Response.json({});
+    });
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(apiFetch).mockImplementation(client.apiFetch);
+    try {
+      await client.refreshApiSession();
+      const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+        fixture.themeReadScope = {
+          ensure: client.ensureApiSession,
+          snapshot: apiSessionIdentity.getSnapshot,
+          subscribe: apiSessionIdentity.subscribe,
+        };
+        if (kind === 'baseline') fixture.themeBaseline = publishThemeBaseline;
+        const get = fixture.get;
+        fixture.get = (path, params, options) => {
+          if (live && (path === documentPath || path === catalogPath)) return request(path, undefined, options);
+          if (path === documentPath) return Promise.resolve({ themes: { active: 'sys:1', customs: [] } });
+          return get(path, params, options);
+        };
+      });
+      try {
+        vi.stubGlobal('window', w);
+        vi.stubGlobal('Event', w.Event);
+        expect(w.eval('THEME_DEGRADED')).toBe(false);
+        live = true;
+        const notice = () => w.clowderChat.emit('cat-cafe:console-theme-changed', { active });
+        if (scenario === 'notice during renewal' || scenario === 'failed renewal with notice') onRenewal = notice;
+        if (scenario.startsWith('failed renewal while queued')) {
+          onRenewal = () =>
+            w.eval("PACK_LIST = [{ id: 'queued', name: 'Queued', version: '1' }]; pdlBaselinePublish()");
+        }
+        if (kind !== 'baseline') notice();
+        await vi.waitFor(() => expect(attempts).toBeGreaterThan(0));
+        await w.eval(pending);
+        if (status === 503) {
+          expect(w.eval('pdlThemes().active')).toBe('sys:1');
+          // The real client must detect and confirm recovery without a socket event.
+          await client.apiFetch('/api/cats');
+          await vi.waitFor(() => expect(attempts).toBe(2));
+          await w.eval(pending);
+        }
+        if (failedRenewal) {
+          expect(apiSessionIdentity.getSnapshot().ownerUserId).toBeNull();
+          expect(w.eval('pdlThemes().active')).toBe('sys:1');
+          expect(attempts).toBe(1);
+          // Only session confirmation arrives. No socket or HTTP recovery event is synthesized.
+          await client.ensureApiSession();
+          await w.eval(pending);
+        }
+        expect(apiSessionIdentity.getSnapshot().ownerUserId).toBe(changed ? 'other' : 'owner');
+        const applied = kind !== 'baseline' && !changed && scenario !== 'second 401';
+        expect(w.eval('pdlThemes().active')).toBe(applied ? active : 'sys:1');
+        expect(attempts).toBe(changed ? 1 : 2);
+        if (kind === 'catalog')
+          expect(fetch.mock.calls.filter(([url]) => url.endsWith(documentPath))).toHaveLength(changed ? 1 : 2);
+        if (changed) w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+        await client.apiFetch('/api/cats');
+        await w.__settled();
+        expect(attempts).toBe(changed ? 1 : 2);
+        expect(sessions).toBe(failedRenewal || scenario === 'second 401' ? 3 : 2);
+        expect(errors).not.toHaveBeenCalled();
+      } finally {
+        dom.window.close();
+      }
+    } finally {
+      vi.mocked(apiFetch).mockReset();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('discards a live theme read if the session changes while the catalog is loading', async () => {
+    let identity = { ownerUserId: 'first', generation: 1 };
+    const catalog = Promise.withResolvers<unknown>();
+    let live = false;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeReadScope = {
+        ensure: async () => {},
+        snapshot: () => identity,
+        subscribe: () => () => {},
+      };
+      const get = fixture.get;
+      fixture.get = (path, params, options) => {
+        if (live && path === '/api/config/console-themes')
+          return Promise.resolve({ themes: { active: 'pkg:late', customs: [] } });
+        if (live && path === '/api/console-themes/packages') return catalog.promise;
+        return get(path, params, options);
+      };
+    });
+    try {
+      live = true;
+      const refresh = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      identity = { ownerUserId: 'second', generation: 2 };
+      catalog.resolve({ packages: [{ id: 'late' }] });
+      expect(await refresh).toBe(false);
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+      expect(w.eval("PACK_LIST.some(p => p.id === 'late')")).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads behind an in-flight theme GET when change notices arrive back to back', async () => {
+    const named = (name: string) => ({
+      active: 'sys:1',
+      customs: [{ id: 'c1', name, skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }],
+    });
+    let live = false;
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    let inflight: Promise<unknown> | null = null;
+    let trailing: Promise<unknown> | null = null;
+    const releases: Array<() => void> = [];
+    // Same coordination as api-client: an exact GET reuses the in-flight one unless a trailing generation is asked for.
+    const send = () => {
+      const snapshot = stored;
+      const sent = new Promise<unknown>((resolve) => releases.push(() => resolve({ themes: snapshot })));
+      inflight = sent;
+      void sent.then(() => {
+        if (inflight === sent) inflight = null;
+      });
+      return sent;
+    };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params, options) => {
+        if (path !== '/api/config/console-themes') return get(path, params);
+        if (!live) return Promise.resolve({ themes: stored });
+        if (!inflight) return send();
+        if (!options?.afterCurrentGet) return inflight;
+        trailing ??= inflight.then(() => {
+          trailing = null;
+          return send();
+        });
+        return trailing;
+      };
+    });
+    try {
+      live = true;
+      stored = named('older');
+      const first = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      expect(releases).toHaveLength(1);
+      // A member saves a newer document while the first GET is still out; its notice triggers a second refresh.
+      stored = named('newer');
+      const second = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      releases[0]();
+      expect(await first).toBe(false);
+      await vi.waitFor(() => expect(releases).toHaveLength(2));
+      releases[1]();
+      expect(await second).toBe(true);
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('newer');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('republishes the structure when the theme package list arrives after the first screen', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const catalog = Promise.withResolvers<unknown>();
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = async (baseline) => {
+        sent.push(baseline);
+      };
+      const get = fixture.get;
+      fixture.get = (path, params) => (path === '/api/console-themes/packages' ? catalog.promise : get(path, params));
+    });
+    try {
+      const ids = (b: Record<string, unknown>) => (b.readOnly as Array<{ id: string }>).map((t) => t.id);
+      await new Promise((r) => w.setTimeout(r, 0));
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      expect(ids(sent[0])).not.toContain('pkg:late-pack');
+      catalog.resolve({ packages: [{ id: 'late-pack', name: 'Late pack', version: '1.0.0' }] });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(ids(sent[1])).toContain('pkg:late-pack');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each([
+    'cat-cafe:socket-connected',
+    'cat-cafe:socket-reconnected',
+  ])('rereads theme documents on %s after mount', async (event) => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    const release = listenForThemeChanges(w, Promise.resolve());
+    try {
+      w.eval('window.__samePage = true');
+      // Saved elsewhere while this page was offline: its change notice never arrived.
+      stored = {
+        active: 'c1',
+        customs: [{ id: 'c1', name: 'Saved offline', skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }],
+      };
+      w.dispatchEvent(new w.Event(event));
+      await vi.waitFor(() => expect(w.eval('pdlThemes().active')).toBe('c1'));
+      expect(w.eval('pdlThemes().customs[0].name')).toBe('Saved offline');
+      expect(w.eval('window.__samePage')).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      release();
+      dom.window.close();
+    }
+  });
+  it('lets workbench tool tabs move out of the workbench in edit layout', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval("ENGINE_PARTS.openTab('panel','board')");
+      await w.__settled();
+      w.eval('S.editLayout = true; render(true)');
+      await w.__settled();
+      const tools = w.eval("rtCfg('panel').tools") as string;
+      expect((w.document.querySelector('aside.panel') as HTMLElement).dataset.tools).toBe(tools);
+      const chip = w.document.querySelector('.ws-chip[data-okey="board"]') as HTMLElement;
+      // Same attributes as a launcher tool: the drag resolves the entry from the nearest tool slot.
+      expect(chip.dataset.edit).toBe('tool');
+      expect(chip.dataset.k).toBe('board');
+      const slot = (chip.closest('[data-tools]') as HTMLElement).dataset.tools;
+      expect(w.eval(`ENGINE_PARTS.rtPageEntry(pdlSlotBox('${slot}'), 'board')`)).toBeTruthy();
+      w.eval('S.editLayout = false; render(true)');
+      await w.__settled();
+      expect((w.document.querySelector('.ws-chip[data-okey="board"]') as HTMLElement).dataset.edit).toBe('order');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('lets workbench home tools drag and tabs switch in edit layout while page entries stay inert', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval("ENGINE_PARTS.openTab('panel','board')");
+      await w.__settled();
+      w.eval("A.tab({ op: 'show', r: 'panel', k: rtHome('panel') })");
+      await w.__settled();
+      w.eval('S.editLayout = true; render(true)');
+      await w.__settled();
+      const tool = (k: string) => w.document.querySelector(`aside.panel .yn-empty-item[data-k="${k}"]`) as HTMLElement;
+      // Home tools with an entry drag like launcher tools: data-k is the tab key, the panel is the nearest tool slot.
+      expect(tool('git').dataset.edit).toBe('tool');
+      expect(w.eval("ENGINE_PARTS.rtPageEntry('panel', 'git')")).toBeTruthy();
+      expect(tool('git').closest('[data-tools]')).not.toBeNull();
+      const click = (el: Element) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+      // Opening a tool from home stays inert, but switching workbench tabs works.
+      click(tool('git'));
+      await w.__settled();
+      expect(w.eval("navTabCur('panel')")).toBe(w.eval("rtHome('panel')"));
+      click(w.document.querySelector('aside.panel .ws-chip[data-okey="board"] .ws-chip-t') as Element);
+      await w.__settled();
+      expect(w.eval("navTabCur('panel')")).toBe('board');
+      const route = w.eval('S.route');
+      click(w.document.querySelector('[data-entry="memory"]') as Element);
+      await w.__settled();
+      expect(w.eval('S.route')).toBe(route);
+      w.eval('S.editLayout = false; render(true)');
+      await w.__settled();
+      w.eval("A.tab({ op: 'show', r: 'panel', k: rtHome('panel') })");
+      await w.__settled();
+      expect(tool('git').dataset.edit).toBeUndefined();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('resets the rail cell on calculator moves and honors new drag positions', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      const cell = () => (w.document.querySelector('.rail [data-ckey="memory"]') as HTMLElement | null)?.dataset;
+      w.eval("pdlNodeMove('memory', 'rail.bottom', undefined, {cell: {anchor: 'end', cell: 7, t: 1}}); render(true)");
+      await w.__settled();
+      expect(cell()).toMatchObject({ anchor: 'end', cell: '7' });
+      w.eval("A.calcEntryMoveTo({id: 'memory', to: 'rail.top'})");
+      await w.__settled();
+      expect(w.eval("pdlSlotOf('memory')")).toBe('rail.top');
+      expect(cell()?.anchor).toBe('start');
+      expect(w.eval("pdlCells('rail').memory")).toBeUndefined();
+      w.eval("pdlNodeMove('memory', 'rail.bottom', undefined, {cell: {anchor: 'end', cell: 4, t: 2}}); render(true)");
+      await w.__settled();
+      expect(cell()).toMatchObject({ anchor: 'end', cell: '4' });
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps menus the theme calculator opens usable in edit layout', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval("S.editLayout = true; S.calc.open = true; S.calc.tab = 'tree'; S.calc.ct = 'nav'; render(true)");
+      await w.__settled();
+      const calc = w.document.querySelector('[data-pop="calc"]') as HTMLElement;
+      const move = calc.querySelector('[data-act="menu"] svg[data-i="move"]')?.closest('button') as HTMLElement;
+      expect(move).toBeTruthy();
+      const click = (el: Element) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+      click(move);
+      await w.__settled();
+      // The menu lives in the global popup layer, outside the calculator, but the calculator owns it.
+      const item = w.document.querySelector('[data-pop="menu"] [data-act="calcEntryMoveTo"]') as HTMLElement;
+      expect(item.closest('[data-pop="calc"]')).toBeNull();
+      const id = item.dataset.id as string;
+      const from = w.eval(`pdlSlotOf('${id}')`);
+      click(item);
+      await w.__settled();
+      expect(w.eval(`pdlSlotOf('${id}')`)).not.toBe(from);
+      expect(w.eval(`pdlSlotOf('${id}')`)).toBe(item.dataset.to);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('discards a late package list when a newer theme refresh wins', async () => {
+    let active = 'sys:1';
+    const late = Promise.withResolvers<unknown>();
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) => {
+        if (path === '/api/config/console-themes') return Promise.resolve({ themes: { active, customs: [] } });
+        if (path === '/api/console-themes/packages') {
+          return active === 'pkg:older' ? late.promise : Promise.resolve({ packages: [{ id: 'current' }] });
+        }
+        return get(path, params);
+      };
+    });
+    try {
+      await w.__settled();
+      active = 'pkg:older';
+      const older = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      active = 'sys:2';
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+      late.resolve({ packages: [{ id: 'older' }] });
+      expect(await older).toBe(false);
+      expect(w.eval('pdlThemes().active')).toBe('sys:2');
+      expect(w.eval('PACK_LIST.map(p => p.id)')).toEqual(['current']);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads the package list before applying a remote switch to a package this page has not seen', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    let packages: Array<{ id: string }> = [];
+    const lists = vi.fn<(options?: { afterCurrentGet?: boolean }) => Promise<unknown>>(async () => ({ packages }));
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params, options) => {
+        if (path === '/api/config/console-themes') return Promise.resolve({ themes: stored });
+        if (path === '/api/console-themes/packages') return lists(options);
+        return get(path, params);
+      };
+    });
+    try {
+      await w.__settled();
+      lists.mockClear();
+      const reload = vi.fn();
+      dom.virtualConsole.on('jsdomError', reload);
+      // Another tab imported a package and a member activated it; this page's catalog predates the import.
+      packages = [{ id: 'fresh-pack' }];
+      stored = { active: 'pkg:fresh-pack', customs: [] };
+      // A failed catalog request must leave the same document eligible for a retry on reconnect.
+      const pending = Promise.withResolvers<unknown>();
+      lists.mockReturnValueOnce(pending.promise);
+      const refresh = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      expect(lists).toHaveBeenCalledTimes(1);
+      w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+      pending.reject(new Error('catalog unavailable'));
+      expect(await refresh).toBe(false);
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+      await w.__settled();
+      expect(lists).toHaveBeenCalledTimes(2);
+      expect(lists).toHaveBeenLastCalledWith(expect.objectContaining({ afterCurrentGet: true }));
+      expect(w.eval('pdlActivePack(pdlThemes())')).toBe('fresh-pack');
+      // A package change reloads the page (jsdom reports the navigation it does not implement).
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('sends structure publications one at a time and skips ones a newer snapshot replaced', async () => {
+    const sent: Array<{ baseline: Record<string, unknown>; done: () => void }> = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = (baseline) =>
+        new Promise((resolve) => sent.push({ baseline, done: () => resolve(undefined) }));
+    });
+    try {
+      await new Promise((r) => w.setTimeout(r, 0));
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      const publishWith = (id: string) =>
+        w.eval(`PACK_LIST = [{ id: '${id}', name: '${id}', version: '1' }]; pdlBaselinePublish()`);
+      publishWith('second');
+      publishWith('third');
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      sent[0].done();
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      // 'second' was replaced while it waited: only the newest snapshot goes out.
+      const ids = (b: Record<string, unknown>) => (b.readOnly as Array<{ id: string }>).map((t) => t.id);
+      expect(ids(sent[1].baseline)).toContain('pkg:third');
+      expect(ids(sent[1].baseline)).not.toContain('pkg:second');
+      sent[1].done();
+      await w.__settled();
+      expect(sent).toHaveLength(2);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads theme calculator parameters again after the theme changes', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval('calcEnsure(); S.calc.P.__fromOldTheme = true');
+      w.eval('calcEnsure()');
+      expect(w.eval('S.calc.P.__fromOldTheme')).toBe(true);
+      const other = w.eval(
+        'PDL_SYS_THEMES.map(function (t) { return t.id; }).find(function (id) { return id !== pdlThemes().active; })',
+      );
+      expect(other).toBeTruthy();
+      w.eval(`(function () { const t = pdlThemes(); t.active = '${other}'; pdlThemeGo(t); })()`);
+      await w.__settled();
+      w.eval('calcEnsure()');
+      expect(w.eval('S.calc.P.__fromOldTheme')).toBeUndefined();
+      // Group labels are read when drawn, after the theme's text pack is in.
+      expect(JSON.stringify(w.eval('calcGroups()'))).not.toMatch(/"themeCalc\./);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads theme calculator parameters again when the palette values change elsewhere, not after its own edits', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval('calcEnsure(); S.calc.P.__marker = true');
+      // Its own adjustment (which may copy the system theme first) keeps the parameters it just wrote.
+      w.eval('calcApply(); calcEnsure()');
+      expect(w.eval('S.calc.P.__marker')).toBe(true);
+      // The same theme and mode, but the palette values changed elsewhere (another tab, a member).
+      w.eval(
+        "themeValsEdit(S.tweaks.skin, function (v) { v[S.calc.mode] = Object.assign({}, v[S.calc.mode], { accent: 'oklch(0.5 0.2 30)' }); })",
+      );
+      w.eval('calcEnsure()');
+      expect(w.eval('S.calc.P.__marker')).toBeUndefined();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('still reloads into a remotely selected package after a local theme write failed', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    let failWrites = false;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      const post = fixture.post;
+      fixture.get = (path, params) => {
+        if (path === '/api/config/console-themes') return Promise.resolve({ themes: stored });
+        if (path === '/api/console-themes/packages') return Promise.resolve({ packages: [{ id: 'fresh-pack' }] });
+        return get(path, params);
+      };
+      fixture.post = (path, params, body) =>
+        failWrites && path === '/api/config/console-themes'
+          ? Promise.reject(new Error('offline'))
+          : post(path, params, body);
+    });
+    const unhandled = vi.fn();
+    w.addEventListener('unhandledrejection', unhandled);
+    try {
+      await w.__settled();
+      failWrites = true;
+      w.eval(
+        "(function () { const t = pdlThemes(); t.customs = [{ id: 'c1', name: 'Local', skin: 'default', palette: 'cream', full: {}, base: { v: 4 } }]; pdlThemesSave(t); })()",
+      );
+      await w.__settled();
+      await expect(w.eval('THEMES_WRITE') as Promise<unknown>).rejects.toThrow('offline');
+      const reload = vi.fn();
+      dom.virtualConsole.on('jsdomError', reload);
+      stored = { active: 'pkg:fresh-pack', customs: [] };
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      await w.__settled();
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads theme calculator parameters under the new skin when a remote switch redraws it', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      const other = w.eval(
+        'PDL_SYS_THEMES.find(function (t) { return t.id !== pdlThemes().active && skinAttr(t.palette) !== skinAttr(S.tweaks.skin); })?.id',
+      );
+      expect(other).toBeTruthy();
+      w.eval("S.calc.open = true; S.calc.tab = 'colors'; render(true)");
+      await w.__settled();
+      // Record which skin the root carries whenever the calculator samples computed styles.
+      w.eval(
+        "window.__skins = []; const read0 = calcRead; calcRead = function () { window.__skins.push(document.documentElement.getAttribute('data-skin')); return read0(); }",
+      );
+      stored = { active: other, customs: [] };
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+      await w.__settled();
+      const skins = w.eval('window.__skins') as Array<string | null>;
+      expect(skins.length).toBeGreaterThan(0);
+      expect(skins.every((s) => s === w.eval('skinAttr(S.tweaks.skin) || null'))).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('ignores a float open whose view has no popup', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      expect(() => w.eval("pdlOpenNode({ as: 'float', node: 'no-such-view' })")).not.toThrow();
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();

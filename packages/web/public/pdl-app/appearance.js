@@ -58,6 +58,19 @@ function bindAppearance() {
     }
     render(true);
   }
+  // A member (or another tab) changed the theme documents: take them over without reloading the page.
+  api.on('cat-cafe:console-theme-changed', function () {
+    void pdlThemesRefresh();
+  });
+  // Change notifications sent while the socket was down are not replayed: reread once it is back.
+  api.on('cat-cafe:socket-reconnected', function () {
+    void pdlThemesRefresh();
+    pdlBaselineRecover();
+  });
+  onStart('boot', function () {
+    window.addEventListener('cat-cafe:api-http-recovered', pdlThemesRecover);
+    window.addEventListener('cat-cafe:api-http-recovered', pdlBaselineRecover);
+  });
   api.on('sources:needed', function (diff) {
     if (diff.added.indexOf('chatBackgrounds') >= 0) settleHold(readLegacy());
   });
