@@ -63,8 +63,12 @@ export function registerCallbackConsoleThemeRoutes(app: FastifyInstance, deps: C
     if (!stored) throw new ThemeDocError(409, NO_BASELINE);
     return validateBaseline(stored);
   };
-  const readOnlyThemes = (owner: string) => {
+  // Read-only themes are what the console lists for the package it renders now. Other packages' stored baselines keep
+  // the catalog from when they were last open (it may list packages removed since), so they are only a fallback.
+  const readOnlyThemes = (owner: string, state: ThemesState) => {
     const all = readUserPreferencesStrict(deps.projectRoot).consoleThemeBaselines?.[owner] ?? {};
+    const current = (all as Record<string, Partial<ThemeBaseline>>)[themePack(state, state.active)];
+    if (current?.readOnly) return current.readOnly.map((t) => ({ id: t.id, name: t.name }));
     const seen = new Map<string, { id: string; name: string }>();
     for (const b of Object.values(all)) {
       for (const t of (b as Partial<ThemeBaseline>).readOnly ?? [])
@@ -96,7 +100,7 @@ export function registerCallbackConsoleThemeRoutes(app: FastifyInstance, deps: C
       const themeId = parsed.data.themeId ?? state.active;
       const summary = {
         active: state.active,
-        readOnly: readOnlyThemes(record.userId),
+        readOnly: readOnlyThemes(record.userId, state),
         customs: state.customs.map((c) => ({
           id: c.id,
           name: c.name,
@@ -147,7 +151,7 @@ export function registerCallbackConsoleThemeRoutes(app: FastifyInstance, deps: C
     if (!(await deps.registry.isLatest(record.invocationId))) return { status: 'stale_ignored' };
     try {
       const state = readState(record.userId);
-      const ids = readOnlyThemes(record.userId).map((t) => t.id);
+      const ids = readOnlyThemes(record.userId, state).map((t) => t.id);
       const next = activateTheme(state, ids, parsed.data.id);
       save(record.userId, next);
       return { active: next.active };

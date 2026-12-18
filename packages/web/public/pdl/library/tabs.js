@@ -73,7 +73,7 @@ function panelHtml() {
   if (b.before) b.before();
   const toggles = integratedPanelToggles(), head = wsHeadHtml();
   const header = toggles?.workbenchExpanded ? head.replace(/<\/div>$/, function () { return toggles.workbench + '</div>'; }) : head;
-  return '<aside class="panel ws" data-okey="panel" data-c="' + r + '"' + (S.editLayout ? ' data-edit="region"' : '') + ' aria-label="' + h(tc('frame.workbench')) + '">' + resizeHandle({ which: 'panel', side: pdlLayout().order.indexOf('panel') < pdlLayout().order.indexOf('main') ? 'end' : 'start', label: tc('frame.panelDivider'), tip: tc('frame.navResizeTip') }) +
+  return '<aside class="panel ws" data-okey="panel" data-c="' + r + '"' + rtToolsAttr(r) + (S.editLayout ? ' data-edit="region"' : '') + ' aria-label="' + h(tc('frame.workbench')) + '">' + resizeHandle({ which: 'panel', side: pdlLayout().order.indexOf('panel') < pdlLayout().order.indexOf('main') ? 'end' : 'start', label: tc('frame.panelDivider'), tip: tc('frame.navResizeTip') }) +
     header + rtNotice(b.notice ? b.notice() : null) + rtPanes(r) + '</aside>';
 }
 /* 区域的框架提示（绑定方给 { tone, text, act }）：组件库的提示条，“知道了”执行 act */
@@ -143,7 +143,8 @@ function rtTabActs(r, c, t, ti) {
 }
 function rtChip(r, t) {
   const b = REGION_TABS[r], ts = navTabs(r), on = t.k === navTabCur(r), side = !!ts.split && (ts.split.left === t.k || ts.split.right === t.k), ti = b.title(t.k);
-  return '<span class="ws-chip' + (t.preview ? ' preview' : '') + (side ? ' side' : '') + '" role="tab" aria-selected="' + on + '" data-okey="' + h(t.k) + '" data-edit="order">' +
+  const toolDrag = S.editLayout && !!rtPageEntry(r, t.k);   /* 编辑布局：工具入口的标签和启动面板里的工具一样，可以拖出工作台放进别的容器 */
+  return '<span class="ws-chip' + (t.preview ? ' preview' : '') + (side ? ' side' : '') + '" role="tab" aria-selected="' + on + '" data-okey="' + h(t.k) + '"' + (toolDrag ? ' data-k="' + h(t.k) + '" data-edit="tool"' : ' data-edit="order"') + '>' +
     '<button type="button" class="ws-chip-t" data-drag-surface data-act="tab" data-op="show" data-r="' + r + '" data-k="' + h(t.k) + '" data-rt-tab="' + h(t.k) + '" data-tip="' + h(ti) + (t.preview ? tc('frame.previewTab') : '') + '">' +
     (rtItemPinned(r, t.k) && !on ? icon('pin', 12) : '') + '<span class="ws-chip-l">' + h(ti) + '</span>' + (b.badge(t.k) ? badge(true, { tip: tc('frame.newActivity') }) : '') + '</button>' +
     (on ? rtTabActs(r, rtCfg(r), t, ti) : '') + '</span>';

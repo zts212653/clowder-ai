@@ -141,6 +141,29 @@ describe('member console theme callbacks', () => {
     assert.equal((readConsoleThemes(root, owner) as { active: string }).active, 'pkg:late');
   });
 
+  it('does not offer a package that only an older baseline of another package still lists', async () => {
+    const gone = { id: 'pkg:gone', name: 'Gone', skin: 'default', palette: 'cream', theme: 'gone' };
+    const publishPack = (pack: string, readOnly: unknown[]) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/config/console-themes/baseline',
+        headers: { 'x-cat-cafe-user': owner },
+        payload: { baseline: { ...baseline, pack, readOnly } },
+      });
+    // Stored while another package was open, before 'gone' was removed; the current package's baseline is newer.
+    assert.equal((await publishPack('other', [...baseline.readOnly, gone])).statusCode, 200);
+    assert.equal((await publishPack('default', baseline.readOnly)).statusCode, 200);
+    const inspect = await app.inject({ method: 'GET', url: '/api/callbacks/console-theme', headers });
+    assert.deepEqual(inspect.json().readOnly, [{ id: 'sys:1', name: 'System 1' }]);
+    const activate = await app.inject({
+      method: 'POST',
+      url: '/api/callbacks/console-theme/activate',
+      headers,
+      payload: { id: 'pkg:gone' },
+    });
+    assert.equal(activate.statusCode, 404, activate.payload);
+  });
+
   it('keeps concurrent member edits and switches', async () => {
     await publish();
     const [edit, activate] = await Promise.all([

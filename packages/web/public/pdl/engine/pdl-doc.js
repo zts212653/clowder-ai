@@ -130,9 +130,17 @@ function pdlThemesRefresh() {
     if (seq !== THEMES_SEQ) return false;   /* 后来又有一次刷新：以它为准，这份可能是旧的 */
     if (gen !== THEMES_GEN) return pdlThemesRefresh();   /* 读的时候本页又改了：等本页写完再读一次，免得旧文档盖掉刚改的 */
     if (THEME_DEGRADED || !next || JSON.stringify(next) === JSON.stringify(THEMES_HELD)) return false;
-    THEMES_HELD = pdlClone(next);
-    pdlThemeSync(); render(true);
-    return true;
+    /* 换到了本页包列表里没有的包（别的页面刚导入的）：先读一次包列表，不然认不出这个包、不会换包载入 */
+    const want = pdlDesiredPack(next), stale = !!want && want !== PACK_BASE && !!THEME_PACKS && !PACK_LIST.some(function (p) { return p.id === want; });
+    return (stale ? THEME_PACKS.list({ notifyFailure: false }).then(function (list) {
+      PACK_LIST = (list || []).filter(function (p) { return p.id !== PACK_BASE; });
+    }, function () {}) : Promise.resolve()).then(function () {
+      if (seq !== THEMES_SEQ) return false;
+      if (gen !== THEMES_GEN) return pdlThemesRefresh();
+      THEMES_HELD = pdlClone(next);
+      pdlThemeSync(); render(true);
+      return true;
+    });
   }, function () { return false; });
 }
 /* 主题包（spec 主题包）：所有主题都是主题包，一套加载规则。包在两处：内置的随代码发布（只读），导入的由后端解开、按主题 id 存成目录；后端两处一起列出（builtin 标出内置）。
@@ -497,12 +505,16 @@ function pdlBaselineSnapshot() {
     readOnly: PDL_SYS_THEMES.concat(pdlPackThemes(), pdlThemePacks()).map(function (t) { return { id: t.id, name: pdlRoName(t), skin: t.skin, palette: t.palette, theme: t.theme }; }),
   };
 }
-let BASELINE_SENT = null;
+/* 一份一份地发（上一份落定再发下一份）：旧的一份不会晚于新的一份写到宿主；排队期间又有更新的，旧的就不发了 */
+let BASELINE_SENT = null, BASELINE_WRITE = Promise.resolve();
 function pdlBaselinePublish() {
   if (!THEME_DOCS || !THEME_DOCS.baseline || THEME_DEGRADED || !PDL_LAYOUT.tree) return;
   const b = pdlBaselineSnapshot(), j = JSON.stringify(b);
   if (j === BASELINE_SENT) return;
   BASELINE_SENT = j;
-  Promise.resolve(THEME_DOCS.baseline(b)).catch(function () { BASELINE_SENT = null; });
+  BASELINE_WRITE = BASELINE_WRITE.then(function () {
+    if (BASELINE_SENT !== j) return;
+    return Promise.resolve(THEME_DOCS.baseline(b)).catch(function () { if (BASELINE_SENT === j) BASELINE_SENT = null; });
+  });
 }
 onStart('boot', function () { setTimeout(pdlBaselinePublish, 0); });

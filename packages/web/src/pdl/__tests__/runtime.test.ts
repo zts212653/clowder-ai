@@ -6355,6 +6355,184 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('lets workbench tool tabs move out of the workbench in edit layout', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval("ENGINE_PARTS.openTab('panel','board')");
+      await w.__settled();
+      w.eval('S.editLayout = true; render(true)');
+      await w.__settled();
+      const tools = w.eval("rtCfg('panel').tools") as string;
+      expect((w.document.querySelector('aside.panel') as HTMLElement).dataset.tools).toBe(tools);
+      const chip = w.document.querySelector('.ws-chip[data-okey="board"]') as HTMLElement;
+      // Same attributes as a launcher tool: the drag resolves the entry from the nearest tool slot.
+      expect(chip.dataset.edit).toBe('tool');
+      expect(chip.dataset.k).toBe('board');
+      const slot = (chip.closest('[data-tools]') as HTMLElement).dataset.tools;
+      expect(w.eval(`ENGINE_PARTS.rtPageEntry(pdlSlotBox('${slot}'), 'board')`)).toBeTruthy();
+      w.eval('S.editLayout = false; render(true)');
+      await w.__settled();
+      expect((w.document.querySelector('.ws-chip[data-okey="board"]') as HTMLElement).dataset.edit).toBe('order');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('lets workbench home tools drag and tabs switch in edit layout while page entries stay inert', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval("ENGINE_PARTS.openTab('panel','board')");
+      await w.__settled();
+      w.eval("A.tab({ op: 'show', r: 'panel', k: rtHome('panel') })");
+      await w.__settled();
+      w.eval('S.editLayout = true; render(true)');
+      await w.__settled();
+      const tool = (k: string) => w.document.querySelector(`aside.panel .yn-empty-item[data-k="${k}"]`) as HTMLElement;
+      // Home tools with an entry drag like launcher tools: data-k is the tab key, the panel is the nearest tool slot.
+      expect(tool('git').dataset.edit).toBe('tool');
+      expect(w.eval("ENGINE_PARTS.rtPageEntry('panel', 'git')")).toBeTruthy();
+      expect(tool('git').closest('[data-tools]')).not.toBeNull();
+      const click = (el: Element) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+      // Opening a tool from home stays inert, but switching workbench tabs works.
+      click(tool('git'));
+      await w.__settled();
+      expect(w.eval("navTabCur('panel')")).toBe(w.eval("rtHome('panel')"));
+      click(w.document.querySelector('aside.panel .ws-chip[data-okey="board"] .ws-chip-t') as Element);
+      await w.__settled();
+      expect(w.eval("navTabCur('panel')")).toBe('board');
+      const route = w.eval('S.route');
+      click(w.document.querySelector('[data-entry="memory"]') as Element);
+      await w.__settled();
+      expect(w.eval('S.route')).toBe(route);
+      w.eval('S.editLayout = false; render(true)');
+      await w.__settled();
+      w.eval("A.tab({ op: 'show', r: 'panel', k: rtHome('panel') })");
+      await w.__settled();
+      expect(tool('git').dataset.edit).toBeUndefined();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps menus the theme calculator opens usable in edit layout', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval("S.editLayout = true; S.calc.open = true; S.calc.tab = 'tree'; S.calc.ct = 'nav'; render(true)");
+      await w.__settled();
+      const calc = w.document.querySelector('[data-pop="calc"]') as HTMLElement;
+      const move = calc.querySelector('[data-act="menu"] svg[data-i="move"]')?.closest('button') as HTMLElement;
+      expect(move).toBeTruthy();
+      const click = (el: Element) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+      click(move);
+      await w.__settled();
+      // The menu lives in the global popup layer, outside the calculator, but the calculator owns it.
+      const item = w.document.querySelector('[data-pop="menu"] [data-act="calcEntryMoveTo"]') as HTMLElement;
+      expect(item.closest('[data-pop="calc"]')).toBeNull();
+      const id = item.dataset.id as string;
+      const from = w.eval(`pdlSlotOf('${id}')`);
+      click(item);
+      await w.__settled();
+      expect(w.eval(`pdlSlotOf('${id}')`)).not.toBe(from);
+      expect(w.eval(`pdlSlotOf('${id}')`)).toBe(item.dataset.to);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads the package list before applying a remote switch to a package this page has not seen', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    let packages: Array<{ id: string }> = [];
+    const lists = vi.fn();
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) => {
+        if (path === '/api/config/console-themes') return Promise.resolve({ themes: stored });
+        if (path === '/api/console-themes/packages') {
+          lists();
+          return Promise.resolve({ packages });
+        }
+        return get(path, params);
+      };
+    });
+    try {
+      await w.__settled();
+      lists.mockClear();
+      const reload = vi.fn();
+      dom.virtualConsole.on('jsdomError', reload);
+      // Another tab imported a package and a member activated it; this page's catalog predates the import.
+      packages = [{ id: 'fresh-pack' }];
+      stored = { active: 'pkg:fresh-pack', customs: [] };
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+      await w.__settled();
+      expect(lists).toHaveBeenCalledTimes(1);
+      expect(w.eval('pdlActivePack(pdlThemes())')).toBe('fresh-pack');
+      // A package change reloads the page (jsdom reports the navigation it does not implement).
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('sends structure publications one at a time and skips ones a newer snapshot replaced', async () => {
+    const sent: Array<{ baseline: Record<string, unknown>; done: () => void }> = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = (baseline) =>
+        new Promise((resolve) => sent.push({ baseline, done: () => resolve(undefined) }));
+    });
+    try {
+      await new Promise((r) => w.setTimeout(r, 0));
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      const publishWith = (id: string) =>
+        w.eval(`PACK_LIST = [{ id: '${id}', name: '${id}', version: '1' }]; pdlBaselinePublish()`);
+      publishWith('second');
+      publishWith('third');
+      await w.__settled();
+      expect(sent).toHaveLength(1);
+      sent[0].done();
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      // 'second' was replaced while it waited: only the newest snapshot goes out.
+      const ids = (b: Record<string, unknown>) => (b.readOnly as Array<{ id: string }>).map((t) => t.id);
+      expect(ids(sent[1].baseline)).toContain('pkg:third');
+      expect(ids(sent[1].baseline)).not.toContain('pkg:second');
+      sent[1].done();
+      await w.__settled();
+      expect(sent).toHaveLength(2);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('reads theme calculator parameters again after the theme changes', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      w.eval('calcEnsure(); S.calc.P.__fromOldTheme = true');
+      w.eval('calcEnsure()');
+      expect(w.eval('S.calc.P.__fromOldTheme')).toBe(true);
+      const other = w.eval(
+        'PDL_SYS_THEMES.map(function (t) { return t.id; }).find(function (id) { return id !== pdlThemes().active; })',
+      );
+      expect(other).toBeTruthy();
+      w.eval(`(function () { const t = pdlThemes(); t.active = '${other}'; pdlThemeGo(t); })()`);
+      await w.__settled();
+      w.eval('calcEnsure()');
+      expect(w.eval('S.calc.P.__fromOldTheme')).toBeUndefined();
+      // Group labels are read when drawn, after the theme's text pack is in.
+      expect(JSON.stringify(w.eval('calcGroups()'))).not.toMatch(/"themeCalc\./);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('ignores a float open whose view has no popup', async () => {
+    const { dom, w, errors } = await boot();
+    try {
+      expect(() => w.eval("pdlOpenNode({ as: 'float', node: 'no-such-view' })")).not.toThrow();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('exposes retained per-thread background data for v2 while the default theme intentionally reads only the local global choice', async () => {
     const legacy = {
       threads: {
