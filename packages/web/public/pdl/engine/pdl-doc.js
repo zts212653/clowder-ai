@@ -127,22 +127,26 @@ function pdlThemesRefresh() {
   if (THEME_DEGRADED) { THEMES_REFRESH_PENDING = true; return Promise.resolve(false); }   /* 启动读取得到的可能是通知前的文档，恢复后再读 */
   THEMES_REFRESH_PENDING = false;
   const seq = ++THEMES_SEQ, gen = THEMES_GEN;   /* 发起时就记下本页的写入代数：等旧写入期间又排了新写入，读回来的只会是旧的 */
+  /* 文档和目录属于同一次会话。API 客户端据此确认 HTTP 恢复，换会话后丢弃旧结果。 */
+  const scope = THEME_PACKS?.readScope, sessionIdentity = scope?.snapshot();
+  const options = { notifyFailure: false, afterCurrentGet: true, sessionIdentity };
+  const current = function () { return seq === THEMES_SEQ && (!scope || (!!sessionIdentity.ownerUserId && sessionIdentity === scope.snapshot())); };
   const failed = function () {
-    if (seq === THEMES_SEQ) THEMES_REFRESH_PENDING = true;   /* 只重试最近一次刷新，旧请求的失败不影响新结果 */
+    if (current()) THEMES_REFRESH_PENDING = true;   /* 只重试最近一次刷新，旧请求的失败不影响新结果 */
     return false;
   };
   THEMES_READ = THEMES_WRITE.catch(function () {}).then(function () {
-    if (seq !== THEMES_SEQ || gen !== THEMES_GEN) return null;   /* 等的时候有了更新的刷新或本页又存了：不读，交给下面丢弃或重读 */
-    return THEME_DOCS.read({ notifyFailure: false, afterCurrentGet: true });   /* 不复用在途的 GET：它可能是通知之前发出的，读到的是旧文档 */
+    if (!current() || gen !== THEMES_GEN) return null;   /* 等的时候有了更新的刷新或本页又存了：不读，交给下面丢弃或重读 */
+    return THEME_DOCS.read(options);   /* 不复用在途的 GET：它可能是通知之前发出的，读到的是旧文档 */
   }).then(function (next) {
-    if (seq !== THEMES_SEQ) return false;   /* 后来又有一次刷新：以它为准，这份可能是旧的 */
+    if (!current()) return false;
     if (gen !== THEMES_GEN) return pdlThemesRefresh();   /* 读的时候本页又改了：等本页写完再读一次，免得旧文档盖掉刚改的 */
     if (THEME_DEGRADED || !next || JSON.stringify(next) === JSON.stringify(THEMES_HELD)) return false;
     /* 换到了本页包列表里没有的包（别的页面刚导入的）：先读一次包列表，不然认不出这个包、不会换包载入 */
     const want = pdlDesiredPack(next), stale = !!want && want !== PACK_BASE && !!THEME_PACKS && !PACK_LIST.some(function (p) { return p.id === want; });
-    const catalog = stale ? THEME_PACKS.list({ notifyFailure: false, afterCurrentGet: true }) : Promise.resolve();
+    const catalog = stale ? THEME_PACKS.list(options) : Promise.resolve();
     return catalog.then(function (list) {
-      if (seq !== THEMES_SEQ) return false;
+      if (!current()) return false;
       if (gen !== THEMES_GEN) return pdlThemesRefresh();
       if (stale) PACK_LIST = (list || []).filter(function (p) { return p.id !== PACK_BASE; });
       THEMES_HELD = pdlClone(next);

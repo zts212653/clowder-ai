@@ -30,7 +30,7 @@ import { digest as filmDigest, project as filmDocument } from '../../../../share
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
 import { detectNativeMembers } from '../member-actions';
-import { request } from '../owner-api';
+import { publishThemeBaseline, request } from '../owner-api';
 import { listenForThemeChanges, scriptSources } from '../runtime';
 import type { useChatOwnerBindings } from '../useChatOwnerBindings';
 import { opinionComparison } from '../useFilmBindings';
@@ -70,7 +70,7 @@ type FixtureApi = {
   themeReadScope?: Parameters<EngineData['start']>[0]['themeReadScope'];
   themeBaseline?: (baseline: Record<string, unknown>) => Promise<unknown>;
   readDefaultTheme?: () => Promise<unknown>;
-  get: (path: string, params?: Record<string, string>, options?: { afterCurrentGet?: boolean }) => Promise<unknown>;
+  get: Parameters<EngineData['start']>[0]['get'];
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
 };
@@ -6425,6 +6425,101 @@ describe('unmodified runtime and project chat bindings', () => {
       recover();
       await w.__settled();
       expect(read).toHaveBeenCalledTimes(2);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each([
+    ['document', '/api/config/console-themes', 'sys:2'],
+    ['catalog', '/api/console-themes/packages', 'pkg:fresh-pack'],
+    ['baseline', '/api/config/console-themes/baseline', 'sys:1'],
+  ])('reconciles a failed live theme %s request through the API client', async (kind, failedPath, active) => {
+    const client = await vi.importActual<typeof import('@/utils/api-client')>('@/utils/api-client');
+    const { apiSessionIdentity } = await import('@/utils/api-session-identity');
+    const documentPath = '/api/config/console-themes';
+    const catalogPath = '/api/console-themes/packages';
+    const pending = kind === 'baseline' ? 'BASELINE_WRITE' : 'THEMES_READ';
+    let live = false;
+    let attempts = 0;
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/session')) return Response.json({ userId: 'owner' });
+      if (url.endsWith(failedPath) && ++attempts === 1) return Response.json({}, { status: 503 });
+      if (url.endsWith(documentPath)) return Response.json({ themes: { active, customs: [] } });
+      if (url.endsWith(catalogPath)) return Response.json({ packages: [{ id: 'fresh-pack' }] });
+      return Response.json({});
+    });
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(apiFetch).mockImplementation(client.apiFetch);
+    try {
+      await client.refreshApiSession();
+      const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+        fixture.themeReadScope = {
+          ensure: client.ensureApiSession,
+          snapshot: apiSessionIdentity.getSnapshot,
+          subscribe: apiSessionIdentity.subscribe,
+        };
+        if (kind === 'baseline') fixture.themeBaseline = publishThemeBaseline;
+        const get = fixture.get;
+        fixture.get = (path, params, options) => {
+          if (live && (path === documentPath || path === catalogPath)) return request(path, undefined, options);
+          if (path === documentPath) return Promise.resolve({ themes: { active: 'sys:1', customs: [] } });
+          return get(path, params, options);
+        };
+      });
+      try {
+        vi.stubGlobal('window', w);
+        vi.stubGlobal('Event', w.Event);
+        expect(w.eval('THEME_DEGRADED')).toBe(false);
+        live = true;
+        if (kind !== 'baseline') w.clowderChat.emit('cat-cafe:console-theme-changed', { active });
+        await vi.waitFor(() => expect(attempts).toBe(1));
+        await w.eval(pending);
+        expect(w.eval('pdlThemes().active')).toBe('sys:1');
+        // The real client must detect and confirm recovery without a socket event.
+        await client.apiFetch('/api/cats');
+        await vi.waitFor(() => expect(attempts).toBe(2));
+        await w.eval(pending);
+        expect(w.eval('pdlThemes().active')).toBe(active);
+        await client.apiFetch('/api/cats');
+        await w.__settled();
+        expect(attempts).toBe(2);
+        expect(errors).not.toHaveBeenCalled();
+      } finally {
+        dom.window.close();
+      }
+    } finally {
+      vi.mocked(apiFetch).mockReset();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('discards a live theme read if the session changes while the catalog is loading', async () => {
+    let identity = { ownerUserId: 'first', generation: 1 };
+    const catalog = Promise.withResolvers<unknown>();
+    let live = false;
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeReadScope = {
+        ensure: async () => {},
+        snapshot: () => identity,
+        subscribe: () => () => {},
+      };
+      const get = fixture.get;
+      fixture.get = (path, params, options) => {
+        if (live && path === '/api/config/console-themes')
+          return Promise.resolve({ themes: { active: 'pkg:late', customs: [] } });
+        if (live && path === '/api/console-themes/packages') return catalog.promise;
+        return get(path, params, options);
+      };
+    });
+    try {
+      live = true;
+      const refresh = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      identity = { ownerUserId: 'second', generation: 2 };
+      catalog.resolve({ packages: [{ id: 'late' }] });
+      expect(await refresh).toBe(false);
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+      expect(w.eval("PACK_LIST.some(p => p.id === 'late')")).toBe(false);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();

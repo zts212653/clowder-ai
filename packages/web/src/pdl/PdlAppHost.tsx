@@ -156,7 +156,7 @@ import {
   selectedItems,
   wholeSelection,
 } from './message-selection';
-import { request, write } from './owner-api';
+import { publishThemeBaseline, request, write } from './owner-api';
 import { PdlStartupFailure, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
@@ -2525,7 +2525,7 @@ function ChatBinding({
         snapshot: apiSessionIdentity.getSnapshot,
         subscribe: apiSessionIdentity.subscribe,
       },
-      themeBaseline: (baseline) => port.current.post('/api/config/console-themes/baseline', {}, { baseline }),
+      themeBaseline: publishThemeBaseline,
       exportMids,
       exportReady: exportMids === undefined ? Promise.resolve() : exportReady.current.promise,
       state: ui.current,
