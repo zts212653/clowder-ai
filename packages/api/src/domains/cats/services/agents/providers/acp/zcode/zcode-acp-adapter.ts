@@ -12,8 +12,9 @@ import {
   formatZcodeTurnFailure,
   type JsonRpc,
   parseTurnEvent,
-  readZcodeEnvModel,
+  readZcodeEnvProviderId,
   readZcodeSessionId,
+  resolveZcodeModelId,
   sanitizeZcodeFailureText,
   type TurnEvent,
   zcodeLaunchPlan,
@@ -41,6 +42,19 @@ function acpError(id: number | string | undefined, code: number, message: string
 function requestTimeoutMs(env: NodeJS.ProcessEnv): number {
   const raw = Number(env.ZCODE_REQUEST_TIMEOUT_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : 120_000;
+}
+
+const ZCODE_INIT_READINESS_TIMEOUT_MS = 30_000;
+
+/**
+ * The readiness probe waits for a cold zcode app-server boot. A hard 10s cap
+ * timed out real members when two app-servers cold-started under load
+ * (observed ~19s from spawn to session/list response).
+ */
+export function resolveZcodeInitializeTimeoutMs(env: NodeJS.ProcessEnv, requestTimeoutMs: number): number {
+  const raw = Number(env.ZCODE_INIT_TIMEOUT_MS);
+  const configured = Number.isFinite(raw) && raw > 0 ? raw : ZCODE_INIT_READINESS_TIMEOUT_MS;
+  return Math.min(requestTimeoutMs, configured);
 }
 
 export async function runZcodeAcpAdapter(env: NodeJS.ProcessEnv = process.env): Promise<void> {
@@ -113,7 +127,7 @@ async function handleAcp(
     case undefined:
       return;
     case 'initialize': {
-      const ready = await native.request('session/list', {}, Math.min(timeoutMs, 10_000));
+      const ready = await native.request('session/list', {}, resolveZcodeInitializeTimeoutMs(env, timeoutMs));
       if (ready.error) {
         acpError(msg.id, -32603, formatZcodeTurnFailure(extractZcodeFailure(ready.error)));
         native.close();
@@ -271,14 +285,16 @@ async function selectConfiguredModel(
   snapshot: unknown,
   timeoutMs: number,
 ): Promise<JsonRpc> {
-  const modelId = readZcodeEnvModel(env.ZCODE_MODEL);
+  const providerId = readZcodeEnvProviderId(env.ZCODE_PROVIDER_ID);
+  if (!providerId) return { error: { message: 'ZCODE_PROVIDER_ID is invalid' } };
+  const modelId = resolveZcodeModelId(providerId, env.ZCODE_MODEL);
   if (!modelId) return { error: { message: 'ZCODE_MODEL is missing' } };
   const settings = (snapshot as { settings?: { model?: { available?: unknown } } })?.settings;
   const available = settings?.model?.available;
   type NativeModelOption = { ref?: { providerId?: string; modelId?: string }; reasoning?: { defaultLevel?: string } };
   const selected = Array.isArray(available)
     ? (available as NativeModelOption[]).find(
-        (option) => option.ref?.providerId === 'anthropic' && option.ref?.modelId === modelId,
+        (option) => option.ref?.providerId === providerId && option.ref?.modelId === modelId,
       )
     : undefined;
   const reasoningLevel = selected?.reasoning?.defaultLevel;
@@ -287,7 +303,7 @@ async function selectConfiguredModel(
     'session/setModel',
     {
       sessionId,
-      model: { providerId: 'anthropic', modelId, options: { reasoningLevel } },
+      model: { providerId, modelId, options: { reasoningLevel } },
       persistAsWorkspaceLastUsed: false,
     },
     timeoutMs,

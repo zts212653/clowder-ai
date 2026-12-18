@@ -13,6 +13,9 @@ const { resolveZcodeBin } = await import(
 const { NativeAppServer } = await import(
   '../../dist/domains/cats/services/agents/providers/acp/zcode/zcode-acp-native.js'
 );
+const { resolveZcodeInitializeTimeoutMs } = await import(
+  '../../dist/domains/cats/services/agents/providers/acp/zcode/zcode-acp-adapter.js'
+);
 
 /** A real stdio child checks the environment before accepting any native RPC. */
 function fixture(layout = 'bundle', behavior = 'ready') {
@@ -184,6 +187,33 @@ describe('ZCode native startup readiness', () => {
       assert.equal(nativeEnv.bundled, undefined, 'ambient refresh paths must not target the installed bundle');
     } finally {
       await stop(acp);
+    }
+  });
+
+  it('gives cold zcode app-server boots a 30s readiness budget instead of 10s', () => {
+    assert.equal(resolveZcodeInitializeTimeoutMs({}, 120_000), 30_000);
+    assert.equal(resolveZcodeInitializeTimeoutMs({ ZCODE_INIT_TIMEOUT_MS: '45000' }, 120_000), 45_000);
+    assert.equal(resolveZcodeInitializeTimeoutMs({ ZCODE_INIT_TIMEOUT_MS: '45000' }, 20_000), 20_000);
+    assert.equal(resolveZcodeInitializeTimeoutMs({}, 300), 300);
+  });
+
+  it('allows a slow session/list readiness probe within ZCODE_INIT_TIMEOUT_MS', async () => {
+    const { dir, bin } = fixture('bundle', 'delay');
+    const tooShort = startAdapter(dir, { ZCODE_BIN: bin, ZCODE_INIT_TIMEOUT_MS: '50' });
+    try {
+      const timedOut = await tooShort.request('initialize', { protocolVersion: 1 }, 3000);
+      assert.ok(timedOut.error, 'a probe shorter than the native delay must fail');
+      assert.match(timedOut.error.message, /timeout.*session\/list/);
+    } finally {
+      await stop(tooShort);
+    }
+    const enough = startAdapter(dir, { ZCODE_BIN: bin, ZCODE_INIT_TIMEOUT_MS: '2000' });
+    try {
+      const initialized = await enough.request('initialize', { protocolVersion: 1 }, 5000);
+      assert.equal(initialized.error, undefined, JSON.stringify(initialized.error));
+      assert.equal(initialized.result?.protocolVersion, 1);
+    } finally {
+      await stop(enough);
     }
   });
 

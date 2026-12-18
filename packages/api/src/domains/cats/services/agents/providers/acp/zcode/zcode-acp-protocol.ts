@@ -2,6 +2,7 @@
 
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -288,13 +289,84 @@ export function readZcodeEnvModel(raw: string | undefined): string | undefined {
   return trimmed;
 }
 
+/** ZCode account providers (OAuth plans) accepted by ZCODE_PROVIDER_ID. */
+const ZCODE_ACCOUNT_PROVIDER_ID = /^account:(?:zai|bigmodel)-(?:start-plan|individual-coding-plan|team-coding-plan)$/;
+
+/** Official GLM model IDs; account providers normalize catalog tokens like glm-5.3 to these. */
+const ZCODE_OFFICIAL_GLM_MODELS = [
+  'GLM-5.4',
+  'GLM-5.3',
+  'GLM-5.3-Flash',
+  'GLM-5V-Turbo',
+  'GLM-5.2',
+  'GLM-5.1',
+  'GLM-5.1-Highspeed',
+  'GLM-5',
+  'GLM-5-Turbo',
+  'GLM-4.7',
+  'GLM-4.7-FlashX',
+  'GLM-4.7-Flash',
+  'GLM-4.6',
+  'GLM-4.5-Air',
+  'GLM-4.5',
+  'GLM-4.6V',
+  'GLM-4.6V-Flash',
+  'GLM-4.6V-FlashX',
+  'GLM-4.1V-Thinking-FlashX',
+  'GLM-4.1V-Thinking-Flash',
+  'GLM-4-FlashX-250414',
+  'GLM-4-Flash-250414',
+  'GLM-4V-Flash',
+];
+
+/**
+ * ZCODE_PROVIDER_ID selects the provider written into the generated provider
+ * config: "anthropic" (default, API-key route) or a ZCode account provider
+ * such as account:bigmodel-start-plan (OAuth credentials in the isolated home).
+ */
+export function readZcodeEnvProviderId(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return 'anthropic';
+  if (trimmed === 'anthropic' || ZCODE_ACCOUNT_PROVIDER_ID.test(trimmed)) return trimmed;
+  return undefined;
+}
+
+export function isZcodeAccountProviderId(providerId: string): boolean {
+  return providerId.startsWith('account:');
+}
+
+/** Mirror ZCode's migrateLegacyOfficialGlmModelId for account-provider model tokens. */
+export function resolveZcodeModelId(providerId: string, raw: string | undefined): string | undefined {
+  const modelId = readZcodeEnvModel(raw);
+  if (!modelId || !isZcodeAccountProviderId(providerId)) return modelId;
+  const canonical = ZCODE_OFFICIAL_GLM_MODELS.find((id) => id.toLowerCase() === modelId.toLowerCase());
+  return canonical ?? modelId;
+}
+
+export function zcodeAccountCredentialsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveZcodeIsolatedHome(env), '.zcode', 'v2', 'credentials.json');
+}
+
 export function hasZcodeProviderCredential(env: NodeJS.ProcessEnv): boolean {
+  const providerId = readZcodeEnvProviderId(env.ZCODE_PROVIDER_ID);
+  if (providerId && isZcodeAccountProviderId(providerId)) {
+    return existsSync(zcodeAccountCredentialsPath(env));
+  }
   return Boolean(env.ANTHROPIC_API_KEY?.trim() || env.ZCODE_API_KEY?.trim());
 }
 
 export type ZcodeSpawnReadyResult = { ok: true; envModel: string } | { ok: false; error: Error };
 
 export function diagnoseZcodeSpawnReady(env: NodeJS.ProcessEnv): ZcodeSpawnReadyResult {
+  const providerId = readZcodeEnvProviderId(env.ZCODE_PROVIDER_ID);
+  if (!providerId) {
+    return {
+      ok: false,
+      error: new Error(
+        'ZCode ACP skipped: ZCODE_PROVIDER_ID must be "anthropic" or a ZCode account provider such as account:bigmodel-start-plan.',
+      ),
+    };
+  }
   const envModel = readZcodeEnvModel(env.ZCODE_MODEL);
   if (!envModel) {
     return {
@@ -305,6 +377,14 @@ export function diagnoseZcodeSpawnReady(env: NodeJS.ProcessEnv): ZcodeSpawnReady
     };
   }
   if (!hasZcodeProviderCredential(env)) {
+    if (isZcodeAccountProviderId(providerId)) {
+      return {
+        ok: false,
+        error: new Error(
+          `ZCode ACP skipped: account provider ${providerId} requires ZCode OAuth credentials at ${zcodeAccountCredentialsPath(env)}. Sign in with zcode login inside the isolated app-server home.`,
+        ),
+      };
+    }
     return {
       ok: false,
       error: new Error(
@@ -312,7 +392,7 @@ export function diagnoseZcodeSpawnReady(env: NodeJS.ProcessEnv): ZcodeSpawnReady
       ),
     };
   }
-  return { ok: true, envModel };
+  return { ok: true, envModel: resolveZcodeModelId(providerId, envModel) ?? envModel };
 }
 
 export function resolveZcodeIsolatedHome(env: NodeJS.ProcessEnv = process.env): string {

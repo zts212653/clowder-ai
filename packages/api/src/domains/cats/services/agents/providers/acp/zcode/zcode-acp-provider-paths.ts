@@ -1,6 +1,12 @@
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { normalizeZcodeAnthropicBaseUrl, readZcodeEnvModel, zcodeModelSupportsImages } from './zcode-acp-protocol.js';
+import {
+  isZcodeAccountProviderId,
+  normalizeZcodeAnthropicBaseUrl,
+  readZcodeEnvProviderId,
+  resolveZcodeModelId,
+  zcodeModelSupportsImages,
+} from './zcode-acp-protocol.js';
 
 /** Resolve the selected installation, never a different App's provider catalog. */
 export function zcodeProviderPaths(bin: string): Record<string, string> {
@@ -27,27 +33,43 @@ export function zcodeProviderPaths(bin: string): Record<string, string> {
  */
 export function createZcodeProviderConfig(home: string, env: NodeJS.ProcessEnv): { path: string; dispose: () => void } {
   removeAbandonedProviderInputs(home);
-  const modelId = readZcodeEnvModel(env.ZCODE_MODEL);
-  const providerId = 'anthropic';
+  const providerId = readZcodeEnvProviderId(env.ZCODE_PROVIDER_ID);
+  if (!providerId) {
+    throw new Error(
+      'ZCODE_PROVIDER_ID must be "anthropic" or a ZCode account provider such as account:bigmodel-start-plan.',
+    );
+  }
+  const modelId = resolveZcodeModelId(providerId, env.ZCODE_MODEL);
   const images = zcodeModelSupportsImages(modelId);
   const config = {
     providerConfigRules: {
       providerRules: modelId
         ? [
-            {
-              providerId,
-              providerName: 'Clowder AI',
-              config: {
-                group: 'standard-personal',
-                access: { type: 'api-key', apiKey: env.ANTHROPIC_API_KEY?.trim() || env.ZCODE_API_KEY?.trim() },
-                api: {
-                  type: 'anthropic-messages',
-                  baseUrl: normalizeZcodeAnthropicBaseUrl(env.ANTHROPIC_BASE_URL) || 'https://api.anthropic.com/v1',
+            isZcodeAccountProviderId(providerId)
+              ? {
+                  // Account providers (Start Plan / coding plans) authenticate with
+                  // the ZCode OAuth credentials in the isolated home, not an API key.
+                  providerId,
+                  config: {
+                    personalModelIds: [modelId],
+                    modelOrder: [modelId],
+                  },
+                }
+              : {
+                  providerId,
+                  providerName: 'Clowder AI',
+                  config: {
+                    group: 'standard-personal',
+                    access: { type: 'api-key', apiKey: env.ANTHROPIC_API_KEY?.trim() || env.ZCODE_API_KEY?.trim() },
+                    api: {
+                      type: 'anthropic-messages',
+                      baseUrl:
+                        normalizeZcodeAnthropicBaseUrl(env.ANTHROPIC_BASE_URL) || 'https://api.anthropic.com/v1',
+                    },
+                    personalModelIds: [modelId],
+                    modelOrder: [modelId],
+                  },
                 },
-                personalModelIds: [modelId],
-                modelOrder: [modelId],
-              },
-            },
           ]
         : [],
     },

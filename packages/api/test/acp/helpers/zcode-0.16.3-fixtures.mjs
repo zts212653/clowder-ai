@@ -21,7 +21,7 @@ export function sessionSnapshot(sessionId, rec = {}) {
   const now = Date.now();
   const cwd = rec.cwd || process.cwd();
   const envModel = rec.envModel || 'GLM-5.2';
-  const model = { providerId: 'anthropic', modelId: envModel };
+  const model = { providerId: rec.envProviderId || 'anthropic', modelId: envModel };
   const workspace = { workspacePath: cwd, workspaceKey: cwd };
   return {
     protocol: ZCODE_PROTOCOL,

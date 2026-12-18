@@ -23,6 +23,7 @@ const isolatedHome = process.env.HOME?.trim();
 const storePath = process.env.ZCODE_FAKE_STORE ?? join(isolatedHome ?? '', '.zcode', 'cli', 'sessions.json');
 const logPath = process.env.ZCODE_FAKE_LOG;
 const envModel = process.env.ZCODE_MODEL?.trim();
+const envProviderId = process.env.ZCODE_PROVIDER_ID?.trim() || 'anthropic';
 const sessions = new Map();
 if (storePath) {
   try {
@@ -242,6 +243,7 @@ async function handle(msg) {
       history: [],
       cwd: params.workspace?.workspacePath ?? '',
       envModel,
+      envProviderId,
       seq: 0,
       stateRevision: 0,
       events: [],
@@ -278,7 +280,8 @@ async function handle(msg) {
       write({ id, error: { code: -32004, message: `Session not found: ${params.sessionId}` } });
       return;
     }
-    const registeredEnvModel = params.model?.providerId === 'anthropic' && params.model?.modelId === rec.envModel;
+    const registeredEnvModel =
+      params.model?.providerId === (rec.envProviderId || 'anthropic') && params.model?.modelId === rec.envModel;
     if (!registeredEnvModel && isUnsupportedExplicitModel(params.model)) {
       write({
         id,
@@ -302,7 +305,7 @@ async function handle(msg) {
       return;
     }
     const schemaOk =
-      params.model?.providerId === 'anthropic' &&
+      params.model?.providerId === envProviderId &&
       typeof params.model?.modelId === 'string' &&
       params.model?.options?.reasoningLevel === 'max' &&
       params.persistAsWorkspaceLastUsed === false &&
