@@ -65,6 +65,8 @@ function calcValsKey(mode) { return JSON.stringify(themeVals(S.tweaks.skin)[mode
 function calcEnsure() {   /* 换了浅深、换了主题或配色的值变了：重新读当前主题的参数（不沿用旧的） */
   const mode = calcMode(), themeId = pdlThemes().active, vals = calcValsKey(mode);
   if (S.calc.P && S.calc.mode === mode && S.calc.themeId === themeId && S.calc.vals === vals) return;
+  /* 参数从页面算好的样式读：弹窗在根元素换上新皮肤（data-skin / data-theme）之前就画了，先把皮肤换上再读，不然读到的是上一套的颜色 */
+  if (typeof applyTheme === 'function') applyTheme();
   S.calc.P = calcRead();
   S.calc.mode = mode;
   S.calc.themeId = themeId;

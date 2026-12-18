@@ -6580,6 +6580,35 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('reads theme calculator parameters under the new skin when a remote switch redraws it', async () => {
+    let stored: unknown = { active: 'sys:1', customs: [] };
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) =>
+        path === '/api/config/console-themes' ? Promise.resolve({ themes: stored }) : get(path, params);
+    });
+    try {
+      const other = w.eval(
+        'PDL_SYS_THEMES.find(function (t) { return t.id !== pdlThemes().active && skinAttr(t.palette) !== skinAttr(S.tweaks.skin); })?.id',
+      );
+      expect(other).toBeTruthy();
+      w.eval("S.calc.open = true; S.calc.tab = 'colors'; render(true)");
+      await w.__settled();
+      // Record which skin the root carries whenever the calculator samples computed styles.
+      w.eval(
+        "window.__skins = []; const read0 = calcRead; calcRead = function () { window.__skins.push(document.documentElement.getAttribute('data-skin')); return read0(); }",
+      );
+      stored = { active: other, customs: [] };
+      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
+      await w.__settled();
+      const skins = w.eval('window.__skins') as Array<string | null>;
+      expect(skins.length).toBeGreaterThan(0);
+      expect(skins.every((s) => s === w.eval('skinAttr(S.tweaks.skin) || null'))).toBe(true);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('ignores a float open whose view has no popup', async () => {
     const { dom, w, errors } = await boot();
     try {
