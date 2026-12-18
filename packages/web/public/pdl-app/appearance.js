@@ -68,6 +68,7 @@ function bindAppearance() {
     pdlBaselineRecover();
   });
   onStart('boot', function () {
+    window.addEventListener('cat-cafe:api-http-recovered', pdlThemesRecover);
     window.addEventListener('cat-cafe:api-http-recovered', pdlBaselineRecover);
   });
   api.on('sources:needed', function (diff) {

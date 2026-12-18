@@ -6403,6 +6403,33 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('retries a failed live theme read on HTTP recovery without a socket reconnect', async () => {
+    let active = 'sys:1';
+    const read = vi.fn(async () => ({ themes: { active, customs: [] } }));
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      const get = fixture.get;
+      fixture.get = (path, params) => (path === '/api/config/console-themes' ? read() : get(path, params));
+    });
+    try {
+      read.mockClear();
+      active = 'sys:2';
+      read.mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }));
+      w.clowderChat.emit('cat-cafe:console-theme-changed', { active });
+      await w.__settled();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+      const recover = () => w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+      recover();
+      await w.__settled();
+      expect(w.eval('pdlThemes().active')).toBe('sys:2');
+      recover();
+      await w.__settled();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('reads behind an in-flight theme GET when change notices arrive back to back', async () => {
     const named = (name: string) => ({
       active: 'sys:1',
@@ -6639,10 +6666,15 @@ describe('unmodified runtime and project chat bindings', () => {
       packages = [{ id: 'fresh-pack' }];
       stored = { active: 'pkg:fresh-pack', customs: [] };
       // A failed catalog request must leave the same document eligible for a retry on reconnect.
-      lists.mockRejectedValueOnce(new Error('catalog unavailable'));
-      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(false);
+      const pending = Promise.withResolvers<unknown>();
+      lists.mockReturnValueOnce(pending.promise);
+      const refresh = w.eval('pdlThemesRefresh()') as Promise<boolean>;
+      await w.__settled();
+      expect(lists).toHaveBeenCalledTimes(1);
+      w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+      pending.reject(new Error('catalog unavailable'));
+      expect(await refresh).toBe(false);
       expect(w.eval('pdlThemes().active')).toBe('sys:1');
-      expect(await (w.eval('pdlThemesRefresh()') as Promise<boolean>)).toBe(true);
       await w.__settled();
       expect(lists).toHaveBeenCalledTimes(2);
       expect(lists).toHaveBeenLastCalledWith(expect.objectContaining({ afterCurrentGet: true }));

@@ -114,7 +114,8 @@ function pdlThemesSave(t) {
   if (THEME_DOCS) { const j = JSON.stringify(t); if (j === JSON.stringify(pdlThemes())) return; THEMES_HELD = JSON.parse(j); THEMES_GEN++; pdlThemesPut(t, j); }   /* 没变就不写宿主（启动时的整理多半什么都没改） */ else store.set('pdl-themes-v1', t);
 }
 /* 写宿主一次一个：前一份还没写完就排在它后面（后发的不会被先发的盖掉）；没有在写的就当场发出 */
-let THEMES_GEN = 0, THEMES_BUSY = 0, THEMES_SEQ = 0, THEMES_REFRESH_PENDING = false;
+let THEMES_GEN = 0, THEMES_BUSY = 0, THEMES_SEQ = 0;
+let THEMES_REFRESH_PENDING = false, THEMES_READ = Promise.resolve(false);
 function pdlThemesPut(t, j) {
   const send = function (doc) { return Promise.resolve(THEME_DOCS.write(doc)).finally(function () { THEMES_BUSY--; }); };
   THEMES_WRITE = THEMES_BUSY++ ? THEMES_WRITE.catch(function () {}).then(function () { return send(JSON.parse(j)); }) : send(t);
@@ -126,7 +127,11 @@ function pdlThemesRefresh() {
   if (THEME_DEGRADED) { THEMES_REFRESH_PENDING = true; return Promise.resolve(false); }   /* 启动读取得到的可能是通知前的文档，恢复后再读 */
   THEMES_REFRESH_PENDING = false;
   const seq = ++THEMES_SEQ, gen = THEMES_GEN;   /* 发起时就记下本页的写入代数：等旧写入期间又排了新写入，读回来的只会是旧的 */
-  return THEMES_WRITE.catch(function () {}).then(function () {
+  const failed = function () {
+    if (seq === THEMES_SEQ) THEMES_REFRESH_PENDING = true;   /* 只重试最近一次刷新，旧请求的失败不影响新结果 */
+    return false;
+  };
+  THEMES_READ = THEMES_WRITE.catch(function () {}).then(function () {
     if (seq !== THEMES_SEQ || gen !== THEMES_GEN) return null;   /* 等的时候有了更新的刷新或本页又存了：不读，交给下面丢弃或重读 */
     return THEME_DOCS.read({ notifyFailure: false, afterCurrentGet: true });   /* 不复用在途的 GET：它可能是通知之前发出的，读到的是旧文档 */
   }).then(function (next) {
@@ -143,8 +148,16 @@ function pdlThemesRefresh() {
       THEMES_HELD = pdlClone(next);
       pdlThemeSync(); render(true);
       return true;
-    }, function () { return false; });   /* 包列表没读到：保留当前文档，重连时仍能重试这次换包 */
-  }, function () { return false; });
+    }, failed);
+  }, failed);
+  return THEMES_READ;
+}
+/* 恢复通知可能早于失败回调。等待当前读取落定，降级启动则由启动恢复流程统一补读。 */
+function pdlThemesRecover() {
+  const read = THEMES_READ;
+  void read.then(function () {
+    if (read === THEMES_READ && THEMES_REFRESH_PENDING && !THEME_DEGRADED) return pdlThemesRefresh();
+  }).catch(console.error);
 }
 /* 主题包（spec 主题包）：所有主题都是主题包，一套加载规则。包在两处：内置的随代码发布（只读），导入的由后端解开、按主题 id 存成目录；后端两处一起列出（builtin 标出内置）。
    应用登记 THEME_PACKS = { list() → Promise<[{ id, name, version, contractVersion, builtin }]>,
