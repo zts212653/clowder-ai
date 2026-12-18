@@ -472,8 +472,9 @@ function bindProject() {
       store.set('lang', S.lang);
       if (typeof pdlThemeRelocalize === 'function') {
         pdlThemeRelocalize();
-        if (typeof pdlBaseTake === 'function') pdlBaseTake();
+        if (typeof pdlBaseRelocalize === 'function') pdlBaseRelocalize();
         if (typeof pdlEffectiveSync === 'function') pdlEffectiveSync();
+        if (typeof pdlBaselinePublish === 'function') pdlBaselinePublish();
       }
     }
     if (key === 'record') {

@@ -13,6 +13,10 @@ function pdlNodeId(x) { return x.type ? x.key || null : x.id || x.key || x.ref |
    被当前自定义主题改过的按 id 换成文档里的那份；换完重新套一遍插件的插入。读的地方不用分辨。 */
 const PDL_BASE = {};
 function pdlBaseTake() { Object.keys(PDL_ROOTS).forEach(function (kind) { PDL_BASE[kind] = Object.assign({}, PDL_ROOTS[kind]()); }); }
+/* 换语言只更新主题原有的内容容器。此时登记表里还可能有用户自己的容器和插件视图。 */
+function pdlBaseRelocalize() {
+  Object.keys(PDL_BASE.slots || {}).forEach(function (rid) { PDL_BASE.slots[rid] = PDL_SLOTS[rid]; });
+}
 onStart('data', pdlBaseTake);
 function pdlEffectiveSync() {
   const full = S.pdlDoc && S.pdlDoc.full;

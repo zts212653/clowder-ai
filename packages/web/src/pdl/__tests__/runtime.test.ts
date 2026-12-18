@@ -6349,6 +6349,60 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('republishes localized baseline slots without promoting custom containers on a language change', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = async (baseline) => {
+        sent.push(baseline);
+      };
+    });
+    try {
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      const title = () => w.eval("pdlEntry('settings').title");
+      const before = title();
+      w.eval("pdlDocEdit(full => { full.slots = { 'ct:private': { kids: [] } }; })");
+      expect(w.eval("pdlSlotDef('ct:private')")).toBeTruthy();
+      w.eval("CHANGES.sysPick({ target: { dataset: { k: 'lang' }, value: 'en' } })");
+      await w.__settled();
+      expect(title()).not.toBe(before);
+      expect(sent).toHaveLength(2);
+      const slots = sent[1].slots as Record<string, { kids: Array<{ id: string; title: string }> }>;
+      expect(slots['rail.bottom'].kids.find((item) => item.id === 'settings')?.title).toBe(title());
+      expect(slots['ct:private']).toBeUndefined();
+      expect(w.eval("pdlSlotDef('ct:private')")).toBeTruthy();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each(['socket', 'http'])('retries a failed baseline publication on %s recovery', async (via) => {
+    const first = Promise.withResolvers<void>();
+    const publish = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+      fixture.themeBaseline = publish;
+    });
+    try {
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+      const recover = () => {
+        if (via === 'socket') w.clowderChat.emit('cat-cafe:socket-reconnected', undefined);
+        else w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
+      };
+      // HTTP recovery may reach this page before the failed POST settles.
+      if (via === 'http') recover();
+      first.reject(new Error('offline'));
+      await w.eval('BASELINE_WRITE');
+      if (via === 'socket') recover();
+      await w.__settled();
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(publish.mock.calls[1][0]).toEqual(publish.mock.calls[0][0]);
+      recover();
+      await w.__settled();
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
   it('reads behind an in-flight theme GET when change notices arrive back to back', async () => {
     const named = (name: string) => ({
       active: 'sys:1',
@@ -6567,7 +6621,7 @@ describe('unmodified runtime and project chat bindings', () => {
   it('reads the package list before applying a remote switch to a package this page has not seen', async () => {
     let stored: unknown = { active: 'sys:1', customs: [] };
     let packages: Array<{ id: string }> = [];
-    const lists = vi.fn(async (_options?: { afterCurrentGet?: boolean }) => ({ packages }));
+    const lists = vi.fn<(options?: { afterCurrentGet?: boolean }) => Promise<unknown>>(async () => ({ packages }));
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
       const get = fixture.get;
       fixture.get = (path, params, options) => {

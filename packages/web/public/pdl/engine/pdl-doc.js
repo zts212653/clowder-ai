@@ -520,7 +520,13 @@ function pdlBaselinePublish() {
   BASELINE_SENT = j;
   BASELINE_WRITE = BASELINE_WRITE.then(function () {
     if (BASELINE_SENT !== j) return;
-    return Promise.resolve(THEME_DOCS.baseline(b)).catch(function () { if (BASELINE_SENT === j) BASELINE_SENT = null; });
+    return THEME_DOCS.baseline(b);
+  }).catch(function () {
+    if (BASELINE_SENT === j) BASELINE_SENT = null;
   });
+}
+/* 恢复通知可能先于请求失败到达。等在途发布落定，再按当前语言和主题重取快照。 */
+function pdlBaselineRecover() {
+  void BASELINE_WRITE.then(function () { if (BASELINE_SENT === null) pdlBaselinePublish(); });
 }
 onStart('boot', function () { setTimeout(pdlBaselinePublish, 0); });
