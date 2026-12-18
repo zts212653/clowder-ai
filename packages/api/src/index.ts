@@ -1488,14 +1488,19 @@ async function initializeApi(
   });
 
   const { createThreadIndexObserver } = await import('./domains/plugin/host-surface/memory/thread-index-observer.js');
-  const observeThreadIndex = createThreadIndexObserver(memoryProvider, privateUserId);
+  const { createTimelineChanges } = await import('./domains/cats/services/stores/shared/timeline-changes.js');
+  const observeThreadIndex = createThreadIndexObserver(
+    memoryProvider,
+    privateUserId,
+    createTimelineChanges(privateUserId, redis),
+  );
   appendListener = (message) => {
     if (!message.threadId) return;
     void observeThreadIndex({
       threadId: message.threadId,
       userId: message.userId,
       messageId: message.id,
-    }).catch((error) => app.log.debug({ err: error }, '[memory] message index awaits the next catch-up'));
+    }).catch((error) => app.log.warn({ err: error }, '[memory] timeline change delivery failed'));
   };
   messageStore.onTimelineChanged = appendListener;
 
@@ -1851,6 +1856,7 @@ async function initializeApi(
     awakenedLeaseMs: resolvePresentLoopLeaseMs(process.env.CAT_CAFE_F255_AWAKENED_LEASE_MS),
   });
   memoryProvider.onPluginReady(() => {
+    void observeThreadIndex.replay().catch((err) => app.log.warn({ err }, 'Timeline catch-up deferred'));
     startMemoryEmbedding();
     diaryRecovery = diaryRecovery
       .then(async () => {

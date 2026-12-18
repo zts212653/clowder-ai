@@ -461,6 +461,10 @@ export class MemoryPluginHost {
     return this.#binding?.ready === true && this.#binding.searchAnswerWrite;
   }
 
+  activationSignal(): AbortSignal | undefined {
+    return this.#binding?.ready ? this.#binding.abort.signal : undefined;
+  }
+
   isReady() {
     return this.#binding?.ready === true;
   }
