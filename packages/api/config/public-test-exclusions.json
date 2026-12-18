@@ -308,11 +308,11 @@
       "reason": "Only the extracted real-provider integration requires the unexported home Claude runtime-sanctuary hook and a clean-loader process. Portable output-role and observation tests, including the shared CLI under public isolation, remain selected.",
       "owner": "@codex61-sol",
       "introducedBy": "Task606 public CI 38355110794",
-      "expiresOn": "2026-12-14",
+      "expiresOn": "2027-01-17",
       "audit": {
-        "reviewedOn": "2026-11-14",
+        "reviewedOn": "2026-12-17",
         "sourceHead": "e998aae57590116dde4e81b10e788a502fa97372",
-        "publicHead": "15a11a536547af8ba103263e1bff5597c245ed28",
+        "publicHead": "2b7c275fe57ce732d52b4480b9b5331772fab564",
         "status": "source_dependency_failure",
         "matchedFileCount": 1,
         "matchedFilesHash": "2a15edf12af91760ca24a3c5c95c08b9d099bc69bcceb49ea2d3a497a01bfc90"
