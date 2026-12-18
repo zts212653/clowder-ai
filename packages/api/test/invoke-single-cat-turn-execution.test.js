@@ -66,6 +66,33 @@ async function collect(iterable) {
   return messages;
 }
 
+// Only the Worker is synthetic. The Host adapter, session bridge, sealer and
+// execution store all take the same path as a rejected native resume.
+function replayWorker({ attempts, coverage, beforeLaunch, sent, seen, exposed }) {
+  return async (action, params, _signal, host) => {
+    if (action === 'describe') return { title: 'Fixture' };
+    if (action === 'openSession') {
+      attempts.push({
+        sessionId: params.resume?.nativeSessionId,
+        instructions: params.instructions,
+        coverage: coverage(),
+      });
+      if (params.resume) {
+        return { ok: false, code: 'resume_unavailable', reason: 'Binding changed', identityStatus: 'stale' };
+      }
+      return { ok: true, binding: { state: 'bound', nativeSessionId: 'new-native' } };
+    }
+    assert.equal(action, 'startTurn');
+    beforeLaunch?.();
+    await host.recordPreparedWorkerTurn?.(host.instructions);
+    sent.push({ prompt: params.prompt, coverage: coverage(), seen: [...seen], exposed: [...exposed] });
+    return (async function* () {
+      yield { type: 'output', text: 'recovered' };
+      yield { type: 'done', outcome: 'completed' };
+    })();
+  };
+}
+
 describe('invokeSingleCat durable child execution lifecycle', () => {
   test('a fallback child cannot inherit the admission observation of a mixed fan-out sibling', async () => {
     const store = new InMemoryTurnExecutionStore();
@@ -316,6 +343,136 @@ describe('invokeSingleCat durable child execution lifecycle', () => {
       'msg-context',
     ]);
   });
+
+  for (const scenario of ['unchanged ids', 'reprojected history', 'conflicting writer']) {
+    test(`a rejected resume seals before launching with session instructions and final coverage (${scenario})`, async (t) => {
+      const { AgentSessionBridgeService } = await import(
+        '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js'
+      );
+      const { createAgentAdapterSessionProvider } = await import(
+        '../dist/domains/plugin/declared/agent-adapter-session-provider.js'
+      );
+      const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+      const { SessionSealer } = await import('../dist/domains/cats/services/session/SessionSealer.js');
+      const { TranscriptWriter } = await import('../dist/domains/cats/services/session/TranscriptWriter.js');
+      const { ContextEpochOwner } = await import('../dist/domains/cats/services/session/context/ContextEpochOwner.js');
+      const { InMemoryContextEpochStore } = await import(
+        '../dist/domains/cats/services/stores/ports/ContextEpochStore.js'
+      );
+      const store = new InMemoryTurnExecutionStore();
+      const invocationId = 'child-replay';
+      const scope = { catId: 'opus', threadId: 'thread-replay', userId: 'user-1' };
+      const chain = new SessionChainStore();
+      const prior = await chain.create(scope);
+      await chain.update(prior.id, { cliSessionId: 'old-native' });
+      const writer = new TranscriptWriter({ dataDir: await mkdtemp(join(auditDir, 'replay-')) });
+      const deps = makeDeps(store, invocationId);
+      deps.sessionManager.get = async () => 'old-native';
+      const firstIds = ['current', 'initial-only'];
+      const replayIds = scenario === 'unchanged ids' ? firstIds : ['history', 'earlier', 'current'];
+      const coverage = () => store.get(invocationId)?.causal?.coveredMessageIds;
+      const attempts = [];
+      const sent = [];
+      const seen = [];
+      const exposed = [];
+      const provider = createAgentAdapterSessionProvider(
+        {
+          catId: scope.catId,
+          portableRef: 'fixture',
+          recordsPreparedInput: () => true,
+          invoke: replayWorker({
+            attempts,
+            coverage,
+            sent,
+            seen,
+            exposed,
+            beforeLaunch:
+              scenario === 'conflicting writer'
+                ? () => store.bindCoveredMessageIds(invocationId, ['foreign'])
+                : undefined,
+          }),
+        },
+        t.signal,
+        { restoreHistoryOnIdentityChange: true },
+      );
+      const bridge = new AgentSessionBridgeService({
+        catId: scope.catId,
+        provider,
+        passHostOptions: true,
+        resolveHostSession: (options) => ({
+          sessionId: options.hostSessionId,
+          resumeNativeSessionId: options.sessionId,
+        }),
+      });
+      const service = {
+        usesSessionInstructions: true,
+        restoresHistoryOnIdentityChange: provider.restoresHistoryOnIdentityChange,
+        invoke: bridge.invoke.bind(bridge),
+      };
+      const messages = await collect(
+        invokeSingleCat(
+          {
+            ...deps,
+            contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
+            sessionChainStore: chain,
+            sessionSealer: new SessionSealer(chain, writer),
+          },
+          {
+            ...scope,
+            service,
+            isLastCat: true,
+            prompt: 'placeholder',
+            systemPrompt: 'SESSION-IDENTITY',
+            contextPromptFactory: async ({ replaySealedHistory, deferSeenUntilPromptExposure }) => {
+              const ids = replaySealedHistory ? replayIds : firstIds;
+              const acknowledgeSeenCursor = async () => {
+                seen.push(ids);
+              };
+              if (!deferSeenUntilPromptExposure) await acknowledgeSeenCursor();
+              return {
+                prompt: replaySealedHistory ? 'SEALED-HISTORY CURRENT-INPUT' : 'CURRENT-INPUT',
+                promptMessageIds: ids,
+                deltaSize: 'large',
+                acknowledgeSeenCursor,
+              };
+            },
+            onPromptMessagesExposed: async ({ messageIds }) => {
+              exposed.push(messageIds);
+            },
+          },
+        ),
+      );
+      const error = messages.find((message) => message.type === 'error')?.error;
+      assert.equal((await chain.get(prior.id)).sealReason, 'native_binding_changed', error);
+      if (scenario === 'conflicting writer') {
+        assert.match(error, /turn_execution_prompt_coverage_conflict/);
+        assert.deepEqual(coverage(), ['foreign']);
+        assert.deepEqual(sent, []);
+        assert.deepEqual(seen, []);
+        assert.deepEqual(exposed, []);
+        return;
+      }
+      assert.equal(error, undefined);
+      assert.equal(attempts[1]?.instructions, 'SESSION-IDENTITY');
+      assert.ok(messages.some((message) => message.type === 'text' && message.content === 'recovered'));
+      assert.deepEqual(
+        attempts.map((attempt) => attempt.sessionId),
+        ['old-native', undefined],
+      );
+      assert.equal(attempts[0].coverage, undefined);
+      assert.equal(sent.length, 1);
+      assert.match(sent[0].prompt, /SEALED-HISTORY CURRENT-INPUT/);
+      assert.equal(sent[0].prompt.match(/CURRENT-INPUT/g)?.length, 1);
+      assert.doesNotMatch(sent[0].prompt, /SESSION-IDENTITY/);
+      assert.deepEqual(sent[0].coverage, replayIds);
+      assert.deepEqual(sent[0].seen, []);
+      assert.deepEqual(sent[0].exposed, []);
+      assert.deepEqual(coverage(), replayIds);
+      assert.deepEqual(seen, [replayIds]);
+      assert.deepEqual(exposed, [replayIds]);
+      assert.equal(store.get(invocationId).status, 'succeeded');
+    });
+  }
 
   test('provider terminal error becomes failed with a canonical reason and no durable error detail copy', async () => {
     const store = new InMemoryTurnExecutionStore();
