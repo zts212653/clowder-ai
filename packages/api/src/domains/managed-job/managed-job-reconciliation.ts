@@ -46,8 +46,9 @@ export function reconcileManagedJobsOffLoop<T>(input: ManagedJobReconciliationRe
       void worker.terminate();
     }, budgetMs);
     worker.once('message', (message: typeof result) => {
+      // The module worker closes its own port after publishing. Let native
+      // resources finish their normal teardown, with the deadline still armed.
       result = message;
-      void worker.terminate();
     });
     worker.once('error', (error) => {
       failure = error;
