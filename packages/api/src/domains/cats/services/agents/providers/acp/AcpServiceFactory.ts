@@ -55,6 +55,19 @@ import { applyZcodeHarnessSpawn, isZcodeHarnessCommand, zcodeUnreadyMessage } fr
 
 export type AcpPoolRegistry = Map<string, AcpProcessPool>;
 
+/** Official mcode entry, including the Node pin needed by its native SQLite dependency. */
+function isMcodeAcpLaunch(acpConfig: Pick<AcpVariantConfig, 'command' | 'startupArgs'>): boolean {
+  const command = basename(acpConfig.command.replaceAll('\\', '/')).replace(/\.(?:cmd|exe)$/i, '');
+  if (command === 'mcode') return true;
+  const entry = acpConfig.startupArgs?.[0];
+  return (
+    command === 'node' &&
+    typeof entry === 'string' &&
+    acpConfig.startupArgs?.[1] === 'acp' &&
+    /(?:^|[/\\])node_modules[/\\]@minimax-ai[/\\]code[/\\]cli\.js$/.test(entry)
+  );
+}
+
 /**
  * DSH background turns and ZCode native warm sessions outlive a Hub lease.
  * Their attempt-scoped authority requires a fresh carrier. Catalog config
@@ -284,9 +297,7 @@ async function ensureAcpPool(
         }
       : {
           ...acpConfig,
-          ...(basename(acpConfig.command).replace(/\.(?:cmd|exe)$/i, '') === 'mcode'
-            ? { rejectActiveSessionLease: true }
-            : {}),
+          ...(isMcodeAcpLaunch(acpConfig) ? { rejectActiveSessionLease: true } : {}),
           // DSH background turns and ZCode native warm sessions outlive a Hub
           // lease; catalog config cannot opt them back into multiplexing.
           supportsMultiplexing: resolveEffectiveAcpSupportsMultiplexing(acpConfig),
@@ -488,9 +499,7 @@ export async function createAcpServiceForConfig(
   // AcpAgentService so capability toggles take effect without registry rebuild.
   return bindAcpServicePoolLease(
     new AcpAgentService({
-      ...(basename(acpConfig.command).replace(/\.(?:cmd|exe)$/i, '') === 'mcode'
-        ? { nativeCompaction: 'minimax_code' as const }
-        : {}),
+      ...(isMcodeAcpLaunch(acpConfig) ? { nativeCompaction: 'minimax_code' as const } : {}),
       ...(spawn.antigravity ? { antigravity: spawn.antigravity, agentBusyRetryDelaysMs: [] } : {}),
       catId,
       pool,

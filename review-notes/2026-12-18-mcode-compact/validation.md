@@ -47,3 +47,17 @@ Finding source: message:0001797595622035-000159-37362856，reviewed HEAD 5af46c2
 此前 PR 正文和交接中的“feature truth通过”有误：`/tmp/mcode-r3-feature.log` 实为 `user-journey-undiscoverable`，检查退出1。作者把多命令 shell 最后一条 diff check 的退出0当成整批验证成功，漏核单独的门禁结果。该历史日志保持原样，不改写为成功。
 
 本次只在 F296 原文补充该 compact-native 成员适配的用户旅程与证据关联，并在计划中标明归属；F296 状态、owner、已关闭 AC 及代码目录保持不变。最终 source-tree 检查单独运行、单独核对工具退出码，结果记录到本次 PR 与 `/tmp/mcode-r4-feature.log`；复用已批准代码的行为测试，不因文档提交重跑无关测试。
+
+
+## 日用验收续做：官方 Node 启动入口缺口
+
+来源：message:0001797602959237-000014-dc1b5338；仍由原Task负责。日用boot31/API与Web已就绪，revision为9f9cd5dc6f35c6c5434f2ff0fa01c6c9c2a38b79，但本线程GET native-compaction-capabilities返回空catIds。只读/api/cats确认四个成员ID为mcode-m3、mcode-m4、mcode-m31-flash、mcode-ds-flash，均以 `/opt/homebrew/opt/node@24/bin/node /opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js acp` 启动；安装包为@minimax-ai/code 0.8.8。
+
+根因：factory两处只按command basename=mcode开启nativeCompaction及rejectActiveSessionLease，遗漏了为SQLite ABI固定Node版本的实际入口。首轮真实CLI验收在service层显式配置控制能力，未覆盖日用factory的Node入口。新注册回归在旧版明确得到undefined而非function（/tmp/mcode-node-factory-red.log）。
+
+修复仅统一两处启动识别：保留mcode直接入口，并识别Node + 精确@minimax-ai/code/cli.js包路径 + acp子命令。普通Node脚本、其他包、mcode-tools、其他子命令与Node --eval均不启用。运行配置、现有会话与取消封存规则不修改；继续在原工位fix/F296-mcode-node-launch完成此项原范围修复后再释放。
+
+
+该补丁的102项factory/控制器/路由/真实客户端/池定向回归通过，fork API171+MCP6通过。先重建合入后的shared产物，再单独核验API TypeScript exit0，避免沿用切基线前的声明文件；日志 /tmp/mcode-node-{green-final,compat,api-tsc-final,biome}.log。
+
+只读日用catalog的真实command/startupArgs被带入候选factory与生产能力HTTP handler，全部使用临时项目和内存registry。相同四成员从已部署版本的空catIds变为候选的四个catIds，会话排他配置全部true；实际native process数为0，未发送任何原生会话命令。安全摘要见node-launch-proof.json。新代码尚待独立review、合入、Alpha及授权激活，不能把候选结果写成日用已生效。

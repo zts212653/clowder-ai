@@ -98,6 +98,105 @@ function createDshLikeClient(projectRoot) {
 }
 
 describe('AcpServiceFactory', () => {
+  it('preserves direct mcode support and does not enable native control for unrelated Node entries', async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), 'mcode-launch-boundary-'));
+    const poolRegistry = new Map();
+    const official = join(projectRoot, 'node_modules', '@minimax-ai', 'code', 'cli.js');
+    const cases = [
+      { command: 'mcode', startupArgs: ['acp'], supported: true },
+      { command: process.execPath, startupArgs: [join(projectRoot, 'cli.js'), 'acp'], supported: false },
+      {
+        command: process.execPath,
+        startupArgs: [official.replace('@minimax-ai', '@another-ai'), 'acp'],
+        supported: false,
+      },
+      {
+        command: process.execPath,
+        startupArgs: [official.replace('cli.js', 'mcode-tools.js'), 'acp'],
+        supported: false,
+      },
+      { command: process.execPath, startupArgs: [official, '--version'], supported: false },
+      { command: process.execPath, startupArgs: ['--eval', official, 'acp'], supported: false },
+      { command: 'python3', startupArgs: [official, 'acp'], supported: false },
+    ];
+    try {
+      for (const [index, { supported, ...acpConfig }] of cases.entries()) {
+        const id = `launch-${index}`;
+        const service = await createAcpServiceForConfig({
+          projectRoot,
+          bootstrapRoot: join(projectRoot, 'bootstrap'),
+          profileId: id,
+          effectiveModel: 'minimax/MiniMax-M4',
+          config: { ...catConfig(id), configurationSource: 'native_tool' },
+          acpConfig,
+          poolRegistry,
+          log: { info() {}, warn() {} },
+        });
+        assert.equal(typeof service.requestNativeCompaction === 'function', supported, JSON.stringify(acpConfig));
+        assert.equal(service.contextCapability().nativeCompressionControl, supported);
+        assert.equal(poolRegistry.get(id).rejectActiveSessionLease, supported);
+      }
+    } finally {
+      await Promise.all([...poolRegistry.values()].map((pool) => pool.closeAll()));
+      rmSync(projectRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('registers native compression and strict session custody for all four Node-pinned official mcode members', async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), 'mcode-node-factory-'));
+    const poolRegistry = new Map();
+    const members = ['mcode-m3', 'mcode-m4', 'mcode-m31-flash', 'mcode-ds-flash'];
+    const entry = join(projectRoot, 'node_modules', '@minimax-ai', 'code', 'cli.js');
+    mkdirSync(join(projectRoot, 'node_modules', '@minimax-ai', 'code'), { recursive: true });
+    writeFileSync(entry, '// Isolated official-entry layout; never executed.\n');
+    try {
+      const [{ AgentRegistry }, { nativeSessionControlRoutes }, { default: Fastify }] = await Promise.all([
+        import('../../dist/domains/cats/services/agents/registry/AgentRegistry.js'),
+        import('../../dist/routes/native-session-control-routes.js'),
+        import('fastify'),
+      ]);
+      const registry = new AgentRegistry();
+      for (const id of members) {
+        const service = await createAcpServiceForConfig({
+          projectRoot,
+          bootstrapRoot: join(projectRoot, 'bootstrap'),
+          profileId: id,
+          effectiveModel: 'minimax/MiniMax-M4',
+          config: { ...catConfig(id), configurationSource: 'native_tool' },
+          acpConfig: { command: process.execPath, startupArgs: [entry, 'acp'] },
+          poolRegistry,
+          log: { info() {}, warn() {} },
+        });
+        assert.equal(typeof service.requestNativeCompaction, 'function', id);
+        assert.equal(service.contextCapability().nativeCompressionControl, true, id);
+        assert.equal(poolRegistry.get(id).rejectActiveSessionLease, true, id);
+        registry.register(id, service);
+      }
+      const app = Fastify();
+      try {
+        await app.register(nativeSessionControlRoutes, {
+          enabled: (id) => registry.get(id).contextCapability()?.nativeCompressionControl === true,
+          agentRegistry: registry,
+          threadStore: { get: async () => ({ id: 'probe', createdBy: 'owner' }) },
+          sessionChainStore: {},
+          contextEpochOwner: {},
+          deliveryCursorStore: {},
+        });
+        const response = await app.inject({
+          url: '/api/threads/probe/native-compaction-capabilities',
+          headers: { 'x-cat-cafe-user': 'owner' },
+        });
+        assert.equal(response.statusCode, 200);
+        assert.deepEqual(response.json().catIds, members);
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await Promise.all([...poolRegistry.values()].map((pool) => pool.closeAll()));
+      rmSync(projectRoot, { recursive: true, force: true });
+    }
+  });
+
   it('uses one effective model for ACP bootstrap, context policy, and the concrete service binding', async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), 'acp-effective-model-'));
     const profileId = 'acp-effective-model';

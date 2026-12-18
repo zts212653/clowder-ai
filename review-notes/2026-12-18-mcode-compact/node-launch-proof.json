@@ -1,0 +1,15 @@
+{
+  "boundary": "Read-only live catalog; candidate factory and HTTP route in isolated memory; no native process/session commands",
+  "runtimeRevision": "9f9cd5dc6f35c6c5434f2ff0fa01c6c9c2a38b79",
+  "bootId": "24e7db30-3ba0-47e0-98c1-35f8a19059fb",
+  "liveCatIds": [],
+  "candidateCatIds": [
+    "mcode-m3",
+    "mcode-m4",
+    "mcode-m31-flash",
+    "mcode-ds-flash"
+  ],
+  "nativeProcessCount": 0,
+  "strictSessionCustody": true,
+  "factorySourceSha256": "69feec0e243c4f29019e3e4b671362ef860bcefac920a42fae96747e387db87b"
+}
