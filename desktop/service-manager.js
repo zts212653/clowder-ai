@@ -926,10 +926,15 @@ class ServiceManager {
         '/opt/homebrew/sbin',
         '/usr/local/sbin',
       ];
-      const currentPath = env.PATH || '';
+      // Finder skips fnm's shell setup. npm shims need both the CLI and its /usr/bin/env node interpreter.
+      if (name === 'api' && !instanceRoot && !dataRoot) {
+        const fnmBin = path.join(home, '.local', 'share', 'fnm', 'aliases', 'default', 'bin');
+        if (fs.existsSync(path.join(fnmBin, 'node'))) extraDirs.push(fnmBin);
+      }
+      const currentPath = env.PATH ? env.PATH.split(':') : [];
       const missing = extraDirs.filter((d) => !currentPath.includes(d));
       if (missing.length > 0) {
-        env.PATH = `${currentPath}:${missing.join(':')}`;
+        env.PATH = [...currentPath, ...missing].join(':');
       }
     }
 

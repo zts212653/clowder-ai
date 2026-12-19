@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -38,6 +38,35 @@ function listen(server) {
 function close(server) {
   return new Promise((resolve) => server.close(resolve));
 }
+
+test('macOS API can launch an fnm CLI with a Finder PATH', { skip: process.platform !== 'darwin' }, async () => {
+  const bin = path.join(moduleHome, '.local', 'share', 'fnm', 'aliases', 'default', 'bin');
+  mkdirSync(bin, { recursive: true });
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  const cli = 'clowder-fnm-test-cli';
+  writeFileSync(path.join(bin, cli), '#!/usr/bin/env node\nprocess.stdout.write(process.env.PATH);\n', { mode: 0o755 });
+
+  const manager = new ServiceManager(moduleHome, { frontendPort: 3003, apiPort: 3004 });
+  const originalPath = process.env.PATH;
+  const finderPath = '/usr/bin:/bin:/usr/sbin:/sbin';
+  try {
+    process.env.PATH = finderPath;
+    manager._startProcess('api', cli, []);
+    const child = manager.procs.api;
+    let childPath = '';
+    child.stdout.on('data', (chunk) => {
+      childPath += chunk;
+    });
+    const [code] = await once(child, 'close');
+    assert.equal(code, 0);
+    assert.ok(childPath.startsWith(`${finderPath}:`));
+    assert.equal(childPath.split(':').filter((entry) => entry === bin).length, 1);
+    assert.equal(process.env.PATH, finderPath);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
+});
 
 test('declares the packaged Web frontend ready only after an HTTP response', async () => {
   const tcpOnly = net.createServer((socket) => socket.destroy());
