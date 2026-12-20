@@ -1,24 +1,28 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import Fastify from 'fastify';
 import { FilesystemVerifiedPluginPackageLocator } from '../../../dist/domains/plugin/external-runtime/filesystem-package-locator.js';
 import { readVerifiedPackageConsoleFiles } from '../../../dist/domains/plugin/external-runtime/package-static-file.js';
 import {
   HostInventoryControlPlane,
   MemoryPluginInventoryStore,
 } from '../../../dist/domains/plugin/host-inventory/index.js';
+import { LEGACY_BUNDLED_MANIFESTS } from '../../../dist/domains/plugin/legacy-bundled-manifests.js';
 import { StaticOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/official-catalog-provider.js';
 import { PluginManagerService } from '../../../dist/domains/plugin/manager/plugin-manager-service.js';
 import { PluginManagerPackageAssetService } from '../../../dist/domains/plugin/manager/plugin-package-assets.js';
+import { bundledManifestDigest } from '../../../dist/domains/plugin/official-catalog.js';
+import { registerPluginManagerReadRoutes } from '../../../dist/routes/plugin-manager-read-routes.js';
 
 const exec = promisify(execFile);
 
-async function fixture(context, hasConsole) {
+async function fixture(context, hasConsole, manifestOverrides = {}) {
   const root = await mkdtemp(join(tmpdir(), 'pdl-persistent-console-'));
   context.after(() => rm(root, { recursive: true, force: true }));
   const manifest = {
@@ -28,6 +32,7 @@ async function fixture(context, hasConsole) {
     version: '1.0.0',
     features: [{ id: 'source', name: 'Source', resources: [], capabilities: ['messaging.send'] }],
     runtime: { transport: 'builtin' },
+    ...manifestOverrides,
   };
   await mkdir(join(root, 'package', 'console', 'i18n'), { recursive: true });
   await writeFile(join(root, 'package', 'manifest.json'), JSON.stringify(manifest));
@@ -81,6 +86,7 @@ async function fixture(context, hasConsole) {
           ],
         }),
       },
+      consoleFiles: (pluginId) => assets.readConsole(pluginId),
       consolePdl: (packageDigest) => assets.readConsolePdl(packageDigest),
     });
     const listed = async () => {
@@ -88,10 +94,77 @@ async function fixture(context, hasConsole) {
       assert.equal(plugins[0]?.artifact, 'installed');
       return plugins[0]?.consolePdl;
     };
-    return { assets, readInstalledConsoleFiles, listed };
+    return { assets, manager, readInstalledConsoleFiles, listed };
   };
-  return { archive, artifactRoot, bytes, digest, pluginId: manifest.pluginId, services };
+  return { archive, artifactRoot, bytes, control, digest, pluginId: manifest.pluginId, services };
 }
+
+test('the manifest-only Collective registration has an empty index while archive-backed Companion is verified', async (context) => {
+  const { archive, control, digest, pluginId, services } = await fixture(context, true, {
+    pluginId: 'official.companion.personal-chrome',
+    version: '0.1.0-fork.2',
+  });
+  const manifest = LEGACY_BUNDLED_MANIFESTS.find((candidate) => candidate.pluginId === 'official.collective-connector');
+  assert.ok(manifest);
+  const legacyDigest = bundledManifestDigest(manifest);
+  await control.installPackage({
+    manifest,
+    packagePluginId: manifest.pluginId,
+    computedPackageDigest: legacyDigest,
+    expectedPackageDigest: legacyDigest,
+  });
+
+  const { manager, readInstalledConsoleFiles } = services();
+  const app = Fastify();
+  context.after(() => app.close());
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = 'owner-user';
+  });
+  registerPluginManagerReadRoutes(app, { manager });
+  const readIndex = (id) => app.inject(`/api/plugin-manager/pdl/${id}/index`);
+
+  const legacy = await readIndex(manifest.pluginId);
+  assert.equal(legacy.statusCode, 200, legacy.body);
+  assert.deepEqual(legacy.json(), { fragment: null });
+  assert.equal(readInstalledConsoleFiles.mock.callCount(), 0);
+
+  const companion = await readIndex(pluginId);
+  assert.equal(companion.statusCode, 200, companion.body);
+  assert.equal(companion.json().fragment.id, 'fixture');
+  assert.equal(readInstalledConsoleFiles.mock.calls[0]?.arguments[0], digest);
+
+  await rename(archive, `${archive}.offline`);
+  const missingArchive = await readIndex(pluginId);
+  assert.equal(missingArchive.statusCode, 500);
+  assert.equal(missingArchive.json().code, 'PLUGIN_MANAGER_FAILED');
+});
+
+test('a Collective archive with the same manifest and a different digest still requires verification', async (context) => {
+  const manifest = LEGACY_BUNDLED_MANIFESTS.find((candidate) => candidate.pluginId === 'official.collective-connector');
+  assert.ok(manifest);
+  const { archive, digest, pluginId, services } = await fixture(context, true, manifest);
+  assert.notEqual(digest, bundledManifestDigest(manifest));
+  const { assets, readInstalledConsoleFiles } = services();
+  await rename(archive, `${archive}.offline`);
+  await assert.rejects(assets.readConsole(pluginId), { code: 'PACKAGE_AUTHORITY_MISMATCH' });
+  assert.equal(readInstalledConsoleFiles.mock.callCount(), 1);
+});
+
+test('a legacy digest does not exempt a different stored manifest from archive verification', async (context) => {
+  const manifest = LEGACY_BUNDLED_MANIFESTS.find((candidate) => candidate.pluginId === 'official.collective-connector');
+  assert.ok(manifest);
+  const { control, services } = await fixture(context, false);
+  const digest = bundledManifestDigest(manifest);
+  await control.installPackage({
+    manifest: { ...manifest, name: 'Unexpected stored name' },
+    packagePluginId: manifest.pluginId,
+    computedPackageDigest: digest,
+    expectedPackageDigest: digest,
+  });
+  const { assets, readInstalledConsoleFiles } = services();
+  await assert.rejects(assets.readConsole(manifest.pluginId), { code: 'PACKAGE_AUTHORITY_MISMATCH' });
+  assert.equal(readInstalledConsoleFiles.mock.callCount(), 1);
+});
 
 for (const hasConsole of [true, false]) {
   test(`a process restart reuses a verified ${hasConsole ? 'present' : 'absent'} Console receipt without rescanning`, async (context) => {

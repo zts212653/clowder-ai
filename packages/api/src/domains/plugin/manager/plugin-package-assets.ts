@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PluginManagerListItem, PluginPdlFragment } from '@cat-cafe/shared';
 import { type PackageLoadStage, type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import { fetchOfficialPackageArchive } from '../bundled-package-source.js';
@@ -7,7 +8,12 @@ import type { PackageLocatePhase, PackageTreeSize } from '../external-runtime/pa
 import type { VerifiedPluginPackage, VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginPackageRecord } from '../host-inventory/types.js';
-import { type OfficialPluginCatalogEntry, officialPluginPresentationMatches } from '../official-catalog.js';
+import { LEGACY_BUNDLED_MANIFESTS } from '../legacy-bundled-manifests.js';
+import {
+  bundledManifestDigest,
+  type OfficialPluginCatalogEntry,
+  officialPluginPresentationMatches,
+} from '../official-catalog.js';
 import type { OfficialPluginCatalogProvider } from './official-catalog-provider.js';
 import { PackageConsoleDiskCache } from './package-assets/console-disk-cache.js';
 import {
@@ -68,6 +74,20 @@ interface ConsoleLoadProgress {
 // Leave a slot for healthy reads while two cold archives are still staging.
 const CONSOLE_LOAD_CONCURRENCY = 3;
 let consoleLoadSequence = 0;
+
+function isManifestOnlyBundledPackage(installed: PluginPackageRecord): boolean {
+  if (installed.packageState !== 'installed') return false;
+  const { manifest, pluginId, version, packageDigest, provenance } = installed;
+  if (provenance && (provenance.kind !== 'catalog' || provenance.dependencyClosure !== undefined)) return false;
+  // Historical bundled installs registered a manifest digest without publishing an archive.
+  return LEGACY_BUNDLED_MANIFESTS.some(
+    (legacy) =>
+      legacy.pluginId === pluginId &&
+      legacy.version === version &&
+      isDeepStrictEqual(legacy, manifest) &&
+      bundledManifestDigest(legacy) === packageDigest,
+  );
+}
 
 export class PluginManagerPackageAssetService
   implements PluginManagerPackageAssetPort, PluginManagerPackageDocumentationPort
@@ -206,7 +226,7 @@ export class PluginManagerPackageAssetService
     const installed = instance
       ? snapshot.packages.find((candidate) => candidate.packageDigest === instance.packageDigest)
       : undefined;
-    if (!installed) return {};
+    if (!installed || isManifestOnlyBundledPackage(installed)) return {};
     const { packageDigest } = installed;
     let load = this.consoleCache.get(packageDigest);
     const state = load ? 'shared' : 'new';
