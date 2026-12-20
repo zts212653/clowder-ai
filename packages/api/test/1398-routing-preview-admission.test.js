@@ -133,8 +133,18 @@ test('model family mention previews and admits members across breeds and carrier
       breedDisplayName: '三花猫',
       defaultModel: 'custom_provider:zhipu-ai-coding-plan/glm-5.3',
     },
-    gemini: { ...configs.gemini, breedId: 'blue-unavailable', breedDisplayName: '俄罗斯蓝猫', defaultModel: 'glm-5.3-flash' },
-    sonnet: { ...configs.sonnet, breedId: 'blue-pro', breedDisplayName: '俄罗斯蓝猫 Pro', defaultModel: 'Gemini 3.1 Pro (High)' },
+    gemini: {
+      ...configs.gemini,
+      breedId: 'blue-unavailable',
+      breedDisplayName: '俄罗斯蓝猫',
+      defaultModel: 'glm-5.3-flash',
+    },
+    sonnet: {
+      ...configs.sonnet,
+      breedId: 'blue-pro',
+      breedDisplayName: '俄罗斯蓝猫 Pro',
+      defaultModel: 'Gemini 3.1 Pro (High)',
+    },
   }));
   f.agents.markUnavailable('gemini', { code: 'rejected-account-binding', message: 'unavailable member fixture' });
   f.router.refreshFromRegistry(f.agents);

@@ -64,7 +64,10 @@ interface ModelFamilyMentionMember {
  */
 export function extractModelFamily(model: string | undefined | null): string | undefined {
   if (!model) return undefined;
-  const segment = model.slice(model.lastIndexOf('/') + 1).trim().toLowerCase();
+  const segment = model
+    .slice(model.lastIndexOf('/') + 1)
+    .trim()
+    .toLowerCase();
   const match = /^([a-z]{2,})/.exec(segment);
   return match ? match[1] : undefined;
 }
