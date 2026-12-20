@@ -24,7 +24,12 @@ import {
   type HandleEntry,
   normalizeConciergeHandleTitle,
 } from './concierge-search-context.js';
-import { resolveTargetCats, type TargetCatsResolverDeps } from './concierge-target-cats-resolver.js';
+import {
+  extractMentionedCatsFromText,
+  resolveExplicitTargetCats,
+  resolveTargetCats,
+  type TargetCatsResolverDeps,
+} from './concierge-target-cats-resolver.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -410,11 +415,16 @@ export function hasConciergeNavigationMarker(text: string): boolean {
 
 const VALID_INTENTS = new Set<TriagePlanIntent>(['relay', 'go', 'propose_thread', 'investigate']);
 
-/** Parse a field line like "**意图**: relay" → "relay" */
+const TRIAGE_FIELD_NAMES = '(?:意图|目标|目标猫|负责人|原文|操作)';
+
+/** Parse a field like "**意图**: relay" or multi-line "**原文**: ..." up to the next triage field header */
 function parseTriageField(block: string, fieldName: string): string | undefined {
-  const pattern = new RegExp(`\\*\\*${fieldName}\\*\\*\\s*[:：]\\s*(.+)`, 'm');
+  const pattern = new RegExp(
+    `(?:^|\\r?\\n)[ \\t]*\\*\\*${fieldName}\\*\\*[ \\t]*[:：][ \\t]*([\\s\\S]*?)(?=\\r?\\n[ \\t]*\\*\\*${TRIAGE_FIELD_NAMES}\\*\\*[ \\t]*[:：]|$)`,
+  );
   const match = block.match(pattern);
-  return match?.[1]?.trim();
+  const value = match?.[1]?.trim();
+  return value ? value : undefined;
 }
 
 export interface TriagePlanExtractionDeps {
@@ -436,12 +446,27 @@ function parseBoundHandleReference(
   return title ? { handle: match[1].toUpperCase(), title, digest: match[3].toLowerCase() } : undefined;
 }
 
+const PLACEHOLDER_TARGET_CAT_RE = /^(?:无|未指定|待定|空|不指定|默认|none|n\/a|null|-+|—+)$/i;
+
 function parseExplicitTargetCats(value: string | undefined): string[] | undefined {
   if (!value) return undefined;
+  const unwrapped = value
+    .trim()
+    .replace(/^[（([【]+/, '')
+    .replace(/[）)\]】]+$/, '')
+    .trim();
+  if (!unwrapped || PLACEHOLDER_TARGET_CAT_RE.test(unwrapped)) return undefined;
   const cats = value
-    .split(/[\s,，、]+/)
-    .map((item) => item.trim().replace(/^@/, ''))
-    .filter(Boolean);
+    .split(/[\s,，、;；]+/)
+    .map((item) =>
+      item
+        .trim()
+        .replace(/^[（([【]+/, '')
+        .replace(/[）)\]】。，,;；]+$/, '')
+        .replace(/^@/, '')
+        .trim(),
+    )
+    .filter((item) => item.length > 0 && !PLACEHOLDER_TARGET_CAT_RE.test(item));
   return cats.length > 0 ? Array.from(new Set(cats)) : undefined;
 }
 
@@ -449,6 +474,7 @@ function resolveTriageTarget(
   intent: TriagePlanIntent,
   targetRaw: string | undefined,
   targetCatsRaw: string | undefined,
+  originalText: string | undefined,
   handles: HandleEntry[],
   deps: TriagePlanExtractionDeps,
 ): Promise<{ target: TriagePlanTarget; label: string } | null> {
@@ -458,7 +484,38 @@ function resolveTriageTarget(
   if (intent === 'go') {
     return Promise.resolve(resolveGoTarget(targetRaw, handles));
   }
+  if (intent === 'propose_thread') {
+    return Promise.resolve(resolveProposeThreadTarget(targetRaw, targetCatsRaw, originalText));
+  }
   return Promise.resolve(resolveQueryTarget(targetRaw));
+}
+
+function resolveProposeThreadTarget(
+  targetRaw: string | undefined,
+  targetCatsRaw: string | undefined,
+  originalText: string | undefined,
+): { target: TriagePlanTarget; label: string } | null {
+  if (!targetRaw) return null;
+
+  const explicitCats = parseExplicitTargetCats(targetCatsRaw);
+  if (explicitCats && explicitCats.length > 0) {
+    const resolved = resolveExplicitTargetCats(explicitCats);
+    if (resolved.targetCats.length > 0) {
+      return { target: { query: targetRaw, targetCats: resolved.targetCats }, label: targetRaw };
+    }
+    if (resolved.candidateCats.length > 0) {
+      return { target: { query: targetRaw, candidateCats: resolved.candidateCats }, label: targetRaw };
+    }
+    // Fail-closed: an explicit target cat was specified, but none matched any registered cat.
+    return null;
+  }
+
+  const mentionedCats = extractMentionedCatsFromText(originalText ?? '');
+  if (mentionedCats.length > 0) {
+    return { target: { query: targetRaw, targetCats: mentionedCats }, label: targetRaw };
+  }
+
+  return { target: { query: targetRaw }, label: targetRaw };
 }
 
 function resolveGoTarget(
@@ -523,10 +580,15 @@ function buildTriageConfirmActions(
   label: string,
   summary: string,
 ): ConciergeAction[] {
-  if (intent === 'relay' && target.candidateCats?.length && !target.targetCats?.length) {
+  if (
+    (intent === 'relay' || intent === 'propose_thread') &&
+    target.candidateCats?.length &&
+    !target.targetCats?.length
+  ) {
+    const actionPrefix = intent === 'relay' ? '确认传话给' : '确认开新调查并派给';
     return target.candidateCats.map((catId) => ({
       action: 'concierge_triage_confirm',
-      label: `确认传话给 @${catId}：${label}`.trim(),
+      label: `${actionPrefix} @${catId}：${label}`.trim(),
       payload: {
         planId,
         intent,
@@ -555,6 +617,7 @@ function buildTriageConfirmActions(
         intent,
         summary,
         ...(target.threadId ? { threadId: target.threadId } : {}),
+        ...(intent === 'propose_thread' && target.targetCats?.length ? { targetCats: target.targetCats } : {}),
       },
     },
   ];
@@ -594,15 +657,33 @@ export async function extractTriagePlanActions(
   const block = match[1];
   const intentRaw = parseTriageField(block, '意图');
   const targetRaw = parseTriageField(block, '目标');
-  const targetCatsRaw = parseTriageField(block, '目标猫');
-  const originalText = parseTriageField(block, '原文');
+  const targetCatsRaw = parseTriageField(block, '目标猫') ?? parseTriageField(block, '负责人');
+  let originalText = parseTriageField(block, '原文');
   const summary = parseTriageField(block, '操作');
 
   // Fail-closed: invalid intent → no actions
   if (!intentRaw || !VALID_INTENTS.has(intentRaw as TriagePlanIntent)) return [];
   const intent = intentRaw as TriagePlanIntent;
 
-  const resolvedTarget = await resolveTriageTarget(intent, targetRaw, targetCatsRaw, handles, deps);
+  // Fallback: if the model omitted **原文**, recover the exact user source message when available.
+  if (!originalText && typeof deps.targetCatsResolverDeps?.messageStore?.getById === 'function') {
+    try {
+      const sourceMsg = await deps.targetCatsResolverDeps.messageStore.getById(deps.sourceMessageId);
+      if (
+        sourceMsg &&
+        sourceMsg.userId === deps.userId &&
+        !sourceMsg.deletedAt &&
+        sourceMsg.from?.kind === 'user' &&
+        sourceMsg.content.trim()
+      ) {
+        originalText = sourceMsg.content.trim();
+      }
+    } catch {
+      // Best-effort fallback; proceed with empty originalText if store lookup fails
+    }
+  }
+
+  const resolvedTarget = await resolveTriageTarget(intent, targetRaw, targetCatsRaw, originalText, handles, deps);
   if (!resolvedTarget) return [];
 
   // Create TriagePlan in store (INV T1: proposed before card)

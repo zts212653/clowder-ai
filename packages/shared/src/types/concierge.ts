@@ -101,13 +101,23 @@ export type ConciergeCardAction =
   /** 跟去：teleport 到目标 thread 跟进 */
   | { kind: 'concierge_go'; targetThreadId: string }
   /** 开新调查：propose_thread 创建新 thread (Phase B) */
-  | { kind: 'concierge_propose_thread'; title: string; description: string }
+  | {
+      kind: 'concierge_propose_thread';
+      title: string;
+      description: string;
+      targetCats?: string[];
+      originalText?: string;
+      sourceMessageId?: string;
+    }
   /** 分诊确认：用户确认 TriagePlan (Phase B) */
   | {
       kind: 'concierge_triage_confirm';
       planId: string;
       intent: TriagePlanIntent;
       summary: string;
+      targetCats?: string[];
+      proposedThreadId?: string;
+      investigationJobId?: string;
     }
   /** 分诊取消：用户取消 TriagePlan (Phase B) */
   | { kind: 'concierge_triage_cancel'; planId: string };
@@ -218,6 +228,16 @@ export interface TriagePlanResult {
   relayReceiptId?: string;
   /** propose_thread 的 thread ID */
   proposedThreadId?: string;
+  /** propose_thread 首条任务消息 ID */
+  initialMessageId?: string;
+  /** propose_thread 首条任务消息幂等 key（UUID，失败重试防重发） */
+  dispatchIdempotencyKey?: string;
+  /** propose_thread 实际派发的目标猫 */
+  dispatchedTargetCats?: string[];
+  /** 最近一次 dispatch 失败原因（status = 'failed' 时供展示与重试） */
+  dispatchError?: string;
+  /** 最近一次 dispatch 失败错误码 */
+  dispatchErrorCode?: string;
   /** investigate 的 job ID (Phase B2) */
   investigationJobId?: string;
 }

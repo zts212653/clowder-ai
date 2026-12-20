@@ -23,7 +23,7 @@ import {
   type StoreReadOptions,
   throwIfStoreReadAborted,
 } from '../cats/services/stores/ports/StoreReadOptions.js';
-import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
+import type { IThreadStore, Thread } from '../cats/services/stores/ports/ThreadStore.js';
 import type { ReadCompanionSettings } from './companion-settings.js';
 import { ConciergeKeys } from './concierge-keys.js';
 
@@ -213,12 +213,36 @@ export class ConciergeThreadService {
    * Create a proposed thread (Phase B §2b).
    * Unlike getOrCreate (concierge-specific lazy singleton), this creates a regular
    * thread on behalf of the user, used by the propose_thread intent.
+   * When preferredCats are provided, persists them on the new thread so routing and
+   * sidebar/member projection know the assigned cat(s) immediately.
    */
-  async createProposedThread(userId: string, title: string, _description?: string): Promise<string> {
+  async createProposedThread(
+    userId: string,
+    title: string,
+    _description?: string,
+    options?: { preferredCats?: readonly CatId[] },
+  ): Promise<string> {
     // threadStore.create(userId, title, projectPath?, parentThreadId?, proposalAudit?)
     // description is informational only — not stored as projectPath
     const thread = await this.threadStore.create(userId, title);
+    if (options?.preferredCats && options.preferredCats.length > 0) {
+      await this.threadStore.updatePreferredCats(thread.id, [...options.preferredCats]);
+    }
     return thread.id;
+  }
+
+  /** Read an existing non-deleted thread owned by userId (for idempotent retry reuse). */
+  async getOwnedActiveThread(userId: string, threadId: string): Promise<Thread | null> {
+    const thread = await this.threadStore.get(threadId);
+    if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
+    return thread;
+  }
+
+  /** Sync preferredCats onto an already-created proposed thread before retry dispatch. */
+  async syncProposedThreadPreferredCats(threadId: string, preferredCats: readonly CatId[]): Promise<void> {
+    if (preferredCats.length > 0) {
+      await this.threadStore.updatePreferredCats(threadId, [...preferredCats]);
+    }
   }
 
   // ---------------------------------------------------------------------------

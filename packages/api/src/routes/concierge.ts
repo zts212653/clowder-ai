@@ -9,6 +9,7 @@
  * GET  /api/concierge/peek           — 获取目标消息的前后上下文 (concierge_peek)
  * GET  /api/concierge/confirmations  — mount-time 批量查询确认状态 (Phase B §1)
  * POST /api/concierge/triage         — 创建 TriagePlan (Phase B §2)
+ * GET  /api/concierge/triage/:planId — 查询 TriagePlan 状态与失败详情 (Phase B §2)
  * POST /api/concierge/triage/:planId/confirm — 确认 TriagePlan (Phase B §2)
  * POST /api/concierge/triage/:planId/cancel  — 取消 TriagePlan (Phase B §2)
  */
@@ -33,6 +34,7 @@ import type { IConciergeRelayStore } from '../domains/concierge/ConciergeRelaySt
 import type { ConciergeThreadService } from '../domains/concierge/ConciergeThreadService.js';
 import type { IConciergeTriagePlanStore } from '../domains/concierge/ConciergeTriagePlanStore.js';
 import type { ReadCompanionSettings } from '../domains/concierge/companion-settings.js';
+import { resolveExplicitTargetCats } from '../domains/concierge/concierge-target-cats-resolver.js';
 import { readCompanionSettingsSource } from '../domains/concierge/live/host/companion-settings-read.js';
 import { LiveCallAlreadyActiveError } from '../domains/concierge/live/LiveCompanionSessions.js';
 import type { SupportsLiveCarrier } from '../domains/concierge/live/live-companion-selection.js';
@@ -40,7 +42,15 @@ import {
   ConfigurationReadFailedError,
   readConfigurationForChange,
 } from '../domains/concierge/live/live-config-transition.js';
+import {
+  type DispatchProposedThreadTaskResult,
+  dispatchProposedThreadTask,
+  ProposedThreadNotFoundError,
+  parseDispatchFailure,
+  TriageDispatchError,
+} from '../domains/concierge/propose-thread-dispatch.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
+import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { resolveStrictUserId, resolveUserId } from '../utils/request-identity.js';
 import { requirePluginOwnerLocalAccess } from './plugin-access-guards.js';
 
@@ -126,6 +136,8 @@ interface ConciergeRoutesOptions {
     userId: string,
   ) => Promise<import('../domains/concierge/concierge-search-context.js').ConciergeEvidenceItem[]>;
   messageStore: IMessageStore;
+  /** Optional socket manager for notifying sidebar on newly created proposed threads. */
+  socketManager?: Pick<SocketManager, 'emitToUser'>;
   /** Bound the receipt, while the existing transition retains the pending write. */
   configWriteTimeoutMs?: number;
   /** Read the existing transition fence, including writes whose receipt timed out. */
@@ -139,26 +151,64 @@ interface ConciergeRoutesOptions {
   ): Promise<T>;
 }
 
+const proposeThreadBodySchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(10000).default(''),
+  targetCats: z.array(catIdSchema()).min(1).optional(),
+  originalText: z.string().max(100000).optional(),
+  sourceMessageId: z.string().min(1).max(100).optional(),
+  idempotencyKey: z.string().uuid().optional(),
+  /** Explicit retry against an already-created thread owned by the caller. */
+  threadId: z.string().min(1).max(100).optional(),
+});
+
+function normalizeTargetCatsAgainstRegistry(
+  rawCats: readonly string[] | undefined,
+): { ok: true; targetCats: string[] | undefined } | { ok: false; error: string } {
+  if (!rawCats?.length) return { ok: true, targetCats: undefined };
+  const resolved = resolveExplicitTargetCats(rawCats);
+  if (resolved.invalidTokens.length > 0) {
+    return { ok: false, error: `Invalid target cat: ${resolved.invalidTokens.join(', ')}` };
+  }
+  if (resolved.candidateCats.length > 0) {
+    return { ok: false, error: 'Ambiguous target cat: explicit catId selection is required' };
+  }
+  return { ok: true, targetCats: resolved.targetCats };
+}
+
 function validateTriageTarget(plan: TriagePlan): string | null {
   if (plan.intent === 'relay' && (!plan.target.threadId || !plan.target.targetCats?.length)) {
     return 'Invalid relay target: threadId and targetCats are required';
   }
   if (plan.intent === 'go' && !plan.target.threadId) return 'Invalid go target: threadId is required';
-  if (plan.intent === 'propose_thread' && !plan.target.query) {
-    return 'Invalid propose_thread target: query is required';
+  if (plan.intent === 'propose_thread') {
+    if (!plan.target.query?.trim()) {
+      return 'Invalid propose_thread target: query is required';
+    }
+    if (plan.target.candidateCats?.length && !plan.target.targetCats?.length) {
+      return 'Invalid propose_thread target: targetCats selection is required';
+    }
+    const normalized = normalizeTargetCatsAgainstRegistry(plan.target.targetCats);
+    if (!normalized.ok) return normalized.error;
   }
   return null;
 }
 
 function validateSelectedTargetCats(plan: TriagePlan, selectedTargetCats: string[] | undefined): string | null {
   if (!selectedTargetCats?.length) return null;
-  if (plan.intent !== 'relay') return 'targetCats selection is only valid for relay plans';
+  if (plan.intent !== 'relay' && plan.intent !== 'propose_thread') {
+    return 'targetCats selection is only valid for relay or propose_thread plans';
+  }
   // Uniquely-resolved plans (targetCats present, no candidateCats): server owns the target.
   // Any client-provided targetCats is a redundant echo — validation passes but the caller
   // MUST ignore the client value (use plan as-is). Without this, a client could rewrite
-  // the relay target to any registered catId.
+  // the dispatch target to any registered catId.
   if (!plan.target.candidateCats?.length) {
     if (plan.target.targetCats?.length) return null; // redundant echo, caller ignores
+    if (plan.intent === 'propose_thread') {
+      const normalized = normalizeTargetCatsAgainstRegistry(selectedTargetCats);
+      return normalized.ok ? null : normalized.error;
+    }
     return 'No candidate targetCats are available for this plan';
   }
   const allowed = new Set(plan.target.candidateCats);
@@ -166,6 +216,99 @@ function validateSelectedTargetCats(plan: TriagePlan, selectedTargetCats: string
     if (!allowed.has(catId)) return `Invalid selected target cat: ${catId}`;
   }
   return null;
+}
+
+const CONFIRMABLE_TRIAGE_STATUSES = new Set(['proposed', 'failed']);
+
+async function loadConfirmableTriagePlan(
+  store: IConciergeTriagePlanStore,
+  planId: string,
+  userId: string,
+): Promise<{ ok: true; plan: TriagePlan } | { ok: false; statusCode: number; error: string }> {
+  const plan = await store.get(planId);
+  if (!plan) return { ok: false, statusCode: 404, error: 'Plan not found' };
+  if (plan.userId !== userId) return { ok: false, statusCode: 403, error: 'Not your plan' };
+  if (!CONFIRMABLE_TRIAGE_STATUSES.has(plan.status)) {
+    return { ok: false, statusCode: 409, error: `Cannot confirm plan in status: ${plan.status}` };
+  }
+  return { ok: true, plan };
+}
+
+function prepareConfirmDispatchPlan(
+  plan: TriagePlan,
+  rawBody: unknown,
+):
+  | { ok: true; dispatchPlan: TriagePlan; selectedTargetCatsToPersist?: string[] }
+  | { ok: false; statusCode: number; body: Record<string, unknown> } {
+  const selectionResult = triageConfirmSchema.safeParse(rawBody ?? {});
+  if (!selectionResult.success) {
+    return {
+      ok: false,
+      statusCode: 400,
+      body: { error: 'Invalid triage confirmation payload', details: selectionResult.error.flatten().fieldErrors },
+    };
+  }
+  const selectedTargetCats = selectionResult.data.targetCats;
+  const selectionError = validateSelectedTargetCats(plan, selectedTargetCats);
+  if (selectionError) {
+    return { ok: false, statusCode: 422, body: { error: selectionError } };
+  }
+  // Apply client-selected targetCats when plan has candidateCats (ambiguous resolution),
+  // OR when a propose_thread plan had no pre-selected targetCats at all.
+  // For uniquely-resolved plans (targetCats present, no candidateCats), server owns the target.
+  const canApplySelection = Boolean(
+    selectedTargetCats?.length &&
+      (plan.target.candidateCats?.length || (plan.intent === 'propose_thread' && !plan.target.targetCats?.length)),
+  );
+  if (canApplySelection && selectedTargetCats) {
+    return {
+      ok: true,
+      dispatchPlan: { ...plan, target: { ...plan.target, targetCats: selectedTargetCats } },
+      selectedTargetCatsToPersist: selectedTargetCats,
+    };
+  }
+  return { ok: true, dispatchPlan: plan };
+}
+
+function buildProposeThreadSuccessResponse(
+  title: string,
+  dispatched: DispatchProposedThreadTaskResult,
+): Record<string, unknown> {
+  return {
+    threadId: dispatched.threadId,
+    title,
+    status: 'dispatched',
+    idempotencyKey: dispatched.dispatchIdempotencyKey,
+    ...(dispatched.initialMessageId ? { initialMessageId: dispatched.initialMessageId } : {}),
+    ...(dispatched.targetCats.length > 0 ? { targetCats: dispatched.targetCats } : {}),
+  };
+}
+
+function buildProposeThreadFailureResponse(
+  err: unknown,
+  title: string,
+  fallbackThreadId: string | undefined,
+  fallbackIdempotencyKey: string | undefined,
+): Record<string, unknown> {
+  const isDispatchErr = err instanceof TriageDispatchError;
+  const reason = isDispatchErr
+    ? err.message
+    : err instanceof Error && err.message
+      ? err.message
+      : 'Initial task dispatch failed';
+  const code = isDispatchErr ? err.code : 'PROPOSE_THREAD_DISPATCH_FAILED';
+  const createdThreadId = isDispatchErr ? err.threadId : fallbackThreadId;
+  const retryKey = isDispatchErr ? err.dispatchIdempotencyKey : fallbackIdempotencyKey;
+  return {
+    error: reason,
+    code,
+    status: 'dispatch_failed',
+    title,
+    retryable: true,
+    retryUrl: '/api/concierge/propose-thread',
+    ...(createdThreadId ? { threadId: createdThreadId } : {}),
+    ...(retryKey ? { idempotencyKey: retryKey } : {}),
+  };
 }
 
 function mapTriagePlanToConfirmation(plan: TriagePlan): PendingConfirmation | null {
@@ -195,10 +338,77 @@ function mapTriagePlanToConfirmation(plan: TriagePlan): PendingConfirmation | nu
       summary: plan.originalText || plan.target.threadTitle || plan.target.query || plan.intent,
       // P1-1 fix: include investigationJobId so frontend can restore report on refresh
       ...(plan.result?.investigationJobId ? { investigationJobId: plan.result.investigationJobId } : {}),
+      ...(plan.result?.proposedThreadId ? { proposedThreadId: plan.result.proposedThreadId } : {}),
     },
     status: 'confirmed',
     createdAt: plan.createdAt,
     updatedAt: plan.updatedAt,
+  };
+}
+
+function extractDispatchErrorDetails(
+  err: unknown,
+  fallbackReason: string,
+  fallbackCode: string,
+  latestResult: TriagePlan['result'],
+): {
+  reason: string;
+  code: string;
+  threadId?: string;
+  dispatchIdempotencyKey?: string;
+  dispatchedTargetCats?: string[];
+} {
+  if (err instanceof TriageDispatchError) {
+    return {
+      reason: err.message,
+      code: err.code,
+      threadId: err.threadId ?? latestResult?.proposedThreadId,
+      dispatchIdempotencyKey: err.dispatchIdempotencyKey ?? latestResult?.dispatchIdempotencyKey,
+      dispatchedTargetCats: err.dispatchedTargetCats ?? latestResult?.dispatchedTargetCats,
+    };
+  }
+  const reason = err instanceof Error && err.message ? err.message : fallbackReason;
+  return {
+    reason,
+    code: fallbackCode,
+    threadId: latestResult?.proposedThreadId,
+    dispatchIdempotencyKey: latestResult?.dispatchIdempotencyKey,
+    dispatchedTargetCats: latestResult?.dispatchedTargetCats,
+  };
+}
+
+async function recordFailedTriageDispatch(opts: {
+  conciergeTriagePlanStore: IConciergeTriagePlanStore;
+  plan: TriagePlan;
+  planId: string;
+  err: unknown;
+  fallbackReason: string;
+  fallbackCode: string;
+}): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const { conciergeTriagePlanStore, plan, planId, err, fallbackReason, fallbackCode } = opts;
+  const latestPlan = (await conciergeTriagePlanStore.get(planId)) ?? plan;
+  const details = extractDispatchErrorDetails(err, fallbackReason, fallbackCode, latestPlan.result);
+
+  await conciergeTriagePlanStore.setResult(planId, {
+    ...latestPlan.result,
+    ...(details.threadId ? { proposedThreadId: details.threadId } : {}),
+    ...(details.dispatchIdempotencyKey ? { dispatchIdempotencyKey: details.dispatchIdempotencyKey } : {}),
+    ...(details.dispatchedTargetCats?.length ? { dispatchedTargetCats: details.dispatchedTargetCats } : {}),
+    dispatchError: details.reason,
+    dispatchErrorCode: details.code,
+  });
+  await conciergeTriagePlanStore.updateStatus(planId, 'failed');
+  return {
+    statusCode: 502,
+    body: {
+      error: details.reason,
+      code: details.code,
+      planId,
+      status: 'failed',
+      retryable: true,
+      retryUrl: `/api/concierge/triage/${encodeURIComponent(planId)}/confirm`,
+      ...(details.threadId ? { threadId: details.threadId } : {}),
+    },
   };
 }
 
@@ -208,6 +418,8 @@ async function dispatchConfirmedTriagePlan(opts: {
   conciergeTriagePlanStore: IConciergeTriagePlanStore;
   conciergeInvestigationJobStore?: IConciergeInvestigationJobStore;
   evidenceStore?: import('../domains/concierge/concierge-search-context.js').ConciergeEvidenceStore;
+  messageStore: IMessageStore;
+  socketManager?: Pick<SocketManager, 'emitToUser'>;
   plan: TriagePlan;
   planId: string;
   userId: string;
@@ -218,6 +430,8 @@ async function dispatchConfirmedTriagePlan(opts: {
     conciergeTriagePlanStore,
     conciergeInvestigationJobStore,
     evidenceStore,
+    messageStore,
+    socketManager,
     plan,
     planId,
     userId,
@@ -238,8 +452,14 @@ async function dispatchConfirmedTriagePlan(opts: {
       });
     } catch (err) {
       log.error({ err, planId }, 'InvestigationJob dispatch failed');
-      await conciergeTriagePlanStore.updateStatus(planId, 'failed');
-      return { statusCode: 502, body: { error: 'Investigation dispatch failed' } };
+      return recordFailedTriageDispatch({
+        conciergeTriagePlanStore,
+        plan,
+        planId,
+        err,
+        fallbackReason: 'Investigation dispatch failed',
+        fallbackCode: 'INVESTIGATION_DISPATCH_FAILED',
+      });
     }
   }
 
@@ -249,16 +469,25 @@ async function dispatchConfirmedTriagePlan(opts: {
       return await dispatchRelayTriage({ app, conciergeThreadService, conciergeTriagePlanStore, plan, planId, userId });
     }
     return await dispatchProposeThreadTriage({
+      app,
       conciergeThreadService,
       conciergeTriagePlanStore,
+      messageStore,
+      socketManager,
       plan,
       planId,
       userId,
     });
   } catch (err) {
     log.error({ err, planId }, 'TriagePlan dispatch failed');
-    await conciergeTriagePlanStore.updateStatus(planId, 'failed');
-    return { statusCode: 502, body: { error: 'Triage dispatch failed' } };
+    return recordFailedTriageDispatch({
+      conciergeTriagePlanStore,
+      plan,
+      planId,
+      err,
+      fallbackReason: 'Triage dispatch failed',
+      fallbackCode: 'TRIAGE_DISPATCH_FAILED',
+    });
   }
 }
 
@@ -293,7 +522,10 @@ async function dispatchRelayTriage(opts: {
     },
   });
 
-  if (relayResult.statusCode >= 400) throw new Error(`Relay dispatch failed: HTTP ${relayResult.statusCode}`);
+  if (relayResult.statusCode >= 400) {
+    const { reason, code } = parseDispatchFailure(relayResult.statusCode, relayResult.body, 'Relay dispatch failed');
+    throw new TriageDispatchError(reason, { code, upstreamStatus: relayResult.statusCode });
+  }
 
   const relayBody = JSON.parse(relayResult.body) as { receiptId?: string };
   await conciergeTriagePlanStore.setResult(planId, { relayReceiptId: relayBody.receiptId });
@@ -302,18 +534,64 @@ async function dispatchRelayTriage(opts: {
 }
 
 async function dispatchProposeThreadTriage(opts: {
+  app: FastifyInstance;
   conciergeThreadService: ConciergeThreadService;
   conciergeTriagePlanStore: IConciergeTriagePlanStore;
+  messageStore: IMessageStore;
+  socketManager?: Pick<SocketManager, 'emitToUser'>;
   plan: TriagePlan;
   planId: string;
   userId: string;
 }): Promise<{ body: Record<string, unknown> }> {
-  const { conciergeThreadService, conciergeTriagePlanStore, plan, planId, userId } = opts;
-  if (!plan.target.query) throw new Error('Invalid propose_thread target');
-  const thread = await conciergeThreadService.createProposedThread(userId, plan.target.query);
-  await conciergeTriagePlanStore.setResult(planId, { proposedThreadId: thread });
+  const { app, conciergeThreadService, conciergeTriagePlanStore, messageStore, socketManager, plan, planId, userId } =
+    opts;
+  const title = plan.target.query?.trim();
+  if (!title) throw new Error('Invalid propose_thread target');
+
+  const normalized = normalizeTargetCatsAgainstRegistry(plan.target.targetCats);
+  if (!normalized.ok) {
+    throw new TriageDispatchError(normalized.error, { code: 'INVALID_TARGET_CATS' });
+  }
+
+  const dispatchResult = await dispatchProposedThreadTask({
+    app,
+    conciergeThreadService,
+    messageStore,
+    socketManager,
+    userId,
+    title,
+    taskContext: plan.originalText,
+    sourceMessageId: plan.sourceMessageId,
+    targetCats: normalized.targetCats,
+    existingThreadId: plan.result?.proposedThreadId,
+    existingIdempotencyKey: plan.result?.dispatchIdempotencyKey,
+    previousTargetCats: plan.result?.dispatchedTargetCats,
+    onThreadReady: async ({ threadId, dispatchIdempotencyKey, targetCats }) => {
+      await conciergeTriagePlanStore.setResult(planId, {
+        proposedThreadId: threadId,
+        dispatchIdempotencyKey,
+        ...(targetCats.length > 0 ? { dispatchedTargetCats: targetCats } : {}),
+      });
+    },
+  });
+
+  await conciergeTriagePlanStore.setResult(planId, {
+    proposedThreadId: dispatchResult.threadId,
+    dispatchIdempotencyKey: dispatchResult.dispatchIdempotencyKey,
+    ...(dispatchResult.initialMessageId ? { initialMessageId: dispatchResult.initialMessageId } : {}),
+    ...(dispatchResult.targetCats.length > 0 ? { dispatchedTargetCats: dispatchResult.targetCats } : {}),
+  });
   await conciergeTriagePlanStore.updateStatus(planId, 'completed');
-  return { body: { planId, status: 'completed', threadId: thread } };
+
+  return {
+    body: {
+      planId,
+      status: 'completed',
+      threadId: dispatchResult.threadId,
+      ...(dispatchResult.initialMessageId ? { initialMessageId: dispatchResult.initialMessageId } : {}),
+      ...(dispatchResult.targetCats.length > 0 ? { targetCats: dispatchResult.targetCats } : {}),
+    },
+  };
 }
 
 /** Default investigation deadline: 60 seconds */
@@ -377,6 +655,7 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
     conciergeTriagePlanStore,
     conciergeInvestigationJobStore,
     messageStore,
+    socketManager,
   } = opts;
 
   // GET /api/concierge/config — 获取用户前台猫配置
@@ -793,7 +1072,7 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
   });
 
   // POST /api/concierge/propose-thread — propose_thread action 的后端执行面 (Phase B §2b)
-  // 前端 CardBlock concierge_propose_thread → 此 endpoint → 创建 thread 提议
+  // 前端 CardBlock concierge_propose_thread → 此 endpoint → 创建新群聊并自动派发首条任务消息唤醒目标猫
   app.post('/api/concierge/propose-thread', async (request, reply) => {
     const userId = resolveStrictUserId(request);
     if (!userId) {
@@ -801,23 +1080,79 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
       return { error: 'Identity required' };
     }
 
-    const bodySchema = z.object({
-      title: z.string().min(1).max(200),
-      description: z.string().max(10000).default(''),
-    });
-    const parseResult = bodySchema.safeParse(request.body);
+    const parseResult = proposeThreadBodySchema.safeParse(request.body);
     if (!parseResult.success) {
       reply.status(400);
       return { error: 'Invalid propose-thread payload', details: parseResult.error.flatten().fieldErrors };
     }
-    const { title, description } = parseResult.data;
+    const { title, description, targetCats, originalText, sourceMessageId, idempotencyKey, threadId } =
+      parseResult.data;
 
-    // Create a new thread via the thread service
-    // Phase B v1: simple thread creation, no propose_thread MCP (that's for cat-side proposals)
-    const threadId = await conciergeThreadService.createProposedThread(userId, title, description);
-    log.info({ threadId, title, userId }, 'Proposed thread created');
+    const normalized = normalizeTargetCatsAgainstRegistry(targetCats);
+    if (!normalized.ok) {
+      reply.status(422);
+      return { error: normalized.error };
+    }
 
-    return { threadId, title };
+    try {
+      const dispatched = await dispatchProposedThreadTask({
+        app,
+        conciergeThreadService,
+        messageStore,
+        socketManager,
+        userId,
+        title,
+        taskContext: originalText?.trim() || description,
+        sourceMessageId,
+        targetCats: normalized.targetCats,
+        existingThreadId: threadId,
+        requireExistingThread: Boolean(threadId),
+        existingIdempotencyKey: idempotencyKey,
+      });
+      log.info(
+        {
+          threadId: dispatched.threadId,
+          title,
+          userId,
+          targetCats: dispatched.targetCats,
+          initialMessageId: dispatched.initialMessageId,
+        },
+        'Proposed thread created and initial task dispatched',
+      );
+      return buildProposeThreadSuccessResponse(title, dispatched);
+    } catch (err) {
+      if (err instanceof ProposedThreadNotFoundError) {
+        reply.status(err.statusCode);
+        return { error: err.message, code: err.code };
+      }
+      log.error({ err, title, userId }, 'Proposed thread initial task dispatch failed');
+      reply.status(502);
+      return buildProposeThreadFailureResponse(err, title, threadId, idempotencyKey);
+    }
+  });
+
+  // GET /api/concierge/triage/:planId — 查询 TriagePlan 状态与失败详情（用于重试与恢复）
+  app.get<{ Params: { planId: string } }>('/api/concierge/triage/:planId', async (request, reply) => {
+    if (!conciergeTriagePlanStore) {
+      reply.status(501);
+      return { error: 'Triage not available' };
+    }
+    const userId = resolveStrictUserId(request);
+    if (!userId) {
+      reply.status(401);
+      return { error: 'Identity required' };
+    }
+    const { planId } = request.params;
+    const plan = await conciergeTriagePlanStore.get(planId);
+    if (!plan) {
+      reply.status(404);
+      return { error: 'Plan not found' };
+    }
+    if (plan.userId !== userId) {
+      reply.status(403);
+      return { error: 'Not your plan' };
+    }
+    return { plan };
   });
 
   // POST /api/concierge/triage — 创建 TriagePlan（INV T1: 先落 proposed 再出确认卡）
@@ -873,59 +1208,28 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
     }
 
     const { planId } = request.params;
-    const plan = await conciergeTriagePlanStore.get(planId);
-    if (!plan) {
-      reply.status(404);
-      return { error: 'Plan not found' };
+    const loaded = await loadConfirmableTriagePlan(conciergeTriagePlanStore, planId, userId);
+    if (!loaded.ok) {
+      reply.status(loaded.statusCode);
+      return { error: loaded.error };
     }
-    if (plan.userId !== userId) {
-      reply.status(403);
-      return { error: 'Not your plan' };
-    }
-    // Fast-fail: reject plans in terminal/non-retryable states.
-    // State machine allows: proposed → confirmed, failed → confirmed (retry).
-    // The real race protection is claimTransition below.
-    const confirmableStatuses = new Set(['proposed', 'failed']);
-    if (!confirmableStatuses.has(plan.status)) {
-      reply.status(409);
-      return { error: `Cannot confirm plan in status: ${plan.status}` };
+    const { plan } = loaded;
+
+    const prepared = prepareConfirmDispatchPlan(plan, request.body);
+    if (!prepared.ok) {
+      reply.status(prepared.statusCode);
+      return prepared.body;
     }
 
-    const selectionResult = triageConfirmSchema.safeParse(request.body ?? {});
-    if (!selectionResult.success) {
-      reply.status(400);
-      return { error: 'Invalid triage confirmation payload', details: selectionResult.error.flatten().fieldErrors };
-    }
-    const selectedTargetCats = selectionResult.data.targetCats;
-    const selectionError = validateSelectedTargetCats(plan, selectedTargetCats);
-    if (selectionError) {
-      reply.status(422);
-      return { error: selectionError };
-    }
-    // Only apply client-selected targetCats when plan has candidateCats (ambiguous resolution).
-    // For uniquely-resolved plans (targetCats present, no candidateCats), server owns the
-    // target — ignore any client echo to prevent relay target rewrite attacks.
-    const useClientSelection = selectedTargetCats?.length && plan.target.candidateCats?.length;
-    const dispatchPlan = useClientSelection
-      ? { ...plan, target: { ...plan.target, targetCats: selectedTargetCats } }
-      : plan;
-
-    const targetError = validateTriageTarget(dispatchPlan);
+    const targetError = validateTriageTarget(prepared.dispatchPlan);
     if (targetError) {
-      // Atomic claim: only the first request transitions to 'failed'.
-      // Use plan.status as expected (supports both proposed and failed→retry paths).
       const claimedForFail = await conciergeTriagePlanStore.claimTransition(planId, plan.status, 'failed');
-      if (!claimedForFail) {
-        reply.status(409);
-        return { error: 'Plan already processed by another request' };
-      }
-      reply.status(422);
-      return { error: targetError };
+      reply.status(claimedForFail ? 422 : 409);
+      return { error: claimedForFail ? targetError : 'Plan already processed by another request' };
     }
 
     // Atomic claim: current status → confirmed. Only the winner dispatches.
     // Supports both proposed → confirmed and failed → confirmed (retry).
-    // Prevents double-dispatch on concurrent confirm clicks (cloud R1 P1 race fix).
     const claimed = await conciergeTriagePlanStore.claimTransition(planId, plan.status, 'confirmed');
     if (!claimed) {
       reply.status(409);
@@ -933,13 +1237,9 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
     }
     log.info({ planId, intent: plan.intent }, 'TriagePlan confirmed');
 
-    // Write selectedTargetCats AFTER claiming (cloud R2 P2 fix).
-    // Before this fix, a losing concurrent request could overwrite targetCats
-    // even though it would later get 409 from claimTransition.
-    // Only persist client selection for ambiguous plans (with candidateCats).
-    // Uniquely-resolved plans: server owns the target — ignore client echo.
-    if (useClientSelection) {
-      await conciergeTriagePlanStore.setTargetCats(planId, selectedTargetCats);
+    // Write selectedTargetCats AFTER claiming so a losing concurrent request cannot mutate targetCats.
+    if (prepared.selectedTargetCatsToPersist) {
+      await conciergeTriagePlanStore.setTargetCats(planId, prepared.selectedTargetCatsToPersist);
     }
 
     const { readInvestigationEvidence } = opts;
@@ -951,7 +1251,9 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
       evidenceStore: readInvestigationEvidence
         ? { search: (query) => readInvestigationEvidence(query, userId) }
         : opts.evidenceStore,
-      plan: dispatchPlan,
+      messageStore,
+      socketManager,
+      plan: prepared.dispatchPlan,
       planId,
       userId,
     });

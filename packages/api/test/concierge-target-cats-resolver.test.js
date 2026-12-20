@@ -134,4 +134,69 @@ describe('resolveTargetCats — registry validation (cloud P2)', () => {
     assert.strictEqual(result.needsSelection, false);
     assert.strictEqual(result.source, 'explicit');
   });
+
+  it('resolves mentionPatterns handles and unique displayNames to canonical catIds', async () => {
+    const { resolveExplicitTargetCats, extractMentionedCatsFromText } = await import(
+      '../dist/domains/concierge/concierge-target-cats-resolver.js'
+    );
+    catRegistry.register('codex-sol', {
+      displayName: '砚砚',
+      mentionPatterns: ['@codex-sol', '@砚砚', '@缅因猫'],
+      clientId: 'openai',
+      defaultModel: 'gpt-5.4',
+    });
+    catRegistry.register('opus-1', {
+      displayName: '布偶猫',
+      mentionPatterns: ['@opus1'],
+      clientId: 'anthropic',
+      defaultModel: 'claude-opus-4-6',
+    });
+    catRegistry.register('opus-2', {
+      displayName: '布偶猫',
+      mentionPatterns: ['@opus2'],
+      clientId: 'anthropic',
+      defaultModel: 'claude-opus-4-6',
+    });
+
+    // Mention pattern resolves to canonical catId
+    const byHandle = resolveExplicitTargetCats(['@砚砚', 'codex-sol']);
+    assert.deepStrictEqual(byHandle.targetCats, ['codex-sol']);
+    assert.deepStrictEqual(byHandle.candidateCats, []);
+    assert.deepStrictEqual(byHandle.invalidTokens, []);
+
+    // Ambiguous displayName does NOT guess — returns candidateCats
+    const ambiguous = resolveExplicitTargetCats(['布偶猫']);
+    assert.deepStrictEqual(ambiguous.targetCats, []);
+    assert.deepStrictEqual(ambiguous.candidateCats, ['opus-1', 'opus-2']);
+
+    // Unknown token is reported in invalidTokens
+    const unknown = resolveExplicitTargetCats(['@ghost-cat']);
+    assert.deepStrictEqual(unknown.targetCats, []);
+    assert.deepStrictEqual(unknown.invalidTokens, ['ghost-cat']);
+
+    // Text mention extraction resolves explicit @mentions and ignores emails
+    const extracted = extractMentionedCatsFromText('请 @砚砚 和 @opus1 跟进，联系 user@codex-sol.com');
+    assert.deepStrictEqual(extracted, ['codex-sol', 'opus-1']);
+  });
+
+  it('extractMentionedCatsFromText fails closed on duplicate ambiguous mentionPatterns', async () => {
+    const { extractMentionedCatsFromText } = await import(
+      '../dist/domains/concierge/concierge-target-cats-resolver.js'
+    );
+    catRegistry.register('cat-a', {
+      displayName: '猫A',
+      mentionPatterns: ['@shared-alias', '@cat-a'],
+      clientId: 'openai',
+      defaultModel: 'gpt-5.4',
+    });
+    catRegistry.register('cat-b', {
+      displayName: '猫B',
+      mentionPatterns: ['@shared-alias', '@cat-b'],
+      clientId: 'anthropic',
+      defaultModel: 'claude-opus-4-6',
+    });
+
+    assert.deepStrictEqual(extractMentionedCatsFromText('请 @shared-alias 来处理'), []);
+    assert.deepStrictEqual(extractMentionedCatsFromText('请 @shared-alias 和 @cat-b 来处理'), ['cat-b']);
+  });
 });

@@ -18,7 +18,7 @@ const USER_HEADER = { 'x-cat-cafe-user': 'test-user', 'content-type': 'applicati
 /** For requests without a body — omit content-type to avoid Fastify JSON parse error */
 const USER_HEADER_NO_BODY = { 'x-cat-cafe-user': 'test-user' };
 
-async function buildApp() {
+async function buildApp(options = {}) {
   const { conciergeRoutes } = await import('../dist/routes/concierge.js');
   const { MemoryConciergeConfigStore } = await import('../dist/domains/concierge/ConciergeConfigStore.js');
   const { ConciergeThreadService } = await import('../dist/domains/concierge/ConciergeThreadService.js');
@@ -39,13 +39,18 @@ async function buildApp() {
   const conciergeTriagePlanStore = new MemoryConciergeTriagePlanStore();
   const conciergeInvestigationJobStore = new MemoryConciergeInvestigationJobStore();
   const messageStore = new MessageStore();
+  const dispatchedMessages = [];
 
   const app = Fastify();
 
-  // Stub POST /api/messages for relay dispatch
-  app.post('/api/messages', async (_req, reply) => {
+  // Stub POST /api/messages for relay & propose_thread dispatch
+  app.post('/api/messages', async (req, reply) => {
+    dispatchedMessages.push({ body: req.body, headers: req.headers });
+    if (options.onPostMessage) {
+      return options.onPostMessage(req, reply);
+    }
     reply.status(200);
-    return { id: 'msg-stub-1', status: 'ok' };
+    return { id: `msg-stub-${dispatchedMessages.length}`, status: 'ok' };
   });
 
   await app.register(conciergeRoutes, {
@@ -61,6 +66,9 @@ async function buildApp() {
 
   return {
     app,
+    threadStore,
+    messageStore,
+    dispatchedMessages,
     conciergeConfirmationStore,
     conciergeTriagePlanStore,
     conciergeInvestigationJobStore,
@@ -616,7 +624,7 @@ describe('POST /api/concierge/triage/:planId/confirm', () => {
   });
 
   it('auto-dispatches propose_thread after confirmation', async () => {
-    const { app, conciergeTriagePlanStore } = await buildApp();
+    const { app, conciergeTriagePlanStore, dispatchedMessages } = await buildApp();
 
     const createRes = await app.inject({
       method: 'POST',
@@ -637,11 +645,469 @@ describe('POST /api/concierge/triage/:planId/confirm', () => {
       headers: USER_HEADER_NO_BODY,
     });
     assert.strictEqual(confirmRes.statusCode, 200);
-    assert.strictEqual(JSON.parse(confirmRes.body).status, 'completed');
+    const body = JSON.parse(confirmRes.body);
+    assert.strictEqual(body.status, 'completed');
+    assert.ok(body.threadId);
+    assert.ok(body.initialMessageId, 'confirm response should include initialMessageId');
 
     const plan = await conciergeTriagePlanStore.get(planId);
     assert.strictEqual(plan.status, 'completed');
     assert.ok(plan.result?.proposedThreadId);
+    assert.strictEqual(dispatchedMessages.length, 1, 'should dispatch initial task prompt into new thread');
+    assert.strictEqual(dispatchedMessages[0].body.threadId, plan.result.proposedThreadId);
+    assert.ok(dispatchedMessages[0].body.content.includes('开个新 thread 讨论 bug'));
+  });
+
+  it('issue #2460: propose_thread confirm sets preferredCats, wakes single target cat with complete task context, and neutralizes stray @mentions', async () => {
+    const { app, threadStore, conciergeTriagePlanStore, dispatchedMessages } = await buildApp();
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage',
+      headers: USER_HEADER,
+      payload: {
+        sourceMessageId: 'msg-task-1',
+        originalText: '让 @codex 排查登录 502 超时\n@opus 之前改过的 auth 中间件也顺便看一下',
+        intent: 'propose_thread',
+        target: { query: '排查登录 502 超时', targetCats: ['codex'] },
+      },
+    });
+    assert.strictEqual(createRes.statusCode, 200);
+    const { planId } = JSON.parse(createRes.body);
+
+    const confirmRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER,
+      // Client echoes targetCats from action payload — must NOT 422
+      payload: { targetCats: ['codex'] },
+    });
+    assert.strictEqual(confirmRes.statusCode, 200, confirmRes.body);
+    const body = JSON.parse(confirmRes.body);
+    assert.strictEqual(body.status, 'completed');
+    assert.deepStrictEqual(body.targetCats, ['codex']);
+    assert.ok(body.threadId);
+    assert.ok(body.initialMessageId);
+
+    const thread = await threadStore.get(body.threadId);
+    assert.ok(thread, 'created thread must exist');
+    assert.deepStrictEqual(thread.preferredCats, ['codex']);
+
+    assert.strictEqual(dispatchedMessages.length, 1);
+    const sent = dispatchedMessages[0].body;
+    assert.strictEqual(sent.threadId, body.threadId);
+    assert.deepStrictEqual(sent.mentions, ['codex']);
+    assert.match(sent.idempotencyKey, /^[0-9a-f-]{36}$/i, 'idempotencyKey must be a valid UUID');
+    assert.ok(sent.content.includes('排查登录 502 超时'), 'initial message must carry task title');
+    assert.ok(sent.content.includes('auth 中间件也顺便看一下'), 'initial message must carry full task context');
+
+    // Line-start @opus in user text must be neutralized with ZWNJ
+    const ZWNJ = '\u200C';
+    const quotedLines = sent.content.split('\n').filter((line) => line.startsWith('> '));
+    assert.ok(quotedLines.length >= 2);
+    for (const line of quotedLines) {
+      assert.ok(line.startsWith(`> ${ZWNJ}`), `quoted line must neutralize @mentions with ZWNJ: ${line}`);
+    }
+
+    const plan = await conciergeTriagePlanStore.get(planId);
+    assert.strictEqual(plan.status, 'completed');
+    assert.strictEqual(plan.result?.proposedThreadId, body.threadId);
+    assert.strictEqual(plan.result?.initialMessageId, body.initialMessageId);
+    assert.strictEqual(plan.result?.dispatchIdempotencyKey, sent.idempotencyKey);
+  });
+
+  it('issue #2460: propose_thread confirm wakes multiple assignees and ignores rewrite attempts on uniquely-resolved targets', async () => {
+    const { app, threadStore, dispatchedMessages } = await buildApp();
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage',
+      headers: USER_HEADER,
+      payload: {
+        sourceMessageId: 'msg-multi-1',
+        originalText: '请 codex 和 opus 联调支付接口',
+        intent: 'propose_thread',
+        target: { query: '联调支付接口', targetCats: ['codex', 'opus'] },
+      },
+    });
+    const { planId } = JSON.parse(createRes.body);
+
+    // Attempt to rewrite to a different cat — server owns the uniquely-resolved targetCats
+    const confirmRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER,
+      payload: { targetCats: ['sonnet'] },
+    });
+    assert.strictEqual(confirmRes.statusCode, 200, confirmRes.body);
+    const body = JSON.parse(confirmRes.body);
+    assert.deepStrictEqual(body.targetCats, ['codex', 'opus']);
+
+    const thread = await threadStore.get(body.threadId);
+    assert.deepStrictEqual(thread.preferredCats, ['codex', 'opus']);
+    assert.deepStrictEqual(dispatchedMessages[0].body.mentions, ['codex', 'opus']);
+  });
+
+  it('issue #2460: propose_thread confirm rejects unknown targetCats with 422 before creating an orphan thread', async () => {
+    const { app, threadStore, conciergeTriagePlanStore, dispatchedMessages } = await buildApp();
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage',
+      headers: USER_HEADER,
+      payload: {
+        sourceMessageId: 'msg-bad-cat',
+        originalText: '交给不存在的猫',
+        intent: 'propose_thread',
+        target: { query: '无效负责人任务', targetCats: ['nonexistent-cat-xyz'] },
+      },
+    });
+    const { planId } = JSON.parse(createRes.body);
+
+    const confirmRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(confirmRes.statusCode, 422, confirmRes.body);
+    assert.strictEqual((await threadStore.list('test-user')).length, 0, 'must not create orphan thread on invalid cat');
+    assert.strictEqual(dispatchedMessages.length, 0);
+    assert.strictEqual((await conciergeTriagePlanStore.get(planId)).status, 'failed');
+  });
+
+  it('issue #2460: propose_thread surfaces dispatch failure reason and supports idempotent retry reusing the same thread and idempotencyKey', async () => {
+    let attempts = 0;
+    const { app, threadStore, conciergeTriagePlanStore, dispatchedMessages } = await buildApp({
+      onPostMessage: async (_req, reply) => {
+        attempts += 1;
+        if (attempts === 1) {
+          reply.status(409);
+          return {
+            code: 'ROUTING_TARGET_UNAVAILABLE',
+            error: '指定角色当前不可用，且没有有效接替成员，请选择可用角色后再发送。',
+          };
+        }
+        reply.status(202);
+        return { status: 'queued', userMessageId: 'msg-woke-retry-1' };
+      },
+    });
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage',
+      headers: USER_HEADER,
+      payload: {
+        sourceMessageId: 'msg-retry-1',
+        originalText: '修复支付回调重试幂等性',
+        intent: 'propose_thread',
+        target: { query: '支付回调幂等修复', targetCats: ['codex'] },
+      },
+    });
+    const { planId } = JSON.parse(createRes.body);
+
+    // Attempt 1: thread created, initial wake dispatch fails -> 502 with failure reason & retry path
+    const failRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(failRes.statusCode, 502, failRes.body);
+    const failBody = JSON.parse(failRes.body);
+    assert.strictEqual(failBody.status, 'failed');
+    assert.strictEqual(failBody.code, 'ROUTING_TARGET_UNAVAILABLE');
+    assert.ok(failBody.error.includes('指定角色当前不可用'), `expected specific error, got: ${failBody.error}`);
+    assert.strictEqual(failBody.retryable, true);
+    assert.strictEqual(failBody.retryUrl, `/api/concierge/triage/${planId}/confirm`);
+    assert.ok(failBody.threadId, 'failed response should expose already-created threadId');
+
+    // GET /api/concierge/triage/:planId exposes failed state & error for UI recovery
+    const readRes = await app.inject({
+      method: 'GET',
+      url: `/api/concierge/triage/${planId}`,
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(readRes.statusCode, 200, readRes.body);
+    const readPlan = JSON.parse(readRes.body).plan;
+    assert.strictEqual(readPlan.status, 'failed');
+    assert.strictEqual(readPlan.result.proposedThreadId, failBody.threadId);
+    assert.strictEqual(readPlan.result.dispatchErrorCode, 'ROUTING_TARGET_UNAVAILABLE');
+    assert.ok(readPlan.result.dispatchError.includes('指定角色当前不可用'));
+
+    // Attempt 2 (retry): reuses EXACT same threadId and idempotencyKey, creates no duplicate thread
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(retryRes.statusCode, 200, retryRes.body);
+    const retryBody = JSON.parse(retryRes.body);
+    assert.strictEqual(retryBody.status, 'completed');
+    assert.strictEqual(retryBody.threadId, failBody.threadId, 'retry must reuse existing thread, not create duplicate');
+    assert.strictEqual(retryBody.initialMessageId, 'msg-woke-retry-1');
+
+    const userThreads = await threadStore.list('test-user');
+    assert.strictEqual(userThreads.length, 1, 'retry must not create a second thread');
+    assert.strictEqual(dispatchedMessages.length, 2);
+    assert.strictEqual(
+      dispatchedMessages[1].body.idempotencyKey,
+      dispatchedMessages[0].body.idempotencyKey,
+      'retry must reuse the same idempotencyKey',
+    );
+
+    const completedPlan = await conciergeTriagePlanStore.get(planId);
+    assert.strictEqual(completedPlan.status, 'completed');
+    assert.strictEqual(completedPlan.result.dispatchError, undefined, 'dispatchError must clear on success');
+
+    // Attempt 3: already completed → 409, no duplicate dispatch
+    const duplicateRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(duplicateRes.statusCode, 409);
+    assert.strictEqual(dispatchedMessages.length, 2);
+  });
+
+  it('issue #2460: POST /api/concierge/propose-thread dispatches initial task message and supports retry on failure', async () => {
+    let attempts = 0;
+    const { app, threadStore, dispatchedMessages } = await buildApp({
+      onPostMessage: async (_req, reply) => {
+        attempts += 1;
+        if (attempts === 1) {
+          reply.status(429);
+          return { error: 'Queue full', code: 'QUEUE_FULL' };
+        }
+        reply.status(202);
+        return { status: 'queued', userMessageId: 'msg-direct-1' };
+      },
+    });
+
+    const firstRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/propose-thread',
+      headers: USER_HEADER,
+      payload: {
+        title: '优化索引查询',
+        description: '分析慢查询日志并给出优化方案',
+        targetCats: ['codex'],
+      },
+    });
+    assert.strictEqual(firstRes.statusCode, 502, firstRes.body);
+    const firstBody = JSON.parse(firstRes.body);
+    assert.strictEqual(firstBody.status, 'dispatch_failed');
+    assert.strictEqual(firstBody.code, 'QUEUE_FULL');
+    assert.strictEqual(firstBody.retryable, true);
+    assert.ok(firstBody.threadId);
+    assert.ok(firstBody.idempotencyKey);
+
+    // Retry passing threadId + idempotencyKey reuses the exact thread without duplicating it
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/propose-thread',
+      headers: USER_HEADER,
+      payload: {
+        title: '优化索引查询',
+        description: '分析慢查询日志并给出优化方案',
+        targetCats: ['codex'],
+        threadId: firstBody.threadId,
+        idempotencyKey: firstBody.idempotencyKey,
+      },
+    });
+    assert.strictEqual(retryRes.statusCode, 200, retryRes.body);
+    const retryBody = JSON.parse(retryRes.body);
+    assert.strictEqual(retryBody.threadId, firstBody.threadId);
+    assert.strictEqual(retryBody.initialMessageId, 'msg-direct-1');
+    assert.strictEqual((await threadStore.list('test-user')).length, 1);
+    assert.strictEqual(dispatchedMessages[1].body.idempotencyKey, firstBody.idempotencyKey);
+  });
+
+  it('issue #2460: concurrent double-confirm on propose_thread creates only one thread and one message', async () => {
+    const { app, threadStore, dispatchedMessages } = await buildApp();
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage',
+      headers: USER_HEADER,
+      payload: {
+        sourceMessageId: 'msg-race-1',
+        originalText: '并发点击确认测试',
+        intent: 'propose_thread',
+        target: { query: '并发确认测试', targetCats: ['codex'] },
+      },
+    });
+    const { planId } = JSON.parse(createRes.body);
+
+    const [resA, resB] = await Promise.all([
+      app.inject({ method: 'POST', url: `/api/concierge/triage/${planId}/confirm`, headers: USER_HEADER_NO_BODY }),
+      app.inject({ method: 'POST', url: `/api/concierge/triage/${planId}/confirm`, headers: USER_HEADER_NO_BODY }),
+    ]);
+
+    const statuses = [resA.statusCode, resB.statusCode].sort((a, b) => a - b);
+    assert.deepStrictEqual(statuses, [200, 409], `expected one 200 and one 409, got ${statuses.join(', ')}`);
+    assert.strictEqual((await threadStore.list('test-user')).length, 1, 'must create exactly one thread');
+    assert.strictEqual(dispatchedMessages.length, 1, 'must dispatch exactly one initial message');
+  });
+
+  it('issue #2460: retry creates a fresh thread and fresh idempotencyKey if previously created thread was deleted', async () => {
+    let attempts = 0;
+    const { app, threadStore, dispatchedMessages } = await buildApp({
+      onPostMessage: async (_req, reply) => {
+        attempts += 1;
+        if (attempts === 1) {
+          reply.status(503);
+          return { error: 'Message delivery is unavailable', code: 'MESSAGE_DELIVERY_UNAVAILABLE' };
+        }
+        reply.status(202);
+        return { status: 'queued', userMessageId: 'msg-after-recreate' };
+      },
+    });
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage',
+      headers: USER_HEADER,
+      payload: {
+        sourceMessageId: 'msg-recreate-1',
+        originalText: '原群聊被删后重试',
+        intent: 'propose_thread',
+        target: { query: '删群后重试任务', targetCats: ['codex'] },
+      },
+    });
+    const { planId } = JSON.parse(createRes.body);
+
+    const firstRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(firstRes.statusCode, 502);
+    const firstThreadId = JSON.parse(firstRes.body).threadId;
+    assert.ok(firstThreadId);
+
+    // User deletes the empty thread before retrying
+    threadStore.softDelete(firstThreadId);
+
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: `/api/concierge/triage/${planId}/confirm`,
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(retryRes.statusCode, 200, retryRes.body);
+    const retryBody = JSON.parse(retryRes.body);
+    assert.notStrictEqual(retryBody.threadId, firstThreadId, 'must create a fresh thread when old one was deleted');
+    assert.notStrictEqual(
+      dispatchedMessages[1].body.idempotencyKey,
+      dispatchedMessages[0].body.idempotencyKey,
+      'must mint a fresh idempotencyKey when thread was replaced',
+    );
+  });
+
+  it('issue #2460: ambiguous propose_thread allows switching candidate cat on retry and rejects non-candidate cats', async () => {
+    let attempts = 0;
+    const { app, threadStore, conciergeTriagePlanStore, dispatchedMessages } = await buildApp({
+      onPostMessage: async (_req, reply) => {
+        attempts += 1;
+        if (attempts === 1) {
+          reply.status(409);
+          return { error: 'codex unavailable', code: 'ROUTING_TARGET_UNAVAILABLE' };
+        }
+        reply.status(202);
+        return { status: 'queued', userMessageId: 'msg-switched-cat' };
+      },
+    });
+
+    const now = Date.now();
+    await conciergeTriagePlanStore.create({
+      id: 'plan-ambiguous-propose',
+      userId: 'test-user',
+      sourceMessageId: 'msg-ambig-1',
+      originalText: '排查缓存不一致',
+      intent: 'propose_thread',
+      target: { query: '缓存不一致排查', candidateCats: ['codex', 'opus'] },
+      status: 'proposed',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    // Selecting a cat not in candidateCats → 422 before creating any thread
+    const badRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage/plan-ambiguous-propose/confirm',
+      headers: USER_HEADER,
+      payload: { targetCats: ['sonnet'] },
+    });
+    assert.strictEqual(badRes.statusCode, 422);
+    assert.strictEqual((await threadStore.list('test-user')).length, 0);
+
+    // Attempt 1: pick codex → fails 502
+    const firstRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage/plan-ambiguous-propose/confirm',
+      headers: USER_HEADER,
+      payload: { targetCats: ['codex'] },
+    });
+    assert.strictEqual(firstRes.statusCode, 502);
+    const firstBody = JSON.parse(firstRes.body);
+
+    // Attempt 2: switch to another valid candidate (opus) → reuses thread, updates preferredCats, mints fresh key
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/triage/plan-ambiguous-propose/confirm',
+      headers: USER_HEADER,
+      payload: { targetCats: ['opus'] },
+    });
+    assert.strictEqual(retryRes.statusCode, 200, retryRes.body);
+    const retryBody = JSON.parse(retryRes.body);
+    assert.strictEqual(retryBody.threadId, firstBody.threadId);
+    assert.deepStrictEqual(retryBody.targetCats, ['opus']);
+    assert.deepStrictEqual((await threadStore.get(retryBody.threadId)).preferredCats, ['opus']);
+    assert.deepStrictEqual(dispatchedMessages[1].body.mentions, ['opus']);
+    assert.notStrictEqual(
+      dispatchedMessages[1].body.idempotencyKey,
+      dispatchedMessages[0].body.idempotencyKey,
+      'switching targetCats on retry must mint a fresh idempotencyKey',
+    );
+  });
+
+  it('issue #2460: POST /api/concierge/propose-thread returns 404 when retrying an unowned or missing threadId and GET triage enforces ownership', async () => {
+    const { app, threadStore, conciergeTriagePlanStore } = await buildApp();
+    const otherThread = threadStore.create('other-user', 'Other user private thread');
+
+    const hijackRes = await app.inject({
+      method: 'POST',
+      url: '/api/concierge/propose-thread',
+      headers: USER_HEADER,
+      payload: {
+        title: '尝试复用他人群聊',
+        description: '不应允许',
+        targetCats: ['codex'],
+        threadId: otherThread.id,
+      },
+    });
+    assert.strictEqual(hijackRes.statusCode, 404);
+
+    const now = Date.now();
+    await conciergeTriagePlanStore.create({
+      id: 'plan-other-read',
+      userId: 'other-user',
+      sourceMessageId: 'msg-x',
+      originalText: 'secret',
+      intent: 'propose_thread',
+      target: { query: 'secret' },
+      status: 'failed',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const forbiddenRead = await app.inject({
+      method: 'GET',
+      url: '/api/concierge/triage/plan-other-read',
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(forbiddenRead.statusCode, 403);
+    const missingRead = await app.inject({
+      method: 'GET',
+      url: '/api/concierge/triage/nonexistent-plan',
+      headers: USER_HEADER_NO_BODY,
+    });
+    assert.strictEqual(missingRead.statusCode, 404);
   });
 
   it('409 for non-proposed plan', async () => {

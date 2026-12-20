@@ -3368,6 +3368,7 @@ async function initializeApi(
       return result.results;
     },
     messageStore,
+    socketManager,
     withLiveConfigChange: createLiveConfigChange({
       store: conciergeConfigStoreShared,
       sessions: liveCompanionSessions,

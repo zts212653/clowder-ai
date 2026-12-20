@@ -167,16 +167,37 @@ export class RedisConciergeTriagePlanStore implements IConciergeTriagePlanStore 
 // In-memory implementation（仅用于单元测试 / stub）
 // ---------------------------------------------------------------------------
 
+function clonePlan(plan: TriagePlan): TriagePlan {
+  return {
+    ...plan,
+    target: {
+      ...plan.target,
+      ...(plan.target.targetCats ? { targetCats: [...plan.target.targetCats] } : {}),
+      ...(plan.target.candidateCats ? { candidateCats: [...plan.target.candidateCats] } : {}),
+    },
+    ...(plan.result
+      ? {
+          result: {
+            ...plan.result,
+            ...(plan.result.dispatchedTargetCats
+              ? { dispatchedTargetCats: [...plan.result.dispatchedTargetCats] }
+              : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 export class MemoryConciergeTriagePlanStore implements IConciergeTriagePlanStore {
   private readonly store = new Map<string, TriagePlan>();
 
   async create(plan: TriagePlan): Promise<void> {
-    this.store.set(plan.id, { ...plan, target: { ...plan.target } });
+    this.store.set(plan.id, clonePlan(plan));
   }
 
   async get(planId: string): Promise<TriagePlan | null> {
     const entry = this.store.get(planId);
-    return entry ? { ...entry, target: { ...entry.target } } : null;
+    return entry ? clonePlan(entry) : null;
   }
 
   async updateStatus(planId: string, status: TriagePlanStatus): Promise<void> {
@@ -186,7 +207,7 @@ export class MemoryConciergeTriagePlanStore implements IConciergeTriagePlanStore
     entry.updatedAt = Date.now();
     if (status === 'dispatched') entry.dispatchedAt = entry.updatedAt;
     if (status === 'completed') entry.completedAt = entry.updatedAt;
-    this.store.set(planId, { ...entry, target: { ...entry.target } });
+    this.store.set(planId, clonePlan(entry));
   }
 
   async claimTransition(
@@ -200,24 +221,27 @@ export class MemoryConciergeTriagePlanStore implements IConciergeTriagePlanStore
     entry.updatedAt = Date.now();
     if (newStatus === 'dispatched') entry.dispatchedAt = entry.updatedAt;
     if (newStatus === 'completed') entry.completedAt = entry.updatedAt;
-    this.store.set(planId, { ...entry, target: { ...entry.target } });
+    this.store.set(planId, clonePlan(entry));
     return true;
   }
 
   async setResult(planId: string, result: TriagePlanResult): Promise<void> {
     const entry = this.store.get(planId);
     if (!entry) return;
-    entry.result = { ...result };
+    entry.result = {
+      ...result,
+      ...(result.dispatchedTargetCats ? { dispatchedTargetCats: [...result.dispatchedTargetCats] } : {}),
+    };
     entry.updatedAt = Date.now();
-    this.store.set(planId, { ...entry, target: { ...entry.target } });
+    this.store.set(planId, clonePlan(entry));
   }
 
   async setTargetCats(planId: string, targetCats: string[]): Promise<void> {
     const entry = this.store.get(planId);
     if (!entry) return;
-    entry.target = { ...entry.target, targetCats };
+    entry.target = { ...entry.target, targetCats: [...targetCats] };
     entry.updatedAt = Date.now();
-    this.store.set(planId, { ...entry, target: { ...entry.target } });
+    this.store.set(planId, clonePlan(entry));
   }
 
   async setConfirmationMessageId(planId: string, messageId: string): Promise<void> {
@@ -225,13 +249,13 @@ export class MemoryConciergeTriagePlanStore implements IConciergeTriagePlanStore
     if (!entry) return;
     entry.confirmationMessageId = messageId;
     entry.updatedAt = Date.now();
-    this.store.set(planId, { ...entry, target: { ...entry.target } });
+    this.store.set(planId, clonePlan(entry));
   }
 
   async listByUser(userId: string): Promise<TriagePlan[]> {
     const results: TriagePlan[] = [];
     for (const entry of this.store.values()) {
-      if (entry.userId === userId) results.push({ ...entry, target: { ...entry.target } });
+      if (entry.userId === userId) results.push(clonePlan(entry));
     }
     return results.sort((a, b) => b.createdAt - a.createdAt);
   }

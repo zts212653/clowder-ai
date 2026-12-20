@@ -786,6 +786,146 @@ describe('extractTriagePlanActions (Phase B)', () => {
     assert.equal(plan.target.query, 'Redis 性能调查');
   });
 
+  it('issue #2460: extracts propose_thread targetCats (single & multiple), handle aliases, and multi-line originalText', async () => {
+    const { catRegistry } = await import('@cat-cafe/shared');
+    const store = new MemoryConciergeTriagePlanStore();
+    const singleText = `<!-- triage-plan -->
+**意图**: propose_thread
+**目标**: 修复登录 502 超时
+**目标猫**: @砚砚
+**原文**: 帮我新建一个任务，修复登录接口 502 超时：
+1. 检查 nginx upstream 超时配置
+2. 检查 Redis 连接池上限
+**操作**: 新建群聊并唤醒砚砚开始排查
+<!-- /triage-plan -->`;
+
+    const actions = await extractTriagePlanActions(singleText, [], makeDeps(store));
+    assert.equal(actions.length, 2);
+    const plan = await store.get(actions[0].payload.planId);
+    assert.equal(plan.intent, 'propose_thread');
+    assert.equal(plan.target.query, '修复登录 502 超时');
+    // When registry is populated (e.g. setup-cat-registry), @砚砚 resolves to canonical catId;
+    // when registry is empty, it passes through normalized.
+    const expectedCat = catRegistry.getAllIds().length > 0 ? 'codex' : '砚砚';
+    assert.deepStrictEqual(plan.target.targetCats, [expectedCat]);
+    assert.deepStrictEqual(actions[0].payload.targetCats, [expectedCat]);
+    assert.ok(plan.originalText.includes('检查 nginx upstream 超时配置'), 'should keep line 2 of originalText');
+    assert.ok(plan.originalText.includes('检查 Redis 连接池上限'), 'should keep line 3 of originalText');
+
+    // Multiple assignees via **负责人** alias
+    const multiText = `<!-- triage-plan -->
+**意图**: propose_thread
+**目标**: 联调支付回调
+**负责人**: @codex, @opus
+**原文**: 让 @codex 和 @opus 一起联调支付回调
+**操作**: 新建群聊并通知双方
+<!-- /triage-plan -->`;
+    const multiActions = await extractTriagePlanActions(multiText, [], makeDeps(store));
+    assert.equal(multiActions.length, 2);
+    const multiPlan = await store.get(multiActions[0].payload.planId);
+    assert.deepStrictEqual(multiPlan.target.targetCats, ['codex', 'opus']);
+    assert.deepStrictEqual(multiActions[0].payload.targetCats, ['codex', 'opus']);
+  });
+
+  it('issue #2460: propose_thread treats placeholder targetCats as unspecified and fails closed on unknown cat', async () => {
+    const { catRegistry } = await import('@cat-cafe/shared');
+    const store = new MemoryConciergeTriagePlanStore();
+
+    // Placeholder targetCats → allowed without targetCats
+    const placeholderText = `<!-- triage-plan -->
+**意图**: propose_thread
+**目标**: 架构讨论
+**目标猫**: （未指定）
+**原文**: 开个新群聊讨论架构
+**操作**: 开新群聊
+<!-- /triage-plan -->`;
+    const placeholderActions = await extractTriagePlanActions(placeholderText, [], makeDeps(store));
+    assert.equal(placeholderActions.length, 2);
+    const placeholderPlan = await store.get(placeholderActions[0].payload.planId);
+    assert.equal(placeholderPlan.target.targetCats, undefined);
+
+    // Explicit hallucinated/unknown target cat when registry is populated → fail closed
+    if (catRegistry.getAllIds().length > 0) {
+      const invalidText = `<!-- triage-plan -->
+**意图**: propose_thread
+**目标**: 幽灵任务
+**目标猫**: @nonexistent-ghost-cat
+**原文**: 让 @nonexistent-ghost-cat 处理
+**操作**: 开新群聊
+<!-- /triage-plan -->`;
+      const invalidActions = await extractTriagePlanActions(invalidText, [], makeDeps(store));
+      assert.deepStrictEqual(invalidActions, [], 'unknown explicit target cat should fail closed');
+    }
+  });
+
+  it('issue #2460: propose_thread falls back to @mentions in originalText when 目标猫 is omitted', async () => {
+    const { catRegistry } = await import('@cat-cafe/shared');
+    if (catRegistry.getAllIds().length === 0) return;
+    const store = new MemoryConciergeTriagePlanStore();
+    const text = `<!-- triage-plan -->
+**意图**: propose_thread
+**目标**: 排查缓存穿透
+**原文**: 新建任务，请 @codex 排查缓存穿透问题
+**操作**: 开新群聊并交由 codex 排查
+<!-- /triage-plan -->`;
+
+    const actions = await extractTriagePlanActions(text, [], makeDeps(store));
+    assert.equal(actions.length, 2);
+    const plan = await store.get(actions[0].payload.planId);
+    assert.deepStrictEqual(plan.target.targetCats, ['codex']);
+  });
+
+  it('issue #2460: preserves bold markdown inside multi-line 原文 and recovers omitted 原文 from sourceMessageId', async () => {
+    const store = new MemoryConciergeTriagePlanStore();
+    const boldText = `<!-- triage-plan -->
+**意图**: propose_thread
+**目标**: 重构权限校验
+**目标猫**: @codex
+**原文**: 请重构权限校验模块：
+**注意**: 不要改动现有 HTTP 状态码
+**范围**: 仅限 concierge 路由
+**操作**: 开新群聊并交由 codex 处理
+<!-- /triage-plan -->`;
+
+    const boldActions = await extractTriagePlanActions(boldText, [], makeDeps(store));
+    assert.equal(boldActions.length, 2);
+    const boldPlan = await store.get(boldActions[0].payload.planId);
+    assert.ok(boldPlan.originalText.includes('**注意**: 不要改动现有 HTTP 状态码'));
+    assert.ok(boldPlan.originalText.includes('**范围**: 仅限 concierge 路由'));
+
+    // When **原文** is omitted, recover the full user message from messageStore.getById(sourceMessageId)
+    const omittedText = `<!-- triage-plan -->
+**意图**: propose_thread
+**目标**: 恢复原话测试
+**目标猫**: @codex
+**操作**: 开新群聊
+<!-- /triage-plan -->`;
+    const depsWithSource = {
+      triagePlanStore: store,
+      userId: 'test-user',
+      sourceMessageId: 'msg-user-full',
+      targetCatsResolverDeps: {
+        messageStore: {
+          getByThread: async () => [],
+          getById: async (id) =>
+            id === 'msg-user-full'
+              ? {
+                  id: 'msg-user-full',
+                  userId: 'test-user',
+                  from: { kind: 'user', userId: 'test-user' },
+                  content: '这是用户发在猫猫球里的完整原始任务描述，包含细节 A 和 B。',
+                }
+              : null,
+        },
+        threadStore: { getParticipants: async () => [] },
+      },
+    };
+    const recoveredActions = await extractTriagePlanActions(omittedText, [], depsWithSource);
+    assert.equal(recoveredActions.length, 2);
+    const recoveredPlan = await store.get(recoveredActions[0].payload.planId);
+    assert.strictEqual(recoveredPlan.originalText, '这是用户发在猫猫球里的完整原始任务描述，包含细节 A 和 B。');
+  });
+
   it('returns empty for text without triage-plan markers', async () => {
     const actions = await extractTriagePlanActions('普通回复文本', [], makeDeps());
     assert.deepStrictEqual(actions, []);
