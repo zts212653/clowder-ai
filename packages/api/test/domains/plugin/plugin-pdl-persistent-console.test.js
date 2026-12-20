@@ -150,6 +150,23 @@ test('a Collective archive with the same manifest and a different digest still r
   assert.equal(readInstalledConsoleFiles.mock.callCount(), 1);
 });
 
+test('a manifest-only Collective install recorded by the catalog requires no archive for its index', async (context) => {
+  const manifest = LEGACY_BUNDLED_MANIFESTS.find((candidate) => candidate.pluginId === 'official.collective-connector');
+  assert.ok(manifest);
+  const { control, services } = await fixture(context, false);
+  const digest = bundledManifestDigest(manifest);
+  await control.installPackage({
+    manifest,
+    packagePluginId: manifest.pluginId,
+    computedPackageDigest: digest,
+    expectedPackageDigest: digest,
+    provenance: { kind: 'catalog', catalogId: 'collective-connector', packageName: '@clowder-ai/collective-connector' },
+  });
+  const { manager, readInstalledConsoleFiles } = services();
+  assert.deepEqual(await manager.pdlIndex(manifest.pluginId), { fragment: null });
+  assert.equal(readInstalledConsoleFiles.mock.callCount(), 0);
+});
+
 test('a legacy digest does not exempt a different stored manifest from archive verification', async (context) => {
   const manifest = LEGACY_BUNDLED_MANIFESTS.find((candidate) => candidate.pluginId === 'official.collective-connector');
   assert.ok(manifest);
