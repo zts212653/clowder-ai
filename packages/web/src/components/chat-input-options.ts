@@ -1,4 +1,4 @@
-import { collectBreedMentionGroups } from '@cat-cafe/shared';
+import { collectBreedMentionGroups, collectModelFamilyMentionGroups } from '@cat-cafe/shared';
 import type { CatData } from '@/hooks/useCatData';
 import { formatCatDisplayName } from '@/lib/cat-display-name';
 import { catColorVar } from '@/lib/cat-slug';
@@ -59,6 +59,25 @@ function buildBreedGroupOptions(cats: CatData[]): CatOption[] {
     }));
 }
 
+/** Build model-family group mention options (e.g. @全体glm猫) from cat data.
+ *  A family spans breeds and tools — same model vendor, different cats.
+ *  Only generates options for families with 2+ available cats. */
+function buildModelFamilyGroupOptions(cats: CatData[]): CatOption[] {
+  const byFamily = collectModelFamilyMentionGroups(cats.filter(isAvailable));
+  return [...byFamily]
+    .filter(([, members]) => members.length >= 2)
+    .map(([family, members]) => ({
+      id: `family:${family}`,
+      label: `@全体${family}猫`,
+      desc: `${family} 模型家族（${members.length} 只已启用）`,
+      insert: `@全体${family}猫 `,
+      // A family spans several breeds' colors — keep the neutral group color.
+      color: GROUP_MENTION_COLOR,
+      avatar: '',
+      isGroup: true,
+    }));
+}
+
 /** Build @mention autocomplete options from dynamic cat data.
  *  Filters out cats with no mentionPatterns (not routable via @mention). */
 /** Format display label with optional variant disambiguation */
@@ -90,6 +109,7 @@ function detectCloudProvider(cat: CatData): string | undefined {
 
 export function buildCatOptions(cats: CatData[]): CatOption[] {
   const breedGroups = buildBreedGroupOptions(cats);
+  const familyGroups = buildModelFamilyGroupOptions(cats);
   const individuals = cats
     .filter((cat) => cat.mentionPatterns.length > 0 && isAvailable(cat))
     .map((cat) => {
@@ -104,10 +124,10 @@ export function buildCatOptions(cats: CatData[]): CatOption[] {
         ...(providerLabel ? { isCloud: true as const, providerLabel } : {}),
       };
     });
-  // Group mentions (@thread, @all, @全体xx猫) are low-frequency — put them
+  // Group mentions (@thread, @all, @全体xx猫, @全体xx模型猫) are low-frequency — put them
   // at the bottom so individual cats occupy the prime visible slots.
   // Users can still reach groups via arrow-up or by typing the filter text.
-  return [...individuals, ...STATIC_GROUP_MENTIONS, ...breedGroups];
+  return [...individuals, ...STATIC_GROUP_MENTIONS, ...breedGroups, ...familyGroups];
 }
 
 /** Build whisper target options from dynamic cat data.

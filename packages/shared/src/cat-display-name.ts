@@ -50,6 +50,40 @@ interface BreedMentionGroup<T> {
   readonly members: T[];
 }
 
+interface ModelFamilyMentionMember {
+  readonly defaultModel?: string;
+}
+
+/**
+ * Model family key (vendor prefix) of a member's defaultModel — the leading
+ * alphabetic run of the segment after the last `/`, lowercased. Covers bare
+ * names (glm-5.3), scoped carriers (custom_provider:zhipu-ai-coding-plan/glm-5.3),
+ * vendor-prefixed routes (minimax/DeepSeek-Flash → deepseek) and human-readable
+ * labels (Gemini 3.1 Pro (High) → gemini). Same family can span breeds and
+ * tools; a family grouping must never depend on the serving carrier.
+ */
+export function extractModelFamily(model: string | undefined | null): string | undefined {
+  if (!model) return undefined;
+  const segment = model.slice(model.lastIndexOf('/') + 1).trim().toLowerCase();
+  const match = /^([a-z]{2,})/.exec(segment);
+  return match ? match[1] : undefined;
+}
+
+/** Group members by model family for @全体{family}猫 group mentions. */
+export function collectModelFamilyMentionGroups<T extends ModelFamilyMentionMember>(
+  cats: readonly T[],
+): Map<string, T[]> {
+  const byFamily = new Map<string, T[]>();
+  for (const cat of cats) {
+    const family = extractModelFamily(cat.defaultModel);
+    if (!family) continue;
+    const members = byFamily.get(family);
+    if (members) members.push(cat);
+    else byFamily.set(family, [cat]);
+  }
+  return byFamily;
+}
+
 /** Human-facing breed names can be shared by multiple configured breed IDs. */
 export function collectBreedMentionGroups<T extends BreedMentionMember>(cats: readonly T[]) {
   const byBreedId = new Map<string, BreedMentionGroup<T>>();

@@ -118,6 +118,118 @@ test('visible breed mention previews and admits all available members across bre
   assert.deepEqual(f.queue.list(f.thread.id, 'owner')[0].targets, ['opus', 'codex']);
 });
 
+test('model family mention previews and admits members across breeds and carriers', async (t) => {
+  const f = await fixture(t, { extraCats: ['sonnet'] });
+  const configs = catRegistry.getAllConfigs();
+  // One glm family across two breeds and two model-string shapes: a zcode-style
+  // bare string and an mcode-style scoped carrier. Breed grouping cannot express
+  // this span; the family grouping must.
+  t.mock.method(catRegistry, 'getAllConfigs', () => ({
+    ...configs,
+    opus: { ...configs.opus, breedId: 'ragdoll-blue', breedDisplayName: '布偶猫', defaultModel: 'glm-5.3' },
+    codex: {
+      ...configs.codex,
+      breedId: 'san-hua-blue',
+      breedDisplayName: '三花猫',
+      defaultModel: 'custom_provider:zhipu-ai-coding-plan/glm-5.3',
+    },
+    gemini: { ...configs.gemini, breedId: 'blue-unavailable', breedDisplayName: '俄罗斯蓝猫', defaultModel: 'glm-5.3-flash' },
+    sonnet: { ...configs.sonnet, breedId: 'blue-pro', breedDisplayName: '俄罗斯蓝猫 Pro', defaultModel: 'Gemini 3.1 Pro (High)' },
+  }));
+  f.agents.markUnavailable('gemini', { code: 'rejected-account-binding', message: 'unavailable member fixture' });
+  f.router.refreshFromRegistry(f.agents);
+
+  const preview = (content) =>
+    f.app.inject({
+      method: 'POST',
+      url: '/api/routing/preview',
+      headers: { 'x-cat-cafe-user': 'owner' },
+      payload: { scope: 'thread', threadId: f.thread.id, content },
+    });
+  for (const [text, expected] of [
+    ['@全体glm猫 你好', ['opus', 'codex']],
+    ['@全体GLM猫 你好', ['opus', 'codex']], // matching is case-insensitive
+    ['@全体glm 你好', ['opus', 'codex']], // bare alias without the 猫 suffix
+    ['@all-glm 你好', ['opus', 'codex']], // latin alias, like @all-{breedId}
+    ['@全体glm猫 @sonnet 你好', ['opus', 'codex', 'sonnet']], // union with an individual mention
+    ['@全体gemini猫 你好', ['sonnet']], // human-readable model string resolves to its family
+    ['@全体布偶猫 你好', ['opus']], // breed grouping stays independent of families
+  ]) {
+    const result = await preview(text);
+    assert.equal(result.statusCode, 200, result.body);
+    assert.deepEqual(result.json().targetCats, expected, text);
+  }
+
+  const sent = await f.app.inject({
+    method: 'POST',
+    url: '/api/messages',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: {
+      threadId: f.thread.id,
+      content: '@全体glm猫 你好',
+      idempotencyKey: randomUUID(),
+    },
+  });
+  assert.equal(sent.statusCode, 202, sent.body);
+  assert.deepEqual(f.queue.list(f.thread.id, 'owner')[0].targets, ['opus', 'codex']);
+});
+
+for (const { name, content, unavailable, targets, reason } of [
+  {
+    name: 'a family with no routable member uses the ordinary fallback and never broadcasts',
+    content: '@全体qwen猫 你好', // qwen family exists in the registry (qoder) but is not routable here
+    unavailable: [],
+    targets: ['gemini'],
+    reason: 'recent_replier',
+  },
+  {
+    name: 'extra Chinese text after a family mention does not match a group mention',
+    content: '@全体glm猫们 你好',
+    unavailable: [],
+    targets: ['gemini'],
+    reason: 'recent_replier',
+  },
+  {
+    name: 'a partly available family only queues its available members',
+    content: '@全体glm猫，你好',
+    unavailable: ['opus'],
+    targets: ['codex'],
+    reason: 'current_message_mentions',
+  },
+]) {
+  test(name, async (t) => {
+    const f = await fixture(t, { extraCats: ['sonnet'] });
+    const configs = catRegistry.getAllConfigs();
+    // gemini keeps its template model (gemini family) so it stays the fallback
+    // replier outside the glm family under test.
+    t.mock.method(catRegistry, 'getAllConfigs', () => ({
+      ...configs,
+      opus: { ...configs.opus, breedId: 'ragdoll-blue', breedDisplayName: '布偶猫', defaultModel: 'glm-5.3' },
+      codex: {
+        ...configs.codex,
+        breedId: 'san-hua-blue',
+        breedDisplayName: '三花猫',
+        defaultModel: 'custom_provider:zhipu-ai-coding-plan/glm-5.3',
+      },
+    }));
+    for (const catId of unavailable) {
+      f.agents.markUnavailable(catId, { code: 'rejected-account-binding', message: 'unavailable member fixture' });
+    }
+    f.router.refreshFromRegistry(f.agents);
+    f.reply('gemini');
+
+    const preview = await f.app.inject({
+      method: 'POST',
+      url: '/api/routing/preview',
+      headers: { 'x-cat-cafe-user': 'owner' },
+      payload: { scope: 'thread', threadId: f.thread.id, content },
+    });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.deepEqual(preview.json().targetCats, targets);
+    assert.equal(preview.json().reason.kind, reason);
+  });
+}
+
 for (const { name, content, unavailable, targets, reason } of [
   {
     name: 'an unavailable family uses the ordinary fallback and never broadcasts',

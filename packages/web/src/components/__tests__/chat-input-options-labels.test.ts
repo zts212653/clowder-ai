@@ -110,3 +110,40 @@ describe('buildCatOptions vs buildWhisperOptions split', () => {
     expect(options.map((option) => option.id)).not.toContain('spark');
   });
 });
+
+describe('model family group mention options', () => {
+  const FAMILY_CATS: CatData[] = [
+    // One glm family across two breeds and two carriers (zcode + mcode tools).
+    { ...FAKE_CATS[0], id: 'zcode-glm53', defaultModel: 'glm-5.3' },
+    {
+      ...FAKE_CATS[0],
+      id: 'mcode-glm53',
+      displayName: '三花猫',
+      breedId: 'san-hua',
+      breedDisplayName: '三花猫',
+      defaultModel: 'custom_provider:zhipu-ai-coding-plan/glm-5.3',
+    },
+    // A disabled member of the same family must not inflate the count.
+    { ...MIXED_CATS[2], id: 'mcode-glm53-old', defaultModel: 'glm-5.3-flash' },
+    // A different family stays a separate option.
+    { ...FAKE_CATS[0], id: 'mcode-ds', defaultModel: 'custom_provider:provider-bf746e/deepseek-v4.1-flash-1214' },
+  ];
+
+  it('offers one @全体{family}猫 option for available members across breeds and tools', () => {
+    const options = buildCatOptions(FAMILY_CATS);
+    const glm = options.find((opt) => opt.id === 'family:glm');
+    expect(glm).toMatchObject({
+      label: '@全体glm猫',
+      insert: '@全体glm猫 ',
+      desc: 'glm 模型家族（2 只已启用）',
+      isGroup: true,
+    });
+    // The disabled third member does not create its own option or count.
+    expect(options.filter((opt) => opt.id === 'family:glm')).toHaveLength(1);
+  });
+
+  it('does not offer an option for a single-member family', () => {
+    const options = buildCatOptions(FAMILY_CATS);
+    expect(options.find((opt) => opt.id === 'family:deepseek')).toBeUndefined();
+  });
+});

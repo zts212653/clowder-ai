@@ -19,7 +19,13 @@
  */
 
 import type { CatId, CatRoutingError, MessageContent } from '@cat-cafe/shared';
-import { catRegistry, collectBreedMentionGroups, deploymentDefaults, escapeRegExp } from '@cat-cafe/shared';
+import {
+  catRegistry,
+  collectBreedMentionGroups,
+  collectModelFamilyMentionGroups,
+  deploymentDefaults,
+  escapeRegExp,
+} from '@cat-cafe/shared';
 import type {
   RoutingPreviewReason,
   RoutingPreviewReasonKind,
@@ -1004,7 +1010,8 @@ export class AgentRouter {
   }
 
   /**
-   * F078: Parse group mentions (@all, @全体, @全体{breed}, @all-{breed}, @thread, @本帖, @全体参与者).
+   * F078: Parse group mentions (@all, @全体, @全体{breed}, @all-{breed}, @thread, @本帖, @全体参与者,
+   * plus model-family forms @全体{family}猫 / @全体{family} / @all-{family}).
    * Returns matched CatIds or null if no group mention found.
    * Called BEFORE individual parseMentions — group patterns are longer and take priority.
    *
@@ -1073,6 +1080,28 @@ export class AgentRouter {
     for (const [breedId, { members }] of byBreedId) {
       patterns.push({
         pattern: `@all-${breedId}`,
+        resolve: async () => this.filterRoutableCats(members.map((cat) => cat.id)),
+      });
+    }
+
+    // Model-family groups: same model vendor across breeds and tools (e.g. a
+    // zcode glm-5.3 member and an mcode zhipu-plan glm-5.3 member). The 猫-suffixed
+    // form is canonical (@全体glm猫); the bare and @all- forms follow the same
+    // alias rules as breed groups. Longest-first sorting keeps @全体{family}猫
+    // ahead of the bare form, and the boundary rules keep @全体{family} from
+    // matching the start of a longer token.
+    const byFamily = collectModelFamilyMentionGroups(Object.values(catRegistry.getAllConfigs()));
+    for (const [family, members] of byFamily) {
+      patterns.push({
+        pattern: `@全体${family}猫`,
+        resolve: async () => this.filterRoutableCats(members.map((cat) => cat.id)),
+      });
+      patterns.push({
+        pattern: `@全体${family}`,
+        resolve: async () => this.filterRoutableCats(members.map((cat) => cat.id)),
+      });
+      patterns.push({
+        pattern: `@all-${family}`,
         resolve: async () => this.filterRoutableCats(members.map((cat) => cat.id)),
       });
     }
