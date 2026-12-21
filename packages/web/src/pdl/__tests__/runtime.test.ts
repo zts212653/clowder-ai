@@ -6655,7 +6655,7 @@ describe('unmodified runtime and project chat bindings', () => {
   it('groups real thread project paths through the existing sidebar declaration and preserves literal collapse keys', async () => {
     const alpha = '/project/alpha.owner';
     const beta = '/project/beta';
-    const { dom, w, ui, errors } = await boot(undefined, (data, state) => {
+    const prepare = (data: ReturnType<typeof fixtureData>, state: ReturnType<typeof fixtureUi>) => {
       state.group = 'project';
       data.threads[0].projectPath = alpha;
       data.threads[0].labels = ['selected'];
@@ -6665,8 +6665,11 @@ describe('unmodified runtime and project chat bindings', () => {
         { ...data.threads[0], id: 'deleted', deletedAt: 1, title: 'Deleted owner' },
         { ...data.threads[0], id: 'system', systemKind: 'memory_ops', title: 'System owner' },
       );
-    });
+    };
+    const first = await boot(undefined, prepare);
+    let savedProjectOpen: Record<string, boolean> | undefined;
     try {
+      const { w, ui, errors } = first;
       const sections = () => w.eval('VM.navThreads().sections');
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(true);
       expect(sections().map((s: { head: { id: string; n: number } }) => [s.head.id, s.head.n])).toEqual([
@@ -6684,12 +6687,19 @@ describe('unmodified runtime and project chat bindings', () => {
         );
       expect(drawn()).toEqual([true, false]);
       expect(Object.keys(ui.projOpen!)).toEqual([alpha, beta]);
+      // #DEF-003: the collapse is durable before the next reload, not only in the CS object.
+      savedProjectOpen = JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!);
+      expect(savedProjectOpen?.[alpha]).toBe(false);
       w.document.querySelector('[data-path="cs.projAll"][data-v="1"]').click();
       await w.__settled();
       expect(drawn()).toEqual([false, false]);
       w.document.querySelector('[data-path="cs.projAll"][data-v="0"]').click();
       await w.__settled();
       expect(drawn()).toEqual([true, true]);
+      expect(JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!)).toMatchObject({
+        [alpha]: false,
+        [beta]: false,
+      });
       w.eval("A.set({path:'cs.tag',v:'selected'})");
       await w.__settled();
       expect(sections()).toHaveLength(1);
@@ -6699,8 +6709,27 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(false);
       expect(ui.projOpen?.[alpha]).toBe(false);
       expect(errors).not.toHaveBeenCalled();
+      savedProjectOpen = JSON.parse(w.localStorage.getItem('clowder-proto3:sidebar-project-open')!);
     } finally {
-      dom.window.close();
+      first.dom.window.close();
+    }
+
+    // A fresh runtime boot is the hard reload: the stored project collapse must be rehydrated.
+    const next = await boot(undefined, prepare, undefined, {}, undefined, {
+      'sidebar-group-mode': 'project',
+      'sidebar-project-open': savedProjectOpen,
+    });
+    try {
+      expect(next.ui.group).toBe('project');
+      expect(next.w.eval('VM.cafeNavShell().byProject')).toBe(true);
+      expect(
+        [...next.w.document.querySelectorAll('section.gsec[data-sec^="proj:"]')].map((s) =>
+          s.hasAttribute('data-collapsed'),
+        ),
+      ).toEqual([true, true]);
+      expect(next.errors).not.toHaveBeenCalled();
+    } finally {
+      next.dom.window.close();
     }
   });
   it('reads project pins and display names from the real preference snapshot and dispatches their existing writers', async () => {

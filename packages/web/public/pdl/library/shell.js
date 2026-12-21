@@ -59,7 +59,7 @@ function navShell(o) {
   const head = (o.head != null ? o.head : '<span class="nav-title">' + h(o.title || '') + '</span>' + (o.acts || '')) + (toggles?.navExpanded ? toggles.nav : '');
   const cafe = o.scrollId === 'cafe-nav-scroll';
   const status = cafe ? pluginEntriesStatus() : '';
-  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div>' + status + '<div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + (cafe ? sidebarEarlierControl() : '') + '</div>' + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
+  return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div>' + '<div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + (cafe ? sidebarEarlierControl() : '') + '</div>' + status + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
     resizeHandle({ which: 'nav', side: 'end', label: tc('frame.navResize'), tip: tc('frame.navResizeTip'), now: Math.round(RESIZERS.nav.width()), min: Math.round(RESIZERS.nav.min), max: Math.round(RESIZERS.nav.max()) }) + '</aside>';
 }
 /* 等同一侧栏真正滚动后再记录。两次绘制机会后仍没滚动就丢弃样本。 */
