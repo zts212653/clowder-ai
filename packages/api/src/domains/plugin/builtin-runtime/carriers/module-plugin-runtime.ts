@@ -287,8 +287,7 @@ function moduleConfigValue(field: ResolvedConfigurationField): unknown {
  * lifecycle and failure isolation. Static resources activate above that carrier boundary.
  */
 export class ModulePluginRuntime implements BundledPluginRuntime {
-  readonly #execution = new ModuleExecutionWorker();
-  readonly #processExecution = new ModuleExecutionWorker('process');
+  readonly #processExecution: ModuleExecutionWorker;
   readonly #loaded = new Map<string, LoadedModule>();
   readonly #neutralActivations = new Map<string, symbol>();
   readonly #operationActivations = new Map<string, AbortController>();
@@ -297,7 +296,11 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
   readonly #refreshes = new Map<string, { dirty: boolean; promise: Promise<void> }>();
   readonly #stops = new Map<string, Promise<void>>();
 
-  constructor(private readonly options: ModulePluginRuntimeOptions) {}
+  constructor(private readonly options: ModulePluginRuntimeOptions) {
+    this.#processExecution = new ModuleExecutionWorker('process', {
+      log: (level, message, fields) => this.options.log(level, message, fields),
+    });
+  }
 
   async resolveMcpFactory(pluginInstanceId: string, contributionId: string): Promise<SharedMcpFactory | undefined> {
     const loaded = this.#loaded.get(pluginInstanceId);
@@ -333,7 +336,11 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
   }
 
   async #executionFor(located: VerifiedPluginPackage): Promise<ModuleExecutionWorker> {
-    return (await packageHasNativeAddon(located.rootDir)) ? this.#processExecution : this.#execution;
+    return (await packageHasNativeAddon(located.rootDir))
+      ? this.#processExecution
+      : new ModuleExecutionWorker('thread', {
+          log: (level, message, fields) => this.options.log(level, message, fields),
+        });
   }
 
   async #resolvePackage(
@@ -649,6 +656,13 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     } finally {
       if (this.#stops.get(pluginInstanceId) === work) this.#stops.delete(pluginInstanceId);
     }
+  }
+
+  async stopAll(reason = 'host_shutdown'): Promise<void> {
+    const instanceIds = new Set([...this.#loaded.keys(), ...this.#unfinished.keys()]);
+    const results = await Promise.allSettled([...instanceIds].map((id) => this.stop(id, reason)));
+    const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 
   async #stopOnce(pluginInstanceId: string, reason: string): Promise<void> {

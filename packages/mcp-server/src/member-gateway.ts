@@ -53,6 +53,22 @@ export type MemberGatewayVerifyResult =
   | { ok: true; context: MemberGatewayCredentialContext }
   | { ok: false; reason: string };
 
+/** Trusted Host signal that an in-flight turn's pinned MCP activation has been swapped for a newer one. */
+export class MemberGatewaySurfaceReplacedError extends Error {
+  readonly statusCode = 409;
+  readonly code = 'surface_replaced' as const;
+
+  constructor(message = 'MCP surface activation has been replaced') {
+    super(message);
+    this.name = 'MemberGatewaySurfaceReplacedError';
+  }
+}
+
+const SURFACE_REPLACED_RESPONSE = {
+  error: 'surface_replaced',
+  message: 'Plugin activation has been replaced; the next turn will use the updated surface',
+} as const;
+
 /** Both high-level McpServer and package-owned protocol Server implement this ABI. */
 export type GatewayMcpServer = Pick<McpServer, 'connect' | 'close'>;
 
@@ -124,7 +140,7 @@ function readHeader(req: IncomingMessage, name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function sendJson(res: ServerResponse, status: number, payload: Record<string, unknown>): void {
+function sendJson(res: ServerResponse, status: number, payload: Readonly<Record<string, unknown>>): void {
   if (res.headersSent) return;
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(payload));
@@ -277,6 +293,11 @@ export function createMemberGatewayHandler(
         }
         controller.signal.throwIfAborted();
       } catch (err) {
+        if (err instanceof MemberGatewaySurfaceReplacedError) {
+          log.warn({ catId: context.catId, reason: 'surface_replaced' }, 'member gateway tool surface replaced');
+          sendJson(res, 409, SURFACE_REPLACED_RESPONSE);
+          return;
+        }
         log.warn(
           { catId: context.catId, err: err instanceof Error ? err.message : String(err) },
           'member gateway tool surface resolution failed',
@@ -340,6 +361,11 @@ export function createMemberGatewayHandler(
           },
         );
       } catch (err) {
+        if (err instanceof MemberGatewaySurfaceReplacedError) {
+          log.warn({ catId: context.catId, reason: 'surface_replaced' }, 'member gateway tool surface replaced');
+          sendJson(res, 409, SURFACE_REPLACED_RESPONSE);
+          return;
+        }
         log.warn(
           {
             catId: context.catId,
@@ -351,7 +377,12 @@ export function createMemberGatewayHandler(
       } finally {
         await server.close().catch(() => {});
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof MemberGatewaySurfaceReplacedError) {
+        log.warn({ catId: context.catId, reason: 'surface_replaced' }, 'member gateway tool surface replaced');
+        sendJson(res, 409, SURFACE_REPLACED_RESPONSE);
+        return;
+      }
       // Factory loading/creation may fail with provider secrets in the exception.
       sendJson(res, 500, { error: 'surface_unavailable' });
     } finally {

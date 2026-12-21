@@ -19,7 +19,7 @@ export interface RpcPeerOptions {
   readonly captureContext?: () => RestoreExecutionContext | undefined;
   readonly reserve?: (teardown: boolean) => (() => void) | undefined;
   readonly synchronousState?: SharedArrayBuffer;
-  readonly onTransportClose?: () => Promise<Error>;
+  readonly onTransportClose?: (error: Error) => Promise<Error>;
 }
 interface Pending {
   readonly resolve: (value: RemoteValue) => void;
@@ -308,7 +308,7 @@ export class ExecutionRpcPeer {
       return;
     }
     this.#transportClosing = true;
-    void this.options.onTransportClose().then(
+    void this.options.onTransportClose(error).then(
       (exit) => this.close(exit),
       (failure: unknown) => {
         this.close(

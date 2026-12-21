@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import { createMemberGatewayHandler } from '@cat-cafe/mcp-server/dist/member-gateway.js';
+import {
+  createMemberGatewayHandler,
+  MemberGatewaySurfaceReplacedError,
+} from '@cat-cafe/mcp-server/dist/member-gateway.js';
 import type { Transport, TransportSendOptions } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage, RequestId } from '@modelcontextprotocol/sdk/types.js';
 import type { FastifyInstance } from 'fastify';
@@ -66,6 +69,13 @@ export function guardPluginToolsListTransport(transport: Transport): Transport {
   });
 }
 
+function translateSurfaceReplaced(error: unknown): unknown {
+  if (error instanceof NativePluginActionError && error.code === 'surface_replaced') {
+    return new MemberGatewaySurfaceReplacedError();
+  }
+  return error;
+}
+
 export function registerPluginSharedMcpRoutes(app: FastifyInstance, options: PluginSharedMcpOptions): void {
   const gateway = createMemberGatewayHandler({
     verify: async ({ invocationId, callbackToken }) => {
@@ -92,70 +102,78 @@ export function registerPluginSharedMcpRoutes(app: FastifyInstance, options: Plu
     },
     resolveFamilies: () => [],
     createMcpServer: async ({ context, url, signal }) => {
-      const parts = /^\/api\/plugin-mcp\/([^/]+)\/([^/]+)$/.exec(url.pathname);
-      if (!parts) throw new NativePluginActionError(403, 'Plugin MCP contribution is unavailable');
-      const instanceId = decodeURIComponent(parts[1]!);
-      const contributionId = decodeURIComponent(parts[2]!);
-      const revision = url.searchParams.get('activation') ?? '';
-      const binding = await options.supervisor.resolveSharedMcp(instanceId, contributionId, revision);
-      const verified = await options.registry.verifyLatest(context.invocationId, context.callbackToken);
-      if (!verified.ok) throw new NativePluginActionError(401, 'Invocation is not current');
-      const record = verified.record;
-      if (
-        record.catId !== context.catId ||
-        record.userId !== context.userId ||
-        record.threadId !== context.threadId ||
-        !isDeepStrictEqual(record.sharedMcpContext, context.sharedContext)
-      )
-        throw new NativePluginActionError(409, 'Invocation MCP identity changed');
-      const fence = captureNativeCallbackCurrentness(
-        record,
-        context.callbackToken,
-        { instanceId, contributionId },
-        options,
-      );
-      const sharedContext = structuredClone(record.sharedMcpContext);
-      let project: string | undefined;
-      const assertCurrent = async () => {
-        signal.throwIfAborted();
-        await fence.assertCurrent();
-        const latest = await options.registry.verifyLatest(context.invocationId, context.callbackToken);
-        if (!latest.ok || !isDeepStrictEqual(latest.record.sharedMcpContext, sharedContext))
-          throw new NativePluginActionError(409, 'Invocation MCP context changed');
-        await options.supervisor.resolveSharedMcp(instanceId, contributionId, revision);
-        const currentProject = await assertSharedPluginMcpAccess(record, binding, options);
-        if (project !== undefined && project !== currentProject)
-          throw new NativePluginActionError(409, 'Calling project changed');
-        project = currentProject;
-        await fence.assertCurrent();
-        signal.throwIfAborted();
-      };
       try {
-        await assertCurrent();
-        const client = createSharedPluginActionClient({
+        const parts = /^\/api\/plugin-mcp\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+        if (!parts) throw new NativePluginActionError(403, 'Plugin MCP contribution is unavailable');
+        const instanceId = decodeURIComponent(parts[1]!);
+        const contributionId = decodeURIComponent(parts[2]!);
+        const revision = url.searchParams.get('activation') ?? '';
+        const binding = await options.supervisor.resolveSharedMcp(instanceId, contributionId, revision);
+        const verified = await options.registry.verifyLatest(context.invocationId, context.callbackToken);
+        if (!verified.ok) throw new NativePluginActionError(401, 'Invocation is not current');
+        const record = verified.record;
+        if (
+          record.catId !== context.catId ||
+          record.userId !== context.userId ||
+          record.threadId !== context.threadId ||
+          !isDeepStrictEqual(record.sharedMcpContext, context.sharedContext)
+        )
+          throw new NativePluginActionError(409, 'Invocation MCP identity changed');
+        const fence = captureNativeCallbackCurrentness(
           record,
-          token: binding.token,
-          fence,
-          assertCurrent,
-          signal,
+          context.callbackToken,
+          { instanceId, contributionId },
           options,
-        });
-        const server = binding.factory(client);
-        if (!server || typeof server.connect !== 'function' || typeof server.close !== 'function')
-          throw new NativePluginActionError(502, 'Plugin MCP factory is incompatible');
-        return {
-          connect: async (transport) => {
-            await assertCurrent();
-            await server.connect(guardPluginToolsListTransport(transport));
-          },
-          close: async () => {
-            fence.close();
-            await server.close();
-          },
+        );
+        const sharedContext = structuredClone(record.sharedMcpContext);
+        let project: string | undefined;
+        const assertCurrent = async () => {
+          signal.throwIfAborted();
+          await fence.assertCurrent();
+          const latest = await options.registry.verifyLatest(context.invocationId, context.callbackToken);
+          if (!latest.ok || !isDeepStrictEqual(latest.record.sharedMcpContext, sharedContext))
+            throw new NativePluginActionError(409, 'Invocation MCP context changed');
+          await options.supervisor.resolveSharedMcp(instanceId, contributionId, revision);
+          const currentProject = await assertSharedPluginMcpAccess(record, binding, options);
+          if (project !== undefined && project !== currentProject)
+            throw new NativePluginActionError(409, 'Calling project changed');
+          project = currentProject;
+          await fence.assertCurrent();
+          signal.throwIfAborted();
         };
+        try {
+          await assertCurrent();
+          const client = createSharedPluginActionClient({
+            record,
+            token: binding.token,
+            fence,
+            assertCurrent,
+            signal,
+            options,
+          });
+          const server = binding.factory(client);
+          if (!server || typeof server.connect !== 'function' || typeof server.close !== 'function')
+            throw new NativePluginActionError(502, 'Plugin MCP factory is incompatible');
+          return {
+            connect: async (transport) => {
+              try {
+                await assertCurrent();
+              } catch (error) {
+                throw translateSurfaceReplaced(error);
+              }
+              await server.connect(guardPluginToolsListTransport(transport));
+            },
+            close: async () => {
+              fence.close();
+              await server.close();
+            },
+          };
+        } catch (error) {
+          fence.close();
+          throw error;
+        }
       } catch (error) {
-        fence.close();
-        throw error;
+        throw translateSurfaceReplaced(error);
       }
     },
     // Package exceptions are intentionally absent from this logger.

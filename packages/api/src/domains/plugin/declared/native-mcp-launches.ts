@@ -79,11 +79,13 @@ export class NativeMcpLaunches {
       )
     )
       throw unavailable();
+    if (!revision) throw unavailable();
+    if (activation.revision !== revision) throw surfaceReplaced();
     const declaration = current.packageRecord.manifest.contributions?.filter(
       (c) => c.type === 'mcp' && c.id === contributionId,
     );
     const factory = activation.factories.get(contributionId);
-    if (activation.revision !== revision || declaration?.length !== 1 || !factory) throw unavailable();
+    if (declaration?.length !== 1 || !factory) throw unavailable();
     const token = this.actions.environment(instanceId, contributionId).CLOWDER_PLUGIN_ACTION_TOKEN;
     if (!token) throw unavailable();
     return {
@@ -185,23 +187,31 @@ export class NativeMcpLaunches {
     const current = await this.admission(instanceId);
     const original = activation.admission;
     if (
-      this.#activations.get(instanceId) !== activation ||
-      this.actions.generation(instanceId) !== activation.generation ||
       current.instance.activationState !== 'enabled' ||
       current.instance.lifecycleState !== 'installed' ||
       current.instance.configReadiness !== 'ready' ||
       current.instance.runtimeState === 'crashed' ||
       current.instance.runtimeState === 'stopped' ||
       current.packageRecord.packageState !== 'installed' ||
-      current.instance.pluginId !== original.instance.pluginId ||
+      current.instance.pluginId !== original.instance.pluginId
+    )
+      throw unavailable();
+    const latest = this.#activations.get(instanceId);
+    if (
+      (latest !== undefined && latest !== activation) ||
       current.instance.packageDigest !== original.instance.packageDigest ||
       !isDeepStrictEqual(current.packageRecord, original.packageRecord)
     )
-      throw unavailable();
+      throw surfaceReplaced();
+    if (latest !== activation || this.actions.generation(instanceId) !== activation.generation) throw unavailable();
     return { activation, current };
   }
 }
 
 function unavailable(): NativePluginActionError {
   return new NativePluginActionError(409, 'Plugin native MCP launch is not current');
+}
+
+function surfaceReplaced(): NativePluginActionError {
+  return new NativePluginActionError(409, 'Plugin native MCP activation has been replaced', 'surface_replaced');
 }

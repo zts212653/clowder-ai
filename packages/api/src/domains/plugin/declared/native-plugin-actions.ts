@@ -4,10 +4,13 @@ import { type PluginCallContext, withPluginCallContext } from '../carrier/plugin
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { nativePluginActionEnvironmentKey } from './native-plugin-action-environment.js';
 
+export type NativePluginActionErrorCode = 'surface_replaced';
+
 export class NativePluginActionError extends Error {
   constructor(
     readonly statusCode: number,
     message: string,
+    readonly code?: NativePluginActionErrorCode,
   ) {
     super(message);
   }
