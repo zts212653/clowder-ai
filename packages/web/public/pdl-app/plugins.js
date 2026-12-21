@@ -1577,25 +1577,111 @@ function bindPluginRequests() {
     nonces = {},
     guards = {},
     frameThemes = new WeakMap();
+  const PLUGIN_THEME_TOKENS = [
+    '--bg-page',
+    '--bg-rail',
+    '--bg-nav',
+    '--bg-group',
+    '--bg-raised',
+    '--bg-field',
+    '--bg-hover',
+    '--bg-selected',
+    '--bg-code',
+    '--bg-scrim',
+    '--line',
+    '--line-strong',
+    '--fg-strong',
+    '--fg',
+    '--fg-muted',
+    '--fg-faint',
+    '--fg-disabled',
+    '--accent',
+    '--accent-hover',
+    '--accent-fg',
+    '--accent-soft',
+    '--fg-on-accent',
+    '--ok',
+    '--warn',
+    '--warn-soft',
+    '--danger',
+    '--danger-soft',
+    '--info',
+    '--focus',
+    '--switch-on',
+    '--shadow-raised',
+    '--shadow-float',
+    '--shadow-low',
+    '--font-text',
+    '--font-mono',
+    '--r-s',
+    '--r-m',
+    '--r-l',
+  ];
   function frameOrigin(el) {
     return el.hasAttribute('srcdoc') ? 'null' : new URL(el.src, location.href).origin;
   }
-  function sendTheme(el, nonce, origin) {
-    const theme = stMode();
-    if (frameThemes.get(el) === theme) return;
+  function readPluginThemePayload() {
+    const mode = stMode();
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    const tokens = {};
+    if (style) {
+      PLUGIN_THEME_TOKENS.forEach(function (name) {
+        const value = style.getPropertyValue(name).trim();
+        if (value) tokens[name] = value;
+      });
+    }
+    return { mode: mode, tokens: tokens, signature: JSON.stringify([mode, tokens]) };
+  }
+  function sendTheme(el, nonce, origin, payload) {
+    if (!el.contentWindow) return;
+    const resolved = payload || readPluginThemePayload();
+    if (frameThemes.get(el) === resolved.signature) return;
     el.contentWindow.postMessage(
-      { channel: CHANNEL, nonce: nonce, type: 'theme', theme: theme },
+      {
+        channel: CHANNEL,
+        nonce: nonce,
+        type: 'theme',
+        theme: resolved.mode,
+        mode: resolved.mode,
+        tokens: resolved.tokens,
+      },
       origin === 'null' ? '*' : origin,
     );
-    frameThemes.set(el, theme);
+    frameThemes.set(el, resolved.signature);
   }
+  let themeSyncPending = false;
   function syncFrameThemes() {
-    document.querySelectorAll('iframe[data-frame-on-message="pluginFrameMessage"]').forEach(function (el) {
+    themeSyncPending = false;
+    if (typeof document === 'undefined' || !document.defaultView) return;
+    const frames = document.querySelectorAll('iframe[data-frame-on-message="pluginFrameMessage"]');
+    if (!frames.length) return;
+    const payload = readPluginThemePayload();
+    frames.forEach(function (el) {
       const node = el.dataset.frameKey;
-      if (frameThemes.has(el) && plugOn(PDL_VIEWS[node]?.plugin)) sendTheme(el, nonces[node], frameOrigin(el));
+      if (el.isConnected && frameThemes.has(el) && plugOn(PDL_VIEWS[node]?.plugin)) {
+        sendTheme(el, nonces[node], frameOrigin(el), payload);
+      }
     });
   }
+  function scheduleFrameThemeSync() {
+    if (typeof document === 'undefined' || !document.defaultView) return;
+    if (!document.querySelector('iframe[data-frame-on-message="pluginFrameMessage"]')) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      syncFrameThemes();
+      return;
+    }
+    if (themeSyncPending) return;
+    themeSyncPending = true;
+    requestAnimationFrame(syncFrameThemes);
+  }
   onRender(syncFrameThemes);
+  if (typeof PDL_THEME_SYNC !== 'undefined') PDL_THEME_SYNC.push(syncFrameThemes);
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(scheduleFrameThemeSync).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-skin', 'style', 'class'],
+    });
+  }
   if (typeof matchMedia === 'function')
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncFrameThemes);
   VM.pluginFrame = function (pk, decl, input, node) {

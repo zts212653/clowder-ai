@@ -50,6 +50,7 @@ export interface RecallEvent {
   resultCount?: number;
   resultStatus?: RecallResultStatus;
   results?: RecallResultItem[];
+  unparsedResultExcerpt?: string;
   /** F263 B.5: 'push' (system-injected) or 'pull' (cat-initiated search) */
   source?: 'push' | 'pull';
   /** F263 B.5: for push events, which pipeline (e.g. 'session_bootstrap', 'cold_context') */

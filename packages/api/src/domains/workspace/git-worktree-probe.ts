@@ -2,15 +2,49 @@ import { execFile } from 'node:child_process';
 import { lstat, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { runModuleWorker } from '../../utils/run-module-worker.js';
 
 const execFileAsync = promisify(execFile);
+const WORKTREE_GIT_WORKER_TIMEOUT_MS = 10_000;
 
 type GitResult = { ok: true; stdout: string } | { ok: false; err: unknown };
 
-async function execGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<GitResult> {
+async function execGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeout?: number): Promise<GitResult> {
   try {
-    const { stdout } = await execFileAsync('git', args, { cwd, ...(env ? { env } : {}) });
+    const { stdout } = await execFileAsync('git', args, { cwd, env, timeout });
     return { ok: true, stdout };
+  } catch (err) {
+    return { ok: false, err };
+  }
+}
+
+type WorktreeGitInput = { cwd: string; args: string[]; env: NodeJS.ProcessEnv };
+type WorktreeGitResult = { ok: true; stdout: string } | { ok: false; err: unknown; details: object };
+
+export async function execWorktreeGitInWorker({
+  cwd,
+  args,
+  env,
+  deadline,
+}: WorktreeGitInput & { deadline: number }): Promise<WorktreeGitResult> {
+  // The shared timeout includes queue time. Leave time for Git to stop before worker termination.
+  const timeout = Math.min(8_000, deadline - Date.now() - 1_000);
+  if (timeout <= 0) return { ok: false, err: new Error('No time left to start worktree Git'), details: {} };
+  const result = await execGit(cwd, args, env, timeout);
+  // Error cloning omits the exit code and stderr needed to classify the repository.
+  return result.ok ? result : { ...result, details: result.err instanceof Error ? { ...result.err } : {} };
+}
+
+export async function execWorktreeGitOffLoop(input: WorktreeGitInput): Promise<GitResult> {
+  try {
+    const result = await runModuleWorker<WorktreeGitResult>({
+      moduleUrl: new URL(import.meta.url),
+      exportName: 'execWorktreeGitInWorker',
+      input: { ...input, deadline: Date.now() + WORKTREE_GIT_WORKER_TIMEOUT_MS },
+      timeoutMs: WORKTREE_GIT_WORKER_TIMEOUT_MS,
+    });
+    if (!result.ok && result.err instanceof Error) Object.assign(result.err, result.details);
+    return result;
   } catch (err) {
     return { ok: false, err };
   }
@@ -165,7 +199,8 @@ async function loadGitWorktreeListing(cwd: string): Promise<WorktreeListing> {
   const env = { ...process.env, LC_ALL: 'C' };
   const runGit: typeof execGit = (root, args) => {
     worktreeProbeCount += 1;
-    return execGit(root, args, env);
+    // Async execFile still creates the Windows process on the calling thread.
+    return process.platform === 'win32' ? execWorktreeGitOffLoop({ cwd: root, args, env }) : execGit(root, args, env);
   };
   const result = await runGit(cwd, ['worktree', 'list', '--porcelain']);
   if (result.ok) return { kind: 'listed', stdout: result.stdout };

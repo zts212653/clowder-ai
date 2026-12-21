@@ -3,6 +3,7 @@
 import { contentFileExtension } from '@cat-cafe/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FileActions } from '@/components/content-review/FileActions';
+import { subscribeHostTheme } from '@/components/workbench/host-theme-tokens';
 import { apiFetch } from '@/utils/api-client';
 
 type Preview = {
@@ -20,6 +21,7 @@ type PreviewState =
   | { preview: Preview; nonce: string; transfer: PreviewTransfer };
 
 type PreviewTransfer = { bytes: ArrayBuffer | null; deliver: (() => void) | null };
+type ThemeTarget = { recipient: Window; rendererOrigin: string; handshakeNonce: string };
 
 const SYSTEM_APP_OFFICE_FORMATS = new Set(['doc', 'ppt', 'xls']);
 const DOCX_PREVIEW_UNAVAILABLE = '当前没有可用的 DOCX 只读预览。已安装的编辑插件可通过「协作编辑」打开文档。';
@@ -66,12 +68,14 @@ export function WorkspacePluginFilePreview({
   const [state, setState] = useState<PreviewState>('loading');
   const [waitingForRenderer, setWaitingForRenderer] = useState(true);
   const [slowOpen, setSlowOpen] = useState(false);
+  const [themeTarget, setThemeTarget] = useState<ThemeTarget | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const { worktreeId, path } = target;
   useEffect(() => {
     setState('loading');
     setWaitingForRenderer(true);
     setSlowOpen(false);
+    setThemeTarget(null);
     const slowTimer = window.setTimeout(() => setSlowOpen(true), SLOW_OPEN_HINT_MS);
     const controller = new AbortController();
     void apiFetch(
@@ -154,6 +158,7 @@ export function WorkspacePluginFilePreview({
         preview.rendererOrigin,
         [port2],
       );
+      setThemeTarget({ recipient, rendererOrigin: preview.rendererOrigin, handshakeNonce: nonce });
       transfer.deliver = () => {
         const bytes = transfer.bytes;
         if (!bytes || frame.current?.contentWindow !== recipient) return;
@@ -184,6 +189,23 @@ export function WorkspacePluginFilePreview({
       port?.close();
     };
   }, [state]);
+
+  useEffect(() => {
+    if (!themeTarget) return;
+    return subscribeHostTheme((snapshot) => {
+      if (frame.current?.contentWindow !== themeTarget.recipient) return;
+      themeTarget.recipient.postMessage(
+        {
+          v: 1,
+          kind: 'cat-cafe-content-preview-theme',
+          handshakeNonce: themeTarget.handshakeNonce,
+          mode: snapshot.mode,
+          tokens: snapshot.tokens,
+        },
+        themeTarget.rendererOrigin,
+      );
+    });
+  }, [themeTarget]);
 
   const title = path.split('/').at(-1) || path;
   const extension = contentFileExtension(path);

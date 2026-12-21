@@ -218,7 +218,19 @@ const root = document.getElementById('app');
 /* 提示：组件库里唯一的悬停提示。所有组件把提示文字写进 data-tip（不用原生 title）；
    悬停或键盘聚焦 --tip-delay（0.7s）后出现在目标下方（放不下就在上方），离开、按下、滚动、按键立刻消失 */
 const TIP = { el: null, t: 0, at: null };
-function tipHide() { clearTimeout(TIP.t); TIP.at = null; if (TIP.el) { TIP.el.classList.remove('on'); TIP.el.hidePopover(); } if (typeof ANCHORED !== 'undefined' && ANCHORED.tip) anchorTo('tip', null); }
+function tipHide() {
+  clearTimeout(TIP.t);
+  TIP.at = null;
+  const tip = TIP.el;
+  if (tip?.classList.contains('on')) {
+    tip.classList.remove('on');
+    /* Leave native top-layer changes until after the browser can paint the input response. */
+    requestAnimationFrame(function () {
+      setTimeout(function () { if (!tip.classList.contains('on')) tip.hidePopover(); }, 0);
+    });
+  }
+  if (typeof ANCHORED !== 'undefined' && ANCHORED.tip) anchorTo('tip', null);
+}
 /* 被截断的字（单行省略、多行截断）悬停看全文：哪里都一样，不靠组件逐个标。从指到的元素往上看几层，第一个字被截断的就是它。
    旁边有展开开关（aria-expanded，折叠的正文）的不算：看全文就是点开关 */
 function tipClipped(el) {

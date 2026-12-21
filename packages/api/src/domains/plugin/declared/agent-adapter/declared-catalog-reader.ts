@@ -1,4 +1,3 @@
-import { addAbortListener, once } from 'node:events';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse as parsePath } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -9,16 +8,13 @@ import {
   type DeclaredCatalogProbe,
 } from '@clowder-ai/agent-contract';
 import { parse } from 'smol-toml';
-import { buildChildEnv } from '../../../../utils/cli-spawn.js';
-import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
-import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import { readAgentResourceFile } from './agent-file-resources.js';
-import { createUnixProviderHost } from './launch/agent-adapter-platform-process.js';
+import { captureDeclaredReadonlyOutput } from './launch/declared-readonly-process.js';
 
 const CAPTURE_TIMEOUT_MS = 20_000;
-const MAX_STDOUT_BYTES = 4_000_000;
+const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 
 type ReadCatalog = NonNullable<AgentAdapterNativeRuntime['readCatalog']>;
 type CatalogProcess = { command: string; cwd: string; args: readonly string[] };
@@ -33,43 +29,7 @@ export function boundCatalogProbe(pluginId: string, entry: AgentAdapterEntry) {
 }
 
 async function captureCatalogStdout({ command, cwd, args }: CatalogProcess, signal: AbortSignal) {
-  const plan = process.platform === 'win32' ? resolveWindowsSpawnPlan(command, [...args]) : { command, args };
-  const host = process.platform === 'win32' ? await prepareWindowsProviderHost() : createUnixProviderHost();
-  let stopped: ReturnType<typeof host.close> | undefined;
-  const stop = () => (stopped ??= host.close());
-  const listener = addAbortListener(signal, () => {
-    void stop().catch(() => undefined);
-  });
-  let stdout: string;
-  let evidence: Awaited<ReturnType<typeof host.close>>;
-  try {
-    signal.throwIfAborted();
-    const child = host.launch({
-      ...plan,
-      cwd,
-      env: buildChildEnv(undefined, { workingDirectory: cwd }),
-      stdin: 'ignore',
-    });
-    const exited = once(child, 'exit');
-    void exited.catch(() => undefined);
-    child.stderr?.resume();
-    if (!child.stdout) throw new Error('catalog_unavailable');
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
-      bytes += chunk.length;
-      if (bytes > MAX_STDOUT_BYTES) throw new Error('catalog_unavailable');
-      chunks.push(chunk);
-    }
-    const [code] = await exited;
-    if (code !== 0) throw new Error('catalog_unavailable');
-    stdout = Buffer.concat(chunks, bytes).toString('utf8');
-  } finally {
-    listener[Symbol.dispose]();
-    evidence = await stop();
-  }
-  if (evidence.verdict !== 'absent') throw new Error('catalog_unavailable');
-  return stdout;
+  return captureDeclaredReadonlyOutput({ command, cwd, args }, signal);
 }
 
 function record(value: unknown): Record<string, unknown> {
