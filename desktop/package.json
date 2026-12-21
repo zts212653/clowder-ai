@@ -60,6 +60,7 @@
     },
     "files": [
       "app-identity.js",
+      "auth-popup-grants.js",
       "desktop-update-menu.js",
       "interface-reload.js",
       "lifecycle-diagnostics.js",
