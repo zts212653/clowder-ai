@@ -35,6 +35,10 @@
     }
   },
   "works": {
+    "emptyThread": "这条对话还没有作品。",
+    "showAllThreads": "查看所有对话的作品",
+    "resetFilters": "重置筛选",
+    "compactThread": "本对话",
     "groupBy": "分组",
     "searchPlaceholder": "搜索作品",
     "author": "作者",
@@ -645,6 +649,7 @@
       "label": "失效链接",
       "value": "检索 {0} 次 · 反思 {1} 次",
       "recallWindow": "召回 {0} 次 / {1} 天",
+      "indexUnavailable": "记忆索引服务暂时不可用。",
       "knowledgeDistribution": "知识分布"
     },
     "graph": {

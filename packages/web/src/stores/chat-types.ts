@@ -70,6 +70,8 @@ export interface TokenUsage {
 export interface ChatMessageMetadata {
   /** Persisted CLI diagnosis; history and live events also project it into extra. */
   cliDiagnostics?: CliDiagnostics;
+  /** Persisted diagnostic indicating the caller cancelled its local wait. */
+  cancellationDiagnostics?: { localWaitCancelled: boolean };
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
   provider: string;
   model: string;

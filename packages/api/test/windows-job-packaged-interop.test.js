@@ -26,7 +26,8 @@ test('only a desktop receipt declaring the DLL selects packaged interop for adop
       WINDOWS_VOLUME_INTEROP,
     ]) {
       if (hasInterop) {
-        assert.match(script, /Add-Type -LiteralPath '.*ClowderJobInterop\.dll'/);
+        assert.match(script, /\[Reflection\.Assembly\]::Load/);
+        assert.match(script, /ClowderJobInterop\.dll/);
         assert.match(script, /JOB_FAILED_INTEROP_LOAD/);
         assert.doesNotMatch(script, /Add-Type -TypeDefinition/);
       } else {

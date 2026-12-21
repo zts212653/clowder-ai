@@ -210,7 +210,7 @@ it('reads authoritative evidence and resolves a workspace file to its retained o
   });
   expect(apiFetch).toHaveBeenCalledWith(
     '/api/works/resolve-file?threadId=pdl-test&worktreeId=fixture&path=film.mp4',
-    undefined,
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
     undefined,
   );
 });

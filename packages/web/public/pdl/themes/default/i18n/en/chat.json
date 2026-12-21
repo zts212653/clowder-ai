@@ -35,6 +35,10 @@
     }
   },
   "works": {
+    "emptyThread": "This conversation has no works yet.",
+    "showAllThreads": "View works from all conversations",
+    "resetFilters": "Reset filters",
+    "compactThread": "This chat",
     "load": {
       "loading": "Loading works…"
     },
@@ -407,6 +411,7 @@
       "label": "Broken links",
       "value": "{0} searches · {1} reflections",
       "recallWindow": "{0} recalls / {1} day",
+      "indexUnavailable": "Memory indexing is temporarily unavailable.",
       "knowledgeDistribution": "Knowledge distribution"
     },
     "forgetDialog": {

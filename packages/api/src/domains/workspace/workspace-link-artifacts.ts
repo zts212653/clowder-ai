@@ -11,8 +11,9 @@ import {
 } from '@cat-cafe/shared';
 import { isAbsoluteFilesystemPath } from '@cat-cafe/shared/utils';
 import type { StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
+import { resolveWorkspaceLinkArtifactCached } from './artifacts/workspace-link-artifact-cache.js';
 import { resolveLocalFile } from './local-file-source.js';
-import { resolveWorkspaceAbsolutePath } from './workspace-path-resolution.js';
+import { normalizeWindowsDriveLinkPath, resolveWorkspaceAbsolutePath } from './workspace-path-resolution.js';
 import {
   createWorkspaceRootRead,
   getWorktreeRoot,
@@ -46,24 +47,42 @@ export function createWorkspaceLinkArtifactReader(userId: string) {
   let roots: ReturnType<typeof listWorkspaceRootEntries> | undefined;
   const rootsById = new Map<string, Promise<string>>();
   const resolve = async (candidate: string | WorkspaceContentLocator) => {
-    let locator: WorkspaceContentLocator;
-    if (typeof candidate === 'string') {
-      roots ??= listWorkspaceRootEntries(undefined, rootRead);
-      const target = await resolveWorkspaceAbsolutePath(candidate, undefined, await roots);
-      if (target.kind !== 'file') return;
-      locator = target;
-    } else {
-      locator = candidate;
-    }
-    let root = rootsById.get(locator.worktreeId);
-    if (!root) {
-      root = getWorktreeRoot(locator.worktreeId, undefined, rootRead);
-      rootsById.set(locator.worktreeId, root);
-    }
-    const file = await resolveLocalFile(await root, locator.path);
-    if ('local' in file || file.mime === 'inode/directory') return;
-    const [, physicalPath] = await Promise.all([access(file.path, constants.R_OK), realpath(file.path)]);
-    return { locator, mime: file.mime, physicalPath };
+    const key = JSON.stringify(
+      typeof candidate === 'string' ? [userId, candidate] : [userId, candidate.worktreeId, candidate.path],
+    );
+    return resolveWorkspaceLinkArtifactCached(
+      key,
+      async () => {
+        let locator: WorkspaceContentLocator;
+        if (typeof candidate === 'string') {
+          // An absent delivery cannot appear in Works. Skip root discovery and missing-ancestor
+          // recovery, which are useful for interactive file navigation but do not find a live file.
+          await realpath(normalizeWindowsDriveLinkPath(candidate));
+          roots ??= listWorkspaceRootEntries(undefined, rootRead);
+          const target = await resolveWorkspaceAbsolutePath(candidate, undefined, await roots);
+          if (target.kind !== 'file')
+            throw Object.assign(new Error('Workspace path is not a file'), { code: 'ENOENT' });
+          locator = target;
+        } else {
+          locator = candidate;
+        }
+        let root = rootsById.get(locator.worktreeId);
+        if (!root) {
+          root = getWorktreeRoot(locator.worktreeId, undefined, rootRead);
+          rootsById.set(locator.worktreeId, root);
+        }
+        const file = await resolveLocalFile(await root, locator.path);
+        if ('local' in file || file.mime === 'inode/directory')
+          throw Object.assign(new Error('Workspace path is not a file'), { code: 'ENOENT' });
+        const [, physicalPath] = await Promise.all([access(file.path, constants.R_OK), realpath(file.path)]);
+        return { locator, mime: file.mime, physicalPath };
+      },
+      (error) => {
+        if (error instanceof WorkspaceSecurityError) return error.code === 'NOT_FOUND';
+        const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+        return code === 'ENOENT' || code === 'ENOTDIR';
+      },
+    );
   };
   const targets = new Map<string, ReturnType<typeof resolve>>();
 

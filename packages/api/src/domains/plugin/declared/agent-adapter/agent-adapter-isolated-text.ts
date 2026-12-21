@@ -147,7 +147,7 @@ export function createIsolatedAgentAdapterLauncher(deps: {
       try {
         if (windowsHost) {
           if ((await windowsHost.close()).verdict !== 'absent') throw new Error('isolated_text_process_not_reaped');
-          clearWindowsJobOwner(windowsHost.job.path);
+          if (windowsHost.job) clearWindowsJobOwner(windowsHost.job.path);
         }
         if (cwd) await rmdir(cwd);
       } finally {

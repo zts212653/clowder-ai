@@ -27,12 +27,11 @@ async function restore(source: string, target: string) {
   await unlink(source);
 }
 
-/** A signed plan may lend a workspace config until its Job retires. A newer user edit takes priority. */
-export async function lendAgentWorkspaceConfig(workspace: string, relative: string, rendered: string) {
-  const target = join(workspace, relative);
-  const directory = await ensureAgentProfileDirectory(workspace, posix.dirname(relative));
-  if (!pathsEqual(directory, await realpath(directory)))
-    throw new HostProviderLaunchRejected('Agent workspace configuration directory is linked');
+function abortReason(signal: AbortSignal) {
+  return signal.reason ?? new DOMException('The operation was aborted', 'AbortError');
+}
+
+async function createWorkspaceFileLease(target: string, directory: string, rendered: string) {
   const base = basename(target, '.json');
   const lock = join(directory, '.clowder-' + base + '.lock');
   const backup = join(directory, '.clowder-' + base + '-original-' + randomUUID() + '.json');
@@ -72,6 +71,114 @@ export async function lendAgentWorkspaceConfig(workspace: string, relative: stri
     await unlink(parked);
     await unlink(lock);
     disposed = true;
+  };
+}
+
+type ActiveWorkspaceLease = {
+  readonly rendered: string;
+  refs: number;
+  readonly releaseFileLease: () => Promise<void>;
+  readonly waiters: Set<() => void>;
+};
+
+/**
+ * Same-process leases keyed by their lock path. Concurrent launches that render identical
+ * bytes share one file lease; a launch that needs different bytes waits for the active
+ * lease to retire instead of racing the cross-process `.lock`. A lock left behind by another
+ * process (or a crashed one) is never adopted: `open(lock, 'wx')` still fails closed.
+ */
+const activeWorkspaceLeases = new Map<string, ActiveWorkspaceLease>();
+const workspaceLeaseTails = new Map<string, Promise<void>>();
+
+async function serializeWorkspaceLease<T>(key: string, action: () => Promise<T>): Promise<T> {
+  const previous = workspaceLeaseTails.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  workspaceLeaseTails.set(key, tail);
+  await previous;
+  try {
+    return await action();
+  } finally {
+    release();
+    if (workspaceLeaseTails.get(key) === tail) workspaceLeaseTails.delete(key);
+  }
+}
+
+function waitForWorkspaceLease(state: ActiveWorkspaceLease, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    const wake = () => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    };
+    const abort = () => {
+      state.waiters.delete(wake);
+      reject(abortReason(signal));
+    };
+    state.waiters.add(wake);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+/** A signed plan may lend a workspace config until its Job retires. A newer user edit takes priority. */
+export async function lendAgentWorkspaceConfig(
+  workspace: string,
+  relative: string,
+  rendered: string,
+  signal: AbortSignal = new AbortController().signal,
+) {
+  const target = join(workspace, relative);
+  const directory = await ensureAgentProfileDirectory(workspace, posix.dirname(relative));
+  if (!pathsEqual(directory, await realpath(directory)))
+    throw new HostProviderLaunchRejected('Agent workspace configuration directory is linked');
+  const key = join(directory, '.clowder-' + basename(target, '.json') + '.lock');
+  signal.throwIfAborted();
+  while (true) {
+    const decision = await serializeWorkspaceLease(key, async () => {
+      signal.throwIfAborted();
+      const active = activeWorkspaceLeases.get(key);
+      if (!active) {
+        const releaseFileLease = await createWorkspaceFileLease(target, directory, rendered);
+        activeWorkspaceLeases.set(key, {
+          rendered,
+          refs: 1,
+          releaseFileLease,
+          waiters: new Set(),
+        });
+        return { kind: 'acquired' as const };
+      }
+      if (active.rendered === rendered) {
+        active.refs += 1;
+        return { kind: 'acquired' as const };
+      }
+      return { kind: 'wait' as const, active };
+    });
+    if (decision.kind === 'acquired') break;
+    await waitForWorkspaceLease(decision.active, signal);
+  }
+  let disposed = false;
+  return async () => {
+    if (disposed) return;
+    disposed = true;
+    await serializeWorkspaceLease(key, async () => {
+      const active = activeWorkspaceLeases.get(key);
+      if (!active) return;
+      active.refs -= 1;
+      if (active.refs > 0) return;
+      try {
+        await active.releaseFileLease();
+      } finally {
+        activeWorkspaceLeases.delete(key);
+        for (const wake of [...active.waiters]) wake();
+        active.waiters.clear();
+      }
+    });
   };
 }
 
@@ -204,5 +311,5 @@ export async function stageDeclaredWorkspaceMcp(
     ]),
   );
   const masked = await maskUnapprovedWorkspaceMcp(deferred, plan?.layers ?? [], signal);
-  return lendAgentWorkspaceConfig(workspace, file, JSON.stringify({ mcpServers: masked }, null, 2) + '\n');
+  return lendAgentWorkspaceConfig(workspace, file, JSON.stringify({ mcpServers: masked }, null, 2) + '\n', signal);
 }

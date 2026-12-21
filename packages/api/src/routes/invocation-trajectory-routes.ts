@@ -1,4 +1,4 @@
-import type { InvocationTrajectorySummary } from '@cat-cafe/shared';
+import type { InvocationTrajectorySummary, SessionRecord } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import { resolveCanonicalInvocationTrajectory } from '../domains/cats/services/session/CanonicalInvocationTrajectoryResolver.js';
 import { catMayReadSession } from '../domains/cats/services/session/session-scope.js';
@@ -16,6 +16,7 @@ import {
   requestGenerationSourceKey,
   resolveRequestGenerationSourceStates,
 } from '../domains/cats/services/session/transcript-index/request-generation-source-policy.js';
+import type { InvocationListBoundary } from '../domains/cats/services/session/transcript-index/transcript-invocation-index-types.js';
 import type { TranscriptReadObserver } from '../domains/cats/services/session/transcript-index/transcript-read-observer.js';
 import type { TranscriptReadStage } from '../infrastructure/transcript-read-diagnostics.js';
 import {
@@ -36,13 +37,16 @@ interface InvocationTrajectoryRouteDependencies {
     'invocationRecordStore' | 'turnExecutionStore' | 'sessionChainStore' | 'threadStore'
   >;
   listInvocationSummaries: (
-    sessions: ReadableSession[],
+    sessions: SessionRecord[],
     limit: number,
     userId: string,
     signal?: AbortSignal,
+    before?: InvocationListBoundary,
   ) => Promise<{
     invocations: InvocationTrajectorySummary[];
+    pinned?: InvocationTrajectorySummary[];
     total: number;
+    nextCursor?: string;
   }>;
   readInvocationEvents: (
     sessions: ReadableSession[],
@@ -231,7 +235,7 @@ export function registerInvocationTrajectoryRoutes(
 
   app.get<{
     Params: { threadId: string };
-    Querystring: { limit?: string };
+    Querystring: { limit?: string; cursor?: string };
   }>('/api/threads/:threadId/invocations', async (request, reply) => {
     const userId = resolveUserId(request);
     if (!userId) return reply.status(401).send({ error: 'Identity required' });
@@ -254,9 +258,31 @@ export function registerInvocationTrajectoryRoutes(
     if (Number.isNaN(limitValue) || limitValue < 1) {
       return reply.status(400).send({ error: 'Invalid limit: must be a positive integer' });
     }
+    const cursor = request.query.cursor;
+    let before: InvocationListBoundary | undefined;
+    if (cursor !== undefined) {
+      try {
+        if (!/^[A-Za-z0-9_-]{1,4096}$/.test(cursor)) throw new Error('Invalid cursor encoding');
+        const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+        if (
+          !Array.isArray(value) ||
+          value.length !== 3 ||
+          typeof value[0] !== 'number' ||
+          !Number.isFinite(value[0]) ||
+          typeof value[1] !== 'string' ||
+          !value[1] ||
+          typeof value[2] !== 'string' ||
+          !value[2]
+        )
+          throw new Error('Invalid cursor coordinates');
+        before = { startedAt: value[0], invocationId: value[1], sessionId: value[2] };
+      } catch {
+        return reply.status(400).send({ error: 'Invalid invocation cursor' });
+      }
+    }
     return reply.send(
       await withTranscriptReadSignal(request, reply, (signal) =>
-        dependencies.listInvocationSummaries(scopedSessions, Math.min(limitValue, 500), userId, signal),
+        dependencies.listInvocationSummaries(scopedSessions, Math.min(limitValue, 500), userId, signal, before),
       ),
     );
   });

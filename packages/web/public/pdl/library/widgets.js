@@ -31,7 +31,10 @@ PDL_COMPONENTS.cards = function (p, sc, root) {
   return '<div class="cgrid">' + xs.map(function (data) {
     const t = p.item, w = t ? Object.assign({}, data, pvArgsObj(t, data, root)) : data;
     if (t && t.preview) w.preview = pvOk(t.preview.when, data, root) ? pvArgsObj(t.preview, data, root) : null;
-    const preview = w.preview ? w.preview.kind === 'video' ? '<video src="' + h(w.preview.src) + '" preload="metadata" muted playsinline></video>' : '<img src="' + h(w.preview.src) + '" alt="" draggable="false">' : icon(w.icon, 22);
+    const preview = !w.preview ? icon(w.icon, 22)
+      : w.preview.kind === 'video' ? '<video src="' + h(w.preview.src) + '" preload="metadata" muted playsinline></video>'
+      : w.preview.kind === 'text' ? '<span class="cgrid-preview-text"><b>' + h(w.preview.label || '') + '</b><span>' + h(w.preview.detail || '') + '</span></span>'
+      : '<img src="' + h(w.preview.src) + '" alt="" loading="lazy" draggable="false">';
     const actions = (w.actions || []).filter(function (a) { return !t || pvOk(a.when, data, root); }).map(function (a) { return btn(t ? pv(a.label, data, root) : a.label, { iconOnly: true, icon: t ? pv(a.icon, data, root) : a.icon, act: a.act, data: t ? pvArgs(a.args, data, root) : argAttrs(a.args) }); }).join('');
     const act = t ? actAttrs(w.act, pvArgsObj(t.args, data, root)) : wgAct(w);
     return '<div class="cgrid-card"><button type="button" class="cgrid-prev"' + act + ' aria-label="' + h(w.label || w.title) + '">' + preview + '</button>' +

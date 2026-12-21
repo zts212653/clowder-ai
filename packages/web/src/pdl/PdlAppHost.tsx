@@ -157,6 +157,7 @@ import {
   wholeSelection,
 } from './message-selection';
 import { request, write } from './owner-api';
+import { PdlStartupFailure, PdlStartupStatus } from './PdlStartupStatus';
 import { type ProjectBindings, ProjectDataBinding } from './ProjectDataBinding';
 import { downloadPayload, richRender, terminal } from './platform';
 import { callPluginOperation, readPluginIndex, readPluginSpaces, readPluginSubtree } from './plugin-spaces';
@@ -168,6 +169,7 @@ import {
   proposalFromBody,
   proposalPath,
   proposalView,
+  readProposal,
   recheckProposal,
   requestProposalRevision,
 } from './proposal-models';
@@ -370,19 +372,7 @@ export function PdlAppHost() {
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
       <div id="app" hidden={startup === 'failed'} />
-      {startup === 'loading' && (
-        <div className="fixed inset-0 z-50 grid place-content-center gap-3 bg-cafe-surface p-6 text-cafe-text-primary">
-          <h1 className="text-2xl">正在打开工作区</h1>
-          <p role="status">正在加载会话界面…</p>
-          <button
-            type="button"
-            className="justify-self-start rounded border border-current px-3 py-2"
-            onClick={() => window.location.reload()}
-          >
-            重新加载界面
-          </button>
-        </div>
-      )}
+      {startup === 'loading' && <PdlStartupStatus />}
       {inBrowser && (
         <ChatBinding
           key={browserPath.includes('#export-') ? browserPath : 'console'}
@@ -496,13 +486,24 @@ function ChatBinding({
     socketConnected,
     need('chat.readonly') || need('chat.forwardingBlocked') || need('chat.updateRequired'),
   );
-  const loadEarlier = history.loadEarlier;
+  const [messageWindow, setMessageWindow] = useState<{ id: string; count: number }>();
+  const windowSize = messageWindow?.id === threadId ? messageWindow.count : 10;
+  const clipped = exportMids === undefined && history.messages.length > windowSize;
+  const viewportMessages = useMemo(
+    () => (clipped ? history.messages.slice(-windowSize) : history.messages),
+    [clipped, history.messages, windowSize],
+  );
+  const loadEarlier = useCallback(() => {
+    if (!clipped) return history.loadEarlier();
+    setMessageWindow({ id: threadId, count: windowSize + 20 });
+    return Promise.resolve(true);
+  }, [clipped, history.loadEarlier, threadId, windowSize]);
   const surfaceMessages = useMemo(
     () =>
       exportMids === undefined
-        ? history.messages
+        ? viewportMessages
         : selectMessagesForExport(history.messages, exportMids ?? []).messages,
-    [history.messages, exportMids],
+    [history.messages, viewportMessages, exportMids],
   );
   const { cats, isLoading: catsLoading } = useCatData();
   const hub = useHubSocket();
@@ -988,7 +989,7 @@ function ChatBinding({
       },
       threads: store.threads,
       threadsLoading: store.threadsLoading,
-      messages: history.messages,
+      messages: viewportMessages,
       drafts,
       legacyDraft,
       cats,
@@ -1000,7 +1001,7 @@ function ChatBinding({
       contexts,
       reply: store.replyToMessage,
       loading: history.isLoadingHistory,
-      hasMore: history.hasMore,
+      hasMore: history.hasMore || clipped,
       connected: socketConnected,
       forwardingBlocked: connection.forwardingBlocked,
       projectPins: pinnedProjects,
@@ -1035,7 +1036,7 @@ function ChatBinding({
       newProjectId,
       store.threads,
       store.threadsLoading,
-      history.messages,
+      viewportMessages,
       drafts,
       legacyDraft,
       cats,
@@ -1045,6 +1046,7 @@ function ChatBinding({
       store.replyToMessage,
       history.isLoadingHistory,
       history.hasMore,
+      clipped,
       socketConnected,
       connection.forwardingBlocked,
       pinnedProjects,
@@ -1386,7 +1388,9 @@ function ChatBinding({
         admissionRef.current!.updatePinned(args.pinned === 'true');
         return admissionRef.current!.importSession(JSON.parse(args.value));
       case 'membersRead': {
-        const meta = await readMemberSettings();
+        const meta = await readMemberSettings({
+          includeRuntimeDetection: args.includeRuntimeDetection !== 'false',
+        });
         return {
           ...meta,
           dshMembers: current.current.cats.filter((cat) => isDshMember(cat, meta.runtimes)).map((cat) => cat.id),
@@ -2712,26 +2716,7 @@ function ChatBinding({
     },
     [publishData],
   );
-  if (startupFailureId) {
-    return (
-      <main className="fixed inset-0 z-50 grid place-items-center overflow-auto bg-cafe-surface p-6 text-cafe-black">
-        <section role="alert" aria-labelledby="pdl-startup-heading" className="w-full max-w-sm space-y-4">
-          <h1 id="pdl-startup-heading" className="text-xl font-semibold">
-            会话界面加载失败
-          </h1>
-          <p className="text-sm text-cafe-secondary">重新加载后将回到当前页面。</p>
-          <button
-            type="button"
-            className="rounded-lg bg-cafe-accent px-4 py-2 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cafe-accent"
-            onClick={() => window.location.reload()}
-          >
-            重新加载界面
-          </button>
-          <p className="break-all font-mono text-xs text-cafe-muted">错误编号 {startupFailureId}</p>
-        </section>
-      </main>
-    );
-  }
+  if (startupFailureId) return <PdlStartupFailure errorId={startupFailureId} />;
 
   return (
     <>
@@ -3025,15 +3010,21 @@ export function ProposalRecordBinding({
   const source = useApprovalResult(
     target.feature,
     target.id,
-    'native',
-    (signal) =>
-      fetchApprovalProducerBody(
-        { owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '', producer: target.feature, proposalId: target.id },
-        proposalPath(target),
-        signal,
-      ),
+    target.feature === 'F231' ? 'message-native' : 'native',
+    (signal, fresh) =>
+      target.feature === 'F231'
+        ? readProposal(target, signal, fresh)
+        : fetchApprovalProducerBody(
+            {
+              owner: apiSessionIdentity.getSnapshot().ownerUserId ?? '',
+              producer: target.feature,
+              proposalId: target.id,
+            },
+            proposalPath(target),
+            signal,
+          ),
     undefined,
-    false,
+    target.feature === 'F231',
   );
   const recoverySource = useApprovalResult<NonNullable<ProposalBinding['recovery']>>(
     target.feature,
@@ -3052,8 +3043,8 @@ export function ProposalRecordBinding({
   );
   const binding = useRef<ProposalBinding | null>(null);
   useEffect(() => {
-    void source.refresh();
-  }, [generation, source.refresh]);
+    if (target.feature !== 'F231' || generation > 1) void source.refresh();
+  }, [generation, source.refresh, target.feature]);
   const record = useMemo(() => {
     if (source.value === undefined) return undefined;
     try {

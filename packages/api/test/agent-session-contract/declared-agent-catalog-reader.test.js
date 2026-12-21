@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { createDeclaredCatalogReader } from '../../dist/domains/plugin/declared/agent-adapter/declared-catalog-reader.js';
@@ -80,4 +83,26 @@ test('a work plan may describe statically bounded catalog output only alongside 
   assert.equal(parse({ ...catalogEntry, operations: operations.slice(0, -1) }), false);
   assert.equal(parse({ ...catalogEntry, catalogProbe: { ...probe, args: [''] } }), false);
   assert.equal(parse({ ...catalogEntry, catalogProbe: { ...probe, result: { ...probe.result, list: 'a.b' } } }), false);
+});
+
+test('the default catalog capture uses the lightweight neutral process boundary', async (t) => {
+  const projectRoot = await realpath(await mkdtemp(join(tmpdir(), 'h9-catalog-cwd-')));
+  const saved = process.env.H9_CATALOG_SECRET;
+  process.env.H9_CATALOG_SECRET = 'fixture-secret';
+  t.after(async () => {
+    if (saved === undefined) delete process.env.H9_CATALOG_SECRET;
+    else process.env.H9_CATALOG_SECRET = saved;
+    await rm(projectRoot, { recursive: true, force: true });
+  });
+  const script = [
+    'if (process.env.H9_CATALOG_SECRET) process.exit(9);',
+    'if (process.cwd() === process.env.HOME) process.exit(8);',
+    'process.stdout.write(JSON.stringify({ models: [{ slug: process.cwd(), visibility: "list" }] }));',
+  ].join('\n');
+  const lines = {
+    args: ['-e', script],
+    result: { list: 'models', fields: ['slug', 'visibility'] },
+  };
+  const read = createDeclaredCatalogReader(lines, { command: process.execPath, cwd: projectRoot }, signal);
+  assert.deepEqual(await read(signal), { models: [{ slug: projectRoot, visibility: 'list' }] });
 });
