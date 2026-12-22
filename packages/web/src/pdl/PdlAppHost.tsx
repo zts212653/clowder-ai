@@ -200,6 +200,7 @@ import { renameThreadTitleOptimistic } from './thread-rename';
 import type { ChatPort, ChatUiState, SidebarSnapshot } from './types';
 import { useConsoleCommandBindings } from './useConsoleCommandBindings';
 import { useBrakeBindings } from './useOpsBindings';
+import { useRecalledImages } from './useRecalledImages';
 import { useReplyBindings } from './useReplyBindings';
 import { type ComposerDraft, type DraftFile, useServerComposerDraft } from './useServerComposerDraft';
 import { WorkspaceXlsxPreviews } from './WorkspaceXlsxPreviews';
@@ -646,7 +647,20 @@ function ChatBinding({
   const [contexts, setContexts] = useState<ContextAttachment[]>(() =>
     drafting ? [...getContextAttachmentDraft(threadId)] : [],
   );
-  const [preparingImages, setPreparingImages] = useState(false);
+  const showRecalledImages = useCallback(
+    (files: File[]) =>
+      setImages((all) => {
+        const displayedUrls = new Set(all.flatMap((file) => draftFile.get(file)?.url ?? []));
+        const recalled = files.filter((file) => !displayedUrls.has(draftFile.get(file)?.url ?? ''));
+        return [...all, ...recalled].slice(0, 5);
+      }),
+    [],
+  );
+  const {
+    putBack: putBackRecalledImages,
+    preparing: preparingImages,
+    unsettled: recalledImagesUnsettled,
+  } = useRecalledImages(threadId, session, showRecalledImages);
   const ui = useRef<ChatUiState>({
     draft: { 'chat-input': drafting ? getThreadDraft(threadId) : '' },
     target: '',
@@ -808,25 +822,17 @@ function ChatBinding({
     });
     if (attachments.size) {
       const descriptors = [...attachments.values()];
-      setPreparingImages(true);
-      downloadImages([...attachments.keys()], pendingInsert.preservedBlocks)
-        .then((files) => {
-          if (current.current.threadId !== threadId || apiSessionIdentity.getSnapshot() !== session) return;
-          files.forEach((file, index) => draftFile.set(file, descriptors[index]));
-          setImages((all) => {
-            const displayedUrls = new Set(all.flatMap((file) => draftFile.get(file)?.url ?? []));
-            const recalled = files.filter((_, index) => !displayedUrls.has(descriptors[index].url));
-            return [...all, ...recalled].slice(0, 5);
-          });
-        })
-        .catch((error: Error) =>
-          useToastStore
-            .getState()
-            .addToast({ type: 'error', title: '图片未放回输入框', message: error.message, duration: 6000 }),
-        )
-        .finally(() => setPreparingImages(false));
+      const read = downloadImages([...attachments.keys()], pendingInsert.preservedBlocks).then((files) => {
+        files.forEach((file, index) => draftFile.set(file, descriptors[index]));
+        return files;
+      });
+      putBackRecalledImages(read).catch((error: Error) =>
+        useToastStore
+          .getState()
+          .addToast({ type: 'error', title: '图片未放回输入框', message: error.message, duration: 6000 }),
+      );
     }
-  }, [pendingInsert, threadId, setInput, session]);
+  }, [pendingInsert, threadId, setInput, putBackRecalledImages]);
   if (!composingRef.current) leaving.hasCommittedText = !!ui.current.draft!['chat-input'].trim();
   leaving.current = !!(leaving.hasCommittedText || images.length || contexts.length || store.replyToMessage);
   const [questions, setQuestions] = useState<Record<string, QuestionBinding>>({});
@@ -1088,7 +1094,7 @@ function ChatBinding({
   const current = useRef(data);
   current.current = data;
   const reloadActivity = useRef(false);
-  reloadActivity.current = preparingImages || Object.keys(sendingThreads).length > 0;
+  reloadActivity.current = recalledImagesUnsettled || Object.keys(sendingThreads).length > 0;
   useEffect(() => {
     const subscribe = window.desktopBridge?.onPrepareInterfaceReload;
     if (!drafting || !subscribe) return;
