@@ -140,10 +140,19 @@ export function createAcpStdioLeases(input: {
         if (sessionId) {
           active.delete(sessionId);
           if (!client.isSessionSafeForReuse(sessionId)) {
-            sealed.add(sessionId);
+            // A live carrier may still be finishing the cancelled turn, so the session is never
+            // reused in place. A single-flight carrier is retired on this release, which leaves
+            // nothing live upstream: an agent that loads sessions by id can resume an explicitly
+            // cancelled session on the next carrier instead of rebuilding it from replayed history.
+            // Multiplexed carriers, other terminations and timeouts keep the session sealed, as does
+            // a client that does not report the probe.
+            const resumableByLoad =
+              !input.multiplex &&
+              (client as Partial<AcpClient>).isSessionResumableByLoad?.call(client, sessionId) === true;
             entry.sessions.delete(sessionId);
             if (owners.get(sessionId) === entry) owners.delete(sessionId);
             if (!input.multiplex) entry.draining = true;
+            if (!resumableByLoad) sealed.add(sessionId);
           }
         }
         entry.leases--;

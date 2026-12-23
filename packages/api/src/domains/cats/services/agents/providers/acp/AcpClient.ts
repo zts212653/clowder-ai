@@ -183,6 +183,9 @@ export class AcpStreamIdleError extends Error {
   }
 }
 
+/** Why a local prompt was settled: an explicit cancel, or a watchdog, budget, timeout or cleanup termination. */
+export type AcpCancelCause = 'cancelled' | 'terminated';
+
 export class AcpSessionCancelledError extends Error {
   public readonly code = 'SESSION_CANCELLED';
   constructor(public readonly sessionId: string) {
@@ -234,6 +237,8 @@ export class AcpClient {
   private providerStopPendingReason = 'waiting_for_job';
   /** Sessions whose local prompt ended before provider completion was acknowledged. */
   private readonly unquiescedSessionIds = new Set<string>();
+  /** Unquiesced sessions whose latest prompt ended by an explicit cancel and nothing else. */
+  private readonly cancelledSessionIds = new Set<string>();
   /** Sessions whose latest prompt received its final RPC response, success or provider error. */
   private readonly promptFinalResponses = new Set<string>();
   private readonly capacityListeners = new Set<(signal: AcpCapacitySignal) => void>();
@@ -244,7 +249,7 @@ export class AcpClient {
    * blocks until the provider cooperates or the idle watchdog fires, leaving
    * the lease pinned for the full TTL.
    */
-  private readonly sessionCancelCallbacks = new Map<string, (queued: boolean) => void>();
+  private readonly sessionCancelCallbacks = new Map<string, (queued: boolean, cause: AcpCancelCause) => void>();
   /**
    * #1186 P1: Track the pending request ID for each session's prompt so that
    * cancelSession() can settle (reject) the underlying sendRequest promise.
@@ -892,12 +897,15 @@ export class AcpClient {
 
     // #1186 P1: Register cancel callback so cancelSession() settles this stream
     // immediately instead of waiting for the provider or idle watchdog.
-    const cancelCb = (queued: boolean) => {
+    const cancelCb = (queued: boolean, cause: AcpCancelCause) => {
       if (queued) options?.onCancelQueued?.();
       if (done) return;
       // The local stream can settle before the provider acknowledges prompt
       // termination. The pool uses this only for single-flight retirement.
       this.unquiescedSessionIds.add(sessionId);
+      // Only an explicit cancel leaves a session that the next carrier may load by id.
+      if (cause === 'cancelled') this.cancelledSessionIds.add(sessionId);
+      else this.cancelledSessionIds.delete(sessionId);
       log.info({ sessionId: logSessionId, eventCount }, 'Session cancel settled local prompt stream');
       promptError = new AcpSessionCancelledError(sessionId);
       done = true;
@@ -958,7 +966,10 @@ export class AcpClient {
         // cause that already settled the stream instead of replacing it with the
         // generic cancellation rejection while queued events are still draining.
         if (done && promptError) return;
-        if (err instanceof AcpTimeoutError) this.unquiescedSessionIds.add(sessionId);
+        if (err instanceof AcpTimeoutError) {
+          this.unquiescedSessionIds.add(sessionId);
+          this.cancelledSessionIds.delete(sessionId);
+        }
         promptError = err;
       })
       .finally(() => {
@@ -1010,8 +1021,13 @@ export class AcpClient {
    * fires — leaving the lease pinned for the full TTL. The callback also marks
    * the carrier unsafe for single-flight reuse; the pool retires non-multiplexed
    * clients while leaving multiplexed clients available to unrelated sessions.
+   *
+   * Only the session layer's abort passes `cause: 'cancelled'`, and only when the caller's signal
+   * carries an operator cancel reason: that is the one termination whose session the next carrier
+   * may load by id (see `isSessionResumableByLoad`). Watchdog, budget, timeout, the Host's own
+   * timeouts and stops, and cleanup paths keep the default.
    */
-  cancelSession(sessionId: string, onlyActivePrompt = false): boolean {
+  cancelSession(sessionId: string, onlyActivePrompt = false, cause: AcpCancelCause = 'terminated'): boolean {
     const promptReqId = this.sessionPromptPendingIds.get(sessionId);
     const cb = this.sessionCancelCallbacks.get(sessionId);
     if (onlyActivePrompt && !cb) return false;
@@ -1027,7 +1043,7 @@ export class AcpClient {
     // Settle the local prompt stream immediately
     if (cb) {
       this.sessionCancelCallbacks.delete(sessionId);
-      cb(queued);
+      cb(queued, cause);
     }
     // #1186 P1: Settle the pending sendRequest promise for this session's prompt.
     // The cancel callback above exits the generator, which releases the lease.
@@ -1152,6 +1168,19 @@ export class AcpClient {
 
   isSessionSafeForReuse(sessionId: string): boolean {
     return !this.unquiescedSessionIds.has(sessionId);
+  }
+
+  /**
+   * A cancelled turn leaves its session unsafe for in-place reuse (#1186), and the carrier that
+   * served it is retired. The session history itself is intact: once that carrier is gone, an agent
+   * that loads sessions by id can resume the session on the next carrier instead of replaying history
+   * into a new one. Other terminations and timeouts keep an unknown upstream outcome and stay sealed.
+   */
+  isSessionResumableByLoad(sessionId: string): boolean {
+    if (!this.unquiescedSessionIds.has(sessionId) || !this.cancelledSessionIds.has(sessionId)) return false;
+    // Only `loadSession` restores the history from the agent's own storage; `session/resume`
+    // alone relies on the client replaying it, which is the rebuild this change avoids.
+    return this.initResult?.agentCapabilities?.loadSession === true;
   }
 
   /** Number of pending (unresolved) sendRequest entries. Used by tests to verify

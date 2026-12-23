@@ -46,6 +46,7 @@ import {
 } from '../providers/acp/session-configuration.js';
 import type { AcpMcpServer, AcpNewSessionResult } from '../providers/acp/types.js';
 import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
+import { isUserCancelReason } from './abort-reason.js';
 import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from './acp-event-projection.js';
 import { createAcpStdioLeases } from './acp-stdio-leases.js';
 import { settlePendingAcpRecalls } from './acp-tool-projection.js';
@@ -151,10 +152,14 @@ export function createAcpStdioSessionProvider({
     let errorCode: string | undefined;
     let stopUnconfirmed = false;
     let sessionPrepared = false;
+    // `active` also follows this provider's own stop controller and the member lifetime, and the
+    // Host aborts the caller's signal for timeouts and preemption too. Only the caller's signal
+    // carries the Host's recorded reason, so it is the sole evidence of an operator cancel; the
+    // bridge's generic cancel notification is itself raised by that signal, after the reason is set.
     const abort = () => {
       if (!cancelRequested && inPrompt && nativeId && client && !client.hasPromptFinalResponse(nativeId)) {
         cancelRequested = true;
-        client.cancelSession(nativeId);
+        client.cancelSession(nativeId, false, isUserCancelReason(signal.reason) ? 'cancelled' : 'terminated');
       }
     };
     active.addEventListener('abort', abort, { once: true });

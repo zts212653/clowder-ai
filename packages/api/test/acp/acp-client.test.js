@@ -1371,6 +1371,65 @@ describe('AcpClient', () => {
     assert.ok(elapsed < 2000, `Cancel should settle within 2s, took ${elapsed}ms`);
   });
 
+  async function cancelledPrompt(sessionId, initializeResult = INIT_RESULT, explicit = true) {
+    const { child, clientStdin, agentStdout } = createMockChild();
+
+    clientStdin.on('data', (chunk) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') {
+          agentRespond(agentStdout, msg.id, initializeResult);
+        } else if (msg.method === 'session/new') {
+          agentRespond(agentStdout, msg.id, { sessionId });
+        } else if (msg.method === 'session/prompt') {
+          setImmediate(() => {
+            agentNotify(agentStdout, 'session/update', {
+              sessionId,
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'start' } },
+            });
+          });
+          // Never completes: the provider does not acknowledge the cancel.
+        }
+      }
+    });
+
+    client = new AcpClient({ command: 'fake', args: [], cwd: '/tmp', spawnFn: () => child });
+    await client.initialize();
+    await client.newSession();
+    const iter = client.promptStream(sessionId, 'hello', {
+      idleWarningMs: 500,
+      idleStallMs: 5000,
+      timeoutMs: 10000,
+    });
+    assert.equal((await iter.next()).done, false);
+    client.cancelSession(sessionId, false, explicit ? 'cancelled' : undefined);
+    await assert.rejects(iter.next(), (error) => error.code === 'SESSION_CANCELLED');
+    return client;
+  }
+
+  it('an explicit cancel keeps the session resumable by id while it stays unsafe in place', async () => {
+    const cancelled = await cancelledPrompt('resume-cb-sess');
+    assert.equal(cancelled.isSessionSafeForReuse('resume-cb-sess'), false, '#1186 is unchanged');
+    assert.equal(cancelled.isSessionResumableByLoad('resume-cb-sess'), true);
+    assert.equal(cancelled.isSessionResumableByLoad('unrelated-sess'), false);
+  });
+
+  it('a termination without an explicit cancel cause keeps the session sealed', async () => {
+    // The watchdog, compaction and turn-cleanup call sites pass no cause.
+    const terminated = await cancelledPrompt('terminated-cb-sess', INIT_RESULT, false);
+    assert.equal(terminated.isSessionSafeForReuse('terminated-cb-sess'), false);
+    assert.equal(terminated.isSessionResumableByLoad('terminated-cb-sess'), false);
+  });
+
+  it('a cancelled session is resumable by id only when the agent loads sessions', async () => {
+    const cancelled = await cancelledPrompt('no-load-sess', {
+      ...INIT_RESULT,
+      // `session/resume` alone relies on client-side history replay and stays on the rebuild.
+      agentCapabilities: { loadSession: false, sessionCapabilities: { resume: {} } },
+    });
+    assert.equal(cancelled.isSessionResumableByLoad('no-load-sess'), false);
+  });
+
   it('#1186: short TTL regression — idleStallMs < idleWarningMs terminates at stall threshold (stdio)', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();
 
