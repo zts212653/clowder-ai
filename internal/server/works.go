@@ -268,6 +268,7 @@ type workPublishInput struct {
 	Root, FileName, TopicID, AgentID, Slug, Title, Note, SourcePath string
 	File                                                            io.Reader
 	Files                                                           []workUploadFile
+	Size                                                            int64
 	Silent                                                          bool
 	Open                                                            bool
 	AllowMissingTopic                                               bool
@@ -286,6 +287,9 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 		return workPublication{}, status, err
 	}
 	kind, mimeType, maxBytes := classifyWorkFile(fileName, head)
+	if in.Size > 0 && in.Size > maxBytes {
+		return workPublication{}, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
+	}
 
 	topicID, topicTitle, projectName, status, err := s.resolveWorkTopicMeta(ctx, in.TopicID, in.AllowMissingTopic)
 	if err != nil {
@@ -362,6 +366,9 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 		if errors.Is(err, store.ErrFieldTooLong) {
 			return workPublication{}, http.StatusBadRequest, err
 		}
+		if isSQLiteFullErr(err) {
+			return workPublication{}, http.StatusInsufficientStorage, errors.New("insufficient storage")
+		}
 		if hasHostPathError(err) || strings.Contains(err.Error(), in.Root) {
 			status, safeErr := sanitizeStorageWriteError(err, "failed to save work snapshot")
 			return workPublication{}, status, safeErr
@@ -381,19 +388,6 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 		s.publishWorkOpenEvent(work, ver.Version, topicID)
 	}
 	return workPublication{work, ver, ver.MessageID}, http.StatusCreated, nil
-}
-
-func readWorkHead(file io.Reader) ([]byte, int, error) {
-	rawHead := make([]byte, excerptBytes)
-	nHead, readErr := io.ReadFull(file, rawHead)
-	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		return nil, http.StatusBadRequest, fmt.Errorf("read uploaded file: %w", readErr)
-	}
-	head := rawHead[:nHead]
-	if len(head) == 0 {
-		return nil, http.StatusBadRequest, errors.New("uploaded file is empty")
-	}
-	return head, 0, nil
 }
 
 func (s *Server) resolveWorkTopicMeta(ctx context.Context, rawTopicID string, allowMissing bool) (topicID, topicTitle, projectName string, status int, err error) {
@@ -451,54 +445,6 @@ func buildWorkSlugAndTitle(rawSlug, rawTitle, topicID, fileName string) (string,
 		}
 	}
 	return slug, title
-}
-
-func stageWorkUploadTemp(worksRoot string, head []byte, file io.Reader, maxBytes int64, kind store.WorkKind) (string, int64, int64, int, error) {
-	// Stage to a temporary file first to validate size before opening the SQLite write transaction.
-	if err := os.MkdirAll(worksRoot, 0o700); err != nil {
-		status, safeErr := sanitizeStorageWriteError(err, "failed to prepare work storage directory")
-		return "", 0, 0, status, safeErr
-	}
-	tmpFile, err := os.CreateTemp(worksRoot, ".upload-*")
-	if err != nil {
-		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-		return "", 0, 0, status, safeErr
-	}
-	tmpPath := tmpFile.Name()
-	cleanup := func() {
-		_ = tmpFile.Close()
-		_ = procutil.Remove(tmpPath)
-	}
-	writtenHead, err := tmpFile.Write(head)
-	if err != nil {
-		cleanup()
-		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-		return "", 0, 0, status, safeErr
-	}
-	writtenTail, err := io.Copy(tmpFile, io.LimitReader(file, maxBytes-int64(writtenHead)+1))
-	if err != nil {
-		cleanup()
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			return "", 0, 0, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
-		}
-		if hasHostPathError(err) {
-			status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-			return "", 0, 0, status, safeErr
-		}
-		return "", 0, 0, http.StatusBadRequest, errors.New("failed to read uploaded file")
-	}
-	if err := tmpFile.Close(); err != nil {
-		_ = procutil.Remove(tmpPath)
-		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-		return "", 0, 0, status, safeErr
-	}
-	totalSize := int64(writtenHead) + writtenTail
-	if totalSize > maxBytes {
-		_ = procutil.Remove(tmpPath)
-		return "", 0, 0, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
-	}
-	return tmpPath, totalSize, writtenTail, 0, nil
 }
 
 func (s *Server) attachWorkCardToTopic(ctx context.Context, topicID, agentID, agentName string, work *store.Work, ver *store.WorkVersion) {

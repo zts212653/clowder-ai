@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -227,13 +226,13 @@ func runWorkPublishCLI(args []string, defaultDB string, out io.Writer) error {
 		return fmt.Errorf("resolve file path: %w", err)
 	}
 	if isLoopbackAPIURL(apiURL) {
-		body, status, err := publishWorkFromLocal(apiURL, absPath, fields, *silent)
+		body, status, contentType, err := publishWorkFromLocal(apiURL, absPath, fields, *silent)
 		if err == nil {
 			return writeWorkPublishResult(body, *asJSON, out)
 		}
-		// Only fall back to multipart when an older daemon does not expose /from-local (plain 404).
-		// Business errors (including code=not_found for a missing source file) must never fall back.
-		if !isMissingRoute404(status, body) {
+		// Only fall back to multipart when an older daemon does not expose /from-local.
+		// Business errors (including 404/405 JSON responses) must never fall back.
+		if !isMissingFromLocalRoute(status, contentType, body) {
 			return err
 		}
 	}
@@ -363,65 +362,6 @@ func openPublishWorkFile(rawPath string) (string, *os.File, error) {
 		return "", nil, fmt.Errorf("%s is a directory; pass a single file to publish", rawPath)
 	}
 	return absPath, f, nil
-}
-
-func isLoopbackAPIURL(apiURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(apiURL))
-	if err != nil || u.Host == "" {
-		return false
-	}
-	host := u.Hostname()
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-func isMissingRoute404(status int, body []byte) bool {
-	if status != http.StatusNotFound {
-		return false
-	}
-	var payload struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(body, &payload); err == nil && payload.Code != "" {
-		return false
-	}
-	return true
-}
-
-func publishWorkFromLocal(apiURL, absPath string, fields map[string]string, silent bool) ([]byte, int, error) {
-	reqBody := map[string]any{
-		"topicId": strings.TrimSpace(fields["topicId"]),
-		"path":    absPath,
-		"slug":    strings.TrimSpace(fields["slug"]),
-		"title":   strings.TrimSpace(fields["title"]),
-		"note":    strings.TrimSpace(fields["note"]),
-		"agentId": strings.TrimSpace(fields["agentId"]),
-		"silent":  silent,
-		"open":    fields["open"] == "1",
-	}
-	data, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, 0, err
-	}
-	req, err := http.NewRequest(http.MethodPost, apiURL+"/api/v1/works/from-local", bytes.NewReader(data))
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("publish work: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return body, resp.StatusCode, parsePeerHTTPError("work publish", resp.StatusCode, body)
-	}
-	return body, resp.StatusCode, nil
 }
 
 func uploadWorkMultipart(apiURL, absPath string, f *os.File, fields map[string]string, silent bool) ([]byte, error) {

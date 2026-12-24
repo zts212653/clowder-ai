@@ -338,12 +338,12 @@ func (s *Server) publishArtifact(r *http.Request, a artifactArgs, topic string) 
 		in.FileName = strings.TrimSuffix(name, filepath.Ext(name)) + ".html"
 		in.File = strings.NewReader(*a.HTML)
 	} else {
-		f, path, _, _, err := openValidatedLocalWorkFile(a.FilePath)
+		f, path, size, _, _, err := openValidatedLocalWorkFile(a.FilePath)
 		if err != nil {
 			return nil, err
 		}
 		defer f.Close()
-		in.File, in.FileName, in.SourcePath = f, filepath.Base(path), path
+		in.File, in.FileName, in.SourcePath, in.Size = f, filepath.Base(path), path, size
 	}
 	if strings.TrimSpace(a.Slug) == "" {
 		in.Slug = generatedArtifactSlug(a.Title)

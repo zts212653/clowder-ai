@@ -16,6 +16,7 @@ import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
 import {
   describeFilePreviewError,
   MAX_WORK_VIDEO_BYTES,
+  parentDirOfPath,
   REMOTE_TUNNEL_MAX_VIDEO_BYTES,
 } from "../lib/fileRef";
 import { relayClient } from "../lib/relayClient";
@@ -205,10 +206,11 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
           source={{
             src: data.downloadUrl || topicFileDownloadUrl(topicId, data.path),
             name: data.name,
-            localPath: data.path,
-            onRevealFolder: fileActions
-              ? () => void fileActions.revealInFileManager(actionPath)
-              : undefined,
+            localPath: data.canPublishLocal === true ? data.path : undefined,
+            onRevealFolder:
+              fileActions && parentDirOfPath(data.path)
+                ? () => void fileActions.openInDefaultApp(parentDirOfPath(data.path))
+                : undefined,
           }}
         />
       )}

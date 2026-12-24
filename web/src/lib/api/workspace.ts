@@ -165,6 +165,7 @@ export interface TopicFilePreview {
   rawUrl?: string;
   downloadUrl?: string;
   sandboxUrl?: string;
+  canPublishLocal?: boolean;
   entries?: TreeEntry[];
 }
 

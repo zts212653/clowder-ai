@@ -10,7 +10,7 @@ type Source =
   | { src: string; name: string; localPath?: string; onRevealFolder?: () => void }
   | { html: string; name: string; title?: string };
 type Save = (source: Source) => Promise<void>;
-const SaveContext = createContext<Save | null>(null);
+const SaveContext = createContext<{ save: Save; saving: boolean } | null>(null);
 
 class SaveWorkError extends Error {
   code: string;
@@ -22,8 +22,8 @@ class SaveWorkError extends Error {
 
 async function publishPreview(topicId: string, source: Source) {
   const slug = "saved-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
-  // Local files copy straight from disk on the server, avoiding browser Blob buffering.
-  if (!relayClient.isRemoteMode() && "src" in source && source.localPath) {
+  // Only use disk-to-disk copy when the server marks this preview canPublishLocal (source.localPath).
+  if ("src" in source && source.localPath) {
     const res = await fetch("/api/v1/works/from-local", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -75,18 +75,23 @@ export function SaveWorkProvider({ topicId, open, children }: {
 }) {
   const { L } = useI18n();
   const busy = useRef<symbol | null>(null);
+  const [saving, setSaving] = useState(false);
   useLayoutEffect(() => {
     busy.current = null;
+    setSaving(false);
     toast.dismiss("save-work");
   }, [topicId]);
   const save: Save = async source => {
     if (busy.current) return;
     const request = Symbol();
     busy.current = request;
+    setSaving(true);
+    toast.dismiss("save-work");
     toast.info(L("正在保存…", "Saving…"), { id: "save-work", durationMs: 0 });
     try {
       const work = await publishPreview(topicId, source);
       if (busy.current !== request) return;
+      toast.dismiss("save-work");
       toast.success(L("已存为作品", "Saved as work"), {
         id: "save-work",
         durationMs: 5000,
@@ -99,24 +104,28 @@ export function SaveWorkProvider({ topicId, open, children }: {
         code === "not_found" && "src" in source && source.onRevealFolder
           ? { label: L("打开文件夹", "Open folder"), onClick: source.onRevealFolder }
           : { label: L("重试", "Retry"), onClick: () => void save(source) };
+      toast.dismiss("save-work");
       toast.error(L("保存失败：", "Save failed: ") + (err instanceof Error ? err.message : String(err)), {
         id: "save-work",
         action: revealAction,
       });
     } finally {
-      if (busy.current === request) busy.current = null;
+      if (busy.current === request) {
+        busy.current = null;
+        setSaving(false);
+      }
     }
   };
-  return <SaveContext.Provider value={save}>{children}</SaveContext.Provider>;
+  return <SaveContext.Provider value={{ save, saving }}>{children}</SaveContext.Provider>;
 }
 
 export function SaveWorkButton({ source, className, close, iconSize = 14, label, disabledReason }: {
   source: Source; className: string; close?: () => void; iconSize?: number; label?: boolean; disabledReason?: string;
 }) {
   const { L } = useI18n();
-  const save = useContext(SaveContext);
-  const [saving, setSaving] = useState(false);
-  if (!save || ("src" in source && !canSaveSource(source.src, window.location.origin))) return null;
+  const ctx = useContext(SaveContext);
+  if (!ctx || ("src" in source && !canSaveSource(source.src, window.location.origin))) return null;
+  const { save, saving } = ctx;
   const text = saving ? L("保存中…", "Saving…") : L("存为作品", "Save as work");
   const isDisabled = Boolean(disabledReason) || saving;
   return <button type="button" className={className} title={disabledReason || text} aria-label={disabledReason || text}
@@ -126,8 +135,7 @@ export function SaveWorkButton({ source, className, close, iconSize = 14, label,
       e.stopPropagation();
       if (isDisabled) return;
       close?.();
-      setSaving(true);
-      void save(source).finally(() => setSaving(false));
+      void save(source);
     }}>
     <BookmarkPlus size={iconSize} className={close ? "file-ctx-ico" : undefined} />
     {(close || label) && <span>{text}</span>}
