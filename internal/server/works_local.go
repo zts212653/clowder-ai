@@ -139,10 +139,7 @@ func (s *Server) handlePublishWorkFromLocal(w http.ResponseWriter, r *http.Reque
 	}
 	f, resolved, size, status, code, err := openValidatedLocalWorkFile(strings.TrimSpace(req.Path))
 	if err != nil {
-		writeJSON(w, status, map[string]any{
-			"error": err.Error(),
-			"code":  code,
-		})
+		writeErrWithFields(w, status, err, map[string]any{"code": code})
 		return
 	}
 	defer f.Close()
@@ -164,10 +161,7 @@ func (s *Server) handlePublishWorkFromLocal(w http.ResponseWriter, r *http.Reque
 	})
 	if pubErr != nil {
 		finalStatus, errCode := classifyPublishWorkErrorCode(pubStatus)
-		writeJSON(w, finalStatus, map[string]any{
-			"error": pubErr.Error(),
-			"code":  errCode,
-		})
+		writeErrWithFields(w, finalStatus, pubErr, map[string]any{"code": errCode})
 		return
 	}
 	writeJSON(w, http.StatusCreated, result)

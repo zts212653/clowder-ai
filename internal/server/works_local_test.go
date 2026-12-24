@@ -16,7 +16,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-func createSizedVideoStub(t *testing.T, path string, size int64) {
+func createSizedVideoStub(t testing.TB, path string, size int64) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
@@ -367,15 +367,14 @@ func TestPublishWorkSQLiteFull507(t *testing.T) {
 func BenchmarkPublishWorkFromLocal(b *testing.B) {
 	for _, sizeMiB := range []int64{32, 102, 512} {
 		b.Run(map[int64]string{32: "32MiB", 102: "102MiB", 512: "512MiB"}[sizeMiB], func(b *testing.B) {
-			t := &testing.T{}
-			srv, st, _, _, _ := newAttachmentTestServer(t)
+			srv, st, _, _, _ := newAttachmentTestServer(b)
 			ctx := context.Background()
 			tp, err := st.CreateTopic(ctx, store.Topic{}, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
 			srcPath := filepath.Join(b.TempDir(), "bench.mp4")
-			createSizedVideoStub(t, srcPath, sizeMiB*1024*1024)
+			createSizedVideoStub(b, srcPath, sizeMiB*1024*1024)
 			raw, _ := json.Marshal(map[string]any{
 				"topicId": tp.ID,
 				"path":    srcPath,

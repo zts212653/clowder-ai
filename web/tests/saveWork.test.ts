@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  getVideoSaveWorkLimitKind,
+  LAN_MAX_VIDEO_DOWNLOAD_BYTES,
+  MAX_WORK_VIDEO_BYTES,
+  REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+} from "../src/lib/fileRef.ts";
 import { canSaveSource, parsePublishErrorCode, previewFileName, publishError } from "../src/lib/saveWork.ts";
 
 test("save action accepts local previews and excludes works and remote images", () => {
@@ -26,4 +32,13 @@ test("publication failures keep HTTP status and useful server details", () => {
   assert.match(publishError(404, JSON.stringify({ code: "not_found" })), /不存在|not found/i);
   assert.match(publishError(403, JSON.stringify({ code: "permission_denied" })), /权限|permission/i);
   assert.match(publishError(413, JSON.stringify({ code: "file_too_large" })), /容量|limit/i);
+});
+
+test("video save limit disables LAN videos over 64 MiB while keeping local 1 GiB and remote 8 MiB rules", () => {
+  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES, false, false), null);
+  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES + 1, false, false), "lan_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("video", 102 * 1024 * 1024, false, true), null);
+  assert.equal(getVideoSaveWorkLimitKind("video", MAX_WORK_VIDEO_BYTES + 1, false, true), "work_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("video", REMOTE_TUNNEL_MAX_VIDEO_BYTES + 1, true, false), "remote_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("image", MAX_WORK_VIDEO_BYTES + 1, false, false), null);
 });

@@ -23,7 +23,7 @@ import (
 
 const test1x1PNGBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
-func newAttachmentTestServer(t *testing.T) (*Server, *store.Store, *engine.Engine, *runtime.MockRunner, string) {
+func newAttachmentTestServer(t testing.TB) (*Server, *store.Store, *engine.Engine, *runtime.MockRunner, string) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "clowder.db")

@@ -343,7 +343,7 @@ func (s *Server) publishArtifact(r *http.Request, a artifactArgs, topic string) 
 			return nil, err
 		}
 		defer f.Close()
-		in.File, in.FileName, in.SourcePath, in.Size = f, filepath.Base(path), path, size
+		in.File, in.FileName, in.SourcePath, in.Size = f, s.resolveLocalWorkDisplayName(in.TopicID, path), path, size
 	}
 	if strings.TrimSpace(a.Slug) == "" {
 		in.Slug = generatedArtifactSlug(a.Title)

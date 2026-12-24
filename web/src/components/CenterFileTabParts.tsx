@@ -15,9 +15,8 @@ import type { RefObject } from "react";
 import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
 import {
   describeFilePreviewError,
-  MAX_WORK_VIDEO_BYTES,
+  getVideoSaveWorkLimitKind,
   parentDirOfPath,
-  REMOTE_TUNNEL_MAX_VIDEO_BYTES,
 } from "../lib/fileRef";
 import { relayClient } from "../lib/relayClient";
 import { useI18n } from "../lib/i18n";
@@ -157,12 +156,10 @@ function FileTabSystemActionButtons({ actionPath }: { actionPath: string }) {
 function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPath">) {
   const { L } = useI18n();
   const { topicId, tab, data, previewKind, actionPath, displayRef, downloadHref, isMd, isHtmlPreviewable, isCodeView, richMode, softWrap, selStart, quoteLabel, copied } = props;
-  const isRemoteOversizedVideo = Boolean(
-    data &&
-      previewKind === "video" &&
-      relayClient.isRemoteMode() &&
-      data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
-  );
+  const videoLimitKind = data
+    ? getVideoSaveWorkLimitKind(previewKind, data.size, relayClient.isRemoteMode(), data.canPublishLocal)
+    : null;
+  const isRemoteOversizedVideo = videoLimitKind === "remote_oversized";
   const showDownloadBtn = Boolean(
     downloadHref &&
       !isRemoteOversizedVideo &&
@@ -183,17 +180,23 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
   );
 
   const fileActions = useFileActions();
-  const saveWorkDisabledReason = isRemoteOversizedVideo
-    ? L(
-        "当前远程连接暂不支持处理大视频，请在本机打开。",
-        "This remote connection cannot handle large videos right now. Open it on the host machine.",
-      )
-    : data && previewKind === "video" && data.size > MAX_WORK_VIDEO_BYTES
+  const saveWorkDisabledReason =
+    videoLimitKind === "remote_oversized"
       ? L(
-          "视频超过 1 GiB 作品上限，仍可本机播放和下载。",
-          "Videos larger than 1 GiB cannot be saved as works. Local playback and download remain available.",
+          "当前远程连接暂不支持处理大视频，请在本机打开。",
+          "This remote connection cannot handle large videos right now. Open it on the host machine.",
         )
-      : undefined;
+      : videoLimitKind === "lan_oversized"
+        ? L(
+            "当前非本机连接暂不支持保存超过 64 MiB 的视频，请在本机打开。",
+            "Non-local connections cannot save videos larger than 64 MiB. Open it on the host machine.",
+          )
+        : videoLimitKind === "work_oversized"
+          ? L(
+              "视频超过 1 GiB 作品上限，仍可本机播放和下载。",
+              "Videos larger than 1 GiB cannot be saved as works. Local playback and download remain available.",
+            )
+          : undefined;
 
   return (
     <div className="center-viewer-actions">
