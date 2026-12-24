@@ -217,13 +217,17 @@ const compactionSessions = [
     cliSessionId: 'native-opus',
   },
 ];
+/** The transport deadline each compact-native call asked for, in call order. */
+const compactionDeadlines: Array<number | null | undefined> = [];
 function compactionApi(capability: () => Response, compact: () => Response, sessions = compactionSessions) {
   const posts: string[] = [];
-  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+  compactionDeadlines.length = 0;
+  vi.mocked(apiFetch).mockImplementation(async (path, init, options) => {
     const p = String(path);
     if (p === '/api/threads/pdl-test/native-compaction-capabilities') return capability();
     if (p.endsWith('/compact-native')) {
       posts.push(String(init?.body));
+      compactionDeadlines.push(options?.mutationTimeoutMs);
       return compact();
     }
     if (p.startsWith('/api/threads/pdl-test/invocations?')) return response({ invocations: [], total: 0 });
@@ -263,6 +267,23 @@ it('native compaction sends the exact native session only for a capable member a
   reply = () => response({ outcome: 'not_needed', cursorState: 'preserved', contextUsageStatus: 'unavailable' });
   await act(() => result.current.action('stCompress', { k: 'mcode-m4' }));
   expect(member('mcode-m4').compactResult).toEqual({ outcome: 'not_needed', usageUnavailable: true });
+});
+it('native compaction waits past the route native deadline instead of the default transport deadline', async () => {
+  compactionApi(
+    () => response({ catIds: ['mcode-m4'] }),
+    () => response({ outcome: 'observed', cursorState: 'preserved' }),
+  );
+  const { result, member } = await compactionWorkbench();
+  await waitFor(() => expect(member('mcode-m4').nativeCompact).toBe(true));
+  await act(() => result.current.action('stCompress', { k: 'mcode-m4' }));
+  // Admission and initialize may take 30 s before the native compact starts its
+  // own 120 s, so the client has to outwait 150 s of server budgets. A real
+  // session took 28–75 s, so the default 30 s gave up first and the server
+  // finished a compaction the client had already reported as failed.
+  expect(compactionDeadlines).toHaveLength(1);
+  expect(compactionDeadlines[0]).toBeGreaterThan(150_000);
+  // The same-origin rewrite proxy closes the request at 190 s.
+  expect(compactionDeadlines[0]).toBeLessThan(190_000);
 });
 it('an unconfirmed capability leaves native compaction unavailable and never writes', async () => {
   const posts = compactionApi(

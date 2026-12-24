@@ -37,6 +37,14 @@ const NATIVE_COMPACTION_FAILURES: Readonly<Record<string, string>> = {
   NATIVE_COMPACTION_CURSOR_CHANGED: '压缩期间读取位置已变化，请刷新后重试。',
   NATIVE_COMPACTION_FAILED: '原生压缩失败',
 };
+// Two server budgets run in sequence. Carrier admission and initialize take up
+// to 30 s (acp-stdio-leases.ts); only then does the native compact start its own
+// 120 s, the route's timeoutMs. A real session took 28–75 s, so the 30 s default
+// transport deadline gave up first while the server went on and finished a
+// compaction the client had already reported as failed. 170 s outwaits the 150 s
+// of server budgets with room for the route's writes and the response, and stays
+// under the 190 s of the same-origin rewrite proxy.
+const NATIVE_COMPACTION_TIMEOUT_MS = 170_000;
 export interface NativeCompactionResult {
   catId: string;
   sessionId: string;
@@ -396,9 +404,14 @@ export function useExecutionBindings(
         if (!current?.cliSessionId) throw new Error('没有 CLI 会话 ID，不能压缩');
         let outcome: unknown, contextUsageStatus: unknown;
         try {
-          ({ outcome, contextUsageStatus } = await write<{ outcome?: unknown; contextUsageStatus?: unknown }>(
+          ({ outcome, contextUsageStatus } = await request<{ outcome?: unknown; contextUsageStatus?: unknown }>(
             `/api/threads/${encodeURIComponent(data.threadId)}/sessions/${encodeURIComponent(args.k)}/compact-native`,
-            { sessionId: current.cliSessionId },
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sessionId: current.cliSessionId }),
+            },
+            { mutationTimeoutMs: NATIVE_COMPACTION_TIMEOUT_MS },
           ));
         } catch (error) {
           const code = (error as { code?: unknown }).code;
