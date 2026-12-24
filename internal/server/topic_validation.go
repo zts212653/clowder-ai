@@ -208,18 +208,11 @@ func resolveHarnessEffortLevels(cached []runtime.DetectedHarness, adapter, model
 
 func findEffectiveHarnessModelOption(h runtime.DetectedHarness, explicitModel string) *runtime.ModelOption {
 	if explicitModel != "" {
-		for i := range h.ModelOptions {
-			if strings.EqualFold(strings.TrimSpace(h.ModelOptions[i].ID), explicitModel) {
-				return &h.ModelOptions[i]
-			}
-		}
-		return nil
+		return runtime.ResolveModelOption(h.ModelOptions, explicitModel)
 	}
 	if defID := strings.TrimSpace(h.DefaultModel); defID != "" {
-		for i := range h.ModelOptions {
-			if strings.EqualFold(strings.TrimSpace(h.ModelOptions[i].ID), defID) {
-				return &h.ModelOptions[i]
-			}
+		if opt := runtime.ResolveModelOption(h.ModelOptions, defID); opt != nil {
+			return opt
 		}
 	}
 	for i := range h.ModelOptions {

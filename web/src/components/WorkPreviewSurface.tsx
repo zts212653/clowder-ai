@@ -9,14 +9,12 @@ import {
   type WorkCardRef,
   type WorkVersion,
 } from "../lib/api";
-import { isDesktopApp } from "../lib/desktopBridge";
 import { useI18n } from "../lib/i18n";
 import {
   openExternalLink,
   openQuickBrowserLink,
   supportsDesktopQuickBrowser,
 } from "../lib/openRouter";
-import { workDownloadKey } from "../lib/workDownload";
 import { isOfficeDocument } from "../lib/workFileKind";
 import { resolveWorkOpenExternalUrl } from "../lib/workPreviewFit";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
@@ -125,22 +123,16 @@ function WorkPreviewUnavailableState({
 
 function WorkPreviewUnsupportedDoc({
   activeVer,
-  desktopApp,
-  downloading,
   downloadUrl,
   windowExpanded,
   onExitWindowExpanded,
   onOpenPreviewPlugins,
-  onDownloadClick,
 }: {
   activeVer: WorkVersion;
-  desktopApp: boolean;
-  downloading: boolean;
   downloadUrl: string;
   windowExpanded: boolean;
   onExitWindowExpanded: () => void;
   onOpenPreviewPlugins?: (fileName: string) => void;
-  onDownloadClick: () => void;
 }) {
   const { L } = useI18n();
   return (
@@ -165,15 +157,9 @@ function WorkPreviewUnsupportedDoc({
           {L("打开预览插件设置", "Preview plugin settings")}
         </button>
       )}
-      {desktopApp ? (
-        <button type="button" className="work-act-btn" disabled={downloading} onClick={onDownloadClick}>
-          {L("下载文件", "Download")}
-        </button>
-      ) : (
-        <a className="work-act-btn" href={downloadUrl} download={activeVer.fileName}>
-          {L("下载文件", "Download")}
-        </a>
-      )}
+      <a className="work-act-btn" href={downloadUrl} download={activeVer.fileName}>
+        {L("下载文件", "Download")}
+      </a>
     </div>
   );
 }
@@ -274,8 +260,6 @@ interface WorkPreviewStageContentProps {
   data: ReturnType<typeof useWorkPreviewData>;
   fit: ReturnType<typeof useWorkPreviewFit>;
   fallbackRef?: WorkCardRef;
-  desktopApp: boolean;
-  downloading: boolean;
   downloadUrl: string;
   onOpenPreviewPlugins?: (fileName: string) => void;
   onOpenWork?: (workId: string, version?: number) => void;
@@ -288,8 +272,8 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
   const { activeKind, docKind, provider, shouldProbeHtml, textContent, textLoading } = data;
   const verKind = activeKind ?? work.kind;
   if (activeVer.items && activeVer.items.length > 1) {
-    return <WorkGallery key={workDownloadKey(work.id, activeVer.version)} workId={work.id}
-      version={activeVer} items={activeVer.items} hostId={data.hostId} desktop={p.desktopApp} download={data} />;
+    return <WorkGallery key={`${work.id}:${activeVer.version}`} workId={work.id}
+      version={activeVer} items={activeVer.items} hostId={data.hostId} />;
   }
 
   return (
@@ -346,13 +330,10 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
       {docKind === "unsupported" && (
         <WorkPreviewUnsupportedDoc
           activeVer={activeVer}
-          desktopApp={p.desktopApp}
-          downloading={p.downloading}
           downloadUrl={p.downloadUrl}
           windowExpanded={fit.windowExpanded}
           onExitWindowExpanded={() => fit.setWindowExpanded(false)}
           onOpenPreviewPlugins={p.onOpenPreviewPlugins}
-          onDownloadClick={data.handleDownloadClick}
         />
       )}
       {verKind === "media" && <WorkPreviewMediaContent work={work} activeVer={activeVer} rawUrl={rawUrl} />}
@@ -404,10 +385,6 @@ function buildWorkSurfaceViewMeta({
   const downloadUrl = rawUrl.startsWith("blob:")
     ? rawUrl
     : workVersionRawUrl(work.id, activeVer.version, true);
-  const downloadKey = workDownloadKey(work.id, activeVer.version);
-  const activeDownload = data.downloadState?.key === downloadKey ? data.downloadState : null;
-  const desktopApp = isDesktopApp();
-  const downloading = activeDownload?.phase === "downloading";
   const authorAgent = activeVer.agentId
     ? agentMap.get(activeVer.agentId)
     : work.agentId
@@ -432,9 +409,6 @@ function buildWorkSurfaceViewMeta({
     quickBrowserAvailable,
     handleOpenDetached,
     downloadUrl,
-    activeDownload,
-    desktopApp,
-    downloading,
     authorAgent,
     authorName,
     isHtmlPreview,
@@ -514,14 +488,7 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
         canOpenDetached={meta.canOpenDetached}
         quickBrowserAvailable={meta.quickBrowserAvailable}
         onOpenDetached={meta.handleOpenDetached}
-        desktopApp={meta.desktopApp}
-        downloading={meta.downloading}
         downloadUrl={meta.downloadUrl}
-        {...((activeVer.items?.length ?? 0) > 1 ? { activeDownload: null } : {
-          activeDownload: meta.activeDownload,
-          onDownloadClick: data.handleDownloadClick,
-          onRevealClick: data.handleRevealClick,
-        })}
         onOpenLibrary={p.onOpenLibrary}
         onDeleteWork={() => void data.deleteCurrentWork()}
         authorAgent={meta.authorAgent}
@@ -539,8 +506,6 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
             data={data}
             fit={fit}
             fallbackRef={p.fallbackRef}
-            desktopApp={meta.desktopApp}
-            downloading={meta.downloading}
             downloadUrl={meta.downloadUrl}
             onOpenPreviewPlugins={p.onOpenPreviewPlugins}
             onOpenWork={p.onOpenWork}

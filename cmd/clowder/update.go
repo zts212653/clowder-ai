@@ -262,7 +262,7 @@ func updateFromSource(opts updateOptions, targetBin string, desktopInst *updater
 	ldflags := fmt.Sprintf("-s -w -X main.version=%s -X main.commit=%s -X main.buildDate=%s", newVer, gitCommit, nowUTC)
 
 	newBinPath := filepath.Join(tmpDir, binaryFilename(opts.GOOS))
-	if err := runBuildStep(repoRoot, out, "go", "build", "-ldflags", ldflags, "-o", newBinPath, "./cmd/clowder"); err != nil {
+	if err := runBuildStep(repoRoot, out, "go", "build", "-trimpath", "-ldflags", ldflags, "-o", newBinPath, "./cmd/clowder"); err != nil {
 		return "", targetBin, "", false, fmt.Errorf("Go 二进制编译失败（运行中服务未受影响）: %w", err)
 	}
 	if err := smokeTestBinary(newBinPath); err != nil {

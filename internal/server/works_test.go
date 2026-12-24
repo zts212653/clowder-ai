@@ -821,9 +821,9 @@ func TestWorksVersionRawCanceledRequestReturns499Without5xxLog(t *testing.T) {
 		path   string
 	}{
 		{name: "raw", method: http.MethodGet, path: rawPath},
+		{name: "raw-download", method: http.MethodGet, path: rawPath + "?download=1"},
 		{name: "list", method: http.MethodGet, path: "/api/v1/works"},
 		{name: "get", method: http.MethodGet, path: "/api/v1/works/" + pub.Work.ID},
-		{name: "download", method: http.MethodPost, path: "/api/v1/works/" + pub.Work.ID + "/versions/1/download"},
 	} {
 		logBuf.Reset()
 		canceledCtx, cancel := context.WithCancel(context.Background())

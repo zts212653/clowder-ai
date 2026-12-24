@@ -160,6 +160,14 @@ test("resolveTopicAttentionTargets prioritizes newest pending approvals, attenti
   ];
   assert.deepEqual(resolveTopicAttentionTargets(tpErr, pending, msgs), ["msg-err-2", "msg-err-1"]);
 
+  // Error topic caused by an unexpected interruption also resolves the interrupted message target.
+  const tpInterruptedErr = makeTopic({ id: "t-int", status: "error", statusNote: "上次运行意外中断" });
+  const interruptedMsgs: Message[] = [
+    { id: "m-u1", topicId: "t-int", seq: 1, channel: "public", senderType: "user", content: "hi", status: "complete", createdAt: "2026-12-22T08:00:00Z" },
+    { id: "m-int-1", topicId: "t-int", seq: 2, channel: "public", senderType: "agent", content: "partial", status: "interrupted", createdAt: "2026-12-22T08:01:00Z" },
+  ];
+  assert.deepEqual(resolveTopicAttentionTargets(tpInterruptedErr, [], interruptedMsgs), ["m-int-1"]);
+
   // Needs-reply topic without attentionMessageId falls back to pingReason message in timeline.
   const tpFallback = makeTopic({ id: "t-2", status: "needs_reply", needsReplyNote: "@了你" });
   const fallbackMsgs: Message[] = [

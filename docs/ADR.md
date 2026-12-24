@@ -61,7 +61,7 @@
 - **影响与约束**：`POST /api/v1/local/handover` 严格限定本机 loopback；Windows 不支持 `SCM_RIGHTS` 时自动回退到空闲检查重启；双实例短时共存依赖 SQLite WAL，新增 schema 迁移须保持向后兼容。
 
 ### 015：猫咖原生定时任务调度（`internal/scheduler` + 话题原生承载 + 分组行主从工作台）
-在业务 SQLite 新增 `schedules` 表（`topics.schedule_id` + `messages.sender_type = 'schedule'`），由 `internal/scheduler` 内置纯 Go 5 位 Cron 解析与 15s 轮询器复用现有话题、槽位队列、SSE 与「待我回复」提醒；支持可选前置条件脚本（`check_cmd` / `check_timeout_sec`，零 token 先跑本机命令：`0` 命中并注入截断后 `stdout`、`1` 静默跳过、`>=2`/超时标错不唤醒，上一轮未完则跳过）。左栏 `.sb-nav` 设「定时任务」入口，采用苹果分组行主从工作台，支持「复用固定话题 / 每次新建话题」与导入 `~/.paseo/schedules/*.json`。
+在业务 SQLite 新增 `schedules` 表（`topics.schedule_id` + `messages.sender_type = 'schedule'`），由 `internal/scheduler` 内置纯 Go 5 位 Cron 解析与 15s 轮询器复用现有话题、槽位队列、SSE 与「待我回复」提醒；支持可选前置条件脚本（`check_cmd` / `check_timeout_sec`，零 token 先跑本机命令：`0` 命中并注入截断后 `stdout`、`1` 静默跳过、脚本异常或超时直接唤醒配置成员排查修复，仅当无法唤醒成员或目录校验失败时兜底通知人，上一轮未完则跳过）。左栏 `.sb-nav` 设「定时任务」入口，采用苹果分组行主从工作台，支持「复用固定话题 / 每次新建话题」与导入 `~/.paseo/schedules/*.json`。
 - **曾考虑的方案**：继续依赖外部 Paseo / `launchd` 再调用 `clowder emit`，或采用单列时间轨 / 因果流向卡 / 双栏重表单。前者 UI 不可管且被 `<external_event>` 降权；UI 经多范式评审选定苹果分组行主从工作台。
 - **影响与约束**：休眠或停机超过 2 分钟宽限窗口的触发点直接跳过并顺延，不集中补跑；热交接期间旧实例 `SetDraining` 立刻停表、新实例接管端口后才 `StartScheduler` 杜绝重复触发；不另建 `schedule_runs` 历史表，运行记录从 `messages`/`topics` 派生。
 

@@ -5,7 +5,7 @@ import type { AccountsSnapshot, Agent, DetectedHarness } from "../../lib/api";
 import { refreshHarnessesThenNotify } from "../../lib/harnessRefresh";
 import { useI18n } from "../../lib/i18n";
 import { supportsFast } from "../../lib/memberDraft";
-import { dshRoute, formatEffortDefaultTag, formatEffortShort, formatEffortTooltip, resolveEffortTier, shortenModelLabel } from "../../lib/topicEffort";
+import { dshRoute, formatEffortDefaultTag, formatEffortShort, formatEffortTooltip, resolveEffortTier, resolveModelOption, shortenModelLabel } from "../../lib/topicEffort";
 import { HarnessGlyph, getHarnessInfo } from "../../ui/AgentAvatar";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import {
@@ -259,7 +259,7 @@ export function MemberRuntimeCard({
   const currentHarness = useMemo(() => harnesses.find((h) => h.id === draft.adapter), [harnesses, draft.adapter]);
   const currentModelOptions = useMemo(() => resolveHarnessModelOptions(currentHarness, draft.adapter), [currentHarness, draft.adapter]);
   const selectedModelOption = useMemo(
-    () => (draft.model ? currentModelOptions.find((m) => m.id === draft.model) ?? null : null),
+    () => (draft.model ? resolveModelOption(draft.model, currentModelOptions) ?? null : null),
     [currentModelOptions, draft.model],
   );
   const fastSupported =

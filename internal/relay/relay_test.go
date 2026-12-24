@@ -916,9 +916,7 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodPut, "/api/v1/topics/auto-pin"},
 		{http.MethodGet, "/api/v1/topics/auto-pin"},
 		{http.MethodPut, "/api/v1/topics/auto-archive"},
-		// Works host download / reveal / open
-		{http.MethodPost, "/api/v1/works/w1/versions/1/download"},
-		{http.MethodPost, "/api/v1/works/w1/versions/1/download/reveal"},
+		// Works host open
 		{http.MethodPost, "/api/v1/works/w1/open"},
 		// System, terminals, MCP, accounts, plugins, local, feedback, schedules, relay config
 		{http.MethodGet, "/api/v1/system/runtime"},

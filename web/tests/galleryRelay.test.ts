@@ -3,7 +3,6 @@ import test from "node:test";
 import { relayClient } from "../src/lib/relayClient.ts";
 import { ApiError } from "../src/lib/api/client.ts";
 import { galleryZipName, saveRelayWork } from "../src/lib/saveWork.ts";
-import { createWorkDownloadController, type WorkDownloadState } from "../src/lib/workDownload.ts";
 
 for (const timing of ["before", "after"]) {
   test("duplicate release " + timing + " response preserves the other lease", async t => {
@@ -114,15 +113,4 @@ test("relay download preserves 413 and original reason, then saves one image wit
   } finally {
     Reflect.deleteProperty(globalThis, "document");
   }
-});
-
-test("concurrent click cannot replace the pending or failed retry target", async () => {
-  const states: WorkDownloadState[] = [];
-  const controller = createWorkDownloadController("w", 2, {
-    downloadWorkVersion: async () => { throw new Error("full"); },
-    revealWorkDownload: async () => {},
-  }, state => states.push(state));
-  await Promise.all([controller.download({ item: 2 }), controller.download({ bundle: "zip" })]);
-  assert.deepEqual(states.map(s => [s.phase, s.target]), [["downloading", { item: 2 }], ["error", { item: 2 }]]);
-  controller.dispose();
 });

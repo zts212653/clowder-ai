@@ -4,12 +4,113 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
+
+var (
+	reProactiveLoopID      = regexp.MustCompile(`^loop_[0-9a-fA-F]{4,}$`)
+	reProactiveMemID       = regexp.MustCompile(`^mem_[0-9a-fA-F]{4,}$`)
+	reProactiveUUID        = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	reProactiveMDLoopLink  = regexp.MustCompile(`^\[([^\]]*)\]\(clowder://loop/([^)\s]+)\)$`)
+	reProactiveMDTopicLink = regexp.MustCompile(`^\[([^\]]*)\]\(clowder://topic/([^)\s]+)\)$`)
+)
+
+func isInternalProactiveID(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "clowder://loop/") ||
+		strings.HasPrefix(lower, "clowder://topic/") ||
+		strings.HasPrefix(lower, "loop:") ||
+		strings.HasPrefix(lower, "topic:") {
+		return true
+	}
+	return reProactiveLoopID.MatchString(s) || reProactiveMemID.MatchString(s) || reProactiveUUID.MatchString(s)
+}
+
+func (m *Manager) resolveProactiveCue(ctx context.Context, rawCue string, loops []OpenLoop, mems []Memory) string {
+	c := strings.TrimSpace(rawCue)
+	if c == "" {
+		return ""
+	}
+	lookupLoopTitle := func(id string) string {
+		id = strings.TrimSpace(id)
+		for _, lp := range loops {
+			if lp.ID == id {
+				return strings.TrimSpace(lp.Title)
+			}
+		}
+		return ""
+	}
+	lookupTopicTitle := func(id string) string {
+		id = strings.TrimSpace(id)
+		if id == "" || m.store == nil {
+			return ""
+		}
+		if tp, err := m.store.GetTopic(ctx, id); err == nil {
+			return strings.TrimSpace(tp.Title)
+		}
+		return ""
+	}
+
+	if sub := reProactiveMDLoopLink.FindStringSubmatch(c); len(sub) == 3 {
+		if title := lookupLoopTitle(sub[2]); title != "" {
+			return title
+		}
+		label := strings.TrimSpace(sub[1])
+		if label != "" && !isInternalProactiveID(label) {
+			return label
+		}
+		return ""
+	}
+	if sub := reProactiveMDTopicLink.FindStringSubmatch(c); len(sub) == 3 {
+		if title := lookupTopicTitle(sub[2]); title != "" {
+			return title
+		}
+		label := strings.TrimSpace(sub[1])
+		if label != "" && !isInternalProactiveID(label) {
+			return label
+		}
+		return ""
+	}
+
+	lower := strings.ToLower(c)
+	switch {
+	case strings.HasPrefix(lower, "clowder://loop/"):
+		return lookupLoopTitle(c[len("clowder://loop/"):])
+	case strings.HasPrefix(lower, "loop:"):
+		return lookupLoopTitle(c[len("loop:"):])
+	case reProactiveLoopID.MatchString(c):
+		return lookupLoopTitle(c)
+	case strings.HasPrefix(lower, "clowder://topic/"):
+		return lookupTopicTitle(c[len("clowder://topic/"):])
+	case strings.HasPrefix(lower, "topic:"):
+		return lookupTopicTitle(c[len("topic:"):])
+	case reProactiveUUID.MatchString(c):
+		return lookupTopicTitle(c)
+	}
+
+	for _, mem := range mems {
+		if strings.EqualFold(mem.ID, c) {
+			title, _ := LocalizedMemoryDisplay(mem, m.resolvedLocale(ctx))
+			if title = strings.TrimSpace(title); title != "" {
+				return title
+			}
+			return ""
+		}
+	}
+	if reProactiveMemID.MatchString(c) {
+		return ""
+	}
+	return c
+}
 
 type proactiveReservation struct {
 	seq uint64
@@ -125,6 +226,8 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 		m.mu.Unlock()
 		return SayResult{}, err
 	}
+	loopsSnap := append([]OpenLoop(nil), m.loops...)
+	memsSnap := append([]Memory(nil), m.memories...)
 	m.mu.Unlock()
 
 	rollbackReservation := func() {
@@ -147,7 +250,7 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 		senderName = a.DisplayName
 	}
 	routingNote := "proactive"
-	if c := strings.TrimSpace(cue); c != "" {
+	if c := m.resolveProactiveCue(ctx, cue, loopsSnap, memsSnap); c != "" {
 		routingNote = "proactive:" + c
 	}
 	msg, err := m.store.CreateMessage(ctx, store.Message{

@@ -1,4 +1,5 @@
 import { ApiError } from "./api/client.ts";
+import { downloadBlobFile } from "./desktopDownload.ts";
 import { relayClient } from "./relayClient.ts";
 import { tr } from "./i18n.ts";
 
@@ -19,17 +20,7 @@ export async function saveRelayWork(path: string, name: string, hostId?: string,
 async function downloadRelayFile(path: string, name: string, hostId?: string) {
   const response = await relayClient.request(path, { method: "GET" }, hostId);
   if (!response.ok) throw new ApiError(response.status, await response.text() || "HTTP " + response.status);
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([response.bytes.slice()]));
-  link.download = name;
-  link.hidden = true;
-  document.body.appendChild(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-  }
+  await downloadBlobFile(new Blob([response.bytes.slice()]), name);
 }
 
 export function canSaveSource(src: string, origin: string) {

@@ -48,9 +48,6 @@ func TestEngineSplitLocksConcurrentAccess(t *testing.T) {
 				eng.notifyPublicCompleted("t1")
 				eng.notifyTurnRecord(TurnRecord{TopicID: "t1"})
 
-				// Interleave spawnQuota.mu and e.mu reads to verify lock independence.
-				_, _ = eng.consumeSpawnQuota("t1")
-				eng.resetSpawnQuota("t1")
 				_ = eng.ActiveAgents("t1")
 				_ = eng.IsTopicBusy("t1")
 			}

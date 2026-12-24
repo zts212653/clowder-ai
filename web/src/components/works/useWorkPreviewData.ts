@@ -7,7 +7,6 @@ import {
   type Work,
   type WorkCardRef,
   type WorkVersion,
-  type WorkTarget,
 } from "../../lib/api";
 import { tr } from "../../lib/i18n";
 import {
@@ -18,11 +17,6 @@ import {
   setCached,
   VIEW_CACHE_KEYS,
 } from "../../lib/viewCache";
-import {
-  createWorkDownloadController,
-  workDownloadKey,
-  type WorkDownloadState,
-} from "../../lib/workDownload";
 import { resolveWorkFileKind, resolveWorkVersionKind } from "../../lib/workFileKind";
 import { buildWorkSyncKey, resolveWorkLiveSyncState } from "../../lib/workPreviewSync";
 import { useContentProvider } from "../../ui/PluginViewFrame";
@@ -140,41 +134,6 @@ function useWorkDetailLoader(a: UseWorkDetailLoaderArgs) {
   }, [workId, initialVersion, retry, hostId, scopeKey, initialWorkSyncKey, fallbackRefRef]);
 
   return { work, setWork, loading, error, setError, selectedVersion, setSelectedVersion, titleDraft, setTitleDraft };
-}
-
-function useWorkDownloadState(activeWorkId: string, activeVersionNum: number) {
-  const [downloadState, setDownloadState] = useState<WorkDownloadState | null>(null);
-  const downloadControllerRef = useRef<ReturnType<typeof createWorkDownloadController> | null>(null);
-  const downloadScopeKey =
-    activeWorkId && activeVersionNum > 0 ? workDownloadKey(activeWorkId, activeVersionNum) : "";
-
-  useEffect(() => {
-    setDownloadState(null);
-    if (!downloadScopeKey) {
-      downloadControllerRef.current = null;
-      return;
-    }
-    const controller = createWorkDownloadController(
-      activeWorkId,
-      activeVersionNum,
-      api,
-      (next) => setDownloadState(next),
-    );
-    downloadControllerRef.current = controller;
-    return () => {
-      if (downloadControllerRef.current === controller) {
-        downloadControllerRef.current = null;
-      }
-      controller.dispose();
-    };
-  }, [downloadScopeKey, activeWorkId, activeVersionNum]);
-
-  return {
-    downloadState,
-    startDownload: (target: WorkTarget) => downloadControllerRef.current?.download(target),
-    handleDownloadClick: () => void downloadControllerRef.current?.download(),
-    handleRevealClick: () => void downloadControllerRef.current?.reveal(),
-  };
 }
 
 function useWorkTextContent({
@@ -363,7 +322,6 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
         : workVersionRawUrl(work.id, activeVer.version)
       : null;
   const media = useRelayMediaUrl(mediaUrl, hostId, retry);
-  const download = useWorkDownloadState(work?.id ?? "", activeVer?.version ?? 0);
   const provider = useContentProvider(activeVer?.fileName);
   const docKind =
     work && activeKind === "doc" && activeVer
@@ -395,10 +353,6 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
     selectedVersion: detail.selectedVersion, setSelectedVersion: detail.setSelectedVersion,
     versions, activeVer, activeKind, titleDraft: detail.titleDraft, setTitleDraft: detail.setTitleDraft,
     commitTitle, deleteCurrentWork, media, hostId,
-    startDownload: download.startDownload,
-    downloadState: download.downloadState,
-    handleDownloadClick: download.handleDownloadClick,
-    handleRevealClick: download.handleRevealClick,
     provider, docKind, shouldProbeHtml, textContent, textLoading,
   };
 }

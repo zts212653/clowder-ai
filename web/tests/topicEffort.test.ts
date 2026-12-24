@@ -14,6 +14,7 @@ import {
   resolveAgentRuntimeDisplay,
   resolveEffortTier,
   resolveMessageRuntimeMeta,
+  resolveModelOption,
   resolveModelOptionById,
   shortenModelLabel,
 } from "../src/lib/topicEffort.ts";
@@ -526,4 +527,105 @@ test("provider paths, JSON tuples, long fallback names and missing snapshots", (
 
 test("DSH displays offline tuples without a catalog", () => {
   assert.equal(resolveAgentRuntimeDisplay({ adapter: "deepseek", reasoningEffort: "", model: '["ollama","qwen3:8b"]' }, []).modelLabel, "ollama/qwen3:8b");
+});
+
+test("resolveModelOption and runtime display match prefixed and bare model IDs with exact priority", () => {
+  const bareList = [
+    {
+      id: "alpha-pro-v1",
+      label: "Alpha Pro",
+      effortLevels: ["low", "high"],
+      defaultEffort: "high",
+    },
+  ];
+  const prefixedList = [
+    {
+      id: "vendor/alpha-pro-v1",
+      label: "Alpha Pro",
+      effortLevels: ["low", "high"],
+      defaultEffort: "high",
+    },
+  ];
+  const bothList = [
+    {
+      id: "alpha-pro-v1",
+      label: "Alpha Pro (Bare)",
+      effortLevels: ["low", "medium"],
+      defaultEffort: "low",
+    },
+    {
+      id: "vendor/alpha-pro-v1",
+      label: "Alpha Pro (Vendor)",
+      effortLevels: ["low", "high"],
+      defaultEffort: "high",
+    },
+  ];
+
+  // Stored prefixed ID vs bare catalog list
+  assert.equal(resolveModelOption("vendor/alpha-pro-v1", bareList)?.id, "alpha-pro-v1");
+  // Stored bare ID vs prefixed catalog list
+  assert.equal(resolveModelOption("alpha-pro-v1", prefixedList)?.id, "vendor/alpha-pro-v1");
+  // Both present: exact match takes priority over loose slug fallback
+  assert.equal(resolveModelOption("vendor/alpha-pro-v1", bothList)?.id, "vendor/alpha-pro-v1");
+  assert.equal(resolveModelOption("alpha-pro-v1", bothList)?.id, "alpha-pro-v1");
+
+  const bareHarness: DetectedHarness = {
+    id: "custom-acp",
+    label: "Custom ACP",
+    binary: "custom-acp",
+    installed: true,
+    models: ["alpha-pro-v1"],
+    defaultEffortLevels: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    modelOptions: bareList,
+  };
+  const prefixedHarness: DetectedHarness = {
+    ...bareHarness,
+    models: ["vendor/alpha-pro-v1"],
+    modelOptions: prefixedList,
+  };
+  const bothHarness: DetectedHarness = {
+    ...bareHarness,
+    models: ["alpha-pro-v1", "vendor/alpha-pro-v1"],
+    modelOptions: bothList,
+  };
+
+  // Prefixed saved model against bare catalog resolves friendly label + per-model efforts
+  const dispPrefixed = resolveAgentRuntimeDisplay(
+    { adapter: "custom-acp", model: "vendor/alpha-pro-v1", reasoningEffort: "" },
+    [bareHarness],
+  );
+  assert.equal(dispPrefixed.modelLabel, "Alpha Pro");
+  assert.equal(dispPrefixed.effort, "high");
+  assert.deepEqual(
+    resolveAgentEffortMeta({ adapter: "custom-acp", model: "vendor/alpha-pro-v1" }, [bareHarness]),
+    { efforts: ["low", "high"], defaultEffort: "high" },
+  );
+
+  // Bare saved model against prefixed catalog resolves friendly label + per-model efforts
+  const dispBare = resolveAgentRuntimeDisplay(
+    { adapter: "custom-acp", model: "alpha-pro-v1", reasoningEffort: "" },
+    [prefixedHarness],
+  );
+  assert.equal(dispBare.modelLabel, "Alpha Pro");
+  assert.equal(dispBare.effort, "high");
+  assert.deepEqual(
+    resolveAgentEffortMeta({ adapter: "custom-acp", model: "alpha-pro-v1" }, [prefixedHarness]),
+    { efforts: ["low", "high"], defaultEffort: "high" },
+  );
+
+  // Both present: exact match wins for label and per-model effort
+  const dispExactPrefixed = resolveAgentRuntimeDisplay(
+    { adapter: "custom-acp", model: "vendor/alpha-pro-v1", reasoningEffort: "" },
+    [bothHarness],
+  );
+  assert.equal(dispExactPrefixed.modelLabel, "Alpha Pro (Vendor)");
+  assert.equal(dispExactPrefixed.effort, "high");
+
+  const dispExactBare = resolveAgentRuntimeDisplay(
+    { adapter: "custom-acp", model: "alpha-pro-v1", reasoningEffort: "" },
+    [bothHarness],
+  );
+  assert.equal(dispExactBare.modelLabel, "Alpha Pro (Bare)");
+  assert.equal(dispExactBare.effort, "low");
 });

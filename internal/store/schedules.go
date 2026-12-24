@@ -338,8 +338,8 @@ func (s *Store) UpdateScheduleRunState(ctx context.Context, id string, lastRunAt
 }
 
 // SettleRunningScheduleByTopic atomically transitions schedules currently in
-// last_status = 'running' for topicID to 'ok' or 'error' only when the topic's
-// persisted status in the topics table is no longer 'working'.
+// last_status = 'running' for topicID to 'ok', 'interrupted', or 'error' only
+// when the topic's persisted status in the topics table is no longer 'working'.
 func (s *Store) SettleRunningScheduleByTopic(ctx context.Context, topicID string) (int64, error) {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" {
@@ -350,6 +350,21 @@ func (s *Store) SettleRunningScheduleByTopic(ctx context.Context, topicID string
 		UPDATE schedules
 		SET last_status = CASE
 				WHEN (SELECT status FROM topics WHERE id = schedules.last_topic_id) = ? THEN 'error'
+				WHEN (
+					SELECT r.status FROM messages r
+					WHERE r.topic_id = schedules.last_topic_id
+					  AND (r.channel = '' OR r.channel = 'public')
+					  AND r.sender_type = 'agent'
+					  AND r.seq > COALESCE((
+							SELECT MAX(sm.seq) FROM messages sm
+							WHERE sm.topic_id = schedules.last_topic_id
+							  AND sm.sender_type = 'schedule'
+							  AND json_valid(sm.schedule_meta_json)
+							  AND json_extract(sm.schedule_meta_json, '$.scheduleId') = schedules.id
+					  ), 0)
+					ORDER BY r.seq DESC
+					LIMIT 1
+				) = ? THEN 'interrupted'
 				ELSE 'ok'
 			END,
 			last_error = CASE
@@ -365,6 +380,7 @@ func (s *Store) SettleRunningScheduleByTopic(ctx context.Context, topicID string
 				  AND t.status = ?
 		  )`,
 		string(TopicError),
+		string(StatusInterrupted),
 		string(TopicError),
 		now,
 		topicID,
@@ -487,9 +503,14 @@ func scanScheduleRunSummary(rows *sql.Rows) (ScheduleRunSummary, error) {
 		if item.Summary == "" {
 			item.Summary = "执行出错，请在话题中查看"
 		}
-	case lastReplyStatus == string(StatusInterrupted) && strings.TrimSpace(lastReplyContent) == "":
-		item.Status = "error"
-		item.Summary = "执行已中断"
+	case lastReplyStatus == string(StatusInterrupted):
+		item.Status = "interrupted"
+		excerpt := firstLineExcerpt(lastReplyContent, 110)
+		if excerpt != "" {
+			item.Summary = "已中断 · " + excerpt
+		} else {
+			item.Summary = "执行已中断"
+		}
 	default:
 		item.Status = "ok"
 		item.Summary = firstLineExcerpt(lastReplyContent, 120)

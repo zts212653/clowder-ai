@@ -1,5 +1,6 @@
 import { ApiError, api, topicFileDownloadUrl } from "./api.ts";
 import { supportsEmbeddedBrowser, isDesktopApp, openDesktopExternalURL, openDesktopQuickBrowser, supportsDesktopQuickBrowser } from "./desktopBridge.ts";
+import { downloadFileFromHref } from "./desktopDownload.ts";
 
 export { supportsDesktopQuickBrowser };
 
@@ -143,13 +144,8 @@ export async function openTarget(
 
   if (intent === "download") {
     const href = downloadHrefFor(target);
-    if (!href || typeof document === "undefined") return false;
-    const link = document.createElement("a");
-    link.href = href;
-    link.download = "";
-    link.rel = "noopener noreferrer";
-    link.click();
-    return true;
+    if (!href) return false;
+    return downloadFileFromHref(href, "");
   }
 
   if (target.kind === "url") {

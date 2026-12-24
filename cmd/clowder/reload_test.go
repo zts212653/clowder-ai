@@ -202,7 +202,7 @@ func buildBinsParallel(t *testing.T, specs [][2]string) {
 	errs := make(chan error, len(specs))
 	for _, spec := range specs {
 		go func(outPath, ver string) {
-			cmd := exec.Command("go", "build", "-ldflags", "-X main.version="+ver, "-o", outPath, ".")
+			cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version="+ver, "-o", outPath, ".")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				errs <- &exec.Error{Name: ver + ": " + string(out), Err: err}
 				return

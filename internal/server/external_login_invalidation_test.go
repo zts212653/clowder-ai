@@ -38,6 +38,8 @@ func isolateExternalLoginTestEnv(t *testing.T) string {
 
 	for key, val := range map[string]string{
 		"PATH": binDir, "HOME": home, "USERPROFILE": home,
+		"XDG_DATA_HOME":       filepath.Join(home, ".local", "share"),
+		"XDG_CONFIG_HOME":     filepath.Join(home, ".config"),
 		"APPDATA":             filepath.Join(home, "AppData", "Roaming"),
 		"LOCALAPPDATA":        filepath.Join(home, "AppData", "Local"),
 		"PI_CODING_AGENT_DIR": piDir,
@@ -45,7 +47,7 @@ func isolateExternalLoginTestEnv(t *testing.T) string {
 		t.Setenv(key, val)
 	}
 	for _, key := range strings.Fields(
-		"CODEX_HOME CLAUDE_CONFIG_DIR GROK_HOME KIMI_SHARE_DIR GEMINI_CLI_HOME DSH_HOME XDG_DATA_HOME " +
+		"CODEX_HOME CLAUDE_CONFIG_DIR GROK_HOME KIMI_SHARE_DIR GEMINI_CLI_HOME DSH_HOME " +
 			"NPM_CONFIG_PREFIX NVM_DIR NVM_HOME NVM_SYMLINK FNM_DIR PNPM_HOME VOLTA_HOME GROK_BIN_DIR " +
 			"KIMI_INSTALL_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN " +
 			"OPENAI_API_KEY CODEX_API_KEY GEMINI_API_KEY GOOGLE_API_KEY OPENROUTER_API_KEY " +

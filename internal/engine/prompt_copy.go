@@ -131,51 +131,52 @@ type systemPromptCopy struct {
 }
 
 type turnPromptCopy struct {
-	exhaustedPeersHead     string
-	exhaustedPeerLineFmt   string
-	exhaustedDefaultReason string
-	concurrentPeersHead    string
-	untitledTopic          string
-	peerAgentActFmt        string
-	peerAgentFmt           string
-	peerAgentSep           string
-	peerTopicLineFmt       string
-	concurrentPeersFoot    string
-	activePeersFmt         string
-	activePeersSep         string
-	critiqueHint           string
-	handoffGoalFmt         string
-	historyOmittedFmt      string
-	historyNoSessionFmt    string
-	historyIncrementalFmt  string
-	scheduleDefaultLabel   string
-	scheduleNamedPrefix    string
-	precheckHeading        string
-	crossDMNote            string
-	sameDMNote             string
-	triggerCrossDMFmt      string
-	triggerSameDMSuffix    string
-	systemLabel            string
-	selfMilestoneLabel     string
-	handoffSuffix          string
-	userLabel              string
-	speakerCrossDMOutFmt   string
-	speakerCrossDMInFmt    string
-	speakerSameDMFmt       string
-	speakerSelfReplySuffix string
-	replySeqFmt            string
-	replyNoSeqFmt          string
-	verbHandoff            string
-	verbParallel           string
-	targetSep              string
-	workPublishedFmt       string
-	goalLockRound1         string
-	goalLockManual         string
-	goalSetFmt             string
-	goalDraftFmt           string
-	newTopicFallback       string
-	titleAutoFmt           string
-	titleNamedFmt          string
+	exhaustedPeersHead         string
+	exhaustedPeerLineFmt       string
+	exhaustedDefaultReason     string
+	concurrentPeersHead        string
+	untitledTopic              string
+	peerAgentActFmt            string
+	peerAgentFmt               string
+	peerAgentSep               string
+	peerTopicLineFmt           string
+	concurrentPeersFoot        string
+	activePeersFmt             string
+	activePeersSep             string
+	critiqueHint               string
+	handoffGoalFmt             string
+	historyOmittedFmt          string
+	historyNoSessionFmt        string
+	historyIncrementalFmt      string
+	scheduleDefaultLabel       string
+	scheduleNamedPrefix        string
+	precheckHeading            string
+	crossDMNote                string
+	sameDMNote                 string
+	triggerCrossDMFmt          string
+	triggerSameDMSuffix        string
+	triggerSameDMHandoffSuffix string
+	systemLabel                string
+	selfMilestoneLabel         string
+	handoffSuffix              string
+	userLabel                  string
+	speakerCrossDMOutFmt       string
+	speakerCrossDMInFmt        string
+	speakerSameDMFmt           string
+	speakerSelfReplySuffix     string
+	replySeqFmt                string
+	replyNoSeqFmt              string
+	verbHandoff                string
+	verbParallel               string
+	targetSep                  string
+	workPublishedFmt           string
+	goalLockRound1             string
+	goalLockManual             string
+	goalSetFmt                 string
+	goalDraftFmt               string
+	newTopicFallback           string
+	titleAutoFmt               string
+	titleNamedFmt              string
 }
 
 var zhSystemCopy = systemPromptCopy{
@@ -240,10 +241,10 @@ var zhSystemCopy = systemPromptCopy{
 	protocolHeading:          "\n# 显式协作动作协议（Layer 1）\n",
 	protocolNaturalReply:     "- 正常用人话汇报结论；正文里的 `@某人` 不会自动触发同伴，也不会将话题标为「等你回复」（人类通过未读自然看到），不调交接即安静收口。\n",
 	protocolHandoffHead:      "- **显式交接**%s：\n",
-	protocolHandoffCmd:       "  - 单人：`%s handoff <同伴ID> \"下一步明确目标\" [--then <验收ID>] [--effort <档位>]` · 并行：`%s handoff <id1,id2> \"目标\" --parallel [--then <汇总ID|human>] [--effort <档位>]`\n",
+	protocolHandoffCmd:       "  - 单人：`%s handoff <同伴ID> \"下一步明确目标\" [--then <验收ID>] [--effort <档位>]` · 并行：`%s handoff <id1,id2> \"目标\" --parallel [--then <汇总ID|human>] [--effort <档位>]`（并行未写 `--then` 默认完成后交回自己汇总；仅给人类看时写 `--then human`）\n",
 	protocolTitleCmd:         "- **刷新话题标题**（人类手动改名除外）：`%s topic title \"简短准确标题\"`（4–16 字，也可在 `handoff` 附 `--title`）\n",
 	protocolRelayRule:        "- **接力准则**：共同任务未达里程碑或仍需同伴审校/复核/续跑时，**勿直接收口截断循环**，显式调 `handoff` 交给下一位。",
-	protocolRelayPeer:        "（`peer send` 仅用于并行私下对齐，**不会触发公屏下一轮接力**。）",
+	protocolRelayPeer:        "（`peer send` 仅用于私下对齐，默认不会自动触发公屏接力或唤醒空闲发起方；公屏派单请用 `handoff`，本话题私聊回合内也可显式调用 `handoff` 接回公屏。）",
 	humanHeading:             "\n# 拍板、审批与主动 @ 人类（仅需人类介入时调用）\n",
 	humanNoRoutine:           "- 日常答复、汇报进度或完成任务**不要**调用以下命令，直接回复即可。\n",
 	humanAskHead:             "- **有明确选项需拍板**（进收件箱并在话题原位展示，点完自动回执；勿调用 CLI 自带交互提问工具如 `ask_question`）%s：\n",
@@ -368,10 +369,10 @@ var enSystemCopy = systemPromptCopy{
 	protocolHeading:          "\n# Explicit Collaboration Protocol (Layer 1)\n",
 	protocolNaturalReply:     "- Reply naturally; plain `@mentions` in message text do not trigger other agents or mark the topic as awaiting reply. Not calling `handoff` quietly ends the turn.\n",
 	protocolHandoffHead:      "- **Explicit CLI handoff**%s:\n",
-	protocolHandoffCmd:       "  - Hand off to next member: `%s handoff <agentId> \"clear next goal\" [--then <reviewerId>] [--effort <level>]` (parallel: `%s handoff <id1,id2> \"goal\" --parallel [--then <summaryId|human>] [--effort <level>]`)\n",
+	protocolHandoffCmd:       "  - Hand off to next member: `%s handoff <agentId> \"clear next goal\" [--then <reviewerId>] [--effort <level>]` (parallel: `%s handoff <id1,id2> \"goal\" --parallel [--then <summaryId|human>] [--effort <level>]`; parallel defaults to returning to you unless `--then human` is passed)\n",
 	protocolTitleCmd:         "- **Name or refresh topic title** (unless manually renamed by user): `%s topic title \"Short Accurate Title\"` (3–8 words recommended; can also pass `--title` on `handoff`)\n",
 	protocolRelayRule:        "- **Multi-agent relay rule**: While shared work has not reached a milestone or still needs peer review/verification/continuation, **do not silently stop**—explicitly call `handoff`.",
-	protocolRelayPeer:        " (`peer send` is only for side-channel alignment during parallel work and **never triggers a public relay turn**.)",
+	protocolRelayPeer:        " (`peer send` is for side-channel alignment and never auto-wakes idle senders; use `handoff` for public delegation, or call `handoff` explicitly from a same-topic DM turn to resume the public thread.)",
 	humanHeading:             "\n# Decisions, Approvals & @Human (Only when human input is needed)\n",
 	humanNoRoutine:           "- Do **not** call these for routine replies, progress reports, or completed work—just reply normally.\n",
 	humanAskHead:             "- **Structured decision card** (when clear options exist; do not call CLI built-in interactive prompt tools like `ask_question`)%s:\n",
@@ -434,99 +435,101 @@ var enSystemCopy = systemPromptCopy{
 }
 
 var zhTurnCopy = turnPromptCopy{
-	exhaustedPeersHead:     "[同伴额度提醒] 以下同伴当前额度已耗尽，请勿向其交接（handoff）、派单（topic spawn --to）或私聊（peer send），优先改派其他可用同伴或自行处理：\n",
-	exhaustedPeerLineFmt:   "- %s（`%s`）：%s\n",
-	exhaustedDefaultReason: "额度已耗尽",
-	concurrentPeersHead:    "[同项目并发提醒] 当前另有话题正在操作相同项目目录，改动公共文件前建议先查看进展或私聊对齐：\n",
-	untitledTopic:          "未命名话题",
-	peerAgentActFmt:        "%s（`%s`：%s）",
-	peerAgentFmt:           "%s（`%s`）",
-	peerAgentSep:           "、",
-	peerTopicLineFmt:       "- 话题「%s」（ID: `%s`）：%s 正在干活\n",
-	concurrentPeersFoot:    "（看详情：`\"$CLOWDER_BIN\" peer peek <话题ID>`；跨话题私聊：`\"$CLOWDER_BIN\" peer send <成员ID> --topic <话题ID> \"消息\"`）\n\n",
-	activePeersFmt:         "[本话题并发状态] %s 正在回复中（尚未完成；本轮双方各自结束后系统不会自动续聊，如需对方审校、汇合或继续推进，请显式 handoff 给对方）。\n\n",
-	activePeersSep:         "、",
-	critiqueHint:           "[模式提示] 用户开启了 #critique：请直指问题、隐患与反例，不要客套。\n\n",
-	handoffGoalFmt:         "[明确交接目标] %s\n\n",
-	historyOmittedFmt:      "[对话历史 - 显示最近 %d 条，另有 %d 条更早消息因篇幅未展开；如需查阅完整记录可运行 \"$CLOWDER_BIN\" session read \"clowder:$CLOWDER_TOPIC_ID\"]\n%s\n[/对话历史]\n\n",
-	historyNoSessionFmt:    "[对话历史 - 本话题此前 %d 条消息]\n%s\n[/对话历史]\n\n",
-	historyIncrementalFmt:  "[对话历史 - 自你上次发言后的 %d 条消息]\n%s\n[/对话历史]\n\n",
-	scheduleDefaultLabel:   "定时任务",
-	scheduleNamedPrefix:    "定时任务 · ",
-	precheckHeading:        "[前置检查输出]",
-	crossDMNote:            "\n\n[跨话题私聊回复说明] 这是来自其他话题的私聊，你的回复仅记录在两边私聊折叠区，不会打扰主对话，也无法在私聊回合触发公屏 handoff；请简明直接回应。",
-	sameDMNote:             "\n\n[私聊回复说明] 这是同伴发来的私聊，你的回复仅记录在私聊折叠区，不会打扰主对话，也无法在私聊回合触发公屏 handoff 或自动唤醒对方开启新一轮主线；请简明直接回应，勿在私聊中静默吞掉公屏主线交付。",
-	triggerCrossDMFmt:      "来自话题「%[2]s」(%[3]s) 的 %[1]s（跨话题私聊）",
-	triggerSameDMSuffix:    "（私聊）",
-	systemLabel:            "系统",
-	selfMilestoneLabel:     "你上一轮的阶段汇报",
-	handoffSuffix:          "（交接）",
-	userLabel:              "用户",
-	speakerCrossDMOutFmt:   "跨话题私聊 %s→[%s]%s",
-	speakerCrossDMInFmt:    "跨话题私聊 [%s]%s→%s",
-	speakerSameDMFmt:       "私聊 %s→%s",
-	speakerSelfReplySuffix: "（你之前的发言）",
-	replySeqFmt:            "回复 #%d %s",
-	replyNoSeqFmt:          "回复 %s",
-	verbHandoff:            "交接",
-	verbParallel:           "并行",
-	targetSep:              "、",
-	workPublishedFmt:       "[发布作品：%s（slug=%s, v%d）]",
-	goalLockRound1:         "首轮已起草，仅人类可修改，你仅只读遵循",
-	goalLockManual:         "人类已锁定，仅只读遵循，不可自行改写",
-	goalSetFmt:             "[无穷模式 · 本话题唯一目标（%s）]\n%s",
-	goalDraftFmt:           "[无穷模式 · 首次起草本话题唯一目标]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼写清：目标、禁止滑向的红线、检验标准）。提交后该目标将每轮开头自动注入全员且对你只读，之后仅人类可查看和修改。",
-	newTopicFallback:       "新话题",
-	titleAutoFmt:           "[话题标题] 当前标题为「%s」（自动占位）。请在本轮调用 `%s topic title \"简短准确标题\"`（建议 4–16 字）为其命名。",
-	titleNamedFmt:          "[话题标题] 当前标题为「%s」（仅当讨论重心已明显切换时，调用 `%s topic title \"新标题\"` 刷新；否则无需调用）。",
+	exhaustedPeersHead:         "[同伴额度提醒] 以下同伴当前额度已耗尽，请勿向其交接（handoff）、派单（topic spawn --to）或私聊（peer send），优先改派其他可用同伴或自行处理：\n",
+	exhaustedPeerLineFmt:       "- %s（`%s`）：%s\n",
+	exhaustedDefaultReason:     "额度已耗尽",
+	concurrentPeersHead:        "[同项目并发提醒] 当前另有话题正在操作相同项目目录，改动公共文件前建议先查看进展或私聊对齐：\n",
+	untitledTopic:              "未命名话题",
+	peerAgentActFmt:            "%s（`%s`：%s）",
+	peerAgentFmt:               "%s（`%s`）",
+	peerAgentSep:               "、",
+	peerTopicLineFmt:           "- 话题「%s」（ID: `%s`）：%s 正在干活\n",
+	concurrentPeersFoot:        "（看详情：`\"$CLOWDER_BIN\" peer peek <话题ID>`；跨话题私聊：`\"$CLOWDER_BIN\" peer send <成员ID> --topic <话题ID> \"消息\"`）\n\n",
+	activePeersFmt:             "[本话题并发状态] %s 正在回复中（尚未完成；本轮双方各自结束后系统不会自动续聊，如需对方审校、汇合或继续推进，请显式 handoff 给对方）。\n\n",
+	activePeersSep:             "、",
+	critiqueHint:               "[模式提示] 用户开启了 #critique：请直指问题、隐患与反例，不要客套。\n\n",
+	handoffGoalFmt:             "[明确交接目标] %s\n\n",
+	historyOmittedFmt:          "[对话历史 - 显示最近 %d 条，另有 %d 条更早消息因篇幅未展开；如需查阅完整记录可运行 \"$CLOWDER_BIN\" session read \"clowder:$CLOWDER_TOPIC_ID\"]\n%s\n[/对话历史]\n\n",
+	historyNoSessionFmt:        "[对话历史 - 本话题此前 %d 条消息]\n%s\n[/对话历史]\n\n",
+	historyIncrementalFmt:      "[对话历史 - 自你上次发言后的 %d 条消息]\n%s\n[/对话历史]\n\n",
+	scheduleDefaultLabel:       "定时任务",
+	scheduleNamedPrefix:        "定时任务 · ",
+	precheckHeading:            "[前置检查输出]",
+	crossDMNote:                "\n\n[跨话题私聊回复说明] 这是来自其他话题的私聊，你的回复仅记录在两边私聊折叠区，不会打扰主对话，且不能触发本话题公屏 handoff；请简明直接回应（或用 `peer send --topic <原话题ID>` 回复）。",
+	sameDMNote:                 "\n\n[私聊回复说明] 这是本话题同伴发来的私聊，直接回复仅记录在私聊折叠区，不会打扰主对话，也不会唤醒已空闲的发起方；如需将结论推回公屏或唤醒发起方/其他同伴继续主线，请显式调用 `handoff <成员ID> \"目标\"`（回复后自动在公屏唤醒对方）。",
+	triggerCrossDMFmt:          "来自话题「%[2]s」(%[3]s) 的 %[1]s（跨话题私聊）",
+	triggerSameDMSuffix:        "（私聊）",
+	triggerSameDMHandoffSuffix: "（私聊交接）",
+	systemLabel:                "系统",
+	selfMilestoneLabel:         "你上一轮的阶段汇报",
+	handoffSuffix:              "（交接）",
+	userLabel:                  "用户",
+	speakerCrossDMOutFmt:       "跨话题私聊 %s→[%s]%s",
+	speakerCrossDMInFmt:        "跨话题私聊 [%s]%s→%s",
+	speakerSameDMFmt:           "私聊 %s→%s",
+	speakerSelfReplySuffix:     "（你之前的发言）",
+	replySeqFmt:                "回复 #%d %s",
+	replyNoSeqFmt:              "回复 %s",
+	verbHandoff:                "交接",
+	verbParallel:               "并行",
+	targetSep:                  "、",
+	workPublishedFmt:           "[发布作品：%s（slug=%s, v%d）]",
+	goalLockRound1:             "首轮已起草，仅人类可修改，你仅只读遵循",
+	goalLockManual:             "人类已锁定，仅只读遵循，不可自行改写",
+	goalSetFmt:                 "[无穷模式 · 本话题唯一目标（%s）]\n%s",
+	goalDraftFmt:               "[无穷模式 · 首次起草本话题唯一目标]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼写清：目标、禁止滑向的红线、检验标准）。提交后该目标将每轮开头自动注入全员且对你只读，之后仅人类可查看和修改。",
+	newTopicFallback:           "新话题",
+	titleAutoFmt:               "[话题标题] 当前标题为「%s」（自动占位）。请在本轮调用 `%s topic title \"简短准确标题\"`（建议 4–16 字）为其命名。",
+	titleNamedFmt:              "[话题标题] 当前标题为「%s」（仅当讨论重心已明显切换时，调用 `%s topic title \"新标题\"` 刷新；否则无需调用）。",
 }
 
 var enTurnCopy = turnPromptCopy{
-	exhaustedPeersHead:     "[Teammate Quota Notice] The following teammates are currently out of quota. Do NOT hand off (`handoff`), delegate (`topic spawn --to`), or DM (`peer send`) them; choose another available teammate or handle it yourself:\n",
-	exhaustedPeerLineFmt:   "- %s (`%s`): %s\n",
-	exhaustedDefaultReason: "Quota exhausted",
-	concurrentPeersHead:    "[Same-Project Concurrent Activity] Other topics are currently active in the same project directory. Check progress or DM before editing shared files:\n",
-	untitledTopic:          "Untitled Topic",
-	peerAgentActFmt:        "%s (`%s`: %s)",
-	peerAgentFmt:           "%s (`%s`)",
-	peerAgentSep:           ", ",
-	peerTopicLineFmt:       "- Topic \"%s\" (ID: `%s`): %s working\n",
-	concurrentPeersFoot:    "(Inspect: `\"$CLOWDER_BIN\" peer peek <topicId>`; DM: `\"$CLOWDER_BIN\" peer send <agentId> --topic <topicId> \"message\"`)\n\n",
-	activePeersFmt:         "[Concurrent Turn Status] %s currently replying (not finished yet; after each finishes, the system will not auto-continue—explicitly call handoff if you need review or follow-up).\n\n",
-	activePeersSep:         ", ",
-	critiqueHint:           "[Mode Hint] User enabled #critique: call out flaws, risks, and counterexamples directly without sugar-coating.\n\n",
-	handoffGoalFmt:         "[Explicit Handoff Goal] %s\n\n",
-	historyOmittedFmt:      "[Conversation History - latest %d messages shown, %d older omitted; run \"$CLOWDER_BIN\" session read \"clowder:$CLOWDER_TOPIC_ID\" for full transcript]\n%s\n[/Conversation History]\n\n",
-	historyNoSessionFmt:    "[Conversation History - %d prior messages in this topic]\n%s\n[/Conversation History]\n\n",
-	historyIncrementalFmt:  "[Conversation History - %d messages since your last reply]\n%s\n[/Conversation History]\n\n",
-	scheduleDefaultLabel:   "Scheduled Task",
-	scheduleNamedPrefix:    "Scheduled Task · ",
-	precheckHeading:        "[Pre-check Output]",
-	crossDMNote:            "\n\n[Cross-topic DM Note] This is a side-channel DM from another topic. Your reply is logged only in the DM fold and cannot trigger a public handoff; respond concisely and directly.",
-	sameDMNote:             "\n\n[DM Reply Note] This is a side-channel DM from a teammate. Your reply is logged only in the DM fold and will not trigger a public handoff; respond concisely without swallowing public deliverables.",
-	triggerCrossDMFmt:      "%[1]s from topic \"%[2]s\" (%[3]s) (Cross-topic DM)",
-	triggerSameDMSuffix:    " (DM)",
-	systemLabel:            "System",
-	selfMilestoneLabel:     "Your previous milestone report",
-	handoffSuffix:          " (Handoff)",
-	userLabel:              "User",
-	speakerCrossDMOutFmt:   "Cross-topic DM %s→[%s]%s",
-	speakerCrossDMInFmt:    "Cross-topic DM [%s]%s→%s",
-	speakerSameDMFmt:       "DM %s→%s",
-	speakerSelfReplySuffix: " (your earlier reply)",
-	replySeqFmt:            "replying to #%d %s",
-	replyNoSeqFmt:          "replying to %s",
-	verbHandoff:            "handoff",
-	verbParallel:           "parallel",
-	targetSep:              ", ",
-	workPublishedFmt:       "[Published Work: %s (slug=%s, v%d)]",
-	goalLockRound1:         "drafted in round 1; read-only to agents, human-editable only",
-	goalLockManual:         "locked by human; read-only, do not overwrite",
-	goalSetFmt:             "[Endless Mode · Single Topic Goal (%s)]\n%s",
-	goalDraftFmt:           "[Endless Mode · Draft Single Topic Goal]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines covering the objective, non-negotiable red lines, and verification criteria. Once submitted it becomes read-only to agents and is injected at the top of every round.",
-	newTopicFallback:       "New Topic",
-	titleAutoFmt:           "[Topic Title] Current title is \"%s\" (auto placeholder). Call `%s topic title \"Short Accurate Title\"` (3–8 words) in this turn to name it.",
-	titleNamedFmt:          "[Topic Title] Current title is \"%s\" (call `%s topic title \"New Title\"` only if the topic focus has clearly shifted; otherwise no need).",
+	exhaustedPeersHead:         "[Teammate Quota Notice] The following teammates are currently out of quota. Do NOT hand off (`handoff`), delegate (`topic spawn --to`), or DM (`peer send`) them; choose another available teammate or handle it yourself:\n",
+	exhaustedPeerLineFmt:       "- %s (`%s`): %s\n",
+	exhaustedDefaultReason:     "Quota exhausted",
+	concurrentPeersHead:        "[Same-Project Concurrent Activity] Other topics are currently active in the same project directory. Check progress or DM before editing shared files:\n",
+	untitledTopic:              "Untitled Topic",
+	peerAgentActFmt:            "%s (`%s`: %s)",
+	peerAgentFmt:               "%s (`%s`)",
+	peerAgentSep:               ", ",
+	peerTopicLineFmt:           "- Topic \"%s\" (ID: `%s`): %s working\n",
+	concurrentPeersFoot:        "(Inspect: `\"$CLOWDER_BIN\" peer peek <topicId>`; DM: `\"$CLOWDER_BIN\" peer send <agentId> --topic <topicId> \"message\"`)\n\n",
+	activePeersFmt:             "[Concurrent Turn Status] %s currently replying (not finished yet; after each finishes, the system will not auto-continue—explicitly call handoff if you need review or follow-up).\n\n",
+	activePeersSep:             ", ",
+	critiqueHint:               "[Mode Hint] User enabled #critique: call out flaws, risks, and counterexamples directly without sugar-coating.\n\n",
+	handoffGoalFmt:             "[Explicit Handoff Goal] %s\n\n",
+	historyOmittedFmt:          "[Conversation History - latest %d messages shown, %d older omitted; run \"$CLOWDER_BIN\" session read \"clowder:$CLOWDER_TOPIC_ID\" for full transcript]\n%s\n[/Conversation History]\n\n",
+	historyNoSessionFmt:        "[Conversation History - %d prior messages in this topic]\n%s\n[/Conversation History]\n\n",
+	historyIncrementalFmt:      "[Conversation History - %d messages since your last reply]\n%s\n[/Conversation History]\n\n",
+	scheduleDefaultLabel:       "Scheduled Task",
+	scheduleNamedPrefix:        "Scheduled Task · ",
+	precheckHeading:            "[Pre-check Output]",
+	crossDMNote:                "\n\n[Cross-topic DM Note] This is a side-channel DM from another topic. Your reply is logged only in the DM fold and cannot trigger a public handoff in this topic; respond concisely (or use `peer send --topic <originTopicId>`).",
+	sameDMNote:                 "\n\n[DM Reply Note] This is a same-topic DM from a teammate. A direct reply is logged only in the DM fold without disturbing main chat or waking an idle sender. If you need to bring the result back to the public thread or wake the sender/another teammate to continue, explicitly call `handoff <agentId> \"goal\"`.",
+	triggerCrossDMFmt:          "%[1]s from topic \"%[2]s\" (%[3]s) (Cross-topic DM)",
+	triggerSameDMSuffix:        " (DM)",
+	triggerSameDMHandoffSuffix: " (DM handoff)",
+	systemLabel:                "System",
+	selfMilestoneLabel:         "Your previous milestone report",
+	handoffSuffix:              " (Handoff)",
+	userLabel:                  "User",
+	speakerCrossDMOutFmt:       "Cross-topic DM %s→[%s]%s",
+	speakerCrossDMInFmt:        "Cross-topic DM [%s]%s→%s",
+	speakerSameDMFmt:           "DM %s→%s",
+	speakerSelfReplySuffix:     " (your earlier reply)",
+	replySeqFmt:                "replying to #%d %s",
+	replyNoSeqFmt:              "replying to %s",
+	verbHandoff:                "handoff",
+	verbParallel:               "parallel",
+	targetSep:                  ", ",
+	workPublishedFmt:           "[Published Work: %s (slug=%s, v%d)]",
+	goalLockRound1:             "drafted in round 1; read-only to agents, human-editable only",
+	goalLockManual:             "locked by human; read-only, do not overwrite",
+	goalSetFmt:                 "[Endless Mode · Single Topic Goal (%s)]\n%s",
+	goalDraftFmt:               "[Endless Mode · Draft Single Topic Goal]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines covering the objective, non-negotiable red lines, and verification criteria. Once submitted it becomes read-only to agents and is injected at the top of every round.",
+	newTopicFallback:           "New Topic",
+	titleAutoFmt:               "[Topic Title] Current title is \"%s\" (auto placeholder). Call `%s topic title \"Short Accurate Title\"` (3–8 words) in this turn to name it.",
+	titleNamedFmt:              "[Topic Title] Current title is \"%s\" (call `%s topic title \"New Title\"` only if the topic focus has clearly shifted; otherwise no need).",
 }
 
 func systemCopyForLocale(loc i18n.Locale) *systemPromptCopy {

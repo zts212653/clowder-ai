@@ -586,6 +586,7 @@ func (e *Engine) tryQueueHandoffRemote(ctx context.Context, in QueueHandoffInput
 		FromAgentID: fromID,
 		Targets:     in.Targets,
 		Goal:        in.Goal,
+		Effort:      in.Effort,
 		ThenNotify:  in.ThenNotify,
 		Title:       in.Title,
 		Parallel:    in.Parallel,
@@ -600,15 +601,26 @@ func (e *Engine) tryQueueHandoffRemote(ctx context.Context, in QueueHandoffInput
 			continue
 		}
 		if resp.OK {
+			var dispatches []store.ActionDispatch
+			if len(resp.Dispatches) > 0 {
+				dispatches = make([]store.ActionDispatch, len(resp.Dispatches))
+				for i, d := range resp.Dispatches {
+					dispatches[i] = store.ActionDispatch{Target: d.Target, Goal: d.Goal, Effort: d.Effort}
+				}
+			}
 			return QueueHandoffResult{
 				FromAgentID: resp.FromAgentID,
 				Action: store.ActionIntent{
 					Action:     resp.Action,
 					Targets:    resp.Targets,
 					Goal:       resp.Goal,
+					Effort:     resp.Effort,
 					ThenNotify: resp.ThenNotify,
 					Title:      resp.Title,
+					Dispatches: dispatches,
 				},
+				AddedTargets:   resp.AddedTargets,
+				UpdatedTargets: resp.UpdatedTargets,
 			}, true, nil
 		}
 		if resp.Closed {

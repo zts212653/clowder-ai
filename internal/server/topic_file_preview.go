@@ -114,6 +114,14 @@ func (s *Server) resolveAndStatTopicFile(
 	if err != nil {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
+			if isUnresolvedRelativePath(cleanPath) {
+				writeJSON(w, http.StatusNotFound, map[string]any{
+					"error": "path cannot be resolved in current project or topic history",
+					"code":  "unresolved_path",
+					"path":  cleanPath,
+				})
+				return "", "", nil, false
+			}
 			writeJSON(w, http.StatusNotFound, map[string]any{
 				"error": "file not found",
 				"code":  "not_found",

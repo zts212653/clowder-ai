@@ -337,3 +337,122 @@ func TestRFC3339NanoTrailingZeroOrdering(t *testing.T) {
 		t.Fatalf("idempotent second migration failed: %v", err)
 	}
 }
+
+func TestInterruptedScheduleRunSettlesNeutrally(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "sched-interrupted.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	sc, err := st.CreateSchedule(ctx, Schedule{
+		Name:       "巡检任务",
+		CronExpr:   "*/15 * * * *",
+		Prompt:     "巡检",
+		TopicMode:  ScheduleTopicReuse,
+		Enabled:    true,
+		LastStatus: "running",
+	})
+	if err != nil {
+		t.Fatalf("create schedule: %v", err)
+	}
+	tp, err := st.CreateTopic(ctx, Topic{
+		Title:      "巡检话题",
+		ScheduleID: sc.ID,
+		Status:     TopicWorking,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create topic: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := st.UpdateScheduleRunState(ctx, sc.ID, &now, "running", "", tp.ID, tp.ID); err != nil {
+		t.Fatalf("update schedule run state: %v", err)
+	}
+
+	meta := &ScheduleMeta{ScheduleID: sc.ID, ScheduleName: sc.Name}
+	// Run 1: interrupted after producing partial text.
+	run1, err := st.CreateMessage(ctx, Message{
+		TopicID:      tp.ID,
+		Channel:      ChannelPublic,
+		SenderType:   SenderSchedule,
+		SenderName:   sc.Name,
+		Content:      sc.Prompt,
+		ScheduleMeta: meta,
+		Status:       StatusComplete,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.CreateMessage(ctx, Message{
+		TopicID:    tp.ID,
+		Channel:    ChannelPublic,
+		SenderType: SenderAgent,
+		AgentID:    "claude",
+		Content:    "已检查前半部分",
+		Status:     StatusInterrupted,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Run 2 (latest): streaming when crash happened, with empty content.
+	run2, err := st.CreateMessage(ctx, Message{
+		TopicID:      tp.ID,
+		Channel:      ChannelPublic,
+		SenderType:   SenderSchedule,
+		SenderName:   sc.Name,
+		Content:      sc.Prompt,
+		ScheduleMeta: meta,
+		Status:       StatusComplete,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.CreateMessage(ctx, Message{
+		TopicID:    tp.ID,
+		Channel:    ChannelPublic,
+		SenderType: SenderAgent,
+		AgentID:    "claude",
+		Content:    "",
+		Status:     StatusStreaming,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.MarkInterruptedStreamingMessages(ctx); err != nil {
+		t.Fatalf("mark interrupted: %v", err)
+	}
+	gotTP, err := st.GetTopic(ctx, tp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotTP.Status != TopicIdle || gotTP.StatusNote != "" {
+		t.Fatalf("expected scheduled topic idle after restart, got status=%s note=%q", gotTP.Status, gotTP.StatusNote)
+	}
+
+	settled, err := st.SettleRunningScheduleByTopic(ctx, tp.ID)
+	if err != nil || settled != 1 {
+		t.Fatalf("expected 1 settled schedule, got %d err=%v", settled, err)
+	}
+	gotSched, err := st.GetSchedule(ctx, sc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSched.LastStatus != "interrupted" || gotSched.LastError != "" {
+		t.Fatalf("expected schedule lastStatus=interrupted with empty lastError, got status=%q err=%q", gotSched.LastStatus, gotSched.LastError)
+	}
+
+	runs, err := st.ListScheduleRuns(ctx, sc.ID, 10)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("expected 2 runs, got %+v err=%v", runs, err)
+	}
+	if runs[0].MessageID != run2.ID || runs[0].Status != "interrupted" || runs[0].Summary != "执行已中断" {
+		t.Fatalf("expected run2 neutral interrupted summary, got %+v", runs[0])
+	}
+	if runs[1].MessageID != run1.ID || runs[1].Status != "interrupted" || runs[1].Summary != "已中断 · 已检查前半部分" {
+		t.Fatalf("expected run1 neutral interrupted summary with excerpt, got %+v", runs[1])
+	}
+}

@@ -246,7 +246,7 @@ function MobileHeaderBanners({
             </>
           )}
           <button type="button" className="m-status-bar-btn" onClick={onDismissStatus}>
-            {L("已知晓", "Dismiss")}
+            {activeTopic.status === "error" ? L("忽略", "Dismiss") : L("已知晓", "Dismiss")}
           </button>
         </div>
       )}

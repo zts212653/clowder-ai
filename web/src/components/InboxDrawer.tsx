@@ -258,13 +258,17 @@ function InboxPendingRow({
         <button
           type="button"
           className="inbox-item-dismiss"
-          title={L("标为已知晓", "Mark as acknowledged")}
+          title={
+            entry.kind === "error"
+              ? L("忽略此报错并移出收件箱", "Dismiss error from Inbox")
+              : L("标为已知晓", "Mark as acknowledged")
+          }
           onClick={(e) => {
             e.stopPropagation();
             void onDismissTopicAttention(entry.topicId);
           }}
         >
-          {L("知晓", "Dismiss")}
+          {entry.kind === "error" ? L("忽略", "Dismiss") : L("知晓", "Dismiss")}
         </button>
       )}
     </div>

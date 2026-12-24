@@ -1,4 +1,5 @@
-import { isDesktopApp } from "./desktopBridge.ts";
+import { isDesktopApp, supportsDesktopDownload } from "./desktopBridge.ts";
+import { downloadFileFromHref } from "./desktopDownload.ts";
 import { openExternalLink, parseSafeExternalURL } from "./openRouter.ts";
 
 /**
@@ -82,10 +83,27 @@ export function shouldRouteClickToQuickBrowser(
 }
 
 /**
+ * Determines whether clicking an `<a href download>` inside the Wails desktop webview
+ * should be intercepted and routed to the native Save As bridge instead of being dropped
+ * by WKWebView.
+ */
+export function shouldInterceptDesktopDownloadAnchor(
+  rawHref: string | undefined,
+  opts: { hasDownload?: boolean; supportsDownload?: boolean },
+): boolean {
+  if (!opts.hasDownload || !opts.supportsDownload) return false;
+  const trimmed = (rawHref ?? "").trim();
+  if (!trimmed || trimmed.startsWith("#") || /\p{Cc}/u.test(trimmed)) return false;
+  if (/^javascript:/i.test(trimmed)) return false;
+  return true;
+}
+
+/**
  * Installs a document-level click interceptor inside the Wails desktop webview so every
- * external link (`https://`, `http://`, `mailto:`, `tel:`) opens cleanly: http(s) links
- * fall back to external opening if the route returns false or throws. Cmd/Ctrl+click and
- * non-web schemes go straight to the OS default browser/app.
+ * download link (`<a download>`) opens the native Save As dialog and every external link
+ * (`https://`, `http://`, `mailto:`, `tel:`) opens cleanly: http(s) links fall back to
+ * external opening if the route returns false or throws. Cmd/Ctrl+click and non-web
+ * schemes go straight to the OS default browser/app.
  */
 export function installDesktopExternalLinkInterceptor(
   onOpenURL?: (url: string) => boolean | Promise<boolean>,
@@ -99,9 +117,21 @@ export function installDesktopExternalLinkInterceptor(
     const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
     if (!anchor) return;
     const rawHref = anchor.getAttribute("href") ?? "";
+    const hasDownload = anchor.hasAttribute("download");
+    if (
+      shouldInterceptDesktopDownloadAnchor(rawHref, {
+        hasDownload,
+        supportsDownload: supportsDesktopDownload(),
+      })
+    ) {
+      e.preventDefault();
+      const suggested = anchor.getAttribute("download") || undefined;
+      void downloadFileFromHref(rawHref, suggested);
+      return;
+    }
     if (
       !shouldInterceptDesktopAnchorClick(rawHref, {
-        hasDownload: anchor.hasAttribute("download"),
+        hasDownload,
         target: anchor.getAttribute("target"),
         currentOrigin: window.location.origin,
       })

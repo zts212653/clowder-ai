@@ -96,8 +96,23 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+const (
+	interruptedTopicStatusNote         = "上次运行意外中断"
+	predecessorCrashTopicStatusNote    = "旧实例异常退出，部分运行已中断"
+	scheduledTopicLatestTriggerExprSQL = `COALESCE((
+		SELECT m.sender_type FROM messages m
+		WHERE m.topic_id = topics.id
+		  AND (m.channel = '' OR m.channel = 'public')
+		  AND m.sender_type IN ('user', 'schedule', 'event')
+		ORDER BY m.seq DESC
+		LIMIT 1
+	), CASE WHEN topics.schedule_id != '' THEN 'schedule' ELSE '' END) = 'schedule'`
+)
+
 // MarkInterruptedStreamingMessages resets any dangling streaming messages from a previous run
-// and updates any stuck `working` topics to `error` so nothing ever silently hangs.
+// and updates any stuck `working` topics so nothing ever silently hangs.
+// Scheduled runs settle quietly to `idle` without surfacing Inbox errors; regular topics
+// transition to `error` with a factual interruption note.
 func (s *Store) MarkInterruptedStreamingMessages(ctx context.Context) (int64, error) {
 	return s.MarkInterruptedStreamingMessagesExcept(ctx, nil, nil)
 }
@@ -138,20 +153,20 @@ func (s *Store) MarkInterruptedStreamingMessagesExcept(ctx context.Context, keep
 		return 0, err
 	}
 
+	topicUpdateSQL := `UPDATE topics
+		SET status = CASE WHEN ` + scheduledTopicLatestTriggerExprSQL + ` THEN ? ELSE ? END,
+		    status_note = CASE WHEN ` + scheduledTopicLatestTriggerExprSQL + ` THEN '' ELSE ? END
+		WHERE status = ?`
 	if len(keepTopicIDs) == 0 {
-		_, _ = s.db.ExecContext(ctx,
-			`UPDATE topics SET status = ?, status_note = ? WHERE status = ?`,
-			string(TopicError), "上次运行被中断，请确认是否继续", string(TopicWorking),
+		_, _ = s.db.ExecContext(ctx, topicUpdateSQL,
+			string(TopicIdle), string(TopicError), interruptedTopicStatusNote, string(TopicWorking),
 		)
 	} else {
-		args := []any{string(TopicError), "上次运行被中断，请确认是否继续", string(TopicWorking)}
+		args := []any{string(TopicIdle), string(TopicError), interruptedTopicStatusNote, string(TopicWorking)}
 		for _, id := range keepTopicIDs {
 			args = append(args, id)
 		}
-		query := fmt.Sprintf(
-			`UPDATE topics SET status = ?, status_note = ? WHERE status = ? AND id NOT IN (%s)`,
-			placeholders(len(keepTopicIDs)),
-		)
+		query := fmt.Sprintf(topicUpdateSQL+` AND id NOT IN (%s)`, placeholders(len(keepTopicIDs)))
 		_, _ = s.db.ExecContext(ctx, query, args...)
 	}
 	return res.RowsAffected()
@@ -201,12 +216,14 @@ func (s *Store) MarkSpecificStreamingMessagesInterrupted(ctx context.Context, sl
 		}
 	}
 	if len(affectedTopics) > 0 {
-		tArgs := []any{string(TopicError), "旧实例异常退出，部分运行被中断，请确认是否继续", string(TopicWorking)}
+		tArgs := []any{string(TopicIdle), string(TopicError), predecessorCrashTopicStatusNote, string(TopicWorking)}
 		for _, id := range affectedTopics {
 			tArgs = append(tArgs, id)
 		}
-		tQuery := fmt.Sprintf(
-			`UPDATE topics SET status = ?, status_note = ? WHERE status = ? AND id IN (%s)`,
+		tQuery := fmt.Sprintf(`UPDATE topics
+			SET status = CASE WHEN `+scheduledTopicLatestTriggerExprSQL+` THEN ? ELSE ? END,
+			    status_note = CASE WHEN `+scheduledTopicLatestTriggerExprSQL+` THEN '' ELSE ? END
+			WHERE status = ? AND id IN (%s)`,
 			placeholders(len(affectedTopics)),
 		)
 		_, _ = s.db.ExecContext(ctx, tQuery, tArgs...)

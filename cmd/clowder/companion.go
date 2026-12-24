@@ -569,7 +569,7 @@ func runCompanionSayCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("companion say", flag.ContinueOnError)
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
-	cue := fs.String("cue", "", "Short provenance cue")
+	cue := fs.String("cue", "", "Short human-readable source cue (avoid raw internal IDs like loop_xxx)")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	reordered := reorderFlagsFirst(args, map[string]bool{
 		"-api": true, "--api": true,
