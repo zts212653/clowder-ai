@@ -28,8 +28,9 @@ const RUNTIME_MAX_LOG_BYTES = 16 * 1024 * 1024;
 const RUNTIME_MAX_LOG_BACKUPS = 5;
 const RUNTIME_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const LOG_TS_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/;
-const VERSION_LINE_RE = /\[desktop\] start version=([A-Za-z0-9._+-]+)/;
-const SLOW_KV_RE = /\b(method|path|status|dur)=([^\s]+)/g;
+const VERSION_LINE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,3})? INF \[desktop\] start version=([A-Za-z0-9._+-]+)(?:\s|$)/;
+const SLOW_LINE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,3})? WRN \[http\] request\.slow(?:\s|$)/;
+const SLOW_KV_RE = /(?:^|\s)(method|path|status|dur)=([^\s]+)/g;
 const DURATION_PART_RE = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)/g;
 const DURATION_UNITS_MS = { ns: 1e-6, us: 1e-3, "µs": 1e-3, "μs": 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 };
 
@@ -271,7 +272,7 @@ function readFileTailUtf8(filePath, maxBytes = RUNTIME_MAX_LOG_BYTES) {
     const bytesRead = fs.readSync(fd, buf, 0, maxBytes, stat.size - maxBytes);
     const text = buf.subarray(0, bytesRead).toString("utf8");
     const nl = text.indexOf("\n");
-    return nl >= 0 ? text.slice(nl + 1) : text;
+    return nl >= 0 ? text.slice(nl + 1) : "";
   } finally {
     fs.closeSync(fd);
   }
@@ -324,11 +325,13 @@ export function parseServerLogText(text, matchRoute, { now = Date.now(), windowM
       }
       continue;
     }
-    if (ts === null || ts < cutoff || ts > maxAllowed || !line.includes("request.slow")) continue;
+    const sm = SLOW_LINE_RE.exec(line);
+    if (ts === null || ts < cutoff || ts > maxAllowed || !sm) continue;
     const kv = {};
     SLOW_KV_RE.lastIndex = 0;
+    const rest = line.slice(sm[0].length);
     let m;
-    while ((m = SLOW_KV_RE.exec(line)) !== null) kv[m[1]] = m[2];
+    while ((m = SLOW_KV_RE.exec(rest)) !== null) kv[m[1]] = m[2];
     const status = Number(kv.status);
     const durMs = parseGoDurationMs(kv.dur);
     if (!kv.method || !kv.path || !Number.isInteger(status) || durMs === null) continue;
@@ -408,14 +411,20 @@ export function evaluateRuntimeSlow(parsed) {
   }
   if (!triggers.size) return null;
 
+  const maxOf = (nums) => {
+    let max = -Infinity;
+    for (const v of nums) if (v > max) max = v;
+    return max;
+  };
   const topRoutes = [...hitRoutes]
     .map((route) => {
       const durs = byRoute.get(route).durs;
-      return { route, count: durs.length, medianDurMs: medianOf(durs), maxDurMs: Math.max(...durs) };
+      return { route, count: durs.length, medianDurMs: medianOf(durs), maxDurMs: maxOf(durs) };
     })
     .sort((a, b) => b.count - a.count || b.maxDurMs - a.maxDurMs || a.route.localeCompare(b.route))
     .slice(0, 5);
-  const maxDurMs = Math.max(...events.map((e) => e.durMs));
+  let maxDurMs = 0;
+  for (const ev of events) if (ev.durMs > maxDurMs) maxDurMs = ev.durMs;
   const coverageMs = parsed.minTs !== null && parsed.maxTs !== null ? Math.max(0, parsed.maxTs - parsed.minTs) : 0;
   const triggerList = ["5m爆发", "跨接口拥堵", "24h持续"].filter((t) => triggers.has(t));
   const fmtSec = (ms) => `${(ms / 1000).toFixed(1)}s`;

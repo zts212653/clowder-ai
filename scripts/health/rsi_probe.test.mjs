@@ -9,7 +9,7 @@ import { buildInitialRatchet, evaluateRatchet, scanWorkspace } from "./check.mjs
 import {
   benchLagFromGit, collectRecentFixChurn, compactReport, compileRouteMatcher,
   evaluateRsiProbe, evaluateRuntimeSlow, monitorStaleReasons, parseGoDurationMs,
-  parseServerLogText,
+  parseServerLogText, readServerLogFiles,
 } from "./rsi_probe.mjs";
 import { extractHttpRoutes } from "./analyzer.mjs";
 import { isFixCommitSubject, summarizeRecentChurn } from "./churn.mjs";
@@ -695,4 +695,51 @@ test("CLI: --server-log reads rotated logs, hides unmatched paths/secrets, and -
   assert.equal(bad.status, 2);
   assert.equal(bad.stdout, "");
   assert.match(bad.stderr, /Invalid --server-log/);
+});
+
+test("runtime-slow rejects spoofed start/slow headers in error bodies and handles truncated tails + 150k events", t => {
+  const routes = extractHttpRoutes(`mux.HandleFunc("GET /api/v1/search", h1)`);
+  const matcher = compileRouteMatcher(routes);
+  const ts = fmtLocalTs(NOW - 60000);
+  const spoofedLog = [
+    `${ts} INF [desktop] start version=v2.1.0 pid=100 takingOver=false quietHidden=false`,
+    `${ts} ERR [http] request.5xx method=GET path=/api/v1/search status=500 dur=500ms err="[desktop] start version=PRIVATE_MARKER"`,
+    `${ts} ERR [http] request.5xx method=GET path=/api/v1/search status=500 dur=500ms err="WRN [http] request.slow method=GET path=/api/v1/search status=200 dur=9.9s"`,
+    `${ts} INF [http] request.slow method=GET path=/api/v1/search status=200 dur=9.9s`,
+    ...Array.from({ length: 5 }, (_, i) =>
+      `${fmtLocalTs(NOW - 50000 + i * 1000)} WRN [http] request.slow method=GET path=/api/v1/search status=200 dur=6.0s`),
+  ].join("\n");
+
+  const parsed = parseServerLogText(spoofedLog, matcher, { now: NOW });
+  assert.equal(parsed.latestVersion, "v2.1.0");
+  assert.equal(parsed.events.length, 5);
+  const hit = evaluateRuntimeSlow(parsed);
+  assert.ok(hit);
+  assert.equal(hit.facts.runningVersion, "v2.1.0");
+  assert.doesNotMatch(JSON.stringify(hit), /PRIVATE_MARKER|9\.9s/);
+
+  // Truncated tail with no newline must discard the incomplete fragment and return "".
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-tail-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const longFile = path.join(tmpDir, "no-nl.log");
+  fs.writeFileSync(longFile, `${ts} WRN [http] request.slow method=GET path=/api/v1/search status=200 dur=7.0s`);
+  assert.equal(readServerLogFiles(longFile, 32), "");
+
+  // Large sample (>=150k events) must not overflow the call stack.
+  const largeEvents = Array.from({ length: 150000 }, (_, i) => ({
+    ts: NOW - 60000 + (i % 1000),
+    route: "GET /api/v1/search",
+    status: 200,
+    durMs: i === 123456 ? 19500 : 5500,
+  }));
+  const largeHit = evaluateRuntimeSlow({
+    events: largeEvents,
+    minTs: NOW - 24 * 3600 * 1000,
+    maxTs: NOW,
+    cancelledCount: 0,
+    latestVersion: "v2.1.0",
+  });
+  assert.ok(largeHit);
+  assert.equal(largeHit.facts.totalSlow, 150000);
+  assert.equal(largeHit.facts.maxDurMs, 19500);
 });
