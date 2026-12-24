@@ -6,6 +6,10 @@ on:
     paths:
       - 'site/**'
       - '.github/workflows/deploy-pages.yml'
+  workflow_run:
+    workflows: ["Health Dashboard"]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +23,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,12 +32,59 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
+      - name: Detect gh-pages branch (missing vs fetch failure)
+        id: health_pages
+        run: |
+          set -euo pipefail
+          set +e
+          git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1
+          code=$?
+          set -e
+          if [ "$code" -eq 2 ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "gh-pages branch does not exist yet; skipping health dashboard."
+          elif [ "$code" -eq 0 ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::git ls-remote origin gh-pages failed (exit $code); aborting deploy to avoid dropping /health/." >&2
+            exit "$code"
+          fi
+
+      - name: Checkout health data branch (read-only)
+        if: steps.health_pages.outputs.exists == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: gh-pages
+          persist-credentials: false
+
+      - name: Build unified Pages artifact (site + /health/)
+        env:
+          HEALTH_PAGES_EXISTS: ${{ steps.health_pages.outputs.exists }}
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          cp -R site/. _site/
+          if [ "$HEALTH_PAGES_EXISTS" = "true" ]; then
+            if [ ! -s gh-pages/health/index.html ]; then
+              echo "::error::gh-pages branch exists but gh-pages/health/index.html is missing or empty; aborting deploy." >&2
+              exit 1
+            fi
+            mkdir -p _site/health
+            cp -R gh-pages/health/. _site/health/
+            echo "Included health dashboard from gh-pages/health."
+          else
+            echo "gh-pages branch not present; deploying site only."
+          fi
+
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./site
+          path: _site
 
   deploy:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     needs: build
     runs-on: ubuntu-latest
     environment:

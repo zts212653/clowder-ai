@@ -1,0 +1,160 @@
+name: Health Dashboard
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    branches:
+      - main
+    types:
+      - completed
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      run_web:
+        description: Force Web benchmark
+        type: boolean
+        default: true
+
+concurrency:
+  group: health-dashboard
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion != 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main (full history)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prepare gh-pages workspace (preserve existing health data)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/gh-pages
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/gh-pages
+          else
+            mkdir -p /tmp/gh-pages
+            git -C /tmp/gh-pages init -b gh-pages
+            git -C /tmp/gh-pages remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          fi
+          mkdir -p /tmp/gh-pages/health
+          touch /tmp/gh-pages/.nojekyll
+
+      - name: Decide whether to sample Web performance
+        id: web_gate
+        env:
+          FORCE_WEB: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_web != false) }}
+        run: |
+          flags=()
+          if [[ "$FORCE_WEB" == true ]]; then flags+=(--force); fi
+          run_web=$(node scripts/bench/record.mjs --should-run-web --history /tmp/gh-pages/health/bench-history.json "${flags[@]}")
+          echo "run_web=$run_web" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@v4
+        id: pnpm
+        if: steps.web_gate.outputs.run_web == 'true'
+        continue-on-error: true
+        with:
+          version: 10
+
+      - name: Build Web benchmark assets
+        id: web_build
+        if: steps.web_gate.outputs.run_web == 'true' && steps.pnpm.outcome == 'success'
+        continue-on-error: true
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web build
+
+      - name: Record Go and selected Web benchmarks
+        env:
+          WEB_REQUESTED: ${{ steps.web_gate.outputs.run_web }}
+          WEB_READY: ${{ steps.web_build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          flags=(--skip-if-present)
+          if [[ "$WEB_READY" == true ]]; then
+            flags=(--run-web --web-soft-fail)
+          elif [[ "$WEB_REQUESTED" == true ]]; then
+            flags=(--web-build-failed)
+          fi
+          node scripts/bench/record.mjs \
+            --history /tmp/gh-pages/health/bench-history.json \
+            --run-go --count 3 --benchtime 250ms "${flags[@]}"
+
+      - name: Collect anti-rot & AI complexity metrics into /health/
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/health/collect.mjs \
+            --out /tmp/gh-pages/health \
+            --repo "${{ github.repository }}" \
+            --since-commit a12426a0aa0813901237684474093d84a63abe31 \
+            --ci-cache /tmp/gh-pages/health/ci-cache.json \
+            --bench-history /tmp/gh-pages/health/bench-history.json \
+            --ci-limit 100
+
+      - name: Validate health output before publishing
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from "node:fs";
+          const dir = "/tmp/gh-pages/health";
+          const metricsPath = `${dir}/metrics.json`;
+          const htmlPath = `${dir}/index.html`;
+          if (!fs.existsSync(metricsPath) || !fs.existsSync(htmlPath)) {
+            throw new Error("missing metrics.json or index.html in collected health output");
+          }
+          const metrics = JSON.parse(fs.readFileSync(metricsPath, "utf8"));
+          if (!Array.isArray(metrics.commits) || metrics.commits.length === 0) {
+            throw new Error("metrics.json has no commits; refusing to overwrite last good dashboard");
+          }
+          const html = fs.readFileSync(htmlPath, "utf8");
+          if (!html.trim()) throw new Error("index.html is empty; refusing to overwrite last good dashboard");
+          console.log(`[health] validated ${metrics.commits.length} commits (head ${metrics.commits.at(-1).hash?.slice(0, 8)})`);
+          JS
+
+      - name: Commit & push only /health/ to gh-pages if content changed
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd /tmp/gh-pages
+
+          NEW_FP="$(node -e 'const d=JSON.parse(require("fs").readFileSync("health/metrics.json","utf8")); console.log((d.commits.at(-1)?.hash||"")+":"+d.ciMeasuredCount+":"+(d.benchCount||0)+":"+d.commits.length)')"
+          printf '%s\n' "$NEW_FP" > health/.fingerprint
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .nojekyll health/
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
+          git commit -m "chore(health): update dashboard (${NEW_FP})"
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
