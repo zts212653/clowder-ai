@@ -2,7 +2,8 @@ import { useCallback, useSyncExternalStore } from "react";
 import { tr } from "./i18n.ts";
 import { ApiError, isBackendReachabilityError } from "./api/client.ts";
 import { isUncertainSendError } from "./mobileSheet.ts";
-import type { Attachment } from "./api.ts";
+import type { Attachment, DeliveryMode } from "./api.ts";
+import type { FriendDirectTarget } from "./friendDirect.ts";
 import { appendInlineTokensToDraftText } from "./composerHighlight.ts";
 import { appendQuoteBlockToDraftText } from "./selectionQuote.ts";
 
@@ -478,11 +479,16 @@ export function resetDraftStoreForTest(): void {
 
 export type SendRecoveryKind = "fail" | "unknown" | "saved" | "notice";
 
+export type SendRetryMeta =
+  | { mode: "topic"; delivery: DeliveryMode }
+  | { mode: "direct"; target: FriendDirectTarget; outboundText: string };
+
 export interface SendRecoveryState {
   message: string;
   draft?: TopicDraft;
   kind?: SendRecoveryKind;
   summaryDraft?: TopicDraft;
+  retryMeta?: SendRetryMeta;
 }
 
 interface SendState {
@@ -545,7 +551,12 @@ export function mergeRestoredDraft(current: TopicDraft, restored: TopicDraft): T
   return { text: [current.text, restored.text].filter(Boolean).join("\n"), attachments };
 }
 
-export function recoverFailedSend(key: string, draft: TopicDraft, error: unknown) {
+export function recoverFailedSend(
+  key: string,
+  draft: TopicDraft,
+  error: unknown,
+  retryMeta?: SendRetryMeta,
+) {
   const state = getDraftSend(key);
   const message = error instanceof Error ? error.message : String(error);
   const apiError = error instanceof ApiError ? error : undefined;
@@ -559,7 +570,13 @@ export function recoverFailedSend(key: string, draft: TopicDraft, error: unknown
     setSend(key, {
       ...state,
       pendingDraft: null,
-      recovery: { draft: previous, kind, summaryDraft: summaryDraft ?? state.recovery?.summaryDraft, message: notice + hint },
+      recovery: {
+        draft: previous,
+        retryMeta: previous ? state.recovery?.retryMeta : undefined,
+        kind,
+        summaryDraft: summaryDraft ?? state.recovery?.summaryDraft,
+        message: notice + hint,
+      },
     });
   }
   if (saved === true) {
@@ -578,39 +595,102 @@ export function recoverFailedSend(key: string, draft: TopicDraft, error: unknown
         message: tr("发送结果未知，请先核对消息和队列。", "Check messages and the queue before retrying."),
         draft: protectedDraft,
         summaryDraft: protectedDraft,
+        retryMeta,
       },
     });
   } else if (getTopicDraft(key) === EMPTY_DRAFT) {
     updateTopicDraft(key, draft);
     showNotice(tr("发送失败，已恢复草稿：", "Send failed. Draft restored: ") + message, "fail", draft);
   } else {
-    setSend(key, { ...state, pendingDraft: null, recovery: { kind: "fail", message, draft, summaryDraft: draft } });
+    setSend(key, {
+      ...state,
+      pendingDraft: null,
+      recovery: { kind: "fail", message, draft, summaryDraft: draft, retryMeta },
+    });
   }
+}
+
+export function canRetryRecovery(
+  recovery: SendRecoveryState | null | undefined,
+  opts: { sending: boolean; hasOnDirectSend: boolean },
+): boolean {
+  if (opts.sending || !recovery?.draft || (recovery.kind ?? "fail") !== "fail") return false;
+  const meta = recovery.retryMeta;
+  if (!meta) return false;
+  if (meta.mode === "direct") {
+    return opts.hasOnDirectSend && meta.outboundText.trim().length > 0;
+  }
+  return (
+    recovery.draft.text.trim().length > 0 ||
+    recovery.draft.attachments.some((a) => a.status === "ready" && a.server?.id)
+  );
 }
 
 export async function sendDraft(
   key: string,
   draft: TopicDraft,
   send: () => Promise<void>,
-  opts?: { preserveCurrentDraft?: boolean },
+  opts?: { preserveCurrentDraft?: boolean; retryMeta?: SendRetryMeta; clearRecoveryOnSuccess?: boolean },
 ) {
   const state = getDraftSend(key);
   if (state.sending) return;
+  const initialRecovery = state.recovery?.draft ? state.recovery : null;
   setSend(key, {
     sending: true,
     pendingDraft: draft,
-    recovery: state.recovery?.draft ? state.recovery : null,
+    recovery: initialRecovery,
   });
   if (!opts?.preserveCurrentDraft) {
     updateTopicDraft(key, EMPTY_DRAFT);
   }
   try {
     await send();
+    const cur = getDraftSend(key);
+    if (
+      cur.recovery &&
+      (cur.recovery.draft === draft || (opts?.clearRecoveryOnSuccess && cur.recovery === initialRecovery))
+    ) {
+      setSend(key, { ...cur, recovery: null });
+    }
   } catch (error) {
-    if (getDraftSend(key).sending) recoverFailedSend(key, draft, error);
+    if (getDraftSend(key).sending) recoverFailedSend(key, draft, error, opts?.retryMeta);
   } finally {
     setSend(key, { ...getDraftSend(key), sending: false, pendingDraft: null });
   }
+}
+
+export async function retryRecoveryDraft(params: {
+  draftKey: string;
+  target: TopicDraft;
+  recovery: SendRecoveryState | null;
+  onSend: (content: string, attachmentIds: string[], delivery: DeliveryMode, snapshot: TopicDraft) => Promise<void>;
+  onDirectSend?: (target: FriendDirectTarget, text: string, snapshot: TopicDraft) => Promise<void>;
+}): Promise<boolean> {
+  const { draftKey, target, recovery, onSend, onDirectSend } = params;
+  if (!canRetryRecovery(recovery, { sending: getDraftSend(draftKey).sending, hasOnDirectSend: Boolean(onDirectSend) })) {
+    return false;
+  }
+  const meta = recovery!.retryMeta!;
+  if (meta.mode === "direct") {
+    if (!onDirectSend) return false;
+    await sendDraft(
+      draftKey,
+      target,
+      () => onDirectSend(meta.target, meta.outboundText, target),
+      { preserveCurrentDraft: true, retryMeta: meta, clearRecoveryOnSuccess: true },
+    );
+    return true;
+  }
+  const readyIds = target.attachments
+    .filter((a) => a.status === "ready" && a.server?.id)
+    .map((a) => a.server!.id);
+  await sendDraft(
+    draftKey,
+    target,
+    () => onSend(target.text.trim(), readyIds, meta.delivery, target),
+    { preserveCurrentDraft: true, retryMeta: meta, clearRecoveryOnSuccess: true },
+  );
+  return true;
 }
 
 export function draftForCreatedTopic(id: string, draft: TopicDraft): TopicDraft {

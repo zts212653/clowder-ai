@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createServer } from "vite";
-import type { Message } from "../src/lib/api.ts";
+import type { Message, TopicQueueSnapshot } from "../src/lib/api.ts";
 import { applyTopicStreamEvent } from "../src/lib/topicStream.ts";
 
 interface TopicMessagesState {
@@ -13,10 +13,17 @@ interface TopicMessagesState {
   loadingOlder: boolean;
 }
 
-function makeMessage(id: string, seq: number, content: string): Message {
+interface CachedTopicData {
+  items: Message[];
+  activeAgents: string[];
+  hasMore?: boolean;
+  oldestSeq?: number;
+}
+
+function makeMessage(id: string, seq: number, content: string, topicId = "topic-a"): Message {
   return {
     id,
-    topicId: "topic-a",
+    topicId,
     seq,
     senderType: "user",
     senderName: "Felix",
@@ -27,7 +34,7 @@ function makeMessage(id: string, seq: number, content: string): Message {
   };
 }
 
-async function loadApplyPostMessageEcho(t: TestContext) {
+async function loadEchoModule(t: TestContext) {
   const vite = await createServer({
     configFile: false,
     server: { middlewareMode: true, hmr: false, watch: null },
@@ -36,15 +43,31 @@ async function loadApplyPostMessageEcho(t: TestContext) {
   });
   t.after(() => vite.close());
   const mod = await vite.ssrLoadModule("/src/hooks/topicStreamEcho.ts");
-  return mod.applyPostMessageEcho as (
-    prev: TopicMessagesState,
-    topicId: string,
-    res: { message?: Message; queued?: boolean },
-  ) => TopicMessagesState;
+  const cacheMod = await vite.ssrLoadModule("/src/lib/viewCache.ts");
+  return {
+    cache: cacheMod as {
+      VIEW_CACHE_KEYS: { topicMessagesPrefix: string };
+      getCached: <T>(key: string) => T | undefined;
+      setCached: <T>(key: string, value: T) => void;
+      deleteCached: (key: string) => void;
+    },
+    applyPostMessageEcho: mod.applyPostMessageEcho as (
+      prev: TopicMessagesState,
+      topicId: string,
+      res: { message?: Message; queued?: boolean },
+    ) => TopicMessagesState,
+    applySentMessageResult: mod.applySentMessageResult as (params: {
+      topicId: string;
+      res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot };
+      activeTopicId: string | null;
+      setTopicQueue: (value: TopicQueueSnapshot | null | ((prev: TopicQueueSnapshot | null) => TopicQueueSnapshot | null)) => void;
+      setTopicMessages: (value: TopicMessagesState | ((prev: TopicMessagesState) => TopicMessagesState)) => void;
+    }) => void,
+  };
 }
 
 test("applyPostMessageEcho deduplicates POST-first and SSE-first delivery by message id", async (t) => {
-  const applyPostMessageEcho = await loadApplyPostMessageEcho(t);
+  const { applyPostMessageEcho } = await loadEchoModule(t);
   const existing = makeMessage("m-1", 1, "first");
   const sent = makeMessage("m-2", 2, "second");
   const initial: TopicMessagesState = {
@@ -72,12 +95,12 @@ test("applyPostMessageEcho deduplicates POST-first and SSE-first delivery by mes
   assert.deepEqual(afterLatePost.items.map((m) => m.id), ["m-1", "m-2"]);
 });
 
-test("applyPostMessageEcho isolates topic switches and keeps queued entries out of timeline", async (t) => {
-  const applyPostMessageEcho = await loadApplyPostMessageEcho(t);
-  const sent = makeMessage("m-2", 2, "second");
+test("applyPostMessageEcho isolates topic switches, mismatched topicId, and keeps queued entries out of timeline", async (t) => {
+  const { applyPostMessageEcho } = await loadEchoModule(t);
+  const sent = makeMessage("m-2", 2, "second", "topic-a");
   const topicBState: TopicMessagesState = {
     topicId: "topic-b",
-    items: [makeMessage("b-1", 1, "other")],
+    items: [makeMessage("b-1", 1, "other", "topic-b")],
     loaded: true,
     hasMore: false,
     oldestSeq: 1,
@@ -87,11 +110,91 @@ test("applyPostMessageEcho isolates topic switches and keeps queued entries out 
   // Switching to topic-b before topic-a's POST returns must leave topic-b untouched.
   assert.equal(applyPostMessageEcho(topicBState, "topic-a", { message: sent }), topicBState);
 
-  // ADR 017b: queued responses never enter the message timeline.
   const topicAState: TopicMessagesState = { ...topicBState, topicId: "topic-a" };
+  // Mismatched message.topicId is ignored.
+  assert.equal(
+    applyPostMessageEcho(topicAState, "topic-a", { message: makeMessage("x-1", 2, "wrong", "topic-b") }),
+    topicAState,
+  );
+  // ADR 017b: queued responses never enter the message timeline.
   assert.equal(
     applyPostMessageEcho(topicAState, "topic-a", { message: sent, queued: true }),
     topicAState,
   );
   assert.equal(applyPostMessageEcho(topicAState, "topic-a", {}), topicAState);
+});
+
+test("applySentMessageResult handles active/loaded/inactive cache writes and queue isolation", async (t) => {
+  const { applySentMessageResult, cache } = await loadEchoModule(t);
+  const { VIEW_CACHE_KEYS, getCached, setCached, deleteCached } = cache;
+  const keyA = `${VIEW_CACHE_KEYS.topicMessagesPrefix}topic-a`;
+  const keyB = `${VIEW_CACHE_KEYS.topicMessagesPrefix}topic-b`;
+  deleteCached(keyA);
+  deleteCached(keyB);
+  t.after(() => {
+    deleteCached(keyA);
+    deleteCached(keyB);
+  });
+
+  const queueSnap = { topicId: "topic-a", revision: 1, paused: false, items: [] } as unknown as TopicQueueSnapshot;
+  let lastQueue: TopicQueueSnapshot | null = null;
+  let state: TopicMessagesState = {
+    topicId: "topic-a",
+    items: [makeMessage("m-1", 1, "first", "topic-a")],
+    loaded: false,
+    hasMore: false,
+    oldestSeq: 1,
+    loadingOlder: false,
+  };
+
+  // Active topic with loaded=false updates state without writing cache.
+  applySentMessageResult({
+    topicId: "topic-a",
+    res: { message: makeMessage("m-2", 2, "second", "topic-a"), queue: queueSnap },
+    activeTopicId: "topic-a",
+    setTopicQueue: (v) => { lastQueue = typeof v === "function" ? v(lastQueue) : v; },
+    setTopicMessages: (v) => { state = typeof v === "function" ? v(state) : v; },
+  });
+  assert.deepEqual(state.items.map((m) => m.id), ["m-1", "m-2"]);
+  assert.equal(lastQueue, queueSnap);
+  assert.equal(getCached<CachedTopicData>(keyA), undefined);
+
+  // Active topic with loaded=true writes cache.
+  state = { ...state, loaded: true };
+  applySentMessageResult({
+    topicId: "topic-a",
+    res: { message: makeMessage("m-3", 3, "third", "topic-a") },
+    activeTopicId: "topic-a",
+    setTopicQueue: (v) => { lastQueue = typeof v === "function" ? v(lastQueue) : v; },
+    setTopicMessages: (v) => { state = typeof v === "function" ? v(state) : v; },
+  });
+  assert.deepEqual(getCached<CachedTopicData>(keyA)?.items.map((m) => m.id), ["m-1", "m-2", "m-3"]);
+
+  // Inactive topic leaves active state & queue untouched, writes original topic cache only.
+  setCached<CachedTopicData>(keyB, { items: [makeMessage("b-1", 1, "b1", "topic-b")], activeAgents: [] });
+  lastQueue = null;
+  const beforeSwitch = state;
+  applySentMessageResult({
+    topicId: "topic-b",
+    res: {
+      message: makeMessage("b-2", 2, "b2", "topic-b"),
+      queue: { topicId: "topic-b", revision: 2, paused: false, items: [] } as unknown as TopicQueueSnapshot,
+    },
+    activeTopicId: "topic-a",
+    setTopicQueue: (v) => { lastQueue = typeof v === "function" ? v(lastQueue) : v; },
+    setTopicMessages: (v) => { state = typeof v === "function" ? v(state) : v; },
+  });
+  assert.equal(state, beforeSwitch);
+  assert.equal(lastQueue, null);
+  assert.deepEqual(getCached<CachedTopicData>(keyB)?.items.map((m) => m.id), ["b-1", "b-2"]);
+
+  // Mismatched message.topicId is ignored even for active topic.
+  applySentMessageResult({
+    topicId: "topic-a",
+    res: { message: makeMessage("x-1", 9, "wrong", "topic-b") },
+    activeTopicId: "topic-a",
+    setTopicQueue: () => {},
+    setTopicMessages: (v) => { state = typeof v === "function" ? v(state) : v; },
+  });
+  assert.deepEqual(state.items.map((m) => m.id), ["m-1", "m-2", "m-3"]);
 });

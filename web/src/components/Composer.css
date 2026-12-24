@@ -35,6 +35,8 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .qdock-tray + .composer-send-tray {
@@ -45,8 +47,10 @@
 .composer-send-strip {
   min-height: 34px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
+  padding: 3px 0;
   font-size: 0.85714rem;
   color: var(--ink-2);
   min-width: 0;
@@ -73,6 +77,9 @@
 .composer-send-label {
   flex: none;
   font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -101,8 +108,9 @@
 }
 
 .composer-send-summary {
-  flex: 1 1 0;
+  flex: 1 1 80px;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -131,6 +139,7 @@
 
 .composer-send-act {
   flex: none;
+  max-width: 100%;
   height: 24px;
   padding: 0 7px;
   border-radius: 6px;
@@ -142,8 +151,13 @@
   transition: background 110ms ease;
 }
 
-.composer-send-act:hover {
+.composer-send-act:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.composer-send-act:disabled {
+  color: var(--ink-3);
+  cursor: default;
 }
 
 .composer-send-close {
@@ -173,6 +187,10 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.composer-send-detail.is-bad {
+  color: var(--danger);
 }
 
 @media (max-width: 600px) {

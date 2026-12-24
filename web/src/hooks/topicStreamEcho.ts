@@ -1,4 +1,4 @@
-import type { ActiveAgentState, Message, TopicQueueSnapshot } from "../lib/api";
+import { api, type ActiveAgentState, type Message, type TopicQueueSnapshot } from "../lib/api";
 import { applyTopicStreamEvent } from "../lib/topicStream";
 import { VIEW_CACHE_KEYS, getCached, setCached } from "../lib/viewCache";
 
@@ -46,7 +46,7 @@ export function applyPostMessageEcho(
   topicId: string,
   res: { message?: Message; queued?: boolean },
 ): TopicMessagesState {
-  if (res.queued || !res.message?.id || prev.topicId !== topicId) return prev;
+  if (res.queued || !res.message?.id || res.message.topicId !== topicId || prev.topicId !== topicId) return prev;
   const nextItems = applyTopicStreamEvent(prev.items, {
     type: "message_created",
     message: res.message,
@@ -64,7 +64,7 @@ export function applySentMessageResult(params: {
 }): void {
   const { topicId, res, activeTopicId, setTopicQueue, setTopicMessages } = params;
   if (res.queue && activeTopicId === topicId) setTopicQueue(res.queue);
-  if (res.queued || !res.message?.id) return;
+  if (res.queued || !res.message?.id || res.message.topicId !== topicId) return;
   const msg = res.message;
   const topicCacheKey = `${VIEW_CACHE_KEYS.topicMessagesPrefix}${topicId}`;
   const writeCache = (items: Message[], hasMore: boolean) => {
@@ -87,4 +87,30 @@ export function applySentMessageResult(params: {
   if (!prevCached) return;
   const nextItems = applyTopicStreamEvent(prevCached.items, { type: "message_created", message: msg });
   if (nextItems !== prevCached.items) writeCache(nextItems, Boolean(prevCached.hasMore));
+}
+
+export async function refreshTopicMessagesAndQueue(params: {
+  topicId: string;
+  pageLimit: number;
+  activeTopicIdRef: React.RefObject<string | null>;
+  syncActiveMessages: (() => Promise<boolean>) | null;
+  setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
+}): Promise<boolean> {
+  const { topicId, pageLimit, activeTopicIdRef, syncActiveMessages, setTopicQueue } = params;
+  if (!topicId) return false;
+  const messagesPromise =
+    activeTopicIdRef.current === topicId && syncActiveMessages
+      ? syncActiveMessages()
+      : api.listMessages(topicId, { limit: pageLimit, steps: "summary" }).then(() => true);
+  const queuePromise = api.getTopicQueue(topicId).then((queue) => {
+    if (activeTopicIdRef.current === topicId) setTopicQueue(queue);
+    return true;
+  });
+  const [msgRes, queueRes] = await Promise.allSettled([messagesPromise, queuePromise]);
+  return (
+    msgRes.status === "fulfilled" &&
+    msgRes.value &&
+    queueRes.status === "fulfilled" &&
+    queueRes.value
+  );
 }
