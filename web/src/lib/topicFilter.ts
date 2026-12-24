@@ -491,3 +491,143 @@ export function upsertActiveTopic(list: Topic[], updated: Topic): Topic[] {
     : [updated, ...list];
   return next.sort(compareTopics);
 }
+
+/**
+ * Reconciles a full list refresh (`active` or `archived`) against the `known` cache.
+ * - Captures `before` at request start and compares against `current` on arrival.
+ * - In-flight deletions (`before.has(id) && !current.has(id)`) are never re-inserted.
+ * - Incoming entries merge via `mergeTopicSnapshot(current.get(id), incoming)`.
+ * - Entries belonging to the opposite partition stay in `known` untouched.
+ * - Same-partition entries missing from `incoming` are pruned only when unchanged since `before`.
+ */
+export function reconcileTopicList(
+  before: ReadonlyMap<string, Topic>,
+  current: ReadonlyMap<string, Topic>,
+  incoming: readonly Topic[],
+  scope: "active" | "archived",
+): { known: Map<string, Topic>; items: Topic[] } {
+  const wantArchived = scope === "archived";
+  const incomingIds = new Set<string>();
+  const known = new Map<string, Topic>(current);
+  const items: Topic[] = [];
+
+  for (const raw of incoming) {
+    incomingIds.add(raw.id);
+    if (before.has(raw.id) && !current.has(raw.id)) continue;
+    const merged = mergeTopicSnapshot(current.get(raw.id), raw);
+    known.set(raw.id, merged);
+    if (Boolean(merged.archived) === wantArchived) items.push(merged);
+  }
+
+  for (const [id, existing] of current) {
+    if (incomingIds.has(id)) continue;
+    if (Boolean(existing.archived) !== wantArchived) continue;
+    if (before.has(id) && current.get(id) === before.get(id)) {
+      known.delete(id);
+    } else {
+      items.push(existing);
+    }
+  }
+
+  return { known, items };
+}
+
+/**
+ * Checks `incoming` against both `existing` (known cache) and matching `external` snapshot.
+ * Returns `null` when strictly older than either baseline, otherwise returns `incoming`.
+ */
+export function resolveTopicUpdate(
+  existing: Topic | undefined,
+  incoming: Topic,
+  external: Topic | null,
+): Topic | null {
+  if (isTopicSnapshotStale(existing, incoming)) return null;
+  if (external && external.id === incoming.id && isTopicSnapshotStale(external, incoming)) return null;
+  return incoming;
+}
+
+/**
+ * Syncs a read/unread HTTP response into the `known` cache map using `mergeTopicReadSnapshot`,
+ * preserving equal-timestamp quiet attention clears without firing notifications.
+ */
+export function syncKnownTopicRead(
+  known: Map<string, Topic>,
+  incoming: Topic | Topic[],
+): void {
+  const items = Array.isArray(incoming) ? incoming : [incoming];
+  for (const item of items) {
+    const existing = known.get(item.id);
+    if (existing) known.set(item.id, mergeTopicReadSnapshot(existing, item));
+  }
+}
+
+export interface TopicCacheMutableState {
+  knownTopicsRef: { current: Map<string, Topic> };
+  lastPingNoteByTopicRef: { current: Map<string, string> };
+  suppressedStopUntilRef: { current: Map<string, number> };
+  externalTopicRef: { current: Topic | null };
+  setTopics: (updater: (prev: Topic[]) => Topic[]) => void;
+  setExternalTopic: (updater: (prev: Topic | null) => Topic | null) => void;
+  syncArchivedTopicUpdated: (prevTopic: Topic | undefined, updated: Topic) => void;
+  syncArchivedTopicDeleted: (prevTopic: Topic | undefined, topicId: string) => void;
+}
+
+/**
+ * Pure cache mutation for applying a live topic update across known cache, archived summary,
+ * active list, and external topic view. Shared by production `useWorkspaceData` and tests.
+ */
+export function applyKnownTopicUpdate(
+  state: Pick<
+    TopicCacheMutableState,
+    | "knownTopicsRef"
+    | "lastPingNoteByTopicRef"
+    | "externalTopicRef"
+    | "setTopics"
+    | "setExternalTopic"
+    | "syncArchivedTopicUpdated"
+  >,
+  updated: Topic,
+): Topic | null {
+  const prevTopic = state.knownTopicsRef.current.get(updated.id);
+  const resolved = resolveTopicUpdate(prevTopic, updated, state.externalTopicRef.current);
+  if (!resolved) return null;
+  state.knownTopicsRef.current.set(resolved.id, resolved);
+  if (!(resolved.needsReplyNote ?? "").trim()) state.lastPingNoteByTopicRef.current.delete(resolved.id);
+  state.syncArchivedTopicUpdated(prevTopic, resolved);
+  if (resolved.archived) {
+    state.setTopics((prev) => prev.filter((t) => t.id !== resolved.id));
+    state.setExternalTopic((prev) => (prev?.id === resolved.id ? mergeTopicSnapshot(prev, resolved) : prev));
+  } else {
+    state.setTopics((prev) => upsertActiveTopic(prev, resolved));
+    state.setExternalTopic((prev) =>
+      prev?.id === resolved.id && !isTopicSnapshotStale(prev, resolved) ? null : prev,
+    );
+  }
+  return resolved;
+}
+
+/**
+ * Idempotent hard-delete cleanup shared across HTTP delete, global SSE, topic SSE, and tests.
+ * Captures `prevTopic` before deletion so duplicate deletes never double-decrement archivedCount.
+ */
+export function removeKnownTopicFromCache(
+  state: Pick<
+    TopicCacheMutableState,
+    | "knownTopicsRef"
+    | "lastPingNoteByTopicRef"
+    | "suppressedStopUntilRef"
+    | "setTopics"
+    | "setExternalTopic"
+    | "syncArchivedTopicDeleted"
+  >,
+  topicId: string,
+): Topic | undefined {
+  const prevTopic = state.knownTopicsRef.current.get(topicId);
+  state.knownTopicsRef.current.delete(topicId);
+  state.lastPingNoteByTopicRef.current.delete(topicId);
+  state.suppressedStopUntilRef.current.delete(topicId);
+  state.syncArchivedTopicDeleted(prevTopic, topicId);
+  state.setTopics((prev) => prev.filter((t) => t.id !== topicId));
+  state.setExternalTopic((prev) => (prev?.id === topicId ? null : prev));
+  return prevTopic;
+}

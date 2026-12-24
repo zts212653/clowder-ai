@@ -273,10 +273,11 @@ function useAppTopicCoordination(params: {
     activeTopic, activeTopicId: nav.activeTopicId, activeTopicIdRef: nav.activeTopicIdRef,
     creatingNewTopicRef: nav.creatingNewTopicRef, topicsRef: workspace.topicsRef,
     externalTopicRef: workspace.externalTopicRef, activeViewedTopicId: windowState.activeViewedTopicId,
-    topics: workspace.topics, setTopics: workspace.setTopics, setExternalTopic: workspace.setExternalTopic,
+    topics: workspace.topics,
     setActiveTopicId: nav.setActiveTopicId, setLoginRequest: modals.setLoginRequest,
     markReadIfVisible: workspace.markReadIfVisible, refreshTopics: workspace.refreshTopics,
     scheduleWorktreeRefresh: scheduleWorktreeRefreshProxy, onTopicUpdated: handleTopicUpdatedProxy,
+    removeKnownTopic: workspace.removeKnownTopic,
   });
 
   const worktrees = useTopicWorktrees({
@@ -315,6 +316,7 @@ function useAppTopicCoordination(params: {
     topicsRef: workspace.topicsRef, knownTopicsRef: workspace.knownTopicsRef,
     setTopics: workspace.setTopics, setExternalTopic: workspace.setExternalTopic,
     setActiveTopicId: nav.setActiveTopicId, updateKnownTopic: workspace.updateKnownTopic,
+    removeKnownTopic: workspace.removeKnownTopic,
     refreshTopics: workspace.refreshTopics, refreshProjects: workspace.refreshProjects,
     removeTopicApprovals: workspace.removeTopicApprovals,
     openTopicById, removeTopicWorkbenchState: workbench.removeTopicWorkbenchState,

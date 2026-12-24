@@ -15,8 +15,8 @@ import {
 } from "../lib/notifications";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
 import {
-  isTopicSnapshotStale,
   mergeTopicsReorder,
+  resolveTopicUpdate,
   syncKnownTopicsSortOrder,
 } from "../lib/topicFilter";
 import { VIEW_CACHE_KEYS, deleteCachedByPrefix, setCached, type HostRelayPolicyCache } from "../lib/viewCache";
@@ -114,6 +114,7 @@ export function handleTopicUpdatedEvent(
     workspace: Pick<
       ReturnType<typeof useWorkspaceData>,
       | "knownTopicsRef"
+      | "externalTopicRef"
       | "initialTopicsSeededRef"
       | "suppressedStopUntilRef"
       | "lastPingNoteByTopicRef"
@@ -127,23 +128,24 @@ export function handleTopicUpdatedEvent(
 ) {
   const { workspace, prefs, worktrees, dispatcherRef, getCurrentFocusContext } = ctx;
   const prev = workspace.knownTopicsRef.current.get(updated.id);
-  if (isTopicSnapshotStale(prev, updated)) return;
+  const resolved = resolveTopicUpdate(prev, updated, workspace.externalTopicRef.current);
+  if (!resolved) return;
   if (workspace.initialTopicsSeededRef.current) {
-    const stopUntil = workspace.suppressedStopUntilRef.current.get(updated.id) ?? 0;
+    const stopUntil = workspace.suppressedStopUntilRef.current.get(resolved.id) ?? 0;
     const suppressedStop = stopUntil > Date.now();
-    if (!suppressedStop && stopUntil > 0) workspace.suppressedStopUntilRef.current.delete(updated.id);
-    const alert = detectTopicAlert(prev, updated, {
+    if (!suppressedStop && stopUntil > 0) workspace.suppressedStopUntilRef.current.delete(resolved.id);
+    const alert = detectTopicAlert(prev, resolved, {
       suppressedStop,
-      lastPingNote: workspace.lastPingNoteByTopicRef.current.get(updated.id),
+      lastPingNote: workspace.lastPingNoteByTopicRef.current.get(resolved.id),
     });
-    const trimmedPingNote = (updated.needsReplyNote ?? "").trim();
-    if (trimmedPingNote) workspace.lastPingNoteByTopicRef.current.set(updated.id, trimmedPingNote);
-    else workspace.lastPingNoteByTopicRef.current.delete(updated.id);
+    const trimmedPingNote = (resolved.needsReplyNote ?? "").trim();
+    if (trimmedPingNote) workspace.lastPingNoteByTopicRef.current.set(resolved.id, trimmedPingNote);
+    else workspace.lastPingNoteByTopicRef.current.delete(resolved.id);
     if (alert) {
       dispatcherRef.current?.dispatch(alert, prefs.notificationPrefsRef.current, getCurrentFocusContext());
     }
   }
-  workspace.updateKnownTopic(updated);
+  workspace.updateKnownTopic(resolved);
   if (worktrees.worktreeTopicRef.current) {
     worktrees.scheduleWorktreeRefresh(worktrees.worktreeTopicRef.current);
   }
@@ -227,20 +229,13 @@ function buildGlobalEventHandlers(params: {
       workspace.setTopics((prev) => mergeTopicsReorder(prev, reordered));
     },
     onTopicDeleted: ({ topicId }: { topicId: string }) => {
-      const prevTopic = workspace.knownTopicsRef.current.get(topicId);
-      workspace.knownTopicsRef.current.delete(topicId);
-      workspace.lastPingNoteByTopicRef.current.delete(topicId);
-      workspace.suppressedStopUntilRef.current.delete(topicId);
+      workspace.removeKnownTopic(topicId);
       deleteTopicScrollSnapshot(topicId);
       deleteTopicDraft(topicId);
       workspace.removeTopicApprovals(topicId);
-      workspace.setTopics((prev) => {
-        const next = prev.filter((t) => t.id !== topicId);
-        setActiveTopicId((curr) => (curr === topicId ? next[0]?.id ?? null : curr));
-        return next;
-      });
-      workspace.syncArchivedTopicDeleted(prevTopic, topicId);
-      workspace.setExternalTopic((prev) => (prev?.id === topicId ? null : prev));
+      setActiveTopicId((curr) =>
+        curr === topicId ? (workspace.topicsRef.current.find((t) => t.id !== topicId)?.id ?? null) : curr,
+      );
     },
     onWorkPublished: (work: Parameters<typeof workspace.upsertWork>[0]) => {
       workspace.upsertWork(work);
