@@ -89,6 +89,26 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("expected strengths updated on --as-agent update, got %q", mid.Profile.Strengths)
 	}
 
+	// Oversized field -> 400 error surfaced by CLI, no success output, profile unchanged.
+	out.Reset()
+	tooLong := strings.Repeat("审", store.AgentProfileSummaryMaxRunes+1)
+	err = runAgentCLI([]string{
+		"profile", "set", "砚砚",
+		"--api", ts.URL,
+		"--summary", tooLong,
+		"--strengths", "合法改动",
+	}, "", nil, &out)
+	if err == nil {
+		t.Fatalf("expected oversized profile set to fail with 400")
+	}
+	if strings.Contains(out.String(), "已更新") {
+		t.Fatalf("CLI must not print success on 400: %s", out.String())
+	}
+	afterReject, _ := st.GetAgent(context.Background(), "codex")
+	if afterReject.Profile.Summary != mid.Profile.Summary || afterReject.Profile.Strengths != mid.Profile.Strengths {
+		t.Fatalf("rejected CLI write mutated profile: %+v", afterReject.Profile)
+	}
+
 	// Lock profile -> --as-agent fails with locked error.
 	locked := false
 	if _, err := st.UpdateAgentProfile(context.Background(), "codex", store.AgentProfilePatch{AutoUpdate: &locked}); err != nil {

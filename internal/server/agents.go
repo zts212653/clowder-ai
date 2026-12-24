@@ -519,14 +519,11 @@ func (s *Server) handleUpdateAgentProfile(w http.ResponseWriter, r *http.Request
 	}
 	updated, err := s.store.UpdateAgentProfile(r.Context(), id, patch)
 	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			writeErr(w, http.StatusNotFound, err)
-		case errors.Is(err, store.ErrAgentProfileLocked):
+		if errors.Is(err, store.ErrAgentProfileLocked) {
 			writeErr(w, http.StatusLocked, err)
-		default:
-			writeErr(w, http.StatusInternalServerError, err)
+			return
 		}
+		writeStoreErr(w, err)
 		return
 	}
 	if patch.ByAgent && !patch.Clear && s.companion != nil && (!hasBefore || agentProfileContentChanged(before.Profile, updated.Profile)) {

@@ -40,15 +40,16 @@ func truncateProfileRunes(s string, maxRunes int) string {
 	return strings.TrimSpace(string(r[:maxRunes]))
 }
 
-func normalizeSingleLine(s string, maxRunes int) string {
+// normalizeSingleLineText collapses line breaks and whitespace without enforcing length limits.
+func normalizeSingleLineText(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.Join(strings.Fields(s), " ")
-	return truncateProfileRunes(s, maxRunes)
+	return strings.Join(strings.Fields(s), " ")
 }
 
-func normalizeMultiline(s string, maxRunes int) string {
+// normalizeMultilineText trims each non-empty line without enforcing length limits.
+func normalizeMultilineText(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	lines := strings.Split(s, "\n")
@@ -58,7 +59,33 @@ func normalizeMultiline(s string, maxRunes int) string {
 			kept = append(kept, t)
 		}
 	}
-	return truncateProfileRunes(strings.Join(kept, "\n"), maxRunes)
+	return strings.Join(kept, "\n")
+}
+
+func normalizeSingleLine(s string, maxRunes int) string {
+	return truncateProfileRunes(normalizeSingleLineText(s), maxRunes)
+}
+
+func normalizeMultiline(s string, maxRunes int) string {
+	return truncateProfileRunes(normalizeMultilineText(s), maxRunes)
+}
+
+// validateAgentProfile enforces per-field rune limits after whitespace/line normalization.
+// Write paths reject oversized input atomically instead of silently truncating it.
+func validateAgentProfile(p AgentProfile) error {
+	if err := CheckMaxRunes("summary", normalizeSingleLineText(p.Summary), AgentProfileSummaryMaxRunes); err != nil {
+		return err
+	}
+	if err := CheckMaxRunes("strengths", normalizeMultilineText(p.Strengths), AgentProfileStrengthsMaxRunes); err != nil {
+		return err
+	}
+	if err := CheckMaxRunes("cautions", normalizeMultilineText(p.Cautions), AgentProfileCautionsMaxRunes); err != nil {
+		return err
+	}
+	if err := CheckMaxRunes("personality", normalizeMultilineText(p.Personality), AgentProfilePersonalityMaxRunes); err != nil {
+		return err
+	}
+	return CheckMaxRunes("moments", normalizeMultilineText(p.Moments), AgentProfileMomentsMaxRunes)
 }
 
 func normalizeProfileSources(in []string) []string {
@@ -163,40 +190,54 @@ func (s *Store) UpdateAgentProfile(ctx context.Context, id string, patch AgentPr
 			next.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		}
 	} else {
-		if patch.Summary != nil {
-			// Protect an existing role summary during agent auto-updates so
-			// human-defined team roles stay intact while dynamic traits evolve.
-			if !patch.ByAgent || next.Summary == "" {
-				val := normalizeSingleLine(*patch.Summary, AgentProfileSummaryMaxRunes)
-				if val != next.Summary {
-					next.Summary = val
-					contentChanged = true
-				}
+		// Protect an existing role summary during agent auto-updates so
+		// human-defined team roles stay intact while dynamic traits evolve.
+		// An ignored protected summary is not validated so it cannot reject valid fields.
+		if patch.Summary != nil && (!patch.ByAgent || next.Summary == "") {
+			val := normalizeSingleLineText(*patch.Summary)
+			if err := CheckMaxRunes("summary", val, AgentProfileSummaryMaxRunes); err != nil {
+				return Agent{}, err
+			}
+			if val != next.Summary {
+				next.Summary = val
+				contentChanged = true
 			}
 		}
 		if patch.Strengths != nil {
-			val := normalizeMultiline(*patch.Strengths, AgentProfileStrengthsMaxRunes)
+			val := normalizeMultilineText(*patch.Strengths)
+			if err := CheckMaxRunes("strengths", val, AgentProfileStrengthsMaxRunes); err != nil {
+				return Agent{}, err
+			}
 			if val != next.Strengths {
 				next.Strengths = val
 				contentChanged = true
 			}
 		}
 		if patch.Cautions != nil {
-			val := normalizeMultiline(*patch.Cautions, AgentProfileCautionsMaxRunes)
+			val := normalizeMultilineText(*patch.Cautions)
+			if err := CheckMaxRunes("cautions", val, AgentProfileCautionsMaxRunes); err != nil {
+				return Agent{}, err
+			}
 			if val != next.Cautions {
 				next.Cautions = val
 				contentChanged = true
 			}
 		}
 		if patch.Personality != nil {
-			val := normalizeMultiline(*patch.Personality, AgentProfilePersonalityMaxRunes)
+			val := normalizeMultilineText(*patch.Personality)
+			if err := CheckMaxRunes("personality", val, AgentProfilePersonalityMaxRunes); err != nil {
+				return Agent{}, err
+			}
 			if val != next.Personality {
 				next.Personality = val
 				contentChanged = true
 			}
 		}
 		if patch.Moments != nil {
-			val := normalizeMultiline(*patch.Moments, AgentProfileMomentsMaxRunes)
+			val := normalizeMultilineText(*patch.Moments)
+			if err := CheckMaxRunes("moments", val, AgentProfileMomentsMaxRunes); err != nil {
+				return Agent{}, err
+			}
 			if val != next.Moments {
 				next.Moments = val
 				contentChanged = true

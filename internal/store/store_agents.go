@@ -443,6 +443,9 @@ func (s *Store) CreateAgent(ctx context.Context, a Agent) (Agent, error) {
 	if isZeroAgentProfile(a.Profile) {
 		a.Profile = DefaultAgentProfile()
 	} else {
+		if err := validateAgentProfile(a.Profile); err != nil {
+			return Agent{}, err
+		}
 		a.Profile = NormalizeAgentProfile(a.Profile)
 	}
 	if a.SortOrder <= 0 {
@@ -490,6 +493,9 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) (Agent, error) {
 	if isZeroAgentProfile(a.Profile) {
 		a.Profile = existing.Profile
 	} else {
+		if err := validateAgentProfile(a.Profile); err != nil {
+			return Agent{}, err
+		}
 		a.Profile = NormalizeAgentProfile(a.Profile)
 	}
 
