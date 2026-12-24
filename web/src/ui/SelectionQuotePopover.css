@@ -1,0 +1,70 @@
+.selection-quote-popover {
+  position: fixed;
+  z-index: 950;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  animation: selection-quote-in 110ms ease-out;
+}
+
+.selection-quote-popover.is-below {
+  transform: translate(-50%, 0);
+}
+
+.selection-quote-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong, var(--hairline));
+  background: var(--paper);
+  color: var(--ink-strong);
+  font-size: 0.85714rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.selection-quote-btn:hover {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--hairline));
+  color: var(--blue);
+}
+
+.selection-quote-btn:active {
+  background: var(--selected);
+}
+
+.selection-quote-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.selection-quote-ico {
+  flex-shrink: 0;
+  color: var(--blue);
+}
+
+:root[data-theme="dark"] .selection-quote-btn {
+  background: var(--surface, var(--paper));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+@keyframes selection-quote-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-quote-popover {
+    animation: none;
+  }
+}

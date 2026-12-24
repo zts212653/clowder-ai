@@ -11,6 +11,7 @@ import {
   type LoopLinkRef,
 } from "./loopLink.ts";
 import {
+  formatMessageChipFallbackLabel,
   formatTopicChipFallbackLabel,
   parseTopicDeepLink,
   RE_BARE_TOPIC_LINK,
@@ -494,9 +495,12 @@ function buildHighlightSegments(
       out.push({ text: text.slice(cursor, sp.start), kind: "plain", start: cursor, end: sp.start, isChip: false });
     }
     const resolvedTopicTitle = sp.topicRef
-      ? topicTitles?.get(sp.topicRef.topicId)?.trim() ||
-        sp.topicRef.label?.trim() ||
-        formatTopicChipFallbackLabel(sp.topicRef.topicId)
+      ? sp.topicRef.messageId
+        ? sp.topicRef.label?.trim() ||
+          formatMessageChipFallbackLabel(topicTitles?.get(sp.topicRef.topicId))
+        : topicTitles?.get(sp.topicRef.topicId)?.trim() ||
+          sp.topicRef.label?.trim() ||
+          formatTopicChipFallbackLabel(sp.topicRef.topicId)
       : undefined;
     const resolvedLoopTitle = sp.loopRef
       ? loopTitles?.get(sp.loopRef.loopId)?.trim() ||

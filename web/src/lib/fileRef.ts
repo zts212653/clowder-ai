@@ -169,7 +169,7 @@ export function markdownUrlTransform(value: string, key?: string): string {
 export type MarkdownHrefClassification =
   | { kind: "anchor" }
   | { kind: "external" }
-  | { kind: "topic"; topicId: string }
+  | { kind: "topic"; topicId: string; messageId?: string }
   | { kind: "loop"; loopId: string }
   | { kind: "member"; memberId: string }
   | { kind: "file"; fileRef: string };
@@ -185,7 +185,9 @@ export function classifyMarkdownHref(href: string | undefined): MarkdownHrefClas
   }
   const topicRef = parseTopicDeepLink(raw);
   if (topicRef) {
-    return { kind: "topic", topicId: topicRef.topicId };
+    return topicRef.messageId
+      ? { kind: "topic", topicId: topicRef.topicId, messageId: topicRef.messageId }
+      : { kind: "topic", topicId: topicRef.topicId };
   }
   const loopRef = parseLoopDeepLink(raw);
   if (loopRef) {
