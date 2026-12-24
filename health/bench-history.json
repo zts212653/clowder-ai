@@ -196,6 +196,166 @@
         "worksIframeSteady": 16
       },
       "webAttempted": true
+    },
+    {
+      "hash": "8e06dea5f",
+      "fullHash": "8e06dea5fd55a6f9b7f4d574e1bddb49eaaa36c8",
+      "tag": "",
+      "ts": 1798136455,
+      "msg": "feat(web): 真实消息即时回显与输入框上方轻量发送反馈 (#2534)",
+      "env": "linux/x64 · CI",
+      "go": {
+        "ACPParserLongReply": {
+          "ns": 15309354,
+          "bytes": 5166104,
+          "allocs": 5798,
+          "mbps": 182.37
+        },
+        "ClaudeParserLongReply": {
+          "ns": 9130270,
+          "bytes": 4850629,
+          "allocs": 5781,
+          "mbps": 281.11
+        },
+        "CodexParserLongReply": {
+          "ns": 12830399,
+          "bytes": 3359949,
+          "allocs": 4071,
+          "mbps": 199.45
+        },
+        "StreamBufferLongTurn": {
+          "ns": 1792398,
+          "bytes": 2501487,
+          "allocs": 1098
+        },
+        "BrokerPublish4WayBurst": {
+          "ns": 934097,
+          "bytes": 368682,
+          "allocs": 4019
+        },
+        "BuildSystemPrompt": {
+          "ns": 61579,
+          "bytes": 114620,
+          "allocs": 153
+        },
+        "BuildTurnPrompt": {
+          "ns": 156056,
+          "bytes": 282704,
+          "allocs": 487
+        },
+        "ListTopics300": {
+          "ns": 4019611,
+          "bytes": 945834,
+          "allocs": 13688
+        },
+        "ListAttentionTopics300": {
+          "ns": 267745,
+          "bytes": 23886,
+          "allocs": 395
+        },
+        "ListMessagesPageHeavyTools": {
+          "ns": 9636256,
+          "bytes": 11079056,
+          "allocs": 1771
+        },
+        "SearchFTS3000Messages": {
+          "ns": 2874609,
+          "bytes": 190680,
+          "allocs": 1426
+        },
+        "UpdateStreamingProgress/ContentOnly_SkipTools": {
+          "ns": 59736,
+          "bytes": 519,
+          "allocs": 11
+        },
+        "UpdateStreamingProgress/With120KBToolEvents": {
+          "ns": 210189,
+          "bytes": 288145,
+          "allocs": 17
+        },
+        "RoutingHistoryLargeTopic/FullListMessages": {
+          "ns": 294985602,
+          "bytes": 368768016,
+          "allocs": 55559
+        },
+        "RoutingHistoryLargeTopic/SlimListRoutingHistory": {
+          "ns": 20329083,
+          "bytes": 451424,
+          "allocs": 7048
+        },
+        "LatestPublicMessagesByTopic/LegacyRowNumberWindow": {
+          "ns": 5690675,
+          "bytes": 918000,
+          "allocs": 8786
+        },
+        "LatestPublicMessagesByTopic/IndexedPerTopicSeek": {
+          "ns": 1154042,
+          "bytes": 918322,
+          "allocs": 8788
+        },
+        "WorktreeHistoryWindow/LegacyFullThenSlice16": {
+          "ns": 298630100,
+          "bytes": 368772728,
+          "allocs": 55567
+        },
+        "WorktreeHistoryWindow/BoundedListRecentMessages": {
+          "ns": 6980062,
+          "bytes": 8434600,
+          "allocs": 1360
+        },
+        "ListWorks200": {
+          "ns": 581926,
+          "bytes": 373136,
+          "allocs": 7672
+        },
+        "BuildSummary3000Calls": {
+          "ns": 22400662,
+          "bytes": 9169937,
+          "allocs": 73476
+        },
+        "HTTPListTopics300": {
+          "ns": 3586817,
+          "bytes": 1527551,
+          "allocs": 13751
+        },
+        "HTTPInbox300": {
+          "ns": 355812,
+          "bytes": 41443,
+          "allocs": 570
+        },
+        "HTTPListMessagesPageHeavyTools": {
+          "ns": 8835039,
+          "bytes": 14247402,
+          "allocs": 951
+        },
+        "SSEStream200Deltas": {
+          "ns": 529719,
+          "bytes": 269177,
+          "allocs": 3876
+        },
+        "StorageUntrackedDirectory/normal": {
+          "ns": 1488631
+        },
+        "StorageUntrackedDirectory/all": {
+          "ns": 2644252
+        },
+        "PublishWorkFromLocal/32MiB": {
+          "ns": 9975511,
+          "bytes": 61236,
+          "allocs": 627
+        },
+        "PublishWorkFromLocal/102MiB": {
+          "ns": 34190829,
+          "bytes": 43670,
+          "allocs": 507
+        },
+        "PublishWorkFromLocal/512MiB": {
+          "ns": 184635122,
+          "bytes": 41928,
+          "allocs": 475
+        }
+      },
+      "web": {}
     }
   ]
 }
