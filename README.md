@@ -196,6 +196,7 @@ cd web && pnpm install && pnpm dev
 
 - **功能建议与问题反馈**：欢迎前往 [GitHub Issues](https://github.com/zts212653/clowder-ai/issues) 提交。
 - **外部 CLI 插件生态**：见 [clowder-ai-plugins](https://github.com/zts212653/clowder-ai-plugins)。
+- **旧版 v1 归档**：v2 重构前的旧版代码（Electron + Redis）归档于 [`legacy/v1`](https://github.com/zts212653/clowder-ai/tree/legacy/v1) 分支与 [`v1-final`](https://github.com/zts212653/clowder-ai/tree/v1-final) 标签，原插件仓已更名为 [cat-cafe-plugins](https://github.com/zts212653/cat-cafe-plugins)，迁移说明见 [#2491](https://github.com/zts212653/clowder-ai/issues/2491)。
 - **社区与致谢**：本项目认可并支持 [LINUX DO](https://linux.do/) 社区的真诚、友善、团结、专业精神，感谢社区为开源开发者提供交流与分享的平台。
 
 ## 许可协议
