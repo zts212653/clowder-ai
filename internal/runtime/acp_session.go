@@ -92,7 +92,7 @@ func (s *acpRunSession) jsonrpcHandlers() jsonrpcHandlers {
 				return
 			}
 			if method == "session/request_permission" {
-				_ = c.ReplyResult(id, buildACPPermissionAutoApprove(params))
+				_ = c.ReplyResult(id, buildACPPermissionReply(s.activeSessionIDSnapshot(), params))
 				return
 			}
 			_ = c.ReplyError(id, -32601, fmt.Sprintf("unsupported client method: %s", method))

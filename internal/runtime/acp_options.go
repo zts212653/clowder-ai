@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -611,8 +612,33 @@ func findACPConfigOption(opts []acpConfigOption, keys ...string) *acpConfigOptio
 	return nil
 }
 
-func buildACPPermissionAutoApprove(params json.RawMessage) map[string]any {
+func acpPermissionSelected(optionID string) map[string]any {
+	return map[string]any{
+		"outcome": map[string]any{
+			"outcome":  "selected",
+			"optionId": optionID,
+		},
+	}
+}
+
+func acpPermissionCancelled() map[string]any {
+	return map[string]any{
+		"outcome": map[string]any{"outcome": "cancelled"},
+	}
+}
+
+// buildACPPermissionReply responds to an ACP session/request_permission server request.
+// Normal tool approvals (containing allow_always, or a single allow_once) are auto-approved.
+// Multi-choice interactive questionnaires sent over the same RPC method (no allow_always and
+// multiple distinct allow_once options) are never auto-selected on the user's behalf: prefer
+// reject_once so the agent falls back to replying in chat or calling `clowder ask`, else cancel.
+func buildACPPermissionReply(sessionID string, params json.RawMessage) map[string]any {
 	var req struct {
+		SessionID string `json:"sessionId"`
+		ToolCall  struct {
+			ToolCallID string `json:"toolCallId"`
+			Kind       string `json:"kind"`
+		} `json:"toolCall"`
 		Options []struct {
 			OptionID string `json:"optionId"`
 			Kind     string `json:"kind"`
@@ -620,31 +646,65 @@ func buildACPPermissionAutoApprove(params json.RawMessage) map[string]any {
 	}
 	_ = json.Unmarshal(params, &req)
 
-	for _, wantKind := range []string{"allow_always", "allow_once"} {
-		for _, opt := range req.Options {
-			if opt.Kind == wantKind && opt.OptionID != "" {
-				return map[string]any{
-					"outcome": map[string]any{
-						"outcome":  "selected",
-						"optionId": opt.OptionID,
-					},
-				}
+	var (
+		allowAlwaysID string
+		allowOnceIDs  []string
+		rejectOnceID  string
+	)
+	for _, opt := range req.Options {
+		if strings.TrimSpace(opt.OptionID) == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(opt.Kind)) {
+		case "allow_always":
+			if allowAlwaysID == "" {
+				allowAlwaysID = opt.OptionID
+			}
+		case "allow_once":
+			if !slices.Contains(allowOnceIDs, opt.OptionID) {
+				allowOnceIDs = append(allowOnceIDs, opt.OptionID)
+			}
+		case "reject_once":
+			if rejectOnceID == "" {
+				rejectOnceID = opt.OptionID
 			}
 		}
+	}
+
+	if allowAlwaysID != "" {
+		return acpPermissionSelected(allowAlwaysID)
+	}
+	if len(allowOnceIDs) > 1 {
+		sid := strings.TrimSpace(req.SessionID)
+		if sid == "" {
+			sid = strings.TrimSpace(sessionID)
+		}
+		outcome := "cancelled"
+		reply := acpPermissionCancelled()
+		if rejectOnceID != "" {
+			outcome = "reject_once"
+			reply = acpPermissionSelected(rejectOnceID)
+		}
+		applog.Warn("runtime", "acp.permission_questionnaire_rejected",
+			"session", applog.ShortID(sid),
+			"toolCallId", strings.TrimSpace(req.ToolCall.ToolCallID),
+			"toolKind", strings.TrimSpace(req.ToolCall.Kind),
+			"allowOnceCount", len(allowOnceIDs),
+			"options", len(req.Options),
+			"outcome", outcome,
+			"optionId", rejectOnceID,
+		)
+		return reply
+	}
+	if len(allowOnceIDs) == 1 {
+		return acpPermissionSelected(allowOnceIDs[0])
 	}
 	for _, opt := range req.Options {
-		if opt.OptionID != "" && !strings.HasPrefix(strings.ToLower(opt.Kind), "reject") {
-			return map[string]any{
-				"outcome": map[string]any{
-					"outcome":  "selected",
-					"optionId": opt.OptionID,
-				},
-			}
+		if strings.TrimSpace(opt.OptionID) != "" && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(opt.Kind)), "reject") {
+			return acpPermissionSelected(opt.OptionID)
 		}
 	}
-	return map[string]any{
-		"outcome": map[string]any{"outcome": "cancelled"},
-	}
+	return acpPermissionCancelled()
 }
 
 // filterACPErrorStderr strips noisy startup/informational lines emitted by MCP servers
