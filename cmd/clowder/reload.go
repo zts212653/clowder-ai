@@ -48,7 +48,7 @@ func runReloadCLI(args []string, defaultDB string, out io.Writer) error {
 	if !*noDesktop {
 		if inst, ok := updater.DetectDesktopInstall(strings.TrimSpace(*desktopPath)); ok {
 			desktopInst = inst
-			desktopWasRunning = updater.IsDesktopRunning()
+			desktopWasRunning = updater.IsDesktopRunningForData(absData)
 		}
 	}
 
@@ -86,7 +86,10 @@ func runReloadCLI(args []string, defaultDB string, out io.Writer) error {
 	// relaunching the thin desktop UI shell interrupts zero agents.
 	if !res.DesktopEmbedded && desktopUpdated && desktopWasRunning && desktopInst != nil {
 		fmt.Fprintf(out, "正在刷新桌面端窗口（%s）...\n", desktopInst.Path)
-		if err := updater.RestartDesktopApp(desktopInst); err != nil {
+		if err := updater.RestartDesktopAppWithOptions(desktopInst, updater.RestartDesktopOptions{
+			DataPath:    absData,
+			KeepBackend: true,
+		}); err != nil {
 			fmt.Fprintf(out, "警告：桌面端已更新但自动拉起失败（请手动重新打开）: %v\n", err)
 		}
 	}

@@ -110,7 +110,7 @@ func executeUpdate(opts updateOptions, out io.Writer) error {
 	if !opts.NoDesktop {
 		if inst, ok := updater.DetectDesktopInstall(opts.DesktopPath); ok {
 			desktopInst = inst
-			desktopWasRunning = updater.IsDesktopRunning()
+			desktopWasRunning = updater.IsDesktopRunningForData(opts.DataPath)
 		}
 	}
 
@@ -447,7 +447,10 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 
 	if restartDesktop && desktopInst != nil {
 		fmt.Fprintf(out, "正在重启桌面版（%s）...\n", desktopInst.Path)
-		if err := updater.RestartDesktopApp(desktopInst); err != nil {
+		if err := updater.RestartDesktopAppWithOptions(desktopInst, updater.RestartDesktopOptions{
+			DataPath:    absData,
+			KeepBackend: true,
+		}); err != nil {
 			fmt.Fprintf(out, "警告：桌面版已更新但自动拉起失败（请手动重新打开）: %v\n", err)
 		}
 	}
@@ -563,7 +566,10 @@ func tryHotHandoverAfterUpdate(newBinPath, addr, absData string, desktopInst *up
 	}
 	if !res.DesktopEmbedded && restartDesktop && desktopInst != nil {
 		fmt.Fprintf(out, "正在重启桌面版（%s）...\n", desktopInst.Path)
-		if err := updater.RestartDesktopApp(desktopInst); err != nil {
+		if err := updater.RestartDesktopAppWithOptions(desktopInst, updater.RestartDesktopOptions{
+			DataPath:    absData,
+			KeepBackend: true,
+		}); err != nil {
 			fmt.Fprintf(out, "警告：桌面版已更新但自动拉起失败（请手动重新打开）: %v\n", err)
 		}
 	}

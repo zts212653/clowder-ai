@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
+	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
 var (
@@ -317,6 +319,18 @@ func (s *Server) handleLocalShutdown(w http.ResponseWriter, r *http.Request) {
 	if err := decodeOptionalJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	// When an external updater/CLI is restarting only the thin desktop UI shell (e.g.
+	// right after hot handover), suppress non-factory-reset shutdown calls so even an
+	// older pre-fix desktop binary backs off immediately without stopping the backend.
+	if reason := strings.TrimSpace(req.Reason); !strings.EqualFold(reason, "factory reset") && s.store != nil {
+		if dbPath := strings.TrimSpace(s.store.Path()); dbPath != "" && dbPath != ":memory:" {
+			if updater.IsKeepBackendOnQuitActive(filepath.Dir(dbPath)) {
+				log.Printf("ignoring local shutdown (%s) during thin desktop shell restart", reason)
+				writeErr(w, http.StatusForbidden, handoff.ErrDesktopManagedRequired)
+				return
+			}
+		}
 	}
 	if err := fn(r.Context(), req); err != nil {
 		if errors.Is(err, handoff.ErrDesktopManagedRequired) {
