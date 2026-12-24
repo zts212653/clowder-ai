@@ -149,7 +149,7 @@ func (s *Store) EnsureProject(ctx context.Context, name, dirPath string) (Projec
 	for attempt := 0; attempt < 2; attempt++ {
 		_, err := s.db.ExecContext(ctx,
 			`INSERT INTO projects (id, name, path, path_key, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			uuid.NewString()[:8], cleanName, cleanPath, pathKey, formatSortableTimestamp(time.Now().UTC()),
+			uuid.NewString()[:8], cleanName, cleanPath, pathKey, formatSortableTimestamp(s.nowUTC()),
 		)
 		if err != nil {
 			return Project{}, err

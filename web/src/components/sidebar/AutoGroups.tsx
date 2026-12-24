@@ -68,6 +68,7 @@ export function AutoGroups({ project, agent, available, configure }: {
     manual_pending: L("上次有手动建议待处理，已跳过自动归组。", "Skipped while manual suggestions were pending."),
     effort: L("当前模型没有可用轻量档，请切换成员。", "No light effort available. Switch members."),
     auth_or_quota: L("请检查成员登录状态与可用额度。", "Check member sign-in and quota."),
+    context_overflow: L("上次自动归组超出上下文上限，已跳过。", "Auto-grouping skipped because the context limit was exceeded."),
     agent_unavailable: L("当前成员或模型不可用。", "Member or model unavailable."),
   };
   const reason = reasons[bound ? config?.lastErrorCode ?? "" : "agent_unavailable"]

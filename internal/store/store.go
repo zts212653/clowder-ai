@@ -28,6 +28,8 @@ type Store struct {
 	db                   *sql.DB
 	path                 string
 	pathKeyFn            func(string) string
+	nowFn                func() time.Time
+	lastNowUnixNano      atomic.Int64
 	hasStreamRevCol      bool
 	hasWorkRefCol        atomic.Bool
 	lastQuotaPruneUnix   atomic.Int64
@@ -43,6 +45,30 @@ func shouldRunPeriodicPrune(last *atomic.Int64, now time.Time, interval time.Dur
 		return false
 	}
 	return last.CompareAndSwap(prev, nowUnix)
+}
+
+// nowUTC returns a strictly monotonic UTC timestamp within this Store instance
+// so consecutive writes remain deterministically ordered even on coarse OS
+// clocks (for example Windows CI VMs where adjacent time.Now() calls can tie).
+func (s *Store) nowUTC() time.Time {
+	base := time.Now
+	if s != nil && s.nowFn != nil {
+		base = s.nowFn
+	}
+	now := base().UTC().UnixNano()
+	if s == nil {
+		return time.Unix(0, now).UTC()
+	}
+	for {
+		prev := s.lastNowUnixNano.Load()
+		next := now
+		if next <= prev {
+			next = prev + 1
+		}
+		if s.lastNowUnixNano.CompareAndSwap(prev, next) {
+			return time.Unix(0, next).UTC()
+		}
+	}
 }
 
 func (s *Store) projectPathKey(p string) string {
@@ -132,7 +158,7 @@ func (s *Store) MarkInterruptedStreamingMessages(ctx context.Context) (int64, er
 // `working` topics while sparing messages/topics still actively draining in a predecessor
 // instance during hot handover.
 func (s *Store) MarkInterruptedStreamingMessagesExcept(ctx context.Context, keepTopicIDs, keepMessageIDs []string) (int64, error) {
-	nowStr := formatSortableTimestamp(time.Now())
+	nowStr := formatSortableTimestamp(s.nowUTC())
 	var (
 		res sql.Result
 		err error
@@ -191,7 +217,7 @@ func (s *Store) MarkSpecificStreamingMessagesInterrupted(ctx context.Context, sl
 	if len(slots) == 0 {
 		return nil
 	}
-	nowStr := formatSortableTimestamp(time.Now())
+	nowStr := formatSortableTimestamp(s.nowUTC())
 	affectedSeen := make(map[string]struct{}, len(slots))
 	var affectedTopics []string
 	for _, sl := range slots {
@@ -254,7 +280,7 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
 }
 
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,

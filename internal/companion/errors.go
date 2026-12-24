@@ -215,6 +215,8 @@ func formatOrganizeFailure(loc i18n.Locale, rawErr error) (userMsg string, detai
 			"主猫账号额度或配额已用尽，请检查账号用量或切换已就绪主猫",
 			"Main Cat account quota is exhausted. Check account usage or switch to a ready Main Cat.",
 		), detail
+	case engine.ErrorKindContextOverflow:
+		return i18n.Pick(loc, "整理内容超出模型上下文上限，请减少输入后重试", "The content exceeds the model context limit. Reduce the input and try again."), detail
 	case engine.ErrorKindInvalidModel:
 		return i18n.Pick(
 			loc,

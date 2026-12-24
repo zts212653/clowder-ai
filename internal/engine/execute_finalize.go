@@ -596,6 +596,10 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 	e := tr.e
 	task := tr.task
 
+	if tr.finalCls.Kind == ErrorKindContextOverflow {
+		tr.clearSessionBinding()
+		return
+	}
 	watermark := tr.seenAtStart
 	if !didSplit && msg.Seq == initialSeq && msg.Seq > watermark {
 		watermark = msg.Seq
@@ -640,7 +644,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 			LastEffort:      tr.recordedLastEffort,
 			LastContextHash: tr.snapshot.hash,
 		})
-	} else if msg.Status == store.StatusError && !tr.hasModelProgress && !tr.finalCls.SessionExpired && tr.initialRequestedSessID != "" && tr.persistedSessID != tr.initialRequestedSessID {
+	} else if msg.Status == store.StatusError && !tr.hasModelProgress && !tr.finalCls.SessionExpired && !tr.retriedFresh && tr.initialRequestedSessID != "" && tr.persistedSessID != tr.initialRequestedSessID {
 		// Restore the previously known good CLI session ID if a zero-progress failed attempt
 		// emitted a different temporary session ID before failing.
 		_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
