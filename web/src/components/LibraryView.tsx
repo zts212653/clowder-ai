@@ -78,17 +78,15 @@ function useLibrarySync({
 }) {
   const { L } = useI18n();
   const [loading, setLoading] = useState(!hasCached);
-  const [draftResetSeq, setDraftResetSeq] = useState(0);
 
   const applyView = useCallback(
-    (v: LibraryViewData, resetDrafts = false) => {
+    (v: LibraryViewData) => {
       const normalized = normalizeLibraryView(v);
       setCached(VIEW_CACHE_KEYS.library, normalized);
       setData(normalized);
       syncPrunedDismissed(normalized.problems ?? []);
       const total = normalized.instrSets.length + normalized.skills.length + normalized.mcp.length;
       onSummaryChange?.(total);
-      if (resetDrafts) setDraftResetSeq((seq) => seq + 1);
     },
     [onSummaryChange, setData, syncPrunedDismissed],
   );
@@ -142,7 +140,7 @@ function useLibrarySync({
       try {
         const res = await fn();
         const problems = res.view.problems?.length ? res.view.problems : res.sync?.problems;
-        applyView({ ...res.view, problems }, opts?.resetDrafts);
+        applyView({ ...res.view, problems });
         const probCount = problems?.length ?? 0;
         if (probCount === 0 && okText) {
           setNotice({ kind: "ok", text: okText });
@@ -163,16 +161,17 @@ function useLibrarySync({
     [applyView, setBusy, setNotice],
   );
 
-  return { loading, draftResetSeq, applyView, runMutation };
+  return { loading, applyView, runMutation };
 }
 
 function useMagpieImport(
-  applyView: (v: LibraryViewData, resetDrafts?: boolean) => void,
+  applyView: (v: LibraryViewData) => void,
   setBusy: (busy: boolean) => void,
   setNotice: (notice: LibraryNotice | null) => void,
 ) {
   const { L } = useI18n();
   const [magpieModal, setMagpieModal] = useState<MagpieModalState | null>(null);
+  const [importSeq, setImportSeq] = useState(0);
 
   const handleOpenMagpieImport = async () => {
     setBusy(true);
@@ -195,7 +194,8 @@ function useMagpieImport(
     setNotice(null);
     try {
       const res = await api.importMagpieLibrary({ dryRun: false, takeover });
-      applyView(res.view, true);
+      applyView(res.view);
+      setImportSeq((seq) => seq + 1);
       if ((res.view.problems?.length ?? 0) === 0) {
         setNotice({
           kind: "ok",
@@ -212,7 +212,7 @@ function useMagpieImport(
     }
   };
 
-  return { magpieModal, setMagpieModal, handleOpenMagpieImport, handleConfirmMagpieImport };
+  return { magpieModal, setMagpieModal, importSeq, handleOpenMagpieImport, handleConfirmMagpieImport };
 }
 
 interface LibraryTopbarProps {
@@ -327,12 +327,12 @@ interface LibraryTabContentProps {
   data: LibraryViewData | null;
   loading: boolean;
   busy: boolean;
-  draftResetSeq: number;
+  importSeq: number;
   agents: Agent[];
   workspaceProjects: Project[];
   setBusy: (busy: boolean) => void;
   setNotice: (notice: LibraryNotice | null) => void;
-  applyView: (view: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (view: LibraryViewData) => void;
   runMutation: RunLibraryMutation;
   onOpenMemorySettings: () => void;
   onOpenMemory?: () => void;
@@ -341,7 +341,7 @@ interface LibraryTabContentProps {
 }
 
 function LibraryTabContent({
-  tab, data, loading, busy, draftResetSeq, agents, workspaceProjects,
+  tab, data, loading, busy, importSeq, agents, workspaceProjects,
   setBusy, setNotice, applyView, runMutation,
   onOpenMemorySettings, onOpenMemory, onOpenWorks, onOpenCLITools,
 }: LibraryTabContentProps) {
@@ -356,9 +356,9 @@ function LibraryTabContent({
     <>
       {tab === "instructions" && (
         <InstructionsTab
+          key={importSeq}
           data={data}
           busy={busy}
-          draftResetSeq={draftResetSeq}
           setBusy={setBusy}
           setNotice={setNotice}
           applyView={applyView}
@@ -392,10 +392,10 @@ function LibraryTabContent({
       )}
       {tab === "projects" && (
         <ProjectsTab
+          key={importSeq}
           data={data}
           workspaceProjects={workspaceProjects}
           busy={busy}
-          draftResetSeq={draftResetSeq}
           runMutation={runMutation}
         />
       )}
@@ -439,7 +439,7 @@ export function LibraryView({
     handleReopenProblems,
   } = useLibraryProblems(data, tab, setTab, bannerRef);
 
-  const { loading, draftResetSeq, applyView, runMutation } = useLibrarySync({
+  const { loading, applyView, runMutation } = useLibrarySync({
     hasCached: Boolean(cachedView),
     setData,
     setBusy,
@@ -448,7 +448,7 @@ export function LibraryView({
     syncPrunedDismissed,
   });
 
-  const { magpieModal, setMagpieModal, handleOpenMagpieImport, handleConfirmMagpieImport } =
+  const { magpieModal, setMagpieModal, importSeq, handleOpenMagpieImport, handleConfirmMagpieImport } =
     useMagpieImport(applyView, setBusy, setNotice);
 
   return (
@@ -496,7 +496,7 @@ export function LibraryView({
             data={data}
             loading={loading}
             busy={busy}
-            draftResetSeq={draftResetSeq}
+            importSeq={importSeq}
             agents={agents}
             workspaceProjects={workspaceProjects}
             setBusy={setBusy}

@@ -10,12 +10,18 @@ import { api, type LibraryProject, type LibraryViewData, type Project } from "..
 import { useI18n } from "../../lib/i18n";
 import { AgentHandChips } from "./LibraryAgentIcons";
 import { tildePath, type RunLibraryMutation } from "./helpers";
+import {
+  clearProjectInstrOverride,
+  getProjectInstrDraft,
+  reconcileProjectInstrOverrides,
+  updateProjectInstrOverride,
+  type ProjectInstrOverrideMap,
+} from "./libraryDrafts";
 
 interface ProjectsTabProps {
   data: LibraryViewData;
   workspaceProjects: Project[];
   busy: boolean;
-  draftResetSeq: number;
   runMutation: RunLibraryMutation;
 }
 
@@ -25,6 +31,7 @@ interface ProjectRowDetailProps {
   draftInstr: string;
   busy: boolean;
   onChangeDraft: (val: string) => void;
+  onClearDraft: () => void;
   runMutation: RunLibraryMutation;
 }
 
@@ -105,6 +112,7 @@ function ProjectRowDetail({
   draftInstr,
   busy,
   onChangeDraft,
+  onClearDraft,
   runMutation,
 }: ProjectRowDetailProps) {
   const { L } = useI18n();
@@ -121,9 +129,10 @@ function ProjectRowDetail({
             targets={projInstrTargets}
             selected={p.instrAgents}
             disabled={busy}
-            onChange={(next) =>
-              void runMutation(() => api.setLibraryProjectInstr(p.dir, draftInstr, next))
-            }
+            onChange={async (next) => {
+              const res = await runMutation(() => api.setLibraryProjectInstr(p.dir, draftInstr, next));
+              if (res) onClearDraft();
+            }}
           />
         </div>
         <textarea
@@ -138,12 +147,13 @@ function ProjectRowDetail({
             type="button"
             className="btn primary btn-sm"
             disabled={busy || draftInstr === p.instr}
-            onClick={() =>
-              void runMutation(
+            onClick={async () => {
+              const res = await runMutation(
                 () => api.setLibraryProjectInstr(p.dir, draftInstr, p.instrAgents),
                 L("已保存并同步项目指令", "Saved and synced project instructions"),
-              )
-            }
+              );
+              if (res) onClearDraft();
+            }}
           >
             {L("保存项目指令", "Save project instructions")}
           </button>
@@ -187,6 +197,7 @@ interface ProjectRowProps {
   busy: boolean;
   onToggleOpen: () => void;
   onChangeDraft: (val: string) => void;
+  onClearDraft: () => void;
   runMutation: RunLibraryMutation;
 }
 
@@ -198,6 +209,7 @@ function ProjectRow({
   busy,
   onToggleOpen,
   onChangeDraft,
+  onClearDraft,
   runMutation,
 }: ProjectRowProps) {
   const { L } = useI18n();
@@ -253,6 +265,7 @@ function ProjectRow({
           draftInstr={draftInstr}
           busy={busy}
           onChangeDraft={onChangeDraft}
+          onClearDraft={onClearDraft}
           runMutation={runMutation}
         />
       )}
@@ -350,34 +363,16 @@ export function ProjectsTab({
   data,
   workspaceProjects,
   busy,
-  draftResetSeq,
   runMutation,
 }: ProjectsTabProps) {
   const { L } = useI18n();
   const [openProjectDir, setOpenProjectDir] = useState<string | null>(null);
   const [projPathInput, setProjPathInput] = useState("");
-  const [projInstrDrafts, setProjInstrDrafts] = useState<Record<string, string>>(() => {
-    const init: Record<string, string> = {};
-    for (const p of data.projects) init[p.dir] = p.instr;
-    return init;
-  });
+  const [projInstrOverrides, setProjInstrOverrides] = useState<ProjectInstrOverrideMap>({});
 
   useEffect(() => {
-    setProjInstrDrafts((prev) => {
-      const next: Record<string, string> = { ...prev };
-      for (const p of data.projects) {
-        if (!(p.dir in next)) next[p.dir] = p.instr;
-      }
-      return next;
-    });
+    setProjInstrOverrides((prev) => reconcileProjectInstrOverrides(prev, data.projects));
   }, [data.projects]);
-
-  useEffect(() => {
-    if (draftResetSeq === 0) return;
-    const next: Record<string, string> = {};
-    for (const p of data.projects) next[p.dir] = p.instr;
-    setProjInstrDrafts(next);
-  }, [draftResetSeq, data.projects]);
 
   const quickCandidates = workspaceProjects.filter(
     (wp) => !data.projects.some((lp) => lp.dir === wp.path),
@@ -414,10 +409,15 @@ export function ProjectsTab({
               project={p}
               data={data}
               isOpen={openProjectDir === p.dir}
-              draftInstr={projInstrDrafts[p.dir] ?? p.instr}
+              draftInstr={getProjectInstrDraft(p, projInstrOverrides)}
               busy={busy}
               onToggleOpen={() => setOpenProjectDir(openProjectDir === p.dir ? null : p.dir)}
-              onChangeDraft={(val) => setProjInstrDrafts((prev) => ({ ...prev, [p.dir]: val }))}
+              onChangeDraft={(val) =>
+                setProjInstrOverrides((prev) => updateProjectInstrOverride(prev, p, val))
+              }
+              onClearDraft={() =>
+                setProjInstrOverrides((prev) => clearProjectInstrOverride(prev, p.dir))
+              }
               runMutation={runMutation}
             />
           ))}
