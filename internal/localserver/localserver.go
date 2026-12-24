@@ -2,9 +2,7 @@ package localserver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -22,50 +20,45 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
-	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-const DefaultListenAddr = "127.0.0.1:3030"
+const DefaultListenAddr = handoff.DefaultListenAddr
 
 // State records the currently running local Clowder server on disk (server.json).
-type State struct {
-	PID       int    `json:"pid"`
-	Addr      string `json:"addr"`
-	DataPath  string `json:"dataPath"`
-	Version   string `json:"version"`
-	StartedAt string `json:"startedAt"`
-	LogPath   string `json:"logPath"`
-}
+type State = handoff.State
 
 // HealthSnapshot represents the response from GET /api/v1/health.
-type HealthSnapshot struct {
-	Status  string `json:"status"`
-	Version string `json:"version"`
-}
+type HealthSnapshot = handoff.HealthSnapshot
 
 // Options configures a local embedded Clowder HTTP server instance.
 type Options struct {
-	Addr           string
-	DataPath       string
-	Version        string
-	BuildDate      string
-	CLIBinPath     string
-	SeedCwdProject bool
-	Handover       *HandoverHooks
+	Addr             string
+	DataPath         string
+	Version          string
+	BuildDate        string
+	CLIBinPath       string
+	SeedCwdProject   bool
+	ManagedByDesktop bool
+	Handover         *HandoverHooks
 	// SkipHandoverTake disables checking handover.json on startup (used in unit tests).
 	SkipHandoverTake bool
 }
 
 // Instance is a running local Clowder HTTP server with clean shutdown and optional hot handover.
 type Instance struct {
-	addr     string
-	url      string
-	dataPath string
-	version  string
-	pid      int
+	addr             string
+	url              string
+	dataPath         string
+	version          string
+	pid              int
+	managedByDesktop bool
+	startedAt        time.Time
+
+	dirLockMu sync.Mutex
+	dirLock   *handoff.ServerLock
 
 	ln             net.Listener
 	st             *store.Store
@@ -75,16 +68,21 @@ type Instance struct {
 	serveCh        chan error
 	drainedCh      chan struct{}
 	drainOnce      sync.Once
+	shutdownCh     chan struct{}
+	shutdownOnce   sync.Once
 	predecessorPID int
 	tookOver       bool
 
 	bridgeCancel context.CancelFunc
 	logCloser    func() error
 
-	handoverHooks  *HandoverHooks
-	handoverMu     sync.Mutex
-	handoverActive bool
-	handedOff      atomic.Bool
+	handoverHooks   *HandoverHooks
+	handoverMu      sync.Mutex
+	handoverActive  bool
+	handedOff       atomic.Bool
+	resetResumeFn   func()
+	resetLeaseGen   uint64
+	resetLeaseTimer *time.Timer
 
 	idleRestartMu     sync.Mutex
 	idleRestartCancel context.CancelFunc
@@ -98,31 +96,11 @@ type Instance struct {
 
 // DefaultDBPath returns CLOWDER_DATA_PATH when set in the environment,
 // otherwise ~/.clowder-l/clowder.db (preferring CLOWDER_HOST_HOME when HOME is isolated).
-func DefaultDBPath() string {
-	if v := strings.TrimSpace(os.Getenv("CLOWDER_DATA_PATH")); v != "" {
-		return v
-	}
-	return filepath.Join(procutil.HostHomeDir(), ".clowder-l", "clowder.db")
-}
+func DefaultDBPath() string { return handoff.DefaultDBPath() }
 
 // NormalizeLoopbackURL normalizes a listen address such as ":3030" or "0.0.0.0:3030"
 // into a reachable loopback HTTP base URL.
-func NormalizeLoopbackURL(addr string) string {
-	addr = strings.TrimSpace(addr)
-	if strings.HasPrefix(addr, ":") {
-		return "http://127.0.0.1" + addr
-	}
-	if strings.HasPrefix(addr, "0.0.0.0:") {
-		return "http://127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
-	}
-	if strings.HasPrefix(addr, "[::]:") {
-		return "http://127.0.0.1:" + strings.TrimPrefix(addr, "[::]:")
-	}
-	if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
-		return "http://" + addr
-	}
-	return addr
-}
+func NormalizeLoopbackURL(addr string) string { return handoff.NormalizeLoopbackURL(addr) }
 
 const maxLoopbackPortFallbacks = 20
 
@@ -171,106 +149,25 @@ func isLoopbackHost(host string) bool {
 }
 
 // StatePath returns the path to server.json next to dataPath.
-func StatePath(dataPath string) string {
-	abs, err := filepath.Abs(dataPath)
-	if err != nil {
-		abs = dataPath
-	}
-	return filepath.Join(filepath.Dir(abs), "server.json")
-}
+func StatePath(dataPath string) string { return handoff.StatePath(dataPath) }
 
 // LogPath returns the path to server.log next to dataPath.
-func LogPath(dataPath string) string {
-	abs, err := filepath.Abs(dataPath)
-	if err != nil {
-		abs = dataPath
-	}
-	return filepath.Join(filepath.Dir(abs), "server.log")
-}
+func LogPath(dataPath string) string { return handoff.LogPath(dataPath) }
 
 // ReadState reads server.json next to dataPath.
-func ReadState(dataPath string) (*State, error) {
-	b, err := os.ReadFile(StatePath(dataPath))
-	if err != nil {
-		return nil, err
-	}
-	var st State
-	if err := json.Unmarshal(b, &st); err != nil {
-		return nil, err
-	}
-	return &st, nil
-}
+func ReadState(dataPath string) (*State, error) { return handoff.ReadState(dataPath) }
 
 // WriteState atomically writes server.json next to dataPath.
-func WriteState(dataPath string, st State) error {
-	p := StatePath(dataPath)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	if err := procutil.RenameWithRetry(tmp, p); err != nil {
-		_ = procutil.Remove(tmp)
-		return err
-	}
-	return nil
-}
+func WriteState(dataPath string, st State) error { return handoff.WriteState(dataPath, st) }
 
 // RemoveStateIfOwner deletes server.json if it still belongs to pid.
-func RemoveStateIfOwner(dataPath string, pid int) {
-	st, err := ReadState(dataPath)
-	if err != nil {
-		return
-	}
-	if st.PID == pid {
-		_ = procutil.Remove(StatePath(dataPath))
-	}
-}
+func RemoveStateIfOwner(dataPath string, pid int) { handoff.RemoveStateIfOwner(dataPath, pid) }
 
 // QueryHealth probes /api/v1/health on addr with a short timeout.
-func QueryHealth(addr string) (HealthSnapshot, bool) {
-	if strings.TrimSpace(addr) == "" {
-		return HealthSnapshot{}, false
-	}
-	req, err := http.NewRequest(http.MethodGet, NormalizeLoopbackURL(addr)+"/api/v1/health", nil)
-	if err != nil {
-		return HealthSnapshot{}, false
-	}
-	// Avoid reusing stale pooled keep-alive connections across hot handover boundaries.
-	req.Close = true
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	resp, err := client.Do(req)
-	if err != nil {
-		return HealthSnapshot{}, false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return HealthSnapshot{}, false
-	}
-	var h HealthSnapshot
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&h); err != nil {
-		return HealthSnapshot{}, false
-	}
-	return h, h.Status == "ok"
-}
+func QueryHealth(addr string) (HealthSnapshot, bool) { return handoff.QueryHealth(addr) }
 
 // ResolveExecutablePath resolves symlinks on os.Executable when possible.
-func ResolveExecutablePath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := procutil.EvalPath(exe); err == nil && resolved != "" {
-		return resolved, nil
-	}
-	return exe, nil
-}
+func ResolveExecutablePath() (string, error) { return handoff.ResolveExecutablePath() }
 
 // Start opens the SQLite store, wires runtime/engine/server/library, binds TCP,
 // and begins serving HTTP in a background goroutine.
@@ -294,8 +191,31 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		}
 	}
 
+	var dirLock *handoff.ServerLock
+	if taken != nil {
+		dirLock, err = handoff.AcquireServerLockWithWait(absData, 5*time.Second)
+	} else {
+		dirLock, err = handoff.AcquireServerLock(absData)
+	}
+	if err != nil {
+		cleanupTaken()
+		closeLogOnErr()
+		return nil, fmt.Errorf("acquire data directory lock: %w", err)
+	}
+	releaseLockOnErr := func() {
+		dirLock.Release()
+	}
+
+	if handoff.HasFreshFactoryResetTicket(absData) {
+		releaseLockOnErr()
+		cleanupTaken()
+		closeLogOnErr()
+		return nil, fmt.Errorf("factory reset in progress for %s", absData)
+	}
+
 	st, err := store.Open(absData)
 	if err != nil {
+		releaseLockOnErr()
 		cleanupTaken()
 		closeLogOnErr()
 		return nil, fmt.Errorf("open store: %w", err)
@@ -305,6 +225,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 
 	reg, pluginMgr, err := bootstrapRuntimeAndAgents(ctx, st, absData, opts.SeedCwdProject)
 	if err != nil {
+		releaseLockOnErr()
 		cleanupTaken()
 		_ = st.Close()
 		closeLogOnErr()
@@ -312,7 +233,12 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 	}
 
 	ln, actualAddr, err := resolveStartListener(addr, taken)
+	if err != nil && opts.ManagedByDesktop && taken == nil && addr != "127.0.0.1:0" {
+		log.Printf("warn: listen %s failed (%v); falling back to ephemeral port", addr, err)
+		ln, actualAddr, err = resolveStartListener("127.0.0.1:0", nil)
+	}
 	if err != nil {
+		releaseLockOnErr()
 		_ = st.Close()
 		closeLogOnErr()
 		return nil, fmt.Errorf("listen %s: %w", addr, err)
@@ -325,26 +251,20 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 	srv, startedAt := wireStartServer(ctx, st, eng, reg, pluginMgr, absData, baseURL, cliBin, ver, mainPort)
 	srv.SetBuildDate(opts.BuildDate)
 	srv.SetDesktopEmbedded(opts.Handover != nil && opts.Handover.DesktopEmbedded)
+	srv.SetManagedByDesktop(opts.ManagedByDesktop)
 
 	pid := os.Getpid()
-	if err := WriteState(absData, State{
-		PID:       pid,
-		Addr:      actualAddr,
-		DataPath:  absData,
-		Version:   ver,
-		StartedAt: startedAt.Format(time.RFC3339),
-		LogPath:   LogPath(absData),
-	}); err != nil {
-		log.Printf("warn: write server state: %v", err)
-	}
-
 	httpSrv := &http.Server{
 		Addr:              actualAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, ln, st, eng, srv, httpSrv, bridgeCancel, logCloser, opts.Handover, taken)
-	launchStartInstance(inst, taken, allTakenSlots, plannedManifest)
+	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, opts.ManagedByDesktop, dirLock, ln, st, eng, srv, httpSrv, bridgeCancel, logCloser, opts.Handover, taken)
+	inst.startedAt = startedAt
+	inst.publishState()
+	if err := launchStartInstance(inst, taken, allTakenSlots, plannedManifest); err != nil {
+		return nil, err
+	}
 	return inst, nil
 }
 
@@ -543,6 +463,8 @@ func wireStartServer(
 func newStartInstance(
 	actualAddr, baseURL, absData, ver string,
 	pid int,
+	managedByDesktop bool,
+	dirLock *handoff.ServerLock,
 	ln net.Listener,
 	st *store.Store,
 	eng *engine.Engine,
@@ -554,21 +476,24 @@ func newStartInstance(
 	taken *handoff.Taken,
 ) *Instance {
 	inst := &Instance{
-		addr:          actualAddr,
-		url:           baseURL,
-		dataPath:      absData,
-		version:       ver,
-		pid:           pid,
-		ln:            ln,
-		st:            st,
-		eng:           eng,
-		srv:           srv,
-		httpSrv:       httpSrv,
-		serveCh:       make(chan error, 1),
-		drainedCh:     make(chan struct{}),
-		bridgeCancel:  bridgeCancel,
-		logCloser:     logCloser,
-		handoverHooks: hooks,
+		addr:             actualAddr,
+		url:              baseURL,
+		dataPath:         absData,
+		version:          ver,
+		pid:              pid,
+		managedByDesktop: managedByDesktop,
+		dirLock:          dirLock,
+		ln:               ln,
+		st:               st,
+		eng:              eng,
+		srv:              srv,
+		httpSrv:          httpSrv,
+		serveCh:          make(chan error, 1),
+		drainedCh:        make(chan struct{}),
+		shutdownCh:       make(chan struct{}),
+		bridgeCancel:     bridgeCancel,
+		logCloser:        logCloser,
+		handoverHooks:    hooks,
 	}
 	if taken != nil {
 		inst.tookOver = true
@@ -581,10 +506,12 @@ func newStartInstance(
 	srv.SetClearPlannedRestartHandler(inst.ClearPlannedRestart)
 	srv.SetDeferRestartHandler(inst.handleDeferRestart)
 	srv.SetColdRestartHandler(inst.handleColdRestart)
+	srv.SetShutdownHandler(inst.handleLocalShutdown)
+	srv.SetFactoryResetHandlers(inst.handleLocalBeginFactoryReset, inst.handleLocalResumeFactoryReset)
 	return inst
 }
 
-func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []handoff.ActiveSlot, plannedManifest *engine.PlannedRestartManifest) {
+func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []handoff.ActiveSlot, plannedManifest *engine.PlannedRestartManifest) error {
 	go func() {
 		log.Printf("Clowder AI %s listening on %s (db: %s)", inst.version, inst.url, inst.dataPath)
 		if err := inst.httpSrv.Serve(inst.ln); err != nil && err != http.ErrServerClosed && !inst.handedOff.Load() {
@@ -595,11 +522,17 @@ func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []h
 
 	if taken != nil {
 		if ackErr := taken.Ack(); ackErr != nil {
-			log.Printf("warn: handover ack failed: %v", ackErr)
-		} else {
-			log.Printf("hot handover complete: took over %s from pid %d (%d draining slot(s))",
-				inst.addr, taken.Meta.PID, len(allTakenSlots))
+			// Predecessor timed out or aborted the handover before accepting our Ack.
+			// Never continue serving or start background schedulers on a shared socket/DB:
+			// close cleanly, release server.lock, and let the caller exit so only one engine lives.
+			log.Printf("error: hot handover ack failed (%v); aborting successor startup to prevent split-brain", ackErr)
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = inst.Close(closeCtx)
+			cancel()
+			return fmt.Errorf("hot handover ack failed: %w", ackErr)
 		}
+		log.Printf("hot handover complete: took over %s from pid %d (%d draining slot(s))",
+			inst.addr, taken.Meta.PID, len(allTakenSlots))
 	}
 
 	inst.srv.StartScheduler()
@@ -612,6 +545,7 @@ func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []h
 		log.Printf("planned restart handover detected (%s): scheduling %d interrupted turn(s) for auto-resume",
 			plannedManifest.Reason, len(plannedManifest.Turns))
 	}
+	return nil
 }
 
 // Addr returns the listening address (host:port).
@@ -622,6 +556,75 @@ func (inst *Instance) URL() string { return inst.url }
 
 // Err returns a channel that yields any fatal Serve error and closes on exit.
 func (inst *Instance) Err() <-chan error { return inst.serveCh }
+
+// ShutdownRequested is closed when POST /api/v1/local/shutdown asks this server to exit gracefully.
+func (inst *Instance) ShutdownRequested() <-chan struct{} { return inst.shutdownCh }
+
+func (inst *Instance) handleLocalShutdown(_ context.Context, req server.ShutdownRequest) error {
+	if !inst.managedByDesktop {
+		return handoff.ErrDesktopManagedRequired
+	}
+	inst.handoverMu.Lock()
+	if inst.handedOff.Load() {
+		inst.handoverMu.Unlock()
+		return nil
+	}
+	inst.handoverMu.Unlock()
+	log.Printf("local shutdown requested (%s); shutting down server cleanly", strings.TrimSpace(req.Reason))
+	// Defer closing shutdownCh briefly so the HTTP 200 response flushes before Close() runs.
+	time.AfterFunc(40*time.Millisecond, func() {
+		inst.shutdownOnce.Do(func() {
+			close(inst.shutdownCh)
+		})
+	})
+	return nil
+}
+
+func (inst *Instance) releaseServerLock() {
+	inst.dirLockMu.Lock()
+	lock := inst.dirLock
+	inst.dirLock = nil
+	inst.dirLockMu.Unlock()
+	lock.Release()
+}
+
+func (inst *Instance) publishState() {
+	if err := WriteState(inst.dataPath, State{
+		PID:              inst.pid,
+		Addr:             inst.addr,
+		DataPath:         inst.dataPath,
+		Version:          inst.version,
+		StartedAt:        inst.startedAt.Format(time.RFC3339),
+		LogPath:          LogPath(inst.dataPath),
+		ManagedByDesktop: inst.managedByDesktop,
+	}); err != nil {
+		log.Printf("warn: write server state: %v", err)
+	}
+}
+
+func (inst *Instance) retakeServerLock() bool {
+	inst.dirLockMu.Lock()
+	if inst.dirLock != nil {
+		inst.dirLockMu.Unlock()
+		return true
+	}
+	inst.dirLockMu.Unlock()
+	lock, err := handoff.AcquireServerLockWithWait(inst.dataPath, 5*time.Second)
+	if err != nil {
+		log.Printf("error: re-acquire data directory lock after handover rollback failed: %v", err)
+		return false
+	}
+	inst.dirLockMu.Lock()
+	if inst.dirLock == nil {
+		inst.dirLock = lock
+	} else {
+		lock.Release()
+	}
+	inst.dirLockMu.Unlock()
+	// An aborted successor may have replaced and removed server.json before returning the lock.
+	inst.publishState()
+	return true
+}
 
 // Drained returns a channel that closes once this instance has handed off to a
 // successor and finished draining all in-flight turns.
@@ -720,6 +723,7 @@ func (inst *Instance) Close(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	inst.closeOnce.Do(func() {
+		inst.stopResetLeaseTimer()
 		inst.stopIdleRestartWatcher()
 		if inst.bridgeCancel != nil {
 			inst.bridgeCancel()
@@ -734,10 +738,11 @@ func (inst *Instance) Close(ctx context.Context) error {
 		_ = inst.eng.WaitContext(ctx)
 		inst.srv.Close()
 		_ = inst.st.Close()
-		RemoveStateIfOwner(inst.dataPath, inst.pid)
 		if inst.logCloser != nil {
 			_ = inst.logCloser()
 		}
+		inst.releaseServerLock()
+		RemoveStateIfOwner(inst.dataPath, inst.pid)
 	})
 	return inst.closeErr
 }

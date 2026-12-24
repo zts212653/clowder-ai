@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
@@ -37,7 +37,7 @@ func runResetLaunch(db, value string) (string, error) {
 // Launch directly so Start errors reach the requesting window. Only this
 // child inherits the ticket, and it waits for the old PID before deletion.
 func scheduleFactoryReset(nonce string) error {
-	exe, err := localserver.ResolveExecutablePath()
+	exe, err := handoff.ResolveExecutablePath()
 	if err != nil {
 		return err
 	}

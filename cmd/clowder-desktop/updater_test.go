@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
-	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
@@ -36,7 +34,7 @@ func TestDesktopAutoCheck(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tag_name":"v2.0.0"}`))
 	}))
 	defer s.Close()
-	u := newDesktopUpdater(nil, nil, s.URL, nil, nil, nil, "v2.0.0")
+	u := newDesktopUpdater(nil, nil, s.URL, true, nil, nil, nil, "v2.0.0")
 	u.SetBuildDate("unknown")
 	if got := u.Status().BuildDate; got != "" {
 		t.Fatalf("expected placeholder buildDate omitted, got %q", got)
@@ -71,7 +69,8 @@ func TestDesktopQuitForRelaunchWatchdogForcesExitOnStall(t *testing.T) {
 	var quitCalled atomic.Bool
 	forced := make(chan int, 1)
 
-	u := newDesktopUpdater(nil, nil, "http://127.0.0.1:0", nil, &quitting, nil, "v2.0.9")
+	u := newDesktopUpdater(nil, nil, "http://127.0.0.1:0", false, &quitting, nil, nil, "v2.0.9")
+	u.supportsHotHandoverFn = func() bool { return false }
 	u.quitWatchdogTimeout = 40 * time.Millisecond
 	u.quitAppFn = func() {
 		quitCalled.Store(true)
@@ -124,7 +123,7 @@ func TestDesktopUpdateChannelSelection(t *testing.T) {
 	}))
 	defer s.Close()
 
-	u := newDesktopUpdater(nil, nil, s.URL, nil, nil, nil, "v2.0.17")
+	u := newDesktopUpdater(nil, nil, s.URL, true, nil, nil, nil, "v2.0.17")
 	u.repo = "test/clowder"
 	u.apiBase = s.URL
 
@@ -141,26 +140,12 @@ func TestDesktopUpdateChannelSelection(t *testing.T) {
 }
 
 func TestDesktopTryRestartNowPreparesPlannedRestartBeforeRelaunchAndClearsOnFailure(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLOWDER_HOST_HOME", t.TempDir())
-
-	inst, err := localserver.Start(context.Background(), localserver.Options{
-		Addr:             "127.0.0.1:0",
-		DataPath:         filepath.Join(t.TempDir(), "desktop-updater.db"),
-		Version:          "v2.0.9",
-		SkipHandoverTake: true,
-	})
-	if err != nil {
-		t.Fatalf("start embedded localserver: %v", err)
-	}
-	defer func() { _ = inst.Close(context.Background()) }()
-
 	// Case 1: Successful cold relaunch prepares planned restart BEFORE scheduling relaunch and quit.
 	var mu sync.Mutex
 	var order []string
 	var quitting atomic.Bool
-	u := newDesktopUpdater(nil, nil, inst.URL(), inst, &quitting, nil, "v2.0.9")
+	u := newDesktopUpdater(nil, nil, "http://127.0.0.1:4321", false, &quitting, nil, nil, "v2.0.9")
+	u.supportsHotHandoverFn = func() bool { return false }
 	u.preparePlannedRestartFn = func(_ context.Context, reason string) error {
 		mu.Lock()
 		order = append(order, "prepare:"+reason)
@@ -194,7 +179,8 @@ func TestDesktopTryRestartNowPreparesPlannedRestartBeforeRelaunchAndClearsOnFail
 
 	// Case 2: If scheduleRelaunch fails, planned restart manifest is cleared cleanly.
 	var cleared atomic.Bool
-	u2 := newDesktopUpdater(nil, nil, inst.URL(), inst, &quitting, nil, "v2.0.9")
+	u2 := newDesktopUpdater(nil, nil, "http://127.0.0.1:4321", false, &quitting, nil, nil, "v2.0.9")
+	u2.supportsHotHandoverFn = func() bool { return false }
 	u2.preparePlannedRestartFn = func(_ context.Context, _ string) error { return nil }
 	u2.clearPlannedRestartFn = func(_ context.Context) error {
 		cleared.Store(true)
@@ -219,20 +205,6 @@ func TestDesktopTryRestartNowPreparesPlannedRestartBeforeRelaunchAndClearsOnFail
 
 func TestDesktopIdleAutoRestartTriggersOnceAllTopicsSettle(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
-	inst, err := localserver.Start(context.Background(), localserver.Options{
-		Addr:             "127.0.0.1:0",
-		DataPath:         dbPath,
-		Version:          "v2.0.38-test",
-		SkipHandoverTake: true,
-	})
-	if err != nil {
-		t.Fatalf("localserver.Start: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = inst.Close(ctx)
-	})
 
 	var workingMu sync.Mutex
 	working := []string{"内网插件改造方案"}
@@ -240,7 +212,8 @@ func TestDesktopIdleAutoRestartTriggersOnceAllTopicsSettle(t *testing.T) {
 	relaunched := make(chan string, 1)
 	quitCalled := make(chan struct{}, 1)
 
-	u := newDesktopUpdater(nil, nil, inst.URL(), inst, &quitting, nil, "v2.0.38")
+	u := newDesktopUpdater(nil, nil, "http://127.0.0.1:4321", false, &quitting, nil, nil, "v2.0.38")
+	u.supportsHotHandoverFn = func() bool { return false }
 	u.SetDataPath(dbPath)
 	u.idlePollInterval = 15 * time.Millisecond
 	u.idleStableTicks = 2
@@ -297,34 +270,22 @@ func TestDesktopIdleAutoRestartTriggersOnceAllTopicsSettle(t *testing.T) {
 	}
 }
 
-func TestDesktopDeferredRestartManualRestartNowOverridesIdleWatcher(t *testing.T) {
+func TestDesktopUpdateRuntimeErrorFailSafeWaitingIdleAndManualOverride(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
-	inst, err := localserver.Start(context.Background(), localserver.Options{
-		Addr:             "127.0.0.1:0",
-		DataPath:         dbPath,
-		Version:          "v2.0.40",
-		SkipHandoverTake: true,
-	})
-	if err != nil {
-		t.Fatalf("localserver.Start: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = inst.Close(ctx)
-	})
 
 	var quitting atomic.Bool
 	prepared := make(chan string, 1)
 	relaunched := make(chan string, 1)
 	quitCalled := make(chan struct{}, 1)
 
-	u := newDesktopUpdater(nil, nil, inst.URL(), inst, &quitting, nil, "v2.0.40")
+	u := newDesktopUpdater(nil, nil, "http://127.0.0.1:4321", false, &quitting, nil, nil, "v2.0.40")
+	u.supportsHotHandoverFn = func() bool { return false }
 	u.SetDataPath(dbPath)
 	u.idlePollInterval = 15 * time.Millisecond
 	u.idleStableTicks = 2
+	// Inject HTTP 503 / runtime query error: updater must NOT assume idle and force restart.
 	u.queryWorkingFn = func(string) ([]string, error) {
-		return []string{"修更新弹窗缺立即重启按钮"}, nil
+		return nil, errors.New("system runtime HTTP 503: service unavailable")
 	}
 	u.preparePlannedRestartFn = func(_ context.Context, reason string) error {
 		prepared <- reason
@@ -339,29 +300,29 @@ func TestDesktopDeferredRestartManualRestartNowOverridesIdleWatcher(t *testing.T
 	}
 	t.Cleanup(u.StopIdleWatcher)
 
-	u.mu.Lock()
-	u.pendingInstall = &updater.DesktopInstall{
+	install := &updater.DesktopInstall{
 		Kind: updater.DesktopKindWinDir,
 		Path: `C:\Users\test\ClowderAI\clowder-desktop.exe`,
 	}
+	u.mu.Lock()
+	u.pendingRestart = true
+	u.pendingTag = "v2.0.41"
+	u.pendingInstall = install
 	u.mu.Unlock()
 
-	res, err := u.ArmDeferredRestart(context.Background(), server.DeferRestartRequest{
-		TargetVersion: "v2.0.40-6-g4e3f980",
-	})
-	if err != nil {
-		t.Fatalf("ArmDeferredRestart: %v", err)
-	}
-	if !res.Armed || res.TargetVersion != "v2.0.40-6-g4e3f980" || len(res.WorkingTopics) != 1 {
-		t.Fatalf("unexpected ArmDeferredRestart result: %+v", res)
-	}
-	// Source-build deferred restart enters waiting_idle with Available=false.
+	u.tryRestartNow(install, "v2.0.41", false)
+
 	st := u.Status()
-	if st.State != updater.UpdateStateWaitingIdle || st.Available || st.LatestVersion != "v2.0.40-6-g4e3f980" {
-		t.Fatalf("expected waiting_idle with available=false, got %+v", st)
+	if st.State != updater.UpdateStateWaitingIdle {
+		t.Fatalf("expected waiting_idle on runtime 503 error (fail-safe), got %+v", st)
+	}
+	select {
+	case p := <-relaunched:
+		t.Fatalf("must not relaunch immediately when runtime query fails, got %q", p)
+	case <-time.After(80 * time.Millisecond):
 	}
 
-	// Clicking "立即重启" invokes Restart(), which immediately prepares planned restart and relaunches.
+	// Clicking "立即重启" invokes Restart(), which forces planned restart and relaunches.
 	snap, err := u.Restart()
 	if err != nil {
 		t.Fatalf("Restart: %v", err)
@@ -371,7 +332,7 @@ func TestDesktopDeferredRestartManualRestartNowOverridesIdleWatcher(t *testing.T
 	}
 	select {
 	case reason := <-prepared:
-		if reason != "desktop update v2.0.40-6-g4e3f980" {
+		if reason != "desktop update v2.0.41" {
 			t.Fatalf("unexpected prepare reason %q", reason)
 		}
 	case <-time.After(2 * time.Second):

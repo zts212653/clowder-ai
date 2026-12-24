@@ -627,6 +627,36 @@ func (p ActiveAppUpdateProvider) Download(ctx context.Context, req AppUpdateDown
 	return res, nil
 }
 
+// DownloadWithAuth executes Download and, when onAuthRequired is non-nil and the
+// provider reports ErrAppUpdateAuthRequired, captures a fresh auth session once
+// and retries the download.
+func (p ActiveAppUpdateProvider) DownloadWithAuth(
+	ctx context.Context,
+	req AppUpdateDownloadRequest,
+	onAuthRequired func(ctx context.Context, prov ActiveAppUpdateProvider) (*AppUpdateAuthSession, error),
+) (AppUpdateDownloadResult, error) {
+	res, err := p.Download(ctx, req)
+	var authErr *ErrAppUpdateAuthRequired
+	if onAuthRequired != nil && errors.As(err, &authErr) {
+		sess, capErr := onAuthRequired(ctx, p)
+		if capErr != nil {
+			if errors.Is(capErr, ErrAppUpdateAuthCancelled) {
+				_ = p.ClearAuthSession()
+				return AppUpdateDownloadResult{}, authErr
+			}
+			return AppUpdateDownloadResult{}, capErr
+		}
+		if saveErr := p.SaveAuthSession(sess); saveErr != nil {
+			return AppUpdateDownloadResult{}, saveErr
+		}
+		res, err = p.Download(ctx, req)
+	}
+	if errors.As(err, &authErr) {
+		_ = p.ClearAuthSession()
+	}
+	return res, err
+}
+
 // LoadActiveAppUpdateProvider loads the first enabled plugin declaring host.appUpdate
 // from the user's plugins directory (plus bundled plugins directories).
 func LoadActiveAppUpdateProvider(dataPath string) (ActiveAppUpdateProvider, bool) {

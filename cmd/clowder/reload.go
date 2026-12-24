@@ -172,7 +172,7 @@ func printHandoverSummary(out io.Writer, res server.HandoverResult) {
 
 // spawnSuccessorServer launches a detached `clowder serve` process beside the current
 // instance so it can inherit the listening TCP socket via hot handover.
-func spawnSuccessorServer(startExe, exeOverride, addr, dataPath string) error {
+func spawnSuccessorServer(startExe, exeOverride, addr, dataPath string, managedByDesktop bool) error {
 	exe := strings.TrimSpace(exeOverride)
 	if exe == "" {
 		exe = strings.TrimSpace(startExe)
@@ -201,7 +201,11 @@ func spawnSuccessorServer(startExe, exeOverride, addr, dataPath string) error {
 	}
 	defer logFile.Close()
 
-	cmd := exec.Command(exe, "serve", "--addr", addr, "--data", absData)
+	args := []string{"serve", "--addr", addr, "--data", absData}
+	if managedByDesktop {
+		args = append(args, "--managed-by-desktop")
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil

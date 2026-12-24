@@ -1,15 +1,11 @@
 package localserver
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,13 +40,7 @@ type HandoverHooks struct {
 
 // HasHandoverOffer reports whether a live predecessor is currently offering a hot handover
 // socket for dataPath.
-func HasHandoverOffer(dataPath string) bool {
-	absData, err := filepath.Abs(dataPath)
-	if err != nil {
-		absData = dataPath
-	}
-	return handoff.HasOffer(filepath.Dir(absData), absData)
-}
+func HasHandoverOffer(dataPath string) bool { return handoff.HasHandoverOffer(dataPath) }
 
 // Handover initiates zero-downtime TCP listener handoff to a newly spawned successor,
 // then drains all in-flight Agent turns silently in the background before signalling Drained().
@@ -173,8 +163,10 @@ func (inst *Instance) transferListenerToSuccessor(
 		hooks.BeforeGive()
 		didBeforeGive = true
 	}
-	// Release the fixed LAN friends listener before successor starts so it binds the same port cleanly.
+	// Release the fixed LAN friends listener and data directory lock before successor
+	// starts so it binds the same port and acquires exclusive directory ownership cleanly.
 	inst.srv.PauseFriendsLAN()
+	inst.releaseServerLock()
 
 	localSlots, upstreams := inst.eng.SnapshotHandover()
 	meta := handoff.Meta{
@@ -189,17 +181,46 @@ func (inst *Instance) transferListenerToSuccessor(
 	_ = tcpFile.Close()
 	if giveErr != nil {
 		conn.Close()
+		if !inst.retakeServerLock() {
+			inst.abortAfterLostLock(offer, bridge, "transfer listener fd")
+			return nil, handoff.Meta{}, fmt.Errorf("transfer listener fd (%w) and directory lock is held by successor", giveErr)
+		}
 		inst.srv.ResumeFriendsLAN()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("transfer listener fd: %w", giveErr)
 	}
 	if err := conn.AwaitAck(hsTimeout); err != nil {
 		conn.Close()
+		if !inst.retakeServerLock() {
+			inst.abortAfterLostLock(offer, bridge, "handover ack timeout")
+			return nil, handoff.Meta{}, fmt.Errorf("wait for successor ready ack (%w) and directory lock is held by successor", err)
+		}
 		inst.srv.ResumeFriendsLAN()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("wait for successor ready ack: %w", err)
 	}
 	return conn, meta, nil
+}
+
+// abortAfterLostLock stops this predecessor from serving if a handover timed out
+// while the successor still holds the data directory lock, preventing split-brain
+// dual-engine execution against the same SQLite database.
+func (inst *Instance) abortAfterLostLock(offer *handoff.Offer, bridge *handoff.BridgeServer, cause string) {
+	log.Printf("error: %s: successor still holds server.lock; stopping predecessor (pid %d) to prevent dual-engine split-brain", cause, inst.pid)
+	offer.Withdraw()
+	inst.handedOff.Store(true)
+	if inst.ln != nil {
+		_ = inst.ln.Close()
+	}
+	inst.httpSrv.SetKeepAlivesEnabled(false)
+	inst.srv.SetDraining()
+	bridge.Close()
+	offer.Close()
+	time.AfterFunc(40*time.Millisecond, func() {
+		inst.shutdownOnce.Do(func() {
+			close(inst.shutdownCh)
+		})
+	})
 }
 
 func (inst *Instance) commitHandoverState(
@@ -323,174 +344,29 @@ func uniqueTopicIDs(slots []handoff.ActiveSlot) []string {
 
 // ErrHandoverNotSupported indicates the running server does not support /api/v1/local/handover
 // (e.g., an older binary predating hot handover, or Windows).
-var ErrHandoverNotSupported = errors.New("running server does not support hot handover")
+var ErrHandoverNotSupported = handoff.ErrHandoverNotSupported
 
 // RequestHandover asks a running local Clowder server at addr to perform zero-downtime
 // hot handover via POST /api/v1/local/handover.
 func RequestHandover(ctx context.Context, addr string, req server.HandoverRequest) (server.HandoverResult, error) {
-	base := strings.TrimRight(NormalizeLoopbackURL(addr), "/")
-	body, err := json.Marshal(req)
-	if err != nil {
-		return server.HandoverResult{}, err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/local/handover", bytes.NewReader(body))
-	if err != nil {
-		return server.HandoverResult{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{
-		Transport: &http.Transport{DisableKeepAlives: true},
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return server.HandoverResult{}, err
-	}
-	defer resp.Body.Close()
-
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
-		return server.HandoverResult{}, ErrHandoverNotSupported
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errResp struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &errResp) == nil && errResp.Error != "" {
-			if strings.Contains(errResp.Error, handoff.ErrUnsupported.Error()) {
-				return server.HandoverResult{}, ErrHandoverNotSupported
-			}
-			return server.HandoverResult{}, errors.New(errResp.Error)
-		}
-		return server.HandoverResult{}, fmt.Errorf("handover HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-
-	var res server.HandoverResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return server.HandoverResult{}, fmt.Errorf("decode handover response: %w", err)
-	}
-	return res, nil
+	return handoff.RequestHandover(ctx, addr, req)
 }
 
 // RequestPlannedRestart notifies a running local Clowder server at addr that a planned
 // cold restart/update is imminent so it can flush active streams, record a one-shot
 // short-TTL resume manifest, and cleanly finalize interrupted turns before exit.
 func RequestPlannedRestart(ctx context.Context, addr string, req server.PlannedRestartRequest) (server.PlannedRestartResult, error) {
-	base := strings.TrimRight(NormalizeLoopbackURL(addr), "/")
-	body, err := json.Marshal(req)
-	if err != nil {
-		return server.PlannedRestartResult{}, err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/local/planned-restart", bytes.NewReader(body))
-	if err != nil {
-		return server.PlannedRestartResult{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{
-		Transport: &http.Transport{DisableKeepAlives: true},
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return server.PlannedRestartResult{}, err
-	}
-	defer resp.Body.Close()
-
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
-		return server.PlannedRestartResult{}, ErrHandoverNotSupported
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errResp struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &errResp) == nil && errResp.Error != "" {
-			return server.PlannedRestartResult{}, errors.New(errResp.Error)
-		}
-		return server.PlannedRestartResult{}, fmt.Errorf("planned-restart HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-
-	var res server.PlannedRestartResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return server.PlannedRestartResult{}, fmt.Errorf("decode planned-restart response: %w", err)
-	}
-	return res, nil
+	return handoff.RequestPlannedRestart(ctx, addr, req)
 }
 
 // ClearPlannedRestart cancels a pending planned-restart preparation on the running
 // local Clowder server at addr (used when stopping or relaunching the server fails).
 func ClearPlannedRestart(ctx context.Context, addr string) error {
-	base := strings.TrimRight(NormalizeLoopbackURL(addr), "/")
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodDelete, base+"/api/v1/local/planned-restart", nil)
-	if err != nil {
-		return err
-	}
-
-	client := &http.Client{
-		Transport: &http.Transport{DisableKeepAlives: true},
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
-		return ErrHandoverNotSupported
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errResp struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &errResp) == nil && errResp.Error != "" {
-			return errors.New(errResp.Error)
-		}
-		return fmt.Errorf("clear planned-restart HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	return nil
+	return handoff.ClearPlannedRestart(ctx, addr)
 }
 
 // RequestDeferRestart asks a running local Clowder server (or desktop embedded backend)
 // to arm an automatic idle-triggered restart once all working topics settle.
 func RequestDeferRestart(ctx context.Context, addr string, req server.DeferRestartRequest) (server.DeferRestartResult, error) {
-	base := strings.TrimRight(NormalizeLoopbackURL(addr), "/")
-	body, err := json.Marshal(req)
-	if err != nil {
-		return server.DeferRestartResult{}, err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/local/defer-restart", bytes.NewReader(body))
-	if err != nil {
-		return server.DeferRestartResult{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{
-		Transport: &http.Transport{DisableKeepAlives: true},
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return server.DeferRestartResult{}, err
-	}
-	defer resp.Body.Close()
-
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
-		return server.DeferRestartResult{}, ErrHandoverNotSupported
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errResp struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &errResp) == nil && errResp.Error != "" {
-			return server.DeferRestartResult{}, errors.New(errResp.Error)
-		}
-		return server.DeferRestartResult{}, fmt.Errorf("defer-restart HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-
-	var res server.DeferRestartResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return server.DeferRestartResult{}, fmt.Errorf("decode defer-restart response: %w", err)
-	}
-	return res, nil
+	return handoff.RequestDeferRestart(ctx, addr, req)
 }
