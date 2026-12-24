@@ -62,7 +62,7 @@ jobs:
       - name: Anti-rot complexity ratchet gate
         if: matrix.os == 'ubuntu-latest'
         run: |
-          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/health/collect.test.mjs
           # Semantic review runs with full history in arch-guard.
           node scripts/health/check.mjs --base none --github-summary
 

@@ -15,6 +15,11 @@
  *
  * Usage:
  *   node scripts/health/collect.mjs [--out dist/health] [--ci-cache ~/.cache/clowder-health/ci-cache.json] [--skip-ci] [--ci-limit 100]
+ *                                    [--since-commit <sha>]
+ *
+ * Passing `--since-commit <sha>` initializes incremental state from the full file tree of `<sha>^`
+ * and replays first-parent commits from `<sha>` (inclusive) to HEAD, giving a clean post-migration
+ * baseline without copying stale pre-migration history.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -33,6 +38,7 @@ import {
   computeComplexityIndex,
   countCodeDebtMarkers,
   countInnerFixCommits,
+  countLines,
   countTestSkips,
   isAdrOrRulesDoc,
   isComplexityTracked,
@@ -56,6 +62,7 @@ function parseArgs(argv) {
     ciLimit: 100,
     inline: false,
     repoSlug: "zts212653/clowder-ai",
+    sinceCommit: "",
   };
   for (let i = 2; i < argv.length; i++) {
     const k = argv[i];
@@ -66,6 +73,7 @@ function parseArgs(argv) {
     else if (k === "--inline") args.inline = true;
     else if (k === "--ci-limit" && argv[i + 1]) args.ciLimit = parseInt(argv[++i], 10) || 100;
     else if (k === "--repo" && argv[i + 1]) args.repoSlug = argv[++i];
+    else if (k === "--since-commit" && argv[i + 1]) args.sinceCommit = argv[++i];
   }
   if (!args.benchHistory) {
     args.benchHistory = path.join(args.outDir, "bench-history.json");
@@ -567,7 +575,22 @@ function applyNormalizedCiMap(cache) {
   return out;
 }
 
-async function fetchRealCIDurations(repoSlug, cachePath, limit) {
+export function buildCIWorkflowRunsPath(repoSlug, limit) {
+  const perPage = Math.min(100, Math.max(1, Number(limit) || 100));
+  return `repos/${repoSlug}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=${perPage}`;
+}
+
+/**
+ * Keep only push-triggered runs whose head commit belongs to the analyzed first-parent history.
+ * This drops stale pre-migration v1 runs (no Go/Web jobs) and fork PR runs that share the branch query.
+ */
+export function filterMainlineCIRuns(runs, validHashes) {
+  if (!Array.isArray(runs)) return [];
+  const valid = validHashes instanceof Set ? validHashes : new Set(validHashes || []);
+  return runs.filter((r) => r && typeof r.head_sha === "string" && valid.has(r.head_sha));
+}
+
+async function fetchRealCIDurations(repoSlug, cachePath, limit, validHashes) {
   let cache = {};
   if (fs.existsSync(cachePath)) {
     try {
@@ -577,16 +600,14 @@ async function fetchRealCIDurations(repoSlug, cachePath, limit) {
     }
   }
 
-  const runsData = await fetchGithubJSON(
-    `repos/${repoSlug}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=${Math.min(100, limit)}`
-  );
+  const runsData = await fetchGithubJSON(buildCIWorkflowRunsPath(repoSlug, limit));
   if (!runsData || !Array.isArray(runsData.workflow_runs)) {
     console.error("[health] GitHub Actions API unavailable; using cached CI durations only.");
     return applyNormalizedCiMap(cache);
   }
 
   const { cache: updatedCache, fetched } = await collectCIDurations(
-    runsData.workflow_runs,
+    filterMainlineCIRuns(runsData.workflow_runs, validHashes),
     (runId) => fetchGithubJSON(`repos/${repoSlug}/actions/runs/${runId}/jobs`),
     cache,
   );
@@ -648,15 +669,119 @@ function writeBrandAssets(repoRoot, outDir) {
   fs.writeFileSync(path.join(outDir, "favicon.svg"), faviconSvg, "utf8");
 }
 
+function resolveCommit(ref) {
+  return tryExecText("git", ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+}
+
+function resolveSinceCommit(ref) {
+  const commit = resolveCommit(ref);
+  if (!commit) throw new Error(`--since-commit ${ref} is not a valid commit`);
+  const parent = resolveCommit(`${commit}^`);
+  if (!parent) {
+    // Root commit: it must be the root of HEAD's first-parent chain; there is no parent tree to seed.
+    const firstParentRoot = tryExecText("git", ["rev-list", "--first-parent", "--max-parents=0", "HEAD"]).trim();
+    if (firstParentRoot !== commit) {
+      throw new Error(`--since-commit ${ref} is not on the first-parent history of HEAD`);
+    }
+    return { commit, parent: "" };
+  }
+  const isAncestor = spawnSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], {
+    cwd: REPO_ROOT,
+    stdio: "ignore",
+  }).status === 0;
+  const after = Number(tryExecText("git", ["rev-list", "--first-parent", "--count", `${commit}..HEAD`]).trim());
+  const inclusive = Number(tryExecText("git", ["rev-list", "--first-parent", "--count", `${commit}^..HEAD`]).trim());
+  if (!isAncestor || inclusive !== after + 1) {
+    throw new Error(`--since-commit ${ref} is not on the first-parent history of HEAD`);
+  }
+  return { commit, parent };
+}
+
+function listTreeBlobs(commit) {
+  const out = execText("git", ["ls-tree", "-r", "-z", commit]);
+  const entries = [];
+  for (const record of out.split("\0")) {
+    if (!record) continue;
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    const meta = record.slice(0, tab).split(" ");
+    const filePath = record.slice(tab + 1);
+    if (meta[1] !== "blob" || !meta[2]) continue;
+    entries.push({ sha: meta[2], path: filePath });
+  }
+  return entries;
+}
+
+function isCodeCategory(filePath) {
+  const { cat } = classifyFile(filePath);
+  return cat === "go_biz" || cat === "go_test" || cat === "web_biz" || cat === "web_test";
+}
+
+function needsBaseBlob(filePath) {
+  return BOOT_DOCS.has(filePath) || isComplexityTracked(filePath) || isNonTestSource(filePath) || isCodeCategory(filePath);
+}
+
+/**
+ * Seed the incremental state with the full tree of `<since>^` so replaying `<since>..HEAD`
+ * yields the same HEAD metrics as a full-history replay. Only source/text files that can
+ * affect tracked metrics are batch-read; historical binary/media assets are skipped.
+ */
+function applyBaseTreeState(baseCommit, state) {
+  const entries = listTreeBlobs(baseCommit);
+  const needed = entries.filter((e) => needsBaseBlob(e.path));
+  const blobs = batchReadGitBlobs(needed.map((e) => e.sha));
+  const goBuffers = new Map();
+  for (const e of needed) {
+    if (!isComplexityTracked(e.path)) continue;
+    const buf = blobs.get(e.sha);
+    if (buf) goBuffers.set(`${baseCommit}:${e.path}`, buf);
+  }
+  const go = analyzeGoSources(goBuffers, { historical: true });
+  for (const e of needed) {
+    const buf = blobs.get(e.sha);
+    if (!buf) continue;
+    const lines = countLines(buf.toString("utf8"));
+    if (lines > 0) state.fileLines.set(e.path, lines);
+    if (!isComplexityTracked(e.path)) continue;
+    const key = `${baseCommit}:${e.path}`;
+    const info = analyzeSourceBuffer(e.path, buf, go.get(key));
+    if (!info) continue;
+    state.fileAnalysis.set(e.path, info);
+    if (info.httpRoutes && info.httpRoutes.length > 0) state.serverRoutesByFile.set(e.path, info.httpRoutes);
+    if (info.sqliteTables && info.sqliteTables.length > 0) {
+      const pkg = topModule(e.path);
+      state.sqliteTablesByFile.set(e.path, info.sqliteTables.map((t) => `${pkg}::${t}`));
+    }
+    if (!BOOT_DOCS.has(e.path)) {
+      state.dupTracker.updateFile(e.path, info.dup);
+      const { cat } = classifyFile(e.path);
+      if (cat === "web_biz") {
+        state.knownWebFiles.add(e.path);
+        if (info.webImports && info.webImports.length > 0) state.webImportsByFile.set(e.path, info.webImports);
+      }
+    }
+  }
+  for (const [p, ln] of state.fileLines.entries()) {
+    if (ln <= 0 || !isNonTestSource(p)) continue;
+    const sub = subsystemOf(p);
+    state.subsystemLines.set(sub, (state.subsystemLines.get(sub) || 0) + ln);
+  }
+}
+
 async function main() {
   const t0 = Date.now();
   const args = parseArgs(process.argv);
 
-  const rawLog = execText("git", [
+  const since = args.sinceCommit ? resolveSinceCommit(args.sinceCommit) : null;
+  const logArgs = [
     "log", "--first-parent", "--reverse",
     "--format=@@@%H%x00%h%x00%at%x00%an%x00%ae%x00%s%x00%b",
     "--numstat", "-z",
-  ]);
+  ];
+  if (since) {
+    logArgs.push(since.parent ? `${since.parent}..HEAD` : "HEAD");
+  }
+  const rawLog = execText("git", logArgs);
 
   // With -z renames carry separate old and new paths. Never parse displayed path text.
   const commitsRaw = [];
@@ -679,6 +804,7 @@ async function main() {
     const newP = path || fields[++i];
     commitsRaw.at(-1).files.push([Number(a) || 0, Number(d) || 0, oldP, newP]);
   }
+  const validHashes = new Set(commitsRaw.map((c) => c.hash));
 
   // Collect all (commit:path) specs needed for incremental complexity analysis in ONE batch git call
   const blobSpecs = [];
@@ -694,7 +820,7 @@ async function main() {
   const go = analyzeGoSources(blobs, { historical: true });
   console.error(`[health] Batch-read ${blobs.size} tracked blobs in ${((Date.now() - tBatch) / 1000).toFixed(2)}s`);
 
-  const ciMap = args.skipCI ? {} : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit);
+  const ciMap = args.skipCI ? {} : await fetchRealCIDurations(args.repoSlug, args.ciCache, args.ciLimit, validHashes);
 
   const authors = { ...KNOWN_AUTHORS };
   const fileLines = new Map();
@@ -732,6 +858,20 @@ async function main() {
   const records = [];
   // numstat alone cannot distinguish deletion from editing a file down to zero lines.
   const recentChurn = recentBusinessChurn(execText("git", churnLogArgs), classifyFile);
+
+  if (since && since.parent) {
+    applyBaseTreeState(since.parent, {
+      fileLines,
+      fileAnalysis,
+      knownWebFiles,
+      webImportsByFile,
+      dupTracker,
+      subsystemLines,
+      serverRoutesByFile,
+      sqliteTablesByFile,
+    });
+    console.error(`[health] Initialized baseline state from ${since.parent.slice(0, 8)} (${commitsRaw.length} commits replayed).`);
+  }
 
   for (let idx = 0; idx < n; idx++) {
     const c = commitsRaw[idx];
