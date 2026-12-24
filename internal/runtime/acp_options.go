@@ -216,12 +216,19 @@ func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta acpSess
 		}
 	}
 
-	model, effort, err := applyACPModelOption(ctx, conn, meta, model, effort)
+	model, effort, refreshedOptions, err := applyACPModelOption(ctx, conn, meta, model, effort)
 	if strict && err != nil {
 		return "", err
 	}
+	// A model switch can change the per-model option tables (e.g. effort tiers
+	// published per model). Prefer the refreshed table the switch response
+	// carried; fall back to the session/new snapshot when none was returned.
+	configOptions := meta.ConfigOptions
+	if refreshedOptions != nil {
+		configOptions = refreshedOptions
+	}
 	if effort != "" {
-		if opt := findACPConfigOption(meta.ConfigOptions, "thought_level", "reasoning_effort", "effort"); opt != nil {
+		if opt := findACPConfigOption(configOptions, "thought_level", "reasoning_effort", "effort"); opt != nil {
 			if resolvedEffort := resolveACPEffortOption(opt, effort); resolvedEffort != "" && opt.CurrentValue != resolvedEffort {
 				_, _ = conn.Call(ctx, "session/set_config_option", map[string]any{
 					"sessionId": meta.SessionID,
@@ -275,10 +282,16 @@ func applyACPExtraConfigOptions(ctx context.Context, conn *jsonrpcConn, meta acp
 	}
 }
 
-func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSessionMeta, model, effort string) (string, string, error) {
+// applyACPModelOption switches the session model and returns the refreshed
+// config option table carried by the switch response, if any. Adapters whose
+// per-model option tables differ (e.g. effort tiers published per model)
+// publish the updated table in this response; callers must prefer it over the
+// session/new snapshot. A nil table means nothing was refreshed.
+func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSessionMeta, model, effort string) (string, string, []acpConfigOption, error) {
+	var refreshed []acpConfigOption
 	var err error
 	if model == "" {
-		return model, effort, err
+		return model, effort, refreshed, err
 	}
 	if opt := findACPConfigOption(meta.ConfigOptions, "model"); opt != nil {
 		normalizedModel, inferredEffort := resolveACPModelOption(opt, model)
@@ -289,24 +302,49 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSession
 			}
 		}
 		if opt.CurrentValue != model {
-			_, err = conn.Call(ctx, "session/set_config_option", map[string]any{
+			var raw json.RawMessage
+			raw, err = conn.Call(ctx, "session/set_config_option", map[string]any{
 				"sessionId": meta.SessionID,
 				"configId":  opt.ID,
 				"value":     model,
 			})
+			refreshed = acpConfigOptionsFromResponse(raw)
 		}
-		return model, effort, err
+		return model, effort, refreshed, err
 	}
 	if meta.Models != nil && len(meta.Models.AvailableModels) > 0 {
 		model = resolveACPFlatModelID(meta.Models.AvailableModels, model)
 	}
 	if meta.Models == nil || strings.TrimSpace(meta.Models.CurrentModelID) != model {
-		_, err = conn.Call(ctx, "session/set_model", map[string]any{
+		var raw json.RawMessage
+		raw, err = conn.Call(ctx, "session/set_model", map[string]any{
 			"sessionId": meta.SessionID,
 			"modelId":   model,
 		})
+		refreshed = acpConfigOptionsFromResponse(raw)
 	}
-	return model, effort, err
+	return model, effort, refreshed, err
+}
+
+// acpConfigOptionsFromResponse extracts the refreshed config option list from
+// a session/set_config_option or session/set_model response, if present.
+// Returns nil when the response carries no usable table, in which case the
+// caller keeps the snapshot it already had.
+func acpConfigOptionsFromResponse(raw json.RawMessage) []acpConfigOption {
+	if len(raw) == 0 {
+		return nil
+	}
+	var withMeta struct {
+		ConfigOptions []acpConfigOption `json:"configOptions"`
+	}
+	if err := json.Unmarshal(raw, &withMeta); err == nil && len(withMeta.ConfigOptions) > 0 {
+		return withMeta.ConfigOptions
+	}
+	var direct []acpConfigOption
+	if err := json.Unmarshal(raw, &direct); err == nil && len(direct) > 0 {
+		return direct
+	}
+	return nil
 }
 
 func resolveACPFlatModelID(available []struct {
