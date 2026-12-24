@@ -76,16 +76,6 @@ func resolveInstallerTool(name string) (string, bool) {
 	return "", false
 }
 
-// ResolveInstallCapability returns the best OS-aware installation capability for sp on this host.
-func ResolveInstallCapability(sp Spec) *InstallCapability {
-	plan := resolveFreshInstallPlan(sp, defaultInstallEnv())
-	if plan == nil {
-		return nil
-	}
-	cp := plan.Cap
-	return &cp
-}
-
 func resolveFreshInstallPlan(sp Spec, env installEnv) *freshInstallPlan {
 	return resolveFreshInstallPlanContext(context.Background(), sp, env)
 }

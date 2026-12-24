@@ -797,13 +797,15 @@ func TestHotHandoverLegacyPredecessorWithoutStreamRevDeduplicatesReplayedDelta(t
 	sseCh, unsub := successor.Broker().Subscribe(tp.ID)
 	defer unsub()
 
-	bc := handoff.NewBridgeClient(sock)
-	successor.AttachPredecessor(ctx, []handoff.ActiveSlot{{
-		TopicID:   tp.ID,
-		AgentID:   "claude",
-		MessageID: msg.ID,
-		Channel:   string(store.ChannelPublic),
-	}}, bc)
+	successor.AttachUpstreams(ctx, []handoff.UpstreamBridge{{
+		BridgeSock: sock,
+		ActiveSlots: []handoff.ActiveSlot{{
+			TopicID:   tp.ID,
+			AgentID:   "claude",
+			MessageID: msg.ID,
+			Channel:   string(store.ChannelPublic),
+		}},
+	}})
 
 	// Legacy predecessor emits B@2 over bridge, then its 1s flusher writes "AB" with stream_rev=0.
 	deltaRaw, _ := json.Marshal(map[string]any{

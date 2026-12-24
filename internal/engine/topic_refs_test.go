@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -14,6 +15,8 @@ func TestExtractReferencedTopicIDs(t *testing.T) {
 	t.Parallel()
 	content := strings.Join([]string{
 		"请对比 clowder://topic/6e9fb25a-763a-4927-a095-8da4a7f2d72d 和 [内置长期记忆 MCP](clowder://topic/topic-mem-1).",
+		"> [斑斑 #12](clowder://topic/topic-quoted-9#msg-12)",
+		"> [斑斑 #3](clowder://topic/self-topic#msg-3)",
 		"忽略当前话题 clowder://topic/self-topic 和重复 clowder://topic/topic-mem-1。",
 		"行内代码 `clowder://topic/ignored-inline` 不提取。",
 		"```",
@@ -22,8 +25,8 @@ func TestExtractReferencedTopicIDs(t *testing.T) {
 	}, "\n")
 
 	ids := extractReferencedTopicIDs(content, "self-topic")
-	want := []string{"6e9fb25a-763a-4927-a095-8da4a7f2d72d", "topic-mem-1"}
-	if len(ids) != len(want) || ids[0] != want[0] || ids[1] != want[1] {
+	want := []string{"6e9fb25a-763a-4927-a095-8da4a7f2d72d", "topic-mem-1", "topic-quoted-9"}
+	if len(ids) != len(want) || ids[0] != want[0] || ids[1] != want[1] || ids[2] != want[2] {
 		t.Fatalf("unexpected extracted topic IDs: got %v, want %v", ids, want)
 	}
 }
@@ -86,7 +89,7 @@ func TestRunTurnInjectsReferencedTopicContext(t *testing.T) {
 
 func TestBuildSteerArgsIncludesReferencedTopics(t *testing.T) {
 	t.Parallel()
-	payload, _, _ := buildSteerArgs("用户", "补充参考 clowder://topic/t-99", nil, ReferencedTopicHint{
+	payload, _, _ := buildSteerArgsForLocale("用户", "补充参考 clowder://topic/t-99", nil, i18n.LocaleZhCN, ReferencedTopicHint{
 		TopicID:      "t-99",
 		Title:        "历史调研",
 		Status:       store.TopicIdle,

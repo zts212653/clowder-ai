@@ -4,6 +4,7 @@ import {
   availablePluginIds,
   checkNotice,
   discoverInstallNotice,
+  needsPluginReinstall,
   shouldApplyPluginRevision,
   updateNotice,
 } from "../src/lib/pluginUpdates.ts";
@@ -18,6 +19,24 @@ test("failed and unsupported checks identify a row instead of reporting up to da
     assert.equal(result.kind, "err");
     assert.equal(result.target, row.id);
   }
+});
+
+test("bundled plugins are not flagged as reinstallable or errors during check-updates", () => {
+  const bundled = { ...check, id: "preinstalled", sourceType: "bundled", checkable: false };
+  assert.equal(needsPluginReinstall(bundled), false);
+  assert.equal(needsPluginReinstall({ ...check, sourceType: "archive", checkable: false }), true);
+  assert.equal(needsPluginReinstall({ ...check, sourceType: "manual", checkable: false }), true);
+  assert.equal(needsPluginReinstall(check), false);
+
+  const onlyBundled = checkNotice([bundled], L);
+  assert.equal(onlyBundled.kind, "ok");
+  assert.equal(onlyBundled.text, "已是最新");
+  assert.equal(onlyBundled.target, undefined);
+
+  const mixed = checkNotice([bundled, check], L);
+  assert.equal(mixed.kind, "ok");
+  assert.equal(mixed.text, "已是最新");
+  assert.equal(mixed.target, undefined);
 });
 
 test("partial updates name only changed plugins and target the failure", () => {

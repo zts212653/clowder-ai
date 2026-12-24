@@ -518,7 +518,6 @@ function useCompanionDerived(snapshot: CompanionSnapshot, agents: Agent[], catFi
 }
 
 function useCompanionPanelState(props: CompanionPanelProps) {
-  const { isEn } = useI18n();
   const [tab, setTab] = useState<"memories" | "loops">("memories");
   const [showReason, setShowReason] = useState(false);
   const [catFilter, setCatFilter] = useState<string>("all");
@@ -535,9 +534,8 @@ function useCompanionPanelState(props: CompanionPanelProps) {
       formatCompanionOrganizeError(
         props.snapshot.config.lastOrganizeError,
         props.snapshot.config.lastOrganizeErrorDetail,
-        isEn,
       ),
-    [props.snapshot.config.lastOrganizeError, props.snapshot.config.lastOrganizeErrorDetail, isEn],
+    [props.snapshot.config.lastOrganizeError, props.snapshot.config.lastOrganizeErrorDetail],
   );
   const organizeError = formattedErr.message;
   const organizeErrorDetail = formattedErr.diagnostic;

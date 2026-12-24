@@ -107,9 +107,14 @@ func (m *Manager) runUpdates(ctx context.Context, ids []string, apply bool) []*u
 		}
 		info := lp.toInfo()
 		e := lp.Entry
+		isBundled := lp.Bundled || info.SourceType == "bundled"
+		srcType := info.SourceType
+		if isBundled {
+			srcType = "bundled"
+		}
 		c := &updateCandidate{entry: e, name: info.Name, UpdateCheckItem: UpdateCheckItem{
-			ID: key, CurrentVersion: info.Version, CurrentCommit: info.Commit, SourceType: info.SourceType, Source: e.Source,
-			Checkable: e.Source != "" && (e.SourceType == "git" || e.SourceType == "local"), ChangeType: "none",
+			ID: key, CurrentVersion: info.Version, CurrentCommit: info.Commit, SourceType: srcType, Source: e.Source,
+			Checkable: !isBundled && e.Source != "" && (e.SourceType == "git" || e.SourceType == "local"), ChangeType: "none",
 		}}
 		if c.Checkable {
 			k := sourceKey{e.SourceType, e.Source, e.Ref}
@@ -118,7 +123,11 @@ func (m *Manager) runUpdates(ctx context.Context, ids []string, apply bool) []*u
 			if ids == nil {
 				continue
 			}
-			c.fail(fmt.Errorf("不支持自动更新，请重新安装"))
+			if isBundled {
+				c.fail(fmt.Errorf("预装插件随安装包更新，无需单独更新"))
+			} else {
+				c.fail(fmt.Errorf("不支持自动更新，请重新安装"))
+			}
 		}
 		items = append(items, c)
 	}

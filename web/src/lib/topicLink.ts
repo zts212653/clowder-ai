@@ -3,16 +3,20 @@ import { tr } from "./i18n.ts";
 export const TOPIC_LINK_PREFIX = "clowder://topic/";
 
 const TOPIC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const BARE_TOPIC_LINK_EXACT_RE = /^clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/i;
+const MESSAGE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const BARE_TOPIC_LINK_EXACT_RE =
+  /^clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:#([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?$/i;
 const MD_TOPIC_LINK_EXACT_RE =
-  /^\[((?:\\.|[^\]\\\r\n])*)\]\((clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}))\)$/i;
+  /^\[((?:\\.|[^\]\\\r\n])*)\]\((clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:#([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?)\)$/i;
 
 export const RE_MD_TOPIC_LINK =
-  /\[((?:\\.|[^\]\\\r\n])+)\]\((clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}))\)/gi;
-export const RE_BARE_TOPIC_LINK = /clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/gi;
+  /\[((?:\\.|[^\]\\\r\n])+)\]\((clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:#([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?)\)/gi;
+export const RE_BARE_TOPIC_LINK =
+  /clowder:\/\/topic\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:#([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?/gi;
 
 export interface TopicLinkRef {
   topicId: string;
+  messageId?: string;
   raw: string;
   label?: string;
 }
@@ -22,31 +26,47 @@ export interface TopicLinkMatch extends TopicLinkRef {
   end: number;
 }
 
-function cleanTopicId(rawId: string): string {
+function cleanLinkId(rawId: string): string {
   return rawId.trim().replace(/\.+$/, "");
 }
 
-export function buildTopicDeepLink(topicId: string): string {
-  const clean = cleanTopicId(topicId);
-  return `${TOPIC_LINK_PREFIX}${clean}`;
+export function buildTopicDeepLink(topicId: string, messageId?: string): string {
+  const cleanTopic = cleanLinkId(topicId);
+  const cleanMessage = messageId ? cleanLinkId(messageId) : "";
+  return cleanMessage
+    ? `${TOPIC_LINK_PREFIX}${cleanTopic}#${cleanMessage}`
+    : `${TOPIC_LINK_PREFIX}${cleanTopic}`;
 }
 
-export function buildTopicMarkdownLink(topicId: string, title: string): string {
-  const cleanTitle = (title || "").trim() || formatTopicChipFallbackLabel(topicId);
+export function buildTopicMarkdownLink(
+  topicId: string,
+  title: string,
+  messageId?: string,
+): string {
+  const cleanTitle =
+    (title || "").trim() ||
+    (messageId ? formatMessageChipFallbackLabel() : formatTopicChipFallbackLabel(topicId));
   const escapedTitle = cleanTitle.replace(/[[\]\\]/g, "\\$&");
-  return `[${escapedTitle}](${buildTopicDeepLink(topicId)})`;
+  return `[${escapedTitle}](${buildTopicDeepLink(topicId, messageId)})`;
 }
 
 export function formatTopicChipFallbackLabel(topicId: string): string {
-  const clean = cleanTopicId(topicId);
+  const clean = cleanLinkId(topicId);
   return clean.length > 10
     ? tr(`话题 ${clean.slice(0, 8)}`, `Topic ${clean.slice(0, 8)}`)
     : tr(`话题 ${clean || "?"}`, `Topic ${clean || "?"}`);
 }
 
+export function formatMessageChipFallbackLabel(topicTitle?: string): string {
+  const cleanTitle = topicTitle?.trim();
+  return cleanTitle
+    ? tr(`${cleanTitle} · 原消息`, `${cleanTitle} · Original message`)
+    : tr("原消息", "Original message");
+}
+
 /**
- * Parses either a bare `clowder://topic/<id>` URI or a Markdown `[title](clowder://topic/<id>)`
- * token into a structured TopicLinkRef.
+ * Parses either a bare `clowder://topic/<id>[#<messageId>]` URI or a Markdown
+ * `[title](clowder://topic/<id>[#<messageId>])` token into a structured TopicLinkRef.
  */
 export function parseTopicDeepLink(raw: string | undefined): TopicLinkRef | null {
   const trimmed = (raw ?? "").trim();
@@ -54,30 +74,36 @@ export function parseTopicDeepLink(raw: string | undefined): TopicLinkRef | null
 
   const md = MD_TOPIC_LINK_EXACT_RE.exec(trimmed);
   if (md) {
-    const topicId = cleanTopicId(md[3]);
+    const topicId = cleanLinkId(md[3]);
     if (!TOPIC_ID_RE.test(topicId)) return null;
+    const messageId = md[4] ? cleanLinkId(md[4]) : undefined;
+    if (messageId !== undefined && !MESSAGE_ID_RE.test(messageId)) return null;
     const label = md[1].replace(/\\([[\]\\])/g, "$1").trim();
     return {
       topicId,
-      raw: buildTopicDeepLink(topicId),
+      ...(messageId ? { messageId } : {}),
+      raw: buildTopicDeepLink(topicId, messageId),
       label: label || undefined,
     };
   }
 
   const bare = BARE_TOPIC_LINK_EXACT_RE.exec(trimmed);
   if (bare) {
-    const topicId = cleanTopicId(bare[1]);
+    const topicId = cleanLinkId(bare[1]);
     if (!TOPIC_ID_RE.test(topicId)) return null;
+    const messageId = bare[2] ? cleanLinkId(bare[2]) : undefined;
+    if (messageId !== undefined && !MESSAGE_ID_RE.test(messageId)) return null;
     return {
       topicId,
-      raw: buildTopicDeepLink(topicId),
+      ...(messageId ? { messageId } : {}),
+      raw: buildTopicDeepLink(topicId, messageId),
     };
   }
   return null;
 }
 
 /**
- * Finds bare `clowder://topic/<id>` links inside a plain text node (e.g. rendered Markdown text).
+ * Finds bare `clowder://topic/<id>[#<messageId>]` links inside a plain text node (e.g. rendered Markdown text).
  */
 export function findBareTopicLinksInText(text: string): TopicLinkMatch[] {
   if (!text || !text.toLowerCase().includes("clowder://topic/")) return [];
@@ -86,23 +112,22 @@ export function findBareTopicLinksInText(text: string): TopicLinkMatch[] {
   let m: RegExpExecArray | null;
   while ((m = RE_BARE_TOPIC_LINK.exec(text)) !== null) {
     const rawMatched = m[0];
-    const topicId = cleanTopicId(m[1]);
-    if (!TOPIC_ID_RE.test(topicId)) continue;
-    const trimmedLen = rawMatched.length - (m[1].length - topicId.length);
+    const cleanedRaw = rawMatched.replace(/\.+$/, "");
+    const parsed = parseTopicDeepLink(cleanedRaw);
+    if (!parsed) continue;
     matches.push({
-      topicId,
-      raw: buildTopicDeepLink(topicId),
+      ...parsed,
       start: m.index,
-      end: m.index + trimmedLen,
+      end: m.index + cleanedRaw.length,
     });
   }
   return matches;
 }
 
 /**
- * If clipboard text consists exclusively of one or more `clowder://topic/<id>` or
- * `[title](clowder://topic/<id>)` links (separated by whitespace), returns their canonical
- * `clowder://topic/<id>` tokens so the Composer can insert and fold them into chips immediately.
+ * If clipboard text consists exclusively of one or more `clowder://topic/<id>[#<messageId>]` or
+ * `[title](clowder://topic/<id>[#<messageId>])` links (separated by whitespace), returns their
+ * canonical tokens so the Composer can insert and fold them into chips immediately.
  */
 export function extractPastedTopicLinks(rawPlain: string): string[] | null {
   const trimmed = rawPlain.trim();
@@ -110,15 +135,20 @@ export function extractPastedTopicLinks(rawPlain: string): string[] | null {
     return null;
   }
 
+  const formatCanonical = (parsed: TopicLinkRef) =>
+    parsed.messageId && parsed.label
+      ? buildTopicMarkdownLink(parsed.topicId, parsed.label, parsed.messageId)
+      : parsed.raw;
+
   const single = parseTopicDeepLink(trimmed);
   if (single) {
-    return [single.raw];
+    return [formatCanonical(single)];
   }
 
   // Support multiple topic links pasted on separate lines or whitespace-separated.
   // Match either markdown link or bare link greedily across whitespace boundaries.
   const tokenRe =
-    /\[(?:\\.|[^\]\\\r\n])+\]\(clowder:\/\/topic\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\)|clowder:\/\/topic\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/gi;
+    /\[(?:\\.|[^\]\\\r\n])+\]\(clowder:\/\/topic\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,127})?\)|clowder:\/\/topic\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,127})?/gi;
   const tokens: string[] = [];
   let cursor = 0;
   let m: RegExpExecArray | null;
@@ -128,7 +158,7 @@ export function extractPastedTopicLinks(rawPlain: string): string[] | null {
     }
     const parsed = parseTopicDeepLink(m[0]);
     if (!parsed) return null;
-    tokens.push(parsed.raw);
+    tokens.push(formatCanonical(parsed));
     cursor = m.index + m[0].length;
   }
   if (tokens.length === 0 || trimmed.slice(cursor).trim() !== "") {
@@ -148,7 +178,7 @@ export function extractReferencedTopicIdsFromText(text: string): string[] {
   RE_BARE_TOPIC_LINK.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = RE_BARE_TOPIC_LINK.exec(text)) !== null) {
-    const id = cleanTopicId(m[1]);
+    const id = cleanLinkId(m[1]);
     if (!id || !TOPIC_ID_RE.test(id) || seen.has(id)) continue;
     seen.add(id);
     out.push(id);

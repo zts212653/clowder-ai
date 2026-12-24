@@ -106,37 +106,20 @@ test("companion topbar tooltip shows partner + main cat on first line and switch
   );
 });
 
-test("formatCompanionOrganizeError sanitizes raw Go/env errors and preserves friendly errors with diagnostics", () => {
-  const rawDeepSeek =
-    'Internal error: turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service, or export DEEPSEEK_API_KEY (key=sk-testsecret12345678)';
-
-  const zh = formatCompanionOrganizeError(rawDeepSeek, undefined, false);
-  assert.match(zh.message, /未配置有效凭证/);
-  assert.doesNotMatch(zh.message, /DEEPSEEK_API_KEY|Internal error|turn failed|sk-testsecret/);
-  assert.match(zh.diagnostic, /\[REDACTED\]/);
-  assert.doesNotMatch(zh.diagnostic, /sk-testsecret12345678/);
-
-  const en = formatCompanionOrganizeError(rawDeepSeek, undefined, true);
-  assert.match(en.message, /missing valid credentials/i);
-  assert.doesNotMatch(en.message, /DEEPSEEK_API_KEY|Internal error|turn failed/);
-
-  const tlsNoise = formatCompanionOrganizeError(
-    "Internal error: Warning: Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' ... error: EPIPE",
-    undefined,
-    false,
-  );
-  assert.doesNotMatch(tlsNoise.message, /登录或鉴权已失效/);
-
+test("formatCompanionOrganizeError redacts secrets and passes through backend-normalized errors and diagnostics", () => {
   const alreadyFriendly = formatCompanionOrganizeError(
     "主猫未配置有效凭证，请前往「设置 → 成员」配置账号或切换已就绪主猫",
-    "llm-deepseek: no API key",
-    false,
+    "llm-deepseek: no API key (key=sk-testsecret12345678)",
   );
   assert.equal(
     alreadyFriendly.message,
     "主猫未配置有效凭证，请前往「设置 → 成员」配置账号或切换已就绪主猫",
   );
-  assert.equal(alreadyFriendly.diagnostic, "llm-deepseek: no API key");
+  assert.match(alreadyFriendly.diagnostic, /\[REDACTED\]/);
+  assert.doesNotMatch(alreadyFriendly.diagnostic, /sk-testsecret12345678/);
+
+  const empty = formatCompanionOrganizeError("   ", "ignored");
+  assert.deepEqual(empty, { message: "", diagnostic: "" });
 
   assert.equal(
     sanitizeCompanionReadinessReason("未登录 DeepSeek 桌面版账号或配置 DEEPSEEK_API_KEY", false),

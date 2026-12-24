@@ -527,7 +527,7 @@ func TestMarshalClaudeUserFrameWithImageAttachments(t *testing.T) {
 	_ = os.WriteFile(svgPath, []byte("<svg></svg>"), 0o600)
 
 	// 1. Plain text without attachments stays a string content
-	plainFrame, err := marshalClaudeUserFrame("hello", nil)
+	plainFrame, err := marshalClaudeUserFrameWithUUID("", "hello", nil)
 	if err != nil {
 		t.Fatalf("marshal plain: %v", err)
 	}
@@ -542,7 +542,7 @@ func TestMarshalClaudeUserFrameWithImageAttachments(t *testing.T) {
 	}
 
 	// 2. Supported PNG produces multimodal content array; unsupported SVG is skipped from inline blocks
-	mmFrame, err := marshalClaudeUserFrame("check ui", []Attachment{
+	mmFrame, err := marshalClaudeUserFrameWithUUID("", "check ui", []Attachment{
 		{Name: "shot.png", MimeType: "image/png", Path: pngPath, IsImage: true},
 		{Name: "icon.svg", MimeType: "image/svg+xml", Path: svgPath, IsImage: true},
 	})

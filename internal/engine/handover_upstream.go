@@ -12,15 +12,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-// AttachPredecessor tracks active slots still draining in a single predecessor instance
-// and streams live SSE / slot_drained / delegate events from the bridge until EOF.
-func (e *Engine) AttachPredecessor(ctx context.Context, slots []handoff.ActiveSlot, client *handoff.BridgeClient) {
-	if len(slots) == 0 && client == nil {
-		return
-	}
-	e.attachBridge(ctx, slots, client.SockPath(), client)
-}
-
 // AttachUpstreams tracks active slots still draining across one or more upstream
 // predecessor instances and subscribes to each bridge synchronously before returning.
 func (e *Engine) AttachUpstreams(ctx context.Context, bridges []handoff.UpstreamBridge) {

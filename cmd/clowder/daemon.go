@@ -726,10 +726,6 @@ func flushFilteredChunk(chunk string, filter logLineFilter, out io.Writer) strin
 	}
 }
 
-func printLastLines(r io.Reader, limit int, out io.Writer) error {
-	return printLastLinesFiltered(r, limit, logLineFilter{}, out)
-}
-
 func printLastLinesFiltered(r io.Reader, limit int, filter logLineFilter, out io.Writer) error {
 	if limit <= 0 {
 		limit = 80

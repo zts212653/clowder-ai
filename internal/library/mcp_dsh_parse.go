@@ -39,14 +39,6 @@ func readDshMCPServersParsed(raw string) []parsedMCPServer {
 	return out
 }
 
-func parseDshMCPItem(item []string) (parsedMCPServer, bool) {
-	srvs := readDshMCPServersParsed(strings.Join(item, "\n"))
-	if len(srvs) == 0 {
-		return parsedMCPServer{}, false
-	}
-	return srvs[0], true
-}
-
 func parseDshPluginNode(plugin *yaml.Node) (parsedMCPServer, bool) {
 	var p parsedMCPServer
 	if plugin == nil || plugin.Kind != yaml.MappingNode {

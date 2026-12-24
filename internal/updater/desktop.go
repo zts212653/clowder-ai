@@ -925,22 +925,9 @@ func resolveWindowsPowerShell() string {
 	return "powershell"
 }
 
-// windowsRelaunchScript builds a PowerShell script that waits for the outgoing
-// desktop PID to exit (releasing Wails SingleInstance and the local port) before
-// launching the updated binary. Unlike cmd `timeout`, PowerShell Start-Sleep does
-// not fail when stdin is redirected or absent in a -H windowsgui desktop process.
-func windowsRelaunchScript(pid, delaySec int, exePath string) string {
-	return windowsRelaunchScriptWithBackup(pid, delaySec, exePath, "")
-}
-
-// windowsRelaunchScriptWithBackup extends windowsRelaunchScript with startup
-// verification and automatic rollback: if the newly launched binary exits
-// immediately (crash / AV block) and backupPath exists, it restores backupPath
-// over exePath and relaunches the previous working build.
-func windowsRelaunchScriptWithBackup(pid, delaySec int, exePath, backupPath string) string {
-	return WindowsRelaunchScriptWithArgs(pid, delaySec, exePath, backupPath, nil)
-}
-
+// WindowsRelaunchScriptWithArgs builds a PowerShell script that waits for the
+// outgoing desktop PID to exit before launching the updated binary, with optional
+// backup rollback and extra launch arguments.
 func WindowsRelaunchScriptWithArgs(pid, delaySec int, exePath, backupPath string, args []string) string {
 	escapedExe := strings.ReplaceAll(exePath, "'", "''")
 	workDir := exePath

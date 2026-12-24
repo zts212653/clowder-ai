@@ -7,8 +7,6 @@ import "./HumanAvatar.css";
 export interface HumanAvatarProps {
   name?: string;
   avatar?: string;
-  /** Stable identifier (e.g. deviceId or "me") used to pick a deterministic pastel tone when no avatar is set. */
-  seed?: string;
   size?: number;
   fallbackInitial?: string;
   className?: string;
@@ -20,7 +18,6 @@ export interface HumanAvatarProps {
 export function HumanAvatar({
   name,
   avatar,
-  seed,
   size = AVATAR_SIZE.message,
   fallbackInitial,
   className = "",
@@ -29,7 +26,7 @@ export function HumanAvatar({
 }: HumanAvatarProps) {
   const { L } = useI18n();
   const resolvedFallback = fallbackInitial ?? L("我", "M");
-  const parsed = parseHumanAvatar(avatar, name, seed, resolvedFallback);
+  const parsed = parseHumanAvatar(avatar, name, resolvedFallback);
   const radius = Math.max(6, Math.round(size * 0.27));
   const displayName = (name ?? "").trim() || resolvedFallback;
 

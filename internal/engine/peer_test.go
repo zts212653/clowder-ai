@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -126,26 +127,38 @@ func TestCrossTopicPeerDMSteerAndSameAgentClone(t *testing.T) {
 
 	// Verify DM isolation in Topic A: codex in Topic A must NOT see claude's outbound DM to Topic B.
 	msgsA, _ := st.ListMessages(ctx, topicA.ID, 0)
-	codexPrompt := BuildTurnPrompt(
+	codexPrompt := testBuildTurnPrompt(
 		store.Agent{ID: "codex", DisplayName: "Codex"},
 		map[string]string{"claude": "Claude", "codex": "Codex"},
 		msgsA,
+		nil,
+		true,
 		store.Message{ID: "new", SenderType: store.SenderUser, Content: "继续"},
 		false,
 		"",
-	)
+		maxHistoryRunes,
+		maxPerMsgRunes,
+		i18n.LocaleZhCN,
+		nil,
+	).Prompt
 	if strings.Contains(codexPrompt, "/api/v1/peers") {
 		t.Fatalf("unrelated agent in Topic A saw outbound cross-topic DM: %s", codexPrompt)
 	}
 	// Whereas claude in Topic A SHOULD see its own outbound cross-topic DM in history.
-	claudePrompt := BuildTurnPrompt(
+	claudePrompt := testBuildTurnPrompt(
 		store.Agent{ID: "claude", DisplayName: "Claude"},
 		map[string]string{"claude": "Claude", "codex": "Codex"},
 		msgsA,
+		nil,
+		true,
 		store.Message{ID: "new", SenderType: store.SenderUser, Content: "继续"},
 		false,
 		"",
-	)
+		maxHistoryRunes,
+		maxPerMsgRunes,
+		i18n.LocaleZhCN,
+		nil,
+	).Prompt
 	if !strings.Contains(claudePrompt, "跨话题私聊") || !strings.Contains(claudePrompt, "/api/v1/peers") {
 		t.Fatalf("sender in Topic A should see its own cross-topic DM in history: %s", claudePrompt)
 	}

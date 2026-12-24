@@ -79,7 +79,7 @@ func TestWorkShareToFriendLANApprovalAndLargeHTMLPreview(t *testing.T) {
 	}
 	snapB := fmB.Snapshot(ctx)
 	manualLAN := []string{fmt.Sprintf("127.0.0.1:%d", snapB.EffectivePort)}
-	if _, err := fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &manualLAN); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

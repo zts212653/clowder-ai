@@ -138,13 +138,6 @@ func (m *Manager) deleteClaudeKeychainEntries(ctx context.Context, claudeDir str
 	}
 }
 
-func claudeProfilePathForDir(claudeDir string, customDir bool) string {
-	if customDir {
-		return filepath.Join(claudeDir, ".claude.json")
-	}
-	return defaultClaudeProfilePath(claudeDir)
-}
-
 func parseClaudeAuthAndProfile(authRaw, profileRaw []byte) (user, email, plan, authKind, accessToken string, ok bool) {
 	var cred claudeCredentialsPayload
 	if err := json.Unmarshal(bytes.TrimSpace(authRaw), &cred); err != nil {

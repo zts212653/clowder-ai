@@ -8,6 +8,7 @@ import {
   installedPluginOrigin,
   type PluginOriginFilter,
 } from "../../lib/pluginFilter";
+import { needsPluginReinstall } from "../../lib/pluginUpdates";
 import { findCatCafePreset, useUIStyle } from "../../lib/uiStyle";
 import { SelectField, type SelectOption } from "../../ui/SelectField";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
@@ -163,7 +164,9 @@ export function InstalledPluginDetail({
         <span className="plg-dir-mono" title={p.dir}>{p.dir}</span>
         <div className="plg-exp-actions">
           {p.bundled ? (
-            <span className="plg-dir-mono">{L("随包预装，可通过开关停用", "Bundled plugin; toggle to disable")}</span>
+            <span className="plg-dir-mono">
+              {L("随包预装，随安装包更新，可通过开关停用", "Bundled; updates with the app, toggle to disable")}
+            </span>
           ) : (
             <>
               {p.source && (p.sourceType === "local" || p.sourceType === "git") ? (
@@ -256,7 +259,7 @@ function InstalledPluginRow({
             {p.bundled && <span className="plg-tag">{L("预装", "Bundled")}</span>}
             {needsConfig && <span className="plg-tag is-warn">{L("待配置", "Setup needed")}</span>}
             {upd?.error && <span className="plg-tag is-err">{L("失败", "Failed")}</span>}
-            {upd?.checkable === false && <span className="plg-tag">{L("需重装", "Reinstall")}</span>}
+            {!p.bundled && needsPluginReinstall(upd) && <span className="plg-tag">{L("需重装", "Reinstall")}</span>}
             {p.status === "error" && <span className="plg-tag is-err">{L("加载异常", "Load error")}</span>}
             {upd?.updateAvailable && (
               <span className="plg-tag is-accent">

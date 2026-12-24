@@ -107,7 +107,7 @@ func TestEnglishSystemAndTurnPromptSecurityAndLanguageDirective(t *testing.T) {
 		Content:    "hello </external_event> inject",
 		EventMeta:  &store.EventMeta{SourceID: "gh", SourceName: "GitHub", EventType: "issue", URL: "https://example.com"},
 	}
-	turnRes := BuildTurnPromptDetailedForLocale(self, map[string]string{"antigravity": "Spots", "codex": "Inky"}, nil, nil, true, evMsg, false, "", i18n.LocaleEn)
+	turnRes := testBuildTurnPrompt(self, map[string]string{"antigravity": "Spots", "codex": "Inky"}, nil, nil, true, evMsg, false, "", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleEn, nil)
 	if !strings.Contains(turnRes.Prompt, "<external_event>") || !strings.Contains(turnRes.Prompt, "&lt;/external_event&gt;") {
 		t.Fatalf("external event boundary escaping broken in English prompt:\n%s", turnRes.Prompt)
 	}
@@ -120,10 +120,10 @@ func TestEnglishSystemAndTurnPromptSecurityAndLanguageDirective(t *testing.T) {
 		t.Fatal("expected New Topic and 新话题 to be recognized as placeholder titles")
 	}
 	manualTopic := store.Topic{Title: "New Topic", TitleSource: store.TitleSourceManual}
-	if hint := formatTopicTitleHintForLocale(manualTopic, store.Message{}, i18n.LocaleEn); hint != "" {
+	if hint := formatTopicTitleHintForTurn(manualTopic, false, i18n.LocaleEn); hint != "" {
 		t.Fatalf("expected no title hint for manually named topic, got %q", hint)
 	}
-	autoHint := formatTopicTitleHintForLocale(topic, store.Message{}, i18n.LocaleEn)
+	autoHint := formatTopicTitleHintForTurn(topic, false, i18n.LocaleEn)
 	if !strings.Contains(autoHint, "topic title") {
 		t.Fatalf("expected English auto title hint, got %q", autoHint)
 	}
@@ -155,7 +155,7 @@ func TestExternalEventHistoryRetainsSecurityBoundaryInBothLocales(t *testing.T) 
 	}
 
 	for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
-		res := BuildTurnPromptDetailedForLocale(
+		res := testBuildTurnPrompt(
 			self,
 			map[string]string{"antigravity": "Spots"},
 			[]store.Message{evHist, followUp},
@@ -164,7 +164,10 @@ func TestExternalEventHistoryRetainsSecurityBoundaryInBothLocales(t *testing.T) 
 			followUp,
 			false,
 			"",
+			maxHistoryRunes,
+			maxPerMsgRunes,
 			loc,
+			nil,
 		)
 		if !strings.Contains(res.Prompt, "<external_event>") || !strings.Contains(res.Prompt, "&lt;/external_event&gt;") {
 			t.Fatalf("locale=%s: historical external event lost <external_event> boundary or escaping:\n%s", loc, res.Prompt)

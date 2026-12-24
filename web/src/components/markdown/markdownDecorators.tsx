@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bell,
+  CornerUpLeft,
   FileText,
   Film,
   Flame,
@@ -53,6 +54,7 @@ import { relayClient } from "../../lib/relayClient";
 import { resolveMarkdownImageSrc, type LightboxImageItem } from "../../lib/topicImages";
 import {
   buildTopicDeepLink,
+  formatMessageChipFallbackLabel,
   formatTopicChipFallbackLabel,
   parseTopicDeepLink,
 } from "../../lib/topicLink";
@@ -80,7 +82,7 @@ export interface MarkdownRenderContext {
   friendTargets?: readonly FriendChipTarget[];
   worksBySlug: Map<string, Work>;
   topicTitles: ReadonlyMap<string, string>;
-  onSelectTopic?: (topicId: string) => void;
+  onSelectTopic?: (topicId: string, messageId?: string) => void;
   loopTitles?: ReadonlyMap<string, string>;
   onSelectLoop?: (loopId: string) => void;
   onOpenMemberSettings?: (memberId?: string) => void;
@@ -199,6 +201,7 @@ export function renderTopicRefChip(
   fallbackLabel: string | undefined,
   ctx: MarkdownRenderContext,
   key?: string,
+  messageId?: string,
 ) {
   const resolved = ctx.topicTitles.get(topicId)?.trim();
   const cleanFallback =
@@ -207,11 +210,25 @@ export function renderTopicRefChip(
   const defaultFallback = ctx.isEn
     ? `Topic ${cleanId.length > 10 ? cleanId.slice(0, 8) : cleanId || "?"}`
     : formatTopicChipFallbackLabel(topicId);
-  const label = resolved || cleanFallback || defaultFallback;
-  const deepLink = buildTopicDeepLink(topicId);
-  const titleText = ctx.onSelectTopic
-    ? ctx.L(`打开话题「${label}」(${deepLink})`, `Open topic “${label}” (${deepLink})`)
-    : ctx.L(`话题「${label}」(${deepLink})`, `Topic “${label}” (${deepLink})`);
+  const label = messageId
+    ? cleanFallback ||
+      (resolved
+        ? ctx.L(`${resolved} · 原消息`, `${resolved} · Original message`)
+        : formatMessageChipFallbackLabel())
+    : resolved || cleanFallback || defaultFallback;
+  const deepLink = buildTopicDeepLink(topicId, messageId);
+  const titleText = messageId
+    ? ctx.onSelectTopic
+      ? ctx.L(`点击跳回原消息「${label}」`, `Jump to original message “${label}”`)
+      : ctx.L(`引用来源「${label}」`, `Quote source “${label}”`)
+    : ctx.onSelectTopic
+      ? ctx.L(`打开话题「${label}」(${deepLink})`, `Open topic “${label}” (${deepLink})`)
+      : ctx.L(`话题「${label}」(${deepLink})`, `Topic “${label}” (${deepLink})`);
+  const icon = messageId ? (
+    <CornerUpLeft size={11.5} className="md-topic-ref-icon" />
+  ) : (
+    <MessageCircle size={12} className="md-topic-ref-icon" />
+  );
 
   if (ctx.onSelectTopic) {
     return (
@@ -220,19 +237,19 @@ export function renderTopicRefChip(
         type="button"
         className="md-topic-ref"
         title={titleText}
-        onClick={() => ctx.onSelectTopic?.(topicId)}
+        onClick={() => ctx.onSelectTopic?.(topicId, messageId)}
         onContextMenu={(e) => {
           ctx.fileActions?.openLinkContextMenu(e, { url: deepLink, label });
         }}
       >
-        <MessageCircle size={12} className="md-topic-ref-icon" />
+        {icon}
         <span className="md-topic-ref-label">{label}</span>
       </button>
     );
   }
   return (
     <span key={key} className="md-topic-ref is-static" title={titleText}>
-      <MessageCircle size={12} className="md-topic-ref-icon" />
+      {icon}
       <span className="md-topic-ref-label">{label}</span>
     </span>
   );
@@ -309,7 +326,13 @@ export function decorateMentions(
         parts.push(
           insideLink
             ? rawToken
-            : renderTopicRefChip(m.topicRef.topicId, m.topicRef.label, ctx, `tp-${idx}-${m.start}`),
+            : renderTopicRefChip(
+                m.topicRef.topicId,
+                m.topicRef.label,
+                ctx,
+                `tp-${idx}-${m.start}`,
+                m.topicRef.messageId,
+              ),
         );
       } else if (m.kind === "loop" && m.loopRef) {
         parts.push(
@@ -563,7 +586,13 @@ export function renderLinkNode(
   if (classified.kind === "topic") {
     return (
       <InsideLinkContext.Provider value={true}>
-        {renderTopicRefChip(classified.topicId, extractText(children) || title, ctx)}
+        {renderTopicRefChip(
+          classified.topicId,
+          extractText(children) || title,
+          ctx,
+          undefined,
+          classified.messageId,
+        )}
       </InsideLinkContext.Provider>
     );
   }

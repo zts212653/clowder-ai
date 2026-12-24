@@ -254,7 +254,7 @@ func TestImportFromMagpieAndQuotaAutoSwitch(t *testing.T) {
 	m.codexBaseURL = srv.URL
 
 	// Auto-switch is OFF by default -> must NOT switch.
-	if _, sw := m.MaybeAutoSwitch(ctx, AdapterCodex); sw {
+	if _, sw := m.MaybeAutoSwitchForModel(ctx, AdapterCodex, "", false); sw {
 		t.Fatalf("expected no auto-switch while toggle is off")
 	}
 
@@ -262,7 +262,7 @@ func TestImportFromMagpieAndQuotaAutoSwitch(t *testing.T) {
 	if _, err := m.SetAutoSwitch(AdapterCodex, true); err != nil {
 		t.Fatal(err)
 	}
-	switched, ok := m.MaybeAutoSwitch(ctx, AdapterCodex)
+	switched, ok := m.MaybeAutoSwitchForModel(ctx, AdapterCodex, "", false)
 	if !ok || switched == nil || switched.Email != "b@example.com" {
 		t.Fatalf("expected auto-switch to b@example.com, got ok=%v switched=%+v", ok, switched)
 	}

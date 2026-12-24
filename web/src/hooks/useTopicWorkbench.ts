@@ -11,7 +11,11 @@ import {
   supportsEmbeddedBrowser,
 } from "../lib/desktopBridge";
 import { browserRevLedger } from "../lib/desktopBrowserBridge";
-import { insertDraftInlineTokens, updateTopicDraft } from "../lib/draftStore";
+import {
+  insertDraftInlineTokens,
+  insertDraftQuoteBlock,
+  updateTopicDraft,
+} from "../lib/draftStore";
 import { formatQuickBrowserQuote } from "../lib/externalLink";
 import { tr } from "../lib/i18n";
 import { registerEmbeddedBrowser } from "../lib/openRouter";
@@ -484,6 +488,16 @@ function useWorkbenchTabOpenAndQuote({
     setFocusComposerTick((t) => t + 1);
   };
 
+  const quoteBlockInChat = (quoteBlock: string) => {
+    if (!activeTopic || !quoteBlock) return;
+    const handledLive = insertDraftQuoteBlock(activeTopic.id, quoteBlock);
+    setSceneExpanded(false);
+    if (viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) {
+      applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
+    }
+    if (!handledLive) setFocusComposerTick((t) => t + 1);
+  };
+
   const openTerminalTab = useCallback(
     (cwd?: string) => {
       if (!activeTopic) return false;
@@ -493,7 +507,7 @@ function useWorkbenchTabOpenAndQuote({
     [activeTopic, openWorkbenchTab],
   );
 
-  return { openWorkbenchTab, openVisualTab, openWorkView, openTerminalTab, quoteInlineInChat, quoteInlineInChatRef, quoteInChat };
+  return { openWorkbenchTab, openVisualTab, openWorkView, openTerminalTab, quoteInlineInChat, quoteInlineInChatRef, quoteInChat, quoteBlockInChat };
 }
 
 export function useTopicWorkbench({

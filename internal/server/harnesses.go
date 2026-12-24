@@ -181,11 +181,14 @@ func (s *Server) probeAndCacheHarnesses(refresh bool, inFlightCh chan struct{}) 
 	s.harnessState.cache = detected
 	finishInFlight()
 	s.harnessState.mu.Unlock()
+	// A CLI probe verifies only the default identity, not bound accounts or per-member providers.
+	s.harnessState.authFailureMu.Lock()
 	for _, h := range detected {
 		if h.Installed && h.AuthStatus == runtime.AuthStateLoggedIn {
-			s.ClearAdapterAuthFailures(h.ID)
+			delete(s.harnessState.authFailures, makeAuthFailureKey(h.ID, ""))
 		}
 	}
+	s.harnessState.authFailureMu.Unlock()
 	s.syncNewLibraryTargets()
 	s.maybeAutoProvisionAgents(baseCtx, readyAdaptersFromHarnesses(detected))
 	s.publishAgentsChanged(context.Background(), nil)

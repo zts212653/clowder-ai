@@ -67,13 +67,6 @@ func ValidateDeliveryMode(m DeliveryMode) (DeliveryMode, error) {
 	}
 }
 
-func normalizeDeliveryMode(m DeliveryMode) DeliveryMode {
-	if parsed, err := ValidateDeliveryMode(m); err == nil {
-		return parsed
-	}
-	return DeliveryAuto
-}
-
 type DispatchQueueInput struct {
 	Targets []DispatchTargetAction `json:"targets"`
 }
@@ -532,10 +525,6 @@ func handoffMetaFromTrigger(sourceType store.QueueSourceType, trigger store.Mess
 		}
 	}
 	return effortOverride, returnTo
-}
-
-func buildSteerArgs(senderLabel, content string, attachments []store.Attachment, referencedTopics ...ReferencedTopicHint) (string, []runtime.Attachment, *steerContext) {
-	return buildSteerArgsForLocale(senderLabel, content, attachments, i18n.LocaleZhCN, referencedTopics...)
 }
 
 func buildSteerArgsForLocale(senderLabel, content string, attachments []store.Attachment, loc i18n.Locale, referencedTopics ...ReferencedTopicHint) (string, []runtime.Attachment, *steerContext) {

@@ -6,10 +6,16 @@ export function availablePluginIds(updates: Record<string, PluginUpdateCheckItem
   return Object.values(updates).filter((item) => item.updateAvailable).map((item) => item.id);
 }
 
+export function needsPluginReinstall(
+  item?: Pick<PluginUpdateCheckItem, "checkable" | "sourceType">,
+): boolean {
+  return item?.checkable === false && item.sourceType !== "bundled";
+}
+
 export function checkNotice(items: PluginUpdateCheckItem[], L: Translate) {
   const available = items.filter((i) => i.updateAvailable).length;
   const failed = items.filter((i) => i.error);
-  const skipped = items.filter((i) => !i.checkable);
+  const skipped = items.filter((i) => needsPluginReinstall(i));
   const parts = [];
   if (available) parts.push(L(`${available} 个插件可更新`, `${available} available`));
   if (failed.length) parts.push(L(`${failed.length} 个检查失败`, `${failed.length} checks failed`));

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
@@ -83,5 +84,46 @@ func TestPluginUpdateJSON(t *testing.T) {
 				t.Fatal(out.String())
 			}
 		})
+	}
+}
+
+func TestPluginCheckCLIBundledOutput(t *testing.T) {
+	t.Parallel()
+	db := filepath.Join(t.TempDir(), "test.db")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			return
+		case "/api/v1/plugins/check-updates":
+			json.NewEncoder(w).Encode(map[string]any{
+				"updates": []plugins.UpdateCheckItem{
+					{ID: "preinstalled", CurrentVersion: "1.1.0", SourceType: "bundled", Checkable: false, ChangeType: "none"},
+					{ID: "manual-one", CurrentVersion: "0.9.0", SourceType: "manual", Checkable: false, ChangeType: "none"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if err := localserver.WriteState(db, localserver.State{Addr: srv.Listener.Addr().String(), PID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := runPluginCheckCLI(nil, db, &out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "preinstalled") || !strings.Contains(text, "随安装包更新") {
+		t.Fatalf("expected bundled plugin output to say 随安装包更新, got:\n%s", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "preinstalled") && strings.Contains(line, "重新安装") {
+			t.Fatalf("bundled plugin line must not suggest reinstall: %s", line)
+		}
+	}
+	if !strings.Contains(text, "manual-one") || !strings.Contains(text, "无法自动检查，请重新安装") {
+		t.Fatalf("expected non-bundled non-checkable plugin to keep reinstall hint, got:\n%s", text)
 	}
 }

@@ -359,39 +359,23 @@ func (s *Server) groupEffort(a store.Agent) string {
 }
 func (s *Server) startSuggestion(w http.ResponseWriter, r *http.Request, o groupOptions, a store.Agent, items []groupCandidate, names []string, other string, env map[string]string, lo, hi int) {
 	id := r.PathValue("id")
-	async := strings.HasSuffix(r.URL.Path, "/start")
 	a.ReasoningEffort = s.groupEffort(a)
 
-	t, initial, ctx, cancel, status, err := s.initSuggestionTask(r.Context(), id, async, o, a, items, names, other, lo, hi)
+	t, initial, ctx, cancel, status, err := s.initSuggestionTask(id, o, a, items, names, other, lo, hi)
 	if err != nil {
 		writeErr(w, status, err)
 		return
 	}
-	run := func() suggestResult {
+	writeJSON(w, 202, initial)
+	go func() {
+		defer s.lifecycle.bgWG.Done()
 		defer cancel()
-		return s.executeSuggestionBatches(ctx, id, t, initial, a, env)
-	}
-	if async {
-		writeJSON(w, 202, initial)
-		go func() { defer s.lifecycle.bgWG.Done(); run() }()
-		return
-	}
-	v := run()
-	if v.Status != "done" {
-		if r.Context().Err() != nil || v.Code == "timeout" {
-			writeErr(w, 504, errors.New(v.Message))
-		} else {
-			writeErr(w, 502, errors.New(v.Message))
-		}
-		return
-	}
-	writeJSON(w, 200, v)
+		s.executeSuggestionBatches(ctx, id, t, initial, a, env)
+	}()
 }
 
 func (s *Server) initSuggestionTask(
-	reqCtx context.Context,
 	id string,
-	async bool,
 	o groupOptions,
 	a store.Agent,
 	items []groupCandidate,
@@ -433,16 +417,10 @@ func (s *Server) initSuggestionTask(
 	t.Status = "running"
 	t.Stage = "preparing"
 	t.started = time.Now().Add(-time.Duration(t.Elapsed) * time.Millisecond)
-	parent := reqCtx
-	if async {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, min(10*time.Minute, max(2*time.Minute, time.Duration(t.Batches)*75*time.Second)))
+	ctx, cancel := context.WithTimeout(context.Background(), min(10*time.Minute, max(2*time.Minute, time.Duration(t.Batches)*75*time.Second)))
 	t.cancel = cancel
 	s.suggestState.tasks[id] = t
-	if async {
-		s.lifecycle.bgWG.Add(1)
-	}
+	s.lifecycle.bgWG.Add(1)
 	initial := t.suggestResult
 	s.publishSuggestion(t.suggestProgress)
 	return t, initial, ctx, cancel, 0, nil

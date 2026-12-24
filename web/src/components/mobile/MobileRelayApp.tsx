@@ -13,6 +13,7 @@ import { UIStyleContext } from "../../lib/uiStyle";
 import { toast } from "../../lib/toast";
 import { resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { GlobalToast } from "../../ui/GlobalToast";
+import { TopicLinkProvider } from "../../ui/TopicLinkContext";
 import type { AgentRuntimeBadgeMeta } from "./MobileMessageItem";
 import { ImageLightbox } from "../markdown/FilePreviewModal";
 import { MobileDevicesSheet } from "./MobileDevicesSheet";
@@ -460,9 +461,32 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     [activeGroup, mobileGroupDeviceId, host.agents],
   );
 
+  const mobileTopicTitles = useMemo(
+    () => new Map(host.topics.map((t) => [t.id, t.title])),
+    [host.topics],
+  );
+  const mobileTopicLinkCtxValue = useMemo(
+    () => ({
+      topicTitles: mobileTopicTitles,
+      onSelectTopic: (tid: string, messageId?: string) => {
+        if (!host.topics.some((t) => t.id === tid)) {
+          void host.loadActiveHostData();
+        }
+        if (tid !== session.activeTopic?.id) {
+          selectMobileTopic(tid);
+        }
+        if (messageId) {
+          requestFocusMessage(tid, messageId);
+        }
+      },
+    }),
+    [mobileTopicTitles, host.topics, host.loadActiveHostData, session.activeTopic?.id, selectMobileTopic, requestFocusMessage],
+  );
+
   return (
     <I18nContext.Provider value={host.i18nCtxValue}>
       <UIStyleContext.Provider value={host.styleCtxVal}>
+        <TopicLinkProvider value={mobileTopicLinkCtxValue}>
         <div className="m-shell" style={host.viewportStyle}>
           <MobileHeader
             activeHost={host.activeHost} activeTopic={session.activeTopic} leadAgent={leadAgent}
@@ -524,6 +548,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
             onOpenFriendTopic={handleOpenFriendTopic}
           />
         </div>
+        </TopicLinkProvider>
       </UIStyleContext.Provider>
     </I18nContext.Provider>
   );

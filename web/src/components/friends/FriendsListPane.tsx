@@ -56,7 +56,6 @@ function FriendsMeCard({
       <HumanAvatar
         name={myName}
         avatar={myAvatar}
-        seed="me"
         size={30}
         badge={<span className={`friends-status-dot ${statusClass}`} />}
       />
@@ -97,7 +96,7 @@ function IncomingRequestRow({
   return (
     <div className="friends-req-row">
       <div className="friends-req-top">
-        <HumanAvatar name={req.name} avatar={req.avatar} seed={req.deviceId || req.name} size={30} fallbackInitial="?" />
+        <HumanAvatar name={req.name} avatar={req.avatar} size={30} fallbackInitial="?" />
         <div className="friends-row-meta">
           <div className="friends-row-name">{req.name}</div>
           <div className="friends-row-sub">
@@ -150,7 +149,7 @@ function OutgoingRequestRow({
   return (
     <div className="friends-req-row is-outgoing">
       <div className="friends-req-top">
-        <HumanAvatar name={req.alias || req.name} avatar={req.avatar} seed={req.deviceId || req.name} size={30} fallbackInitial="?" />
+        <HumanAvatar name={req.alias || req.name} avatar={req.avatar} size={30} fallbackInitial="?" />
         <div className="friends-row-meta">
           <div className="friends-row-name">{req.alias || req.name}</div>
           <div className="friends-row-sub">{statusText}</div>
@@ -195,7 +194,6 @@ function FriendsContactRow({
       <HumanAvatar
         name={f.name}
         avatar={f.avatar}
-        seed={f.deviceId || f.name}
         size={34}
         fallbackInitial="?"
         badge={<span className={`friends-status-dot is-${f.status}`} />}

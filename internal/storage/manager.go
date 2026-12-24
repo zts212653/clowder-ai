@@ -16,8 +16,7 @@ import (
 type Manager struct {
 	mu            sync.Mutex
 	cleanupEvents sync.Mutex // Serialize stop notifications with phase and terminal events.
-	scan          func(context.Context, string, bool, func(Snapshot)) (Snapshot, error)
-	scanWithOpts  func(context.Context, ScanOptions, bool, func(Snapshot)) (Snapshot, error)
+	scan          func(context.Context, ScanOptions, bool, func(Snapshot)) (Snapshot, error)
 	notify        func(Snapshot)
 	cachePath     func() string
 	loadedPath    string
@@ -30,16 +29,8 @@ type Manager struct {
 	wg            sync.WaitGroup
 }
 
-func New(scan func(context.Context, string, bool, func(Snapshot)) (Snapshot, error), notify func(Snapshot)) *Manager {
+func New(scan func(context.Context, ScanOptions, bool, func(Snapshot)) (Snapshot, error), notify func(Snapshot)) *Manager {
 	return &Manager{scan: scan, notify: notify, now: time.Now, current: Snapshot{Status: "idle"}}
-}
-
-// SetScanWithOptions installs a scope/full-aware scan runner while preserving
-// backward compatibility with New().
-func (m *Manager) SetScanWithOptions(fn func(context.Context, ScanOptions, bool, func(Snapshot)) (Snapshot, error)) {
-	m.mu.Lock()
-	m.scanWithOpts = fn
-	m.mu.Unlock()
 }
 
 // SetCachePath configures a lazy resolver for the database path. Empty paths and
@@ -103,10 +94,6 @@ func (m *Manager) StartScan(priority string, local bool) Snapshot {
 	return m.StartScanWithOptions(ScanOptions{PriorityPath: priority}, local)
 }
 
-func (m *Manager) StartScanAuto(priority string, local bool, auto bool) Snapshot {
-	return m.StartScanWithOptions(ScanOptions{PriorityPath: priority, Auto: auto}, local)
-}
-
 func (m *Manager) StartScanWithOptions(opts ScanOptions, local bool) Snapshot {
 	path := m.ensureLoaded()
 	m.mu.Lock()
@@ -129,8 +116,7 @@ func (m *Manager) StartScanWithOptions(opts ScanOptions, local bool) Snapshot {
 	} else {
 		m.current = Snapshot{Status: "scanning", Scan: &ScanProgress{Scope: opts.Scope, Full: opts.Full}}
 	}
-	scanWithOpts := m.scanWithOpts
-	scanLegacy := m.scan
+	scanFn := m.scan
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -156,13 +142,7 @@ func (m *Manager) StartScanWithOptions(opts ScanOptions, local bool) Snapshot {
 			m.mu.Unlock()
 			m.notify(p)
 		}
-		var result Snapshot
-		var err error
-		if scanWithOpts != nil {
-			result, err = scanWithOpts(ctx, opts, local, onProgress)
-		} else {
-			result, err = scanLegacy(ctx, opts.PriorityPath, local, onProgress)
-		}
+		result, err := scanFn(ctx, opts, local, onProgress)
 		// Decide commit boundary once before persisting so a cancel during disk write
 		// cannot leave the cache with new results while memory rolls back to the old snapshot.
 		committed := ctx.Err() == nil && err == nil

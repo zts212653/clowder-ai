@@ -81,7 +81,7 @@ func TestClaudeQuotaDoesNotMultiplyOnePercentToHundredAndRefreshesOn401(t *testi
 	if view.Quota.Windows[1].UsedPercent != 0.5 {
 		t.Fatalf("expected 0.5%% used, got %.1f", view.Quota.Windows[1].UsedPercent)
 	}
-	if isQuotaExhausted(*view.Quota, time.Now().UTC()) {
+	if isQuotaExhaustedForModel(*view.Quota, time.Now().UTC(), "") {
 		t.Fatalf("1%% used must NOT be considered exhausted")
 	}
 

@@ -14,7 +14,7 @@ test("extractHumanInitial handles Chinese, Latin, emoji, and empty names", () =>
 });
 
 test("parseHumanAvatar defaults to theme-tinted initial and preserves image/legacy formats", () => {
-  const def = parseHumanAvatar("", "刘政东", "me");
+  const def = parseHumanAvatar("", "刘政东");
   assert.deepEqual(def, { kind: "mono", initial: "刘", tone: "theme" });
 
   const img = parseHumanAvatar("data:image/webp;base64,UklGRh4AAABXRUJQ", "刘政东");
@@ -27,9 +27,9 @@ test("parseHumanAvatar defaults to theme-tinted initial and preserves image/lega
   assert.deepEqual(mono, { kind: "mono", initial: "刘", tone: "sage" });
 
   // Unsupported SVG / unknown tone cleanly fall back to theme-tinted initial.
-  const svgFallback = parseHumanAvatar("data:image/svg+xml,<svg/>", "政东", "dev-1");
+  const svgFallback = parseHumanAvatar("data:image/svg+xml,<svg/>", "政东");
   assert.deepEqual(svgFallback, { kind: "mono", initial: "政", tone: "theme" });
 
-  const badToneFallback = parseHumanAvatar("mono:neon", "Alex", "dev-2");
+  const badToneFallback = parseHumanAvatar("mono:neon", "Alex");
   assert.deepEqual(badToneFallback, { kind: "mono", initial: "A", tone: "theme" });
 });

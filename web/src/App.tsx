@@ -506,10 +506,20 @@ export function App() {
     },
     [knownMemberIds, rt.modals.openMemberSettings],
   );
+  const openTopicLink = useCallback(
+    (topicId: string, messageId?: string) => {
+      rt.openTopicById(topicId);
+      rt.workbench.setSceneExpanded(false);
+      if (messageId) {
+        rt.workbench.requestFocusMessage(topicId, messageId);
+      }
+    },
+    [rt.openTopicById, rt.workbench.setSceneExpanded, rt.workbench.requestFocusMessage],
+  );
   const topicLinkCtxValue = useMemo(
     () => ({
       topicTitles: rt.workspace.topicTitles,
-      onSelectTopic: rt.openTopicById,
+      onSelectTopic: openTopicLink,
       onEnsureTopicTitles: rt.workspace.ensureTopicTitles,
       loopTitles: rt.extras.loopTitles,
       onSelectLoop: rt.extras.companion ? rt.extras.handleSelectCompanionLoop : undefined,
@@ -517,7 +527,7 @@ export function App() {
       knownMemberIds,
     }),
     [
-      rt.workspace.topicTitles, rt.openTopicById, rt.workspace.ensureTopicTitles,
+      rt.workspace.topicTitles, openTopicLink, rt.workspace.ensureTopicTitles,
       rt.extras.loopTitles, rt.extras.companion, rt.extras.handleSelectCompanionLoop,
       openKnownMemberSettings, knownMemberIds,
     ],

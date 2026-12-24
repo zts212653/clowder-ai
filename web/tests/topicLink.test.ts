@@ -92,9 +92,52 @@ test("findInlineTokensInText, markdownUrlTransform, and classifyMarkdownHref han
   assert.equal(inline[1].kind, "mode");
 
   assert.equal(markdownUrlTransform("clowder://topic/abc-123"), "clowder://topic/abc-123");
+  assert.equal(markdownUrlTransform("clowder://topic/abc-123#msg-9"), "clowder://topic/abc-123#msg-9");
   assert.equal(markdownUrlTransform("clowder://evil/abc"), "");
   assert.deepEqual(classifyMarkdownHref("clowder://topic/abc-123"), {
     kind: "topic",
     topicId: "abc-123",
   });
+  assert.deepEqual(classifyMarkdownHref("clowder://topic/abc-123#msg-9"), {
+    kind: "topic",
+    topicId: "abc-123",
+    messageId: "msg-9",
+  });
+});
+
+test("topicLink supports optional #messageId anchors for quote jump-back", () => {
+  const tid = "topic-quote-1";
+  const mid = "msg-42";
+  const url = buildTopicDeepLink(tid, mid);
+  assert.equal(url, `clowder://topic/${tid}#${mid}`);
+
+  const md = buildTopicMarkdownLink(tid, "斑斑 #42", mid);
+  assert.equal(md, `[斑斑 #42](clowder://topic/${tid}#${mid})`);
+
+  assert.deepEqual(parseTopicDeepLink(url), { topicId: tid, messageId: mid, raw: url });
+  assert.deepEqual(parseTopicDeepLink(md), {
+    topicId: tid,
+    messageId: mid,
+    raw: url,
+    label: "斑斑 #42",
+  });
+
+  // Pasted markdown message quote links preserve their sender/seq label.
+  assert.deepEqual(extractPastedTopicLinks(md), [md]);
+
+  // Composer keeps the sender/seq label on message anchors instead of overriding with topic title.
+  const titles = new Map<string, string>([[tid, "需求讨论话题"]]);
+  const segs = tokenizeComposerHighlights(`> ${md}\n> 正文`, [], [], undefined, [], titles);
+  const chip = segs.find((s) => s.kind === "topic");
+  assert.ok(chip);
+  assert.equal(chip.topicRef?.topicId, tid);
+  assert.equal(chip.topicRef?.messageId, mid);
+  assert.equal(chip.topicLabel, "斑斑 #42");
+
+  // Bare message anchor falls back cleanly using topic title.
+  const bareSegs = tokenizeComposerHighlights(url, [], [], undefined, [], titles);
+  assert.equal(bareSegs[0].topicRef?.messageId, mid);
+  assert.equal(bareSegs[0].topicLabel, "需求讨论话题 · 原消息");
+
+  assert.deepEqual(extractReferencedTopicIdsFromText(`> ${md}\n> 正文`), [tid]);
 });
