@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -954,5 +955,147 @@ func TestFriendsConcurrentWorkTopicsOmittedThreadNoCrossTalk(t *testing.T) {
 	}
 	if !foundDirect {
 		t.Fatalf("directHuman message missing from A's dedicated friend topic: %+v", msgsDirectA)
+	}
+}
+
+func TestFriendsLazyStartServerAPIAndExistingGroups(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	hub := relay.NewHub("", nil, "test-1.0")
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	// 1) Fresh empty server stays dormant across GET /api/v1/friends, rejects activated=false,
+	//    and lazily activates on PATCH /api/v1/friends/profile {activated: true}.
+	dir1 := t.TempDir()
+	srv1, st1 := newTestSecurityServer(t)
+	rm1, err := relay.NewManager(filepath.Join(dir1, "relay.json"), srv1.Handler(), "test-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := false
+	hubURL := hubSrv.URL
+	hostName := "空服务"
+	if _, err := rm1.UpdateConfig(&disabled, &hubURL, nil, &hostName); err != nil {
+		t.Fatal(err)
+	}
+	srv1.SetRelayManager(rm1)
+	fm1, err := friends.NewManager(filepath.Join(dir1, "friends.json"), rm1, st1.ListAgents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv1.SetFriendsManager(fm1)
+	gm1 := friends.NewGroupManager(st1, rm1, filepath.Join(dir1, "attachments"))
+	srv1.SetGroupsManager(gm1)
+	t.Cleanup(func() {
+		fm1.Close()
+		rm1.Close()
+		_ = srv1.Close()
+	})
+
+	rm1.Start()
+	fm1.Start()
+	gm1.Start()
+
+	recGet := httptest.NewRecorder()
+	srv1.Handler().ServeHTTP(recGet, httptest.NewRequest(http.MethodGet, "/api/v1/friends", nil))
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/friends failed: %d %s", recGet.Code, recGet.Body.String())
+	}
+	var snap1 friends.SnapshotView
+	if err := json.Unmarshal(recGet.Body.Bytes(), &snap1); err != nil {
+		t.Fatal(err)
+	}
+	if snap1.Activated || snap1.LANListening || snap1.EffectivePort != 0 {
+		t.Fatalf("GET /api/v1/friends must keep fresh server dormant, got %+v", snap1)
+	}
+	time.Sleep(120 * time.Millisecond)
+	if rm1.Status().Connected {
+		t.Fatalf("fresh empty server must not connect to relay")
+	}
+
+	recBad := httptest.NewRecorder()
+	srv1.Handler().ServeHTTP(recBad, httptest.NewRequest(http.MethodPatch, "/api/v1/friends/profile", strings.NewReader(`{"activated":false}`)))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for activated=false, got %d %s", recBad.Code, recBad.Body.String())
+	}
+
+	recAct := httptest.NewRecorder()
+	srv1.Handler().ServeHTTP(recAct, httptest.NewRequest(http.MethodPatch, "/api/v1/friends/profile", strings.NewReader(`{"activated":true,"lanPort":0}`)))
+	if recAct.Code != http.StatusOK {
+		t.Fatalf("PATCH activate failed: %d %s", recAct.Code, recAct.Body.String())
+	}
+	var snapAct friends.SnapshotView
+	if err := json.Unmarshal(recAct.Body.Bytes(), &snapAct); err != nil {
+		t.Fatal(err)
+	}
+	if !snapAct.Activated || !snapAct.LANListening || snapAct.EffectivePort <= 0 {
+		t.Fatalf("expected active LAN listener after PATCH activate, got %+v", snapAct)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && !rm1.Status().Connected {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !rm1.Status().Connected {
+		t.Fatalf("expected relay connected after PATCH activate")
+	}
+
+	// 2) Existing cat group in SQLite automatically activates friends networking on startup
+	//    even when friends.json has zero friends and activated=false.
+	dir2 := t.TempDir()
+	srv2, st2 := newTestSecurityServer(t)
+	if _, err := st2.UpsertCatGroup(ctx, store.CatGroup{
+		ID:         "grp_existing_01",
+		TopicID:    "topic_existing_01",
+		Name:       "存量猫猫群",
+		HubURL:     hubSrv.URL,
+		RoomKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		WakePolicy: store.GroupWakeAll,
+	}); err != nil {
+		t.Fatalf("seed existing cat group: %v", err)
+	}
+	rm2, err := relay.NewManager(filepath.Join(dir2, "relay.json"), srv2.Handler(), "test-1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostName2 := "有群实例"
+	if _, err := rm2.UpdateConfig(&disabled, &hubURL, nil, &hostName2); err != nil {
+		t.Fatal(err)
+	}
+	srv2.SetRelayManager(rm2)
+
+	friendsPath2 := filepath.Join(dir2, "friends.json")
+	raw2 := `{"activated":false,"profile":{"displayName":"有群实例","acceptRequests":false,"lanEnabled":true,"lanPort":0},"friends":[]}`
+	if err := os.WriteFile(friendsPath2, []byte(raw2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fm2, err := friends.NewManager(friendsPath2, rm2, st2.ListAgents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv2.SetFriendsManager(fm2)
+	gm2 := friends.NewGroupManager(st2, rm2, filepath.Join(dir2, "attachments"))
+	srv2.SetGroupsManager(gm2)
+	t.Cleanup(func() {
+		fm2.Close()
+		rm2.Close()
+		_ = srv2.Close()
+	})
+
+	rm2.Start()
+	fm2.Start()
+	gm2.Start()
+
+	snap2 := fm2.Snapshot(ctx)
+	if !snap2.Activated || !snap2.LANListening || snap2.EffectivePort <= 0 {
+		t.Fatalf("existing cat group must keep networking active on startup, got %+v", snap2)
+	}
+	deadline2 := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline2) && !rm2.Status().Connected {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !rm2.Status().Connected {
+		t.Fatalf("existing cat group must connect relay on startup")
 	}
 }

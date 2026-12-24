@@ -14,9 +14,14 @@ import (
 
 // GetCard returns this host's permanent Friend ID (XXXX-XXXX-XXXX-XXXX) and permanent
 // self-contained offline card (clowder-card://...), with QR SVGs for sharing.
+// Opening or exporting the host's card activates cross-machine networking on demand so
+// the returned offline card embeds the live LAN listener address and the relay stays ready.
 func (m *Manager) GetCard(ctx context.Context) (FriendCard, error) {
 	id, err := m.identity()
 	if err != nil {
+		return FriendCard{}, err
+	}
+	if err := m.Activate(); err != nil {
 		return FriendCard{}, err
 	}
 	st := m.store.snapshot()
@@ -214,6 +219,23 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 	id, err := m.identity()
 	if err != nil {
 		return AddFriendResult{}, err
+	}
+	if kind, extracted, ok := ExtractFriendInput(strings.TrimSpace(rawInput)); ok {
+		validTarget := false
+		if kind == FriendInputID {
+			if targetDevID, _, normOK := NormalizeFriendID(extracted); normOK && targetDevID != id.DeviceID() {
+				validTarget = true
+			}
+		} else if kind == FriendInputCard {
+			if parsed, perr := ParsePermanentCard(extracted); perr == nil && parsed.DeviceID != id.DeviceID() {
+				validTarget = true
+			}
+		}
+		if validTarget {
+			if err := m.Activate(); err != nil {
+				return AddFriendResult{}, err
+			}
+		}
 	}
 	card, hasPubKey, err := m.resolveCardTarget(ctx, id, rawInput)
 	if err != nil {
@@ -488,6 +510,7 @@ func (m *Manager) AcceptRequest(ctx context.Context, query, alias string) (Frien
 	if err != nil {
 		return FriendView{}, false, err
 	}
+	_ = m.Activate()
 	peerPubRaw, err := relay.DecodeB64U(req.SignPub)
 	if err != nil {
 		return FriendView{}, false, err

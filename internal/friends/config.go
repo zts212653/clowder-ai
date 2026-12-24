@@ -157,6 +157,7 @@ type ThreadRoute struct {
 
 // FileState is persisted at <dataDir>/friends.json (0600) — zero SQLite schema changes.
 type FileState struct {
+	Activated        *bool           `json:"activated,omitempty"`
 	Profile          ProfileConfig   `json:"profile"`
 	Friends          []Friend        `json:"friends"`
 	IncomingRequests []FriendRequest `json:"incomingRequests,omitempty"`
@@ -300,6 +301,7 @@ func (fs *fileStore) loadOrInit() error {
 	}
 
 	fs.state = FileState{
+		Activated: boolPtr(false),
 		Profile: ProfileConfig{
 			DisplayName:    defaultDisplayName(),
 			AcceptRequests: boolPtr(true),
@@ -333,6 +335,9 @@ func (fs *fileStore) snapshot() FileState {
 		IncomingRequests: make([]FriendRequest, len(fs.state.IncomingRequests)),
 		OutgoingRequests: make([]FriendRequest, len(fs.state.OutgoingRequests)),
 		Threads:          make([]ThreadRoute, len(fs.state.Threads)),
+	}
+	if fs.state.Activated != nil {
+		cp.Activated = boolPtr(*fs.state.Activated)
 	}
 	cp.Profile.AcceptRequests = boolPtr(fs.state.Profile.AcceptsRequests())
 	cp.Profile.ExposedCatIDs = append([]string(nil), fs.state.Profile.ExposedCatIDs...)

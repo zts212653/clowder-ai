@@ -70,6 +70,7 @@ export interface FriendRequestView {
 }
 
 export interface FriendsSnapshot {
+  activated?: boolean;
   deviceId: string;
   friendId: string;
   fingerprint: string;
@@ -182,6 +183,7 @@ export const friendsApi = {
   getFriends: () => req<FriendsSnapshot>("/api/v1/friends"),
   getFriendCard: () => req<FriendCard>("/api/v1/friends/card"),
   updateFriendsProfile: (patch: {
+    activated?: boolean;
     displayName?: string;
     avatar?: string;
     defaultCatId?: string;

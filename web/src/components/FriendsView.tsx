@@ -54,7 +54,10 @@ function formatFriendProbeNotice(
   return { text: L(`${friend.name}：当前离线`, `${friend.name}: Offline`), isError: true };
 }
 
-function useFriendsCardAndCopy(flashNotice: (text: string, isError?: boolean) => void) {
+function useFriendsCardAndCopy(
+  flashNotice: (text: string, isError?: boolean) => void,
+  onAfterOpenCard?: () => void,
+) {
   const { L } = useI18n();
   const [cardModal, setCardModal] = useState<FriendCard | null>(null);
   const [loadingCard, setLoadingCard] = useState(false);
@@ -63,12 +66,13 @@ function useFriendsCardAndCopy(flashNotice: (text: string, isError?: boolean) =>
     setLoadingCard(true);
     try {
       setCardModal(await api.getFriendCard());
+      onAfterOpenCard?.();
     } catch (err) {
       flashNotice(err instanceof Error ? err.message : L("加载猫咖名片失败", "Failed to load Friend Card"), true);
     } finally {
       setLoadingCard(false);
     }
-  }, [flashNotice, L]);
+  }, [flashNotice, onAfterOpenCard, L]);
 
   const handleCopyText = useCallback(
     async (text: string, okText: string) => {
@@ -104,7 +108,6 @@ function useFriendsActions({
   const [openingTopicId, setOpeningTopicId] = useState<string | null>(null);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const refreshSeqRef = useRef(0);
-  const cardAndCopy = useFriendsCardAndCopy(flashNotice);
 
   const refresh = useCallback(async () => {
     const seq = ++refreshSeqRef.current;
@@ -119,6 +122,15 @@ function useFriendsActions({
       if (seq === refreshSeqRef.current) setLoading(false);
     }
   }, [onSnapshotChange, flashNotice, L]);
+
+  const cardAndCopy = useFriendsCardAndCopy(
+    flashNotice,
+    useCallback(() => {
+      if (snapshot && snapshot.activated === false) {
+        void refresh();
+      }
+    }, [snapshot, refresh]),
+  );
 
   useEffect(() => {
     void refresh();

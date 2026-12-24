@@ -25,6 +25,7 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 	if len(reserved) > 0 {
 		mgr.SetReservedPorts(reserved...)
 	}
+	s.wireFriendsGroupHooks()
 	if dataDir, attDir, visDir := s.resolveStorageDirsForUpload(); dataDir != "" || attDir != "" || visDir != "" {
 		mgr.SetStorageDirs(dataDir, attDir, visDir)
 	}
@@ -147,6 +148,7 @@ func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body struct {
+		Activated      *bool     `json:"activated"`
 		DisplayName    *string   `json:"displayName"`
 		Avatar         *string   `json:"avatar"`
 		DefaultCatID   *string   `json:"defaultCatId"`
@@ -178,6 +180,10 @@ func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		cleanAvatarPtr = &clean
+	}
+	if body.Activated != nil && !*body.Activated {
+		writeErr(w, http.StatusBadRequest, errors.New("activated can only be set to true"))
+		return
 	}
 	snap, err := s.remoteState.friends.UpdateProfile(
 		r.Context(),
