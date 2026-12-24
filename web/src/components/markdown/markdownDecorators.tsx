@@ -76,6 +76,7 @@ export interface MarkdownRenderContext {
   basePath?: string;
   streaming: boolean;
   disableMentions: boolean;
+  untrusted: boolean;
   isEn: boolean;
   L: <T = string>(zh: T, en: T) => T;
   mentionAliasTable: readonly MentionAliasEntry[];
@@ -324,7 +325,7 @@ export function decorateMentions(
       const rawToken = child.slice(m.start, m.end);
       if (m.kind === "topic" && m.topicRef) {
         parts.push(
-          insideLink
+          insideLink || ctx.untrusted
             ? rawToken
             : renderTopicRefChip(
                 m.topicRef.topicId,
@@ -336,7 +337,7 @@ export function decorateMentions(
         );
       } else if (m.kind === "loop" && m.loopRef) {
         parts.push(
-          insideLink
+          insideLink || ctx.untrusted
             ? rawToken
             : renderLoopRefChip(m.loopRef.loopId, m.loopRef.label, ctx, `lp-${idx}-${m.start}`),
         );
@@ -422,7 +423,7 @@ export function renderInlineCodeNode(
   ctx: MarkdownRenderContext,
 ): ReactNode {
   const text = extractText(children);
-  if (!insideLink && !className && !text.includes("\n")) {
+  if (!ctx.untrusted && !insideLink && !className && !text.includes("\n")) {
     const workRef = parseWorkTokenRef(text);
     if (workRef) {
       const matchedWork = ctx.worksBySlug.get(workRef.slug);
@@ -584,6 +585,7 @@ export function renderLinkNode(
     [className, mediaOnly ? "md-link-media" : ""].filter(Boolean).join(" ") || undefined;
 
   if (classified.kind === "topic") {
+    if (ctx.untrusted) return <span>{children}</span>;
     return (
       <InsideLinkContext.Provider value={true}>
         {renderTopicRefChip(
@@ -597,6 +599,7 @@ export function renderLinkNode(
     );
   }
   if (classified.kind === "loop") {
+    if (ctx.untrusted) return <span>{children}</span>;
     return (
       <InsideLinkContext.Provider value={true}>
         {renderLoopRefChip(classified.loopId, extractText(children) || title, ctx)}
@@ -604,6 +607,7 @@ export function renderLinkNode(
     );
   }
   if (classified.kind === "member") {
+    if (ctx.untrusted) return <span>{children}</span>;
     const label = extractText(children) || title || ctx.L("成员设置", "Member settings");
     if (ctx.knownMemberIds && !ctx.knownMemberIds.has(classified.memberId)) {
       const removedLabel = ctx.L(`${label}（已删除）`, `${label} (removed)`);
@@ -638,11 +642,14 @@ export function renderLinkNode(
     }
     return <span>{label}</span>;
   }
-  if (classified.kind === "file" && ctx.onOpenFile && ctx.topicId) {
-    return renderFileLinkNode(
-      { href, children, title, mergedClass, mediaOnly, rawFileRef: classified.fileRef, rest },
-      ctx,
-    );
+  if (classified.kind === "file") {
+    if (ctx.untrusted) return <span>{children}</span>;
+    if (ctx.onOpenFile && ctx.topicId) {
+      return renderFileLinkNode(
+        { href, children, title, mergedClass, mediaOnly, rawFileRef: classified.fileRef, rest },
+        ctx,
+      );
+    }
   }
   if (classified.kind === "anchor") {
     if (!href || !href.trim()) {
@@ -700,6 +707,7 @@ export function renderSourceNode(
     ctx.topicId,
     ctx.basePath,
     relayClient.isRemoteMode(),
+    !ctx.untrusted,
   );
   if (!resolvedSrcSet) return null;
   return <source {...rest} srcSet={resolvedSrcSet} />;
@@ -709,10 +717,11 @@ export function renderVideoNode(
   { src, poster, controls, playsInline, className, ...rest }: VideoHTMLAttributes<HTMLVideoElement>,
   ctx: MarkdownRenderContext,
 ): ReactNode {
-  const resolvedSrc = src ? resolveMarkdownImageSrc(src, ctx.topicId, ctx.basePath) : null;
+  const mediaOpts = { allowLocal: !ctx.untrusted };
+  const resolvedSrc = src ? resolveMarkdownImageSrc(src, ctx.topicId, ctx.basePath, mediaOpts) : null;
   if (!resolvedSrc) return null;
   const resolvedPoster = poster
-    ? resolveMarkdownImageSrc(poster, ctx.topicId, ctx.basePath)?.url
+    ? resolveMarkdownImageSrc(poster, ctx.topicId, ctx.basePath, mediaOpts)?.url
     : undefined;
   return (
     <video
@@ -732,7 +741,9 @@ export function renderImageNode(
   insideLink: boolean,
   ctx: MarkdownRenderContext,
 ): ReactNode {
-  const resolved = resolveMarkdownImageSrc(src, ctx.topicId, ctx.basePath);
+  const resolved = resolveMarkdownImageSrc(src, ctx.topicId, ctx.basePath, {
+    allowLocal: !ctx.untrusted,
+  });
   if (!resolved) return null;
   const isRemoteImg = !resolved.localFileRef && /^https?:\/\//i.test(resolved.url);
   const openLightbox = () => {

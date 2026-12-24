@@ -111,6 +111,11 @@ function extractLeadingFrontmatter(
   };
 }
 
+export interface PreprocessOptions {
+  /** Skip `::clowder-visual` directives and `html preview` auto-rewrites (used for untrusted external content). */
+  disableVisuals?: boolean;
+}
+
 /**
  * Prepares raw agent/user markdown for safe, streaming-friendly rendering:
  * 1. Extracts leading YAML frontmatter into a dedicated collapsible segment.
@@ -119,8 +124,14 @@ function extractLeadingFrontmatter(
  *    preserving blockquote/list prefixes and guarding non-math inline currency/env `$`.
  * 4. Marks segments ending with an unclosed fenced block during streaming.
  */
-export function preprocessMarkdown(raw: string, streaming = false): PreprocessResult {
+export function preprocessMarkdown(
+  raw: string,
+  streaming = false,
+  options?: PreprocessOptions,
+): PreprocessResult {
   if (!raw) return { segments: [] };
+
+  const disableVisuals = options?.disableVisuals ?? false;
 
   const text = raw.replace(/\r\n/g, "\n");
 
@@ -170,9 +181,11 @@ export function preprocessMarkdown(raw: string, streaming = false): PreprocessRe
       fenceLen = fenceMatch[1].length;
       // Preserve ```html preview / interactive flags across rehype-raw + sanitize.
       const info = fenceMatch[2].trim();
-      const pushed = /^(?:html|htm)\s+(?:preview|interactive|live|widget|render)\b/i.test(info)
-        ? `${fenceMatch[1]}html-preview`
-        : line;
+      const pushed =
+        !disableVisuals &&
+        /^(?:html|htm)\s+(?:preview|interactive|live|widget|render)\b/i.test(info)
+          ? `${fenceMatch[1]}html-preview`
+          : line;
       buf.push(pushed);
       bufChars += pushed.length + 1;
       continue;
@@ -190,7 +203,7 @@ export function preprocessMarkdown(raw: string, streaming = false): PreprocessRe
       continue;
     }
 
-    if (visualCount < MAX_VISUALS_PER_MESSAGE) {
+    if (!disableVisuals && visualCount < MAX_VISUALS_PER_MESSAGE) {
       const m = line.match(VISUAL_DIRECTIVE_RE);
       if (m) {
         const parsed = parseVisualAttrs(m[1]);
