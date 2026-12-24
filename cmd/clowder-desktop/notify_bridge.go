@@ -245,10 +245,8 @@ type desktopBridge struct {
 	downloadMu   sync.RWMutex
 	downloadCtrl desktopDownloadHandler
 
-	uiReadyMu sync.RWMutex
-	onUIReady func()
-
 	mu             sync.Mutex
+	onUIReady      func()
 	clients        map[chan bridgeSSEEvent]struct{}
 	pendingUpdates map[chan bridgeSSEEvent]bridgeSSEEvent
 	closed         bool
@@ -354,7 +352,6 @@ func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func
 	mux.HandleFunc("/window/close", b.handleWindowClose)
 	mux.HandleFunc("/window/appearance", b.handleWindowAppearance)
 	mux.HandleFunc("/backend/recover", b.handleBackendRecover)
-	mux.HandleFunc("/ui-ready", b.handleUIReady)
 	b.registerSystemRoutes(mux)
 	b.registerPluginAuthRoutes(mux)
 	b.registerDownloadRoutes(mux)
@@ -488,16 +485,9 @@ func (b *desktopBridge) getBadgeController() desktopBadgeController {
 }
 
 func (b *desktopBridge) SetUIReadyHandler(fn func()) {
-	b.uiReadyMu.Lock()
+	b.mu.Lock()
 	b.onUIReady = fn
-	b.uiReadyMu.Unlock()
-}
-
-func (b *desktopBridge) getUIReadyHandler() func() {
-	b.uiReadyMu.RLock()
-	fn := b.onUIReady
-	b.uiReadyMu.RUnlock()
-	return fn
+	b.mu.Unlock()
 }
 
 func (b *desktopBridge) EmitWindowState(st desktopWindowState) {
@@ -1045,21 +1035,6 @@ func (b *desktopBridge) handleWindowAppearance(w http.ResponseWriter, r *http.Re
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (b *desktopBridge) handleUIReady(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	if fn := b.getUIReadyHandler(); fn != nil {
-		fn()
-	}
-	writeBridgeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
 func (b *desktopBridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1085,6 +1060,7 @@ func (b *desktopBridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.clients[ch] = struct{}{}
+	onUIReady := b.onUIReady
 	b.mu.Unlock()
 
 	defer func() {
@@ -1093,6 +1069,10 @@ func (b *desktopBridge) handleEvents(w http.ResponseWriter, r *http.Request) {
 		delete(b.pendingUpdates, ch)
 		b.mu.Unlock()
 	}()
+
+	if onUIReady != nil {
+		onUIReady()
+	}
 
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	if !b.isClosed() {

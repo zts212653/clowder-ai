@@ -51,15 +51,6 @@ func (s *desktopShell) markUIReady(fallbackURL string, startedAt time.Time) {
 	}
 }
 
-func (s *desktopShell) bindUIReadyBridge(br *desktopBridge, backendURL string, startedAt time.Time) {
-	if br == nil {
-		return
-	}
-	br.SetUIReadyHandler(func() {
-		s.markUIReady(backendURL, startedAt)
-	})
-}
-
 func watchStartupUIReady(
 	startHidden bool,
 	timeout time.Duration,
@@ -178,7 +169,9 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	winOpts := buildMainWindowOptions(windowURL)
 	winOpts.Hidden = s.startHidden
 	startedAt := time.Now()
-	s.bindUIReadyBridge(br, backendURL, startedAt)
+	if br != nil {
+		br.SetUIReadyHandler(func() { s.markUIReady(backendURL, startedAt) })
+	}
 	newWin := app.Window.NewWithOptions(winOpts)
 	if navEv, ok := webViewNavCompletedEvent(runtime.GOOS); ok {
 		newWin.OnWindowEvent(navEv, func(*application.WindowEvent) {

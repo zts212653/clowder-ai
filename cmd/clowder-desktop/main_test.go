@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -11,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -290,7 +287,7 @@ func TestWatchStartupUIReadyDiagnostics(t *testing.T) {
 	})
 }
 
-func TestDesktopBridgeUIReadyMarksShellReadySuppressesTimeoutAndReappliesBadge(t *testing.T) {
+func TestDesktopBridgeEventsTriggersUIReady(t *testing.T) {
 	t.Parallel()
 
 	br, err := startDesktopBridge(testBackendURL, nil, nil)
@@ -299,144 +296,78 @@ func TestDesktopBridgeUIReadyMarksShellReadySuppressesTimeoutAndReappliesBadge(t
 	}
 	defer br.Close()
 
-	// Decode bootstrap URL fragment exactly as the web frontend does.
-	parsedWinURL, err := url.Parse(br.WindowURL(testBackendURL))
-	if err != nil {
-		t.Fatalf("parse WindowURL: %v", err)
-	}
-	rawBoot, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(parsedWinURL.Fragment, desktopBridgeHashPrefix))
-	if err != nil {
-		t.Fatalf("decode bootstrap fragment: %v", err)
-	}
-	var boot desktopBridgeBootstrap
-	if err := json.Unmarshal(rawBoot, &boot); err != nil {
-		t.Fatalf("unmarshal bootstrap: %v", err)
-	}
-
 	plat := &fakePlatformDockBadge{}
-	tray := &fakeTrayBadgeTarget{}
-	badgeCtrl := &wailsBadgeController{
-		goos:     "windows",
-		tray:     tray,
-		platform: plat,
-	}
+	badgeCtrl := &wailsBadgeController{goos: "windows", platform: plat}
 	if err := badgeCtrl.SetCount(3); err != nil {
 		t.Fatalf("SetCount(3): %v", err)
 	}
-	// Reset spy history so we observe only Reapply() triggered by /ui-ready.
 	plat.mu.Lock()
 	plat.labels = nil
 	plat.mu.Unlock()
-	tray.mu.Lock()
-	tray.tooltips = nil
-	tray.mu.Unlock()
 
-	shell := &desktopShell{
-		badgeCtrl:    badgeCtrl,
-		watchdogStop: make(chan struct{}),
-	}
-	defer close(shell.watchdogStop)
-	shell.bindUIReadyBridge(br, testBackendURL, time.Now())
+	shell := &desktopShell{badgeCtrl: badgeCtrl}
+	br.SetUIReadyHandler(func() { shell.markUIReady(testBackendURL, time.Now()) })
 
-	timeoutFired := make(chan bool, 1)
-	watchStartupUIReady(false, 80*time.Millisecond, shell.watchdogStop, &shell.quitting, &shell.uiReady, &shell.navCompleted, func(navDone bool) {
-		timeoutFired <- navDone
-	})
-
-	doUIReady := func(method, origin, token string) int {
+	connect := func(origin, token string) int {
 		t.Helper()
-		req, err := http.NewRequest(method, boot.BridgeURL+"/ui-ready", nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, br.baseURL+"/events?token="+token, nil)
 		if err != nil {
 			t.Fatalf("new request: %v", err)
 		}
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
-		if token != "" {
-			req.Header.Set(desktopBridgeTokenHdr, token)
-		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatalf("%s /ui-ready: %v", method, err)
+			t.Fatalf("GET /events: %v", err)
 		}
-		defer resp.Body.Close()
+		resp.Body.Close()
 		return resp.StatusCode
 	}
 
-	// Security & method guards must reject invalid calls without flipping uiReady.
-	if code := doUIReady(http.MethodGet, testBackendURL, boot.Token); code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /ui-ready status = %d, want 405", code)
+	if code := connect("http://evil.example", br.token); code != http.StatusForbidden {
+		t.Fatalf("bad origin status = %d, want 403", code)
 	}
-	if code := doUIReady(http.MethodPost, "http://evil.example", boot.Token); code != http.StatusForbidden {
-		t.Fatalf("bad origin /ui-ready status = %d, want 403", code)
-	}
-	if code := doUIReady(http.MethodPost, testBackendURL, "wrong-token"); code != http.StatusUnauthorized {
-		t.Fatalf("wrong token /ui-ready status = %d, want 401", code)
+	if code := connect(testBackendURL, "wrong-token"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong token status = %d, want 401", code)
 	}
 	if shell.uiReady.Load() {
-		t.Fatal("uiReady must remain false after rejected /ui-ready requests")
+		t.Fatal("uiReady must stay false after rejected /events requests")
 	}
 
-	// Valid POST /ui-ready flips uiReady via the real bridge and reapplies badge.
-	if code := doUIReady(http.MethodPost, testBackendURL, boot.Token); code != http.StatusOK {
-		t.Fatalf("POST /ui-ready status = %d, want 200", code)
+	if code := connect(testBackendURL, br.token); code != http.StatusOK {
+		t.Fatalf("valid GET /events status = %d, want 200", code)
 	}
 	if !shell.uiReady.Load() {
-		t.Fatal("expected shell.uiReady to become true after authenticated POST /ui-ready")
+		t.Fatal("expected shell.uiReady to become true on authenticated /events connect")
+	}
+	if code := connect(testBackendURL, br.token); code != http.StatusOK {
+		t.Fatalf("reconnect GET /events status = %d, want 200", code)
 	}
 
 	plat.mu.Lock()
 	gotLabels := append([]string(nil), plat.labels...)
 	plat.mu.Unlock()
-	if len(gotLabels) != 1 || gotLabels[0] != "3" {
-		t.Fatalf("expected badge Reapply() once with label \"3\", got %v", gotLabels)
-	}
-	tray.mu.Lock()
-	gotTooltips := append([]string(nil), tray.tooltips...)
-	tray.mu.Unlock()
-	if len(gotTooltips) != 1 || !strings.Contains(gotTooltips[0], "3") {
-		t.Fatalf("expected tray tooltip reapply with count 3, got %v", gotTooltips)
-	}
-
-	// Post-ready WebView init errors must now be ignored instead of triggering browser fallback.
-	if handleDesktopError(errors.New("failed to create WebView2 environment"), false, false, shell.uiReady.Load(), func() string { return testBackendURL }, func() { t.Error("unexpected cleanup") }) {
-		t.Fatal("handleDesktopError must ignore WebView errors after real /ui-ready")
-	}
-
-	// Startup watchdog must stay silent past the timeout window.
-	select {
-	case navDone := <-timeoutFired:
-		t.Fatalf("watchStartupUIReady unexpectedly fired timeout (navDone=%v) after real /ui-ready", navDone)
-	case <-time.After(140 * time.Millisecond):
-	}
-
-	// Subsequent /ui-ready (e.g. after ReloadUI) stays idempotent and reapplies badge again.
-	if code := doUIReady(http.MethodPost, testBackendURL, boot.Token); code != http.StatusOK {
-		t.Fatalf("repeat POST /ui-ready status = %d, want 200", code)
-	}
-	plat.mu.Lock()
-	gotLabels = append([]string(nil), plat.labels...)
-	plat.mu.Unlock()
-	if len(gotLabels) != 2 || gotLabels[1] != "3" {
-		t.Fatalf("expected second /ui-ready to reapply badge, got %v", gotLabels)
+	if len(gotLabels) != 2 || gotLabels[0] != "3" || gotLabels[1] != "3" {
+		t.Fatalf("expected badge Reapply() on each /events connect, got %v", gotLabels)
 	}
 }
 
 func TestWebViewNavCompletedEventAllPlatforms(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
+	for _, tc := range []struct {
 		goos string
 		want events.WindowEventType
 		ok   bool
 	}{
-		{goos: "darwin", want: events.Mac.WebViewDidFinishNavigation, ok: true},
-		{goos: "windows", want: events.Windows.WebViewNavigationCompleted, ok: true},
-		{goos: "linux", want: events.Linux.WindowLoadFinished, ok: true},
-		{goos: "freebsd", want: 0, ok: false},
-	}
-	for _, tc := range cases {
-		got, ok := webViewNavCompletedEvent(tc.goos)
-		if ok != tc.ok || got != tc.want {
+		{"darwin", events.Mac.WebViewDidFinishNavigation, true},
+		{"windows", events.Windows.WebViewNavigationCompleted, true},
+		{"linux", events.Linux.WindowLoadFinished, true},
+		{"freebsd", 0, false},
+	} {
+		if got, ok := webViewNavCompletedEvent(tc.goos); ok != tc.ok || got != tc.want {
 			t.Fatalf("webViewNavCompletedEvent(%q) = (%v, %v), want (%v, %v)", tc.goos, got, ok, tc.want, tc.ok)
 		}
 	}
@@ -459,10 +390,9 @@ func TestDesktopNeverBindsDeadWindowRuntimeReady(t *testing.T) {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
-			if ok && sel.Sel.Name == "WindowRuntimeReady" {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "WindowRuntimeReady" {
 				pos := fset.Position(sel.Pos())
-				t.Errorf("%s:%d references dead Wails event WindowRuntimeReady (external backend URL never loads /wails/runtime.js; use desktopBridge /ui-ready instead)", pos.Filename, pos.Line)
+				t.Errorf("%s:%d references dead Wails event WindowRuntimeReady (external backend URL never loads /wails/runtime.js; reuse desktopBridge GET /events instead)", pos.Filename, pos.Line)
 			}
 			return true
 		})

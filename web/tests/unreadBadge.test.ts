@@ -8,7 +8,6 @@ import {
   formatDocumentTitleWithBadge,
 } from "../src/lib/inbox.ts";
 import {
-  notifyDesktopUIReady,
   parseDesktopBridgeHash,
   setDesktopBadgeCount,
   setDesktopBridgeForTest,
@@ -324,45 +323,6 @@ test("desktopBridge supportsBadge bootstrap flag and POST /badge payload", async
     assert.equal(calls[0].token, "tok_badge");
     assert.equal(calls[0].body, JSON.stringify({ count: 8 }));
     assert.equal(calls[1].body, JSON.stringify({ count: 0 }));
-  } finally {
-    globalThis.fetch = origFetch;
-    setDesktopBridgeForTest(null);
-  }
-});
-
-test("desktopBridge notifyDesktopUIReady posts authenticated /ui-ready and no-ops in browser mode", async () => {
-  const calls: Array<{ url: string; method?: string; token?: string }> = [];
-  const origFetch = globalThis.fetch;
-  let nextStatus = 200;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const hdrs = (init?.headers ?? {}) as Record<string, string>;
-    calls.push({
-      url: String(input),
-      method: init?.method,
-      token: hdrs["X-Clowder-Desktop-Token"],
-    });
-    return new Response(JSON.stringify({ ok: nextStatus === 200 }), { status: nextStatus });
-  }) as typeof fetch;
-
-  try {
-    setDesktopBridgeForTest(null);
-    assert.equal(await notifyDesktopUIReady(), false);
-    assert.equal(calls.length, 0);
-
-    setDesktopBridgeForTest({
-      bridgeUrl: "http://127.0.0.1:49212",
-      token: "tok_ready",
-      platform: "darwin",
-      canOpenSettings: true,
-    });
-    assert.equal(await notifyDesktopUIReady(), true);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, "http://127.0.0.1:49212/ui-ready");
-    assert.equal(calls[0].method, "POST");
-    assert.equal(calls[0].token, "tok_ready");
-
-    nextStatus = 500;
-    assert.equal(await notifyDesktopUIReady(), false);
   } finally {
     globalThis.fetch = origFetch;
     setDesktopBridgeForTest(null);
