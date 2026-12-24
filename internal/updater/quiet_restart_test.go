@@ -66,7 +66,7 @@ func TestLatestRetiredWindowsBinaryAndRelaunchRollbackScript(t *testing.T) {
 		t.Fatalf("LatestRetiredWindowsBinary = %q, want %q", got, old1)
 	}
 
-	script := windowsRelaunchScriptWithBackup(4321, 1, exe, old1)
+	script := WindowsRelaunchScriptWithArgs(4321, 1, exe, old1, nil)
 	for _, want := range []string{"-PassThru", "$p.HasExited", "Move-Item -LiteralPath", old1} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("expected rollback relaunch script to contain %q, got:\n%s", want, script)

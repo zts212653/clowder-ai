@@ -76,7 +76,6 @@ export function UserProfileSection() {
         <HumanAvatarPicker
           name={nameDraft || userProfile.name}
           avatar={userProfile.avatar}
-          seed="me"
           size={AVATAR_SIZE.hero}
           disabled={saving}
           onChangeAvatar={handleAvatarChange}

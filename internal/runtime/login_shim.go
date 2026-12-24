@@ -181,10 +181,6 @@ func windowsBrowserInterceptCmdScript() string {
 		"goto :loop\r\n"
 }
 
-func buildLoginEnv(shimDir, shimPath string) []string {
-	return buildLoginEnvWithOptions(shimDir, shimPath, nil, nil)
-}
-
 func buildLoginEnvWithOptions(shimDir, shimPath string, extra map[string]string, strip []string) []string {
 	stripSet := map[string]bool{}
 	for _, k := range strip {

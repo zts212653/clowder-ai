@@ -481,11 +481,6 @@ func (fs *fileStore) findFriendErr(query string) (Friend, error) {
 	return cloneFriend(fs.state.Friends[idx]), nil
 }
 
-func (fs *fileStore) findFriend(query string) (Friend, bool) {
-	f, err := fs.findFriendErr(query)
-	return f, err == nil
-}
-
 func (fs *fileStore) upsertFriend(f Friend) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()

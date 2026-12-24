@@ -171,7 +171,6 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/projects/{id}/topic-groups":                relayPolicyLocalOnly,
 	"PATCH /api/v1/projects/{id}/topic-groups":               relayPolicyLocalOnly,
 	"DELETE /api/v1/projects/{id}/topic-groups":              relayPolicyLocalOnly,
-	"POST /api/v1/projects/{id}/topic-groups/suggest":        relayPolicyLocalOnly,
 	"POST /api/v1/projects/{id}/topic-groups/suggest/start":  relayPolicyLocalOnly,
 	"GET /api/v1/projects/{id}/topic-groups/suggest/status":  relayPolicyLocalOnly,
 	"POST /api/v1/projects/{id}/topic-groups/suggest/cancel": relayPolicyLocalOnly,

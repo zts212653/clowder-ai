@@ -28,28 +28,9 @@ func validateWindowsFSSegment(seg string) error {
 	}
 }
 
-// validateWorkDownloadFileName rejects names that could escape the target directory
-// or behave inconsistently across Windows, macOS, and Linux file systems.
-func validateWorkDownloadFileName(name string) error {
-	err := procutil.ValidateFSSegment(name)
-	if err == nil {
-		return nil
-	}
-	switch {
-	case errors.Is(err, procutil.ErrTrailingDotSpace):
-		return errors.New("file name must not end with a dot or space")
-	case errors.Is(err, procutil.ErrInvalidChar):
-		return errors.New("file name contains invalid characters")
-	case errors.Is(err, procutil.ErrReservedName):
-		return errors.New("file name is reserved on Windows")
-	default:
-		return errors.New("invalid file name")
-	}
-}
-
 // sanitizeCrossPlatformFileName normalizes an untrusted filename into a single
 // safe filename across Windows, macOS, and Linux. Its output always satisfies
-// validateWorkDownloadFileName.
+// procutil.ValidateFSSegment.
 func sanitizeCrossPlatformFileName(raw, fallback string, maxRunes int) string {
 	return procutil.SanitizeFileName(raw, fallback, maxRunes)
 }

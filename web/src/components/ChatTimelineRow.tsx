@@ -469,7 +469,6 @@ function GroupSpeakerRow({
         <HumanAvatar
           name={group.ownerName}
           avatar={group.ownerAvatar}
-          seed={group.ownerSeed}
           size={AVATAR_SIZE.message}
           className="msg-peer-avatar"
           title={group.ownerName}

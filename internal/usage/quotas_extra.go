@@ -413,7 +413,6 @@ func currencySymbol(code string) string {
 	}
 }
 
-// --- 7. Devin Quota & Status Probe (GetUserStatus Connect-RPC + `devin auth status` fallback) ---
 // ProbeGeminiCodeAssist queries Google Code Assist loadCodeAssist + retrieveUserQuota
 // for a single Gemini CLI OAuth access token. Shared by QuotaService and accounts.geminiDriver.
 func ProbeGeminiCodeAssist(

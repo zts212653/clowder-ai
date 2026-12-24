@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // ExtractDSHAPIKeyFromCredentialsYAML extracts a non-empty DEEPSEEK_API_KEY from
@@ -83,14 +81,6 @@ func unquoteYAMLValue(v string) string {
 	return strings.TrimSpace(s)
 }
 
-// HasDSHDesktopAccountGrant reports whether DSH's `.credentials.yaml` contains a
-// non-empty `deepseek-account-platform/*` (excluding anonymous `device`) login
-// grant token written by DeepSeek Harness Desktop / `dsh` account sign-in.
-// Local web `client-connection/browser-session` secrets and device IDs do not count.
-func HasDSHDesktopAccountGrant(raw []byte) bool {
-	var creds map[string]any
-	return yaml.Unmarshal(raw, &creds) == nil && hasDSHGrant(creds)
-}
 func hasDSHGrant(creds map[string]any) bool {
 	for key, record := range dshMap(creds["records"]) {
 		id, ok := strings.CutPrefix(key, "deepseek-account-platform/")

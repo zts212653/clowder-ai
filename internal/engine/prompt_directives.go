@@ -213,14 +213,6 @@ func formatExternalEventHistoryBody(body string, loc i18n.Locale) string {
 	return b.String()
 }
 
-func formatExternalEventPromptForLocale(m store.Message, loc i18n.Locale) string {
-	return formatExternalEventPromptForLocaleWithOpts(m, loc, "", "")
-}
-
-func formatExternalEventPromptForLocaleWithShareNote(m store.Message, loc i18n.Locale, shareNote string) string {
-	return formatExternalEventPromptForLocaleWithOpts(m, loc, shareNote, "")
-}
-
 func formatExternalEventPromptForLocaleWithOpts(m store.Message, loc i18n.Locale, shareNote, groupName string) string {
 	if m.EventMeta != nil && m.EventMeta.EventType == FriendEventType {
 		friendID := strings.TrimPrefix(strings.TrimSpace(m.EventMeta.SourceID), "friend:")
@@ -251,14 +243,6 @@ func formatExternalEventPromptForLocaleWithOpts(m store.Message, loc i18n.Locale
 	return b.String()
 }
 
-func formatEndlessGoalPrefix(topic store.Topic, self store.Agent, trigger store.Message) string {
-	return formatEndlessGoalPrefixForLocale(topic, self, trigger, i18n.LocaleZhCN)
-}
-
-func formatEndlessGoalPrefixForLocale(topic store.Topic, self store.Agent, trigger store.Message, loc i18n.Locale) string {
-	return formatEndlessGoalPrefixForTurn(topic, self, trigger.Channel == store.ChannelDM, loc)
-}
-
 func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bool, loc i18n.Locale) string {
 	if !topic.EndlessMode || isDM {
 		return ""
@@ -277,14 +261,6 @@ func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bo
 		return fmt.Sprintf(c.goalDraftFmt, cliCmd)
 	}
 	return ""
-}
-
-func formatTopicTitleHint(topic store.Topic, trigger store.Message) string {
-	return formatTopicTitleHintForLocale(topic, trigger, i18n.LocaleZhCN)
-}
-
-func formatTopicTitleHintForLocale(topic store.Topic, trigger store.Message, loc i18n.Locale) string {
-	return formatTopicTitleHintForTurn(topic, trigger.Channel == store.ChannelDM, loc)
 }
 
 func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) string {

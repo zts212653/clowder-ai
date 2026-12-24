@@ -92,7 +92,7 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 	}
 	bAddr := fmt.Sprintf("127.0.0.1:%d", snapB.EffectivePort)
 	manualLAN := []string{bAddr}
-	if _, err := fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &manualLAN); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
 		t.Fatalf("set manual LAN: %v", err)
 	}
 
@@ -230,7 +230,7 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 	}))
 	defer oldPeerSrv.Close()
 	staleLAN := []string{oldPeerSrv.Listener.Addr().String()}
-	if _, err := fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &staleLAN); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &staleLAN, nil, nil, nil); err != nil {
 		t.Fatalf("set stale LAN: %v", err)
 	}
 	resRelay, err := fmA.SendMessage(ctx, SendRequest{
@@ -272,7 +272,7 @@ func TestFriendSendFilesLANDirectAndRelayFallback(t *testing.T) {
 	}))
 	defer brokenSrv.Close()
 	brokenLAN := []string{brokenSrv.Listener.Addr().String()}
-	if _, err := fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &brokenLAN); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &brokenLAN, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	emptyPath := filepath.Join(srcDir, "empty")
@@ -458,7 +458,7 @@ func TestFriendSendFilesSecurityCounterexamples(t *testing.T) {
 
 	// 8) Reuses incoming friend message rate limit (429 stops without falling back to relay).
 	manualLAN := []string{bAddr}
-	if _, err := fmA.UpdateFriend(ctx, rmB.Identity().DeviceID(), nil, &manualLAN); err != nil {
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	fmB.rateMu.Lock()

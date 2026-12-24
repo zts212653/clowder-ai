@@ -4,7 +4,7 @@ interface TickerOptions {
   matchMedia?: Window["matchMedia"];
 }
 
-type Indicator = Pick<SVGSVGElement, "isConnected"> & { style: Pick<CSSStyleDeclaration, "transform"> };
+type Indicator = Pick<Element, "isConnected">;
 
 type Painter = (step: number, active: boolean) => void;
 
@@ -34,23 +34,19 @@ export function createWorkingTicker(opts: TickerOptions = {}) {
     nodes.forEach(paint);
   }
 
-  return (node: Indicator, draw?: Painter) => {
-    const render: Painter = draw ?? (phase => {
-      node.style.transform = `rotate(${phase * 60}deg)`;
-    });
-    nodes.set(node, render);
+  return (node: Indicator, draw: Painter) => {
+    nodes.set(node, draw);
     if (nodes.size === 1) {
       doc.addEventListener("visibilitychange", sync);
       if (motion.addEventListener) motion.addEventListener("change", sync);
       else motion.addListener(sync);
       sync();
     } else {
-      paint(render, node);
+      paint(draw, node);
     }
     return () => {
       nodes.delete(node);
-      if (draw) draw(0, false);
-      else node.style.transform = "";
+      draw(0, false);
       if (nodes.size) return;
       sync();
       doc.removeEventListener("visibilitychange", sync);
@@ -62,7 +58,7 @@ export function createWorkingTicker(opts: TickerOptions = {}) {
 
 let subscribe: ReturnType<typeof createWorkingTicker> | undefined;
 
-export function subscribeWorkingTicker(el: Indicator, draw?: Painter) {
+export function subscribeWorkingTicker(el: Indicator, draw: Painter) {
   subscribe ??= createWorkingTicker();
   return subscribe(el, draw);
 }

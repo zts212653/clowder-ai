@@ -159,7 +159,6 @@ function FriendDetailHero({
         <HumanAvatar
           name={friend.name}
           avatar={friend.avatar}
-          seed={friend.deviceId || friend.name}
           size={44}
           fallbackInitial="?"
           badge={<span className={`friends-status-dot is-${friend.status}`} />}

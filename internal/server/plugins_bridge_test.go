@@ -389,7 +389,11 @@ func TestPluginCLIUpdateHooksBridge(t *testing.T) {
 	if sp == nil {
 		t.Fatal("intranetcli not registered in cliupdate.AllSpecs")
 	}
-	cap := cliupdate.ResolveInstallCapability(*sp)
+	um := cliupdate.NewManager(cliupdate.Options{Specs: []cliupdate.Spec{*sp}})
+	var cap *cliupdate.InstallCapability
+	if items := um.Snapshot(context.Background()).CLIs; len(items) == 1 {
+		cap = items[0].Install
+	}
 	if cap == nil || !cap.CanInstall || cap.Method != "native" || cap.Source != "releases.example.invalid" {
 		t.Fatalf("unexpected install capability: %+v", cap)
 	}

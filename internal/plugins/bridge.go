@@ -201,9 +201,6 @@ func (p *loadedPlugin) toRuntimeSpec() runtime.AdapterSpec {
 			return &pluginACPRunner{
 				steer:         m.Runtime.SupportsSteer,
 				resolveLaunch: p.resolveACPLaunch,
-				resolveBin:    p.resolveRuntimeBinary,
-				fallbackBin:   firstNonEmpty(m.Runtime.Binary, m.Binary.Name),
-				args:          runArgs,
 				mode:          acpMode,
 				configOptions: acpConfigOpts,
 				initTimeout:   acpInitTimeout,
@@ -324,9 +321,6 @@ func (p *loadedPlugin) checkPluginAuth(ctx context.Context, binPath string, auth
 type pluginACPRunner struct {
 	steer         bool
 	resolveLaunch func(context.Context) (string, []string, map[string]string, error)
-	resolveBin    func() (string, bool)
-	fallbackBin   string
-	args          []string
 	mode          string
 	configOptions map[string]string
 	initTimeout   time.Duration
@@ -338,20 +332,9 @@ func (r *pluginACPRunner) Run(ctx context.Context, req runtime.RunRequest) (runt
 		Mode:                       r.mode,
 		ConfigOptions:              r.configOptions,
 		InitTimeout:                r.initTimeout,
-	}
-	if r.resolveLaunch != nil {
-		acp.ResolveLaunch = func() (string, []string, map[string]string, error) {
+		ResolveLaunch: func() (string, []string, map[string]string, error) {
 			return r.resolveLaunch(ctx)
-		}
-	} else {
-		bin := r.fallbackBin
-		if r.resolveBin != nil {
-			if resolved, ok := r.resolveBin(); ok && resolved != "" {
-				bin = resolved
-			}
-		}
-		acp.Binary = bin
-		acp.Args = append([]string(nil), r.args...)
+		},
 	}
 	return acp.Run(ctx, req)
 }

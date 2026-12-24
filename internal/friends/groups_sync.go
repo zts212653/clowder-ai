@@ -335,10 +335,6 @@ func (m *GroupManager) reconcileRoster(ctx context.Context, groupID string, memb
 	m.clearWorkingRemovedMembers(groupID, members)
 }
 
-func (m *GroupManager) processIncomingRecord(ctx context.Context, g store.CatGroup, rec relay.RoomMessageRecord) error {
-	return m.processIncomingRecordState(ctx, &g, rec)
-}
-
 func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.CatGroup, rec relay.RoomMessageRecord) error {
 	plain, err := OpenGroupPayload(g.RoomKeyB64, g.ID, rec.Epoch, rec.Ciphertext)
 	if err != nil {

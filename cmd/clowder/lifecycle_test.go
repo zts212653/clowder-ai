@@ -197,7 +197,7 @@ func TestServiceConfigRoundTripAndLogTail(t *testing.T) {
 	}
 
 	var tailBuf bytes.Buffer
-	if err := printLastLines(strings.NewReader("l1\nl2\nl3\nl4\nl5\n"), 2, &tailBuf); err != nil {
+	if err := printLastLinesFiltered(strings.NewReader("l1\nl2\nl3\nl4\nl5\n"), 2, logLineFilter{}, &tailBuf); err != nil {
 		t.Fatal(err)
 	}
 	if tailBuf.String() != "l4\nl5\n" {

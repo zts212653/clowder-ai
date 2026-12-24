@@ -88,7 +88,6 @@ function FriendPassTicket({
             <HumanAvatar
               name={card.displayName}
               avatar={card.avatar}
-              seed={card.deviceId || card.displayName}
               size={22}
             />
             <span className="friends-pass-host-name">

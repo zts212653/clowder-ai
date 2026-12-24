@@ -137,7 +137,7 @@ func TestExplicitLoginKeepsBrowserShim(t *testing.T) {
 	t.Setenv("NO_BROWSER", "0")
 	dir := t.TempDir()
 	shim := filepath.Join(dir, "clowder-browser-shim")
-	env := buildLoginEnv(dir, shim)
+	env := buildLoginEnvWithOptions(dir, shim, nil, nil)
 	if !slices.Contains(env, "BROWSER="+shim) || slices.Contains(env, "BROWSER=") || slices.Contains(env, "NO_BROWSER=1") {
 		t.Fatal("explicit login lost browser shim")
 	}
