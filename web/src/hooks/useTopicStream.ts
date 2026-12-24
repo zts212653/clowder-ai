@@ -21,7 +21,7 @@ import {
   reconcilePagedSnapshot,
 } from "../lib/historyWindow";
 import { tr } from "../lib/i18n";
-import { upsertActiveTopic } from "../lib/topicFilter";
+import { mergeTopicSnapshot, upsertActiveTopic } from "../lib/topicFilter";
 import {
   applyTopicStreamEvent,
   reconcileTopicMessagesSnapshot,
@@ -400,7 +400,9 @@ function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
     onTopicUpdated: (updated: Topic) => {
       if (updated.archived) {
         setTopics((prev) => prev.filter((t) => t.id !== updated.id));
-        setExternalTopic((prev) => (prev?.id === updated.id ? updated : prev));
+        setExternalTopic((prev) =>
+          prev?.id === updated.id ? mergeTopicSnapshot(prev, updated) : prev,
+        );
       } else {
         setTopics((prev) => upsertActiveTopic(prev, updated));
         setExternalTopic((prev) => (prev?.id === updated.id ? null : prev));

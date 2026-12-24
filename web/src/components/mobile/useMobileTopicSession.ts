@@ -20,6 +20,7 @@ import {
   type MobileBufferedAgentEvent,
 } from "../../lib/mobileSyncReconcile";
 import { relayClient } from "../../lib/relayClient";
+import { mergeTopicSnapshot } from "../../lib/topicFilter";
 import { applyTopicStreamEvent, reconcileTopicMessagesSnapshot, type TopicStreamEvent } from "../../lib/topicStream";
 import {
   MOBILE_PAGE_LIMIT,
@@ -195,7 +196,10 @@ function createTopicStreamHandlers(
       syncActions.recordQueueUpdate(nextQueue);
       setters.setTopicQueue((prev) => reconcileTopicQueueSnapshot(prev, nextQueue));
     },
-    onTopicUpdated: (tp) => setters.setTopics((prev) => prev.map((t) => (t.id === tp.id ? tp : t))),
+    onTopicUpdated: (tp) =>
+      setters.setTopics((prev) =>
+        prev.map((t) => (t.id === tp.id ? mergeTopicSnapshot(t, tp) : t)),
+      ),
     onApprovalUpdated: (apr) => {
       syncActions.recordApprovalUpdate(apr);
       setters.setTopicApprovals((prev) => ({ ...prev, [apr.id]: apr }));

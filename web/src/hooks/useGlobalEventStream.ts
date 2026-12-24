@@ -14,7 +14,7 @@ import {
   type FocusContext,
 } from "../lib/notifications";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
-import { upsertActiveTopic } from "../lib/topicFilter";
+import { isTopicSnapshotStale, mergeTopicSnapshot, mergeTopicsReorder, upsertActiveTopic } from "../lib/topicFilter";
 import { VIEW_CACHE_KEYS, deleteCachedByPrefix, setCached, type HostRelayPolicyCache } from "../lib/viewCache";
 
 export interface UseGlobalEventStreamOptions {
@@ -116,6 +116,7 @@ function handleTopicUpdatedEvent(
 ) {
   const { workspace, prefs, worktrees, dispatcherRef, getCurrentFocusContext } = ctx;
   const prev = workspace.knownTopicsRef.current.get(updated.id);
+  if (isTopicSnapshotStale(prev, updated)) return;
   if (workspace.initialTopicsSeededRef.current) {
     const stopUntil = workspace.suppressedStopUntilRef.current.get(updated.id) ?? 0;
     const suppressedStop = stopUntil > Date.now();
@@ -136,7 +137,9 @@ function handleTopicUpdatedEvent(
 
   if (updated.archived) {
     workspace.setTopics((prevTopics) => prevTopics.filter((t) => t.id !== updated.id));
-    workspace.setExternalTopic((prevExt) => (prevExt?.id === updated.id ? updated : prevExt));
+    workspace.setExternalTopic((prevExt) =>
+      prevExt?.id === updated.id ? mergeTopicSnapshot(prevExt, updated) : prevExt,
+    );
   } else {
     workspace.setTopics((prevTopics) => upsertActiveTopic(prevTopics, updated));
     workspace.setExternalTopic((prevExt) => (prevExt?.id === updated.id ? null : prevExt));
@@ -218,10 +221,13 @@ function buildGlobalEventHandlers(params: {
     },
     onTopicUpdated: (updated: Parameters<typeof handleTopicUpdatedEvent>[0]) =>
       handleTopicUpdatedEvent(updated, { workspace, prefs, worktrees, dispatcherRef, getCurrentFocusContext }),
-    onTopicsReordered: ({ topics: reordered }: { topics?: Parameters<typeof workspace.setTopics>[0] }) => {
+    onTopicsReordered: ({ topics: reordered }: { topics?: import("../lib/api").Topic[] }) => {
       if (!Array.isArray(reordered)) return;
-      for (const t of reordered) workspace.knownTopicsRef.current.set(t.id, t);
-      workspace.setTopics(reordered);
+      workspace.setTopics((prev) => {
+        const next = mergeTopicsReorder(prev, reordered);
+        for (const t of next) workspace.knownTopicsRef.current.set(t.id, t);
+        return next;
+      });
     },
     onTopicDeleted: ({ topicId }: { topicId: string }) => {
       const prevTopic = workspace.knownTopicsRef.current.get(topicId);

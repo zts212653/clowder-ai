@@ -16,6 +16,10 @@ import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
 import {
   applyArchivedTopicDeleted,
   applyArchivedTopicUpdated,
+  isTopicSnapshotStale,
+  mergeTopicListByRead,
+  mergeTopicSnapshot,
+  mergeTopicsSnapshotList,
   upsertActiveTopic,
 } from "../lib/topicFilter";
 
@@ -46,7 +50,7 @@ function useTopicReadState(params: {
       }
       try {
         const updated = await api.markTopicUnread(t.id);
-        setTopics((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setTopics((prev) => mergeTopicListByRead(prev, updated));
       } catch {
         if (manuallyUnreadTopicIdRef.current === t.id) {
           manuallyUnreadTopicIdRef.current = null;
@@ -64,7 +68,7 @@ function useTopicReadState(params: {
     }
     try {
       const updated = await api.markTopicRead(t.id);
-      setTopics((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setTopics((prev) => mergeTopicListByRead(prev, updated));
     } catch {
       // ignore transient read-sync errors
     }
@@ -82,8 +86,7 @@ function useTopicReadState(params: {
     try {
       const updated = await api.markTopicsReadBatch(ids);
       if (updated.length > 0) {
-        const byId = new Map(updated.map((tp) => [tp.id, tp]));
-        setTopics((prev) => prev.map((item) => byId.get(item.id) ?? item));
+        setTopics((prev) => mergeTopicListByRead(prev, updated));
       }
       return updated;
     } catch (err) {
@@ -103,7 +106,7 @@ function useTopicReadState(params: {
       void api
         .markTopicRead(topicId, upToSeq)
         .then((updated) => {
-          setTopics((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+          setTopics((prev) => mergeTopicListByRead(prev, updated));
         })
         .catch(() => {
           // ignore transient read-sync errors
@@ -163,7 +166,9 @@ function useExternalTopicAndTitles(params: {
       .then((res) => {
         if (cancelled) return;
         if (res.topic.archived) {
-          setExternalTopic(res.topic);
+          setExternalTopic((prev) =>
+            prev?.id === res.topic.id ? mergeTopicSnapshot(prev, res.topic) : res.topic,
+          );
         } else {
           setExternalTopic(null);
           setTopics((prev) => upsertActiveTopic(prev, res.topic));
@@ -491,7 +496,8 @@ export function useWorkspaceData({
   const refreshTopics = useCallback(async (onFailure?: (error: unknown) => void) => {
     try {
       const { topics: list, archivedCount } = await api.listTopicsWithMeta();
-      const nextKnown = indexKnownTopicsAndPingNotes(list, lastPingNoteByTopicRef.current);
+      const mergedList = list.map((t) => mergeTopicSnapshot(knownTopicsRef.current.get(t.id), t));
+      const nextKnown = indexKnownTopicsAndPingNotes(mergedList, lastPingNoteByTopicRef.current);
       if (archivedTopicsLoadedRef.current) {
         for (const t of archivedTopicsRef.current) {
           if (!nextKnown.has(t.id)) nextKnown.set(t.id, t);
@@ -499,9 +505,9 @@ export function useWorkspaceData({
       }
       knownTopicsRef.current = nextKnown;
       initialTopicsSeededRef.current = true;
-      setTopics(list);
+      setTopics((prev) => mergeTopicsSnapshotList(prev, mergedList));
       setArchivedCount(archivedCount);
-      setActiveTopicId((prev) => (prev || creatingNewTopicRef.current ? prev : (list[0]?.id ?? null)));
+      setActiveTopicId((prev) => (prev || creatingNewTopicRef.current ? prev : (mergedList[0]?.id ?? null)));
       setTopicsLoaded(true);
       if (archivedTopicsLoadedRef.current) {
         void refreshArchivedTopics();
@@ -514,12 +520,13 @@ export function useWorkspaceData({
 
   const updateKnownTopic = useCallback((updated: Topic) => {
     const prevTopic = knownTopicsRef.current.get(updated.id);
+    if (isTopicSnapshotStale(prevTopic, updated)) return;
     knownTopicsRef.current.set(updated.id, updated);
     if (!(updated.needsReplyNote ?? "").trim()) lastPingNoteByTopicRef.current.delete(updated.id);
     syncArchivedTopicUpdated(prevTopic, updated);
     if (updated.archived) {
       setTopics((prev) => prev.filter((t) => t.id !== updated.id));
-      setExternalTopic((prev) => (prev?.id === updated.id ? updated : prev));
+      setExternalTopic((prev) => (prev?.id === updated.id ? mergeTopicSnapshot(prev, updated) : prev));
     } else {
       setTopics((prev) => upsertActiveTopic(prev, updated));
       setExternalTopic((prev) => (prev?.id === updated.id ? null : prev));

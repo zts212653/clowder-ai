@@ -540,3 +540,67 @@ func TestRecoverEndlessTopicsRespectsQueuePause(t *testing.T) {
 		t.Fatalf("paused topic queue should remain paused, got %+v err=%v", qs, err)
 	}
 }
+
+func TestSettleWorkingTopicIfIdlePreservesLegitimateWorking(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "settle.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := runtime.NewDefaultRegistry()
+	eng := New(st, reg)
+
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "合法运行态防误杀"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicWorking, "dispatch 刚置 working", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Queued/busy slot (e.g. dispatchTargets set working before enqueue finishes): must remain working.
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}] = &agentSlot{busy: true}
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err := st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicWorking {
+		t.Fatalf("expected working while slot busy, got %s err=%v", got.Status, err)
+	}
+
+	// 2. Parallel multi-agent slots: draining one sibling keeps working until the last slot drains.
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}] = &agentSlot{busy: true}
+	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}].busy = false
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err = st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicWorking {
+		t.Fatalf("expected working while sibling slot busy, got %s err=%v", got.Status, err)
+	}
+
+	// 3. Pending endless timer with no busy slots: must remain working.
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}].busy = false
+	_, cancelTimer := context.WithCancel(ctx)
+	defer cancelTimer()
+	eng.endless.timers[tp.ID] = endlessTimerEntry{id: 1, cancel: cancelTimer}
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err = st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicWorking {
+		t.Fatalf("expected working while endless timer pending, got %s err=%v", got.Status, err)
+	}
+
+	// 4. All slots drained and timer cleared: now settles to idle.
+	eng.mu.Lock()
+	delete(eng.endless.timers, tp.ID)
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err = st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicIdle {
+		t.Fatalf("expected idle after all slots and timers drained, got %s err=%v", got.Status, err)
+	}
+}

@@ -248,16 +248,108 @@ export function getTopicActivityTimestamp(t: Topic): string {
   return t.lastActivityAt || t.updatedAt || t.createdAt || "";
 }
 
+const FRACTIONAL_SECONDS_RE = /\.(\d+)(?=(?:Z|[+-]\d{2}:\d{2})$)/i;
+
+function extractNanoseconds(raw: string): number {
+  const m = FRACTIONAL_SECONDS_RE.exec(raw);
+  if (!m) return 0;
+  return Number(m[1].slice(0, 9).padEnd(9, "0")) || 0;
+}
+
 /**
- * Descending comparator for ISO-8601 / RFC3339Nano activity timestamps.
- * Uses epoch milliseconds first and falls back to string comparison for sub-millisecond ties.
+ * Ascending comparator for ISO-8601 / RFC3339Nano timestamps.
+ * Compares epoch milliseconds first, then zero-padded 9-digit fractional nanoseconds
+ * so variable fractional widths (whole seconds, short fractions, 9-digit nanos) compare accurately.
  */
-export function compareActivityTimestampsDesc(aRaw: string, bRaw: string): number {
+export function compareActivityTimestampsAsc(aRaw: string, bRaw: string): number {
   const at = Date.parse(aRaw) || 0;
   const bt = Date.parse(bRaw) || 0;
-  if (bt !== at) return bt - at;
-  if (bRaw === aRaw) return 0;
-  return bRaw > aRaw ? 1 : -1;
+  if (at !== bt) return at - bt;
+  const an = extractNanoseconds(aRaw);
+  const bn = extractNanoseconds(bRaw);
+  if (an !== bn) return an - bn;
+  return 0;
+}
+
+/**
+ * Descending comparator for ISO-8601 / RFC3339Nano activity timestamps.
+ */
+export function compareActivityTimestampsDesc(aRaw: string, bRaw: string): number {
+  return compareActivityTimestampsAsc(bRaw, aRaw);
+}
+
+/**
+ * Returns true when `incoming.updatedAt` is strictly older than `existing.updatedAt`.
+ * Equal timestamps return false so quiet mutations (e.g. ClearTopicAttentionQuiet,
+ * manual unread/read, sortOrder updates) continue to apply normally.
+ */
+export function isTopicSnapshotStale(
+  existing: Topic | undefined,
+  incoming: Topic,
+): boolean {
+  if (!existing) return false;
+  return compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "") < 0;
+}
+
+/**
+ * Returns `existing` when `incoming` is strictly older, otherwise `incoming`.
+ */
+export function mergeTopicSnapshot(existing: Topic | undefined, incoming: Topic): Topic {
+  return isTopicSnapshotStale(existing, incoming) ? existing! : incoming;
+}
+
+/**
+ * Merges a read/unread HTTP response into an existing topic snapshot.
+ * Strictly older responses never regress status or main fields; same/newer responses
+ * apply read state and attention-clearing fields (e.g. ClearTopicAttentionQuiet).
+ */
+export function mergeTopicReadSnapshot(existing: Topic, incoming: Topic): Topic {
+  if (isTopicSnapshotStale(existing, incoming)) return existing;
+  return {
+    ...existing,
+    lastReadSeq: incoming.lastReadSeq,
+    unreadCount: incoming.unreadCount,
+    status: incoming.status,
+    statusNote: incoming.statusNote,
+    needsReplyNote: incoming.needsReplyNote,
+    attentionMessageId: incoming.attentionMessageId,
+    attentionAgentId: incoming.attentionAgentId,
+  };
+}
+
+export function mergeTopicListByRead(list: Topic[], incoming: Topic | Topic[]): Topic[] {
+  const items = Array.isArray(incoming) ? incoming : [incoming];
+  if (items.length === 0) return list;
+  const byId = new Map(items.map((t) => [t.id, t]));
+  return list.map((item) => {
+    const patch = byId.get(item.id);
+    return patch ? mergeTopicReadSnapshot(item, patch) : item;
+  });
+}
+
+/**
+ * Merges a full topics list refresh with existing topics in O(N) using an ID Map,
+ * preventing strictly older snapshots from overwriting newer local status/fields.
+ */
+export function mergeTopicsSnapshotList(existingList: Topic[], incomingList: Topic[]): Topic[] {
+  if (existingList.length === 0) return incomingList;
+  const existingById = new Map(existingList.map((t) => [t.id, t]));
+  return incomingList.map((incoming) => mergeTopicSnapshot(existingById.get(incoming.id), incoming));
+}
+
+/**
+ * Merges a reorder response by applying only `sortOrder` from incoming topics in O(N),
+ * preserving existing status, timestamps, and metadata against stale reorder responses.
+ */
+export function mergeTopicsReorder(existingList: Topic[], reordered: Topic[]): Topic[] {
+  if (reordered.length === 0) return existingList;
+  const orderById = new Map(reordered.map((t, idx) => [t.id, t.sortOrder ?? idx + 1]));
+  return existingList
+    .map((item) => {
+      const nextOrder = orderById.get(item.id);
+      return nextOrder === undefined ? item : { ...item, sortOrder: nextOrder };
+    })
+    .sort(compareTopics);
 }
 
 export type TopicSortBy = "activity" | "created" | "manual";
@@ -374,8 +466,9 @@ export function applyManualTopicOrder(
 }
 
 export function upsertActiveTopic(list: Topic[], updated: Topic): Topic[] {
-  const exists = list.some((t) => t.id === updated.id);
-  const next = exists
+  const existing = list.find((t) => t.id === updated.id);
+  if (existing && isTopicSnapshotStale(existing, updated)) return list;
+  const next = existing
     ? list.map((t) => (t.id === updated.id ? updated : t))
     : [updated, ...list];
   return next.sort(compareTopics);
