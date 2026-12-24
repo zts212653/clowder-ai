@@ -121,7 +121,8 @@ func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents
 
 	writeSystemIdentity(&b, self, topic, cliEnabled, goos, sv, c)
 	writeSystemProjectsAndLineage(&b, topic, lineage, cliEnabled, sv, c)
-	writeSystemTeammates(&b, topic, leadAgent, teammates, c)
+	showTeammateDetails := leadAgent == nil || self.ID == leadAgent.ID
+	writeSystemTeammates(&b, topic, leadAgent, teammates, showTeammateDetails, c)
 	writeSystemLeadSection(&b, self, topic, leadAgent, len(teammates) > 0, sv, c)
 	writeSystemProtocolAndTools(&b, topic, teammates, cliEnabled, commonsSchema, sv, loc, c)
 	writeSystemRichContentAndFallback(&b, cliEnabled, fallbackInstructions, sv, c)
@@ -266,7 +267,7 @@ func writeSystemProjectsAndLineage(b *strings.Builder, topic store.Topic, lineag
 	}
 }
 
-func writeSystemTeammates(b *strings.Builder, topic store.Topic, leadAgent *store.Agent, teammates []store.Agent, c *systemPromptCopy) {
+func writeSystemTeammates(b *strings.Builder, topic store.Topic, leadAgent *store.Agent, teammates []store.Agent, showTeammateDetails bool, c *systemPromptCopy) {
 	if len(teammates) == 0 {
 		return
 	}
@@ -301,7 +302,7 @@ func writeSystemTeammates(b *strings.Builder, topic store.Topic, leadAgent *stor
 			fmt.Fprintf(b, "| `%s` | %s | `%s` |\n", t.ID, label, spec)
 		}
 	}
-	if hasDetails {
+	if showTeammateDetails && hasDetails {
 		b.WriteString(c.teammateProfilesHead)
 		for _, t := range teammates {
 			st := strings.TrimSpace(t.Profile.Strengths)
