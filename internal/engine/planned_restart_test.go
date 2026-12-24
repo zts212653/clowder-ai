@@ -111,6 +111,9 @@ func TestPlannedRestartPrepareFlushesStreamsAndAtomicConsume(t *testing.T) {
 	ctx := context.Background()
 	tp, _ := st.CreateTopic(ctx, store.Topic{Title: "计划内重启刷流"}, nil)
 
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
+
 	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始长任务"}); err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -119,6 +122,7 @@ func TestPlannedRestartPrepareFlushesStreamsAndAtomicConsume(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for claude progress")
 	}
+	waitForAgentSSE(t, evCh, "tool_event", "claude")
 
 	// Start a quiet DM turn on codex to verify DM slots are excluded from the manifest.
 	if _, err := eng.SendPeerDM(ctx, PeerDMInput{

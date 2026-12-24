@@ -1945,10 +1945,15 @@ func TestHumanMidTurnSteerSealsSegmentAndContinuesAfterInterjection(t *testing.T
 	}
 	topicID = tp.ID
 
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
+
 	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude @codex 开始干活"}); err != nil {
 		t.Fatalf("post: %v", err)
 	}
 	<-firstTextEmitted
+	waitForAgentSSE(t, evCh, "tool_event", "claude")
+	waitForAgentSSE(t, evCh, "tool_event", "claude")
 	<-dmSent
 
 	steerRes, err := eng.PostUserMessage(ctx, PostInput{
@@ -2366,10 +2371,13 @@ func TestSteerPreservesSealedSegmentHandoffOnEmptyTail(t *testing.T) {
 	ctx := context.Background()
 	tp, _ := st.CreateTopic(ctx, store.Topic{Title: "分段保留交接"}, nil)
 	topicID = tp.ID
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
 	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始"}); err != nil {
 		t.Fatalf("post u1: %v", err)
 	}
 	<-claudePreDone
+	waitForAgentSSE(t, evCh, "delta", "claude")
 
 	// Mid-turn steer right after claude emitted handoff, followed by empty exit.
 	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "顺便注意边界"}); err != nil {
@@ -3069,10 +3077,13 @@ func TestSteerEmptySplitTailRecoversUnansweredHumanSteer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
 	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 开始做任务"}); err != nil {
 		t.Fatalf("post u1: %v", err)
 	}
 	<-turn1Emitted
+	waitForAgentSSE(t, evCh, "delta", "claude")
 
 	steer1, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "插话A：补充条件一"})
 	if err != nil {
