@@ -369,7 +369,18 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 	}
 
 	// Emit session_init before streaming prompt output.
-	sess.emit(Event{Kind: EventSessionInit, SessionID: meta.SessionID, Model: sess.resolvedModel})
+	sess.emit(Event{
+		Kind:            EventSessionInit,
+		SessionID:       meta.SessionID,
+		Model:           sess.resolvedModel,
+		ReasoningEffort: sess.resolvedEffort,
+	})
+	if sess.effortMismatch && sess.resolvedEffort != "" {
+		sess.emit(Event{
+			Kind:            EventModelUpdate,
+			ReasoningEffort: sess.resolvedEffort,
+		})
+	}
 
 	includeSystem := req.SessionID == "" && sessionMetaParam == nil
 	images := initResp.AgentCapabilities.PromptCapabilities.Image

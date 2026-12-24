@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
 
 var (
@@ -198,7 +201,48 @@ func isOnlyLineBreaks(s string) bool {
 	return true
 }
 
-func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta acpSessionMeta, mode, model, effort string, strict bool, extraConfig ...map[string]string) (string, error) {
+type acpAppliedOptions struct {
+	model          string
+	effort         string
+	effortMismatch bool
+}
+
+func refreshACPConfigOptions(meta *acpSessionMeta, raw json.RawMessage) bool {
+	if meta == nil || len(raw) == 0 {
+		return false
+	}
+	var resp struct {
+		ConfigOptions []acpConfigOption `json:"configOptions"`
+	}
+	if err := json.Unmarshal(raw, &resp); err == nil && len(resp.ConfigOptions) > 0 {
+		meta.ConfigOptions = resp.ConfigOptions
+		return true
+	}
+	return false
+}
+
+func setACPConfigOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, configID, value string) (bool, error) {
+	raw, err := conn.Call(ctx, "session/set_config_option", map[string]any{
+		"sessionId": meta.SessionID,
+		"configId":  configID,
+		"value":     value,
+	})
+	if err != nil {
+		return false, err
+	}
+	return refreshACPConfigOptions(meta, raw), nil
+}
+
+func findACPEffortOption(opts []acpConfigOption, preferredID string) *acpConfigOption {
+	if id := strings.TrimSpace(preferredID); id != "" {
+		if opt := findACPConfigOption(opts, id); opt != nil {
+			return opt
+		}
+	}
+	return findACPConfigOption(opts, "thought_level", "reasoning_effort", "effort")
+}
+
+func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, mode, model, effort string, strict bool, extraConfig ...map[string]string) (acpAppliedOptions, error) {
 	mode = strings.TrimSpace(mode)
 	model = strings.TrimSpace(model)
 	effort = strings.TrimSpace(effort)
@@ -218,64 +262,66 @@ func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta acpSess
 
 	model, effort, err := applyACPModelOption(ctx, conn, meta, model, effort)
 	if strict && err != nil {
-		return "", err
+		return acpAppliedOptions{}, err
 	}
-	if effort != "" {
-		if opt := findACPConfigOption(meta.ConfigOptions, "thought_level", "reasoning_effort", "effort"); opt != nil {
-			if resolvedEffort := resolveACPEffortOption(opt, effort); resolvedEffort != "" && opt.CurrentValue != resolvedEffort {
-				_, _ = conn.Call(ctx, "session/set_config_option", map[string]any{
-					"sessionId": meta.SessionID,
-					"configId":  opt.ID,
-					"value":     resolvedEffort,
-				})
-			}
+	effectiveModel := model
+	if effectiveModel == "" && meta.Models != nil {
+		effectiveModel = strings.TrimSpace(meta.Models.CurrentModelID)
+	}
+	if effectiveModel == "" {
+		if opt := findACPConfigOption(meta.ConfigOptions, "model"); opt != nil {
+			effectiveModel = strings.TrimSpace(opt.CurrentValue)
 		}
 	}
-	return model, nil
+	actualEffort, effortMismatch := applyACPEffortOption(ctx, conn, meta, effectiveModel, effort)
+	return acpAppliedOptions{
+		model:          model,
+		effort:         actualEffort,
+		effortMismatch: effortMismatch,
+	}, nil
 }
 
-func applyACPModeOption(ctx context.Context, conn *jsonrpcConn, meta acpSessionMeta, mode string) {
+func applyACPModeOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, mode string) {
 	if mode == "" {
 		return
 	}
 	if opt := findACPConfigOption(meta.ConfigOptions, "mode"); opt != nil {
-		if opt.CurrentValue != mode {
-			_, _ = conn.Call(ctx, "session/set_config_option", map[string]any{
-				"sessionId": meta.SessionID,
-				"configId":  opt.ID,
-				"value":     mode,
-			})
+		if strings.TrimSpace(opt.CurrentValue) != mode {
+			_, _ = setACPConfigOption(ctx, conn, meta, opt.ID, mode)
 		}
 		return
 	}
-	if meta.Modes != nil && meta.Modes.CurrentModeID != mode {
-		_, _ = conn.Call(ctx, "session/set_mode", map[string]any{
+	if meta.Modes != nil && strings.TrimSpace(meta.Modes.CurrentModeID) != mode {
+		if raw, err := conn.Call(ctx, "session/set_mode", map[string]any{
 			"sessionId": meta.SessionID,
 			"modeId":    mode,
-		})
+		}); err == nil {
+			refreshACPConfigOptions(meta, raw)
+		}
 	}
 }
 
-func applyACPExtraConfigOptions(ctx context.Context, conn *jsonrpcConn, meta acpSessionMeta, extra map[string]string) {
-	for cfgID, wantVal := range extra {
-		cfgID = strings.TrimSpace(cfgID)
-		wantVal = strings.TrimSpace(wantVal)
+func applyACPExtraConfigOptions(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, extra map[string]string) {
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, rawKey := range keys {
+		cfgID := strings.TrimSpace(rawKey)
+		wantVal := strings.TrimSpace(extra[rawKey])
 		if cfgID == "" || wantVal == "" {
 			continue
 		}
-		if opt := findACPConfigOption(meta.ConfigOptions, strings.ToLower(cfgID)); opt != nil {
-			if opt.CurrentValue != wantVal {
-				_, _ = conn.Call(ctx, "session/set_config_option", map[string]any{
-					"sessionId": meta.SessionID,
-					"configId":  opt.ID,
-					"value":     wantVal,
-				})
+		if opt := findACPConfigOption(meta.ConfigOptions, cfgID); opt != nil {
+			if strings.TrimSpace(opt.CurrentValue) != wantVal {
+				_, _ = setACPConfigOption(ctx, conn, meta, opt.ID, wantVal)
 			}
 		}
 	}
 }
 
-func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSessionMeta, model, effort string) (string, string, error) {
+func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, model, effort string) (string, string, error) {
 	var err error
 	if model == "" {
 		return model, effort, err
@@ -288,12 +334,8 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSession
 				effort = inferredEffort
 			}
 		}
-		if opt.CurrentValue != model {
-			_, err = conn.Call(ctx, "session/set_config_option", map[string]any{
-				"sessionId": meta.SessionID,
-				"configId":  opt.ID,
-				"value":     model,
-			})
+		if strings.TrimSpace(opt.CurrentValue) != model {
+			_, err = setACPConfigOption(ctx, conn, meta, opt.ID, model)
 		}
 		return model, effort, err
 	}
@@ -301,12 +343,80 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSession
 		model = resolveACPFlatModelID(meta.Models.AvailableModels, model)
 	}
 	if meta.Models == nil || strings.TrimSpace(meta.Models.CurrentModelID) != model {
-		_, err = conn.Call(ctx, "session/set_model", map[string]any{
+		var raw json.RawMessage
+		raw, err = conn.Call(ctx, "session/set_model", map[string]any{
 			"sessionId": meta.SessionID,
 			"modelId":   model,
 		})
+		if err == nil {
+			refreshACPConfigOptions(meta, raw)
+		}
 	}
 	return model, effort, err
+}
+
+func applyACPEffortOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessionMeta, model, effort string) (actualEffort string, mismatched bool) {
+	opt := findACPEffortOption(meta.ConfigOptions, "")
+	if effort == "" {
+		if opt == nil {
+			return "", false
+		}
+		return strings.TrimSpace(opt.CurrentValue), false
+	}
+	if opt == nil {
+		applog.Warn("runtime", "acp.effort_option_missing",
+			"session", applog.ShortID(meta.SessionID),
+			"model", model,
+			"requested", effort,
+		)
+		return "", false
+	}
+	cur := strings.TrimSpace(opt.CurrentValue)
+	resolvedEffort := resolveACPEffortOption(opt, effort)
+	if resolvedEffort == "" {
+		applog.Warn("runtime", "acp.effort_unsupported",
+			"session", applog.ShortID(meta.SessionID),
+			"model", model,
+			"configId", opt.ID,
+			"requested", effort,
+			"current", cur,
+		)
+		return cur, cur != "" && cur != effort
+	}
+	if cur == resolvedEffort {
+		return resolvedEffort, resolvedEffort != effort
+	}
+	refreshed, err := setACPConfigOption(ctx, conn, meta, opt.ID, resolvedEffort)
+	if err != nil {
+		applog.Warn("runtime", "acp.effort_set_failed",
+			"session", applog.ShortID(meta.SessionID),
+			"model", model,
+			"configId", opt.ID,
+			"requested", effort,
+			"resolved", resolvedEffort,
+			"current", cur,
+			"err", err,
+		)
+		return cur, cur != "" && cur != effort
+	}
+	if refreshed {
+		if updated := findACPEffortOption(meta.ConfigOptions, opt.ID); updated != nil {
+			actual := strings.TrimSpace(updated.CurrentValue)
+			if actual != resolvedEffort {
+				applog.Warn("runtime", "acp.effort_not_applied",
+					"session", applog.ShortID(meta.SessionID),
+					"model", model,
+					"configId", opt.ID,
+					"requested", effort,
+					"resolved", resolvedEffort,
+					"actual", actual,
+				)
+				return actual, actual != "" && actual != effort
+			}
+			return actual, actual != effort
+		}
+	}
+	return resolvedEffort, resolvedEffort != effort
 }
 
 func resolveACPFlatModelID(available []struct {
@@ -489,7 +599,11 @@ func findACPConfigOption(opts []acpConfigOption, keys ...string) *acpConfigOptio
 		cat := strings.ToLower(strings.TrimSpace(opts[i].Category))
 		id := strings.ToLower(strings.TrimSpace(opts[i].ID))
 		for _, k := range keys {
-			if cat == k || id == k {
+			lk := strings.ToLower(strings.TrimSpace(k))
+			if lk == "" {
+				continue
+			}
+			if cat == lk || id == lk {
 				return &opts[i]
 			}
 		}
