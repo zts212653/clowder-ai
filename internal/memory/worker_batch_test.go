@@ -1,8 +1,10 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
 
 func decodeUserMessages(t *testing.T, raw string) []string {
@@ -148,9 +152,10 @@ func TestExtractBatchDedupPreservesSubjectsAndSpaces(t *testing.T) {
 		time.Sleep(15 * time.Second)
 		events <- Event{Kind: "turn", Project: projA, Channel: "public", UserText: resent}
 
-		// Leading @scope/pkg and @alice subjects MUST stay intact in model input.
+		// Leading @scope/pkg and distinct @alice/@bob subjects MUST all stay intact (never merged by body alone).
 		events <- Event{Kind: "turn", Project: projA, Channel: "public", UserText: "@scope/pkg 必须锁定 2.1 版本"}
 		events <- Event{Kind: "turn", Project: projA, Channel: "public", UserText: "@alice 负责发布审批"}
+		events <- Event{Kind: "turn", Project: projA, Channel: "public", UserText: "@bob 负责发布审批"}
 
 		// Meaningful whitespace differences MUST NOT be merged.
 		events <- Event{Kind: "turn", Project: projA, Channel: "public", UserText: "git checkout main"}
@@ -169,7 +174,7 @@ func TestExtractBatchDedupPreservesSubjectsAndSpaces(t *testing.T) {
 		var sawA, sawB bool
 		for _, batch := range calls {
 			switch len(batch) {
-			case 5:
+			case 6:
 				sawA = true
 				got := map[string]bool{}
 				for _, m := range batch {
@@ -179,6 +184,7 @@ func TestExtractBatchDedupPreservesSubjectsAndSpaces(t *testing.T) {
 					resent,
 					"@scope/pkg 必须锁定 2.1 版本",
 					"@alice 负责发布审批",
+					"@bob 负责发布审批",
 					"git checkout main",
 					"gitcheckout main",
 				} {
@@ -224,5 +230,51 @@ func TestExtractBatchDropsPendingOnDisableAndClose(t *testing.T) {
 		synctest.Wait()
 		must(t, svc.Close() == nil && !svc.WorkerRunning(), "close worker")
 		must(t, calls.Load() == 0, "pending batch should be discarded on close, got %d calls", calls.Load())
+	})
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestExtractBatchLogsFailureWithoutUserText(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var logBuf lockedBuffer
+	restore := applog.SetOutputForTest(&logBuf)
+	defer restore()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		var events chan<- Event
+		comp := func(_ context.Context, _, _, _ string) (string, error) {
+			return "", errors.New("upstream timeout")
+		}
+		svc := openSvc(t, dir, WithNotifier(func(ch chan<- Event) { events = ch }), WithCompleter(comp))
+		_, err := svc.SetConfig(ctx, Config{Enabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
+		must(t, err == nil, "set config: %v", err)
+
+		const secretMsg = "仅测试日志不泄漏的敏感正文"
+		events <- Event{Kind: "turn", Project: filepath.Join(dir, "p-log"), Channel: "public", UserText: secretMsg}
+		synctest.Wait()
+		time.Sleep(defaultExtractIdleWindow + defaultWorkerTickInterval)
+		synctest.Wait()
+
+		logged := logBuf.String()
+		must(t, strings.Contains(logged, "extract.batch_failed") && strings.Contains(logged, "count=1") && strings.Contains(logged, "upstream timeout"), "expected failure log, got %q", logged)
+		must(t, !strings.Contains(logged, secretMsg), "failure log leaked user text: %q", logged)
 	})
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
 
 const (
@@ -23,10 +25,11 @@ type extractEntry struct {
 }
 
 type extractBucket struct {
-	items  []extractEntry
-	index  map[string]int
-	chars  int
-	lastAt time.Time
+	items      []extractEntry
+	fullIndex  map[string]int
+	plainIndex map[string]int
+	chars      int
+	lastAt     time.Time
 }
 
 func normalizeSpaces(s string) string {
@@ -53,12 +56,13 @@ func stripLeadingMentions(s string) string {
 	return s
 }
 
-func extractDedupKey(raw string) string {
-	stripped := stripLeadingMentions(raw)
-	if stripped == "" {
-		return normalizeSpaces(raw)
+func (b *extractBucket) mergeInto(idx int, original string, runes int, now time.Time) {
+	if runes > b.items[idx].runes {
+		b.chars += runes - b.items[idx].runes
+		b.items[idx].text = original
+		b.items[idx].runes = runes
 	}
-	return normalizeSpaces(stripped)
+	b.lastAt = now
 }
 
 func (b *extractBucket) add(raw string, now time.Time) {
@@ -66,23 +70,37 @@ func (b *extractBucket) add(raw string, now time.Time) {
 	if original == "" {
 		return
 	}
-	// Always keep the redacted original text for model extraction; only the dedup key
-	// ignores leading plain @mention prefixes and collapses redundant whitespace.
-	key := extractDedupKey(original)
+	if b.fullIndex == nil {
+		b.fullIndex = make(map[string]int)
+	}
+	// Regular dedup identity is the full whitespace-normalized original text (including any @prefix).
+	fullKey := normalizeSpaces(original)
 	runes := len([]rune(original))
-	if idx, ok := b.index[key]; ok {
-		if runes > b.items[idx].runes {
-			b.chars += runes - b.items[idx].runes
-			b.items[idx].text = original
-			b.items[idx].runes = runes
-		}
-		b.lastAt = now
+	if idx, ok := b.fullIndex[fullKey]; ok {
+		b.mergeInto(idx, original, runes, now)
 		return
 	}
-	if b.index == nil {
-		b.index = make(map[string]int)
+	// Only allow a resend that prepends a plain @mention to merge into an existing unprefixed entry.
+	// Two distinct @prefixes (e.g. "@alice ..." vs "@bob ...") must never be merged by body alone.
+	stripped := stripLeadingMentions(original)
+	bodyKey := normalizeSpaces(stripped)
+	hasMention := bodyKey != "" && bodyKey != fullKey
+	if hasMention {
+		if idx, ok := b.plainIndex[bodyKey]; ok {
+			delete(b.plainIndex, bodyKey)
+			b.fullIndex[fullKey] = idx
+			b.mergeInto(idx, original, runes, now)
+			return
+		}
 	}
-	b.index[key] = len(b.items)
+	idx := len(b.items)
+	b.fullIndex[fullKey] = idx
+	if !hasMention {
+		if b.plainIndex == nil {
+			b.plainIndex = make(map[string]int)
+		}
+		b.plainIndex[fullKey] = idx
+	}
 	b.items = append(b.items, extractEntry{
 		text:  original,
 		runes: runes,
@@ -163,7 +181,13 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 		if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil {
 			return
 		}
-		_ = s.extractBatch(ctx, st, comp, cfg, actor, msgs)
+		if err := s.extractBatch(ctx, st, comp, cfg, actor, msgs); err != nil {
+			applog.Warn("memory", "extract.batch_failed",
+				"count", len(msgs),
+				"agent", applog.ShortID(actor.Agent),
+				"err", err,
+			)
+		}
 	}
 	for {
 		select {
