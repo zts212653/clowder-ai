@@ -19,7 +19,6 @@ func TestDesktopBridgeSystemRoutes(t *testing.T) {
 		"127.0.0.1:4200",
 		dbPath,
 		"v2.0.39",
-		nil,
 		&shell.quitting,
 	)
 
@@ -130,7 +129,6 @@ func TestDesktopQuitProtectionSkipsAttachedMode(t *testing.T) {
 		"127.0.0.1:4200",
 		shell.dataPath,
 		"v2.0.39",
-		nil,
 		&shell.quitting,
 	)
 

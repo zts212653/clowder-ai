@@ -52,3 +52,27 @@ test("preprocessMarkdown splits long streaming markdown into stable prefix chunk
   assert.equal(done.segments.length, 1);
   assert.equal(done.segments[0].kind, "markdown");
 });
+
+test("preprocessMarkdown disables visual directives and html-preview rewrites in untrusted mode", () => {
+  const raw = [
+    "外部好友同步：",
+    '::clowder-visual{file="secret.html" title="Demo"}',
+    "```html preview",
+    "<script>window.clowder?.fill('oops')</script>",
+    "```",
+  ].join("\n");
+
+  const trusted = preprocessMarkdown(raw, false);
+  assert.equal(trusted.segments.some((s) => s.kind === "visual"), true);
+  assert.ok(
+    trusted.segments.some((s) => s.kind === "markdown" && s.text.includes("```html-preview")),
+  );
+
+  const untrusted = preprocessMarkdown(raw, false, { disableVisuals: true });
+  assert.equal(untrusted.segments.some((s) => s.kind === "visual"), false);
+  assert.equal(untrusted.segments.length, 1);
+  assert.equal(untrusted.segments[0].kind, "markdown");
+  assert.ok(untrusted.segments[0].text.includes('::clowder-visual{file="secret.html"'));
+  assert.ok(untrusted.segments[0].text.includes("```html preview"));
+  assert.equal(untrusted.segments[0].text.includes("```html-preview"), false);
+});

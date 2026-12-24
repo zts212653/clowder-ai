@@ -145,6 +145,18 @@ func waitForProcessExit(pid int, timeout time.Duration) bool {
 }
 
 func startDetachedServer(exePath, addr, dataPath string, out io.Writer) error {
+	return startDetachedServerWithOptions(exePath, addr, dataPath, false, out)
+}
+
+func detachedServeArgs(addr, absData string, managedByDesktop bool) []string {
+	args := []string{"serve", "--addr", addr, "--data", absData}
+	if managedByDesktop {
+		args = append(args, "--managed-by-desktop")
+	}
+	return args
+}
+
+func startDetachedServerWithOptions(exePath, addr, dataPath string, managedByDesktop bool, out io.Writer) error {
 	absData, err := filepath.Abs(dataPath)
 	if err != nil {
 		return err
@@ -159,7 +171,7 @@ func startDetachedServer(exePath, addr, dataPath string, out io.Writer) error {
 	}
 	defer logFile.Close()
 
-	cmd := exec.Command(exePath, "serve", "--addr", addr, "--data", absData)
+	cmd := exec.Command(exePath, detachedServeArgs(addr, absData, managedByDesktop)...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
@@ -366,6 +378,10 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 		}
 	}
 
+	prevManaged := false
+	if prevState, readErr := readServerState(absData); readErr == nil && prevState != nil {
+		prevManaged = prevState.ManagedByDesktop
+	}
 	prevAddr, _, err := stopRunningServerWithOptions(absData, *force || *waitIdle, "clowder restart", out)
 	if err != nil {
 		return err
@@ -382,7 +398,7 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := startDetachedServer(exe, targetAddr, absData, out); err != nil {
+	if err := startDetachedServerWithOptions(exe, targetAddr, absData, prevManaged, out); err != nil {
 		return err
 	}
 	return finalizeRestartPostChecks(targetAddr, absData, strings.TrimSpace(*verifyBackup), strings.TrimSpace(*restartDesktopPath), out)

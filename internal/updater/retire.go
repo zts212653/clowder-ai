@@ -222,21 +222,27 @@ func retiredMacSlotInUse(slotPath string) bool {
 }
 
 // macAppBundleInUse reports whether any live process has an executable open inside
-// bundle/Contents/MacOS. Conservative on lsof errors (returns true so we never delete
-// an active bundle).
+// bundle/Contents/MacOS or bundle/Contents/Resources/bin (where the detached
+// companion `clowder` CLI runs). Conservative on lsof errors (returns true so we
+// never delete an active bundle).
 var macAppBundleInUse = func(bundlePath string) bool {
-	macosDir := filepath.Join(bundlePath, "Contents", "MacOS")
-	entries, err := os.ReadDir(macosDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	if err != nil {
-		return true
+	dirs := []string{
+		filepath.Join(bundlePath, "Contents", "MacOS"),
+		filepath.Join(bundlePath, "Contents", "Resources", "bin"),
 	}
 	args := []string{"-F", "p", "--"}
-	for _, e := range entries {
-		if e.Type().IsRegular() {
-			args = append(args, filepath.Join(macosDir, e.Name()))
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return true
+		}
+		for _, e := range entries {
+			if e.Type().IsRegular() {
+				args = append(args, filepath.Join(dir, e.Name()))
+			}
 		}
 	}
 	if len(args) == 3 {

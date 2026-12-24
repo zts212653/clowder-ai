@@ -42,7 +42,7 @@ func watchStartupUIReady(
 }
 
 func (s *desktopShell) showMainWindow() {
-	if s.handedOver.Load() {
+	if s.quitting.Load() {
 		return
 	}
 	s.uiMu.Lock()
@@ -310,7 +310,7 @@ func (s *desktopShell) buildTrayMenu(
 
 	openBrowserItem := trayMenu.Add(dt("在浏览器中打开", "Open in Browser"))
 	openBrowserItem.OnClick(func(_ *application.Context) {
-		curURL, _, _ := s.backendCtrl.Current()
+		curURL, _ := s.backendCtrl.Current()
 		if curURL != "" {
 			if err := openAppURL(app, curURL); err != nil {
 				log.Printf("desktop: open browser: %v", err)
@@ -342,12 +342,9 @@ func (s *desktopShell) buildTrayMenu(
 			deskUpdater.OnMenuClick()
 		}
 	})
-	deskUpdater = newDesktopUpdater(app, mainWin, backend.URL, backend.Instance, &s.quitting, updateItem, version)
+	deskUpdater = newDesktopUpdater(app, mainWin, backend.URL, backend.Attached, &s.quitting, &s.keepBackendOnQuit, updateItem, version)
 	deskUpdater.SetBuildDate(buildDate)
 	deskUpdater.SetDataPath(s.dataPath)
-	if backend.Instance != nil {
-		backend.Instance.SetDeferRestartHandler(deskUpdater.ArmDeferredRestart)
-	}
 	if br != nil {
 		br.SetUpdateHandler(deskUpdater)
 		br.SetBackendRecoverHandler(s.backendCtrl.RecoverNow)
@@ -401,7 +398,7 @@ func (s *desktopShell) buildTrayMenu(
 	tray.SetMenu(trayMenu)
 
 	refreshLocale := func(_ i18n.Locale) {
-		curURL, attached, _ := s.backendCtrl.Current()
+		curURL, attached := s.backendCtrl.Current()
 		application.InvokeAsync(func() {
 			openWinItem.SetLabel(dt("打开 Clowder AI", "Open Clowder AI"))
 			openBrowserItem.SetLabel(dt("在浏览器中打开", "Open in Browser"))
@@ -472,10 +469,7 @@ func (s *desktopShell) wireBackendChangeWatcher(
 			curSys.emitState()
 		}
 		if deskUpdater != nil {
-			deskUpdater.SetBackend(next.URL, next.Instance)
-			if next.Instance != nil {
-				next.Instance.SetDeferRestartHandler(deskUpdater.ArmDeferredRestart)
-			}
+			deskUpdater.SetBackend(next.URL, next.Attached)
 		}
 		localeWatcher.SetBackendURL(next.URL)
 		nextWindowURL := next.URL

@@ -115,7 +115,7 @@ process.stdin.on("end", () => {
 		},
 	}
 
-	u := newDesktopUpdater(nil, nil, srv.URL, nil, nil, nil, "v2.0.0")
+	u := newDesktopUpdater(nil, nil, srv.URL, true, nil, nil, nil, "v2.0.0")
 	u.appUpdateProviderFn = func() (plugins.ActiveAppUpdateProvider, bool) { return prov, true }
 	captureCalls := 0
 	u.captureAuthFn = func(_ context.Context, _ plugins.ActiveAppUpdateProvider) (*plugins.AppUpdateAuthSession, error) {
@@ -216,7 +216,7 @@ process.stdin.on("end", () => {
 
 	// Case 1: User cancels login browser during download -> clean auth_required state, stale creds cleared.
 	seedAuth(t)
-	uCancel := newDesktopUpdater(nil, nil, "http://127.0.0.1:0", nil, nil, nil, "v2.0.0")
+	uCancel := newDesktopUpdater(nil, nil, "http://127.0.0.1:0", false, nil, nil, nil, "v2.0.0")
 	uCancel.appUpdateProviderFn = func() (plugins.ActiveAppUpdateProvider, bool) { return prov, true }
 	uCancel.captureAuthFn = func(_ context.Context, _ plugins.ActiveAppUpdateProvider) (*plugins.AppUpdateAuthSession, error) {
 		return nil, errAuthBrowserCancelled
@@ -241,7 +241,7 @@ process.stdin.on("end", () => {
 
 	// Case 2: Re-auth still returns authRequired on retry -> clean auth_required state (no error loop), stale creds cleared.
 	seedAuth(t)
-	uRetryFail := newDesktopUpdater(nil, nil, "http://127.0.0.1:0", nil, nil, nil, "v2.0.0")
+	uRetryFail := newDesktopUpdater(nil, nil, "http://127.0.0.1:0", false, nil, nil, nil, "v2.0.0")
 	uRetryFail.appUpdateProviderFn = func() (plugins.ActiveAppUpdateProvider, bool) { return prov, true }
 	captureCalls := 0
 	uRetryFail.captureAuthFn = func(_ context.Context, _ plugins.ActiveAppUpdateProvider) (*plugins.AppUpdateAuthSession, error) {

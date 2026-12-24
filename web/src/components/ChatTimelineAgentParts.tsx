@@ -615,6 +615,7 @@ export function EventMessageRow({
             friendTargets={friendTargets}
             works={works}
             compact
+            untrusted={!m.eventMeta?.local}
             onOpenFile={onOpenFile}
             onOpenWork={onOpenWork}
             onOpenLightbox={onOpenLightbox}

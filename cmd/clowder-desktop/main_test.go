@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -8,17 +9,28 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func writeDesktopServerState(t *testing.T, dbPath, addr string) {
-	if err := localserver.WriteState(dbPath, localserver.State{PID: os.Getpid(), Addr: addr, DataPath: dbPath, Version: "v2.0.0-test"}); err != nil {
+	writeDesktopServerStateWithMode(t, dbPath, addr, false)
+}
+
+func writeDesktopServerStateWithMode(t *testing.T, dbPath, addr string, managedByDesktop bool) {
+	if err := handoff.WriteState(dbPath, handoff.State{
+		PID:              os.Getpid(),
+		Addr:             addr,
+		DataPath:         dbPath,
+		Version:          "v2.0.0-test",
+		ManagedByDesktop: managedByDesktop,
+	}); err != nil {
 		t.Fatalf("write server state: %v", err)
 	}
 }
@@ -48,34 +60,67 @@ func TestResolveOrStartBackendAttachesToHealthyServer(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	writeDesktopServerState(t, dbPath, addr)
 
-	target, err := resolveOrStartBackend(addr, dbPath, "v2.0.0", nil)
+	target, err := resolveOrStartBackend(addr, dbPath, "v2.0.0")
 	if err != nil {
 		t.Fatalf("resolveOrStartBackend failed: %v", err)
 	}
-	if !target.Attached || target.Instance != nil {
-		t.Fatalf("expected to attach to existing server, got %+v", target)
+	if !target.Attached {
+		t.Fatalf("expected to attach to external server, got %+v", target)
 	}
 	if target.URL != srv.URL {
 		t.Fatalf("expected URL %q, got %q", srv.URL, target.URL)
 	}
 }
 
-func TestResolveOrStartBackendStartsEmbeddedWhenNoneRunning(t *testing.T) {
+func TestResolveOrStartBackendReattachesSurvivingManagedServerAsManaged(t *testing.T) {
+	srv := httptest.NewServer(healthHandler())
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
-	target, err := resolveOrStartBackend("127.0.0.1:0", dbPath, "v2.0.0-test", nil)
+	writeDesktopServerStateWithMode(t, dbPath, addr, true)
+
+	target, err := resolveOrStartBackend(addr, dbPath, "v2.0.0")
 	if err != nil {
 		t.Fatalf("resolveOrStartBackend failed: %v", err)
 	}
-	defer func() {
-		if target.Instance != nil {
-			_ = target.Instance.Close(t.Context())
-		}
-	}()
-	if target.Attached || target.Instance == nil {
-		t.Fatalf("expected embedded instance, got %+v", target)
+	if target.Attached {
+		t.Fatalf("expected surviving desktop-managed server to re-attach as Attached=false, got %+v", target)
 	}
-	if !strings.HasPrefix(target.URL, "http://127.0.0.1:") {
-		t.Fatalf("unexpected URL: %q", target.URL)
+	if target.URL != srv.URL {
+		t.Fatalf("expected URL %q, got %q", srv.URL, target.URL)
+	}
+}
+
+func TestResolveOrStartBackendSpawnsCompanionServeWhenNoneRunning(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+	origResolve, origSpawn := resolveCLIBinaryFn, spawnServeFn
+	t.Cleanup(func() {
+		resolveCLIBinaryFn, spawnServeFn = origResolve, origSpawn
+	})
+
+	var gotOpts handoff.SpawnOptions
+	resolveCLIBinaryFn = func() string { return "/mock/bin/clowder" }
+	spawnServeFn = func(_ context.Context, opts handoff.SpawnOptions) (handoff.SpawnedServer, error) {
+		gotOpts = opts
+		return handoff.SpawnedServer{URL: "http://127.0.0.1:45678", PID: 9999}, nil
+	}
+
+	target, err := resolveOrStartBackend("127.0.0.1:0", dbPath, "v2.0.0-test")
+	if err != nil {
+		t.Fatalf("resolveOrStartBackend failed: %v", err)
+	}
+	if target.Attached || target.PID != 9999 || target.URL != "http://127.0.0.1:45678" {
+		t.Fatalf("unexpected spawned target: %+v", target)
+	}
+	if !gotOpts.ManagedByDesktop || gotOpts.CLIBinPath != "/mock/bin/clowder" || gotOpts.DataPath != dbPath {
+		t.Fatalf("unexpected spawn opts: %+v", gotOpts)
+	}
+
+	// Missing companion CLI returns a clear actionable error.
+	resolveCLIBinaryFn = func() string { return "" }
+	if _, err := resolveOrStartBackend("127.0.0.1:0", dbPath, "v2.0.0-test"); err == nil || !strings.Contains(err.Error(), "companion") {
+		t.Fatalf("expected missing companion CLI error, got %v", err)
 	}
 }
 
@@ -99,14 +144,19 @@ func TestWindowsResolveOrStartBackendIgnoresUnrecordedHealthyPort(t *testing.T) 
 	}
 	srv := unrecordedHealthyServer(t)
 	defer srv.Close()
-	target, err := resolveOrStartBackend(strings.TrimPrefix(srv.URL, "http://"), filepath.Join(t.TempDir(), "clowder.db"), "v2.0.0-test", nil)
+	origResolve, origSpawn := resolveCLIBinaryFn, spawnServeFn
+	t.Cleanup(func() { resolveCLIBinaryFn, spawnServeFn = origResolve, origSpawn })
+	resolveCLIBinaryFn = func() string { return `C:\ClowderAI\clowder.exe` }
+	spawnServeFn = func(_ context.Context, _ handoff.SpawnOptions) (handoff.SpawnedServer, error) {
+		return handoff.SpawnedServer{URL: "http://127.0.0.1:49999", PID: 4242}, nil
+	}
+	target, err := resolveOrStartBackend(strings.TrimPrefix(srv.URL, "http://"), filepath.Join(t.TempDir(), "clowder.db"), "v2.0.0-test")
 	if err != nil {
 		t.Fatalf("resolveOrStartBackend failed: %v", err)
 	}
-	if target.Attached || target.Instance == nil || target.URL == srv.URL {
-		t.Fatalf("expected embedded backend instead of attaching to unrecorded server, got %+v", target)
+	if target.Attached || target.URL == srv.URL {
+		t.Fatalf("expected spawned managed backend instead of attaching to unrecorded server, got %+v", target)
 	}
-	defer func() { _ = target.Instance.Close(t.Context()) }()
 }
 
 const testBackendURL = "http://127.0.0.1:43210"
@@ -228,39 +278,6 @@ func TestWatchStartupUIReadyDiagnostics(t *testing.T) {
 			})
 		}
 	})
-}
-
-func TestHideHandedOverDesktopUIOrder(t *testing.T) {
-	var calls []string
-	origDock := hidePredecessorFromDockFn
-	hidePredecessorFromDockFn = func() { calls = append(calls, "dock") }
-	t.Cleanup(func() { hidePredecessorFromDockFn = origDock })
-
-	hideHandedOverDesktopUI(
-		func(fn func()) {
-			calls = append(calls, "invoke")
-			fn()
-		},
-		func() { calls = append(calls, "window") },
-		func() { calls = append(calls, "tray") },
-	)
-
-	want := "invoke,window,tray,dock"
-	if got := strings.Join(calls, ","); got != want {
-		t.Fatalf("unexpected call order: got %q, want %q", got, want)
-	}
-}
-
-func TestHideHandedOverDesktopUIWithoutInvokeStillHidesDock(t *testing.T) {
-	dockHidden := false
-	origDock := hidePredecessorFromDockFn
-	hidePredecessorFromDockFn = func() { dockHidden = true }
-	t.Cleanup(func() { hidePredecessorFromDockFn = origDock })
-
-	hideHandedOverDesktopUI(nil, nil, nil)
-	if !dockHidden {
-		t.Fatal("expected hidePredecessorFromDockFn to be called when invoke is nil")
-	}
 }
 
 func TestResolveEffectiveStartHidden(t *testing.T) {
@@ -430,4 +447,66 @@ func TestHandleMainWindowClosing(t *testing.T) {
 			t.Fatalf("expected hidden=false canceled=true quitRequested=true, got hidden=%v canceled=%v quitRequested=%v", hidden, canceled, quitRequested)
 		}
 	})
+}
+
+func TestRequestQuitDoesNotAssumeIdleOnRuntimeHTTP503(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"temporarily unavailable"}`))
+	}))
+	defer srv.Close()
+
+	var quitting atomic.Bool
+	ctrl := newDesktopBackendController(&backendTarget{URL: srv.URL, Attached: false, PID: 777}, "127.0.0.1:0", "", "v2.1.0", &quitting)
+	shell := &desktopShell{backendCtrl: ctrl}
+	quitCalled := false
+	sys := &desktopSystemController{
+		shell:     shell,
+		quitAppFn: func() { quitCalled = true },
+	}
+
+	sys.RequestQuit()
+	if quitCalled {
+		t.Fatal("RequestQuit must not silently quit when /api/v1/system/runtime returns HTTP 503")
+	}
+}
+
+func TestDesktopDoesNotClaimManagedOwnershipAcrossDifferentDataDirs(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	dbB := filepath.Join(dirB, "clowder.db")
+
+	// Server A is desktop-managed for dirA on a shared loopback address.
+	var shutdownCalled atomic.Bool
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","version":"v2.1.0"}`))
+		case "/api/v1/system/runtime":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"v2.1.0","pid":5151,"managedByDesktop":true,"dataDir":` + strconv.Quote(dirA) + `}`))
+		case "/api/v1/local/shutdown":
+			shutdownCalled.Store(true)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srvA.Close()
+
+	// Even if a desktop for dirB checks identity against srvA, it must treat srvA as Attached=true
+	// (foreign dataDir) and never shut down srvA on quit.
+	var quitting atomic.Bool
+	ctrlB := newDesktopBackendController(&backendTarget{URL: srvA.URL, Attached: false, PID: 5151}, "127.0.0.1:0", dbB, "v2.1.0", &quitting)
+	if err := ctrlB.ShutdownManaged(context.Background(), "desktop B quit"); err != nil {
+		t.Fatalf("ShutdownManaged: %v", err)
+	}
+	if shutdownCalled.Load() {
+		t.Fatal("desktop for dirB must NOT shut down managed server belonging to dirA")
+	}
+	_, attached := ctrlB.Current()
+	if !attached {
+		t.Fatal("expected foreign dataDir server to be downgraded to Attached=true")
+	}
 }
