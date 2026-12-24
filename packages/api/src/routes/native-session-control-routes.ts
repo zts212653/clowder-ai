@@ -11,7 +11,11 @@ import type { ContextEpochOwner } from '../domains/cats/services/session/context
 import type { DeliveryCursorStore } from '../domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
-import type { AgentService, ProviderNativeControlScope } from '../domains/cats/services/types.js';
+import type {
+  AgentService,
+  ProviderCompactionObservation,
+  ProviderNativeControlScope,
+} from '../domains/cats/services/types.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
 import { nativeControlScope } from './native-session-target.js';
@@ -29,9 +33,13 @@ interface NativeSessionControlRouteOptions extends FastifyPluginOptions {
 
 interface NativeSessionControlRequest {
   Params: { threadId: string; catId: string };
+  Body: { sessionId?: string } | undefined;
 }
 
 interface NativeCompactionTarget {
+  readonly recordId: string;
+  readonly workingDirectory?: string;
+  readonly policyRevision: string;
   readonly catId: string;
   readonly threadId: string;
   readonly userId: string;
@@ -45,8 +53,24 @@ export async function nativeSessionControlRoutes(
   app: FastifyInstance,
   options: NativeSessionControlRouteOptions,
 ): Promise<void> {
+  const compacting = new Set<string>();
+  app.get<{ Params: { threadId: string } }>(
+    '/api/threads/:threadId/native-compaction-capabilities',
+    async (request, reply) => {
+      const userId = resolveStrictUserId(request);
+      if (!userId) return reply.status(401).send({ error: 'Identity required' });
+      const thread = await options.threadStore.get(request.params.threadId);
+      if (!thread) return reply.status(404).send({ error: 'Thread not found' });
+      if (!canAccessThread(thread, userId)) return reply.status(403).send({ error: 'Access denied' });
+      return {
+        catIds: [...options.agentRegistry.getAllEntries()]
+          .filter(([, service]) => options.enabled && !!service.requestNativeCompaction)
+          .map(([catId]) => catId),
+      };
+    },
+  );
   app.post<NativeSessionControlRequest>('/api/threads/:threadId/sessions/:catId/compact-native', (request, reply) =>
-    handleNativeCompaction(request, reply, options),
+    handleNativeCompaction(request, reply, options, compacting),
   );
 }
 
@@ -54,9 +78,13 @@ async function handleNativeCompaction(
   request: FastifyRequest<NativeSessionControlRequest>,
   reply: FastifyReply,
   options: NativeSessionControlRouteOptions,
+  compacting: Set<string>,
 ): Promise<unknown> {
   const target = await resolveNativeCompactionTarget(request, reply, options);
   if (!target) return;
+  const key = JSON.stringify([target.userId, target.threadId, target.catId]);
+  if (compacting.has(key)) return reply.status(409).send({ error: 'Session is busy', code: 'NATIVE_SESSION_BUSY' });
+  compacting.add(key);
   try {
     const frozenL0Input = target.nativeSessionBinding
       ? captureInvocationL0Input({
@@ -73,6 +101,19 @@ async function handleNativeCompaction(
     const cursorsBefore = await readCursorSnapshot(options.deliveryCursorStore, target);
     let observedDecision: Awaited<ReturnType<ContextEpochOwner['observeCompaction']>> | undefined;
     let observedEventId: string | undefined;
+    const recordContextUsage = async (event: ProviderCompactionObservation) => {
+      if (!event.contextUsage) return;
+      const { usedTokens, windowTokens } = event.contextUsage;
+      await options.sessionChainStore.update(target.recordId, {
+        contextHealth: {
+          usedTokens,
+          windowTokens,
+          fillRatio: usedTokens / windowTokens,
+          source: 'exact',
+          measuredAt: Date.now(),
+        },
+      });
+    };
     const onObserved: NonNullable<Parameters<typeof target.requestNativeCompaction>[0]['onObserved']> = async (
       event,
     ) => {
@@ -83,6 +124,11 @@ async function handleNativeCompaction(
         event,
       });
       observedEventId = event.eventId;
+      // The epoch owner is replay-aware; only a newly committed boundary may
+      // advance the session record's compression count.
+      if (!observedDecision.replayed)
+        await options.sessionChainStore.recordCompressionEvent(target.recordId, target.policyRevision, event.eventId);
+      await recordContextUsage(event);
     };
     const event = await target.requestNativeCompaction({
       ...(frozenL0Input ? { frozenL0Input } : {}),
@@ -91,11 +137,21 @@ async function handleNativeCompaction(
       timeoutMs: 120_000,
       scope: target.scope,
       userId: target.userId,
+      workingDirectory: target.workingDirectory,
       ...(target.nativeSessionBinding ? { nativeSessionBinding: target.nativeSessionBinding } : {}),
       onObserved,
     });
     if (!event) return reply.status(409).send(unsupported());
+    if ('outcome' in event) {
+      const after = await readCursorSnapshot(options.deliveryCursorStore, target);
+      if (after.delivery !== cursorsBefore.delivery || after.seen !== cursorsBefore.seen)
+        return reply.status(502).send({ code: 'NATIVE_COMPACTION_CURSOR_CHANGED', error: 'Cursor state changed' });
+      return reply.send({ outcome: 'not_needed', cursorState: 'preserved' });
+    }
     if (observedEventId !== event.eventId) await onObserved(event);
+    // A provider may publish the boundary before its transport settles and only
+    // return the measured usage with the final event.
+    else await recordContextUsage(event);
     const decision = observedDecision!;
     const cursorsAfter = await readCursorSnapshot(options.deliveryCursorStore, target);
     if (cursorsBefore.delivery !== cursorsAfter.delivery || cursorsBefore.seen !== cursorsAfter.seen) {
@@ -111,6 +167,7 @@ async function handleNativeCompaction(
       contextEpoch: decision.contextEpoch,
       contextMode: decision.contextMode,
       cursorState: 'preserved',
+      ...(event.contextUsageStatus ? { contextUsageStatus: event.contextUsageStatus } : {}),
     });
   } catch (error) {
     const unavailable = isNativeSessionUnavailable(error);
@@ -118,6 +175,8 @@ async function handleNativeCompaction(
       error: unavailable ? 'Native session unavailable' : 'Provider compaction failed',
       code: unavailable ? 'NATIVE_SESSION_UNAVAILABLE' : 'NATIVE_COMPACTION_FAILED',
     });
+  } finally {
+    compacting.delete(key);
   }
 }
 
@@ -155,7 +214,12 @@ async function resolveNativeCompactionTarget(
   if (!session?.cliSessionId || !requestNativeCompaction) {
     return reply.status(409).send(unsupported());
   }
+  if (request.body?.sessionId && request.body.sessionId !== session.cliSessionId)
+    return reply.status(409).send({ error: 'Native session changed', code: 'NATIVE_SESSION_CHANGED' });
   return {
+    recordId: session.id,
+    workingDirectory: session.workingDirectory,
+    policyRevision: session.appliedPolicy?.revision ?? 'native-control',
     userId,
     threadId,
     catId,
@@ -172,6 +236,8 @@ function isNativeSessionUnavailable(error: unknown): boolean {
     (error instanceof Error &&
       (error.message === 'codex_native_session_owner_unavailable' ||
         error.message === 'agy_native_session_owner_unavailable' ||
+        error.message === 'mcode_native_session_owner_unavailable' ||
+        error.message === 'ACP session already has an active or closing turn' ||
         error.message.includes('already has an active host lease')))
   );
 }

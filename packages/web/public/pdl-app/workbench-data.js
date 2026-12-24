@@ -596,6 +596,18 @@ function executionModel(query) {
       hasSession: !!cur,
       sessionSeq: cur?.seq > 0 ? cur.seq : null,
       sessionId: cur?.cliSessionId || null,
+      // Member-level native compaction: null means this deployment's capability is not confirmed.
+      nativeCompact: rows.nativeCompactionCatIds == null ? null : rows.nativeCompactionCatIds.indexOf(id) >= 0,
+      compactResult:
+        rows.nativeCompactionResult &&
+        rows.nativeCompactionResult.catId === id &&
+        cur &&
+        rows.nativeCompactionResult.sessionId === cur.id
+          ? {
+              outcome: rows.nativeCompactionResult.outcome,
+              usageUnavailable: rows.nativeCompactionResult.contextUsageStatus === 'unavailable',
+            }
+          : null,
       session: cur
         ? { cli: cur.cliSessionId, compressed: cur.compressionCount > 0, ctxWarn: !!ctx && ctx.fillRatio >= 0.8 }
         : null,

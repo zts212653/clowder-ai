@@ -10,6 +10,9 @@ async function fixture({
   providerError,
   nativeSessionBinding,
   failAfterObservation = false,
+  providerWait,
+  notNeeded = false,
+  nativeUsage,
 } = {}) {
   const [{ nativeSessionControlRoutes }, { SessionChainStore }, { AgentRegistry }, epochModule, epochStoreModule] =
     await Promise.all([
@@ -28,11 +31,14 @@ async function fixture({
     async *invoke() {},
     async requestNativeCompaction(input) {
       calls.push(input);
+      await providerWait;
+      if (notNeeded) return { outcome: 'not_needed' };
       if (providerError) throw providerError;
       const event = {
         eventId: 'context-compaction:codex:app_server:native-1:turn-1:item-1',
         runtimeSessionId: 'native-1',
         evidenceRef: 'codex_app_server_context_compaction:native-1:turn-1:item-1',
+        ...(nativeUsage ? { contextUsage: nativeUsage } : {}),
       };
       if (failAfterObservation) {
         await input.onObserved(event);
@@ -49,7 +55,13 @@ async function fixture({
     update: async () => null,
     delete: async () => false,
   };
-  const session = store.create({ cliSessionId: 'native-1', threadId: 'thread-1', catId: 'codex', userId: 'owner-1' });
+  const session = store.create({
+    cliSessionId: 'native-1',
+    threadId: 'thread-1',
+    catId: 'codex',
+    userId: 'owner-1',
+    compressionCount: 0,
+  });
   if (nativeSessionBinding) store.update(session.id, { nativeSessionBinding });
   await contextEpochOwner.resolve({
     userId: 'owner-1',
@@ -80,7 +92,7 @@ async function fixture({
     isSessionBusy: () => busy,
   });
   await app.ready();
-  return { app, calls, contextEpochOwner };
+  return { app, calls, contextEpochOwner, store, session };
 }
 
 test('native compaction route authenticates the owner and advances the real epoch', async (t) => {
@@ -215,4 +227,77 @@ test('a proven boundary remains cold when the control transport later fails', as
   });
   assert.equal(state.contextEpoch, 2);
   assert.equal(state.contextMode, 'cold');
+});
+
+test('native compaction capability is owned-thread and deployment/service scoped', async (t) => {
+  const { app } = await fixture({ enabled: false });
+  t.after(() => app.close());
+  const url = '/api/threads/thread-1/native-compaction-capabilities';
+  assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'other' } })).statusCode, 403);
+  const response = await app.inject({ url, headers: { 'x-cat-cafe-user': 'owner-1' } });
+  assert.deepEqual(response.json(), { catIds: [] });
+});
+
+test('native no-op preserves epoch and does not pretend to observe a compaction', async (t) => {
+  const { app, store, session } = await fixture({ notNeeded: true });
+  t.after(() => app.close());
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/threads/thread-1/sessions/codex/compact-native',
+    headers: { 'x-cat-cafe-user': 'owner-1' },
+  });
+  assert.deepEqual(response.json(), { outcome: 'not_needed', cursorState: 'preserved' });
+  assert.equal(store.get(session.id).compressionCount, 0);
+  assert.equal(store.get(session.id).compressionObservation, undefined);
+});
+
+test('an old session card cannot compact the replacement session', async (t) => {
+  const { app, calls } = await fixture();
+  t.after(() => app.close());
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/threads/thread-1/sessions/codex/compact-native',
+    headers: { 'x-cat-cafe-user': 'owner-1' },
+    payload: { sessionId: 'old-native' },
+  });
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().code, 'NATIVE_SESSION_CHANGED');
+  assert.equal(calls.length, 0);
+});
+
+test('two simultaneous compact clicks never start two provider commands', async (t) => {
+  let release;
+  const providerWait = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { app, calls } = await fixture({ providerWait });
+  t.after(() => app.close());
+  const input = {
+    method: 'POST',
+    url: '/api/threads/thread-1/sessions/codex/compact-native',
+    headers: { 'x-cat-cafe-user': 'owner-1' },
+  };
+  const first = app.inject(input);
+  while (!calls.length) await new Promise(setImmediate);
+  const second = app.inject(input);
+  await new Promise(setImmediate);
+  release();
+  await first;
+  assert.equal((await second).statusCode, 409);
+  assert.equal(calls.length, 1);
+});
+
+test('native compaction persists its journal and new usage once, including event replay', async (t) => {
+  const { app, store, session } = await fixture({ nativeUsage: { usedTokens: 1000, windowTokens: 128000 } });
+  t.after(() => app.close());
+  const input = {
+    method: 'POST',
+    url: '/api/threads/thread-1/sessions/codex/compact-native',
+    headers: { 'x-cat-cafe-user': 'owner-1' },
+  };
+  assert.equal((await app.inject(input)).statusCode, 200);
+  assert.equal(store.get(session.id).compressionCount, 1);
+  assert.equal(store.get(session.id).contextHealth.usedTokens, 1000);
+  assert.equal((await app.inject(input)).json().replayed, true);
+  assert.equal(store.get(session.id).compressionCount, 1);
 });

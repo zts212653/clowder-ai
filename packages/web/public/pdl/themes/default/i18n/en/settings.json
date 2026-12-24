@@ -490,6 +490,14 @@
       "sidebar": "Sidebar",
       "mainWindow": "Main window",
       "collapseWorkbench": "Collapse workbench"
+    },
+    "session": {
+      "compress": {
+        "text": "No CLI session ID; this session cannot be compacted",
+        "stopBeforeCompress": "Stop this agent before compacting its native context",
+        "unsupported": "This session does not support native compaction.",
+        "capabilityUnknown": "Native compaction support has not been confirmed for this deployment"
+      }
     }
   },
   "structure": {

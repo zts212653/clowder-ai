@@ -1746,7 +1746,10 @@
       "known": {
         "true": "已压缩 {0} 次",
         "false": "未压缩"
-      }
+      },
+      "observed": "上下文已压缩，可以继续原会话",
+      "notNeeded": "当前无需压缩，可以继续原会话",
+      "usageUnavailable": "用量暂未更新"
     },
     "member": {
       "ctxTip": "上下文 {0}",

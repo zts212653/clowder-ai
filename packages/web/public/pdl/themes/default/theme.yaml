@@ -1184,6 +1184,8 @@ pdl:
             map:
               notCli: t:entryLayout.session.compress.text
               busy: t:entryLayout.session.compress.stopBeforeCompress
+              unsupported: t:entryLayout.session.compress.unsupported
+              unknown: t:entryLayout.session.compress.capabilityUnknown
         - id: sess.seal
           scope: row
           move: ws.exec.cat
@@ -2287,6 +2289,20 @@ pdl:
         cur: "@hasSession"
         cli: "@session.cli"
         running: "@running"
+        nativeCompact: "@nativeCompact"
+      sub:
+        - when: "@compactResult"
+          parts:
+            - text:
+                of: "@compactResult.outcome"
+                map:
+                  observed: t:wsSessions.compression.observed
+                  not_needed: t:wsSessions.compression.notNeeded
+                  _: ""
+            - lit: ·
+              when: "@compactResult.usageUnavailable"
+            - text: t:wsSessions.compression.usageUnavailable
+              when: "@compactResult.usageUnavailable"
       expand:
         lit:
           $frag: EXEC_CAT_EXPAND

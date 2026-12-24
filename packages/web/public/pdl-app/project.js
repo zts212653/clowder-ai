@@ -769,6 +769,12 @@ function bindProject() {
   PDL_GUARDS['live.stop'] = function (ctx) {
     return ctx.cancel && ctx.cancel.state !== 'cancelable' ? ctx.cancel.reason : '';
   };
+  // Native compaction needs a confirmed member capability and the exact idle native session.
+  PDL_GUARDS['session.compress'] = function (ctx) {
+    if (!ctx.cli) return 'notCli';
+    if (ctx.nativeCompact !== true) return ctx.nativeCompact === false ? 'unsupported' : 'unknown';
+    return ctx.running ? 'busy' : '';
+  };
   A.goThread = function (d) {
     return chatAction('thread', { id: d.id || d.k }).then(function (result) {
       if (result !== false) go('chat');

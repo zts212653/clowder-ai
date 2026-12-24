@@ -195,3 +195,104 @@ it('merges pinned unfinished runs ahead of page 1 and deduplicates older pages',
     'older-run',
   ]);
 });
+
+// Native compaction on the workbench: member-level capability and the exact native session are required evidence.
+const compactionSessions = [
+  {
+    id: 'rec-m4',
+    catId: 'mcode-m4',
+    seq: 1,
+    status: 'active',
+    messageCount: 0,
+    createdAt: 1,
+    cliSessionId: 'native-m4',
+  },
+  {
+    id: 'rec-opus',
+    catId: 'opus',
+    seq: 1,
+    status: 'active',
+    messageCount: 0,
+    createdAt: 1,
+    cliSessionId: 'native-opus',
+  },
+];
+function compactionApi(capability: () => Response, compact: () => Response, sessions = compactionSessions) {
+  const posts: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const p = String(path);
+    if (p === '/api/threads/pdl-test/native-compaction-capabilities') return capability();
+    if (p.endsWith('/compact-native')) {
+      posts.push(String(init?.body));
+      return compact();
+    }
+    if (p.startsWith('/api/threads/pdl-test/invocations?')) return response({ invocations: [], total: 0 });
+    if (p.startsWith('/api/external-runtime-sessions')) return response({ sessions: [] });
+    return response({ sessions });
+  });
+  return posts;
+}
+async function compactionWorkbench() {
+  const data = fixtureData();
+  const state = { tjMode: 'timeline' };
+  const hook = renderHook(() =>
+    useOwnerProjection('execution', useExecutionBindings(data, state, true), { data, ws: state }),
+  );
+  const member = (id: string) =>
+    hook.result.current.project('').now.find((candidate: { id: string }) => candidate.id === id);
+  await waitFor(() => expect(hook.result.current.project('').load).toBe(''));
+  return { ...hook, member };
+}
+it('native compaction sends the exact native session only for a capable member and reports the result', async () => {
+  let reply = (): Response => response({ outcome: 'observed', cursorState: 'preserved' });
+  const posts = compactionApi(
+    () => response({ catIds: ['mcode-m4'] }),
+    () => reply(),
+  );
+  const { result, member } = await compactionWorkbench();
+  await waitFor(() => expect(member('mcode-m4').nativeCompact).toBe(true));
+  expect(member('opus').nativeCompact).toBe(false);
+  await act(async () => {
+    await expect(result.current.action('stCompress', { k: 'opus' })).rejects.toThrow('此会话不支持原生压缩。');
+  });
+  expect(posts).toHaveLength(0);
+  await act(() => result.current.action('stCompress', { k: 'mcode-m4' }));
+  expect(posts).toEqual([JSON.stringify({ sessionId: 'native-m4' })]);
+  expect(member('mcode-m4').compactResult).toEqual({ outcome: 'observed', usageUnavailable: false });
+  expect(member('opus').compactResult).toBeNull();
+  reply = () => response({ outcome: 'not_needed', cursorState: 'preserved', contextUsageStatus: 'unavailable' });
+  await act(() => result.current.action('stCompress', { k: 'mcode-m4' }));
+  expect(member('mcode-m4').compactResult).toEqual({ outcome: 'not_needed', usageUnavailable: true });
+});
+it('an unconfirmed capability leaves native compaction unavailable and never writes', async () => {
+  const posts = compactionApi(
+    () => new Response(JSON.stringify({ error: 'Identity required' }), { status: 401 }),
+    () => response({ outcome: 'observed' }),
+  );
+  const { result, member } = await compactionWorkbench();
+  await waitFor(() => expect(member('mcode-m4').nativeCompact).toBeNull());
+  await act(async () => {
+    await expect(result.current.action('stCompress', { k: 'mcode-m4' })).rejects.toThrow(
+      '尚未确认此部署的原生压缩能力',
+    );
+  });
+  expect(posts).toHaveLength(0);
+});
+it('a replaced native session is reported by its code and the earlier result does not follow the new record', async () => {
+  const posts = compactionApi(
+    () => response({ catIds: ['mcode-m4'] }),
+    () =>
+      new Response(JSON.stringify({ error: 'Native session changed', code: 'NATIVE_SESSION_CHANGED' }), {
+        status: 409,
+      }),
+  );
+  const { result, member } = await compactionWorkbench();
+  await waitFor(() => expect(member('mcode-m4').nativeCompact).toBe(true));
+  await act(async () => {
+    await expect(result.current.action('stCompress', { k: 'mcode-m4' })).rejects.toThrow(
+      '会话状态已变化，请刷新后重试。',
+    );
+  });
+  expect(posts).toEqual([JSON.stringify({ sessionId: 'native-m4' })]);
+  expect(member('mcode-m4').compactResult).toBeNull();
+});

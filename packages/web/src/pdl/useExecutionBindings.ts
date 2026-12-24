@@ -29,6 +29,20 @@ interface EventSlice {
   eventSlice: string;
   nextCharOffset?: number;
 }
+const NATIVE_COMPACTION_FAILURES: Readonly<Record<string, string>> = {
+  NATIVE_SESSION_BUSY: '请等待该 Agent 的工作结束，再压缩会话。',
+  NATIVE_SESSION_CHANGED: '会话状态已变化，请刷新后重试。',
+  NATIVE_COMPACTION_UNSUPPORTED: '此会话不支持原生压缩。',
+  NATIVE_SESSION_UNAVAILABLE: '原生会话暂不可用。',
+  NATIVE_COMPACTION_CURSOR_CHANGED: '压缩期间读取位置已变化，请刷新后重试。',
+  NATIVE_COMPACTION_FAILED: '原生压缩失败',
+};
+export interface NativeCompactionResult {
+  catId: string;
+  sessionId: string;
+  outcome: 'observed' | 'not_needed';
+  contextUsageStatus?: 'unavailable';
+}
 function mergeInvocationRuns(
   first: readonly InvocationTrajectorySummary[] | undefined,
   second: readonly InvocationTrajectorySummary[] | undefined,
@@ -73,7 +87,17 @@ export function useExecutionBindings(
     runs: InvocationTrajectorySummary[];
     nextCursor?: string;
     loadingMore?: boolean;
-  }>({ threadId: '', load: 'loading', sessions: [], runs: [] });
+    /** null: this deployment's native compaction capability has not been confirmed. */
+    nativeCompactionCatIds: string[] | null;
+    nativeCompactionResult: NativeCompactionResult | null;
+  }>({
+    threadId: '',
+    load: 'loading',
+    sessions: [],
+    runs: [],
+    nativeCompactionCatIds: null,
+    nativeCompactionResult: null,
+  });
   const [detail, setDetail] = useState<(InvocationDetailResponse & { timelineRows: InvocationTimelineRow[] }) | null>(
     null,
   );
@@ -108,6 +132,21 @@ export function useExecutionBindings(
               load: invocationsSettled ? (invocationsFailed ? 'error' : '') : current.load,
             }));
           }
+        },
+      );
+      void request<{ catIds?: unknown }>(prefix + '/native-compaction-capabilities', { signal: abort.signal }).then(
+        ({ catIds }) => {
+          if (
+            abort.signal.aborted ||
+            !Array.isArray(catIds) ||
+            !catIds.every((id): id is string => typeof id === 'string')
+          )
+            return;
+          setRead((current) => ({ ...current, nativeCompactionCatIds: catIds }));
+        },
+        () => {
+          // A failed capability read leaves the action unavailable; a session ID is not support evidence.
+          if (!abort.signal.aborted) setRead((current) => ({ ...current, nativeCompactionCatIds: null }));
         },
       );
       await request<{
@@ -156,7 +195,16 @@ export function useExecutionBindings(
       }
     };
     setRead((current) =>
-      current.threadId === threadId ? current : { threadId, load: 'loading', sessions: [], runs: [] },
+      current.threadId === threadId
+        ? current
+        : {
+            threadId,
+            load: 'loading',
+            sessions: [],
+            runs: [],
+            nativeCompactionCatIds: null,
+            nativeCompactionResult: null,
+          },
     );
     const poll = () => {
       if (document.hidden) return;
@@ -340,11 +388,34 @@ export function useExecutionBindings(
           expectedActiveSessionId: active?.id ?? null,
         });
       }
-      if (name === 'stCompress')
-        await write(
-          `/api/threads/${encodeURIComponent(data.threadId)}/sessions/${encodeURIComponent(args.k)}/compact-native`,
-          {},
-        );
+      if (name === 'stCompress') {
+        // Member-level capability and the exact native session are both required evidence.
+        if (!read.nativeCompactionCatIds || read.threadId !== data.threadId)
+          throw new Error('尚未确认此部署的原生压缩能力');
+        if (!read.nativeCompactionCatIds.includes(args.k)) throw new Error('此会话不支持原生压缩。');
+        if (!current?.cliSessionId) throw new Error('没有 CLI 会话 ID，不能压缩');
+        let outcome: unknown, contextUsageStatus: unknown;
+        try {
+          ({ outcome, contextUsageStatus } = await write<{ outcome?: unknown; contextUsageStatus?: unknown }>(
+            `/api/threads/${encodeURIComponent(data.threadId)}/sessions/${encodeURIComponent(args.k)}/compact-native`,
+            { sessionId: current.cliSessionId },
+          ));
+        } catch (error) {
+          const code = (error as { code?: unknown }).code;
+          if (typeof code !== 'string' || !Object.hasOwn(NATIVE_COMPACTION_FAILURES, code)) throw error;
+          throw new Error(NATIVE_COMPACTION_FAILURES[code]);
+        }
+        if (outcome !== 'observed' && outcome !== 'not_needed') throw new Error('原生压缩结果无法确认');
+        setRead((state) => ({
+          ...state,
+          nativeCompactionResult: {
+            catId: args.k,
+            sessionId: current.id,
+            outcome,
+            ...(contextUsageStatus === 'unavailable' ? { contextUsageStatus: 'unavailable' as const } : {}),
+          },
+        }));
+      }
       refresh();
       return true;
     }

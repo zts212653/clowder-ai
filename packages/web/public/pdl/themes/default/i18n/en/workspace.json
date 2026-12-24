@@ -1266,7 +1266,10 @@
       "known": {
         "true": "Compacted {0} times",
         "false": "No compactions"
-      }
+      },
+      "observed": "Context compacted; continue in the same session",
+      "notNeeded": "No compaction needed; continue in the same session",
+      "usageUnavailable": "Usage has not updated yet"
     },
     "member": {
       "ctxTip": "Context {0}",
