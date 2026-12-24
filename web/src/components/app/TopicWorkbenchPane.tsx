@@ -108,9 +108,11 @@ function buildTopicChatHandlers(props: TopicChatSlotProps) {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { agentEfforts }));
     },
     onSend: async (content: string, attachmentIds?: string[], delivery?: DeliveryMode) => {
-      const res = await api.postMessage(activeTopic.id, content, { attachmentIds, delivery });
-      if (res.queue) stream.setTopicQueue(res.queue);
+      const targetTopicId = activeTopic.id;
+      const res = await api.postMessage(targetTopicId, content, { attachmentIds, delivery });
+      stream.applySentResult(targetTopicId, res);
     },
+    onCheckDeliveryStatus: () => stream.refreshTopicSnapshot(activeTopic.id),
     onCancel: async (keepQueue = false, agentId?: string) => {
       const targetAgentId = (agentId ?? "").trim();
       const remaining = targetAgentId ? stream.resolvedActiveAgents.filter((id) => id !== targetAgentId) : [];
@@ -209,6 +211,7 @@ function TopicChatSlot(
       onSaveEndlessGoal={h.onSaveEndlessGoal}
       onSetAgentEfforts={h.onSetAgentEfforts}
       onSend={h.onSend}
+      onCheckDeliveryStatus={h.onCheckDeliveryStatus}
       approvalsById={approvalsById}
       pendingApprovals={workspace.pendingApprovals}
       onResolveApproval={async (approvalId, body) => {

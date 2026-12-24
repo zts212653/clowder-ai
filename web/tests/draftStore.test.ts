@@ -2,7 +2,7 @@ import { ApiError } from "../src/lib/api/client.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  draftForCreatedTopic, getDraftSend, mergeRestoredDraft, recoverFailedSend, reportTopicRefreshFailure, sendDraft,
+  canRetryRecovery, draftForCreatedTopic, formatDraftSummary, getDraftSend, mergeRestoredDraft, recoverFailedSend, reportTopicRefreshFailure, retryRecoveryDraft, sendDraft,
   DRAFTS_STORAGE_KEY,
   EMPTY_DRAFT,
   NEW_TOPIC_DRAFT_KEY,
@@ -464,6 +464,243 @@ test("automatic restoration reports recovery and keeps the rejection reason", as
   assert.deepEqual(getTopicDraft("a"), original);
   const feedback = getDraftSend("a").recovery!;
   assert.equal(feedback.draft, undefined);
+  assert.equal(feedback.kind, "fail");
+  assert.deepEqual(feedback.summaryDraft, original);
   assert.match(feedback.message, /恢复|restored/i);
   assert.ok(feedback.message.includes(denied.message));
+});
+
+test("pending draft summary supports text, attachment-only, and combined drafts", () => {
+  assert.equal(formatDraftSummary(null), "");
+  assert.equal(formatDraftSummary({ text: "  hello\n  world  ", attachments: [] }), "hello world");
+  assert.equal(formatDraftSummary({ text: "", attachments: [photo] }), "photo.png");
+  assert.equal(formatDraftSummary(original), "first · photo.png");
+});
+
+test("pendingDraft tracks active send, clears on completion, and preserveCurrentDraft keeps new input on retry", async () => {
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  const gate = Promise.withResolvers<void>();
+  const pending = sendDraft("a", original, () => gate.promise);
+  assert.deepEqual(getDraftSend("a").pendingDraft, original);
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
+  updateTopicDraft("a", next);
+  gate.resolve();
+  await pending;
+  assert.equal(getDraftSend("a").sending, false);
+  assert.equal(getDraftSend("a").pendingDraft, null);
+  assert.deepEqual(getTopicDraft("a"), next);
+
+  const retryGate = Promise.withResolvers<void>();
+  const retrying = sendDraft("a", original, () => retryGate.promise, { preserveCurrentDraft: true });
+  assert.deepEqual(getDraftSend("a").pendingDraft, original);
+  assert.deepEqual(getTopicDraft("a"), next);
+  retryGate.resolve();
+  await retrying;
+  assert.equal(getDraftSend("a").pendingDraft, null);
+  assert.deepEqual(getTopicDraft("a"), next);
+});
+
+test("recovery kinds distinguish fail, unknown, and saved-not-accepted without auto-resend", async () => {
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft("a", original, async () => {
+    updateTopicDraft("a", next);
+    throw denied;
+  });
+  assert.equal(getDraftSend("a").recovery?.kind, "fail");
+  assert.deepEqual(getTopicDraft("a"), next);
+
+  resetDraftStoreForTest();
+  await sendDraft("a", original, async () => { throw new Error("Failed to fetch"); });
+  assert.equal(getDraftSend("a").recovery?.kind, "unknown");
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
+
+  resetDraftStoreForTest();
+  recoverFailedSend("a", original, new ApiError(429, "busy", undefined, undefined, undefined, { messageSaved: true }));
+  assert.equal(getDraftSend("a").recovery?.kind, "saved");
+  assert.equal(getDraftSend("a").recovery?.draft, undefined);
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
+});
+
+test("retry success clears failed recovery while preserving new draft input", async () => {
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "topic", delivery: "auto" } },
+  );
+  const recovery = getDraftSend("a").recovery!;
+  assert.equal(recovery.kind, "fail");
+  assert.deepEqual(recovery.draft, original);
+  assert.deepEqual(getTopicDraft("a"), next);
+
+  let sentCount = 0;
+  const started = await retryRecoveryDraft({
+    draftKey: "a",
+    target: recovery.draft!,
+    recovery,
+    onSend: async () => { sentCount += 1; },
+  });
+  assert.equal(started, true);
+  assert.equal(sentCount, 1);
+  assert.equal(getDraftSend("a").recovery, null);
+  assert.deepEqual(getTopicDraft("a"), next);
+});
+
+test("retry preserves queue delivery and friend direct target, and hides retry without safe metadata", async () => {
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "topic", delivery: "queue" } },
+  );
+  const queueRecovery = getDraftSend("a").recovery!;
+  const deliveries: string[] = [];
+  await retryRecoveryDraft({
+    draftKey: "a",
+    target: queueRecovery.draft!,
+    recovery: queueRecovery,
+    onSend: async (_content, _ids, delivery) => { deliveries.push(delivery); },
+  });
+  assert.deepEqual(deliveries, ["queue"]);
+  assert.equal(getDraftSend("a").recovery, null);
+
+  // Legacy recovery without retryMeta must not show/allow retry.
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft("a", original, async () => {
+    updateTopicDraft("a", next);
+    throw denied;
+  });
+  assert.equal(canRetryRecovery(getDraftSend("a").recovery, { sending: false, hasOnDirectSend: true }), false);
+
+  // Friend direct send retries via onDirectSend only, never falling back to onSend.
+  resetDraftStoreForTest();
+  const target = {
+    handle: "@friend-cat",
+    displayLabel: "Friend Cat",
+    friendDeviceId: "dev-1",
+    friendName: "Alice",
+    catQuery: "mimi",
+    status: "online" as const,
+  };
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "direct", target, outboundText: "hello friend" } },
+  );
+  const directRecovery = getDraftSend("a").recovery!;
+  assert.equal(canRetryRecovery(directRecovery, { sending: false, hasOnDirectSend: false }), false);
+  assert.equal(canRetryRecovery(directRecovery, { sending: false, hasOnDirectSend: true }), true);
+  let onSendCalls = 0;
+  const directCalls: Array<{ dev: string; text: string }> = [];
+  await retryRecoveryDraft({
+    draftKey: "a",
+    target: directRecovery.draft!,
+    recovery: directRecovery,
+    onSend: async () => { onSendCalls += 1; },
+    onDirectSend: async (t, text) => { directCalls.push({ dev: t.friendDeviceId, text }); },
+  });
+  assert.equal(onSendCalls, 0);
+  assert.deepEqual(directCalls, [{ dev: "dev-1", text: "hello friend" }]);
+  assert.equal(getDraftSend("a").recovery, null);
+});
+
+test("saved delivery failure preserves earlier failed draft retryMeta while disabling retry on saved state", async () => {
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "topic", delivery: "queue" } },
+  );
+  await sendDraft("a", next, async () => {
+    throw new ApiError(429, "busy", undefined, undefined, undefined, { messageSaved: true });
+  });
+  const recovery = getDraftSend("a").recovery!;
+  assert.equal(recovery.kind, "saved");
+  assert.deepEqual(recovery.draft, original);
+  assert.deepEqual(recovery.retryMeta, { mode: "topic", delivery: "queue" });
+  assert.equal(canRetryRecovery(recovery, { sending: false, hasOnDirectSend: false }), false);
+});
+
+test("retrying same draft after clearing new input never duplicates draft or retryMeta on fail or saved", async () => {
+  // Case 1: send with new draft -> fail -> clear new draft -> retry fails again.
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "topic", delivery: "queue" } },
+  );
+  const firstRecovery = getDraftSend("a").recovery!;
+  assert.deepEqual(firstRecovery.draft, original);
+  updateTopicDraft("a", EMPTY_DRAFT);
+  await retryRecoveryDraft({
+    draftKey: "a",
+    target: firstRecovery.draft!,
+    recovery: firstRecovery,
+    onSend: async () => {
+      throw denied;
+    },
+  });
+  assert.deepEqual(getTopicDraft("a"), original);
+  const secondRecovery = getDraftSend("a").recovery!;
+  assert.equal(secondRecovery.kind, "fail");
+  assert.equal(secondRecovery.draft, undefined);
+  assert.equal(secondRecovery.retryMeta, undefined);
+  assert.equal(canRetryRecovery(secondRecovery, { sending: false, hasOnDirectSend: true }), false);
+
+  // Case 2: same path encounters saved === true.
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "topic", delivery: "queue" } },
+  );
+  const savedStartRecovery = getDraftSend("a").recovery!;
+  updateTopicDraft("a", EMPTY_DRAFT);
+  await retryRecoveryDraft({
+    draftKey: "a",
+    target: savedStartRecovery.draft!,
+    recovery: savedStartRecovery,
+    onSend: async () => {
+      throw new ApiError(429, "busy", undefined, undefined, undefined, { messageSaved: true });
+    },
+  });
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
+  const savedRecovery = getDraftSend("a").recovery!;
+  assert.equal(savedRecovery.kind, "saved");
+  assert.equal(savedRecovery.draft, undefined);
+  assert.equal(savedRecovery.retryMeta, undefined);
+  assert.equal(canRetryRecovery(savedRecovery, { sending: false, hasOnDirectSend: true }), false);
 });
