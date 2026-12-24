@@ -621,6 +621,14 @@ export function Sidebar(props: SidebarProps) {
     [props.friends],
   );
 
+  const handleJumpToPinned = useCallback(
+    (targetTopicId?: string) => {
+      ctrl.state.expandSection("pinned");
+      window.requestAnimationFrame(() => ctrl.feedback.scrollToPinnedTopic(targetTopicId));
+    },
+    [ctrl.state.expandSection, ctrl.feedback.scrollToPinnedTopic],
+  );
+
   return (
     <aside
       className="sidebar"
@@ -673,6 +681,8 @@ export function Sidebar(props: SidebarProps) {
               topicPendingCounts={props.topicPendingCounts}
               activeTopicId={props.activeTopicId}
               isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
+              collapsed={ctrl.state.sectionCollapsed.groups}
+              onToggleCollapsed={() => ctrl.state.toggleSectionCollapsed("groups")}
               onSelectTopic={props.onSelectTopic}
               onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
               onOpenCreateGroup={props.onOpenCreateGroup}
@@ -691,7 +701,7 @@ export function Sidebar(props: SidebarProps) {
         filterOpen={ctrl.filterOpen}
         setFilterOpen={ctrl.setFilterOpen}
         onNewTopicWithProject={props.onNewTopicWithProject}
-        onJumpToPinned={ctrl.feedback.scrollToPinnedTopic}
+        onJumpToPinned={handleJumpToPinned}
         manual={ctrl.manual}
         rowCtx={ctrl.rowCtx}
       />
