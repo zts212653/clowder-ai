@@ -34,12 +34,13 @@ type acpRunSession struct {
 	lastObservedResponseModel string
 	observedActiveModel       string
 
-	usageBaseline  acpTokenTotals
-	usageModel     string
-	resolvedModel  string
-	resolvedEffort string
-	effortMismatch bool
-	toolObserver   acpToolObserver
+	usageBaseline   acpTokenTotals
+	usageModel      string
+	resolvedModel   string
+	resolvedEffort  string
+	requestedEffort string
+	effortMismatch  bool
+	toolObserver    acpToolObserver
 }
 
 func (r *ACPRunner) prepareRunEnv(req RunRequest, launchEnv map[string]string) (string, []string) {
@@ -243,6 +244,7 @@ func (s *acpRunSession) configureSessionAndObservers(conn *jsonrpcConn, req RunR
 	}
 	s.resolvedModel = resolvedModel
 	s.resolvedEffort = applied.effort
+	s.requestedEffort = applied.requestedEffort
 	s.effortMismatch = applied.effortMismatch
 	s.parser.defaultModel = resolvedModel
 

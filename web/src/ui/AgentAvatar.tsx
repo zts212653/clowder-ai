@@ -544,11 +544,12 @@ export function AgentRuntimeBadges({
       )}
       {msgRuntime.effortBadge && (
         <span
-          className={`runtime-effort-kbd is-compact${msgRuntime.effortOverridden ? " is-overridden" : ""}`}
-          data-effort-tier={msgRuntime.effortTier ?? undefined}
-          title={msgRuntime.line || msgRuntime.effortBadge}
+          className={`runtime-effort-kbd is-compact${msgRuntime.effortOverridden ? " is-overridden" : ""}${msgRuntime.isEffortFallback ? " is-rerouted" : ""}`}
+          data-effort-tier={msgRuntime.isEffortFallback ? undefined : (msgRuntime.effortTier ?? undefined)}
+          title={msgRuntime.effortTitle || msgRuntime.line || msgRuntime.effortBadge}
         >
-          {msgRuntime.effortBadge}
+          {msgRuntime.isEffortFallback && <ArrowLeftRight size={10} aria-hidden="true" />}
+          <span>{msgRuntime.effortBadge}</span>
         </span>
       )}
     </span>

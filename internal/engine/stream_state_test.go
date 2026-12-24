@@ -263,6 +263,192 @@ drainSSE:
 	if u.Model != "gpt-6-luna" || u.RequestedModel != "gpt-6.3-astra" || u.ReasoningEffort != "xhigh" || u.EffortSource != "topic" {
 		t.Fatalf("unexpected finalized usage snapshot: %+v", u)
 	}
+	if u.RequestedEffort != "" {
+		t.Fatalf("expected empty RequestedEffort when effort applied cleanly, got %q", u.RequestedEffort)
+	}
+}
+
+func TestEngineStreamsAndPersistsEffortFallbackSnapshot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ACP explicit FromEffort fallback streams and persists requestedEffort", func(t *testing.T) {
+		t.Parallel()
+		updatedCh := make(chan struct{})
+		releaseTurn := make(chan struct{})
+
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-acp-1", Model: "glm-5.4", ReasoningEffort: "max"})
+			emit(runtime.Event{Kind: runtime.EventModelUpdate, ReasoningEffort: "max", FromEffort: "xhigh"})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已按实际档位完成回复。"})
+			close(updatedCh)
+			<-releaseTurn
+			emit(runtime.Event{Kind: runtime.EventUsage, Model: "glm-5.4", InputTokens: 120, OutputTokens: 30})
+		})
+
+		ctx := context.Background()
+		tp, err := st.CreateTopic(ctx, store.Topic{
+			Title:        "ACP 档位回退账面测试",
+			AgentEfforts: map[string]string{"codex": "xhigh"},
+		}, nil)
+		if err != nil {
+			t.Fatalf("create topic: %v", err)
+		}
+		sub, unsub := eng.Broker().Subscribe(tp.ID)
+		defer unsub()
+
+		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
+			t.Fatalf("post: %v", err)
+		}
+
+		<-updatedCh
+
+		deadline := time.Now().Add(2 * time.Second)
+		hydratedOK := false
+		for time.Now().Before(deadline) {
+			msgs, listErr := st.ListMessages(ctx, tp.ID, 0)
+			if listErr == nil && len(msgs) >= 2 {
+				eng.HydrateStreamingMessages(tp.ID, msgs)
+				u := msgs[1].Usage
+				if u != nil && u.ReasoningEffort == "max" && u.RequestedEffort == "xhigh" && u.EffortSource == "topic" {
+					hydratedOK = true
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !hydratedOK {
+			t.Fatalf("expected HydrateStreamingMessages to expose requestedEffort=xhigh and reasoningEffort=max mid-stream")
+		}
+
+		close(releaseTurn)
+		eng.Wait()
+
+		sawSSE := false
+	drainSSE:
+		for {
+			select {
+			case ev := <-sub:
+				if ev.Type == "message_usage_updated" {
+					if data, ok := ev.Data.(map[string]any); ok {
+						if u, ok := data["usage"].(*store.Usage); ok && u != nil && u.ReasoningEffort == "max" && u.RequestedEffort == "xhigh" {
+							sawSSE = true
+						}
+					}
+				}
+			default:
+				break drainSSE
+			}
+		}
+		if !sawSSE {
+			t.Fatalf("expected SSE message_usage_updated with requestedEffort=xhigh")
+		}
+
+		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
+		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
+			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
+		}
+		u := finalMsgs[1].Usage
+		if u.ReasoningEffort != "max" || u.RequestedEffort != "xhigh" || u.EffortSource != "topic" {
+			t.Fatalf("unexpected finalized effort fallback usage: %+v", u)
+		}
+	})
+
+	t.Run("non-ACP effort change without FromEffort infers requestedEffort from explicit override", func(t *testing.T) {
+		t.Parallel()
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-codex-2", Model: "gpt-6-luna"})
+			emit(runtime.Event{Kind: runtime.EventModelUpdate, ReasoningEffort: "high"})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "服务端档位调整完成。"})
+		})
+
+		ctx := context.Background()
+		tp, err := st.CreateTopic(ctx, store.Topic{
+			Title:        "非 ACP 档位回退推断",
+			AgentEfforts: map[string]string{"codex": "xhigh"},
+		}, nil)
+		if err != nil {
+			t.Fatalf("create topic: %v", err)
+		}
+		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		eng.Wait()
+
+		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
+		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
+			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
+		}
+		u := finalMsgs[1].Usage
+		if u.ReasoningEffort != "high" || u.RequestedEffort != "xhigh" || u.EffortSource != "topic" {
+			t.Fatalf("unexpected non-ACP effort fallback usage: %+v", u)
+		}
+	})
+
+	t.Run("compatible effort omits requestedEffort from persisted JSON", func(t *testing.T) {
+		t.Parallel()
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-ok-1", Model: "glm-5.4", ReasoningEffort: "high"})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "档位兼容正常完成。"})
+		})
+
+		ctx := context.Background()
+		tp, err := st.CreateTopic(ctx, store.Topic{
+			Title:        "兼容档位不写 requestedEffort",
+			AgentEfforts: map[string]string{"codex": "high"},
+		}, nil)
+		if err != nil {
+			t.Fatalf("create topic: %v", err)
+		}
+		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		eng.Wait()
+
+		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
+		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
+			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
+		}
+		u := finalMsgs[1].Usage
+		if u.ReasoningEffort != "high" || u.RequestedEffort != "" {
+			t.Fatalf("expected clean effort without requestedEffort, got %+v", u)
+		}
+		raw, err := json.Marshal(u)
+		if err != nil {
+			t.Fatalf("marshal usage: %v", err)
+		}
+		if strings.Contains(string(raw), "requestedEffort") {
+			t.Fatalf("expected requestedEffort omitted from JSON when compatible, got %s", string(raw))
+		}
+	})
+
+	t.Run("default effort without explicit request does not record requestedEffort", func(t *testing.T) {
+		t.Parallel()
+		eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-def-1", Model: "gpt-6-luna", ReasoningEffort: "medium"})
+			emit(runtime.Event{Kind: runtime.EventModelUpdate, ReasoningEffort: "high"})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "默认档位切换。"})
+		})
+		eng.SetDefaultEffortLookup(func(_ context.Context, _, _ string) string { return "medium" })
+
+		ctx := context.Background()
+		tp, err := st.CreateTopic(ctx, store.Topic{Title: "默认档位不误报回退"}, nil)
+		if err != nil {
+			t.Fatalf("create topic: %v", err)
+		}
+		if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@codex 检查"}); err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		eng.Wait()
+
+		finalMsgs, err := st.ListMessages(ctx, tp.ID, 0)
+		if err != nil || len(finalMsgs) != 2 || finalMsgs[1].Usage == nil {
+			t.Fatalf("unexpected final messages: %+v err=%v", finalMsgs, err)
+		}
+		u := finalMsgs[1].Usage
+		if u.ReasoningEffort != "high" || u.RequestedEffort != "" {
+			t.Fatalf("expected no requestedEffort on default source, got %+v", u)
+		}
+	})
 }
 
 type scriptedStreamTurn struct {

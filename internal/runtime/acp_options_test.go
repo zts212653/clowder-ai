@@ -547,12 +547,12 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 		}
 		var sawUpdate bool
 		for _, ev := range events {
-			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "default" {
+			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "default" && ev.FromEffort == "xhigh" {
 				sawUpdate = true
 			}
 		}
 		if !sawUpdate {
-			t.Fatalf("expected EventModelUpdate with actual effort=default, got %+v", events)
+			t.Fatalf("expected EventModelUpdate with FromEffort=xhigh and actual effort=default, got %+v", events)
 		}
 	})
 
@@ -569,12 +569,12 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 		}
 		var sawUpdate bool
 		for _, ev := range events {
-			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "default" {
+			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "default" && ev.FromEffort == "xhigh" {
 				sawUpdate = true
 			}
 		}
 		if !sawUpdate {
-			t.Fatalf("expected EventModelUpdate with actual effort=default, got %+v", events)
+			t.Fatalf("expected EventModelUpdate with FromEffort=xhigh and actual effort=default, got %+v", events)
 		}
 	})
 
@@ -591,12 +591,12 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 		}
 		var sawUpdate bool
 		for _, ev := range events {
-			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "default" {
+			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "default" && ev.FromEffort == "ultra" {
 				sawUpdate = true
 			}
 		}
 		if !sawUpdate {
-			t.Fatalf("expected EventModelUpdate with actual effort=default, got %+v", events)
+			t.Fatalf("expected EventModelUpdate with FromEffort=ultra and actual effort=default, got %+v", events)
 		}
 	})
 
@@ -612,12 +612,31 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 		}
 		var sawUpdate bool
 		for _, ev := range events {
-			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "high" {
+			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "high" && ev.FromEffort == "low" {
 				sawUpdate = true
 			}
 		}
 		if !sawUpdate {
-			t.Fatalf("expected EventModelUpdate keeping current effort=high, got %+v", events)
+			t.Fatalf("expected EventModelUpdate keeping current effort=high with FromEffort=low, got %+v", events)
+		}
+	})
+
+	t.Run("reports FromEffort when minimal is downgraded to low on model catalog", func(t *testing.T) {
+		records, events, _ := runACPOptionsScenario(t, "model_switch_refreshes_config", "", RunRequest{
+			Model:           "glm-5.4",
+			ReasoningEffort: "minimal",
+		})
+		if got := findSetConfigCalls(records, "thinkingEffort"); len(got) != 1 || got[0] != "low" {
+			t.Fatalf("expected thinkingEffort=low downgrade from minimal, got %v", got)
+		}
+		var sawUpdate bool
+		for _, ev := range events {
+			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "low" && ev.FromEffort == "minimal" {
+				sawUpdate = true
+			}
+		}
+		if !sawUpdate {
+			t.Fatalf("expected EventModelUpdate with FromEffort=minimal and ReasoningEffort=low, got %+v", events)
 		}
 	})
 

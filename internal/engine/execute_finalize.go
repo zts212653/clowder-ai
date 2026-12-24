@@ -496,6 +496,7 @@ func (tr *turnRunner) buildFinalUsage() (wallMS int64, ttftMS int64, resolvedMod
 	}
 	if finalEffort != "" {
 		usage.ReasoningEffort = finalEffort
+		usage.RequestedEffort = tr.resolvedRequestedEffort(finalEffort)
 		usage.EffortSource = finalEffortSource
 	}
 	if usage.Adapter == "" {
