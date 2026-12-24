@@ -400,11 +400,21 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	defer e.wg.Done()
 	topicID := g.topicID
 	var parallelErrMsg *store.Message
+	var returnTarget string
+	var returnErr error
 	defer func() {
 		if parallelErrMsg != nil {
 			if latest, gErr := e.store.GetTopic(context.Background(), topicID); gErr == nil && latest.Status == store.TopicError {
 				e.maybeNotifySpawnReturnOnError(context.Background(), topicID, "", *parallelErrMsg, latest.StatusNote)
 			}
+		}
+	}()
+	// Registered before releaseParallelTopic so LIFO runs the release first: the
+	// group's own pendingParallelFinals reservation must not make the failure
+	// reporter think other work is still busy.
+	defer func() {
+		if returnErr != nil {
+			e.reportDeliveryFailure(topicID, fmt.Sprintf("并行汇总回传 @%s 失败", returnTarget), returnErr, "")
 		}
 	}()
 	defer e.releaseParallelTopic(topicID)
@@ -480,9 +490,8 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		parallelErrMsg = &m
 		return
 	}
-	if err := e.dispatchHandoffReturn(topicID, target, "", "汇总各方并行产出并给出结论", msg, hop); err != nil {
-		e.reportDeliveryFailure(topicID, fmt.Sprintf("并行汇总回传 @%s 失败", target), err, "")
-	}
+	returnTarget = target
+	returnErr = e.dispatchHandoffReturn(topicID, target, "", "汇总各方并行产出并给出结论", msg, hop)
 }
 
 func (e *Engine) enqueue(task queuedTask) error {

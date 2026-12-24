@@ -82,31 +82,13 @@ func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeA
 	applog.Error("engine", "delivery.failed", "topic", applog.ShortID(topicID), "what", what, "err", err)
 	text := fmt.Sprintf("%s：%v", what, err)
 	e.publishSystemNotice(topicID, text)
-	if e.hasOtherActiveWork(topicID, excludeAgentID) {
+	e.mu.Lock()
+	otherBusy := e.topicHasBusyLocked(topicID, excludeAgentID)
+	e.mu.Unlock()
+	if otherBusy {
 		return
 	}
 	e.updateTopicStatus(topicID, store.TopicError, text)
-}
-
-// hasOtherActiveWork reports whether any member other than excludeAgentID still
-// has a busy or queued slot in topicID (local or draining remote).
-func (e *Engine) hasOtherActiveWork(topicID, excludeAgentID string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for k, s := range e.slots {
-		if k.topicID != topicID || k.agentID == excludeAgentID {
-			continue
-		}
-		if s != nil && (s.busy || len(s.queue) > 0) {
-			return true
-		}
-	}
-	for k, list := range e.remoteSlots {
-		if k.topicID == topicID && k.agentID != excludeAgentID && len(list) > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 // dispatchHandoffReturn enqueues or dispatches the return handoff back to returnTo.

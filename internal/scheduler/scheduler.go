@@ -514,7 +514,6 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 		if commitFormalCheckCooldown(sc, tp, formalRun.statePath, formalRun.pendingPath) {
 			formalRun.pendingPath = ""
 		}
-		formalRun.release()
 	}
 
 	boundTopicID := ""

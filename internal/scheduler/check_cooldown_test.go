@@ -32,12 +32,26 @@ func shellWriteEnvFile(envName, content string) string {
 	return "printf '%s' '" + content + "' > \"$" + envName + "\""
 }
 
-// shellWriteMarker returns a snippet that writes content to path.
-func shellWriteMarker(path, content string) string {
+// shellCreatePendingAndMarker writes content to $CLOWDER_CHECK_PENDING, verifies
+// the real file exists with that exact content, and only then writes marker. Any
+// failure exits non-zero, so a marker can never appear without the pending file.
+func shellCreatePendingAndMarker(content, marker string) string {
 	if goruntime.GOOS == "windows" {
-		return "Set-Content -Path '" + path + "' -Value '" + content + "'"
+		c := strings.ReplaceAll(content, "'", "''")
+		return "$pendingPath = $env:CLOWDER_CHECK_PENDING; $pendingOK = $false; " +
+			"if ($pendingPath) { try { " +
+			"Set-Content -Path $pendingPath -Value '" + c + "' -ErrorAction Stop; " +
+			"$readBack = Get-Content -Raw -LiteralPath $pendingPath -ErrorAction Stop; " +
+			"$pendingOK = ($null -ne $readBack) -and (Test-Path -LiteralPath $pendingPath) -and ($readBack.Trim() -eq '" + c + "') " +
+			"} catch { $pendingOK = $false } }; " +
+			"if (-not $pendingOK) { exit 3 }; " +
+			"Set-Content -Path '" + marker + "' -Value 'created'"
 	}
-	return "printf '%s' '" + content + "' > '" + path + "'"
+	c := strings.ReplaceAll(content, "'", "'\\''")
+	return "pendingPath=\"$CLOWDER_CHECK_PENDING\"; if [ -z \"$pendingPath\" ]; then exit 3; fi; " +
+		"printf '%s' '" + c + "' > \"$pendingPath\" || exit 3; " +
+		"if [ ! -f \"$pendingPath\" ] || [ \"$(cat \"$pendingPath\")\" != '" + c + "' ]; then exit 3; fi; " +
+		"printf 'created' > '" + marker + "'"
 }
 
 // shellMarkAndSleep writes marker and sleeps without exiting, so the test can
@@ -214,7 +228,7 @@ func TestFireScheduleFormalCheckEnvAndAtomicCommit(t *testing.T) {
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
 
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-v1") + "; " + shellWriteMarker(createdMarker, "created")
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-v1", createdMarker)
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "formal-env",
 		CronExpr:        "0 10 * * *",
@@ -280,7 +294,7 @@ func TestFireScheduleFormalCheckIgnoresHostProtocolEnv(t *testing.T) {
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
 
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-host") + "; " + shellWriteMarker(createdMarker, "created")
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-host", createdMarker)
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "formal-host-env",
 		CronExpr:        "0 10 * * *",
@@ -333,7 +347,7 @@ func TestFireScheduleDeliveryFailureKeepsZeroWriteCooldown(t *testing.T) {
 	wd := t.TempDir()
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-should-not-commit") + "; " + shellWriteMarker(createdMarker, "created")
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-should-not-commit", createdMarker)
 
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "delivery-fail",
@@ -385,7 +399,7 @@ func TestFireScheduleCheckErrorTriggersRepairAndDoesNotCommitCooldown(t *testing
 	wd := t.TempDir()
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-error") + "; " + shellWriteMarker(createdMarker, "created") + "; exit 2"
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-error", createdMarker) + "; exit 2"
 
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "check-error-repair",
@@ -524,7 +538,7 @@ func TestFireScheduleCancelDuringDeliveryStillCountsAsDelivered(t *testing.T) {
 	wd := t.TempDir()
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-canceled") + "; " + shellWriteMarker(createdMarker, "created")
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-canceled", createdMarker)
 
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "cancel-during-delivery",
@@ -596,7 +610,7 @@ func TestFireSchedulePauseDuringDeliverySettlesNotStuckRunning(t *testing.T) {
 	wd := t.TempDir()
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-paused") + "; " + shellWriteMarker(createdMarker, "created")
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-paused", createdMarker)
 
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "pause-during-delivery",
@@ -685,7 +699,7 @@ func TestFireSchedulePromoteFailureKeepsTriggered(t *testing.T) {
 	wd := t.TempDir()
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-v1") + "; " + shellWriteMarker(createdMarker, "created")
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-v1", createdMarker)
 
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "promote-fail",
@@ -775,7 +789,7 @@ func TestFireScheduleTimeoutDuringCheckReleasesLockAndPending(t *testing.T) {
 	wd := t.TempDir()
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-timeout") + "; " + shellWriteMarker(createdMarker, "created") + "; " + shellSleepSec(20) + "; exit 0"
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-timeout", createdMarker) + "; " + shellSleepSec(20) + "; exit 0"
 
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "timeout-check",
@@ -825,7 +839,7 @@ func TestFireScheduleDisableDuringCheckReleasesLockAndPending(t *testing.T) {
 	marker := filepath.Join(wd, "disable.marker")
 	envDump := filepath.Join(wd, "env.txt")
 	createdMarker := filepath.Join(wd, "created.txt")
-	script := shellDumpEnvScript(envDump) + "; " + shellWriteEnvFile("CLOWDER_CHECK_PENDING", "cooldown-disabled") + "; " + shellWriteMarker(createdMarker, "created") + "; " + shellMarkAndSleep(marker, 20)
+	script := shellDumpEnvScript(envDump) + "; " + shellCreatePendingAndMarker("cooldown-disabled", createdMarker) + "; " + shellMarkAndSleep(marker, 20)
 
 	sc, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "disable-check",
