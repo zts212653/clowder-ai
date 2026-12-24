@@ -6,6 +6,7 @@ import {
   createCatId,
   getCliEffortOptionsForProvider,
   inferGoogleModelEffort,
+  isBuiltinGptProIdentity,
   resolveCliEffortOverride,
   type ThreadMemberEffortRow,
 } from '@cat-cafe/shared';
@@ -31,13 +32,15 @@ function getParticipantIds(thread: Pick<Thread, 'participants'>): Set<string> {
   return new Set(thread.participants.map(String));
 }
 
-function resolveEffectiveModelForEffort(catId: string): string {
+function resolveEffortConfig(catId: string) {
   const config = catRegistry.tryGet(catId)?.config;
-  if (config?.agyProfile?.carrier === 'native' || config?.agyProfile?.carrier === 'acp') {
-    const profileModel = config.agyProfile.model?.trim();
-    if (profileModel) return profileModel;
-  }
-  return getCatModel(catId);
+  if (!config || isBuiltinGptProIdentity(catId) || !isCatAvailable(catId)) return null;
+  const profile = config.agyProfile;
+  const profileCarrier = profile?.enabled && (profile.carrier === 'native' || profile.carrier === 'acp');
+  if (!config.cli && !config.agentProvider && !profileCarrier) return null;
+  const model = (profileCarrier ? profile.model?.trim() : undefined) || getCatModel(catId);
+  const options = getCliEffortOptionsForProvider(config.clientId, model);
+  return options ? { config, model, options } : null;
 }
 
 function buildEffortRow(
@@ -45,12 +48,9 @@ function buildEffortRow(
   rawOverride: CliEffortPreset | null | undefined,
   participants: ReadonlySet<string>,
 ): ThreadMemberEffortRow | null {
-  const config = catRegistry.tryGet(catId)?.config;
-  if (!config || !isCatAvailable(catId)) return null;
-
-  const effectiveModel = resolveEffectiveModelForEffort(catId);
-  const options = getCliEffortOptionsForProvider(config.clientId, effectiveModel);
-  if (!options) return null;
+  const effort = resolveEffortConfig(catId);
+  if (!effort) return null;
+  const { config, model: effectiveModel, options } = effort;
 
   const rawInherited = getCatEffort(catId, undefined, config.clientId, effectiveModel);
   const inherited =
@@ -131,24 +131,17 @@ export const threadMemberEffortRoutes: FastifyPluginAsync<ThreadMemberEffortRout
       }
 
       const catId = createCatId(String(catResult.data));
-      const config = catRegistry.tryGet(catId)?.config;
-      const effectiveModel = config ? resolveEffectiveModelForEffort(catId) : null;
-      const options = config ? getCliEffortOptionsForProvider(config.clientId, effectiveModel) : null;
-      if (!config || !isCatAvailable(catId) || !options) {
-        reply.status(400);
-        return { error: 'Cat does not support effort overrides' };
-      }
-      if (parsed.data.effort !== null && !options.includes(parsed.data.effort)) {
-        reply.status(400);
-        return { error: 'Effort is not supported by this cat model' };
-      }
-
-      await threadStore.updateMemberEffort(request.params.id, catId, parsed.data.effort);
       const row = buildEffortRow(catId, parsed.data.effort, getParticipantIds(access.thread));
       if (!row) {
         reply.status(400);
         return { error: 'Cat does not support effort overrides' };
       }
+      if (parsed.data.effort !== null && !row.options.includes(parsed.data.effort)) {
+        reply.status(400);
+        return { error: 'Effort is not supported by this cat model' };
+      }
+
+      await threadStore.updateMemberEffort(request.params.id, catId, parsed.data.effort);
       return row;
     },
   );

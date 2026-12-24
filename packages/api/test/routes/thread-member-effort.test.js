@@ -38,6 +38,18 @@ for (const [catId, model] of [
   });
 }
 
+// Cloud-only members share a client and a model family with local members but
+// cannot consume local effort options, so they must not expose the controls.
+for (const [id, clientId, defaultModel] of [
+  ['cloud-pro-effort-test', 'openai', 'gpt-pro'],
+  ['cloud-claude-effort-test', 'anthropic', 'claude-opus-4-6'],
+  ['cloud-kimi-effort-test', 'kimi', 'k3'],
+]) {
+  if (catRegistry.has(id)) continue;
+  const { cli: _cli, agentProvider: _agentProvider, ...base } = catRegistry.getOrThrow('codex').config;
+  catRegistry.register(id, { ...base, id: createCatId(id), displayName: id, clientId, defaultModel });
+}
+
 function createMockThreadStore() {
   const threads = new Map();
   const efforts = new Map();
@@ -165,6 +177,40 @@ describe('F262 thread member effort routes', () => {
       assert.equal(cleared.source, 'inherited');
       assert.equal(cleared.effective, cleared.inherited);
       assert.equal(cleared.compatibility, 'compatible');
+    });
+  }
+
+  for (const catId of ['gpt-pro', 'cloud-pro-effort-test', 'cloud-claude-effort-test', 'cloud-kimi-effort-test']) {
+    it(`does not expose CLI effort controls for ${catId} without a CLI runtime`, async () => {
+      threadStore._addThread(THREAD_ID, 'test-user', [catId, 'codex-sol']);
+      threadStore._setEffort(THREAD_ID, catId, 'high');
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/threads/${THREAD_ID}/members/effort`,
+        headers: HEADERS,
+      });
+      assert.equal(response.statusCode, 200);
+      assert.equal(
+        response.json().members.some((row) => row.catId === catId),
+        false,
+      );
+      assert.ok(response.json().members.find((row) => row.catId === 'codex-sol'));
+      assert.equal(threadStore.getMemberEffort(THREAD_ID, catId), 'high');
+    });
+
+    it(`rejects ineffective CLI effort writes for ${catId} without changing stored overrides`, async () => {
+      threadStore._setEffort(THREAD_ID, catId, 'high');
+      for (const effort of ['low', null]) {
+        const response = await app.inject({
+          method: 'PATCH',
+          url: `/api/threads/${THREAD_ID}/members/${catId}/effort`,
+          headers: HEADERS,
+          payload: { effort },
+        });
+        assert.equal(response.statusCode, 400);
+        assert.equal(response.json().error, 'Cat does not support effort overrides');
+        assert.equal(threadStore.getMemberEffort(THREAD_ID, catId), 'high');
+      }
     });
   }
 
