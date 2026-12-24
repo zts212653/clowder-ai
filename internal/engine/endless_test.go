@@ -286,6 +286,17 @@ func TestRecoverEndlessTopicsOnColdStart(t *testing.T) {
 		Status:     store.StatusComplete,
 	})
 
+	overflow, err := st.CreateTopic(ctx, store.Topic{
+		Title: "上下文超限", LeadAgentID: "claude", EndlessMode: true, Status: store.TopicError,
+		StatusNote: formatTopicErrorNote("Claude", "执行出错", ClassifyRuntimeError(nil, overflowSample), overflowSample, 0),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: overflow.ID, SenderType: store.SenderUser, Content: "继续", Status: store.StatusComplete}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Simulate cold boot cleanup.
 	if _, err := st.MarkInterruptedStreamingMessages(ctx); err != nil {
 		t.Fatalf("mark interrupted: %v", err)
@@ -316,6 +327,9 @@ func TestRecoverEndlessTopicsOnColdStart(t *testing.T) {
 
 	if resumed.Load() < 1 {
 		t.Fatalf("expected recovered topic to execute coordinator turn")
+	}
+	if cur, err := st.GetTopic(ctx, overflow.ID); err != nil || cur.Status != store.TopicError {
+		t.Fatalf("overflow topic after restart: %s, %v", cur.Status, err)
 	}
 	curAuth, _ := st.GetTopic(ctx, tpAuthErr.ID)
 	if curAuth.Status != store.TopicError {

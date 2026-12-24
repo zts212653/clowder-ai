@@ -596,7 +596,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 	e := tr.e
 	task := tr.task
 
-	if msg.Status == store.StatusError && tr.finalCls.Kind == ErrorKindContextOverflow {
+	if tr.finalCls.Kind == ErrorKindContextOverflow {
 		tr.clearSessionBinding()
 		return
 	}

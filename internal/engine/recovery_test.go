@@ -139,7 +139,7 @@ func TestClassifyRuntimeError(t *testing.T) {
 			wantRetryable: false,
 		},
 		{
-			name:          "context overflow with stale FetchAvailableModels failed in stderr stays fatal invalid model",
+			name:          "context overflow with stale FetchAvailableModels failed in stderr stays fatal context overflow",
 			errText:       `context_length_exceeded: maximum context length exceeded: 2026/12/19 16:49:46 FetchAvailableModels failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": EOF`,
 			wantKind:      ErrorKindContextOverflow,
 			wantRetryable: false,
@@ -1334,13 +1334,17 @@ func TestStandaloneAndUnmistakableQuotaDoNotRetry(t *testing.T) {
 const overflowSample = "[400001] Input tokens (732581) plus max_tokens (382738) total 1115319, which exceeds the model context limit 1048576. Please shorten the input messages or reduce max_tokens. (HTTP 400, invalid_request_error)"
 
 func TestContextOverflowClassification(t *testing.T) {
-	for _, raw := range []string{overflowSample, "failed to resume: " + overflowSample, "context_window_exceeded", "context window exceeded", "exceeds the context window", "exceeds maximum context length", "exceeds the model's maximum context length", "prompt is too long", "input is too long", "input length and max_tokens exceed context limit"} {
+	for _, raw := range []string{
+		"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+		"This model's maximum context length is 65536 tokens. However, you requested 70000 tokens.",
+		overflowSample, "failed to resume: " + overflowSample, "context_window_exceeded", "context window exceeded", "exceeds the context window", "exceeds maximum context length", "exceeds the model's maximum context length", "prompt is too long", "input is too long", "input length and max_tokens exceed context limit",
+	} {
 		c := ClassifyRuntimeError(nil, raw)
 		if c.Kind != ErrorKindContextOverflow || c.Retryable || c.SessionExpired || !isEndlessFatalStatusNote(formatTopicErrorNote("Flash", "stream", c, raw, 0)) {
 			t.Errorf("%s: %+v", raw, c)
 		}
 	}
-	for _, raw := range []string{"context window size: 1000000", "[400001]", "max_tokens", "model context limit", "maximum context length is 8192"} {
+	for _, raw := range []string{"context window size: 1000000", "[400001]", "max_tokens", "model context limit", "configured context window size is 128000"} {
 		if ClassifyRuntimeError(nil, raw).Kind == ErrorKindContextOverflow {
 			t.Error(raw)
 		}

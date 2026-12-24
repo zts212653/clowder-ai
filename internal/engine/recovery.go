@@ -76,6 +76,8 @@ var (
 	contextOverflowPatterns = []string{
 		"context_length_exceeded",
 		"context_window_exceeded",
+		"ran out of room in the model's context window",
+		"this model's maximum context length is",
 		"context window exceeded",
 		"exceeds the context window",
 		"exceeds the model context limit",
@@ -372,8 +374,8 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 	if isModelLookupError {
 		return ClassifiedError{
 			Kind:    ErrorKindInvalidModel,
-			Summary: "模型配置或上下文受限",
-			Hint:    "请检查成员模型设置或缩短上下文",
+			Summary: "模型配置不可用",
+			Hint:    "请检查成员模型设置",
 		}, true
 	}
 

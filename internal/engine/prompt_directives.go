@@ -43,7 +43,7 @@ func historyErrorKindLabel(kind RuntimeErrorKind, loc i18n.Locale) string {
 		case ErrorKindContextOverflow:
 			return "context limit exceeded"
 		case ErrorKindInvalidModel:
-			return "model configuration or context limit"
+			return "model configuration unavailable"
 		case ErrorKindPermission:
 			return "CLI unavailable or permission denied"
 		}
@@ -63,7 +63,7 @@ func historyErrorKindLabel(kind RuntimeErrorKind, loc i18n.Locale) string {
 	case ErrorKindContextOverflow:
 		return "上下文超限"
 	case ErrorKindInvalidModel:
-		return "模型配置或上下文受限"
+		return "模型配置不可用"
 	case ErrorKindPermission:
 		return "CLI 不可用或权限受限"
 	}
