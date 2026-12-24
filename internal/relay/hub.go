@@ -194,6 +194,9 @@ func (h *Hub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /relay/health", h.handleHealth)
 	mux.HandleFunc("GET /api/v1/health", h.handleHealth)
+	mux.HandleFunc("GET /relay/protocol", h.handleProtocolDoc)
+	mux.HandleFunc("GET /relay/protocol.md", h.handleProtocolDoc)
+	mux.HandleFunc("GET /llms.txt", h.handleProtocolDoc)
 	mux.HandleFunc("GET /relay/daemon", h.handleDaemonWS)
 	mux.HandleFunc("GET /relay/client", h.handleClientWS)
 	mux.HandleFunc("PUT /relay/invites/{id}", h.handlePutBlindInvite)
@@ -203,10 +206,27 @@ func (h *Hub) Handler() http.Handler {
 	h.registerPeerMailboxRoutes(mux)
 	h.registerRoomRoutes(mux)
 	if h.webFS != nil {
-		mux.Handle("/", h.staticWebHandler())
+		staticHandler := h.staticWebHandler()
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" && wantsRelayProtocolDoc(r, true) {
+				h.handleProtocolDoc(w, r)
+				return
+			}
+			if r.URL.Path == "/" {
+				w.Header().Set("Vary", "Accept, User-Agent")
+				w.Header().Set("Link", relayProtocolLinkHeader)
+			}
+			staticHandler.ServeHTTP(w, r)
+		})
 	} else {
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" && wantsRelayProtocolDoc(r, false) {
+				h.handleProtocolDoc(w, r)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Vary", "Accept, User-Agent")
+			w.Header().Set("Link", relayProtocolLinkHeader)
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "mode": "relay"})
 		})
 	}
@@ -240,6 +260,7 @@ func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"uptimeSec":        int64(time.Since(h.startedAt).Seconds()),
 		"tokenRequired":    h.token != "",
 		"telemetryEnabled": telemetryEnabled,
+		"protocolUrl":      "/relay/protocol",
 	})
 }
 
