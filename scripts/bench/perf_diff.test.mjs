@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,8 @@ import test from "node:test";
 import { parseBenchText } from "./run.mjs";
 import {
   DEFAULT_THRESHOLDS,
+  listChangedFiles,
+  resolvePerfBase,
   evaluatePerfDiff,
   formatMarkdownSummary,
   selectBenchPackages,
@@ -123,4 +125,34 @@ test("CLI --compare writes Markdown summary and returns exit 0 on pass and exit 
   assert.match(failRun.stdout, /Gate status: \*\*FAIL\*\*/);
   assert.match(failRun.stdout, /❌ BLOCK/);
   assert.match(formatMarkdownSummary(evaluatePerfDiff(parseBenchText(fs.readFileSync(baseFile, "utf8")), parseBenchText(fs.readFileSync(badHead, "utf8")))), /Blocking Regressions/);
+});
+
+test("perf scope excludes main changes only for a matching PR merge parent", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "perf-base-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd, windowsHide: true, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Perf Test");
+  git("config", "user.email", "perf@example.invalid");
+  git("config", "commit.gpgsign", "false");
+  const commit = (file) => {
+    fs.writeFileSync(path.join(cwd, file), file);
+    git("add", file);
+    git("commit", "-qm", file);
+    return git("rev-parse", "HEAD");
+  };
+  const base = commit("initial");
+  git("checkout", "-qb", "pr");
+  const pr = commit("pr-only");
+  git("checkout", "-q", "main");
+  const main = commit("main-only");
+  assert.equal(resolvePerfBase(cwd, pr).sha, base);
+
+  git("merge", "-q", "--no-ff", "pr", "-m", "synthetic merge");
+  assert.deepEqual(listChangedFiles(cwd, base), ["main-only", "pr-only"]);
+  const effective = resolvePerfBase(cwd, base);
+  assert.equal(effective.sha, main);
+  assert.deepEqual(listChangedFiles(cwd, effective.sha), ["pr-only"]);
+  assert.equal(resolvePerfBase(cwd, main).sha, main);
+  assert.equal(resolvePerfBase(cwd, pr).sha, pr);
 });
