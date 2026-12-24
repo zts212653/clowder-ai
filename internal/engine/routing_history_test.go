@@ -13,6 +13,26 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+// resolveExplicitOrFallbackFromMessages adapts full store.Message fixtures to the slim routing
+// projection so routing tests can keep constructing realistic message slices without a second
+// production routing entrypoint.
+func resolveExplicitOrFallbackFromMessages(
+	content string,
+	topic store.Topic,
+	agents []store.Agent,
+	history []store.Message,
+	allowFallback bool,
+) RoutingDecision {
+	rows := make([]store.RoutingHistoryMessage, len(history))
+	for i, m := range history {
+		rows[i] = store.RoutingHistoryMessage{
+			ID: m.ID, TopicID: m.TopicID, Seq: m.Seq, Channel: m.Channel,
+			SenderType: m.SenderType, AgentID: m.AgentID, Content: m.Content, Status: m.Status,
+		}
+	}
+	return ResolveExplicitOrFallbackRouting(content, topic, agents, rows, allowFallback)
+}
+
 // TestRoutingHistorySlimProjectionSemantics verifies the slim routing projection used by
 // PreviewRouting / PostUserMessage / event / schedule routing keeps exactly the fields routing
 // depends on: channel, sender, agent, status, and user content for non-DM rows only.
@@ -29,17 +49,19 @@ func TestRoutingHistorySlimProjectionSemantics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create topic: %v", err)
 	}
-	seed := func(ch store.MessageChannel, sender store.SenderType, agentID, content string, status store.MessageStatus, thinking, tools string) {
+	seed := func(ch store.MessageChannel, sender store.SenderType, agentID, content string, status store.MessageStatus, thinking string, tools []store.ToolEvent) {
 		if _, err := st.CreateMessage(ctx, store.Message{
 			TopicID: tp.ID, Channel: ch, SenderType: sender, AgentID: agentID, Content: content,
-			Status: status, Thinking: thinking, ToolEvents: []store.ToolEvent{},
+			Status: status, Thinking: thinking, ToolEvents: tools,
 		}); err != nil {
 			t.Fatalf("seed message: %v", err)
 		}
 	}
-	seed(store.ChannelPublic, store.SenderUser, "", "公开用户消息 @claude", store.StatusComplete, "secret-thinking", "[]")
-	seed(store.ChannelDM, store.SenderUser, "", "私聊 @codex", store.StatusComplete, "dm-thinking", "[]")
-	seed(store.ChannelPublic, store.SenderAgent, "gemini", "agent 正文", store.StatusComplete, "agent-thinking", "[{\"type\":\"tool_use\"}]")
+	seed(store.ChannelPublic, store.SenderUser, "", "公开用户消息 @claude", store.StatusComplete, "secret-thinking", nil)
+	seed(store.ChannelDM, store.SenderUser, "", "私聊 @codex", store.StatusComplete, "dm-thinking", nil)
+	seed(store.ChannelPublic, store.SenderAgent, "gemini", "agent 正文", store.StatusComplete, "agent-thinking", []store.ToolEvent{
+		{Type: "tool_use", ToolName: "run_command", Input: `{"command":"go test ./..."}`},
+	})
 
 	rows, err := st.ListRoutingHistory(ctx, tp.ID)
 	if err != nil {
@@ -107,7 +129,7 @@ func TestRoutingHistoryFallbackMatchesFullHistory(t *testing.T) {
 	}
 	topic := store.Topic{ID: tp.ID, Title: "等价性"}
 
-	gotFull := ResolveExplicitOrFallback("帮我继续", topic, agents, full, true)
+	gotFull := resolveExplicitOrFallbackFromMessages("帮我继续", topic, agents, full, true)
 	gotSlim := ResolveExplicitOrFallbackRouting("帮我继续", topic, agents, slim, true)
 	if len(gotSlim.TargetAgentIDs) != 1 || gotSlim.TargetAgentIDs[0] != "claude" {
 		t.Fatalf("expected fallback to reuse public history @claude, got %+v", gotSlim)
@@ -126,7 +148,7 @@ func TestRoutingHistoryFallbackMatchesFullHistory(t *testing.T) {
 	cleanFull, _ := st.ListMessages(ctx, cleanTP.ID, 0)
 	cleanSlim, _ := st.ListRoutingHistory(ctx, cleanTP.ID)
 	cleanTopic := store.Topic{ID: cleanTP.ID, Title: "最近回复"}
-	gotFromFull := ResolveExplicitOrFallback("继续", cleanTopic, agents, cleanFull, true)
+	gotFromFull := resolveExplicitOrFallbackFromMessages("继续", cleanTopic, agents, cleanFull, true)
 	gotFromSlim := ResolveExplicitOrFallbackRouting("继续", cleanTopic, agents, cleanSlim, true)
 	if gotFromSlim.TargetAgentIDs[0] != "gemini" || gotFromSlim.TargetAgentIDs[0] != gotFromFull.TargetAgentIDs[0] {
 		t.Fatalf("expected last public replying agent gemini; slim=%+v full=%+v", gotFromSlim, gotFromFull)

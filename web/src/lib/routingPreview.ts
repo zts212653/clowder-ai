@@ -128,7 +128,7 @@ function resolveFallbackRoutingTarget(params: {
 }
 
 /**
- * Mirrors internal/engine/engine.go PreviewRouting + ResolveExplicitOrFallback synchronously
+ * Mirrors internal/engine/engine.go PreviewRouting + ResolveExplicitOrFallbackRouting synchronously
  * so switching topics renders the exact target on frame 1 with zero empty-pill flicker.
  */
 export function computeTopicRoutingPreview(
@@ -240,7 +240,7 @@ export function computeTopicRoutingPreview(
 }
 
 /**
- * Mirrors internal/engine/mention.go ResolveExplicitOrFallback for a new-topic draft
+ * Mirrors internal/engine/mention.go ResolveExplicitOrFallbackRouting for a new-topic draft
  * (before a topicId exists on the backend), sharing the exact same single-source-of-truth
  * mention parser (`buildMentionAliasTable` + `findInlineTokensInText`) used by composer highlighting.
  */
@@ -419,12 +419,9 @@ export function summarizeRoutingPreview(
   };
 }
 
-export interface RemoteRoutingPreviewPlan {
-  /** Skip the remote request entirely (draft variant, no topic, or cat-group topic). */
-  skip: boolean;
-  /** Debounce window before firing the request. */
-  delayMs: number;
-}
+export type RemoteRoutingPreviewPlan =
+  | { skip: true; delayMs: 0 }
+  | { skip: false; delayMs: number; topicId: string };
 
 /**
  * Decides whether a remote routing preview should fire and how long to debounce it.
@@ -443,5 +440,102 @@ export function planRemoteRoutingPreview(args: {
     return { skip: true, delayMs: 0 };
   }
   const immediate = args.topicChanged || args.keyChanged || args.draftText.trim() === "";
-  return { skip: false, delayMs: immediate ? 0 : 150 };
+  return {
+    skip: false,
+    delayMs: immediate ? 0 : 150,
+    topicId: args.topicId,
+  };
+}
+
+export interface RoutingPreviewRequestSnapshot {
+  topicId: string;
+  draftText: string;
+  refreshKey: string;
+}
+
+export interface RoutingPreviewRunOptions {
+  variant: "chat" | "draft";
+  topicId?: string;
+  isCatGroup: boolean;
+  draftText: string;
+  refreshKey: string;
+  fetchPreview: (
+    topicId: string,
+    content: string,
+    signal?: AbortSignal,
+  ) => Promise<RoutingDecision>;
+  onDecision: (request: RoutingPreviewRequestSnapshot, decision: RoutingDecision) => void;
+  onSkip?: () => void;
+  schedule?: (callback: () => void, delayMs: number) => number;
+  cancelSchedule?: (id: number) => void;
+}
+
+export interface RoutingPreviewScheduler {
+  /**
+   * Plans and starts the preview request for one draft state (one effect run).
+   * Returns a cleanup that clears the pending timer and aborts the in-flight request, so
+   * stale previews from a previous draft/topic/unmount never occupy a browser connection.
+   */
+  run(options: RoutingPreviewRunOptions): () => void;
+}
+
+function defaultSchedulePreview(callback: () => void, delayMs: number): number {
+  return globalThis.setTimeout(callback, delayMs) as unknown as number;
+}
+
+function defaultCancelPreviewSchedule(id: number): void {
+  globalThis.clearTimeout(id);
+}
+
+/**
+ * Stateful scheduler used by the composer routing preview effect: tracks the last topic and
+ * refresh key to choose debounce vs immediate, and owns the AbortController for each request.
+ */
+export function createRoutingPreviewScheduler(): RoutingPreviewScheduler {
+  let lastTopicId: string | undefined;
+  let lastRefreshKey = "";
+
+  return {
+    run(options) {
+      const topicChanged = lastTopicId !== options.topicId;
+      const keyChanged = lastRefreshKey !== options.refreshKey;
+      const plan = planRemoteRoutingPreview({
+        variant: options.variant,
+        topicId: options.topicId,
+        isCatGroup: options.isCatGroup,
+        draftText: options.draftText,
+        topicChanged,
+        keyChanged,
+      });
+      if (plan.skip) {
+        lastTopicId = undefined;
+        options.onSkip?.();
+        return () => {};
+      }
+      const { topicId } = plan;
+      const { draftText, refreshKey } = options;
+      lastTopicId = topicId;
+      lastRefreshKey = refreshKey;
+      const schedule = options.schedule ?? defaultSchedulePreview;
+      const cancelSchedule = options.cancelSchedule ?? defaultCancelPreviewSchedule;
+      let cancelled = false;
+      let controller: AbortController | null = null;
+      const timer = schedule(() => {
+        if (cancelled) return;
+        controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        void options
+          .fetchPreview(topicId, draftText, controller?.signal)
+          .then((decision) => {
+            if (cancelled) return;
+            options.onDecision({ topicId, draftText, refreshKey }, decision);
+          })
+          .catch(() => {});
+      }, plan.delayMs);
+      return () => {
+        cancelled = true;
+        cancelSchedule(timer);
+        controller?.abort();
+      };
+    },
+  };
 }

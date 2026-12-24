@@ -5,15 +5,11 @@ import { createTopicRefreshCoalescer } from "../src/lib/topicRefreshCoalescer.ts
 test("createTopicRefreshCoalescer: concurrent triggers share one request and collapse bursts into a single trailing refresh", async () => {
   let calls = 0;
   let releaseFirst: (() => void) | null = null;
-  let releaseFirstFailure: ((err: unknown) => void) | null = null;
-  const coalescer = createTopicRefreshCoalescer(async (failures) => {
+  const coalescer = createTopicRefreshCoalescer(async () => {
     calls += 1;
     if (calls === 1) {
-      await new Promise<void>((resolve, reject) => {
+      await new Promise<void>((resolve) => {
         releaseFirst = resolve;
-        releaseFirstFailure = reject;
-      }).catch((err) => {
-        for (const onFailure of failures) onFailure?.(err);
       });
     }
   });
@@ -25,7 +21,8 @@ test("createTopicRefreshCoalescer: concurrent triggers share one request and col
   assert.equal(calls, 1, "only one request should be in flight");
 
   releaseFirst?.();
-  await Promise.all([p1, p2, p3]);
+  await p1;
+  await Promise.all([p2, p3]);
   assert.equal(calls, 2, "burst should collapse into exactly one trailing refresh");
 
   // After settling, a new trigger starts a fresh request.
@@ -33,29 +30,72 @@ test("createTopicRefreshCoalescer: concurrent triggers share one request and col
   assert.equal(calls, 3);
 });
 
-test("createTopicRefreshCoalescer: preserves each caller's onFailure callback when the joined refresh fails", async () => {
-  const errors: unknown[] = [];
-  let attempts = 0;
-  const coalescer = createTopicRefreshCoalescer(async (failures) => {
-    attempts += 1;
-    if (attempts <= 2) {
-      const err = new Error(`boom-${attempts}`);
-      for (const onFailure of failures) onFailure?.(err);
-    }
+test("createTopicRefreshCoalescer: settles each round's callers independently and reports failures only to that round", async () => {
+  const errors: Array<[string, unknown]> = [];
+  const resolvers: Array<() => void> = [];
+  let round = 0;
+  const coalescer = createTopicRefreshCoalescer((failures) => {
+    round += 1;
+    const current = round;
+    return new Promise<void>((resolve) => {
+      resolvers[current - 1] = () => {
+        if (current === 2) {
+          const err = new Error("boom-trailing");
+          for (const onFailure of failures) onFailure?.(err);
+        }
+        resolve();
+      };
+    });
   });
 
-  const first = coalescer((e) => errors.push(["first", e]));
-  const second = coalescer((e) => errors.push(["second", e]));
-  await Promise.all([first, second]);
+  const a = coalescer((err) => errors.push(["a", err]));
+  const b = coalescer((err) => errors.push(["b", err]));
+  assert.equal(round, 1);
 
-  // Attempt 1 (original request) failed -> first's callback. Attempt 2 (trailing refresh) also
-  // failed -> both first's and second's callbacks fire for the refresh they joined.
-  assert.equal(attempts, 2);
+  // Round 1 succeeds. A must settle immediately without waiting for B's trailing refresh.
+  resolvers[0]();
+  await a;
+  assert.deepEqual(errors, []);
+  assert.equal(round, 2, "B's trailing round should now be in flight");
+
+  // C arrives during round 2 and joins round 3; it must not delay A or B.
+  const c = coalescer((err) => errors.push(["c", err]));
+  resolvers[1]();
+  await b;
   assert.deepEqual(
     errors.map(([who]) => who),
-    ["first", "first", "second"],
+    ["b"],
+    "only the caller of the failed round gets its failure callback",
   );
-  assert.ok((errors[0] as [string, Error])[1] instanceof Error);
+  assert.equal(round, 3, "C's round should start after round 2 settles");
+
+  resolvers[2]();
+  await c;
+  assert.deepEqual(
+    errors.map(([who]) => who),
+    ["b"],
+  );
+});
+
+test("createTopicRefreshCoalescer: a thrown runOnce is reported to that round's callers and clears in-flight state", async () => {
+  const errors: unknown[] = [];
+  let calls = 0;
+  const coalescer = createTopicRefreshCoalescer(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("driver-down");
+  });
+
+  const first = coalescer((err) => errors.push(err));
+  const second = coalescer();
+  await Promise.all([first, second]);
+
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0] instanceof Error);
+  assert.equal(calls, 2, "the queued caller still gets its own follow-up round");
+
+  // A later trigger must not be stuck behind the failed round.
+  await coalescer();
+  assert.equal(calls, 3);
 });
 
 test("createTopicRefreshCoalescer: sequential awaits do not coalesce", async () => {

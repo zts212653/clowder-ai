@@ -1205,17 +1205,24 @@ func TestLatestPublicMessagesByTopicIndexedSeekAndSemantics(t *testing.T) {
 		return m.ID
 	}
 
-	// Topic A: eligible public user message, then later ineligible rows (streaming, blank, DM).
-	seed(tpA.ID, ChannelPublic, SenderUser, "", "A 第一条", StatusComplete)
+	// Topic A: valid public messages first, then newer ineligible rows (streaming / blank /
+	// DM at higher seq) to prove tail filtering never picks them over an older valid row.
+	seed(tpA.ID, ChannelPublic, SenderUser, "", "A 旧一条", StatusComplete)
+	wantA := seed(tpA.ID, ChannelPublic, SenderAgent, "codex", "  A 最新有效  ", StatusComplete)
 	seed(tpA.ID, ChannelPublic, SenderAgent, "codex", "A streaming tail", StatusStreaming)
 	seed(tpA.ID, ChannelPublic, SenderAgent, "codex", "   ", StatusComplete)
-	wantA := seed(tpA.ID, ChannelPublic, SenderAgent, "codex", "  A 最新有效  ", StatusComplete)
 	seed(tpA.ID, ChannelDM, SenderAgent, "codex", "A 私聊不选", StatusComplete)
 
-	// Topic B: legacy empty channel counts as public too; seed an older row first so the last
-	// eligible row must win.
+	// Topic B: legacy DBs could store channel='' directly. CreateMessage rewrites empty to
+	// 'public', so insert the oldest-style row via raw SQL to exercise the real empty-channel path.
 	seed(tpB.ID, ChannelPublic, SenderUser, "", "B 较早一条", StatusComplete)
-	wantB := seed(tpB.ID, "", SenderUser, "", "B 空 channel 最新", StatusComplete)
+	if _, err := st.db.ExecContext(ctx, `
+		INSERT INTO messages (id, topic_id, seq, channel, sender_type, sender_name, agent_id, content, status, created_at)
+		VALUES (?, ?, ?, '', 'user', '', '', ?, 'complete', ?)`,
+		"m-legacy-empty-channel", tpB.ID, int64(2), "B 空 channel 最新", "2026-01-01T00:00:00.000000000Z"); err != nil {
+		t.Fatalf("insert legacy empty-channel message: %v", err)
+	}
+	wantB := "m-legacy-empty-channel"
 
 	// Topic Empty: only ineligible rows -> must be absent from map.
 	seed(tpEmpty.ID, ChannelPublic, SenderUser, "", "   ", StatusComplete)
@@ -1240,8 +1247,12 @@ func TestLatestPublicMessagesByTopicIndexedSeekAndSemantics(t *testing.T) {
 			t.Fatalf("LatestPublicMessagesByTopic plan contains forbidden %q:\n%s", bad, plan)
 		}
 	}
-	if strings.Contains(upper, "SCAN MESSAGES") {
-		t.Fatalf("LatestPublicMessagesByTopic must not full-scan messages:\n%s", plan)
+	// The production SQL aliases messages as m / m2; SQLite prints "SCAN m" or "SCAN m2"
+	// for a full scan, while SCAN t (driving topics) is expected and allowed.
+	for _, line := range strings.Split(plan, "\n") {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(line)), "SCAN M") {
+			t.Fatalf("LatestPublicMessagesByTopic must not scan messages table/alias:\n%s", plan)
+		}
 	}
 
 	if got := latest[tpA.ID].ID; got != wantA {

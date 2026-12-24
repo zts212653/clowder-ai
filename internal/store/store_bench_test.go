@@ -275,39 +275,46 @@ func BenchmarkRoutingHistoryLargeTopic(b *testing.B) {
 }
 
 // BenchmarkLatestPublicMessagesByTopic compares the legacy ROW_NUMBER() window query against
-// the indexed per-topic rowid seek on a 300-topic corpus.
+// the indexed per-topic rowid seek on a 300-topic corpus. Both sides run the same full row
+// pipeline (queryMessageRows column projection, scanMessage JSON decoding, map build) so the
+// measured difference is purely the SQL query plan.
 func BenchmarkLatestPublicMessagesByTopic(b *testing.B) {
 	ctx := context.Background()
 	fx := seedStoreBenchFixture(b, 300, 10, 900)
-	legacySQL := `
-		SELECT ` + fx.st.messageSelectSQL() + `
-		FROM (
-			SELECT *, ROW_NUMBER() OVER (PARTITION BY topic_id ORDER BY seq DESC) AS rn
-			FROM messages
-			WHERE (channel = '' OR channel = 'public')
-			  AND status != 'streaming'
-			  AND TRIM(content) != ''
-		)
-		WHERE rn = 1`
 
 	b.Run("LegacyRowNumberWindow", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			rows, err := fx.st.db.QueryContext(ctx, legacySQL)
+			rows, err := fx.st.queryMessageRows(ctx, fx.st.db, func(cols string) string {
+				return `SELECT ` + cols + `
+				FROM (
+					SELECT *, ROW_NUMBER() OVER (PARTITION BY topic_id ORDER BY seq DESC) AS rn
+					FROM messages
+					WHERE (channel = '' OR channel = 'public')
+					  AND status != 'streaming'
+					  AND TRIM(content) != ''
+				)
+				WHERE rn = 1`
+			})
 			if err != nil {
 				b.Fatalf("legacy query: %v", err)
 			}
-			count := 0
+			out := make(map[string]Message)
 			for rows.Next() {
-				count++
+				m, err := scanMessage(rows)
+				if err != nil {
+					_ = rows.Close()
+					b.Fatalf("legacy scan: %v", err)
+				}
+				out[m.TopicID] = m
 			}
 			if err := rows.Err(); err != nil {
 				_ = rows.Close()
 				b.Fatalf("legacy rows: %v", err)
 			}
 			_ = rows.Close()
-			if count == 0 {
+			if len(out) == 0 {
 				b.Fatalf("legacy query returned no rows")
 			}
 		}

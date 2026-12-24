@@ -614,12 +614,12 @@ func TestMentionRenamedAgentFollowsNewName(t *testing.T) {
 		{ID: "claude2", Name: "Claude", DisplayName: "Claude", Adapter: "claude", Available: true},
 	}
 
-	gotRenamed := ResolveExplicitOrFallback("@宪宪 帮忙看看这段代码", store.Topic{}, agents, nil, false)
+	gotRenamed := resolveExplicitOrFallbackFromMessages("@宪宪 帮忙看看这段代码", store.Topic{}, agents, nil, false)
 	if !gotRenamed.Explicit || len(gotRenamed.TargetAgentIDs) != 1 || gotRenamed.TargetAgentIDs[0] != "claude" {
 		t.Fatalf("expected @宪宪 to match renamed agent, got %+v", gotRenamed)
 	}
 
-	gotOther := ResolveExplicitOrFallback("@Claude 看下另一个问题", store.Topic{}, agents, nil, false)
+	gotOther := resolveExplicitOrFallbackFromMessages("@Claude 看下另一个问题", store.Topic{}, agents, nil, false)
 	if !gotOther.Explicit || len(gotOther.TargetAgentIDs) != 1 || gotOther.TargetAgentIDs[0] != "claude2" {
 		t.Fatalf("expected @Claude to match only Claude without colliding on renamed agent's old ID, got %+v", gotOther)
 	}
@@ -1543,7 +1543,7 @@ func TestRoutingIgnoresMixedCaseURLMentions(t *testing.T) {
 		{ID: "claude", Name: "Claude", Adapter: "mock", Available: true},
 		{ID: "codex", Name: "Codex", Adapter: "mock", Available: true},
 	}
-	got := ResolveExplicitOrFallback("HTTPS://a.test/@claude?q=@all#ideate @codex", store.Topic{}, agents, nil, true)
+	got := resolveExplicitOrFallbackFromMessages("HTTPS://a.test/@claude?q=@all#ideate @codex", store.Topic{}, agents, nil, true)
 	if !got.Explicit || got.Mode != ModeExecute || len(got.TargetAgentIDs) != 1 || got.TargetAgentIDs[0] != "codex" {
 		t.Fatalf("expected only the standalone mention, got %+v", got)
 	}
@@ -1564,27 +1564,27 @@ func TestFallbackRoutingLeadFirstAndSingleTarget(t *testing.T) {
 	}
 
 	// 1. Topic has an available lead: implicit message routes ONLY to lead even after multi-@ history.
-	gotLead := ResolveExplicitOrFallback("继续推进吧", store.Topic{LeadAgentID: "claude"}, agents, multiMentionHistory, true)
+	gotLead := resolveExplicitOrFallbackFromMessages("继续推进吧", store.Topic{LeadAgentID: "claude"}, agents, multiMentionHistory, true)
 	if gotLead.Explicit || gotLead.Layer != "fallback" || gotLead.Mode != ModeExecute ||
 		len(gotLead.TargetAgentIDs) != 1 || gotLead.TargetAgentIDs[0] != "claude" {
 		t.Fatalf("expected fallback to lead claude (serial), got %+v", gotLead)
 	}
 
 	// 2. Explicit @ still overrides topic lead.
-	gotExplicit := ResolveExplicitOrFallback("@gemini 你来写单测", store.Topic{LeadAgentID: "claude"}, agents, multiMentionHistory, true)
+	gotExplicit := resolveExplicitOrFallbackFromMessages("@gemini 你来写单测", store.Topic{LeadAgentID: "claude"}, agents, multiMentionHistory, true)
 	if !gotExplicit.Explicit || gotExplicit.Layer != "layer1_explicit" ||
 		len(gotExplicit.TargetAgentIDs) != 1 || gotExplicit.TargetAgentIDs[0] != "gemini" {
 		t.Fatalf("expected explicit @gemini to override lead, got %+v", gotExplicit)
 	}
 
 	// 3. Unavailable lead degrades cleanly to first available @ from previous user message.
-	gotOfflineLead := ResolveExplicitOrFallback("继续", store.Topic{LeadAgentID: "offline"}, agents, multiMentionHistory, true)
+	gotOfflineLead := resolveExplicitOrFallbackFromMessages("继续", store.Topic{LeadAgentID: "offline"}, agents, multiMentionHistory, true)
 	if len(gotOfflineLead.TargetAgentIDs) != 1 || gotOfflineLead.TargetAgentIDs[0] != "codex" || gotOfflineLead.Mode != ModeExecute {
 		t.Fatalf("expected offline lead to degrade to first previous @ (codex), got %+v", gotOfflineLead)
 	}
 
 	// 4. No lead + previous user message @'d multiple agents -> ONLY first available @ (not all).
-	gotFirstMention := ResolveExplicitOrFallback("补充一句", store.Topic{}, agents, multiMentionHistory, true)
+	gotFirstMention := resolveExplicitOrFallbackFromMessages("补充一句", store.Topic{}, agents, multiMentionHistory, true)
 	if gotFirstMention.Mode != ModeExecute || len(gotFirstMention.TargetAgentIDs) != 1 || gotFirstMention.TargetAgentIDs[0] != "codex" {
 		t.Fatalf("expected single target [codex] after multi-@ without lead, got %+v", gotFirstMention)
 	}
@@ -1593,7 +1593,7 @@ func TestFallbackRoutingLeadFirstAndSingleTarget(t *testing.T) {
 	partialAvailHistory := []store.Message{
 		{ID: "m1", SenderType: store.SenderUser, Content: "@offline @gemini @codex 帮忙看下"},
 	}
-	gotSkipOffline := ResolveExplicitOrFallback("继续", store.Topic{}, agents, partialAvailHistory, true)
+	gotSkipOffline := resolveExplicitOrFallbackFromMessages("继续", store.Topic{}, agents, partialAvailHistory, true)
 	if len(gotSkipOffline.TargetAgentIDs) != 1 || gotSkipOffline.TargetAgentIDs[0] != "gemini" {
 		t.Fatalf("expected skip unavailable first @ to [gemini], got %+v", gotSkipOffline)
 	}
@@ -1602,7 +1602,7 @@ func TestFallbackRoutingLeadFirstAndSingleTarget(t *testing.T) {
 	allMentionHistory := []store.Message{
 		{ID: "m1", SenderType: store.SenderUser, Content: "@all 各自发表意见"},
 	}
-	gotAfterAll := ResolveExplicitOrFallback("再补充一点", store.Topic{}, agents, allMentionHistory, true)
+	gotAfterAll := resolveExplicitOrFallbackFromMessages("再补充一点", store.Topic{}, agents, allMentionHistory, true)
 	if len(gotAfterAll.TargetAgentIDs) != 1 || gotAfterAll.TargetAgentIDs[0] != "claude" {
 		t.Fatalf("expected single target [claude] after @all without lead, got %+v", gotAfterAll)
 	}
@@ -1614,23 +1614,23 @@ func TestFallbackRoutingLeadFirstAndSingleTarget(t *testing.T) {
 		{ID: "m3", Channel: store.ChannelDM, SenderType: store.SenderAgent, AgentID: "gemini", Status: store.StatusComplete, Content: "私聊内容"},
 		{ID: "m4", SenderType: store.SenderAgent, AgentID: "claude", Status: store.StatusStreaming, Content: "未完成流"},
 	}
-	gotReplier := ResolveExplicitOrFallback("那接着做吧", store.Topic{}, agents, replierHistory, true)
+	gotReplier := resolveExplicitOrFallbackFromMessages("那接着做吧", store.Topic{}, agents, replierHistory, true)
 	if len(gotReplier.TargetAgentIDs) != 1 || gotReplier.TargetAgentIDs[0] != "codex" {
 		t.Fatalf("expected latest completed public replier [codex], got %+v", gotReplier)
 	}
 
 	// 8. Empty history without lead falls back to preferred[0], then first available.
-	gotPref := ResolveExplicitOrFallback("你好", store.Topic{PreferredAgentIDs: []string{"offline", "gemini", "codex"}}, agents, nil, true)
+	gotPref := resolveExplicitOrFallbackFromMessages("你好", store.Topic{PreferredAgentIDs: []string{"offline", "gemini", "codex"}}, agents, nil, true)
 	if len(gotPref.TargetAgentIDs) != 1 || gotPref.TargetAgentIDs[0] != "gemini" {
 		t.Fatalf("expected first available preferred agent [gemini], got %+v", gotPref)
 	}
-	gotDefault := ResolveExplicitOrFallback("你好", store.Topic{}, agents, nil, true)
+	gotDefault := resolveExplicitOrFallbackFromMessages("你好", store.Topic{}, agents, nil, true)
 	if len(gotDefault.TargetAgentIDs) != 1 || gotDefault.TargetAgentIDs[0] != "claude" {
 		t.Fatalf("expected global first available [claude], got %+v", gotDefault)
 	}
 
 	// 9. Explicit #ideate with multiple preferred agents still fans out in parallel.
-	gotIdeate := ResolveExplicitOrFallback("#ideate 发散下方案", store.Topic{
+	gotIdeate := resolveExplicitOrFallbackFromMessages("#ideate 发散下方案", store.Topic{
 		LeadAgentID:       "claude",
 		PreferredAgentIDs: []string{"codex", "gemini"},
 	}, agents, multiMentionHistory, true)

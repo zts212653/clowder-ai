@@ -4,6 +4,7 @@ import type { Agent, RoutingDecision } from "../src/lib/api.ts";
 import {
   computeDraftRoutingPreview,
   computeTopicRoutingPreview,
+  createRoutingPreviewScheduler,
   planRemoteRoutingPreview,
   sameRoutingDecision,
   summarizeRoutingPreview,
@@ -337,15 +338,118 @@ test("planRemoteRoutingPreview: skips cat-group topics and debounces typing whil
     keyChanged: false,
   };
   // Normal typing is debounced 150ms.
-  assert.deepEqual(planRemoteRoutingPreview(base), { skip: false, delayMs: 150 });
+  assert.deepEqual(planRemoteRoutingPreview(base), { skip: false, delayMs: 150, topicId: "t1" });
   // Topic switch and refresh-key changes fire immediately.
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, topicChanged: true }), { skip: false, delayMs: 0 });
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, keyChanged: true }), { skip: false, delayMs: 0 });
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, topicChanged: true }), { skip: false, delayMs: 0, topicId: "t1" });
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, keyChanged: true }), { skip: false, delayMs: 0, topicId: "t1" });
   // Empty draft still fetches the default routing immediately.
-  assert.deepEqual(planRemoteRoutingPreview({ ...base, draftText: "   " }), { skip: false, delayMs: 0 });
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, draftText: "   " }), { skip: false, delayMs: 0, topicId: "t1" });
   // Cat-group topics resolve locally and never hit the remote preview API.
   assert.deepEqual(planRemoteRoutingPreview({ ...base, isCatGroup: true }), { skip: true, delayMs: 0 });
   // Draft variant and missing topic id never fetch.
   assert.deepEqual(planRemoteRoutingPreview({ ...base, variant: "draft" }), { skip: true, delayMs: 0 });
   assert.deepEqual(planRemoteRoutingPreview({ ...base, topicId: undefined }), { skip: true, delayMs: 0 });
+});
+
+test("createRoutingPreviewScheduler: aborts real request signals on draft change, topic change and unmount, and never requests for cat-group", async () => {
+  const decision: RoutingDecision = {
+    targetAgentIds: ["claude"],
+    mode: "execute",
+    critique: false,
+    explicit: false,
+    layer: "fallback",
+  };
+  const scheduled: Array<{ callback: () => void; delayMs: number }> = [];
+  const deferreds: Array<{ resolve: (d: RoutingDecision) => void }> = [];
+  const calls: Array<{ topicId: string; content: string; signal?: AbortSignal }> = [];
+  const decisions: string[] = [];
+  const scheduler = createRoutingPreviewScheduler();
+
+  const run = (overrides: Partial<Parameters<typeof scheduler.run>[0]> = {}) =>
+    scheduler.run({
+      variant: "chat",
+      topicId: "t1",
+      isCatGroup: false,
+      draftText: "hello",
+      refreshKey: "k1",
+      fetchPreview: (topicId, content, signal) => {
+        calls.push({ topicId, content, signal });
+        return new Promise<RoutingDecision>((resolve) => {
+          deferreds.push({ resolve });
+        });
+      },
+      onDecision: (request) => decisions.push(`${request.topicId}:${request.draftText}`),
+      schedule: (callback, delayMs) => {
+        scheduled.push({ callback, delayMs });
+        return scheduled.length;
+      },
+      cancelSchedule: () => {},
+      ...overrides,
+    });
+  const fireLast = () => scheduled[scheduled.length - 1].callback();
+
+  // 1. Initial topic fires immediately with a live AbortSignal.
+  const cleanup1 = run();
+  assert.equal(scheduled[scheduled.length - 1].delayMs, 0);
+  fireLast();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].signal?.aborted, false);
+
+  // 2. Draft change: cleanup aborts the in-flight request; typing debounces 150ms.
+  cleanup1();
+  assert.equal(calls[0].signal?.aborted, true);
+  deferreds[0].resolve(decision);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(decisions, [], "late resolution of a cancelled request must be ignored");
+
+  const cleanup2 = run({ draftText: "hello world" });
+  assert.equal(scheduled[scheduled.length - 1].delayMs, 150);
+  // Cancel before the debounce timer fires: no request is ever sent for that draft.
+  cleanup2();
+  fireLast();
+  assert.equal(calls.length, 1);
+
+  // 3. Same draft retried: fires after 150ms with a fresh live signal, then cleanup aborts it.
+  const cleanup3 = run({ draftText: "hello world" });
+  fireLast();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].content, "hello world");
+  assert.equal(calls[1].signal?.aborted, false);
+  cleanup3();
+  assert.equal(calls[1].signal?.aborted, true);
+
+  // 4. Topic switch fires immediately against the new topic and delivers its decision.
+  const cleanup4 = run({ topicId: "t2", draftText: "" });
+  assert.equal(scheduled[scheduled.length - 1].delayMs, 0);
+  fireLast();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].topicId, "t2");
+  deferreds[2].resolve(decision);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(decisions, ["t2:"]);
+
+  // 5. Unmount cleanup aborts the in-flight request.
+  cleanup4();
+  assert.equal(calls[2].signal?.aborted, true);
+
+  // 6. Refresh-key change fires immediately and its cleanup aborts again.
+  const cleanup5 = run({ topicId: "t2", draftText: "", refreshKey: "k2" });
+  assert.equal(scheduled[scheduled.length - 1].delayMs, 0);
+  fireLast();
+  assert.equal(calls.length, 4);
+  cleanup5();
+  assert.equal(calls[3].signal?.aborted, true);
+
+  // 7. Cat-group topics, draft variant and missing topic never schedule or request.
+  let skipped = 0;
+  const scheduledBefore = scheduled.length;
+  const cleanupCat = run({ isCatGroup: true, onSkip: () => { skipped += 1; } });
+  cleanupCat();
+  run({ variant: "draft" });
+  run({ topicId: undefined });
+  assert.equal(scheduled.length, scheduledBefore);
+  assert.equal(calls.length, 4);
+  assert.equal(skipped, 1);
 });

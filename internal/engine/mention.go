@@ -286,28 +286,10 @@ func parseUserMentions(text string, agents []store.Agent, topicParticipants []st
 	return matched
 }
 
-// ResolveExplicitOrFallback resolves Layer 1 explicit @mentions, or deterministic local fallback
-// when allowFallback is true.
-func ResolveExplicitOrFallback(
-	content string,
-	topic store.Topic,
-	agents []store.Agent,
-	history []store.Message,
-	allowFallback bool,
-) RoutingDecision {
-	rows := make([]store.RoutingHistoryMessage, len(history))
-	for i, m := range history {
-		rows[i] = store.RoutingHistoryMessage{
-			ID: m.ID, TopicID: m.TopicID, Seq: m.Seq, Channel: m.Channel,
-			SenderType: m.SenderType, AgentID: m.AgentID, Content: m.Content, Status: m.Status,
-		}
-	}
-	return ResolveExplicitOrFallbackRouting(content, topic, agents, rows, allowFallback)
-}
-
-// ResolveExplicitOrFallbackRouting is ResolveExplicitOrFallback over the slim routing
-// projection (channel / sender / agent / status / user content) without decoding
-// thinking, tool events, attachments or other JSON columns.
+// ResolveExplicitOrFallbackRouting resolves Layer 1 explicit @mentions, or deterministic local
+// fallback when allowFallback is true, using the slim routing projection (channel / sender /
+// agent / status / non-DM user content) without decoding thinking, tool events, attachments or
+// other JSON columns.
 func ResolveExplicitOrFallbackRouting(
 	content string,
 	topic store.Topic,

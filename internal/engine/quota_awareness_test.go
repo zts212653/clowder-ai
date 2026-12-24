@@ -132,13 +132,13 @@ func TestFallbackRoutingSkipsQuotaExhaustedButAllowsExplicitMention(t *testing.T
 	tp := store.Topic{LeadAgentID: "feng"}
 
 	// Implicit fallback skips exhausted lead and picks healthy teammate.
-	fb := ResolveExplicitOrFallback("继续推进吧", tp, agents, nil, true)
+	fb := resolveExplicitOrFallbackFromMessages("继续推进吧", tp, agents, nil, true)
 	if len(fb.TargetAgentIDs) != 1 || fb.TargetAgentIDs[0] != "banban" {
 		t.Fatalf("expected fallback to skip exhausted lead feng and pick banban, got %+v", fb)
 	}
 
 	// Explicit human @mention still reaches feng.
-	ex := ResolveExplicitOrFallback("@斑斑·丰 试一下恢复了没", tp, agents, nil, true)
+	ex := resolveExplicitOrFallbackFromMessages("@斑斑·丰 试一下恢复了没", tp, agents, nil, true)
 	if !ex.Explicit || len(ex.TargetAgentIDs) != 1 || ex.TargetAgentIDs[0] != "feng" {
 		t.Fatalf("expected explicit human mention of exhausted agent to remain allowed, got %+v", ex)
 	}
@@ -148,7 +148,7 @@ func TestFallbackRoutingSkipsQuotaExhaustedButAllowsExplicitMention(t *testing.T
 		{ID: "feng", Name: "feng", DisplayName: "斑斑·丰", Available: true, QuotaExhausted: true},
 		{ID: "banban", Name: "banban", DisplayName: "斑斑", Available: true, QuotaExhausted: true},
 	}
-	fbAll := ResolveExplicitOrFallback("继续", tp, allOut, nil, true)
+	fbAll := resolveExplicitOrFallbackFromMessages("继续", tp, allOut, nil, true)
 	if len(fbAll.TargetAgentIDs) != 1 || fbAll.TargetAgentIDs[0] != "feng" {
 		t.Fatalf("expected all-exhausted fallback to still resolve lead, got %+v", fbAll)
 	}
