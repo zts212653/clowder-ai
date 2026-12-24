@@ -293,14 +293,18 @@ func TestDreamQueryTruncationThresholdZeroTokenAndDirectionality(t *testing.T) {
 		"stopwords triggered model: calls=%d runs=%+v err=%v", compCalls.Load(), runs, err)
 
 	// >120 rune query preserves head 60 + tail 60 so tail version matches.
+	// Save the short old row first and advance the cursor past it so only the
+	// long new anchor's truncated query can recall it (no reverse short match).
 	longText := strings.Repeat("甲", 80) + strings.Repeat("乙", 80) + " release-v99"
 	q := dreamQueryText(longText)
 	must(t, utf8.RuneCountInString(q) == 121 && strings.Contains(q, "release-v99"), "query truncation wrong: %q", q)
+	oldTail := save(t, svc, actor, Input{Text: "version-2026 release note", Scope: ScopeProject})
+	_, err = svc.Dream(ctx)
+	must(t, err == nil && compCalls.Load() == 0, "short old row should not trigger model: calls=%d err=%v", compCalls.Load(), err)
 	pad := strings.Repeat("丙", 140)
-	save(t, svc, actor, Input{Text: "starthead " + pad + " version-2026", Scope: ScopeProject})
-	save(t, svc, actor, Input{Text: "starthead version-2026", Scope: ScopeProject})
+	save(t, svc, actor, Input{Text: "unrelatedhead " + pad + " version-2026 release note", Scope: ScopeProject})
 	runs, err = svc.Dream(ctx)
-	must(t, err == nil && compCalls.Load() == 1 && len(runs) == 1, "head+tail neighbor missed: calls=%d err=%v", compCalls.Load(), err)
+	must(t, err == nil && compCalls.Load() == 1 && len(runs) == 1, "tail-60 neighbor missed: old=%s calls=%d err=%v", oldTail.ID, compCalls.Load(), err)
 
 	// Directionality: "sample pair" matches "sample-pair", reverse does not.
 	p1 := parseSearchPlan("sample pair")
@@ -338,6 +342,132 @@ func TestDreamBudgetLimitsAndFirstGroupShrink(t *testing.T) {
 	}, memByRowid)
 	must(t, len(batch2.anchors) == 1 && batch2.nextCursor.Rowid == 1,
 		"budget break failed: anchors=%d nextCursor=%+v", len(batch2.anchors), batch2.nextCursor)
+
+	// 3. Explicit 96-candidate cap stops packing subsequent anchors cleanly.
+	capMem := map[int64]Memory{}
+	capAnchors := make([]dreamAnchor, 0, 20)
+	var nextRowid int64 = 1
+	for g := 0; g < 20; g++ {
+		aRow := nextRowid
+		nextRowid++
+		aID := fmt.Sprintf("cap-a-%d", g)
+		aMem := Memory{ID: aID, Kind: KindFact, Text: fmt.Sprintf("c%d", g), Updated: int64(200 + g)}
+		capMem[aRow] = aMem
+		gnbs := make([]dreamNeighbor, 0, 5)
+		for j := 0; j < 5; j++ {
+			nRow := nextRowid
+			nextRowid++
+			nID := fmt.Sprintf("cap-n-%d-%d", g, j)
+			capMem[nRow] = Memory{ID: nID, Kind: KindFact, Text: fmt.Sprintf("n%d-%d", g, j), Updated: int64(100 + g)}
+			gnbs = append(gnbs, dreamNeighbor{rowid: nRow, id: nID, updated: int64(100 + g), score: 1})
+		}
+		capAnchors = append(capAnchors, dreamAnchor{rowid: aRow, mem: aMem, neighbors: gnbs})
+	}
+	batchCap := packDreamBatch(capAnchors, capMem)
+	// 16 groups * (1 anchor + 5 neighbors) = 96 candidates exactly.
+	must(t, len(batchCap.items) == dreamMaxCandidates && len(batchCap.anchors) == 16 && batchCap.nextCursor.Rowid == capAnchors[15].rowid,
+		"96-candidate cap failed: items=%d anchors=%d nextCursor=%+v", len(batchCap.items), len(batchCap.anchors), batchCap.nextCursor)
+}
+
+func TestDreamOversizedSinglePairSkipsModelAndAdvancesCursor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	var compCalls atomic.Int32
+	svc := openSvc(t, dir, WithCompleter(func(context.Context, string, string, string) (string, error) {
+		compCalls.Add(1)
+		return `{"proposals":[]}`, nil
+	}))
+	_, err := svc.SetConfig(ctx, Config{AgentID: "agent-a", DreamIntervalMinutes: 60})
+	must(t, err == nil, "config: %v", err)
+	actor, err := normalizeActor(Actor{Agent: "agent-a", Project: filepath.Join(dir, "proj")})
+	must(t, err == nil, "normalize: %v", err)
+
+	// Two legal <=4096-byte memories whose JSON escaping (<, >, &) expands a single
+	// pair beyond dreamMaxPromptRunes (16,000 runes).
+	tag := "escmark "
+	bodyA := tag + strings.Repeat("<", 1500) + strings.Repeat("&", 1500)
+	bodyB := tag + strings.Repeat(">", 1500) + strings.Repeat("&", 1500)
+	must(t, len(bodyA) <= 4096 && len(bodyB) <= 4096, "fixtures must be legal <=4096 bytes")
+	save(t, svc, actor, Input{Text: bodyA, Scope: ScopeProject})
+	save(t, svc, actor, Input{Text: bodyB, Scope: ScopeProject})
+
+	runs, err := svc.Dream(ctx)
+	must(t, err == nil && len(runs) == 1 && runs[0].Summary == "无需整理", "oversized dream: err=%v runs=%+v", err, runs)
+	must(t, compCalls.Load() == 0, "oversized single pair must never call model: calls=%d", compCalls.Load())
+	active, err := svc.ListItems(ctx, "", ScopeProject)
+	must(t, err == nil && len(active) == 2, "oversized pair must not be archived: %d", len(active))
+
+	// Cursor must have advanced past both rows so future runs do not livelock.
+	bNext, err := svc.loadDreamBatch(ctx, ScopeProject, actor.Project)
+	must(t, err == nil && !bNext.hasBatch, "oversized pair livelocked cursor: %+v %v", bNext, err)
+}
+
+func TestDreamInFlightNewSaveUnderFrozenClockNotSkipped(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	var nowMs atomic.Int64
+	nowMs.Store(1000)
+	var svc *Service
+	var newMemID string
+	var onModel func()
+	comp := func(_ context.Context, _, _, _ string) (string, error) {
+		if onModel != nil {
+			onModel()
+		}
+		return `{"proposals":[]}`, nil
+	}
+	svc = openSvc(t, dir, WithNow(func() time.Time { return time.UnixMilli(nowMs.Load()) }), WithCompleter(comp))
+	_, err := svc.SetConfig(ctx, Config{AgentID: "agent-a", DreamIntervalMinutes: 60})
+	must(t, err == nil, "config: %v", err)
+	actor, err := normalizeActor(Actor{Agent: "agent-a", Project: filepath.Join(dir, "proj")})
+	must(t, err == nil, "normalize: %v", err)
+
+	m1 := save(t, svc, actor, Input{Text: "frozenpair old one", Scope: ScopeProject})
+	save(t, svc, actor, Input{Text: "frozenpair old two", Scope: ScopeProject})
+	// Advance cursor past (1000, ...).
+	_, err = svc.Dream(ctx)
+	must(t, err == nil, "dream1: %v", err)
+
+	// In-place edit bumps m1 to maxActive+1 = 1001 while wall clock stays frozen at 1000.
+	must(t, svc.UpdateItem(ctx, m1.ID, "frozenpair old one edited", KindFact) == nil, "edit m1")
+	// Trigger dream on the edited m1; while model runs, create a brand-new memory at wall clock 1000.
+	onModel = func() {
+		onModel = nil
+		created := save(t, svc, actor, Input{Text: "brand new inflight memory", Scope: ScopeProject})
+		newMemID = created.ID
+	}
+	_, err = svc.Dream(ctx)
+	must(t, err == nil, "dream2: %v", err)
+	must(t, newMemID != "", "new memory not created during dream")
+
+	// The next dream batch MUST include the newly created memory.
+	bNext, err := svc.loadDreamBatch(ctx, ScopeProject, actor.Project)
+	must(t, err == nil && bNext.hasBatch, "in-flight new save was skipped by cursor")
+	found := false
+	for _, a := range bNext.anchors {
+		if a.ID == newMemID {
+			found = true
+		}
+	}
+	must(t, found, "new memory %s missing from next batch anchors", newMemID)
+}
+
+func TestDreamCorruptedCursorReturnsError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	svc := openSvc(t, dir)
+	actor, err := normalizeActor(Actor{Agent: "agent-a", Project: filepath.Join(dir, "proj")})
+	must(t, err == nil, "normalize: %v", err)
+	must(t, svc.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", dreamCursorKey(ScopeProject, actor.Project), "{bad-json")
+		return err
+	}) == nil, "seed bad cursor")
+
+	_, err = loadDreamCursor(ctx, svc.db, ScopeProject, actor.Project)
+	must(t, err != nil && strings.Contains(err.Error(), "parse dream cursor"), "expected parse error for corrupted cursor, got %v", err)
 }
 
 func TestDreamIsolationLegacyMigrationDisableInFlightAndFTS(t *testing.T) {

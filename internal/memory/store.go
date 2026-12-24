@@ -172,6 +172,7 @@ func loadMemory(ctx context.Context, tx *sql.Tx, id string) (Memory, error) {
 	hydrate(&m)
 	return m, err
 }
+
 // activeWriteUpdated computes an updated timestamp that keeps active writes visible
 // to the incremental dream cursor even under frozen or coarse clocks.
 func (s *Store) activeWriteUpdated(ctx context.Context, tx *sql.Tx, scope, owner string, inPlace bool) (int64, error) {
@@ -180,19 +181,25 @@ func (s *Store) activeWriteUpdated(ctx context.Context, tx *sql.Tx, scope, owner
 		return 0, err
 	}
 	now := s.now().UnixMilli()
+	var maxActive int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated),0) FROM memories WHERE scope=? AND owner=? AND archived=''", scope, owner).Scan(&maxActive); err != nil {
+		return 0, err
+	}
+	floor := max(cur.Updated, maxActive)
 	if inPlace {
-		var maxActive int64
-		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated),0) FROM memories WHERE scope=? AND owner=? AND archived=''", scope, owner).Scan(&maxActive); err != nil {
-			return 0, err
-		}
-		floor := max(cur.Updated, maxActive)
 		if now <= floor {
 			return floor + 1, nil
 		}
 		return now, nil
 	}
-	if now < cur.Updated || (now == cur.Updated && cur.Rowid == math.MaxInt64) {
-		return cur.Updated + 1, nil
+	if floor == cur.Updated && cur.Rowid == math.MaxInt64 {
+		if now <= floor {
+			return floor + 1, nil
+		}
+		return now, nil
+	}
+	if now < floor {
+		return floor, nil
 	}
 	return now, nil
 }
@@ -463,6 +470,7 @@ func (s *Store) RollbackDream(ctx context.Context, id string) (DreamRollbackResu
 				}
 			}
 			restored := ch.Before
+			hydrate(&restored)
 			restored.Version = cur.Version
 			if restored.Archived == "" {
 				updated, err := s.activeWriteUpdated(ctx, tx, restored.Scope, restored.Owner, true)

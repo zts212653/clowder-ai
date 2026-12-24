@@ -5,11 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
 
 const (
@@ -36,11 +39,13 @@ func loadDreamCursor(ctx context.Context, q rowQuerier, scope, owner string) (dr
 	err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", dreamCursorKey(scope, owner)).Scan(&raw)
 	if err == nil {
 		var cur dreamCursor
-		if json.Unmarshal([]byte(raw), &cur) == nil {
-			return cur, nil
+		if err := json.Unmarshal([]byte(raw), &cur); err != nil {
+			return dreamCursor{}, fmt.Errorf("parse dream cursor: %w", err)
 		}
-	} else if err != sql.ErrNoRows {
-		return dreamCursor{}, err
+		return cur, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return dreamCursor{}, fmt.Errorf("load dream cursor: %w", err)
 	}
 	var maxAt int64
 	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(at),0) FROM dream_runs WHERE scope=? AND owner=?", scope, owner).Scan(&maxAt); err != nil {
@@ -318,6 +323,18 @@ func (s *Store) loadDreamBatch(ctx context.Context, scope, owner string) (dreamB
 	return packDreamBatch(anchors, memByRowid), nil
 }
 
+// dreamRowRunes returns the exact rune length of a single serialized element
+// inside dreamInput's JSON array, so budget packing stays O(B) instead of O(B^2).
+func dreamRowRunes(m Memory) int {
+	b, _ := json.Marshal(map[string]string{
+		"id":   m.ID,
+		"kind": m.Kind,
+		"key":  m.Key,
+		"text": redactText(m.Text),
+	})
+	return utf8.RuneCount(b)
+}
+
 func packDreamBatch(anchors []dreamAnchor, memByRowid map[int64]Memory) dreamBatch {
 	processedAnchors := make([]Memory, 0, len(anchors))
 	anchorSet := make(map[string]bool, len(anchors))
@@ -325,18 +342,34 @@ func packDreamBatch(anchors []dreamAnchor, memByRowid map[int64]Memory) dreamBat
 	candIndex := make(map[string]int)
 	candidates := make([]Memory, 0, dreamMaxCandidates)
 	rowidByID := make(map[string]int64, dreamMaxCandidates)
+	rowRuneCache := make(map[string]int, len(anchors))
+	rowRunes := func(m Memory) int {
+		if n, ok := rowRuneCache[m.ID]; ok {
+			return n
+		}
+		n := dreamRowRunes(m)
+		rowRuneCache[m.ID] = n
+		return n
+	}
+	totalRunes := 0
 	var lastAnchor dreamAnchor
 	hasCandidateGroup := false
 
-	appendTrial := func(anchor dreamAnchor, neighbors []dreamNeighbor) ([]Memory, bool) {
-		trial := slices.Clone(candidates)
+	trialFits := func(anchor dreamAnchor, neighbors []dreamNeighbor) (int, bool) {
+		count := len(candidates)
+		runes := totalRunes
 		seen := make(map[string]bool, len(neighbors)+1)
 		add := func(m Memory) {
 			if _, exists := candIndex[m.ID]; exists || seen[m.ID] {
 				return
 			}
 			seen[m.ID] = true
-			trial = append(trial, m)
+			if count == 0 {
+				runes = 2 + rowRunes(m)
+			} else {
+				runes += 1 + rowRunes(m)
+			}
+			count++
 		}
 		add(anchor.mem)
 		for _, nb := range neighbors {
@@ -344,14 +377,18 @@ func packDreamBatch(anchors []dreamAnchor, memByRowid map[int64]Memory) dreamBat
 				add(m)
 			}
 		}
-		fits := len(trial) <= dreamMaxCandidates && dreamPromptRunes(trial) <= dreamMaxPromptRunes
-		return trial, fits
+		return runes, count <= dreamMaxCandidates && runes <= dreamMaxPromptRunes
 	}
 
 	accept := func(anchor dreamAnchor, neighbors []dreamNeighbor) {
 		add := func(rowid int64, m Memory) {
 			if _, exists := candIndex[m.ID]; exists {
 				return
+			}
+			if len(candidates) == 0 {
+				totalRunes = 2 + rowRunes(m)
+			} else {
+				totalRunes += 1 + rowRunes(m)
 			}
 			candIndex[m.ID] = len(candidates)
 			candidates = append(candidates, m)
@@ -381,20 +418,35 @@ func packDreamBatch(anchors []dreamAnchor, memByRowid map[int64]Memory) dreamBat
 			continue
 		}
 		if !hasCandidateGroup {
-			chosen := live[:1]
+			fitCount := 0
+			minRunes := 0
 			for k := len(live); k >= 1; k-- {
-				if _, fits := appendTrial(a, live[:k]); fits {
-					chosen = live[:k]
+				r, fits := trialFits(a, live[:k])
+				if k == 1 {
+					minRunes = r
+				}
+				if fits {
+					fitCount = k
 					break
 				}
 			}
-			accept(a, chosen)
+			if fitCount == 0 {
+				// Even a single pair exceeds the hard prompt budget (e.g. JSON escaping
+				// of <, >, &). Never send to the model, never truncate, and advance the
+				// cursor so this anchor cannot livelock future batches.
+				applog.Warn("memory", "dream.anchor_oversized", "scope", a.mem.Scope, "runes", minRunes)
+				processedAnchors = append(processedAnchors, a.mem)
+				anchorSet[a.mem.ID] = true
+				lastAnchor = a
+				continue
+			}
+			accept(a, live[:fitCount])
 			processedAnchors = append(processedAnchors, a.mem)
 			anchorSet[a.mem.ID] = true
 			lastAnchor = a
 			continue
 		}
-		if _, fits := appendTrial(a, live); !fits {
+		if _, fits := trialFits(a, live); !fits {
 			break
 		}
 		accept(a, live)
