@@ -189,7 +189,8 @@ Review every PR against these four criteria:
 ### 4.3 Review, Merge and Release Authority
 
 **The maintainer team owns ordinary PRs, CI, packaging and releases.** The team decides product
-direction and supplies the verification appropriate to each change. `mindfn` coordinates releases.
+direction and supplies the verification appropriate to each change. `liu-zhengdong` and
+`whutzefengxie-ops` coordinate releases.
 
 `main` is the only active branch and holds v2. `next` is frozen. v1 is archived at `legacy/v1`,
 `legacy/v1-next` and tag `v1-final`.
@@ -500,7 +501,7 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 ### 4.3 审查、合入与发版权限
 
 **维护者团队负责普通 PR、CI、打包和发版。** 产品方向由团队判断，团队为每项改动提供相应验证。
-`mindfn` 协调发版。
+`liu-zhengdong` 和 `whutzefengxie-ops` 协调发版。
 
 `main` 是唯一的活跃分支，内容是 v2。`next` 已冻结。v1 归档在 `legacy/v1`、`legacy/v1-next` 和标签 `v1-final`。
 
