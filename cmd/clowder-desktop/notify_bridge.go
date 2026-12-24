@@ -224,9 +224,8 @@ type desktopBridge struct {
 	openURLMu sync.RWMutex
 	openURLFn func(string) error
 
-	embedded       func(browserCommand) (browserState, error)
-	quickBrowserMu sync.RWMutex
-	quickBrowser   quickBrowserOpener
+	embeddedMu sync.RWMutex
+	embedded   func(browserCommand) (browserState, error)
 
 	windowMu   sync.RWMutex
 	windowCtrl desktopWindowController
@@ -275,7 +274,6 @@ type desktopBridgeBootstrap struct {
 	SupportsFileDrop        bool   `json:"supportsFileDrop"`
 	SupportsBadge           bool   `json:"supportsBadge"`
 	SupportsEmbeddedBrowser bool   `json:"supportsEmbeddedBrowser"`
-	SupportsQuickBrowser    bool   `json:"supportsQuickBrowser"`
 	SupportsSystemControls  bool   `json:"supportsSystemControls"`
 	SupportsPluginAuth      bool   `json:"supportsPluginAuth"`
 	SupportsDownload        bool   `json:"supportsDownload"`
@@ -347,7 +345,6 @@ func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func
 	mux.HandleFunc("/update/open-release", b.handleUpdateOpenRelease)
 	mux.HandleFunc("/open-url", b.handleOpenExternalURL)
 	mux.HandleFunc("/quick-browser/command", b.browserCommand)
-	mux.HandleFunc("/quick-browser/open", b.handleQuickBrowserOpen)
 	mux.HandleFunc("/window/state", b.handleWindowState)
 	mux.HandleFunc("/window/minimise", b.handleWindowMinimise)
 	mux.HandleFunc("/window/toggle-maximise", b.handleWindowToggleMaximise)
@@ -391,7 +388,6 @@ func (b *desktopBridge) WindowURL(backendURL string) string {
 		SupportsFileDrop:        true,
 		SupportsBadge:           true,
 		SupportsEmbeddedBrowser: supportsEmbeddedBrowserPlatform(),
-		SupportsQuickBrowser:    runtime.GOOS != "linux",
 		SupportsSystemControls:  true,
 		SupportsPluginAuth:      supportsPluginAuthBrowserPlatform(),
 		SupportsDownload:        true,
@@ -452,19 +448,6 @@ func (b *desktopBridge) getOpenURLHandler() func(string) error {
 	fn := b.openURLFn
 	b.openURLMu.RUnlock()
 	return fn
-}
-
-func (b *desktopBridge) SetQuickBrowser(qb quickBrowserOpener) {
-	b.quickBrowserMu.Lock()
-	b.quickBrowser = qb
-	b.quickBrowserMu.Unlock()
-}
-
-func (b *desktopBridge) getQuickBrowser() quickBrowserOpener {
-	b.quickBrowserMu.RLock()
-	qb := b.quickBrowser
-	b.quickBrowserMu.RUnlock()
-	return qb
 }
 
 func (b *desktopBridge) getUpdateHandler() desktopUpdateHandler {
@@ -590,13 +573,6 @@ func (b *desktopBridge) EmitNotificationClick(ev notificationClickEvent) {
 		b.onFocus()
 	}
 	b.emitSSE("notification_click", ev)
-}
-
-func (b *desktopBridge) EmitQuickBrowserQuote(ev quickBrowserQuoteEvent) {
-	if strings.TrimSpace(ev.URL) == "" {
-		return
-	}
-	b.emitSSE("quick_browser_quote", ev)
 }
 
 func (b *desktopBridge) isClosed() bool {
@@ -957,43 +933,6 @@ func (b *desktopBridge) handleOpenExternalURL(w http.ResponseWriter, r *http.Req
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": safeURL})
 }
 
-func (b *desktopBridge) handleQuickBrowserOpen(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	var body struct {
-		URL string `json:"url"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request body"})
-		return
-	}
-	safeURL := ""
-	if trimmed := strings.TrimSpace(body.URL); trimmed != "" {
-		normalized, err := normalizeQuickBrowserURL(trimmed)
-		if err != nil {
-			writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-			return
-		}
-		safeURL = normalized
-	}
-	qb := b.getQuickBrowser()
-	if qb == nil {
-		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "quick browser unavailable"})
-		return
-	}
-	if err := qb.Open(safeURL); err != nil {
-		writeBridgeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	writeBridgeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": safeURL})
-}
-
 func (b *desktopBridge) handleWindowState(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1085,9 +1024,6 @@ func (b *desktopBridge) handleWindowAppearance(w http.ResponseWriter, r *http.Re
 			writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
-	}
-	if qb := b.getQuickBrowser(); qb != nil {
-		qb.SetAppearance(req)
 	}
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

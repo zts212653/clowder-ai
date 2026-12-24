@@ -270,7 +270,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
         return;
     }
 
-    // Restrict main-frame navigations strictly to HTTP(S), matching Windows browserURL().
+    // Restrict main-frame navigations strictly to HTTP(S), matching Windows target() URL validation.
     if (navigationAction.targetFrame.isMainFrame) {
 
         self.tab.pendingURL = urlStr;

@@ -138,7 +138,7 @@ func (h *browserHost) canOperate(t *browserTab, req browserRequest) bool {
 	if req.SessionID != "" && t.Owner == req.SessionID {
 		return true
 	}
-	if t.Owner != "" || !h.collaboration {
+	if t.Owner != "" {
 		return false
 	}
 	// User tabs are operatable by an agent only within the topic that owns them.

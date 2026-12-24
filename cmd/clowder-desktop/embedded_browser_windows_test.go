@@ -124,12 +124,8 @@ func TestEmbeddedBrowserOwnership(t *testing.T) {
 		t.Fatal("user tab closed")
 	}
 	req.Tool = "browser_snapshot"
-	if _, _, err := h.resolve(req); err == nil {
-		t.Fatal("user tab exposed without controls")
-	}
-	h.collaboration = true
 	if target, _, err := h.resolve(req); err != nil || target != user {
-		t.Fatalf("user tab unavailable with Mode A collaboration enabled: target=%v err=%v", target, err)
+		t.Fatalf("user tab unavailable with Mode A collaboration: target=%v err=%v", target, err)
 	}
 	// A different topic must not see or operate this user tab.
 	crossTopic := req
@@ -177,7 +173,7 @@ func TestEmbeddedBrowserOwnership(t *testing.T) {
 
 func TestEmbeddedBrowserTopicCollabHoldAndKeepLimit(t *testing.T) {
 	h := &browserHost{
-		relayHost: relayHost{selected: map[string]int{}, collaboration: true},
+		relayHost: relayHost{selected: map[string]int{}},
 		bridge:    &desktopBridge{},
 		tabs:      map[string]*browserTab{},
 		starting:  true,
@@ -293,7 +289,7 @@ func TestEmbeddedBrowserTopicCollabHoldAndKeepLimit(t *testing.T) {
 
 func TestEmbeddedBrowserUserTabTopicBinding(t *testing.T) {
 	h := &browserHost{
-		relayHost: relayHost{selected: map[string]int{}, collaboration: true},
+		relayHost: relayHost{selected: map[string]int{}},
 		bridge:    &desktopBridge{},
 		tabs:      map[string]*browserTab{},
 		starting:  true,

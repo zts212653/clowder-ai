@@ -6,7 +6,6 @@ export interface BrowserState {
   operator?: string;
   operation?: string;
   paused?: boolean;
-  front?: boolean;
   managedCount?: number;
   limit?: { tabId: string; title: string; pinned: boolean }[];
   tabs?: BrowserState[];

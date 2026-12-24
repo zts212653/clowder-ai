@@ -165,7 +165,7 @@ func (t *browserTab) metadata(*wvObject) error {
 	if err != nil {
 		return err
 	}
-	if u, e := browserURL(raw); e == nil {
+	if u, e := t.host.target(raw); e == nil {
 		t.URL = u
 	}
 	t.Title, err = t.web.text(48)

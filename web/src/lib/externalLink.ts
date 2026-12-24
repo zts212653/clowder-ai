@@ -56,8 +56,8 @@ export function shouldInterceptDesktopAnchorClick(
 }
 
 /**
- * Formats a Markdown citation token when inserting a page link from Quick Browser
- * back into the active topic composer.
+ * Formats a Markdown citation token when inserting a page link from the built-in
+ * browser back into the active topic composer.
  */
 export function formatQuickBrowserQuote(url: string, title?: string): string {
   const cleanURL = url.trim();
@@ -68,8 +68,8 @@ export function formatQuickBrowserQuote(url: string, title?: string): string {
 }
 
 /**
- * Determines whether a desktop anchor click should route to the built-in Quick Browser
- * preview window (default left-click on http/https) instead of the OS default browser
+ * Determines whether a desktop anchor click should route to the built-in browser
+ * tab (default left-click on http/https) instead of the OS default browser
  * (Cmd/Ctrl+click, mailto/tel, or non-desktop).
  */
 export function shouldRouteClickToQuickBrowser(

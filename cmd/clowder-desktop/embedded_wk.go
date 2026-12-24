@@ -103,7 +103,7 @@ func wkExecute(ctx context.Context, r browserRequest, out browserMap, run wkRun)
 	case "browser_tabs", "browser_navigate", "browser_snapshot":
 		out["fullSnapshot"] = true
 	case "browser_screenshot":
-	case "browser_text", "browser_evaluate", "browser_console":
+	case "browser_text", "browser_evaluate":
 		v, err := call(r.Tool)
 		out["text"] = v
 		return err

@@ -68,7 +68,6 @@ func TestEmbeddedLive(t *testing.T) {
 	jobs := make(chan func(), 32)
 	h := &browserHost{bridge: &desktopBridge{baseURL: blocked.URL}, parent: parent, tabs: map[string]*browserTab{}}
 	h.backend = func() string { return srv.URL }
-	h.collaboration = true
 	h.selected = map[string]int{}
 	h.dispatch = func(fn func()) { jobs <- fn }
 	h.status = make(chan struct{}, 1)
