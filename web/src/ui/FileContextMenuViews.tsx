@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { RefObject } from "react";
 import { topicFileRawUrl, type Project } from "../lib/api";
+import { supportsEmbeddedBrowser } from "../lib/desktopBridge";
 import { formatLinkHeaderLabel } from "../lib/externalLink";
 import {
   classifyFileRefMediaKind,
@@ -25,7 +26,6 @@ import {
   downloadHrefFor,
   openQuickBrowserLink,
   parseSafeExternalURL,
-  supportsDesktopQuickBrowser,
 } from "../lib/openRouter";
 import { SaveWorkButton } from "./SaveWork";
 import type { FileContextTarget, LinkContextTarget } from "./FileContextMenu";
@@ -61,7 +61,7 @@ function LinkContextOpenGroup({
         </button>
       )}
 
-      {parsed && isWeb && supportsDesktopQuickBrowser() && !target.imageSrc && (
+      {parsed && isWeb && supportsEmbeddedBrowser() && !target.imageSrc && (
         <button
           type="button"
           role="menuitem"
@@ -86,7 +86,7 @@ function LinkContextOpenGroup({
             void openExternalURL(parsed.url);
           }}
         >
-          {isWeb && !supportsDesktopQuickBrowser() ? (
+          {isWeb && !supportsEmbeddedBrowser() ? (
             <Globe size={14} className="file-ctx-ico" />
           ) : (
             <ExternalLink size={14} className="file-ctx-ico" />

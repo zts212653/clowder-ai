@@ -34,7 +34,6 @@ import {
   getDesktopPlatform,
   hasCustomDesktopTitlebar,
   isDesktopApp,
-  supportsDesktopQuickBrowser,
   supportsEmbeddedBrowser,
 } from "./lib/desktopBridge";
 import { I18nContext } from "./lib/i18n";
@@ -584,7 +583,7 @@ export function App() {
                 }
                 onOpenSearch={() => rt.modals.openSearch("")}
                 onOpenQuickBrowser={
-                  supportsDesktopQuickBrowser() && (!supportsEmbeddedBrowser() || rt.activeTopic)
+                  supportsEmbeddedBrowser() && rt.activeTopic
                     ? () => void openQuickBrowserLink()
                     : undefined
                 }

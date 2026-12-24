@@ -22,16 +22,14 @@ import (
 )
 
 type relayHost struct {
-	// Enabled only when the workbench provides visible controls (PR 3).
-	collaboration bool
-	lifetime      context.Context
-	seq           int
-	rev           uint64
-	selected      map[string]int
-	stop          context.CancelFunc
-	dispatch      func(func())
-	status        chan struct{}
-	backend       func() string
+	lifetime context.Context
+	seq      int
+	rev      uint64
+	selected map[string]int
+	stop     context.CancelFunc
+	dispatch func(func())
+	status   chan struct{}
+	backend  func() string
 }
 
 func (h *browserHost) nextRev() uint64 {

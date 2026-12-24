@@ -28,7 +28,7 @@ test("only a non-empty intersection covers a web page", () => {
 
 test("embedded routing validates links and delegates external fallback without a topic", async t => {
   setDesktopBridgeForTest({ bridgeUrl: "http://localhost:1234", token: "test", platform: "windows",
-    canOpenSettings: false, supportsQuickBrowser: true, supportsEmbeddedBrowser: true });
+    canOpenSettings: false, supportsEmbeddedBrowser: true });
   t.after(() => setDesktopBridgeForTest(null));
   let opened = "";
   const off = registerEmbeddedBrowser(url => { opened = url; return true; });

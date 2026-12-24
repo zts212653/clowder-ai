@@ -51,7 +51,6 @@ interface WorkPreviewHeaderProps {
   onToggleWindowExpanded: () => void;
   onExitWindowExpanded: () => void;
   canOpenDetached: boolean;
-  quickBrowserAvailable: boolean;
   onOpenDetached: () => void;
   downloadUrl: string;
   onOpenLibrary?: (workId: string, version: number) => void;
@@ -191,7 +190,6 @@ type WorkHeaderDownloadAndManageProps = Pick<
   | "windowExpanded"
   | "fallbackRef"
   | "canOpenDetached"
-  | "quickBrowserAvailable"
   | "onOpenDetached"
   | "downloadUrl"
   | "onOpenLibrary"
@@ -211,8 +209,8 @@ function WorkHeaderDownloadAndManage(p: WorkHeaderDownloadAndManageProps) {
           type="button"
           className="icon-btn"
           onClick={p.onOpenDetached}
-          title={p.quickBrowserAvailable ? L("在独立窗口打开", "Open in new window") : L("在新标签页打开", "Open in new tab")}
-          aria-label={p.quickBrowserAvailable ? L("在独立窗口打开", "Open in new window") : L("在新标签页打开", "Open in new tab")}
+          title={L("在新标签页打开", "Open in new tab")}
+          aria-label={L("在新标签页打开", "Open in new tab")}
         >
           <ExternalLink size={14} />
         </button>
@@ -269,7 +267,6 @@ function WorkHeaderActionButtons(
     | "onToggleWindowExpanded"
     | "onExitWindowExpanded"
     | "canOpenDetached"
-    | "quickBrowserAvailable"
     | "onOpenDetached"
     | "downloadUrl"
     | "onOpenLibrary"

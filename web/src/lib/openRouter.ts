@@ -1,8 +1,6 @@
 import { ApiError, api, topicFileDownloadUrl } from "./api.ts";
-import { supportsEmbeddedBrowser, isDesktopApp, openDesktopExternalURL, openDesktopQuickBrowser, supportsDesktopQuickBrowser } from "./desktopBridge.ts";
+import { supportsEmbeddedBrowser, isDesktopApp, openDesktopExternalURL } from "./desktopBridge.ts";
 import { downloadFileFromHref } from "./desktopDownload.ts";
-
-export { supportsDesktopQuickBrowser };
 
 export type Intent = "preview" | "external" | "download" | "reveal" | "browser";
 type URLTarget = { kind: "url"; url: string };
@@ -175,8 +173,7 @@ export function registerEmbeddedBrowser(open: (url: string) => boolean) {
 }
 
 function openBrowser(url: string) {
-  if (supportsEmbeddedBrowser()) return openEmbedded?.(url) ?? false;
-  return supportsDesktopQuickBrowser() && openDesktopQuickBrowser(url);
+  return supportsEmbeddedBrowser() && (openEmbedded?.(url) ?? false);
 }
 
 // The caller owns the external fallback.
@@ -187,9 +184,9 @@ export function tryQuickBrowser(url: string): Promise<boolean> {
 }
 
 /**
- * Opens an http(s) URL inside the desktop Quick Browser preview window, falling back
- * to the OS default browser when unavailable. Passing an empty URL opens or reveals
- * the preview window on its last page (or built-in start page).
+ * Opens an http(s) URL inside the workbench built-in browser tab, falling back
+ * to the OS default browser when unavailable. Passing an empty URL opens a new
+ * built-in browser tab in the active topic.
  */
 export async function openQuickBrowserLink(rawHref?: string): Promise<boolean> {
   const trimmed = typeof rawHref === "string" ? rawHref.trim() : "";

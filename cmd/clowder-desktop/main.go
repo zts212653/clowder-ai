@@ -56,14 +56,13 @@ type desktopShell struct {
 	dataPath          string
 	startHidden       bool
 
-	uiMu         sync.Mutex
-	app          *application.App
-	mainWin      *application.WebviewWindow
-	tray         *application.SystemTray
-	bridge       *desktopBridge
-	badgeCtrl    *wailsBadgeController
-	quickBrowser *quickBrowserController
-	sysCtrl      *desktopSystemController
+	uiMu      sync.Mutex
+	app       *application.App
+	mainWin   *application.WebviewWindow
+	tray      *application.SystemTray
+	bridge    *desktopBridge
+	badgeCtrl *wailsBadgeController
+	sysCtrl   *desktopSystemController
 
 	startExe         string
 	startDesktopInst *updater.DesktopInstall
@@ -204,13 +203,10 @@ func (s *desktopShell) cleanup() {
 	s.stopWatchdog()
 	releaseDesktopInstance()
 	s.uiMu.Lock()
-	curBridge, curBadge, curQB, curSys := s.bridge, s.badgeCtrl, s.quickBrowser, s.sysCtrl
+	curBridge, curBadge, curSys := s.bridge, s.badgeCtrl, s.sysCtrl
 	s.uiMu.Unlock()
 	if curSys != nil {
 		curSys.StopIdleWatcher()
-	}
-	if curQB != nil {
-		curQB.Close()
 	}
 	if curBadge != nil {
 		curBadge.Close()

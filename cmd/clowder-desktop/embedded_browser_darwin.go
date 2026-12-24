@@ -263,14 +263,14 @@ func supportsEmbeddedBrowserPlatform() bool { return true }
 
 func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 	browser = &browserHost{
-		win: win, relayHost: relayHost{collaboration: true},
+		win:    win,
 		bridge: b,
 		native: &cgoDarwinBrowserNative{},
 		tabs:   make(map[string]*browserTab),
 	}
-	b.quickBrowserMu.Lock()
+	b.embeddedMu.Lock()
 	b.embedded = browser.command
-	b.quickBrowserMu.Unlock()
+	b.embeddedMu.Unlock()
 
 	if win == nil {
 		return

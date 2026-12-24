@@ -27,7 +27,6 @@ export interface DesktopBridgeInfo {
   supportsUpdate?: boolean;
   supportsFileDrop?: boolean;
   supportsBadge?: boolean;
-  supportsQuickBrowser?: boolean;
   supportsEmbeddedBrowser?: boolean;
   supportsSystemControls?: boolean;
   supportsPluginAuth?: boolean;
@@ -48,11 +47,6 @@ export interface DesktopSystemState {
   resetDisabledReason?: string;
   pendingIdleRestart?: boolean;
   workingTopics?: string[];
-}
-
-export interface DesktopQuickBrowserQuoteEvent {
-  url: string;
-  title?: string;
 }
 
 export interface DesktopDroppedPathItem {
@@ -121,7 +115,6 @@ const BRIDGE_BOOL_FLAGS = [
   "supportsUpdate",
   "supportsFileDrop",
   "supportsBadge",
-  "supportsQuickBrowser",
   "supportsSystemControls",
   "supportsPluginAuth",
   "supportsDownload",
@@ -233,7 +226,6 @@ export function getDesktopBridgeInfo(): DesktopBridgeInfo | null {
 export const isDesktopApp = (): boolean => getDesktopBridgeInfo() !== null;
 export const hasCustomDesktopTitlebar = (): boolean => Boolean(getDesktopBridgeInfo()?.customTitlebar);
 export const supportsDesktopFileDrop = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsFileDrop);
-export const supportsDesktopQuickBrowser = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsQuickBrowser);
 export const supportsDesktopSystemControls = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsSystemControls);
 export const supportsDesktopPluginAuth = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsPluginAuth);
 export const supportsDesktopDownload = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsDownload);
@@ -454,9 +446,6 @@ export async function openDesktopExternalURL(url: string): Promise<{ ok: boolean
   return { ok: false, code: data?.code, error: data?.error };
 }
 
-export const openDesktopQuickBrowser = (url?: string): Promise<boolean> =>
-  bridgeOk("/quick-browser/open", { url: typeof url === "string" ? url : "" });
-
 export async function fetchDesktopWindowState(): Promise<DesktopWindowState | null> {
   const raw = await bridgeJson<Partial<DesktopWindowState>>("/window/state", { method: "GET" });
   if (!raw) return null;
@@ -540,7 +529,6 @@ interface DesktopBridgeSub extends BrowserEvents {
   onNotificationClick?: (ev: DesktopNotificationClickEvent) => void;
   onWindowState?: (st: DesktopWindowState) => void;
   onFilesDropped?: (ev: DesktopFilesDroppedEvent) => void;
-  onQuickBrowserQuote?: (ev: DesktopQuickBrowserQuoteEvent) => void;
   onSystemState?: (st: DesktopSystemState) => void;
 }
 
@@ -615,12 +603,7 @@ function ensureSharedDesktopBridgeES(url: string): void {
         const data = JSON.parse((event as MessageEvent<string>).data);
         if (!data || typeof data.tabId !== "string") return;
         if (name === "browser_state") {
-          if (!browserRevLedger.acceptState(data)) {
-            if (data.front) {
-              for (const sub of desktopBridgeSubs) sub.browser_front?.({ tabId: data.tabId, topicId: data.topicId, rev: data.rev });
-            }
-            return;
-          }
+          if (!browserRevLedger.acceptState(data)) return;
         } else if (name === "browser_closed") {
           if (!browserRevLedger.acceptClosed(data)) return;
         }
@@ -659,15 +642,6 @@ function ensureSharedDesktopBridgeES(url: string): void {
     const parsed = parseDesktopJsonEvent<Partial<DesktopFilesDroppedEvent>>(raw);
     const ev = parsed ? normalizeFilesDroppedEvent(parsed) : null;
     if (ev) emitDesktopBridge((sub) => sub.onFilesDropped?.(ev));
-  });
-  es.addEventListener("quick_browser_quote", (raw: Event) => {
-    const parsed = parseDesktopJsonEvent<Partial<DesktopQuickBrowserQuoteEvent>>(raw);
-    if (!parsed || typeof parsed.url !== "string" || !parsed.url.trim()) return;
-    const ev: DesktopQuickBrowserQuoteEvent = {
-      url: parsed.url.trim(),
-      title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : undefined,
-    };
-    emitDesktopBridge((sub) => sub.onQuickBrowserQuote?.(ev));
   });
   es.addEventListener("system_state", (raw: Event) => {
     const parsed = parseDesktopJsonEvent<DesktopSystemState>(raw);
@@ -713,9 +687,6 @@ export const subscribeDesktopWindowState = (onWindowState: (st: DesktopWindowSta
 
 export const subscribeDesktopFilesDropped = (onFilesDropped: (ev: DesktopFilesDroppedEvent) => void) =>
   subscribeDesktopBridge({ onFilesDropped });
-
-export const subscribeDesktopQuickBrowserQuote = (onQuickBrowserQuote: (ev: DesktopQuickBrowserQuoteEvent) => void) =>
-  subscribeDesktopBridge({ onQuickBrowserQuote });
 
 export const subscribeDesktopSystemState = (onSystemState: (st: DesktopSystemState) => void) =>
   subscribeDesktopBridge({ onSystemState });

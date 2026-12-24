@@ -10,11 +10,7 @@ import {
   type WorkVersion,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import {
-  openExternalLink,
-  openQuickBrowserLink,
-  supportsDesktopQuickBrowser,
-} from "../lib/openRouter";
+import { openQuickBrowserLink } from "../lib/openRouter";
 import { isOfficeDocument } from "../lib/workFileKind";
 import { resolveWorkOpenExternalUrl } from "../lib/workPreviewFit";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
@@ -376,14 +372,9 @@ function buildWorkSurfaceViewMeta({
     activeKind === "html" ? workHTMLPreviewUrl(work.id, activeVer.version) : rawUrl,
   );
   const canOpenDetached = Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
-  const quickBrowserAvailable = supportsDesktopQuickBrowser();
   const handleOpenDetached = () => {
     if (!externalPreviewUrl) return;
-    if (quickBrowserAvailable) {
-      void openQuickBrowserLink(externalPreviewUrl);
-      return;
-    }
-    void openExternalLink(externalPreviewUrl);
+    void openQuickBrowserLink(externalPreviewUrl);
   };
   const downloadUrl = rawUrl.startsWith("blob:")
     ? rawUrl
@@ -409,7 +400,6 @@ function buildWorkSurfaceViewMeta({
 
   return {
     canOpenDetached,
-    quickBrowserAvailable,
     handleOpenDetached,
     downloadUrl,
     authorAgent,
@@ -500,7 +490,6 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
         onToggleWindowExpanded={fit.toggleWindowExpanded}
         onExitWindowExpanded={() => fit.setWindowExpanded(false)}
         canOpenDetached={meta.canOpenDetached}
-        quickBrowserAvailable={meta.quickBrowserAvailable}
         onOpenDetached={meta.handleOpenDetached}
         downloadUrl={meta.downloadUrl}
         onOpenLibrary={p.onOpenLibrary}

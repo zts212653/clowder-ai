@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -92,12 +91,6 @@ func TestDesktopStringsSwitchWithLocale(t *testing.T) {
 	if got := formatTrayTooltip(3); got != "Clowder AI · 3 条待读" {
 		t.Fatalf("zh tooltip = %q", got)
 	}
-	if got := quickBrowserDefaultWindowTitle(); !strings.Contains(got, "随手看网页") {
-		t.Fatalf("zh quick browser title = %q", got)
-	}
-	if html := buildQuickBrowserStartPageHTML("n1", true, desktopWindowAppearance{}, true); !strings.Contains(html, `lang="zh-CN"`) || !strings.Contains(html, "随手看网页") {
-		t.Fatalf("zh start page html missing zh copy")
-	}
 
 	setDesktopLocale(i18n.LocaleEn)
 	if got := formatTrayTooltip(1); got != "Clowder AI · 1 unread" {
@@ -105,17 +98,5 @@ func TestDesktopStringsSwitchWithLocale(t *testing.T) {
 	}
 	if got := formatTrayTooltip(3); got != "Clowder AI · 3 unread" {
 		t.Fatalf("en tooltip(3) = %q", got)
-	}
-	if got := quickBrowserDefaultWindowTitle(); !strings.Contains(got, "Quick Browser") {
-		t.Fatalf("en quick browser title = %q", got)
-	}
-	if html := buildQuickBrowserStartPageHTML("n1", true, desktopWindowAppearance{}, true); !strings.Contains(html, `lang="en"`) || !strings.Contains(html, "Quick Browser") || strings.Contains(html, "随手看网页") {
-		t.Fatalf("en start page html not localized")
-	}
-	if html := buildQuickBrowserChromeBarHTML(true, desktopWindowAppearance{}, ""); !strings.Contains(html, `lang="en"`) || !strings.Contains(html, "New tab") || strings.Contains(html, "新建标签页") {
-		t.Fatalf("en chrome bar html not localized")
-	}
-	if js := buildQuickBrowserOverlayJS("n1", true); !strings.Contains(js, "Send to Clowder composer") || strings.Contains(js, "发回猫咖输入框") {
-		t.Fatalf("en overlay js not localized")
 	}
 }

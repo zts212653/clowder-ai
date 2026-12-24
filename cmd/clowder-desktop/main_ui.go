@@ -105,14 +105,6 @@ func (s *desktopShell) createApplication(safeNotifier *safeNotificationService, 
 			s.quitting.Store(true)
 			return true
 		},
-		RawMessageHandler: func(win application.Window, message string, origin *application.OriginInfo) {
-			s.uiMu.Lock()
-			qb := s.quickBrowser
-			s.uiMu.Unlock()
-			if qb != nil {
-				qb.HandleRawMessage(win, message, origin)
-			}
-		},
 		OnShutdown:   cleanupDesktop,
 		ErrorHandler: onError,
 	})
@@ -157,24 +149,11 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 	watchStartupUIReady(s.startHidden, defaultStartupUIReadyTimeout, s.watchdogStop, &s.quitting, &s.uiReady, &s.navCompleted, func(navDone bool) {
 		applog.Warn("desktop", "ui.ready_timeout", "url", backendURL, "navCompleted", navDone, "timeout", defaultStartupUIReadyTimeout.String())
 	})
-	newQB := newQuickBrowserController(
-		app,
-		newWin,
-		&s.quitting,
-		func(rawURL string) error { return openAppURL(app, rawURL) },
-		func(pageURL, pageTitle string) {
-			if br != nil {
-				br.EmitQuickBrowserQuote(quickBrowserQuoteEvent{URL: pageURL, Title: pageTitle})
-			}
-		},
-	)
 	s.uiMu.Lock()
 	s.mainWin = newWin
-	s.quickBrowser = newQB
 	s.uiMu.Unlock()
 	var onActivated func()
 	if br != nil {
-		br.SetQuickBrowser(newQB)
 		br.browserShell = s
 		installBrowser(br, newWin)
 		winCtrl := newWailsWindowController(newWin, br.EmitWindowState)

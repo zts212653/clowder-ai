@@ -27,19 +27,6 @@ func TestBrowserStateZeroValueSerialization(t *testing.T) {
 	}
 }
 
-func TestBrowserOnlyHTTP(t *testing.T) {
-	for _, u := range []string{"https://example.org/?a=1", "http://127.0.0.1:1234", "http://intranet/"} {
-		if _, err := browserURL(u); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, u := range []string{"mailto:test@example.org", "tel:123", "file:///tmp/a", "javascript:alert(1)", "https:///path"} {
-		if _, err := browserURL(u); err == nil {
-			t.Errorf("accepted %s", u)
-		}
-	}
-}
-
 func TestBrowserBounds(t *testing.T) {
 	c := browserCommand{Width: 1000, Height: 640, Rect: [4]float64{204, 38, 980, 620}}
 	for _, tc := range []struct {

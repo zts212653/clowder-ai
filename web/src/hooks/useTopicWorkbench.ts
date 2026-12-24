@@ -7,7 +7,6 @@ import {
   browserCommand,
   emitBrowserSynced,
   subscribeBrowser,
-  subscribeDesktopQuickBrowserQuote,
   supportsEmbeddedBrowser,
 } from "../lib/desktopBridge";
 import { browserRevLedger } from "../lib/desktopBrowserBridge";
@@ -16,7 +15,6 @@ import {
   insertDraftQuoteBlock,
   updateTopicDraft,
 } from "../lib/draftStore";
-import { formatQuickBrowserQuote } from "../lib/externalLink";
 import { tr } from "../lib/i18n";
 import { registerEmbeddedBrowser } from "../lib/openRouter";
 import {
@@ -143,14 +141,12 @@ function upsertManagedBrowserTab(
     operator?: string;
     operation?: string;
     paused?: boolean;
-    front?: boolean;
   },
   workbenchByTopic: Record<string, TopicWorkbench>,
   fallbackTopicId: string | undefined,
   applyTopicWorkbench: (topicId: string, updater: (curr: TopicWorkbench) => TopicWorkbench, persist?: boolean) => void,
-  openWorkbenchTab: (topicId: string, tab: WorkbenchTab) => void,
 ) {
-  const { tabId, topicId, title, url, owner, operator, operation, paused, front } = ev;
+  const { tabId, topicId, title, url, owner, operator, operation, paused } = ev;
   for (const [id, state] of Object.entries(workbenchByTopic)) {
     const tab = state.tabs.find((t) => t.id === tabId);
     if (tab?.kind !== "browser") continue;
@@ -167,7 +163,6 @@ function upsertManagedBrowserTab(
     if (!unchanged) {
       applyTopicWorkbench(id, (curr) => ({ ...curr, tabs: curr.tabs.map((t) => (t.id === tabId ? nextTab : t)) }), false);
     }
-    if (front) openWorkbenchTab(id, nextTab);
     return;
   }
   if (!owner) return;
@@ -183,15 +178,11 @@ function upsertManagedBrowserTab(
     operation,
     paused,
   };
-  if (front) {
-    openWorkbenchTab(targetTopicId, created);
-  } else {
-    applyTopicWorkbench(
-      targetTopicId,
-      (curr) => (curr.tabs.some((t) => t.id === tabId) ? curr : { ...curr, tabs: [...curr.tabs, created] }),
-      false,
-    );
-  }
+  applyTopicWorkbench(
+    targetTopicId,
+    (curr) => (curr.tabs.some((t) => t.id === tabId) ? curr : { ...curr, tabs: [...curr.tabs, created] }),
+    false,
+  );
 }
 
 function useWorkbenchBrowserBridge(params: {
@@ -201,21 +192,13 @@ function useWorkbenchBrowserBridge(params: {
   applyTopicWorkbench: (topicId: string, updater: (curr: TopicWorkbench) => TopicWorkbench, persist?: boolean) => void;
   openWorkbenchTab: (topicId: string, tab: WorkbenchTab) => void;
   closeWorkbenchTab: (topicId: string, tabId: string) => void;
-  quoteInlineInChatRef: React.RefObject<(token: string) => void>;
   onOpenSearchRef: React.RefObject<() => void>;
 }) {
   const {
     activeTopic, activeWorkbenchTabId, workbenchByTopicRef,
     applyTopicWorkbench, openWorkbenchTab, closeWorkbenchTab,
-    quoteInlineInChatRef, onOpenSearchRef,
+    onOpenSearchRef,
   } = params;
-
-  useEffect(() => {
-    return subscribeDesktopQuickBrowserQuote((ev) => {
-      const token = formatQuickBrowserQuote(ev.url, ev.title);
-      if (token) quoteInlineInChatRef.current(token);
-    });
-  }, [quoteInlineInChatRef]);
 
   const openBrowserTab = useCallback(
     (url: string) => {
@@ -253,7 +236,7 @@ function useWorkbenchBrowserBridge(params: {
     let alive = true;
     let syncReqSeq = 0;
     const upsertManagedTab = (ev: Parameters<typeof upsertManagedBrowserTab>[0]) =>
-      upsertManagedBrowserTab(ev, workbenchByTopicRef.current, activeTopicIdRef.current, applyTopicWorkbench, openWorkbenchTab);
+      upsertManagedBrowserTab(ev, workbenchByTopicRef.current, activeTopicIdRef.current, applyTopicWorkbench);
     const focusLiveBrowserTab = (tabId: string) => {
       for (const [id, state] of Object.entries(workbenchByTopicRef.current)) {
         const tab = state.tabs.find((t) => t.id === tabId);
@@ -278,7 +261,7 @@ function useWorkbenchBrowserBridge(params: {
             return;
           }
           const { upsertTabs, aliveManaged, isFresh } = browserRevLedger.reconcileList(listToken, hostTabs, res.rev);
-          for (const ht of upsertTabs) upsertManagedTab({ ...ht, front: false });
+          for (const ht of upsertTabs) upsertManagedTab(ht);
           for (const [id, state] of Object.entries(workbenchByTopicRef.current)) {
             const stale = state.tabs.filter(
               (t) => t.kind === "browser" && Boolean(t.owner) && isFresh(t.id) && !aliveManaged.has(t.id),
@@ -599,7 +582,7 @@ export function useTopicWorkbench({
   const openBrowserTab = useWorkbenchBrowserBridge({
     activeTopic, activeWorkbenchTabId: activeWorkbenchTab?.id, workbenchByTopicRef,
     applyTopicWorkbench, openWorkbenchTab: openAndQuote.openWorkbenchTab,
-    closeWorkbenchTab, quoteInlineInChatRef: openAndQuote.quoteInlineInChatRef, onOpenSearchRef,
+    closeWorkbenchTab, onOpenSearchRef,
   });
 
   const showCompanion = Boolean(

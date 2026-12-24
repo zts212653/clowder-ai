@@ -6,7 +6,7 @@ import {
   shouldInterceptDesktopAnchorClick,
   shouldRouteClickToQuickBrowser,
 } from "../src/lib/externalLink.ts";
-import { openExternalLink, openQuickBrowserLink, parseSafeExternalURL } from "../src/lib/openRouter.ts";
+import { openExternalLink, openQuickBrowserLink, parseSafeExternalURL, registerEmbeddedBrowser } from "../src/lib/openRouter.ts";
 import { setDesktopBridgeForTest } from "../src/lib/desktopBridge.ts";
 
 test("parseSafeExternalURL allows safe external schemes and blocks XSS/local schemes", () => {
@@ -164,43 +164,46 @@ test("shouldRouteClickToQuickBrowser routes plain http(s) clicks and respects Cm
   );
 });
 
-test("openQuickBrowserLink calls desktop quick-browser bridge and falls back to external browser", async (t) => {
+test("openQuickBrowserLink routes to embedded browser and falls back to external browser", async (t) => {
   setDesktopBridgeForTest({
     bridgeUrl: "http://127.0.0.1:4141",
     token: "tok",
     platform: "darwin",
     canOpenSettings: false,
-    supportsQuickBrowser: true,
+    supportsEmbeddedBrowser: true,
   });
   t.after(() => setDesktopBridgeForTest(null));
 
+  const embeddedCalls: string[] = [];
+  let embeddedAvailable = true;
+  const off = registerEmbeddedBrowser((url) => {
+    embeddedCalls.push(url);
+    return embeddedAvailable;
+  });
+  t.after(off);
+
   const requests: Array<{ url: string; body: unknown }> = [];
-  let qbAvailable = true;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     requests.push({ url, body: JSON.parse(String(init.body)) });
-    if (url.endsWith("/quick-browser/open") && !qbAvailable) {
-      return Response.json({ error: "unavailable" }, { status: 503 });
-    }
     return Response.json({ ok: true });
   });
 
-  // Empty URL reveals Quick Browser start page / last visited URL.
+  // Empty URL opens a new embedded browser tab in the active topic.
   assert.equal(await openQuickBrowserLink(), true);
   assert.equal(await openQuickBrowserLink("https://github.com/org/repo/pull/1"), true);
-  assert.deepEqual(requests, [
-    { url: "http://127.0.0.1:4141/quick-browser/open", body: { url: "" } },
-    { url: "http://127.0.0.1:4141/quick-browser/open", body: { url: "https://github.com/org/repo/pull/1" } },
-  ]);
+  assert.deepEqual(embeddedCalls, ["", "https://github.com/org/repo/pull/1"]);
+  assert.equal(requests.length, 0);
 
-  // Unsafe URLs are rejected without hitting the bridge.
+  // Unsafe URLs are rejected without hitting either embedded browser or bridge.
   assert.equal(await openQuickBrowserLink("javascript:alert(1)"), false);
-  assert.equal(requests.length, 2);
+  assert.equal(embeddedCalls.length, 2);
+  assert.equal(requests.length, 0);
 
-  // Bridge error falls back cleanly to /open-url.
-  qbAvailable = false;
+  // When embedded browser declines (e.g. no active topic), fall back cleanly to /open-url.
+  embeddedAvailable = false;
   assert.equal(await openQuickBrowserLink("https://example.com/docs"), true);
-  assert.deepEqual(requests.slice(2), [
-    { url: "http://127.0.0.1:4141/quick-browser/open", body: { url: "https://example.com/docs" } },
+  assert.deepEqual(embeddedCalls, ["", "https://github.com/org/repo/pull/1", "https://example.com/docs"]);
+  assert.deepEqual(requests, [
     { url: "http://127.0.0.1:4141/open-url", body: { url: "https://example.com/docs" } },
   ]);
 });

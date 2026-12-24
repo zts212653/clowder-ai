@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/url"
 	"sort"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/opener"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -71,7 +69,6 @@ type browserState struct {
 	Operator     string          `json:"operator,omitempty"`
 	Operation    string          `json:"operation,omitempty"`
 	Paused       bool            `json:"paused,omitempty"`
-	Front        bool            `json:"front,omitempty"`
 	ManagedCount int             `json:"managedCount"`
 	Limit        []browserChoice `json:"limit,omitempty"`
 	Tabs         []browserState  `json:"tabs"`
@@ -99,9 +96,9 @@ func (b *desktopBridge) browserCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid command", 400)
 		return
 	}
-	b.quickBrowserMu.RLock()
+	b.embeddedMu.RLock()
 	run := b.embedded
-	b.quickBrowserMu.RUnlock()
+	b.embeddedMu.RUnlock()
 	if run == nil {
 		http.Error(w, "unavailable", 503)
 		return
@@ -112,21 +109,6 @@ func (b *desktopBridge) browserCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeBridgeJSON(w, 200, s)
-}
-
-func browserURL(raw string) (string, error) {
-	u, err := opener.ValidateURL(raw)
-	if err != nil {
-		return "", err
-	}
-	parsed, err := url.Parse(u)
-	if err != nil {
-		return "", err
-	}
-	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-		return "", fmt.Errorf("expected HTTP(S) URL")
-	}
-	return u, nil
 }
 
 func (c browserCommand) bounds(width, height int32) (out [4]int32, ok bool) {

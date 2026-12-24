@@ -260,7 +260,7 @@ func (f *fakeDarwinBrowserNative) Answer(tab string, accept bool, text string) b
 }
 
 func TestDarwinManagedSession(t *testing.T) {
-	h := &browserHost{native: newFakeDarwinBrowserNative(), tabs: map[string]*browserTab{}, relayHost: relayHost{collaboration: true, selected: map[string]int{}, backend: func() string { return "http://localhost:3030" }}}
+	h := &browserHost{native: newFakeDarwinBrowserNative(), tabs: map[string]*browserTab{}, relayHost: relayHost{selected: map[string]int{}, backend: func() string { return "http://localhost:3030" }}}
 	r := browserRequest{Type: "call", Tool: "browser_navigate", SessionID: "one", TopicID: "topic"}
 	r.Args.URL = "http://127.0.0.1:3030"
 	if _, err := h.newManaged(r); err == nil {
@@ -335,7 +335,7 @@ func TestDarwinMonotonicRevAndSyncControl(t *testing.T) {
 	h := &browserHost{
 		native:    fn,
 		tabs:      map[string]*browserTab{},
-		relayHost: relayHost{collaboration: true, selected: map[string]int{}},
+		relayHost: relayHost{selected: map[string]int{}},
 	}
 	defer h.shutdown()
 
@@ -447,7 +447,7 @@ func TestDarwinOneShotFrontAndKeepLimitDoNotDivergeOnSameRev(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stSSE.Rev != st.Rev || stSSE.Front != st.Front || st.Front {
+	if stSSE.Rev != st.Rev {
 		t.Fatalf("same rev diverged on front: sse=%+v state=%+v", stSSE, st)
 	}
 

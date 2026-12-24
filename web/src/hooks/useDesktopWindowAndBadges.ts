@@ -5,7 +5,7 @@ import {
   isDesktopApp,
   setDesktopBadgeCount,
   subscribeDesktopWindowState,
-  supportsDesktopQuickBrowser,
+  supportsEmbeddedBrowser,
 } from "../lib/desktopBridge";
 import {
   buildInboxPendingEntries,
@@ -92,7 +92,7 @@ function useWindowFocusAndShortcuts(onToggleSearch: () => void) {
         (e.metaKey || e.ctrlKey) &&
         e.shiftKey &&
         e.key.toLowerCase() === "b" &&
-        supportsDesktopQuickBrowser()
+        supportsEmbeddedBrowser()
       ) {
         e.preventDefault();
         void openQuickBrowserLink();

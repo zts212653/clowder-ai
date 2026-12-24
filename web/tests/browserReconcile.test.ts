@@ -133,7 +133,7 @@ test("single-source BrowserRevLedger blocks late state after reconnect SSE and l
   assert.equal(ledger.acceptState(tab("b", "s1", "fresh-b", 21)), true);
 });
 
-test("desktopBridge SSE routes stale browser_state with front=true as one-shot browser_front without replaying stale state", async (t) => {
+test("desktopBridge SSE drops stale browser_state while delivering standalone browser_front events", async (t) => {
   const listeners = new Map<string, Array<(ev: Event) => void>>();
   class FakeEventSource {
     addEventListener(name: string, fn: (ev: Event) => void) {
@@ -171,12 +171,13 @@ test("desktopBridge SSE routes stale browser_state with front=true as one-shot b
   };
 
   emit("browser_state", { ...tab("b", "s1", "new", 12), operation: "browser_navigate" });
-  emit("browser_state", { ...tab("b", "s1", "old", 11), operation: "", front: true });
+  emit("browser_state", { ...tab("b", "s1", "old", 11), operation: "" });
+  emit("browser_front", { tabId: "b", topicId: "t1", rev: 11 });
 
   assert.equal(states.length, 1);
   assert.equal(states[0].rev, 12);
   assert.equal(states[0].operation, "browser_navigate");
-  assert.deepEqual(fronts, [{ tabId: "b", topicId: undefined, rev: 11 }]);
+  assert.deepEqual(fronts, [{ tabId: "b", topicId: "t1", rev: 11 }]);
 
   for (let i = 0; i < 500; i++) {
     emit("browser_closed", { tabId: `closed-${i}`, rev: 20 + i });
