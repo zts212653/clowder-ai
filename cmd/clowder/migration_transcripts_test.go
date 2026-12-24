@@ -105,6 +105,24 @@ func TestMigrateImportTranscriptsCLI(t *testing.T) {
 	if res.TopicsImported != 0 || res.TopicsSkipped != 1 {
 		t.Fatalf("re-import should skip: %+v", res)
 	}
+
+	// A malformed JSONL line must surface as a session error with a non-zero
+	// exit, so a cutover runbook cannot mistake a failed import for success.
+	root2 := t.TempDir()
+	badDir := filepath.Join(root2, "threads", "thr-bad", "mcode", "sessions", "s-9")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "events.live.jsonl"), []byte("{not json}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err2 := runMigrateCLI([]string{"import-transcripts", "--from", root2}, dbPath, &out); err2 == nil {
+		t.Fatal("expected non-zero exit when session errors are reported")
+	}
+	if !strings.Contains(out.String(), "sessionErrors") {
+		t.Fatalf("result JSON missing sessionErrors: %q", out.String())
+	}
 }
 
 type importCLIResult struct {

@@ -30,9 +30,13 @@ func v1EnvLine(threadID, sessionID, invocationID string, ts int64, event map[str
 // body tail carries the conversation-history block with the user message,
 // anchored by a sourceRefs message id.
 func v1AssembledEvent(threadID, msgID, userText string) map[string]any {
+	return v1AssembledEventFrom(threadID, msgID, "测试员", userText)
+}
+
+func v1AssembledEventFrom(threadID, msgID, speaker, userText string) map[string]any {
 	body := "Identity: test agent\n\n---\n\n" +
 		"[对话历史增量 - 智能窗口: 0 条已摘要, 1 条详细]\n" +
-		"[" + msgID + "] [2026-10-25 13:30 UTC 测试员] " + userText + "\n" +
+		"[" + msgID + "] [2026-10-25 13:30 UTC " + speaker + "] " + userText + "\n" +
 		"[/对话历史]"
 	return map[string]any{
 		"type": "request_generation_assembled",
@@ -143,7 +147,7 @@ func TestImportTranscriptsThreadTopicFromJsonl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if topic.Title != "thr-A" || topic.TitleSource != store.TitleSourceAuto {
+	if topic.Title != "你好呀" || topic.TitleSource != store.TitleSourceAuto {
 		t.Fatalf("unexpected topic: %+v", topic)
 	}
 	msgs, err := st.ListMessages(context.Background(), "thr-A", 0)
@@ -298,5 +302,45 @@ func TestImportTranscriptsSkipsTrashIdempotentAndRebuilds(t *testing.T) {
 	}
 	if len(msgs) != 2 || msgs[0].Content != "嗨" {
 		t.Fatalf("rebuild result wrong: %+v", msgs)
+	}
+}
+
+func TestImportTranscriptsJsonlOnlyDirsWithQuotePrefix(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	// jsonl-only session directory without invocations.v1.sqlite: the
+	// in-memory variant of v1 installs must not be silently skipped.
+	dir := filepath.Join(root, "threads", "thr-J", "mcode", "sessions", "s-1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		v1EnvLine("thr-J", "s-1", "inv-1", 1000, v1AssembledEventFrom("thr-J", "0001792935051653-000045-aabbccdd", "测试猫", "[↩ 测试员: 上一句] 帮我看看二")),
+		v1EnvLine("thr-J", "s-1", "inv-1", 1001, v1TextEvent("来了", "replace")),
+	}
+	if err := os.WriteFile(filepath.Join(dir, "events.live.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := openImportTestStore(t)
+
+	res, err := ImportTranscripts(context.Background(), st, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sessions != 1 || res.TopicsImported != 1 || res.MessagesImported != 2 || res.AssistantOnlySessions != 0 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	msgs, err := st.ListMessages(context.Background(), "thr-J", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("got %d messages: %+v", len(msgs), msgs)
+	}
+	if msgs[0].SenderType != store.SenderUser || msgs[0].SenderName != "测试猫" || msgs[0].Content != "帮我看看二" {
+		t.Fatalf("user message wrong: %+v", msgs[0])
+	}
+	if msgs[1].SenderType != store.SenderAgent || msgs[1].Content != "来了" {
+		t.Fatalf("assistant message wrong: %+v", msgs[1])
 	}
 }

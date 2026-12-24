@@ -67,6 +67,19 @@ const (
 // [<msgId>] [<time> <speaker>] <text>.
 var v1MsgLineRe = regexp.MustCompile(`^\[[0-9]+-[0-9]+-[0-9a-f]+\] \[[^\]]*\] `)
 
+// v1QuotePrefixRe matches the cross-post quote preview some user messages
+// start with; it is a truncation artifact, not spoken content.
+var v1QuotePrefixRe = regexp.MustCompile(`^\[↩ [^\]]*\] `)
+
+// v1SessionFileMarkers are the files whose presence marks a session
+// directory: the invocation database (persistent installs) or a JSONL sidecar
+// alone (in-memory installs).
+var v1SessionFileMarkers = map[string]bool{
+	v1InvocationDBName: true,
+	v1LiveFile:         true,
+	v1EvidenceFile:     true,
+}
+
 // TranscriptsImportResult reports what one ImportTranscripts run did.
 type TranscriptsImportResult struct {
 	Sessions              int      `json:"sessions"`
@@ -125,6 +138,7 @@ type v1Session struct {
 // v1Turn accumulates one v1 invocation (one agent turn).
 type v1Turn struct {
 	user     string
+	speaker  string
 	hasUser  bool
 	fold     foldState
 	hasFold  bool
@@ -227,7 +241,7 @@ func ImportTranscripts(ctx context.Context, st *store.Store, root string) (Trans
 		}
 		topic := store.Topic{
 			ID:          threadID,
-			Title:       truncateRunes(threadID, maxImportTitleRunes),
+			Title:       truncateRunes(v1ThreadTitle(threadID, turns), maxImportTitleRunes),
 			TitleSource: store.TitleSourceAuto,
 		}
 		if _, err := st.CreateTopic(ctx, topic, nil); err != nil {
@@ -263,7 +277,7 @@ func findV1SessionDirs(root string) ([]string, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("not a directory: %s", root)
 	}
-	var out []string
+	found := map[string]bool{}
 	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -274,13 +288,17 @@ func findV1SessionDirs(root string) ([]string, error) {
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && d.Name() == v1InvocationDBName {
-			out = append(out, filepath.Dir(p))
+		if d.Type().IsRegular() && v1SessionFileMarkers[d.Name()] {
+			found[filepath.Dir(p)] = true
 		}
 		return nil
 	})
 	if walkErr != nil {
 		return nil, walkErr
+	}
+	out := make([]string, 0, len(found))
+	for dir := range found {
+		out = append(out, dir)
 	}
 	sort.Strings(out)
 	return out, nil
@@ -320,13 +338,21 @@ func readV1SessionEvents(ctx context.Context, dir string) (events []v1Envelope, 
 		}
 		_ = f.Close()
 	}
-	if len(events) == 0 {
-		cEvents, cUnreadable, cErr := readV1CanonicalEnvelopes(ctx, filepath.Join(dir, v1InvocationDBName))
+	// Merge canonical projections when the database exists (assistant-side
+	// fallback and duplicate coverage for self-contained installs). JSONL
+	// entries are appended first so deduplication prefers them: only JSONL
+	// assembled envelopes carry the user prompt.
+	dbPath := filepath.Join(dir, v1InvocationDBName)
+	if _, statErr := os.Stat(dbPath); statErr == nil {
+		cEvents, cUnreadable, cErr := readV1CanonicalEnvelopes(ctx, dbPath)
 		if cErr != nil {
 			return nil, unreadable, cErr
 		}
 		unreadable += cUnreadable
-		events = cEvents
+		events = append(events, cEvents...)
+	}
+	if len(events) == 0 {
+		return nil, unreadable, nil
 	}
 	seen := map[string]bool{}
 	deduped := make([]v1Envelope, 0, len(events))
@@ -354,6 +380,10 @@ func readV1CanonicalEnvelopes(ctx context.Context, path string) (events []v1Enve
 	defer db.Close()
 	rows, err := db.QueryContext(ctx, `SELECT projection FROM canonical ORDER BY logical_no ASC`)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
+			// Databases written by in-memory installs have no canonical table.
+			return nil, 0, nil
+		}
 		return nil, 0, fmt.Errorf("query canonical: %w", err)
 	}
 	defer rows.Close()
@@ -361,6 +391,10 @@ func readV1CanonicalEnvelopes(ctx context.Context, path string) (events []v1Enve
 		var raw string
 		if scanErr := rows.Scan(&raw); scanErr != nil {
 			return nil, unreadable, scanErr
+		}
+		if raw == "" {
+			// Evidence-format row: the event bytes live in the JSONL sidecar.
+			continue
 		}
 		var env v1Envelope
 		if jsonErr := json.Unmarshal([]byte(raw), &env); jsonErr != nil {
@@ -434,8 +468,9 @@ func (t *v1Turn) apply(env v1Envelope) {
 		t.fold.add(content, v1TextMode(ev))
 	case "request_generation_assembled":
 		if !t.hasUser {
-			if txt, ok := v1UserText(ev.Envelope); ok && txt != "" {
+			if txt, sp, ok := v1UserText(ev.Envelope); ok && txt != "" {
 				t.user = txt
+				t.speaker = sp
 				t.markUser()
 			}
 		}
@@ -471,6 +506,7 @@ func (t *v1Turn) emit(ctx context.Context, st *store.Store, topicID string, coun
 		if _, err := st.CreateMessage(ctx, store.Message{
 			TopicID:    topicID,
 			SenderType: store.SenderUser,
+			SenderName: t.speaker,
 			Content:    t.user,
 		}); err != nil {
 			return err
@@ -521,13 +557,13 @@ func v1TextMode(ev v1EventBody) string {
 // v1UserText extracts the user prompt from an assembled envelope: the
 // message-channel body tail carries the conversation-history block, anchored
 // by the channel sourceRefs message id when present.
-func v1UserText(raw json.RawMessage) (string, bool) {
+func v1UserText(raw json.RawMessage) (string, string, bool) {
 	if len(raw) == 0 {
-		return "", false
+		return "", "", false
 	}
 	var ae v1AssembledEnvelope
 	if err := json.Unmarshal(raw, &ae); err != nil {
-		return "", false
+		return "", "", false
 	}
 	for _, ch := range ae.Channels {
 		if ch.Channel != "message" {
@@ -542,17 +578,17 @@ func v1UserText(raw json.RawMessage) (string, bool) {
 				break
 			}
 		}
-		if txt, ok := v1UserTextFromBody(ch.Body, msgID); ok {
-			return txt, true
+		if txt, sp, ok := v1UserTextFromBody(ch.Body, msgID); ok {
+			return txt, sp, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
-func v1UserTextFromBody(body, msgID string) (string, bool) {
+func v1UserTextFromBody(body, msgID string) (string, string, bool) {
 	start := strings.LastIndex(body, "[对话历史增量")
 	if start < 0 {
-		return "", false
+		return "", "", false
 	}
 	seg := body[start:]
 	if end := strings.Index(seg, "[/对话历史]"); end >= 0 {
@@ -577,12 +613,33 @@ func v1UserTextFromBody(body, msgID string) (string, bool) {
 		}
 	}
 	if idx < 0 {
-		return "", false
+		return "", "", false
 	}
 	first := lines[idx]
-	loc := v1MsgLineRe.FindStringIndex(first)
+	textPart := ""
+	speaker := ""
+	if msgID != "" {
+		prefix := "[" + msgID + "] "
+		if strings.HasPrefix(first, prefix) {
+			textPart = first[len(prefix):]
+		}
+	}
+	if textPart == "" {
+		if loc := v1MsgLineRe.FindStringIndex(first); loc != nil {
+			textPart = first[loc[1]:]
+		} else {
+			return "", "", false
+		}
+	}
+	if strings.HasPrefix(textPart, "[") {
+		if end := strings.Index(textPart, "] "); end >= 0 {
+			content := strings.TrimSuffix(strings.TrimPrefix(textPart[:end+1], "["), "]")
+			speaker = v1SpeakerFromBracketContent(content)
+			textPart = textPart[end+2:]
+		}
+	}
 	var b strings.Builder
-	b.WriteString(first[loc[1]:])
+	b.WriteString(textPart)
 	for _, ln := range lines[idx+1:] {
 		if v1MsgLineRe.MatchString(ln) {
 			break
@@ -591,7 +648,10 @@ func v1UserTextFromBody(body, msgID string) (string, bool) {
 		b.WriteString(ln)
 	}
 	out := strings.TrimSpace(b.String())
-	return out, out != ""
+	if m := v1QuotePrefixRe.FindStringIndex(out); m != nil {
+		out = strings.TrimSpace(out[m[1]:])
+	}
+	return out, speaker, out != ""
 }
 
 // v1ErrorText normalizes the v1 error payload, seen both as a plain string
@@ -616,6 +676,35 @@ func rawString(raw json.RawMessage) string {
 		return s
 	}
 	return ""
+}
+
+// v1SpeakerFromBracketContent extracts the speaker from the content of the
+// speaker bracket [<date> <time> <zone> <speaker>]. Speaker names may contain
+// spaces, so the first three tokens are treated as the timestamp.
+func v1SpeakerFromBracketContent(content string) string {
+	fields := strings.Fields(content)
+	if len(fields) >= 4 {
+		return strings.Join(fields[3:], " ")
+	}
+	return ""
+}
+
+// v1ThreadTitle prefers the first line of the thread's first user message so
+// imported topics are distinguishable in the UI, falling back to the thread id.
+func v1ThreadTitle(threadID string, turns []*v1Turn) string {
+	for _, t := range turns {
+		if !t.hasUser {
+			continue
+		}
+		line := t.user
+		if i := strings.IndexByte(line, '\n'); i >= 0 {
+			line = line[:i]
+		}
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return threadID
 }
 
 func truncateRunes(s string, max int) string {

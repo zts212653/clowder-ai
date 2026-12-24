@@ -226,7 +226,13 @@ func runImportTranscriptsCLI(args []string, db string, out io.Writer, usage stri
 	if err != nil {
 		return err
 	}
-	return encodeIndentedJSON(out, res)
+	if err := encodeIndentedJSON(out, res); err != nil {
+		return err
+	}
+	if len(res.SessionErrors) > 0 {
+		return fmt.Errorf("import reported %d session error(s); see sessionErrors in the output above", len(res.SessionErrors))
+	}
+	return nil
 }
 
 func writeAPIResult(db, apiFlag string, out io.Writer, method, path string, body any) error {
