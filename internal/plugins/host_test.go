@@ -161,6 +161,187 @@ func TestBundledPluginsLoadToggleOverrideAndProtectRemove(t *testing.T) {
 	}
 }
 
+func TestNewerBundledPluginWinsOverStaleUserCopy(t *testing.T) {
+	bundledDir := t.TempDir()
+	userDir := t.TempDir()
+	localUpgradeSrc := t.TempDir()
+
+	writeExt := func(root, id, ver, provider string) {
+		pdir := filepath.Join(root, id)
+		if err := os.MkdirAll(pdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mf := Manifest{
+			SchemaVersion: ExtensionSchemaVer,
+			ID:            id,
+			Name:          "Corp Host",
+			Version:       ver,
+			Kind:          "extension",
+			Host: &HostSpec{
+				Feedback: &HostFeedbackSpec{
+					Provider:  provider,
+					Repo:      "org/app",
+					RepoURL:   "https://code.example.com/org/app",
+					IssuesURL: "https://code.example.com/org/app/issues",
+				},
+			},
+		}
+		b, _ := json.Marshal(mf)
+		if err := os.WriteFile(filepath.Join(pdir, ManifestFileName), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Simulate an older user-installed plugin (v1.6.5) with git provenance and settings,
+	// while the app ships a newer bundled plugin (v1.6.7).
+	writeExt(bundledDir, "corp-host", "1.6.7", "BundledProvider")
+	writeExt(userDir, "corp-host", "1.6.5", "StaleUserProvider")
+	regRaw := `{
+  "version": 1,
+  "plugins": {
+    "corp-host": {
+      "id": "corp-host",
+      "enabled": true,
+      "sourceType": "git",
+      "source": "https://git.example.com/org/plugins.git",
+      "subpath": "corp-host",
+      "commit": "1111111222222233333334444444555555566666",
+      "installedVersion": "1.6.5"
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(userDir, RegistryFileName), []byte(regRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(userDir, ".settings", "corp-host.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"values":{"token":"keep-me"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(userDir, nil)
+	mgr.SetBundledDirs(bundledDir)
+	list := mgr.Reload()
+	if len(list) != 1 {
+		t.Fatalf("expected 1 plugin, got %+v", list)
+	}
+	got := list[0]
+	if !got.Bundled || got.Version != "1.6.7" || got.SourceType != "bundled" || got.Source != "" || got.Commit != "" {
+		t.Fatalf("expected newer bundled plugin with clean bundled provenance, got %+v", got)
+	}
+	if prov, ok := mgr.ActiveFeedbackProvider(); !ok || prov.Spec.Provider != "BundledProvider" {
+		t.Fatalf("expected active provider from newer bundled plugin, got ok=%v prov=%+v", ok, prov)
+	}
+
+	// CheckUpdates must not treat the shadowed stale user copy as an updatable git plugin.
+	checks := mgr.CheckUpdates(context.Background(), "corp-host")
+	if len(checks) != 1 || checks[0].Checkable {
+		t.Fatalf("expected bundled plugin to be non-checkable against stale user provenance, got %+v", checks)
+	}
+
+	// Remove must refuse while bundled is active and must not wipe persisted settings.
+	if err := mgr.Remove("corp-host"); err == nil {
+		t.Fatal("expected Remove to fail when bundled version is active over stale user copy")
+	}
+	if _, err := os.Stat(settingsPath); err != nil {
+		t.Fatalf("expected settings file to survive rejected Remove: %v", err)
+	}
+
+	// Disabling persists even when bundled wins over stale user copy.
+	if info, err := mgr.SetEnabled("corp-host", false); err != nil || info.Enabled || !info.Bundled {
+		t.Fatalf("expected SetEnabled(false) on active bundled plugin to persist, got info=%+v err=%v", info, err)
+	}
+	if info, err := mgr.SetEnabled("corp-host", true); err != nil || !info.Enabled || !info.Bundled {
+		t.Fatalf("expected SetEnabled(true) on active bundled plugin to restore, got info=%+v err=%v", info, err)
+	}
+
+	// Prerelease precedence: stable 1.6.7 > 1.6.7-beta.1, and beta.10 > beta.2.
+	writeExt(userDir, "corp-host", "1.6.7-beta.1", "StalePre")
+	list = mgr.Reload()
+	if len(list) != 1 || !list[0].Bundled || list[0].Version != "1.6.7" {
+		t.Fatalf("expected stable bundled 1.6.7 to beat prerelease user 1.6.7-beta.1, got %+v", list)
+	}
+	writeExt(bundledDir, "corp-host", "1.6.7-beta.10", "BundledBeta10")
+	writeExt(userDir, "corp-host", "1.6.7-beta.2", "UserBeta2")
+	list = mgr.Reload()
+	if len(list) != 1 || !list[0].Bundled || list[0].Version != "1.6.7-beta.10" {
+		t.Fatalf("expected bundled 1.6.7-beta.10 to beat user 1.6.7-beta.2, got %+v", list)
+	}
+
+	// Restore bundled to 1.6.7: equal version, non-semver local dev version, and newer user version still win.
+	writeExt(bundledDir, "corp-host", "1.6.7", "BundledProvider")
+	writeExt(userDir, "corp-host", "1.6.7", "SameVersionUser")
+	list = mgr.Reload()
+	if len(list) != 1 || list[0].Bundled || list[0].Version != "1.6.7" {
+		t.Fatalf("expected equal user version to override bundled plugin, got %+v", list)
+	}
+
+	writeExt(userDir, "corp-host", "dev", "DevUser")
+	list = mgr.Reload()
+	if len(list) != 1 || list[0].Bundled || list[0].Version != "dev" {
+		t.Fatalf("expected non-semver local dev user override to stay active, got %+v", list)
+	}
+
+	// Installing a newer version (1.6.8) via Install switches cleanly back to user-managed copy.
+	writeExt(userDir, "corp-host", "1.6.5", "StaleUserProvider")
+	mgr.Reload()
+	writeExt(localUpgradeSrc, "corp-host", "1.6.8", "UpgradedUserProvider")
+	res, err := mgr.Install(context.Background(), InstallRequest{Source: filepath.Join(localUpgradeSrc, "corp-host")})
+	if err != nil {
+		t.Fatalf("Install upgrade failed: %v", err)
+	}
+	if len(res.Installed) != 1 || res.Installed[0].Bundled || res.Installed[0].Version != "1.6.8" {
+		t.Fatalf("expected installed 1.6.8 to become active over bundled 1.6.7, got %+v", res.Installed)
+	}
+	if prov, ok := mgr.ActiveFeedbackProvider(); !ok || prov.Spec.Provider != "UpgradedUserProvider" {
+		t.Fatalf("expected active provider from installed 1.6.8, got ok=%v prov=%+v", ok, prov)
+	}
+}
+
+func TestMultipleBundledDirsPreferHigherSemverThenEarlierDir(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	userDir := t.TempDir()
+
+	writeExt := func(root, id, ver, desc string) {
+		pdir := filepath.Join(root, id)
+		if err := os.MkdirAll(pdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mf := Manifest{
+			SchemaVersion: ExtensionSchemaVer,
+			ID:            id,
+			Name:          "Multi Bundled",
+			Version:       ver,
+			Description:   desc,
+			Kind:          "extension",
+		}
+		b, _ := json.Marshal(mf)
+		if err := os.WriteFile(filepath.Join(pdir, ManifestFileName), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Earlier bundled dir (e.g. CLOWDER_BUNDLED_PLUGINS_DIR) wins on equal version.
+	writeExt(dirA, "corp-host", "1.2.0", "from-A")
+	writeExt(dirB, "corp-host", "1.2.0", "from-B")
+	mgr := NewManager(userDir, nil)
+	mgr.SetBundledDirs(dirA, dirB)
+	list := mgr.Reload()
+	if len(list) != 1 || list[0].Description != "from-A" {
+		t.Fatalf("expected earlier bundled dir to win on equal version, got %+v", list)
+	}
+
+	// Strictly newer version in later bundled dir still wins.
+	writeExt(dirB, "corp-host", "1.3.0", "from-B-newer")
+	list = mgr.Reload()
+	if len(list) != 1 || list[0].Version != "1.3.0" || list[0].Description != "from-B-newer" {
+		t.Fatalf("expected newer bundled dir version to win, got %+v", list)
+	}
+}
+
 func TestHostPluginFeedbackAndMergedDiscover(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Fatalf("node is required for plugin hook test: %v", err)
