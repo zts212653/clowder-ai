@@ -61,7 +61,6 @@ function GroupMembersSection({
                 <HumanAvatar
                   name={displayName}
                   avatar={m.avatar}
-                  seed={isMe ? "me" : m.deviceId || displayName}
                   size={24}
                   badge={<span className={`grp-h-dot${m.online || isMe ? " is-online" : ""}`} />}
                 />

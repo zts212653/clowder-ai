@@ -64,7 +64,7 @@ function WorkShareTargetRow({
       onClick={onSelect}
     >
       {target.kind === "friend" ? (
-        <HumanAvatar name={target.name} avatar={target.avatar} seed={target.seed} size={22} />
+        <HumanAvatar name={target.name} avatar={target.avatar} size={22} />
       ) : (
         <span className="work-share-pop-group-ico" aria-hidden="true">
           <Users size={12.5} />

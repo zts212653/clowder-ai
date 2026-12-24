@@ -1,4 +1,3 @@
-import { isAuthErrorText } from "./authError.ts";
 import { parseLoopDeepLink } from "./loopLink.ts";
 import { parseTopicDeepLink } from "./topicLink.ts";
 
@@ -65,74 +64,15 @@ export interface FormattedCompanionOrganizeError {
 
 export function formatCompanionOrganizeError(
   error: string | undefined,
-  detail: string | undefined,
-  isEn: boolean,
+  detail?: string,
 ): FormattedCompanionOrganizeError {
-  const cleanErr = (error ?? "").trim();
-  const cleanDetail = redactDiagnosticSecrets(detail ?? "");
+  const cleanErr = redactDiagnosticSecrets(error ?? "");
   if (!cleanErr) {
     return { message: "", diagnostic: "" };
   }
-  if (!looksLikeTechnicalError(cleanErr)) {
-    return { message: cleanErr, diagnostic: cleanDetail };
-  }
-
-  const lower = cleanErr.toLowerCase();
-  const diagnostic = cleanDetail || redactDiagnosticSecrets(cleanErr);
-  if (
-    lower.includes("no api key") ||
-    lower.includes("missing api key") ||
-    lower.includes("api key") ||
-    ENV_VAR_NAME_RE.test(cleanErr)
-  ) {
-    return {
-      message: isEn
-        ? "Main Cat is missing valid credentials. Configure an account in Settings → Members or switch to a ready Main Cat."
-        : "主猫未配置有效凭证，请前往「设置 → 成员」配置账号或切换已就绪主猫",
-      diagnostic,
-    };
-  }
-  if (isAuthErrorText(cleanErr) || /\bhttp 403\b/i.test(cleanErr)) {
-    return {
-      message: isEn
-        ? "Main Cat sign-in or authentication expired. Sign in again in Settings → Members or switch to a ready Main Cat."
-        : "主猫登录或鉴权已失效，请前往「设置 → 成员」重新登录或切换已就绪主猫",
-      diagnostic,
-    };
-  }
-  if (
-    lower.includes("not found in path") ||
-    lower.includes("executable file not found") ||
-    lower.includes("permission denied")
-  ) {
-    return {
-      message: isEn
-        ? "Main Cat CLI is unavailable or blocked. Check CLI installation in Settings or switch to a ready Main Cat."
-        : "主猫运行环境不可用或权限受限，请检查 CLI 安装状态或切换已就绪主猫",
-      diagnostic,
-    };
-  }
-  if (lower.includes("context deadline exceeded") || lower.includes("timeout")) {
-    return {
-      message: isEn
-        ? "Memory organization timed out waiting for Main Cat. Try again later or check Main Cat settings."
-        : "整理等待主猫响应超时，请稍后重试或检查主猫配置",
-      diagnostic,
-    };
-  }
-  if (lower.includes("429") || lower.includes("rate limit")) {
-    return {
-      message: isEn
-        ? "Model service is rate-limited or busy. Auto-organize will retry later."
-        : "上游模型服务当前限流或繁忙，稍后将自动重试",
-      diagnostic,
-    };
-  }
   return {
-    message: isEn
-      ? "Memory organization could not complete. Try again later or check Main Cat settings."
-      : "记忆整理未能完成，请稍后重试或检查主猫配置",
-    diagnostic,
+    message: cleanErr,
+    diagnostic: redactDiagnosticSecrets(detail ?? ""),
   };
 }
 

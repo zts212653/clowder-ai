@@ -70,7 +70,6 @@ export type NormalizedGroupMessage =
       deviceId: string;
       ownerName: string;
       ownerAvatar?: string;
-      ownerSeed: string;
       replyTo: string;
     }
   | {
@@ -78,7 +77,6 @@ export type NormalizedGroupMessage =
       deviceId: string;
       ownerName: string;
       ownerAvatar?: string;
-      ownerSeed: string;
       catName: string;
       catAgent: Agent;
       replyTo: string;
@@ -105,7 +103,6 @@ export function normalizeGroupMessage(
     fallbackSender ||
     tr("群友", "Member", locale);
   const ownerAvatar = matchedMember?.avatar;
-  const ownerSeed = gm.dev || ownerName;
 
   if (gm.kind === "cat") {
     const catName = gm.cat || fallbackSender || tr("群友猫", "Group Cat", locale);
@@ -126,7 +123,6 @@ export function normalizeGroupMessage(
       deviceId: gm.dev,
       ownerName,
       ownerAvatar,
-      ownerSeed,
       catName,
       catAgent,
       replyTo: gm.replyTo,
@@ -138,7 +134,6 @@ export function normalizeGroupMessage(
     deviceId: gm.dev,
     ownerName,
     ownerAvatar,
-    ownerSeed,
     replyTo: gm.replyTo,
   };
 }

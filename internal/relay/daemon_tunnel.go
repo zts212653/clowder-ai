@@ -364,13 +364,13 @@ func matchRemoteFriendRoute(method string, rest []string) bool {
 		switch rest[1] {
 		case "profile":
 			return method == http.MethodPatch
-		case "invite", "add", "send", "probe":
+		case "add", "send", "probe":
 			return false
 		}
 		return method == http.MethodPatch
 	case 3:
 		switch rest[1] {
-		case "profile", "invite", "add", "send", "probe":
+		case "profile", "add", "send", "probe":
 			return false
 		}
 		return rest[2] == "topic" && method == http.MethodPost
@@ -397,7 +397,7 @@ func matchRemoteWorkRoute(method string, rest []string) bool {
 	case 2:
 		return method == http.MethodGet || method == http.MethodPatch || method == http.MethodDelete
 	case 5:
-		// Only raw preview and cover metadata are allowed remotely; /download and /download/reveal are local-only.
+		// Only raw preview and cover metadata are allowed remotely.
 		return method == http.MethodGet && rest[2] == "versions" && (rest[4] == "raw" || rest[4] == "cover")
 	default:
 		return false

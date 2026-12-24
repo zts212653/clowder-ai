@@ -138,7 +138,7 @@ func TestCleaning(t *testing.T) {
 
 func TestCancel(t *testing.T) {
 	started := make(chan struct{}, 10)
-	m := New(func(ctx context.Context, _ string, _ bool, _ func(Snapshot)) (Snapshot, error) {
+	m := New(func(ctx context.Context, _ ScanOptions, _ bool, _ func(Snapshot)) (Snapshot, error) {
 		started <- struct{}{}
 		<-ctx.Done()
 		return Snapshot{}, ctx.Err()
@@ -367,7 +367,7 @@ func TestInventorySurvivesBudget(t *testing.T) {
 
 func TestProgressKeepsInventory(t *testing.T) {
 	ready := make(chan struct{})
-	m := New(func(ctx context.Context, _ string, _ bool, emit func(Snapshot)) (Snapshot, error) {
+	m := New(func(ctx context.Context, _ ScanOptions, _ bool, emit func(Snapshot)) (Snapshot, error) {
 		emit(Snapshot{Status: "scanning", Entries: []Entry{{Path: "repo"}}})
 		emit(Snapshot{Status: "scanning", Counts: Counts{Files: 1}})
 		close(ready)

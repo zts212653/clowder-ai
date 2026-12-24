@@ -284,10 +284,6 @@ func (c *jsonrpcConn) ReplyError(id json.RawMessage, code int, message string) e
 	})
 }
 
-func (c *jsonrpcConn) WaitReader() {
-	<-c.readerDone
-}
-
 // WaitReaderTimeout waits for the stdout reader loop and process wait to finish
 // up to d, returning true if it drained before the deadline.
 func (c *jsonrpcConn) WaitReaderTimeout(d time.Duration) bool {

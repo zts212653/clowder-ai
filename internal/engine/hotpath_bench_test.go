@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -169,7 +170,7 @@ func BenchmarkBuildSystemPrompt(b *testing.B) {
 	b.ResetTimer()
 	var sink int
 	for i := 0; i < b.N; i++ {
-		out := BuildSystemPromptWithFallbackInstructions(agents[0], topic, agents, true, commonsSchema, fallback)
+		out := BuildSystemPromptWithLineageAndLocale(agents[0], topic, agents, true, commonsSchema, fallback, TopicLineageContext{}, i18n.LocaleZhCN)
 		sink += len(out)
 	}
 	if sink == 0 {
@@ -229,7 +230,7 @@ func BenchmarkBuildTurnPrompt(b *testing.B) {
 	b.ResetTimer()
 	var sink int
 	for i := 0; i < b.N; i++ {
-		res := BuildTurnPromptDetailed(agents[0], names, msgs, seen, true, trigger, false, "落地核心基准套件", peers...)
+		res := testBuildTurnPrompt(agents[0], names, msgs, seen, true, trigger, false, "落地核心基准套件", maxHistoryRunes, maxPerMsgRunes, i18n.LocaleZhCN, nil, peers...)
 		sink += len(res.Prompt)
 	}
 	if sink == 0 {

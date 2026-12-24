@@ -182,10 +182,6 @@ func (h friendSendHandler) Execute(ctx context.Context, a store.Approval) (any, 
 	return res, "好友消息已发送", nil
 }
 
-func (s *Server) requestFriendApproval(w http.ResponseWriter, r *http.Request, f friends.Friend, p friendSendPayload, topicID, agentID string) {
-	s.requestFriendApprovalWithCleanup(w, r, f, p, topicID, agentID, nil)
-}
-
 func (s *Server) requestFriendApprovalWithCleanup(w http.ResponseWriter, r *http.Request, f friends.Friend, p friendSendPayload, topicID, agentID string, onFailure func()) {
 	failCleanup := func() {
 		if onFailure != nil {

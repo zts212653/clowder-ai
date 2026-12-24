@@ -709,12 +709,6 @@ func (m *Manager) HasFriends() bool {
 	return len(m.store.snapshot().Friends) > 0
 }
 
-// FindFriend looks up a friend by device ID, prefix, display name, or device name.
-// Ambiguous queries return false; callers needing detailed errors should use ResolveFriend.
-func (m *Manager) FindFriend(query string) (Friend, bool) {
-	return m.store.findFriend(query)
-}
-
 // ResolveFriend resolves a friend by exact device/friend ID first, then exact name,
 // then device ID prefix or device name, returning ErrAmbiguousFriend on multi-match.
 func (m *Manager) ResolveFriend(query string) (Friend, error) {

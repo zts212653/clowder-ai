@@ -175,13 +175,6 @@ func shouldRedact5xxMessage(msg string) bool {
 	return false
 }
 
-func redactSensitiveErrorText(msg string) string {
-	if shouldRedact5xxMessage(msg) {
-		return "internal server error"
-	}
-	return msg
-}
-
 func shouldRedact5xxError(err error) bool {
 	if err == nil {
 		return false

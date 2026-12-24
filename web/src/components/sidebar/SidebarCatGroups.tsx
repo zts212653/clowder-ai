@@ -213,7 +213,6 @@ export function SidebarCatGroupsSection({
                     <HumanAvatar
                       name={friend.name}
                       avatar={friend.avatar}
-                      seed={friend.deviceId || friend.name}
                       size={18}
                     />
                   </span>

@@ -277,15 +277,10 @@ func (m *Manager) ProbeAll(ctx context.Context) ListSnapshot {
 	return m.List(ctx)
 }
 
-// MaybeAutoSwitch checks whether auto-switch is enabled for adapter and whether the active
-// account's quota is exhausted (>= 100%). If so, atomically switches to the next in-pool account with headroom.
-func (m *Manager) MaybeAutoSwitch(ctx context.Context, adapter string) (switchedTo *AccountView, switched bool) {
-	return m.MaybeAutoSwitchForModel(ctx, adapter, "", false)
-}
-
-// MaybeAutoSwitchForModel behaves like MaybeAutoSwitch while optionally scoping exhaustion
-// checks to the matching model group (e.g. Antigravity Gemini vs Claude/GPT) and allowing
-// reactive mid-turn 429 failures (force=true) to bypass the 2-minute quota cache TTL.
+// MaybeAutoSwitchForModel checks whether auto-switch is enabled for adapter and whether the active
+// account's quota is exhausted (>= 100%), optionally scoping exhaustion checks to the matching
+// model group (e.g. Antigravity Gemini vs Claude/GPT) and allowing reactive mid-turn 429 failures
+// (force=true) to bypass the 2-minute quota cache TTL.
 func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHint string, force bool) (switchedTo *AccountView, switched bool) {
 	adp := strings.ToLower(strings.TrimSpace(adapter))
 	if _, ok := m.Driver(adp); !ok {
@@ -479,10 +474,6 @@ func QuotaModelGroupKey(model string) string {
 		return "claude_gpt"
 	}
 	return ""
-}
-
-func isQuotaExhausted(q AccountQuota, now time.Time) bool {
-	return isQuotaExhaustedForModel(q, now, "")
 }
 
 func isQuotaExhaustedForModel(q AccountQuota, now time.Time, modelHint string) bool {

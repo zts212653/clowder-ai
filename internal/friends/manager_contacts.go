@@ -11,11 +11,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 )
 
-// UpdateFriend updates a friend's local alias or manual LAN addresses.
-func (m *Manager) UpdateFriend(ctx context.Context, deviceID string, name *string, manualLANAddrs *[]string) (SnapshotView, error) {
-	return m.UpdateFriendFields(ctx, deviceID, name, manualLANAddrs, nil, nil, nil)
-}
-
 // UpdateFriendFields validates and updates a friend's local metadata and privacy
 // policy in one atomic write and one update broadcast.
 func (m *Manager) UpdateFriendFields(ctx context.Context, deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string) (SnapshotView, error) {

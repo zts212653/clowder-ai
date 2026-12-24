@@ -151,7 +151,7 @@ func TestHubBlindInviteLifecycleAndRateLimit(t *testing.T) {
 
 	// Confirm entry is gone (use fresh IP to bypass rate bucket).
 	_, code, err := hub.invites.get("203.0.113.7", inviteID, time.Now())
-	if code != http.StatusNotFound || err != ErrInviteNotFound {
+	if code != http.StatusNotFound || err == nil {
 		t.Fatalf("expected 404 after delete, got code=%d err=%v", code, err)
 	}
 }

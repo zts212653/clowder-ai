@@ -604,12 +604,6 @@ func (qs *QuotaService) buildCachedResponseLocked(now time.Time, historyDays int
 	}
 }
 
-// AttachCardHistory attaches persisted sparkline history curves from quota_snapshots
-// onto cards (used by multi-account enrichment for secondary cards as well).
-func (qs *QuotaService) AttachCardHistory(ctx context.Context, cards []QuotaCard, historyDays int, now time.Time) {
-	qs.attachHistoryIfNeeded(ctx, cards, clampHistoryDays(historyDays), now)
-}
-
 // RecordCardSnapshots persists quota_snapshots rows for one card (used for both
 // primary QuotaService probes and secondary vault-account probes).
 func (qs *QuotaService) RecordCardSnapshots(ctx context.Context, card QuotaCard, now time.Time) {
