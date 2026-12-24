@@ -35,7 +35,7 @@ func TestClassifyRuntimeError(t *testing.T) {
 		{name: "ECONNRESET", errText: "ECONNRESET", wantKind: ErrorKindTransient, wantRetryable: true},
 		{name: "quota exceeded", errText: "quota exceeded: stream closed before response.completed", wantKind: ErrorKindQuotaExhausted},
 		{name: "permission denied", errText: "permission denied: stream ended before message_stop", wantKind: ErrorKindPermission},
-		{name: "maximum context length exceeded", errText: "maximum context length exceeded: Google interaction ended with status failed", wantKind: ErrorKindInvalidModel},
+		{name: "maximum context length exceeded", errText: "maximum context length exceeded: Google interaction ended with status failed", wantKind: ErrorKindContextOverflow},
 		{
 			name:          "agy transient 404 requested entity not found",
 			errText:       `⚠ NOT_FOUND (code 404): Requested entity was not found.`,
@@ -139,9 +139,9 @@ func TestClassifyRuntimeError(t *testing.T) {
 			wantRetryable: false,
 		},
 		{
-			name:          "context overflow with stale FetchAvailableModels failed in stderr stays fatal invalid model",
+			name:          "context overflow with stale FetchAvailableModels failed in stderr stays fatal context overflow",
 			errText:       `context_length_exceeded: maximum context length exceeded: 2026/12/19 16:49:46 FetchAvailableModels failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": EOF`,
-			wantKind:      ErrorKindInvalidModel,
+			wantKind:      ErrorKindContextOverflow,
 			wantRetryable: false,
 		},
 		{
@@ -1329,5 +1329,110 @@ func TestStandaloneAndUnmistakableQuotaDoNotRetry(t *testing.T) {
 	}
 	if got := quotaNotified.Load(); got != 2 {
 		t.Fatalf("expected both hard failures to notify quota exhausted observer, got %d", got)
+	}
+}
+
+const overflowSample = "[400001] Input tokens (732581) plus max_tokens (382738) total 1115319, which exceeds the model context limit 1048576. Please shorten the input messages or reduce max_tokens. (HTTP 400, invalid_request_error)"
+
+func TestContextOverflowClassification(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+		"This model's maximum context length is 65536 tokens. However, you requested 70000 tokens.",
+		overflowSample, "failed to resume: " + overflowSample, "context_window_exceeded", "context window exceeded", "exceeds the context window", "exceeds maximum context length", "exceeds the model's maximum context length", "prompt is too long", "input is too long", "input length and max_tokens exceed context limit",
+	} {
+		c := ClassifyRuntimeError(nil, raw)
+		if c.Kind != ErrorKindContextOverflow || c.Retryable || c.SessionExpired || !isEndlessFatalStatusNote(formatTopicErrorNote("Flash", "stream", c, raw, 0)) {
+			t.Errorf("%s: %+v", raw, c)
+		}
+	}
+	for _, raw := range []string{"context window size: 1000000", "[400001]", "max_tokens", "model context limit", "configured context window size is 128000"} {
+		if ClassifyRuntimeError(nil, raw).Kind == ErrorKindContextOverflow {
+			t.Error(raw)
+		}
+	}
+}
+
+func TestContextOverflowRecovery(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		fresh, start, tool bool
+		secondErr          string
+		wantCalls          int32
+		wantSession        string
+	}{
+		{name: "start", start: true, wantCalls: 2, wantSession: "new"},
+		{name: "stream", wantCalls: 2, wantSession: "new"},
+		{name: "tool", tool: true, wantCalls: 1},
+		{name: "fresh", fresh: true, wantCalls: 1},
+		{name: "again", secondErr: overflowSample, wantCalls: 2},
+		{name: "other", secondErr: "invalid API key", wantCalls: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			var runs atomic.Int32
+			eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				if runs.Load() == 1 {
+					emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "oversized"})
+					if tc.tool {
+						emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "write", ToolName: "write"})
+					}
+					emit(runtime.Event{Kind: runtime.EventError, Err: overflowSample})
+					return
+				}
+				if tc.secondErr != "" {
+					emit(runtime.Event{Kind: runtime.EventError, Err: tc.secondErr})
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "new"})
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+			})
+			runner, _ := eng.runners.Get("mock")
+			runner.(*runtime.MockRunner).BeforeRun = func(req runtime.RunRequest) error {
+				n := runs.Add(1)
+				if (req.SessionID != "") != (n == 1 && !tc.fresh) {
+					t.Errorf("run %d: session %q", n, req.SessionID)
+				}
+				if n == 1 && tc.start {
+					return errors.New(overflowSample)
+				}
+				return nil
+			}
+			tp, _ := st.CreateTopic(ctx, store.Topic{Title: "overflow"}, nil)
+			other, _ := st.CreateTopic(ctx, store.Topic{Title: "other"}, nil)
+			for _, pair := range [][2]string{{tp.ID, "codex"}, {other.ID, "claude"}, {tp.ID, "claude"}} {
+				if tc.fresh && pair == [2]string{tp.ID, "claude"} {
+					continue
+				}
+				if err := st.UpsertAgentSession(ctx, store.AgentSession{TopicID: pair[0], AgentID: pair[1], CLISessionID: "old"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude continue"}); err != nil {
+				t.Fatal(err)
+			}
+			eng.Wait()
+			if runs.Load() != tc.wantCalls {
+				t.Errorf("runs %d", runs.Load())
+			}
+			for _, p := range [][3]string{{tp.ID, "claude", tc.wantSession}, {tp.ID, "codex", "old"}, {other.ID, "claude", "old"}} {
+				got, err := st.GetAgentSession(ctx, p[0], p[1])
+				if err != nil || got.CLISessionID != p[2] {
+					t.Errorf("%v: %+v %v", p, got, err)
+				}
+			}
+			msgs, err := st.ListMessages(ctx, tp.ID, 0)
+			if err != nil || len(msgs) < 2 {
+				t.Fatal(err)
+			}
+			want := store.StatusError
+			if tc.wantSession != "" {
+				want = store.StatusComplete
+			}
+			if last := msgs[len(msgs)-1]; last.Status != want {
+				t.Errorf("status %s, want %s", last.Status, want)
+			}
+		})
 	}
 }

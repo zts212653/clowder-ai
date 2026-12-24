@@ -50,6 +50,7 @@ function getSmartGroupErrorMessage(
   const messages: Record<string, string> = {
     timeout: L("本批整理超时，请换用轻量成员或重试", "Batch timed out. Retry or switch members."),
     auth_or_quota: L("请检查成员登录状态与可用额度", "Check member sign-in and quota."),
+    context_overflow: L("归组内容超出上下文上限，请减少话题后重试", "Context limit exceeded. Retry with fewer topics."),
     agent_unavailable: L("当前成员或模型不可用", "Member or model unavailable."),
     network: L("连接暂时中断，请重试", "Connection interrupted. Please retry."),
     parse_failed: L("建议格式无效，请重试", "Invalid suggestions. Please retry."),

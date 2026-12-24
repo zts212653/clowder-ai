@@ -36,6 +36,14 @@ test("isAuthErrorText: respects backend non-auth classification prefixes", () =>
     ),
     false,
   );
+  for (const message of [
+    "模型配置不可用（请检查成员模型设置）：model switch failed: invalid API key",
+    "RSI Flash 执行出错（模型配置不可用）：model switch failed: invalid API key",
+    "上下文已超模型上限（清理旧会话绑定后，下次将用新会话续接，仅保留部分历史。续跑前请核对已有文件、进程和任务进度）：HTTP 401 invalid api key",
+    "RSI Flash 执行出错（上下文已超模型上限）：HTTP 401 invalid api key",
+  ]) {
+    assert.equal(isAuthErrorText(message), false, message);
+  }
   assert.equal(
     isAuthErrorText("CLI 不可用或权限受限（请检查对应 CLI 安装与权限设置）：permission denied"),
     false,
