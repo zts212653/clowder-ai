@@ -154,11 +154,13 @@ func TestAutoExtractionDreamRollbackAndFence(t *testing.T) {
 	_, err := svc.SetConfig(ctx, Config{Enabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
 	must(t, err == nil && svc.WorkerRunning(), "enable worker %v", err)
 	events <- Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "记住 token: " + leak}
+	time.Sleep(80 * time.Millisecond)
+	nowMs.Add((11 * time.Minute).Milliseconds())
 	waitFor(t, func() bool { return len(lst("")) > 0 })
 	mu.Lock()
 	gotExt, gotAgent, gotUser, gotSystem := extCalls, lastAgent, lastUser, lastSystem
 	mu.Unlock()
-	must(t, gotExt == 1 && gotAgent == "agent-a" && gotSystem == extractSystemZh && !strings.Contains(gotUser, leak) && strings.Contains(gotUser, "[redacted]"), "redaction %d %s", gotExt, gotAgent)
+	must(t, gotExt == 1 && gotAgent == "agent-a" && gotSystem == extractSystemZh && strings.Contains(gotUser, `"userMessages"`) && !strings.Contains(gotUser, leak) && strings.Contains(gotUser, "[redacted]"), "redaction %d %s %s", gotExt, gotAgent, gotUser)
 	raw, _ := os.ReadFile(filepath.Join(dir, "memory.db"))
 	must(t, !bytes.Contains(raw, []byte(leak)), "secret in db")
 	events <- Event{Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project, Channel: "dm", UserText: "私聊"}
@@ -550,7 +552,7 @@ func TestSummarySubscription(t *testing.T) {
 		}
 		set(true)
 		send("dm", "private")
-		send("public", "fresh")
+		send("public", "fresh"+strings.Repeat("。", defaultExtractMaxChars))
 		select {
 		case prompt := <-prompts:
 			if !strings.Contains(prompt, "fresh") || strings.Contains(prompt, "disabled") || strings.Contains(prompt, "private") {
@@ -780,6 +782,8 @@ func TestDreamTimeoutBudgetCallerDeadlineCancelAndNoReplay(t *testing.T) {
 
 			actor := Actor{Agent: "agent-a", Project: filepath.Join(dir, "proj-slow")}
 			events <- Event{Kind: "turn", TopicID: "t1", AgentID: actor.Agent, Project: actor.Project, Channel: "public", UserText: "hello"}
+			synctest.Wait()
+			time.Sleep(defaultExtractIdleWindow + defaultWorkerTickInterval)
 			synctest.Wait()
 			must(t, extractRem > 55*time.Second && extractRem <= DefaultExtractTimeout, "extract budget = %v", extractRem)
 
@@ -1109,12 +1113,13 @@ func TestAutoExtractIgnoresLegacySummaryAndSavesExplicitEpisode(t *testing.T) {
 func TestExtractionCapsFactsAtFourAndPromptsRejectNoise(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	// maxFacts is capped at 4 (down from 12) and prompts explicitly reject PR/stage/approval noise.
-	// Whether an automatic relay turn even reaches extraction is enforced by the engine write-source
-	// gate; here we only verify the prompt contract and the extraction cap.
-	must(t, maxFacts == 4, "maxFacts should be 4, got %d", maxFacts)
+	// maxFacts is capped at 6 for batched extraction and prompts explicitly reject PR/stage/approval noise
+	// and merge repeated phrasings of the same preference/rule.
+	must(t, maxFacts == 6, "maxFacts should be 6, got %d", maxFacts)
 	must(t, strings.Contains(extractSystemZh, "PR 流水") && strings.Contains(extractSystemZh, "阶段汇报") && strings.Contains(extractSystemZh, "临时审批等待"),
 		"zh prompt must reject PR logs, stage reports and approval waits: %s", extractSystemZh)
+	must(t, strings.Contains(extractSystemZh, "合并为 1 条") && strings.Contains(strings.ToLower(extractSystemEn), "merge multiple phrasings"),
+		"both prompts must instruct merging duplicate preferences/rules")
 	lowEn := strings.ToLower(extractSystemEn)
 	must(t, strings.Contains(lowEn, "pr logs") && strings.Contains(lowEn, "stage reports") && strings.Contains(lowEn, "approval"),
 		"en prompt must reject PR logs, stage reports and approval waits: %s", extractSystemEn)
@@ -1124,9 +1129,11 @@ func TestExtractionCapsFactsAtFourAndPromptsRejectNoise(t *testing.T) {
 		{"text":"事实二","kind":"rule","key":"k2"},
 		{"text":"事实三","kind":"preference"},
 		{"text":"事实四","kind":"reference"},
-		{"text":"事实五","kind":"episode"}
+		{"text":"事实五","kind":"episode"},
+		{"text":"事实六","kind":"procedure"},
+		{"text":"事实七","kind":"fact"}
 	]}`)
-	must(t, err == nil && len(a.Facts) == 4 && a.Facts[3].Text == "事实四", "maxFacts cap not applied: %+v %v", a.Facts, err)
+	must(t, err == nil && len(a.Facts) == 6 && a.Facts[5].Text == "事实六", "maxFacts cap not applied: %+v %v", a.Facts, err)
 
 	var reply string
 	comp := func(context.Context, string, string, string) (string, error) { return reply, nil }
@@ -1139,7 +1146,9 @@ func TestExtractionCapsFactsAtFourAndPromptsRejectNoise(t *testing.T) {
 		{"text":"阶段汇报二","kind":"fact"},
 		{"text":"等待审批三","kind":"fact"},
 		{"text":"真正长期规则四","kind":"rule","key":"release.rule"},
-		{"text":"超过上限的第五条","kind":"fact"}
+		{"text":"项目事实五","kind":"fact"},
+		{"text":"项目流程六","kind":"procedure"},
+		{"text":"超过上限的第七条","kind":"fact"}
 	]}`
 	err = svc.handleTurn(ctx, svc.Store, comp, Event{
 		Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project,
@@ -1147,11 +1156,11 @@ func TestExtractionCapsFactsAtFourAndPromptsRejectNoise(t *testing.T) {
 	})
 	must(t, err == nil, "handleTurn: %v", err)
 	items, err := svc.ListItems(ctx, "", ScopeProject)
-	must(t, err == nil && len(items) == 3, "project facts: %+v %v", items, err)
+	must(t, err == nil && len(items) == 5, "project facts: %+v %v", items, err)
 	global, err := svc.ListItems(ctx, "", ScopeGlobal)
 	must(t, err == nil && len(global) == 1 && global[0].Kind == KindRule, "global rule: %+v %v", global, err)
 	for _, it := range items {
-		must(t, it.Text != "超过上限的第五条", "fifth fact must be dropped by maxFacts: %+v", items)
+		must(t, it.Text != "超过上限的第七条", "seventh fact must be dropped by maxFacts: %+v", items)
 	}
 }
 

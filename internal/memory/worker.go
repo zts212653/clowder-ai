@@ -6,12 +6,97 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
 	maxEventFieldRunes        = 16000
 	defaultWorkerTickInterval = 30 * time.Second
+	defaultExtractIdleWindow  = 10 * time.Minute
+	defaultExtractMaxChars    = 2000
+	defaultExtractMaxItems    = 12
 )
+
+type extractEntry struct {
+	fingerprint string
+	text        string
+	runes       int
+}
+
+type extractBucket struct {
+	actor  Actor
+	items  []extractEntry
+	index  map[string]int
+	chars  int
+	lastAt time.Time
+}
+
+func stripLeadingMentions(s string) string {
+	s = strings.TrimSpace(s)
+	for strings.HasPrefix(s, "@") {
+		idx := strings.IndexFunc(s, unicode.IsSpace)
+		if idx < 0 {
+			return ""
+		}
+		s = strings.TrimSpace(s[idx:])
+	}
+	return s
+}
+
+func extractFingerprint(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func (b *extractBucket) add(raw string, now time.Time) {
+	cleaned := stripLeadingMentions(raw)
+	if cleaned == "" {
+		cleaned = strings.TrimSpace(raw)
+	}
+	if cleaned == "" {
+		return
+	}
+	fp := extractFingerprint(cleaned)
+	runes := len([]rune(cleaned))
+	if idx, ok := b.index[fp]; ok {
+		if runes > b.items[idx].runes {
+			b.chars += runes - b.items[idx].runes
+			b.items[idx].text = cleaned
+			b.items[idx].runes = runes
+		}
+		b.lastAt = now
+		return
+	}
+	if b.index == nil {
+		b.index = make(map[string]int)
+	}
+	b.index[fp] = len(b.items)
+	b.items = append(b.items, extractEntry{
+		fingerprint: fp,
+		text:        cleaned,
+		runes:       runes,
+	})
+	b.chars += runes
+	b.lastAt = now
+}
+
+func (b *extractBucket) messages() []string {
+	out := make([]string, 0, len(b.items))
+	for _, it := range b.items {
+		out = append(out, it.text)
+	}
+	return out
+}
+
+func (b *extractBucket) shouldFlushImmediate() bool {
+	return len(b.items) >= defaultExtractMaxItems || b.chars >= defaultExtractMaxChars
+}
 
 func sanitizeEvent(ev Event) Event {
 	ev.TopicID, ev.MessageID = strings.TrimSpace(ev.TopicID), strings.TrimSpace(ev.MessageID)
@@ -36,6 +121,21 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
 	lastDream := nowFn()
+	buckets := make(map[Actor]*extractBucket)
+	flushBucket := func(actor Actor) {
+		b := buckets[actor]
+		if b == nil || len(b.items) == 0 {
+			delete(buckets, actor)
+			return
+		}
+		msgs := b.messages()
+		delete(buckets, actor)
+		cfg, err := st.config(ctx)
+		if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil {
+			return
+		}
+		_ = s.extractBatch(ctx, st, comp, cfg, actor, msgs)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -45,11 +145,44 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 				events = nil
 				continue
 			}
-			if ev.Kind == "turn" {
-				_ = s.handleTurn(ctx, st, comp, ev)
+			if ev.Kind != "turn" {
+				continue
+			}
+			cfg, err := st.config(ctx)
+			if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil || strings.EqualFold(strings.TrimSpace(ev.Channel), "dm") || strings.TrimSpace(ev.UserText) == "" {
+				continue
+			}
+			actor, err := normalizeActor(Actor{Agent: ev.AgentID, Project: ev.Project})
+			if err != nil {
+				continue
+			}
+			if actor.Project == "" && actor.Agent == "" {
+				actor.Agent = cfg.AgentID
+			}
+			key := Actor{Agent: actor.Agent, Project: actor.Project}
+			ev = sanitizeEvent(ev)
+			if ev.UserText == "" {
+				continue
+			}
+			b := buckets[key]
+			if b == nil {
+				b = &extractBucket{actor: key}
+				buckets[key] = b
+			}
+			b.add(ev.UserText, nowFn())
+			if b.shouldFlushImmediate() {
+				flushBucket(key)
 			}
 		case <-ticker.C:
 			now := nowFn()
+			for actor, b := range buckets {
+				if ctx.Err() != nil {
+					return
+				}
+				if now.Sub(b.lastAt) >= defaultExtractIdleWindow {
+					flushBucket(actor)
+				}
+			}
 			cfg, err := st.config(ctx)
 			if err != nil || !cfg.DreamEnabled || cfg.AgentID == "" || now.Sub(lastDream) < time.Duration(cfg.DreamIntervalMinutes)*time.Minute {
 				continue
@@ -75,10 +208,19 @@ func (s *Service) handleTurn(ctx context.Context, st *Store, comp Completer, ev 
 		actor.Agent = cfg.AgentID
 	}
 	ev = sanitizeEvent(ev)
+	if ev.UserText == "" {
+		return nil
+	}
+	return s.extractBatch(ctx, st, comp, cfg, actor, []string{ev.UserText})
+}
+func (s *Service) extractBatch(ctx context.Context, st *Store, comp Completer, cfg Config, actor Actor, messages []string) error {
+	if len(messages) == 0 {
+		return nil
+	}
 	extractCtx, cancel := withBudget(ctx, s.extractTimeout)
 	defer cancel()
 	loc := s.resolvedLocale(ctx)
-	analysis, err := extractWith(extractCtx, comp, cfg.AgentID, loc, ev)
+	analysis, err := extractWith(extractCtx, comp, cfg.AgentID, loc, messages)
 	if err != nil {
 		return err
 	}

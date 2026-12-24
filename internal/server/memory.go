@@ -198,6 +198,10 @@ func (s *Server) completeMemory(ctx context.Context, agentID, systemPrompt, user
 	if err != nil {
 		return "", fmt.Errorf("load memory agent: %w", err)
 	}
+	// Force light reasoning effort for background memory calls so extraction/dreaming never
+	// inherit high/xhigh/persistent from the conversational agent. "low" is present in every
+	// builtin runtime's DefaultEffortLevels.
+	agent.ReasoningEffort = "low"
 	return s.isolatedCompletion(ctx, agent, systemPrompt, userPrompt, nil)
 }
 
