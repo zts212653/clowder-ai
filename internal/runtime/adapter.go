@@ -1,0 +1,332 @@
+package runtime
+
+import (
+	"context"
+	"strings"
+	"sync"
+)
+
+type SystemPromptMode string
+
+const (
+	SystemPromptNativeMutable  SystemPromptMode = "native_mutable"
+	SystemPromptNativeSnapshot SystemPromptMode = "native_snapshot"
+	SystemPromptUserPrepend    SystemPromptMode = "user_prepend"
+)
+
+// AdapterSpec is the single source of truth for a CLI harness (built-in or plugin):
+// runtime Runner registration, local availability detection, live model probing,
+// starter agent seeding, and frontend harness metadata all derive from it.
+type AdapterSpec struct {
+	SystemPromptMode    SystemPromptMode
+	ID                  string
+	Label               string
+	Binary              string
+	Color               string
+	IconURL             string
+	Source              string // "" | "builtin" | "plugin"
+	PluginID            string
+	PluginVersion       string
+	SupportsSteer       bool
+	SkipVersionProbe    bool
+	FallbackModels      []string
+	DefaultEffortLevels []string
+	DefaultEffort       string
+
+	// ResolveBinary overrides default exec.LookPath(Binary) discovery when a CLI
+	// has non-standard installation locations (e.g. npx cache for DeepSeek DSH).
+	ResolveBinary func() (path string, ok bool)
+
+	// ProbeModels optionally queries live available models and reasoning efforts.
+	ProbeModels func(ctx context.Context, binPath string) (probedModelsResult, bool)
+
+	// Auth optionally defines local sign-in status checking and interactive CLI login methods.
+	Auth *AuthSpec
+
+	// NewRunner constructs the Runner registered in NewDefaultRegistry.
+	NewRunner func() Runner
+}
+
+var (
+	pluginSpecsMu sync.RWMutex
+	pluginSpecs   []AdapterSpec
+)
+
+// RegisterPluginSpecs replaces the active set of externally loaded plugin CLI harness specs.
+// Any plugin ID colliding with a built-in spec ID is ignored so built-ins cannot be shadowed.
+func RegisterPluginSpecs(specs []AdapterSpec) {
+	builtins := map[string]bool{}
+	for _, b := range BuiltinSpecs() {
+		builtins[strings.ToLower(strings.TrimSpace(b.ID))] = true
+	}
+	seen := map[string]bool{}
+	cleaned := make([]AdapterSpec, 0, len(specs))
+	for _, sp := range specs {
+		id := strings.ToLower(strings.TrimSpace(sp.ID))
+		if id == "" || builtins[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		sp.ID = id
+		if sp.Source == "" {
+			sp.Source = "plugin"
+		}
+		if sp.PluginID == "" {
+			sp.PluginID = id
+		}
+		cleaned = append(cleaned, sp)
+	}
+	pluginSpecsMu.Lock()
+	pluginSpecs = cleaned
+	pluginSpecsMu.Unlock()
+}
+
+// PluginSpecs returns a snapshot of currently registered external plugin CLI harness specs.
+func PluginSpecs() []AdapterSpec {
+	pluginSpecsMu.RLock()
+	defer pluginSpecsMu.RUnlock()
+	if len(pluginSpecs) == 0 {
+		return nil
+	}
+	out := make([]AdapterSpec, len(pluginSpecs))
+	copy(out, pluginSpecs)
+	return out
+}
+
+// AllSpecs returns all built-in CLI harness specs followed by active plugin harness specs.
+func AllSpecs() []AdapterSpec {
+	builtins := BuiltinSpecs()
+	plugins := PluginSpecs()
+	if len(plugins) == 0 {
+		return builtins
+	}
+	out := make([]AdapterSpec, 0, len(builtins)+len(plugins))
+	out = append(out, builtins...)
+	out = append(out, plugins...)
+	return out
+}
+
+// FindSpec looks up a CLI harness spec by ID across both built-in and plugin registries.
+func FindSpec(id string) (AdapterSpec, bool) {
+	want := strings.ToLower(strings.TrimSpace(id))
+	if want == "" {
+		return AdapterSpec{}, false
+	}
+	for _, sp := range AllSpecs() {
+		if sp.ID == want {
+			return sp, true
+		}
+	}
+	return AdapterSpec{}, false
+}
+
+// AdapterSupportsSteer reports whether a CLI adapter (built-in or plugin) supports native
+// mid-turn Steer() injection without interrupting the active turn.
+func AdapterSupportsSteer(adapterID string) bool {
+	if spec, ok := FindSpec(adapterID); ok {
+		return spec.SupportsSteer
+	}
+	return false
+}
+
+// BuiltinSpecs returns all supported built-in CLI harness specs in display order.
+func BuiltinSpecs() []AdapterSpec {
+	specs := make([]AdapterSpec, 0, 10)
+	specs = append(specs, builtinPrimaryAdapterSpecs()...)
+	specs = append(specs, builtinSecondaryAdapterSpecs()...)
+	specs = append(specs, builtinAdditionalAdapterSpecs()...)
+	return specs
+}
+
+func builtinPrimaryAdapterSpecs() []AdapterSpec {
+	return []AdapterSpec{
+		{
+			ID:                  "claude",
+			SystemPromptMode:    SystemPromptNativeSnapshot,
+			Label:               "Claude Code",
+			Binary:              "claude",
+			Color:               "#D97757",
+			SupportsSteer:       true,
+			FallbackModels:      []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"},
+			DefaultEffortLevels: []string{"low", "medium", "high", "xhigh", "max"},
+			ProbeModels:         probeClaudeModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "oauth", Label: "浏览器登录", Args: []string{"auth", "login"}},
+				},
+				CheckAuth: checkClaudeAuth,
+			},
+			NewRunner: func() Runner { return &ClaudeRunner{} },
+		},
+		{
+			ID:                  "codex",
+			SystemPromptMode:    SystemPromptNativeMutable,
+			Label:               "Codex",
+			Binary:              "codex",
+			Color:               "#171715",
+			SupportsSteer:       true,
+			FallbackModels:      []string{"gpt-5.3-codex", "o3-pro", "o4-mini"},
+			DefaultEffortLevels: []string{"low", "medium", "high", "xhigh"},
+			ResolveBinary:       resolveCodexBinaryPath,
+			ProbeModels:         probeCodexModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "oauth", Label: "浏览器登录", Args: []string{"login"}},
+					{ID: "device", Label: "设备码登录", Args: []string{"login", "--device-auth"}},
+				},
+				CheckAuth: checkCodexAuth,
+			},
+			NewRunner: func() Runner { return &CodexRunner{} },
+		},
+		{
+			ID:                  "antigravity",
+			SystemPromptMode:    SystemPromptNativeSnapshot,
+			SupportsSteer:       true,
+			Label:               "Antigravity",
+			Binary:              "agy",
+			Color:               "#3186FF",
+			FallbackModels:      []string{"gemini-2.5-pro", "claude-opus-4-6"},
+			DefaultEffortLevels: []string{"none", "low", "medium", "high", "xhigh", "max"},
+			ProbeModels:         probeAntigravityModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "oauth", Label: "浏览器登录", Args: []string{"login"}},
+					{ID: "manual", Label: "手动授权码", Args: []string{"login", "--no-browser"}},
+				},
+				CheckAuth: checkAntigravityAuth,
+			},
+			NewRunner: func() Runner { return &AntigravityRunner{} },
+		},
+	}
+}
+
+func builtinSecondaryAdapterSpecs() []AdapterSpec {
+	return []AdapterSpec{
+		{
+			ID:                  "pi",
+			SystemPromptMode:    SystemPromptNativeMutable,
+			Label:               "Pi",
+			Binary:              "pi",
+			Color:               "#10B981",
+			SupportsSteer:       true,
+			FallbackModels:      []string{},
+			DefaultEffortLevels: []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"},
+			ProbeModels:         probePiModels,
+			Auth: &AuthSpec{
+				ManualHint: "请在终端运行 pi auth login <provider> 登录对应模型提供商",
+				CheckAuth:  checkPiAuth,
+			},
+			NewRunner: func() Runner { return &PiRunner{} },
+		},
+		{
+			ID:               "kimi",
+			SystemPromptMode: SystemPromptUserPrepend,
+			Label:            "Kimi Code",
+			Binary:           "kimi",
+			Color:            "#6B6F9E",
+			FallbackModels:   []string{"kimi-k2-thinking", "kimi-k2-0905-preview"},
+			ProbeModels:      probeKimiModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "oauth", Label: "浏览器登录", Args: []string{"login"}},
+				},
+				CheckAuth: checkKimiAuth,
+			},
+			NewRunner: func() Runner { return &KimiRunner{} },
+		},
+		{
+			ID:               "opencode",
+			SystemPromptMode: SystemPromptUserPrepend,
+			SupportsSteer:    true,
+			Label:            "OpenCode",
+			Binary:           "opencode",
+			Color:            "#C8A951",
+			SkipVersionProbe: true, // LL-055: some opencode builds boot full agent on --version and ignore SIGTERM
+			FallbackModels:   []string{"anthropic/claude-sonnet-4-6", "openai/gpt-5.3-codex"},
+			ProbeModels:      probeOpenCodeModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "oauth", Label: "浏览器登录", Args: []string{"auth", "login"}},
+				},
+				CheckAuth: checkOpenCodeAuth,
+			},
+			NewRunner: func() Runner { return &OpenCodeRunner{} },
+		},
+		{
+			ID:               "deepseek",
+			SystemPromptMode: SystemPromptUserPrepend,
+			SupportsSteer:    true,
+			Label:            "DeepSeek (DSH)",
+			Binary:           "dsh",
+			Color:            "#4D6BFE",
+			FallbackModels:   []string{"deepseek-reasoner", "deepseek-chat"},
+			ResolveBinary:    resolveDSHBinaryPath,
+			ProbeModels:      probeDSHModels,
+			Auth: &AuthSpec{
+				ManualHint: "可使用本机模型、API 服务商或 DeepSeek 桌面账号",
+				CheckAuth:  checkDeepSeekAuth,
+			},
+			NewRunner: func() Runner { return &DeepSeekRunner{} },
+		},
+	}
+}
+
+func builtinAdditionalAdapterSpecs() []AdapterSpec {
+	return []AdapterSpec{
+		{
+			ID:                  "grok",
+			SystemPromptMode:    SystemPromptUserPrepend,
+			Label:               "Grok",
+			Binary:              "grok",
+			Color:               "#171715",
+			FallbackModels:      []string{"grok-4.6", "grok-4.5"},
+			DefaultEffortLevels: []string{"low", "medium", "high", "xhigh"},
+			DefaultEffort:       "high",
+			ProbeModels:         probeGrokModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{ID: "oauth", Label: "浏览器登录", Args: []string{"login", "--oauth"}},
+					{ID: "device", Label: "设备码登录", Args: []string{"login", "--device-code"}},
+				},
+				CheckAuth: checkGrokAuth,
+			},
+			NewRunner: func() Runner { return &GrokRunner{} },
+		},
+		{
+			ID:               "devin",
+			SystemPromptMode: SystemPromptUserPrepend,
+			Label:            "Devin",
+			Binary:           "devin",
+			Color:            "#21C19A",
+			SupportsSteer:    true,
+			FallbackModels:   []string{"adaptive", "swe-2.1", "swe-2"},
+			ProbeModels:      probeDevinModels,
+			Auth: &AuthSpec{
+				Methods: []AuthMethodSpec{
+					{
+						ID:            "oauth",
+						Label:         "浏览器登录",
+						Args:          []string{"acp", "--agent-type", "lister", "--process-model", "in-process"},
+						ACPAuthMethod: "devin-browser",
+					},
+				},
+				CheckAuth: checkDevinAuth,
+			},
+			NewRunner: func() Runner { return &DevinRunner{} },
+		},
+		{
+			ID:               "gemini",
+			SystemPromptMode: SystemPromptUserPrepend,
+			Label:            "Gemini CLI",
+			Binary:           "gemini",
+			Color:            "#3186FF",
+			FallbackModels:   []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"},
+			ProbeModels:      probeGeminiModels,
+			Auth: &AuthSpec{
+				ManualHint: "请在终端运行 gemini 完成 Google 账号登录，或配置 GEMINI_API_KEY",
+				CheckAuth:  checkGeminiAuth,
+			},
+			NewRunner: func() Runner { return &GeminiRunner{} },
+		},
+	}
+}

@@ -1,0 +1,541 @@
+package accounts
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/usage"
+)
+
+type quotaFlight struct {
+	done chan struct{}
+	view AccountView
+	err  error
+}
+
+type quotaJob struct {
+	*quotaFlight
+	acc    Account
+	active bool
+	drv    AccountDriver
+	q      AccountQuota
+	lapsed bool
+}
+
+func (m *Manager) SetDirectQuotaObserver(fn func(usage.QuotaCard)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.directQuotaObserver = fn
+}
+
+func (m *Manager) SetQuotaObserver(fn func(context.Context, []AccountView)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.quotaObserver = fn
+}
+
+func (m *Manager) ProbeQuota(ctx context.Context, id string) (AccountView, error) {
+	return m.ProbeQuotaWithOptions(ctx, id, true, 0)
+}
+
+func (m *Manager) ProbeQuotaWithOptions(ctx context.Context, id string, force bool, ttl time.Duration) (AccountView, error) {
+	return m.probeAccounts(ctx, []string{id}, force, ttl)
+}
+
+func (m *Manager) ProbeBatch(ctx context.Context, ids []string, force bool, ttl time.Duration) {
+	if len(ids) > 0 {
+		_, _ = m.probeAccounts(ctx, ids, force, ttl)
+	}
+}
+
+// Reserve all targets before starting network I/O. Only the owner of each
+// flight commits its result, so overlapping batches can wait without deadlock.
+func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, ttl time.Duration) (AccountView, error) {
+	if err := ctx.Err(); err != nil {
+		return AccountView{}, err
+	}
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return AccountView{}, context.Canceled
+	}
+	results := m.probeAllDriversLive(ctx)
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return AccountView{}, context.Canceled
+	}
+	v := m.readVaultLocked()
+	live, adapters, changed := m.applyLiveProbeLocked(&v, results)
+	if changed {
+		_ = m.writeVaultLocked(v)
+	}
+	if m.probeInFlight == nil {
+		m.probeInFlight = make(map[string]*quotaFlight)
+	}
+	var jobs []*quotaJob
+	var waits []*quotaFlight
+	var view AccountView
+	var err error
+	for _, id := range ids {
+		i := findAccountIndex(v.Accounts, id, "")
+		if i < 0 {
+			err = fmt.Errorf("未找到账号 %q", id)
+			continue
+		}
+		acc := v.Accounts[i]
+		if f := m.probeInFlight[acc.ID]; f != nil {
+			waits = append(waits, f)
+			continue
+		}
+		active := live[acc.Adapter] == acc.ID
+		if q := m.quotas[acc.ID]; !force && q.ReadAt != nil && time.Since(*q.ReadAt) < ttl {
+			view = toAccountView(acc, active, q)
+			continue
+		}
+		drv, ok := m.Driver(acc.Adapter)
+		if !ok {
+			err = fmt.Errorf("暂不支持查询 %s 额度", acc.Adapter)
+			continue
+		}
+		f := &quotaFlight{done: make(chan struct{})}
+		m.probeInFlight[acc.ID] = f
+		jobs = append(jobs, &quotaJob{quotaFlight: f, acc: acc, active: active, drv: drv})
+	}
+	if len(jobs) > 0 {
+		m.bgWG.Add(1)
+	}
+	m.mu.Unlock()
+	m.notifySwitchAdapters(adapters)
+	if len(jobs) > 0 {
+		for _, j := range jobs {
+			waits = append(waits, j.quotaFlight)
+		}
+		go m.runQuotaJobs(ctx, jobs)
+	}
+	for _, f := range waits {
+		select {
+		case <-ctx.Done():
+			return AccountView{}, ctx.Err()
+		case <-f.done:
+			view, err = f.view, f.err
+		}
+	}
+	return view, err
+}
+
+// Each caller can leave independently. A shared probe follows manager lifecycle with its own deadline.
+func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
+	defer m.bgWG.Done()
+	ctx, cancel := context.WithTimeout(m.backgroundCtx(), time.Minute)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(job *quotaJob) {
+			defer wg.Done()
+			job.q, job.lapsed = job.drv.ProbeQuota(ctx, m, job.acc, job.active, time.Now().UTC())
+		}(j)
+	}
+	wg.Wait()
+
+	m.mu.Lock()
+	if m.closed || ctx.Err() != nil {
+		abortErr := ctx.Err()
+		if abortErr == nil {
+			abortErr = context.Canceled
+		}
+		for _, j := range jobs {
+			j.err = abortErr
+			delete(m.probeInFlight, j.acc.ID)
+			close(j.done)
+		}
+		m.mu.Unlock()
+		return
+	}
+	v := m.readVaultLocked()
+	applied := 0
+	for _, j := range jobs {
+		m.applyQuotaJobResultLocked(&v, j)
+		if j.err == nil {
+			applied++
+		}
+	}
+	var writeErr error
+	if applied > 0 {
+		writeErr = m.writeVaultLocked(v)
+	}
+	observe := m.quotaObserver
+	for _, j := range jobs {
+		if j.err == nil {
+			j.err = writeErr
+		}
+		delete(m.probeInFlight, j.acc.ID)
+	}
+	m.mu.Unlock()
+
+	var committed []AccountView
+	for _, j := range jobs {
+		if j.err != nil {
+			continue
+		}
+		if len(j.q.UpdatedAuth) > 0 && j.active {
+			if _, cur := j.drv.ReadLive(ctx, m); cur == j.acc.ID {
+				_ = j.drv.WriteLive(ctx, m, j.acc)
+			}
+		}
+		raw := j.view
+		raw.Quota = j.acc.LastQuota
+		committed = append(committed, raw)
+	}
+	if observe != nil && len(committed) > 0 {
+		observe(parent, committed)
+	}
+	for _, j := range jobs {
+		close(j.done)
+	}
+}
+
+func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
+	i := findAccountIndex(v.Accounts, j.acc.ID, "")
+	if i < 0 {
+		j.err = fmt.Errorf("未找到账号 %q", j.acc.ID)
+		return
+	}
+	acc, q, markLapsed := j.acc, j.q, j.lapsed
+	now := time.Now().UTC()
+	updatedAuth := q.UpdatedAuth
+	q.UpdatedAuth = nil
+	if len(bytes.TrimSpace(updatedAuth)) > 0 {
+		v.Accounts[i].Auth = updatedAuth
+		v.Accounts[i].UpdatedAt = now
+	}
+	if em := strings.TrimSpace(q.Email); em != "" && strings.Contains(em, "@") {
+		if strings.TrimSpace(v.Accounts[i].Email) == "" {
+			v.Accounts[i].Email = em
+		}
+		if strings.HasPrefix(v.Accounts[i].User, v.Accounts[i].Adapter+"-") {
+			v.Accounts[i].User = em
+		}
+	}
+	if markLapsed {
+		v.Accounts[i].Lapsed = q.Error
+	} else if q.Error == "" {
+		v.Accounts[i].Lapsed = ""
+		if q.Plan != "" {
+			v.Accounts[i].Plan = q.Plan
+		}
+		if q.Until != nil {
+			v.Accounts[i].Until = q.Until
+		}
+	}
+	if q.Error != "" && !markLapsed {
+		if prev, had := m.quotas[acc.ID]; had && (len(prev.Windows) > 0 || prev.Balance != "") && len(q.Windows) == 0 {
+			prev.Error = q.Error
+			q = prev
+		}
+	}
+	qPersist := q
+	qPersist.UpdatedAuth = nil
+	v.Accounts[i].LastQuota = &qPersist
+
+	m.quotas[acc.ID] = q
+	j.acc = v.Accounts[i]
+	j.view = toAccountView(j.acc, j.active, q)
+}
+
+func (m *Manager) ProbeAll(ctx context.Context) ListSnapshot {
+	snap := m.ListFresh(ctx)
+	var ids []string
+	for _, a := range snap.Accounts {
+		if a.Lapsed == "" {
+			ids = append(ids, a.ID)
+		}
+	}
+	m.ProbeBatch(ctx, ids, true, 0)
+	var wg sync.WaitGroup
+	for _, p := range snap.Providers {
+		for _, k := range p.Keys {
+			if !k.Active {
+				continue
+			}
+			wg.Add(1)
+			go func(pid, kid string) {
+				defer wg.Done()
+				_, _ = m.probeProviderKey(ctx, pid, kid, true)
+			}(p.ID, k.ID)
+		}
+	}
+	wg.Wait()
+	return m.List(ctx)
+}
+
+// MaybeAutoSwitch checks whether auto-switch is enabled for adapter and whether the active
+// account's quota is exhausted (>= 100%). If so, atomically switches to the next in-pool account with headroom.
+func (m *Manager) MaybeAutoSwitch(ctx context.Context, adapter string) (switchedTo *AccountView, switched bool) {
+	return m.MaybeAutoSwitchForModel(ctx, adapter, "", false)
+}
+
+// MaybeAutoSwitchForModel behaves like MaybeAutoSwitch while optionally scoping exhaustion
+// checks to the matching model group (e.g. Antigravity Gemini vs Claude/GPT) and allowing
+// reactive mid-turn 429 failures (force=true) to bypass the 2-minute quota cache TTL.
+func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHint string, force bool) (switchedTo *AccountView, switched bool) {
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	if _, ok := m.Driver(adp); !ok {
+		return nil, false
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, false
+	}
+	v := m.readVaultLocked()
+	if !v.AutoSwitch[adp] {
+		m.mu.Unlock()
+		return nil, false
+	}
+	m.mu.Unlock()
+
+	results := m.probeAllDriversLive(ctx)
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, false
+	}
+	v = m.readVaultLocked()
+	if !v.AutoSwitch[adp] {
+		m.mu.Unlock()
+		return nil, false
+	}
+	liveIDs, _, _ := m.applyLiveProbeLocked(&v, results)
+	activeID := liveIDs[adp]
+	if activeID == "" {
+		m.mu.Unlock()
+		return nil, false
+	}
+	activeQuota := m.quotas[activeID]
+	m.mu.Unlock()
+
+	now := time.Now().UTC()
+	if !force {
+		if activeQuota.ReadAt == nil || now.Sub(*activeQuota.ReadAt) > 2*time.Minute {
+			if refreshed, err := m.ProbeQuotaWithOptions(ctx, activeID, false, 2*time.Minute); err == nil && refreshed.Quota != nil {
+				activeQuota = *refreshed.Quota
+			}
+		}
+		if !isQuotaExhaustedForModel(activeQuota, now, modelHint) {
+			return nil, false
+		}
+	} else {
+		_, _ = m.ProbeQuota(ctx, activeID)
+	}
+
+	snap := m.List(ctx)
+	for _, cand := range snap.Accounts {
+		if cand.Adapter != adp || cand.ID == activeID || !cand.InPool || cand.Lapsed != "" {
+			continue
+		}
+		q := cand.Quota
+		if force || q == nil || q.ReadAt == nil || now.Sub(*q.ReadAt) > 3*time.Minute {
+			if probed, err := m.ProbeQuota(ctx, cand.ID); err == nil {
+				q = probed.Quota
+			}
+		}
+		if q != nil && !isQuotaExhaustedForModel(*q, now, modelHint) && q.Error == "" {
+			if target, err := m.Switch(ctx, cand.ID); err == nil {
+				applog.Warn("accounts", "autoswitch.ok", "adapter", adp, "from", applog.ShortID(activeID), "to", target.Alias)
+				return &target, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// AgentQuotaStatus summarizes cached quota exhaustion for one agent without performing network I/O.
+type AgentQuotaStatus struct {
+	Exhausted bool
+	ResetAt   *time.Time
+	ReadAt    *time.Time
+}
+
+// CheckAgentQuotaStatus evaluates cached account quota for an agent (bound or active default)
+// scoped to the agent's model group. It never performs network or live-credential disk probes.
+func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now time.Time) AgentQuotaStatus {
+	if m == nil {
+		return AgentQuotaStatus{}
+	}
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	accID := strings.TrimSpace(accountID)
+	if adp == "" {
+		return AgentQuotaStatus{}
+	}
+	if accID != "" {
+		if _, _, isProv := parseProviderBindingID(accID); isProv {
+			return AgentQuotaStatus{}
+		}
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return AgentQuotaStatus{}
+	}
+	v := m.readVaultLocked()
+	autoSwitch := v.AutoSwitch[adp]
+	liveID := m.cachedLiveIDs[adp]
+	var matching []Account
+	for _, acc := range v.Accounts {
+		if acc.Adapter != adp || isStaleDSHYAMLAccount(acc) {
+			continue
+		}
+		matching = append(matching, acc)
+	}
+	quotas := make(map[string]AccountQuota, len(matching))
+	for _, acc := range matching {
+		if q, ok := m.quotas[acc.ID]; ok {
+			quotas[acc.ID] = q
+		} else if acc.LastQuota != nil {
+			quotas[acc.ID] = *acc.LastQuota
+		}
+	}
+	m.mu.Unlock()
+
+	if len(matching) == 0 {
+		return AgentQuotaStatus{}
+	}
+
+	if accID != "" {
+		q, ok := quotas[accID]
+		if !ok {
+			return AgentQuotaStatus{}
+		}
+		exhausted, resetAt := quotaExhaustionForModel(q, now, model)
+		return AgentQuotaStatus{Exhausted: exhausted, ResetAt: resetAt, ReadAt: q.ReadAt}
+	}
+
+	activeID := liveID
+	if activeID == "" {
+		var nonLapsed []Account
+		for _, acc := range matching {
+			if strings.TrimSpace(acc.Lapsed) == "" {
+				nonLapsed = append(nonLapsed, acc)
+			}
+		}
+		if len(nonLapsed) == 1 {
+			activeID = nonLapsed[0].ID
+		}
+	}
+	if activeID == "" {
+		return AgentQuotaStatus{}
+	}
+	activeQ, ok := quotas[activeID]
+	if !ok {
+		return AgentQuotaStatus{}
+	}
+	exhausted, resetAt := quotaExhaustionForModel(activeQ, now, model)
+	if !exhausted {
+		return AgentQuotaStatus{ReadAt: activeQ.ReadAt}
+	}
+	// If auto-switch is enabled and another healthy in-pool account has headroom (or unknown quota),
+	// the agent will automatically rotate before running and should not be flagged exhausted.
+	if autoSwitch {
+		for _, cand := range matching {
+			if cand.ID == activeID || !cand.InPool || strings.TrimSpace(cand.Lapsed) != "" {
+				continue
+			}
+			candQ, hasQ := quotas[cand.ID]
+			if !hasQ {
+				return AgentQuotaStatus{}
+			}
+			candEx, _ := quotaExhaustionForModel(candQ, now, model)
+			if !candEx && candQ.Error == "" {
+				return AgentQuotaStatus{}
+			}
+		}
+	}
+	return AgentQuotaStatus{Exhausted: true, ResetAt: resetAt, ReadAt: activeQ.ReadAt}
+}
+
+// QuotaModelGroupKey normalizes a model string into its shared quota bucket key when an adapter
+// partitions subscription quotas across model families (e.g. Antigravity Gemini vs Claude/GPT).
+func QuotaModelGroupKey(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return ""
+	}
+	if strings.Contains(m, "gemini") {
+		return "gemini"
+	}
+	if strings.Contains(m, "claude") || strings.Contains(m, "opus") || strings.Contains(m, "sonnet") || strings.Contains(m, "gpt") {
+		return "claude_gpt"
+	}
+	return ""
+}
+
+func isQuotaExhausted(q AccountQuota, now time.Time) bool {
+	return isQuotaExhaustedForModel(q, now, "")
+}
+
+func isQuotaExhaustedForModel(q AccountQuota, now time.Time, modelHint string) bool {
+	exhausted, _ := quotaExhaustionForModel(q, now, modelHint)
+	return exhausted
+}
+
+func quotaExhaustionForModel(q AccountQuota, now time.Time, modelHint string) (bool, *time.Time) {
+	hint := strings.ToLower(strings.TrimSpace(modelHint))
+	matchedAnyGroup := false
+	if hint != "" {
+		for _, w := range q.Windows {
+			if quotaWindowMatchesModelGroup(w.Group, hint) {
+				matchedAnyGroup = true
+				break
+			}
+		}
+	}
+	exhausted := q.Held
+	var latestReset *time.Time
+	for _, w := range q.Windows {
+		if matchedAnyGroup && !quotaWindowMatchesModelGroup(w.Group, hint) {
+			continue
+		}
+		if w.Display != "" && w.UsedPercent == 0 {
+			continue
+		}
+		if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+			continue
+		}
+		if w.UsedPercent >= 99.5 {
+			exhausted = true
+			if w.ResetsAt != nil {
+				cp := w.ResetsAt.UTC()
+				if latestReset == nil || cp.After(*latestReset) {
+					latestReset = &cp
+				}
+			}
+		}
+	}
+	return exhausted, latestReset
+}
+
+func quotaWindowMatchesModelGroup(group, modelLower string) bool {
+	g := strings.ToLower(strings.TrimSpace(group))
+	if g == "" || modelLower == "" {
+		return false
+	}
+	if strings.Contains(modelLower, "gemini") {
+		return strings.Contains(g, "gemini")
+	}
+	if strings.Contains(modelLower, "claude") || strings.Contains(modelLower, "opus") || strings.Contains(modelLower, "sonnet") || strings.Contains(modelLower, "gpt") {
+		return strings.Contains(g, "claude") || strings.Contains(g, "gpt")
+	}
+	return false
+}

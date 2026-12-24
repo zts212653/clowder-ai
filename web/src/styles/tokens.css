@@ -1,0 +1,328 @@
+/* Clowder-L Design Tokens — HeiNote quiet light paper default + Notion dark. */
+:root {
+  --font-size-ui: 14px;
+  --font-size-content: 15px;
+  --font-size-code: max(11px, var(--font-size-content) - 2px);
+  color-scheme: light;
+
+  --font-body: "Noto Sans SC Variable", "Noto Sans SC", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Helvetica, "PingFang SC", sans-serif;
+  --font-code: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono",
+    "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, "Noto Sans SC Variable", "Noto Sans SC",
+    monospace;
+
+  /* Surfaces */
+  --shell: #f4f4f1;
+  --canvas: #f5f5f3;
+  --paper: #ffffff;
+  --card: #ffffff;
+  --scene-bg: #fafaf9;
+  --subtle: #f5f5f3;
+  --elevated: #ffffff;
+  --hover: rgba(55, 53, 47, 0.048);
+  --selected: rgba(55, 53, 47, 0.075);
+  --selected-strong: rgba(55, 53, 47, 0.105);
+  --scrim: rgba(15, 15, 15, 0.28);
+
+  /* Ink */
+  --ink-strong: #171715;
+  --ink: #37352f;
+  --ink-2: rgba(55, 53, 47, 0.65);
+  --ink-3: rgba(55, 53, 47, 0.45);
+  --hairline: rgba(55, 53, 47, 0.085);
+  --hairline-strong: rgba(55, 53, 47, 0.14);
+  --dot-idle: rgba(55, 53, 47, 0.22);
+
+  /* Accents */
+  --blue: #2383e2;
+  --blue-hover: #0b6bcb;
+  --blue-tint: rgba(35, 131, 226, 0.1);
+  --blue-solid: #1d72c8;
+  --blue-solid-hover: #155da8;
+  --blue-on-solid: #ffffff;
+  --green: #0f7b6c;
+  --green-tint: rgba(15, 123, 108, 0.09);
+  --amber: #c47f17;
+  --amber-tint: rgba(196, 127, 23, 0.09);
+  --danger: #d94343;
+  --danger-tint: rgba(217, 67, 67, 0.1);
+
+  /* Reasoning effort semantic heat scale (0=off/min -> 5=ultra/persistent) */
+  --effort-0-bg: rgba(74, 56, 38, 0.068);
+  --effort-0-ink: rgba(60, 52, 45, 0.56);
+  --effort-1-bg: rgba(15, 138, 110, 0.105);
+  --effort-1-ink: #0c725a;
+  --effort-2-bg: rgba(35, 131, 226, 0.11);
+  --effort-2-ink: #196ec2;
+  --effort-3-bg: rgba(217, 130, 24, 0.13);
+  --effort-3-ink: #a65c08;
+  --effort-4-bg: rgba(224, 82, 45, 0.13);
+  --effort-4-ink: #bd3b1a;
+  --effort-5-bg: rgba(155, 58, 178, 0.13);
+  --effort-5-ink: #84259c;
+
+  /* Shadows */
+  --card-shadow: 0 1px 2px rgba(15, 15, 15, 0.036), 0 0 0 1px rgba(25, 25, 23, 0.065);
+  --shadow-island: 0 1px 2px rgba(15, 15, 15, 0.04), 0 0 0 1px rgba(15, 15, 15, 0.055);
+  --shadow-pop: 0 10px 26px rgba(15, 15, 15, 0.11), 0 2px 6px rgba(15, 15, 15, 0.06),
+    0 0 0 1px rgba(15, 15, 15, 0.06);
+  --shadow-panel: rgba(15, 15, 15, 0.09) -4px 0 20px;
+
+  --r-sm: 6px;
+  --r-md: 9px;
+  --r-lg: 14px;
+
+  /* Z-index layers */
+  --z-sticky: 20;
+  --z-panel: 30;
+  --z-popover: 60;
+  --z-modal: 80;
+  --z-toast: 120;
+  --z-tooltip: 400;
+
+  /* Scrollbars */
+  --scrollbar-thumb: rgba(55, 53, 47, 0.16);
+  --scrollbar-thumb-hover: rgba(55, 53, 47, 0.3);
+  --scrollbar-thumb-active: rgba(55, 53, 47, 0.42);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shell: #151514;
+  --canvas: #191918;
+  --paper: #1c1c1b;
+  --card: #232321;
+  --scene-bg: #181817;
+  --subtle: #242422;
+  --elevated: #242422;
+  --hover: rgba(255, 255, 255, 0.055);
+  --selected: rgba(255, 255, 255, 0.09);
+  --selected-strong: rgba(255, 255, 255, 0.125);
+  --scrim: rgba(0, 0, 0, 0.55);
+
+  --ink-strong: #f4f3ef;
+  --ink: #dcdad6;
+  --ink-2: #b4b1ab;
+  --ink-3: #908d86;
+  --hairline: rgba(255, 255, 255, 0.09);
+  --hairline-strong: rgba(255, 255, 255, 0.16);
+  --dot-idle: rgba(255, 255, 255, 0.24);
+
+  --blue: #3b93ec;
+  --blue-hover: #5aa5f0;
+  --blue-tint: rgba(59, 147, 236, 0.18);
+  --blue-solid: #1f75cb;
+  --blue-solid-hover: #1c6fc3;
+  --green: #4dab9a;
+  --green-tint: rgba(77, 171, 154, 0.15);
+  --amber: #e6a944;
+  --amber-tint: rgba(230, 169, 68, 0.14);
+  --danger: #ff7369;
+  --danger-tint: rgba(255, 115, 105, 0.16);
+
+  /* Reasoning effort semantic heat scale (dark) */
+  --effort-0-bg: rgba(255, 255, 255, 0.075);
+  --effort-0-ink: #9c9890;
+  --effort-1-bg: rgba(52, 199, 159, 0.16);
+  --effort-1-ink: #56d4b0;
+  --effort-2-bg: rgba(78, 161, 243, 0.18);
+  --effort-2-ink: #78b9f8;
+  --effort-3-bg: rgba(240, 168, 56, 0.18);
+  --effort-3-ink: #f2b755;
+  --effort-4-bg: rgba(244, 114, 82, 0.19);
+  --effort-4-ink: #f78c70;
+  --effort-5-bg: rgba(198, 114, 224, 0.2);
+  --effort-5-ink: #d995ee;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.075);
+  --shadow-island: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
+  --scrollbar-thumb-active: rgba(255, 255, 255, 0.42);
+}
+
+/* Cat Cafe atmosphere — warm oat-latte paper + subtle roasted cinnamon accent. */
+:root[data-ui-style="catcafe"] {
+  --shell: #f2efe9;
+  --canvas: #f5f3ef;
+  --paper: #fffefb;
+  --card: #ffffff;
+  --scene-bg: #f9f7f3;
+  --subtle: #f4f1ec;
+  --elevated: #fffefb;
+  --hover: rgba(74, 56, 38, 0.052);
+  --selected: rgba(74, 56, 38, 0.086);
+  --selected-strong: rgba(74, 56, 38, 0.115);
+
+  --ink-strong: #231d18;
+  --ink: #3c342d;
+  --ink-2: rgba(60, 52, 45, 0.67);
+  --ink-3: rgba(60, 52, 45, 0.46);
+  --hairline: rgba(74, 56, 38, 0.085);
+  --hairline-strong: rgba(74, 56, 38, 0.15);
+  --dot-idle: rgba(74, 56, 38, 0.24);
+
+  --blue: #b85f2e;
+  --blue-hover: #9e4e22;
+  --blue-tint: rgba(184, 95, 46, 0.11);
+  --blue-solid: #b25a29;
+  --blue-solid-hover: #9a4b20;
+
+  --card-shadow: 0 1px 2px rgba(45, 36, 26, 0.038), 0 0 0 1px rgba(60, 50, 38, 0.068);
+  --shadow-island: 0 1px 2px rgba(56, 40, 24, 0.045), 0 0 0 1px rgba(74, 56, 38, 0.065);
+  --scrollbar-thumb: rgba(74, 56, 38, 0.16);
+  --scrollbar-thumb-hover: rgba(74, 56, 38, 0.3);
+  --scrollbar-thumb-active: rgba(74, 56, 38, 0.42);
+}
+
+:root[data-theme="dark"][data-ui-style="catcafe"] {
+  --shell: #171412;
+  --canvas: #1a1714;
+  --paper: #1f1b18;
+  --card: #24201c;
+  --scene-bg: #1b1815;
+  --subtle: #28231e;
+  --elevated: #28231e;
+  --hover: rgba(255, 244, 232, 0.058);
+  --selected: rgba(255, 244, 232, 0.098);
+  --selected-strong: rgba(255, 244, 232, 0.13);
+
+  --ink-strong: #f6f0e8;
+  --ink: #e0d8ce;
+  --ink-2: #b8aea2;
+  --ink-3: #968b7f;
+  --hairline: rgba(255, 244, 232, 0.095);
+  --hairline-strong: rgba(255, 244, 232, 0.165);
+  --dot-idle: rgba(255, 244, 232, 0.25);
+
+  --blue: #e08d58;
+  --blue-hover: #ec9f6e;
+  --blue-tint: rgba(224, 141, 88, 0.18);
+  --blue-solid: #b55c2b;
+  --blue-solid-hover: #ac5525;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(255, 244, 232, 0.075);
+  --shadow-island: 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 244, 232, 0.068);
+  --scrollbar-thumb: rgba(255, 244, 232, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 244, 232, 0.3);
+  --scrollbar-thumb-active: rgba(255, 244, 232, 0.42);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--shell);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--font-size-ui);
+  line-height: 1.58;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+/* Strip native OS 3D beveled borders from text inputs and textareas so unstyled browser boxes never leak. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+textarea {
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+/* Global keyboard focus fallback — mouse clicks stay quiet while Tab navigation stays visible. */
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* Native desktop text selection: only editable controls and preformatted blocks opt in globally. */
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]),
+pre {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+/* Quiet floating scrollbars — transparent track, slim pill thumb, comfortable hit target.
+ * Include bare pseudo-elements so root-scrolling views stay consistent with inner panes.
+ * Firefox fallback is scoped behind @supports so Chromium 121+ keeps WebKit pill styling.
+ */
+::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner,
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button,
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  min-height: 32px;
+  min-width: 32px;
+}
+
+::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+  border-width: 1px;
+}
+
+::-webkit-scrollbar-thumb:active,
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+  border-width: 1px;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}

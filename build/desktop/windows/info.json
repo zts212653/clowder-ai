@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "2.0.51",
+		"product_version": "2.0.51"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "2.0.51",
+			"ProductVersion": "2.0.51",
+			"CompanyName": "Clowder AI",
+			"FileDescription": "Clowder AI Local Multi-Agent Collaboration Workspace",
+			"LegalCopyright": "Copyright © 2026 Clowder AI",
+			"ProductName": "Clowder AI",
+			"Comments": "Clowder AI Desktop"
+		}
+	}
+}

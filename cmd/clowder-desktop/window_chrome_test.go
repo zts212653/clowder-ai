@@ -1,0 +1,289 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+type stubWindowController struct {
+	mu         sync.Mutex
+	state      desktopWindowState
+	minimised  int
+	toggledMax int
+	closed     int
+	lastAppear desktopWindowAppearance
+	appearErr  error
+}
+
+func (s *stubWindowController) State() desktopWindowState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state
+}
+
+func (s *stubWindowController) Minimise() {
+	s.mu.Lock()
+	s.minimised++
+	s.mu.Unlock()
+}
+
+func (s *stubWindowController) ToggleMaximise() {
+	s.mu.Lock()
+	s.toggledMax++
+	s.state.Maximised = !s.state.Maximised
+	s.mu.Unlock()
+}
+
+func (s *stubWindowController) Close() {
+	s.mu.Lock()
+	s.closed++
+	s.mu.Unlock()
+}
+
+func (s *stubWindowController) SetAppearance(req desktopWindowAppearance) error {
+	if strings.TrimSpace(req.BackgroundColor) != "" {
+		if _, _, _, err := parseHexRGB(req.BackgroundColor); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.appearErr != nil {
+		return s.appearErr
+	}
+	s.lastAppear = req
+	return nil
+}
+
+func TestBuildMainWindowOptionsForOS(t *testing.T) {
+	macOpts := buildMainWindowOptionsForOS("darwin", "http://127.0.0.1:4321")
+	if !macOpts.EnableFileDrop {
+		t.Fatalf("macOS window must enable native file drop for real local path resolution")
+	}
+	if macOpts.Frameless {
+		t.Fatalf("macOS window must keep Frameless=false to preserve native traffic lights")
+	}
+	if !macOpts.Mac.TitleBar.AppearsTransparent || !macOpts.Mac.TitleBar.FullSizeContent || !macOpts.Mac.TitleBar.HideTitle {
+		t.Fatalf("macOS titlebar must be transparent full-size content without native title: %+v", macOpts.Mac.TitleBar)
+	}
+	if !macOpts.Mac.TitleBar.UseToolbar || !macOpts.Mac.TitleBar.HideToolbarSeparator || macOpts.Mac.TitleBar.ToolbarStyle != application.MacToolbarStyleUnifiedCompact {
+		t.Fatalf("macOS titlebar must use unified compact toolbar without separator: %+v", macOpts.Mac.TitleBar)
+	}
+
+	winOpts := buildMainWindowOptionsForOS("windows", "http://127.0.0.1:4321")
+	if !winOpts.EnableFileDrop {
+		t.Fatalf("Windows window must enable native file drop for real local path resolution")
+	}
+	if !winOpts.Frameless {
+		t.Fatalf("Windows window must enable Frameless for unified custom titlebar")
+	}
+	if winOpts.Windows.DisableFramelessWindowDecorations {
+		t.Fatalf("Windows window must retain native rounded corners & shadow decorations")
+	}
+	if !winOpts.Windows.NonClientRegionSupport {
+		t.Fatalf("Windows window must enable NonClientRegionSupport for native drag/snap")
+	}
+
+	linuxOpts := buildMainWindowOptionsForOS("linux", "http://127.0.0.1:4321")
+	if linuxOpts.Frameless {
+		t.Fatalf("Linux window should keep native OS decorations")
+	}
+	if !supportsCustomTitlebarForOS("darwin") || !supportsCustomTitlebarForOS("windows") || supportsCustomTitlebarForOS("linux") {
+		t.Fatalf("unexpected custom titlebar support matrix")
+	}
+}
+
+func TestParseHexRGB(t *testing.T) {
+	r, g, b, err := parseHexRGB("#f5f1ea")
+	if err != nil || r != 0xf5 || g != 0xf1 || b != 0xea {
+		t.Fatalf("parseHexRGB(#f5f1ea) = (%d,%d,%d,%v)", r, g, b, err)
+	}
+	if _, _, _, err := parseHexRGB("#fff"); err == nil {
+		t.Fatalf("expected short hex to fail")
+	}
+	if _, _, _, err := parseHexRGB("zzzzzz"); err == nil {
+		t.Fatalf("expected non-hex to fail")
+	}
+}
+
+func TestDesktopBridgeWindowControlEndpointsAndSSE(t *testing.T) {
+	br, err := startDesktopBridge("http://127.0.0.1:4190", nil, nil)
+	if err != nil {
+		t.Fatalf("startDesktopBridge: %v", err)
+	}
+	defer func() { _ = br.Close() }()
+
+	ctrl := &stubWindowController{
+		state: desktopWindowState{Maximised: false, Fullscreen: false, Focused: true},
+	}
+	br.SetWindowController(ctrl)
+
+	doReq := func(method, path string, body any, withAuth bool) *http.Response {
+		t.Helper()
+		var buf bytes.Buffer
+		if body != nil {
+			if err := json.NewEncoder(&buf).Encode(body); err != nil {
+				t.Fatalf("encode body: %v", err)
+			}
+		}
+		req, err := http.NewRequest(method, br.baseURL+path, &buf)
+		if err != nil {
+			t.Fatalf("new req: %v", err)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if withAuth {
+			req.Header.Set(desktopBridgeTokenHdr, br.token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do req %s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// Auth enforced
+	resp := doReq(http.MethodGet, "/window/state", nil, false)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
+	}
+
+	// GET /window/state
+	resp = doReq(http.MethodGet, "/window/state", nil, true)
+	var st desktopWindowState
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		resp.Body.Close()
+		t.Fatalf("decode state: %v", err)
+	}
+	resp.Body.Close()
+	if !st.Focused || st.Maximised {
+		t.Fatalf("unexpected initial state: %+v", st)
+	}
+
+	// Window action endpoints
+	for _, tc := range []struct {
+		path string
+		body any
+		want int
+	}{
+		{"/window/minimise", nil, http.StatusOK},
+		{"/window/toggle-maximise", nil, http.StatusOK},
+		{"/window/close", nil, http.StatusOK},
+		{"/window/appearance", desktopWindowAppearance{Dark: true, BackgroundColor: "#171412"}, http.StatusOK},
+		{"/window/appearance", desktopWindowAppearance{Dark: true, BackgroundColor: "bad"}, http.StatusBadRequest},
+	} {
+		r := doReq(http.MethodPost, tc.path, tc.body, true)
+		r.Body.Close()
+		if r.StatusCode != tc.want {
+			t.Fatalf("POST %s status = %d, want %d", tc.path, r.StatusCode, tc.want)
+		}
+	}
+
+	ctrl.mu.Lock()
+	if ctrl.minimised != 1 || ctrl.toggledMax != 1 || ctrl.closed != 1 {
+		t.Fatalf("unexpected action counts: min=%d max=%d close=%d", ctrl.minimised, ctrl.toggledMax, ctrl.closed)
+	}
+	if !ctrl.lastAppear.Dark || ctrl.lastAppear.BackgroundColor != "#171412" {
+		t.Fatalf("unexpected last appearance: %+v", ctrl.lastAppear)
+	}
+	ctrl.mu.Unlock()
+
+	// SSE initial window_state snapshot + live update
+	sseResp, err := http.Get(br.baseURL + "/events?token=" + br.token)
+	if err != nil {
+		t.Fatalf("open SSE: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	type sseMsg struct {
+		event string
+		data  string
+	}
+	gotCh := make(chan sseMsg, 4)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		var curEvent string
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "event: ") {
+				curEvent = strings.TrimPrefix(line, "event: ")
+			} else if strings.HasPrefix(line, "data: ") {
+				gotCh <- sseMsg{event: curEvent, data: strings.TrimPrefix(line, "data: ")}
+			}
+		}
+	}()
+
+	select {
+	case msg := <-gotCh:
+		if msg.event != "window_state" {
+			t.Fatalf("first SSE event = %q, want window_state", msg.event)
+		}
+		var snap desktopWindowState
+		if err := json.Unmarshal([]byte(msg.data), &snap); err != nil {
+			t.Fatalf("unmarshal snapshot: %v", err)
+		}
+		if !snap.Maximised {
+			t.Fatalf("expected snapshot maximised=true after toggle, got %+v", snap)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for initial window_state SSE")
+	}
+
+	br.EmitWindowState(desktopWindowState{Maximised: false, Fullscreen: true, Focused: true})
+	select {
+	case msg := <-gotCh:
+		if msg.event != "window_state" {
+			t.Fatalf("second SSE event = %q, want window_state", msg.event)
+		}
+		var live desktopWindowState
+		if err := json.Unmarshal([]byte(msg.data), &live); err != nil {
+			t.Fatalf("unmarshal live: %v", err)
+		}
+		if !live.Fullscreen || live.Maximised {
+			t.Fatalf("unexpected live state: %+v", live)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for live window_state SSE")
+	}
+
+	tmpDir := t.TempDir()
+	sampleFile := filepath.Join(tmpDir, "big video.mp4")
+	if err := os.WriteFile(sampleFile, []byte("vid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropEv := buildDesktopFilesDroppedEvent(
+		[]string{sampleFile, tmpDir, sampleFile},
+		&application.DropTargetDetails{
+			ElementID:  "chat-pane",
+			Attributes: map[string]string{"data-file-drop-target": "chat"},
+		},
+	)
+	br.EmitFilesDropped(dropEv)
+	select {
+	case msg := <-gotCh:
+		if msg.event != "files_dropped" {
+			t.Fatalf("third SSE event = %q, want files_dropped", msg.event)
+		}
+		var got desktopFilesDroppedEvent
+		if err := json.Unmarshal([]byte(msg.data), &got); err != nil {
+			t.Fatalf("unmarshal files_dropped: %v", err)
+		}
+		if got.Target != "chat" || len(got.Items) != 2 || got.Items[0].Path != sampleFile || !got.Items[1].IsDir {
+			t.Fatalf("unexpected files_dropped payload: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for files_dropped SSE")
+	}
+}

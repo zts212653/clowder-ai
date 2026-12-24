@@ -1,0 +1,385 @@
+/* Unified SelectField — Direction A: quiet trigger capsule + Portal checkmark popover (sibling of NumberField) */
+
+.sf-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  flex-shrink: 0;
+  user-select: none;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease, box-shadow 100ms ease;
+}
+
+.sf-trigger:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.sf-trigger:focus-visible {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+.sf-trigger.is-full {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  flex-shrink: 1;
+}
+
+.sf-trigger-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+}
+
+.sf-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sf-trigger-sub {
+  font-size: 0.78571rem;
+  font-weight: 400;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+
+.sf-active-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--blue);
+  flex-shrink: 0;
+}
+
+.sf-caret {
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  transition: transform 120ms ease, color 120ms ease;
+}
+
+.sf-trigger.is-open .sf-caret {
+  transform: rotate(180deg);
+  color: var(--blue);
+}
+
+.sf-clear-btn {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  opacity: 0.74;
+  flex-shrink: 0;
+}
+
+.sf-clear-btn:hover {
+  opacity: 1;
+  background: rgba(15, 15, 15, 0.08);
+}
+
+:root[data-theme="dark"] .sf-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* Variant: filter (toolbar filter capsule) */
+.sf-trigger.is-filter {
+  min-height: 26px;
+  padding: 0 7px 0 9px;
+  border-radius: 6px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  font-size: 0.85714rem;
+  font-weight: 400;
+  color: var(--ink-2);
+  max-width: 196px;
+}
+
+.sf-trigger.is-filter:hover:not(:disabled) {
+  background: var(--elevated);
+  border-color: var(--hairline-strong);
+  color: var(--ink-strong);
+}
+
+.sf-trigger.is-filter.is-open {
+  background: var(--elevated);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+  color: var(--ink-strong);
+}
+
+.sf-trigger.is-filter.is-filtered {
+  background: var(--blue-tint);
+  box-shadow: none;
+  color: var(--blue);
+  font-weight: 500;
+  padding-right: 5px;
+}
+
+.sf-trigger.is-filter.is-filtered:hover:not(:disabled) {
+  border-color: transparent;
+  filter: brightness(0.97);
+}
+
+.sf-trigger.is-filter.is-filtered.is-open {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+/* Variant: inset (Apple inset-row sibling of NumberField is-inset) */
+.sf-trigger.is-inset {
+  min-height: 28px;
+  padding: 0 7px 0 9px;
+  margin-right: -4px;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.89286rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+  max-width: 240px;
+  flex-shrink: 1;
+}
+
+.sf-trigger.is-inset.is-muted {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.sf-trigger.is-inset:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: transparent;
+  color: var(--ink-strong);
+}
+
+.sf-trigger.is-inset.is-open {
+  background: var(--selected);
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-strong);
+}
+
+/* Variant: action (lightweight inline adder like "+ 工作区项目…") */
+.sf-trigger.is-action {
+  min-height: 26px;
+  padding: 0 7px 0 9px;
+  border-radius: 6px;
+  background: var(--subtle);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  font-size: 0.85714rem;
+  font-weight: 400;
+  color: var(--ink-2);
+  max-width: 180px;
+}
+
+.sf-trigger.is-action:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sf-trigger.is-action.is-open {
+  background: var(--card);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+  color: var(--ink-strong);
+}
+
+/* Variant: field (recessed form input for modals & cards) */
+.sf-trigger.is-field {
+  min-height: 32px;
+  padding: 0 9px 0 10px;
+  border-radius: 8px;
+  background: var(--subtle);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  font-size: 0.92857rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.sf-trigger.is-field:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.sf-trigger.is-field.is-open {
+  background: var(--card);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+/* Portal Popover (above modals --z-modal: 80, below toasts --z-toast: 120) */
+.sf-pop {
+  position: fixed;
+  z-index: 110;
+  max-width: min(320px, calc(100vw - 16px));
+  border-radius: 10px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.sf-search {
+  height: 34px;
+  padding: 0 9px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.sf-search:focus-within {
+  border-bottom-color: var(--blue);
+  box-shadow: inset 0 -1px 0 var(--blue);
+}
+
+.sf-search-ic {
+  flex-shrink: 0;
+}
+
+.sf-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 0.89286rem;
+  color: var(--ink-strong);
+  padding: 0;
+}
+
+.sf-search-input::placeholder {
+  color: var(--ink-3);
+}
+
+.sf-search-clear {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.sf-search-clear:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sf-kbd {
+  font-family: var(--font-code);
+  font-size: 0.71429rem;
+  padding: 0 4px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 4px;
+  background: var(--subtle);
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.sf-list {
+  padding: 4px;
+  max-height: 244px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sf-opt {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  font-size: 0.89286rem;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.sf-opt:hover:not(:disabled),
+.sf-opt.is-kb:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sf-opt.is-selected {
+  background: var(--selected);
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.sf-opt:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sf-opt-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sf-opt-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sf-opt-meta {
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  font-weight: 400;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sf-opt-check {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.sf-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+}

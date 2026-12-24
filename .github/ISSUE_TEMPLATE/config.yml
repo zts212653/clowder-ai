@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Discussion
+  - name: Discussion / 使用交流
     url: https://github.com/zts212653/clowder-ai/discussions
-    about: Ask questions or start a discussion
+    about: 提问、分享用法或讨论尚未成形的想法。

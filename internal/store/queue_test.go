@@ -1,0 +1,115 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestQueueStoreLifecycleOrderingAndCrashPause(t *testing.T) {
+	t.Parallel()
+	st, err := Open(filepath.Join(t.TempDir(), "queue.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	tp, err := st.CreateTopic(ctx, Topic{Title: "queue-test"}, nil)
+	if err != nil {
+		t.Fatalf("create topic: %v", err)
+	}
+
+	t0 := time.Now().UTC()
+	q1, rev1, err := st.EnqueueTopicEntry(ctx, QueueEntry{
+		TopicID:        tp.ID,
+		SourceType:     QueueSourceUser,
+		Content:        "first normal",
+		PendingTargets: []string{"codex", "deepseek"},
+		Priority:       0,
+		CreatedAt:      t0,
+	})
+	if err != nil || rev1 != 1 {
+		t.Fatalf("enqueue q1: err=%v rev=%d", err, rev1)
+	}
+	if !q1.CanRecall() {
+		t.Fatalf("expected user entry without sourceMessageId to be recallable")
+	}
+
+	q2, rev2, err := st.EnqueueTopicEntry(ctx, QueueEntry{
+		TopicID:        tp.ID,
+		SourceType:     QueueSourceEvent,
+		Content:        "urgent ci alert",
+		PendingTargets: []string{"codex"},
+		Priority:       1,
+		CreatedAt:      t0.Add(time.Second),
+	})
+	if err != nil || rev2 != 2 {
+		t.Fatalf("enqueue q2: err=%v rev=%d", err, rev2)
+	}
+
+	// Default order: urgent q2 before normal q1.
+	qs, err := st.GetTopicQueueState(ctx, tp.ID)
+	if err != nil {
+		t.Fatalf("get queue state: %v", err)
+	}
+	if len(qs.Items) != 2 || qs.Items[0].ID != q2.ID || qs.Items[1].ID != q1.ID {
+		t.Fatalf("expected [q2, q1], got %+v", qs.Items)
+	}
+
+	// Stale revision reorder must fail.
+	if _, err := st.ReorderTopicQueue(ctx, tp.ID, 1, []string{q1.ID, q2.ID}); !errors.Is(err, ErrQueueRevisionConflict) {
+		t.Fatalf("expected ErrQueueRevisionConflict, got %v", err)
+	}
+
+	// Valid manual reorder overrides priority.
+	qs, err = st.ReorderTopicQueue(ctx, tp.ID, rev2, []string{q1.ID, q2.ID})
+	if err != nil {
+		t.Fatalf("reorder: %v", err)
+	}
+	if qs.Items[0].ID != q1.ID || qs.Items[1].ID != q2.ID {
+		t.Fatalf("expected manual order [q1, q2], got %+v", qs.Items)
+	}
+
+	// Claim one target from q1 and bind source message ID -> row stays, CanRecall becomes false.
+	updated, deleted, _, err := st.ClaimQueueEntryTargets(ctx, tp.ID, q1.ID, []string{"deepseek"}, "msg_123")
+	if err != nil || deleted {
+		t.Fatalf("partial claim q1: err=%v deleted=%v", err, deleted)
+	}
+	if updated.SourceMessageID != "msg_123" || updated.CanRecall() || len(updated.PendingTargets) != 1 || updated.PendingTargets[0] != "codex" {
+		t.Fatalf("unexpected partial claim state: %+v", updated)
+	}
+
+	// Crash pause should pause topic with pending queue.
+	pausedTopics, err := st.PausePendingQueuesOnCrash(ctx, "crash pause")
+	if err != nil || len(pausedTopics) != 1 || pausedTopics[0] != tp.ID {
+		t.Fatalf("pause on crash: ids=%v err=%v", pausedTopics, err)
+	}
+	qs, _ = st.GetTopicQueueState(ctx, tp.ID)
+	if !qs.Paused || qs.PauseReason != "crash pause" {
+		t.Fatalf("expected paused state, got %+v", qs)
+	}
+
+	// Resume clears pauseReason.
+	qs, err = st.SetTopicQueuePaused(ctx, tp.ID, false, "")
+	if err != nil || qs.Paused || qs.PauseReason != "" {
+		t.Fatalf("resume failed: %+v err=%v", qs, err)
+	}
+
+	// Final claim deletes q1.
+	_, deleted, _, err = st.ClaimQueueEntryTargets(ctx, tp.ID, q1.ID, []string{"codex"}, "")
+	if err != nil || !deleted {
+		t.Fatalf("final claim q1: deleted=%v err=%v", deleted, err)
+	}
+	// Delete remaining q2.
+	delEntry, _, err := st.DeleteQueueEntry(ctx, tp.ID, q2.ID)
+	if err != nil || delEntry.ID != q2.ID {
+		t.Fatalf("delete q2: %+v err=%v", delEntry, err)
+	}
+	qs, _ = st.GetTopicQueueState(ctx, tp.ID)
+	if len(qs.Items) != 0 {
+		t.Fatalf("expected empty queue, got %+v", qs.Items)
+	}
+}

@@ -1,0 +1,505 @@
+package relay
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakeTelemetryStore struct {
+	mu       sync.Mutex
+	settings map[string]string
+	stats    TelemetryStats
+	clis     []string
+	locale   string
+}
+
+func newFakeTelemetryStore() *fakeTelemetryStore {
+	return &fakeTelemetryStore{
+		settings: make(map[string]string),
+		locale:   "zh-CN",
+	}
+}
+
+func (f *fakeTelemetryStore) GetSetting(_ context.Context, key string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.settings[key], nil
+}
+
+func (f *fakeTelemetryStore) SetSetting(_ context.Context, key, value string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settings[key] = value
+	return nil
+}
+
+func (f *fakeTelemetryStore) CollectStats(_ context.Context, _ time.Time) (TelemetryStats, []string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stats, append([]string(nil), f.clis...), nil
+}
+
+func (f *fakeTelemetryStore) CurrentLocale(_ context.Context) string {
+	return f.locale
+}
+
+func TestIsDevTelemetryVersion(t *testing.T) {
+	for _, v := range []string{"", "dev", "DEV", "dev-abc", "v2.1.0-dirty", "v2.1.0-3-gabcdef", "abcdef1"} {
+		if !IsDevTelemetryVersion(v) {
+			t.Errorf("expected IsDevTelemetryVersion(%q)=true", v)
+		}
+	}
+	for _, v := range []string{"v2.1.0", "2.1.0", "v2.1.0-beta.1", "v2.1.0-rc.2"} {
+		if IsDevTelemetryVersion(v) {
+			t.Errorf("expected IsDevTelemetryVersion(%q)=false", v)
+		}
+	}
+}
+
+func TestNormalizeTelemetryPayloadSanitizesAndRejectsBadInputs(t *testing.T) {
+	id, err := NewTelemetryInstallID()
+	if err != nil {
+		t.Fatalf("NewTelemetryInstallID: %v", err)
+	}
+	got, err := NormalizeTelemetryPayload(TelemetryPayload{
+		InstallID:   id,
+		Version:     "v2.1.0",
+		OS:          "Darwin",
+		Arch:        "ARM64",
+		Mode:        "unknown",
+		Locale:      "zh-CN",
+		EnabledCLIs: []string{"Codex", "claude", "codex", "bad cli!", ""},
+		Stats: TelemetryStats{
+			TopicsTotal: -5,
+			Tokens24h:   1234,
+			CLITokens24h: map[string]int64{
+				"Claude":  100,
+				"claude":  50,
+				"bad key": 999,
+				"zero":    0,
+				"neg":     -10,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NormalizeTelemetryPayload: %v", err)
+	}
+	if got.SchemaVersion != TelemetrySchemaVersion || got.OS != "darwin" || got.Arch != "arm64" || got.Mode != "cli" {
+		t.Fatalf("unexpected normalized core fields: %+v", got)
+	}
+	if len(got.EnabledCLIs) != 2 || got.EnabledCLIs[0] != "claude" || got.EnabledCLIs[1] != "codex" {
+		t.Fatalf("unexpected enabledClis: %+v", got.EnabledCLIs)
+	}
+	if got.Stats.TopicsTotal != 0 || got.Stats.CLITokens24h["claude"] != 150 || len(got.Stats.CLITokens24h) != 1 {
+		t.Fatalf("unexpected stats: %+v", got.Stats)
+	}
+
+	if _, err := NormalizeTelemetryPayload(TelemetryPayload{InstallID: "not-a-uuid", Version: "v2.1.0", OS: "darwin", Arch: "arm64"}); err == nil {
+		t.Fatalf("expected invalid installId error")
+	}
+}
+
+func TestTelemetryReporterSendCadenceAndControls(t *testing.T) {
+	t.Setenv("DO_NOT_TRACK", "")
+	t.Setenv("CLOWDER_TELEMETRY", "")
+	t.Setenv("CLOWDER_TELEMETRY_URL", "")
+	t.Setenv("CLOWDER_TELEMETRY_ALLOW_DEV", "")
+
+	var hits atomic.Int32
+	var received TelemetryPayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &received)
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	st := newFakeTelemetryStore()
+	st.clis = []string{"claude", "codex"}
+	st.stats = TelemetryStats{
+		TopicsTotal:   12,
+		MessagesTotal: 88,
+		TokensTotal:   50000,
+		Tokens24h:     4200,
+		CLITokens24h:  map[string]int64{"claude": 4200},
+	}
+
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	rep := NewTelemetryReporter(TelemetryOptions{
+		Store:       st,
+		Endpoint:    srv.URL,
+		Version:     "v2.1.0",
+		Mode:        "desktop",
+		MinInterval: 24 * time.Hour,
+		Now:         func() time.Time { return now },
+	})
+
+	if !rep.SendIfDue(context.Background()) {
+		t.Fatalf("expected first SendIfDue to succeed")
+	}
+	if hits.Load() != 1 || received.Mode != "desktop" || received.Stats.Tokens24h != 4200 {
+		t.Fatalf("unexpected first send: hits=%d payload=%+v", hits.Load(), received)
+	}
+
+	now = now.Add(23 * time.Hour)
+	if rep.SendIfDue(context.Background()) {
+		t.Fatalf("expected second SendIfDue within 24h to be skipped")
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected hits=1, got %d", hits.Load())
+	}
+
+	firstID := received.InstallID
+	now = now.Add(2 * time.Hour)
+	if !rep.SendIfDue(context.Background()) {
+		t.Fatalf("expected SendIfDue after 24h to succeed")
+	}
+	if hits.Load() != 2 || received.InstallID != firstID {
+		t.Fatalf("expected stable installId=%s, got %s (hits=%d)", firstID, received.InstallID, hits.Load())
+	}
+
+	if err := rep.SetEnabled(context.Background(), false); err != nil {
+		t.Fatalf("SetEnabled(false): %v", err)
+	}
+	now = now.Add(48 * time.Hour)
+	if rep.SendIfDue(context.Background()) {
+		t.Fatalf("expected SendIfDue to be skipped when disabled")
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected hits to remain 2, got %d", hits.Load())
+	}
+}
+
+func TestTelemetryReporterRespectsDoNotTrackAndDevVersion(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	st := newFakeTelemetryStore()
+	rep := NewTelemetryReporter(TelemetryOptions{
+		Store:    st,
+		Endpoint: srv.URL,
+		Version:  "dev",
+	})
+	if rep.SendIfDue(context.Background()) {
+		t.Fatalf("expected dev version to be suppressed")
+	}
+
+	rep.SetVersion("v2.1.0")
+	t.Setenv("DO_NOT_TRACK", "1")
+	status, err := rep.Status(context.Background())
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if !status.EnvDisabled || status.EffectiveEnabled || status.EnvDisabledReason != "DO_NOT_TRACK" {
+		t.Fatalf("expected DO_NOT_TRACK to disable telemetry: %+v", status)
+	}
+	if rep.SendIfDue(context.Background()) || hits.Load() != 0 {
+		t.Fatalf("expected 0 hits under DO_NOT_TRACK, got %d", hits.Load())
+	}
+}
+
+func TestTelemetryStoreUpsertAndDailyAggregation(t *testing.T) {
+	dir := t.TempDir()
+	ts, err := OpenTelemetryStore(dir)
+	if err != nil {
+		t.Fatalf("OpenTelemetryStore: %v", err)
+	}
+	defer ts.Close()
+
+	id1, _ := NewTelemetryInstallID()
+	day1 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
+
+	p1 := TelemetryPayload{
+		SchemaVersion: 1,
+		InstallID:     id1,
+		Version:       "v2.1.0",
+		OS:            "darwin",
+		Arch:          "arm64",
+		Mode:          "desktop",
+		Locale:        "zh-CN",
+		EnabledCLIs:   []string{"claude", "codex"},
+		Stats: TelemetryStats{
+			TopicsTotal:        10,
+			ActiveTopics24h:    3,
+			ProjectsTotal:      2,
+			AgentsTotal:        4,
+			MessagesTotal:      100,
+			AgentTurns24h:      12,
+			TokensTotal:        200000,
+			Tokens24h:          30000,
+			InputTokens24h:     20000,
+			OutputTokens24h:    5000,
+			CacheReadTokens24h: 5000,
+			CLITokens24h:       map[string]int64{"claude": 20000, "codex": 10000},
+		},
+	}
+	if err := ts.Record(context.Background(), p1, day1); err != nil {
+		t.Fatalf("Record day1: %v", err)
+	}
+	p1.Stats.Tokens24h = 45000
+	p1.Stats.TokensTotal = 215000
+	if err := ts.Record(context.Background(), p1, day1.Add(2*time.Hour)); err != nil {
+		t.Fatalf("Record day1 update: %v", err)
+	}
+	p1.Version = "v2.1.1"
+	p1.Stats.TokensTotal = 300000
+	p1.Stats.Tokens24h = 85000
+	if err := ts.Record(context.Background(), p1, day2); err != nil {
+		t.Fatalf("Record day2: %v", err)
+	}
+
+	db, err := sql.Open("sqlite", filepath.ToSlash(filepath.Join(dir, "telemetry.db")))
+	if err != nil {
+		t.Fatalf("reopen telemetry.db: %v", err)
+	}
+	defer db.Close()
+
+	var firstDay, lastDay, ver string
+	var pings int
+	var tokensTotal int64
+	if err := db.QueryRow(`SELECT first_seen_day, last_seen_day, ping_count, version, tokens_total FROM telemetry_installs WHERE install_id = ?`, id1).
+		Scan(&firstDay, &lastDay, &pings, &ver, &tokensTotal); err != nil {
+		t.Fatalf("query telemetry_installs: %v", err)
+	}
+	if firstDay != "2026-12-22" || lastDay != "2026-12-23" || pings != 3 || ver != "v2.1.1" || tokensTotal != 300000 {
+		t.Fatalf("unexpected installs row: first=%s last=%s pings=%d ver=%s tokens=%d", firstDay, lastDay, pings, ver, tokensTotal)
+	}
+
+	var dailyRows int
+	var sumTokens24h int64
+	if err := db.QueryRow(`SELECT COUNT(*), SUM(tokens_24h) FROM telemetry_daily WHERE install_id = ?`, id1).
+		Scan(&dailyRows, &sumTokens24h); err != nil {
+		t.Fatalf("query telemetry_daily: %v", err)
+	}
+	if dailyRows != 2 || sumTokens24h != 130000 {
+		t.Fatalf("unexpected daily aggregation: rows=%d sumTokens24h=%d", dailyRows, sumTokens24h)
+	}
+}
+
+func TestHubTelemetryIngestHTTPGuards(t *testing.T) {
+	hub := NewHub("secret-relay-token", nil, "v2.1.0")
+	defer hub.Close()
+	handler := hub.Handler()
+
+	id, _ := NewTelemetryInstallID()
+	validBody, _ := json.Marshal(TelemetryPayload{
+		SchemaVersion: 1,
+		InstallID:     id,
+		Version:       "v2.1.0",
+		OS:            "darwin",
+		Arch:          "arm64",
+		Mode:          "desktop",
+		Locale:        "zh-CN",
+		EnabledCLIs:   []string{"claude"},
+		Stats:         TelemetryStats{TopicsTotal: 5, TokensTotal: 1000, Tokens24h: 200},
+	})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/relay/telemetry", bytes.NewReader(validBody))
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 when telemetry disabled, got %d", rec.Code)
+	}
+
+	dir := t.TempDir()
+	if err := hub.EnableTelemetry(dir); err != nil {
+		t.Fatalf("EnableTelemetry: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/relay/telemetry", bytes.NewReader(validBody))
+	req.RemoteAddr = "203.0.113.10:12345"
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for valid telemetry payload, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/relay/telemetry", strings.NewReader(`{"installId":"bad"}`))
+	req.RemoteAddr = "203.0.113.11:12345"
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for bad payload, got %d", rec.Code)
+	}
+
+	huge := bytes.Repeat([]byte("a"), TelemetryMaxPayloadBytes+10)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/relay/telemetry", bytes.NewReader(huge))
+	req.RemoteAddr = "203.0.113.12:12345"
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized payload, got %d", rec.Code)
+	}
+
+	hub.telemetryLimit = newTelemetryLimiter(2, time.Minute)
+	for i := 0; i < 3; i++ {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/relay/telemetry", bytes.NewReader(validBody))
+		req.RemoteAddr = "203.0.113.99:5555"
+		handler.ServeHTTP(rec, req)
+		if i < 2 && rec.Code != http.StatusNoContent {
+			t.Fatalf("call %d expected 204, got %d", i, rec.Code)
+		}
+		if i == 2 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("call %d expected 429, got %d", i, rec.Code)
+		}
+	}
+}
+
+func TestIsTestTelemetryVersion(t *testing.T) {
+	for _, v := range []string{"", "dev", "v2.0.51-dirty", "v2.0.51-3-gabcdef", "v2.9.9-test", "v2.9.9-test.1", "v2.0.51-beta.test"} {
+		if !IsTestTelemetryVersion(v) {
+			t.Errorf("expected IsTestTelemetryVersion(%q)=true", v)
+		}
+	}
+	for _, v := range []string{"v2.0.51", "2.0.51", "v2.0.51-beta.5", "v2.0.51-rc.1"} {
+		if IsTestTelemetryVersion(v) {
+			t.Errorf("expected IsTestTelemetryVersion(%q)=false", v)
+		}
+	}
+}
+
+func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := OpenTelemetryStoreReadOnly(missingDir); err == nil {
+		t.Fatalf("expected error opening missing telemetry db read-only")
+	}
+
+	dir := t.TempDir()
+	ts, err := OpenTelemetryStore(dir)
+	if err != nil {
+		t.Fatalf("OpenTelemetryStore: %v", err)
+	}
+	defer ts.Close()
+
+	ctx := context.Background()
+	idReal1, _ := NewTelemetryInstallID()
+	idReal2, _ := NewTelemetryInstallID()
+	idTest, _ := NewTelemetryInstallID()
+
+	t1 := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 12, 24, 1, 30, 0, 0, time.UTC)
+
+	if err := ts.Record(ctx, TelemetryPayload{
+		InstallID:   idReal1,
+		Version:     "v2.0.51-beta.3",
+		OS:          "windows",
+		Arch:        "amd64",
+		Mode:        "desktop",
+		Locale:      "zh-CN",
+		EnabledCLIs: []string{"codex", "deepseek"},
+		Stats: TelemetryStats{
+			TopicsTotal:        10,
+			ActiveTopics24h:    4,
+			ProjectsTotal:      2,
+			AgentsTotal:        5,
+			MessagesTotal:      100,
+			AgentTurns24h:      40,
+			TokensTotal:        500000,
+			Tokens24h:          200000,
+			InputTokens24h:     30000,
+			OutputTokens24h:    10000,
+			CacheReadTokens24h: 160000,
+			CLITokens24h:       map[string]int64{"codex": 120000, "deepseek": 80000},
+		},
+	}, t1); err != nil {
+		t.Fatalf("Record real1: %v", err)
+	}
+	if err := ts.Record(ctx, TelemetryPayload{
+		InstallID:   idReal2,
+		Version:     "v2.0.51-beta.5",
+		OS:          "darwin",
+		Arch:        "arm64",
+		Mode:        "cli",
+		Locale:      "zh-CN",
+		EnabledCLIs: []string{"codex"},
+		Stats: TelemetryStats{
+			TopicsTotal:     2,
+			ActiveTopics24h: 1,
+			ProjectsTotal:   1,
+			AgentsTotal:     3,
+			MessagesTotal:   5,
+			AgentTurns24h:   2,
+			TokensTotal:     10000,
+			Tokens24h:       10000,
+			CLITokens24h:    map[string]int64{"codex": 10000},
+		},
+	}, t2); err != nil {
+		t.Fatalf("Record real2: %v", err)
+	}
+	if err := ts.Record(ctx, TelemetryPayload{
+		InstallID:   idTest,
+		Version:     "v2.9.9-test",
+		OS:          "darwin",
+		Arch:        "arm64",
+		Mode:        "cli",
+		Locale:      "zh-CN",
+		EnabledCLIs: []string{"codex"},
+	}, t1); err != nil {
+		t.Fatalf("Record test: %v", err)
+	}
+
+	ro, err := OpenTelemetryStoreReadOnly(dir)
+	if err != nil {
+		t.Fatalf("OpenTelemetryStoreReadOnly: %v", err)
+	}
+	defer ro.Close()
+
+	now := time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC)
+	sum, err := ro.QuerySummary(ctx, TelemetryQueryOptions{Days: 7, Now: now})
+	if err != nil {
+		t.Fatalf("QuerySummary: %v", err)
+	}
+	if sum.Overview.TotalInstalls != 2 || sum.ExcludedTestCount != 1 {
+		t.Fatalf("unexpected counts: total=%d excluded=%d", sum.Overview.TotalInstalls, sum.ExcludedTestCount)
+	}
+	if sum.Overview.Active1d != 2 || sum.Overview.TokensTotal != 510000 || sum.Overview.Tokens24hLatest != 210000 {
+		t.Fatalf("unexpected overview: %+v", sum.Overview)
+	}
+	if len(sum.Daily) != 2 || sum.Daily[0].Day != "2026-12-24" || sum.Daily[1].Day != "2026-12-23" {
+		t.Fatalf("unexpected daily rollups: %+v", sum.Daily)
+	}
+	if len(sum.ByCLITokens24h) != 2 || sum.ByCLITokens24h[0].CLI != "codex" || sum.ByCLITokens24h[0].Tokens != 130000 {
+		t.Fatalf("unexpected cli tokens breakdown: %+v", sum.ByCLITokens24h)
+	}
+
+	sumAll, err := ro.QuerySummary(ctx, TelemetryQueryOptions{Days: 7, IncludeTest: true, Now: now})
+	if err != nil {
+		t.Fatalf("QuerySummary includeTest: %v", err)
+	}
+	if sumAll.Overview.TotalInstalls != 3 || sumAll.ExcludedTestCount != 0 {
+		t.Fatalf("unexpected includeTest counts: total=%d excluded=%d", sumAll.Overview.TotalInstalls, sumAll.ExcludedTestCount)
+	}
+
+	pruned, err := ts.PruneTestVersions(ctx)
+	if err != nil {
+		t.Fatalf("PruneTestVersions: %v", err)
+	}
+	if pruned.DeletedInstalls != 1 || pruned.DeletedDaily != 1 || len(pruned.PrunedVersions) != 1 || pruned.PrunedVersions[0] != "v2.9.9-test" {
+		t.Fatalf("unexpected prune result: %+v", pruned)
+	}
+
+	after, err := ro.QuerySummary(ctx, TelemetryQueryOptions{Days: 7, IncludeTest: true, Now: now})
+	if err != nil {
+		t.Fatalf("QuerySummary after prune: %v", err)
+	}
+	if after.Overview.TotalInstalls != 2 {
+		t.Fatalf("expected 2 installs remaining after prune, got %d", after.Overview.TotalInstalls)
+	}
+}

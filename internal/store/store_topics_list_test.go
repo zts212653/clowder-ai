@@ -1,0 +1,351 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+)
+
+// TestListTopicsAttentionHydrationMatchesGetTopic locks the list hydration
+// contract: every topic returned by ListTopics/ListAttentionTopics carries the
+// same AttentionMessageID/AttentionAgentID as GetTopic, while archived topics
+// and DM-only signal messages never surface as attention targets.
+func TestListTopicsAttentionHydrationMatchesGetTopic(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "list-topics-attention.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	proj, err := st.EnsureProject(ctx, "p-attn", t.TempDir())
+	if err != nil {
+		t.Fatalf("ensure project: %v", err)
+	}
+	projectIDs := []string{proj.ID}
+
+	// 1. normal: idle, no signal message -> no attention target.
+	normal, err := st.CreateTopic(ctx, Topic{Title: "normal", Status: TopicIdle}, projectIDs)
+	if err != nil {
+		t.Fatalf("create normal: %v", err)
+	}
+
+	// 2. needs_reply: ping message is the attention target.
+	needsReply, err := st.CreateTopic(ctx, Topic{Title: "needs-reply", Status: TopicNeedsReply}, projectIDs)
+	if err != nil {
+		t.Fatalf("create needs_reply: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: needsReply.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "codex", Content: "need your answer", PingReason: "@human", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("create ping msg: %v", err)
+	}
+	pingMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: needsReply.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "codex", Content: "latest ping", PingReason: "@human 请确认", Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create latest ping msg: %v", err)
+	}
+
+	// 3. error: the error-status message is the attention target.
+	errTopic, err := st.CreateTopic(ctx, Topic{Title: "error", Status: TopicError}, projectIDs)
+	if err != nil {
+		t.Fatalf("create error topic: %v", err)
+	}
+	errMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: errTopic.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "claude", Content: "failed", ErrorText: "boom", Status: StatusError,
+	})
+	if err != nil {
+		t.Fatalf("create error msg: %v", err)
+	}
+
+	// 4. note-only: idle with NeedsReplyNote (non-empty) stays in ListTopics and
+	// hydrates its attention target even though ListAttentionTopics excludes it.
+	noteOnly, err := st.CreateTopic(ctx, Topic{
+		Title: "note-only", Status: TopicIdle, NeedsReplyNote: "人工确认",
+	}, projectIDs)
+	if err != nil {
+		t.Fatalf("create note-only: %v", err)
+	}
+	noteMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: noteOnly.ID, Channel: ChannelPublic, SenderType: SenderEvent,
+		Content: "event", RoutingNote: "需要查看", Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create note msg: %v", err)
+	}
+
+	// 5. archived: never receives attention target, even with a ping message.
+	archived, err := st.CreateTopic(ctx, Topic{Title: "archived", Status: TopicNeedsReply, Archived: true}, projectIDs)
+	if err != nil {
+		t.Fatalf("create archived: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: archived.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "codex", Content: "archived ping", PingReason: "@human", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("create archived ping: %v", err)
+	}
+
+	// 6. dm-only: only a DM ping exists, so it must not become an attention target.
+	dmOnly, err := st.CreateTopic(ctx, Topic{Title: "dm-only", Status: TopicNeedsReply}, projectIDs)
+	if err != nil {
+		t.Fatalf("create dm-only: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: dmOnly.ID, Channel: ChannelDM, SenderType: SenderAgent,
+		AgentID: "codex", RecipientAgentID: "claude", Content: "secret", PingReason: "@human", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("create dm ping: %v", err)
+	}
+
+	listed, err := st.ListTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListTopics: %v", err)
+	}
+	byID := make(map[string]Topic, len(listed))
+	for _, tp := range listed {
+		byID[tp.ID] = tp
+	}
+	if len(listed) != 5 {
+		t.Fatalf("ListTopics returned %d active topics, want 5 (archived excluded)", len(listed))
+	}
+	if _, ok := byID[archived.ID]; ok {
+		t.Fatalf("archived topic %s must not appear in ListTopics", archived.ID)
+	}
+
+	wantTargets := map[string][2]string{
+		normal.ID:     {"", ""},
+		needsReply.ID: {pingMsg.ID, "codex"},
+		errTopic.ID:   {errMsg.ID, "claude"},
+		noteOnly.ID:   {noteMsg.ID, ""},
+		dmOnly.ID:     {"", ""},
+	}
+	for id, want := range wantTargets {
+		got, ok := byID[id]
+		if !ok {
+			t.Fatalf("ListTopics missing topic %s", id)
+		}
+		if got.AttentionMessageID != want[0] || got.AttentionAgentID != want[1] {
+			t.Fatalf("ListTopics attention target for %s = (%q, %q), want (%q, %q)",
+				id, got.AttentionMessageID, got.AttentionAgentID, want[0], want[1])
+		}
+		single, err := st.GetTopic(ctx, id)
+		if err != nil {
+			t.Fatalf("GetTopic %s: %v", id, err)
+		}
+		if single.AttentionMessageID != got.AttentionMessageID || single.AttentionAgentID != got.AttentionAgentID {
+			t.Fatalf("GetTopic attention target for %s = (%q, %q), want (%q, %q)",
+				id, single.AttentionMessageID, single.AttentionAgentID, got.AttentionMessageID, got.AttentionAgentID)
+		}
+		if len(got.Projects) != 1 || len(single.Projects) != 1 {
+			t.Fatalf("project hydration mismatch for %s: list=%d get=%d", id, len(got.Projects), len(single.Projects))
+		}
+	}
+
+	attention, err := st.ListAttentionTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListAttentionTopics: %v", err)
+	}
+	attByID := make(map[string]Topic, len(attention))
+	for _, tp := range attention {
+		attByID[tp.ID] = tp
+	}
+	if len(attention) != 3 {
+		t.Fatalf("ListAttentionTopics returned %d topics, want 3 (needs_reply + error + dm-only)", len(attention))
+	}
+	if _, ok := attByID[noteOnly.ID]; ok {
+		t.Fatalf("ListAttentionTopics must not include note-only topic %s", noteOnly.ID)
+	}
+	if isArchived, ok := attByID[archived.ID]; ok {
+		t.Fatalf("ListAttentionTopics must not include archived topic %s (%+v)", archived.ID, isArchived)
+	}
+	dmEntry, ok := attByID[dmOnly.ID]
+	if !ok {
+		t.Fatalf("ListAttentionTopics missing dm-only topic %s", dmOnly.ID)
+	}
+	if want := wantTargets[needsReply.ID]; attByID[needsReply.ID].AttentionMessageID != want[0] || attByID[needsReply.ID].AttentionAgentID != want[1] {
+		t.Fatalf("ListAttentionTopics needs_reply target = (%q, %q), want (%q, %q)",
+			attByID[needsReply.ID].AttentionMessageID, attByID[needsReply.ID].AttentionAgentID, want[0], want[1])
+	}
+	if want := wantTargets[errTopic.ID]; attByID[errTopic.ID].AttentionMessageID != want[0] || attByID[errTopic.ID].AttentionAgentID != want[1] {
+		t.Fatalf("ListAttentionTopics error target = (%q, %q), want (%q, %q)",
+			attByID[errTopic.ID].AttentionMessageID, attByID[errTopic.ID].AttentionAgentID, want[0], want[1])
+	}
+	if dmEntry.AttentionMessageID != "" || dmEntry.AttentionAgentID != "" {
+		t.Fatalf("ListAttentionTopics dm-only target = (%q, %q), want empty", dmEntry.AttentionMessageID, dmEntry.AttentionAgentID)
+	}
+}
+
+// TestListTopicsOrderEmptyAndPagination locks the externally visible list
+// contract after the []*Topic -> []Topic copy: empty lists are non-nil, pinned
+// topics stay anchored on top, unpinned topics float by last activity, and
+// SQL-level pagination slices the ordered result without duplicates or gaps.
+func TestListTopicsOrderEmptyAndPagination(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "list-topics-order.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	empty, err := st.ListTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListTopics empty: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("ListTopics on empty db = %#v, want non-nil empty slice", empty)
+	}
+
+	created := make([]Topic, 0, 8)
+	for i := 0; i < 8; i++ {
+		tp, err := st.CreateTopic(ctx, Topic{Title: "order-" + string(rune('a'+i))}, nil)
+		if err != nil {
+			t.Fatalf("create topic %d: %v", i, err)
+		}
+		created = append(created, tp)
+	}
+	// Pin the oldest topic last and give it the lowest sort_order so it must
+	// outrank every unpinned topic regardless of activity.
+	pinned, err := st.UpdateTopic(ctx, Topic{ID: created[0].ID, Pinned: true})
+	if err != nil {
+		t.Fatalf("pin oldest topic: %v", err)
+	}
+	// Bump activity on one previously old unpinned topic so it floats upward.
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: created[2].ID, Channel: ChannelPublic, SenderType: SenderUser,
+		Content: "fresh activity", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("bump activity: %v", err)
+	}
+
+	all, err := st.ListTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListTopics: %v", err)
+	}
+	if len(all) != 8 {
+		t.Fatalf("ListTopics returned %d topics, want 8", len(all))
+	}
+	if all[0].ID != pinned.ID {
+		t.Fatalf("first topic = %s, want pinned %s", all[0].ID, pinned.ID)
+	}
+	if got := all[1].ID; got != created[2].ID {
+		t.Fatalf("first unpinned topic = %s, want most recently active %s", got, created[2].ID)
+	}
+
+	page1, err := st.ListTopicsPage(ctx, "", TopicListOptions{Limit: 3})
+	if err != nil {
+		t.Fatalf("page1: %v", err)
+	}
+	page2, err := st.ListTopicsPage(ctx, "", TopicListOptions{Limit: 3, Offset: 3})
+	if err != nil {
+		t.Fatalf("page2: %v", err)
+	}
+	paged := append(append([]Topic{}, page1...), page2...)
+	if len(page1) != 3 || len(page2) != 3 {
+		t.Fatalf("paged lengths = %d, %d; want 3, 3", len(page1), len(page2))
+	}
+	for i, tp := range paged {
+		if tp.ID != all[i].ID {
+			t.Fatalf("paged[%d] = %s, want %s", i, tp.ID, all[i].ID)
+		}
+	}
+	if page1[0].ID != pinned.ID {
+		t.Fatalf("page1 first = %s, want pinned %s", page1[0].ID, pinned.ID)
+	}
+}
+
+// TestListTopicsLargeListHydration verifies the 300-topic list (the regression
+// size) keeps full coverage, per-topic project/preferred-agent/effort/participant
+// hydration and attention targets. Capacity is intentionally not asserted: it is
+// not part of the list contract, and the regression is guarded by
+// BenchmarkListTopics300 and Core Perf Diff instead.
+func TestListTopicsLargeListHydration(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "list-topics-large.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	proj, err := st.EnsureProject(ctx, "p-large", t.TempDir())
+	if err != nil {
+		t.Fatalf("ensure project: %v", err)
+	}
+	const n = 300
+	createdIDs := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		status := TopicIdle
+		if i%60 == 0 {
+			status = TopicNeedsReply
+		}
+		tp, err := st.CreateTopic(ctx, Topic{
+			Title:             "large-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i%10)),
+			Status:            status,
+			PreferredAgentIDs: []string{"agent-x"},
+			AgentEfforts:      map[string]string{"agent-x": "high"},
+			NeedsReplyNote:    "",
+		}, []string{proj.ID})
+		if err != nil {
+			t.Fatalf("create topic %d: %v", i, err)
+		}
+		createdIDs = append(createdIDs, tp.ID)
+	}
+
+	listed, err := st.ListTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListTopics: %v", err)
+	}
+	if len(listed) != n {
+		t.Fatalf("ListTopics returned %d topics, want %d", len(listed), n)
+	}
+	seen := make(map[string]bool, n)
+	for _, tp := range listed {
+		if seen[tp.ID] {
+			t.Fatalf("duplicate topic %s in list", tp.ID)
+		}
+		seen[tp.ID] = true
+		if len(tp.Projects) != 1 || tp.Projects[0].ID != proj.ID {
+			t.Fatalf("topic %s projects = %+v, want project %s", tp.ID, tp.Projects, proj.ID)
+		}
+		if len(tp.PreferredAgentIDs) != 1 || tp.PreferredAgentIDs[0] != "agent-x" {
+			t.Fatalf("topic %s preferred agents = %v, want [agent-x]", tp.ID, tp.PreferredAgentIDs)
+		}
+		if tp.AgentEfforts["agent-x"] != "high" {
+			t.Fatalf("topic %s agent efforts = %v, want agent-x=high", tp.ID, tp.AgentEfforts)
+		}
+		if len(tp.ParticipantAgentIDs) < 1 || tp.ParticipantAgentIDs[0] != "agent-x" {
+			t.Fatalf("topic %s participants = %v, want agent-x first", tp.ID, tp.ParticipantAgentIDs)
+		}
+	}
+	for _, id := range createdIDs {
+		if !seen[id] {
+			t.Fatalf("topic %s missing from list", id)
+		}
+	}
+}
+
+type failingScanner struct{ err error }
+
+func (f failingScanner) Scan(dest ...any) error { return f.err }
+
+// TestScanTopicErrorPropagation locks that both the value-returning scanTopic
+// and the pointer-returning scanTopicPtr surface scanner errors unchanged and
+// never return a partially populated topic.
+func TestScanTopicErrorPropagation(t *testing.T) {
+	t.Parallel()
+	want := errors.New("scan boom")
+	if got, err := scanTopic(failingScanner{err: want}); !errors.Is(err, want) || got.ID != "" {
+		t.Fatalf("scanTopic err = %v, topic = %+v; want %v", err, got, want)
+	}
+	if got, err := scanTopicPtr(failingScanner{err: want}); !errors.Is(err, want) || got != nil {
+		t.Fatalf("scanTopicPtr err = %v, topic = %+v; want nil topic and %v", err, got, want)
+	}
+}

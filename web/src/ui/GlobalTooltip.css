@@ -1,0 +1,114 @@
+.clowder-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-tooltip);
+  pointer-events: none;
+  max-width: min(296px, calc(100vw - 16px));
+  font-family: var(--font-body);
+  opacity: 0;
+  visibility: hidden;
+  transform: translate3d(var(--tip-x, -9999px), var(--tip-y, -9999px), 0) scale(0.97);
+  transition:
+    opacity 110ms ease,
+    transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    visibility 0ms linear 110ms;
+  will-change: transform, opacity;
+}
+
+.clowder-tooltip.clowder-tooltip-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate3d(var(--tip-x, -9999px), var(--tip-y, -9999px), 0) scale(1);
+  transition:
+    opacity 110ms ease,
+    transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    visibility 0ms linear 0ms;
+}
+
+.clowder-tooltip-box {
+  background: #1f1f1d;
+  color: #f6f6f3;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 0.85714rem;
+  line-height: 1.45;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.22),
+    0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+:root[data-theme="dark"] .clowder-tooltip-box {
+  background: #2e2d2a;
+  color: #f5f4f0;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.48),
+    0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+:root[data-ui-style="catcafe"] .clowder-tooltip-box {
+  background: #26201b;
+  color: #faf6f0;
+  border-color: rgba(255, 244, 232, 0.1);
+}
+
+:root[data-theme="dark"][data-ui-style="catcafe"] .clowder-tooltip-box {
+  background: #332c25;
+  color: #f6f0e8;
+  border-color: rgba(255, 244, 232, 0.15);
+}
+
+.clowder-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.clowder-tooltip-main {
+  font-weight: 500;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.clowder-tooltip-sub {
+  margin-top: 1px;
+  font-size: 0.78571rem;
+  font-weight: 400;
+  line-height: 1.4;
+  color: rgba(246, 246, 243, 0.64);
+  white-space: pre-line;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.clowder-tooltip-kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-code), sans-serif;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.13);
+  color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.clowder-tooltip-kbd-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clowder-tooltip,
+  .clowder-tooltip.clowder-tooltip-visible {
+    transition: none;
+  }
+}

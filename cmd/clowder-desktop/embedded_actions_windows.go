@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/meow-club/clowder-ai-air/internal/browser/cdpengine"
+)
+
+func (t *browserTab) execute(ctx context.Context, r browserRequest, created bool, out browserMap) error {
+	e := &t.engine
+	a := r.Args
+	var err error
+	snapshot := true
+	switch r.Tool {
+	case "browser_tabs", "browser_snapshot":
+		out["fullSnapshot"] = true
+	case "browser_navigate":
+		if !created {
+			err = e.Navigate(ctx, a.URL, a.Go, t.host.origins())
+		}
+		out["fullSnapshot"] = true
+	case "browser_click":
+		err = e.Click(ctx, a.Ref, a.Button, a.Double, a.Modifiers)
+	case "browser_type":
+		err = e.Type(ctx, a.Ref, a.Text, a.Clear == nil || *a.Clear, a.Slowly, a.Submit)
+	case "browser_press":
+		err = e.Press(ctx, a.Ref, a.Key)
+	case "browser_hover":
+		err = e.Hover(ctx, a.Ref)
+	case "browser_select":
+		err = e.Select(ctx, a.Ref, a.Values)
+	case "browser_scroll":
+		err = e.Scroll(ctx, a.Ref, a.Direction, a.Amount)
+	case "browser_upload":
+		err = e.Upload(ctx, a.Ref, a.Paths)
+	case "browser_wait":
+		err = e.Wait(ctx, a.Text, a.TextGone, a.URL, a.Seconds, a.Timeout)
+	case "browser_evaluate":
+		v, x := e.Evaluate(ctx, a.Ref, a.Script)
+		out["text"] = string(v)
+		return x
+	case "browser_text":
+		out["text"], err = e.Text(ctx, a.MaxChars)
+		return err
+	case "browser_console":
+		v, x := json.Marshal(e.Console(a.Level, a.Limit))
+		out["text"] = string(v)
+		return x
+	case "browser_screenshot":
+		snapshot = false
+	default:
+		return errors.New("unknown browser tool")
+	}
+	if err != nil {
+		return err
+	}
+	if len(e.Dialog()) > 0 {
+		return nil
+	}
+	if err = t.ready(ctx); err != nil {
+		return err
+	}
+	if t.reset.Swap(false) {
+		e.ResetRefs()
+	}
+	if snapshot {
+		root := ""
+		if r.Tool == "browser_snapshot" {
+			root = a.Ref
+		}
+		out["snapshot"], err = e.Snapshot(ctx, a.Interactive, root, a.MaxChars)
+		if err != nil {
+			return err
+		}
+	}
+	if !snapshot || a.Screenshot {
+		opts := cdpengine.ScreenshotOptions{FullPage: a.FullPage, PNG: a.PNG, Mobile: a.Mobile, Width: a.Width, Height: a.Height, Scale: a.Scale}
+		if !snapshot {
+			opts.Ref = a.Ref
+		}
+		data, err := e.Screenshot(ctx, opts)
+		if err != nil {
+			return err
+		}
+		mime := "image/jpeg"
+		if a.PNG {
+			mime = "image/png"
+		}
+		out["image"] = browserMap{"mimeType": mime, "data": data}
+	}
+	return nil
+}

@@ -1,0 +1,123 @@
+.update-corner-stack {
+  position: fixed;
+  right: var(--browser-toast-right, 18px);
+  bottom: 18px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.update-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  max-width: min(420px, calc(100vw - 32px));
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 16px;
+  background: var(--elevated);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
+  box-shadow: var(--shadow-pop);
+  font-size: 0.89286rem;
+  font-weight: 500;
+  animation: updatePillArrive 180ms cubic-bezier(0.2, 0.9, 0.3, 1.05) both;
+}
+
+.update-pill.is-warn {
+  border-color: color-mix(in srgb, var(--amber) 38%, transparent);
+}
+
+.update-pill.is-error {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.update-pill > svg {
+  color: var(--blue);
+  flex: none;
+}
+
+.update-pill.is-warn > svg {
+  color: var(--amber);
+}
+
+.update-pill.is-error > svg {
+  color: var(--danger);
+}
+
+.update-pill__text {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-pill__action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--blue-hover);
+  font-size: 0.85714rem;
+  font-weight: 600;
+  transition: background 120ms ease;
+}
+
+.update-pill__action:hover:not(:disabled) {
+  background: var(--blue-tint);
+}
+
+.update-pill.is-warn .update-pill__action {
+  color: var(--amber);
+}
+
+.update-pill.is-warn .update-pill__action:hover:not(:disabled) {
+  background: var(--amber-tint);
+}
+
+.update-pill.is-error .update-pill__action {
+  color: var(--danger);
+}
+
+.update-pill__action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.update-pill__close {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -5px;
+  border-radius: 50%;
+  color: var(--ink-3);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.update-pill__close:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+@keyframes updatePillArrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-pill {
+    animation: none;
+  }
+}

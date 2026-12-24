@@ -1,0 +1,421 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+// ErrApprovalProposerDeleted is returned when approving or choosing on a pending
+// approval whose proposing agent no longer exists.
+var ErrApprovalProposerDeleted = errors.New("发起该审批的成员已删除，无法批准执行")
+
+// ErrApprovalTopicArchived is returned when approving or choosing on a pending
+// approval whose topic is archived.
+var ErrApprovalTopicArchived = errors.New("所属话题已归档，无法批准执行")
+
+// ResolveApproval atomically settles a pending approval, runs its registered server-side
+// executor (if approved), writes a concise structured receipt back to the origin topic,
+// and delivers it via live Steer or agent wake according to wakePolicy.
+func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (store.Approval, error) {
+	id := strings.TrimSpace(in.ApprovalID)
+	if id == "" {
+		return store.Approval{}, errors.New("approvalId 不能为空")
+	}
+	if err := store.CheckMaxRunes("option", in.Option, store.MaxTitleRunes); err != nil {
+		return store.Approval{}, err
+	}
+	if err := store.CheckMaxRunes("reason", in.Reason, store.MaxSummaryRunes); err != nil {
+		return store.Approval{}, err
+	}
+	if err := store.CheckMaxRunes("decidedBy", in.DecidedBy, store.MaxTitleRunes); err != nil {
+		return store.Approval{}, err
+	}
+	cur, err := e.store.GetApproval(ctx, id)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	if cur.Status != store.ApprovalPending {
+		return cur, nil
+	}
+
+	nextStatus, chosenOption, reason, decidedBy, err := parseApprovalResolution(cur, in)
+	if err != nil {
+		return store.Approval{}, err
+	}
+
+	if nextStatus == store.ApprovalApproved {
+		if tp, tErr := e.store.GetTopic(ctx, cur.TopicID); errors.Is(tErr, store.ErrNotFound) {
+			return store.Approval{}, store.ErrNotFound
+		} else if tErr != nil {
+			return store.Approval{}, tErr
+		} else if tp.Archived {
+			if canceled, cChanged, cErr := e.store.CancelApprovalCAS(ctx, id, store.ApprovalArchivedTopicCancelReason); cErr == nil && cChanged {
+				e.publishApprovalUpdated(canceled)
+			}
+			return store.Approval{}, ErrApprovalTopicArchived
+		}
+		if proposerID := strings.TrimSpace(cur.AgentID); proposerID != "" {
+			if _, gErr := e.store.GetAgent(ctx, proposerID); errors.Is(gErr, store.ErrNotFound) {
+				if canceled, cChanged, cErr := e.store.CancelApprovalCAS(ctx, id, store.ApprovalDeletedAgentCancelReason); cErr == nil && cChanged {
+					e.publishApprovalUpdated(canceled)
+					e.reconcileTopicAfterApprovalChange(ctx, canceled.TopicID)
+				}
+				return store.Approval{}, fmt.Errorf("%w: %s", ErrApprovalProposerDeleted, proposerID)
+			} else if gErr != nil {
+				return store.Approval{}, gErr
+			}
+		}
+	}
+
+	settled, changed, err := e.store.ResolveApprovalCAS(ctx, id, nextStatus, chosenOption, reason, decidedBy)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	if !changed {
+		// Another request won the CAS race; return canonical settled state without double execution.
+		return settled, nil
+	}
+
+	// Execute registered server-side side effect ONLY after CAS approval succeeds.
+	settled = e.executeApprovedAction(ctx, settled)
+
+	e.publishApprovalUpdated(settled)
+	e.reconcileTopicAfterApprovalChange(ctx, settled.TopicID)
+	e.publishApprovalReceipt(ctx, settled, decidedBy)
+
+	applog.Info("engine", "approval.resolved",
+		"id", settled.ID,
+		"topic", applog.ShortID(settled.TopicID),
+		"status", string(settled.Status),
+		"exec", string(settled.ExecStatus),
+	)
+	return settled, nil
+}
+
+func parseApprovalResolution(cur store.Approval, in ResolveApprovalInput) (store.ApprovalStatus, string, string, string, error) {
+	decision := strings.ToLower(strings.TrimSpace(in.Decision))
+	reason := strings.TrimSpace(in.Reason)
+	if len([]rune(reason)) > 500 {
+		reason = string([]rune(reason)[:500])
+	}
+	decidedBy := strings.TrimSpace(in.DecidedBy)
+	if decidedBy == "" {
+		decidedBy = "用户"
+	}
+
+	switch decision {
+	case "approve", "choose":
+		chosenOption := ""
+		if cur.Kind == store.ApprovalKindDecision {
+			opt, err := resolveApprovalDecisionOption(cur.Options, strings.TrimSpace(in.Option))
+			if err != nil {
+				return "", "", "", "", err
+			}
+			chosenOption = opt
+		}
+		return store.ApprovalApproved, chosenOption, reason, decidedBy, nil
+	case "reject":
+		return store.ApprovalRejected, "", reason, decidedBy, nil
+	default:
+		return "", "", "", "", fmt.Errorf("不支持的决议类型 %q（仅支持 approve / reject / choose）", in.Decision)
+	}
+}
+
+func resolveApprovalDecisionOption(options []store.ApprovalOption, optInput string) (string, error) {
+	if len(options) == 0 {
+		return optInput, nil
+	}
+	if optInput == "" {
+		// Pick recommended or first option when approving without explicit option.
+		picked := options[0]
+		for _, o := range options {
+			if o.Recommended {
+				picked = o
+				break
+			}
+		}
+		return picked.Label, nil
+	}
+	for _, o := range options {
+		if o.ID == optInput || o.Label == optInput {
+			return o.Label, nil
+		}
+	}
+	return "", fmt.Errorf("未知选项 %q", optInput)
+}
+
+func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approval) store.Approval {
+	if settled.Status != store.ApprovalApproved || settled.Kind != store.ApprovalKindAction {
+		return settled
+	}
+	handler, ok := e.lookupApprovalHandler(settled.ActionType)
+	if !ok {
+		errMsg := i18n.Pick(
+			e.resolvedLocale(ctx),
+			fmt.Sprintf("未注册的 actionType %q，服务端未执行", settled.ActionType),
+			fmt.Sprintf("unregistered actionType %q; not executed on server", settled.ActionType),
+		)
+		if updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", errMsg); uErr == nil {
+			settled = updated
+		} else {
+			settled.ExecStatus = store.ApprovalExecFailed
+			settled.ExecError = errMsg
+		}
+		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", errMsg)
+		return settled
+	}
+	resVal, execSummary, execErr := handler.Execute(ctx, settled)
+	if execErr != nil {
+		if updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", execErr.Error()); uErr == nil {
+			settled = updated
+		}
+		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr)
+		return settled
+	}
+	resJSON := ""
+	if resVal != nil {
+		if raw, mErr := json.Marshal(resVal); mErr == nil {
+			resJSON = string(raw)
+		}
+	}
+	if updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, ""); uErr == nil {
+		settled = updated
+	}
+	applog.Info("engine", "approval.exec_succeeded", "id", settled.ID, "action", settled.ActionType)
+	return settled
+}
+
+func (e *Engine) publishApprovalReceipt(ctx context.Context, settled store.Approval, decidedBy string) {
+	// Dual-channel receipt back to origin topic + proposing agent.
+	loc := e.resolvedLocale(ctx)
+	receiptText := formatApprovalReceiptForLocale(settled, loc)
+	receiptMsg, msgErr := e.store.CreateMessage(ctx, store.Message{
+		TopicID:          settled.TopicID,
+		Channel:          store.ChannelPublic,
+		SenderType:       store.SenderSystem,
+		SenderName:       decidedBy,
+		TriggerMessageID: settled.CardMessageID,
+		Content:          receiptText,
+		Status:           store.StatusComplete,
+	})
+	if msgErr != nil {
+		return
+	}
+	_, _ = e.store.MarkTopicRead(ctx, settled.TopicID, receiptMsg.Seq)
+	if fresh, fErr := e.store.GetTopic(ctx, settled.TopicID); fErr == nil {
+		e.publishTopicUpdated(fresh)
+	}
+	e.broker.Publish(settled.TopicID, SSEEvent{Type: "message_created", Data: receiptMsg})
+
+	if targetAgent := strings.TrimSpace(settled.AgentID); targetAgent != "" {
+		e.deliverApprovalReceiptToAgent(settled, receiptMsg, receiptText, targetAgent)
+	}
+}
+
+// CancelApproval cancels a still-pending approval (e.g. withdrawn by agent or human).
+func (e *Engine) CancelApproval(ctx context.Context, approvalID, reason string) (store.Approval, error) {
+	id := strings.TrimSpace(approvalID)
+	if id == "" {
+		return store.Approval{}, errors.New("approvalId 不能为空")
+	}
+	if err := store.CheckMaxRunes("reason", reason, store.MaxSummaryRunes); err != nil {
+		return store.Approval{}, err
+	}
+	settled, changed, err := e.store.CancelApprovalCAS(ctx, id, reason)
+	if err != nil {
+		return store.Approval{}, err
+	}
+	if changed {
+		e.publishApprovalUpdated(settled)
+		e.reconcileTopicAfterApprovalChange(ctx, settled.TopicID)
+	}
+	return settled, nil
+}
+
+func (e *Engine) publishApprovalUpdated(a store.Approval) {
+	ev := SSEEvent{Type: "approval_updated", Data: a}
+	if a.TopicID != "" {
+		e.broker.Publish(a.TopicID, ev)
+	}
+	e.broker.Publish(GlobalTopicKey, ev)
+}
+
+func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID string) {
+	tp, err := e.store.GetTopic(ctx, topicID)
+	if err != nil {
+		return
+	}
+	rem, err := e.store.CountPendingApprovalsByTopic(ctx, topicID)
+	if err != nil {
+		return
+	}
+	if rem > 0 {
+		return
+	}
+	if tp.Status == store.TopicError {
+		return
+	}
+	tp.NeedsReplyNote = ""
+	if tp.Status == store.TopicNeedsReply {
+		if len(e.ActiveAgents(topicID)) > 0 {
+			tp.Status = store.TopicWorking
+		} else {
+			tp.Status = store.TopicIdle
+			tp.StatusNote = ""
+		}
+	}
+	if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
+		e.publishTopicUpdated(updated)
+	}
+}
+
+func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMsg store.Message, receiptText, targetAgent string) {
+	// 1. If the proposing agent is actively running in this topic right now, push via Steer.
+	if ok, _ := e.trySteerActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, nil); ok {
+		return
+	}
+	// 2. Otherwise wake according to wakePolicy.
+	shouldWake := false
+	switch settled.WakePolicy {
+	case store.ApprovalWakeAlways:
+		shouldWake = true
+	case store.ApprovalWakeOnReject:
+		shouldWake = settled.Status == store.ApprovalRejected || settled.ExecStatus == store.ApprovalExecFailed
+	case store.ApprovalWakeNever:
+		shouldWake = false
+	default:
+		shouldWake = settled.Kind == store.ApprovalKindDecision
+	}
+	// Empty-reason reject on a decision card means "Skip": clear the pending
+	// card and leave a receipt in history without waking the agent to guess.
+	if settled.Kind == store.ApprovalKindDecision &&
+		settled.Status == store.ApprovalRejected &&
+		strings.TrimSpace(settled.DecisionReason) == "" {
+		shouldWake = false
+	}
+	if !shouldWake {
+		return
+	}
+	// Preserve historical approval attribution and receipt, but skip waking a deleted proposing agent.
+	if !e.agentStillExists(targetAgent) {
+		return
+	}
+	loc := e.resolvedLocale(context.Background())
+	note := i18n.Pick(loc, "人类已完成审批/拍板，请按回执结果继续处理", "The user has resolved the approval/decision—proceed according to the receipt.")
+	if settled.Status == store.ApprovalRejected {
+		if settled.Kind == store.ApprovalKindDecision {
+			note = i18n.Pick(loc, "人类未选预设方案并给出了自定义回复，请按人类意见调整方案", "The user provided a custom response instead of the preset options—revise your plan based on their feedback.")
+		} else {
+			note = i18n.Pick(loc, "人类拒绝了你的提案，请根据拒绝原因调整方案", "The user rejected your proposal—adjust your plan based on their reason.")
+		}
+	} else if settled.ExecStatus == store.ApprovalExecFailed {
+		note = i18n.Pick(loc, "人类已批准你的提案，但服务端执行失败，请根据回执中的失败原因处理", "The user approved your proposal, but server-side execution failed—check the receipt and handle the error.")
+	}
+	_ = e.dispatchTargets(settled.TopicID, []string{targetAgent}, ModeExecute, receiptMsg, false, note, "", 0, "")
+}
+
+func formatApprovalReceipt(a store.Approval) string {
+	return formatApprovalReceiptForLocale(a, i18n.LocaleZhCN)
+}
+
+func formatApprovalReceiptForLocale(a store.Approval, loc i18n.Locale) string {
+	if i18n.IsEnglish(loc) {
+		var parts []string
+		if a.Kind == store.ApprovalKindDecision {
+			if a.Status == store.ApprovalApproved {
+				parts = append(parts, fmt.Sprintf("[Decision Receipt] Selected \"%s\" (for \"%s\")", a.ChosenOption, a.Title))
+				if a.DecisionReason != "" {
+					parts = append(parts, "Note: "+a.DecisionReason)
+				}
+				return strings.Join(parts, " · ")
+			}
+			if strings.TrimSpace(a.DecisionReason) != "" {
+				return fmt.Sprintf("[Decision Receipt] Custom response (for \"%s\"): %s", a.Title, strings.TrimSpace(a.DecisionReason))
+			}
+			return fmt.Sprintf("[Decision Receipt] Skipped \"%s\"", a.Title)
+		}
+
+		if a.Status == store.ApprovalApproved {
+			parts = append(parts, fmt.Sprintf("[Approval Receipt] Approved \"%s\" (%s)", a.Title, a.ActionType))
+			switch a.ExecStatus {
+			case store.ApprovalExecSucceeded:
+				if a.ExecSummary != "" {
+					parts = append(parts, "Result: "+a.ExecSummary)
+				} else {
+					parts = append(parts, "Executed on server")
+				}
+			case store.ApprovalExecFailed:
+				if a.ExecError != "" {
+					parts = append(parts, "Execution failed: "+a.ExecError)
+				} else {
+					parts = append(parts, "Execution failed")
+				}
+			}
+		} else {
+			parts = append(parts, fmt.Sprintf("[Approval Receipt] Rejected \"%s\" (%s)", a.Title, a.ActionType))
+			if a.DecisionReason != "" {
+				parts = append(parts, "Reason: "+a.DecisionReason)
+			}
+		}
+		return strings.Join(parts, " · ")
+	}
+
+	var parts []string
+	if a.Kind == store.ApprovalKindDecision {
+		if a.Status == store.ApprovalApproved {
+			parts = append(parts, fmt.Sprintf("【拍板回执】已选定「%s」（针对「%s」）", a.ChosenOption, a.Title))
+			if a.DecisionReason != "" {
+				parts = append(parts, "附言："+a.DecisionReason)
+			}
+			return strings.Join(parts, " · ")
+		}
+		if strings.TrimSpace(a.DecisionReason) != "" {
+			return fmt.Sprintf("【拍板回执】自定义回复（针对「%s」）：%s", a.Title, strings.TrimSpace(a.DecisionReason))
+		}
+		return fmt.Sprintf("【拍板回执】已跳过「%s」", a.Title)
+	}
+
+	if a.Status == store.ApprovalApproved {
+		parts = append(parts, fmt.Sprintf("【审批回执】已批准「%s」（%s）", a.Title, a.ActionType))
+		switch a.ExecStatus {
+		case store.ApprovalExecSucceeded:
+			if a.ExecSummary != "" {
+				parts = append(parts, "执行结果："+a.ExecSummary)
+			} else {
+				parts = append(parts, "服务端已执行完成")
+			}
+		case store.ApprovalExecFailed:
+			if a.ExecError != "" {
+				parts = append(parts, "执行失败："+a.ExecError)
+			} else {
+				parts = append(parts, "执行失败")
+			}
+		}
+	} else {
+		parts = append(parts, fmt.Sprintf("【审批回执】已拒绝「%s」（%s）", a.Title, a.ActionType))
+		if a.DecisionReason != "" {
+			parts = append(parts, "原因："+a.DecisionReason)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func defaultActionLabel(actionType string) string {
+	switch {
+	case strings.HasPrefix(actionType, "schedule."):
+		return "定时任务"
+	case strings.HasPrefix(actionType, "memory."):
+		return "长期记忆"
+	case strings.HasPrefix(actionType, "plugin."):
+		return "插件动作"
+	default:
+		return "系统审批"
+	}
+}

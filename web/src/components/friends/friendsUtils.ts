@@ -1,0 +1,86 @@
+import type { Agent, FriendCat } from "../../lib/api";
+
+export const ME_SELECTION = "__me__";
+
+const RE_PERMANENT_CARD = /clowder-card:\/\/([A-Za-z0-9_-]+)/i;
+const RE_GROUPED_FRIEND_ID =
+  /(?:^|[^0-9A-F])(?:CAT[\s\-·–—]?)?([0-9A-F]{4})[\s\-·–—]+([0-9A-F]{4})[\s\-·–—]+([0-9A-F]{4})[\s\-·–—]+([0-9A-F]{4})(?:$|[^0-9A-F])/i;
+const RE_RAW_FRIEND_ID_EXACT = /^(?:(?:clowder-id:|cat-))?([0-9A-F]{16})$/i;
+const RE_RAW_FRIEND_ID_LABEL =
+  /(?:clowder-id:|猫咖号\s*[:：]\s*|friend\s*id\s*[:：]\s*)([0-9A-F]{16})(?:$|[^0-9A-F])/i;
+
+function formatFriendID(hex16: string): string {
+  const up = hex16.toUpperCase();
+  return `${up.slice(0, 4)}-${up.slice(4, 8)}-${up.slice(8, 12)}-${up.slice(12, 16)}`;
+}
+
+export function detectFriendInput(raw: string): {
+  kind: "empty" | "id" | "card" | "unknown";
+  normalized: string;
+} {
+  const s = raw.trim();
+  if (!s) return { kind: "empty", normalized: "" };
+  const cardMatch = s.match(RE_PERMANENT_CARD);
+  if (cardMatch) return { kind: "card", normalized: `clowder-card://${cardMatch[1]}` };
+  const rawExact = s.match(RE_RAW_FRIEND_ID_EXACT);
+  if (rawExact) return { kind: "id", normalized: formatFriendID(rawExact[1]) };
+  const grouped = s.match(RE_GROUPED_FRIEND_ID);
+  if (grouped) {
+    return {
+      kind: "id",
+      normalized: `${grouped[1]}-${grouped[2]}-${grouped[3]}-${grouped[4]}`.toUpperCase(),
+    };
+  }
+  const labeled = s.match(RE_RAW_FRIEND_ID_LABEL);
+  if (labeled) return { kind: "id", normalized: formatFriendID(labeled[1]) };
+  return { kind: "unknown", normalized: s };
+}
+
+export function shellQuote(raw: string): string {
+  return "'" + raw.replace(/'/g, "'\\''") + "'";
+}
+
+export function parseLanPortDraft(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 65535) return null;
+  return parsed;
+}
+
+export function resolveLanPortRollback(
+  currentDraft: string,
+  attemptedPort: number,
+  fallbackPort: number,
+): string {
+  return parseLanPortDraft(currentDraft) === attemptedPort ? String(fallbackPort) : currentDraft;
+}
+
+export function friendCatToAgent(cat: FriendCat): Agent {
+  return {
+    id: cat.id || cat.name,
+    name: cat.name,
+    displayName: cat.name,
+    customName: true,
+    avatar: cat.avatar || "",
+    color: cat.color || "#3186FF",
+    adapter: cat.adapter || "antigravity",
+    accountId: "",
+    model: "",
+    reasoningEffort: "",
+    aliases: [],
+    profile: {
+      summary: cat.role || "",
+      strengths: "",
+      cautions: "",
+      personality: "",
+      moments: "",
+      autoUpdate: false,
+      sources: [],
+    },
+    available: true,
+    sortOrder: 0,
+    createdAt: "",
+    updatedAt: "",
+  };
+}

@@ -1,0 +1,49 @@
+/* Inline preview styles for DiscoveredSkillsSection (reuses DiscoveredMcpSection.css tokens & diff layout) */
+
+.lib-skill-meta {
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-skill-preview-box {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lib-skill-preview-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 0.78571rem;
+  color: var(--ink-2);
+}
+
+.lib-skill-preview-files code {
+  font-family: var(--font-code);
+  font-size: 0.75rem;
+  background: var(--paper);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.lib-skill-preview-pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  font-size: 0.78571rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+  .lib-skill-group-item > .lib-row > .lib-browser-acts {
+    margin-left: auto;
+  }
+}

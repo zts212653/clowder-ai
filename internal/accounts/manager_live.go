@@ -1,0 +1,491 @@
+package accounts
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
+)
+
+type liveProbeResult struct {
+	adapter  string
+	found    []Account
+	activeID string
+}
+
+// AgentAccountReadiness summarizes whether an agent's bound or default vault credentials
+// are explicitly known to be valid or invalid (without issuing any network probes).
+type AgentAccountReadiness struct {
+	ExplicitlyInvalid bool
+	ExplicitlyValid   bool
+	Reason            string
+}
+
+func (m *Manager) probeAllDriversLive(ctx context.Context) []liveProbeResult {
+	specs := clowderruntime.AllSpecs()
+	results := make([]liveProbeResult, len(specs))
+	var wg sync.WaitGroup
+	for i, sp := range specs {
+		drv, ok := m.Driver(sp.ID)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, adapter string, d AccountDriver) {
+			defer wg.Done()
+			found, activeID := d.ReadLive(ctx, m)
+			results[idx] = liveProbeResult{
+				adapter:  adapter,
+				found:    found,
+				activeID: activeID,
+			}
+		}(i, sp.ID, drv)
+	}
+	wg.Wait()
+	return results
+}
+
+// applyLiveProbeLocked merges already-probed host CLI credentials into v.
+// Callers MUST run probeAllDriversLive(ctx) outside m.mu before acquiring m.mu,
+// and MUST release m.mu before invoking m.notifySwitchAdapters on changedAdapters.
+func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) (liveIDs map[string]string, changedAdapters []string, changed bool) {
+	liveIDs = map[string]string{}
+	if len(v.Accounts) > 0 {
+		filtered := v.Accounts[:0]
+		for _, a := range v.Accounts {
+			if isStaleDSHYAMLAccount(a) || isStalePiOAuthProfile(a) {
+				changed = true
+				continue
+			}
+			filtered = append(filtered, a)
+		}
+		v.Accounts = filtered
+	}
+
+	dismissedCounts := map[string]int{}
+	foundByAdapter := map[string]map[string]bool{}
+	for _, res := range results {
+		foundIDs := make(map[string]bool, len(res.found))
+		for _, inc := range res.found {
+			id := inc.ID
+			if id == "" {
+				id = stableAccountID(inc.Adapter, inc.User)
+			}
+			foundIDs[id] = true
+		}
+		foundByAdapter[res.adapter] = foundIDs
+
+		// Auto-clean stale dismissals once the host signs out or switches to a different account.
+		if len(v.DismissedLive) > 0 && res.adapter != "" {
+			for id, dismissedAdp := range v.DismissedLive {
+				if dismissedAdp == res.adapter && !foundIDs[id] {
+					delete(v.DismissedLive, id)
+					changed = true
+				}
+			}
+		}
+
+		notify := false
+		for _, inc := range res.found {
+			incID := inc.ID
+			if incID == "" {
+				incID = stableAccountID(inc.Adapter, inc.User)
+			}
+			if _, dismissed := v.DismissedLive[incID]; dismissed && findAccountIndex(v.Accounts, incID, inc.Adapter) < 0 {
+				dismissedCounts[res.adapter]++
+				continue
+			}
+			var saved Account
+			var mutated, credentialChanged bool
+			v.Accounts, saved, mutated, credentialChanged = upsertAccount(v.Accounts, inc)
+			if res.activeID != "" && (inc.ID == res.activeID || saved.ID == res.activeID) {
+				liveIDs[res.adapter] = saved.ID
+			}
+			if mutated {
+				changed = true
+				if credentialChanged {
+					notify = true
+				}
+			}
+		}
+		if notify {
+			changedAdapters = append(changedAdapters, res.adapter)
+		}
+	}
+	m.lastDismissedLive = dismissedCounts
+	m.lastLiveFoundIDs = foundByAdapter
+	m.cachedLiveIDs = liveIDs
+	return liveIDs, changedAdapters, changed
+}
+
+// CheckAgentAccountReadiness evaluates vault-backed credentials for an agent.
+//   - When accountID is set, readiness follows that exact bound native account or provider key.
+//   - When accountID is empty, it reports ExplicitlyInvalid only if all known accounts for the
+//     adapter are explicitly lapsed and no valid synced API provider covers it.
+func (m *Manager) CheckAgentAccountReadiness(adapter, accountID string) AgentAccountReadiness {
+	if m == nil {
+		return AgentAccountReadiness{}
+	}
+	adapter = strings.ToLower(strings.TrimSpace(adapter))
+	accountID = strings.TrimSpace(accountID)
+	if adapter == "" {
+		return AgentAccountReadiness{}
+	}
+
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	probes := m.copyProviderProbesLocked()
+	m.mu.Unlock()
+
+	if accountID != "" {
+		return checkBoundAccountReadiness(v, probes, accountID)
+	}
+
+	// Default (unbound) agent: check whether any valid synced API provider exists for this BYOK adapter.
+	hasValidSyncedProvider := false
+	for _, p := range v.Providers {
+		if !p.Targets[adapter] {
+			continue
+		}
+		for _, k := range p.Keys {
+			if strings.TrimSpace(k.APIKey) == "" {
+				continue
+			}
+			if pr, hasProbe := probes[providerKeyProbeCacheKey(p.ID, k.ID)]; hasProbe && pr.Invalid {
+				continue
+			}
+			hasValidSyncedProvider = true
+			break
+		}
+		if hasValidSyncedProvider {
+			break
+		}
+	}
+
+	totalAccounts := 0
+	lapsedCount := 0
+	for _, acc := range v.Accounts {
+		if acc.Adapter != adapter || isStaleDSHYAMLAccount(acc) {
+			continue
+		}
+		totalAccounts++
+		if strings.TrimSpace(acc.Lapsed) != "" {
+			lapsedCount++
+		}
+	}
+	if totalAccounts > 0 && lapsedCount == totalAccounts && !hasValidSyncedProvider {
+		return AgentAccountReadiness{ExplicitlyInvalid: true, Reason: "账号凭证已失效"}
+	}
+	return AgentAccountReadiness{}
+}
+
+func checkBoundAccountReadiness(v VaultFile, probes map[string]APIProviderKeyProbe, accountID string) AgentAccountReadiness {
+	if provID, keyID, ok := parseProviderBindingID(accountID); ok {
+		for _, p := range v.Providers {
+			if p.ID != provID {
+				continue
+			}
+			for _, k := range p.Keys {
+				if k.ID != keyID {
+					continue
+				}
+				if strings.TrimSpace(k.APIKey) == "" {
+					return AgentAccountReadiness{ExplicitlyInvalid: true, Reason: "绑定的 API 密钥为空"}
+				}
+				if pr, hasProbe := probes[providerKeyProbeCacheKey(p.ID, k.ID)]; hasProbe && pr.Invalid {
+					reason := strings.TrimSpace(pr.Error)
+					if reason == "" {
+						reason = "绑定的 API 密钥无效"
+					}
+					return AgentAccountReadiness{ExplicitlyInvalid: true, Reason: reason}
+				}
+				return AgentAccountReadiness{ExplicitlyValid: true}
+			}
+		}
+		return AgentAccountReadiness{ExplicitlyInvalid: true, Reason: "绑定的 API 密钥已移除"}
+	}
+	for _, acc := range v.Accounts {
+		if acc.ID != accountID {
+			continue
+		}
+		if isStaleDSHYAMLAccount(acc) {
+			return AgentAccountReadiness{ExplicitlyInvalid: true, Reason: "未配置 DEEPSEEK_API_KEY"}
+		}
+		if strings.TrimSpace(acc.Lapsed) != "" {
+			return AgentAccountReadiness{ExplicitlyInvalid: true, Reason: "绑定账号凭证已失效"}
+		}
+		return AgentAccountReadiness{ExplicitlyValid: true}
+	}
+	return AgentAccountReadiness{ExplicitlyInvalid: true, Reason: "绑定的账号已移除"}
+}
+
+// List returns the secret-free snapshot, reusing the short-TTL live host discovery cache when fresh.
+func (m *Manager) List(ctx context.Context) ListSnapshot {
+	return m.list(ctx, false, false)
+}
+
+// ListFresh bypasses the short-TTL live host discovery and capability caches and rescans the host.
+func (m *Manager) ListFresh(ctx context.Context) ListSnapshot {
+	m.InvalidateCache()
+	return m.list(ctx, true, false)
+}
+
+func (m *Manager) Snapshot() ListSnapshot { return m.list(context.Background(), false, true) }
+
+func (m *Manager) tryCachedLiveForListLocked(sig string, forceRefresh, snapshot bool) (liveIDs map[string]string, dismissedLive map[string]int, ok bool) {
+	useCached := !forceRefresh &&
+		m.liveSyncTTL > 0 &&
+		!m.liveSyncedAt.IsZero() &&
+		time.Since(m.liveSyncedAt) < m.liveSyncTTL &&
+		m.liveSyncSpecSig == sig &&
+		m.cachedLiveIDs != nil
+	if !((snapshot && m.cachedLiveIDs != nil) || useCached) {
+		return nil, nil, false
+	}
+	liveIDs = make(map[string]string, len(m.cachedLiveIDs))
+	for k, val := range m.cachedLiveIDs {
+		liveIDs[k] = val
+	}
+	if len(m.cachedDismissedLive) > 0 {
+		dismissedLive = make(map[string]int, len(m.cachedDismissedLive))
+		for k, val := range m.cachedDismissedLive {
+			dismissedLive[k] = val
+		}
+	}
+	return liveIDs, dismissedLive, true
+}
+
+func (m *Manager) commitLiveForListLocked(v *VaultFile, sig string, results []liveProbeResult) (liveIDs map[string]string, dismissedLive map[string]int, changedAdapters []string) {
+	var changed bool
+	liveIDs, changedAdapters, changed = m.applyLiveProbeLocked(v, results)
+	if len(m.lastDismissedLive) > 0 {
+		dismissedLive = make(map[string]int, len(m.lastDismissedLive))
+		for k, val := range m.lastDismissedLive {
+			dismissedLive[k] = val
+		}
+	}
+	if m.seedProvidersFromHostLocked(v) {
+		changed = true
+	}
+	if changed {
+		_ = m.writeVaultLocked(*v)
+	}
+	if m.liveSyncTTL > 0 {
+		cached := make(map[string]string, len(liveIDs))
+		for k, val := range liveIDs {
+			cached[k] = val
+		}
+		m.cachedLiveIDs = cached
+		if len(dismissedLive) > 0 {
+			dCached := make(map[string]int, len(dismissedLive))
+			for k, val := range dismissedLive {
+				dCached[k] = val
+			}
+			m.cachedDismissedLive = dCached
+		} else {
+			m.cachedDismissedLive = nil
+		}
+		m.liveSyncSpecSig = sig
+		m.liveSyncedAt = time.Now()
+	}
+	return liveIDs, dismissedLive, changedAdapters
+}
+
+func (m *Manager) copyQuotasLocked() map[string]AccountQuota {
+	quotasCopy := make(map[string]AccountQuota, len(m.quotas))
+	for k, q := range m.quotas {
+		quotasCopy[k] = q
+	}
+	return quotasCopy
+}
+
+func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSnapshot {
+	specs := clowderruntime.AllSpecs()
+	sig := specSignature(specs)
+
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	liveIDs, dismissedLive, cacheHit := m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
+	var changedAdapters []string
+	var quotasCopy map[string]AccountQuota
+	var probesCopy map[string]APIProviderKeyProbe
+	if cacheHit {
+		quotasCopy = m.copyQuotasLocked()
+		probesCopy = m.copyProviderProbesLocked()
+		m.mu.Unlock()
+	} else {
+		m.mu.Unlock()
+		// Probe host CLIs and plugin hooks outside m.mu so concurrent readiness checks
+		// and message/routing endpoints are never blocked behind slow drivers.
+		results := m.probeAllDriversLive(ctx)
+		m.mu.Lock()
+		v = m.readVaultLocked()
+		liveIDs, dismissedLive, changedAdapters = m.commitLiveForListLocked(&v, sig, results)
+		quotasCopy = m.copyQuotasLocked()
+		probesCopy = m.copyProviderProbesLocked()
+		m.mu.Unlock()
+	}
+	// Cold snapshots discover identity only. Switch hooks also schedule network probes.
+	if !snapshot {
+		m.notifySwitchAdapters(changedAdapters)
+	}
+
+	views := make([]AccountView, 0, len(v.Accounts))
+	for _, a := range v.Accounts {
+		views = append(views, toAccountView(a, liveIDs[a.Adapter] == a.ID, quotasCopy[a.ID]))
+	}
+	sort.SliceStable(views, func(i, j int) bool {
+		oi, _ := m.adapterOrderIndex(views[i].Adapter)
+		oj, _ := m.adapterOrderIndex(views[j].Adapter)
+		if oi != oj {
+			return oi < oj
+		}
+		if views[i].Active != views[j].Active {
+			return views[i].Active
+		}
+		return false
+	})
+
+	providerViews := make([]APIProviderView, 0, len(v.Providers))
+	for _, p := range v.Providers {
+		providerViews = append(providerViews, m.toProviderView(p, probesCopy))
+	}
+
+	magpieAvail, magpieCount := m.inspectMagpieImportable(v.Accounts)
+	autoCopy := map[string]bool{}
+	for k, val := range v.AutoSwitch {
+		autoCopy[k] = val
+	}
+	caps := m.Capabilities()
+	return ListSnapshot{
+		Adapters:          caps,
+		Accounts:          views,
+		Providers:         providerViews,
+		ProviderPresets:   BuiltinProviderPresets(),
+		ProviderTargets:   m.providerTargetsFromCaps(caps),
+		AutoSwitch:        autoCopy,
+		DismissedLive:     dismissedLive,
+		MagpieAvailable:   magpieAvail,
+		MagpieImportCount: magpieCount,
+	}
+}
+
+func toAccountView(a Account, active bool, q AccountQuota) AccountView {
+	var qPtr *AccountQuota
+	if q.ReadAt != nil || len(q.Windows) > 0 || q.Error != "" {
+		cp := q
+		now := time.Now()
+		cp.Windows = append([]QuotaWindow(nil), q.Windows...)
+		for i, w := range q.Windows {
+			if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+				cp.Windows[i].UsedPercent = 0
+				cp.Windows[i].ResetsAt = nil
+			}
+		}
+		qPtr = &cp
+	}
+	plan := a.Plan
+	if plan == "" && q.Plan != "" {
+		plan = q.Plan
+	}
+	until := a.Until
+	if until == nil && q.Until != nil {
+		until = q.Until
+	}
+	kind := a.AuthKind
+	if kind == "" {
+		kind = AuthKindOAuth
+	}
+	return AccountView{
+		ID:        a.ID,
+		Adapter:   a.Adapter,
+		User:      a.User,
+		Email:     a.Email,
+		Alias:     a.DisplayAlias(),
+		Plan:      plan,
+		Until:     until,
+		Source:    a.Source,
+		AuthKind:  kind,
+		Active:    active,
+		InPool:    a.InPool,
+		Lapsed:    a.Lapsed,
+		SeenAt:    a.SeenAt,
+		UpdatedAt: a.UpdatedAt,
+		Quota:     qPtr,
+	}
+}
+
+// ActiveAccount returns the currently active account view for an adapter (if any).
+func (m *Manager) ActiveAccount(ctx context.Context, adapter string) (AccountView, bool) {
+	snap := m.List(ctx)
+	for _, a := range snap.Accounts {
+		if a.Adapter == adapter && a.Active {
+			return a, true
+		}
+	}
+	return AccountView{}, false
+}
+
+// BestCodexAuth returns an accessToken and accountID for built-in websearch,
+// preferring the active live Codex account and falling back to another non-lapsed vault account.
+func (m *Manager) BestCodexAuth(ctx context.Context) (accessToken, accountID, email string, ok bool) {
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	var liveID string
+	cacheHit := m.liveSyncTTL > 0 && !m.liveSyncedAt.IsZero() && time.Since(m.liveSyncedAt) < m.liveSyncTTL && m.cachedLiveIDs != nil
+	if cacheHit {
+		liveID = m.cachedLiveIDs[AdapterCodex]
+	}
+	m.mu.Unlock()
+
+	if !cacheHit {
+		if drv, hasCodex := m.Driver(AdapterCodex); hasCodex {
+			found, activeID := drv.ReadLive(ctx, m)
+			for _, inc := range found {
+				incID := inc.ID
+				if incID == "" {
+					incID = stableAccountID(inc.Adapter, inc.User)
+				}
+				if _, dismissed := v.DismissedLive[incID]; dismissed && findAccountIndex(v.Accounts, incID, inc.Adapter) < 0 {
+					continue
+				}
+				var saved Account
+				v.Accounts, saved, _, _ = upsertAccount(v.Accounts, inc)
+				if activeID != "" && (inc.ID == activeID || saved.ID == activeID) {
+					liveID = saved.ID
+				}
+			}
+		}
+	}
+
+	tryAcc := func(a Account) (string, string, string, bool) {
+		if a.Adapter != AdapterCodex || a.Lapsed != "" {
+			return "", "", "", false
+		}
+		id, p, parsed := parseCodexAuth(a.Auth)
+		if !parsed || strings.TrimSpace(p.Tokens.AccessToken) == "" {
+			return "", "", "", false
+		}
+		return strings.TrimSpace(p.Tokens.AccessToken), strings.TrimSpace(id.AccountID), id.Email, true
+	}
+
+	for _, a := range v.Accounts {
+		if a.ID == liveID {
+			if tok, aid, em, ok := tryAcc(a); ok {
+				return tok, aid, em, true
+			}
+		}
+	}
+	for _, a := range v.Accounts {
+		if a.ID == liveID {
+			continue
+		}
+		if tok, aid, em, ok := tryAcc(a); ok {
+			return tok, aid, em, true
+		}
+	}
+	return "", "", "", false
+}

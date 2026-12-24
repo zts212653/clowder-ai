@@ -1,0 +1,127 @@
+import { Eye, Table2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import type { CommonsOverview } from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
+import { formatBytes, formatUpdatedTime } from "./dataViewUtils";
+import { SearchField } from "../../ui/SearchField";
+
+export interface DataTablesRailProps {
+  overview: CommonsOverview;
+  selectedTable: string;
+  onSelectTable: (name: string) => void;
+}
+
+function DataRailGroup({
+  label,
+  kind,
+  items,
+  selectedTable,
+  onSelectTable,
+}: {
+  label: string;
+  kind: "table" | "view";
+  items: CommonsOverview["tables"];
+  selectedTable: string;
+  onSelectTable: (name: string) => void;
+}) {
+  const { L } = useI18n();
+  if (items.length === 0) return null;
+  const Icon = kind === "table" ? Table2 : Eye;
+  return (
+    <>
+      <div className="data-group-label">
+        <span>{label}</span>
+        <span>{items.length}</span>
+      </div>
+      {items.map((t) => (
+        <button
+          key={t.name}
+          type="button"
+          className={`data-table-item${t.name === selectedTable ? " is-selected" : ""}`}
+          onClick={() => onSelectTable(t.name)}
+          title={
+            t.error
+              ? kind === "table"
+                ? L(`${t.name}（读取异常：${t.error}）`, `${t.name} (Read error: ${t.error})`)
+                : L(`${t.name}（视图异常：${t.error}）`, `${t.name} (View error: ${t.error})`)
+              : L(`${t.name}（${t.rowCount} 行）`, `${t.name} (${t.rowCount} rows)`)
+          }
+        >
+          <Icon size={14} strokeWidth={1.8} />
+          <span className="data-table-name">{t.name}</span>
+          <span className={`data-table-count${t.rowCount < 0 ? " is-err" : ""}`}>
+            {t.rowCount < 0 ? "!" : t.rowCount}
+          </span>
+        </button>
+      ))}
+    </>
+  );
+}
+
+export function DataTablesRail({ overview, selectedTable, onSelectTable }: DataTablesRailProps) {
+  const { L } = useI18n();
+  const [tableFilter, setTableFilter] = useState("");
+
+  const { filteredTables, filteredViews } = useMemo(() => {
+    const list = overview.tables;
+    const q = tableFilter.trim().toLowerCase();
+    const matched = q ? list.filter((t) => t.name.toLowerCase().includes(q)) : list;
+    return {
+      filteredTables: matched.filter((t) => t.type === "table"),
+      filteredViews: matched.filter((t) => t.type === "view"),
+    };
+  }, [overview.tables, tableFilter]);
+
+  return (
+    <aside className="data-rail" aria-label={L("数据表列表", "Tables list")}>
+      <div className="data-rail-head">
+        <span className="data-title">{L("数据表", "Tables")}</span>
+        <span className="data-meta">{L(`${overview.tables.length} 项`, `${overview.tables.length}`)}</span>
+      </div>
+
+      <div className="data-rail-search">
+        <SearchField
+          variant="subtle"
+          size="sm"
+          fullWidth
+          value={tableFilter}
+          onChange={setTableFilter}
+          placeholder={L("筛选表名...", "Filter tables…")}
+          ariaLabel={L("筛选表名", "Filter tables")}
+        />
+      </div>
+
+      <div className="data-rail-list">
+        <DataRailGroup
+          label={L("表", "Tables")}
+          kind="table"
+          items={filteredTables}
+          selectedTable={selectedTable}
+          onSelectTable={onSelectTable}
+        />
+        <DataRailGroup
+          label={L("视图", "Views")}
+          kind="view"
+          items={filteredViews}
+          selectedTable={selectedTable}
+          onSelectTable={onSelectTable}
+        />
+        {filteredTables.length === 0 && filteredViews.length === 0 && (
+          <div className="data-rail-empty">{L("无匹配的数据表", "No matching tables")}</div>
+        )}
+      </div>
+
+      <div className="data-rail-foot" title={overview.path}>
+        <span>workspace.db · {formatBytes(overview.sizeBytes)}</span>
+        {overview.updatedAt && (
+          <span>
+            {L(
+              `最近写入 · ${formatUpdatedTime(overview.updatedAt)}`,
+              `Updated · ${formatUpdatedTime(overview.updatedAt)}`,
+            )}
+          </span>
+        )}
+      </div>
+    </aside>
+  );
+}

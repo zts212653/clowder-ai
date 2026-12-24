@@ -1,0 +1,93 @@
+/* Quiet horizontal pane resizer — invisible at rest, subtle indicator on hover/drag */
+
+.pane-resizer {
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  user-select: none;
+}
+
+/* Gutter variant: fills the shell gap between Sidebar (with 6px scroll gutter) and main-island */
+.pane-resizer.is-gutter {
+  width: 8px;
+  flex-shrink: 0;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+
+.pane-resizer.is-gutter::after {
+  content: "";
+  width: 3px;
+  margin: 14px 0;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 140ms ease;
+}
+
+.pane-resizer.is-gutter:hover::after {
+  background: color-mix(in srgb, var(--ink-strong) 20%, transparent);
+}
+
+.pane-resizer.is-gutter:focus-visible {
+  background: var(--blue-tint);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+}
+
+.pane-resizer.is-gutter:focus-visible::after {
+  background: var(--blue);
+}
+
+.pane-resizer.is-gutter.is-dragging::after {
+  background: color-mix(in srgb, var(--blue) 58%, transparent);
+}
+
+/* Edge variant: overlays the left hairline of ScenePanel */
+.pane-resizer.is-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  z-index: 25;
+}
+
+.pane-resizer.is-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 140ms ease;
+}
+
+.pane-resizer.is-edge:hover::after {
+  background: color-mix(in srgb, var(--ink-strong) 22%, transparent);
+}
+
+.pane-resizer.is-edge:focus-visible {
+  background: var(--blue-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+}
+
+.pane-resizer.is-edge:focus-visible::after {
+  background: var(--blue);
+}
+
+.pane-resizer.is-edge.is-dragging::after {
+  background: color-mix(in srgb, var(--blue) 58%, transparent);
+}
+
+body.is-col-resizing,
+body.is-col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-col-resizing iframe {
+  pointer-events: none !important;
+}

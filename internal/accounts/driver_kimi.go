@@ -1,0 +1,240 @@
+package accounts
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/usage"
+)
+
+type kimiDriver struct{}
+
+type kimiStoredAuth struct {
+	File   string `json:"file"` // credentials.json | auth.json
+	Raw    string `json:"raw"`
+	Email  string `json:"email,omitempty"`
+	APIKey string `json:"apiKey,omitempty"`
+}
+
+func (kimiDriver) ID() string { return AdapterKimi }
+
+func (kimiDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
+	methods := methodsOf(spec)
+	return AdapterCapability{
+		ID:                 spec.ID,
+		Label:              spec.Label,
+		Installed:          installed,
+		Supported:          true,
+		AccountKind:        AccountKindAccount,
+		CanOAuthAdd:        len(methods) > 0,
+		LoginMethods:       methods,
+		CanTokenAdd:        true,
+		TokenLabel:         "API Key",
+		TokenPlaceholder:   "sk-kimi-...",
+		TokenHint:          "粘贴 Kimi Code / Moonshot API Key，或使用上方官方 OAuth 登录。",
+		SupportsQuota:      true,
+		SupportsAutoSwitch: true,
+	}
+}
+
+func readKimiFromDir(dir string) (Account, bool) {
+	if dir == "" {
+		return Account{}, false
+	}
+	for _, fname := range []string{"credentials.json", "auth.json"} {
+		raw, err := os.ReadFile(filepath.Join(dir, fname))
+		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+			continue
+		}
+		var m map[string]any
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		tok := firstNonEmptyStr(strField(m, "access_token"), strField(m, "accessToken"), strField(m, "token"), strField(m, "api_key"), strField(m, "key"))
+		if tok == "" {
+			continue
+		}
+		email := strings.TrimSpace(strField(m, "email"))
+		user := firstNonEmptyStr(email, "kimi-"+shortHash(raw))
+		blob, _ := json.Marshal(kimiStoredAuth{File: fname, Raw: string(bytes.TrimSpace(raw)), Email: email, APIKey: tok})
+		return Account{
+			ID:       stableAccountID(AdapterKimi, user),
+			Adapter:  AdapterKimi,
+			User:     user,
+			Email:    emailIfContainsAt(email),
+			Plan:     "Kimi Code",
+			AuthKind: AuthKindOAuth,
+			InPool:   true,
+			SeenAt:   time.Now().UTC(),
+			Auth:     blob,
+		}, true
+	}
+	return Account{}, false
+}
+
+func (kimiDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
+	acc, ok := readKimiFromDir(m.kimiHomeFn())
+	if !ok {
+		if key := firstNonEmptyStr(strings.TrimSpace(os.Getenv("KIMI_API_KEY")), strings.TrimSpace(os.Getenv("MOONSHOT_API_KEY"))); key != "" {
+			user := "kimi-" + shortHash([]byte(key))
+			blob, _ := json.Marshal(kimiStoredAuth{APIKey: key})
+			acc = Account{ID: stableAccountID(AdapterKimi, user), Adapter: AdapterKimi, User: user, Plan: "Kimi Code", AuthKind: AuthKindAPIKey, InPool: true, SeenAt: time.Now().UTC(), Auth: blob}
+			ok = true
+		}
+	}
+	if !ok {
+		return nil, ""
+	}
+	acc.Source = "live"
+	return []Account{acc}, acc.ID
+}
+
+func (kimiDriver) WriteLive(_ context.Context, m *Manager, acc Account) error {
+	dir := m.kimiHomeFn()
+	if dir == "" {
+		return errors.New("未找到 Kimi 配置目录")
+	}
+	var stored kimiStoredAuth
+	if err := json.Unmarshal(acc.Auth, &stored); err != nil || strings.TrimSpace(stored.Raw) == "" {
+		return errors.New("无效的 Kimi 凭证")
+	}
+	fname := stored.File
+	if fname == "" {
+		fname = "credentials.json"
+	}
+	return writeFileAtomic(filepath.Join(dir, fname), append([]byte(stored.Raw), '\n'), 0o600)
+}
+
+func (kimiDriver) PrepareIsolatedLogin(_ *Manager) (string, map[string]string, []string, error) {
+	dir, err := os.MkdirTemp("", "clowder-kimi-login-*")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return dir, map[string]string{
+		"KIMI_SHARE_DIR": dir,
+		"KIMI_CODE_HOME": dir,
+	}, []string{"KIMI_API_KEY", "MOONSHOT_API_KEY"}, nil
+}
+
+func (kimiDriver) ImportFromIsolatedDir(_ context.Context, _ *Manager, dir, alias string) (Account, error) {
+	acc, ok := readKimiFromDir(dir)
+	if !ok {
+		return Account{}, errors.New("未检测到 Kimi 登录凭证")
+	}
+	acc.Alias = strings.TrimSpace(alias)
+	acc.Source = "oauth"
+	return acc, nil
+}
+
+func (kimiDriver) AddToken(_ context.Context, _ *Manager, token, alias string) (Account, error) {
+	tok, err := validateAPIKey(token, 8)
+	if err != nil {
+		return Account{}, errors.New("无效的 Kimi API Key（不能包含换行、空白或控制字符）")
+	}
+	rawCred, _ := json.Marshal(map[string]string{"api_key": tok})
+	user := "kimi-key-" + shortHash([]byte(tok))
+	blob, _ := json.Marshal(kimiStoredAuth{File: "credentials.json", Raw: string(rawCred), APIKey: tok})
+	return Account{
+		ID:       stableAccountID(AdapterKimi, user),
+		Adapter:  AdapterKimi,
+		User:     user,
+		Alias:    strings.TrimSpace(alias),
+		Plan:     "API Key",
+		Source:   "api-key",
+		AuthKind: AuthKindAPIKey,
+		InPool:   true,
+		SeenAt:   time.Now().UTC(),
+		Auth:     blob,
+	}, nil
+}
+
+func (kimiDriver) ImportMagpieEntry(_ magpieSavedLogin) (Account, bool) { return Account{}, false }
+
+func (kimiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool, now time.Time) (AccountQuota, bool) {
+	var stored kimiStoredAuth
+	if json.Unmarshal(acc.Auth, &stored) != nil || strings.TrimSpace(stored.APIKey) == "" {
+		return AccountQuota{Error: "凭据缺失", ReadAt: &now}, true
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	endpoint := strings.TrimRight(m.kimiBaseURL, "/") + "/usages"
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return AccountQuota{Error: err.Error(), ReadAt: &now}, false
+	}
+	req.Header.Set("Authorization", "Bearer "+stored.APIKey)
+	req.Header.Set("Accept", "application/json")
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return AccountQuota{Error: fmt.Sprintf("请求失败: %v", err), ReadAt: &now}, false
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		if q, ok := probeMoonshotBalanceFallback(reqCtx, m, stored.APIKey, now); ok {
+			return q, false
+		}
+		return AccountQuota{Error: "登录态已过期，请重新登录", ReadAt: &now}, true
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return AccountQuota{Error: fmt.Sprintf("上游返回 HTTP %d", resp.StatusCode), ReadAt: &now}, false
+	}
+	q := AccountQuota{Plan: "Kimi Code", Windows: []QuotaWindow{}, ReadAt: &now}
+	if wins, ok := usage.ParseKimiCodeUsageJSON(body); ok && len(wins) > 0 {
+		q.Windows = convertUsageWindows(wins)
+	}
+	if len(q.Windows) == 0 {
+		q.Windows = []QuotaWindow{{Name: "状态", Display: "凭证有效"}}
+	}
+	return q, false
+}
+
+// probeMoonshotBalanceFallback falls back to Moonshot API balance endpoint when a Moonshot API key was added via AddToken.
+func probeMoonshotBalanceFallback(reqCtx context.Context, m *Manager, apiKey string, now time.Time) (AccountQuota, bool) {
+	moonBase := strings.TrimSpace(m.moonshotBaseURL)
+	if moonBase == "" && m.kimiBaseURL == defaultKimiBaseURL {
+		moonBase = "https://api.moonshot.cn"
+	}
+	if moonBase == "" {
+		return AccountQuota{}, false
+	}
+	mReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(moonBase, "/")+"/v1/users/me/balance", nil)
+	if err != nil {
+		return AccountQuota{}, false
+	}
+	mReq.Header.Set("Authorization", "Bearer "+apiKey)
+	mReq.Header.Set("Accept", "application/json")
+	mResp, err := m.httpClient.Do(mReq)
+	if err != nil {
+		return AccountQuota{}, false
+	}
+	mBody, _ := io.ReadAll(io.LimitReader(mResp.Body, 128<<10))
+	_ = mResp.Body.Close()
+	if mResp.StatusCode < 200 || mResp.StatusCode >= 300 {
+		return AccountQuota{}, false
+	}
+	var mb struct {
+		Data struct {
+			AvailableBalance float64 `json:"available_balance"`
+		} `json:"data"`
+	}
+	q := AccountQuota{Plan: "Moonshot API", Windows: []QuotaWindow{}, ReadAt: &now}
+	if json.Unmarshal(mBody, &mb) == nil {
+		disp := fmt.Sprintf("¥%.2f", mb.Data.AvailableBalance)
+		q.Balance = disp
+		q.Windows = []QuotaWindow{{Name: "可用余额", Display: disp}}
+	} else {
+		q.Windows = []QuotaWindow{{Name: "状态", Display: "凭证有效"}}
+	}
+	return q, true
+}

@@ -1,0 +1,140 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func TestSessionCLISearchDedupPrivacyAndRead(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "clowder.db")
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := st.SeedDefaultAgents(ctx); err != nil {
+		t.Fatalf("seed agents: %v", err)
+	}
+	proj, err := st.EnsureProject(ctx, "demo", t.TempDir())
+	if err != nil {
+		t.Fatalf("proj: %v", err)
+	}
+	topic, err := st.CreateTopic(ctx, store.Topic{Title: "猫咖历史联调"}, []string{proj.ID})
+	if err != nil {
+		t.Fatalf("topic: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{
+		TopicID:    topic.ID,
+		Channel:    store.ChannelPublic,
+		SenderType: store.SenderUser,
+		SenderName: "你",
+		Content:    "我们今天敲定了 cross-cli-keyword 方案",
+		Status:     store.StatusComplete,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{
+		TopicID:          topic.ID,
+		Channel:          store.ChannelDM,
+		SenderType:       store.SenderAgent,
+		SenderName:       "Claude",
+		AgentID:          "claude",
+		RecipientAgentID: "codex",
+		Content:          "私聊口令 dm-only-cross-cli-keyword",
+		Status:           store.StatusComplete,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Mark sess-dup as already tracked by Clowder so external scan deduplicates it.
+	if err := st.UpsertAgentSession(ctx, store.AgentSession{
+		TopicID:      topic.ID,
+		AgentID:      "claude",
+		CLISessionID: "sess-dup",
+		LastSeenSeq:  1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	claudeDir := filepath.Join(tmp, "claude", "-tmp-other")
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate session (should be skipped)
+	if err := os.WriteFile(filepath.Join(claudeDir, "sess-dup.jsonl"), []byte(
+		`{"type":"user","cwd":"/tmp/demo-repo","sessionId":"sess-dup","timestamp":"2026-12-14T10:00:00Z","message":{"role":"user","content":"cross-cli-keyword dup"}}`+"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// External standalone session in another repo (should be found by default full-machine search)
+	if err := os.WriteFile(filepath.Join(claudeDir, "sess-ext.jsonl"), []byte(
+		`{"type":"user","cwd":"/tmp/other-repo","sessionId":"sess-ext","timestamp":"2026-12-14T10:05:00Z","message":{"role":"user","content":"外部终端里的 cross-cli-keyword 讨论"}}`+"\n"+
+			`{"type":"assistant","cwd":"/tmp/other-repo","sessionId":"sess-ext","timestamp":"2026-12-14T10:06:00Z","message":{"role":"assistant","content":[{"type":"text","text":"记录下来了第二轮回复"}]}}`+"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dirs := runtime.SessionScanDirs{
+		ClaudeDir:      filepath.Join(tmp, "claude"),
+		CodexDir:       filepath.Join(tmp, "codex-empty"),
+		AntigravityDir: filepath.Join(tmp, "agy-empty"),
+		GeminiDir:      filepath.Join(tmp, "gemini-empty"),
+	}
+
+	// Simulate an unrelated agent ("gemini") running search with flags placed AFTER positional query.
+	t.Setenv("CLOWDER_DATA_PATH", dbPath)
+	t.Setenv("CLOWDER_AGENT_ID", "gemini")
+
+	var out bytes.Buffer
+	if err := runSessionCLIWithDirs([]string{"search", "cross-cli-keyword", "--json", "--limit", "10"}, dbPath, dirs, &out); err != nil {
+		t.Fatalf("search failed: %v", err)
+	}
+	var payload struct {
+		Hits []unifiedSessionHit `json:"hits"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal json: %v\nraw: %s", err, out.String())
+	}
+	if len(payload.Hits) != 2 {
+		t.Fatalf("expected 2 hits (1 clowder public + 1 external claude, excluding dup & unrelated dm), got %d: %+v", len(payload.Hits), payload.Hits)
+	}
+	for _, h := range payload.Hits {
+		if strings.Contains(h.Ref, "sess-dup") {
+			t.Fatalf("duplicate claude session was not excluded: %+v", h)
+		}
+		if strings.Contains(h.Snippet, "dm-only-cross-cli-keyword") {
+			t.Fatalf("unrelated agent saw private DM: %+v", h)
+		}
+	}
+
+	// Read external claude session with --turns 1-2
+	out.Reset()
+	if err := runSessionCLIWithDirs([]string{"read", "claude:sess-ext", "--turns", "1-2"}, dbPath, dirs, &out); err != nil {
+		t.Fatalf("read external failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "外部终端里的 cross-cli-keyword 讨论") || !strings.Contains(out.String(), "记录下来了第二轮回复") {
+		t.Fatalf("unexpected external read output:\n%s", out.String())
+	}
+
+	// Read clowder topic as unrelated agent "gemini" must hide claude<->codex DM.
+	out.Reset()
+	if err := runSessionCLIWithDirs([]string{"read", "clowder:" + topic.ID}, dbPath, dirs, &out); err != nil {
+		t.Fatalf("read clowder failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "cross-cli-keyword 方案") {
+		t.Fatalf("expected public message in clowder read:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "dm-only-cross-cli-keyword") {
+		t.Fatalf("unrelated agent read private DM:\n%s", out.String())
+	}
+}

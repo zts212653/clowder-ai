@@ -1,0 +1,583 @@
+import {
+  Archive,
+  ArchiveRestore,
+  Clock,
+  Infinity as InfinityIcon,
+  MoreHorizontal,
+  Pin,
+} from "lucide-react";
+import { useState, type MutableRefObject, type RefObject } from "react";
+import { STATUS_META, type Project, type Topic } from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
+import { isImeComposing } from "../../lib/ime";
+import {
+  computeAnchorMenuPoint,
+  computeVerticalFocusIndex,
+  resolveTopicRowKeyAction,
+} from "../../lib/sidebarKeyboard";
+import {
+  collectReorderedTopicIdsForZone,
+  type SidebarViewPrefs,
+} from "../../lib/sidebarView";
+import { movePinnedUnit } from "../../lib/topicFilter";
+import { getTopicDisplayTitle } from "../../lib/topicTitle";
+import type { SidebarTopUnit } from "../../lib/topicTree";
+import { WorkingIndicator } from "../../ui/WorkingIndicator";
+import type { DragStateSnapshot, StartZoneDragOptions } from "./useSidebarDrag";
+
+export interface UnitDragMeta {
+  zoneId: string;
+  key: string;
+  index: number;
+  zoneUnits: SidebarTopUnit[];
+  pinnedZone: boolean;
+  projectId?: string;
+  sourceGroup?: string;
+  canReorderInZone?: boolean;
+  allowCrossGroup?: boolean;
+  onCrossGroupDrop?: (targetGroup: string, topic: Topic) => void;
+  onReorderBlocked?: () => void;
+}
+
+export interface SidebarRowContext {
+  activeTopicId: string | null;
+  isTopicSelectionAllowed: boolean;
+  manuallyUnreadTopicId: string | null;
+  ctxMenuTopicId: string | null;
+  activeScheduleTopicIds?: Set<string>;
+  topicPendingCounts?: Map<string, number>;
+  renamingTopicId: string | null;
+  renameDraft: string;
+  renameInputRef: RefObject<HTMLInputElement | null>;
+  onRenameDraftChange: (next: string) => void;
+  onCommitRename: (topic: Topic) => void;
+  onCancelRename: () => void;
+  draggingKey: string | null;
+  draggingZone: string | null;
+  draggingProjectId: string | null;
+  draggingSourceGroup: string | null;
+  dropSlot: number | null;
+  dropTargetGroup: string | null;
+  dragStateRef: MutableRefObject<DragStateSnapshot | null>;
+  suppressClickRef: MutableRefObject<boolean>;
+  startZonePointerDrag: (e: React.PointerEvent<HTMLElement>, opts: StartZoneDragOptions) => void;
+  onReorderTopics?: (orderedMainIds: string[]) => void;
+  onReorderTopicsRef: MutableRefObject<((orderedMainIds: string[]) => void) | undefined>;
+  onMoveTopicToGroup?: (project: Project, topic: Topic, targetGroup: string) => void;
+  onNotifyManualSortNeeded?: () => void;
+  viewPrefs: SidebarViewPrefs;
+  dragGuard: { filterActive: boolean; query: string; archivedOnly: boolean };
+  onSelectTopic: (id: string) => void;
+  onOpenContextMenu: (e: React.MouseEvent, topic: Topic) => void;
+  onOpenContextMenuAt: (
+    topic: Topic,
+    x: number,
+    y: number,
+    returnFocusEl?: HTMLElement | null,
+  ) => void;
+  onTogglePin: (t: Topic) => void;
+  onUnarchiveTopic?: (t: Topic) => void;
+  onToggleParentCollapsed: (parentId: string) => void;
+}
+
+type LocalizeFn = (zh: string, en: string) => string;
+
+function focusAdjacentTopicRow(currentRow: HTMLElement, key: "ArrowUp" | "ArrowDown" | "Home" | "End") {
+  const container = currentRow.closest(".topic-list");
+  if (!container) return;
+  const rows = Array.from(container.querySelectorAll<HTMLElement>('.topic-row[tabindex="0"]'));
+  const curIdx = rows.indexOf(currentRow);
+  const nextIdx = computeVerticalFocusIndex(curIdx, rows.length, key, false);
+  if (nextIdx === null) return;
+  const target = rows[nextIdx];
+  if (!target || target === currentRow) return;
+  target.focus();
+  if (typeof target.scrollIntoView === "function") {
+    target.scrollIntoView({ block: "nearest", behavior: "auto" });
+  }
+}
+
+export function handleTopicRowKeyDown(
+  e: React.KeyboardEvent<HTMLElement>,
+  topic: Topic,
+  ctx: SidebarRowContext,
+  opts?: { hasChildren?: boolean; collapsed?: boolean; onLeavePreview?: () => void },
+) {
+  if (isImeComposing(e)) return;
+  const rowEl = e.currentTarget;
+  const action = resolveTopicRowKeyAction({
+    key: e.key,
+    shiftKey: e.shiftKey,
+    altKey: e.altKey,
+    ctrlKey: e.ctrlKey,
+    metaKey: e.metaKey,
+    isSelfTarget: e.target === rowEl,
+    isRenaming: ctx.renamingTopicId === topic.id,
+    hasChildren: opts?.hasChildren,
+    collapsed: opts?.collapsed,
+  });
+  if (!action) return;
+  e.preventDefault();
+  e.stopPropagation();
+  switch (action) {
+    case "select":
+      opts?.onLeavePreview?.();
+      ctx.onSelectTopic(topic.id);
+      return;
+    case "next":
+      focusAdjacentTopicRow(rowEl, "ArrowDown");
+      return;
+    case "prev":
+      focusAdjacentTopicRow(rowEl, "ArrowUp");
+      return;
+    case "first":
+      focusAdjacentTopicRow(rowEl, "Home");
+      return;
+    case "last":
+      focusAdjacentTopicRow(rowEl, "End");
+      return;
+    case "expand":
+    case "collapse":
+      ctx.onToggleParentCollapsed(topic.id);
+      return;
+    case "context-menu": {
+      opts?.onLeavePreview?.();
+      const pt = computeAnchorMenuPoint(rowEl.getBoundingClientRect(), "row");
+      ctx.onOpenContextMenuAt(topic, pt.x, pt.y, rowEl);
+      return;
+    }
+    case "focus-row":
+      rowEl.focus();
+      return;
+  }
+}
+
+export function buildTopicDragProps(
+  unitDrag: UnitDragMeta | undefined,
+  topic: Topic,
+  ctx: SidebarRowContext,
+) {
+  if (!unitDrag) {
+    return {
+      isDragging: false,
+      showDropBefore: false,
+      showDropAfter: false,
+      onPointerDown: undefined as ((e: React.PointerEvent<HTMLElement>) => void) | undefined,
+    };
+  }
+  const dragCur = ctx.dragStateRef.current;
+  const inActiveZone = ctx.draggingZone === unitDrag.zoneId && dragCur !== null;
+  const isDragging = inActiveZone && ctx.draggingKey === unitDrag.key;
+  const showDropBefore =
+    inActiveZone &&
+    ctx.dropSlot !== null &&
+    ctx.dropSlot <= dragCur.groupEnd &&
+    ctx.dropSlot === unitDrag.index;
+  const showDropAfter =
+    inActiveZone &&
+    ctx.dropSlot !== null &&
+    ctx.dropSlot === dragCur.groupEnd + 1 &&
+    unitDrag.index === dragCur.groupEnd;
+  const onPointerDown = (e: React.PointerEvent<HTMLElement>) =>
+    ctx.startZonePointerDrag(e, {
+      kind: "unit",
+      zoneId: unitDrag.zoneId,
+      key: unitDrag.key,
+      fromIndex: unitDrag.index,
+      totalInZone: unitDrag.zoneUnits.length,
+      projectId: unitDrag.projectId,
+      sourceGroup: unitDrag.sourceGroup,
+      canReorderInZone: unitDrag.canReorderInZone,
+      allowCrossGroup: unitDrag.allowCrossGroup,
+      onCommit: (slot) => {
+        const reordered = movePinnedUnit(unitDrag.zoneUnits, unitDrag.index, slot);
+        if (!reordered) return;
+        const orderedIds = collectReorderedTopicIdsForZone(reordered, unitDrag.pinnedZone);
+        if (orderedIds.length > 0) {
+          ctx.onReorderTopicsRef.current?.(orderedIds);
+        }
+      },
+      onCrossGroupDrop: unitDrag.onCrossGroupDrop
+        ? (targetGroup) => unitDrag.onCrossGroupDrop?.(targetGroup, topic)
+        : undefined,
+      onReorderBlocked: unitDrag.onReorderBlocked,
+    });
+  return { isDragging, showDropBefore, showDropAfter, onPointerDown };
+}
+
+export interface PinnedOriginMeta {
+  shortLabel: string;
+  label: string;
+  extraCount: number;
+  tooltip: string;
+  showDuplicateTag: boolean;
+  onHover?: (el: HTMLElement, topic: Topic, originTooltip: string) => void;
+  onLeave?: () => void;
+}
+
+export function TopicTitleContent({
+  topic,
+  ctx,
+  L,
+}: {
+  topic: Topic;
+  ctx: SidebarRowContext;
+  L: LocalizeFn;
+}) {
+  if (ctx.renamingTopicId === topic.id) {
+    return (
+      <input
+        ref={ctx.renameInputRef}
+        type="text"
+        className="topic-row-rename-input"
+        value={ctx.renameDraft}
+        aria-label={L("重命名话题", "Rename topic")}
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        onContextMenu={(e) => e.stopPropagation()}
+        onChange={(e) => ctx.onRenameDraftChange(e.target.value)}
+        onBlur={() => ctx.onCommitRename(topic)}
+        onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            ctx.onCommitRename(topic);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            ctx.onCancelRename();
+          }
+        }}
+      />
+    );
+  }
+  return <span className="topic-row-title">{getTopicDisplayTitle(topic.title, L)}</span>;
+}
+
+export function MultiProjBadge({
+  topic,
+  count,
+  L,
+}: {
+  topic: Topic;
+  count: number;
+  L: LocalizeFn;
+}) {
+  if (count <= 0) return null;
+  return (
+    <span
+      className="topic-row-multi-proj"
+      title={L(
+        `关联多个项目（归属主项目下显示）：${topic.projects.map((p) => p.name).join(" + ")}`,
+        `Linked to multiple projects (shown under primary): ${topic.projects.map((p) => p.name).join(" + ")}`,
+      )}
+    >
+      +{count}
+    </span>
+  );
+}
+
+export function CompactTopicRowActions({
+  topic: t,
+  ctx,
+  L,
+}: {
+  topic: Topic;
+  ctx: SidebarRowContext;
+  L: LocalizeFn;
+}) {
+  const isCtxOpen = ctx.ctxMenuTopicId === t.id;
+  return (
+    <div className="topic-row-actions" onClick={(e) => e.stopPropagation()}>
+      {!t.archived && (
+        <button
+          type="button"
+          className={`icon-btn sb-row-act sb-row-pin${t.pinned ? " is-pinned" : ""}`}
+          title={t.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}
+          aria-label={t.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}
+          aria-pressed={t.pinned}
+          onClick={() => ctx.onTogglePin(t)}
+        >
+          <Pin size={12} fill={t.pinned ? "currentColor" : "none"} />
+        </button>
+      )}
+      {t.archived && ctx.onUnarchiveTopic && (
+        <button
+          type="button"
+          className="icon-btn sb-row-act"
+          title={L("恢复到活跃话题", "Restore to active topics")}
+          aria-label={L("取消归档", "Unarchive")}
+          onClick={() => ctx.onUnarchiveTopic?.(t)}
+        >
+          <ArchiveRestore size={12} />
+        </button>
+      )}
+      <button
+        type="button"
+        className={`icon-btn sb-row-act${isCtxOpen ? " is-active" : ""}`}
+        title={L("更多操作", "More actions")}
+        aria-label={L("更多操作", "More actions")}
+        aria-haspopup="menu"
+        aria-expanded={isCtxOpen}
+        onClick={(e) => {
+          const btn = e.currentTarget;
+          const pt = computeAnchorMenuPoint(btn.getBoundingClientRect(), "button");
+          ctx.onOpenContextMenuAt(t, pt.x, pt.y, btn);
+        }}
+      >
+        <MoreHorizontal size={12} />
+      </button>
+    </div>
+  );
+}
+
+function UrgentTopicRow({
+  topic: t,
+  st,
+  isSelected,
+  isCtxOpen,
+  unread,
+  hasActiveSchedule,
+  extraProjectCount,
+  pinnedOrigin,
+  ctx,
+  L,
+}: {
+  topic: Topic;
+  st: (typeof STATUS_META)[keyof typeof STATUS_META];
+  isSelected: boolean;
+  isCtxOpen: boolean;
+  unread: boolean;
+  hasActiveSchedule: boolean;
+  extraProjectCount: number;
+  pinnedOrigin?: PinnedOriginMeta;
+  ctx: SidebarRowContext;
+  L: LocalizeFn;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const isRenaming = ctx.renamingTopicId === t.id;
+  const showActions = !isRenaming && (hovered || focused || isSelected || isCtxOpen);
+  return (
+    <div
+      data-topic-id={t.id}
+      tabIndex={isRenaming ? -1 : 0}
+      aria-current={isSelected ? "true" : undefined}
+      className={`topic-row${isSelected ? " is-selected" : ""}${isCtxOpen ? " is-ctx-open" : ""}${isRenaming ? " is-renaming" : ""}`}
+      onMouseEnter={(e) => {
+        setHovered(true);
+        if (
+          pinnedOrigin?.onHover &&
+          !ctx.draggingKey &&
+          ctx.renamingTopicId !== t.id &&
+          ctx.ctxMenuTopicId !== t.id
+        ) {
+          pinnedOrigin.onHover(e.currentTarget, t, pinnedOrigin.tooltip);
+        }
+      }}
+      onMouseLeave={() => {
+        setHovered(false);
+        pinnedOrigin?.onLeave?.();
+      }}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setFocused(false);
+          pinnedOrigin?.onLeave?.();
+        }
+      }}
+      onKeyDown={(e) =>
+        handleTopicRowKeyDown(e, t, ctx, { onLeavePreview: pinnedOrigin?.onLeave })
+      }
+      onClick={() => {
+        pinnedOrigin?.onLeave?.();
+        ctx.onSelectTopic(t.id);
+      }}
+      onContextMenu={(e) => {
+        pinnedOrigin?.onLeave?.();
+        ctx.onOpenContextMenu(e, t);
+      }}
+    >
+      <div className="topic-row-top">
+        <span className="dot" style={{ background: st.color }} />
+        <TopicTitleContent topic={t} ctx={ctx} L={L} />
+        <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
+        {pinnedOrigin?.showDuplicateTag && (
+          <span className="topic-row-dup-origin">{pinnedOrigin.shortLabel}</span>
+        )}
+        {t.endlessMode && !t.archived && (
+          <InfinityIcon size={12} className="topic-row-endless" aria-label={L("无穷模式", "Endless mode")} />
+        )}
+        {hasActiveSchedule && (
+          <Clock size={11} className="topic-row-clock" aria-label={L("已开启定时任务", "Scheduled task active")} />
+        )}
+        {t.pinned && !pinnedOrigin && (
+          <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
+        )}
+        {unread && (
+          <span className="topic-row-unread" title={L(`${t.unreadCount} 条未读消息`, `${t.unreadCount} unread messages`)}>
+            {t.unreadCount > 99 ? "99+" : t.unreadCount}
+          </span>
+        )}
+        {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
+      </div>
+      <div className={`topic-row-sub${t.status === "error" ? " is-error" : " is-urgent"}`}>
+        {t.needsReplyNote || t.statusNote || st.label}
+      </div>
+    </div>
+  );
+}
+
+export function SidebarTopicRow({
+  topic: t,
+  urgentStyle,
+  unitDrag,
+  showMultiProjectHint = false,
+  pinnedOrigin,
+  ctx,
+}: {
+  topic: Topic;
+  urgentStyle: boolean;
+  unitDrag?: UnitDragMeta;
+  showMultiProjectHint?: boolean;
+  pinnedOrigin?: PinnedOriginMeta;
+  ctx: SidebarRowContext;
+}) {
+  const { L } = useI18n();
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const renderTopicTitleContent = (topic: Topic) => (
+    <TopicTitleContent topic={topic} ctx={ctx} L={L} />
+  );
+  const st = STATUS_META[t.status] ?? (urgentStyle ? STATUS_META.needs_reply : STATUS_META.idle);
+  const isSelected = ctx.isTopicSelectionAllowed && t.id === ctx.activeTopicId;
+  const unread =
+    (!isSelected || t.id === ctx.manuallyUnreadTopicId) && !t.archived && (t.unreadCount ?? 0) > 0;
+  const isCtxOpen = ctx.ctxMenuTopicId === t.id;
+  const isWorking = t.status === "working";
+  const isUrgentStatus = t.status === "needs_reply" || t.status === "error";
+  const hasActiveSchedule = Boolean(ctx.activeScheduleTopicIds?.has(t.id));
+
+  const isDraggable = Boolean(unitDrag);
+  const { isDragging, showDropBefore, showDropAfter, onPointerDown } = buildTopicDragProps(
+    unitDrag,
+    t,
+    ctx,
+  );
+  const showRowMultiProj = showMultiProjectHint && !pinnedOrigin && t.projects.length > 1;
+  const extraProjectCount = showRowMultiProj ? t.projects.length - 1 : 0;
+
+  if (urgentStyle && isUrgentStatus) {
+    return (
+      <UrgentTopicRow
+        topic={t}
+        st={st}
+        isSelected={isSelected}
+        isCtxOpen={isCtxOpen}
+        unread={unread}
+        hasActiveSchedule={hasActiveSchedule}
+        extraProjectCount={extraProjectCount}
+        pinnedOrigin={pinnedOrigin}
+        ctx={ctx}
+        L={L}
+      />
+    );
+  }
+
+  const isRenaming = ctx.renamingTopicId === t.id;
+  const showActions = !isRenaming && (hovered || focused || isSelected || isCtxOpen);
+  return (
+    <div
+      data-topic-id={t.id}
+      data-drag-zone={isDraggable ? unitDrag!.zoneId : undefined}
+      tabIndex={isRenaming ? -1 : 0}
+      aria-current={isSelected ? "true" : undefined}
+      className={`topic-row is-compact${isSelected ? " is-selected" : ""}${isCtxOpen ? " is-ctx-open" : ""}${isRenaming ? " is-renaming" : ""}${unread ? " is-unread" : ""}${t.archived ? " is-archived" : ""}${isDragging ? " is-dragging" : ""}${showDropBefore ? " is-drop-before" : ""}${showDropAfter ? " is-drop-after" : ""}`}
+      onMouseEnter={(e) => {
+        setHovered(true);
+        if (
+          pinnedOrigin?.onHover &&
+          !ctx.draggingKey &&
+          ctx.renamingTopicId !== t.id &&
+          ctx.ctxMenuTopicId !== t.id
+        ) {
+          pinnedOrigin.onHover(e.currentTarget, t, pinnedOrigin.tooltip);
+        }
+      }}
+      onMouseLeave={() => {
+        setHovered(false);
+        pinnedOrigin?.onLeave?.();
+      }}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setFocused(false);
+          pinnedOrigin?.onLeave?.();
+        }
+      }}
+      onKeyDown={(e) =>
+        handleTopicRowKeyDown(e, t, ctx, { onLeavePreview: pinnedOrigin?.onLeave })
+      }
+      onPointerDown={(e) => {
+        pinnedOrigin?.onLeave?.();
+        onPointerDown?.(e);
+      }}
+      onClick={() => {
+        pinnedOrigin?.onLeave?.();
+        if (ctx.suppressClickRef.current) {
+          ctx.suppressClickRef.current = false;
+          return;
+        }
+        ctx.onSelectTopic(t.id);
+      }}
+      onContextMenu={(e) => {
+        pinnedOrigin?.onLeave?.();
+        ctx.onOpenContextMenu(e, t);
+      }}
+    >
+      <div className="topic-row-top">
+        {isWorking && <WorkingIndicator size={13} title={L("干活中", "Working")} />}
+        {!isWorking && isUrgentStatus && (
+          <span className="dot" style={{ background: st.color }} title={st.label} aria-label={st.label} />
+        )}
+        {renderTopicTitleContent(t)}
+        <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
+        {pinnedOrigin?.showDuplicateTag && (
+          <span className="topic-row-dup-origin">{pinnedOrigin.shortLabel}</span>
+        )}
+        {t.endlessMode && !t.archived && (
+          <InfinityIcon
+            size={12}
+            className="topic-row-endless"
+            aria-label={L("无穷模式持续推进中", "Endless mode active")}
+          />
+        )}
+        {hasActiveSchedule && (
+          <Clock size={11} className="topic-row-clock" aria-label={L("已开启定时任务", "Scheduled task active")} />
+        )}
+        {t.archived && (
+          <Archive size={11} className="topic-row-archived-ico" aria-label={L("已归档", "Archived")} />
+        )}
+        {t.pinned && !t.archived && !pinnedOrigin && (
+          <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
+        )}
+        {!t.archived && (ctx.topicPendingCounts?.get(t.id) ?? 0) > 0 && (
+          <span
+            className="topic-row-pending"
+            title={L(
+              `${ctx.topicPendingCounts?.get(t.id)} 项待审批/拍板`,
+              `${ctx.topicPendingCounts?.get(t.id)} pending approvals/decisions`,
+            )}
+          >
+            {ctx.topicPendingCounts?.get(t.id)}
+          </span>
+        )}
+        {unread && (
+          <span className="topic-row-unread" title={L(`${t.unreadCount} 条未读消息`, `${t.unreadCount} unread messages`)}>
+            {t.unreadCount > 99 ? "99+" : t.unreadCount}
+          </span>
+        )}
+        {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
+      </div>
+    </div>
+  );
+}

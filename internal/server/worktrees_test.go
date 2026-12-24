@@ -1,0 +1,492 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/storage"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func mustRunGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Tester",
+		"GIT_AUTHOR_EMAIL=tester@example.com",
+		"GIT_COMMITTER_NAME=Tester",
+		"GIT_COMMITTER_EMAIL=tester@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
+	}
+}
+
+func mustRunGitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := runGit(t.Context(), dir, args...)
+	if err != nil {
+		t.Fatalf("git %v in %s failed: %v", args, dir, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	mainRepo := filepath.Join(base, "demo-repo")
+	if err := os.MkdirAll(mainRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustRunGit(t, mainRepo, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(mainRepo, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustRunGit(t, mainRepo, "add", "README.md")
+	mustRunGit(t, mainRepo, "commit", "-m", "initial")
+
+	// 1. Clean merged worktree (points to main HEAD, no edits -> removable)
+	wtMerged := filepath.Join(base, "demo-repo-merged")
+	mustRunGit(t, mainRepo, "worktree", "add", wtMerged, "-b", "fix/already-merged", "main")
+
+	// 2. Unmerged worktree with a new commit (pending -> not removable)
+	wtPending := filepath.Join(base, "demo-repo-pending")
+	mustRunGit(t, mainRepo, "worktree", "add", wtPending, "-b", "feat/worktree-panel", "main")
+	pendingFile := filepath.Join(wtPending, "panel.txt")
+	if err := os.WriteFile(pendingFile, []byte("new feature\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustRunGit(t, wtPending, "add", "panel.txt")
+	mustRunGit(t, wtPending, "commit", "-m", "add panel")
+
+	// 3. Dirty worktree (same commit as main, uncommitted change -> pending, not removable)
+	wtDirty := filepath.Join(base, "demo-repo-dirty")
+	mustRunGit(t, mainRepo, "worktree", "add", wtDirty, "-b", "feat/dirty-wip", "main")
+	if err := os.WriteFile(filepath.Join(wtDirty, "draft.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	ag, err := st.CreateAgent(ctx, store.Agent{
+		ID:          "claude",
+		Name:        "claude",
+		DisplayName: "Claude",
+		Adapter:     "claude",
+		Available:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := st.EnsureProject(ctx, "demo-repo", mainRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "Worktree 面板开发"}, []string{proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Persist an agent message with a tool_use touching pendingFile to verify automatic attribution.
+	toolInputJSON, _ := json.Marshal(map[string]string{"file_path": pendingFile})
+	_, err = st.CreateMessage(ctx, store.Message{
+		TopicID:    tp.ID,
+		SenderType: store.SenderAgent,
+		AgentID:    ag.ID,
+		Content:    "已在 feat/worktree-panel 完成更新",
+		Status:     store.StatusComplete,
+		ToolEvents: []store.ToolEvent{{
+			ID:       "tu-1",
+			Type:     "tool_use",
+			ToolName: "Edit",
+			Input:    string(toolInputJSON),
+			Status:   "ok",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// GET /api/v1/topics/{id}/worktrees
+	resp, err := http.Get(ts.URL + "/api/v1/topics/" + tp.ID + "/worktrees")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	var payload struct {
+		Repos []projectWorktreesView `json:"repos"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Repos) != 1 || !payload.Repos[0].IsGitRepo {
+		t.Fatalf("unexpected repos payload: %+v", payload.Repos)
+	}
+	wts := payload.Repos[0].Worktrees
+	if len(wts) != 4 {
+		t.Fatalf("expected 4 worktrees (3 derived + 1 main), got %d: %+v", len(wts), wts)
+	}
+
+	byBranch := map[string]worktreeEntryView{}
+	for _, w := range wts {
+		byBranch[w.Branch] = w
+	}
+
+	if !byBranch["main"].IsMain || byBranch["main"].Lifecycle != "main" || byBranch["main"].Removable {
+		t.Fatalf("unexpected main worktree: %+v", byBranch["main"])
+	}
+	if byBranch["fix/already-merged"].Lifecycle != "merged" || !byBranch["fix/already-merged"].Removable {
+		t.Fatalf("expected merged worktree to be removable: %+v", byBranch["fix/already-merged"])
+	}
+	if byBranch["feat/dirty-wip"].Lifecycle != "dirty" || byBranch["feat/dirty-wip"].Removable {
+		t.Fatalf("expected dirty worktree to be pending and non-removable: %+v", byBranch["feat/dirty-wip"])
+	}
+	pendingWT := byBranch["feat/worktree-panel"]
+	if pendingWT.Lifecycle != "unmerged" || pendingWT.Removable {
+		t.Fatalf("expected unmerged worktree pending: %+v", pendingWT)
+	}
+	if pendingWT.TopicID != tp.ID || !pendingWT.IsCurrentTopic || len(pendingWT.Agents) != 1 || pendingWT.Agents[0].AgentID != "claude" {
+		t.Fatalf("expected automatic topic+agent attribution on feat/worktree-panel, got: %+v", pendingWT)
+	}
+
+	// Verify file preview inside linked worktree is permitted.
+	fileResp, err := http.Get(ts.URL + "/api/v1/topics/" + tp.ID + "/file?path=" + url.QueryEscape(pendingFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileResp.Body.Close()
+	if fileResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 previewing worktree file, got %d", fileResp.StatusCode)
+	}
+
+	alias := filepath.Join(t.TempDir(), "repo-alias")
+	if err := os.Symlink(mainRepo, alias); err != nil {
+		if goruntime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		if out, err := procutil.Command("cmd", "/c", "mklink", "/J", alias, mainRepo).CombinedOutput(); err != nil {
+			t.Fatal(string(out), err)
+		}
+	}
+	// Attempt to remove main, dirty, and merged in one call: only merged should be removed!
+	reqBody, _ := json.Marshal(map[string]any{
+		"projectId": proj.ID,
+		"paths":     []string{alias, wtDirty, wtMerged},
+	})
+	rmResp, err := http.Post(ts.URL+"/api/v1/topics/"+tp.ID+"/worktrees/remove", "application/json", bytes.NewReader(reqBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rmResp.Body.Close()
+	if rmResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from remove, got %d", rmResp.StatusCode)
+	}
+	var rmPayload struct {
+		Removed []string `json:"removed"`
+		Failed  []struct {
+			Path  string `json:"path"`
+			Error string `json:"error"`
+		} `json:"failed"`
+		Repos []projectWorktreesView `json:"repos"`
+	}
+	if err := json.NewDecoder(rmResp.Body).Decode(&rmPayload); err != nil {
+		t.Fatal(err)
+	}
+	if len(rmPayload.Removed) != 1 || canonicalPath(rmPayload.Removed[0]) != canonicalPath(wtMerged) {
+		t.Fatalf("expected only merged worktree removed, got removed=%v failed=%+v", rmPayload.Removed, rmPayload.Failed)
+	}
+	if len(rmPayload.Failed) != 2 {
+		t.Fatalf("expected 2 failures (main + dirty), got %+v", rmPayload.Failed)
+	}
+	if _, statErr := os.Stat(wtMerged); !os.IsNotExist(statErr) {
+		t.Fatalf("expected removed worktree dir to be gone, stat err=%v", statErr)
+	}
+	if len(rmPayload.Repos) != 1 || len(rmPayload.Repos[0].Worktrees) != 3 {
+		t.Fatalf("expected 3 remaining worktrees after removal, got %+v", rmPayload.Repos)
+	}
+}
+
+func TestParentRepoDiscoveryAndAccess(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	for _, name := range []string{"one", "two"} {
+		mustRunGit(t, base, "init", "-b", "main", name)
+		mustRunGit(t, filepath.Join(base, name), "commit", "--allow-empty", "-m", "start")
+	}
+	one := filepath.Join(base, "one")
+	outside := filepath.Join(t.TempDir(), "external")
+	for _, path := range []string{outside, filepath.Join(base, "inside")} {
+		mustRunGit(t, one, "worktree", "add", "--detach", path)
+	}
+	projects := []store.Project{{ID: "parent", Path: base}}
+	s := new(Server)
+	if roots := s.topicWorktreeRoots(t.Context(), store.Topic{Projects: projects}); len(roots) != 0 {
+		t.Fatal(roots)
+	}
+	views := s.inspectRepos(t.Context(), projects, "topic")
+	if len(views) != 2 || len(views[0].Worktrees) != 3 {
+		t.Fatal(views)
+	}
+	for _, w := range views[0].Worktrees {
+		if w.Browsable == (canonicalPath(w.Path) == canonicalPath(outside)) {
+			t.Fatal(w)
+		}
+	}
+	projects = append(projects, store.Project{ID: "exact", Path: one})
+	if repos, err := discoverRepos(t.Context(), projects); err != nil || len(repos) != 2 || repos[0].project.ID != "exact" {
+		t.Fatal(repos)
+	}
+}
+
+func TestRepoDiscoveryIsolatesFailures(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	projects := []store.Project{{Path: base}}
+	if repos, err := discoverRepos(t.Context(), projects); err != nil || len(repos) != 0 {
+		t.Fatal(repos, err)
+	}
+	mustRunGit(t, base, "init", "-b", "main", "valid")
+	broken := filepath.Join(base, "broken")
+	if err := os.Mkdir(broken, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: missing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if repos, err := discoverRepos(t.Context(), projects); err == nil || len(repos) != 1 || filepath.Base(repos[0].path) != "valid" {
+		t.Fatal(repos, err)
+	}
+}
+
+func TestWorktreeContainerVisibility(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "worktrees")
+	if err := os.MkdirAll(filepath.Join(dir, "left"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	projects := []store.Project{{ID: "parent", Path: parent}}
+	check := func(n int) {
+		t.Helper()
+		repos, err := discoverRepos(t.Context(), projects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := untrackedEntries(repos)
+		if len(items) != n || n > 0 && items[0].Name != "left" {
+			t.Fatal(items)
+		}
+	}
+	check(0)
+	repo := filepath.Join(parent, "repo")
+	mustRunGit(t, parent, "init", "-b", "main", repo)
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", filepath.Join(dir, "registered"))
+	projects = append(projects, store.Project{ID: "exact", Path: repo})
+	check(1)
+	mustRunGit(t, parent, "init", "-b", "main", dir)
+	check(0)
+}
+
+func TestCanonicalPathSkipsEvalSymlinksForUNC(t *testing.T) {
+	t.Parallel()
+	// On Windows, invoking filepath.EvalSymlinks on an unreachable UNC path blocks ~21s per call.
+	for _, raw := range []string{
+		`//192.0.2.1/nonexistent-share/repo`,
+		`\\192.0.2.1\nonexistent-share\repo`,
+	} {
+		done := make(chan string, 1)
+		go func(p string) {
+			done <- canonicalPath(p)
+		}(raw)
+		select {
+		case got := <-done:
+			if got == "" {
+				t.Fatalf("canonicalPath(%q) returned empty string", raw)
+			}
+		case <-time.After(1 * time.Second):
+			t.Fatalf("canonicalPath(%q) blocked (likely called EvalSymlinks on UNC path)", raw)
+		}
+	}
+}
+
+func TestFinishBranchMergedIntoLocalMainDespiteUpstream(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := t.TempDir()
+	upstream := t.TempDir()
+	mustRunGit(t, upstream, "init", "--bare", "-b", "main")
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+	base := mustRunGitOutput(t, repo, "rev-parse", "HEAD")
+	mustRunGit(t, repo, "remote", "add", "origin", upstream)
+	mustRunGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
+
+	featurePath := filepath.Join(t.TempDir(), "feature")
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", featurePath)
+	mustRunGit(t, featurePath, "commit", "--allow-empty", "-m", "feature")
+	head := mustRunGitOutput(t, featurePath, "rev-parse", "HEAD")
+	mustRunGit(t, repo, "config", "branch.feature.remote", "origin")
+	mustRunGit(t, repo, "config", "branch.feature.merge", "refs/heads/main")
+	mustRunGit(t, repo, "merge", "--ff-only", "feature")
+	// The branch tracks origin/main, which still lags behind the merged local main.
+	mustRunGit(t, repo, "worktree", "remove", featurePath)
+
+	var result storage.BranchResult
+	finishBranch(ctx, repo, "main", worktreeEntryView{Head: head, Branch: "feature"}, &result)
+	if result.BranchStatus != "deleted" || result.BranchReason != "" {
+		t.Fatalf("expected merged branch deleted despite stale upstream, got %+v", result)
+	}
+	if _, err := runGit(ctx, repo, "show-ref", "--verify", "refs/heads/feature"); err == nil {
+		t.Fatal("feature branch survived")
+	}
+}
+
+func TestFinishBranchKeepsUnmergedBranch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := t.TempDir()
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+
+	featurePath := filepath.Join(t.TempDir(), "feature")
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", featurePath)
+	mustRunGit(t, featurePath, "commit", "--allow-empty", "-m", "feature")
+	head := mustRunGitOutput(t, featurePath, "rev-parse", "HEAD")
+	mustRunGit(t, repo, "worktree", "remove", featurePath)
+
+	var result storage.BranchResult
+	finishBranch(ctx, repo, "main", worktreeEntryView{Head: head, Branch: "feature"}, &result)
+	if result.BranchStatus != "kept" || result.BranchReason == "" {
+		t.Fatalf("expected unmerged branch kept, got %+v", result)
+	}
+	if got := mustRunGitOutput(t, repo, "rev-parse", "--verify", "refs/heads/feature"); got != head {
+		t.Fatalf("feature ref moved: got %s want %s", got, head)
+	}
+}
+
+func TestFinishBranchRejectsMovedRef(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := t.TempDir()
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "first")
+	first := mustRunGitOutput(t, repo, "rev-parse", "HEAD")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "second")
+	mustRunGit(t, repo, "branch", "feature")
+	featureHead := mustRunGitOutput(t, repo, "rev-parse", "refs/heads/feature")
+
+	// wt.Head is still an ancestor of main, but the branch ref has moved past it.
+	var result storage.BranchResult
+	finishBranch(ctx, repo, "main", worktreeEntryView{Head: first, Branch: "feature"}, &result)
+	if result.BranchStatus != "kept" || result.BranchReason == "" {
+		t.Fatalf("expected moved branch ref kept, got %+v", result)
+	}
+	if got := mustRunGitOutput(t, repo, "rev-parse", "--verify", "refs/heads/feature"); got != featureHead {
+		t.Fatalf("feature ref changed: got %s want %s", got, featureHead)
+	}
+}
+
+func TestFinishBranchWithDetachedMain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// parsed mirrors production: parseGitWorktreePorcelain fills a detached
+		// main worktree's Branch with the short SHA, which flows into finishBranch.
+		parsed bool
+	}{
+		{name: "short_sha_from_parsed_worktree", parsed: true},
+		{name: "empty_main_branch", parsed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			repo := t.TempDir()
+			mustRunGit(t, repo, "init", "-b", "main")
+			mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+			mustRunGit(t, repo, "checkout", "--detach", "HEAD")
+			head := mustRunGitOutput(t, repo, "rev-parse", "HEAD")
+			mustRunGit(t, repo, "branch", "feature", head)
+
+			mainBranch := ""
+			if tc.parsed {
+				_, list, err := listProjectGitWorktrees(ctx, repo)
+				if err != nil || len(list) == 0 || !list[0].Detached {
+					t.Fatalf("expected detached main worktree in list, got %+v err=%v", list, err)
+				}
+				mainBranch = list[0].Branch
+				if mainBranch == "" || mainBranch == "HEAD" || len(mainBranch) != 7 {
+					t.Fatalf("expected 7-char short SHA placeholder for detached main, got %q", mainBranch)
+				}
+			}
+
+			var result storage.BranchResult
+			finishBranch(ctx, repo, mainBranch, worktreeEntryView{Head: head, Branch: "feature"}, &result)
+			if result.BranchStatus != "deleted" || result.BranchReason != "" {
+				t.Fatalf("expected branch merged into detached main HEAD deleted, got %+v", result)
+			}
+			if _, err := runGit(ctx, repo, "show-ref", "--verify", "refs/heads/feature"); err == nil {
+				t.Fatal("feature branch survived")
+			}
+		})
+	}
+}
+
+func TestFinishBranchProtectsMainAndInUseBranches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := t.TempDir()
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+	head := mustRunGitOutput(t, repo, "rev-parse", "HEAD")
+
+	var mainResult storage.BranchResult
+	finishBranch(ctx, repo, "main", worktreeEntryView{Head: head, Branch: "main"}, &mainResult)
+	if mainResult.BranchStatus != "kept" || mainResult.BranchReason != "protected" {
+		t.Fatalf("expected main branch protected, got %+v", mainResult)
+	}
+	if _, err := runGit(ctx, repo, "show-ref", "--verify", "refs/heads/main"); err != nil {
+		t.Fatal("main branch missing")
+	}
+
+	featurePath := filepath.Join(t.TempDir(), "feature")
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", featurePath)
+	var inUse storage.BranchResult
+	finishBranch(ctx, repo, "main", worktreeEntryView{Head: head, Branch: "feature"}, &inUse)
+	if inUse.BranchStatus != "kept" || inUse.BranchReason != "in_use" {
+		t.Fatalf("expected in-use branch kept, got %+v", inUse)
+	}
+	if got := mustRunGitOutput(t, repo, "rev-parse", "--verify", "refs/heads/feature"); got != head {
+		t.Fatalf("in-use feature ref changed: got %s want %s", got, head)
+	}
+}

@@ -1,0 +1,532 @@
+/* IngressSettingsTab — external event sources grouped list & push subpage */
+
+.ingress-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ingress-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  padding: 18px 14px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ingress-scroll > * {
+  flex-shrink: 0;
+}
+
+.ingress-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ingress-loading {
+  font-size: 0.89286rem;
+  color: var(--ink-3);
+  padding: 12px 2px;
+}
+
+.ingress-empty-stage {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 20px;
+  gap: 10px;
+}
+
+.ingress-empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ingress-empty-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.ingress-empty-desc {
+  font-size: 0.89286rem;
+  color: var(--ink-3);
+  max-width: 360px;
+  line-height: 1.55;
+}
+
+.ingress-empty-foot {
+  font-size: 0.92857rem;
+  color: var(--ink-3);
+  margin-top: 6px;
+}
+
+.ingress-empty-foot code,
+.ingress-list-foot code {
+  font-family: var(--font-code);
+  font-size: 0.89286rem;
+  color: var(--ink-2);
+}
+
+.ingress-list-group {
+  overflow: hidden;
+}
+
+.ingress-list-row {
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  outline: none;
+}
+
+.ingress-list-row:hover,
+.ingress-list-row:focus-visible {
+  background: var(--hover);
+}
+
+.ingress-list-row:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.ingress-list-row.is-dim .ingress-row-main {
+  opacity: 0.56;
+}
+
+.ingress-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ingress-row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ingress-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+}
+
+.ingress-dot.is-off {
+  background: var(--dot-idle);
+}
+
+.ingress-row-name {
+  font-weight: 500;
+  font-size: 1.03571rem;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ingress-mode-pill {
+  font-size: 0.89286rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ingress-mode-pill.is-wake {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.ingress-mode-pill.is-record {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.ingress-mode-pill.is-notify {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
+.ingress-micro-tag {
+  font-size: 0.85714rem;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ingress-row-meta {
+  display: block;
+  font-size: 0.92857rem;
+  color: var(--ink-3);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ingress-row-meta > * + * {
+  margin-left: 6px;
+}
+
+.ingress-row-meta code {
+  font-family: var(--font-code);
+  font-size: 0.89286rem;
+  color: var(--ink-2);
+}
+
+.ingress-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ingress-row-chev {
+  color: var(--ink-3);
+  display: inline-flex;
+  padding-left: 2px;
+}
+
+.ingress-list-foot {
+  font-size: 0.92857rem;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 2px 0;
+  flex-wrap: wrap;
+}
+
+.ingress-cli-dock {
+  margin-top: auto;
+  border-top: 1px solid var(--hairline);
+  padding: 11px 20px;
+  background: var(--scene-bg);
+  flex-shrink: 0;
+}
+
+.ingress-cli-dock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ingress-cli-dock-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ingress-cli-ico {
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.ingress-cli-title {
+  font-size: 0.89286rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ingress-cli-inline {
+  font-family: var(--font-code);
+  font-size: 0.92857rem;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ingress-cli-expand {
+  margin-top: 9px;
+}
+
+.ingress-cli-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--subtle);
+  font-family: var(--font-code);
+  font-size: 0.92857rem;
+  line-height: 1.55;
+  color: var(--ink-strong);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.ingress-cli-note {
+  font-size: 0.92857rem;
+  color: var(--ink-3);
+  margin-top: 5px;
+}
+
+.ingress-token-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--blue-tint);
+}
+
+.ingress-token-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.85714rem;
+  color: var(--ink-strong);
+}
+
+.ingress-token-val {
+  display: block;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--paper);
+  font-family: var(--font-code);
+  font-size: 0.92857rem;
+  color: var(--ink-strong);
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.ingress-toggle-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.89286rem;
+  font-weight: 500;
+  background: var(--green-tint);
+  color: var(--green);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ingress-toggle-pill.is-off {
+  background: var(--hover);
+  color: var(--ink-3);
+}
+
+.ingress-inset-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  text-align: right;
+  font-size: 0.92857rem;
+  color: var(--ink-strong);
+  min-width: 0;
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.ingress-inset-input:hover,
+.ingress-inset-input:focus {
+  background: var(--hover);
+}
+
+.ingress-inset-input:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+
+.ingress-inset-input.is-mono {
+  font-family: var(--font-code);
+  font-size: 0.89286rem;
+}
+
+.ingress-path-val {
+  font-family: var(--font-code);
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.ingress-token-prefix {
+  margin-left: 7px;
+  font-family: var(--font-code);
+  font-size: 0.89286rem;
+  color: var(--ink-3);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.ingress-hint {
+  font-size: 0.92857rem;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.inset-row.ingress-targets-row {
+  height: auto;
+  min-height: 44px;
+  padding: 7px 13px;
+}
+
+.ingress-avatar-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ingress-av-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  padding: 0;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+
+.ingress-av-btn:hover {
+  transform: translateY(-1px);
+  z-index: 2;
+}
+
+.ingress-av-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.ingress-av-btn.is-idle {
+  opacity: 0.62;
+}
+
+.ingress-av-btn.is-idle:hover {
+  opacity: 1;
+}
+
+.ingress-av-btn.is-dim {
+  opacity: 0.36;
+}
+
+.ingress-av-btn.is-dim:hover {
+  opacity: 0.92;
+}
+
+.ingress-av-btn.is-active {
+  opacity: 1;
+}
+
+.ingress-av-check {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--blue-solid);
+  color: var(--blue-on-solid);
+  box-shadow: 0 0 0 1.5px var(--card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ingress-row-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ingress-row-av {
+  display: inline-flex;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px var(--card);
+}
+
+.ingress-row-av + .ingress-row-av {
+  margin-left: -4px;
+}
+
+.ingress-hmac-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+.ingress-clear-link {
+  font-size: 0.92857rem;
+  color: var(--danger);
+  padding: 2px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ingress-clear-link:hover {
+  background: var(--danger-tint);
+}
+
+.ingress-inline-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85714rem;
+  color: var(--danger);
+}
+
+.ingress-del-btn {
+  color: var(--danger);
+}
+
+.ingress-del-btn:hover {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.ingress-saved-msg {
+  font-size: 0.85714rem;
+  color: var(--green);
+}

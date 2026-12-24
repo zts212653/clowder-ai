@@ -1,0 +1,161 @@
+/* Editorial zero-box handoff disclosure (aligned with ProcessSteps visual language). */
+
+.handoff-wrap,
+.handoff-static {
+  margin-top: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.handoff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 28px;
+}
+
+.handoff-trigger,
+.handoff-static {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 28px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 0.89286rem;
+  line-height: 1.45;
+  color: var(--ink-3);
+  text-align: left;
+}
+
+.handoff-trigger {
+  margin-left: -5px;
+  padding: 3px 7px 3px 5px;
+  border-radius: 7px;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.handoff-trigger:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.handoff-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  margin-left: auto;
+  border-radius: var(--r-sm);
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.handoff-copy:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.handoff-copy.is-copied {
+  color: var(--green);
+}
+
+.handoff-trigger:focus-visible,
+.handoff-copy:focus-visible {
+  outline: 2px solid var(--blue);
+}
+
+.handoff-action,
+.handoff-return,
+.handoff-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.handoff-chev {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: transform 0.14s ease;
+}
+
+.handoff-wrap.is-open .handoff-chev {
+  transform: rotate(90deg);
+}
+
+.handoff-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.handoff-return .handoff-name {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.handoff-sep {
+  color: var(--ink-3);
+  margin: 0 1px;
+}
+
+.handoff-more {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 0.78571rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.handoff-body {
+  margin: 4px 0 2px 19px;
+  padding: 9px 2px 10px;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  max-height: min(380px, 45dvh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
+  font-size: max(12px, calc(var(--font-size-content) - 2px));
+  line-height: 1.66;
+  color: var(--ink-2);
+}
+
+.handoff-body .md-root {
+  color: var(--ink-2);
+}
+
+.handoff-body .md-inline-code {
+  color: var(--ink);
+}
+
+.handoff-all {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+}
+
+.handoff-all-label {
+  white-space: nowrap;
+}

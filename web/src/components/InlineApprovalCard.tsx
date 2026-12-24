@@ -1,0 +1,709 @@
+import { Check, CheckSquare, Pencil, ShieldCheck, X } from "lucide-react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import type { Agent, Approval, WorkCardRef } from "../lib/api";
+import {
+  DECISION_NOTE_MAX_RUNES,
+  appendReplacementRequest,
+  buildDecisionSkipSubmission,
+  classifyApprovalState,
+  resolveDecisionForm,
+} from "../lib/approvalCard";
+
+type ApprovalState = ReturnType<typeof classifyApprovalState>;
+import { useI18n } from "../lib/i18n";
+import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { ApprovalPreview, ApprovalWorks, InboxFeedback } from "./ApprovalWorks";
+import type { OpenWork } from "../ui/MessageWorkCard";
+import "./InlineApprovalCard.css";
+
+// Inbox cards can belong to another topic, even on the active host.
+type Props = (
+  | { hostId: string; hostName?: string; onFillComposer?: never }
+  | { hostId?: never; hostName?: never; onFillComposer?: (text: string) => void }
+) & {
+  onOpenWork?: OpenWork;
+  approval: Approval;
+  agents: Agent[];
+  onResolve: (
+    approvalId: string,
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+  ) => Promise<void>;
+};
+
+type SubmittingAction = "approve" | "reject" | "choose" | "skip" | null;
+
+export function InlineApprovalCard(props: Props) {
+  return <ApprovalCard key={props.approval.id} {...props} />;
+}
+
+function ApprovalStatusChip({
+  approval,
+  approvalState,
+  label,
+}: {
+  approval: Approval;
+  approvalState: ApprovalState;
+  label: string;
+}) {
+  const { L } = useI18n();
+  if (approvalState === "approved") {
+    if (approval.execStatus === "failed") {
+      return (
+        <span className="inline-apr-chip is-failed">
+          <X size={11} /> {L("已批准 · 执行失败", "Approved · Failed")}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-apr-chip is-approved">
+        <Check size={11} />{" "}
+        {approval.kind === "decision" ? L("已拍板", "Decided") : L("已批准", "Approved")}
+      </span>
+    );
+  }
+  if (approvalState === "custom_reply") {
+    return (
+      <span className="inline-apr-chip is-approved">
+        <Check size={11} /> {L("已回复", "Responded")}
+      </span>
+    );
+  }
+  if (approvalState === "skipped") {
+    return <span className="inline-apr-chip is-rejected">{L("已跳过", "Skipped")}</span>;
+  }
+  if (approvalState === "rejected") {
+    return (
+      <span className="inline-apr-chip is-rejected">
+        <X size={11} /> {L("已拒绝", "Rejected")}
+      </span>
+    );
+  }
+  if (approvalState === "canceled") {
+    return <span className="inline-apr-chip is-rejected">{L("已撤回", "Canceled")}</span>;
+  }
+  if (approval.kind === "decision") {
+    return (
+      <span className="inline-apr-chip is-decision">
+        <CheckSquare size={11} /> {label}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-apr-chip is-action">
+      <ShieldCheck size={11} /> {label}
+    </span>
+  );
+}
+
+function ApprovalDecisionNoteBox({
+  picked,
+  customNote,
+  setCustomNote,
+  setPickedOptId,
+  excess,
+  submitting,
+  noteRef,
+  onSubmitDecision,
+}: {
+  picked: NonNullable<Approval["options"]>[number] | undefined;
+  customNote: string;
+  setCustomNote: (note: string) => void;
+  setPickedOptId: (id: string) => void;
+  excess: number;
+  submitting: boolean;
+  noteRef: RefObject<HTMLTextAreaElement | null>;
+  onSubmitDecision: () => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <div className={`inline-apr-note-box${excess > 0 ? " is-over" : ""}`}>
+      {picked && (
+        <div className="inline-apr-note-ctx">
+          <span className="inline-apr-note-ctx-opt">
+            {L(`附意见至「${picked.label}」`, `Comment on “${picked.label}”`)}
+          </span>
+          <button
+            type="button"
+            className="inline-apr-link-btn"
+            disabled={submitting}
+            onClick={() => setPickedOptId("")}
+          >
+            {L("取消选择", "Clear selection")}
+          </button>
+        </div>
+      )}
+      <label className="inline-apr-note-row">
+        <Pencil className="inline-apr-note-ico" size={13} />
+        <textarea
+          ref={noteRef}
+          rows={1}
+          className="inline-apr-note-input"
+          aria-label={L("补充意见或直接回复", "Comment or reply")}
+          aria-invalid={excess > 0}
+          value={customNote}
+          onChange={(e) => setCustomNote(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              onSubmitDecision();
+            }
+          }}
+          placeholder={
+            picked
+              ? L("补充意见（可选）", "Optional comment")
+              : L("直接回复，也可以先选方案", "Reply directly or pick an option first")
+          }
+          disabled={submitting}
+        />
+      </label>
+    </div>
+  );
+}
+
+interface ApprovalDecisionOptionsProps {
+  approval: Approval;
+  isPending: boolean;
+  submitting: boolean;
+  pickedOptId: string;
+  setPickedOptId: (id: string) => void;
+  customNote: string;
+  setCustomNote: (note: string) => void;
+  picked: NonNullable<Approval["options"]>[number] | undefined;
+  excess: number;
+  noteRef: RefObject<HTMLTextAreaElement | null>;
+  onSubmitDecision: () => void;
+}
+
+function ApprovalDecisionOptions({
+  approval,
+  isPending,
+  submitting,
+  pickedOptId,
+  setPickedOptId,
+  customNote,
+  setCustomNote,
+  picked,
+  excess,
+  noteRef,
+  onSubmitDecision,
+}: ApprovalDecisionOptionsProps) {
+  const { L } = useI18n();
+  const options = approval.options ?? [];
+  if (approval.kind !== "decision" || (options.length === 0 && !(isPending && approval.allowNote))) {
+    return null;
+  }
+
+  return (
+    <div className="inline-apr-opts">
+      {options.map((opt) => {
+        const isPicked = isPending ? pickedOptId === opt.id : approval.chosenOption === opt.label;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            className={`inline-apr-opt${isPicked ? " is-picked" : ""}`}
+            disabled={!isPending || submitting}
+            aria-pressed={isPicked}
+            onClick={() => setPickedOptId(approval.allowNote && isPicked ? "" : opt.id)}
+          >
+            <span className="inline-apr-radio" aria-hidden="true" />
+            <span>
+              <div className="inline-apr-opt-label">
+                {opt.label}
+                {opt.recommended && (
+                  <small className="inline-apr-rec">{L("推荐", "Recommended")}</small>
+                )}
+              </div>
+              {opt.description && <div className="inline-apr-opt-desc">{opt.description}</div>}
+            </span>
+          </button>
+        );
+      })}
+      {isPending && approval.allowNote && (
+        <ApprovalDecisionNoteBox
+          picked={picked}
+          customNote={customNote}
+          setCustomNote={setCustomNote}
+          setPickedOptId={setPickedOptId}
+          excess={excess}
+          submitting={submitting}
+          noteRef={noteRef}
+          onSubmitDecision={onSubmitDecision}
+        />
+      )}
+    </div>
+  );
+}
+
+function ApprovalDecisionFooter({
+  count,
+  excess,
+  customNote,
+  picked,
+  canSubmit,
+  submitting,
+  submittingAction,
+  errMsg,
+  onSkip,
+  onSubmit,
+}: {
+  count: number;
+  excess: number;
+  customNote: string;
+  picked: NonNullable<Approval["options"]>[number] | undefined;
+  canSubmit: boolean;
+  submitting: boolean;
+  submittingAction: SubmittingAction;
+  errMsg: string;
+  onSkip: () => void;
+  onSubmit: () => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <div className="inline-apr-foot">
+      <span className={`inline-apr-gate-hint${excess > 0 ? " is-over" : ""}`} aria-live="polite">
+        {excess > 0
+          ? L(`已超出 ${excess} 字（上限 500 字）`, `${excess} over the 500 character limit`)
+          : count > 0 && L("跳过不发送草稿", "Skipping discards the draft")}
+        {excess >= -50 && excess <= 0 && ` · ${count}/${DECISION_NOTE_MAX_RUNES}`}
+      </span>
+      <div className="inline-apr-btns">
+        <button
+          type="button"
+          className="btn"
+          disabled={submitting}
+          title={
+            customNote.trim()
+              ? L("跳过本次拍板，不发送已输入内容", "Skip this decision without sending your draft")
+              : L("跳过本次拍板，关闭待办", "Skip this decision and dismiss pending item")
+          }
+          onClick={onSkip}
+        >
+          <span>{submittingAction === "skip" ? L("跳过中…", "Skipping…") : L("跳过", "Skip")}</span>
+        </button>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={submitting || !canSubmit}
+          onClick={onSubmit}
+        >
+          <Check size={13} />
+          <span>
+            {submittingAction === "choose" || submittingAction === "reject"
+              ? L("提交中…", "Submitting…")
+              : errMsg
+                ? L("重试提交", "Retry")
+                : picked
+                  ? count
+                    ? L("提交方案和意见", "Submit with comment")
+                    : L("提交方案", "Submit choice")
+                  : count
+                    ? L("发送回复", "Send reply")
+                    : L("提交", "Submit")}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ApprovalActionFooter({
+  targetName,
+  submitting,
+  submittingAction,
+  rejectOpen,
+  setRejectOpen,
+  rejectReason,
+  setRejectReason,
+  onRunResolve,
+}: {
+  targetName: string;
+  submitting: boolean;
+  submittingAction: SubmittingAction;
+  rejectOpen: boolean;
+  setRejectOpen: (open: boolean) => void;
+  rejectReason: string;
+  setRejectReason: (reason: string) => void;
+  onRunResolve: (body: { decision: "approve" | "reject" | "choose"; reason?: string }) => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <>
+      {rejectOpen && (
+        <div className="inline-apr-input-row">
+          <input
+            type="text"
+            className="inline-apr-input"
+            autoFocus
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                onRunResolve({ decision: "reject", reason: rejectReason });
+              } else if (e.key === "Escape") {
+                setRejectOpen(false);
+              }
+            }}
+            placeholder={L(
+              `写一句拒绝理由（可选，会回传给${targetName}）`,
+              `Optional reason for rejecting (sent to ${targetName})`,
+            )}
+            disabled={submitting}
+          />
+          <button
+            type="button"
+            className="btn danger"
+            disabled={submitting}
+            onClick={() => onRunResolve({ decision: "reject", reason: rejectReason })}
+          >
+            {L("确认拒绝", "Reject")}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={submitting}
+            onClick={() => setRejectOpen(false)}
+          >
+            {L("取消", "Cancel")}
+          </button>
+        </div>
+      )}
+      <div className="inline-apr-foot">
+        <span className="inline-apr-gate-hint">
+          {L("服务端门禁 · 批准前不产生副作用", "Server-gated · No side effects until approved")}
+        </span>
+        <div className="inline-apr-btns">
+          {!rejectOpen && (
+            <button
+              type="button"
+              className="btn"
+              disabled={submitting}
+              onClick={() => setRejectOpen(true)}
+            >
+              {L("拒绝", "Reject")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn primary"
+            disabled={submitting}
+            onClick={() => onRunResolve({ decision: "approve" })}
+          >
+            <Check size={13} />
+            <span>
+              {submittingAction === "approve" ? L("执行中…", "Running…") : L("批准并执行", "Approve & run")}
+            </span>
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ApprovalSettledSummary({
+  approval,
+  approvalState,
+}: {
+  approval: Approval;
+  approvalState: ApprovalState;
+}) {
+  const { L } = useI18n();
+  const hasCustomReply = approvalState === "custom_reply";
+  return (
+    <div className="inline-apr-settled">
+      <div className="inline-apr-settled-main">
+        {approvalState === "approved"
+          ? approval.chosenOption
+            ? L(`已拍板：${approval.chosenOption}`, `Decided: ${approval.chosenOption}`)
+            : approval.execStatus === "failed"
+              ? L("已批准 · 执行失败", "Approved · Execution failed")
+              : L("已批准", "Approved")
+          : approvalState === "custom_reply"
+            ? L("自定义回复", "Custom response")
+            : approvalState === "skipped"
+              ? L("已跳过", "Skipped")
+              : approvalState === "rejected"
+                ? L("已拒绝", "Rejected")
+                : L("已撤回", "Canceled")}
+      </div>
+      {approval.execStatus === "succeeded" && approval.execSummary && (
+        <div className="inline-apr-settled-sub">{approval.execSummary}</div>
+      )}
+      {approval.execStatus === "failed" && (
+        <div className="inline-apr-settled-err">
+          {approval.execError
+            ? L(`执行失败：${approval.execError}`, `Execution failed: ${approval.execError}`)
+            : L("执行失败", "Execution failed")}
+        </div>
+      )}
+      {approval.decisionReason && (
+        <div className="inline-apr-settled-sub">
+          {hasCustomReply
+            ? approval.decisionReason
+            : approval.kind === "decision"
+              ? L(`附言：${approval.decisionReason}`, `Note: ${approval.decisionReason}`)
+              : L(`理由：${approval.decisionReason}`, `Reason: ${approval.decisionReason}`)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ApprovalPreviewRows({ rows }: { rows: NonNullable<Approval["preview"]> }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="inline-apr-kv">
+      {rows.map((row, idx) => (
+        <div className="inline-apr-kv-row" key={`${row.label}-${idx}`}>
+          <span className="inline-apr-kv-k">{row.label}</span>
+          <span className="inline-apr-kv-v">
+            {row.mono ? <span className="inline-apr-mono">{row.value}</span> : row.value}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function useApprovalCardController({
+  approval,
+  agents,
+  onResolve,
+}: Pick<Props, "approval" | "agents" | "onResolve">) {
+  const { L } = useI18n();
+  const [preview, setPreview] = useState<WorkCardRef | null>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const agent = useMemo(
+    () => (approval.agentId ? agents.find((a) => a.id === approval.agentId) : undefined),
+    [agents, approval.agentId],
+  );
+  const [pickedOptId, setPickedOptId] = useState(() => {
+    if (approval.allowNote) return "";
+    const opts = approval.options ?? [];
+    return (opts.find((o) => o.recommended) ?? opts[0])?.id ?? "";
+  });
+  const [customNote, setCustomNote] = useState("");
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [submittingAction, setSubmittingAction] = useState<SubmittingAction>(null);
+  const [errMsg, setErrMsg] = useState("");
+  const feedback = useContext(InboxFeedback);
+
+  useLayoutEffect(() => {
+    const el = noteRef.current;
+    if (!el) return;
+    if (!customNote) {
+      el.style.height = "";
+      return;
+    }
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [customNote]);
+
+  const requestReplacement = (item: WorkCardRef) => {
+    const name = item.title + " v" + item.version;
+    const line = L("请补发《" + name + "》", "Please resend " + name);
+    setCustomNote((old) => appendReplacementRequest(old, line));
+    setPreview(null);
+    requestAnimationFrame(() => noteRef.current?.focus());
+  };
+
+  useEffect(() => {
+    if (feedback?.approvalId === approval.id) {
+      requestReplacement(feedback.item);
+      feedback.consume();
+    }
+  }, [feedback, approval.id]);
+
+  const submitting = submittingAction !== null;
+  const runResolve = async (
+    body: { decision: "approve" | "reject" | "choose"; option?: string; reason?: string },
+    actionKey: Exclude<SubmittingAction, null> = body.decision,
+  ) => {
+    if (submitting) return;
+    setSubmittingAction(actionKey);
+    setErrMsg("");
+    try {
+      await onResolve(approval.id, body);
+      setRejectOpen(false);
+    } catch (e) {
+      setErrMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmittingAction(null);
+    }
+  };
+
+  return {
+    agent,
+    preview,
+    setPreview,
+    noteRef,
+    pickedOptId,
+    setPickedOptId,
+    customNote,
+    setCustomNote,
+    rejectOpen,
+    setRejectOpen,
+    rejectReason,
+    setRejectReason,
+    submittingAction,
+    submitting,
+    errMsg,
+    requestReplacement,
+    runResolve,
+  };
+}
+
+function ApprovalCardFooter({
+  approval,
+  approvalState,
+  isPending,
+  targetName,
+  decisionForm,
+  excess,
+  ctrl,
+  onSubmitDecision,
+}: {
+  approval: Approval;
+  approvalState: ApprovalState;
+  isPending: boolean;
+  targetName: string;
+  decisionForm: ReturnType<typeof resolveDecisionForm>;
+  excess: number;
+  ctrl: ReturnType<typeof useApprovalCardController>;
+  onSubmitDecision: () => void;
+}) {
+  if (!isPending) {
+    return <ApprovalSettledSummary approval={approval} approvalState={approvalState} />;
+  }
+  if (approval.kind === "decision") {
+    return (
+      <ApprovalDecisionFooter
+        count={decisionForm.count}
+        excess={excess}
+        customNote={ctrl.customNote}
+        picked={decisionForm.picked}
+        canSubmit={decisionForm.canSubmit}
+        submitting={ctrl.submitting}
+        submittingAction={ctrl.submittingAction}
+        errMsg={ctrl.errMsg}
+        onSkip={() => void ctrl.runResolve(buildDecisionSkipSubmission(), "skip")}
+        onSubmit={onSubmitDecision}
+      />
+    );
+  }
+  return (
+    <ApprovalActionFooter
+      targetName={targetName}
+      submitting={ctrl.submitting}
+      submittingAction={ctrl.submittingAction}
+      rejectOpen={ctrl.rejectOpen}
+      setRejectOpen={ctrl.setRejectOpen}
+      rejectReason={ctrl.rejectReason}
+      setRejectReason={ctrl.setRejectReason}
+      onRunResolve={(body) => void ctrl.runResolve(body)}
+    />
+  );
+}
+
+function ApprovalCard({
+  approval,
+  agents,
+  onResolve,
+  hostId,
+  hostName,
+  onFillComposer,
+  onOpenWork,
+}: Props) {
+  const { L } = useI18n();
+  const ctrl = useApprovalCardController({ approval, agents, onResolve });
+  const approvalState = classifyApprovalState(approval);
+  const isPending = approvalState === "pending";
+  const decisionForm = resolveDecisionForm({
+    options: approval.options ?? [],
+    allowNote: approval.allowNote,
+    pickedOptId: ctrl.pickedOptId,
+    customNote: ctrl.customNote,
+  });
+  const excess = decisionForm.count - DECISION_NOTE_MAX_RUNES;
+  const label =
+    approval.actionLabel ||
+    (approval.kind === "decision" ? L("方案拍板", "Decision") : L("系统审批", "Approval"));
+  const targetName = ctrl.agent?.displayName || approval.agentName || L("成员", "member");
+
+  const submitDecision = () => {
+    if (!decisionForm.submission) return;
+    void ctrl.runResolve(decisionForm.submission, decisionForm.submission.decision);
+  };
+
+  return (
+    <div className="inline-apr-card" data-approval-id={approval.id}>
+      <div className="inline-apr-head">
+        <div className="inline-apr-head-left">
+          {ctrl.agent && <AgentAvatar agent={ctrl.agent} size={AVATAR_SIZE.inline} />}
+          <span className="inline-apr-title">{approval.title}</span>
+        </div>
+        <ApprovalStatusChip approval={approval} approvalState={approvalState} label={label} />
+      </div>
+
+      {approval.summary && <div className="inline-apr-summary">{approval.summary}</div>}
+      <ApprovalWorks
+        approval={approval}
+        onOpen={(item) => {
+          if (onOpenWork) onOpenWork(item.workId, item.version, item, approval.id);
+          else ctrl.setPreview(item);
+        }}
+      />
+      {ctrl.preview && (
+        <ApprovalPreview
+          item={ctrl.preview}
+          agents={agents}
+          hostId={hostId}
+          hostName={hostName}
+          onFillComposer={onFillComposer}
+          onClose={() => ctrl.setPreview(null)}
+          onFeedback={
+            isPending && approval.allowNote ? () => ctrl.requestReplacement(ctrl.preview!) : undefined
+          }
+        />
+      )}
+
+      <ApprovalPreviewRows rows={approval.preview ?? []} />
+
+      <ApprovalDecisionOptions
+        approval={approval}
+        isPending={isPending}
+        submitting={ctrl.submitting}
+        pickedOptId={ctrl.pickedOptId}
+        setPickedOptId={ctrl.setPickedOptId}
+        customNote={ctrl.customNote}
+        setCustomNote={ctrl.setCustomNote}
+        picked={decisionForm.picked}
+        excess={excess}
+        noteRef={ctrl.noteRef}
+        onSubmitDecision={submitDecision}
+      />
+
+      <ApprovalCardFooter
+        approval={approval}
+        approvalState={approvalState}
+        isPending={isPending}
+        targetName={targetName}
+        decisionForm={decisionForm}
+        excess={excess}
+        ctrl={ctrl}
+        onSubmitDecision={submitDecision}
+      />
+
+      {ctrl.errMsg && <div className="inline-apr-settled-err">{ctrl.errMsg}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,111 @@
+/* ChatTimelineTransition — directional glide & hairline beam on topic switch */
+
+.timeline-switch-beam {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.timeline-switch-beam.is-visible {
+  opacity: 1;
+}
+
+.timeline-switch-beam::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -35%;
+  width: 38%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--blue), transparent);
+  animation: timeline-switch-beam-slide 0.9s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@keyframes timeline-switch-beam-slide {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(360%); }
+}
+
+.timeline.is-switch-exit-down {
+  animation: timeline-switch-exit-up 120ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+  pointer-events: none;
+}
+
+.timeline.is-switch-exit-up {
+  animation: timeline-switch-exit-down 120ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes timeline-switch-exit-up {
+  from { opacity: 1; transform: translateY(0); filter: blur(0); }
+  to { opacity: 0.08; transform: translateY(-10px); filter: blur(2px); }
+}
+
+@keyframes timeline-switch-exit-down {
+  from { opacity: 1; transform: translateY(0); filter: blur(0); }
+  to { opacity: 0.08; transform: translateY(10px); filter: blur(2px); }
+}
+
+.timeline-inner.is-switch-enter-down-a {
+  animation: timeline-switch-enter-below-a 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.timeline-inner.is-switch-enter-down-b {
+  animation: timeline-switch-enter-below-b 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.timeline-inner.is-switch-enter-up-a {
+  animation: timeline-switch-enter-above-a 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.timeline-inner.is-switch-enter-up-b {
+  animation: timeline-switch-enter-above-b 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes timeline-switch-enter-below-a {
+  from { opacity: 0; transform: translateY(12px); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+@keyframes timeline-switch-enter-below-b {
+  from { opacity: 0; transform: translateY(12px); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+@keyframes timeline-switch-enter-above-a {
+  from { opacity: 0; transform: translateY(-12px); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+@keyframes timeline-switch-enter-above-b {
+  from { opacity: 0; transform: translateY(-12px); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline.is-switch-exit-down,
+  .timeline.is-switch-exit-up {
+    animation: none;
+    opacity: 0.35;
+  }
+
+  .timeline-inner.is-switch-enter-down-a,
+  .timeline-inner.is-switch-enter-down-b,
+  .timeline-inner.is-switch-enter-up-a,
+  .timeline-inner.is-switch-enter-up-b {
+    animation: timeline-switch-reduced-fade 110ms ease both;
+  }
+
+  @keyframes timeline-switch-reduced-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}

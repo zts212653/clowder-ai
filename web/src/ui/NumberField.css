@@ -1,0 +1,274 @@
+/* Unified NumberField — Option C: quiet value capsule + preset popover, plus plain numeric input */
+
+.nf-trigger {
+  min-height: 31px;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.89286rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-strong);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
+}
+
+.nf-trigger:hover:not(:disabled) {
+  background: var(--elevated);
+  border-color: var(--hairline-strong);
+}
+
+.nf-trigger:focus-visible,
+.nf-trigger.is-open {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+.nf-trigger:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.nf-trigger.is-sm {
+  min-height: 28px;
+  padding: 0 7px 0 9px;
+}
+
+.nf-trigger.is-recessed {
+  background: var(--subtle);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.nf-trigger.is-recessed:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: transparent;
+}
+
+.nf-trigger.is-recessed.is-open {
+  background: var(--card);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+.nf-trigger.is-inset {
+  min-height: 28px;
+  padding: 0 7px 0 9px;
+  background: transparent;
+  box-shadow: none;
+  margin-right: -4px;
+}
+
+.nf-trigger.is-inset:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: transparent;
+}
+
+.nf-trigger.is-inset.is-open {
+  background: var(--selected);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.nf-unit {
+  font-size: 0.82143rem;
+  font-weight: 400;
+  color: var(--ink-3);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.nf-caret {
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  transition: transform 120ms ease, color 120ms ease;
+}
+
+.nf-trigger.is-open .nf-caret {
+  transform: rotate(180deg);
+  color: var(--blue);
+}
+
+/* Portal Popover (above modals --z-modal: 80, below toasts --z-toast: 120) */
+.nf-pop {
+  position: fixed;
+  z-index: 110;
+  width: 224px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  user-select: none;
+}
+
+.nf-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78571rem;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.nf-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.nf-preset {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--hover);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.85714rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.nf-preset:hover {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.nf-preset.is-active {
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.nf-preset-sub {
+  font-size: 0.75rem;
+  opacity: 0.72;
+  font-weight: 400;
+}
+
+.nf-range {
+  width: 100%;
+  accent-color: var(--blue);
+  height: 4px;
+  cursor: pointer;
+  margin: 2px 0;
+}
+
+.nf-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+}
+
+.nf-custom-label {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.nf-custom-box {
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--subtle);
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+
+.nf-custom-box:focus-within {
+  background: var(--card);
+  border-color: var(--blue);
+}
+
+.nf-custom-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 0.85714rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-strong);
+  text-align: right;
+  padding: 0;
+}
+
+.nf-custom-input::placeholder {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+/* Plain Quiet Numeric Input (no native spinner — decimal/freeform forms like Usage pricing) */
+.nf-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--subtle);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  border: 1px solid transparent;
+  transition: background 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
+}
+
+.nf-plain.is-full {
+  width: 100%;
+}
+
+.nf-plain:hover {
+  background: var(--hover);
+}
+
+.nf-plain:focus-within {
+  background: var(--card);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+.nf-prefix {
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.nf-plain-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 0.92857rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-strong);
+  padding: 0;
+}
+
+.nf-plain-input::placeholder {
+  color: var(--ink-3);
+  font-weight: 400;
+}

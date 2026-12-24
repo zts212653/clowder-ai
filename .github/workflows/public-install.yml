@@ -1,0 +1,52 @@
+name: Public Install Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag (e.g. v2.0.47; leave empty to verify latest)"
+        required: false
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-install-${{ github.event.inputs.tag || github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Anonymous public install smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout (no persisted credentials)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run offline verifier tests
+        run: node --test scripts/verify-public-release.test.mjs
+
+      - name: Anonymous public release verification
+        shell: bash
+        env:
+          VERIFY_TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "${VERIFY_TAG}" ]; then
+            node scripts/verify-public-release.mjs --tag "${VERIFY_TAG}"
+          else
+            node scripts/verify-public-release.mjs
+          fi

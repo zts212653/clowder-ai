@@ -1,0 +1,174 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func (s *Server) registerBuiltinApprovalHandlers() {
+	if s.engine == nil {
+		return
+	}
+	s.engine.RegisterApprovalHandler(providerImport{s})
+	s.engine.RegisterApprovalHandler(friendSendHandler{s})
+	s.engine.RegisterApprovalHandler(&agentDeleteApprovalHandler{server: s})
+	s.engine.RegisterApprovalHandler(&scheduleCreateApprovalHandler{server: s})
+	s.engine.RegisterApprovalHandler(&scheduleUpdateApprovalHandler{server: s})
+	s.engine.RegisterApprovalHandler(&scheduleDeleteApprovalHandler{server: s})
+}
+
+// --- HTTP Handlers ---
+
+type createApprovalRequest struct {
+	TopicID         string                     `json:"topicId"`
+	SourceMessageID string                     `json:"sourceMessageId"`
+	FromAgentID     string                     `json:"fromAgentId"`
+	Kind            store.ApprovalKind         `json:"kind"`
+	ActionType      string                     `json:"actionType"`
+	ActionLabel     string                     `json:"actionLabel"`
+	Title           string                     `json:"title"`
+	Summary         string                     `json:"summary"`
+	Payload         json.RawMessage            `json:"payload"`
+	Preview         []store.ApprovalPreviewRow `json:"preview"`
+	Options         []store.ApprovalOption     `json:"options"`
+	AllowNote       *bool                      `json:"allowNote"`
+	WakePolicy      store.ApprovalWakePolicy   `json:"wakePolicy"`
+}
+
+type resolveApprovalRequest struct {
+	Decision  string `json:"decision"` // "approve" | "reject" | "choose"
+	Option    string `json:"option"`
+	Reason    string `json:"reason"`
+	DecidedBy string `json:"decidedBy"`
+}
+
+type cancelApprovalRequest struct {
+	Reason string `json:"reason"`
+}
+
+func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	pending, err := s.store.ListApprovals(ctx, store.ApprovalFilter{Status: "pending", Limit: 200})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	handled, err := s.store.ListApprovals(ctx, store.ApprovalFilter{Status: "handled", Limit: 100})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	attention, err := s.store.ListAttentionTopics(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	clipApprovalsForRead(pending)
+	clipApprovalsForRead(handled)
+	clipTopicsForRead(attention)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pendingApprovals": pending,
+		"handledApprovals": handled,
+		"attentionTopics":  attention,
+	})
+}
+
+func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 200
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 500 {
+			limit = v
+		}
+	}
+	list, err := s.store.ListApprovals(r.Context(), store.ApprovalFilter{
+		TopicID: strings.TrimSpace(q.Get("topicId")),
+		Status:  strings.TrimSpace(q.Get("status")),
+		Kind:    store.ApprovalKind(strings.TrimSpace(q.Get("kind"))),
+		Limit:   limit,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	clipApprovalsForRead(list)
+	writeJSON(w, http.StatusOK, map[string]any{"approvals": list})
+}
+
+func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
+	var body createApprovalRequest
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	created, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
+		TopicID:         body.TopicID,
+		SourceMessageID: body.SourceMessageID,
+		FromAgentID:     body.FromAgentID,
+		Kind:            body.Kind,
+		ActionType:      body.ActionType,
+		ActionLabel:     body.ActionLabel,
+		Title:           body.Title,
+		Summary:         body.Summary,
+		Payload:         body.Payload,
+		Preview:         body.Preview,
+		Options:         body.Options,
+		AllowNote:       body.AllowNote,
+		WakePolicy:      body.WakePolicy,
+	})
+	if err != nil {
+		writeErrOrNotFound(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var body resolveApprovalRequest
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	settled, err := s.engine.ResolveApproval(r.Context(), engine.ResolveApprovalInput{
+		ApprovalID: id,
+		Decision:   body.Decision,
+		Option:     body.Option,
+		Reason:     body.Reason,
+		DecidedBy:  body.DecidedBy,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, errors.New("审批单不存在"))
+			return
+		}
+		if errors.Is(err, engine.ErrApprovalProposerDeleted) || errors.Is(err, engine.ErrApprovalTopicArchived) {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+		writeErrOrNotFound(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settled)
+}
+
+func (s *Server) handleCancelApproval(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var body cancelApprovalRequest
+	if err := decodeOptionalJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	settled, err := s.engine.CancelApproval(r.Context(), id, body.Reason)
+	if err != nil {
+		writeErrOrNotFoundMsg(w, http.StatusBadRequest, err, "审批单不存在")
+		return
+	}
+	writeJSON(w, http.StatusOK, settled)
+}

@@ -1,0 +1,74 @@
+.approval-works {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(240px, 48%)), 1fr));
+  gap: 8px;
+  margin-block: 8px;
+  width: 100%;
+}
+.approval-works button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+.approval-works button:hover { background: var(--hover); }
+.approval-works svg, .approval-works small { flex-shrink: 0; }
+.approval-work-info {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  text-align: left;
+}
+.approval-work-info > span:last-child {
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+}
+.approval-work-info > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.approval-works small {
+  color: var(--ink-2);
+  background: var(--subtle);
+  font-size: 0.78571rem;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.inbox-item-jump {
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+.approval-source {
+  padding: 6px 14px;
+  color: var(--ink-2);
+  background: var(--subtle);
+  border-bottom: 1px solid var(--hairline);
+}
+.approval-history-row .approval-works {
+  padding-inline: 12px;
+  box-sizing: border-box;
+}
+.approval-recovery {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.approval-recovery .work-act-btn {
+  border: 1px solid var(--hairline);
+  padding: 6px 12px;
+}

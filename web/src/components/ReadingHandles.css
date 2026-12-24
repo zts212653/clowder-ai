@@ -1,0 +1,84 @@
+.chat-col {
+  --chat-reading-width: min(var(--reading-preview, var(--reading-pref, 720px)), var(--reading-limit, 100%));
+}
+
+.composer-stage {
+  position: relative;
+  z-index: 15;
+  flex-shrink: 0;
+}
+
+/* Composer-anchored reading width handles — timeline edges stay 100% undisturbed. */
+.reading-handles {
+  position: absolute;
+  inset: 8px 24px 16px;
+  pointer-events: none;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+}
+
+.reading-handles-track {
+  position: relative;
+  width: min(var(--chat-reading-width), 100%);
+  height: 100%;
+  pointer-events: none;
+}
+
+.pane-resizer.is-reading {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 18px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.is-reading:first-child {
+  right: calc(100% + 2px);
+}
+
+.is-reading:last-child {
+  left: calc(100% + 2px);
+}
+
+.is-reading::after {
+  content: "";
+  width: 2px;
+  height: 18px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-strong) 10%, transparent);
+  transition: background 140ms ease, height 140ms ease, width 120ms ease;
+}
+
+.is-reading:hover::after {
+  width: 2.5px;
+  height: 28px;
+  background: color-mix(in srgb, var(--ink-strong) 28%, transparent);
+}
+
+.is-reading:focus-visible {
+  background: var(--blue-tint);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+}
+
+.is-reading:focus-visible::after {
+  width: 3px;
+  height: 32px;
+  background: var(--blue);
+}
+
+.is-reading.is-dragging::after {
+  width: 3px;
+  height: 36px;
+  background: color-mix(in srgb, var(--blue) 60%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-reading::after {
+    transition: none;
+  }
+}

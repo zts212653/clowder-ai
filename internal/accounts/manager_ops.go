@@ -1,0 +1,546 @@
+package accounts
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+type magpieSavedLogin struct {
+	ID      string          `json:"id"`
+	Agent   string          `json:"agent"`
+	User    string          `json:"user"`
+	Plan    string          `json:"plan"`
+	Seen    time.Time       `json:"seen"`
+	On      bool            `json:"on"`
+	Auth    json.RawMessage `json:"auth"`
+	Profile json.RawMessage `json:"profile"`
+	Lapsed  string          `json:"lapsed"`
+	Hidden  string          `json:"hidden"`
+}
+
+// Switch atomically swaps the host CLI's credential to the target account (single-holder handoff):
+// outgoing refreshed credentials are first saved back to the vault before writing target credentials.
+func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, error) {
+	q := strings.TrimSpace(idOrQuery)
+	if q == "" {
+		return AccountView{}, errors.New("account id is required")
+	}
+
+	m.switchMu.Lock()
+	defer m.switchMu.Unlock()
+
+	results := m.probeAllDriversLive(ctx)
+
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	liveIDs, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+
+	idx := findAccountIndex(v.Accounts, q, "")
+	if idx < 0 {
+		m.mu.Unlock()
+		return AccountView{}, fmt.Errorf("未找到账号 %q", idOrQuery)
+	}
+	target := v.Accounts[idx]
+	drv, ok := m.Driver(target.Adapter)
+	if !ok {
+		m.mu.Unlock()
+		return AccountView{}, fmt.Errorf("暂不支持切换 %s 账号", target.Adapter)
+	}
+	if target.Lapsed != "" {
+		m.mu.Unlock()
+		return AccountView{}, fmt.Errorf("账号「%s」登录已失效，请重新登录后再切换", target.DisplayAlias())
+	}
+	if len(bytes.TrimSpace(target.Auth)) == 0 {
+		m.mu.Unlock()
+		return AccountView{}, fmt.Errorf("账号「%s」缺少保存的凭证", target.DisplayAlias())
+	}
+
+	if liveIDs[target.Adapter] == target.ID {
+		_ = m.writeVaultLocked(v)
+		qSnap := m.quotas[target.ID]
+		m.mu.Unlock()
+		m.notifySwitchAdapters(changedAdapters)
+		return toAccountView(target, true, qSnap), nil
+	}
+
+	// Save outgoing live credentials to disk first so nothing is lost on switch.
+	if err := m.writeVaultLocked(v); err != nil {
+		m.mu.Unlock()
+		return AccountView{}, fmt.Errorf("保存当前凭证快照失败: %w", err)
+	}
+	m.mu.Unlock()
+
+	if err := drv.WriteLive(ctx, m, target); err != nil {
+		m.notifySwitchAdapters(changedAdapters)
+		applog.Error("accounts", "switch.fail", "adapter", target.Adapter, "account", target.DisplayAlias(), "err", err)
+		return AccountView{}, err
+	}
+
+	m.mu.Lock()
+	v = m.readVaultLocked()
+	idx = findAccountIndex(v.Accounts, target.ID, target.Adapter)
+	updatedTarget := target
+	if idx >= 0 {
+		v.Accounts[idx].InPool = true
+		v.Accounts[idx].SeenAt = time.Now().UTC()
+		v.Accounts[idx].UpdatedAt = time.Now().UTC()
+		updatedTarget = v.Accounts[idx]
+	}
+	delete(v.DismissedLive, target.ID)
+	_ = m.writeVaultLocked(v)
+	qSnap := m.quotas[target.ID]
+	adapter := target.Adapter
+	out := toAccountView(updatedTarget, true, qSnap)
+	m.mu.Unlock()
+
+	if !slices.Contains(changedAdapters, adapter) {
+		changedAdapters = append(changedAdapters, adapter)
+	}
+	m.notifySwitchAdapters(changedAdapters)
+	applog.Info("accounts", "switch.ok", "adapter", adapter, "account", target.DisplayAlias())
+	return out, nil
+}
+
+// SwitchByAdapter matches an account within a specific adapter by id, alias, email, or user.
+func (m *Manager) SwitchByAdapter(ctx context.Context, adapter, query string) (AccountView, error) {
+	results := m.probeAllDriversLive(ctx)
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	_, _, _ = m.applyLiveProbeLocked(&v, results)
+	idx := findAccountIndex(v.Accounts, query, strings.ToLower(strings.TrimSpace(adapter)))
+	if idx < 0 {
+		m.mu.Unlock()
+		return AccountView{}, fmt.Errorf("未找到 %s 账号 %q", adapter, query)
+	}
+	id := v.Accounts[idx].ID
+	m.mu.Unlock()
+	return m.Switch(ctx, id)
+}
+
+// Update edits an account's custom alias and/or inPool status.
+func (m *Manager) Update(ctx context.Context, id string, patch UpdatePatch) (AccountView, error) {
+	if patch.Alias != nil {
+		if err := store.CheckMaxRunes("alias", *patch.Alias, store.MaxTitleRunes); err != nil {
+			return AccountView{}, err
+		}
+	}
+	results := m.probeAllDriversLive(ctx)
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	liveIDs, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+	idx := findAccountIndex(v.Accounts, id, "")
+	if idx < 0 {
+		m.mu.Unlock()
+		return AccountView{}, fmt.Errorf("未找到账号 %q", id)
+	}
+	if patch.Alias != nil {
+		v.Accounts[idx].Alias = strings.TrimSpace(*patch.Alias)
+	}
+	if patch.InPool != nil {
+		v.Accounts[idx].InPool = *patch.InPool
+	}
+	v.Accounts[idx].UpdatedAt = time.Now().UTC()
+	if err := m.writeVaultLocked(v); err != nil {
+		m.mu.Unlock()
+		return AccountView{}, err
+	}
+	view := toAccountView(v.Accounts[idx], liveIDs[v.Accounts[idx].Adapter] == v.Accounts[idx].ID, m.quotas[v.Accounts[idx].ID])
+	m.mu.Unlock()
+	m.notifySwitchAdapters(changedAdapters)
+	return view, nil
+}
+
+// Remove forgets an account from Clowder's vault without revoking remote subscriptions or
+// mutating standalone host logins when no backup account exists. If the removed account is
+// still present in the host's live credential store, it is recorded in DismissedLive so
+// subsequent live sync passes do not immediately ghost-reimport it.
+func (m *Manager) Remove(ctx context.Context, id string) error {
+	results := m.probeAllDriversLive(ctx)
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	liveIDs, _, _ := m.applyLiveProbeLocked(&v, results)
+	idx := findAccountIndex(v.Accounts, id, "")
+	if idx < 0 {
+		m.mu.Unlock()
+		return fmt.Errorf("未找到账号 %q", id)
+	}
+	target := v.Accounts[idx]
+	isActive := liveIDs[target.Adapter] == target.ID
+	isLiveFound := m.lastLiveFoundIDs[target.Adapter][target.ID]
+
+	var nextID string
+	for _, a := range v.Accounts {
+		if a.Adapter == target.Adapter && a.ID != target.ID && a.Lapsed == "" {
+			nextID = a.ID
+			break
+		}
+	}
+	m.mu.Unlock()
+
+	switchedBackup := false
+	if isActive && nextID != "" {
+		if _, err := m.Switch(ctx, nextID); err != nil {
+			return fmt.Errorf("切换至备用账号失败: %w", err)
+		}
+		switchedBackup = true
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v = m.readVaultLocked()
+	filtered := make([]Account, 0, len(v.Accounts))
+	for _, a := range v.Accounts {
+		if a.ID != target.ID {
+			filtered = append(filtered, a)
+		}
+	}
+	v.Accounts = filtered
+	if !switchedBackup && (isActive || isLiveFound) {
+		if v.DismissedLive == nil {
+			v.DismissedLive = map[string]string{}
+		}
+		v.DismissedLive[target.ID] = target.Adapter
+	}
+	delete(m.quotas, target.ID)
+	profileDir := m.accountProfileDir(target.Adapter, target.ID)
+	if target.Adapter == AdapterClaude {
+		m.deleteClaudeKeychainEntries(ctx, profileDir, true)
+	}
+	_ = procutil.RemoveAll(profileDir)
+	return m.writeVaultLocked(v)
+}
+
+// reorderByIDs places items matching orderedIDs first (deduplicated, ignoring
+// unknown IDs) and appends any unlisted items in their original relative order.
+func reorderByIDs[T any](items []T, keyFn func(T) string, orderedIDs []string) ([]T, bool) {
+	if len(items) <= 1 || len(orderedIDs) == 0 {
+		return items, false
+	}
+	byID := make(map[string]int, len(items))
+	for i, item := range items {
+		byID[keyFn(item)] = i
+	}
+	out := make([]T, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, raw := range orderedIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		idx, ok := byID[id]
+		if !ok {
+			continue
+		}
+		seen[id] = true
+		out = append(out, items[idx])
+	}
+	for _, item := range items {
+		if !seen[keyFn(item)] {
+			out = append(out, item)
+		}
+	}
+	changed := false
+	for i := range items {
+		if keyFn(out[i]) != keyFn(items[i]) {
+			changed = true
+			break
+		}
+	}
+	return out, changed
+}
+
+// ReorderAccounts updates the persisted manual order for one adapter's accounts
+// without mutating other adapters, triggering CLI writes, or changing the active account.
+func (m *Manager) ReorderAccounts(_ context.Context, adapter string, orderedIDs []string) error {
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	if _, ok := m.Driver(adp); !ok {
+		return fmt.Errorf("不支持的适配器 %q", adapter)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.readVaultLocked()
+	var slots []int
+	var subset []Account
+	for i, a := range v.Accounts {
+		if a.Adapter == adp {
+			slots = append(slots, i)
+			subset = append(subset, a)
+		}
+	}
+	reordered, changed := reorderByIDs(subset, func(a Account) string { return a.ID }, orderedIDs)
+	if !changed {
+		return nil
+	}
+	for i, slot := range slots {
+		v.Accounts[slot] = reordered[i]
+	}
+	return m.writeVaultLocked(v)
+}
+
+// RediscoverLive clears dismissed host-discovered accounts (for a single adapter or all adapters)
+// and immediately rescans host live credentials into the vault.
+func (m *Manager) RediscoverLive(ctx context.Context, adapter string) (ImportResult, error) {
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	if adp != "" {
+		if _, ok := m.Driver(adp); !ok {
+			return ImportResult{}, fmt.Errorf("不支持的适配器 %q", adapter)
+		}
+	}
+
+	results := m.probeAllDriversLive(ctx)
+
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	existing := make(map[string]bool, len(v.Accounts))
+	for _, a := range v.Accounts {
+		existing[a.ID] = true
+	}
+	dismissedCleared := false
+	if adp == "" {
+		if len(v.DismissedLive) > 0 {
+			v.DismissedLive = nil
+			dismissedCleared = true
+		}
+	} else if len(v.DismissedLive) > 0 {
+		for id, dismissedAdp := range v.DismissedLive {
+			if dismissedAdp == adp {
+				delete(v.DismissedLive, id)
+				dismissedCleared = true
+			}
+		}
+	}
+
+	_, changedAdapters, changed := m.applyLiveProbeLocked(&v, results)
+	var res ImportResult
+	for _, a := range v.Accounts {
+		if existing[a.ID] {
+			continue
+		}
+		if adp != "" && a.Adapter != adp {
+			continue
+		}
+		res.Imported++
+		res.Names = append(res.Names, a.DisplayAlias())
+	}
+	var writeErr error
+	if changed || dismissedCleared || res.Imported > 0 {
+		writeErr = m.writeVaultLocked(v)
+	}
+	m.mu.Unlock()
+	if writeErr != nil {
+		return res, writeErr
+	}
+	m.notifySwitchAdapters(changedAdapters)
+	return res, nil
+}
+
+// SetAutoSwitch toggles automatic failover switching on quota exhaustion for any registered adapter.
+func (m *Manager) SetAutoSwitch(adapter string, enabled bool) (map[string]bool, error) {
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	if _, ok := m.Driver(adp); !ok {
+		return nil, fmt.Errorf("不支持的适配器 %q", adapter)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.readVaultLocked()
+	v.AutoSwitch[adp] = enabled
+	if err := m.writeVaultLocked(v); err != nil {
+		return nil, err
+	}
+	cp := map[string]bool{}
+	for k, val := range v.AutoSwitch {
+		cp[k] = val
+	}
+	return cp, nil
+}
+
+// PrepareIsolatedLoginDir delegates isolated temp login setup to the adapter's driver.
+func (m *Manager) PrepareIsolatedLoginDir(adapter string) (dir string, extraEnv map[string]string, stripEnv []string, err error) {
+	drv, ok := m.Driver(adapter)
+	if !ok {
+		return "", nil, nil, fmt.Errorf("暂不支持为 %s 添加多账号", adapter)
+	}
+	return drv.PrepareIsolatedLogin(m)
+}
+
+func (m *Manager) usesDevinLiveSwap() bool {
+	return runtime.GOOS == "windows" || (m != nil && m.devinLiveSwapForTest)
+}
+
+// CleanupIsolatedLoginDir restores any backed-up live credential snapshot if an
+// isolated login flow finishes without importing (e.g. cancelled or failed).
+func (m *Manager) CleanupIsolatedLoginDir(adapter, dir string) error {
+	if strings.TrimSpace(dir) != "" && strings.EqualFold(strings.TrimSpace(adapter), AdapterDevin) {
+		return cleanupDevinLiveSwap(m, dir)
+	}
+	return nil
+}
+
+// ImportFromIsolatedDir reads newly authorized credentials from a temp login directory into the vault.
+func (m *Manager) ImportFromIsolatedDir(ctx context.Context, adapter, dir, alias string) (AccountView, error) {
+	drv, ok := m.Driver(adapter)
+	if !ok {
+		return AccountView{}, fmt.Errorf("不支持的适配器 %q", adapter)
+	}
+	inc, err := drv.ImportFromIsolatedDir(ctx, m, dir, alias)
+	if err != nil {
+		return AccountView{}, err
+	}
+	return m.saveImportedAccount(ctx, inc, alias)
+}
+
+// AddTokenAccount validates and stores a pasted token / API key / profile JSON for any supporting adapter.
+func (m *Manager) AddTokenAccount(ctx context.Context, adapter, token, alias string) (AccountView, error) {
+	if err := store.CheckMaxRunes("alias", alias, store.MaxTitleRunes); err != nil {
+		return AccountView{}, err
+	}
+	drv, ok := m.Driver(adapter)
+	if !ok {
+		return AccountView{}, fmt.Errorf("不支持的适配器 %q", adapter)
+	}
+	inc, err := drv.AddToken(ctx, m, token, alias)
+	if err != nil {
+		return AccountView{}, err
+	}
+	return m.saveImportedAccount(ctx, inc, alias)
+}
+
+// AddClaudeSetupToken is a convenience alias for AddTokenAccount(ctx, AdapterClaude, token, alias).
+func (m *Manager) AddClaudeSetupToken(ctx context.Context, token, alias string) (AccountView, error) {
+	return m.AddTokenAccount(ctx, AdapterClaude, token, alias)
+}
+
+func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias string) (AccountView, error) {
+	alias = strings.TrimSpace(alias)
+	results := m.probeAllDriversLive(ctx)
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	liveIDs, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+	var saved Account
+	v.Accounts, saved, _, _ = upsertAccount(v.Accounts, inc)
+	delete(v.DismissedLive, saved.ID)
+	if alias != "" {
+		for i := range v.Accounts {
+			if v.Accounts[i].ID == saved.ID {
+				v.Accounts[i].Alias = alias
+				saved = v.Accounts[i]
+				break
+			}
+		}
+	}
+	err := m.writeVaultLocked(v)
+	qSnap := m.quotas[saved.ID]
+	m.mu.Unlock()
+	if err != nil {
+		return AccountView{}, err
+	}
+	m.notifySwitchAdapters(changedAdapters)
+	return toAccountView(saved, liveIDs[saved.Adapter] == saved.ID, qSnap), nil
+}
+
+func (m *Manager) matchMagpieEntry(e magpieSavedLogin) (Account, bool) {
+	if e.Hidden != "" || len(bytes.TrimSpace(e.Auth)) == 0 || string(bytes.TrimSpace(e.Auth)) == "null" {
+		return Account{}, false
+	}
+	for _, sp := range clowderruntime.AllSpecs() {
+		drv, ok := m.Driver(sp.ID)
+		if !ok {
+			continue
+		}
+		if inc, matched := drv.ImportMagpieEntry(e); matched {
+			return inc, true
+		}
+	}
+	return Account{}, false
+}
+
+func (m *Manager) inspectMagpieImportable(existing []Account) (available bool, importable int) {
+	p := m.magpieLoginsPathFn()
+	if p == "" {
+		return false, 0
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return false, 0
+	}
+	var entries []magpieSavedLogin
+	if json.Unmarshal(raw, &entries) != nil {
+		return false, 0
+	}
+	available = true
+	for _, e := range entries {
+		inc, matched := m.matchMagpieEntry(e)
+		if !matched {
+			continue
+		}
+		if findAccountIndex(existing, inc.User, inc.Adapter) < 0 {
+			importable++
+		}
+	}
+	return available, importable
+}
+
+// ImportFromMagpie imports all supported CLI accounts from ~/.config/magpie/logins.json.
+func (m *Manager) ImportFromMagpie(ctx context.Context) (ImportResult, error) {
+	p := m.magpieLoginsPathFn()
+	if p == "" {
+		return ImportResult{}, errors.New("未定位到 Magpie 登录文件")
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("未找到 Magpie 登录文件 (%s)", p)
+	}
+	var entries []magpieSavedLogin
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return ImportResult{}, fmt.Errorf("解析 Magpie logins.json 失败: %w", err)
+	}
+
+	results := m.probeAllDriversLive(ctx)
+	m.mu.Lock()
+	v := m.readVaultLocked()
+	_, changedAdapters, _ := m.applyLiveProbeLocked(&v, results)
+
+	var res ImportResult
+	for _, e := range entries {
+		inc, matched := m.matchMagpieEntry(e)
+		if !matched {
+			continue
+		}
+		if findAccountIndex(v.Accounts, inc.User, inc.Adapter) >= 0 {
+			res.Skipped++
+			continue
+		}
+		var saved Account
+		v.Accounts, saved, _, _ = upsertAccount(v.Accounts, inc)
+		delete(v.DismissedLive, saved.ID)
+		res.Imported++
+		res.Names = append(res.Names, saved.DisplayAlias())
+	}
+
+	var writeErr error
+	if res.Imported > 0 {
+		writeErr = m.writeVaultLocked(v)
+	}
+	m.mu.Unlock()
+	if writeErr != nil {
+		return res, writeErr
+	}
+	if res.Imported > 0 {
+		m.notifySwitchAdapters(changedAdapters)
+	}
+	return res, nil
+}

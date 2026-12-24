@@ -1,0 +1,251 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+// SendPeerDM delivers a private agent-to-agent message inside the topic's DM channel,
+// or across topics when FromTopicID differs from TopicID.
+// Active recipients receive a live mid-turn Steer() (falling back to queue if unsupported);
+// idle recipients are woken in a quiet DM turn that never pollutes the public timeline.
+func (e *Engine) SendPeerDM(ctx context.Context, in PeerDMInput) (PeerDMResult, error) {
+	content := strings.TrimSpace(in.Content)
+	if content == "" {
+		return PeerDMResult{}, errors.New("DM content cannot be empty")
+	}
+	if err := store.CheckMaxBytes("content", content, store.MaxContentBytes); err != nil {
+		return PeerDMResult{}, err
+	}
+
+	fromTopic, toTopic, fromAgent, toAgent, isCrossTopic, err := e.resolvePeerDMContext(ctx, in)
+	if err != nil {
+		return PeerDMResult{}, err
+	}
+
+	// Record that the sender actively sent a DM to (toTopic, toID) during this turn so we don't duplicate on turn end.
+	e.mu.Lock()
+	if s := e.slots[slotKey{topicID: fromTopic.ID, agentID: fromAgent.ID}]; s != nil && s.busy {
+		if s.dmSentTargets == nil {
+			s.dmSentTargets = map[slotKey]bool{}
+		}
+		s.dmSentTargets[slotKey{topicID: toTopic.ID, agentID: toAgent.ID}] = true
+	}
+	e.mu.Unlock()
+
+	return e.deliverPeerDM(ctx, fromTopic, toTopic, fromAgent, toAgent, content, 0, isCrossTopic)
+}
+
+func (e *Engine) resolvePeerDMContext(
+	ctx context.Context,
+	in PeerDMInput,
+) (fromTopic, toTopic store.Topic, fromAgent, toAgent store.Agent, isCrossTopic bool, err error) {
+	targetTopicID := strings.TrimSpace(in.TopicID)
+	fromTopicID := strings.TrimSpace(in.FromTopicID)
+	if fromTopicID == "" {
+		fromTopicID = targetTopicID
+	}
+	isCrossTopic = fromTopicID != targetTopicID
+
+	toTopic, err = e.store.GetTopic(ctx, targetTopicID)
+	if err != nil {
+		return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, err
+	}
+	if toTopic.Archived {
+		return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, errors.New("目标话题已归档，无法发送私聊（如需查阅请使用 clowder peer peek）")
+	}
+	fromTopic = toTopic
+	if isCrossTopic {
+		fromTopic, err = e.store.GetTopic(ctx, fromTopicID)
+		if err != nil {
+			return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, err
+		}
+	}
+
+	agents, err := e.listResolvedAgents(ctx)
+	if err != nil {
+		return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, err
+	}
+
+	fromID := resolveSingleAgent(in.FromAgentID, agents)
+	if fromID == "" {
+		return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, fmt.Errorf("unknown sender agent %q", in.FromAgentID)
+	}
+	toID := resolveSingleAgent(in.ToAgentID, agents)
+	if toID == "" {
+		return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, fmt.Errorf("unknown target agent %q", in.ToAgentID)
+	}
+	if !isCrossTopic && fromID == toID {
+		return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, errors.New("cannot send a peer DM to yourself in the same topic")
+	}
+
+	for _, a := range agents {
+		if a.ID == fromID {
+			fromAgent = a
+		}
+		if a.ID == toID {
+			toAgent = a
+		}
+	}
+	if toAgent.QuotaExhausted {
+		return store.Topic{}, store.Topic{}, store.Agent{}, store.Agent{}, false, quotaExhaustedDelegationError([]store.Agent{toAgent}, e.resolvedLocale(ctx))
+	}
+	return fromTopic, toTopic, fromAgent, toAgent, isCrossTopic, nil
+}
+
+func (e *Engine) deliverPeerDM(
+	ctx context.Context,
+	fromTopic, toTopic store.Topic,
+	fromAgent, toAgent store.Agent,
+	content string,
+	nextHop int,
+	isCrossTopic bool,
+) (PeerDMResult, error) {
+	dmMsg, outMsg, err := e.persistPeerDMMessages(ctx, fromTopic, toTopic, fromAgent, toAgent, content, nextHop, isCrossTopic)
+	if err != nil {
+		return PeerDMResult{}, err
+	}
+
+	steerText := formatPeerDMSteerText(e.resolvedLocale(ctx), fromAgent, fromTopic, content, isCrossTopic)
+	replyToTopicID := ""
+	replyToTopicTitle := ""
+	if isCrossTopic {
+		replyToTopicID = fromTopic.ID
+		replyToTopicTitle = fromTopic.Title
+	}
+
+	task := queuedTask{
+		topicID:           toTopic.ID,
+		agentID:           toAgent.ID,
+		trigger:           dmMsg,
+		hopDepth:          nextHop,
+		replyChannel:      store.ChannelDM,
+		replyToAgentID:    fromAgent.ID,
+		replyToTopicID:    replyToTopicID,
+		replyToTopicTitle: replyToTopicTitle,
+	}
+	delivered, err := e.dispatchPeerDMTask(task, steerText, dmMsg.ID)
+	if err != nil {
+		return PeerDMResult{}, err
+	}
+	return PeerDMResult{
+		Message:    dmMsg,
+		OutMessage: outMsg,
+		Delivered:  delivered,
+		ToAgentID:  toAgent.ID,
+		CrossTopic: isCrossTopic,
+	}, nil
+}
+
+func (e *Engine) persistPeerDMMessages(
+	ctx context.Context,
+	fromTopic, toTopic store.Topic,
+	fromAgent, toAgent store.Agent,
+	content string,
+	nextHop int,
+	isCrossTopic bool,
+) (store.Message, *store.Message, error) {
+	var outMsg *store.Message
+	if isCrossTopic {
+		createdOut, err := e.store.CreateMessage(ctx, store.Message{
+			TopicID:          fromTopic.ID,
+			Channel:          store.ChannelDM,
+			SenderType:       store.SenderAgent,
+			SenderName:       fromAgent.DisplayName,
+			AgentID:          fromAgent.ID,
+			RecipientAgentID: toAgent.ID,
+			PeerTopicID:      toTopic.ID,
+			PeerTopicTitle:   toTopic.Title,
+			PeerDirection:    store.PeerDirOut,
+			Content:          content,
+			Status:           store.StatusComplete,
+			HopDepth:         nextHop,
+		})
+		if err != nil {
+			return store.Message{}, nil, err
+		}
+		e.broker.Publish(fromTopic.ID, SSEEvent{Type: "message_created", Data: createdOut})
+		outMsg = &createdOut
+	}
+
+	inRecord := store.Message{
+		TopicID:          toTopic.ID,
+		Channel:          store.ChannelDM,
+		SenderType:       store.SenderAgent,
+		SenderName:       fromAgent.DisplayName,
+		AgentID:          fromAgent.ID,
+		RecipientAgentID: toAgent.ID,
+		Content:          content,
+		Status:           store.StatusComplete,
+		HopDepth:         nextHop,
+	}
+	if isCrossTopic {
+		inRecord.PeerTopicID = fromTopic.ID
+		inRecord.PeerTopicTitle = fromTopic.Title
+		inRecord.PeerDirection = store.PeerDirIn
+	}
+	dmMsg, err := e.store.CreateMessage(ctx, inRecord)
+	if err != nil {
+		return store.Message{}, nil, err
+	}
+	e.broker.Publish(toTopic.ID, SSEEvent{Type: "message_created", Data: dmMsg})
+	return dmMsg, outMsg, nil
+}
+
+func (e *Engine) dispatchPeerDMTask(task queuedTask, steerText, dmMsgID string) (string, error) {
+	if e.isAgentActive(task.topicID, task.agentID) {
+		if ok, _ := e.trySteerActive(task.topicID, task.agentID, steerText, dmMsgID, nil); ok {
+			return "steered", nil
+		}
+		// Adapter does not support Steer or turn just closed -> enqueue quiet DM follow-up.
+		if err := e.enqueue(task); err != nil {
+			return "", err
+		}
+		return "queued", nil
+	}
+
+	if err := e.enqueue(task); err != nil {
+		return "", err
+	}
+	return "woken", nil
+}
+
+func formatPeerDMSteerText(loc i18n.Locale, fromAgent store.Agent, fromTopic store.Topic, content string, isCrossTopic bool) string {
+	if isCrossTopic {
+		if i18n.IsEnglish(loc) {
+			return fmt.Sprintf(
+				"[Cross-topic DM · from %s (@%s) in topic \"%s\" (%s)]\n%s\n\n(To reply without cluttering either main chat, run: \"$CLOWDER_BIN\" peer send %s --topic %s \"your reply\")",
+				fromAgent.DisplayName, fromAgent.ID, fromTopic.Title, fromTopic.ID, content, fromAgent.ID, fromTopic.ID,
+			)
+		}
+		return fmt.Sprintf(
+			"[跨话题私聊 · 来自话题「%s」(%s) 的 %s (@%s)]\n%s\n\n（如需回复且不刷屏两边主对话，请运行：\"$CLOWDER_BIN\" peer send %s --topic %s \"你的回复\"）",
+			fromTopic.Title, fromTopic.ID, fromAgent.DisplayName, fromAgent.ID, content, fromAgent.ID, fromTopic.ID,
+		)
+	}
+	if i18n.IsEnglish(loc) {
+		return fmt.Sprintf(
+			"[Peer DM · from %s (@%s)]\n%s\n\n(To reply briefly without cluttering main chat, run: \"$CLOWDER_BIN\" peer send %s \"your reply\")",
+			fromAgent.DisplayName, fromAgent.ID, content, fromAgent.ID,
+		)
+	}
+	return fmt.Sprintf(
+		"[同伴私聊 · 来自 %s (@%s)]\n%s\n\n（如需简短回复且不刷屏主对话，请运行：\"$CLOWDER_BIN\" peer send %s \"你的回复\"）",
+		fromAgent.DisplayName, fromAgent.ID, content, fromAgent.ID,
+	)
+}
+
+func (e *Engine) isAgentInActiveDMTurn(topicID, agentID string) bool {
+	if strings.TrimSpace(agentID) == "" {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.slots[slotKey{topicID: topicID, agentID: strings.TrimSpace(agentID)}]
+	return s != nil && s.busy && s.activeChannel == store.ChannelDM
+}

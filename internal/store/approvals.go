@@ -1,0 +1,420 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const approvalSelectCols = `
+	a.id, a.topic_id, COALESCE(t.title, ''), a.source_message_id, a.card_message_id,
+	a.agent_id, a.agent_name, a.kind, a.action_type, a.action_label,
+	a.title, a.summary, a.payload_json, a.preview_json, a.options_json,
+	a.allow_note, a.status, a.chosen_option, a.decision_reason,
+	a.decided_by, a.decided_at, a.exec_status, a.exec_result_json,
+	a.exec_summary, a.exec_error, a.wake_policy, a.created_at, a.updated_at`
+
+func validateApprovalFields(a Approval) error {
+	if err := CheckMaxRunes("title", a.Title, MaxTitleRunes); err != nil {
+		return err
+	}
+	if err := CheckMaxRunes("actionType", a.ActionType, MaxTitleRunes); err != nil {
+		return err
+	}
+	if err := CheckMaxRunes("actionLabel", a.ActionLabel, MaxTitleRunes); err != nil {
+		return err
+	}
+	if err := CheckMaxRunes("summary", a.Summary, MaxPromptRunes); err != nil {
+		return err
+	}
+	if err := CheckMaxRunes("decisionReason", a.DecisionReason, MaxSummaryRunes); err != nil {
+		return err
+	}
+	for _, opt := range a.Options {
+		if err := CheckMaxRunes("options.label", opt.Label, MaxTitleRunes); err != nil {
+			return err
+		}
+		if err := CheckMaxRunes("options.description", opt.Description, MaxSummaryRunes); err != nil {
+			return err
+		}
+	}
+	for _, row := range a.Preview {
+		if err := CheckMaxRunes("preview.label", row.Label, MaxTitleRunes); err != nil {
+			return err
+		}
+		if err := CheckMaxRunes("preview.value", row.Value, MaxSummaryRunes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) CreateApproval(ctx context.Context, a Approval) (Approval, error) {
+	if err := validateApprovalFields(a); err != nil {
+		return Approval{}, err
+	}
+	now := time.Now().UTC()
+	if strings.TrimSpace(a.ID) == "" {
+		a.ID = "apr_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	}
+	if a.Kind == "" {
+		a.Kind = ApprovalKindDecision
+	}
+	if a.Status == "" {
+		a.Status = ApprovalPending
+	}
+	if a.ExecStatus == "" {
+		a.ExecStatus = ApprovalExecNone
+	}
+	if a.WakePolicy == "" {
+		if a.Kind == ApprovalKindDecision {
+			a.WakePolicy = ApprovalWakeAlways
+		} else {
+			a.WakePolicy = ApprovalWakeOnReject
+		}
+	}
+	if strings.TrimSpace(a.PayloadJSON) == "" {
+		a.PayloadJSON = "{}"
+	}
+	if a.Preview == nil {
+		a.Preview = []ApprovalPreviewRow{}
+	}
+	if a.Options == nil {
+		a.Options = []ApprovalOption{}
+	}
+	a.CreatedAt = now
+	a.UpdatedAt = now
+
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO approvals (
+			id, topic_id, source_message_id, card_message_id,
+			agent_id, agent_name, kind, action_type, action_label,
+			title, summary, payload_json, preview_json, options_json,
+			allow_note, status, chosen_option, decision_reason,
+			decided_by, decided_at, exec_status, exec_result_json,
+			exec_summary, exec_error, wake_policy, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.TopicID, a.SourceMessageID, a.CardMessageID,
+		a.AgentID, a.AgentName, string(a.Kind), a.ActionType, a.ActionLabel,
+		a.Title, a.Summary, a.PayloadJSON, marshalJSON(a.Preview, "[]"), marshalJSON(a.Options, "[]"),
+		boolToInt(a.AllowNote), string(a.Status), a.ChosenOption, a.DecisionReason,
+		a.DecidedBy, "", string(a.ExecStatus), a.ExecResultJSON,
+		a.ExecSummary, a.ExecError, string(a.WakePolicy),
+		formatSortableTimestamp(now), formatSortableTimestamp(now),
+	)
+	if err != nil {
+		return Approval{}, err
+	}
+	return s.GetApproval(ctx, a.ID)
+}
+
+func (s *Store) GetApproval(ctx context.Context, id string) (Approval, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+approvalSelectCols+`
+		FROM approvals a
+		LEFT JOIN topics t ON t.id = a.topic_id
+		WHERE a.id = ?`, id)
+	a, err := scanApproval(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Approval{}, ErrNotFound
+	}
+	return a, err
+}
+
+func (s *Store) SetApprovalCardMessage(ctx context.Context, id, cardMessageID string) error {
+	now := formatSortableTimestamp(time.Now())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		SET card_message_id = ?, updated_at = ?
+		WHERE id = ?`, cardMessageID, now, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approval, error) {
+	var conds []string
+	var args []any
+
+	if strings.TrimSpace(f.TopicID) != "" {
+		conds = append(conds, "a.topic_id = ?")
+		args = append(args, strings.TrimSpace(f.TopicID))
+	}
+	switch strings.TrimSpace(f.Status) {
+	case "":
+		// all
+	case "pending":
+		conds = append(conds, "a.status = 'pending'")
+	case "handled":
+		conds = append(conds, "a.status != 'pending'")
+	default:
+		conds = append(conds, "a.status = ?")
+		args = append(args, strings.TrimSpace(f.Status))
+	}
+	if f.Kind != "" {
+		conds = append(conds, "a.kind = ?")
+		args = append(args, string(f.Kind))
+	}
+
+	q := `SELECT ` + approvalSelectCols + `
+		FROM approvals a
+		LEFT JOIN topics t ON t.id = a.topic_id`
+	if len(conds) > 0 {
+		q += " WHERE " + strings.Join(conds, " AND ")
+	}
+	if strings.TrimSpace(f.Status) == "handled" {
+		q += " ORDER BY COALESCE(NULLIF(a.decided_at, ''), a.updated_at) DESC, a.created_at DESC"
+	} else {
+		q += " ORDER BY a.created_at DESC"
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 200
+	}
+	q += " LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []Approval{}
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ResolveApprovalCAS atomically transitions an approval from pending to approved/rejected.
+// Returns changed=false when another caller already settled it.
+func (s *Store) ResolveApprovalCAS(
+	ctx context.Context,
+	id string,
+	nextStatus ApprovalStatus,
+	chosenOption string,
+	reason string,
+	decidedBy string,
+) (Approval, bool, error) {
+	now := formatSortableTimestamp(time.Now())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		SET status = ?, chosen_option = ?, decision_reason = ?, decided_by = ?, decided_at = ?, updated_at = ?
+		WHERE id = ? AND status = 'pending'`,
+		string(nextStatus), strings.TrimSpace(chosenOption), strings.TrimSpace(reason),
+		strings.TrimSpace(decidedBy), now, now, id,
+	)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	n, _ := res.RowsAffected()
+	a, err := s.GetApproval(ctx, id)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	return a, n > 0, nil
+}
+
+// CancelApprovalCAS atomically cancels a still-pending approval.
+func (s *Store) CancelApprovalCAS(ctx context.Context, id, reason string) (Approval, bool, error) {
+	now := formatSortableTimestamp(time.Now())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		SET status = 'canceled', decision_reason = ?, decided_at = ?, updated_at = ?
+		WHERE id = ? AND status = 'pending'`,
+		strings.TrimSpace(reason), now, now, id,
+	)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	n, _ := res.RowsAffected()
+	a, err := s.GetApproval(ctx, id)
+	if err != nil {
+		return Approval{}, false, err
+	}
+	return a, n > 0, nil
+}
+
+// UpdateApprovalExecution records the outcome of running an action handler after approval.
+func (s *Store) UpdateApprovalExecution(
+	ctx context.Context,
+	id string,
+	execStatus ApprovalExecStatus,
+	resultJSON string,
+	execSummary string,
+	execErr string,
+) (Approval, error) {
+	now := formatSortableTimestamp(time.Now())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		SET exec_status = ?, exec_result_json = ?, exec_summary = ?, exec_error = ?, updated_at = ?
+		WHERE id = ?`,
+		string(execStatus), resultJSON, strings.TrimSpace(execSummary), strings.TrimSpace(execErr), now, id,
+	)
+	if err != nil {
+		return Approval{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Approval{}, ErrNotFound
+	}
+	return s.GetApproval(ctx, id)
+}
+
+const ApprovalArchivedTopicCancelReason = "所属话题已归档，审批已自动取消"
+
+// ArchiveTopicTx atomically archives a topic, clears its pending queue entries,
+// resets queue pause state, advances its read watermark, and cancels all pending
+// approvals belonging to the topic in one SQLite transaction. Any failure rolls
+// back the entire transition so approvals are never canceled on a failed archive.
+func (s *Store) ArchiveTopicTx(ctx context.Context, topicID string, archivedAt time.Time, cancelReason string) (Topic, []Approval, error) {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return Topic{}, nil, ErrNotFound
+	}
+	if archivedAt.IsZero() {
+		archivedAt = time.Now().UTC()
+	} else {
+		archivedAt = archivedAt.UTC()
+	}
+	ts := formatSortableTimestamp(archivedAt)
+	reason := strings.TrimSpace(cancelReason)
+	if reason == "" {
+		reason = ApprovalArchivedTopicCancelReason
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Topic{}, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE topics
+		SET archived_at = ?,
+		    pinned = 0,
+		    endless_mode = 0,
+		    needs_reply_note = '',
+		    status = ?,
+		    status_note = '',
+		    queue_paused = 0,
+		    queue_pause_reason = '',
+		    queue_revision = queue_revision + 1,
+		    last_read_seq = COALESCE((SELECT MAX(seq) FROM messages WHERE topic_id = ? AND status != ?), 0),
+		    manual_unread = 0,
+		    updated_at = ?
+		WHERE id = ?`,
+		ts, string(TopicIdle), topicID, string(StatusStreaming), ts, topicID,
+	)
+	if err != nil {
+		return Topic{}, nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Topic{}, nil, ErrNotFound
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM queue_entries WHERE topic_id = ?`, topicID); err != nil {
+		return Topic{}, nil, err
+	}
+
+	updRes, err := tx.ExecContext(ctx, `
+		UPDATE approvals
+		SET status = 'canceled',
+		    decision_reason = ?,
+		    decided_by = 'system',
+		    decided_at = ?,
+		    updated_at = ?
+		WHERE topic_id = ? AND status = 'pending'`,
+		reason, ts, ts, topicID,
+	)
+	if err != nil {
+		return Topic{}, nil, err
+	}
+	canceledCount, _ := updRes.RowsAffected()
+
+	if err := tx.Commit(); err != nil {
+		return Topic{}, nil, err
+	}
+
+	updatedTopic, err := s.GetTopic(ctx, topicID)
+	if err != nil {
+		return Topic{}, nil, err
+	}
+
+	var canceledApprovals []Approval
+	if canceledCount > 0 {
+		rows, qErr := s.db.QueryContext(ctx, `
+			SELECT `+approvalSelectCols+`
+			FROM approvals a
+			LEFT JOIN topics t ON t.id = a.topic_id
+			WHERE a.topic_id = ? AND a.status = 'canceled' AND a.decided_at = ?
+			ORDER BY a.created_at ASC`,
+			topicID, ts,
+		)
+		if qErr == nil {
+			defer rows.Close()
+			for rows.Next() {
+				if apr, sErr := scanApproval(rows); sErr == nil {
+					canceledApprovals = append(canceledApprovals, apr)
+				}
+			}
+		}
+	}
+	return updatedTopic, canceledApprovals, nil
+}
+
+func (s *Store) CountPendingApprovalsByTopic(ctx context.Context, topicID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE topic_id = ? AND status = 'pending'`, topicID).Scan(&n)
+	return n, err
+}
+
+func scanApproval(r scanner) (Approval, error) {
+	var a Approval
+	var kindRaw, statusRaw, execRaw, wakeRaw, previewRaw, optionsRaw, decidedRaw, createdRaw, updatedRaw string
+	var allowNote int
+	err := r.Scan(
+		&a.ID, &a.TopicID, &a.TopicTitle, &a.SourceMessageID, &a.CardMessageID,
+		&a.AgentID, &a.AgentName, &kindRaw, &a.ActionType, &a.ActionLabel,
+		&a.Title, &a.Summary, &a.PayloadJSON, &previewRaw, &optionsRaw,
+		&allowNote, &statusRaw, &a.ChosenOption, &a.DecisionReason,
+		&a.DecidedBy, &decidedRaw, &execRaw, &a.ExecResultJSON,
+		&a.ExecSummary, &a.ExecError, &wakeRaw, &createdRaw, &updatedRaw,
+	)
+	if err != nil {
+		return Approval{}, err
+	}
+	a.Kind = ApprovalKind(kindRaw)
+	a.Status = ApprovalStatus(statusRaw)
+	a.ExecStatus = ApprovalExecStatus(execRaw)
+	a.WakePolicy = ApprovalWakePolicy(wakeRaw)
+	a.AllowNote = allowNote != 0
+	a.Preview = []ApprovalPreviewRow{}
+	if previewRaw != "" && previewRaw != "[]" {
+		unmarshalJSON(previewRaw, &a.Preview)
+	}
+	a.Options = []ApprovalOption{}
+	if optionsRaw != "" && optionsRaw != "[]" {
+		unmarshalJSON(optionsRaw, &a.Options)
+	}
+	if strings.TrimSpace(decidedRaw) != "" {
+		if parsed, pErr := time.Parse(time.RFC3339Nano, decidedRaw); pErr == nil {
+			a.DecidedAt = &parsed
+		}
+	}
+	a.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
+	a.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedRaw)
+	return a, nil
+}

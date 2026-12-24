@@ -1,0 +1,133 @@
+name: Core Perf Diff
+
+on:
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: perf-diff-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  core-perf-diff:
+    name: Core Perf Diff (B/op & allocs/op)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout PR head with history for base worktree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Scope core perf diff
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          MERGE_BASE="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+          if [ -n "$MERGE_BASE" ]; then
+            CHANGED="$(git diff --name-only "$MERGE_BASE" "$HEAD_SHA")"
+          else
+            CHANGED=""
+            SCOPE_UNKNOWN=1
+          fi
+          SCOPE_UNKNOWN="${SCOPE_UNKNOWN:-0}"
+          CHANGED="$CHANGED" MERGE_BASE="$MERGE_BASE" SCOPE_UNKNOWN="$SCOPE_UNKNOWN" node --input-type=module <<'JS'
+          import {
+            CORE_BENCH_PACKAGES,
+            selectBenchPackages,
+          } from "./scripts/bench/perf_diff.mjs";
+          import fs from "node:fs";
+
+          const changed = (process.env.CHANGED || "")
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const scopeUnknown = process.env.SCOPE_UNKNOWN === "1";
+          const selfInfra = "scripts/bench/perf_diff.mjs";
+          // perf_diff.mjs SELF_INFRA_FILES does not include the bench test file; map it to the
+          // self-infra path so editing the test still runs the full core benchmark set.
+          const inputs = changed.includes("scripts/bench/perf_diff.test.mjs")
+            ? [...changed, selfInfra]
+            : changed;
+          const selected = selectBenchPackages(inputs);
+          const packages = scopeUnknown ? [...CORE_BENCH_PACKAGES] : selected;
+          const run = scopeUnknown || packages.length > 0;
+
+          const lines = [
+            "## Core Perf Diff Scope",
+            "",
+            `- Changed files: \`${changed.length}\``,
+            `- Base merge-base: \`${process.env.MERGE_BASE || "(none)"}\``,
+            `- Core packages: \`${packages.join(" ") || "(none)"}\``,
+            `- Decision: **${scopeUnknown ? "RUN benchmarks (merge-base unavailable, fail-open)" : run ? "RUN benchmarks" : "SKIP (no core benchmark packages touched)"}**`,
+          ];
+          const summary = lines.join("\n") + "\n";
+          console.log(summary);
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, "utf8");
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\npackages=${packages.join(",")}\n`, "utf8");
+          JS
+
+      - name: Setup Go
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Resolve Go cache directories
+        if: steps.scope.outputs.run == 'true'
+        id: go-cache-dirs
+        shell: bash
+        run: |
+          printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go modules
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gomodcache }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-${{ runner.os }}-
+
+      - name: Cache Go build artifacts (rolling)
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gocache }}
+          key: gobuild-perf-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            gobuild-perf-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            gobuild-perf-${{ runner.os }}-
+
+      - name: Run perf-diff unit tests
+        if: steps.scope.outputs.run == 'true'
+        run: node --test scripts/bench/perf_diff.test.mjs
+
+      - name: Compare base vs head B/op and allocs/op on same runner
+        if: steps.scope.outputs.run == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PERF_PACKAGES: ${{ steps.scope.outputs.packages }}
+        run: |
+          set -euo pipefail
+          ARGS=(--base "$BASE_SHA" --benchtime 150ms --count 3 --max-pct 10 --min-bytes 1024 --min-allocs 5 --github-summary)
+          if [ -n "$PERF_PACKAGES" ]; then
+            ARGS+=(--packages "$PERF_PACKAGES")
+          fi
+          node scripts/bench/perf_diff.mjs "${ARGS[@]}"

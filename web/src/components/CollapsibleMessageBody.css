@@ -1,0 +1,93 @@
+.reply-fold {
+  position: relative;
+  min-width: 0;
+}
+
+.reply-natural {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.reply-preclip {
+  overflow: clip;
+}
+
+.reply-clipped {
+  position: relative;
+  overflow: clip;
+  mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - 64px),
+    rgba(0, 0, 0, 0.18) calc(100% - 22px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - 64px),
+    rgba(0, 0, 0, 0.18) calc(100% - 22px),
+    transparent 100%
+  );
+}
+
+.reply-fade-zone {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 62px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 1px;
+  border: 0;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--reply-fold-bg, var(--paper)) 78%, transparent) 55%,
+    var(--reply-fold-bg, var(--paper)) 100%
+  );
+  cursor: pointer;
+  z-index: 4;
+}
+
+.reply-collapse-pill {
+  display: flex;
+  margin: 10px auto 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.reply-collapse-pill:focus-visible,
+.reply-fade-zone:focus-visible {
+  outline: none;
+}
+
+.reply-fold > button:focus-visible .reply-toggle-pill {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.reply-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  white-space: nowrap;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: 0 1px 3px rgba(15, 15, 15, 0.06), 0 0 0 1px var(--hairline);
+  color: var(--ink-2);
+  font-size: 0.85714rem;
+  font-weight: 500;
+}
+
+.reply-fold > button:hover .reply-toggle-pill {
+  background: var(--card);
+  color: var(--ink-strong);
+  box-shadow: 0 2px 8px rgba(15, 15, 15, 0.1), 0 0 0 1px var(--hairline-strong);
+}

@@ -1,0 +1,304 @@
+/* LibraryAgentIcons — official agent brand icons, hand-mode & bar-mode agent pills */
+
+.lib-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.lib-icon-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.lib-icon-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.lib-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 0;
+}
+
+.lib-ic img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.lib-ic.is-mono {
+  background-color: currentColor;
+  -webkit-mask: var(--lib-mask) center / contain no-repeat;
+  mask: var(--lib-mask) center / contain no-repeat;
+  color: var(--ink-strong);
+}
+
+.lib-ic-fallback {
+  border-radius: 5px;
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.lib-row-brand {
+  margin-left: 2px;
+}
+
+.lib-agents {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lib-agents.is-hand {
+  gap: 4px;
+}
+
+.lib-agents.is-hand .lib-ag {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--lib-card-bg);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    transform 120ms ease,
+    box-shadow 150ms ease;
+}
+
+.lib-agents.is-hand .lib-ag .lib-ic {
+  filter: grayscale(1);
+  opacity: 0.34;
+  transition: filter 130ms ease, opacity 130ms ease;
+}
+
+.lib-agents.is-hand .lib-ag:hover {
+  background: var(--subtle);
+  border-color: var(--hairline-strong);
+}
+
+.lib-agents.is-hand .lib-ag:hover .lib-ic {
+  opacity: 0.72;
+}
+
+.lib-agents.is-hand .lib-ag.is-on {
+  background: var(--lib-card-bg);
+  border-color: var(--hairline-strong);
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06);
+}
+
+.lib-agents.is-hand .lib-ag.is-on .lib-ic {
+  filter: none;
+  opacity: 1;
+}
+
+.lib-agents.is-hand .lib-ag.is-all {
+  width: auto;
+  padding: 0 7px;
+  margin-right: 2px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-size: 0.78571rem;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.lib-agents.is-hand .lib-ag.is-all:hover {
+  background: var(--hover);
+  border-color: transparent;
+  color: var(--ink-strong);
+}
+
+.lib-ag.is-warn::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+/* Semantic 2: Detected external config (dashed blue border, soft blue tint, no online green dot) */
+.lib-agents.is-hand .lib-ag.is-detected,
+.lib-ag.is-detected {
+  background: var(--blue-tint);
+  border: 1px dashed color-mix(in srgb, var(--blue) 52%, transparent);
+}
+
+:root[data-theme="dark"] .lib-agents.is-hand .lib-ag.is-detected,
+:root[data-theme="dark"] .lib-ag.is-detected {
+  border-color: color-mix(in srgb, var(--blue) 68%, transparent);
+}
+
+.lib-agents.is-hand .lib-ag.is-detected .lib-ic,
+.lib-ag.is-detected .lib-ic {
+  filter: none;
+  opacity: 1;
+}
+
+.lib-agents.is-hand .lib-ag.is-detected::before,
+.lib-ag.is-detected::before {
+  content: none;
+}
+
+/* Semantic 3: Write-back failed (solid danger border + 6px danger corner dot) */
+.lib-agents.is-hand .lib-ag.is-err,
+.lib-ag.is-err {
+  background: var(--danger-tint);
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+}
+
+.lib-agents.is-hand .lib-ag.is-err .lib-ic,
+.lib-ag.is-err .lib-ic {
+  filter: none;
+  opacity: 1;
+}
+
+.lib-agents.is-hand .lib-ag.is-err::before,
+.lib-ag.is-err::before {
+  content: none;
+}
+
+.lib-ag.is-err::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.lib-ag-static {
+  cursor: default;
+}
+
+.lib-ag:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.lib-agents.is-bar {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-agents.is-bar .lib-ag {
+  position: relative;
+  height: 28px;
+  padding: 0 9px 0 7px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  background: var(--subtle);
+  border: 1px solid transparent;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.lib-agents.is-bar .lib-ag .lib-ic {
+  filter: grayscale(1);
+  opacity: 0.4;
+}
+
+.lib-agents.is-bar .lib-ag:hover {
+  color: var(--ink-strong);
+  background: var(--hover);
+}
+
+.lib-agents.is-bar .lib-ag.is-on {
+  background: var(--paper);
+  color: var(--ink-strong);
+  border-color: var(--hairline-strong);
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.05);
+}
+
+.lib-agents.is-bar .lib-ag.is-on .lib-ic {
+  filter: none;
+  opacity: 1;
+}
+
+.lib-agents.is-bar .lib-ag.is-all {
+  padding: 0 9px;
+  font-weight: 500;
+}
+
+.lib-agents .lib-scope {
+  color: var(--ink-2);
+  font-size: 0.78571rem;
+  white-space: nowrap;
+}
+
+.lib-agents .lib-ag[data-agent]:not(.is-on) {
+  border: 1px dashed var(--hairline-strong);
+  background: var(--subtle);
+}
+
+.lib-agents .lib-ag[data-agent]:not(.is-on)::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 18px;
+  height: 1.5px;
+  transform: rotate(-45deg);
+  background: var(--ink-2);
+  z-index: 1;
+}
+
+.lib-agents.is-bar .lib-ag[data-agent]::before {
+  left: 6px;
+}
+
+.lib-agents .lib-ag.is-all[data-all] {
+  border-radius: 999px;
+  border-color: var(--hairline-strong);
+  color: var(--ink-2);
+}
+
+.lib-agents .lib-ag.is-all[data-all].is-on {
+  background: color-mix(in srgb, var(--green) 12%, var(--paper));
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 35%, transparent);
+  font-weight: 600;
+}
+
+.lib-sync-feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.lib-sub.lib-skill-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

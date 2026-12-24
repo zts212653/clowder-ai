@@ -1,0 +1,394 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/accounts"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/usage"
+)
+
+func (s *Server) handleUsageSummary(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	loc := usage.ParseLocation(q.Get("tz"))
+	res, err := usage.BuildSummary(r.Context(), s.store, q.Get("period"), q.Get("from"), q.Get("to"), loc, time.Now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleUsageRequests(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	loc := usage.ParseLocation(q.Get("tz"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 {
+		limit = 50
+	}
+	f := usageFilterFromQuery(r, loc)
+	res, err := usage.BuildLedger(r.Context(), s.store, q.Get("period"), q.Get("from"), q.Get("to"), f, offset, limit, time.Now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func sanitizeCSVFilenameToken(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-.")
+	if out == "" {
+		return "30d"
+	}
+	return out
+}
+
+func (s *Server) handleUsageRequestsCSV(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	loc := usage.ParseLocation(q.Get("tz"))
+	f := usageFilterFromQuery(r, loc)
+	now := time.Now()
+	stamp := strings.TrimSpace(q.Get("period"))
+	if stamp == "" {
+		stamp = "30d"
+	}
+	if f.Day != "" {
+		stamp = "day-" + f.Day
+	}
+	stamp = sanitizeCSVFilenameToken(stamp)
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="clowder-usage-%s-%s.csv"`, stamp, now.In(loc).Format("2006-01-02")))
+	if err := usage.WriteCSV(r.Context(), s.store, w, q.Get("period"), q.Get("from"), q.Get("to"), f, now); err != nil {
+		// Headers may already be sent; log silently if partial.
+		return
+	}
+}
+
+func (s *Server) handleUsageHeatmap(w http.ResponseWriter, r *http.Request) {
+	loc := usage.ParseLocation(r.URL.Query().Get("tz"))
+	f := usageFilterFromQuery(r, loc)
+	res, err := usage.BuildHeatmap(r.Context(), s.store, f, time.Now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func normalizeUsageProviderQuery(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "all":
+		return ""
+	case accounts.AdapterAntigravity, "agy":
+		return "agy"
+	case "opencode-go", "opencode_go", "opencodego":
+		return "opencode-go"
+	case "dsh", accounts.AdapterDeepSeek:
+		return "deepseek"
+	case accounts.AdapterPi, "google_ai_ultra", "google-ai-ultra":
+		return "google-ai-ultra"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func filterQuotaCards(cards []usage.QuotaCard, providerQuery, accountID string) []usage.QuotaCard {
+	provNorm := normalizeUsageProviderQuery(providerQuery)
+	accID := strings.TrimSpace(accountID)
+	if provNorm == "" && accID == "" {
+		return cards
+	}
+	out := make([]usage.QuotaCard, 0, len(cards))
+	for _, c := range cards {
+		if accID != "" && c.AccountID != accID {
+			continue
+		}
+		if provNorm != "" && normalizeUsageProviderQuery(c.Provider) != provNorm {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (s *Server) handleUsageQuotas(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	force := q.Get("refresh") == "1" || q.Get("refresh") == "true"
+	days := usage.DefaultQuotaHistoryDays
+	if raw := strings.TrimSpace(q.Get("days")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			days = n
+		}
+	}
+	provider := strings.TrimSpace(q.Get("provider"))
+	accountID := strings.TrimSpace(q.Get("accountId"))
+	res := s.quotaResponse(r.Context(), force, provider, accountID, days)
+	res.Cards = filterQuotaCards(res.Cards, provider, accountID)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleRefreshUsageQuotas(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	days := usage.DefaultQuotaHistoryDays
+	if raw := strings.TrimSpace(q.Get("days")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			days = n
+		}
+	}
+	provider := strings.TrimSpace(q.Get("provider"))
+	accountID := strings.TrimSpace(q.Get("accountId"))
+
+	writeJSON(w, http.StatusOK, s.quotaResponse(r.Context(), true, provider, accountID, days))
+}
+
+func (s *Server) quotaResponse(ctx context.Context, force bool, provider, id string, days int) usage.QuotasResponse {
+	var res usage.QuotasResponse
+	if force && id != "" && s.accounts != nil {
+		_, _ = s.accounts.ProbeQuota(ctx, id)
+		res = s.quotas.Snapshot(ctx, days)
+	} else {
+		res = s.quotas.GetQuotas(ctx, force, provider, days)
+	}
+	return usage.LocalizeQuotasResponse(res, s.store.GetResolvedLocale(ctx))
+}
+
+func adapterToUsageProvider(adapter string) string {
+	switch strings.ToLower(strings.TrimSpace(adapter)) {
+	case accounts.AdapterAntigravity:
+		return "agy"
+	case accounts.AdapterCodex:
+		return "codex"
+	case accounts.AdapterClaude:
+		return "claude"
+	case accounts.AdapterDevin:
+		return "devin"
+	case accounts.AdapterGrok:
+		return "grok"
+	case accounts.AdapterKimi:
+		return "kimi"
+	case accounts.AdapterDeepSeek:
+		return "deepseek"
+	case accounts.AdapterGemini:
+		return "gemini"
+	case accounts.AdapterPi:
+		return "google-ai-ultra"
+	default:
+		return strings.ToLower(strings.TrimSpace(adapter))
+	}
+}
+
+func usageProviderDisplayName(provider, fallback string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "codex":
+		return "Codex · ChatGPT"
+	case "agy":
+		return "Antigravity"
+	case "claude":
+		return "Claude Code"
+	case "devin":
+		return "Devin"
+	case "grok":
+		return "Grok"
+	case "kimi":
+		return "Kimi Code"
+	case "opencode-go":
+		return "OpenCode Go"
+	case "deepseek":
+		return "DeepSeek"
+	case "gemini":
+		return "Gemini CLI"
+	case "google-ai-ultra":
+		return "Google AI Ultra"
+	default:
+		if fallback != "" {
+			return fallback
+		}
+		return provider
+	}
+}
+
+func accountEligibleForUsageQuota(acc accounts.AccountView, caps map[string]accounts.AdapterCapability) bool {
+	capInfo, ok := caps[acc.Adapter]
+	if !ok || !capInfo.SupportsQuota {
+		return false
+	}
+	// Pi BYOK profiles (e.g. openai-codex / zai-coding-cn) are not subscription quota cards
+	// unless backed by Google AI Ultra OAuth.
+	if acc.Adapter == accounts.AdapterPi {
+		if strings.EqualFold(strings.TrimSpace(acc.Plan), "Ultra") {
+			return true
+		}
+		if acc.Quota != nil && strings.EqualFold(strings.TrimSpace(acc.Quota.Plan), "Ultra") {
+			return true
+		}
+		return strings.Contains(strings.ToLower(acc.User), "google-ai-ultra")
+	}
+	return true
+}
+
+func accountViewToQuotaCard(acc accounts.AccountView, provider, fallbackName string) usage.QuotaCard {
+	active := acc.Active
+	accountLabel := strings.TrimSpace(acc.Email)
+	if accountLabel == "" {
+		accountLabel = strings.TrimSpace(acc.User)
+	}
+	alias := strings.TrimSpace(acc.Alias)
+	if alias == accountLabel || alias == strings.TrimSpace(acc.User) || alias == strings.TrimSpace(acc.Email) {
+		alias = ""
+	}
+	var until *time.Time
+	if acc.Until != nil && acc.Until.After(time.Now().UTC()) {
+		until = acc.Until
+	}
+	card := usage.QuotaCard{
+		Provider:  provider,
+		Name:      usageProviderDisplayName(provider, fallbackName),
+		AccountID: acc.ID,
+		Account:   accountLabel,
+		Alias:     alias,
+		Active:    &active,
+		Plan:      strings.TrimSpace(acc.Plan),
+		Until:     until,
+		Windows:   []usage.QuotaWindow{},
+	}
+	if acc.Lapsed != "" {
+		card.Lapsed = true
+		card.Error = "登录态已过期，请重新登录"
+	}
+	if acc.Quota != nil {
+		if strings.TrimSpace(acc.Quota.Plan) != "" {
+			card.Plan = strings.TrimSpace(acc.Quota.Plan)
+		}
+		if strings.TrimSpace(acc.Quota.Balance) != "" {
+			card.Balance = strings.TrimSpace(acc.Quota.Balance)
+		}
+		if acc.Quota.Until != nil && acc.Quota.Until.After(time.Now().UTC()) {
+			card.Until = acc.Quota.Until
+		}
+		card.Held = acc.Quota.Held
+		if acc.Quota.ReadAt != nil {
+			card.ReadAt = acc.Quota.ReadAt
+		}
+		if acc.Lapsed == "" && strings.TrimSpace(acc.Quota.Error) != "" {
+			card.Error = strings.TrimSpace(acc.Quota.Error)
+		}
+		if len(acc.Quota.Windows) > 0 {
+			wins := make([]usage.QuotaWindow, 0, len(acc.Quota.Windows))
+			for _, w := range acc.Quota.Windows {
+				wins = append(wins, usage.QuotaWindow{
+					Name:        w.Name,
+					Group:       w.Group,
+					UsedPercent: w.UsedPercent,
+					SpanSeconds: w.SpanSeconds,
+					ResetsAt:    w.ResetsAt,
+					Display:     w.Display,
+				})
+			}
+			card.Windows = wins
+		}
+	}
+	return card
+}
+
+type accountQuotaSource struct{ mgr *accounts.Manager }
+
+func (a accountQuotaSource) AccountQuotaCards() []usage.QuotaCard {
+	snap := a.mgr.Snapshot()
+	caps := quotaCapabilities(snap)
+	cards := make([]usage.QuotaCard, 0, len(snap.Accounts))
+	for _, acc := range snap.Accounts {
+		if accountEligibleForUsageQuota(acc, caps) {
+			cards = append(cards, accountViewToQuotaCard(acc, adapterToUsageProvider(acc.Adapter), caps[acc.Adapter].Label))
+		}
+	}
+	return cards
+}
+
+func quotaCapabilities(snap accounts.ListSnapshot) map[string]accounts.AdapterCapability {
+	caps := make(map[string]accounts.AdapterCapability, len(snap.Adapters))
+	for _, c := range snap.Adapters {
+		caps[c.ID] = c
+	}
+	return caps
+}
+
+func (a accountQuotaSource) RefreshAccountQuotas(ctx context.Context, provider, accountID string, force bool, ttl time.Duration, activeOnly bool) {
+	snap := a.mgr.List(ctx)
+	caps := quotaCapabilities(snap)
+	provider = normalizeUsageProviderQuery(provider)
+	var ids []string
+	for _, acc := range snap.Accounts {
+		if acc.Lapsed != "" || (activeOnly && !acc.Active) || !accountEligibleForUsageQuota(acc, caps) {
+			continue
+		}
+		if provider != "" && provider != adapterToUsageProvider(acc.Adapter) || accountID != "" && accountID != acc.ID {
+			continue
+		}
+		ids = append(ids, acc.ID)
+	}
+	a.mgr.ProbeBatch(ctx, ids, force, ttl)
+}
+
+func (s *Server) publishEnrichedUsageQuotas(ctx context.Context) {
+	if s.engine == nil || s.quotas == nil {
+		return
+	}
+	res := s.quotas.Snapshot(ctx, usage.DefaultQuotaHistoryDays)
+	res = usage.LocalizeQuotasResponse(res, s.store.GetResolvedLocale(ctx))
+	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
+		Type: "usage_quotas_updated",
+		Data: res,
+	})
+}
+
+func (s *Server) handleGetUsageSettings(w http.ResponseWriter, r *http.Request) {
+	cfg := usage.LoadSettings(r.Context(), s.store)
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleSaveUsageSettings(w http.ResponseWriter, r *http.Request) {
+	var in usage.Settings
+	if err := decodeJSON(r, &in); err != nil {
+		writeDecodeErr(w, err, "invalid JSON payload")
+		return
+	}
+	saved, err := usage.SaveSettings(r.Context(), s.store, in)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func usageFilterFromQuery(r *http.Request, loc *time.Location) usage.Filter {
+	q := r.URL.Query()
+	return usage.Filter{
+		AgentID:   strings.TrimSpace(q.Get("agentId")),
+		Model:     strings.TrimSpace(q.Get("model")),
+		ProjectID: strings.TrimSpace(q.Get("projectId")),
+		TopicID:   strings.TrimSpace(q.Get("topicId")),
+		Status:    strings.TrimSpace(q.Get("status")),
+		Day:       strings.TrimSpace(q.Get("day")),
+		Query:     strings.TrimSpace(q.Get("q")),
+		SplitBy:   strings.TrimSpace(q.Get("splitBy")),
+		Loc:       loc,
+	}
+}

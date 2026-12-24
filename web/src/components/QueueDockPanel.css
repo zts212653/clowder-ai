@@ -1,0 +1,302 @@
+/* QueueDockPanel — Variant A paper-stack dock tray attached directly above Composer */
+
+.qdock-tray {
+  position: relative;
+  background: var(--subtle);
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 0 0 1px var(--hairline);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.qdock-head {
+  height: 34px;
+  padding: 0 10px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qdock-head-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 0.89286rem;
+  color: var(--ink-2);
+  text-align: left;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.qdock-head-toggle:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.qdock-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.qdock-title {
+  color: var(--ink-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.qdock-collapsed-preview {
+  min-width: 0;
+  flex: 1;
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qdock-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.qdock-avatars > * {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--subtle);
+}
+
+.qdock-avatars > * + * {
+  margin-left: -5px;
+}
+
+.qdock-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.qdock-act-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.qdock-act-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.qdock-act-btn.is-amber {
+  background: var(--amber-tint);
+  color: var(--amber);
+  font-weight: 500;
+}
+
+.qdock-act-btn.is-danger:hover {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.qdock-act-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.qdock-pause-banner {
+  padding: 6px 12px;
+  background: var(--amber-tint);
+  color: var(--amber);
+  font-size: 0.85714rem;
+  line-height: 1.45;
+  border-top: 1px solid var(--hairline);
+}
+
+.qdock-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+  max-height: 204px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 6px;
+  gap: 2px;
+}
+
+.qdock-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  position: relative;
+  transition: background 110ms ease;
+}
+
+.qdock-row:hover {
+  background: var(--hover);
+}
+
+.qdock-row.is-dragging {
+  opacity: 0.42;
+}
+
+.qdock-row.is-drag-over {
+  box-shadow: inset 0 2px 0 var(--blue);
+}
+
+.qdock-grip {
+  color: var(--ink-3);
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.qdock-grip:active {
+  cursor: grabbing;
+}
+
+.qdock-grip.is-single {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.qdock-urgent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  flex-shrink: 0;
+}
+
+.qdock-src {
+  font-size: 0.78571rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  line-height: 1.45;
+}
+
+.qdock-src.is-user {
+  background: var(--selected);
+  color: var(--ink-2);
+}
+
+.qdock-src.is-schedule {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.qdock-src.is-event {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
+.qdock-src.is-handoff {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.qdock-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.92857rem;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qdock-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  flex-shrink: 0;
+}
+
+.qdock-wait-hint {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-width: 48px;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.qdock-row-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 82px;
+  flex-shrink: 0;
+}
+
+.qdock-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.qdock-icon-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.qdock-icon-btn.is-accent:hover {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.qdock-icon-btn.is-danger:hover {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.qdock-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@media (max-width: 540px) {
+  .qdock-wait-hint {
+    display: none;
+  }
+}

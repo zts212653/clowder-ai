@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "limits": {
+    "newFileMaxLoc": 800,
+    "fileBuffer": 50,
+    "newFuncMaxLoc": 200,
+    "funcBuffer": 20,
+    "newComponentMaxStates": 25,
+    "stateBuffer": 3,
+    "agentsMdMaxKB": 14,
+    "bootDocsMaxKB": 24,
+    "maxCouplingEdges": 7,
+    "maxChainDepth": 7,
+    "maxDebtMarkers": 40,
+    "maxCodeDebtMarkers": 0,
+    "maxGoLoopStringConcat": 22,
+    "maxWebCouplingEdges": 22,
+    "maxWebCycleNodes": 0,
+    "maxDupLines": 746,
+    "maxEntryJsGzipKB": 960,
+    "maxEntryCssGzipKB": 145
+  },
+  "files": {
+    "cmd/clowder-desktop/notify_bridge.go": 1172,
+    "cmd/clowder/library.go": 918,
+    "internal/accounts/runtime_profile.go": 872,
+    "internal/cliupdate/manager.go": 827,
+    "internal/plugins/installer.go": 892,
+    "internal/updater/desktop.go": 1092,
+    "internal/updater/release.go": 885,
+    "internal/usage/quotas.go": 982
+  },
+  "goFuncs": {},
+  "webFuncs": {},
+  "webStates": {
+    "web/src/components/settings/AgentProfilePane.tsx": 32,
+    "web/src/components/settings/useMembersDraft.ts": 27,
+    "web/src/hooks/useWorkspaceData.ts": 31
+  }
+}

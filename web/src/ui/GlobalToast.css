@@ -1,0 +1,182 @@
+/* GlobalToast — unified quiet top-center pill overlay (zero layout shift) */
+
+.global-toast-layer {
+  position: fixed;
+  inset: auto;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  z-index: calc(var(--z-toast) + 20);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  /* A fixed layer at left: 50% otherwise shrinks to half the viewport. */
+  width: max-content;
+  max-width: min(460px, calc(100vw - 28px));
+  pointer-events: none;
+}
+
+.global-toast-layer.has-titlebar {
+  top: 46px;
+}
+
+.global-toast-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 13px 7px 11px;
+  border-radius: 999px;
+  background: var(--elevated);
+  color: var(--ink-strong);
+  box-shadow: var(--shadow-pop);
+  font-size: 0.92857rem;
+  line-height: 1.4;
+  box-sizing: border-box;
+  animation: globalToastDropIn 150ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.global-toast-pill.is-multiline {
+  border-radius: 12px;
+  align-items: flex-start;
+  padding: 9px 11px 9px 12px;
+}
+
+body.is-dragging-topic .global-toast-pill,
+body.is-dragging-topic .global-toast-pill * {
+  pointer-events: none !important;
+}
+
+.global-toast-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+}
+
+.global-toast-pill.is-multiline .global-toast-icon {
+  margin-top: 1px;
+}
+
+.global-toast-icon.is-success {
+  color: var(--green);
+}
+
+.global-toast-icon.is-error {
+  color: var(--danger);
+}
+
+.global-toast-icon.is-warning {
+  color: var(--amber);
+}
+
+.global-toast-icon.is-info {
+  color: var(--blue);
+}
+
+.global-toast-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.global-toast-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.global-toast-count {
+  flex: none;
+  font-size: 0.78571rem;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--selected);
+  color: var(--ink-2);
+}
+
+.global-toast-detail {
+  font-size: 0.85714rem;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.global-toast-action {
+  flex: none;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--blue);
+  font-size: 0.85714rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.global-toast-action:hover {
+  background: var(--blue-tint);
+}
+
+.global-toast-action:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.global-toast-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: -3px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.global-toast-close:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.global-toast-close:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+@keyframes globalToastDropIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .global-toast-pill {
+    animation: none;
+  }
+}

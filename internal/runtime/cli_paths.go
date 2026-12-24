@@ -1,0 +1,182 @@
+package runtime
+
+import (
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+)
+
+// ResolveHostHomeDir returns the real host user home directory, preferring
+// CLOWDER_HOST_HOME when an isolated agent runtime (e.g. Antigravity) overrides HOME.
+func ResolveHostHomeDir() string {
+	return procutil.HostHomeDir()
+}
+
+// ClaudeConfigDir resolves the active Claude Code configuration directory
+// (CLAUDE_CONFIG_DIR or ~/.claude).
+func ClaudeConfigDir() string {
+	if v := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); v != "" {
+		return v
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
+
+// CodexHomeDir resolves the active Codex home directory (CODEX_HOME or ~/.codex).
+func CodexHomeDir() string {
+	if v := strings.TrimSpace(os.Getenv("CODEX_HOME")); v != "" {
+		return v
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".codex")
+}
+
+// AgyTokenPath resolves the plaintext Antigravity OAuth token file path.
+func AgyTokenPath() string {
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+}
+
+// GrokHomeDir resolves the active Grok CLI directory (GROK_HOME or ~/.grok).
+func GrokHomeDir() string {
+	if v := strings.TrimSpace(os.Getenv("GROK_HOME")); v != "" {
+		return v
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".grok")
+}
+
+// DevinCredPath resolves the active Devin credentials.toml path.
+func DevinCredPath() string {
+	if goruntime.GOOS == "windows" {
+		if app := strings.TrimSpace(os.Getenv("APPDATA")); app != "" {
+			return filepath.Join(app, "devin", "credentials.toml")
+		}
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "devin", "credentials.toml")
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".local", "share", "devin", "credentials.toml")
+}
+
+// KimiHomeDir resolves the active Kimi CLI data directory, supporting both
+// modern KIMI_CODE_HOME (~/.kimi-code) and legacy KIMI_SHARE_DIR (~/.kimi).
+func KimiHomeDir() string {
+	if v := strings.TrimSpace(os.Getenv("KIMI_CODE_HOME")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("KIMI_SHARE_DIR")); v != "" {
+		return v
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	kimiCodeDir := filepath.Join(home, ".kimi-code")
+	kimiLegacyDir := filepath.Join(home, ".kimi")
+	if dirHasAnyFile(kimiCodeDir, "credentials.json", "credentials", "oauth.json", "auth.json", "config.toml") {
+		return kimiCodeDir
+	}
+	if dirHasAnyFile(kimiLegacyDir, "credentials.json", "credentials", "oauth.json", "auth.json", "config.toml") {
+		return kimiLegacyDir
+	}
+	if info, err := os.Stat(kimiCodeDir); err == nil && info.IsDir() {
+		return kimiCodeDir
+	}
+	return kimiLegacyDir
+}
+
+// GeminiConfigDir resolves the Gemini CLI `.gemini` directory.
+// Official `@google/gemini-cli` treats GEMINI_CLI_HOME as a parent home root
+// and stores config/auth under `$GEMINI_CLI_HOME/.gemini/`. For backwards
+// compatibility with callers that point GEMINI_CLI_HOME directly at a `.gemini`
+// directory or flat test fixture directory, direct `.gemini` paths or flat
+// directories containing Gemini files (without a nested `.gemini`) are accepted.
+func GeminiConfigDir() string {
+	if v := strings.TrimSpace(os.Getenv("GEMINI_CLI_HOME")); v != "" {
+		clean := filepath.Clean(v)
+		if filepath.Base(clean) == ".gemini" {
+			return clean
+		}
+		nested := filepath.Join(clean, ".gemini")
+		if info, err := os.Stat(nested); err == nil && info.IsDir() {
+			return nested
+		}
+		if dirHasAnyFile(clean, "oauth_creds.json", "google_accounts.json", "settings.json") {
+			return clean
+		}
+		return nested
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini")
+}
+
+// DSHHomeDir resolves the active DeepSeek Harness directory (DSH_HOME or ~/.dsh).
+func DSHHomeDir() string {
+	if v := strings.TrimSpace(os.Getenv("DSH_HOME")); v != "" {
+		return v
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".dsh")
+}
+
+// OpenCodeAuthPath resolves the active OpenCode auth.json path.
+func OpenCodeAuthPath() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "opencode", "auth.json")
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".local", "share", "opencode", "auth.json")
+}
+
+// PiAgentDir resolves the active Pi coding agent directory (PI_CODING_AGENT_DIR or ~/.pi/agent).
+func PiAgentDir() string {
+	if v := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); v != "" {
+		return v
+	}
+	home := ResolveHostHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".pi", "agent")
+}
+
+func dirHasAnyFile(dir string, names ...string) bool {
+	if dir == "" {
+		return false
+	}
+	for _, n := range names {
+		if info, err := os.Stat(filepath.Join(dir, n)); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}

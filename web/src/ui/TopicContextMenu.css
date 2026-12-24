@@ -1,0 +1,121 @@
+/* TopicContextMenu — right-click context menu & copy submenu for sidebar topics */
+
+.topic-ctx-menu,
+.topic-ctx-submenu {
+  position: fixed;
+  z-index: 265;
+  min-width: 192px;
+  max-width: 256px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-pop);
+  user-select: none;
+  font-size: 0.92857rem;
+}
+
+.topic-ctx-submenu {
+  z-index: 266;
+  min-width: 184px;
+}
+
+.topic-ctx-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.topic-ctx-item {
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 0.89286rem;
+  color: var(--ink-strong);
+  text-align: left;
+  background: transparent;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.topic-ctx-item:hover:not(:disabled),
+.topic-ctx-item:focus-visible:not(:disabled),
+.topic-ctx-item.is-sub-open {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.topic-ctx-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.topic-ctx-item:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.topic-ctx-item.is-danger {
+  color: var(--danger);
+}
+
+.topic-ctx-item.is-danger:hover,
+.topic-ctx-item.is-danger:focus-visible,
+.topic-ctx-item.is-danger.is-confirming {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.topic-ctx-item.is-danger .topic-ctx-ico {
+  color: var(--danger);
+}
+
+.topic-ctx-delete-hint {
+  padding: 2px 9px 4px;
+  font-size: 0.78571rem;
+  line-height: 1.35;
+  color: var(--ink-3);
+  white-space: normal;
+}
+
+.topic-ctx-ico {
+  flex-shrink: 0;
+  color: var(--ink-2);
+}
+
+.topic-ctx-item:hover .topic-ctx-ico,
+.topic-ctx-item:focus-visible .topic-ctx-ico,
+.topic-ctx-item.is-sub-open .topic-ctx-ico {
+  color: var(--ink-strong);
+}
+
+.topic-ctx-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-ctx-count {
+  flex-shrink: 0;
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.topic-ctx-chevron {
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
+.topic-ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hairline);
+}

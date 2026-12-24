@@ -1,0 +1,209 @@
+/* HumanAvatar & HumanAvatarPicker — theme-tinted default initial & direct image upload */
+
+.human-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.human-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  user-select: none;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  background: var(--subtle);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-strong) 7%, transparent);
+}
+
+.human-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Default theme-tinted monogram surface (adapts to Cat Cafe / Minimal & Light / Dark) */
+.human-avatar[data-tone="theme"] {
+  background: color-mix(in srgb, var(--blue) 13%, var(--paper));
+  color: color-mix(in srgb, var(--blue) 82%, var(--ink-strong));
+}
+
+:root[data-ui-style="catcafe"] .human-avatar[data-tone="theme"] {
+  background: #f8eedc;
+  color: #8b5b1d;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="theme"] {
+  background: color-mix(in srgb, var(--blue) 19%, var(--card));
+  color: color-mix(in srgb, var(--blue) 86%, #ffffff);
+}
+
+:root[data-theme="dark"][data-ui-style="catcafe"] .human-avatar[data-tone="theme"] {
+  background: #352b1d;
+  color: #e2be82;
+}
+
+/* Backward-compatible pastel tones for remote peers or legacy saved avatars */
+.human-avatar[data-tone="blue"] {
+  background: #e6effa;
+  color: #295994;
+}
+
+.human-avatar[data-tone="sage"] {
+  background: #e7f2ea;
+  color: #2f6443;
+}
+
+.human-avatar[data-tone="amber"] {
+  background: #f8eedc;
+  color: #8b5b1d;
+}
+
+.human-avatar[data-tone="rose"] {
+  background: #f8e8ec;
+  color: #933c53;
+}
+
+.human-avatar[data-tone="violet"] {
+  background: #eeeaf7;
+  color: #54428a;
+}
+
+.human-avatar[data-tone="teal"] {
+  background: #e4f2f2;
+  color: #236268;
+}
+
+.human-avatar[data-tone="terracotta"] {
+  background: #f6eae3;
+  color: #8d4930;
+}
+
+.human-avatar[data-tone="slate"] {
+  background: #eaedf1;
+  color: #3f4a59;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="blue"] {
+  background: #1f2e40;
+  color: #96c0f5;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="sage"] {
+  background: #1f3127;
+  color: #98cfa9;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="amber"] {
+  background: #352b1d;
+  color: #e2be82;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="rose"] {
+  background: #372329;
+  color: #e8a4b5;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="violet"] {
+  background: #292438;
+  color: #bdb0ea;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="teal"] {
+  background: #1d3032;
+  color: #8ecbd0;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="terracotta"] {
+  background: #352520;
+  color: #e4aa93;
+}
+
+:root[data-theme="dark"] .human-avatar[data-tone="slate"] {
+  background: #272b31;
+  color: #b7c0cc;
+}
+
+/* Direct-upload avatar trigger */
+.human-avatar-picker {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.human-avatar-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.human-avatar-trigger.is-busy {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.human-avatar-hover {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(23, 23, 21, 0.42);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  pointer-events: none;
+}
+
+.human-avatar-trigger:hover:not(:disabled) .human-avatar-hover,
+.human-avatar-trigger:focus-visible:not(:disabled) .human-avatar-hover {
+  opacity: 1;
+}
+
+/* Quiet hover-only clear button when a custom avatar is set */
+.human-avatar-clear {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--elevated);
+  color: var(--ink-2);
+  box-shadow: 0 1px 3px rgba(15, 15, 15, 0.16), 0 0 0 1px var(--hairline-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.human-avatar-picker:hover .human-avatar-clear,
+.human-avatar-picker:focus-within .human-avatar-clear {
+  opacity: 1;
+}
+
+.human-avatar-clear:hover:not(:disabled) {
+  color: var(--ink-strong);
+  background: var(--card);
+}
+
+@media (hover: none) {
+  .human-avatar-clear {
+    opacity: 0.92;
+  }
+}

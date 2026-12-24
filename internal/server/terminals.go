@@ -1,0 +1,207 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/term"
+)
+
+type termClientMsg struct {
+	Type string `json:"type"`
+	Data string `json:"data,omitempty"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+}
+
+func (s *Server) handleListTerminals(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"terminals": s.terms.List(),
+	})
+}
+
+func (s *Server) handleCreateTerminal(w http.ResponseWriter, r *http.Request) {
+	var req term.CreateRequest
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if procutil.IsUNCOrDevicePath(req.Cwd) {
+		writeErr(w, http.StatusBadRequest, errors.New("UNC, device, and remote file:// paths are not supported"))
+		return
+	}
+	info, err := s.terms.Create(req)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, term.ErrTooManySessions) {
+			status = http.StatusTooManyRequests
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"terminal": info})
+}
+
+func (s *Server) handleDeleteTerminal(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	deleted := s.terms.Delete(id)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
+func (s *Server) handleClearTerminal(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if !s.terms.Clear(id) {
+		writeErr(w, http.StatusNotFound, errors.New("terminal session not found"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": true})
+}
+
+func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" && !isAllowedRequestOrigin(origin, r.Host) {
+		writeErr(w, http.StatusForbidden, errors.New("forbidden cross-origin terminal websocket"))
+		return
+	}
+
+	id := strings.TrimSpace(r.PathValue("id"))
+	sess, ok := s.terms.Get(id)
+	if !ok {
+		writeErr(w, http.StatusNotFound, errors.New("terminal session not found"))
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true, // Origin validated above and by corsMiddleware.
+	})
+	if err != nil {
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	conn.SetReadLimit(256 * 1024)
+
+	s.streamTerminalSession(r.Context(), conn, sess)
+}
+
+func (s *Server) streamTerminalSession(parentCtx context.Context, conn *websocket.Conn, sess *term.Session) {
+	ctx, cancel := context.WithCancel(parentCtx)
+	defer cancel()
+
+	sub, history, info := sess.Subscribe()
+	defer sess.Unsubscribe(sub)
+
+	if err := writeTermJSON(ctx, conn, map[string]any{"type": "meta", "session": info}); err != nil {
+		return
+	}
+	if len(history) > 0 {
+		if err := conn.Write(ctx, websocket.MessageBinary, history); err != nil {
+			return
+		}
+	}
+	if !info.Alive {
+		_ = writeTermExit(ctx, conn, info.ExitCode)
+		return
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		pumpTerminalOutput(ctx, conn, sess, sub, s.lifecycle.sseStopCh)
+	}()
+
+	pumpTerminalInput(ctx, conn, sess)
+	cancel()
+	wg.Wait()
+}
+
+func pumpTerminalOutput(
+	ctx context.Context,
+	conn *websocket.Conn,
+	sess *term.Session,
+	sub *term.Subscriber,
+	stopCh <-chan struct{},
+) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stopCh:
+			return
+		case chunk := <-sub.Data:
+			if err := conn.Write(ctx, websocket.MessageBinary, chunk); err != nil {
+				return
+			}
+		case <-sub.Done:
+			drainTerminalSub(ctx, conn, sub)
+			_ = writeTermExit(ctx, conn, sess.Info().ExitCode)
+			return
+		}
+	}
+}
+
+func drainTerminalSub(ctx context.Context, conn *websocket.Conn, sub *term.Subscriber) {
+	for {
+		select {
+		case chunk := <-sub.Data:
+			if err := conn.Write(ctx, websocket.MessageBinary, chunk); err != nil {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+func pumpTerminalInput(ctx context.Context, conn *websocket.Conn, sess *term.Session) {
+	for {
+		msgType, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		if msgType == websocket.MessageBinary {
+			if err := sess.Write(data); err != nil {
+				return
+			}
+			continue
+		}
+		var msg termClientMsg
+		if json.Unmarshal(data, &msg) != nil {
+			continue
+		}
+		switch msg.Type {
+		case "input":
+			if msg.Data != "" && sess.Write([]byte(msg.Data)) != nil {
+				return
+			}
+		case "resize":
+			_ = sess.Resize(msg.Cols, msg.Rows)
+		}
+	}
+}
+
+func writeTermJSON(ctx context.Context, conn *websocket.Conn, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return conn.Write(wctx, websocket.MessageText, raw)
+}
+
+func writeTermExit(ctx context.Context, conn *websocket.Conn, code *int) error {
+	exitCode := 0
+	if code != nil {
+		exitCode = *code
+	}
+	return writeTermJSON(ctx, conn, map[string]any{"type": "exit", "exitCode": exitCode})
+}

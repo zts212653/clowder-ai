@@ -1,0 +1,138 @@
+/* Unified Portaled Lightbox & Zoomable Media/Diagram Stage */
+
+.md-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.md-lightbox-panel {
+  background: var(--paper);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  width: min(94vw, 1120px);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.md-lightbox-panel.is-wide {
+  width: min(94vw, 1280px);
+  height: min(90vh, 880px);
+}
+
+.md-lightbox-panel.is-table-wide {
+  width: min(94vw, 1200px);
+  max-height: 88vh;
+}
+
+.md-lightbox-bar {
+  height: 40px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.md-lightbox-title-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+
+.md-lightbox-title {
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-lightbox-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.md-zoom-pct-btn {
+  min-width: 46px;
+  justify-content: center;
+  font-family: var(--font-code);
+  font-size: 0.82143rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollable stage: uses margin:auto on .md-zoom-pad instead of flex center so
+   overflowing content is NEVER clipped into unreachable negative scroll space. */
+.md-zoom-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  background: var(--paper);
+}
+
+.md-zoom-stage.is-pannable {
+  cursor: grab;
+  user-select: none;
+}
+
+.md-zoom-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.md-zoom-pad {
+  margin: auto;
+  padding: 24px;
+  flex-shrink: 0;
+}
+
+.md-zoom-surface {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.md-zoom-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.md-zoom-svg.is-unsized {
+  width: min(82vw, 900px);
+  height: min(72vh, 600px);
+}
+
+.md-zoom-svg > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+
+.md-lightbox-iframe-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 14px;
+}
+
+.md-visual-iframe-full {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+}

@@ -1,0 +1,69 @@
+import { useEffect, useState, type ImgHTMLAttributes } from "react";
+import { useI18n } from "../lib/i18n";
+import { isRelayTunneledMediaPath } from "../lib/mobileSheet";
+import { relayClient } from "../lib/relayClient";
+
+/**
+ * Resolves a daemon media URL so it works identically in local mode (direct src)
+ * and E2EE mobile relay mode (fetched & decrypted via relayClient.acquireBlobUrl).
+ */
+export function useRelayMediaUrl(src: string | undefined | null, hostId?: string, retry = 0): {
+  resolvedUrl: string;
+  loading: boolean;
+  failed: boolean;
+} {
+  const needsRelay = relayClient.isRemoteMode() && isRelayTunneledMediaPath(src);
+  const activeHostId = needsRelay ? hostId || relayClient.getActiveHostId() : "";
+  const [result, setResult] = useState<{ src: string; host: string; retry: number; url: string } | null>(null);
+  const current = result?.src === src && result?.host === activeHostId && result.retry === retry ? result : null;
+
+  useEffect(() => {
+    if (!needsRelay || !src) {
+      setResult(null);
+      return;
+    }
+    let cancelled = false;
+    const lease = relayClient.acquireBlobUrl(src, activeHostId || undefined, retry);
+    void lease.url
+      .then((url) => {
+        if (!cancelled) setResult({ src, host: activeHostId, retry, url });
+      })
+      .catch(() => {
+        if (!cancelled) setResult({ src, host: activeHostId, retry, url: "" });
+      });
+    return () => {
+      cancelled = true;
+      lease.release();
+    };
+  }, [needsRelay, src, activeHostId, retry]);
+
+  if (!needsRelay) {
+    return { resolvedUrl: src ?? "", loading: false, failed: false };
+  }
+  return {
+    resolvedUrl: current?.url ?? "",
+    loading: !current,
+    failed: current?.url === "",
+  };
+}
+
+interface RelayImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> {
+  src?: string;
+}
+
+export function RelayImage({ src, alt = "", className = "", ...rest }: RelayImageProps) {
+  const { L } = useI18n();
+  const { resolvedUrl, loading, failed } = useRelayMediaUrl(src);
+  if (failed) {
+    const fallbackLabel = alt || L("图片加载失败", "Failed to load image");
+    return (
+      <span className={`m-img-fallback ${className}`.trim()} role="img" aria-label={fallbackLabel}>
+        {fallbackLabel}
+      </span>
+    );
+  }
+  if (loading || !resolvedUrl) {
+    return <span className={`m-img-skeleton ${className}`.trim()} aria-hidden="true" />;
+  }
+  return <img src={resolvedUrl} alt={alt} className={className} {...rest} />;
+}

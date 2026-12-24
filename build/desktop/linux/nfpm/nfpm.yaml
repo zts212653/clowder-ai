@@ -1,0 +1,43 @@
+name: "clowder-desktop"
+arch: "__ARCH__"
+platform: "linux"
+version: "__VERSION__"
+section: "devel"
+priority: "optional"
+maintainer: "Clowder AI <noreply@clowder-ai.local>"
+description: "Clowder AI Local Multi-Agent Collaboration Workspace"
+vendor: "Clowder AI"
+homepage: "https://github.com/zts212653/clowder-ai"
+license: "MIT"
+release: "1"
+
+contents:
+  - src: "./bin/linux/clowder-desktop"
+    dst: "/usr/local/bin/clowder-desktop"
+    file_info:
+      mode: 0755
+  - src: "./bin/linux/clowder"
+    dst: "/usr/local/bin/clowder"
+    file_info:
+      mode: 0755
+  - src: "./cmd/clowder-desktop/assets/icon.png"
+    dst: "/usr/share/icons/hicolor/512x512/apps/clowder-desktop.png"
+  - src: "./build/desktop/linux/clowder-desktop.desktop"
+    dst: "/usr/share/applications/clowder-desktop.desktop"
+
+depends:
+  - libgtk-4-1
+  - libwebkitgtk-6.0-4
+
+overrides:
+  rpm:
+    depends:
+      - gtk4
+      - webkitgtk6.0
+  archlinux:
+    depends:
+      - gtk4
+      - webkitgtk-6.0
+
+scripts:
+  postinstall: "./build/desktop/linux/nfpm/scripts/postinstall.sh"

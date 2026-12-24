@@ -1,95 +1,21 @@
-# Security Policy
+# Clowder AI 安全政策
 
-## Reporting a Vulnerability
+## 私下报告漏洞
 
-If you discover a security vulnerability in Clowder AI, please report it responsibly.
+请发送邮件至 [security@clowder.ai](mailto:security@clowder.ai)，或通过 [GitHub Private Security Advisory](https://github.com/zts212653/clowder-ai/security/advisories/new) 私下提交。请勿在公开 Issue、讨论或 PR 中发布尚未修复的漏洞细节。
 
-**Do NOT open a public GitHub issue for security vulnerabilities.**
+请提供受影响版本、操作系统、触发条件、最小复现步骤和可能影响。请使用测试数据，移除凭据、个人信息与对话内容。
 
-Instead, please email: **security@clowder.ai** (or open a private security advisory on GitHub)
+我们会在收到报告后 **48 小时内**确认收件，并沟通修复时间表。维护者会与报告人核对影响、验证修复并协调公告。采用 **90 天负责任披露期**，自首次报告起满 90 天后可公开披露。
 
-We will acknowledge your report within 48 hours and provide a timeline for a fix.
+## v2 安全边界
 
-## Supported Versions
+- **本机工作台**。Go 单进程使用本机 SQLite 存储数据，主服务默认仅监听回环地址 `127.0.0.1:3030`。跨机好友功能默认开启独立局域网直连端口（`0.0.0.0:18991`，可在设置中关闭），仅收发验签加密好友包，不暴露主服务接口。请报告未经授权读取本地数据、越权执行命令或绕过访问控制的问题。
+- **跨机通信与默认联网**。手机远程访问默认关闭（`relay.json` 中 `enabled: false`）；但「允许通过猫咖号加我」默认开启（`friends.json` 中 `acceptRequests: true`），启动后会按需连接官方中继 `https://clowder.shrc.babelgo.cn`（由维护者 `@liu-zhengdong` 在腾讯云运营）并登记设备名（默认取电脑主机名）；正式版本默认每 24 小时向该中继发送一次 ≤4 KiB 的匿名用量统计。所有好友、群聊与远程消息均由端点进行端到端加密，中继仅转发密文并提供离线握手盲信箱与群聊短期密文暂存，绝不触碰明文。具体发送字段、可见元数据及关闭方式见 [README.md](README.md#网络连接隐私与关闭方式)。请报告身份验证、消息完整性或明文泄露问题。
+- **插件**。插件不能覆盖内置 CLI，静态资源访问受路径和文件类型限制。插件策略不提供操作系统级沙箱。请仅安装可信来源的插件，并报告策略绕过或目录越界。
 
-| Version | Supported |
-|---------|-----------|
-| Latest `main` | Yes |
-| Older releases | Best effort |
+## 源码与依赖
 
-## Security Model
+禁止向源码、测试样本和日志提交真实令牌、密钥或私人数据。发现泄露请立即撤销或轮换相关凭据并私下通知维护者。
 
-Clowder AI orchestrates AI agents that have access to code, files, and external services. Our security model is built around **Iron Laws** — non-negotiable constraints enforced in code, not just prompts.
-
-### Iron Laws
-
-1. **Data Sanctuary**
-   - Production data stores are isolated from development environments
-   - Development instances use separate ports/databases (e.g., Redis 6398 for dev, not production 6399)
-   - Agents in development mode cannot access production data
-
-2. **No Self-Review**
-   - An agent cannot approve its own code changes
-   - Cross-model-family review is preferred (e.g., Claude reviews GPT's code)
-   - Same-family different-individual is an acceptable fallback
-
-3. **Identity Immutability**
-   - Agents cannot impersonate other agents
-   - Identity is injected by the system, not self-declared
-   - Model family and capabilities are hard constraints
-
-### Security Boundaries
-
-| Boundary | Enforcement |
-|----------|------------|
-| Agent ↔ Production data | Port isolation + environment checks |
-| Agent ↔ Agent identity | System-level injection, not prompt-level |
-| Agent ↔ External services | API key management via environment variables |
-| User input ↔ Agent execution | Input sanitization + capability restrictions |
-
-### What We Scan For
-
-The sync pipeline (`scripts/sync-to-opensource.sh`) includes a layered security scan:
-
-- **API key values**: Zero tolerance in source code (test files with fake keys are allowed)
-- **Personal information**: Checked in all non-test source files
-- **Environment variable names**: Warning only (code legitimately reads env vars)
-- **Denylist patterns**: `.env`, `.pem`, `.key`, `.p12`, `cookies.json`, `dump.rdb`
-
-### Responsible Disclosure
-
-We follow a 90-day disclosure timeline:
-1. You report the vulnerability privately
-2. We acknowledge within 48 hours
-3. We develop and test a fix
-4. We release the fix and credit the reporter (unless anonymity is requested)
-5. After 90 days, the vulnerability may be publicly disclosed
-
-## Scope
-
-The following are **in scope** for security reports:
-
-- Authentication/authorization bypasses
-- Data leaks (production data accessible in dev mode)
-- Agent identity spoofing
-- Prompt injection leading to unauthorized actions
-- API key or secret exposure in exported/synced code
-- Cross-site scripting (XSS) in the Mission Hub UI
-
-The following are **out of scope**:
-
-- Issues in upstream AI provider APIs (report to the provider)
-- Social engineering attacks
-- Denial of service via API rate limiting (handled by providers)
-- Issues requiring physical access to the server
-
-## Dependencies
-
-We monitor dependencies for known vulnerabilities using:
-- GitHub Dependabot alerts
-- `pnpm audit` in CI pipeline
-
-## Contact
-
-- Security reports: **security@clowder.ai**
-- General questions: [GitHub Discussions](https://github.com/zts212653/clowder-ai/discussions)
+维护者应检查 Dependabot 告警，核对 Go 模块和 pnpm 锁文件中的受影响版本，更新依赖并运行相关回归测试。

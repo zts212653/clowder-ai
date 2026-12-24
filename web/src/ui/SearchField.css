@@ -1,0 +1,151 @@
+/* Unified SearchField — sibling of SelectField and NumberField */
+
+.srch-field {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid transparent;
+  color: var(--ink-3);
+  transition: background 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
+}
+
+.srch-field.is-full {
+  display: flex;
+  width: 100%;
+}
+
+.srch-field.is-disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+/* Size tiers */
+.srch-field.is-sm {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 7px 0 8px;
+  gap: 6px;
+  border-radius: 7px;
+}
+
+.srch-field.is-md {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px 0 10px;
+  gap: 7px;
+  border-radius: 8px;
+}
+
+.srch-field.is-lg {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  gap: 7px;
+  border-radius: 10px;
+}
+
+/* Variant: card (floating white card on canvas/toolbars, paired with SelectField filter) */
+.srch-field.is-card {
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+
+.srch-field.is-card:hover:not(.is-disabled) {
+  border-color: var(--hairline-strong);
+}
+
+.srch-field.is-card:focus-within {
+  background: var(--elevated);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+/* Variant: subtle (quiet recessed slot for sidebars, rails, and compact topbars) */
+.srch-field.is-subtle {
+  background: rgba(55, 53, 47, 0.055);
+}
+
+:root[data-theme="dark"] .srch-field.is-subtle {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.srch-field.is-subtle:hover:not(.is-disabled) {
+  background: rgba(55, 53, 47, 0.075);
+}
+
+:root[data-theme="dark"] .srch-field.is-subtle:hover:not(.is-disabled) {
+  background: rgba(255, 255, 255, 0.085);
+}
+
+.srch-field.is-subtle:focus-within {
+  background: var(--paper);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+.srch-ic {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  pointer-events: none;
+  transition: color 100ms ease;
+}
+
+.srch-field:focus-within .srch-ic {
+  color: var(--ink-2);
+}
+
+.srch-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink-strong);
+  font-size: 0.89286rem;
+}
+
+.srch-field.is-lg .srch-input {
+  font-size: 0.96429rem;
+}
+
+.srch-input::placeholder {
+  color: var(--ink-3);
+}
+
+.srch-clear {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.srch-field.is-md .srch-clear,
+.srch-field.is-lg .srch-clear {
+  width: 20px;
+  height: 20px;
+}
+
+.srch-clear:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.srch-clear:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .srch-field.is-lg .srch-input {
+    font-size: 1.14286rem;
+  }
+}

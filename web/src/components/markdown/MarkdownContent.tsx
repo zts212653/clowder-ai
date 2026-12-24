@@ -1,0 +1,555 @@
+import "katex/dist/katex.min.css";
+import React, {
+  Children,
+  isValidElement,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeKatex from "rehype-katex";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import type { Agent, Work } from "../../lib/api";
+import { buildMentionAliasTable, type FriendChipTarget } from "../../lib/composerHighlight";
+import { markdownUrlTransform, rehypeNormalizeLocalFileHrefs } from "../../lib/fileRef";
+import { useI18n } from "../../lib/i18n";
+import type { LightboxImageItem } from "../../lib/topicImages";
+import { extractReferencedTopicIdsFromText } from "../../lib/topicLink";
+import { resolveStreamingMarkdownThrottleMs } from "../../lib/topicStreamBatcher";
+import { useUIStyle } from "../../lib/uiStyle";
+import { useFileActions } from "../../ui/FileContextMenu";
+import type { OpenWork } from "../../ui/MessageWorkCard";
+import { useTopicLinkContext } from "../../ui/TopicLinkContext";
+import { CodeBlock } from "./CodeBlock";
+import { ImageLightbox } from "./FilePreviewModal";
+import { rehypeGithubHeadingSlugs } from "./githubCompat";
+import { HtmlVisualFrame } from "./HtmlVisualFrame";
+import {
+  ALERT_ICONS,
+  InsideLinkContext,
+  decorateMentions,
+  extractGitHubAlert,
+  extractText,
+  getAlertLabel,
+  renderImageNode,
+  renderInlineCodeNode,
+  renderLinkNode,
+  renderSourceNode,
+  renderVideoNode,
+  type MarkdownRenderContext,
+} from "./markdownDecorators";
+import { preprocessMarkdown } from "./preprocess";
+import { remarkAutolinkBoundary } from "./remarkAutolinkBoundary";
+import { TableBlock } from "./TableBlock";
+
+export interface MarkdownContentProps {
+  content: string;
+  topicId?: string;
+  basePath?: string;
+  agents?: Agent[];
+  friendTargets?: readonly FriendChipTarget[];
+  works?: readonly Work[];
+  streaming?: boolean;
+  compact?: boolean;
+  disableMentions?: boolean;
+  onOpenFile?: (fileRef: string) => void;
+  onOpenWork?: OpenWork;
+  onFillComposer?: (text: string) => void;
+  onSendPrompt?: (text: string) => void;
+  onOpenLightbox?: (img: LightboxImageItem) => void;
+}
+
+// Allow safe rich HTML elements (details/summary/kbd/mark/sub/sup/task checkbox/video) and math classes
+// before rehype-katex transforms math nodes into KaTeX DOM.
+// `clobberPrefix: ""` prevents double-prefixing GFM footnote IDs (`user-content-user-content-fn-*`)
+// since remark-rehype already prefixes footnote IDs and anchor lookups are scoped to `.md-root`.
+const sanitizeSchema = {
+  ...defaultSchema,
+  clobberPrefix: "",
+  tagNames: [
+    ...(defaultSchema.tagNames ?? []),
+    "details",
+    "summary",
+    "kbd",
+    "mark",
+    "sub",
+    "sup",
+    "ins",
+    "del",
+    "video",
+  ],
+  protocols: {
+    ...defaultSchema.protocols,
+    href: ["http", "https", "mailto", "file", "clowder"],
+    src: ["http", "https", "file", "data"],
+    poster: ["http", "https", "file", "data"],
+  },
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [
+      ...(defaultSchema.attributes?.code ?? []),
+      ["className", /^(language-.+|math-inline|math-display)$/],
+    ],
+    span: [
+      ...(defaultSchema.attributes?.span ?? []),
+      ["className", /^(math|math-inline|math-display)$/],
+    ],
+    div: [
+      ...(defaultSchema.attributes?.div ?? []),
+      ["className", /^(math|math-inline|math-display)$/],
+    ],
+    details: ["open"],
+    input: ["type", "checked", "disabled"],
+    video: [
+      "src",
+      "poster",
+      "controls",
+      "loop",
+      "muted",
+      "playsInline",
+      "preload",
+      "width",
+      "height",
+    ],
+  },
+};
+
+const REMARK_PLUGINS = [remarkGfm, remarkAutolinkBoundary, remarkMath];
+const REHYPE_PLUGINS: React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"] = [
+  rehypeRaw,
+  rehypeNormalizeLocalFileHrefs,
+  [rehypeSanitize, sanitizeSchema],
+  rehypeGithubHeadingSlugs,
+  [rehypeKatex, { throwOnError: false, strict: false }],
+];
+
+function createMarkdownComponents(
+  ctxRef: MutableRefObject<MarkdownRenderContext>,
+  segmentUnclosedFence: boolean,
+): Components {
+  const MarkdownCode: NonNullable<Components["code"]> = function MarkdownCode({ node: _node, ...rest }) {
+    const insideLink = useContext(InsideLinkContext);
+    return renderInlineCodeNode(rest, insideLink, ctxRef.current);
+  };
+  const MarkdownImage: NonNullable<Components["img"]> = function MarkdownImage({
+    node: _node, src, alt, title, width, height, className, ...rest
+  }) {
+    const insideLink = useContext(InsideLinkContext);
+    return renderImageNode(
+      { src, alt, title, width, height, className, ...rest },
+      insideLink,
+      ctxRef.current,
+    );
+  };
+  const MarkdownStrong: NonNullable<Components["strong"]> = function MarkdownStrong({
+    node: _node,
+    children,
+    ...rest
+  }) {
+    const insideLink = useContext(InsideLinkContext);
+    return <strong {...rest}>{decorateMentions(children, ctxRef.current, insideLink)}</strong>;
+  };
+  const MarkdownEm: NonNullable<Components["em"]> = function MarkdownEm({
+    node: _node,
+    children,
+    ...rest
+  }) {
+    const insideLink = useContext(InsideLinkContext);
+    return <em {...rest}>{decorateMentions(children, ctxRef.current, insideLink)}</em>;
+  };
+  const MarkdownDel: NonNullable<Components["del"]> = function MarkdownDel({
+    node: _node,
+    children,
+    ...rest
+  }) {
+    const insideLink = useContext(InsideLinkContext);
+    return <del {...rest}>{decorateMentions(children, ctxRef.current, insideLink)}</del>;
+  };
+  return {
+    pre({ children }) {
+      const ctx = ctxRef.current;
+      const child = Children.toArray(children)[0];
+      if (isValidElement<{ className?: string; children?: ReactNode }>(child)) {
+        const cls = child.props.className ?? "";
+        if (!cls.includes("math-display")) {
+          return (
+            <CodeBlock
+              className={cls}
+              code={extractText(child.props.children)}
+              topicId={ctx.topicId}
+              streaming={ctx.streaming && segmentUnclosedFence}
+              onFillComposer={ctx.onFillComposer}
+              onSendPrompt={ctx.onSendPrompt}
+            />
+          );
+        }
+      }
+      return <pre className="md-code-pre">{children}</pre>;
+    },
+    code: MarkdownCode,
+    p({ node: _node, children, ...rest }) {
+      return <p {...rest}>{decorateMentions(children, ctxRef.current)}</p>;
+    },
+    li({ node: _node, children, ...rest }) {
+      return <li {...rest}>{decorateMentions(children, ctxRef.current)}</li>;
+    },
+    td({ node: _node, children, ...rest }) {
+      return <td {...rest}>{decorateMentions(children, ctxRef.current)}</td>;
+    },
+    th({ node: _node, children, ...rest }) {
+      return <th {...rest}>{decorateMentions(children, ctxRef.current)}</th>;
+    },
+    h1({ node: _node, children, ...rest }) {
+      return <h1 {...rest}>{decorateMentions(children, ctxRef.current)}</h1>;
+    },
+    h2({ node: _node, children, ...rest }) {
+      return <h2 {...rest}>{decorateMentions(children, ctxRef.current)}</h2>;
+    },
+    h3({ node: _node, children, ...rest }) {
+      return <h3 {...rest}>{decorateMentions(children, ctxRef.current)}</h3>;
+    },
+    h4({ node: _node, children, ...rest }) {
+      return <h4 {...rest}>{decorateMentions(children, ctxRef.current)}</h4>;
+    },
+    h5({ node: _node, children, ...rest }) {
+      return <h5 {...rest}>{decorateMentions(children, ctxRef.current)}</h5>;
+    },
+    h6({ node: _node, children, ...rest }) {
+      return <h6 {...rest}>{decorateMentions(children, ctxRef.current)}</h6>;
+    },
+    strong: MarkdownStrong,
+    em: MarkdownEm,
+    del: MarkdownDel,
+    blockquote({ node: _node, children, ...rest }) {
+      const alert = extractGitHubAlert(children);
+      if (alert) {
+        const Icon = ALERT_ICONS[alert.kind];
+        return (
+          <div className={`md-alert is-${alert.kind}`}>
+            <div className="md-alert-title">
+              <Icon size={13.5} />
+              <span>{getAlertLabel(alert.kind, ctxRef.current.L)}</span>
+            </div>
+            <div className="md-alert-body">{alert.body}</div>
+          </div>
+        );
+      }
+      return <blockquote {...rest}>{children}</blockquote>;
+    },
+    table({ children }) {
+      return <TableBlock>{children}</TableBlock>;
+    },
+    a(props) {
+      return renderLinkNode(props, ctxRef.current);
+    },
+    source({ node: _node, ...rest }) {
+      return renderSourceNode(rest, ctxRef.current);
+    },
+    video({ node: _node, ...rest }) {
+      return renderVideoNode(rest, ctxRef.current);
+    },
+    img: MarkdownImage,
+  };
+}
+
+function MarkdownFrontmatterBlock({
+  entries,
+}: {
+  entries: Array<{ key: string; value: string }>;
+}) {
+  const { L } = useI18n();
+  const previewPairs = entries
+    .filter((e) => e.value && !e.value.includes("\n"))
+    .slice(0, 2)
+    .map((e) => `${e.key}: ${e.value.length > 36 ? `${e.value.slice(0, 35)}…` : e.value}`)
+    .join(" · ");
+  return (
+    <details className="md-frontmatter">
+      <summary className="md-frontmatter-summary">
+        <span className="md-frontmatter-badge">
+          {L(`属性 · ${entries.length}`, `Properties · ${entries.length}`)}
+        </span>
+        {previewPairs && <span className="md-frontmatter-preview">{previewPairs}</span>}
+      </summary>
+      <dl className="md-frontmatter-list">
+        {entries.map((e, ei) => (
+          <div key={`${e.key}-${ei}`} className="md-frontmatter-row">
+            <dt>{e.key}</dt>
+            <dd>{e.value || "—"}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function useMarkdownRenderContext({
+  content,
+  topicId,
+  basePath,
+  agents,
+  friendTargets,
+  works,
+  streaming,
+  disableMentions,
+  onOpenFile,
+  onOpenWork,
+  onFillComposer,
+  onSendPrompt,
+  onOpenLightbox,
+  setLightboxImg,
+  rootRef,
+}: MarkdownContentProps & {
+  streaming: boolean;
+  disableMentions: boolean;
+  setLightboxImg: React.Dispatch<React.SetStateAction<LightboxImageItem | null>>;
+  rootRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const { L, isEn, resolvedLocale } = useI18n();
+  const fileActions = useFileActions();
+  const topicLinkCtx = useTopicLinkContext();
+  const { presets } = useUIStyle();
+
+  const mentionAliasTable = useMemo(
+    () => buildMentionAliasTable(agents ?? [], presets, { includeUnavailable: true }),
+    [agents, presets],
+  );
+  const worksBySlug = useMemo(() => {
+    const map = new Map<string, Work>();
+    for (const w of works ?? []) {
+      if (w.slug) map.set(w.slug, w);
+    }
+    return map;
+  }, [works]);
+
+  useEffect(() => {
+    const ensure = topicLinkCtx.onEnsureTopicTitles;
+    if (!ensure || !content) return;
+    const ids = extractReferencedTopicIdsFromText(content);
+    const missing = ids.filter((id) => !topicLinkCtx.topicTitles.has(id));
+    if (missing.length > 0) ensure(missing);
+  }, [content, topicLinkCtx.topicTitles, topicLinkCtx.onEnsureTopicTitles]);
+
+  const currentCtx: MarkdownRenderContext = {
+    topicId,
+    basePath,
+    streaming,
+    disableMentions,
+    isEn,
+    L,
+    mentionAliasTable,
+    friendTargets,
+    worksBySlug,
+    topicTitles: topicLinkCtx.topicTitles,
+    onSelectTopic: topicLinkCtx.onSelectTopic,
+    loopTitles: topicLinkCtx.loopTitles,
+    onSelectLoop: topicLinkCtx.onSelectLoop,
+    onOpenMemberSettings: topicLinkCtx.onOpenMemberSettings,
+    knownMemberIds: topicLinkCtx.knownMemberIds,
+    onOpenFile,
+    onOpenWork,
+    onFillComposer,
+    onSendPrompt,
+    fileActions,
+    onOpenLightbox,
+    setLightboxImg,
+    rootRef,
+  };
+  const ctxRef = useRef<MarkdownRenderContext>(currentCtx);
+  ctxRef.current = currentCtx;
+
+  const renderContextToken = useMemo(
+    () => ({}),
+    [
+      topicId,
+      basePath,
+      streaming,
+      disableMentions,
+      resolvedLocale,
+      mentionAliasTable,
+      friendTargets,
+      worksBySlug,
+      topicLinkCtx.topicTitles,
+      topicLinkCtx.loopTitles,
+      topicLinkCtx.knownMemberIds,
+    ],
+  );
+
+  const components = useMemo(
+    () => ({
+      closed: createMarkdownComponents(ctxRef, false),
+      unclosed: createMarkdownComponents(ctxRef, true),
+    }),
+    [resolvedLocale],
+  );
+
+  return { components, renderContextToken };
+}
+
+const MemoizedMarkdownSegment = memo(function MarkdownSegment({
+  text,
+  components,
+  renderContextToken: _renderContextToken,
+}: {
+  text: string;
+  components: Components;
+  renderContextToken: object;
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
+      urlTransform={markdownUrlTransform}
+      components={components}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
+function useThrottledStreamingContent(content: string, streaming: boolean): string {
+  // `null` means pass-through mode so short or completed replies never trigger a duplicate render.
+  const [throttledContent, setThrottledContent] = useState<string | null>(null);
+  const latestRef = useRef(content);
+  const renderedRef = useRef(content);
+  const lastCommitAtRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  latestRef.current = content;
+
+  const delayMs = streaming ? resolveStreamingMarkdownThrottleMs(content.length) : 0;
+  const passThrough = !streaming || delayMs === 0 || renderedRef.current.length === 0;
+  const activeContent = passThrough ? content : (throttledContent ?? renderedRef.current);
+
+  if (passThrough) {
+    renderedRef.current = content;
+  }
+
+  useEffect(() => {
+    if (passThrough) {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastCommitAtRef.current = performance.now();
+      setThrottledContent((prev) => (prev === null ? null : null));
+      return;
+    }
+
+    if (content === renderedRef.current) return;
+
+    const elapsed = performance.now() - lastCommitAtRef.current;
+    if (elapsed >= delayMs) {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      renderedRef.current = content;
+      lastCommitAtRef.current = performance.now();
+      setThrottledContent((prev) => (prev === content ? prev : content));
+      return;
+    }
+
+    if (timerRef.current === null) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        const latest = latestRef.current;
+        renderedRef.current = latest;
+        lastCommitAtRef.current = performance.now();
+        setThrottledContent((prev) => (prev === latest ? prev : latest));
+      }, Math.max(1, Math.ceil(delayMs - elapsed)));
+    }
+  }, [content, delayMs, passThrough]);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  return activeContent;
+}
+
+function MarkdownContentInner(props: MarkdownContentProps) {
+  const {
+    content,
+    topicId,
+    streaming = false,
+    compact = false,
+    disableMentions = false,
+    onOpenFile,
+    onFillComposer,
+    onSendPrompt,
+  } = props;
+  const [lightboxImg, setLightboxImg] = useState<LightboxImageItem | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const renderContent = useThrottledStreamingContent(content, streaming);
+  const preprocessed = useMemo(
+    () => preprocessMarkdown(renderContent, streaming),
+    [renderContent, streaming],
+  );
+  const { components, renderContextToken } = useMarkdownRenderContext({
+    ...props,
+    content: renderContent,
+    streaming,
+    disableMentions,
+    setLightboxImg,
+    rootRef,
+  });
+
+  if (preprocessed.segments.length === 0) return null;
+
+  return (
+    <div ref={rootRef} className={`md-root${compact ? " is-compact" : ""}`}>
+      {preprocessed.segments.map((seg, idx) => {
+        if (seg.kind === "frontmatter") {
+          return <MarkdownFrontmatterBlock key={`fm-${idx}`} entries={seg.entries} />;
+        }
+        if (seg.kind === "visual") {
+          return (
+            <HtmlVisualFrame
+              key={`vis-${idx}-${seg.file}`}
+              file={seg.file}
+              title={seg.title}
+              topicId={topicId}
+              streaming={streaming}
+              onFillComposer={onFillComposer}
+              onSendPrompt={onSendPrompt}
+            />
+          );
+        }
+        return (
+          <MemoizedMarkdownSegment
+            key={`md-${idx}`}
+            text={seg.text}
+            components={seg.unclosedFence ? components.unclosed : components.closed}
+            renderContextToken={renderContextToken}
+          />
+        );
+      })}
+
+      {lightboxImg && (
+        <ImageLightbox
+          src={lightboxImg.src}
+          alt={lightboxImg.alt}
+          fileRef={lightboxImg.fileRef}
+          onOpenFile={onOpenFile}
+          onClose={() => setLightboxImg(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+export const MarkdownContent = memo(MarkdownContentInner);
