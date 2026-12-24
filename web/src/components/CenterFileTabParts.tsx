@@ -13,7 +13,12 @@ import {
 } from "lucide-react";
 import type { RefObject } from "react";
 import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
-import { describeFilePreviewError, PR1_MAX_WORK_VIDEO_BYTES } from "../lib/fileRef";
+import {
+  describeFilePreviewError,
+  PR1_MAX_WORK_VIDEO_BYTES,
+  REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+} from "../lib/fileRef";
+import { relayClient } from "../lib/relayClient";
 import { useI18n } from "../lib/i18n";
 import { isOfficeDocument } from "../lib/workFileKind";
 import type { WorkbenchTab } from "../lib/workbenchTabs";
@@ -151,8 +156,15 @@ function FileTabSystemActionButtons({ actionPath }: { actionPath: string }) {
 function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPath">) {
   const { L } = useI18n();
   const { topicId, tab, data, previewKind, actionPath, displayRef, downloadHref, isMd, isHtmlPreviewable, isCodeView, richMode, softWrap, selStart, quoteLabel, copied } = props;
+  const isRemoteOversizedVideo = Boolean(
+    data &&
+      previewKind === "video" &&
+      relayClient.isRemoteMode() &&
+      data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+  );
   const showDownloadBtn = Boolean(
     downloadHref &&
+      !isRemoteOversizedVideo &&
       (previewKind === "image" ||
         previewKind === "pdf" ||
         previewKind === "video" ||
@@ -169,8 +181,12 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
         /\.(html?|pdf|md|markdown)$/i.test(data.name)),
   );
 
-  const saveWorkDisabledReason =
-    data && previewKind === "video" && data.size > PR1_MAX_WORK_VIDEO_BYTES
+  const saveWorkDisabledReason = isRemoteOversizedVideo
+    ? L(
+        "当前远程连接暂不支持处理大视频，请在本机打开。",
+        "This remote connection cannot handle large videos right now. Open it on the host machine.",
+      )
+    : data && previewKind === "video" && data.size > PR1_MAX_WORK_VIDEO_BYTES
       ? L(
           "当前版本暂不支持将超过 64 MB 的视频存为作品，仍可本机播放和下载。",
           "Saving videos larger than 64 MB as works is not supported yet. Local playback and download remain available.",

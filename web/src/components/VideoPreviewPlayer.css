@@ -44,7 +44,7 @@
   border-radius: 999px;
   font-size: 0.82143rem;
   font-weight: 500;
-  color: var(--paper);
+  color: #fff;
   background: rgba(15, 23, 42, 0.72);
   pointer-events: none;
 }
@@ -52,4 +52,16 @@
 .video-preview-fallback {
   width: 100%;
   min-height: 240px;
+}
+
+@media (max-width: 420px) {
+  .video-preview-actions {
+    gap: 6px;
+  }
+
+  .video-preview-actions .center-viewer-action-pill,
+  .video-preview-actions .work-act-btn {
+    padding: 0 10px;
+    font-size: 0.82143rem;
+  }
 }

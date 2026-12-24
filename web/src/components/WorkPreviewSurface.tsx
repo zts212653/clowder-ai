@@ -401,9 +401,11 @@ function buildWorkSurfaceViewMeta({
     if (!externalPreviewUrl) return;
     void openQuickBrowserLink(externalPreviewUrl);
   };
-  const downloadUrl = rawUrl.startsWith("blob:")
-    ? rawUrl
-    : workVersionRawUrl(work.id, activeVer.version, true);
+  const downloadUrl = data.remoteVideoBlocked
+    ? ""
+    : rawUrl.startsWith("blob:")
+      ? rawUrl
+      : workVersionRawUrl(work.id, activeVer.version, true);
   const authorAgent = activeVer.agentId
     ? agentMap.get(activeVer.agentId)
     : work.agentId

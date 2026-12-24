@@ -77,13 +77,14 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 	isVideo := mediaKind == "video"
 	isHTML := ext == ".html" || ext == ".htm"
 	isLocal := localStorageRequest(r)
+	isRemoteTunnel := relay.IsRemoteTunnel(r.Context())
 
 	if isDownloadMode {
-		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isLocal, isVideo)
+		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isLocal, isRemoteTunnel, isVideo)
 		return
 	}
 	if isRawMode {
-		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isVideo)
+		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo)
 		return
 	}
 
@@ -235,9 +236,9 @@ func serveTopicFileDownload(
 	r *http.Request,
 	cleanPath, resolved, displayName, ext, mediaMIME string,
 	info os.FileInfo,
-	isLocal, isVideo bool,
+	isLocal, isRemoteTunnel, isVideo bool,
 ) {
-	if isVideo && !isLocal && info.Size() > relay.MaxTunnelRawMediaBytes {
+	if isVideo && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",
@@ -277,7 +278,7 @@ func serveTopicFileRaw(
 	r *http.Request,
 	cleanPath, resolved, displayName, mediaMIME string,
 	info os.FileInfo,
-	isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isVideo bool,
+	isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo bool,
 ) {
 	if isSandboxMode && isHTML {
 		if info.Size() > maxHTMLFilePreviewBytes {
@@ -301,7 +302,7 @@ func serveTopicFileRaw(
 		writeErr(w, http.StatusUnsupportedMediaType, errors.New("raw mode only supports previewable media files"))
 		return
 	}
-	if isVideo && !isLocal && info.Size() > relay.MaxTunnelRawMediaBytes {
+	if isVideo && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",

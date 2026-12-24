@@ -657,7 +657,8 @@ func (s *Server) handleGetWorkVersionRaw(w http.ResponseWriter, r *http.Request)
 	}
 	targetMediaType := parseBaseMediaType(targetMIME)
 	isVideoTarget := strings.HasPrefix(targetMediaType, "video/") || safeVideoMIMEs[targetExt] != ""
-	if isVideoTarget && !localStorageRequest(r) && targetSize > relay.MaxTunnelRawMediaBytes {
+	isRemoteTunnel := relay.IsRemoteTunnel(r.Context())
+	if isVideoTarget && isRemoteTunnel && targetSize > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",
@@ -681,7 +682,7 @@ func (s *Server) handleGetWorkVersionRaw(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, errors.New("snapshot file unavailable"))
 		return
 	}
-	if isVideoTarget && !localStorageRequest(r) && info.Size() > relay.MaxTunnelRawMediaBytes {
+	if isVideoTarget && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",

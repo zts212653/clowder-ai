@@ -24,10 +24,41 @@ export interface VideoPreviewPlayerProps {
   onRetry?: () => void;
 }
 
+function buildActionHint(
+  caps: { hasOpenInDefaultApp: boolean; hasDownload: boolean },
+  L: ReturnType<typeof useI18n>["L"],
+): { zh: string; en: string } {
+  if (caps.hasOpenInDefaultApp && caps.hasDownload) {
+    return {
+      zh: "你可以重试，或下载 / 用默认应用打开。",
+      en: "Retry, download, or open it in your default app.",
+    };
+  }
+  if (caps.hasOpenInDefaultApp) {
+    return {
+      zh: "你可以重试，或用默认应用打开。",
+      en: "Retry or open it in your default app.",
+    };
+  }
+  if (caps.hasDownload) {
+    return {
+      zh: "你可以重试，或下载后本地查看。",
+      en: "Retry or download it to view locally.",
+    };
+  }
+  void L;
+  return {
+    zh: "你可以点击重试重新加载。",
+    en: "Click Retry to try loading again.",
+  };
+}
+
 function describeMediaError(
   code: number | undefined,
+  caps: { hasOpenInDefaultApp: boolean; hasDownload: boolean },
   L: ReturnType<typeof useI18n>["L"],
 ): VideoErrorState {
+  const hint = buildActionHint(caps, L);
   switch (code) {
     case 1:
       return {
@@ -41,16 +72,16 @@ function describeMediaError(
       return {
         title: L("视频加载失败", "Failed to load video"),
         subtitle: L(
-          "读取视频流时发生网络或连接错误，请重试或用默认应用打开。",
-          "A network error interrupted video loading. Retry or open it in your default app.",
+          `读取视频流时发生网络或连接错误，${hint.zh}`,
+          `A network error interrupted video loading. ${hint.en}`,
         ),
       };
     case 3:
       return {
         title: L("视频解码失败", "Failed to decode video"),
         subtitle: L(
-          "文件可能已损坏，或当前播放器不支持该视频编码。",
-          "The file may be damaged or its codec may not be supported here.",
+          `文件可能已损坏，或当前播放器不支持该视频编码。${hint.zh}`,
+          `The file may be damaged or its codec may not be supported here. ${hint.en}`,
         ),
       };
     case 4:
@@ -60,10 +91,21 @@ function describeMediaError(
       return {
         title: L("暂时无法播放该视频", "Unable to play this video"),
         subtitle: L(
-          "视频请求失败或当前环境不支持该编码，你可以重试，或下载 / 用默认应用打开。",
-          "The video request failed or the format is not supported here. Retry, download, or open it locally.",
+          `视频请求失败或当前环境不支持该编码，${hint.zh}`,
+          `The video request failed or the format is not supported here. ${hint.en}`,
         ),
       };
+  }
+}
+
+function releaseMediaElement(el: HTMLVideoElement | null) {
+  if (!el) return;
+  try {
+    el.pause();
+    el.removeAttribute("src");
+    el.load();
+  } catch {
+    // ignore teardown errors from detached media elements
   }
 }
 
@@ -93,7 +135,8 @@ export function VideoPreviewPlayer({
 
   const effectiveSrc = useMemo(() => {
     if (!src || isRemoteBlocked) return "";
-    if (attempt === 0) return src;
+    // Do not append cache-busting query params to blob: URLs; rely on onRetry to re-issue them.
+    if (attempt === 0 || src.startsWith("blob:")) return src;
     const sep = src.includes("?") ? "&" : "?";
     return `${src}${sep}_r=${attempt}`;
   }, [src, isRemoteBlocked, attempt]);
@@ -102,15 +145,13 @@ export function VideoPreviewPlayer({
     setPhase("loading");
     setErrorState(null);
     const el = videoRef.current;
+    // Restore src after React.StrictMode simulated unmount/remount cleanup.
+    if (el && effectiveSrc && el.getAttribute("src") !== effectiveSrc) {
+      el.setAttribute("src", effectiveSrc);
+      el.load();
+    }
     return () => {
-      if (!el) return;
-      try {
-        el.pause();
-        el.removeAttribute("src");
-        el.load();
-      } catch {
-        // ignore teardown errors from detached media elements
-      }
+      releaseMediaElement(el);
     };
   }, [effectiveSrc]);
 
@@ -164,7 +205,7 @@ export function VideoPreviewPlayer({
         <AlertCircle size={28} className="center-viewer-fallback-ico" />
         <div className="center-viewer-fallback-title">{errorState.title}</div>
         <div className="center-viewer-fallback-sub">{errorState.subtitle}</div>
-        <div className="center-viewer-fallback-actions">
+        <div className="center-viewer-fallback-actions video-preview-actions">
           <button
             type="button"
             className="center-viewer-action-pill is-primary"
@@ -221,7 +262,17 @@ export function VideoPreviewPlayer({
         onSeeking={() => setPhase((prev) => (prev === "error" ? prev : "seeking"))}
         onError={(e) => {
           const code = e.currentTarget.error?.code;
-          setErrorState(describeMediaError(code, L));
+          releaseMediaElement(e.currentTarget);
+          setErrorState(
+            describeMediaError(
+              code,
+              {
+                hasOpenInDefaultApp: Boolean(onOpenInDefaultApp),
+                hasDownload: Boolean(downloadHref),
+              },
+              L,
+            ),
+          );
           setPhase("error");
         }}
       />

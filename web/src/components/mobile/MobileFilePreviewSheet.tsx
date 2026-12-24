@@ -1,7 +1,9 @@
 import { Copy, FileCode2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { TopicFilePreview } from "../../lib/api";
+import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../../lib/fileRef";
 import { writeTextToClipboard } from "../../lib/messageCopy";
+import { relayClient } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import { RelayImage } from "../../ui/RelayImage";
@@ -87,6 +89,15 @@ export function MobileFilePreviewSheet({
               })
             }
           />
+        </div>
+      ) : filePreviewData?.previewKind === "video" &&
+        relayClient.isRemoteMode() &&
+        filePreviewData.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES ? (
+        <div className="m-bs-empty">
+          {L(
+            "当前远程连接暂不支持预览大视频，请在本机打开。",
+            "This remote connection cannot preview large videos right now. Open it on the host machine.",
+          )}
         </div>
       ) : filePreviewData?.isBinary ? (
         <div className="m-bs-empty">
