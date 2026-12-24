@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -321,10 +322,7 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		eng.SetAgentReadinessResolver(s.EvaluateAgentsReadiness)
 		eng.SetAuthFailureObserver(s.ReportAgentAuthFailure)
 		eng.SetQuotaExhaustedObserver(s.ReportAgentQuotaExhausted)
-		eng.SetTurnSuccessObserver(func(agent store.Agent) {
-			s.ClearAgentAuthFailure(agent)
-			s.ClearAgentQuotaExhausted(agent)
-		})
+		eng.SetTurnSuccessObserver(s.onTurnSuccess)
 		s.fsWatcher = newFSWatcher(func(topicID string, ev engine.SSEEvent) {
 			eng.Broker().Publish(topicID, ev)
 		})
@@ -338,6 +336,28 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 	s.registerRoutes()
 	s.ensureCommonsWatcher()
 	return s
+}
+
+func (s *Server) onTurnSuccess(agent store.Agent) {
+	s.ClearAgentAuthFailure(agent)
+	s.ClearAgentQuotaExhausted(agent)
+	if strings.TrimSpace(agent.AccountID) != "" {
+		return
+	}
+	adapter := strings.TrimSpace(agent.Adapter)
+	s.harnessState.mu.Lock()
+	for i, h := range s.harnessState.cache {
+		if h.AuthStatus == runtime.AuthStateLoggedOut && strings.EqualFold(h.ID, adapter) {
+			// Readers may still hold the previous snapshot.
+			cache := slices.Clone(s.harnessState.cache)
+			cache[i].AuthStatus, cache[i].AuthDetail, cache[i].AuthAccount = runtime.AuthStateUnknown, "", ""
+			s.harnessState.cache = cache
+			s.harnessState.mu.Unlock()
+			s.triggerAsyncHarnessRefresh(true, 12*time.Second)
+			return
+		}
+	}
+	s.harnessState.mu.Unlock()
 }
 
 func (s *Server) SetVersion(v string) {

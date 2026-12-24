@@ -382,3 +382,52 @@ func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T
 		t.Fatalf("expected escalation to reset back to step 1 after successful turn, got %+v", rec3)
 	}
 }
+
+func TestTurnSuccessRefreshesDefaultAuth(t *testing.T) {
+	isolateAccountsTestEnv(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "readiness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+	agent := store.Agent{ID: "agy", Adapter: "antigravity", Available: true}
+	h := runtime.DetectedHarness{ID: agent.Adapter, Installed: true, AuthStatus: runtime.AuthStateLoggedOut}
+	srv.harnessState.cache = []runtime.DetectedHarness{h}
+	srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness {
+		fresh := h
+		fresh.AuthStatus = runtime.AuthStateLoggedIn
+		return []runtime.DetectedHarness{fresh}
+	}
+	unavailable := func() bool {
+		return srv.EvaluateAgentsReadiness(context.Background(), []store.Agent{agent})[0].RuntimeUnavailable
+	}
+	ev, stop := eng.Broker().Subscribe("*")
+	defer stop()
+	bound := agent
+	bound.AccountID = "other"
+	srv.onTurnSuccess(bound)
+	srv.lifecycle.bgWG.Wait()
+	if !unavailable() {
+		t.Fatal("bound success changed default auth")
+	}
+	srv.onTurnSuccess(agent)
+	srv.lifecycle.bgWG.Wait()
+	if unavailable() || srv.harnessState.cache[0].AuthStatus != runtime.AuthStateLoggedIn {
+		t.Fatal("default auth did not recover")
+	}
+	select {
+	case event := <-ev:
+		if event.Type != "agents_changed" {
+			t.Fatal(event.Type)
+		}
+	default:
+		t.Fatal("missing agents_changed")
+	}
+	srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness { t.Error("ready turn started a probe"); return nil }
+	srv.onTurnSuccess(agent)
+	srv.lifecycle.bgWG.Wait()
+}

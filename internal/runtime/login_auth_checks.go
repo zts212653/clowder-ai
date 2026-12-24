@@ -140,10 +140,10 @@ func checkCodexAuth(ctx context.Context, binPath string) AuthStatus {
 func parseCodexLoginStatus(out []byte, ok bool) AuthStatus {
 	txt := strings.TrimSpace(ansiEscapeRe.ReplaceAllString(string(out), ""))
 	lower := strings.ToLower(txt)
-	if strings.Contains(lower, "not logged in") || (!ok && txt != "") {
+	if strings.Contains(lower, "not logged in") {
 		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 	}
-	if strings.Contains(lower, "logged in") {
+	if ok && strings.Contains(lower, "logged in") {
 		acct := strings.TrimSpace(strings.TrimPrefix(txt, "Logged in using "))
 		if acct == txt {
 			acct = ""
@@ -270,14 +270,17 @@ func parseAntigravityAuthOutput(raw string, ok bool) AuthStatus {
 	if strings.Contains(lower, "unknown flag") || strings.Contains(lower, "unknown command") || strings.Contains(lower, "unrecognized") {
 		return AuthStatus{State: AuthStateUnknown}
 	}
+	if strings.Contains(lower, "not signed in") || strings.Contains(lower, "not logged in") || strings.Contains(lower, "no credentials") {
+		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
+	}
+	if !ok {
+		return AuthStatus{State: AuthStateUnknown}
+	}
 	if m := agySignedInRe.FindStringSubmatch(txt); len(m) == 2 {
 		return AuthStatus{State: AuthStateLoggedIn, Account: strings.TrimRight(m[1], ".,;:")}
 	}
-	if ok && (strings.Contains(lower, "signed in") || strings.Contains(lower, "logged in")) {
+	if strings.Contains(lower, "signed in") || strings.Contains(lower, "logged in") {
 		return AuthStatus{State: AuthStateLoggedIn, Account: "Antigravity"}
-	}
-	if strings.Contains(lower, "not signed in") || strings.Contains(lower, "not logged in") || strings.Contains(lower, "no credentials") || (!ok && txt != "") {
-		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 	}
 	return AuthStatus{State: AuthStateUnknown}
 }
