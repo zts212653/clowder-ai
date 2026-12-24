@@ -511,7 +511,7 @@ func TestSearchCJKAtScaleTwoThousandMemories(t *testing.T) {
 			if i == 17 {
 				text = target
 			}
-			if _, err := svc.saveTx(ctx, tx, actor, Memory{Text: text, Scope: ScopeProject}); err != nil {
+			if _, err := svc.saveTx(ctx, tx, actor, Memory{Text: text, Scope: ScopeProject}, false); err != nil {
 				return err
 			}
 		}
@@ -1062,10 +1062,10 @@ func TestAutoExtractFollowsConfiguredLocale(t *testing.T) {
 			actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "p-locale")}
 			err = svc.handleTurn(ctx, svc.Store, comp, Event{
 				Kind: "turn", TopicID: "topic-1", AgentID: actor.Agent, Project: actor.Project,
-				Channel: "public", UserText: "记住：提炼语言要跟界面一致",
+				Channel: "public", UserText: "记住：提炼语言要跟界面一致 token: abcdefghijklmnopqrstuvwxyz",
 			})
 			must(t, err == nil, "handleTurn: %v", err)
-			must(t, gotSystem == tc.wantSystem && strings.Contains(gotUser, "提炼语言"),
+			must(t, gotSystem == tc.wantSystem && strings.Contains(gotUser, "提炼语言") && !strings.Contains(gotUser, "abcdefghijklmnopqrstuvwxyz"),
 				"extract prompt locale mismatch: system=%q user=%q", gotSystem, gotUser)
 			items, err := svc.ListItems(ctx, "提炼语言", ScopeProject)
 			must(t, err == nil && len(items) == 1 && items[0].Kind == KindFact && items[0].Text == "提炼语言跟随界面语言",
@@ -1147,7 +1147,9 @@ func TestExtractionCapsFactsAtFourAndPromptsRejectNoise(t *testing.T) {
 	})
 	must(t, err == nil, "handleTurn: %v", err)
 	items, err := svc.ListItems(ctx, "", ScopeProject)
-	must(t, err == nil && len(items) == 4, "cap after extraction should keep exactly %d facts, got %d: %v", maxFacts, len(items), err)
+	must(t, err == nil && len(items) == 3, "project facts: %+v %v", items, err)
+	global, err := svc.ListItems(ctx, "", ScopeGlobal)
+	must(t, err == nil && len(global) == 1 && global[0].Kind == KindRule, "global rule: %+v %v", global, err)
 	for _, it := range items {
 		must(t, it.Text != "超过上限的第五条", "fifth fact must be dropped by maxFacts: %+v", items)
 	}
@@ -1156,7 +1158,7 @@ func TestExtractionCapsFactsAtFourAndPromptsRejectNoise(t *testing.T) {
 func TestHandleTurnAttributesProjectlessLocalUserEventToOrganizer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	const fact = "以后所有周报都只写三行"
+	const fact = "周报模板位于文档目录"
 	comp := func(_ context.Context, agentID, _, user string) (string, error) {
 		if agentID != "agent-organizer" {
 			t.Errorf("extractor agent = %q, want organizer", agentID)
@@ -1164,7 +1166,7 @@ func TestHandleTurnAttributesProjectlessLocalUserEventToOrganizer(t *testing.T) 
 		if !strings.Contains(user, fact) {
 			t.Errorf("extractor input missing user text: %s", user)
 		}
-		return `{"facts":[{"text":"以后所有周报都只写三行","kind":"rule"}]}`, nil
+		return `{"facts":[{"text":"周报模板位于文档目录","kind":"fact"}]}`, nil
 	}
 	svc := openSvc(t, t.TempDir(), WithCompleter(comp))
 	_, err := svc.SetConfig(ctx, Config{Enabled: true, DreamIntervalMinutes: 60, AgentID: "agent-organizer"})
@@ -1183,7 +1185,7 @@ func TestHandleTurnAttributesProjectlessLocalUserEventToOrganizer(t *testing.T) 
 	other := Actor{Agent: "agent-other"}
 	items, err := svc.ListItems(ctx, "", ScopeAgent)
 	must(t, err == nil, "list agent scope: %v", err)
-	must(t, len(items) == 1 && items[0].Text == "以后所有周报都只写三行" && items[0].Scope == ScopeAgent && items[0].AgentID == "agent-organizer" && items[0].ProjectID == "",
+	must(t, len(items) == 1 && items[0].Text == "周报模板位于文档目录" && items[0].Scope == ScopeAgent && items[0].AgentID == "agent-organizer" && items[0].ProjectID == "",
 		"projectless user event must be owned by organizer: %+v %v", items, err)
 	got := searchIDs(t, svc, owner, Query{Query: "周报", Limit: 10})
 	must(t, len(got) == 1 && got[0] == items[0].ID, "organizer should read own item: %v", got)
@@ -1223,4 +1225,82 @@ func TestHandleTurnRejectedAfterDisableOrAgentSwitchDuringExtraction(t *testing.
 	must(t, svc.handleTurn(ctx, svc.Store, switchCompleter, ev) == nil, "handleTurn switched path")
 	items, err = svc.ListItems(ctx, "", ScopeProject)
 	must(t, err == nil && len(items) == 0, "in-flight write must be dropped after agent switch: %+v %v", items, err)
+}
+
+func TestHandleTurnGlobalScopeAndForgottenRules(t *testing.T) {
+	ctx := context.Background()
+	a, b := Actor{Project: t.TempDir()}, Actor{Project: t.TempDir()}
+	svc := openSvc(t, t.TempDir())
+	_, err := svc.SetConfig(ctx, Config{Enabled: true, AgentID: "organizer", DreamIntervalMinutes: 60})
+	must(t, err == nil, "config: %v", err)
+	for _, scope := range []string{ScopeGlobal, ScopeProject} {
+		m := save(t, svc, a, Input{Scope: scope, Kind: KindRule, Text: "retired" + scope})
+		if scope == ScopeProject {
+			must(t, len(searchIDs(t, svc, b, Query{Query: m.Text})) == 0, "project rule leaked")
+		}
+		if err := svc.Forget(ctx, a, m.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	comp := func(context.Context, string, string, string) (string, error) {
+		return `{"facts":[{"kind":"rule","text":"retiredglobal"},{"kind":"rule","text":"retiredproject"},{"kind":"rule","text":"portableRule"}]}`, nil
+	}
+	err = svc.handleTurn(ctx, svc.Store, comp, Event{Kind: "turn", Channel: "public", Project: a.Project, UserText: "retiredglobal retiredproject portableRule"})
+	must(t, err == nil, "turn: %v", err)
+	rows, err := svc.ListItems(ctx, "", ScopeGlobal)
+	must(t, err == nil && len(rows) == 1 && rows[0].Text == "portableRule", "global: %+v %v", rows, err)
+	must(t, len(searchIDs(t, svc, b, Query{Query: "portableRule"})) == 1, "missing cross-project rule")
+	save(t, svc, a, Input{Scope: ScopeGlobal, Kind: KindRule, Text: "retiredglobal"})
+	must(t, len(searchIDs(t, svc, b, Query{Query: "retiredglobal"})) == 1, "explicit save blocked")
+}
+
+func TestMemoryAutomationOffSkipsExtraction(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	comp := func(context.Context, string, string, string) (string, error) {
+		t.Error("unexpected model call")
+		return "", nil
+	}
+	svc := openSvc(t, dir, WithCompleter(comp))
+	check := func() {
+		t.Helper()
+		must(t, !svc.WorkerRunning(), "worker running with automation off")
+		if err := svc.handleTurn(ctx, svc.Store, comp, Event{Kind: "turn", Channel: "public", UserText: "remember this"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check()
+	for _, on := range []bool{true, false} {
+		if _, err := svc.SetConfig(ctx, Config{Enabled: on, DreamEnabled: on, AgentID: "organizer", DreamIntervalMinutes: 60}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check()
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc = openSvc(t, dir, WithCompleter(comp))
+	check()
+}
+
+func TestHandleTurnProjectlessGlobalKinds(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{KindRule, KindProfile, KindPreference} {
+		t.Run(kind, func(t *testing.T) {
+			svc := openSvc(t, t.TempDir())
+			owner := Actor{Agent: "organizer"}
+			_, err := svc.SetConfig(ctx, Config{Enabled: true, AgentID: owner.Agent, DreamIntervalMinutes: 60})
+			must(t, err == nil, "config: %v", err)
+			old := save(t, svc, owner, Input{Scope: ScopeAgent, Kind: kind, Text: "retired detail"})
+			if err := svc.Forget(ctx, owner, old.ID); err != nil {
+				t.Fatal(err)
+			}
+			comp := func(context.Context, string, string, string) (string, error) {
+				return fmt.Sprintf(`{"facts":[{"kind":%q,"text":"retired detail"},{"kind":%q,"text":"current detail"}]}`, kind, kind), nil
+			}
+			err = svc.handleTurn(ctx, svc.Store, comp, Event{Kind: "turn", Channel: "public", UserText: "retired detail and current detail"})
+			must(t, err == nil, "turn: %v", err)
+			rows, err := svc.ListItems(ctx, "", ScopeGlobal)
+			must(t, err == nil && len(rows) == 1 && rows[0].Text == "current detail" && rows[0].Kind == kind, "global: %+v %v", rows, err)
+		})
+	}
 }

@@ -85,7 +85,6 @@ func (s *Service) handleTurn(ctx context.Context, st *Store, comp Completer, ev 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	scope, owner := scopeOf(actor)
 	return st.write(ctx, func(tx *sql.Tx) error {
 		// Re-check inside the write transaction (same tx conn) so disabling the
 		// service or switching its agent while the model call is in flight cannot
@@ -98,7 +97,7 @@ func (s *Service) handleTurn(ctx context.Context, st *Store, comp Completer, ev 
 			return nil
 		}
 		for _, f := range analysis.Facts {
-			if _, err := st.saveTx(ctx, tx, actor, Memory{Scope: scope, Owner: owner, Kind: f.Kind, Text: f.Text, Key: f.Key}); err != nil && !errors.Is(err, ErrInvalid) {
+			if _, err := st.saveTx(ctx, tx, actor, Memory{Kind: f.Kind, Text: f.Text, Key: f.Key}, true); err != nil && !errors.Is(err, ErrInvalid) {
 				return err
 			}
 		}

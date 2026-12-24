@@ -159,10 +159,3 @@ func (s *Store) lastDreamAt(ctx context.Context, scope, owner string) (int64, er
 	err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(at),0) FROM dream_runs WHERE scope=? AND owner=?", scope, owner).Scan(&at)
 	return at, err
 }
-func scopeOf(a Actor) (scope, owner string) {
-	scope, owner = ScopeAgent, a.Agent
-	if a.Project != "" {
-		scope, owner = ScopeProject, a.Project
-	}
-	return
-}

@@ -265,3 +265,58 @@ func TestMemoryCLIDreamTimeoutSurfacesClearError(t *testing.T) {
 		t.Fatalf("expected clean 504 timeout error, got: %q", msg)
 	}
 }
+func TestMemoryCLIManualCRUDWithAutomationOff(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "clowder.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	t.Setenv("CLOWDER_TOPIC_ID", "")
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	reg := runtime.NewDefaultRegistry()
+	for _, phase := range []string{"default", "disabled", "reopened"} {
+		t.Run(phase, func(t *testing.T) {
+			srv := server.New(st, engine.New(st, reg), reg)
+			srv.SetMemoryDir(filepath.Join(root, "memory"))
+			defer srv.Close()
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+			t.Setenv("CLOWDER_API_URL", ts.URL)
+			if phase == "disabled" {
+				for _, on := range []bool{true, false} {
+					cfg := memory.Config{Enabled: on, DreamEnabled: on, AgentID: "codex", DreamIntervalMinutes: 60}
+					if _, err := memoryRequest(ts.Client(), ts.URL, http.MethodPut, "/api/v1/memory/config", cfg, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			run := func(args ...string) string {
+				t.Helper()
+				var out bytes.Buffer
+				if err := runMemoryCLI(args, "", &out); err != nil {
+					t.Fatal(args, err)
+				}
+				return out.String()
+			}
+			var status memory.Status
+			if err := json.Unmarshal([]byte(run("status")), &status); err != nil || status.Config.Enabled || status.Config.DreamEnabled {
+				t.Fatalf("status %+v %v", status, err)
+			}
+			var m memory.Memory
+			key := "manual" + phase
+			if err := json.Unmarshal([]byte(run("save", "--scope", "global", key)), &m); err != nil || m.ID == "" {
+				t.Fatalf("save %+v %v", m, err)
+			}
+			for _, op := range []string{"search", "list"} {
+				if got := run(op, key); !strings.Contains(got, m.ID) {
+					t.Fatalf("%s: %s", op, got)
+				}
+			}
+			run("forget", m.ID)
+			if strings.Contains(run("list", key), m.ID) {
+				t.Fatal("forgotten item still visible")
+			}
+		})
+	}
+}
