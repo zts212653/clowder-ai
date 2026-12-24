@@ -367,6 +367,7 @@ import {
   isTransientCliExitCode1,
   preflightRace,
 } from './invoke-helpers.js';
+import { awaitHostEffortWrite } from '../session-contract/host-effort-write.js';
 import { MEMBER_TIMEOUT_REASON, MemberOutputTimeout, type MemberTimeoutEvent } from './member-output-timeout.js';
 import type { TaskProgressItem, TaskProgressStatus, TaskProgressStore } from './TaskProgressStore.js';
 import { assertToolExecutionPolicySupported, normalizeToolExecutionPolicy } from './tool-execution-policy.js';
@@ -1929,7 +1930,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let activeServiceIterator: AsyncIterator<AgentMessage> | null = null;
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
   // F262: credential writes the provider confirmed this turn. The reply is not complete until every
-  // one of them has reached the thread store, so a restart right after it still finds what to undo.
+  // one of them has reached the thread store, so a restart right after it still finds what to undo —
+  // but no longer than the turn's own deadline and abort signal (see awaitHostEffortWrite).
   const hostEffortWrites = new Set<Promise<void>>();
   const settleHostEffortWrites = async (): Promise<void> => {
     while (hostEffortWrites.size > 0) await Promise.allSettled([...hostEffortWrites]);
@@ -3888,16 +3890,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(hostAppliedEffort ? { hostAppliedEffort } : {}),
       // F262: the provider's confirmation of what it wrote to one native session is persisted with the
       // thread, so a later process can still undo it. A failed write only costs that undo, never the
-      // turn; the reply still waits for it before it completes.
+      // turn; the reply waits for it before it completes, bounded by the turn's deadline and abort.
       recordHostEffortApplied: (nativeSessionId, effort) => {
-        const write = Promise.resolve()
-          .then(() => deps.threadStore?.updateMemberEffortApplied(threadId, catId, nativeSessionId, effort))
-          .catch((error) => {
-            log.warn(
-              { err: error, threadId, catId, nativeSessionId },
-              'recordHostEffortApplied: thread store update failed',
-            );
-          });
+        const write = (async () => {
+          const { outcome, error } = await awaitHostEffortWrite(
+            Promise.resolve().then(() =>
+              deps.threadStore?.updateMemberEffortApplied(threadId, catId, nativeSessionId, effort),
+            ),
+            signal,
+          );
+          if (outcome === 'stored') return;
+          log.warn(
+            { threadId, catId, nativeSessionId, outcome, ...(error !== undefined ? { err: error } : {}) },
+            outcome === 'failed'
+              ? 'recordHostEffortApplied: thread store update failed'
+              : 'recordHostEffortApplied: thread store write did not settle within the turn; the reply continues without this credential',
+          );
+        })();
         hostEffortWrites.add(write);
         void write.then(() => hostEffortWrites.delete(write));
         return write;

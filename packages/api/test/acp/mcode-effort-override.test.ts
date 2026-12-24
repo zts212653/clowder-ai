@@ -1,6 +1,7 @@
 import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -494,6 +495,46 @@ test('clearing an older session restored as current undoes its own tier and leav
     assert.equal(agent.state.efforts['native-1'], 'max');
     assert.deepEqual(threadStore.getMemberEffortApplied(threadId, catId, userId), { 'native-1': 'max' });
   } finally {
+    await member.stop();
+  }
+});
+
+// The tier is already in the session when the provider confirms it; the confirmation is only what a
+// later clear needs. A thread store that never answers must not outlast the operator's stop.
+test('stopping after the agent adopted the tier does not wait for a stalled credential write', async () => {
+  const agent = createFakeMcode({ target: M4 });
+  const member = scriptedAcpMember({
+    config: { id: `mcode-effort-${nextId++}`, clientId: 'acp', defaultModel: M4, mcpSupport: false },
+    client: agent.client,
+    acpConfig: MCODE_LAUNCH,
+    projectRoot: '/tmp',
+  });
+  const entered = Promise.withResolvers<void>();
+  const stalled = Promise.withResolvers<void>();
+  const controller = new AbortController();
+  const events: Event[] = [];
+  const result = (async () => {
+    for await (const event of member.invoke('hello', {
+      signal: controller.signal,
+      reasoningEffortOverride: 'high',
+      recordHostEffortApplied: async () => {
+        entered.resolve();
+        await stalled.promise;
+      },
+    }))
+      events.push(event);
+    return events;
+  })();
+  try {
+    await entered.promise;
+    assert.equal(agent.state.efforts['native-0'], 'high');
+    controller.abort('user_cancel');
+    const outcome = await Promise.race([result.then(() => 'stopped'), delay(500, 'waiting')]);
+    assert.equal(outcome, 'stopped', 'stop cannot finish until the storage promise settles');
+    assert.equal(events.at(-1)?.type, 'done', JSON.stringify(events));
+  } finally {
+    stalled.resolve();
+    await result;
     await member.stop();
   }
 });

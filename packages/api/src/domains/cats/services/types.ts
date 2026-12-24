@@ -1176,7 +1176,8 @@ export interface AgentServiceOptions {
   /**
    * F262: A provider confirms the tier it wrote to one native session, or `null` once the agent's own
    * default is back. The Host persists it with the thread before the reply completes, so it outlives a
-   * process restart; the returned promise settles once that is done and never rejects.
+   * process restart; the returned promise settles once that is done and never rejects. A provider waits
+   * for it only within the turn's deadline and abort signal (awaitHostEffortWrite).
    */
   recordHostEffortApplied?: (nativeSessionId: string, effort: CliEffortValue | null) => Promise<void> | void;
   /** F291: Resolved Codex OAuth requested tier. Undefined means inherit Codex user config. */

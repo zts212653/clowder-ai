@@ -801,7 +801,11 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       await started.promise;
       const events = await finished;
       assert.ok(events.some((event) => event.type === 'done'));
-      assert.deepEqual(stored, { 'native-r3-review': 'high' }, 'reply was marked done before the pending persistence finished');
+      assert.deepEqual(
+        stored,
+        { 'native-r3-review': 'high' },
+        'reply was marked done before the pending persistence finished',
+      );
     } finally {
       clearTimeout(guard);
       release.resolve();
@@ -850,12 +854,117 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       return events;
     })();
     // The write is pending; the pipeline reaches its done boundary and must stop there.
-    const outcome = await Promise.race([done.then(() => 'done'), new Promise((resolve) => setTimeout(() => resolve('pending'), 150))]);
+    const outcome = await Promise.race([
+      done.then(() => 'done'),
+      new Promise((resolve) => setTimeout(() => resolve('pending'), 150)),
+    ]);
     assert.equal(outcome, 'pending', 'the reply completed while the credential write was still pending');
     release.resolve();
     await finished;
     assert.ok(events.some((event) => event.type === 'done'));
     assert.deepEqual(stored, { 'native-r4': 'max' });
+  });
+
+  it('F262 stop completes while a confirmed effort write is stalled', async () => {
+    const pending = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const doneGenerated = Promise.withResolvers();
+    const controller = new AbortController();
+    const deps = {
+      ...makeDeps(),
+      threadStore: {
+        get: () => null,
+        getMemberEffort: () => 'high',
+        getMemberEffortApplied: () => undefined,
+        async updateMemberEffortApplied() {
+          entered.resolve();
+          await pending.promise;
+        },
+      },
+    };
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      async *invoke(_prompt, options) {
+        void options.recordHostEffortApplied('native-store-stop-review', 'high');
+        doneGenerated.resolve();
+        yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+      },
+    };
+    const finished = collect(
+      invokeSingleCat(deps, {
+        catId: 'codex',
+        service,
+        prompt: 'test',
+        userId: 'user-thread-effort',
+        threadId: 'thread-effort-stop-review',
+        isLastCat: true,
+        signal: controller.signal,
+      }),
+    );
+    try {
+      await Promise.all([entered.promise, doneGenerated.promise]);
+      // The pipeline has consumed the provider's done and sits at the settlement boundary.
+      await new Promise((resolve) => setImmediate(resolve));
+      controller.abort('user_cancel');
+      const outcome = await Promise.race([
+        finished.then(() => 'stopped'),
+        new Promise((resolve) => setTimeout(() => resolve('waiting'), 500)),
+      ]);
+      assert.equal(outcome, 'stopped', 'terminal settlement is stuck on a pending credential write after stop');
+    } finally {
+      pending.resolve();
+      await finished;
+    }
+  });
+
+  it('F262 a credential write the store never answers does not hold the reply past its deadline', async () => {
+    const { HOST_EFFORT_WRITE_DEADLINE_MS } = await import(
+      '../dist/domains/cats/services/agents/session-contract/host-effort-write.js'
+    );
+    const entered = Promise.withResolvers();
+    const deps = {
+      ...makeDeps(),
+      threadStore: {
+        get: () => null,
+        getMemberEffort: () => 'high',
+        getMemberEffortApplied: () => undefined,
+        async updateMemberEffortApplied() {
+          entered.resolve();
+          await new Promise(() => {});
+        },
+      },
+    };
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      async *invoke(_prompt, options) {
+        await options.recordHostEffortApplied('native-store-stalled', 'high');
+        yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+      },
+    };
+    const startedAt = Date.now();
+    const events = await collect(
+      invokeSingleCat(deps, {
+        catId: 'codex',
+        service,
+        prompt: 'test',
+        userId: 'user-thread-effort',
+        threadId: 'thread-effort-store-stalled',
+        isLastCat: true,
+      }),
+    );
+    assert.ok(
+      entered.promise && Date.now() - startedAt >= HOST_EFFORT_WRITE_DEADLINE_MS - 50,
+      'did not wait for the store',
+    );
+    assert.ok(
+      events.some((event) => event.type === 'done'),
+      'the reply never completed',
+    );
+    assert.equal(
+      events.some((event) => event.type === 'error'),
+      false,
+      JSON.stringify(events.filter((event) => event.type === 'error')),
+    );
   });
 
   it('F262 fails open to inherited effort and emits visible diagnostics when the override read fails', async () => {
