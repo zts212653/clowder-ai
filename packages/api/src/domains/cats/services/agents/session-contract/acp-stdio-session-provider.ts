@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { CatConfig } from '@cat-cafe/shared';
+import { type CatConfig, getCliEffortOptionsForProvider } from '@cat-cafe/shared';
 import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
@@ -41,6 +41,9 @@ import {
   applySessionConfiguration,
   captureNativeDefaults,
   defaultsForNativeResume,
+  forgetHostEffort,
+  hostWrittenEffort,
+  rememberHostEffort,
   replayableSessionPreferences,
   reportedSessionModel,
   resolveSessionOption,
@@ -82,8 +85,8 @@ export function createAcpStdioSessionProvider({
       nativeId?: string;
       resume?: Resume;
       active?: { controller: AbortController; invocationId: string };
-      /** The effort this provider last wrote to that native session, so a cleared override can be undone. */
-      appliedEffort?: { nativeId: string; effort: string };
+      /** Said once: the resumed session carries a tier no Host run has on record. */
+      foreignEffortNoted?: boolean;
     }
   >();
   let observedUsage = false;
@@ -226,46 +229,73 @@ export function createAcpStdioSessionProvider({
           ? await defaultsForNativeResume(wire, cwd, desired, () => wire.newSession(cwd, []))
           : {};
       const metadata: MessageMetadata = { provider: config.provider ?? config.clientId, model };
+      // Same gate as the Hub roster (thread-member-effort): a configured ACP session takes a Host tier
+      // only when its member launches MiniMax Code's ACP server on a model that declares tiers. Every
+      // other configured ACP member keeps whatever its own client holds; the Host neither writes nor
+      // resets it.
+      const takesEffort = getCliEffortOptionsForProvider(config.clientId, desired.model, acpConfig()) !== null;
       // A configured agent decides per model whether it offers a thinking-effort option and which
-      // values are legal. Only an explicit effort is ever written, apart from the one correction a
-      // resumed session needs while it still carries a tier from before a Host restart. A session is
-      // touched only when its tier differs from what is intended here, so a thread override applies
-      // from the next reply and clearing it restores the agent's own default.
+      // values are legal. Only an explicit tier is ever written, resolved against what this turn's
+      // session advertises: a thread override applies from the next reply, and a tier changed behind the
+      // Host is corrected. The record of that write only says the Host is the tier's author. ACP has no
+      // "clear": restoring the agent's default is legitimate only for a tier the Host wrote, and the
+      // default itself is read from a probe session set to the resumed session's model.
       const applyConfiguredEffort = async (
         session: AcpNewSessionResult,
         resumed: boolean,
       ): Promise<string | undefined> => {
-        const previous = saved.appliedEffort?.nativeId === session.sessionId ? saved.appliedEffort.effort : undefined;
-        // A session this instance opened itself starts at the agent default, so an absent record and an
-        // absent effort already agree.
-        if (configuredEffort === previous && (previous !== undefined || !resumed)) return;
-        if (!configuredEffort) {
-          // ACP has no "clear". Without a record of this instance writing a tier, only a session it did
-          // not open can differ from the agent default: a tier written before a Host restart lives in the
-          // agent's own session state and is read back from what the resumed session advertises.
-          const current = previous ?? replayableSessionPreferences(session).effort;
-          if (!current) return;
+        if (!takesEffort) return;
+        if (configuredEffort) {
           try {
-            // The default itself is read once per agent process from an untouched probe session.
-            const { effort } = await defaultsForNativeResume(wire, cwd, {}, () => wire.newSession(cwd, []));
-            if (effort && effort !== current) await applySessionConfiguration(wire, session, { effort });
-          } catch {
-            // Keep the record, or its absence, so the next reply looks again.
-            return;
+            await applySessionConfiguration(wire, session, { effort: configuredEffort });
+            rememberHostEffort(config.id, session.sessionId, configuredEffort);
+          } catch (error) {
+            if (!threadEffortOverride) return;
+            const reason = error instanceof Error ? error.message : String(error);
+            // Surfaced through the session `warning` channel: the thread setting must not fail the reply,
+            // but it must not silently look applied either (F262).
+            return `Thread effort override "${threadEffortOverride}" was not applied: this session's agent offers no matching thinking-effort option, so its own default stays in effect for this reply. (${reason})`;
           }
-          saved.appliedEffort = undefined;
           return;
         }
+        // A session this instance opened never received a tier from the Host.
+        if (!resumed) return;
+        const current = replayableSessionPreferences(session).effort;
+        // Nothing advertised is nothing to compare or undo; a record stays for when the option is back.
+        if (!current) return;
+        const agentDefault = async () => {
+          const { effort } = await defaultsForNativeResume(
+            wire,
+            cwd,
+            { model: reportedSessionModel(session) ?? desired.model },
+            () => wire.newSession(cwd, []),
+          );
+          if (!effort) throw new Error('the agent reported no default thinking effort for this model');
+          return effort;
+        };
+        if (!hostWrittenEffort(config.id, session.sessionId)) {
+          // A tier no Host run has on record is the agent's own or someone else's setting: reported
+          // once per session, never rewritten.
+          if (saved.foreignEffortNoted) return;
+          let differs: boolean;
+          try {
+            differs = (await agentDefault()) !== current;
+          } catch {
+            return;
+          }
+          if (!differs) return;
+          saved.foreignEffortNoted = true;
+          return `This session still runs thinking effort "${current}", which the Host did not set in this run, so clearing the override leaves it untouched. Pick a tier to replace it, or start a new session for the agent default.`;
+        }
         try {
-          await applySessionConfiguration(wire, session, { effort: configuredEffort });
-          saved.appliedEffort = { nativeId: session.sessionId, effort: configuredEffort };
+          const effort = await agentDefault();
+          if (effort !== current) await applySessionConfiguration(wire, session, { effort });
+          // Only a confirmed restore ends the Host's authorship; otherwise the record keeps the next
+          // reply retrying.
+          forgetHostEffort(config.id, session.sessionId);
         } catch (error) {
-          saved.appliedEffort = undefined;
-          if (!threadEffortOverride) return;
           const reason = error instanceof Error ? error.message : String(error);
-          // Surfaced through the session `warning` channel: the thread setting must not fail the reply,
-          // but it must not silently look applied either (F262).
-          return `Thread effort override "${threadEffortOverride}" was not applied: this session's agent offers no matching thinking-effort option, so its own default stays in effect for this reply. (${reason})`;
+          return `The cleared thinking-effort override could not be undone on this session, which still runs "${current}": ${reason} The next reply retries.`;
         }
       };
       const configure = async (session: AcpNewSessionResult, resumed: boolean) => {
@@ -277,16 +307,31 @@ export function createAcpStdioSessionProvider({
           });
           metadata.model = reportedSessionModel(configured) ?? metadata.model;
         } else {
+          let latest = session;
           if (!resumed && sessionModel) {
             try {
-              const option = resolveSessionOption(session, 'model', sessionModel);
-              if (!option.unchanged && !active.aborted)
-                await wire.setSessionConfigOption(session.sessionId, option.configId, option.value);
+              const option = resolveSessionOption(latest, 'model', sessionModel);
+              if (!option.unchanged && !active.aborted) {
+                const response: unknown = await wire.setSessionConfigOption(
+                  session.sessionId,
+                  option.configId,
+                  option.value,
+                );
+                // mcode advertises the thinking-effort option only while an effort-capable model is
+                // selected: the reply to the model write is where this turn's tier has to be resolved.
+                if (
+                  response &&
+                  typeof response === 'object' &&
+                  'configOptions' in response &&
+                  Array.isArray(response.configOptions)
+                )
+                  latest = { ...session, configOptions: response.configOptions };
+              }
             } catch {
               // The selected model is optional for legacy managed ACP profiles.
             }
           }
-          effortNotice = await applyConfiguredEffort(session, resumed);
+          effortNotice = await applyConfiguredEffort(latest, resumed);
         }
       };
 

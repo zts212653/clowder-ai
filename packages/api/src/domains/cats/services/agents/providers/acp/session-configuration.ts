@@ -179,3 +179,23 @@ export async function defaultsForNativeResume(
     await client.closeSession?.(session.sessionId);
   }
 }
+
+// Thinking-effort tiers the Host wrote, bound to the member and the native session they went to. ACP has
+// no "clear", and a value away from the agent default proves a setting, not its author: restoring the
+// default is legitimate only for a tier on this record. It is process-scoped, so a provider rebuilt in
+// the same Host process still finds it, while a tier left behind by an earlier Host process is never
+// rewritten (the session is reported instead).
+const hostEfforts = new Map<string, string>();
+const effortKey = (owner: string, sessionId: string) => JSON.stringify([owner, sessionId]);
+
+export function rememberHostEffort(owner: string, sessionId: string, effort: string): void {
+  hostEfforts.set(effortKey(owner, sessionId), effort);
+}
+
+export function hostWrittenEffort(owner: string, sessionId: string): string | undefined {
+  return hostEfforts.get(effortKey(owner, sessionId));
+}
+
+export function forgetHostEffort(owner: string, sessionId: string): void {
+  hostEfforts.delete(effortKey(owner, sessionId));
+}

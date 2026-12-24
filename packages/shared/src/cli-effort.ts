@@ -49,15 +49,40 @@ export interface AcpClientLaunch {
 const MCODE_EFFORT_TIERS: readonly CliEffortPreset[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MCODE_EFFORT_MODELS = new Set(['minimax-m4', 'minimax-m3.1-flash']);
 
-/** True when the launch runs MiniMax Code: its `mcode` binary or the packaged `@minimax-ai/code` cli. */
+const MCODE_LAUNCHER = /^mcode(?:\.(?:cmd|exe|ps1|js|cjs|mjs))?$/;
+const SCRIPT_RUNNER = /^node(?:\.exe)?$/;
+const MCODE_CLI = /^cli\.(?:js|mjs|cjs)$/;
+const MCODE_PACKAGE = /(?:^|\/)@minimax-ai\/code\//;
+
+/** Lower-cased path with `/` separators, so a Windows launcher matches the same way as a POSIX one. */
+function normalizedPath(token: string): string {
+  return token.trim().replaceAll('\\', '/').toLowerCase();
+}
+
+/**
+ * True when the launch runs MiniMax Code's ACP server: the executed entry is its `mcode` launcher
+ * (0.8.8 `bin.mcode`, including the Windows shims) or the packaged `@minimax-ai/code` cli.js under
+ * a script runner, and the `acp` subcommand follows. Arguments are never consulted for the entry, so
+ * `--workspace /tmp/mcode` on another client stays another client.
+ */
 function isMcodeAcpLaunch(launch: AcpClientLaunch | null | undefined): boolean {
-  if (!launch) return false;
-  return [launch.command ?? '', ...(launch.startupArgs ?? [])].some((token) => {
-    if (typeof token !== 'string') return false;
-    const piece = token.trim().replaceAll('\\', '/');
-    const file = piece.slice(piece.lastIndexOf('/') + 1);
-    return /^mcode(\.(cmd|exe|js|cjs|mjs))?$/.test(file) || piece.includes('@minimax-ai/code');
-  });
+  const command = launch?.command?.trim();
+  const args: readonly unknown[] = launch?.startupArgs ?? [];
+  if (!command) return false;
+  const acpAt = args.indexOf('acp');
+  if (acpAt < 0) return false;
+  const entry = normalizedPath(command);
+  if (MCODE_LAUNCHER.test(entry.slice(entry.lastIndexOf('/') + 1))) return true;
+  if (!SCRIPT_RUNNER.test(entry.slice(entry.lastIndexOf('/') + 1))) return false;
+  // `node <cli.js> … acp`: the executed script is the last non-flag argument before the subcommand,
+  // which keeps a value such as `--require …/cli.js` from posing as the entry.
+  for (let index = acpAt - 1; index >= 0; index--) {
+    const token = args[index];
+    if (typeof token !== 'string' || !token.trim() || token.startsWith('-')) continue;
+    const script = normalizedPath(token);
+    return MCODE_CLI.test(script.slice(script.lastIndexOf('/') + 1)) && MCODE_PACKAGE.test(script);
+  }
+  return false;
 }
 
 function getMcodeEffortTiers(model: string | null | undefined): readonly CliEffortPreset[] | null {

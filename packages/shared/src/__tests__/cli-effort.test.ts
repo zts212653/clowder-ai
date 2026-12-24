@@ -199,6 +199,15 @@ describe('MiniMax Code ACP effort tiers', () => {
     ['the packaged cli.js under node', MCODE_LAUNCH],
     ['the mcode binary', { command: 'mcode', startupArgs: ['acp'] }],
     ['the Windows launcher', { command: 'mcode.cmd', startupArgs: ['acp'] }],
+    ['the Windows launcher spelled in uppercase', { command: 'MCODE.CMD', startupArgs: ['acp'] }],
+    ['the mcode binary by absolute path', { command: '/opt/homebrew/bin/mcode', startupArgs: ['acp'] }],
+    [
+      'the packaged cli.js under a Windows node',
+      {
+        command: 'C:\\Program Files\\nodejs\\node.exe',
+        startupArgs: ['C:\\nvm\\v24\\node_modules\\@minimax-ai\\code\\cli.js', 'acp'],
+      },
+    ],
     [
       'a launch with malformed extra arguments',
       { command: 'mcode', startupArgs: [null, 'acp'] as unknown as string[] },
@@ -226,6 +235,30 @@ describe('MiniMax Code ACP effort tiers', () => {
     ['Trae', { command: 'traecli', startupArgs: ['acp', 'serve'] }],
     ['CodeBuddy', { command: 'codebuddy', startupArgs: ['--acp', '--model', 'minimax-m4'] }],
     ['Grok', { command: 'grok', startupArgs: ['agent', '--model', 'minimax-m4', 'stdio'] }],
+    [
+      'CodeBuddy with a workspace argument that merely mentions the package',
+      { command: 'codebuddy', startupArgs: ['--workspace', '/tmp/@minimax-ai/code-notes', 'acp'] },
+    ],
+    [
+      'Trae with a workspace argument named after the binary',
+      { command: 'traecli', startupArgs: ['--workspace', '/tmp/mcode', 'acp'] },
+    ],
+    [
+      'a look-alike package under node',
+      { command: 'node', startupArgs: ['/tmp/@minimax-ai/code-notes/cli.js', 'acp'] },
+    ],
+    [
+      'the packaged cli.js without the ACP subcommand',
+      MCODE_LAUNCH && { ...MCODE_LAUNCH, startupArgs: MCODE_LAUNCH.startupArgs.slice(0, 1) },
+    ],
+    ['the mcode binary without the ACP subcommand', { command: 'mcode', startupArgs: ['serve'] }],
+    [
+      'a node flag value that names the package',
+      {
+        command: 'node',
+        startupArgs: ['--require', '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'other.js', 'acp'],
+      },
+    ],
   ])('offers no tier to %s running the same models', (_client, acpLaunch) => {
     for (const model of MCODE_MODELS) expect(getCliEffortOptionsForProvider('acp', model, acpLaunch)).toBeNull();
   });

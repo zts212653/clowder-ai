@@ -221,15 +221,17 @@ operator 原话（2026-12-24）：
 
 > “先把我们这边改通，让米可4/31能选！！”
 
-此前 `getCliEffortOptionsForProvider('acp', …)` 恒为 `null`：Hub 接口对 ACP 成员返回 400，载体对非 `native_tool` 的 ACP 会话只设模型。mcode 0.8.8 只在模型有 `thinking.effortOptions` 时公布 "Thinking effort" 会话选项（`reasoning_effort`，接受 `session/set_config_option`），本机只有 M4 与 M3.1-Flash 具备。
+此前 `getCliEffortOptionsForProvider('acp', …)` 恒为 `null`：Hub 接口对 ACP 成员返回 400，载体对非 `native_tool` 的 ACP 会话只设模型。mcode 0.8.8 只在模型有 `thinking.effortOptions` 时公布 "Thinking effort" 会话选项（选项 ID `thinkingEffort`，category `thought_level`，接受 `session/set_config_option`），本机只有 M4 与 M3.1-Flash 具备；而且该选项只在这类模型是会话当前所选模型时才出现在 `configOptions` 里——新会话先落在账户默认模型上，切模型的写入回包里才带它。
 
-- **能力判据**：`getCliEffortOptionsForProvider('acp', model, acpLaunch)` 同时看两件事——成员的 ACP 启动是 MiniMax Code（`mcode` 可执行文件或 `@minimax-ai/code` 的 cli.js），且模型是 mcode 声明了档位的 `minimax/MiniMax-M4` 或 `minimax/MiniMax-M3.1-Flash`。Trae、CodeBuddy 等其它 ACP 客户端跑同一模型并不公布该选项，所以不出现在列表；缺启动信息同样按不支持处理。路由取启动描述的来源与 Host 实际拉起载体的是同一个（`getRegisteredAcpConfig`）。
+- **能力判据**：`getCliEffortOptionsForProvider('acp', model, acpLaunch)` 同时看两件事——成员的 ACP 启动的执行入口是 MiniMax Code 自己（`mcode` 启动器，含 Windows 的 `mcode.cmd` / `MCODE.CMD`；或 `node` 下的 `@minimax-ai/code/cli.js`）且带 `acp` 子命令，且模型是 mcode 声明了档位的 `minimax/MiniMax-M4` 或 `minimax/MiniMax-M3.1-Flash`。只认执行入口，不扫参数：Trae、CodeBuddy 等其它 ACP 客户端跑同一模型并不公布该选项，所以不出现在列表，`--workspace /tmp/mcode` 这类参数也不会让它们入选；缺启动信息同样按不支持处理。路由取启动描述的来源与 Host 实际拉起载体的是同一个（`getRegisteredAcpConfig`）。
 - **不发明默认档**：Host 对 `acp` 没有默认档位（`getDefaultCliEffortForProvider('acp', …)` 仍为 `null`），偏好快照里的占位 `high` 不会写给 mcode。
-- **载体下发**（`acp-stdio-session-provider.ts`）：只有显式档位（线程覆盖，或成员 `cli.effort`）才经 `session/set_config_option` 写入；续用会话只在档位变化时重写，所以线程设置从下一次回复生效；清空覆盖时读回 mcode 自己的默认值并写回，不硬编码 `default`（默认值来自一个不带工具的探测会话，按 mcode 进程只探一次）。档位写在 mcode 的会话状态里，所以 Host 重启后恢复的续用会话若还带着旧档位，下一次回复也会按会话回报的当前值校正回默认；已经在默认值上的会话不动。mcode 仍是权威：会话没有可匹配的选项时不写，并经会话 `warning` 通道给出可见提示（桥接层投影为 `system_info`），回复本身不失败。
+- **载体门控**（`acp-stdio-session-provider.ts`）：载体用与名单同一个判据（`getCliEffortOptionsForProvider(clientId, model, acpConfig())`）决定这个会话是否处理档位。不在名单里的 configured ACP 成员（其它客户端、无档位模型）完全不碰档位——既不写所选档位，也不把会话里的值当旧覆盖去重置。
+- **载体下发**：只有显式档位（线程覆盖，或成员 `cli.effort`）才经 `session/set_config_option` 写入，并且按**本轮会话回报**解析：新会话先写模型，档位在这次写入的回包里解析（mcode 在目标模型选中后才公布该选项）；续用会话用 `session/load` 的回报。不按「上次写过同一档」短路，所以线程设置从下一次回复生效，会话里的档位被别处改了也会校正回所选档。写入成功记一条 **Host 写入凭据**（成员 + native session；进程级注册表，同一 Host 进程内 provider 重建仍在）。
+- **清空**：ACP 没有 clear。只有凭据在册的会话才恢复 mcode 自己的默认值——探测会话先选到续用会话的**实际模型**再读默认值（按 agent 进程 + cwd + 模型缓存），与当前值不同才写回，不硬编码 `default`。探测或写回失败时经会话 `warning` 通道给可见提示（桥接层投影为 `system_info`），凭据保留，下一轮回复重试；确认恢复后才销凭据。没有凭据而档位偏离默认（典型是 Host 进程重启前写入的）只提示一次、不改写：偏离默认只能证明会话有设置，证明不了来源；用户重选任意档位即重新接管。mcode 仍是权威：会话没有可匹配的选项时不写并提示，回复本身不失败。
 - **取值合法性**：`isValidCliEffortForProvider('acp', value, model)` 是模型级判断，只用来判定成员已携带的覆盖；成员是否提供该选项另看启动。成员换到无档位模型后，旧覆盖按既有规则标记 incompatible 并继承。
 - **未变**：成员编辑器里的成员级默认档位不在本次范围；`inherited` 字段对 mcode 成员仍是既有占位值，Hub 面板的下拉只用服务端 `options`，不展示该值。
 
-证据：`packages/shared/src/__tests__/cli-effort.test.ts`（MiniMax Code ACP effort tiers，含 Trae / CodeBuddy / Grok 同模型与未知启动的反例）、`packages/api/test/routes/thread-member-effort.test.js`（F262 configured ACP members：列表、写入、非法值、无档位模型、其它 ACP 客户端）、`packages/api/test/acp/mcode-effort-override.test.ts`（载体：新会话写入、续用不重写、变更跟随、清空恢复默认、Host 重启后清空仍恢复默认、默认会话不重写、不可用时提示）。真实注册表只读核对：runtime catalog 的 22 只 ACP 成员里只有 `mcode-m4`、`mcode-m31-flash` 得到五档。
+证据：`packages/shared/src/__tests__/cli-effort.test.ts`（MiniMax Code ACP effort tiers，含 Trae / CodeBuddy / Grok 同模型、参数反例、无 `acp` 子命令、Windows 大写入口与未知启动）、`packages/api/test/routes/thread-member-effort.test.js`（F262 configured ACP members：列表、写入、非法值、无档位模型、其它 ACP 客户端）、`packages/api/test/acp/mcode-effort-override.test.ts`（载体，按 mcode 0.8.8 真实回包形状：两只模型新会话先切模型后写入档位、续用不重写、变更跟随、清空按会话模型恢复默认（同实例 / 重建 provider）、无关 ACP 客户端不被改档、回报偏离时校正、恢复被拒与探测失败时提示并重试、无凭据的旧档位只提示不改写、默认会话不重写、不可用时提示）。真实注册表只读核对：runtime catalog 的 22 只 ACP 成员里只有 `mcode-m4`、`mcode-m31-flash` 得到五档。
 
 真机核对（mcode 会话回报的 Thinking effort 等于所选档位；清空覆盖不报错）在合入后于 Alpha 进行，结果记入本节。
 
@@ -290,7 +292,7 @@ Why: F127 已把猫猫默认 effort 归入 identity-agent config；F262 在同�
 | KD-12 | disabled 猫的 raw override dormant 保留；collection 只列 enabled + effort-capable cats | 不丢用户意图，同时不把当前不可调用的猫暴露成可配置项 | 2026-07-10 |
 | KD-13 | override 读取失败时 fail-open 到继承值，但必须 warning + 可见 `system_info` | 运行可用性优先，同时不静默违背用户明确设置 | 2026-07-10 |
 | KD-14 | ACP 成员的档位能力用「mcode 启动 + 模型」静态表判定，不动态探测 | 与 `cli-effort.ts` 既有做法一致；列表必须先于会话存在，运行时仍以 mcode 为权威（不公布就不写并提示） | 2026-12-24 |
-| KD-15 | 载体只写显式档位；清空时（含 Host 重启后恢复的会话）探测 mcode 默认值并按会话回报值校正写回 | 不选则保持 mcode 自己的默认；不把 Host 占位值或 `default` 哨兵硬塞给 agent | 2026-12-24 |
+| KD-15 | 载体只写显式档位并按本轮回报解析；清空只对有 Host 写入凭据（进程级）的会话恢复默认，默认值在探测会话上按实际会话模型读取；失败可见并在下一轮重试，无凭据不改写只提示 | 偏离默认证明不了来源；不选则保持 mcode 自己的默认；不把 Host 占位值或 `default` 哨兵硬塞给 agent | 2026-12-24 |
 
 ## Review Gate
 
