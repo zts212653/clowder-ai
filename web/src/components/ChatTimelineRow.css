@@ -495,10 +495,6 @@
   white-space: nowrap;
 }
 
-.friend-incoming-text {
-  white-space: pre-wrap;
-}
-
 .friend-glass-time {
   margin-left: auto;
   font-size: 0.78571rem;

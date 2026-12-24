@@ -14,6 +14,10 @@ const BARE_FILE_WITH_LINE_RE =
   /^[^/\\?#:\s]+\.[A-Za-z0-9]{1,16}:L?\d+(?:(?:[Cc:]\d+)?(?:-L?\d+(?:[Cc:]\d+)?)?)$/i;
 const LINE_FRAGMENT_RE = /^L?(\d+)(?:[Cc:]\d+)?(?:-L?(\d+)(?:[Cc:]\d+)?)?$/i;
 
+export function isSafeDataImageUrl(value: string): boolean {
+  return SAFE_DATA_IMAGE_RE.test(value.trim());
+}
+
 export function isBareFileWithLineRef(value: string): boolean {
   return BARE_FILE_WITH_LINE_RE.test(value.trim());
 }

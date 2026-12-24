@@ -166,3 +166,59 @@ test("tool snapshots use their readable filename and ordinary images retain thei
   assert.equal(snapshotTitle(id + "__design-preview-light.png"), "design-preview-light.png");
   assert.equal(snapshotTitle("project__image.png"), "project__image.png");
 });
+
+test("resolveMarkdownImageSrc and collectTopicImages block local/api media when allowLocal is false", () => {
+  assert.deepEqual(
+    resolveMarkdownImageSrc("https://example.com/ok.png", "t1", undefined, { allowLocal: false }),
+    { url: "https://example.com/ok.png" },
+  );
+  assert.deepEqual(
+    resolveMarkdownImageSrc("data:image/png;base64,AAAA", "t1", undefined, { allowLocal: false }),
+    { url: "data:image/png;base64,AAAA" },
+  );
+  assert.equal(
+    resolveMarkdownImageSrc("data:image/svg+xml;base64,AAAA", "t1", undefined, { allowLocal: false }),
+    null,
+  );
+  assert.equal(
+    resolveMarkdownImageSrc("/api/v1/topics/t1/file?path=secret.png&raw=1", "t1", undefined, {
+      allowLocal: false,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveMarkdownImageSrc("docs/local.png", "t1", undefined, { allowLocal: false }),
+    null,
+  );
+  assert.equal(
+    resolveMarkdownImageSrc("blob:https://example.com/123", "t1", undefined, { allowLocal: false }),
+    null,
+  );
+
+  const items = collectTopicImages(
+    [
+      makeMessage({
+        id: "ext-1",
+        seq: 1,
+        senderType: "event",
+        eventMeta: { sourceId: "friend:dev1", eventType: "friend_message", local: false },
+        content: "![本地偷窥](docs/secret.png) ![公网图](https://example.com/friend.png)",
+      }),
+      makeMessage({
+        id: "loc-1",
+        seq: 2,
+        senderType: "event",
+        eventMeta: { sourceId: "cli", eventType: "build", local: true },
+        content: "![本机截图](docs/local-ok.png)",
+      }),
+    ],
+    "t1",
+  );
+  assert.deepEqual(
+    items.map((it) => it.src),
+    [
+      "https://example.com/friend.png",
+      "/api/v1/topics/t1/file?path=docs%2Flocal-ok.png&raw=1",
+    ],
+  );
+});
