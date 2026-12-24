@@ -338,32 +338,12 @@ func (s *Server) publishArtifact(r *http.Request, a artifactArgs, topic string) 
 		in.FileName = strings.TrimSuffix(name, filepath.Ext(name)) + ".html"
 		in.File = strings.NewReader(*a.HTML)
 	} else {
-		if procutil.IsUNCOrDevicePath(a.FilePath) {
-			return nil, procutil.ErrPathUNCOrDevice
-		}
-		if !filepath.IsAbs(a.FilePath) {
-			return nil, errors.New("file_path must be absolute")
-		}
-		path, err := procutil.EvalPath(a.FilePath)
-		if err != nil {
-			return nil, err
-		}
-		if procutil.IsUNCOrDevicePath(path) {
-			return nil, procutil.ErrPathUNCOrDevice
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("file_path must point to a regular file")
-		}
-		f, err := os.Open(path)
+		f, path, size, _, _, err := openValidatedLocalWorkFile(a.FilePath)
 		if err != nil {
 			return nil, err
 		}
 		defer f.Close()
-		in.File, in.FileName, in.SourcePath = f, filepath.Base(path), path
+		in.File, in.FileName, in.SourcePath, in.Size = f, s.resolveLocalWorkDisplayName(in.TopicID, path), path, size
 	}
 	if strings.TrimSpace(a.Slug) == "" {
 		in.Slug = generatedArtifactSlug(a.Title)

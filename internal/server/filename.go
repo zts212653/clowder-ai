@@ -45,6 +45,9 @@ func sanitizeStorageWriteError(err error, fallbackMsg string) (int, error) {
 	if errors.As(err, &maxErr) {
 		return http.StatusRequestEntityTooLarge, errors.New("uploaded file exceeds size limit")
 	}
+	if isOSNoSpaceErr(err) {
+		return http.StatusInsufficientStorage, errors.New("insufficient storage")
+	}
 	if isOSInvalidFileNameErr(err) {
 		return http.StatusBadRequest, errors.New("invalid file name")
 	}

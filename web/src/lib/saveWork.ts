@@ -41,12 +41,36 @@ export function previewFileName(input: string, mime: string) {
     ? name + "." + ext.split("+")[0] : name;
 }
 
+export function parsePublishErrorCode(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { code?: string };
+    return typeof parsed?.code === "string" ? parsed.code : "";
+  } catch {
+    return "";
+  }
+}
+
 export function publishError(status: number, text: string) {
   let reason = text.trim();
+  let code = "";
   try {
-    reason = JSON.parse(text)?.error || reason;
+    const parsed = JSON.parse(text) as { error?: string; code?: string };
+    reason = parsed?.error || reason;
+    code = typeof parsed?.code === "string" ? parsed.code : "";
   } catch {
     // Proxies can return plain text or an HTML error page.
+  }
+  if (code === "insufficient_storage" || status === 507) {
+    return tr("磁盘空间不足，无法存为作品", "Not enough disk space to save work");
+  }
+  if (code === "not_found") {
+    return tr("源文件不存在或已被移动", "Source file not found or moved");
+  }
+  if (code === "permission_denied") {
+    return tr("没有权限读取该文件", "Permission denied reading source file");
+  }
+  if (code === "file_too_large") {
+    return tr("文件超过作品库容量上限", "File exceeds the work library size limit");
   }
   return "HTTP " + status + (reason && !reason.startsWith("<") ? " " + reason.slice(0, 200) : "");
 }

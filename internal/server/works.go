@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	maxWorkHTMLBytes  = 20 * 1024 * 1024 // 20 MiB (aligned with friend/group single-file transfer)
-	maxWorkFileBytes  = 32 * 1024 * 1024 // 32 MB for images & documents
-	maxWorkMediaBytes = 64 * 1024 * 1024 // 64 MB for audio & video
+	maxWorkHTMLBytes  = 20 * 1024 * 1024   // 20 MiB (aligned with friend/group single-file transfer)
+	maxWorkFileBytes  = 32 * 1024 * 1024   // 32 MB for images & documents
+	maxWorkMediaBytes = 64 * 1024 * 1024   // 64 MB for audio
+	maxWorkVideoBytes = 1024 * 1024 * 1024 // 1 GiB for video works
 	workSVGSandboxCSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
 )
 
@@ -37,6 +38,8 @@ var workAudioVideoMIMEs = map[string]string{
 	".mp4":  "video/mp4",
 	".webm": "video/webm",
 	".mov":  "video/quicktime",
+	".m4v":  "video/x-m4v",
+	".ogv":  "video/ogg",
 }
 
 func workMediaType(value string) string {
@@ -53,6 +56,9 @@ func classifyWorkFile(fileName string, head []byte) (store.WorkKind, string, int
 		return store.WorkKindImage, m, maxWorkFileBytes
 	}
 	if m, ok := workAudioVideoMIMEs[ext]; ok {
+		if strings.HasPrefix(m, "video/") {
+			return store.WorkKindMedia, m, maxWorkVideoBytes
+		}
 		return store.WorkKindMedia, m, maxWorkMediaBytes
 	}
 	if ext == ".pdf" {
@@ -86,7 +92,10 @@ func classifyWorkFile(fileName string, head []byte) (store.WorkKind, string, int
 	if strings.HasPrefix(detected, "image/") {
 		return store.WorkKindImage, detected, maxWorkFileBytes
 	}
-	if strings.HasPrefix(detected, "audio/") || strings.HasPrefix(detected, "video/") {
+	if strings.HasPrefix(detected, "video/") {
+		return store.WorkKindMedia, detected, maxWorkVideoBytes
+	}
+	if strings.HasPrefix(detected, "audio/") {
 		return store.WorkKindMedia, detected, maxWorkMediaBytes
 	}
 	if ext != "" {
@@ -203,12 +212,17 @@ func (s *Server) handlePublishWork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	galleryMode := r.URL.Query().Get("gallery") == "1" || strings.EqualFold(r.URL.Query().Get("gallery"), "true")
-	maxUploadBody := int64(maxWorkMediaBytes + 512*1024)
+	maxUploadBody := int64(maxWorkVideoBytes + 512*1024)
 	if galleryMode {
 		maxUploadBody = maxWorkGalleryBytes + workGalleryMultipartSlack
 	}
 	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxUploadBody)
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, errors.New("upload exceeds maximum allowed size"))
+			return
+		}
 		if hasHostPathError(err) {
 			writeErr(w, http.StatusInternalServerError, errors.New("failed to parse multipart upload"))
 			return
@@ -254,6 +268,7 @@ type workPublishInput struct {
 	Root, FileName, TopicID, AgentID, Slug, Title, Note, SourcePath string
 	File                                                            io.Reader
 	Files                                                           []workUploadFile
+	Size                                                            int64
 	Silent                                                          bool
 	Open                                                            bool
 	AllowMissingTopic                                               bool
@@ -272,6 +287,9 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 		return workPublication{}, status, err
 	}
 	kind, mimeType, maxBytes := classifyWorkFile(fileName, head)
+	if in.Size > 0 && in.Size > maxBytes {
+		return workPublication{}, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
+	}
 
 	topicID, topicTitle, projectName, status, err := s.resolveWorkTopicMeta(ctx, in.TopicID, in.AllowMissingTopic)
 	if err != nil {
@@ -348,6 +366,9 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 		if errors.Is(err, store.ErrFieldTooLong) {
 			return workPublication{}, http.StatusBadRequest, err
 		}
+		if isSQLiteFullErr(err) {
+			return workPublication{}, http.StatusInsufficientStorage, errors.New("insufficient storage")
+		}
 		if hasHostPathError(err) || strings.Contains(err.Error(), in.Root) {
 			status, safeErr := sanitizeStorageWriteError(err, "failed to save work snapshot")
 			return workPublication{}, status, safeErr
@@ -367,19 +388,6 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 		s.publishWorkOpenEvent(work, ver.Version, topicID)
 	}
 	return workPublication{work, ver, ver.MessageID}, http.StatusCreated, nil
-}
-
-func readWorkHead(file io.Reader) ([]byte, int, error) {
-	rawHead := make([]byte, excerptBytes)
-	nHead, readErr := io.ReadFull(file, rawHead)
-	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		return nil, http.StatusBadRequest, fmt.Errorf("read uploaded file: %w", readErr)
-	}
-	head := rawHead[:nHead]
-	if len(head) == 0 {
-		return nil, http.StatusBadRequest, errors.New("uploaded file is empty")
-	}
-	return head, 0, nil
 }
 
 func (s *Server) resolveWorkTopicMeta(ctx context.Context, rawTopicID string, allowMissing bool) (topicID, topicTitle, projectName string, status int, err error) {
@@ -437,54 +445,6 @@ func buildWorkSlugAndTitle(rawSlug, rawTitle, topicID, fileName string) (string,
 		}
 	}
 	return slug, title
-}
-
-func stageWorkUploadTemp(worksRoot string, head []byte, file io.Reader, maxBytes int64, kind store.WorkKind) (string, int64, int64, int, error) {
-	// Stage to a temporary file first to validate size before opening the SQLite write transaction.
-	if err := os.MkdirAll(worksRoot, 0o700); err != nil {
-		status, safeErr := sanitizeStorageWriteError(err, "failed to prepare work storage directory")
-		return "", 0, 0, status, safeErr
-	}
-	tmpFile, err := os.CreateTemp(worksRoot, ".upload-*")
-	if err != nil {
-		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-		return "", 0, 0, status, safeErr
-	}
-	tmpPath := tmpFile.Name()
-	cleanup := func() {
-		_ = tmpFile.Close()
-		_ = procutil.Remove(tmpPath)
-	}
-	writtenHead, err := tmpFile.Write(head)
-	if err != nil {
-		cleanup()
-		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-		return "", 0, 0, status, safeErr
-	}
-	writtenTail, err := io.Copy(tmpFile, io.LimitReader(file, maxBytes-int64(writtenHead)+1))
-	if err != nil {
-		cleanup()
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			return "", 0, 0, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
-		}
-		if hasHostPathError(err) {
-			status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-			return "", 0, 0, status, safeErr
-		}
-		return "", 0, 0, http.StatusBadRequest, errors.New("failed to read uploaded file")
-	}
-	if err := tmpFile.Close(); err != nil {
-		_ = procutil.Remove(tmpPath)
-		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
-		return "", 0, 0, status, safeErr
-	}
-	totalSize := int64(writtenHead) + writtenTail
-	if totalSize > maxBytes {
-		_ = procutil.Remove(tmpPath)
-		return "", 0, 0, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
-	}
-	return tmpPath, totalSize, writtenTail, 0, nil
 }
 
 func (s *Server) attachWorkCardToTopic(ctx context.Context, topicID, agentID, agentName string, work *store.Work, ver *store.WorkVersion) {
