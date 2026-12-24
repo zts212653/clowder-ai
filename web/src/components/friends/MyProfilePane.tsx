@@ -146,6 +146,7 @@ function MyTransportCardSection({
 }) {
   const { L } = useI18n();
   const acceptRequests = snapshot?.profile.acceptRequests ?? true;
+  const isDormant = snapshot?.activated === false;
   return (
     <div className="friends-card">
       <div className="friends-row-item">
@@ -166,7 +167,13 @@ function MyTransportCardSection({
             <div>
               <div className="friends-row-label">{L("直连监听端口", "LAN Port")}</div>
               <div className="friends-row-sub-text">
-                {snapshot.lanError || L(`当前生效端口：${snapshot.effectiveLanPort || "未启动"}（0 为自动分配）`, `Active port: ${snapshot.effectiveLanPort || "stopped"} (0 = auto)`)}
+                {snapshot.lanError ||
+                  (isDormant
+                    ? L(
+                        `按需待机（打开名片、加好友或保存设置时自动启动 · 默认 ${snapshot.profile.lanPort || 18991}）`,
+                        `Standby until needed (starts automatically when sharing card or adding friends · port ${snapshot.profile.lanPort || 18991})`,
+                      )
+                    : L(`当前生效端口：${snapshot.effectiveLanPort || "未启动"}（0 为自动分配）`, `Active port: ${snapshot.effectiveLanPort || "stopped"} (0 = auto)`))}
               </div>
             </div>
             <input className="friends-inline-input is-mono" style={{ width: 96, minWidth: 96 }} inputMode="numeric" value={lanPortDraft} onChange={(e) => onLanPortDraftChange(e.target.value.replace(/[^\d]/g, ""))} onBlur={onCommitLanPort} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
@@ -175,7 +182,11 @@ function MyTransportCardSection({
             <div style={{ minWidth: 0 }}>
               <div className="friends-row-label">{L("本机可达内网地址", "Detected LAN Addresses")}</div>
               <div className="friends-row-sub-text friends-mono">
-                {(snapshot.detectedLanAddrs || []).length > 0 ? snapshot.detectedLanAddrs.join(" · ") : L("未检测到局域网 IPv4 地址", "No private IPv4 detected")}
+                {(snapshot.detectedLanAddrs || []).length > 0
+                  ? snapshot.detectedLanAddrs.join(" · ")
+                  : isDormant
+                    ? L("激活后自动探测局域网地址", "Detected automatically once activated")
+                    : L("未检测到局域网 IPv4 地址", "No private IPv4 detected")}
               </div>
             </div>
             <button type="button" className="btn ghost btn-sm" onClick={onRefresh}>
@@ -206,9 +217,11 @@ function MyTransportCardSection({
             <span className="friends-link-pill-dot" />
             {snapshot?.relayConnected
               ? L("长连在线 · 零落盘", "Connected · Stateless")
-              : !acceptRequests && (snapshot?.friends.length ?? 0) === 0
-                ? L("已暂停 · 按需连接", "Idle · On demand")
-                : L("重连中", "Reconnecting")}
+              : isDormant
+                ? L("待机 · 按需连接", "Standby · On demand")
+                : !acceptRequests && (snapshot?.friends.length ?? 0) === 0
+                  ? L("已暂停 · 按需连接", "Idle · On demand")
+                  : L("重连中", "Reconnecting")}
           </span>
         )}
       </div>
@@ -222,12 +235,13 @@ function MyProfileHero({
   avatar,
   loadingCard,
   onOpenCard,
-  onCopyText,
+  onCopyFriendId,
   onChangeAvatar,
   onAvatarError,
-}: Pick<MyProfilePaneProps, "snapshot" | "loadingCard" | "onOpenCard" | "onCopyText"> & {
+}: Pick<MyProfilePaneProps, "snapshot" | "loadingCard" | "onOpenCard"> & {
   displayName: string;
   avatar: string;
+  onCopyFriendId: (friendId: string) => void;
   onChangeAvatar: (nextAvatar: string) => Promise<void>;
   onAvatarError: (message: string) => void;
 }) {
@@ -254,7 +268,7 @@ function MyProfileHero({
               type="button"
               className="friends-hero-id-btn"
               title={L("点击复制永久猫咖号", "Click to copy permanent Friend ID")}
-              onClick={() => onCopyText(friendId, L("猫咖号已复制，发给朋友即可申请加你", "Friend ID copied"))}
+              onClick={() => onCopyFriendId(friendId)}
             >
               <span>{friendId}</span>
               <Copy size={11.5} strokeWidth={1.9} />
@@ -351,6 +365,13 @@ export function MyProfilePane({
     }
   }, [lanPortDraft, snapshot, onSaveProfile, onFlashNotice, L]);
 
+  const handleCopyFriendId = useCallback((friendId: string) => {
+    onCopyText(friendId, L("猫咖号已复制，发给朋友即可申请加你", "Friend ID copied"));
+    if (snapshot?.activated === false) {
+      void onSaveProfile({ activated: true });
+    }
+  }, [onCopyText, L, snapshot?.activated, onSaveProfile]);
+
   return (
     <>
       {returnFriendName && onReturnToFriend && (
@@ -375,7 +396,7 @@ export function MyProfilePane({
         avatar={effectiveAvatar}
         loadingCard={loadingCard}
         onOpenCard={onOpenCard}
-        onCopyText={onCopyText}
+        onCopyFriendId={handleCopyFriendId}
         onChangeAvatar={handleChangeAvatar}
         onAvatarError={(msg) => onFlashNotice(msg, true)}
       />

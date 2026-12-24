@@ -88,6 +88,7 @@ type GroupManager struct {
 	deleteTopicFn       TopicDeleter
 	onUpdatedFn         func(GroupSnapshotView)
 	onWorkingFn         func(groupID string, working []WorkingPayload)
+	onActivatedFn       func()
 	workingTTL          time.Duration
 	workingByGroup      map[string]map[string]workingEntry // groupID -> "deviceId|catKey" -> entry
 	workingTimers       map[string]*time.Timer             // groupID -> next expiry sweep timer
@@ -189,6 +190,14 @@ func (m *GroupManager) SetObservers(onUpdated func(GroupSnapshotView), onWorking
 	m.mu.Lock()
 	m.onUpdatedFn = onUpdated
 	m.onWorkingFn = onWorking
+	m.mu.Unlock()
+}
+
+// SetActivatedHook registers a callback triggered when this instance owns or joins a cat group,
+// allowing the friends subsystem to lazily activate cross-machine networking in lockstep.
+func (m *GroupManager) SetActivatedHook(fn func()) {
+	m.mu.Lock()
+	m.onActivatedFn = fn
 	m.mu.Unlock()
 }
 
@@ -446,33 +455,6 @@ func (m *GroupManager) notifyUpdated(ctx context.Context) {
 // NotifyUpdated pushes a fresh group snapshot to registered observers.
 func (m *GroupManager) NotifyUpdated(ctx context.Context) {
 	m.notifyUpdated(ctx)
-}
-
-func (m *GroupManager) reconcileRelayWatch(ctx context.Context) {
-	if m.relayMgr == nil || !m.HasHub() {
-		return
-	}
-	groups, err := m.store.ListCatGroups(ctx)
-	if err != nil {
-		return
-	}
-	myID := m.myDeviceID()
-	peerIDs := make([]string, 0)
-	for _, g := range groups {
-		members, err := m.store.ListCatGroupMembers(ctx, g.ID)
-		if err != nil {
-			continue
-		}
-		for _, mem := range members {
-			if mem.DeviceID != "" && mem.DeviceID != myID {
-				peerIDs = append(peerIDs, mem.DeviceID)
-			}
-		}
-	}
-	if len(groups) > 0 {
-		m.relayMgr.SetDemandPeerRelay(true)
-	}
-	m.relayMgr.WatchExtraPeers("groups", peerIDs)
 }
 
 func cleanGroupName(raw string) string {
