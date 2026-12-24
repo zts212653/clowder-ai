@@ -382,3 +382,79 @@ func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T
 		t.Fatalf("expected escalation to reset back to step 1 after successful turn, got %+v", rec3)
 	}
 }
+
+func TestTurnSuccessRefreshesDefaultAuth(t *testing.T) {
+	isolateAccountsTestEnv(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "readiness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+	agent := store.Agent{ID: "agy", Adapter: "antigravity", Available: true}
+	h := runtime.DetectedHarness{ID: agent.Adapter, Installed: true, AuthStatus: runtime.AuthStateLoggedOut}
+	srv.harnessState.cache = []runtime.DetectedHarness{h}
+	old := srv.harnessState.cache
+	dsh := store.Agent{ID: "local", Adapter: "deepseek", Model: `["local","a"]`}
+	codex := store.Agent{ID: "codex", Adapter: "codex"}
+	srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness {
+		fresh := h
+		fresh.AuthStatus = runtime.AuthStateLoggedIn
+		return []runtime.DetectedHarness{fresh,
+			{ID: dsh.Adapter, Installed: true, AuthStatus: runtime.AuthStateLoggedIn},
+			{ID: codex.Adapter, Installed: true, AuthStatus: runtime.AuthStateLoggedIn},
+		}
+	}
+	unavailable := func() bool {
+		return srv.EvaluateAgentsReadiness(context.Background(), []store.Agent{agent})[0].RuntimeUnavailable
+	}
+	bound := agent
+	bound.ID = "bound"
+	bound.AccountID = "other"
+	srv.onTurnSuccess(bound)
+	srv.lifecycle.bgWG.Wait()
+	if !unavailable() {
+		t.Fatal("bound success changed default auth")
+	}
+	srv.ReportAgentAuthFailure(bound, "expired")
+	srv.ReportAgentAuthFailure(dsh, "expired")
+	srv.ReportAgentAuthFailure(codex, "expired")
+	ev, stop := eng.Broker().Subscribe("*")
+	defer stop()
+	srv.onTurnSuccess(agent)
+	srv.lifecycle.bgWG.Wait()
+	if old[0].AuthStatus != runtime.AuthStateLoggedOut {
+		t.Fatal("refresh mutated the previous snapshot")
+	}
+	got := srv.EvaluateAgentsReadiness(context.Background(), []store.Agent{bound, dsh, codex})
+	if !got[0].RuntimeUnavailable || !got[1].RuntimeUnavailable || got[2].RuntimeUnavailable {
+		t.Fatalf("after probe: bound=%v independent=%v default=%v", got[0].RuntimeUnavailable, got[1].RuntimeUnavailable, got[2].RuntimeUnavailable)
+	}
+	if unavailable() || srv.harnessState.cache[0].AuthStatus != runtime.AuthStateLoggedIn {
+		t.Fatal("default auth did not recover")
+	}
+	select {
+	case event := <-ev:
+		if event.Type != "agents_changed" {
+			t.Fatal(event.Type)
+		}
+	default:
+		t.Fatal("missing agents_changed")
+	}
+	srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness { t.Error("ready turn started a probe"); return nil }
+	srv.onTurnSuccess(agent)
+	srv.lifecycle.bgWG.Wait()
+
+	srv.harnessState.cache = old
+	srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness {
+		return []runtime.DetectedHarness{{ID: agent.Adapter, Installed: true, AuthStatus: runtime.AuthStateUnknown}}
+	}
+	srv.onTurnSuccess(agent)
+	srv.lifecycle.bgWG.Wait()
+	if unavailable() {
+		t.Fatal("inconclusive probe hid the default member")
+	}
+}
