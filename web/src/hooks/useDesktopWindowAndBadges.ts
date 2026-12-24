@@ -3,6 +3,7 @@ import type { Approval, Locale, Topic, UIStyle } from "../lib/api";
 import {
   fetchDesktopWindowState,
   isDesktopApp,
+  notifyDesktopUIReady,
   setDesktopBadgeCount,
   subscribeDesktopWindowState,
   supportsEmbeddedBrowser,
@@ -158,6 +159,11 @@ export function useDesktopWindowAndBadges({
   resolvedLocale,
   onToggleSearch,
 }: UseDesktopWindowAndBadgesOptions) {
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    void notifyDesktopUIReady();
+  }, []);
+
   const { windowFixed, windowFocused, windowFocusedRef } = useWindowFocusAndShortcuts(onToggleSearch);
 
   const inboxPendingCount = useMemo(

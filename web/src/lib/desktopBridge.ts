@@ -404,6 +404,8 @@ export function setDesktopBadgeCount(count: number): Promise<boolean> {
 
 export const openDesktopNotificationSettings = (): Promise<boolean> => bridgeOk("/settings");
 
+export const notifyDesktopUIReady = (): Promise<boolean> => bridgeOk("/ui-ready");
+
 export const recoverDesktopBackend = (): Promise<DesktopBackendRecoveryResult | null> =>
   bridgeJson<DesktopBackendRecoveryResult>("/backend/recover", { method: "POST" });
 
