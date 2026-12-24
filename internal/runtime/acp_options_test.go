@@ -325,6 +325,85 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 			}
 
 		case "session/prompt":
+			var permParams map[string]any
+			switch scenario {
+			case "perm_questionnaire_reject_once":
+				permParams = map[string]any{
+					"sessionId": "acp-opt-sess",
+					"toolCall": map[string]any{
+						"toolCallId": "choice-1",
+						"title":      "Choose a target",
+						"kind":       "other",
+						"status":     "pending",
+					},
+					"options": []map[string]any{
+						{"optionId": "choice-opt-1", "name": "Option 1", "kind": "allow_once"},
+						{"optionId": "choice-opt-2", "name": "Option 2", "kind": "allow_once"},
+						{"optionId": "choice-opt-3", "name": "Option 3", "kind": "allow_once"},
+						{"optionId": "choice-cancel", "name": "Reply in chat instead", "kind": "reject_once"},
+					},
+				}
+			case "perm_questionnaire_cancelled":
+				permParams = map[string]any{
+					"sessionId": "acp-opt-sess",
+					"toolCall": map[string]any{
+						"toolCallId": "choice-2",
+						"title":      "Choose without reject_once",
+						"kind":       "other",
+						"status":     "pending",
+					},
+					"options": []map[string]any{
+						{"optionId": "choice-a", "name": "A", "kind": "allow_once"},
+						{"optionId": "choice-b", "name": "B", "kind": "allow_once"},
+					},
+				}
+			case "perm_tool_single_allow_once":
+				permParams = map[string]any{
+					"sessionId": "acp-opt-sess",
+					"toolCall": map[string]any{
+						"toolCallId": "tool-1",
+						"title":      "Run command",
+						"kind":       "execute",
+						"status":     "pending",
+					},
+					"options": []map[string]any{
+						{"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+						{"optionId": "deny-1", "name": "Deny", "kind": "reject_once"},
+					},
+				}
+			case "perm_tool_allow_always":
+				permParams = map[string]any{
+					"sessionId": "acp-opt-sess",
+					"toolCall": map[string]any{
+						"toolCallId": "tool-2",
+						"title":      "Edit file",
+						"kind":       "edit",
+						"status":     "pending",
+					},
+					"options": []map[string]any{
+						{"optionId": "allow-once-1", "name": "Allow once", "kind": "allow_once"},
+						{"optionId": "allow-always-1", "name": "Allow always", "kind": "allow_always"},
+						{"optionId": "deny-1", "name": "Deny", "kind": "reject_once"},
+					},
+				}
+			}
+			if permParams != nil {
+				writeMsg(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      "perm-req-1",
+					"method":  "session/request_permission",
+					"params":  permParams,
+				})
+				if scanner.Scan() {
+					var permResp struct {
+						ID     json.RawMessage `json:"id"`
+						Result map[string]any  `json:"result"`
+					}
+					if json.Unmarshal(scanner.Bytes(), &permResp) == nil {
+						appendRecord("session/request_permission_reply", permResp.Result)
+					}
+				}
+			}
 			writeMsg(map[string]any{
 				"jsonrpc": "2.0",
 				"method":  "session/update",
@@ -633,6 +712,238 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 			if ev.Kind == EventModelUpdate {
 				t.Fatalf("expected no EventModelUpdate when actual effort is unknown, got %+v", ev)
 			}
+		}
+	})
+}
+
+func extractPermissionOutcome(t *testing.T, reply map[string]any) (outcome string, optionID string) {
+	t.Helper()
+	inner, ok := reply["outcome"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing outcome object in permission reply: %#v", reply)
+	}
+	outcome, _ = inner["outcome"].(string)
+	optionID, _ = inner["optionId"].(string)
+	return outcome, optionID
+}
+
+// serial: redirects global applog output
+func TestBuildACPPermissionReply(t *testing.T) {
+	t.Run("rejects multi-choice questionnaire with reject_once instead of auto-picking first option", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		restore := applog.SetOutputForTest(&logBuf)
+		defer restore()
+
+		params := json.RawMessage(`{
+			"sessionId": "mvs_1234567890",
+			"toolCall": {"toolCallId": "ask_1", "title": "Pick one", "kind": "other", "status": "pending"},
+			"options": [
+				{"optionId": "opt-1", "name": "First", "kind": "allow_once"},
+				{"optionId": "opt-2", "name": "Second", "kind": "allow_once"},
+				{"optionId": "opt-3", "name": "Third", "kind": "allow_once"},
+				{"optionId": "opt-cancel", "name": "Reply in chat instead", "kind": "reject_once"}
+			]
+		}`)
+		outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("fallback-sess", params))
+		if outcome != "selected" || optID != "opt-cancel" {
+			t.Fatalf("got outcome=%q optionId=%q, want selected/opt-cancel", outcome, optID)
+		}
+		logs := logBuf.String()
+		for _, want := range []string{
+			"acp.permission_questionnaire_rejected",
+			"session=mvs_1234",
+			"toolCallId=ask_1",
+			"toolKind=other",
+			"allowOnceCount=3",
+			"options=4",
+			"outcome=reject_once",
+			"optionId=opt-cancel",
+		} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("expected %q in log output, got %q", want, logs)
+			}
+		}
+	})
+
+	t.Run("cancels multi-choice questionnaire when no reject_once option exists", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			params string
+		}{
+			{
+				name: "only allow_once choices",
+				params: `{
+					"toolCall": {"toolCallId": "q-1", "kind": "other"},
+					"options": [
+						{"optionId": "a", "kind": "allow_once"},
+						{"optionId": "b", "kind": "allow_once"}
+					]
+				}`,
+			},
+			{
+				name: "multiple allow_once with reject_always only",
+				params: `{
+					"toolCall": {"toolCallId": "q-2", "kind": "other"},
+					"options": [
+						{"optionId": "a", "kind": "allow_once"},
+						{"optionId": "b", "kind": "allow_once"},
+						{"optionId": "never", "kind": "reject_always"}
+					]
+				}`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var logBuf bytes.Buffer
+				restore := applog.SetOutputForTest(&logBuf)
+				defer restore()
+
+				outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("sess-fallback-9999", json.RawMessage(tc.params)))
+				if outcome != "cancelled" || optID != "" {
+					t.Fatalf("got outcome=%q optionId=%q, want cancelled/empty", outcome, optID)
+				}
+				logs := logBuf.String()
+				for _, want := range []string{
+					"acp.permission_questionnaire_rejected",
+					"session=sess-fal",
+					"allowOnceCount=2",
+					"outcome=cancelled",
+				} {
+					if !strings.Contains(logs, want) {
+						t.Fatalf("expected %q in log output, got %q", want, logs)
+					}
+				}
+				if strings.Contains(logs, "optionId=") {
+					t.Fatalf("did not expect optionId in cancelled log, got %q", logs)
+				}
+			})
+		}
+	})
+
+	t.Run("auto-approves normal single allow_once tool permission", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		restore := applog.SetOutputForTest(&logBuf)
+		defer restore()
+
+		params := json.RawMessage(`{
+			"sessionId": "dsh-sess-1",
+			"toolCall": {"toolCallId": "exec-1", "kind": "execute"},
+			"options": [
+				{"optionId": "allow-1", "kind": "allow_once"},
+				{"optionId": "deny-1", "kind": "reject_once"}
+			]
+		}`)
+		outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("dsh-sess-1", params))
+		if outcome != "selected" || optID != "allow-1" {
+			t.Fatalf("got outcome=%q optionId=%q, want selected/allow-1", outcome, optID)
+		}
+		if strings.Contains(logBuf.String(), "acp.permission_questionnaire_rejected") {
+			t.Fatalf("unexpected questionnaire rejection log: %q", logBuf.String())
+		}
+	})
+
+	t.Run("auto-approves tool permission containing allow_always even with multiple allow_once", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		restore := applog.SetOutputForTest(&logBuf)
+		defer restore()
+
+		params := json.RawMessage(`{
+			"sessionId": "tool-sess",
+			"toolCall": {"toolCallId": "edit-1", "kind": "edit"},
+			"options": [
+				{"optionId": "once-1", "kind": "allow_once"},
+				{"optionId": "once-2", "kind": "allow_once"},
+				{"optionId": "always-1", "kind": "allow_always"},
+				{"optionId": "deny-1", "kind": "reject_once"}
+			]
+		}`)
+		outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("tool-sess", params))
+		if outcome != "selected" || optID != "always-1" {
+			t.Fatalf("got outcome=%q optionId=%q, want selected/always-1", outcome, optID)
+		}
+		if strings.Contains(logBuf.String(), "acp.permission_questionnaire_rejected") {
+			t.Fatalf("unexpected questionnaire rejection log: %q", logBuf.String())
+		}
+	})
+
+	t.Run("handles duplicate allow_once optionId, custom non-reject fallback, and empty options", func(t *testing.T) {
+		dupParams := json.RawMessage(`{
+			"options": [
+				{"optionId": "allow-1", "kind": "allow_once"},
+				{"optionId": "allow-1", "kind": "allow_once"},
+				{"optionId": "deny-1", "kind": "reject_once"}
+			]
+		}`)
+		if outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("", dupParams)); outcome != "selected" || optID != "allow-1" {
+			t.Fatalf("duplicate allow_once: got %q/%q, want selected/allow-1", outcome, optID)
+		}
+
+		customParams := json.RawMessage(`{"options":[{"optionId":"custom-ok","kind":"approve"}]}`)
+		if outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("", customParams)); outcome != "selected" || optID != "custom-ok" {
+			t.Fatalf("custom non-reject: got %q/%q, want selected/custom-ok", outcome, optID)
+		}
+
+		rejectOnlyParams := json.RawMessage(`{"options":[{"optionId":"deny-1","kind":"reject_once"}]}`)
+		if outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("", rejectOnlyParams)); outcome != "cancelled" || optID != "" {
+			t.Fatalf("reject-only: got %q/%q, want cancelled/empty", outcome, optID)
+		}
+	})
+}
+
+// serial: runACPOptionsScenario redirects global applog output
+func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
+	findPermReply := func(t *testing.T, records []acpOptionsTestRecord) (string, string) {
+		t.Helper()
+		for _, rec := range records {
+			if rec.Method == "session/request_permission_reply" {
+				return extractPermissionOutcome(t, rec.Params)
+			}
+		}
+		t.Fatalf("missing session/request_permission_reply in records: %+v", records)
+		return "", ""
+	}
+
+	t.Run("multi-choice questionnaire returns reject_once over JSON-RPC", func(t *testing.T) {
+		records, _, logs := runACPOptionsScenario(t, "perm_questionnaire_reject_once", "", RunRequest{})
+		outcome, optID := findPermReply(t, records)
+		if outcome != "selected" || optID != "choice-cancel" {
+			t.Fatalf("got outcome=%q optionId=%q, want selected/choice-cancel", outcome, optID)
+		}
+		if !strings.Contains(logs, "acp.permission_questionnaire_rejected") || !strings.Contains(logs, "outcome=reject_once") {
+			t.Fatalf("expected questionnaire reject_once log, got %q", logs)
+		}
+	})
+
+	t.Run("multi-choice questionnaire without reject_once returns cancelled over JSON-RPC", func(t *testing.T) {
+		records, _, logs := runACPOptionsScenario(t, "perm_questionnaire_cancelled", "", RunRequest{})
+		outcome, optID := findPermReply(t, records)
+		if outcome != "cancelled" || optID != "" {
+			t.Fatalf("got outcome=%q optionId=%q, want cancelled/empty", outcome, optID)
+		}
+		if !strings.Contains(logs, "acp.permission_questionnaire_rejected") || !strings.Contains(logs, "outcome=cancelled") {
+			t.Fatalf("expected questionnaire cancelled log, got %q", logs)
+		}
+	})
+
+	t.Run("single allow_once tool permission still auto-approves over JSON-RPC", func(t *testing.T) {
+		records, _, logs := runACPOptionsScenario(t, "perm_tool_single_allow_once", "", RunRequest{})
+		outcome, optID := findPermReply(t, records)
+		if outcome != "selected" || optID != "allow-1" {
+			t.Fatalf("got outcome=%q optionId=%q, want selected/allow-1", outcome, optID)
+		}
+		if strings.Contains(logs, "acp.permission_questionnaire_rejected") {
+			t.Fatalf("unexpected questionnaire rejection log: %q", logs)
+		}
+	})
+
+	t.Run("allow_always tool permission still auto-approves over JSON-RPC", func(t *testing.T) {
+		records, _, logs := runACPOptionsScenario(t, "perm_tool_allow_always", "", RunRequest{})
+		outcome, optID := findPermReply(t, records)
+		if outcome != "selected" || optID != "allow-always-1" {
+			t.Fatalf("got outcome=%q optionId=%q, want selected/allow-always-1", outcome, optID)
+		}
+		if strings.Contains(logs, "acp.permission_questionnaire_rejected") {
+			t.Fatalf("unexpected questionnaire rejection log: %q", logs)
 		}
 	})
 }
