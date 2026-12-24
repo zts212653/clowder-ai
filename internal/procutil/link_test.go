@@ -8,6 +8,7 @@ import (
 )
 
 func TestNormalizeWindowsLinkTarget(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want string
@@ -29,6 +30,7 @@ func TestNormalizeWindowsLinkTarget(t *testing.T) {
 }
 
 func TestLinkDirAndFileRoundTrip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	srcDir := filepath.Join(root, "src dir")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
@@ -76,6 +78,7 @@ func TestLinkDirAndFileRoundTrip(t *testing.T) {
 }
 
 func TestIsWindowsSymlinkPrivilegeErrNonPrivilege(t *testing.T) {
+	t.Parallel()
 	if IsWindowsSymlinkPrivilegeErr(nil) {
 		t.Fatalf("expected false for nil error")
 	}

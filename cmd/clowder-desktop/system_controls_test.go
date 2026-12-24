@@ -123,6 +123,7 @@ func TestDesktopBridgeSystemRoutes(t *testing.T) {
 }
 
 func TestDesktopQuitProtectionSkipsAttachedMode(t *testing.T) {
+	t.Parallel()
 	shell := &desktopShell{dataPath: filepath.Join(t.TempDir(), "clowder.db")}
 	shell.backendCtrl = newDesktopBackendController(
 		&backendTarget{URL: "http://127.0.0.1:4200", Attached: true},

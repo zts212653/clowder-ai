@@ -19,6 +19,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+// serial: mutates package-level relay.DefaultOfficialRelayURL
 func TestServerRelayAPIAndPairingLifecycle(t *testing.T) {
 	// Mutates package-level relay.DefaultOfficialRelayURL; must not run in parallel
 	// with other tests that read relay.DefaultRelayHTTPBase().
@@ -148,6 +149,7 @@ func TestServerRelayAPIAndPairingLifecycle(t *testing.T) {
 	}
 }
 
+// serial: mutates package-level relay.DefaultOfficialRelayURL
 func TestServerRelayConfigValidationHTTP(t *testing.T) {
 	officialHub := relay.NewHub("", nil, "official-1.0")
 	officialSrv := httptest.NewServer(officialHub.Handler())
@@ -340,6 +342,7 @@ func TestListMessagesCompactAndPagination(t *testing.T) {
 	}
 }
 
+// serial: mutates package-level relay.DefaultOfficialRelayURL
 func TestServerHostPluginRelayPolicyEnforcementAndFriendsLANOnly(t *testing.T) {
 	var publicHits atomic.Int32
 	officialHub := relay.NewHub("", nil, "official-1.0")

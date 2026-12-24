@@ -17,6 +17,7 @@ import (
 )
 
 func TestOpenCodeGoTargetsAndIsolation(t *testing.T) {
+	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	ctx := context.Background()
 	auth := m.opencodeAuthPathFn()
@@ -74,6 +75,7 @@ func TestOpenCodeGoTargetsAndIsolation(t *testing.T) {
 }
 
 func TestOpenCodeGoNoTargetChanges(t *testing.T) {
+	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	ctx := context.Background()
 	var active string
@@ -94,6 +96,7 @@ func TestOpenCodeGoNoTargetChanges(t *testing.T) {
 }
 
 func TestOpenCodeGoProxyUsesModels(t *testing.T) {
+	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer proxy-key" {
@@ -115,6 +118,7 @@ func (status goProbeTransport) RoundTrip(*http.Request) (*http.Response, error) 
 	return &http.Response{StatusCode: int(status), Body: io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"EntitlementError","message":"oc_sk_private_key"}}`))}, nil
 }
 func TestOpenCodeGoProbeErrors(t *testing.T) {
+	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	for _, code := range []int{401, 403} {
 		m.httpClient = &http.Client{Transport: goProbeTransport(code)}
@@ -138,6 +142,7 @@ func (r goProbeRedirect) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestOpenCodeGoProbeSharesReading(t *testing.T) {
+	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	ctx := context.Background()
 	p, err := m.CreateProvider(ctx, CreateAPIProviderRequest{Preset: "opencode-go", APIKey: "oc_sk_0123456789"})
@@ -200,6 +205,7 @@ func TestOpenCodeGoProbeSharesReading(t *testing.T) {
 }
 
 func TestOpenCodeGoUsageRefreshSharesWithSettings(t *testing.T) {
+	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	ctx := context.Background()
 	p, err := m.CreateProvider(ctx, CreateAPIProviderRequest{Preset: "opencode-go", APIKey: "oc_sk_0123456789"})

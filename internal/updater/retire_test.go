@@ -84,6 +84,7 @@ func TestRetireMacAppBundleKeepsInUseAndCleansUnused(t *testing.T) {
 }
 
 func TestRetireWindowsBinaryMultiSlotAndCleanup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "clowder-desktop.exe")
 	legacyOld := target + ".old"

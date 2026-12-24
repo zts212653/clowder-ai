@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -38,17 +39,39 @@ func TestAgyUpdateEnv(t *testing.T) {
 
 func TestAgyChildEnvironment(t *testing.T) {
 	dir := t.TempDir()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	agy := filepath.Join(dir, "agy.exe")
-	data, err := os.ReadFile(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(agy, data, 0700); err != nil {
-		t.Fatal(err)
+	var exe, agy string
+	if goruntime.GOOS == "windows" {
+		var err error
+		exe, err = os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		agy = filepath.Join(dir, "agy.exe")
+		if err := os.Link(exe, agy); err != nil {
+			data, readErr := os.ReadFile(exe)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if writeErr := os.WriteFile(agy, data, 0700); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+		}
+	} else {
+		// Lightweight POSIX shell recorder avoids launching the ~50MB -race test binary 11 times.
+		script := "#!/bin/sh\n" +
+			"prefix=\"\"\n" +
+			"if [ \"${BROWSER+x}\" = \"x\" ] && [ -z \"$BROWSER\" ] && [ \"$CI\" = \"1\" ] && [ \"$NO_BROWSER\" = \"1\" ]; then\n" +
+			"  prefix=\"silent \"\n" +
+			"fi\n" +
+			"printf '%s%s %s%s\\n' \"$prefix\" \"$" + AgyDisableAutoUpdateEnv + "\" \"$*\" \"$" + AntigravityGeminiDirEnv + "\" >> \"$PARITY_FILE\"\n"
+		exe = filepath.Join(dir, "helper")
+		agy = filepath.Join(dir, "agy.exe")
+		if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(agy, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	file := filepath.Join(dir, "record")
 	t.Setenv("GO_PARITY_HELPER", "agy-env")

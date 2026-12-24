@@ -20,6 +20,7 @@ import (
 )
 
 func TestFriendFileStreamBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int{0, 1, fileChunkPlainBytes - 1, fileChunkPlainBytes, fileChunkPlainBytes + 1, 2 * fileChunkPlainBytes} {
 		src := bytes.Repeat([]byte("a"), size)
 		var enc, out bytes.Buffer
@@ -34,6 +35,7 @@ func TestFriendFileStreamBoundaries(t *testing.T) {
 }
 
 func TestFriendFileSizeLimit(t *testing.T) {
+	t.Parallel()
 	m := &Manager{}
 	path := filepath.Join(t.TempDir(), "file.bin")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
@@ -192,6 +194,7 @@ func TestFriendSendFilesLAN20MiBAndFullBatch(t *testing.T) {
 }
 
 func TestFriendLANAddressSources(t *testing.T) {
+	t.Parallel()
 	for _, ip := range []string{"203.0.113.7", "100.63.255.255", "100.128.0.1", "224.0.0.1"} {
 		if isUsableLANIPv4(net.ParseIP(ip)) {
 			t.Errorf("non-LAN address advertised: %s", ip)

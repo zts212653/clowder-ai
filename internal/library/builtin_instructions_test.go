@@ -10,6 +10,7 @@ import (
 )
 
 func TestFreshLibraryIncludesBuiltinInstructionSetsWithoutDiskSideEffects(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 
 	// Read-only View on fresh library must include default + user-profile + commons-db
@@ -64,6 +65,7 @@ func TestFreshLibraryIncludesBuiltinInstructionSetsWithoutDiskSideEffects(t *tes
 }
 
 func TestExistingLibraryIsNotMutatedWithBuiltinSets(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 	if err := os.MkdirAll(mgr.Dir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -103,6 +105,7 @@ func TestExistingLibraryIsNotMutatedWithBuiltinSets(t *testing.T) {
 }
 
 func TestFallbackInstructionsDedupScopingAndLifecycle(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 
 	// Before syncing codex, fallback returns both built-in sets.
@@ -175,6 +178,7 @@ func TestFallbackInstructionsDedupScopingAndLifecycle(t *testing.T) {
 }
 
 func TestRestoreBuiltinInstructionSet(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 
 	// Delete user-profile, verify gone, then restore.
@@ -213,6 +217,7 @@ func TestRestoreBuiltinInstructionSet(t *testing.T) {
 }
 
 func TestBuiltinTemplatesExposeBilingualFields(t *testing.T) {
+	t.Parallel()
 	templates := BuiltinInstructionTemplates()
 	if len(templates) != 2 {
 		t.Fatalf("expected 2 builtin templates, got %d", len(templates))
@@ -239,6 +244,7 @@ func TestBuiltinTemplatesExposeBilingualFields(t *testing.T) {
 }
 
 func TestExistingLibraryIsNotMutatedWithA2ACollabTemplate(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 	if err := os.MkdirAll(mgr.Dir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -299,6 +305,7 @@ func TestExistingLibraryIsNotMutatedWithA2ACollabTemplate(t *testing.T) {
 }
 
 func TestLegacyLibraryWithoutSetsKeepsOnlyDefault(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		meta string
@@ -341,6 +348,7 @@ func TestLegacyLibraryWithoutSetsKeepsOnlyDefault(t *testing.T) {
 }
 
 func TestBuiltinTemplatesRespectEnglishLocale(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 	mgr.SetLocaleResolver(func() i18n.Locale { return i18n.LocaleEn })
 

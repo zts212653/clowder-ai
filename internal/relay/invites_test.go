@@ -11,6 +11,7 @@ import (
 )
 
 func TestQRSpecsHMatchesTotalCodewords(t *testing.T) {
+	t.Parallel()
 	for i, h := range qrSpecsH {
 		l := qrSpecsL[i]
 		if h.version != l.version {
@@ -25,6 +26,7 @@ func TestQRSpecsHMatchesTotalCodewords(t *testing.T) {
 }
 
 func TestRenderRoundedQRSVG(t *testing.T) {
+	t.Parallel()
 	svg, hasCenter, err := RenderRoundedQRSVG("CAT-7K9P-X3M2", true)
 	if err != nil {
 		t.Fatalf("RenderRoundedQRSVG short failed: %v", err)
@@ -51,6 +53,7 @@ func TestRenderRoundedQRSVG(t *testing.T) {
 }
 
 func TestHubBlindInviteLifecycleAndRateLimit(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("secret-relay-token", nil, "test")
 	ts := httptest.NewServer(hub.Handler())
 	defer ts.Close()

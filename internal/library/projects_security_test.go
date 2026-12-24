@@ -121,6 +121,7 @@ func TestLibraryProjectsAndSkillImportRejectUNCWithoutStat(t *testing.T) {
 }
 
 func TestImportFromMagpieRejectsTraversalSkillNameAndUNCProject(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	libDir := filepath.Join(homeDir, ".clowder-l", "library")
 	magpieDir := filepath.Join(homeDir, "magpie-src")
@@ -174,6 +175,7 @@ func TestImportFromMagpieRejectsTraversalSkillNameAndUNCProject(t *testing.T) {
 }
 
 func TestImportFromMagpieRejectsTraversalSetIDAndAlignsCounts(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	libDir := filepath.Join(homeDir, "lib")
 	srcDir := filepath.Join(homeDir, "source")
@@ -217,6 +219,7 @@ func TestImportFromMagpieRejectsTraversalSetIDAndAlignsCounts(t *testing.T) {
 }
 
 func TestSetProjectSkillAndSyncRejectTraversalSkillName(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	mgr := NewManager(filepath.Join(homeDir, "lib"), Options{HomeDir: homeDir, DisablePATH: true})
 	proj := filepath.Join(homeDir, "repo")
@@ -252,6 +255,7 @@ func TestSetProjectSkillAndSyncRejectTraversalSkillName(t *testing.T) {
 }
 
 func TestPluginTargetRejectsUNCPathsBeforeReader(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	p := targetProbe{homeDir: home, usePATH: true}
 	target := p.detectOnePluginTarget(PluginTargetSpec{
@@ -312,6 +316,7 @@ func TestPluginTargetRejectedConfigDirDoesNotDefaultToHome(t *testing.T) {
 }
 
 func TestImportFromMagpieSkipsUNCInstructionFile(t *testing.T) {
+	t.Parallel()
 	home, src := t.TempDir(), t.TempDir()
 	mgr := NewManager(filepath.Join(home, "lib"), Options{HomeDir: home, DisablePATH: true})
 	data := `{"instructions":{"sets":[{"id":"valid","file":"//invalid.example/share/guide.md"}]}}`

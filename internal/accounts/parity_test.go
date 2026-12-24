@@ -16,6 +16,7 @@ import (
 // this test FAILS unless internal/accounts registers an explicit AccountDriver for it.
 // This prevents multi-account / CLI capabilities from ever silently covering only Claude & Codex.
 func TestAllBuiltinHarnessesAccountParity(t *testing.T) {
+	t.Parallel()
 	m := NewManager(filepath.Join(t.TempDir(), "accounts.json"))
 	specs := clowderruntime.BuiltinSpecs()
 	if len(specs) == 0 {
@@ -83,6 +84,7 @@ func TestAllBuiltinHarnessesAccountParity(t *testing.T) {
 // TestAllExtraDriversRoundTripSwitch verifies live discovery, 2nd account import,
 // single-holder atomic switch, and secret redaction across ALL 8 non-Codex/Claude CLIs.
 func TestAllExtraDriversRoundTripSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	m := NewManager(filepath.Join(tmp, "accounts.json"))
@@ -224,6 +226,7 @@ func TestAllExtraDriversRoundTripSwitch(t *testing.T) {
 // runtime isolation, host config preservation, rotated token sync-back, and error guards
 // across ALL 10 built-in CLIs in runtime.BuiltinSpecs().
 func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	m := NewManager(filepath.Join(tmp, "accounts.json"))

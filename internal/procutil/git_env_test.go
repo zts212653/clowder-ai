@@ -17,6 +17,7 @@ func envMatches(env []string, key string) []string {
 }
 
 func TestSetEnvDeduplicatesCaseInsensitively(t *testing.T) {
+	t.Parallel()
 	orig := []string{"FOO=bar", "gcm_interactive=auto", "GCM_INTERACTIVE=always", "OTHER=1"}
 	snapshot := slices.Clone(orig)
 
@@ -33,6 +34,7 @@ func TestSetEnvDeduplicatesCaseInsensitively(t *testing.T) {
 }
 
 func TestWithNonInteractiveGitEnv(t *testing.T) {
+	t.Parallel()
 	base := []string{
 		"PATH=/usr/bin",
 		"GIT_TERMINAL_PROMPT=1",
@@ -53,6 +55,7 @@ func TestWithNonInteractiveGitEnv(t *testing.T) {
 }
 
 func TestNonInteractiveGitArgs(t *testing.T) {
+	t.Parallel()
 	in := []string{"clone", "--depth", "1", "https://example.com/repo.git", "/tmp/dest"}
 	snapshot := slices.Clone(in)
 

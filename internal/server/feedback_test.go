@@ -106,17 +106,40 @@ func (f fakeGHFixture) setMode(t *testing.T, mode string) {
 func (f fakeGHFixture) call(t *testing.T) (map[string]any, bool) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(f.root, "call.json"))
+	if err == nil {
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("decode fake gh call: %v", err)
+		}
+		return out, true
+	}
+	if !os.IsNotExist(err) {
+		t.Fatalf("read fake gh call: %v", err)
+	}
+	bodyBytes, err := os.ReadFile(filepath.Join(f.root, "call.body"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, false
 		}
-		t.Fatalf("read fake gh call: %v", err)
+		t.Fatalf("read fake gh call.body: %v", err)
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("decode fake gh call: %v", err)
+	if len(bodyBytes) == 0 || !utf8.Valid(bodyBytes) || bytes.HasPrefix(bodyBytes, []byte{0xEF, 0xBB, 0xBF}) {
+		t.Fatalf("fake gh received invalid UTF-8 or BOM body")
 	}
-	return out, true
+	fileBytes, _ := os.ReadFile(filepath.Join(f.root, "call.file"))
+	argsBytes, _ := os.ReadFile(filepath.Join(f.root, "call.args"))
+	rawArgs := strings.Split(strings.TrimRight(string(argsBytes), "\n"), "\n")
+	args := make([]any, 0, len(rawArgs))
+	for _, a := range rawArgs {
+		if a != "" {
+			args = append(args, a)
+		}
+	}
+	return map[string]any{
+		"args": args,
+		"body": string(bodyBytes),
+		"file": string(fileBytes),
+	}, true
 }
 
 func isolateFeedbackHome(t *testing.T) string {
@@ -142,27 +165,81 @@ func installFakeGH(t *testing.T, mode string) fakeGHFixture {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatalf("mkdir fake gh bin: %v", err)
 	}
-	ext := ""
 	if goruntime.GOOS == "windows" {
-		ext = ".exe"
-	}
-	dest := filepath.Join(binDir, "gh"+ext)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatalf("resolve test executable: %v", err)
-	}
-	if err := os.Link(exe, dest); err != nil {
-		raw, readErr := os.ReadFile(exe)
-		if readErr != nil {
-			t.Fatalf("read test executable: %v", readErr)
+		dest := filepath.Join(binDir, "gh.exe")
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatalf("resolve test executable: %v", err)
 		}
-		if writeErr := os.WriteFile(dest, raw, 0o755); writeErr != nil {
-			t.Fatalf("write fake gh executable: %v", writeErr)
+		if err := os.Link(exe, dest); err != nil {
+			raw, readErr := os.ReadFile(exe)
+			if readErr != nil {
+				t.Fatalf("read test executable: %v", readErr)
+			}
+			if writeErr := os.WriteFile(dest, raw, 0o755); writeErr != nil {
+				t.Fatalf("write fake gh executable: %v", writeErr)
+			}
+		}
+		_ = os.Chmod(dest, 0o755)
+	} else {
+		// Lightweight POSIX fake gh avoids launching the ~65MB -race server.test binary repeatedly.
+		dest := filepath.Join(binDir, "gh")
+		script := `#!/bin/sh
+root="$CLOWDER_FAKE_GH_DIR"
+[ -n "$root" ] || exit 2
+mode=$(tr -d '\r\n' < "$root/mode" 2>/dev/null)
+[ "$#" -ge 2 ] || exit 2
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+  [ "$mode" = "logout" ] && exit 1
+  echo "github.com"
+  exit 0
+fi
+if [ "$1" != "issue" ] || [ "$2" != "create" ]; then
+  exit 3
+fi
+title=""; repo=""; bodyfile=""
+: > "$root/call.args"
+prev=""
+for arg in "$@"; do
+  printf '%s\n' "$arg" >> "$root/call.args"
+  case "$prev" in
+    --title) title="$arg" ;;
+    -R) repo="$arg" ;;
+    --body-file) bodyfile="$arg" ;;
+  esac
+  prev="$arg"
+done
+if [ "$repo" != "zts212653/clowder-ai" ] || [ -z "$title" ] || [ -z "$bodyfile" ]; then
+  exit 4
+fi
+[ -s "$bodyfile" ] || exit 5
+cp "$bodyfile" "$root/call.body" || exit 5
+printf '%s' "$bodyfile" > "$root/call.file"
+case "$mode" in
+  fail)
+    echo "ghp_FAKESECRETCLI123456789012345678901234567890" >&2
+    exit 1
+    ;;
+  invalid)
+    echo "https://github.com/wrong/repo/issues/123"
+    exit 0
+    ;;
+  *)
+    echo "https://github.com/zts212653/clowder-ai/issues/987654"
+    exit 0
+    ;;
+esac
+`
+		if err := os.WriteFile(dest, []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake gh script: %v", err)
 		}
 	}
-	_ = os.Chmod(dest, 0o755)
 	isolateFeedbackHome(t)
-	t.Setenv("PATH", binDir)
+	if goruntime.GOOS == "windows" {
+		t.Setenv("PATH", binDir)
+	} else {
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/bin"+string(os.PathListSeparator)+"/usr/bin")
+	}
 	t.Setenv("CLOWDER_FAKE_GH", "1")
 	t.Setenv("CLOWDER_FAKE_GH_DIR", root)
 	return fixture
@@ -696,11 +773,6 @@ func TestHelperFeedbackHook(t *testing.T) {
 }
 
 func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CLOWDER_FEEDBACK_HOOK_HELPER", "1")
 	t.Cleanup(func() { engine.SetFeedbackTargetOverride(nil) })
 
 	srv, dir := newFeedbackTestServer(t)
@@ -709,6 +781,29 @@ func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
 	if err := os.MkdirAll(pdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	var hookCmd []string
+	if goruntime.GOOS == "windows" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CLOWDER_FEEDBACK_HOOK_HELPER", "1")
+		hookCmd = []string{exe, "-test.run=^TestHelperFeedbackHook$"}
+	} else {
+		hookPath := filepath.Join(pdir, "hook.sh")
+		hookScript := `#!/bin/sh
+req=$(cat)
+case "$req" in
+  *'"feedback_status"'*) echo '{"ok":true,"result":{"installed":true,"loggedIn":true}}' ;;
+  *'"feedback_submit"'*) echo '{"ok":true,"result":{"number":77,"url":"https://git.example.com/org/clowder-ai/issues/77"}}' ;;
+  *) echo '{"ok":false,"error":"unknown"}' ;;
+esac
+`
+		if err := os.WriteFile(hookPath, []byte(hookScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		hookCmd = []string{hookPath}
+	}
 	mf := plugins.Manifest{
 		SchemaVersion: plugins.ExtensionSchemaVer,
 		ID:            "forge-fb",
@@ -716,7 +811,7 @@ func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
 		Version:       "1.0.0",
 		Kind:          "extension",
 		Hook: &plugins.HookSpec{
-			Command: []string{exe, "-test.run=^TestHelperFeedbackHook$"},
+			Command: hookCmd,
 			Actions: []string{"feedback_status", "feedback_submit"},
 		},
 		Host: &plugins.HostSpec{

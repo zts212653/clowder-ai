@@ -7,6 +7,7 @@ import (
 )
 
 func TestLocalizeQuotasResponse(t *testing.T) {
+	t.Parallel()
 	orig := QuotasResponse{
 		Cards: []QuotaCard{
 			{

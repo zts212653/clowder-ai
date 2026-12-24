@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseWindowsProxyString(t *testing.T) {
+	t.Parallel()
 	githubURL, _ := url.Parse("https://api.github.com/repos/meow-club/clowder-ai-air/releases/latest")
 	corpURL, _ := url.Parse("http://notes.corp.internal:3000/")
 	intranetURL, _ := url.Parse("http://intranet:3000/")
@@ -56,6 +57,7 @@ func TestParseWindowsProxyString(t *testing.T) {
 }
 
 func TestParseMacScutilProxy(t *testing.T) {
+	t.Parallel()
 	sample := `<dictionary> {
   ExceptionsList : <array> {
     0 : *.local
@@ -88,6 +90,7 @@ func TestParseMacScutilProxy(t *testing.T) {
 }
 
 func TestParseMacScutilPAC(t *testing.T) {
+	t.Parallel()
 	sample := `<dictionary> {
   ExceptionsList : <array> {
     0 : *.local
@@ -122,6 +125,7 @@ func TestParseMacScutilPAC(t *testing.T) {
 }
 
 func TestParseCFNetworkProxiesJSON(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		raw  string
@@ -245,6 +249,7 @@ func TestProxyFuncPriorityAndLoopbackBypass(t *testing.T) {
 }
 
 func TestApplyProxyEnv(t *testing.T) {
+	t.Parallel()
 	sysProxy, _ := url.Parse("http://127.0.0.1:7897")
 	detector := func(_ *url.URL) (*url.URL, error) {
 		return sysProxy, nil

@@ -13,6 +13,7 @@ import (
 )
 
 func TestGoogleAIUltraQuota(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const auth = `{"google-ai-ultra":{"type":"oauth","access":"first","refresh":"r","expires":1797648013276,"dpopKey":{},"dpopNonce":"n"}}`
 	const response = `{"remainingPercentage":94.9,"resetTime":"2027-01-01T08:00:00Z","modelUsages":[{"modelId":"b","usedPercentage":20},{"modelId":"a","usedPercentage":20},{"modelId":"gemini-4-neon","usedPercentage":60}]}`
@@ -66,6 +67,7 @@ func TestGoogleAIUltraQuota(t *testing.T) {
 }
 
 func TestGoogleAIUltraLegacyCleanupAndManualMultiAccount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	piDir := filepath.Join(tmp, "pi")

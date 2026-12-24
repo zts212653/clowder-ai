@@ -80,6 +80,7 @@ func seedUnmanagedSkill(t *testing.T, skillsDir, name, extraFile string) string 
 }
 
 func TestResolveSkillConflictsTakeoverBatchAndDedup(t *testing.T) {
+	t.Parallel()
 	m, home := setupResolveTestManager(t, "codex", "claude")
 	codexSkills := filepath.Join(home, ".codex", "skills")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -153,6 +154,7 @@ func TestResolveSkillConflictsTakeoverBatchAndDedup(t *testing.T) {
 }
 
 func TestResolveSkillConflictsStopSameAsAndAllAgents(t *testing.T) {
+	t.Parallel()
 	// Only agy is installed; antigravity is NOT installed, but shares SameAs twin.
 	m, home := setupResolveTestManager(t, "agy", "codex", "claude")
 	agySkills := filepath.Join(home, ".gemini", "config", "skills")
@@ -209,6 +211,7 @@ func TestResolveSkillConflictsStopSameAsAndAllAgents(t *testing.T) {
 }
 
 func TestResolveSkillConflictsJunctionTargetPreserved(t *testing.T) {
+	t.Parallel()
 	m, home := setupResolveTestManager(t, "codex")
 	codexSkills := filepath.Join(home, ".codex", "skills")
 	extTarget := filepath.Join(t.TempDir(), "external-skill")
@@ -327,6 +330,7 @@ func TestResolveSkillConflictsWindowsLinkFallbackAndSwitchBack(t *testing.T) {
 }
 
 func TestResolveSkillConflictsBadRequest(t *testing.T) {
+	t.Parallel()
 	m, _ := setupResolveTestManager(t, "codex")
 	if _, _, _, err := m.ResolveSkillConflicts("invalid", []SkillConflictItem{{Name: "a", Agents: []string{"codex"}}}); err == nil {
 		t.Fatal("expected error for invalid action")
@@ -340,6 +344,7 @@ func TestResolveSkillConflictsBadRequest(t *testing.T) {
 }
 
 func TestResolveSkillConflictsStopSkipsAlreadyManaged(t *testing.T) {
+	t.Parallel()
 	m, home := setupResolveTestManager(t, "codex", "claude")
 	codexSkills := filepath.Join(home, ".codex", "skills")
 	seedLibrarySkill(t, m, "review", "lib-ver", []string{"codex", "claude"}, false)
@@ -381,6 +386,7 @@ func TestResolveSkillConflictsStopSkipsAlreadyManaged(t *testing.T) {
 }
 
 func TestResolveSkillConflictsTwoPhaseSaveFailure(t *testing.T) {
+	t.Parallel()
 	m, home := setupResolveTestManager(t, "codex")
 	codexSkills := filepath.Join(home, ".codex", "skills")
 	seedLibrarySkill(t, m, "save-fail", "lib-ver", []string{"codex"}, false)

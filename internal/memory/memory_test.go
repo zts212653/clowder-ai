@@ -1228,6 +1228,7 @@ func TestHandleTurnRejectedAfterDisableOrAgentSwitchDuringExtraction(t *testing.
 }
 
 func TestHandleTurnGlobalScopeAndForgottenRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a, b := Actor{Project: t.TempDir()}, Actor{Project: t.TempDir()}
 	svc := openSvc(t, t.TempDir())
@@ -1255,6 +1256,7 @@ func TestHandleTurnGlobalScopeAndForgottenRules(t *testing.T) {
 }
 
 func TestMemoryAutomationOffSkipsExtraction(t *testing.T) {
+	t.Parallel()
 	ctx, dir := context.Background(), t.TempDir()
 	comp := func(context.Context, string, string, string) (string, error) {
 		t.Error("unexpected model call")
@@ -1283,6 +1285,7 @@ func TestMemoryAutomationOffSkipsExtraction(t *testing.T) {
 }
 
 func TestHandleTurnProjectlessGlobalKinds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, kind := range []string{KindRule, KindProfile, KindPreference} {
 		t.Run(kind, func(t *testing.T) {

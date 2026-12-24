@@ -12,6 +12,7 @@ import (
 )
 
 func TestInstallDesktopFromZipWindowsLockRollbackAndRetry(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("windows-only lock retry test")
 	}
@@ -47,6 +48,7 @@ func TestInstallDesktopFromZipWindowsLockRollbackAndRetry(t *testing.T) {
 }
 
 func TestNsisUninstallDeletesOnlyWrittenArtifacts(t *testing.T) {
+	t.Parallel()
 	srcBytes, err := os.ReadFile(filepath.Join("..", "..", "build", "desktop", "windows", "nsis", "project.nsi"))
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +71,7 @@ func TestNsisUninstallDeletesOnlyWrittenArtifacts(t *testing.T) {
 }
 
 func TestNsisInstallClearsMandatoryIntegrity(t *testing.T) {
+	t.Parallel()
 	srcBytes, err := os.ReadFile(filepath.Join("..", "..", "build", "desktop", "windows", "nsis", "project.nsi"))
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +92,7 @@ func TestNsisInstallClearsMandatoryIntegrity(t *testing.T) {
 }
 
 func TestNsisUsesSolidLZMACompression(t *testing.T) {
+	t.Parallel()
 	srcBytes, err := os.ReadFile(filepath.Join("..", "..", "build", "desktop", "windows", "nsis", "project.nsi"))
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +145,7 @@ func assertDir(t *testing.T, dir string, want map[string]string) {
 }
 
 func TestNsisUpgradeContract(t *testing.T) {
+	t.Parallel()
 	read := func(name string) string {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join("..", "..", "build", "desktop", "windows", "nsis", name))

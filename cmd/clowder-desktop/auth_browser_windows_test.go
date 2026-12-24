@@ -27,6 +27,7 @@ type winAuthTestMSG struct {
 }
 
 func TestWinAuthBrowserCancelBeforeStartSkipsWindow(t *testing.T) {
+	t.Parallel()
 	sess := &winAuthBrowserSession{
 		resultCh: make(chan winAuthBrowserResult, 1),
 	}
@@ -47,6 +48,7 @@ func TestWinAuthBrowserCancelBeforeStartSkipsWindow(t *testing.T) {
 }
 
 func TestWinAuthBrowserRequestCloseIdempotentWithoutWindow(t *testing.T) {
+	t.Parallel()
 	sess := &winAuthBrowserSession{
 		resultCh: make(chan winAuthBrowserResult, 1),
 	}

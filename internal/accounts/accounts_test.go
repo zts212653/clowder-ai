@@ -71,6 +71,7 @@ func newIsolatedTestManager(t *testing.T) (*Manager, string, string, string) {
 }
 
 func TestCodexSingleHolderSwitchPreservesRotatedRefreshToken(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, codexHome, _, _ := newIsolatedTestManager(t)
 
@@ -149,6 +150,7 @@ func TestCodexSingleHolderSwitchPreservesRotatedRefreshToken(t *testing.T) {
 }
 
 func TestClaudeOAuthAndSetupTokenSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, claudeDir, _ := newIsolatedTestManager(t)
 
@@ -195,6 +197,7 @@ func TestClaudeOAuthAndSetupTokenSwitch(t *testing.T) {
 }
 
 func TestImportFromMagpieAndQuotaAutoSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, codexHome, _, magpiePath := newIsolatedTestManager(t)
 
@@ -275,6 +278,7 @@ func TestImportFromMagpieAndQuotaAutoSwitch(t *testing.T) {
 }
 
 func TestDevinAccountProbeQuota(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, _, _ := newIsolatedTestManager(t)
 
@@ -337,6 +341,7 @@ func TestDevinAccountProbeQuota(t *testing.T) {
 }
 
 func TestGrokAndKimiAccountProbeQuota(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, _, _ := newIsolatedTestManager(t)
 
@@ -417,6 +422,7 @@ func TestGrokAndKimiAccountProbeQuota(t *testing.T) {
 	}
 }
 
+// serial: relies on real wall-clock live-sync TTL between consecutive List calls
 func TestListCachesLiveSyncSkipsUnchangedVaultWritesAndBestCodexAuthIsTargeted(t *testing.T) {
 	ctx := context.Background()
 	m, codexHome, _, _ := newIsolatedTestManager(t)
@@ -512,6 +518,7 @@ func TestListCachesLiveSyncSkipsUnchangedVaultWritesAndBestCodexAuthIsTargeted(t
 }
 
 func TestDevinWindowsLiveSwapIsolatedLogin(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	credPath := filepath.Join(tmp, "devin", "credentials.toml")

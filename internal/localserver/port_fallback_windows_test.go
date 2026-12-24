@@ -10,6 +10,7 @@ import (
 )
 
 func TestIsAddrInUseWindowsErrors(t *testing.T) {
+	t.Parallel()
 	for err, want := range map[error]bool{
 		windows.WSAEADDRINUSE: true,
 		windows.WSAEACCES:     true,

@@ -27,6 +27,7 @@ func waitForCondition(t *testing.T, timeout time.Duration, fn func() bool, msg s
 }
 
 func TestWindowsDockBadgeCoalescingAndClear(t *testing.T) {
+	t.Parallel()
 	var (
 		mu         sync.Mutex
 		applied    []string
@@ -137,6 +138,7 @@ func TestWindowsDockBadgeCoalescingAndClear(t *testing.T) {
 }
 
 func TestWindowsDockBadgeSkipsZeroHWNDAndReapplies(t *testing.T) {
+	t.Parallel()
 	var (
 		hwndVal atomic.Uintptr
 		mu      sync.Mutex
@@ -184,6 +186,7 @@ func TestWindowsDockBadgeSkipsZeroHWNDAndReapplies(t *testing.T) {
 }
 
 func TestWindowsDockBadgeCloseBoundedTimeout(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	unblock := make(chan struct{})
 	var closeHandleCount atomic.Int32
@@ -230,6 +233,7 @@ func TestWindowsDockBadgeCloseBoundedTimeout(t *testing.T) {
 }
 
 func TestWindowsDockBadgeConcurrentSetLabelAndClose(t *testing.T) {
+	t.Parallel()
 	var (
 		initCount        atomic.Int32
 		uninitCount      atomic.Int32
@@ -291,6 +295,7 @@ func TestWindowsDockBadgeConcurrentSetLabelAndClose(t *testing.T) {
 }
 
 func TestWindowsDockBadgeWorkerInitFailureCleansState(t *testing.T) {
+	t.Parallel()
 	var closeHandleCount atomic.Int32
 	b := &windowsDockBadge{
 		closeTimeout: 500 * time.Millisecond,
@@ -313,6 +318,7 @@ func TestWindowsDockBadgeWorkerInitFailureCleansState(t *testing.T) {
 }
 
 func TestWindowsDockBadgeCloseWithoutStart(t *testing.T) {
+	t.Parallel()
 	b := &windowsDockBadge{
 		closeTimeout: 100 * time.Millisecond,
 		hwndFn:       func() uintptr { return 0 },
@@ -325,6 +331,7 @@ func TestWindowsDockBadgeCloseWithoutStart(t *testing.T) {
 }
 
 func TestIsInvalidWindowError(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		err  error
 		want bool

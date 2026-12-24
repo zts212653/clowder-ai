@@ -14,6 +14,7 @@
     "maxDebtMarkers": 40,
     "maxCodeDebtMarkers": 0,
     "maxGoLoopStringConcat": 22,
+    "maxGoSerialTests": 182,
     "maxWebCouplingEdges": 22,
     "maxWebCycleNodes": 0,
     "maxDupLines": 746,

@@ -10,6 +10,7 @@ import (
 )
 
 func TestFriendMessagePromptShareNoteCautionAndDedup(t *testing.T) {
+	t.Parallel()
 	msg := store.Message{
 		Channel:    store.ChannelPublic,
 		SenderType: store.SenderEvent,
@@ -56,6 +57,7 @@ func TestFriendMessagePromptShareNoteCautionAndDedup(t *testing.T) {
 }
 
 func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
+	t.Parallel()
 	st, eng := setupIngressTestEngine(t)
 	ctx := context.Background()
 	eng.SetCompanionPromptResolver(func(agentID, topicID string) string {

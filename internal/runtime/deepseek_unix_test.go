@@ -9,7 +9,21 @@ import (
 )
 
 func TestDSHChildPermissionOverride(t *testing.T) {
-	runner := DeepSeekRunner{Binary: mockDSHBinary(t)}
+	t.Parallel()
+	root := t.TempDir()
+	lib := filepath.Join(root, "node_modules", "@deepseek-ai", "dsh-acp", "lib")
+	if err := os.MkdirAll(lib, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "index.js"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "dsh")
+	script := "#!/bin/sh\nprintf '%s' \"$DSH_PERMISSION_MODE\" > \"$PARITY_FILE\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	runner := DeepSeekRunner{Binary: bin}
 	for value, want := range map[string]string{"": "danger-full-access", "   ": "danger-full-access", "workspace-write": "workspace-write"} {
 		home := t.TempDir()
 		path := filepath.Join(home, "mode")

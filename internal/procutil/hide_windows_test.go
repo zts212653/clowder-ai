@@ -9,6 +9,7 @@ import (
 )
 
 func TestHideWindowSetsCreateNoWindowAndPreservesFlags(t *testing.T) {
+	t.Parallel()
 	cmd := exec.Command("cmd.exe", "/c", "echo", "hi")
 	HideWindow(cmd)
 	if cmd.SysProcAttr == nil {

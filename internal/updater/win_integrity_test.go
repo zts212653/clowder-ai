@@ -3,6 +3,7 @@ package updater
 import "testing"
 
 func TestHasCappingMandatoryLabel(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		sddl string

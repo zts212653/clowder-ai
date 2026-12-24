@@ -14,6 +14,7 @@ import (
 )
 
 func TestClaudeQuotaDoesNotMultiplyOnePercentToHundredAndRefreshesOn401(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 
@@ -95,6 +96,7 @@ func TestClaudeQuotaDoesNotMultiplyOnePercentToHundredAndRefreshesOn401(t *testi
 }
 
 func TestUpsertAccountPreservesLapsedWhenHostCredentialsUnchanged(t *testing.T) {
+	t.Parallel()
 	auth := json.RawMessage(`{"tokens":{"access_token":"expired-tok","refresh_token":""}}`)
 	list := []Account{{
 		ID:       "codex-1",
@@ -139,6 +141,7 @@ func TestUpsertAccountPreservesLapsedWhenHostCredentialsUnchanged(t *testing.T) 
 }
 
 func TestGeminiKimiMoonshotAndDeepSeekUnifiedProbes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 
@@ -257,6 +260,7 @@ func TestGeminiKimiMoonshotAndDeepSeekUnifiedProbes(t *testing.T) {
 }
 
 func TestAntigravityModelGroupAutoSwitchScoping(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	future := now.Add(3 * time.Hour)
 	q := AccountQuota{
@@ -275,6 +279,7 @@ func TestAntigravityModelGroupAutoSwitchScoping(t *testing.T) {
 }
 
 func TestClaudePassiveHostOnlyAndRateLimitKeepsTimestamp(t *testing.T) {
+	t.Parallel()
 	m, _, dir, _ := newIsolatedTestManager(t)
 	ctx := context.Background()
 	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"cl-access-1","refreshToken":"cl-ref-1","expiresAt":4102444800000}}`), 0600); err != nil {
@@ -361,6 +366,7 @@ func TestQuotaEnvironmentFallback(t *testing.T) {
 }
 
 func TestCodexQuota401PersistsRotatedCredentials(t *testing.T) {
+	t.Parallel()
 	m, home, _, _ := newIsolatedTestManager(t)
 	path := filepath.Join(home, "auth.json")
 	if err := os.WriteFile(path, makeCodexAuthJSON("test@example.com", "pro", "acct", "old", "original"), 0600); err != nil {
@@ -400,6 +406,7 @@ func TestCodexQuota401PersistsRotatedCredentials(t *testing.T) {
 }
 
 func TestClaudeEnterpriseUsageBased(t *testing.T) {
+	t.Parallel()
 	for _, profile := range []string{`{"seatTier":"enterprise_usage_based"}`, `{"billingType":"usage_based"}`} {
 		m, _, _, _ := newIsolatedTestManager(t)
 		m.claudeBaseURL = "http://127.0.0.1:0"
@@ -447,6 +454,7 @@ func TestGrokQuota401Refresh(t *testing.T) {
 }
 
 func TestBatchRetainsRawHistoryAndResetsElapsedViews(t *testing.T) {
+	t.Parallel()
 	m, _, _, _ := newIsolatedTestManager(t)
 	ctx := context.Background()
 	var ids []string
@@ -501,6 +509,7 @@ func TestBatchRetainsRawHistoryAndResetsElapsedViews(t *testing.T) {
 }
 
 func TestManagerCloseCancelsDetachedQuotaProbeAndPreventsVaultRecreate(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	vaultDir := filepath.Join(tmp, "vault")
 	vaultPath := filepath.Join(vaultDir, "accounts.json")

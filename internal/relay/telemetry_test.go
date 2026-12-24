@@ -55,6 +55,7 @@ func (f *fakeTelemetryStore) CurrentLocale(_ context.Context) string {
 }
 
 func TestIsDevTelemetryVersion(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"", "dev", "DEV", "dev-abc", "v2.1.0-dirty", "v2.1.0-3-gabcdef", "abcdef1"} {
 		if !IsDevTelemetryVersion(v) {
 			t.Errorf("expected IsDevTelemetryVersion(%q)=true", v)
@@ -68,6 +69,7 @@ func TestIsDevTelemetryVersion(t *testing.T) {
 }
 
 func TestNormalizeTelemetryPayloadSanitizesAndRejectsBadInputs(t *testing.T) {
+	t.Parallel()
 	id, err := NewTelemetryInstallID()
 	if err != nil {
 		t.Fatalf("NewTelemetryInstallID: %v", err)
@@ -215,6 +217,7 @@ func TestTelemetryReporterRespectsDoNotTrackAndDevVersion(t *testing.T) {
 }
 
 func TestTelemetryStoreUpsertAndDailyAggregation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ts, err := OpenTelemetryStore(dir)
 	if err != nil {
@@ -294,6 +297,7 @@ func TestTelemetryStoreUpsertAndDailyAggregation(t *testing.T) {
 }
 
 func TestHubTelemetryIngestHTTPGuards(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("secret-relay-token", nil, "v2.1.0")
 	defer hub.Close()
 	handler := hub.Handler()
@@ -363,6 +367,7 @@ func TestHubTelemetryIngestHTTPGuards(t *testing.T) {
 }
 
 func TestIsTestTelemetryVersion(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"", "dev", "v2.0.51-dirty", "v2.0.51-3-gabcdef", "v2.9.9-test", "v2.9.9-test.1", "v2.0.51-beta.test"} {
 		if !IsTestTelemetryVersion(v) {
 			t.Errorf("expected IsTestTelemetryVersion(%q)=true", v)
@@ -376,6 +381,7 @@ func TestIsTestTelemetryVersion(t *testing.T) {
 }
 
 func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
+	t.Parallel()
 	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
 	if _, err := OpenTelemetryStoreReadOnly(missingDir); err == nil {
 		t.Fatalf("expected error opening missing telemetry db read-only")

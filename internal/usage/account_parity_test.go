@@ -8,6 +8,7 @@ import (
 )
 
 func TestAccountQuotaDrivers(t *testing.T) {
+	t.Parallel()
 	drivers := map[string]bool{}
 	for _, d := range accounts.BuiltinDrivers() {
 		drivers[d.ID()] = d.Capability(rt.AdapterSpec{ID: d.ID()}, true).SupportsQuota

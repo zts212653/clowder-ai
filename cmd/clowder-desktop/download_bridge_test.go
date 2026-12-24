@@ -138,6 +138,7 @@ func TestWailsDownloadControllerCancelDoesNotFetchBackend(t *testing.T) {
 }
 
 func TestIsDialogCancelledErrCrossPlatform(t *testing.T) {
+	t.Parallel()
 	for _, err := range []error{
 		errors.New("cancelled by user"),
 		errors.New("wrapped: Cancelled By User"),
@@ -240,6 +241,7 @@ func TestWailsDownloadControllerReaderAndSizeLimitAndBusyGuard(t *testing.T) {
 }
 
 func TestSanitizeDownloadFileNameCrossPlatform(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want string

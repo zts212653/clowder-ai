@@ -28,11 +28,17 @@ type perfIssue struct {
 	Detail string `json:"detail"`
 }
 
+type serialTest struct {
+	Name string `json:"name"`
+	Line int    `json:"line"`
+}
+
 type analysis struct {
-	ParseError string `json:",omitempty"`
-	Imports    []string
-	Functions  []function
-	PerfIssues []perfIssue `json:",omitempty"`
+	ParseError  string `json:",omitempty"`
+	Imports     []string
+	Functions   []function
+	PerfIssues  []perfIssue  `json:",omitempty"`
+	SerialTests []serialTest `json:",omitempty"`
 }
 
 type importAliases struct {
@@ -410,6 +416,111 @@ func scanFuncPerf(fnNode ast.Node, body *ast.BlockStmt, results *ast.FieldList, 
 	return issues
 }
 
+func collectSerialAllowLines(file *ast.File, set *token.FileSet) map[int]bool {
+	allowed := map[int]bool{}
+	for _, cg := range file.Comments {
+		for _, c := range cg.List {
+			lower := strings.ToLower(c.Text)
+			if idx := strings.Index(lower, "serial:"); idx >= 0 {
+				rest := strings.TrimSpace(strings.TrimSuffix(c.Text[idx+len("serial:"):], "*/"))
+				if rest != "" {
+					startLine := set.PositionFor(c.Pos(), false).Line
+					endLine := set.PositionFor(c.End(), false).Line
+					for ln := startLine; ln <= endLine; ln++ {
+						allowed[ln] = true
+					}
+				}
+			}
+		}
+	}
+	return allowed
+}
+
+func isTestingTParam(params *ast.FieldList) (string, bool) {
+	if params == nil || len(params.List) != 1 || len(params.List[0].Names) != 1 {
+		return "", false
+	}
+	star, ok := params.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return "", false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "T" {
+		return "", false
+	}
+	return params.List[0].Names[0].Name, true
+}
+
+func scanSerialTests(file *ast.File, set *token.FileSet) []serialTest {
+	var serial []serialTest
+	var allowLines map[int]bool
+	line := func(p token.Pos) int { return set.PositionFor(p, false).Line }
+
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil {
+			continue
+		}
+		name := fn.Name.Name
+		if !strings.HasPrefix(name, "Test") || name == "TestMain" || strings.Contains(name, "Helper") {
+			continue
+		}
+		tName, ok := isTestingTParam(fn.Type.Params)
+		if !ok {
+			continue
+		}
+		hasParallel := false
+		mutatesGlobal := false
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			ce, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := ce.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == tName && sel.Sel.Name == "Parallel" {
+				hasParallel = true
+				return false
+			}
+			switch sel.Sel.Name {
+			case "Setenv", "Unsetenv", "Chdir", "SetHostLocaleForTest", "SetFeedbackTargetOverride", "IsolateTestHome", "SetOutputForTest":
+				mutatesGlobal = true
+				return false
+			}
+			return true
+		})
+		if hasParallel || mutatesGlobal {
+			continue
+		}
+		if allowLines == nil {
+			allowLines = collectSerialAllowLines(file, set)
+		}
+		declLine := line(fn.Pos())
+		bodyLine := line(fn.Body.Lbrace)
+		exempt := false
+		for ln := declLine - 1; ln <= bodyLine+2; ln++ {
+			if allowLines[ln] {
+				exempt = true
+				break
+			}
+		}
+		if fn.Doc != nil && !exempt {
+			for ln := line(fn.Doc.Pos()); ln <= line(fn.Doc.End()); ln++ {
+				if allowLines[ln] {
+					exempt = true
+					break
+				}
+			}
+		}
+		if !exempt {
+			serial = append(serial, serialTest{Name: name, Line: declLine})
+		}
+	}
+	return serial
+}
+
 func analyze(src string) analysis {
 	var result analysis
 	set := token.NewFileSet()
@@ -423,6 +534,7 @@ func analyze(src string) analysis {
 	}
 	internalImports, aliases := collectImportAliases(file)
 	result.Imports = internalImports
+	result.SerialTests = scanSerialTests(file, set)
 	allowed := collectPerfAllowLines(file, set)
 	line := func(p token.Pos) int { return set.PositionFor(p, false).Line }
 

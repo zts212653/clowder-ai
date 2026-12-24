@@ -9,6 +9,7 @@ import (
 )
 
 func TestMCPRedactionWordBoundariesAndHeaders(t *testing.T) {
+	t.Parallel()
 	// Non-sensitive keys/flags must NOT be redacted.
 	env := redactKVMap(map[string]string{
 		"NODE_ENV":     "production",
@@ -413,6 +414,7 @@ func TestTakeoverMCPNarrowedWriteSetPreservesSiblingConflict(t *testing.T) {
 }
 
 func TestUpsertMCPRejectsRedactedPlaceholder(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	mgr := NewManager(filepath.Join(home, ".clowder-l", "library"), Options{HomeDir: home, DisablePATH: true})
 
@@ -450,6 +452,7 @@ func TestUpsertMCPRejectsRedactedPlaceholder(t *testing.T) {
 }
 
 func TestCleanupBuiltinMCPResidualPreservesUntouchedScopeProblem(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	codexDir := filepath.Join(home, ".codex")

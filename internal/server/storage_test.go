@@ -249,6 +249,7 @@ func TestStorageConflictCodes(t *testing.T) {
 }
 
 func TestStorageTierRemoval(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"keep", "dirty", "detached"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -328,6 +329,7 @@ func TestStorageTierRemoval(t *testing.T) {
 }
 
 func TestIgnoredRemovalPlan(t *testing.T) {
+	t.Parallel()
 	before := []string{"bin/", "web/node_modules/"}
 	plan := map[string]bool{"web/node_modules": true}
 	if !sameIgnored(before, before[:1], plan) || sameIgnored(before, before[:1], nil) || sameIgnored(before, before[1:], plan) || sameIgnored(before, []string{"other/"}, plan) {

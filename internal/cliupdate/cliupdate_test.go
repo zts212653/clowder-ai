@@ -22,6 +22,7 @@ import (
 // every built-in CLI in runtime.BuiltinSpecs() MUST have a registered CLI update spec
 // in cliupdate.BuiltinSpecs(), with no omissions or stale orphan entries.
 func TestAllBuiltinHarnessesCLIUpdateParity(t *testing.T) {
+	t.Parallel()
 	base := runtime.BuiltinSpecs()
 	defs := builtinSpecDefs()
 	specs := BuiltinSpecs()
@@ -60,6 +61,7 @@ func TestAllBuiltinHarnessesCLIUpdateParity(t *testing.T) {
 }
 
 func TestVersionComparisonAndParsing(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw  string
 		want string
@@ -390,6 +392,7 @@ func TestFetchAntigravityLatest(t *testing.T) {
 }
 
 func TestParseWinGetListLatest(t *testing.T) {
+	t.Parallel()
 	updatableOut := "\r\nName        Id                   Version Available Source\r\n" +
 		"---------------------------------------------------------\r\n" +
 		"Claude Code Anthropic.ClaudeCode 2.1.334 2.1.345   winget\r\n"
@@ -408,6 +411,7 @@ func TestParseWinGetListLatest(t *testing.T) {
 }
 
 func TestManagerCheckAndSingleUpgradeWithWorkingGuard(t *testing.T) {
+	t.Parallel()
 	var currentVer atomic.Value
 	currentVer.Store("0.177.1")
 	updatedNotified := ""
@@ -475,6 +479,7 @@ func TestManagerCheckAndSingleUpgradeWithWorkingGuard(t *testing.T) {
 }
 
 func TestManagerUpdateAllParallelAcrossManagersAndSerialWithinSame(t *testing.T) {
+	t.Parallel()
 	var verMu sync.Mutex
 	vers := map[string]string{
 		"claude":   "2.1.341",
@@ -599,6 +604,7 @@ func TestManagerUpdateAllParallelAcrossManagersAndSerialWithinSame(t *testing.T)
 }
 
 func TestManagerNPMOptionalDepAutoMend(t *testing.T) {
+	t.Parallel()
 	broken := true
 	mendSeen := false
 	specs := []Spec{
@@ -683,6 +689,7 @@ func TestRegistryFetchers(t *testing.T) {
 }
 
 func TestDeepSeekDesktopCLIUpdateStatus(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	launcher := filepath.Join(root, "DeepSeek Harness.app", "Contents", "Resources", "runtime", "cli", "bin", "dsh")
 	runtimeJSON := filepath.Join(root, "DeepSeek Harness.app", "Contents", "Resources", "runtime", "primary-runtime", "runtime.json")
@@ -710,6 +717,7 @@ func TestDeepSeekDesktopCLIUpdateStatus(t *testing.T) {
 }
 
 func TestCodexDesktopCLIUpdateStatus(t *testing.T) {
+	t.Parallel()
 	sp := Spec{ID: "codex", NPM: []string{"@openai/codex"}}
 	bin := filepath.Join(t.TempDir(), "OpenAI.Codex_26.1215.2850.0_x64__2p2nqsd0c76g0", "app", "resources", "codex.exe")
 	mgr := NewManager(Options{Specs: []Spec{sp}})
@@ -732,6 +740,7 @@ func mustWriteFile(t *testing.T, path, content string) {
 }
 
 func TestScanLocalAllSkipsRemoteAndAllowsConcurrentCheckAll(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	pkgDir := filepath.Join(tmp, "lib", "node_modules", "@test", "claude")
 	binPath := filepath.Join(pkgDir, "bin.js")
@@ -860,6 +869,7 @@ func TestAgyVersionAndExplicitUpdateEnv(t *testing.T) {
 }
 
 func TestManagerRecordErrorGuardsUnknownAndActive(t *testing.T) {
+	t.Parallel()
 	var changes atomic.Int32
 	mgr := NewManager(Options{
 		Specs: []Spec{

@@ -22,6 +22,7 @@ func runIcacls(t *testing.T, args ...string) string {
 }
 
 func TestEnsureWindowsInstallIntegrityRepairsLowMandatoryLabel(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	desktop := filepath.Join(dir, "clowder-desktop.exe")
 	cli := filepath.Join(dir, "clowder.exe")
@@ -67,6 +68,7 @@ func TestEnsureWindowsInstallIntegrityRepairsLowMandatoryLabel(t *testing.T) {
 }
 
 func TestEnsureWindowsInstallIntegrityClearsMediumMandatoryLabel(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	desktop := filepath.Join(dir, "clowder-desktop.exe")
 	cli := filepath.Join(dir, "clowder.exe")
@@ -111,6 +113,7 @@ func TestEnsureWindowsInstallIntegrityClearsMediumMandatoryLabel(t *testing.T) {
 }
 
 func TestInstallDesktopFromZipRepairsLowIntegrityDir(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	desktop := filepath.Join(dir, "clowder-desktop.exe")
 	cli := filepath.Join(dir, "clowder.exe")

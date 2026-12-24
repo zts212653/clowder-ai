@@ -11,6 +11,7 @@ import (
 )
 
 func TestEngineSplitLocksConcurrentAccess(t *testing.T) {
+	t.Parallel()
 	eng := New(nil, runtime.NewDefaultRegistry())
 	ctx := context.Background()
 	sampleAgent := store.Agent{ID: "ag1", Adapter: "mock", Model: "m1"}

@@ -76,6 +76,7 @@ func TestBackendControllerRecoversDeadAttachedServerOnSamePort(t *testing.T) {
 }
 
 func TestBackendControllerReportsNavigatedWhenPortChangesOnRecovery(t *testing.T) {
+	t.Parallel()
 	deadURL := "http://127.0.0.1:41111"
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	initial := &backendTarget{URL: deadURL, Attached: true}
@@ -113,6 +114,7 @@ func TestBackendControllerSkipsRecoveryDuringHandoverOffer(t *testing.T) {
 }
 
 func TestBackendControllerShutdownManagedOnlyStopsManagedServer(t *testing.T) {
+	t.Parallel()
 	var quitting atomic.Bool
 	var calls int
 	var lastReason string

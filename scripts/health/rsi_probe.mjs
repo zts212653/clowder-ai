@@ -13,16 +13,27 @@ const SMALL_FILE_LOC = 200;
 const STALE_DAYS = 8;
 const STALE_COMMITS = 8;
 const SAME_FLOAT_EPS = 0.5;
+export const CI_GO_MEDIAN_WARN_SEC = 150;
+export const CI_TOTAL_MEDIAN_WARN_SEC = 240;
+export const CI_DURATION_MIN_SAMPLES = 3;
+const CI_DURATION_WINDOW = 5;
 
 // Signal layers, highest priority first. Same-layer order is natural domain strength, never insertion order.
 const LAYER = {
   "ratchet-violation": 0,
   "bench-mem-regression": 1,
+  "ci-duration-regression": 1,
   "monitor-stale": 2,
   "collection-integrity": 2,
   "rework-hotspot": 3,
   "ratchet-tighten": 4,
 };
+
+function medianOf(nums) {
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
 
 function git(root, ...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true,
@@ -108,6 +119,11 @@ function isDeteriorated(kind, previous, hit) {
       const prior = prev.deltas?.[key] ?? (prev.keys?.includes(key) ? prev.deltaPct : undefined);
       return prior === undefined || delta > prior + SAME_FLOAT_EPS;
     });
+  }
+  if (kind === "ci-duration-regression") {
+    const goJump = (Number(cur.medianGoSec) || 0) >= (Number(prev.medianGoSec) || 0) + 15;
+    const totalJump = (Number(cur.medianTotalSec) || 0) >= (Number(prev.medianTotalSec) || 0) + 20;
+    return goJump || totalJump;
   }
   if (kind === "rework-hotspot") {
     if ((Number(cur.reworkCount) || 0) > (Number(prev.reworkCount) || 0)) return true;
@@ -217,6 +233,28 @@ export function evaluateRsiProbe({
       { badCount: badRuns.length, latestAt }, ["gh run view " + badRuns[0].runId]);
   }
 
+  // 2b. CI test duration regression (median over recent successful runs to ignore single-run noise).
+  const measuredSuccessRuns = recentRuns
+    .filter((r) => (!r.conclusion || r.conclusion === "success") && r.goSec > 0 && r.webSec > 0)
+    .slice(0, CI_DURATION_WINDOW);
+  if (measuredSuccessRuns.length >= CI_DURATION_MIN_SAMPLES) {
+    const medianGoSec = medianOf(measuredSuccessRuns.map((r) => r.goSec));
+    const medianWebSec = medianOf(measuredSuccessRuns.map((r) => r.webSec));
+    const medianTotalSec = medianOf(measuredSuccessRuns.map((r) => r.goSec + r.webSec));
+    if (medianGoSec > CI_GO_MEDIAN_WARN_SEC || medianTotalSec > CI_TOTAL_MEDIAN_WARN_SEC) {
+      add("ci-duration-regression", ".github/workflows/ci.yml",
+        `近 ${measuredSuccessRuns.length} 次 CI 测试中位耗时偏高（Go ${medianGoSec}s / 累计 ${medianTotalSec}s）`,
+        [
+          `近 ${measuredSuccessRuns.length} 次中位数：Go -race ${medianGoSec}s（阈值 ${CI_GO_MEDIAN_WARN_SEC}s）· Web ${medianWebSec}s · 累计 ${medianTotalSec}s（阈值 ${CI_TOTAL_MEDIAN_WARN_SEC}s）`,
+          ...measuredSuccessRuns.map((r) => `Run ${r.runId}: Go=${r.goSec}s Web=${r.webSec}s Total=${r.goSec + r.webSec}s`),
+        ],
+        "排查慢测试热点、新增串行测试或重复进程启动并优化",
+        "ci-duration",
+        { medianGoSec, medianWebSec, medianTotalSec, sampleCount: measuredSuccessRuns.length },
+        ["gh run view " + measuredSuccessRuns[0].runId, "node scripts/health/check.mjs"]);
+    }
+  }
+
   // 4. Per-file signals merged into one object: rework-hotspot (+ headroom/complexity
   //    as supporting evidence). Static full files without rework never become candidates.
   const hotspotFiles = new Set(hotspots || []);
@@ -260,6 +298,13 @@ export function evaluateRsiProbe({
     if (c.kind === "rework-hotspot") return [c.facts.reworkCount || 0, c.facts.fixCount || 0, (c.facts.merged || []).length];
     if (c.kind === "ratchet-violation") return [c.facts.count || 0, 0];
     if (c.kind === "bench-mem-regression") return [c.facts.deltaPct || 0, 0];
+    if (c.kind === "ci-duration-regression") {
+      return [
+        Math.max(0, (c.facts.medianGoSec || 0) - CI_GO_MEDIAN_WARN_SEC) +
+        Math.max(0, (c.facts.medianTotalSec || 0) - CI_TOTAL_MEDIAN_WARN_SEC),
+        c.facts.medianTotalSec || 0,
+      ];
+    }
     if (c.kind === "collection-integrity") return [c.facts.badCount || 0, 0];
     if (c.kind === "monitor-stale") return [(c.facts.reasons || []).length, 0];
     if (c.kind === "ratchet-tighten") return [(c.facts.improvements || []).length, 0];

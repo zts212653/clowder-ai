@@ -8,6 +8,7 @@ import (
 )
 
 func TestDetectOSLocaleWindowsNative(t *testing.T) {
+	t.Parallel()
 	start := time.Now()
 	tag := detectOSLocale()
 	elapsed := time.Since(start)

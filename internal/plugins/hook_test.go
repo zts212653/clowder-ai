@@ -20,6 +20,7 @@ func envEntriesCaseInsensitive(env []string, key string) []string {
 }
 
 func TestHookCommandEnv(t *testing.T) {
+	t.Parallel()
 	t.Run("injects defaults when absent", func(t *testing.T) {
 		got := hookCommandEnv([]string{"FOO=bar"})
 		if matches := envEntriesCaseInsensitive(got, "GIT_TERMINAL_PROMPT"); !slices.Equal(matches, []string{"GIT_TERMINAL_PROMPT=0"}) {

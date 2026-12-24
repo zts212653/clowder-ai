@@ -13,6 +13,7 @@ import (
 )
 
 func TestLinkOrCopyIfMissingFallsBackToCopyOnSymlinkFailure(t *testing.T) {
+	t.Parallel()
 	srcRoot := t.TempDir()
 	dstRoot := t.TempDir()
 
@@ -153,6 +154,7 @@ func TestPrepareDefaultCodexRuntimeIsolatesActiveAccountAndSyncsBack(t *testing.
 }
 
 func TestPrepareDefaultCodexRuntimeFallbackForAPIKeyAndMissingAuth(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	hostHome := filepath.Join(tmp, "host-codex")
@@ -206,6 +208,7 @@ func TestPrepareDefaultCodexRuntimeFallbackForAPIKeyAndMissingAuth(t *testing.T)
 }
 
 func TestCodexKeychainRespectsAllowKeychainFlag(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "codex-home")
@@ -287,6 +290,7 @@ func TestDefaultCodexProviderEnv(t *testing.T) {
 }
 
 func TestCodexNestedDotEnvExcluded(t *testing.T) {
+	t.Parallel()
 	home, dir := t.TempDir(), t.TempDir()
 	if err := os.Mkdir(filepath.Join(home, "sub"), 0700); err != nil {
 		t.Fatal(err)

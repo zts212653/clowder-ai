@@ -66,6 +66,7 @@ func (s *stubWindowController) SetAppearance(req desktopWindowAppearance) error 
 }
 
 func TestBuildMainWindowOptionsForOS(t *testing.T) {
+	t.Parallel()
 	macOpts := buildMainWindowOptionsForOS("darwin", "http://127.0.0.1:4321")
 	if !macOpts.EnableFileDrop {
 		t.Fatalf("macOS window must enable native file drop for real local path resolution")

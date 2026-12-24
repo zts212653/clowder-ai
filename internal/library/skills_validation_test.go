@@ -10,6 +10,7 @@ import (
 )
 
 func TestImportSkillInvalidNameFieldErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		dirName     string
@@ -122,6 +123,7 @@ func TestImportSkillInvalidNameFieldErrors(t *testing.T) {
 }
 
 func TestImportMultiSkillDirectoryInvalidAndPartial(t *testing.T) {
+	t.Parallel()
 	t.Run("all_invalid_multiple_subdirs", func(t *testing.T) {
 		mgr, _ := setupTestEnv(t)
 		batch := filepath.Join(t.TempDir(), "batch")
@@ -234,6 +236,7 @@ func TestImportMultiSkillDirectoryInvalidAndPartial(t *testing.T) {
 }
 
 func TestImportSkillPreservesExistingSanitization(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		rawName  string
 		wantName string

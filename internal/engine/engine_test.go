@@ -1478,6 +1478,7 @@ func TestTurnPromptHistoryFormatting(t *testing.T) {
 }
 
 func TestEnginePreservesInterleavedThinkingAndToolTrace(t *testing.T) {
+	t.Parallel()
 	exitTwo := 2
 	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventThinkingDelta, Text: "第一段"})

@@ -10,6 +10,7 @@ import (
 )
 
 func TestMCPDiscoverBuiltinResidualsAndThirdParty(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	mgr := NewManager(libDir, Options{HomeDir: home, DisablePATH: true})
@@ -383,6 +384,7 @@ func TestDSHMultiProfileBackupAndUnmarkedTakeoverAndCleanupSafety(t *testing.T) 
 }
 
 func TestSecretRedactionAndTOMLTimeoutsAndUnknownFields(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	mgr := NewManager(libDir, Options{HomeDir: home, DisablePATH: true})
@@ -527,6 +529,7 @@ custom_flag = true
 }
 
 func TestRejectRedactedPlaceholdersWithoutBackfill(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	mgr := NewManager(libDir, Options{HomeDir: home, DisablePATH: true})

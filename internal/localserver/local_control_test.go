@@ -14,6 +14,7 @@ import (
 )
 
 func TestManagedByDesktopStateAndLocalControlEndpoints(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	inst, err := Start(context.Background(), Options{
 		Addr:             "127.0.0.1:0",
@@ -87,6 +88,7 @@ func TestManagedByDesktopStateAndLocalControlEndpoints(t *testing.T) {
 }
 
 func TestIndependentServerRejectsDesktopControlEndpoints(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	inst, err := Start(context.Background(), Options{
 		Addr:             "127.0.0.1:0",
@@ -182,6 +184,7 @@ func TestFactoryResetPauseLeaseAutoResumesAfterCrash(t *testing.T) {
 }
 
 func TestStartRejectsFreshFactoryResetTicketAndReleasesLock(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 	ticket, _ := json.Marshal(map[string]any{"createdAt": time.Now()})
@@ -206,6 +209,7 @@ func TestStartRejectsFreshFactoryResetTicketAndReleasesLock(t *testing.T) {
 }
 
 func TestLocalShutdownIgnoredDuringThinDesktopShellRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 	inst, err := Start(context.Background(), Options{

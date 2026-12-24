@@ -12,6 +12,7 @@ import (
 )
 
 func TestWindowsCodexProfileWithUnprivilegedJunctionAndHardlink(t *testing.T) {
+	t.Parallel()
 	base := filepath.Join(t.TempDir(), "猫咖 测试")
 	hostHome := filepath.Join(base, "host codex")
 	profileDir := filepath.Join(base, "profile 隔离")

@@ -19,6 +19,7 @@ import (
 )
 
 func TestIsNewerVersion(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		cur, lat string
 		want     bool
@@ -53,6 +54,7 @@ func TestIsNewerVersion(t *testing.T) {
 }
 
 func TestDesktopAssetNameAndBundleDetection(t *testing.T) {
+	t.Parallel()
 	if got := DesktopAssetName("v2.1.0", "darwin", "arm64"); got != "Clowder-AI_v2.1.0_darwin_arm64.dmg" {
 		t.Fatalf("unexpected darwin asset: %q", got)
 	}
@@ -171,6 +173,7 @@ func TestUpdateDesktopFromGitHubReleaseZipAndChecksum(t *testing.T) {
 }
 
 func TestUpdateDesktopFromTarGzAndMacBundleSwap(t *testing.T) {
+	t.Parallel()
 	// 1. Linux tar.gz extraction
 	tmp := t.TempDir()
 	var tarBuf bytes.Buffer
@@ -349,6 +352,7 @@ func TestRestartDesktopAppRetriesAndVerifiesRunning(t *testing.T) {
 }
 
 func TestCollectIntermediateReleases(t *testing.T) {
+	t.Parallel()
 	history := []Release{
 		{TagName: "v0.16.0", Body: "latest"},
 		{TagName: "v0.15.0", Body: "middle"},
@@ -418,6 +422,7 @@ func TestFetchReleaseFallsBackToWebOnRateLimit(t *testing.T) {
 }
 
 func TestWindowsRelaunchScriptWaitsForPIDAndEscapesPath(t *testing.T) {
+	t.Parallel()
 	script := WindowsRelaunchScriptWithArgs(12345, 2, `C:\Users\O'Brien\Clowder AI\clowder-desktop.exe`, "", nil)
 	if !bytes.Contains([]byte(script), []byte("Get-Process -Id 12345")) {
 		t.Fatalf("script missing PID wait: %s", script)
@@ -574,6 +579,7 @@ func TestResolveUIReleaseNotesFallsBackWhenChangelogMissing(t *testing.T) {
 }
 
 func TestIsPrereleaseVersionAndNormalizeReleaseChannel(t *testing.T) {
+	t.Parallel()
 	if !IsPrereleaseVersion("v2.1.0-beta.1") || !IsPrereleaseVersion("2.1.0-rc.2") {
 		t.Fatal("expected beta/rc tags to be detected as prerelease")
 	}
@@ -674,6 +680,7 @@ func TestFetchReleaseForBetaChannelFallsBackToWebOnRateLimit(t *testing.T) {
 }
 
 func TestReleaseNotesFromChangelogForChannelFiltersPrereleases(t *testing.T) {
+	t.Parallel()
 	entries := []ChangelogEntry{
 		{Version: "2.1.0", Date: "2026-12-20", Items: []ChangelogItem{{Category: "feature", Text: "正式版大更新"}}},
 		{Version: "2.1.0-beta.2", Date: "2026-12-19", Items: []ChangelogItem{{Category: "fix", Text: "Beta 2 修复"}}},
