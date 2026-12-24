@@ -541,3 +541,158 @@ func TestRecoverEndlessTopicsRespectsQueuePause(t *testing.T) {
 		t.Fatalf("paused topic queue should remain paused, got %+v err=%v", qs, err)
 	}
 }
+
+func TestSettleWorkingTopicIfIdlePreservesLegitimateWorking(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "settle.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := runtime.NewDefaultRegistry()
+	eng := New(st, reg)
+
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "合法运行态防误杀"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicWorking, "dispatch 刚置 working", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Queued/busy slot (e.g. dispatchTargets set working before enqueue finishes): must remain working.
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}] = &agentSlot{busy: true}
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err := st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicWorking {
+		t.Fatalf("expected working while slot busy, got %s err=%v", got.Status, err)
+	}
+
+	// 2. Parallel multi-agent slots: draining one sibling keeps working until the last slot drains.
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}] = &agentSlot{busy: true}
+	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}].busy = false
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err = st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicWorking {
+		t.Fatalf("expected working while sibling slot busy, got %s err=%v", got.Status, err)
+	}
+
+	// 3. Pending endless timer with no busy slots: must remain working.
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}].busy = false
+	_, cancelTimer := context.WithCancel(ctx)
+	defer cancelTimer()
+	eng.endless.timers[tp.ID] = endlessTimerEntry{id: 1, cancel: cancelTimer}
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err = st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicWorking {
+		t.Fatalf("expected working while endless timer pending, got %s err=%v", got.Status, err)
+	}
+
+	// 4. All slots drained and timer cleared: now settles to idle.
+	eng.mu.Lock()
+	delete(eng.endless.timers, tp.ID)
+	eng.mu.Unlock()
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	got, err = st.GetTopic(ctx, tp.ID)
+	if err != nil || got.Status != store.TopicIdle {
+		t.Fatalf("expected idle after all slots and timers drained, got %s err=%v", got.Status, err)
+	}
+}
+
+func TestEngineMarkTopicReadClearsGroupAttentionQuietly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "group-read.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := New(st, runtime.NewDefaultRegistry())
+
+	tp, err := st.CreateTopic(ctx, store.Topic{
+		Title:       "群聊提醒自动清除",
+		ExternalKey: "clowder:group:g-test",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{
+		TopicID:    tp.ID,
+		Channel:    store.ChannelPublic,
+		SenderType: store.SenderAgent,
+		AgentID:    "codex",
+		Content:    "@human 有新消息",
+		Status:     store.StatusComplete,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	attention, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicNeedsReply, "群提醒", "请查看")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := eng.MarkTopicRead(ctx, tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != store.TopicIdle || got.StatusNote != "" || got.NeedsReplyNote != "" {
+		t.Fatalf("expected group attention cleared on read, got %+v", got)
+	}
+	if !got.UpdatedAt.Equal(attention.UpdatedAt) {
+		t.Fatalf("expected updatedAt preserved, got %v want %v", got.UpdatedAt, attention.UpdatedAt)
+	}
+}
+
+func TestDispatchTargetsWorkingNotSettledPrematurely(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	eng, st := setupSteerTestEngine(t, func(rctx context.Context, req runtime.RunRequest, _ <-chan string, emit func(runtime.Event)) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+		case <-rctx.Done():
+		}
+	})
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "真实 dispatch 工作态"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userMsg, err := st.CreateMessage(ctx, store.Message{
+		TopicID:    tp.ID,
+		Channel:    store.ChannelPublic,
+		SenderType: store.SenderUser,
+		Content:    "开工",
+		Status:     store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.dispatchTargetsWithDispatches(tp.ID, []string{"claude"}, ModeExecute, userMsg, false, "", "", "", 0, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, started, "dispatched agent did not start")
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	during, err := st.GetTopic(ctx, tp.ID)
+	if err != nil || during.Status != store.TopicWorking {
+		t.Fatalf("expected working while dispatched run active, got %s err=%v", during.Status, err)
+	}
+	close(release)
+	eng.Wait()
+	after, err := st.GetTopic(ctx, tp.ID)
+	if err != nil || after.Status != store.TopicIdle {
+		t.Fatalf("expected idle after dispatched run completed, got %s err=%v", after.Status, err)
+	}
+}

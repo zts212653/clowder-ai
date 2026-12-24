@@ -33,6 +33,11 @@ import { MobileStartupStream } from "../../lib/mobileStartupStream";
 import { reconcileHostTopicsSnapshot } from "../../lib/mobileSyncReconcile";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import {
+  isTopicSnapshotStale,
+  mergeTopicsSnapshotList,
+  upsertActiveTopic,
+} from "../../lib/topicFilter";
+import {
   DEFAULT_CAT_CAFE_PRESETS,
   DEFAULT_USER_PROFILE,
   localizeCatCafePresets,
@@ -191,11 +196,12 @@ function buildMobileHostGlobalHandlers(
           setHarnesses(harnessRes);
         }
         setProjects(captured?.projects ?? projList ?? []);
-        setTopics(
-          captured
+        setTopics((prev) => {
+          const nextList = captured
             ? reconcileHostTopicsSnapshot(tpList, captured.updatedTopics, captured.deletedTopics)
-            : tpList,
-        );
+            : tpList;
+          return mergeTopicsSnapshotList(prev, nextList);
+        });
         if (groupsSnap) setGroupsSnapshot(groupsSnap);
       })
       .catch(() => {
@@ -211,15 +217,12 @@ function buildMobileHostGlobalHandlers(
       stream.changed();
       if (activeSync) {
         activeSync.deletedTopics.delete(updated.id);
-        activeSync.updatedTopics.set(updated.id, updated);
+        const existingBuf = activeSync.updatedTopics.get(updated.id);
+        if (!isTopicSnapshotStale(existingBuf, updated)) {
+          activeSync.updatedTopics.set(updated.id, updated);
+        }
       }
-      setTopics((prev) => {
-        const idx = prev.findIndex((t) => t.id === updated.id);
-        if (idx < 0) return [updated, ...prev];
-        const next = [...prev];
-        next[idx] = updated;
-        return next;
-      });
+      setTopics((prev) => upsertActiveTopic(prev, updated));
     },
     onTopicDeleted: ({ topicId }) => {
       if (!isCurrentHost()) return;
@@ -246,7 +249,7 @@ function buildMobileHostGlobalHandlers(
         void api
           .listTopics()
           .then((list) => {
-            if (isCurrentHost()) setTopics(list);
+            if (isCurrentHost()) setTopics((prev) => mergeTopicsSnapshotList(prev, list));
           })
           .catch(() => {});
       }
@@ -415,7 +418,7 @@ function useActiveHostLoader({
         setHarnesses(harnessRes);
       }
       setProjects(projList ?? []);
-      setTopics(tpList);
+      setTopics((prev) => mergeTopicsSnapshotList(prev, tpList));
       setGroupsSnapshot(groupsSnap);
       if (inboxSnap) {
         setHandledApprovals(inboxSnap.handledApprovals ?? []);

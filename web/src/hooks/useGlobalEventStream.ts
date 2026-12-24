@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { useAppPreferences } from "./useAppPreferences";
 import type { useCompanionAndExtras } from "./useCompanionAndExtras";
 import type { useTopicWorktrees } from "./useTopicWorktrees";
 import type { useWorkspaceData } from "./useWorkspaceData";
-import { subscribeGlobalEvents, type WorkOpenEvent } from "../lib/api";
+import { subscribeGlobalEvents, type Topic, type WorkOpenEvent } from "../lib/api";
 import { deleteTopicDraft } from "../lib/draftStore";
 import { resolveTopicPrimaryAttentionMessageId } from "../lib/inbox";
 import {
@@ -14,7 +14,11 @@ import {
   type FocusContext,
 } from "../lib/notifications";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
-import { upsertActiveTopic } from "../lib/topicFilter";
+import {
+  mergeTopicsReorder,
+  resolveTopicUpdate,
+  syncKnownTopicsSortOrder,
+} from "../lib/topicFilter";
 import { VIEW_CACHE_KEYS, deleteCachedByPrefix, setCached, type HostRelayPolicyCache } from "../lib/viewCache";
 
 export interface UseGlobalEventStreamOptions {
@@ -104,43 +108,44 @@ function useNotificationDispatcherLifecycle(params: {
   return dispatcherRef;
 }
 
-function handleTopicUpdatedEvent(
-  updated: Parameters<NonNullable<Parameters<typeof subscribeGlobalEvents>[0]["onTopicUpdated"]>>[0],
+export function handleTopicUpdatedEvent(
+  updated: Topic,
   ctx: {
-    workspace: ReturnType<typeof useWorkspaceData>;
-    prefs: ReturnType<typeof useAppPreferences>;
-    worktrees: ReturnType<typeof useTopicWorktrees>;
-    dispatcherRef: React.RefObject<NotificationDispatcher | null>;
+    workspace: Pick<
+      ReturnType<typeof useWorkspaceData>,
+      | "knownTopicsRef"
+      | "externalTopicRef"
+      | "initialTopicsSeededRef"
+      | "suppressedStopUntilRef"
+      | "lastPingNoteByTopicRef"
+      | "updateKnownTopic"
+    >;
+    prefs: Pick<ReturnType<typeof useAppPreferences>, "notificationPrefsRef">;
+    worktrees: Pick<ReturnType<typeof useTopicWorktrees>, "worktreeTopicRef" | "scheduleWorktreeRefresh">;
+    dispatcherRef: React.RefObject<Pick<NotificationDispatcher, "dispatch"> | null>;
     getCurrentFocusContext: () => FocusContext;
   },
 ) {
   const { workspace, prefs, worktrees, dispatcherRef, getCurrentFocusContext } = ctx;
   const prev = workspace.knownTopicsRef.current.get(updated.id);
+  const resolved = resolveTopicUpdate(prev, updated, workspace.externalTopicRef.current);
+  if (!resolved) return;
   if (workspace.initialTopicsSeededRef.current) {
-    const stopUntil = workspace.suppressedStopUntilRef.current.get(updated.id) ?? 0;
+    const stopUntil = workspace.suppressedStopUntilRef.current.get(resolved.id) ?? 0;
     const suppressedStop = stopUntil > Date.now();
-    if (!suppressedStop && stopUntil > 0) workspace.suppressedStopUntilRef.current.delete(updated.id);
-    const alert = detectTopicAlert(prev, updated, {
+    if (!suppressedStop && stopUntil > 0) workspace.suppressedStopUntilRef.current.delete(resolved.id);
+    const alert = detectTopicAlert(prev, resolved, {
       suppressedStop,
-      lastPingNote: workspace.lastPingNoteByTopicRef.current.get(updated.id),
+      lastPingNote: workspace.lastPingNoteByTopicRef.current.get(resolved.id),
     });
-    const trimmedPingNote = (updated.needsReplyNote ?? "").trim();
-    if (trimmedPingNote) workspace.lastPingNoteByTopicRef.current.set(updated.id, trimmedPingNote);
-    else workspace.lastPingNoteByTopicRef.current.delete(updated.id);
+    const trimmedPingNote = (resolved.needsReplyNote ?? "").trim();
+    if (trimmedPingNote) workspace.lastPingNoteByTopicRef.current.set(resolved.id, trimmedPingNote);
+    else workspace.lastPingNoteByTopicRef.current.delete(resolved.id);
     if (alert) {
       dispatcherRef.current?.dispatch(alert, prefs.notificationPrefsRef.current, getCurrentFocusContext());
     }
   }
-  workspace.knownTopicsRef.current.set(updated.id, updated);
-  workspace.syncArchivedTopicUpdated(prev, updated);
-
-  if (updated.archived) {
-    workspace.setTopics((prevTopics) => prevTopics.filter((t) => t.id !== updated.id));
-    workspace.setExternalTopic((prevExt) => (prevExt?.id === updated.id ? updated : prevExt));
-  } else {
-    workspace.setTopics((prevTopics) => upsertActiveTopic(prevTopics, updated));
-    workspace.setExternalTopic((prevExt) => (prevExt?.id === updated.id ? null : prevExt));
-  }
+  workspace.updateKnownTopic(resolved);
   if (worktrees.worktreeTopicRef.current) {
     worktrees.scheduleWorktreeRefresh(worktrees.worktreeTopicRef.current);
   }
@@ -218,26 +223,19 @@ function buildGlobalEventHandlers(params: {
     },
     onTopicUpdated: (updated: Parameters<typeof handleTopicUpdatedEvent>[0]) =>
       handleTopicUpdatedEvent(updated, { workspace, prefs, worktrees, dispatcherRef, getCurrentFocusContext }),
-    onTopicsReordered: ({ topics: reordered }: { topics?: Parameters<typeof workspace.setTopics>[0] }) => {
+    onTopicsReordered: ({ topics: reordered }: { topics?: import("../lib/api").Topic[] }) => {
       if (!Array.isArray(reordered)) return;
-      for (const t of reordered) workspace.knownTopicsRef.current.set(t.id, t);
-      workspace.setTopics(reordered);
+      syncKnownTopicsSortOrder(workspace.knownTopicsRef.current, reordered);
+      workspace.setTopics((prev) => mergeTopicsReorder(prev, reordered));
     },
     onTopicDeleted: ({ topicId }: { topicId: string }) => {
-      const prevTopic = workspace.knownTopicsRef.current.get(topicId);
-      workspace.knownTopicsRef.current.delete(topicId);
-      workspace.lastPingNoteByTopicRef.current.delete(topicId);
-      workspace.suppressedStopUntilRef.current.delete(topicId);
+      workspace.removeKnownTopic(topicId);
       deleteTopicScrollSnapshot(topicId);
       deleteTopicDraft(topicId);
       workspace.removeTopicApprovals(topicId);
-      workspace.setTopics((prev) => {
-        const next = prev.filter((t) => t.id !== topicId);
-        setActiveTopicId((curr) => (curr === topicId ? next[0]?.id ?? null : curr));
-        return next;
-      });
-      workspace.syncArchivedTopicDeleted(prevTopic, topicId);
-      workspace.setExternalTopic((prev) => (prev?.id === topicId ? null : prev));
+      setActiveTopicId((curr) =>
+        curr === topicId ? (workspace.topicsRef.current.find((t) => t.id !== topicId)?.id ?? null) : curr,
+      );
     },
     onWorkPublished: (work: Parameters<typeof workspace.upsertWork>[0]) => {
       workspace.upsertWork(work);
@@ -350,4 +348,17 @@ export function useGlobalEventStream({
     getCurrentFocusContext,
     dispatcherRef,
   ]);
+
+  const onTopicUpdated = useCallback((updated: Topic) => {
+    const cur = latestRef.current;
+    handleTopicUpdatedEvent(updated, {
+      workspace: cur.workspace,
+      prefs: cur.prefs,
+      worktrees: cur.worktrees,
+      dispatcherRef,
+      getCurrentFocusContext: cur.getCurrentFocusContext,
+    });
+  }, [dispatcherRef]);
+
+  return { onTopicUpdated };
 }

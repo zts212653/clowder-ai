@@ -38,6 +38,7 @@ import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
 import { api, type Approval, type Topic, type Work } from "../../lib/api";
 import { NEW_TOPIC_DRAFT_KEY, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure } from "../../lib/draftStore";
 import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
+import { mergeTopicSnapshot } from "../../lib/topicFilter";
 import { buildTopicDeepLink } from "../../lib/topicLink";
 
 export interface AppWorkspaceShellProps {
@@ -134,10 +135,16 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
       if (!trimmed) return;
       const updated = await api.updateTopic(t.id, { title: trimmed });
       if (updated.archived) {
-        workspace.setArchivedTopics((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-        workspace.setExternalTopic((prev) => (prev?.id === updated.id ? updated : prev));
+        workspace.setArchivedTopics((prev) =>
+          prev.map((item) => (item.id === updated.id ? mergeTopicSnapshot(item, updated) : item)),
+        );
+        workspace.setExternalTopic((prev) =>
+          prev?.id === updated.id ? mergeTopicSnapshot(prev, updated) : prev,
+        );
       } else {
-        workspace.setTopics((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        workspace.setTopics((prev) =>
+          prev.map((item) => (item.id === updated.id ? mergeTopicSnapshot(item, updated) : item)),
+        );
       }
     },
     onInsertTopicRef: (t: Topic) => {

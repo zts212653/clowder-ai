@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Agent, type DetectedHarness, type Project, type Topic } from "../../lib/api";
 import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
 import type { RelayHostState } from "../../lib/relayClient";
-import { compareTopics } from "../../lib/topicFilter";
+import { compareTopics, mergeTopicSnapshot } from "../../lib/topicFilter";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 
@@ -470,7 +470,9 @@ function useTopicPatcher(
     void api
       .updateTopic(activeTopic.id, patch)
       .then((updated) => {
-        setTopics((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        setTopics((prev) =>
+          prev.map((t) => (t.id === updated.id ? mergeTopicSnapshot(t, updated) : t)),
+        );
         afterUpdate?.(updated);
         showToast(successMsg(updated));
       })

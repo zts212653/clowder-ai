@@ -18,7 +18,7 @@ import {
   settleReorderSuccess,
 } from "../lib/sidebarView";
 import { toast } from "../lib/toast";
-import { applyManualTopicOrder, compareTopics } from "../lib/topicFilter";
+import { applyManualTopicOrder, compareTopics, mergeTopicsReorder, syncKnownTopicsSortOrder } from "../lib/topicFilter";
 import { setPrimaryProject } from "../lib/topicProjects";
 import { VIEW_CACHE_KEYS, deleteCached } from "../lib/viewCache";
 import { workQuote } from "../lib/works";
@@ -33,6 +33,7 @@ export interface UseTopicActionsOptions {
   setExternalTopic: React.Dispatch<React.SetStateAction<Topic | null>>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   updateKnownTopic: (updated: Topic) => void;
+  removeKnownTopic: (topicId: string) => void;
   refreshTopics: () => Promise<void>;
   refreshProjects: () => Promise<void>;
   removeTopicApprovals?: (topicId: string) => void;
@@ -116,6 +117,7 @@ interface TopicLifecycleActionsParams {
   setExternalTopic: React.Dispatch<React.SetStateAction<Topic | null>>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   updateKnownTopic: (updated: Topic) => void;
+  removeKnownTopic: (topicId: string) => void;
   refreshTopics: () => Promise<void>;
   removeTopicApprovals?: (topicId: string) => void;
   openTopicById: (id: string) => void;
@@ -139,8 +141,8 @@ export function purgeDeletedTopicLocalCaches(topicId: string) {
 
 function useTopicLifecycleActions(params: TopicLifecycleActionsParams) {
   const {
-    activeTopicId, topics, setTopics, setExternalTopic, setActiveTopicId,
-    updateKnownTopic, refreshTopics, removeTopicApprovals, openTopicById, removeTopicWorkbenchState,
+    activeTopicId, topics, setExternalTopic, setActiveTopicId,
+    updateKnownTopic, removeKnownTopic, refreshTopics, removeTopicApprovals, openTopicById, removeTopicWorkbenchState,
   } = params;
   const archivedToastIdsRef = useRef<string[]>([]);
 
@@ -219,12 +221,10 @@ function useTopicLifecycleActions(params: TopicLifecycleActionsParams) {
       archivedToastIdsRef.current = [];
       toast.dismiss("archive-toast");
     }
-    setExternalTopic((prev) => (prev?.id === topicId ? null : prev));
-    setTopics((prev) => {
-      const next = prev.filter((t) => t.id !== topicId);
-      setActiveTopicId((curr) => (curr === topicId ? next[0]?.id ?? null : curr));
-      return next;
-    });
+    removeKnownTopic(topicId);
+    setActiveTopicId((curr) =>
+      curr === topicId ? (topics.find((t) => t.id !== topicId)?.id ?? null) : curr,
+    );
     await refreshTopics();
   };
 
@@ -240,6 +240,7 @@ function useTopicFeedbackAndQuoteActions({
   onStartNewTopicDraft,
   onCloseInboxAndSettings,
   updateKnownTopic,
+  removeKnownTopic,
   refreshTopics,
 }: Pick<
   UseTopicActionsOptions,
@@ -248,6 +249,7 @@ function useTopicFeedbackAndQuoteActions({
   | "onStartNewTopicDraft"
   | "onCloseInboxAndSettings"
   | "updateKnownTopic"
+  | "removeKnownTopic"
   | "refreshTopics"
 >) {
   const handleQuoteWork = useCallback(
@@ -285,13 +287,14 @@ function useTopicFeedbackAndQuoteActions({
         } catch {
           // Best-effort cleanup; surface the original send error.
         }
+        removeKnownTopic(created.id);
         throw e;
       }
       updateKnownTopic(created);
       await refreshTopics();
       return { id: created.id, title: created.title };
     },
-    [refreshTopics, updateKnownTopic],
+    [refreshTopics, removeKnownTopic, updateKnownTopic],
   );
 
   return { handleQuoteWork, handleFeedbackOpenTopic, handleFeedbackCreateAnalysisTopic };
@@ -300,7 +303,7 @@ function useTopicFeedbackAndQuoteActions({
 export function useTopicActions(options: UseTopicActionsOptions) {
   const {
     activeTopic, activeTopicId, topics, topicsRef, knownTopicsRef,
-    setTopics, setExternalTopic, setActiveTopicId, updateKnownTopic,
+    setTopics, setExternalTopic, setActiveTopicId, updateKnownTopic, removeKnownTopic,
     refreshTopics, refreshProjects, removeTopicApprovals, openTopicById, removeTopicWorkbenchState,
   } = options;
   const reorderTrackerRef = useRef(createReorderRollbackTracker());
@@ -319,8 +322,8 @@ export function useTopicActions(options: UseTopicActionsOptions) {
       try {
         const saved = await api.reorderTopics(fullOrder);
         if (!settleReorderSuccess(tracker, seq, saved)) return true;
-        for (const t of saved) knownTopicsRef.current.set(t.id, t);
-        setTopics(saved);
+        syncKnownTopicsSortOrder(knownTopicsRef.current, saved);
+        setTopics((prev) => mergeTopicsReorder(prev, saved));
         return true;
       } catch {
         const rollback = settleReorderFailure(tracker, seq);
@@ -339,7 +342,7 @@ export function useTopicActions(options: UseTopicActionsOptions) {
   });
   const lifecycleActions = useTopicLifecycleActions({
     activeTopicId, topics, setTopics, setExternalTopic, setActiveTopicId,
-    updateKnownTopic, refreshTopics, removeTopicApprovals, openTopicById, removeTopicWorkbenchState,
+    updateKnownTopic, removeKnownTopic, refreshTopics, removeTopicApprovals, openTopicById, removeTopicWorkbenchState,
   });
 
   return {

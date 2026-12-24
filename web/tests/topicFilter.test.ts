@@ -4,17 +4,26 @@ import type { Topic } from "../src/lib/api.ts";
 import {
   applyMainTopicOrder,
   collectFilterProjects,
+  compareActivityTimestampsAsc,
+  compareActivityTimestampsDesc,
   compareTopics,
   computeTopicStatusCounts,
   EMPTY_TOPIC_FILTER,
   filterTopics,
   getTopicAgentIds,
   hasActiveTopicFilter,
+  isTopicSnapshotStale,
+  mergeTopicListByRead,
+  mergeTopicSnapshot,
+  mergeTopicsReorder,
+  mergeTopicsSnapshotList,
   movePinnedUnit,
   moveTopicInMainList,
   NO_PROJECT_FILTER,
+  syncKnownTopicsSortOrder,
   upsertActiveTopic,
 } from "../src/lib/topicFilter.ts";
+import { reconcileHostTopicsSnapshot } from "../src/lib/mobileSyncReconcile.ts";
 
 function makeTopic(overrides: Partial<Topic>): Topic {
   return {
@@ -303,4 +312,217 @@ test("group search respects archive scope and companion exclusion", () => {
   assert.deepEqual(filterTopics([topic,dailyByKey], [], "release", EMPTY_TOPIC_FILTER).items, [topic]);
   const archived = {...topic,archived:true};
   assert.deepEqual(filterTopics([], [archived], "release", {...EMPTY_TOPIC_FILTER,status:"archived"}).items, [archived]);
+});
+
+test("compareActivityTimestampsAsc/Desc handle variable RFC3339Nano fractional widths", () => {
+  assert.ok(compareActivityTimestampsAsc("2026-12-24T09:53:56Z", "2026-12-24T09:53:56.000000001Z") < 0);
+  assert.ok(compareActivityTimestampsAsc("2026-12-24T09:53:56.5Z", "2026-12-24T09:53:56.500000100Z") < 0);
+  assert.ok(compareActivityTimestampsAsc("2026-12-24T09:53:56.1234Z", "2026-12-24T09:53:56.12305Z") > 0);
+  assert.ok(compareActivityTimestampsAsc("2026-12-24T09:53:56.123456789Z", "2026-12-24T09:53:56.12345679Z") < 0);
+  assert.equal(compareActivityTimestampsAsc("2026-12-24T09:53:56.5Z", "2026-12-24T09:53:56.500000000Z"), 0);
+  assert.ok(compareActivityTimestampsDesc("2026-12-24T09:53:56.477188200Z", "2026-12-24T09:53:56.464491500Z") < 0);
+});
+
+test("stale snapshot merge blocks idle->working and working->idle regressions across all paths", () => {
+  const idleNewer = makeTopic({
+    id: "t-race",
+    status: "idle",
+    statusNote: "",
+    lastReadSeq: 559,
+    unreadCount: 0,
+    updatedAt: "2026-12-24T09:53:56.4771882Z",
+  });
+  const workingOlder = makeTopic({
+    id: "t-race",
+    status: "working",
+    statusNote: "codex 干活中",
+    lastReadSeq: 559,
+    unreadCount: 0,
+    updatedAt: "2026-12-24T09:53:56.4644915Z",
+  });
+
+  // Positive stale overwrite: newer idle must beat older working across every merge helper.
+  assert.equal(isTopicSnapshotStale(idleNewer, workingOlder), true);
+  assert.equal(mergeTopicSnapshot(idleNewer, workingOlder), idleNewer);
+  assert.equal(upsertActiveTopic([idleNewer], workingOlder)[0].status, "idle");
+  assert.equal(mergeTopicListByRead([idleNewer], workingOlder)[0].status, "idle");
+  assert.equal(mergeTopicListByRead([idleNewer], [workingOlder])[0].status, "idle");
+  assert.equal(mergeTopicsSnapshotList([idleNewer], [workingOlder])[0].status, "idle");
+  assert.equal(
+    reconcileHostTopicsSnapshot([idleNewer], new Map([[workingOlder.id, workingOlder]]), new Set())[0].status,
+    "idle",
+  );
+
+  // Reorder merge updates sortOrder only and never regresses status.
+  const other = makeTopic({
+    id: "t-other",
+    pinned: true,
+    sortOrder: 1,
+    updatedAt: "2026-12-24T09:53:50Z",
+  });
+  const reordered = mergeTopicsReorder(
+    [{ ...idleNewer, pinned: true, sortOrder: 2 }, other],
+    [{ ...workingOlder, pinned: true, sortOrder: 1 }, { ...other, sortOrder: 2 }],
+  );
+  assert.deepEqual(
+    reordered.map((t) => ({ id: t.id, status: t.status, sortOrder: t.sortOrder })),
+    [
+      { id: "t-race", status: "idle", sortOrder: 1 },
+      { id: "t-other", status: "idle", sortOrder: 2 },
+    ],
+  );
+
+  // Reverse anti-clobber: newer round working must NOT be overwritten by delayed previous round idle.
+  const nextRoundWorking = makeTopic({
+    id: "t-race",
+    status: "working",
+    statusNote: "新一轮干活中",
+    updatedAt: "2026-12-24T09:54:00.000000100Z",
+  });
+  const delayedPrevIdle = makeTopic({
+    id: "t-race",
+    status: "idle",
+    statusNote: "",
+    updatedAt: "2026-12-24T09:53:59.999999999Z",
+  });
+  assert.equal(isTopicSnapshotStale(nextRoundWorking, delayedPrevIdle), true);
+  assert.equal(upsertActiveTopic([nextRoundWorking], delayedPrevIdle)[0].status, "working");
+  assert.equal(mergeTopicsSnapshotList([nextRoundWorking], [delayedPrevIdle])[0].status, "working");
+});
+
+test("equal updatedAt preserves legitimate quiet mutations", () => {
+  const baseTs = "2026-12-24T10:00:00.123456789Z";
+  const base = makeTopic({
+    id: "t-quiet",
+    status: "needs_reply",
+    statusNote: "群提醒",
+    needsReplyNote: "请查看",
+    attentionMessageId: "m1",
+    attentionAgentId: "codex",
+    lastReadSeq: 10,
+    unreadCount: 0,
+    updatedAt: baseTs,
+  });
+
+  // Cat-group / friend ClearTopicAttentionQuiet clears status & attention notes without bumping updatedAt.
+  const clearedAttention: Topic = {
+    ...base,
+    status: "idle",
+    statusNote: "",
+    needsReplyNote: "",
+    attentionMessageId: "",
+    attentionAgentId: "",
+    lastReadSeq: 10,
+    unreadCount: 0,
+  };
+  assert.equal(isTopicSnapshotStale(base, clearedAttention), false);
+  const afterClear = mergeTopicListByRead([base], clearedAttention)[0];
+  assert.equal(afterClear.status, "idle");
+  assert.equal(afterClear.needsReplyNote, "");
+  assert.equal(afterClear.attentionMessageId, "");
+
+  // Manual unread with equal updatedAt applies cleanly.
+  const manualUnread: Topic = { ...clearedAttention, lastReadSeq: 9, unreadCount: 1 };
+  const afterUnread = mergeTopicListByRead([afterClear], manualUnread)[0];
+  assert.equal(afterUnread.lastReadSeq, 9);
+  assert.equal(afterUnread.unreadCount, 1);
+
+  // Batch read with equal updatedAt clears unread cleanly.
+  const batchRead: Topic = { ...afterUnread, lastReadSeq: 10, unreadCount: 0 };
+  const afterBatch = mergeTopicListByRead([afterUnread], [batchRead])[0];
+  assert.equal(afterBatch.lastReadSeq, 10);
+  assert.equal(afterBatch.unreadCount, 0);
+});
+
+test("three-step out-of-order read/refresh sequences preserve updatedAt and prevent regressions", () => {
+  // Forward: .100 working -> .300 idle (read response) -> .200 working (late refresh)
+  const w100 = makeTopic({
+    id: "t-seq",
+    status: "working",
+    statusNote: "codex working",
+    title: "原题",
+    updatedAt: "2026-12-24T10:00:00.100Z",
+  });
+  const idle300 = makeTopic({
+    id: "t-seq",
+    status: "idle",
+    statusNote: "",
+    title: "新题",
+    lastReadSeq: 12,
+    unreadCount: 0,
+    updatedAt: "2026-12-24T10:00:00.300Z",
+  });
+  const w200 = makeTopic({
+    id: "t-seq",
+    status: "working",
+    statusNote: "late refresh",
+    updatedAt: "2026-12-24T10:00:00.200Z",
+  });
+  const afterRead = mergeTopicListByRead([w100], idle300)[0];
+  assert.equal(afterRead.status, "idle");
+  assert.equal(afterRead.updatedAt, "2026-12-24T10:00:00.300Z");
+  assert.equal(afterRead.title, "新题");
+  const afterLateRefresh = mergeTopicsSnapshotList([afterRead], [w200])[0];
+  assert.equal(afterLateRefresh.status, "idle");
+  assert.equal(afterLateRefresh.updatedAt, "2026-12-24T10:00:00.300Z");
+
+  // Reverse: .100 idle -> .300 working (read response) -> .200 idle (late refresh)
+  const i100 = makeTopic({ id: "t-rev", status: "idle", updatedAt: "2026-12-24T10:00:00.100Z" });
+  const w300 = makeTopic({ id: "t-rev", status: "working", updatedAt: "2026-12-24T10:00:00.300Z" });
+  const i200 = makeTopic({ id: "t-rev", status: "idle", updatedAt: "2026-12-24T10:00:00.200Z" });
+  const revRead = mergeTopicListByRead([i100], w300)[0];
+  assert.equal(revRead.status, "working");
+  assert.equal(revRead.updatedAt, "2026-12-24T10:00:00.300Z");
+  assert.equal(mergeTopicsSnapshotList([revRead], [i200])[0].status, "working");
+});
+
+test("archive/unarchive stale guards, reorder cache sync, and mobile multi-add order", () => {
+  // Active list refresh must never resurrect a topic whose newer known snapshot is archived.
+  const staleActive = makeTopic({ id: "t-arch", archived: false, updatedAt: "2026-12-24T10:00:00.100Z" });
+  const newerArchived = makeTopic({ id: "t-arch", archived: true, updatedAt: "2026-12-24T10:00:00.300Z" });
+  const known = new Map<string, Topic>([[newerArchived.id, newerArchived]]);
+  const mergedActive = [staleActive]
+    .map((t) => mergeTopicSnapshot(known.get(t.id), t))
+    .filter((t) => !t.archived);
+  assert.deepEqual(mergedActive, []);
+  assert.equal(known.get("t-arch")?.archived, true);
+
+  // Stale archived event must not remove a newer restored active topic.
+  const restored = makeTopic({ id: "t-arch", archived: false, updatedAt: "2026-12-24T10:00:00.500Z" });
+  assert.equal(isTopicSnapshotStale(restored, newerArchived), true);
+  assert.deepEqual(
+    [restored].filter((t) => t.id !== newerArchived.id || isTopicSnapshotStale(t, newerArchived)),
+    [restored],
+  );
+
+  // syncKnownTopicsSortOrder updates only sortOrder and never regresses newer status/updatedAt.
+  const latestWorking = makeTopic({
+    id: "t-ord",
+    status: "working",
+    sortOrder: 3,
+    updatedAt: "2026-12-24T10:00:05.000Z",
+  });
+  const ordKnown = new Map<string, Topic>([[latestWorking.id, latestWorking]]);
+  syncKnownTopicsSortOrder(ordKnown, [
+    makeTopic({ id: "t-ord", status: "idle", sortOrder: 1, updatedAt: "2026-12-24T10:00:01.000Z" }),
+  ]);
+  assert.equal(ordKnown.get("t-ord")?.status, "working");
+  assert.equal(ordKnown.get("t-ord")?.sortOrder, 1);
+  assert.equal(ordKnown.get("t-ord")?.updatedAt, "2026-12-24T10:00:05.000Z");
+
+  // Mobile reconcileHostTopicsSnapshot preserves reverse-insertion order for multiple new topics.
+  const existing = makeTopic({ id: "t-old", updatedAt: "2026-12-24T10:00:00Z" });
+  const n1 = makeTopic({ id: "t-n1", updatedAt: "2026-12-24T10:00:01Z" });
+  const n2 = makeTopic({ id: "t-n2", updatedAt: "2026-12-24T10:00:02Z" });
+  const reconciled = reconcileHostTopicsSnapshot(
+    [existing],
+    new Map([[n1.id, n1], [n2.id, n2]]),
+    new Set(),
+  );
+  assert.deepEqual(reconciled.map((t) => t.id), ["t-n2", "t-n1", "t-old"]);
+
+  // Mobile dismiss/efforts stale HTTP response must not overwrite newer idle state.
+  const newerIdle = makeTopic({ id: "t-mob", status: "idle", updatedAt: "2026-12-24T10:01:00Z" });
+  const staleEffortResp = makeTopic({ id: "t-mob", status: "working", updatedAt: "2026-12-24T10:00:59Z" });
+  assert.equal(mergeTopicSnapshot(newerIdle, staleEffortResp), newerIdle);
 });

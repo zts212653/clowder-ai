@@ -258,26 +258,33 @@ function useAppTopicCoordination(params: {
   openTopicById: (id: string) => void;
 }) {
   const { nav, workspace, prefs, modals, extras, windowState, activeTopic, viewingActiveChat, openTopicById } = params;
-  const scheduleWorktreeRefreshRef = useRef<(topicId: string | null) => void>(() => {});
+  const streamCallbacksRef = useRef<{
+    scheduleWorktreeRefresh: (topicId: string | null) => void;
+    onTopicUpdated: (updated: Topic) => void;
+  }>({ scheduleWorktreeRefresh: () => {}, onTopicUpdated: () => {} });
   const scheduleWorktreeRefreshProxy = useCallback((topicId: string | null) => {
-    scheduleWorktreeRefreshRef.current(topicId);
+    streamCallbacksRef.current.scheduleWorktreeRefresh(topicId);
+  }, []);
+  const handleTopicUpdatedProxy = useCallback((updated: Topic) => {
+    streamCallbacksRef.current.onTopicUpdated(updated);
   }, []);
 
   const stream = useTopicStream({
     activeTopic, activeTopicId: nav.activeTopicId, activeTopicIdRef: nav.activeTopicIdRef,
     creatingNewTopicRef: nav.creatingNewTopicRef, topicsRef: workspace.topicsRef,
     externalTopicRef: workspace.externalTopicRef, activeViewedTopicId: windowState.activeViewedTopicId,
-    topics: workspace.topics, setTopics: workspace.setTopics, setExternalTopic: workspace.setExternalTopic,
+    topics: workspace.topics,
     setActiveTopicId: nav.setActiveTopicId, setLoginRequest: modals.setLoginRequest,
     markReadIfVisible: workspace.markReadIfVisible, refreshTopics: workspace.refreshTopics,
-    scheduleWorktreeRefresh: scheduleWorktreeRefreshProxy,
+    scheduleWorktreeRefresh: scheduleWorktreeRefreshProxy, onTopicUpdated: handleTopicUpdatedProxy,
+    removeKnownTopic: workspace.removeKnownTopic,
   });
 
   const worktrees = useTopicWorktrees({
     activeTopic, activeTopicId: nav.activeTopicId,
     creatingNewTopic: nav.creatingNewTopic, fsReconnectTick: stream.fsReconnectTick,
   });
-  scheduleWorktreeRefreshRef.current = worktrees.scheduleWorktreeRefresh;
+  streamCallbacksRef.current.scheduleWorktreeRefresh = worktrees.scheduleWorktreeRefresh;
 
   const approvalsById = useMemo(() => {
     const map = new Map<string, Approval>();
@@ -309,6 +316,7 @@ function useAppTopicCoordination(params: {
     topicsRef: workspace.topicsRef, knownTopicsRef: workspace.knownTopicsRef,
     setTopics: workspace.setTopics, setExternalTopic: workspace.setExternalTopic,
     setActiveTopicId: nav.setActiveTopicId, updateKnownTopic: workspace.updateKnownTopic,
+    removeKnownTopic: workspace.removeKnownTopic,
     refreshTopics: workspace.refreshTopics, refreshProjects: workspace.refreshProjects,
     removeTopicApprovals: workspace.removeTopicApprovals,
     openTopicById, removeTopicWorkbenchState: workbench.removeTopicWorkbenchState,
@@ -316,7 +324,7 @@ function useAppTopicCoordination(params: {
     onCloseInboxAndSettings: handleCloseInboxAndSettings,
   });
 
-  useGlobalEventStream({
+  const globalStream = useGlobalEventStream({
     activeTopicId: nav.activeTopicId, viewingActiveChat, openTopicById,
     onFocusMessage: workbench.requestFocusMessage,
     openWorkLibrary: nav.openWorkLibrary, setSceneExpanded: workbench.setSceneExpanded,
@@ -336,6 +344,7 @@ function useAppTopicCoordination(params: {
       void extras.refreshCommonsCount(true);
     },
   });
+  streamCallbacksRef.current.onTopicUpdated = globalStream.onTopicUpdated;
 
   return { stream, worktrees, approvalsById, workbench, actions };
 }

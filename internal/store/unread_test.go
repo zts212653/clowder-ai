@@ -292,3 +292,74 @@ func TestMarkTopicReadClampsToCurrentMaxSeq(t *testing.T) {
 		t.Fatalf("after self-heal new message: expected unread=1, got %d (lastReadSeq=%d)", afterHeal.UnreadCount, afterHeal.LastReadSeq)
 	}
 }
+
+func TestReadAndClearAttentionPreserveStatusAndTimestamp(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "status-read.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	tp, err := s.CreateTopic(ctx, Topic{Title: "状态保持回归"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateMessage(ctx, Message{
+		TopicID:    tp.ID,
+		Channel:    ChannelPublic,
+		SenderType: SenderAgent,
+		AgentID:    "codex",
+		Content:    "回复内容",
+		Status:     StatusComplete,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	working, err := s.UpdateTopicStatus(ctx, tp.ID, TopicWorking, "codex 干活中", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readOne, err := s.MarkTopicRead(ctx, tp.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readOne.Status != TopicWorking || !readOne.UpdatedAt.Equal(working.UpdatedAt) {
+		t.Fatalf("MarkTopicRead mutated status/updatedAt: got %s/%v want %s/%v",
+			readOne.Status, readOne.UpdatedAt, working.Status, working.UpdatedAt)
+	}
+
+	unread, err := s.MarkTopicUnread(ctx, tp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unread.Status != TopicWorking || !unread.UpdatedAt.Equal(working.UpdatedAt) {
+		t.Fatalf("MarkTopicUnread mutated status/updatedAt: got %s/%v want %s/%v",
+			unread.Status, unread.UpdatedAt, working.Status, working.UpdatedAt)
+	}
+
+	readBatch, err := s.MarkTopicsRead(ctx, []string{tp.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readBatch) != 1 || readBatch[0].Status != TopicWorking || !readBatch[0].UpdatedAt.Equal(working.UpdatedAt) {
+		t.Fatalf("MarkTopicsRead mutated status/updatedAt: got %+v want %s/%v",
+			readBatch, working.Status, working.UpdatedAt)
+	}
+
+	attention, err := s.UpdateTopicStatus(ctx, tp.ID, TopicNeedsReply, "群提醒", "请查看")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := s.ClearTopicAttentionQuiet(ctx, tp.ID, TopicIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Status != TopicIdle || cleared.StatusNote != "" || cleared.NeedsReplyNote != "" {
+		t.Fatalf("ClearTopicAttentionQuiet did not clear attention: %+v", cleared)
+	}
+	if !cleared.UpdatedAt.Equal(attention.UpdatedAt) {
+		t.Fatalf("ClearTopicAttentionQuiet bumped updatedAt: got %v want %v", cleared.UpdatedAt, attention.UpdatedAt)
+	}
+}

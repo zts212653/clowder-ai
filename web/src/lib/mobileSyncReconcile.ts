@@ -1,4 +1,5 @@
 import { touchActiveAgentEvent } from "./agentSilence.ts";
+import { isTopicSnapshotStale } from "./topicFilter.ts";
 import type {
   ActiveAgentState,
   Approval,
@@ -154,16 +155,18 @@ export function reconcileHostTopicsSnapshot(
   bufferedDeletes: Set<string>,
 ): Topic[] {
   const out = snapTopics.filter((t) => !bufferedDeletes.has(t.id));
+  const indexById = new Map(out.map((t, idx) => [t.id, idx]));
+  const added: Topic[] = [];
   for (const updated of bufferedUpdates.values()) {
     if (bufferedDeletes.has(updated.id)) continue;
-    const idx = out.findIndex((t) => t.id === updated.id);
-    if (idx < 0) {
-      out.unshift(updated);
+    const idx = indexById.get(updated.id);
+    if (idx === undefined) {
+      added.push(updated);
       continue;
     }
-    if ((updated.updatedAt || "") >= (out[idx].updatedAt || "")) {
+    if (!isTopicSnapshotStale(out[idx], updated)) {
       out[idx] = updated;
     }
   }
-  return out;
+  return added.length > 0 ? [...added.reverse(), ...out] : out;
 }
