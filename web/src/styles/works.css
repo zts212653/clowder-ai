@@ -993,13 +993,6 @@
   gap: 16px;
 }
 
-.work-detail-media-wrap video {
-  max-width: 100%;
-  max-height: calc(100vh - 210px);
-  border-radius: 10px;
-  background: #000000;
-}
-
 .work-detail-audio-card {
   width: 100%;
   max-width: 520px;

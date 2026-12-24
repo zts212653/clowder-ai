@@ -70,16 +70,23 @@ export function SaveWorkProvider({ topicId, open, children }: {
   return <SaveContext.Provider value={save}>{children}</SaveContext.Provider>;
 }
 
-export function SaveWorkButton({ source, className, close, iconSize = 14, label }: {
-  source: Source; className: string; close?: () => void; iconSize?: number; label?: boolean;
+export function SaveWorkButton({ source, className, close, iconSize = 14, label, disabledReason }: {
+  source: Source; className: string; close?: () => void; iconSize?: number; label?: boolean; disabledReason?: string;
 }) {
   const { L } = useI18n();
   const save = useContext(SaveContext);
   if (!save || ("src" in source && !canSaveSource(source.src, window.location.origin))) return null;
   const text = L("存为作品", "Save as work");
-  return <button type="button" className={className} title={text} aria-label={text}
+  const isDisabled = Boolean(disabledReason);
+  return <button type="button" className={className} title={disabledReason || text} aria-label={disabledReason || text}
+    disabled={isDisabled}
     role={close ? "menuitem" : undefined}
-    onClick={e => { e.stopPropagation(); close?.(); save(source); }}>
+    onClick={e => {
+      e.stopPropagation();
+      if (isDisabled) return;
+      close?.();
+      save(source);
+    }}>
     <BookmarkPlus size={iconSize} className={close ? "file-ctx-ico" : undefined} />
     {(close || label) && <span>{text}</span>}
   </button>;

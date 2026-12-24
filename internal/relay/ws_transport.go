@@ -22,15 +22,16 @@ import (
 )
 
 const (
-	wsReadLimit         = 24 << 20 // 24 MiB hard cap (keeps margin above daemon frame budget)
-	wsMaxSendEnvelope   = 15 << 20 // 15 MiB safe cap so older 16 MiB hubs never drop the whole tunnel
-	wsWriteTimeout      = 30 * time.Second
-	wsPingInterval      = 20 * time.Second
-	wsPingTimeout       = 15 * time.Second
-	wsPingMaxMisses     = 2
-	wsSendQueueSize     = 128
-	registerTimeout     = 10 * time.Second
-	defaultOfflineGrace = 4 * time.Second
+	wsReadLimit            = 24 << 20 // 24 MiB hard cap (keeps margin above daemon frame budget)
+	wsMaxSendEnvelope      = 15 << 20 // 15 MiB safe cap so older 16 MiB hubs never drop the whole tunnel
+	MaxTunnelRawMediaBytes = 8 << 20  // 8 MiB conservative raw payload budget before JSON + double base64 framing
+	wsWriteTimeout         = 30 * time.Second
+	wsPingInterval         = 20 * time.Second
+	wsPingTimeout          = 15 * time.Second
+	wsPingMaxMisses        = 2
+	wsSendQueueSize        = 128
+	registerTimeout        = 10 * time.Second
+	defaultOfflineGrace    = 4 * time.Second
 )
 
 type wsWritePump struct {

@@ -26,6 +26,9 @@ import {
 import { useFileActions } from "../ui/FileContextMenu";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { MarkdownContent } from "./markdown/MarkdownContent";
+import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
+import { relayClient } from "../lib/relayClient";
+import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../lib/fileRef";
 import { PluginViewFrame, useContentProvider } from "../ui/PluginViewFrame";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
 import "./CenterTabViewer.css";
@@ -247,9 +250,23 @@ function FileTabMediaBody({
     return <iframe src={data.rawUrl} title={data.name} className="center-viewer-embed" />;
   }
   if (previewKind === "video" && data.rawUrl) {
+    const remoteBlocked = relayClient.isRemoteMode() && data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES;
     return (
       <div className="center-viewer-media-wrap">
-        <video controls src={data.rawUrl} className="center-viewer-video" />
+        <VideoPreviewPlayer
+          src={data.rawUrl}
+          title={data.name}
+          sizeBytes={data.size}
+          downloadHref={remoteBlocked ? undefined : downloadHref}
+          remoteBlocked={remoteBlocked}
+          variant="viewer"
+          onOpenInDefaultApp={
+            fileActions && !relayClient.isRemoteMode()
+              ? () => void fileActions.openInDefaultApp(actionPath)
+              : undefined
+          }
+          onCopyPath={() => void navigator.clipboard?.writeText(actionPath)}
+        />
       </div>
     );
   }

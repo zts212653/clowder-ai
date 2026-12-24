@@ -588,10 +588,36 @@ export function getRevealActionLabel(os?: string): string {
   }
 }
 
+export const REMOTE_TUNNEL_MAX_VIDEO_BYTES = 8 * 1024 * 1024;
+export const PR1_MAX_WORK_VIDEO_BYTES = 64 * 1024 * 1024;
+
 export function describeFilePreviewError(
   errorInfo: { code?: string; message: string },
   locale?: Locale,
 ): { title: string; subtitle: string } {
+  if (errorInfo.code === "remote_video_too_large") {
+    return {
+      title: tr("暂不支持远程预览大视频", "Large video preview unavailable remotely", locale),
+      subtitle: tr(
+        "当前远程连接暂不支持预览大视频，请在本机打开。",
+        "This remote connection cannot preview large videos right now. Open it on the host machine.",
+        locale,
+      ),
+    };
+  }
+  if (
+    errorInfo.code === "request_too_large" ||
+    /file too large|request entity too large|\b413\b/i.test(errorInfo.message)
+  ) {
+    return {
+      title: tr("文件过大，暂无法直接预览", "File is too large to preview", locale),
+      subtitle: tr(
+        "该文件超过了当前预览大小限制，你可以下载或用默认应用打开查看。",
+        "This file exceeds the current preview limit. Download it or open it in your default app.",
+        locale,
+      ),
+    };
+  }
   if (errorInfo.code === "permission_denied") {
     return {
       title: tr("无权读取该文件", "Permission denied", locale),

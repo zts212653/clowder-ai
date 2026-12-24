@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -73,14 +74,16 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 	ext := strings.ToLower(filepath.Ext(resolved))
 	mediaKind, mediaMIME, isPreviewMedia := classifyRawPreviewMedia(ext)
 	isImage := mediaKind == "image"
+	isVideo := mediaKind == "video"
 	isHTML := ext == ".html" || ext == ".htm"
+	isLocal := localStorageRequest(r)
 
 	if isDownloadMode {
-		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info)
+		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isLocal, isVideo)
 		return
 	}
 	if isRawMode {
-		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, isHTML, isPreviewMedia, isImage)
+		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isVideo)
 		return
 	}
 
@@ -232,8 +235,16 @@ func serveTopicFileDownload(
 	r *http.Request,
 	cleanPath, resolved, displayName, ext, mediaMIME string,
 	info os.FileInfo,
+	isLocal, isVideo bool,
 ) {
-	if info.Size() > maxRichMediaBytes {
+	if isVideo && !isLocal && info.Size() > relay.MaxTunnelRawMediaBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+			"error": "video too large for remote tunnel",
+			"code":  "remote_video_too_large",
+		})
+		return
+	}
+	if !(isVideo && isLocal) && info.Size() > maxRichMediaBytes {
 		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file too large"))
 		return
 	}
@@ -266,7 +277,7 @@ func serveTopicFileRaw(
 	r *http.Request,
 	cleanPath, resolved, displayName, mediaMIME string,
 	info os.FileInfo,
-	isSandboxMode, isHTML, isPreviewMedia, isImage bool,
+	isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isVideo bool,
 ) {
 	if isSandboxMode && isHTML {
 		if info.Size() > maxHTMLFilePreviewBytes {
@@ -290,13 +301,22 @@ func serveTopicFileRaw(
 		writeErr(w, http.StatusUnsupportedMediaType, errors.New("raw mode only supports previewable media files"))
 		return
 	}
-	sizeLimit := int64(maxRichMediaBytes)
-	if isImage {
-		sizeLimit = maxRawFileBytes
-	}
-	if info.Size() > sizeLimit {
-		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file too large"))
+	if isVideo && !isLocal && info.Size() > relay.MaxTunnelRawMediaBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+			"error": "video too large for remote tunnel",
+			"code":  "remote_video_too_large",
+		})
 		return
+	}
+	if !(isVideo && isLocal) {
+		sizeLimit := int64(maxRichMediaBytes)
+		if isImage {
+			sizeLimit = maxRawFileBytes
+		}
+		if info.Size() > sizeLimit {
+			writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file too large"))
+			return
+		}
 	}
 	f, openErr := os.Open(resolved)
 	if openErr != nil {

@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { RefObject } from "react";
 import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
-import { describeFilePreviewError } from "../lib/fileRef";
+import { describeFilePreviewError, PR1_MAX_WORK_VIDEO_BYTES } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import { isOfficeDocument } from "../lib/workFileKind";
 import type { WorkbenchTab } from "../lib/workbenchTabs";
@@ -169,6 +169,14 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
         /\.(html?|pdf|md|markdown)$/i.test(data.name)),
   );
 
+  const saveWorkDisabledReason =
+    data && previewKind === "video" && data.size > PR1_MAX_WORK_VIDEO_BYTES
+      ? L(
+          "当前版本暂不支持将超过 64 MB 的视频存为作品，仍可本机播放和下载。",
+          "Saving videos larger than 64 MB as works is not supported yet. Local playback and download remain available.",
+        )
+      : undefined;
+
   return (
     <div className="center-viewer-actions">
       {canSaveWork && data && (
@@ -176,6 +184,7 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
           iconSize={12.5}
           label
           className="center-viewer-btn"
+          disabledReason={saveWorkDisabledReason}
           source={{ src: data.downloadUrl || topicFileDownloadUrl(topicId, data.path), name: data.name }}
         />
       )}

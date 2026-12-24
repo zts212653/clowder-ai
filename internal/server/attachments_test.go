@@ -772,7 +772,7 @@ func TestDetectAttachmentMIMEDeterministicCrossPlatform(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/download", nil)
-		serveTopicFileDownload(rec, req, tc.name, p, tc.name, strings.ToLower(filepath.Ext(tc.name)), "", info)
+		serveTopicFileDownload(rec, req, tc.name, p, tc.name, strings.ToLower(filepath.Ext(tc.name)), "", info, true, false)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("serveTopicFileDownload(%s): status=%d", tc.name, rec.Code)
 		}
