@@ -111,6 +111,7 @@ export function resolveImageSrcSet(
   topicId?: string,
   basePath?: string,
   skipRelayPaths = false,
+  allowLocal = true,
 ): string | undefined {
   if (!srcSet) return undefined;
   const trimmed = srcSet.trim();
@@ -128,7 +129,7 @@ export function resolveImageSrcSet(
     if (!match) continue;
     const rawUrl = match[1];
     const descriptor = match[2].trim();
-    const resolved = resolveMarkdownImageSrc(rawUrl, topicId, basePath);
+    const resolved = resolveMarkdownImageSrc(rawUrl, topicId, basePath, { allowLocal });
     if (!resolved) continue;
     if (skipRelayPaths && isRelayTunneledMediaPath(resolved.url)) {
       return undefined;
