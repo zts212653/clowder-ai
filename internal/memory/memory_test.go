@@ -137,10 +137,10 @@ func TestAutoExtractionDreamRollbackAndFence(t *testing.T) {
 		defer mu.Unlock()
 		if system == dreamSystem {
 			dreamCalls++
-			if proposal == "" {
-				return `{"proposals":[]}`, nil
+			if proposal != "" {
+				return proposal, nil
 			}
-			return proposal, nil
+			return mockDuplicateProposals(user, "SQLite", "Redis", "alpha"), nil
 		}
 		extCalls++
 		lastAgent, lastUser, lastSystem = agentID, user, system
@@ -213,6 +213,9 @@ func TestAutoExtractionDreamRollbackAndFence(t *testing.T) {
 	must(t, err == nil && len(runs) > 0 && strings.Contains(runs[0].Summary, "去重合并") && len(lst("PostgreSQL")) == 1, "completer dream %v %+v", err, runs)
 	rbRes, err = svc.RollbackDream(ctx, runs[0].ID)
 	must(t, err == nil && rbRes.Restored >= 1 && rbRes.RolledBack && len(lst("PostgreSQL")) == 2, "completer rollback %v %+v %+v", err, rbRes, lst("PostgreSQL"))
+	mu.Lock()
+	proposal = ""
+	mu.Unlock()
 	_, err = svc.SetConfig(ctx, Config{DreamEnabled: true, DreamIntervalMinutes: 1, AgentID: "agent-a"})
 	must(t, err == nil && svc.WorkerRunning(), "dream worker %v", err)
 	time.Sleep(100 * time.Millisecond)
@@ -654,10 +657,40 @@ func TestMemoryMissingContextErrorsAndCrossProjectDenial(t *testing.T) {
 	must(t, errors.Is(err, ErrDenied) && !errors.Is(err, ErrContextRequired), "forget without project must stay ErrDenied: %v", err)
 }
 
-func slowDream(ctx context.Context, _, _, _ string) (string, error) {
+func mockDuplicateProposals(user string, markers ...string) string {
+	var rows []struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(user), &rows); err != nil {
+		return `{"proposals":[]}`
+	}
+	proposals := []proposal{}
+	for _, marker := range markers {
+		var matched []int
+		for i, r := range rows {
+			if strings.Contains(r.Text, marker) {
+				matched = append(matched, i)
+			}
+		}
+		if len(matched) >= 2 {
+			// rows are newest-first: smaller index is newer, larger index is older.
+			proposals = append(proposals, proposal{
+				Older:  rows[matched[len(matched)-1]].ID,
+				Newer:  rows[matched[0]].ID,
+				Reason: "duplicate",
+			})
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"proposals": proposals})
+	return string(b)
+}
+
+func slowDream(ctx context.Context, _, _, user string) (string, error) {
 	select {
 	case <-time.After(75 * time.Second):
-		return `{"proposals":[]}`, nil
+		return mockDuplicateProposals(user, "sample", "other"), nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
@@ -755,7 +788,7 @@ func TestDreamTimeoutBudgetCallerDeadlineCancelAndNoReplay(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var extractRem, dreamRem time.Duration
 			var events chan<- Event
-			comp := func(ctx context.Context, _, system, _ string) (string, error) {
+			comp := func(ctx context.Context, _, system, user string) (string, error) {
 				dl, ok := ctx.Deadline()
 				must(t, ok, "expected deadline on %s call", system)
 				rem := time.Until(dl)
@@ -767,7 +800,7 @@ func TestDreamTimeoutBudgetCallerDeadlineCancelAndNoReplay(t *testing.T) {
 				// Take 65s (> old 60s hard cutoff, < default 4m dream budget).
 				select {
 				case <-time.After(65 * time.Second):
-					return `{"proposals":[]}`, nil
+					return mockDuplicateProposals(user, "Redis"), nil
 				case <-ctx.Done():
 					return "", ctx.Err()
 				}
@@ -813,7 +846,7 @@ func TestDreamTimeoutBudgetCallerDeadlineCancelAndNoReplay(t *testing.T) {
 				if strings.Contains(user, "SCOPE-A") {
 					select {
 					case <-time.After(10 * time.Second):
-						return `{"proposals":[]}`, nil
+						return mockDuplicateProposals(user, "SCOPE-A"), nil
 					case <-ctx.Done():
 						return "", ctx.Err()
 					}

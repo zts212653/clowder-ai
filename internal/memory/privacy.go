@@ -13,8 +13,6 @@ import (
 var (
 	secretRe = regexp.MustCompile(`(?i)(-----[\w ]*private key|\b(?:sk|rk|pk|xox[baprs])-[a-z0-9_-]{6,}|\b(?:gh[pousr]_|github_pat_|glpat-|AKIA|ASIA|AIza|npm_|hf_|sk_live_|sk_test_|ya29\.)[a-z0-9_-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+|[a-z]+://[^ /:@]+:[^ /@]+@|\b(?:bearer|basic)\s+\S+|(?:token|api[-_ ]?key|secret|private[-_ ]?key|access[-_ ]?key|password|passwd|pwd|authorization|cookie|密码|密钥|令牌)["' ]*\s*(?:[:=：]|is\s+|为|是)\s*\S+|(?-i:\b[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS(?:WORD|WD)?|PWD|AUTH|CREDENTIAL|COOKIE)[A-Z0-9_]*=["']?[^\s]+))`)
 	opaqueRe = regexp.MustCompile(`\b[0-9a-zA-Z_+/]{40,}={0,2}`)
-	wordRe   = regexp.MustCompile(`(?i)[\p{Han}]+|[a-z0-9]+`)
-	punctRe  = regexp.MustCompile(`[^\p{L}\p{N}]`)
 )
 
 func safeID(s string) bool { return !secretRe.MatchString(s) && !strings.ContainsRune(s, 0) }
@@ -101,5 +99,3 @@ func viewOf(m Memory) ItemView {
 	p, a := scopeIDs(m.Scope, m.Owner)
 	return ItemView{ID: m.ID, Scope: m.Scope, Kind: m.Kind, Text: m.Text, ProjectID: p, AgentID: a, UpdatedAt: nowRFC3339(m.Updated)}
 }
-func tokenize(s string) []string { return wordRe.FindAllString(strings.ToLower(s), -1) }
-func tokenKey(s string) string   { return punctRe.ReplaceAllString(strings.ToLower(s), "") }

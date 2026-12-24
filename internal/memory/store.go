@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/google/uuid"
+	"math"
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
@@ -171,6 +172,30 @@ func loadMemory(ctx context.Context, tx *sql.Tx, id string) (Memory, error) {
 	hydrate(&m)
 	return m, err
 }
+// activeWriteUpdated computes an updated timestamp that keeps active writes visible
+// to the incremental dream cursor even under frozen or coarse clocks.
+func (s *Store) activeWriteUpdated(ctx context.Context, tx *sql.Tx, scope, owner string, inPlace bool) (int64, error) {
+	cur, err := loadDreamCursor(ctx, tx, scope, owner)
+	if err != nil {
+		return 0, err
+	}
+	now := s.now().UnixMilli()
+	if inPlace {
+		var maxActive int64
+		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated),0) FROM memories WHERE scope=? AND owner=? AND archived=''", scope, owner).Scan(&maxActive); err != nil {
+			return 0, err
+		}
+		floor := max(cur.Updated, maxActive)
+		if now <= floor {
+			return floor + 1, nil
+		}
+		return now, nil
+	}
+	if now < cur.Updated || (now == cur.Updated && cur.Rowid == math.MaxInt64) {
+		return cur.Updated + 1, nil
+	}
+	return now, nil
+}
 func (s *Store) put(ctx context.Context, tx *sql.Tx, m *Memory) error {
 	m.Version++
 	if m.Updated == 0 {
@@ -245,14 +270,22 @@ func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extra
 		if old.Key == "" {
 			old.Key = m.Key
 		}
-		old.Updated = s.now().UnixMilli()
+		updated, err := s.activeWriteUpdated(ctx, tx, old.Scope, old.Owner, true)
+		if err != nil {
+			return Memory{}, err
+		}
+		old.Updated = updated
 		return old, s.put(ctx, tx, &old)
 	}
 	// A differing text under the same stable key is kept as a second active row.
 	// Overwriting/archiving the older row (and writing a correction history entry)
 	// is deferred to the user-reviewed merge draft flow; only exact-text dedup above
 	// collapses rows here.
-	m.ID, m.Updated = uuid.NewString(), s.now().UnixMilli()
+	updated, err := s.activeWriteUpdated(ctx, tx, m.Scope, m.Owner, false)
+	if err != nil {
+		return Memory{}, err
+	}
+	m.ID, m.Updated = uuid.NewString(), updated
 	return m, s.put(ctx, tx, &m)
 }
 func (s *Store) Save(ctx context.Context, a Actor, in Input) (Memory, error) {
@@ -301,7 +334,11 @@ func (s *Store) UpdateItem(ctx context.Context, id, text, kind string) error {
 		if text == "" || len(text) > 4096 || !safe(text) || !validKind(kind) {
 			return ErrInvalid
 		}
-		m.Text, m.Kind, m.Updated = text, kind, s.now().UnixMilli()
+		updated, err := s.activeWriteUpdated(ctx, tx, m.Scope, m.Owner, true)
+		if err != nil {
+			return err
+		}
+		m.Text, m.Kind, m.Updated = text, kind, updated
 		return s.put(ctx, tx, &m)
 	})
 }
@@ -426,7 +463,16 @@ func (s *Store) RollbackDream(ctx context.Context, id string) (DreamRollbackResu
 				}
 			}
 			restored := ch.Before
-			restored.Version, restored.Updated = cur.Version, s.now().UnixMilli()
+			restored.Version = cur.Version
+			if restored.Archived == "" {
+				updated, err := s.activeWriteUpdated(ctx, tx, restored.Scope, restored.Owner, true)
+				if err != nil {
+					return err
+				}
+				restored.Updated = updated
+			} else {
+				restored.Updated = s.now().UnixMilli()
+			}
 			if err := s.put(ctx, tx, &restored); err != nil {
 				return err
 			}
