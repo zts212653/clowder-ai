@@ -250,8 +250,8 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
+// serial: temporarily replaces the process-wide application log sink.
 func TestExtractBatchLogsFailureWithoutUserText(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	var logBuf lockedBuffer
 	restore := applog.SetOutputForTest(&logBuf)
@@ -260,21 +260,21 @@ func TestExtractBatchLogsFailureWithoutUserText(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		var events chan<- Event
+		const secretMsg = "仅测试日志不泄漏的敏感正文"
 		comp := func(_ context.Context, _, _, _ string) (string, error) {
-			return "", errors.New("upstream timeout")
+			return "", errors.New("upstream echoed: " + secretMsg)
 		}
 		svc := openSvc(t, dir, WithNotifier(func(ch chan<- Event) { events = ch }), WithCompleter(comp))
 		_, err := svc.SetConfig(ctx, Config{Enabled: true, DreamIntervalMinutes: 60, AgentID: "agent-a"})
 		must(t, err == nil, "set config: %v", err)
 
-		const secretMsg = "仅测试日志不泄漏的敏感正文"
 		events <- Event{Kind: "turn", Project: filepath.Join(dir, "p-log"), Channel: "public", UserText: secretMsg}
 		synctest.Wait()
 		time.Sleep(defaultExtractIdleWindow + defaultWorkerTickInterval)
 		synctest.Wait()
 
 		logged := logBuf.String()
-		must(t, strings.Contains(logged, "extract.batch_failed") && strings.Contains(logged, "count=1") && strings.Contains(logged, "upstream timeout"), "expected failure log, got %q", logged)
+		must(t, strings.Contains(logged, "extract.batch_failed") && strings.Contains(logged, "count=1") && strings.Contains(logged, "reason=extract_failed"), "expected failure log, got %q", logged)
 		must(t, !strings.Contains(logged, secretMsg), "failure log leaked user text: %q", logged)
 	})
 }

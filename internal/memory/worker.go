@@ -160,6 +160,19 @@ func prepareTurnEvent(ctx context.Context, st *Store, comp Completer, ev Event) 
 	}
 	return cfg, actor, ev, true, nil
 }
+func extractFailureReason(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, ErrInvalid):
+		return "invalid"
+	default:
+		return "extract_failed"
+	}
+}
+
 func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, events <-chan Event, comp Completer, nowFn func() time.Time, tickInterval time.Duration) {
 	defer close(done)
 	if tickInterval <= 0 {
@@ -185,7 +198,7 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 			applog.Warn("memory", "extract.batch_failed",
 				"count", len(msgs),
 				"agent", applog.ShortID(actor.Agent),
-				"err", err,
+				"reason", extractFailureReason(err),
 			)
 		}
 	}
