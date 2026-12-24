@@ -248,7 +248,7 @@ func resolveOrStartBackend(addr, dataPath, _ string) (*backendTarget, error) {
 				pid := st.PID
 				rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 				if rt, rtErr := handoff.QueryRuntime(rtCtx, st.Addr); rtErr == nil {
-					managed = rt.ManagedByDesktop
+					managed = rt.ManagedByDesktop && runtimeMatchesDataDir(rt, dataPath)
 					if rt.PID > 0 {
 						pid = rt.PID
 					}
@@ -269,13 +269,15 @@ func resolveOrStartBackend(addr, dataPath, _ string) (*backendTarget, error) {
 	}
 	// 2. Non-Windows may reuse an independent server listening on the requested address.
 	//    Windows only trusts the server.json identity record above.
+	//    Never claim desktop-managed ownership over a server whose DataDir belongs to
+	//    a different data directory.
 	if runtime.GOOS != "windows" {
 		if _, ok := handoff.QueryHealth(addr); ok {
 			managed := false
 			pid := 0
 			rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			if rt, rtErr := handoff.QueryRuntime(rtCtx, addr); rtErr == nil {
-				managed = rt.ManagedByDesktop
+				managed = rt.ManagedByDesktop && runtimeMatchesDataDir(rt, dataPath)
 				pid = rt.PID
 			}
 			rtCancel()

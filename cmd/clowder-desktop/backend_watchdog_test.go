@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -42,7 +44,6 @@ func TestBackendControllerRecoversDeadAttachedServerOnSamePort(t *testing.T) {
 
 	// Kill the external server and verify recovery spawns a managed companion backend.
 	srv.Close()
-	ctrl.isProcessAliveFn = func(int) bool { return false }
 	recoveredURL := srv.URL
 	ctrl.resolveBackendFn = func(_, _, _ string) (*backendTarget, error) {
 		return &backendTarget{URL: recoveredURL, Attached: false, PID: 7777}, nil
@@ -221,11 +222,29 @@ func TestShutdownManagedSkipsIndependentServerReusingSamePortAndReturnsErrorOnTi
 	}
 }
 
-func TestRecoverNowDoesNotSpawnDuplicateEngineWhileRecordedPIDIsAlive(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+func TestRecoverNowFollowsBackendPortChangeAndBlocksDuplicateWhenStalled(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+
+	// 1. Backend moved to a new healthy port while the same PID is still alive:
+	//    RecoverNow must follow server.json to the new URL instead of failing early.
+	newSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","version":"v2.1.0"}`))
+		case "/api/v1/system/runtime":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"v2.1.0","pid":` + strconv.Itoa(os.Getpid()) + `,"managedByDesktop":true,"dataDir":` + strconv.Quote(dir) + `}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer newSrv.Close()
+	newAddr := strings.TrimPrefix(newSrv.URL, "http://")
 	if err := handoff.WriteState(dbPath, handoff.State{
-		Addr:             "127.0.0.1:49998",
-		PID:              424242,
+		Addr:             newAddr,
+		PID:              os.Getpid(),
 		DataPath:         dbPath,
 		ManagedByDesktop: true,
 	}); err != nil {
@@ -233,22 +252,33 @@ func TestRecoverNowDoesNotSpawnDuplicateEngineWhileRecordedPIDIsAlive(t *testing
 	}
 
 	var quitting atomic.Bool
-	ctrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49998", Attached: false, PID: 424242}, "127.0.0.1:49998", dbPath, "v2.1.0", &quitting)
-	ctrl.queryHealthFn = func(string) (handoff.HealthSnapshot, bool) { return handoff.HealthSnapshot{}, false }
-	ctrl.hasHandoverOfferFn = func(string) bool { return false }
-	ctrl.isProcessAliveFn = func(pid int) bool { return pid == 424242 }
-	resolveCalls := 0
-	ctrl.resolveBackendFn = func(_, _, _ string) (*backendTarget, error) {
-		resolveCalls++
-		return &backendTarget{URL: "http://127.0.0.1:55555", Attached: false, PID: 999999}, nil
+	ctrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49998", Attached: false, PID: os.Getpid()}, "127.0.0.1:49998", dbPath, "v2.1.0", &quitting)
+	res := ctrl.RecoverNow()
+	if res.Status != "recovered" || res.URL != newSrv.URL || !res.Navigated || res.Attached {
+		t.Fatalf("expected recovery to follow new port %s, got %+v", newSrv.URL, res)
 	}
 
-	res := ctrl.RecoverNow()
-	if res.Status != "failed" {
-		t.Fatalf("expected failed recovery while recorded PID is still alive, got %+v", res)
+	// 2. When server.json points to an unhealthy port AND its recorded PID is still alive,
+	//    RecoverNow must fail without spawning a duplicate companion server.
+	newSrv.Close()
+	origResolve := resolveCLIBinaryFn
+	origSpawn := spawnServeFn
+	t.Cleanup(func() {
+		resolveCLIBinaryFn = origResolve
+		spawnServeFn = origSpawn
+	})
+	resolveCLIBinaryFn = func() string { return "/fake/clowder" }
+	spawnCalls := 0
+	spawnServeFn = func(context.Context, handoff.SpawnOptions) (handoff.SpawnedServer, error) {
+		spawnCalls++
+		return handoff.SpawnedServer{URL: "http://127.0.0.1:55555", PID: 999999}, nil
 	}
-	if resolveCalls != 0 {
-		t.Fatalf("must not launch a second engine while PID 424242 is still alive, got %d resolve calls", resolveCalls)
+	res2 := ctrl.RecoverNow()
+	if res2.Status != "failed" {
+		t.Fatalf("expected failed recovery while recorded PID is alive and unhealthy, got %+v", res2)
+	}
+	if spawnCalls != 0 {
+		t.Fatalf("must not spawn duplicate engine while recorded PID is alive, got %d spawn calls", spawnCalls)
 	}
 }
 
@@ -272,8 +302,6 @@ func TestAttachedWatchdogAutoRecoversAfterOutage(t *testing.T) {
 	ctrl.watchdogInterval = 40 * time.Millisecond
 	ctrl.recheckDelay = 20 * time.Millisecond
 	ctrl.failureThreshold = 2
-	var serverDead atomic.Bool
-	ctrl.isProcessAliveFn = func(int) bool { return !serverDead.Load() }
 	ctrl.resolveBackendFn = func(_, _, _ string) (*backendTarget, error) {
 		return &backendTarget{URL: replacement.URL, Attached: false, PID: 5555}, nil
 	}
@@ -291,7 +319,6 @@ func TestAttachedWatchdogAutoRecoversAfterOutage(t *testing.T) {
 	ctrl.StartAttachedWatchdog(stopCh)
 
 	srv.Close()
-	serverDead.Store(true)
 
 	select {
 	case next := <-recoveredCh:

@@ -114,7 +114,8 @@ func (c *desktopSystemController) queryWorkingTopicsWithErr() ([]string, error) 
 	rt, err := handoff.QueryRuntime(ctx, curURL)
 	if err == nil {
 		if c.shell != nil && c.shell.backendCtrl != nil {
-			c.shell.backendCtrl.updateTargetIdentity(curURL, !rt.ManagedByDesktop, rt.PID)
+			liveManaged := rt.ManagedByDesktop && runtimeMatchesDataDir(rt, c.shell.dataPath)
+			c.shell.backendCtrl.updateTargetIdentity(curURL, !liveManaged, rt.PID)
 		}
 		return rt.WorkingTopics, nil
 	}

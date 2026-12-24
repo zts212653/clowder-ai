@@ -12,11 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
-const resetFile = "factory-reset.json"
-const resetTTL = 2 * time.Minute
+const resetFile = handoff.FactoryResetTicketFile
+const resetTTL = handoff.FactoryResetTicketTTL
 
 type resetTicket struct {
 	CreatedAt      time.Time `json:"createdAt"`
@@ -156,6 +157,12 @@ func RunFactoryResetAfter(db, nonce string, recoveryPID int) error {
 	if time.Since(ticket.CreatedAt) >= resetTTL {
 		return ErrUnsafe
 	}
+	lockWait := min(5*time.Second, max(500*time.Millisecond, resetTTL-time.Since(ticket.CreatedAt)))
+	dirLock, err := handoff.AcquireServerLockWithWait(db, lockWait)
+	if err != nil {
+		return fmt.Errorf("acquire data directory lock before factory reset: %w", err)
+	}
+	defer dirLock.Release()
 	if err := removeResetItems(root, ticket.DBBase); err != nil {
 		return err
 	}

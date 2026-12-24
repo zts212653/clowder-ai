@@ -205,6 +205,13 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		dirLock.Release()
 	}
 
+	if handoff.HasFreshFactoryResetTicket(absData) {
+		releaseLockOnErr()
+		cleanupTaken()
+		closeLogOnErr()
+		return nil, fmt.Errorf("factory reset in progress for %s", absData)
+	}
+
 	st, err := store.Open(absData)
 	if err != nil {
 		releaseLockOnErr()
@@ -264,7 +271,9 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, opts.ManagedByDesktop, dirLock, ln, st, eng, srv, httpSrv, bridgeCancel, logCloser, opts.Handover, taken)
-	launchStartInstance(inst, taken, allTakenSlots, plannedManifest)
+	if err := launchStartInstance(inst, taken, allTakenSlots, plannedManifest); err != nil {
+		return nil, err
+	}
 	return inst, nil
 }
 
@@ -511,7 +520,7 @@ func newStartInstance(
 	return inst
 }
 
-func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []handoff.ActiveSlot, plannedManifest *engine.PlannedRestartManifest) {
+func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []handoff.ActiveSlot, plannedManifest *engine.PlannedRestartManifest) error {
 	go func() {
 		log.Printf("Clowder AI %s listening on %s (db: %s)", inst.version, inst.url, inst.dataPath)
 		if err := inst.httpSrv.Serve(inst.ln); err != nil && err != http.ErrServerClosed && !inst.handedOff.Load() {
@@ -522,11 +531,17 @@ func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []h
 
 	if taken != nil {
 		if ackErr := taken.Ack(); ackErr != nil {
-			log.Printf("warn: handover ack failed: %v", ackErr)
-		} else {
-			log.Printf("hot handover complete: took over %s from pid %d (%d draining slot(s))",
-				inst.addr, taken.Meta.PID, len(allTakenSlots))
+			// Predecessor timed out or aborted the handover before accepting our Ack.
+			// Never continue serving or start background schedulers on a shared socket/DB:
+			// close cleanly, release server.lock, and let the caller exit so only one engine lives.
+			log.Printf("error: hot handover ack failed (%v); aborting successor startup to prevent split-brain", ackErr)
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = inst.Close(closeCtx)
+			cancel()
+			return fmt.Errorf("hot handover ack failed: %w", ackErr)
 		}
+		log.Printf("hot handover complete: took over %s from pid %d (%d draining slot(s))",
+			inst.addr, taken.Meta.PID, len(allTakenSlots))
 	}
 
 	inst.srv.StartScheduler()
@@ -539,6 +554,7 @@ func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []h
 		log.Printf("planned restart handover detected (%s): scheduling %d interrupted turn(s) for auto-resume",
 			plannedManifest.Reason, len(plannedManifest.Turns))
 	}
+	return nil
 }
 
 // Addr returns the listening address (host:port).
@@ -581,17 +597,17 @@ func (inst *Instance) releaseServerLock() {
 	lock.Release()
 }
 
-func (inst *Instance) retakeServerLock() {
+func (inst *Instance) retakeServerLock() bool {
 	inst.dirLockMu.Lock()
 	if inst.dirLock != nil {
 		inst.dirLockMu.Unlock()
-		return
+		return true
 	}
 	inst.dirLockMu.Unlock()
-	lock, err := handoff.AcquireServerLockWithWait(inst.dataPath, 2*time.Second)
+	lock, err := handoff.AcquireServerLockWithWait(inst.dataPath, 5*time.Second)
 	if err != nil {
-		log.Printf("warn: re-acquire data directory lock after handover rollback: %v", err)
-		return
+		log.Printf("error: re-acquire data directory lock after handover rollback failed: %v", err)
+		return false
 	}
 	inst.dirLockMu.Lock()
 	if inst.dirLock == nil {
@@ -600,6 +616,7 @@ func (inst *Instance) retakeServerLock() {
 		lock.Release()
 	}
 	inst.dirLockMu.Unlock()
+	return true
 }
 
 // Drained returns a channel that closes once this instance has handed off to a

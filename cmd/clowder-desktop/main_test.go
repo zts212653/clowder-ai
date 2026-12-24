@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -467,5 +468,45 @@ func TestRequestQuitDoesNotAssumeIdleOnRuntimeHTTP503(t *testing.T) {
 	sys.RequestQuit()
 	if quitCalled {
 		t.Fatal("RequestQuit must not silently quit when /api/v1/system/runtime returns HTTP 503")
+	}
+}
+
+func TestDesktopDoesNotClaimManagedOwnershipAcrossDifferentDataDirs(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	dbB := filepath.Join(dirB, "clowder.db")
+
+	// Server A is desktop-managed for dirA on a shared loopback address.
+	var shutdownCalled atomic.Bool
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","version":"v2.1.0"}`))
+		case "/api/v1/system/runtime":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"v2.1.0","pid":5151,"managedByDesktop":true,"dataDir":` + strconv.Quote(dirA) + `}`))
+		case "/api/v1/local/shutdown":
+			shutdownCalled.Store(true)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srvA.Close()
+
+	// Even if a desktop for dirB checks identity against srvA, it must treat srvA as Attached=true
+	// (foreign dataDir) and never shut down srvA on quit.
+	var quitting atomic.Bool
+	ctrlB := newDesktopBackendController(&backendTarget{URL: srvA.URL, Attached: false, PID: 5151}, "127.0.0.1:0", dbB, "v2.1.0", &quitting)
+	if err := ctrlB.ShutdownManaged(context.Background(), "desktop B quit"); err != nil {
+		t.Fatalf("ShutdownManaged: %v", err)
+	}
+	if shutdownCalled.Load() {
+		t.Fatal("desktop for dirB must NOT shut down managed server belonging to dirA")
+	}
+	_, attached := ctrlB.Current()
+	if !attached {
+		t.Fatal("expected foreign dataDir server to be downgraded to Attached=true")
 	}
 }

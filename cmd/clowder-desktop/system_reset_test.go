@@ -158,3 +158,53 @@ func TestFactoryResetRejectsPortTakeoverByIndependentServer(t *testing.T) {
 		t.Fatal("reset marker must not be written for independent server")
 	}
 }
+
+func TestFactoryResetAbortsIfOwnershipLostBetweenBeginAndShutdown(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+
+	var phase atomic.Int32 // 0 = managed during begin, 1 = independent took over before shutdown
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/system/runtime":
+			w.Header().Set("Content-Type", "application/json")
+			if phase.Load() == 0 {
+				_, _ = w.Write([]byte(`{"version":"v2.1.0","pid":1001,"managedByDesktop":true}`))
+			} else {
+				_, _ = w.Write([]byte(`{"version":"v2.1.0","pid":2002,"managedByDesktop":false}`))
+			}
+		case "/api/v1/local/factory-reset/begin":
+			phase.Store(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"paused":true}`))
+		case "/api/v1/local/planned-restart":
+			w.WriteHeader(http.StatusOK)
+		case "/api/v1/local/shutdown":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"desktop-managed server required"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	var quitting atomic.Bool
+	ctrl := newDesktopBackendController(&backendTarget{URL: srv.URL, Attached: false, PID: 1001}, "127.0.0.1:0", dbPath, "v2.1.0", &quitting)
+	shell := &desktopShell{dataPath: dbPath, backendCtrl: ctrl}
+	quitCalled := false
+	sys := &desktopSystemController{
+		shell:     shell,
+		quitAppFn: func() { quitCalled = true },
+	}
+
+	status, payload := sys.Reset(dir)
+	if status != http.StatusForbidden {
+		t.Fatalf("expected 403 when ownership is lost before shutdown, got %d (%v)", status, payload)
+	}
+	if storage.FactoryResetPending(dbPath) {
+		t.Fatal("reset marker must NOT be written when shutdown was skipped/rejected due to ownership loss")
+	}
+	if quitCalled {
+		t.Fatal("desktop must NOT quit when reset lost ownership")
+	}
+}

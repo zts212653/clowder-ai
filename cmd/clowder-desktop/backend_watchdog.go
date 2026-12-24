@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 const (
@@ -45,7 +47,6 @@ type desktopBackendController struct {
 	queryRuntimeFn     func(ctx context.Context, addr string) (handoff.RuntimeSnapshot, error)
 	resolveBackendFn   func(addr, dataPath, ver string) (*backendTarget, error)
 	hasHandoverOfferFn func(dataPath string) bool
-	isProcessAliveFn   func(pid int) bool
 	shutdownFn         func(ctx context.Context, addr, reason string) error
 
 	mu               sync.RWMutex
@@ -74,7 +75,6 @@ func newDesktopBackendController(
 		queryRuntimeFn:     handoff.QueryRuntime,
 		resolveBackendFn:   resolveOrStartBackend,
 		hasHandoverOfferFn: handoff.HasHandoverOffer,
-		isProcessAliveFn:   handoff.IsProcessAlive,
 		shutdownFn:         handoff.RequestShutdown,
 		target:             initial,
 	}
@@ -93,6 +93,22 @@ func (c *desktopBackendController) Current() (string, bool) {
 		return "", false
 	}
 	return c.target.URL, c.target.Attached
+}
+
+// runtimeMatchesDataDir verifies that a live backend reporting DataDir actually
+// belongs to this desktop shell's configured data directory before claiming
+// desktop-managed ownership over it.
+func runtimeMatchesDataDir(rt handoff.RuntimeSnapshot, dataPath string) bool {
+	rtDir := strings.TrimSpace(rt.DataDir)
+	dp := strings.TrimSpace(dataPath)
+	if rtDir == "" || dp == "" {
+		return true
+	}
+	absData, err := filepath.Abs(dp)
+	if err != nil {
+		absData = dp
+	}
+	return procutil.SamePath(rtDir, filepath.Dir(absData))
 }
 
 // syncTargetIdentity refreshes PID and desktop-managed ownership from the live
@@ -115,7 +131,8 @@ func (c *desktopBackendController) syncTargetIdentity(ctx context.Context) (curU
 			defer cancel()
 		}
 		if rt, err := rtFn(ctx, curURL); err == nil {
-			liveAttached := !rt.ManagedByDesktop
+			liveManaged := rt.ManagedByDesktop && runtimeMatchesDataDir(rt, c.dataPath)
+			liveAttached := !liveManaged
 			livePID := pid
 			if rt.PID > 0 {
 				livePID = rt.PID
@@ -162,11 +179,20 @@ func (c *desktopBackendController) updateTargetIdentity(curURL string, attached 
 }
 
 // ShutdownManaged gracefully stops a desktop-managed `clowder serve` backend when
-// the user explicitly quits or factory-resets the desktop app, and waits until the
-// backend stops serving and releases its server.json ownership (which happens after
-// SQLite and lock release). Independent external servers (Attached=true) are left
-// untouched. Returns an explicit error on shutdown failure or timeout.
+// the user explicitly quits the desktop app, skipping independent external servers
+// (Attached=true or server-rejected ErrDesktopManagedRequired) without error.
 func (c *desktopBackendController) ShutdownManaged(ctx context.Context, reason string) error {
+	return c.shutdownManaged(ctx, reason, false)
+}
+
+// StopManagedForReset stops the desktop-managed backend before factory reset and
+// requires confirmed ownership & full shutdown: losing managed ownership mid-reset
+// returns ErrDesktopManagedRequired instead of silently skipping.
+func (c *desktopBackendController) StopManagedForReset(ctx context.Context, reason string) error {
+	return c.shutdownManaged(ctx, reason, true)
+}
+
+func (c *desktopBackendController) shutdownManaged(ctx context.Context, reason string, requireManaged bool) error {
 	if ctx == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
@@ -174,6 +200,9 @@ func (c *desktopBackendController) ShutdownManaged(ctx context.Context, reason s
 	}
 	curURL, attached, pid := c.syncTargetIdentity(ctx)
 	if attached || strings.TrimSpace(curURL) == "" {
+		if requireManaged {
+			return handoff.ErrDesktopManagedRequired
+		}
 		return nil
 	}
 	fn := c.shutdownFn
@@ -183,6 +212,9 @@ func (c *desktopBackendController) ShutdownManaged(ctx context.Context, reason s
 	if err := fn(ctx, curURL, reason); err != nil {
 		if errors.Is(err, handoff.ErrDesktopManagedRequired) {
 			c.updateTargetIdentity(curURL, true, pid)
+			if requireManaged {
+				return handoff.ErrDesktopManagedRequired
+			}
 			return nil
 		}
 		return err
@@ -245,23 +277,6 @@ func (c *desktopBackendController) RecoverNow() desktopBackendRecoveryResult {
 			URL:      curURL,
 			Attached: attached,
 			Error:    dt("后台服务正在热切换中，请稍候重试", "Background server is hot-reloading; please retry shortly"),
-		}
-	}
-
-	// Never launch a second server against the same database if the recorded PID is
-	// still alive (e.g. transiently stalled under heavy load).
-	aliveFn := c.isProcessAliveFn
-	if aliveFn == nil {
-		aliveFn = handoff.IsProcessAlive
-	}
-	if c.dataPath != "" {
-		if st, err := handoff.ReadState(c.dataPath); err == nil && st != nil && st.PID > 0 && aliveFn(st.PID) {
-			return desktopBackendRecoveryResult{
-				Status:   "failed",
-				URL:      curURL,
-				Attached: attached,
-				Error:    dt("后台服务正在响应中，暂不重复启动", "Background server process is still alive; waiting for it to recover"),
-			}
 		}
 	}
 

@@ -80,17 +80,21 @@ func (c *desktopSystemController) Reset(expectedDir string) (int, any) {
 	}
 
 	// Stop the managed clowder serve and CONFIRM it has exited and released SQLite/lock
-	// BEFORE writing the reset marker. Any shutdown error or timeout aborts and rolls
-	// back the pause so we never leave a reset marker behind while the server still runs.
+	// BEFORE writing the reset marker. Any ownership loss, shutdown error, or timeout
+	// aborts and rolls back the pause so we never leave a reset marker behind while
+	// a server still runs or after an independent server replaced the port.
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), factoryResetShutdownTimeout)
 	var stopErr error
 	if c.shell != nil && c.shell.backendCtrl != nil {
-		stopErr = c.shell.backendCtrl.ShutdownManaged(stopCtx, "factory reset")
+		stopErr = c.shell.backendCtrl.StopManagedForReset(stopCtx, "factory reset")
 	} else {
 		stopErr = handoff.RequestShutdown(stopCtx, curURL, "factory reset")
 	}
 	stopCancel()
 	if stopErr != nil {
+		if errors.Is(stopErr, handoff.ErrDesktopManagedRequired) {
+			return http.StatusForbidden, map[string]string{"error": stopErr.Error()}
+		}
 		return http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("stop managed server before factory reset: %v", stopErr)}
 	}
 	// Backend is confirmed stopped; rollback no longer needs to call remote resume.

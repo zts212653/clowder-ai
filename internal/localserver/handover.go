@@ -181,19 +181,46 @@ func (inst *Instance) transferListenerToSuccessor(
 	_ = tcpFile.Close()
 	if giveErr != nil {
 		conn.Close()
-		inst.retakeServerLock()
+		if !inst.retakeServerLock() {
+			inst.abortAfterLostLock(offer, bridge, "transfer listener fd")
+			return nil, handoff.Meta{}, fmt.Errorf("transfer listener fd (%w) and directory lock is held by successor", giveErr)
+		}
 		inst.srv.ResumeFriendsLAN()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("transfer listener fd: %w", giveErr)
 	}
 	if err := conn.AwaitAck(hsTimeout); err != nil {
 		conn.Close()
-		inst.retakeServerLock()
+		if !inst.retakeServerLock() {
+			inst.abortAfterLostLock(offer, bridge, "handover ack timeout")
+			return nil, handoff.Meta{}, fmt.Errorf("wait for successor ready ack (%w) and directory lock is held by successor", err)
+		}
 		inst.srv.ResumeFriendsLAN()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("wait for successor ready ack: %w", err)
 	}
 	return conn, meta, nil
+}
+
+// abortAfterLostLock stops this predecessor from serving if a handover timed out
+// while the successor still holds the data directory lock, preventing split-brain
+// dual-engine execution against the same SQLite database.
+func (inst *Instance) abortAfterLostLock(offer *handoff.Offer, bridge *handoff.BridgeServer, cause string) {
+	log.Printf("error: %s: successor still holds server.lock; stopping predecessor (pid %d) to prevent dual-engine split-brain", cause, inst.pid)
+	offer.Withdraw()
+	inst.handedOff.Store(true)
+	if inst.ln != nil {
+		_ = inst.ln.Close()
+	}
+	inst.httpSrv.SetKeepAlivesEnabled(false)
+	inst.srv.SetDraining()
+	bridge.Close()
+	offer.Close()
+	time.AfterFunc(40*time.Millisecond, func() {
+		inst.shutdownOnce.Do(func() {
+			close(inst.shutdownCh)
+		})
+	})
 }
 
 func (inst *Instance) commitHandoverState(

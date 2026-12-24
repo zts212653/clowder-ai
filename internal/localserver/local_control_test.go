@@ -2,7 +2,9 @@ package localserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -176,4 +178,28 @@ func TestFactoryResetPauseLeaseAutoResumesAfterCrash(t *testing.T) {
 	if err := handoff.RequestResumeFactoryReset(ctx, inst.URL()); err != nil {
 		t.Fatalf("resume after second begin: %v", err)
 	}
+}
+
+func TestStartRejectsFreshFactoryResetTicketAndReleasesLock(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+	ticket, _ := json.Marshal(map[string]any{"createdAt": time.Now()})
+	if err := os.WriteFile(filepath.Join(dir, handoff.FactoryResetTicketFile), ticket, 0o600); err != nil {
+		t.Fatalf("write ticket: %v", err)
+	}
+	if _, err := Start(context.Background(), Options{
+		Addr:             "127.0.0.1:0",
+		DataPath:         dbPath,
+		Version:          "v2.1.0-reset-guard",
+		ManagedByDesktop: true,
+		SkipHandoverTake: true,
+	}); err == nil {
+		t.Fatal("expected Start to fail while a fresh factory-reset ticket exists")
+	}
+	// Verify server.lock was cleanly released on refusal so the reset runner can acquire it.
+	lock, err := handoff.AcquireServerLock(dbPath)
+	if err != nil {
+		t.Fatalf("expected server.lock released after reset refusal, got %v", err)
+	}
+	lock.Release()
 }
