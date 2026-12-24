@@ -990,6 +990,20 @@ func TestCoreReadPathsScaleInvarianceO1Queries(t *testing.T) {
 			},
 		},
 		{
+			name:              "ListRoutingHistory",
+			maxBudget:         2,
+			expectGrow:        true,
+			mustUseIndex:      "idx_messages_topic_seq",
+			forbidPlanSubstrs: []string{"USE TEMP B-TREE FOR ORDER BY", "SCAN messages"},
+			run: func(f scaleFixture) (int, error) {
+				rows, err := f.store.ListRoutingHistory(ctx, f.hotTopicID)
+				if err == nil && len(rows) == 0 {
+					return 0, fmt.Errorf("expected routing history rows")
+				}
+				return len(rows), err
+			},
+		},
+		{
 			name:      "ListWorks(limit=20)",
 			maxBudget: 2,
 			run: func(f scaleFixture) (int, error) {
@@ -1153,5 +1167,90 @@ func TestTopicTitlesByIDsQueryCountAndIndexPlan(t *testing.T) {
 		if strings.Contains(strings.ToUpper(plan), "SCAN T") && !strings.Contains(plan, "SEARCH T") {
 			t.Fatalf("TopicTitlesByIDs must seek topics by id, not scan:\n%s", plan)
 		}
+	}
+}
+
+// LatestPublicMessagesByTopic must pick each topic's newest eligible public message by an
+// indexed per-topic seek instead of a full-table ROW_NUMBER() window scan/sort, and preserve
+// the filtering semantics (channels public/empty, non-streaming, non-empty trimmed content).
+func TestLatestPublicMessagesByTopicIndexedSeekAndSemantics(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "latest-public.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	tpA, err := st.CreateTopic(ctx, Topic{Title: "A"}, nil)
+	if err != nil {
+		t.Fatalf("create topic A: %v", err)
+	}
+	tpB, err := st.CreateTopic(ctx, Topic{Title: "B"}, nil)
+	if err != nil {
+		t.Fatalf("create topic B: %v", err)
+	}
+	tpEmpty, err := st.CreateTopic(ctx, Topic{Title: "Empty"}, nil)
+	if err != nil {
+		t.Fatalf("create topic Empty: %v", err)
+	}
+
+	seed := func(topicID string, ch MessageChannel, sender SenderType, agentID, content string, status MessageStatus) string {
+		m, err := st.CreateMessage(ctx, Message{
+			TopicID: topicID, Channel: ch, SenderType: sender, AgentID: agentID, Content: content, Status: status,
+		})
+		if err != nil {
+			t.Fatalf("seed message: %v", err)
+		}
+		return m.ID
+	}
+
+	// Topic A: eligible public user message, then later ineligible rows (streaming, blank, DM).
+	seed(tpA.ID, ChannelPublic, SenderUser, "", "A 第一条", StatusComplete)
+	seed(tpA.ID, ChannelPublic, SenderAgent, "codex", "A streaming tail", StatusStreaming)
+	seed(tpA.ID, ChannelPublic, SenderAgent, "codex", "   ", StatusComplete)
+	wantA := seed(tpA.ID, ChannelPublic, SenderAgent, "codex", "  A 最新有效  ", StatusComplete)
+	seed(tpA.ID, ChannelDM, SenderAgent, "codex", "A 私聊不选", StatusComplete)
+
+	// Topic B: legacy empty channel counts as public too; seed an older row first so the last
+	// eligible row must win.
+	seed(tpB.ID, ChannelPublic, SenderUser, "", "B 较早一条", StatusComplete)
+	wantB := seed(tpB.ID, "", SenderUser, "", "B 空 channel 最新", StatusComplete)
+
+	// Topic Empty: only ineligible rows -> must be absent from map.
+	seed(tpEmpty.ID, ChannelPublic, SenderUser, "", "   ", StatusComplete)
+	seed(tpEmpty.ID, ChannelDM, SenderUser, "", "仅私聊", StatusComplete)
+
+	qlog := wrapStoreWithQueryCounter(t, st)
+	latest, err := st.LatestPublicMessagesByTopic(ctx)
+	if err != nil {
+		t.Fatalf("LatestPublicMessagesByTopic: %v", err)
+	}
+	queries := qlog.snapshotRecords()
+	if len(queries) != 1 {
+		t.Fatalf("expected 1 SQL query, got %d", len(queries))
+	}
+	plan := explainQueryPlan(t, st, queries[0].query, queries[0].args...)
+	upper := strings.ToUpper(plan)
+	if !strings.Contains(plan, "idx_messages_topic_seq") {
+		t.Fatalf("LatestPublicMessagesByTopic must use idx_messages_topic_seq:\n%s", plan)
+	}
+	for _, bad := range []string{"USE TEMP B-TREE", "ROW_NUMBER"} {
+		if strings.Contains(upper, bad) {
+			t.Fatalf("LatestPublicMessagesByTopic plan contains forbidden %q:\n%s", bad, plan)
+		}
+	}
+	if strings.Contains(upper, "SCAN MESSAGES") {
+		t.Fatalf("LatestPublicMessagesByTopic must not full-scan messages:\n%s", plan)
+	}
+
+	if got := latest[tpA.ID].ID; got != wantA {
+		t.Fatalf("topic A latest = %q, want %q (all=%+v)", got, wantA, latest)
+	}
+	if got := latest[tpB.ID].ID; got != wantB {
+		t.Fatalf("topic B latest = %q, want %q", got, wantB)
+	}
+	if _, ok := latest[tpEmpty.ID]; ok {
+		t.Fatalf("topic Empty should be absent (only ineligible rows), got %+v", latest[tpEmpty.ID])
 	}
 }

@@ -295,6 +295,26 @@ func ResolveExplicitOrFallback(
 	history []store.Message,
 	allowFallback bool,
 ) RoutingDecision {
+	rows := make([]store.RoutingHistoryMessage, len(history))
+	for i, m := range history {
+		rows[i] = store.RoutingHistoryMessage{
+			ID: m.ID, TopicID: m.TopicID, Seq: m.Seq, Channel: m.Channel,
+			SenderType: m.SenderType, AgentID: m.AgentID, Content: m.Content, Status: m.Status,
+		}
+	}
+	return ResolveExplicitOrFallbackRouting(content, topic, agents, rows, allowFallback)
+}
+
+// ResolveExplicitOrFallbackRouting is ResolveExplicitOrFallback over the slim routing
+// projection (channel / sender / agent / status / user content) without decoding
+// thinking, tool events, attachments or other JSON columns.
+func ResolveExplicitOrFallbackRouting(
+	content string,
+	topic store.Topic,
+	agents []store.Agent,
+	history []store.RoutingHistoryMessage,
+	allowFallback bool,
+) RoutingDecision {
 	ideateTag := hasTag(content, "ideate")
 	executeTag := hasTag(content, "execute")
 	critiqueTag := hasTag(content, "critique")
@@ -377,7 +397,7 @@ func ResolveExplicitOrFallback(
 func resolveFallbackTargets(
 	topic store.Topic,
 	agents []store.Agent,
-	history []store.Message,
+	history []store.RoutingHistoryMessage,
 	participants []string,
 	availSet map[string]bool,
 	firstAvail string,

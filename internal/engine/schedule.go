@@ -140,8 +140,8 @@ func (e *Engine) triggerScheduleInternal(
 	}
 
 	if len(targetIDs) == 0 {
-		history, _ := e.store.ListMessages(ctx, tp.ID, 0)
-		dec := ResolveExplicitOrFallback(prompt, tp, agents, history, true)
+		history, _ := e.store.ListRoutingHistory(ctx, tp.ID)
+		dec := ResolveExplicitOrFallbackRouting(prompt, tp, agents, history, true)
 		targetIDs = dec.TargetAgentIDs
 	}
 	if len(targetIDs) == 0 {

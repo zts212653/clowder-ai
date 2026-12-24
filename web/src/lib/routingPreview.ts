@@ -418,3 +418,30 @@ export function summarizeRoutingPreview(
     tooltip: preview.reason ? localizeRoutingReason(preview.reason) : tr("选择要呼叫的成员", "Choose members to call"),
   };
 }
+
+export interface RemoteRoutingPreviewPlan {
+  /** Skip the remote request entirely (draft variant, no topic, or cat-group topic). */
+  skip: boolean;
+  /** Debounce window before firing the request. */
+  delayMs: number;
+}
+
+/**
+ * Decides whether a remote routing preview should fire and how long to debounce it.
+ * Cat-group topics resolve routing locally from mentioned members, so they never call the API.
+ * Topic switches and refresh-key changes fire immediately (0ms); typing is debounced 150ms.
+ */
+export function planRemoteRoutingPreview(args: {
+  variant: "chat" | "draft";
+  topicId?: string;
+  isCatGroup: boolean;
+  draftText: string;
+  topicChanged: boolean;
+  keyChanged: boolean;
+}): RemoteRoutingPreviewPlan {
+  if (args.variant !== "chat" || !args.topicId || args.isCatGroup) {
+    return { skip: true, delayMs: 0 };
+  }
+  const immediate = args.topicChanged || args.keyChanged || args.draftText.trim() === "";
+  return { skip: false, delayMs: immediate ? 0 : 150 };
+}

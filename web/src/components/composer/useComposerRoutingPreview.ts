@@ -4,6 +4,7 @@ import { inspectDraftMentions } from "../../lib/mentionDraft";
 import {
   computeDraftRoutingPreview,
   computeTopicRoutingPreview,
+  planRemoteRoutingPreview,
   sameRoutingDecision,
 } from "../../lib/routingPreview";
 import { useUIStyle } from "../../lib/uiStyle";
@@ -50,12 +51,14 @@ function resolveActiveAgentItems(activeAgents: string[], agents: Agent[]): Agent
 function useRemoteRoutingPreview({
   variant,
   topicId,
+  isCatGroup,
   draftText,
   leadAgentId,
   routingRefreshKey,
 }: {
   variant: "chat" | "draft";
   topicId?: string;
+  isCatGroup: boolean;
   draftText: string;
   leadAgentId: string;
   routingRefreshKey: string;
@@ -68,7 +71,8 @@ function useRemoteRoutingPreview({
   const lastPreviewRefreshKeyRef = useRef<string>("");
 
   useEffect(() => {
-    if (variant !== "chat" || !topicId) {
+    // Cat-group topics resolve routing locally from mentioned members; remote preview is never used.
+    if (variant !== "chat" || !topicId || isCatGroup) {
       lastPreviewTopicRef.current = undefined;
       setRemoteRoutingPreview(null);
       return;
@@ -81,10 +85,16 @@ function useRemoteRoutingPreview({
     const seq = ++previewSeqRef.current;
     const draftSnapshot = draftText;
     const refreshSnapshot = routingRefreshKey;
-    const delayMs = topicChanged || keyChanged || draftSnapshot.trim() === "" ? 0 : 150;
+    const plan = planRemoteRoutingPreview({
+      variant, topicId, isCatGroup, draftText: draftSnapshot, topicChanged, keyChanged,
+    });
+    if (plan.skip) return;
+    const delayMs = plan.delayMs;
+    let controller: AbortController | null = null;
     const timer = window.setTimeout(() => {
+      controller = typeof AbortController !== "undefined" ? new AbortController() : null;
       void api
-        .previewRouting(topicId, draftSnapshot)
+        .previewRouting(topicId, draftSnapshot, controller?.signal)
         .then((res) => {
           if (previewSeqRef.current !== seq) return;
           setCached(
@@ -115,8 +125,11 @@ function useRemoteRoutingPreview({
 
     return () => {
       window.clearTimeout(timer);
+      // Cancel any in-flight request so stale previews never occupy the browser's
+      // 6-connection HTTP/1.1 pool during rapid typing (remote relay still filters by seq).
+      controller?.abort();
     };
-  }, [variant, topicId, draftText, leadAgentId, routingRefreshKey]);
+  }, [variant, topicId, isCatGroup, draftText, leadAgentId, routingRefreshKey]);
 
   return remoteRoutingPreview;
 }
@@ -200,7 +213,7 @@ export function useComposerRoutingPreview({
     [activeAgents, agents],
   );
   const remoteRoutingPreview = useRemoteRoutingPreview({
-    variant, topicId, draftText, leadAgentId, routingRefreshKey,
+    variant, topicId, isCatGroup, draftText, leadAgentId, routingRefreshKey,
   });
 
   const draftRoutingPreview = useMemo(

@@ -29,7 +29,7 @@ func (e *Engine) PreviewRouting(ctx context.Context, topicID, content string) (R
 	if err != nil {
 		return RoutingDecision{}, err
 	}
-	history, err := e.store.ListMessages(ctx, topicID, 0)
+	history, err := e.store.ListRoutingHistory(ctx, topicID)
 	if err != nil {
 		return RoutingDecision{}, err
 	}
@@ -42,7 +42,7 @@ func (e *Engine) PreviewRouting(ctx context.Context, topicID, content string) (R
 		activeSet[id] = true
 	}
 
-	dec := ResolveExplicitOrFallback(content, tp, agents, history, true)
+	dec := ResolveExplicitOrFallbackRouting(content, tp, agents, history, true)
 	if !dec.Explicit && len(active) > 0 {
 		dec.TargetAgentIDs = active
 		dec.Mode = ModeIdeate
@@ -83,7 +83,7 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 	if err != nil {
 		return PostResult{}, err
 	}
-	history, err := e.store.ListMessages(ctx, in.TopicID, 0)
+	history, err := e.store.ListRoutingHistory(ctx, in.TopicID)
 	if err != nil {
 		return PostResult{}, err
 	}
@@ -140,12 +140,12 @@ func resolvePostRouting(
 	content string,
 	tp store.Topic,
 	agents []store.Agent,
-	history []store.Message,
+	history []store.RoutingHistoryMessage,
 	active []string,
 	delivery DeliveryMode,
 ) RoutingDecision {
 	// Layer 1: explicit @mention, implicit targeting of active agent(s), or local fallback.
-	routing := ResolveExplicitOrFallback(content, tp, agents, history, true)
+	routing := ResolveExplicitOrFallbackRouting(content, tp, agents, history, true)
 	if !routing.Explicit && len(active) > 0 {
 		reason := "实时插话给正在干活的成员"
 		layer := "layer1_steer"

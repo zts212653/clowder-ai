@@ -4,6 +4,7 @@ import type { Agent, RoutingDecision } from "../src/lib/api.ts";
 import {
   computeDraftRoutingPreview,
   computeTopicRoutingPreview,
+  planRemoteRoutingPreview,
   sameRoutingDecision,
   summarizeRoutingPreview,
 } from "../src/lib/routingPreview.ts";
@@ -324,4 +325,27 @@ test("computeTopicRoutingPreview: skips quota-exhausted agents on fallback while
     leadAgentId: "claude",
   });
   assert.deepEqual(fbAll.targetAgentIds, ["claude"]);
+});
+
+test("planRemoteRoutingPreview: skips cat-group topics and debounces typing while topic/key changes fire immediately", () => {
+  const base = {
+    variant: "chat" as const,
+    topicId: "t1",
+    isCatGroup: false,
+    draftText: "打个招呼",
+    topicChanged: false,
+    keyChanged: false,
+  };
+  // Normal typing is debounced 150ms.
+  assert.deepEqual(planRemoteRoutingPreview(base), { skip: false, delayMs: 150 });
+  // Topic switch and refresh-key changes fire immediately.
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, topicChanged: true }), { skip: false, delayMs: 0 });
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, keyChanged: true }), { skip: false, delayMs: 0 });
+  // Empty draft still fetches the default routing immediately.
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, draftText: "   " }), { skip: false, delayMs: 0 });
+  // Cat-group topics resolve locally and never hit the remote preview API.
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, isCatGroup: true }), { skip: true, delayMs: 0 });
+  // Draft variant and missing topic id never fetch.
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, variant: "draft" }), { skip: true, delayMs: 0 });
+  assert.deepEqual(planRemoteRoutingPreview({ ...base, topicId: undefined }), { skip: true, delayMs: 0 });
 });

@@ -353,10 +353,11 @@ export const topicsApi = {
     ).then((r) => r.files);
   },
 
-  previewRouting: (topicId: string, content: string) =>
+  previewRouting: (topicId: string, content: string, signal?: AbortSignal) =>
     req<RoutingDecision>(`/api/v1/topics/${encodeURIComponent(topicId)}/routing/preview`, {
       method: "POST",
       body: JSON.stringify({ content }),
+      signal,
     }),
   cancelTopic: (
     topicId: string,

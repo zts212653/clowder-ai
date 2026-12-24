@@ -348,7 +348,9 @@ func (e *Engine) mergeHistoricalWorktreeSignals(
 	signalsByKey map[worktreeSigKey]*WorktreeAgentSignal,
 ) error {
 	for _, tp := range relatedTopics {
-		msgs, mErr := e.store.ListMessages(ctx, tp.ID, 0)
+		// Only the newest maxHistoryMsgsPerScan messages can contribute worktree signals;
+		// read that bounded window via the (topic_id, seq) index instead of loading all history.
+		msgs, mErr := e.store.ListRecentMessages(ctx, tp.ID, maxHistoryMsgsPerScan)
 		if mErr != nil {
 			return mErr
 		}
@@ -359,11 +361,7 @@ func (e *Engine) mergeHistoricalWorktreeSignals(
 		if len(tp.Projects) > 0 {
 			primaryCwd = cleanProjectPath(tp.Projects[0].Path)
 		}
-		start := 0
-		if len(msgs) > maxHistoryMsgsPerScan {
-			start = len(msgs) - maxHistoryMsgsPerScan
-		}
-		for i := start; i < len(msgs); i++ {
+		for i := 0; i < len(msgs); i++ {
 			mergeMessageWorktreeSignal(tp, msgs[i], primaryCwd, agentMap, signalsByKey)
 		}
 	}
