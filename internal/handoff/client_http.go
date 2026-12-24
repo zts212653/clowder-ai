@@ -50,6 +50,9 @@ func doLocalControl(ctx context.Context, method, addr, endpoint, label string, p
 			if strings.Contains(errResp.Error, ErrUnsupported.Error()) {
 				return ErrHandoverNotSupported
 			}
+			if resp.StatusCode == http.StatusForbidden && strings.Contains(errResp.Error, ErrDesktopManagedRequired.Error()) {
+				return ErrDesktopManagedRequired
+			}
 			return errors.New(errResp.Error)
 		}
 		return fmt.Errorf("%s HTTP %d: %s", label, resp.StatusCode, strings.TrimSpace(string(raw)))
@@ -112,4 +115,14 @@ func RequestBeginFactoryReset(ctx context.Context, addr, dataPath string) (Begin
 // RequestResumeFactoryReset resumes a server paused by RequestBeginFactoryReset if scheduling failed.
 func RequestResumeFactoryReset(ctx context.Context, addr string) error {
 	return doLocalControl(ctx, http.MethodPost, addr, "/api/v1/local/factory-reset/resume", "factory-reset resume", struct{}{}, nil)
+}
+
+// QueryRuntime fetches GET /api/v1/system/runtime from a loopback Clowder server.
+func QueryRuntime(ctx context.Context, addr string) (RuntimeSnapshot, error) {
+	if strings.TrimSpace(addr) == "" {
+		return RuntimeSnapshot{}, errors.New("backend address is empty")
+	}
+	var snap RuntimeSnapshot
+	err := doLocalControl(ctx, http.MethodGet, addr, "/api/v1/system/runtime", "system runtime", nil, &snap)
+	return snap, err
 }

@@ -8,6 +8,20 @@ const DefaultListenAddr = "127.0.0.1:3030"
 // (e.g., an older binary predating the endpoint, or hot handover on Windows).
 var ErrHandoverNotSupported = errors.New("running server does not support hot handover")
 
+// ErrDesktopManagedRequired indicates a desktop-only control endpoint (shutdown / factory reset)
+// was called on an independent server not managed by clowder-desktop.
+var ErrDesktopManagedRequired = errors.New("desktop-managed server required")
+
+// RuntimeSnapshot represents the subset of GET /api/v1/system/runtime used by local hosts.
+type RuntimeSnapshot struct {
+	Version          string   `json:"version"`
+	OS               string   `json:"os"`
+	PID              int      `json:"pid"`
+	DataDir          string   `json:"dataDir,omitempty"`
+	ManagedByDesktop bool     `json:"managedByDesktop,omitempty"`
+	WorkingTopics    []string `json:"workingTopics,omitempty"`
+}
+
 // State records the currently running local Clowder server on disk (server.json).
 type State struct {
 	PID              int    `json:"pid"`

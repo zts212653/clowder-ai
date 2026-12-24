@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -318,6 +319,10 @@ func (s *Server) handleLocalShutdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := fn(r.Context(), req); err != nil {
+		if errors.Is(err, handoff.ErrDesktopManagedRequired) {
+			writeErr(w, http.StatusForbidden, err)
+			return
+		}
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
@@ -344,6 +349,10 @@ func (s *Server) handleLocalBeginFactoryReset(w http.ResponseWriter, r *http.Req
 	}
 	res, err := fn(r.Context(), req.DataPath)
 	if err != nil {
+		if errors.Is(err, handoff.ErrDesktopManagedRequired) {
+			writeErr(w, http.StatusForbidden, err)
+			return
+		}
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
@@ -364,6 +373,10 @@ func (s *Server) handleLocalResumeFactoryReset(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := fn(r.Context()); err != nil {
+		if errors.Is(err, handoff.ErrDesktopManagedRequired) {
+			writeErr(w, http.StatusForbidden, err)
+			return
+		}
 		writeErr(w, http.StatusConflict, err)
 		return
 	}

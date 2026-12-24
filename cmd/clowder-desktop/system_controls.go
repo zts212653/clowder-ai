@@ -101,15 +101,31 @@ func (c *desktopSystemController) queryAutostart() (supported bool, enabled bool
 	return true, en
 }
 
-func (c *desktopSystemController) queryWorkingTopics() []string {
+func (c *desktopSystemController) queryWorkingTopicsWithErr() ([]string, error) {
 	if c.queryWorkingFn != nil {
-		return c.queryWorkingFn()
+		return c.queryWorkingFn(), nil
 	}
 	curURL, _ := c.currentBackend()
-	if curURL == "" {
-		return nil
+	if strings.TrimSpace(curURL) == "" {
+		return nil, errors.New("backend URL is unavailable")
 	}
-	topics, _ := updater.QueryWorkingTopics(curURL)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rt, err := handoff.QueryRuntime(ctx, curURL)
+	if err == nil {
+		if c.shell != nil && c.shell.backendCtrl != nil {
+			c.shell.backendCtrl.updateTargetIdentity(curURL, !rt.ManagedByDesktop, rt.PID)
+		}
+		return rt.WorkingTopics, nil
+	}
+	if errors.Is(err, handoff.ErrHandoverNotSupported) {
+		return updater.QueryWorkingTopics(curURL)
+	}
+	return nil, err
+}
+
+func (c *desktopSystemController) queryWorkingTopics() []string {
+	topics, _ := c.queryWorkingTopicsWithErr()
 	return topics
 }
 
@@ -308,8 +324,8 @@ func (c *desktopSystemController) Restart(req desktopSystemRestartRequest) (desk
 	}
 
 	// Desktop-managed server without hot handover (Windows) or explicit when_idle.
-	working := c.queryWorkingTopics()
-	if mode == "auto" && len(working) > 0 {
+	working, workErr := c.queryWorkingTopicsWithErr()
+	if mode == "auto" && (workErr != nil || len(working) > 0) {
 		return desktopSystemRestartResult{
 			Status:        "confirm_required",
 			WorkingTopics: working,
@@ -430,7 +446,8 @@ func (c *desktopSystemController) armManualIdleRestart(reason string) {
 				if c.shell != nil && c.shell.quitting.Load() {
 					return
 				}
-				if len(c.queryWorkingTopics()) > 0 {
+				working, workErr := c.queryWorkingTopicsWithErr()
+				if workErr != nil || len(working) > 0 {
 					idleCount = 0
 					continue
 				}
@@ -577,17 +594,22 @@ func (c *desktopSystemController) OnTrayRestartClick() {
 }
 
 func (c *desktopSystemController) RequestQuit() {
+	if c.shell != nil && c.shell.backendCtrl != nil {
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		_, _, _ = c.shell.backendCtrl.syncTargetIdentity(syncCtx)
+		syncCancel()
+	}
 	_, attached := c.currentBackend()
 	if attached {
 		c.quitNow()
 		return
 	}
-	working := c.queryWorkingTopics()
-	if len(working) == 0 {
+	working, err := c.queryWorkingTopicsWithErr()
+	if err == nil && len(working) == 0 {
 		c.quitNow()
 		return
 	}
-	c.showQuitConfirmDialog(working)
+	c.showQuitConfirmDialog(working, err)
 }
 
 func (c *desktopSystemController) quitNow() {
@@ -621,10 +643,18 @@ func (c *desktopSystemController) showRestartConfirmDialog(working []string) {
 		return
 	}
 	sample := formatTopicSample(working)
-	msg := dt(
-		fmt.Sprintf("当前有 %d 个话题正在运行（%s）。你可以等待它们完成后自动重启，或立即重启（运行中的任务将自动续跑）。", len(working), sample),
-		fmt.Sprintf("%d topic(s) are currently running (%s). You can restart automatically once idle, or restart now and auto-resume.", len(working), sample),
-	)
+	var msg string
+	if len(working) == 0 {
+		msg = dt(
+			"暂时无法确认后台任务运行状态。你可以等待空闲后自动重启，或立即重启（运行中的任务将自动续跑）。",
+			"Unable to confirm whether background tasks are running. You can restart once idle is confirmed, or restart now and auto-resume.",
+		)
+	} else {
+		msg = dt(
+			fmt.Sprintf("当前有 %d 个话题正在运行（%s）。你可以等待它们完成后自动重启，或立即重启（运行中的任务将自动续跑）。", len(working), sample),
+			fmt.Sprintf("%d topic(s) are currently running (%s). You can restart automatically once idle, or restart now and auto-resume.", len(working), sample),
+		)
+	}
 	application.InvokeAsync(func() {
 		dlg := c.app.Dialog.Question().
 			SetTitle(dt("有任务正在运行", "Active Tasks Running")).
@@ -649,16 +679,26 @@ func (c *desktopSystemController) showRestartConfirmDialog(working []string) {
 	})
 }
 
-func (c *desktopSystemController) showQuitConfirmDialog(working []string) {
+func (c *desktopSystemController) showQuitConfirmDialog(working []string, queryErr error) {
 	if c.app == nil {
-		c.quitNow()
+		if queryErr == nil && len(working) == 0 {
+			c.quitNow()
+		}
 		return
 	}
-	sample := formatTopicSample(working)
-	msg := dt(
-		fmt.Sprintf("当前有 %d 个话题正在后台运行（%s）。现在退出会中断这些任务，确定要退出吗？", len(working), sample),
-		fmt.Sprintf("%d topic(s) are currently running in the background (%s). Quitting now will interrupt them. Quit anyway?", len(working), sample),
-	)
+	var msg string
+	if queryErr != nil {
+		msg = dt(
+			"暂时无法确认后台是否仍有任务在运行，现在退出可能会中断正在进行的任务，确定要退出吗？",
+			"Unable to confirm whether background tasks are still running. Quitting now may interrupt active tasks. Quit anyway?",
+		)
+	} else {
+		sample := formatTopicSample(working)
+		msg = dt(
+			fmt.Sprintf("当前有 %d 个话题正在后台运行（%s）。现在退出会中断这些任务，确定要退出吗？", len(working), sample),
+			fmt.Sprintf("%d topic(s) are currently running in the background (%s). Quitting now will interrupt them. Quit anyway?", len(working), sample),
+		)
+	}
 	application.InvokeAsync(func() {
 		dlg := c.app.Dialog.Question().
 			SetTitle(dt("仍有任务正在运行", "Tasks Still Running")).

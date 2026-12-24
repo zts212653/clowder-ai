@@ -27,6 +27,7 @@ type SystemRuntimeInfo struct {
 	ListenURL           string   `json:"listenUrl,omitempty"`
 	DataDir             string   `json:"dataDir,omitempty"`
 	LogPath             string   `json:"logPath,omitempty"`
+	ManagedByDesktop    bool     `json:"managedByDesktop,omitempty"`
 	SupportsHotHandover bool     `json:"supportsHotHandover"`
 	CanRestart          bool     `json:"canRestart"`
 	CanOpenLocalPaths   bool     `json:"canOpenLocalPaths"`
@@ -113,6 +114,7 @@ func (s *Server) handleGetSystemRuntime(w http.ResponseWriter, r *http.Request) 
 	if local {
 		info.DataDir = dataDir
 		info.LogPath = logPath
+		info.ManagedByDesktop = s.lifecycle.managedByDesktop.Load()
 	}
 	writeJSON(w, http.StatusOK, info)
 }

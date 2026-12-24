@@ -154,6 +154,7 @@ type serverLifecycle struct {
 	shutdownFn            func(ctx context.Context, req ShutdownRequest) error
 	beginFactoryResetFn   func(ctx context.Context, dataPath string) (BeginFactoryResetResult, error)
 	resumeFactoryResetFn  func(ctx context.Context) error
+	managedByDesktop      atomic.Bool
 	restartInFlight       atomic.Bool
 	idleRestartPending    atomic.Bool
 	startedAt             time.Time
@@ -452,6 +453,13 @@ func (s *Server) SetColdRestartHandler(fn func(ctx context.Context, reason strin
 	s.lifecycle.handoverMu.Lock()
 	s.lifecycle.coldRestartFn = fn
 	s.lifecycle.handoverMu.Unlock()
+}
+
+// SetManagedByDesktop records whether this server instance was launched and is
+// owned by clowder-desktop (controls desktop shutdown/factory-reset endpoints
+// and GET /api/v1/system/runtime reporting).
+func (s *Server) SetManagedByDesktop(managed bool) {
+	s.lifecycle.managedByDesktop.Store(managed)
 }
 
 // SetShutdownHandler registers the callback invoked by POST /api/v1/local/shutdown

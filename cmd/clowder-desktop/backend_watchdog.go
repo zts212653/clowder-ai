@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -40,8 +42,10 @@ type desktopBackendController struct {
 	recheckDelay     time.Duration
 
 	queryHealthFn      func(addr string) (handoff.HealthSnapshot, bool)
+	queryRuntimeFn     func(ctx context.Context, addr string) (handoff.RuntimeSnapshot, error)
 	resolveBackendFn   func(addr, dataPath, ver string) (*backendTarget, error)
 	hasHandoverOfferFn func(dataPath string) bool
+	isProcessAliveFn   func(pid int) bool
 	shutdownFn         func(ctx context.Context, addr, reason string) error
 
 	mu               sync.RWMutex
@@ -67,8 +71,10 @@ func newDesktopBackendController(
 		failureThreshold:   defaultAttachedFailureThreshold,
 		recheckDelay:       defaultAttachedRecheckGraceWindow,
 		queryHealthFn:      handoff.QueryHealth,
+		queryRuntimeFn:     handoff.QueryRuntime,
 		resolveBackendFn:   resolveOrStartBackend,
 		hasHandoverOfferFn: handoff.HasHandoverOffer,
+		isProcessAliveFn:   handoff.IsProcessAlive,
 		shutdownFn:         handoff.RequestShutdown,
 		target:             initial,
 	}
@@ -89,54 +95,124 @@ func (c *desktopBackendController) Current() (string, bool) {
 	return c.target.URL, c.target.Attached
 }
 
-// ShutdownManaged gracefully stops a desktop-managed `clowder serve` backend when
-// the user explicitly quits the desktop app, and waits until the backend stops
-// serving and releases its server.json ownership (which happens after SQLite close).
-// Independent external servers (Attached=true) are left untouched.
-func (c *desktopBackendController) ShutdownManaged(ctx context.Context, reason string) error {
+// syncTargetIdentity refreshes PID and desktop-managed ownership from the live
+// backend's /api/v1/system/runtime (falling back to server.json) so cached startup
+// identity never goes stale after hot handovers or port reuse by an independent server.
+func (c *desktopBackendController) syncTargetIdentity(ctx context.Context) (curURL string, attached bool, pid int) {
 	c.mu.RLock()
 	target := c.target
 	c.mu.RUnlock()
-	if target == nil || target.Attached || strings.TrimSpace(target.URL) == "" {
+	if target == nil || strings.TrimSpace(target.URL) == "" {
+		return "", false, 0
+	}
+	curURL, attached, pid = target.URL, target.Attached, target.PID
+
+	rtFn := c.queryRuntimeFn
+	if rtFn != nil {
+		if ctx == nil {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			defer cancel()
+		}
+		if rt, err := rtFn(ctx, curURL); err == nil {
+			liveAttached := !rt.ManagedByDesktop
+			livePID := pid
+			if rt.PID > 0 {
+				livePID = rt.PID
+			}
+			c.updateTargetIdentity(curURL, liveAttached, livePID)
+			return curURL, liveAttached, livePID
+		}
+	}
+
+	if c.dataPath != "" {
+		if st, err := handoff.ReadState(c.dataPath); err == nil && st != nil && st.PID > 0 {
+			if normalizeOriginOrURL(handoff.NormalizeLoopbackURL(st.Addr)) == normalizeOriginOrURL(curURL) {
+				liveAttached := !st.ManagedByDesktop
+				c.updateTargetIdentity(curURL, liveAttached, st.PID)
+				return curURL, liveAttached, st.PID
+			}
+		}
+	}
+	return curURL, attached, pid
+}
+
+func (c *desktopBackendController) updateTargetIdentity(curURL string, attached bool, pid int) {
+	c.mu.Lock()
+	if c.target == nil || normalizeOriginOrURL(c.target.URL) != normalizeOriginOrURL(curURL) {
+		c.mu.Unlock()
+		return
+	}
+	changed := c.target.Attached != attached || (pid > 0 && c.target.PID != pid)
+	if !changed {
+		c.mu.Unlock()
+		return
+	}
+	next := &backendTarget{
+		URL:      c.target.URL,
+		Attached: attached,
+		PID:      pid,
+	}
+	c.target = next
+	cb := c.onBackendChanged
+	c.mu.Unlock()
+	if cb != nil {
+		cb(curURL, next)
+	}
+}
+
+// ShutdownManaged gracefully stops a desktop-managed `clowder serve` backend when
+// the user explicitly quits or factory-resets the desktop app, and waits until the
+// backend stops serving and releases its server.json ownership (which happens after
+// SQLite and lock release). Independent external servers (Attached=true) are left
+// untouched. Returns an explicit error on shutdown failure or timeout.
+func (c *desktopBackendController) ShutdownManaged(ctx context.Context, reason string) error {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+	}
+	curURL, attached, pid := c.syncTargetIdentity(ctx)
+	if attached || strings.TrimSpace(curURL) == "" {
 		return nil
 	}
 	fn := c.shutdownFn
 	if fn == nil {
 		fn = handoff.RequestShutdown
 	}
-	if err := fn(ctx, target.URL, reason); err != nil {
+	if err := fn(ctx, curURL, reason); err != nil {
+		if errors.Is(err, handoff.ErrDesktopManagedRequired) {
+			c.updateTargetIdentity(curURL, true, pid)
+			return nil
+		}
 		return err
 	}
-	c.waitBackendStopped(ctx, target.URL, target.PID)
-	return nil
+	return c.waitBackendStopped(ctx, curURL, pid)
 }
 
-func (c *desktopBackendController) waitBackendStopped(ctx context.Context, backendURL string, pid int) {
+func (c *desktopBackendController) waitBackendStopped(ctx context.Context, backendURL string, pid int) error {
 	healthFn := c.queryHealthFn
 	if healthFn == nil {
 		healthFn = handoff.QueryHealth
-	}
-	if ctx == nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
 	}
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		_, alive := healthFn(backendURL)
 		stateGone := true
-		if c.dataPath != "" && pid > 0 {
-			if st, err := handoff.ReadState(c.dataPath); err == nil && st != nil && st.PID == pid {
-				stateGone = false
+		if c.dataPath != "" {
+			if st, err := handoff.ReadState(c.dataPath); err == nil && st != nil {
+				if (pid > 0 && st.PID == pid) || (pid == 0 && normalizeOriginOrURL(handoff.NormalizeLoopbackURL(st.Addr)) == normalizeOriginOrURL(backendURL)) {
+					stateGone = false
+				}
 			}
 		}
 		if !alive && stateGone {
-			return
+			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return fmt.Errorf("timed out waiting for managed server (pid=%d, alive=%v, stateGone=%v) to stop: %w", pid, alive, stateGone, ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -154,10 +230,11 @@ func (c *desktopBackendController) RecoverNow() desktopBackendRecoveryResult {
 
 	curURL, attached := c.Current()
 	if _, ok := c.queryHealthFn(curURL); ok {
+		_, liveAttached, _ := c.syncTargetIdentity(nil)
 		return desktopBackendRecoveryResult{
 			Status:   "healthy",
 			URL:      curURL,
-			Attached: attached,
+			Attached: liveAttached,
 		}
 	}
 
@@ -168,6 +245,23 @@ func (c *desktopBackendController) RecoverNow() desktopBackendRecoveryResult {
 			URL:      curURL,
 			Attached: attached,
 			Error:    dt("后台服务正在热切换中，请稍候重试", "Background server is hot-reloading; please retry shortly"),
+		}
+	}
+
+	// Never launch a second server against the same database if the recorded PID is
+	// still alive (e.g. transiently stalled under heavy load).
+	aliveFn := c.isProcessAliveFn
+	if aliveFn == nil {
+		aliveFn = handoff.IsProcessAlive
+	}
+	if c.dataPath != "" {
+		if st, err := handoff.ReadState(c.dataPath); err == nil && st != nil && st.PID > 0 && aliveFn(st.PID) {
+			return desktopBackendRecoveryResult{
+				Status:   "failed",
+				URL:      curURL,
+				Attached: attached,
+				Error:    dt("后台服务正在响应中，暂不重复启动", "Background server process is still alive; waiting for it to recover"),
+			}
 		}
 	}
 

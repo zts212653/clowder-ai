@@ -295,13 +295,13 @@ func awaitServerInstance(inst *localserver.Instance, stop <-chan os.Signal) erro
 			return nil
 		case <-inst.ShutdownRequested():
 			log.Println("graceful local shutdown requested; closing...")
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_ = inst.Close(shutdownCtx)
 			return nil
 		case <-stop:
 			log.Println("shutting down...")
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_ = inst.Close(shutdownCtx)
 			return nil

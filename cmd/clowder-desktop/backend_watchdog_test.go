@@ -42,6 +42,7 @@ func TestBackendControllerRecoversDeadAttachedServerOnSamePort(t *testing.T) {
 
 	// Kill the external server and verify recovery spawns a managed companion backend.
 	srv.Close()
+	ctrl.isProcessAliveFn = func(int) bool { return false }
 	recoveredURL := srv.URL
 	ctrl.resolveBackendFn = func(_, _, _ string) (*backendTarget, error) {
 		return &backendTarget{URL: recoveredURL, Attached: false, PID: 7777}, nil
@@ -140,7 +141,10 @@ func TestBackendControllerShutdownManagedOnlyStopsManagedServer(t *testing.T) {
 	var alive atomic.Bool
 	alive.Store(true)
 
-	managedCtrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:3030", Attached: false, PID: 1234}, "127.0.0.1:3030", dbPath, "v2.1.0", &quitting)
+	managedCtrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49997", Attached: false, PID: 1234}, "127.0.0.1:49997", dbPath, "v2.1.0", &quitting)
+	managedCtrl.queryRuntimeFn = func(context.Context, string) (handoff.RuntimeSnapshot, error) {
+		return handoff.RuntimeSnapshot{PID: 1234, ManagedByDesktop: true}, nil
+	}
 	managedCtrl.queryHealthFn = func(string) (handoff.HealthSnapshot, bool) {
 		return handoff.HealthSnapshot{Status: "ok"}, alive.Load()
 	}
@@ -171,6 +175,83 @@ func TestBackendControllerShutdownManagedOnlyStopsManagedServer(t *testing.T) {
 	}
 }
 
+func TestShutdownManagedSkipsIndependentServerReusingSamePortAndReturnsErrorOnTimeout(t *testing.T) {
+	// 1. Cached managed target, but port is now served by an independent server (managedByDesktop=false).
+	var shutdownCalled atomic.Bool
+	indepSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/system/runtime":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"v2.1.0","pid":2222,"managedByDesktop":false}`))
+		case "/api/v1/local/shutdown":
+			shutdownCalled.Store(true)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer indepSrv.Close()
+
+	var quitting atomic.Bool
+	ctrl := newDesktopBackendController(&backendTarget{URL: indepSrv.URL, Attached: false, PID: 1111}, "127.0.0.1:0", "", "v2.1.0", &quitting)
+	if err := ctrl.ShutdownManaged(context.Background(), "desktop quit"); err != nil {
+		t.Fatalf("ShutdownManaged against independent server: %v", err)
+	}
+	if shutdownCalled.Load() {
+		t.Fatal("must NOT send shutdown when live server on same port reports managedByDesktop=false")
+	}
+	_, attached := ctrl.Current()
+	if !attached {
+		t.Fatal("expected target Attached to refresh to true after detecting independent server")
+	}
+
+	// 2. Managed server accepts shutdown but never exits before ctx deadline -> must return timeout error.
+	stubbornCtrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49999", Attached: false, PID: 3333}, "127.0.0.1:49999", "", "v2.1.0", &quitting)
+	stubbornCtrl.queryRuntimeFn = func(context.Context, string) (handoff.RuntimeSnapshot, error) {
+		return handoff.RuntimeSnapshot{PID: 3333, ManagedByDesktop: true}, nil
+	}
+	stubbornCtrl.queryHealthFn = func(string) (handoff.HealthSnapshot, bool) {
+		return handoff.HealthSnapshot{Status: "ok"}, true
+	}
+	stubbornCtrl.shutdownFn = func(context.Context, string, string) error { return nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	if err := stubbornCtrl.ShutdownManaged(ctx, "desktop quit"); err == nil {
+		t.Fatal("expected ShutdownManaged to return timeout error when server does not stop in time")
+	}
+}
+
+func TestRecoverNowDoesNotSpawnDuplicateEngineWhileRecordedPIDIsAlive(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+	if err := handoff.WriteState(dbPath, handoff.State{
+		Addr:             "127.0.0.1:49998",
+		PID:              424242,
+		DataPath:         dbPath,
+		ManagedByDesktop: true,
+	}); err != nil {
+		t.Fatalf("WriteState: %v", err)
+	}
+
+	var quitting atomic.Bool
+	ctrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49998", Attached: false, PID: 424242}, "127.0.0.1:49998", dbPath, "v2.1.0", &quitting)
+	ctrl.queryHealthFn = func(string) (handoff.HealthSnapshot, bool) { return handoff.HealthSnapshot{}, false }
+	ctrl.hasHandoverOfferFn = func(string) bool { return false }
+	ctrl.isProcessAliveFn = func(pid int) bool { return pid == 424242 }
+	resolveCalls := 0
+	ctrl.resolveBackendFn = func(_, _, _ string) (*backendTarget, error) {
+		resolveCalls++
+		return &backendTarget{URL: "http://127.0.0.1:55555", Attached: false, PID: 999999}, nil
+	}
+
+	res := ctrl.RecoverNow()
+	if res.Status != "failed" {
+		t.Fatalf("expected failed recovery while recorded PID is still alive, got %+v", res)
+	}
+	if resolveCalls != 0 {
+		t.Fatalf("must not launch a second engine while PID 424242 is still alive, got %d resolve calls", resolveCalls)
+	}
+}
+
 func TestAttachedWatchdogAutoRecoversAfterOutage(t *testing.T) {
 	srv := httptest.NewServer(healthHandler())
 	addr := strings.TrimPrefix(srv.URL, "http://")
@@ -191,6 +272,8 @@ func TestAttachedWatchdogAutoRecoversAfterOutage(t *testing.T) {
 	ctrl.watchdogInterval = 40 * time.Millisecond
 	ctrl.recheckDelay = 20 * time.Millisecond
 	ctrl.failureThreshold = 2
+	var serverDead atomic.Bool
+	ctrl.isProcessAliveFn = func(int) bool { return !serverDead.Load() }
 	ctrl.resolveBackendFn = func(_, _, _ string) (*backendTarget, error) {
 		return &backendTarget{URL: replacement.URL, Attached: false, PID: 5555}, nil
 	}
@@ -208,6 +291,7 @@ func TestAttachedWatchdogAutoRecoversAfterOutage(t *testing.T) {
 	ctrl.StartAttachedWatchdog(stopCh)
 
 	srv.Close()
+	serverDead.Store(true)
 
 	select {
 	case next := <-recoveredCh:

@@ -643,8 +643,9 @@ func (u *desktopUpdater) tryRestartNow(install *updater.DesktopInstall, tag stri
 	}
 
 	// 3. Desktop-managed backend on Windows: guard against interrupting active topics unless forced.
+	//    Treat runtime query errors (e.g. transient HTTP 503) as fail-safe busy rather than idle.
 	if !forceRestart {
-		if working, err := u.queryWorking(backendURL); err == nil && len(working) > 0 {
+		if working, err := u.queryWorking(backendURL); err != nil || len(working) > 0 {
 			u.setMenuLabel(dt("已就绪 "+tag+" · 空闲后自动重启", "Ready "+tag+" · Auto-Restart When Idle"), true)
 			u.updateStatus(func(st *updater.UpdateStatus) {
 				st.State = updater.UpdateStateWaitingIdle

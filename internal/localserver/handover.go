@@ -163,8 +163,10 @@ func (inst *Instance) transferListenerToSuccessor(
 		hooks.BeforeGive()
 		didBeforeGive = true
 	}
-	// Release the fixed LAN friends listener before successor starts so it binds the same port cleanly.
+	// Release the fixed LAN friends listener and data directory lock before successor
+	// starts so it binds the same port and acquires exclusive directory ownership cleanly.
 	inst.srv.PauseFriendsLAN()
+	inst.releaseServerLock()
 
 	localSlots, upstreams := inst.eng.SnapshotHandover()
 	meta := handoff.Meta{
@@ -179,12 +181,14 @@ func (inst *Instance) transferListenerToSuccessor(
 	_ = tcpFile.Close()
 	if giveErr != nil {
 		conn.Close()
+		inst.retakeServerLock()
 		inst.srv.ResumeFriendsLAN()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("transfer listener fd: %w", giveErr)
 	}
 	if err := conn.AwaitAck(hsTimeout); err != nil {
 		conn.Close()
+		inst.retakeServerLock()
 		inst.srv.ResumeFriendsLAN()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("wait for successor ready ack: %w", err)

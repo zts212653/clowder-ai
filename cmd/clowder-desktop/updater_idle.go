@@ -32,61 +32,19 @@ func (u *desktopUpdater) queryWorking(backendURL string) ([]string, error) {
 	if u.queryWorkingFn != nil {
 		return u.queryWorkingFn(backendURL)
 	}
-	return updater.QueryWorkingTopics(backendURL)
-}
-
-// ArmDeferredRestart handles POST /api/v1/local/defer-restart on an embedded desktop
-// backend (e.g. triggered by `clowder update --from-source` while topics are active):
-// it records the pending update and watches for all topics to settle idle before
-// performing a quiet relaunch.
-func (u *desktopUpdater) ArmDeferredRestart(_ context.Context, req handoff.DeferRestartRequest) (handoff.DeferRestartResult, error) {
-	var install *updater.DesktopInstall
-	if p := strings.TrimSpace(req.DesktopPath); p != "" {
-		if detected, ok := updater.DetectDesktopInstall(p); ok {
-			install = detected
-		}
+	if strings.TrimSpace(backendURL) == "" {
+		return nil, errors.New("backend URL is unavailable")
 	}
-	if install == nil {
-		u.mu.Lock()
-		install = u.pendingInstall
-		u.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rt, err := handoff.QueryRuntime(ctx, backendURL)
+	if err == nil {
+		return rt.WorkingTopics, nil
 	}
-	if install == nil {
-		if detected, ok := updater.DetectCurrentDesktopInstall(); ok {
-			install = detected
-		}
+	if errors.Is(err, handoff.ErrHandoverNotSupported) {
+		return updater.QueryWorkingTopics(backendURL)
 	}
-	if install == nil {
-		return handoff.DeferRestartResult{Armed: false, Mode: "desktop"}, errors.New("无法定位当前桌面端安装路径")
-	}
-
-	tag := strings.TrimSpace(req.TargetVersion)
-	if tag == "" {
-		tag = "new"
-	}
-	backendURL, _ := u.getBackend()
-	working, _ := u.queryWorking(backendURL)
-
-	u.mu.Lock()
-	u.pendingRestart = true
-	u.pendingTag = tag
-	u.pendingInstall = install
-	u.mu.Unlock()
-
-	u.setMenuLabel(dt("已就绪 "+tag+" · 空闲后自动重启", "Ready "+tag+" · Auto-Restart When Idle"), true)
-	u.updateStatus(func(st *updater.UpdateStatus) {
-		st.State = updater.UpdateStateWaitingIdle
-		st.LatestVersion = tag
-		st.WorkingTopics = working
-		st.Error = ""
-	})
-	u.armIdleRestartWatcher(install, tag)
-	return handoff.DeferRestartResult{
-		Armed:         true,
-		Mode:          "desktop",
-		TargetVersion: tag,
-		WorkingTopics: working,
-	}, nil
+	return nil, err
 }
 
 func (u *desktopUpdater) armIdleRestartWatcher(install *updater.DesktopInstall, tag string) {

@@ -3,6 +3,7 @@ package handoff
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,5 +95,31 @@ func TestSpawnServeValidatesMissingBinary(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("expected missing binary error, got %v", err)
+	}
+}
+
+func TestServerLockExclusivityAndRelease(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+	lock1, err := AcquireServerLock(dbPath)
+	if err != nil {
+		t.Fatalf("AcquireServerLock first: %v", err)
+	}
+	if _, err := AcquireServerLock(dbPath); !errors.Is(err, ErrServerLockBusy) {
+		lock1.Release()
+		t.Fatalf("expected ErrServerLockBusy while lock1 is held, got %v", err)
+	}
+	lock1.Release()
+
+	lock2, err := AcquireServerLock(dbPath)
+	if err != nil {
+		t.Fatalf("AcquireServerLock after release: %v", err)
+	}
+	lock2.Release()
+
+	if !IsProcessAlive(os.Getpid()) {
+		t.Fatal("expected current process PID to report alive")
+	}
+	if IsProcessAlive(0) || IsProcessAlive(-1) {
+		t.Fatal("expected non-positive PID to report not alive")
 	}
 }

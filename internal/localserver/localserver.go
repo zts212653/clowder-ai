@@ -49,11 +49,15 @@ type Options struct {
 
 // Instance is a running local Clowder HTTP server with clean shutdown and optional hot handover.
 type Instance struct {
-	addr     string
-	url      string
-	dataPath string
-	version  string
-	pid      int
+	addr             string
+	url              string
+	dataPath         string
+	version          string
+	pid              int
+	managedByDesktop bool
+
+	dirLockMu sync.Mutex
+	dirLock   *handoff.ServerLock
 
 	ln             net.Listener
 	st             *store.Store
@@ -71,11 +75,13 @@ type Instance struct {
 	bridgeCancel context.CancelFunc
 	logCloser    func() error
 
-	handoverHooks  *HandoverHooks
-	handoverMu     sync.Mutex
-	handoverActive bool
-	handedOff      atomic.Bool
-	resetResumeFn  func()
+	handoverHooks   *HandoverHooks
+	handoverMu      sync.Mutex
+	handoverActive  bool
+	handedOff       atomic.Bool
+	resetResumeFn   func()
+	resetLeaseGen   uint64
+	resetLeaseTimer *time.Timer
 
 	idleRestartMu     sync.Mutex
 	idleRestartCancel context.CancelFunc
@@ -184,8 +190,24 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		}
 	}
 
+	var dirLock *handoff.ServerLock
+	if taken != nil {
+		dirLock, err = handoff.AcquireServerLockWithWait(absData, 5*time.Second)
+	} else {
+		dirLock, err = handoff.AcquireServerLock(absData)
+	}
+	if err != nil {
+		cleanupTaken()
+		closeLogOnErr()
+		return nil, fmt.Errorf("acquire data directory lock: %w", err)
+	}
+	releaseLockOnErr := func() {
+		dirLock.Release()
+	}
+
 	st, err := store.Open(absData)
 	if err != nil {
+		releaseLockOnErr()
 		cleanupTaken()
 		closeLogOnErr()
 		return nil, fmt.Errorf("open store: %w", err)
@@ -195,6 +217,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 
 	reg, pluginMgr, err := bootstrapRuntimeAndAgents(ctx, st, absData, opts.SeedCwdProject)
 	if err != nil {
+		releaseLockOnErr()
 		cleanupTaken()
 		_ = st.Close()
 		closeLogOnErr()
@@ -207,6 +230,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		ln, actualAddr, err = resolveStartListener("127.0.0.1:0", nil)
 	}
 	if err != nil {
+		releaseLockOnErr()
 		_ = st.Close()
 		closeLogOnErr()
 		return nil, fmt.Errorf("listen %s: %w", addr, err)
@@ -219,6 +243,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 	srv, startedAt := wireStartServer(ctx, st, eng, reg, pluginMgr, absData, baseURL, cliBin, ver, mainPort)
 	srv.SetBuildDate(opts.BuildDate)
 	srv.SetDesktopEmbedded(opts.Handover != nil && opts.Handover.DesktopEmbedded)
+	srv.SetManagedByDesktop(opts.ManagedByDesktop)
 
 	pid := os.Getpid()
 	if err := WriteState(absData, State{
@@ -238,7 +263,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, ln, st, eng, srv, httpSrv, bridgeCancel, logCloser, opts.Handover, taken)
+	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, opts.ManagedByDesktop, dirLock, ln, st, eng, srv, httpSrv, bridgeCancel, logCloser, opts.Handover, taken)
 	launchStartInstance(inst, taken, allTakenSlots, plannedManifest)
 	return inst, nil
 }
@@ -438,6 +463,8 @@ func wireStartServer(
 func newStartInstance(
 	actualAddr, baseURL, absData, ver string,
 	pid int,
+	managedByDesktop bool,
+	dirLock *handoff.ServerLock,
 	ln net.Listener,
 	st *store.Store,
 	eng *engine.Engine,
@@ -449,22 +476,24 @@ func newStartInstance(
 	taken *handoff.Taken,
 ) *Instance {
 	inst := &Instance{
-		addr:          actualAddr,
-		url:           baseURL,
-		dataPath:      absData,
-		version:       ver,
-		pid:           pid,
-		ln:            ln,
-		st:            st,
-		eng:           eng,
-		srv:           srv,
-		httpSrv:       httpSrv,
-		serveCh:       make(chan error, 1),
-		drainedCh:     make(chan struct{}),
-		shutdownCh:    make(chan struct{}),
-		bridgeCancel:  bridgeCancel,
-		logCloser:     logCloser,
-		handoverHooks: hooks,
+		addr:             actualAddr,
+		url:              baseURL,
+		dataPath:         absData,
+		version:          ver,
+		pid:              pid,
+		managedByDesktop: managedByDesktop,
+		dirLock:          dirLock,
+		ln:               ln,
+		st:               st,
+		eng:              eng,
+		srv:              srv,
+		httpSrv:          httpSrv,
+		serveCh:          make(chan error, 1),
+		drainedCh:        make(chan struct{}),
+		shutdownCh:       make(chan struct{}),
+		bridgeCancel:     bridgeCancel,
+		logCloser:        logCloser,
+		handoverHooks:    hooks,
 	}
 	if taken != nil {
 		inst.tookOver = true
@@ -525,6 +554,9 @@ func (inst *Instance) Err() <-chan error { return inst.serveCh }
 func (inst *Instance) ShutdownRequested() <-chan struct{} { return inst.shutdownCh }
 
 func (inst *Instance) handleLocalShutdown(_ context.Context, req server.ShutdownRequest) error {
+	if !inst.managedByDesktop {
+		return handoff.ErrDesktopManagedRequired
+	}
 	inst.handoverMu.Lock()
 	if inst.handedOff.Load() {
 		inst.handoverMu.Unlock()
@@ -539,6 +571,35 @@ func (inst *Instance) handleLocalShutdown(_ context.Context, req server.Shutdown
 		})
 	})
 	return nil
+}
+
+func (inst *Instance) releaseServerLock() {
+	inst.dirLockMu.Lock()
+	lock := inst.dirLock
+	inst.dirLock = nil
+	inst.dirLockMu.Unlock()
+	lock.Release()
+}
+
+func (inst *Instance) retakeServerLock() {
+	inst.dirLockMu.Lock()
+	if inst.dirLock != nil {
+		inst.dirLockMu.Unlock()
+		return
+	}
+	inst.dirLockMu.Unlock()
+	lock, err := handoff.AcquireServerLockWithWait(inst.dataPath, 2*time.Second)
+	if err != nil {
+		log.Printf("warn: re-acquire data directory lock after handover rollback: %v", err)
+		return
+	}
+	inst.dirLockMu.Lock()
+	if inst.dirLock == nil {
+		inst.dirLock = lock
+	} else {
+		lock.Release()
+	}
+	inst.dirLockMu.Unlock()
 }
 
 // Drained returns a channel that closes once this instance has handed off to a
@@ -638,6 +699,7 @@ func (inst *Instance) Close(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	inst.closeOnce.Do(func() {
+		inst.stopResetLeaseTimer()
 		inst.stopIdleRestartWatcher()
 		if inst.bridgeCancel != nil {
 			inst.bridgeCancel()
@@ -652,10 +714,11 @@ func (inst *Instance) Close(ctx context.Context) error {
 		_ = inst.eng.WaitContext(ctx)
 		inst.srv.Close()
 		_ = inst.st.Close()
-		RemoveStateIfOwner(inst.dataPath, inst.pid)
 		if inst.logCloser != nil {
 			_ = inst.logCloser()
 		}
+		inst.releaseServerLock()
+		RemoveStateIfOwner(inst.dataPath, inst.pid)
 	})
 	return inst.closeErr
 }

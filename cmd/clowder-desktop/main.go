@@ -221,37 +221,76 @@ func (s *desktopShell) cleanup() {
 		_ = curBridge.Close()
 	}
 	if !s.keepBackendOnQuit.Load() && s.backendCtrl != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = s.backendCtrl.ShutdownManaged(ctx, "desktop quit")
+		if err := s.backendCtrl.ShutdownManaged(ctx, "desktop quit"); err != nil {
+			applog.Warn("desktop", "backend.shutdown_failed", "err", err)
+		}
 	}
 }
 
 func resolveOrStartBackend(addr, dataPath, _ string) (*backendTarget, error) {
+	// 0. If a predecessor (including legacy v2.1.0 embedded desktop) is actively
+	//    offering a hot handover socket, spawn the companion CLI immediately so it
+	//    takes over the listening FD instead of re-attaching to the exiting predecessor.
+	if handoff.HasHandoverOffer(dataPath) {
+		return spawnCompanionBackend(addr, dataPath)
+	}
+
 	// 1. Reuse an already-running Clowder server recorded in server.json if healthy.
 	//    When the previous desktop shell crashed, its detached `--managed-by-desktop`
 	//    server stays alive and is re-attached here with Attached=false so active
 	//    agents keep running and explicit quit still cleans it up.
-	if st, err := handoff.ReadState(dataPath); err == nil && strings.TrimSpace(st.Addr) != "" {
-		if _, ok := handoff.QueryHealth(st.Addr); ok {
-			return &backendTarget{
-				URL:      handoff.NormalizeLoopbackURL(st.Addr),
-				Attached: !st.ManagedByDesktop,
-				PID:      st.PID,
-			}, nil
+	if st, err := handoff.ReadState(dataPath); err == nil && st != nil {
+		if strings.TrimSpace(st.Addr) != "" {
+			if _, ok := handoff.QueryHealth(st.Addr); ok {
+				managed := st.ManagedByDesktop
+				pid := st.PID
+				rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+				if rt, rtErr := handoff.QueryRuntime(rtCtx, st.Addr); rtErr == nil {
+					managed = rt.ManagedByDesktop
+					if rt.PID > 0 {
+						pid = rt.PID
+					}
+				}
+				rtCancel()
+				return &backendTarget{
+					URL:      handoff.NormalizeLoopbackURL(st.Addr),
+					Attached: !managed,
+					PID:      pid,
+				}, nil
+			}
+		}
+		// Never launch a second engine against the same database while the recorded
+		// server process is still alive (e.g. transiently stalled under heavy load).
+		if st.PID > 0 && handoff.IsProcessAlive(st.PID) {
+			return nil, fmt.Errorf("existing clowder server (pid=%d) is still running for %s but did not answer /api/v1/health", st.PID, dataPath)
 		}
 	}
 	// 2. Non-Windows may reuse an independent server listening on the requested address.
 	//    Windows only trusts the server.json identity record above.
-	if runtime.GOOS != "windows" && !handoff.HasHandoverOffer(dataPath) {
+	if runtime.GOOS != "windows" {
 		if _, ok := handoff.QueryHealth(addr); ok {
+			managed := false
+			pid := 0
+			rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			if rt, rtErr := handoff.QueryRuntime(rtCtx, addr); rtErr == nil {
+				managed = rt.ManagedByDesktop
+				pid = rt.PID
+			}
+			rtCancel()
 			return &backendTarget{
 				URL:      handoff.NormalizeLoopbackURL(addr),
-				Attached: true,
+				Attached: !managed,
+				PID:      pid,
 			}, nil
 		}
 	}
 
+	return spawnCompanionBackend(addr, dataPath)
+}
+
+func spawnCompanionBackend(addr, dataPath string) (*backendTarget, error) {
 	cliBin := resolveCLIBinaryFn()
 	if cliBin == "" {
 		binName := "clowder"

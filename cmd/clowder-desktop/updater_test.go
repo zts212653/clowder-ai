@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
@@ -271,7 +270,7 @@ func TestDesktopIdleAutoRestartTriggersOnceAllTopicsSettle(t *testing.T) {
 	}
 }
 
-func TestDesktopDeferredRestartManualRestartNowOverridesIdleWatcher(t *testing.T) {
+func TestDesktopUpdateRuntimeErrorFailSafeWaitingIdleAndManualOverride(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 
 	var quitting atomic.Bool
@@ -284,8 +283,9 @@ func TestDesktopDeferredRestartManualRestartNowOverridesIdleWatcher(t *testing.T
 	u.SetDataPath(dbPath)
 	u.idlePollInterval = 15 * time.Millisecond
 	u.idleStableTicks = 2
+	// Inject HTTP 503 / runtime query error: updater must NOT assume idle and force restart.
 	u.queryWorkingFn = func(string) ([]string, error) {
-		return []string{"修更新弹窗缺立即重启按钮"}, nil
+		return nil, errors.New("system runtime HTTP 503: service unavailable")
 	}
 	u.preparePlannedRestartFn = func(_ context.Context, reason string) error {
 		prepared <- reason
@@ -300,29 +300,29 @@ func TestDesktopDeferredRestartManualRestartNowOverridesIdleWatcher(t *testing.T
 	}
 	t.Cleanup(u.StopIdleWatcher)
 
-	u.mu.Lock()
-	u.pendingInstall = &updater.DesktopInstall{
+	install := &updater.DesktopInstall{
 		Kind: updater.DesktopKindWinDir,
 		Path: `C:\Users\test\ClowderAI\clowder-desktop.exe`,
 	}
+	u.mu.Lock()
+	u.pendingRestart = true
+	u.pendingTag = "v2.0.41"
+	u.pendingInstall = install
 	u.mu.Unlock()
 
-	res, err := u.ArmDeferredRestart(context.Background(), handoff.DeferRestartRequest{
-		TargetVersion: "v2.0.40-6-g4e3f980",
-	})
-	if err != nil {
-		t.Fatalf("ArmDeferredRestart: %v", err)
-	}
-	if !res.Armed || res.TargetVersion != "v2.0.40-6-g4e3f980" || len(res.WorkingTopics) != 1 {
-		t.Fatalf("unexpected ArmDeferredRestart result: %+v", res)
-	}
-	// Source-build deferred restart enters waiting_idle with Available=false.
+	u.tryRestartNow(install, "v2.0.41", false)
+
 	st := u.Status()
-	if st.State != updater.UpdateStateWaitingIdle || st.Available || st.LatestVersion != "v2.0.40-6-g4e3f980" {
-		t.Fatalf("expected waiting_idle with available=false, got %+v", st)
+	if st.State != updater.UpdateStateWaitingIdle {
+		t.Fatalf("expected waiting_idle on runtime 503 error (fail-safe), got %+v", st)
+	}
+	select {
+	case p := <-relaunched:
+		t.Fatalf("must not relaunch immediately when runtime query fails, got %q", p)
+	case <-time.After(80 * time.Millisecond):
 	}
 
-	// Clicking "立即重启" invokes Restart(), which immediately prepares planned restart and relaunches.
+	// Clicking "立即重启" invokes Restart(), which forces planned restart and relaunches.
 	snap, err := u.Restart()
 	if err != nil {
 		t.Fatalf("Restart: %v", err)
@@ -332,7 +332,7 @@ func TestDesktopDeferredRestartManualRestartNowOverridesIdleWatcher(t *testing.T
 	}
 	select {
 	case reason := <-prepared:
-		if reason != "desktop update v2.0.40-6-g4e3f980" {
+		if reason != "desktop update v2.0.41" {
 			t.Fatalf("unexpected prepare reason %q", reason)
 		}
 	case <-time.After(2 * time.Second):

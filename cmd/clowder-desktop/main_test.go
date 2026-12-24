@@ -447,3 +447,25 @@ func TestHandleMainWindowClosing(t *testing.T) {
 		}
 	})
 }
+
+func TestRequestQuitDoesNotAssumeIdleOnRuntimeHTTP503(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"temporarily unavailable"}`))
+	}))
+	defer srv.Close()
+
+	var quitting atomic.Bool
+	ctrl := newDesktopBackendController(&backendTarget{URL: srv.URL, Attached: false, PID: 777}, "127.0.0.1:0", "", "v2.1.0", &quitting)
+	shell := &desktopShell{backendCtrl: ctrl}
+	quitCalled := false
+	sys := &desktopSystemController{
+		shell:     shell,
+		quitAppFn: func() { quitCalled = true },
+	}
+
+	sys.RequestQuit()
+	if quitCalled {
+		t.Fatal("RequestQuit must not silently quit when /api/v1/system/runtime returns HTTP 503")
+	}
+}

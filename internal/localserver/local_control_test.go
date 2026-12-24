@@ -2,6 +2,7 @@ package localserver
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -35,9 +36,31 @@ func TestManagedByDesktopStateAndLocalControlEndpoints(t *testing.T) {
 		t.Fatalf("expected ManagedByDesktop=true in server.json, got %+v", st)
 	}
 
-	// Begin + resume factory reset over loopback HTTP.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	// /api/v1/system/runtime reports managedByDesktop=true and live PID.
+	rt, err := handoff.QueryRuntime(ctx, inst.URL())
+	if err != nil {
+		t.Fatalf("QueryRuntime: %v", err)
+	}
+	if !rt.ManagedByDesktop || rt.PID != st.PID {
+		t.Fatalf("expected managedByDesktop=true pid=%d, got %+v", st.PID, rt)
+	}
+
+	// Second non-handover server on the same database must be rejected by the directory lock.
+	_, dupErr := Start(context.Background(), Options{
+		Addr:             "127.0.0.1:0",
+		DataPath:         dbPath,
+		Version:          "v2.1.0-dup",
+		ManagedByDesktop: true,
+		SkipHandoverTake: true,
+	})
+	if !errors.Is(dupErr, handoff.ErrServerLockBusy) {
+		t.Fatalf("expected ErrServerLockBusy for second server on same dataPath, got %v", dupErr)
+	}
+
+	// Begin + resume factory reset over loopback HTTP.
 	beginRes, err := handoff.RequestBeginFactoryReset(ctx, inst.URL(), dbPath)
 	if err != nil {
 		t.Fatalf("RequestBeginFactoryReset: %v", err)
@@ -57,5 +80,100 @@ func TestManagedByDesktopStateAndLocalControlEndpoints(t *testing.T) {
 	case <-inst.ShutdownRequested():
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected ShutdownRequested() to close after POST /api/v1/local/shutdown")
+	}
+}
+
+func TestIndependentServerRejectsDesktopControlEndpoints(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+	inst, err := Start(context.Background(), Options{
+		Addr:             "127.0.0.1:0",
+		DataPath:         dbPath,
+		Version:          "v2.1.0-independent",
+		ManagedByDesktop: false,
+		SkipHandoverTake: true,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = inst.Close(ctx)
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	rt, err := handoff.QueryRuntime(ctx, inst.URL())
+	if err != nil {
+		t.Fatalf("QueryRuntime: %v", err)
+	}
+	if rt.ManagedByDesktop {
+		t.Fatalf("expected managedByDesktop=false for independent server, got %+v", rt)
+	}
+
+	if err := handoff.RequestShutdown(ctx, inst.URL(), "misdirected desktop quit"); !errors.Is(err, handoff.ErrDesktopManagedRequired) {
+		t.Fatalf("expected ErrDesktopManagedRequired on independent shutdown, got %v", err)
+	}
+	if _, err := handoff.RequestBeginFactoryReset(ctx, inst.URL(), dbPath); !errors.Is(err, handoff.ErrDesktopManagedRequired) {
+		t.Fatalf("expected ErrDesktopManagedRequired on independent reset begin, got %v", err)
+	}
+	if err := handoff.RequestResumeFactoryReset(ctx, inst.URL()); !errors.Is(err, handoff.ErrDesktopManagedRequired) {
+		t.Fatalf("expected ErrDesktopManagedRequired on independent reset resume, got %v", err)
+	}
+
+	select {
+	case <-inst.ShutdownRequested():
+		t.Fatal("independent server must not enter shutdown after rejected desktop shutdown request")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, ok := handoff.QueryHealth(inst.URL()); !ok {
+		t.Fatal("independent server must remain healthy")
+	}
+}
+
+func TestFactoryResetPauseLeaseAutoResumesAfterCrash(t *testing.T) {
+	origLease := factoryResetPauseLease
+	factoryResetPauseLease = 80 * time.Millisecond
+	t.Cleanup(func() { factoryResetPauseLease = origLease })
+
+	dbPath := filepath.Join(t.TempDir(), "clowder.db")
+	inst, err := Start(context.Background(), Options{
+		Addr:             "127.0.0.1:0",
+		DataPath:         dbPath,
+		Version:          "v2.1.0-lease",
+		ManagedByDesktop: true,
+		SkipHandoverTake: true,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = inst.Close(ctx)
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	res, err := handoff.RequestBeginFactoryReset(ctx, inst.URL(), dbPath)
+	if err != nil || !res.Paused {
+		t.Fatalf("first begin: res=%+v err=%v", res, err)
+	}
+	// While paused, a second begin is rejected.
+	if _, err := handoff.RequestBeginFactoryReset(ctx, inst.URL(), dbPath); err == nil {
+		t.Fatal("expected second begin to fail while reset pause is active")
+	}
+
+	// Simulate desktop crashing before calling resume/shutdown; lease expires and auto-resumes.
+	time.Sleep(180 * time.Millisecond)
+
+	res2, err := handoff.RequestBeginFactoryReset(ctx, inst.URL(), dbPath)
+	if err != nil || !res2.Paused {
+		t.Fatalf("expected begin to succeed after pause lease auto-resume, res=%+v err=%v", res2, err)
+	}
+	if err := handoff.RequestResumeFactoryReset(ctx, inst.URL()); err != nil {
+		t.Fatalf("resume after second begin: %v", err)
 	}
 }
