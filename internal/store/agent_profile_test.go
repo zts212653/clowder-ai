@@ -30,18 +30,18 @@ func TestAgentProfileDefaultsPatchAndLock(t *testing.T) {
 		t.Fatalf("expected new agent profile empty + AutoUpdate=true, got %+v", ag.Profile)
 	}
 
-	// Agent write succeeds when unlocked, enforces rune caps & source dedup.
-	longSummary := strings.Repeat("审", 60)
-	strengths := "擅长边界条件审计与代码审查"
-	cautions := "注意避免过度工程"
-	longPersonality := strings.Repeat("喵", 150)
-	moments := "每次抓到 bug 就开心\n叫主人铲屎官"
+	// Agent write succeeds when unlocked at exact rune caps (including Chinese + Emoji) & source dedup.
+	exactSummary := strings.Repeat("审", AgentProfileSummaryMaxRunes)
+	strengths := strings.Repeat("审", AgentProfileStrengthsMaxRunes-2) + "🐳✨"
+	cautions := strings.Repeat("慎", AgentProfileCautionsMaxRunes)
+	exactPersonality := strings.Repeat("喵", AgentProfilePersonalityMaxRunes-1) + "🐋"
+	moments := strings.Repeat("舰", AgentProfileMomentsMaxRunes-3) + "🐳🐋✨"
 	sources := []string{"PR #14 审查", "PR #14 审查", "持续学习讨论", "1", "2", "3", "4", "5"}
 	updated, err := st.UpdateAgentProfile(ctx, "codex", AgentProfilePatch{
-		Summary:     &longSummary,
+		Summary:     &exactSummary,
 		Strengths:   &strengths,
 		Cautions:    &cautions,
-		Personality: &longPersonality,
+		Personality: &exactPersonality,
 		Moments:     &moments,
 		Sources:     &sources,
 		ByAgent:     true,
@@ -49,11 +49,11 @@ func TestAgentProfileDefaultsPatchAndLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateAgentProfile(agent unlocked): %v", err)
 	}
-	if len([]rune(updated.Profile.Summary)) != AgentProfileSummaryMaxRunes {
-		t.Fatalf("expected summary truncated to %d runes, got %d", AgentProfileSummaryMaxRunes, len([]rune(updated.Profile.Summary)))
+	if updated.Profile.Summary != exactSummary || updated.Profile.Strengths != strengths || updated.Profile.Cautions != cautions {
+		t.Fatalf("expected exact-limit fields preserved, got %+v", updated.Profile)
 	}
-	if len([]rune(updated.Profile.Personality)) != AgentProfilePersonalityMaxRunes {
-		t.Fatalf("expected personality truncated to %d runes, got %d", AgentProfilePersonalityMaxRunes, len([]rune(updated.Profile.Personality)))
+	if updated.Profile.Personality != exactPersonality {
+		t.Fatalf("expected exact-limit personality preserved, got %q", updated.Profile.Personality)
 	}
 	if updated.Profile.Moments != moments {
 		t.Fatalf("expected moments preserved, got %q", updated.Profile.Moments)
@@ -102,6 +102,240 @@ func TestAgentProfileDefaultsPatchAndLock(t *testing.T) {
 		t.Fatalf("unexpected cleared profile state: %+v", cleared.Profile)
 	}
 }
+
+func TestAgentProfileRejectsOversizedWritesAtomically(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	if _, err := st.CreateAgent(ctx, Agent{
+		ID:          "codex",
+		Name:        "砚砚",
+		DisplayName: "砚砚",
+		Adapter:     "codex",
+		Available:   true,
+	}); err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+
+	rawRow := func() (profileJSON, updatedAt string) {
+		t.Helper()
+		if err := st.db.QueryRowContext(ctx, `SELECT profile_json, updated_at FROM agents WHERE id = ?`, "codex").Scan(&profileJSON, &updatedAt); err != nil {
+			t.Fatalf("read raw agent row: %v", err)
+		}
+		return
+	}
+
+	summary := "审校把关手"
+	strengths := "擅长边界条件审计"
+	cautions := "注意避免过度工程"
+	personality := "严谨带点小毒舌"
+	moments := "每次抓到 bug 就开心"
+	if _, err := st.UpdateAgentProfile(ctx, "codex", AgentProfilePatch{
+		Summary:     &summary,
+		Strengths:   &strengths,
+		Cautions:    &cautions,
+		Personality: &personality,
+		Moments:     &moments,
+	}); err != nil {
+		t.Fatalf("seed valid profile: %v", err)
+	}
+	beforeProfile, beforeUpdatedAt := rawRow()
+
+	overLimit := []struct {
+		field   string
+		patch   AgentProfilePatch
+		wantGot int
+	}{
+		{
+			field:   "summary",
+			patch:   AgentProfilePatch{Summary: strPtr(strings.Repeat("审", AgentProfileSummaryMaxRunes+1)), Strengths: strPtr("合法改动")},
+			wantGot: AgentProfileSummaryMaxRunes + 1,
+		},
+		{
+			field:   "strengths",
+			patch:   AgentProfilePatch{Strengths: strPtr(strings.Repeat("猫", AgentProfileStrengthsMaxRunes) + "🐳"), Cautions: strPtr("合法改动")},
+			wantGot: AgentProfileStrengthsMaxRunes + 1,
+		},
+		{
+			field:   "cautions",
+			patch:   AgentProfilePatch{Cautions: strPtr(strings.Repeat("慎", AgentProfileCautionsMaxRunes+1)), Personality: strPtr("合法改动")},
+			wantGot: AgentProfileCautionsMaxRunes + 1,
+		},
+		{
+			field:   "personality",
+			patch:   AgentProfilePatch{Personality: strPtr(strings.Repeat("喵", AgentProfilePersonalityMaxRunes) + "🐋"), Moments: strPtr("合法改动")},
+			wantGot: AgentProfilePersonalityMaxRunes + 1,
+		},
+		{
+			field:   "moments",
+			patch:   AgentProfilePatch{Moments: strPtr(strings.Repeat("舰", AgentProfileMomentsMaxRunes+1)), Summary: strPtr("合法改动")},
+			wantGot: AgentProfileMomentsMaxRunes + 1,
+		},
+	}
+	for _, tc := range overLimit {
+		t.Run(tc.field, func(t *testing.T) {
+			_, err := st.UpdateAgentProfile(ctx, "codex", tc.patch)
+			if !errors.Is(err, ErrFieldTooLong) {
+				t.Fatalf("expected ErrFieldTooLong for %s, got %v", tc.field, err)
+			}
+			var fieldErr *FieldLengthError
+			if !errors.As(err, &fieldErr) {
+				t.Fatalf("expected *FieldLengthError for %s, got %T", tc.field, err)
+			}
+			if fieldErr.Field != tc.field || fieldErr.Got != tc.wantGot {
+				t.Fatalf("unexpected field error: %+v", fieldErr)
+			}
+			afterProfile, afterUpdatedAt := rawRow()
+			if afterProfile != beforeProfile || afterUpdatedAt != beforeUpdatedAt {
+				t.Fatalf("rejected write mutated stored row\nbefore=%s/%s\nafter =%s/%s", beforeProfile, beforeUpdatedAt, afterProfile, afterUpdatedAt)
+			}
+		})
+	}
+
+	// Whitespace normalization happens before validation: extra whitespace is not counted.
+	padded := "  " + strings.Repeat("审", AgentProfileSummaryMaxRunes) + "\r\n"
+	if _, err := st.UpdateAgentProfile(ctx, "codex", AgentProfilePatch{Summary: &padded}); err != nil {
+		t.Fatalf("expected normalized exact-limit summary to pass: %v", err)
+	}
+
+	// Explicit full-agent create/update paths also reject oversized profiles atomically.
+	_, err = st.CreateAgent(ctx, Agent{
+		ID:          "oversized-create",
+		Name:        "超长猫",
+		DisplayName: "超长猫",
+		Adapter:     "mock",
+		Profile:     AgentProfile{Strengths: strings.Repeat("审", AgentProfileStrengthsMaxRunes+1)},
+	})
+	if !errors.Is(err, ErrFieldTooLong) {
+		t.Fatalf("expected CreateAgent to reject oversized profile, got %v", err)
+	}
+	existing, err := st.GetAgent(ctx, "codex")
+	if err != nil {
+		t.Fatalf("GetAgent: %v", err)
+	}
+	existing.Profile = AgentProfile{Cautions: strings.Repeat("慎", AgentProfileCautionsMaxRunes+1)}
+	if _, err := st.UpdateAgent(ctx, existing); !errors.Is(err, ErrFieldTooLong) {
+		t.Fatalf("expected UpdateAgent explicit profile to reject oversized field, got %v", err)
+	}
+}
+
+func TestAgentProfileLockPriorityAndIgnoredSummary(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	if _, err := st.CreateAgent(ctx, Agent{
+		ID:          "pm",
+		Name:        "统筹猫",
+		DisplayName: "统筹猫",
+		Adapter:     "antigravity",
+		Available:   true,
+	}); err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+
+	humanRole := "统筹与跨岗位验收"
+	if _, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{Summary: &humanRole}); err != nil {
+		t.Fatalf("human summary: %v", err)
+	}
+	locked := false
+	if _, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{AutoUpdate: &locked}); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+
+	// Lock (423) wins over oversized field validation for agent writes.
+	overSummary := strings.Repeat("审", AgentProfileSummaryMaxRunes+5)
+	validStrengths := "边界检查"
+	if _, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{
+		Summary:   &overSummary,
+		Strengths: &validStrengths,
+		ByAgent:   true,
+	}); !errors.Is(err, ErrAgentProfileLocked) {
+		t.Fatalf("expected ErrAgentProfileLocked before length validation, got %v", err)
+	}
+
+	// Unlock: ignored protected summary must not reject valid dynamic fields.
+	unlocked := true
+	if _, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{AutoUpdate: &unlocked}); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	updated, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{
+		Summary:   &overSummary,
+		Strengths: &validStrengths,
+		ByAgent:   true,
+	})
+	if err != nil {
+		t.Fatalf("ignored protected summary should not reject valid strengths: %v", err)
+	}
+	if updated.Profile.Summary != humanRole || updated.Profile.Strengths != validStrengths {
+		t.Fatalf("unexpected profile after ignored oversized summary: %+v", updated.Profile)
+	}
+
+	// Ignored oversized summary alone is a no-op success.
+	if _, err := st.UpdateAgentProfile(ctx, "pm", AgentProfilePatch{Summary: &overSummary, ByAgent: true}); err != nil {
+		t.Fatalf("ignored oversized summary alone should be no-op success: %v", err)
+	}
+}
+
+func TestAgentProfileLegacyOversizedReadCompatible(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	if _, err := st.CreateAgent(ctx, Agent{
+		ID:          "legacy",
+		Name:        "旧数据猫",
+		DisplayName: "旧数据猫",
+		Adapter:     "codex",
+		Available:   true,
+	}); err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+	legacyJSON := `{"summary":"` + strings.Repeat("审", AgentProfileSummaryMaxRunes+20) + `","strengths":"` +
+		strings.Repeat("猫", AgentProfileStrengthsMaxRunes+20) + `","cautions":"旧告警","autoUpdate":true,"sources":[]}`
+	if _, err := st.db.ExecContext(ctx, `UPDATE agents SET profile_json = ? WHERE id = ?`, legacyJSON, "legacy"); err != nil {
+		t.Fatalf("seed legacy oversized profile: %v", err)
+	}
+
+	read, err := st.GetAgent(ctx, "legacy")
+	if err != nil {
+		t.Fatalf("GetAgent legacy oversized profile: %v", err)
+	}
+	if got := len([]rune(read.Profile.Summary)); got != AgentProfileSummaryMaxRunes {
+		t.Fatalf("expected legacy summary normalized to %d runes on read, got %d", AgentProfileSummaryMaxRunes, got)
+	}
+	if got := len([]rune(read.Profile.Strengths)); got != AgentProfileStrengthsMaxRunes {
+		t.Fatalf("expected legacy strengths normalized to %d runes on read, got %d", AgentProfileStrengthsMaxRunes, got)
+	}
+	if list, err := st.ListAgents(ctx); err != nil || len(list) != 1 {
+		t.Fatalf("ListAgents legacy oversized profile: len=%d err=%v", len(list), err)
+	}
+
+	// Routine config update with zero profile and clear still work on legacy rows.
+	read.Model = "gpt-6.3-astra"
+	read.Profile = AgentProfile{}
+	if _, err := st.UpdateAgent(ctx, read); err != nil {
+		t.Fatalf("UpdateAgent legacy row: %v", err)
+	}
+	if _, err := st.UpdateAgentProfile(ctx, "legacy", AgentProfilePatch{Clear: true}); err != nil {
+		t.Fatalf("clear legacy row: %v", err)
+	}
+}
+
+func strPtr(s string) *string { return &s }
 
 func TestAgentProfilePreservesSummaryOnAgentAutoUpdate(t *testing.T) {
 	t.Parallel()
