@@ -57,7 +57,7 @@ func (s *Store) CreateApproval(ctx context.Context, a Approval) (Approval, error
 	if err := validateApprovalFields(a); err != nil {
 		return Approval{}, err
 	}
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	if strings.TrimSpace(a.ID) == "" {
 		a.ID = "apr_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	}
@@ -126,7 +126,7 @@ func (s *Store) GetApproval(ctx context.Context, id string) (Approval, error) {
 }
 
 func (s *Store) SetApprovalCardMessage(ctx context.Context, id, cardMessageID string) error {
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
 		SET card_message_id = ?, updated_at = ?
@@ -209,7 +209,7 @@ func (s *Store) ResolveApprovalCAS(
 	reason string,
 	decidedBy string,
 ) (Approval, bool, error) {
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
 		SET status = ?, chosen_option = ?, decision_reason = ?, decided_by = ?, decided_at = ?, updated_at = ?
@@ -230,7 +230,7 @@ func (s *Store) ResolveApprovalCAS(
 
 // CancelApprovalCAS atomically cancels a still-pending approval.
 func (s *Store) CancelApprovalCAS(ctx context.Context, id, reason string) (Approval, bool, error) {
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
 		SET status = 'canceled', decision_reason = ?, decided_at = ?, updated_at = ?
@@ -257,7 +257,7 @@ func (s *Store) UpdateApprovalExecution(
 	execSummary string,
 	execErr string,
 ) (Approval, error) {
-	now := formatSortableTimestamp(time.Now())
+	now := formatSortableTimestamp(s.nowUTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE approvals
 		SET exec_status = ?, exec_result_json = ?, exec_summary = ?, exec_error = ?, updated_at = ?
@@ -285,7 +285,7 @@ func (s *Store) ArchiveTopicTx(ctx context.Context, topicID string, archivedAt t
 		return Topic{}, nil, ErrNotFound
 	}
 	if archivedAt.IsZero() {
-		archivedAt = time.Now().UTC()
+		archivedAt = s.nowUTC()
 	} else {
 		archivedAt = archivedAt.UTC()
 	}

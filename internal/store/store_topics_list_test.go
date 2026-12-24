@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 // TestListTopicsAttentionHydrationMatchesGetTopic locks the list hydration
@@ -347,5 +349,119 @@ func TestScanTopicErrorPropagation(t *testing.T) {
 	}
 	if got, err := scanTopicPtr(failingScanner{err: want}); !errors.Is(err, want) || got != nil {
 		t.Fatalf("scanTopicPtr err = %v, topic = %+v; want nil topic and %v", err, got, want)
+	}
+}
+
+// TestListTopicsOrderDeterministicUnderFrozenClock verifies that Store.nowUTC
+// keeps topic activity ordering and incremental message watermarks strictly
+// monotonic even when the OS wall clock does not advance between rapid writes
+// (the worst case of Windows coarse clock granularity).
+func TestListTopicsOrderDeterministicUnderFrozenClock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "frozen-clock.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	fixed := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	st.nowFn = func() time.Time { return fixed }
+
+	created := make([]Topic, 0, 8)
+	for i := 0; i < 8; i++ {
+		tp, err := st.CreateTopic(ctx, Topic{Title: "frozen-" + string(rune('a'+i))}, nil)
+		if err != nil {
+			t.Fatalf("create topic %d: %v", i, err)
+		}
+		if i > 0 && !tp.LastActivityAt.After(created[i-1].LastActivityAt) {
+			t.Fatalf("topic %d last_activity_at (%v) did not advance past previous (%v)", i, tp.LastActivityAt, created[i-1].LastActivityAt)
+		}
+		created = append(created, tp)
+	}
+
+	pinned, err := st.UpdateTopic(ctx, Topic{ID: created[0].ID, Pinned: true})
+	if err != nil {
+		t.Fatalf("pin topic: %v", err)
+	}
+	bumpMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: created[2].ID, Channel: ChannelPublic, SenderType: SenderUser,
+		Content: "fresh activity under frozen clock", Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("create message: %v", err)
+	}
+
+	all, err := st.ListTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListTopics: %v", err)
+	}
+	wantOrder := []string{
+		pinned.ID,
+		created[2].ID,
+		created[7].ID,
+		created[6].ID,
+		created[5].ID,
+		created[4].ID,
+		created[3].ID,
+		created[1].ID,
+	}
+	if len(all) != len(wantOrder) {
+		t.Fatalf("ListTopics len = %d, want %d", len(all), len(wantOrder))
+	}
+	for i, wantID := range wantOrder {
+		if all[i].ID != wantID {
+			t.Fatalf("all[%d] = %s, want %s", i, all[i].ID, wantID)
+		}
+	}
+
+	// Verify incremental message watermarks advance under a frozen clock too.
+	streamMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: created[3].ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "codex", Content: "", Status: StatusStreaming,
+	})
+	if err != nil {
+		t.Fatalf("create streaming message: %v", err)
+	}
+	streamMsg.Content = "finalized under frozen clock"
+	streamMsg.Status = StatusComplete
+	if _, err := st.FinalizeMessage(ctx, streamMsg); err != nil {
+		t.Fatalf("FinalizeMessage: %v", err)
+	}
+	delta, err := st.ListRecentPublicMessagesSince(ctx, bumpMsg.CreatedAt, 10)
+	if err != nil {
+		t.Fatalf("ListRecentPublicMessagesSince: %v", err)
+	}
+	if len(delta) != 1 || delta[0].MessageID != streamMsg.ID {
+		t.Fatalf("incremental scan under frozen clock = %+v, want [%s]", delta, streamMsg.ID)
+	}
+
+	// Verify concurrent nowUTC calls remain unique and race-free.
+	const goroutines, perG = 4, 64
+	results := make([][]int64, goroutines)
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			local := make([]int64, perG)
+			for i := 0; i < perG; i++ {
+				local[i] = st.nowUTC().UnixNano()
+				if i > 0 && local[i] <= local[i-1] {
+					t.Errorf("non-monotonic nowUTC in goroutine %d: %d <= %d", id, local[i], local[i-1])
+				}
+			}
+			results[id] = local
+		}(g)
+	}
+	wg.Wait()
+	seen := make(map[int64]struct{}, goroutines*perG)
+	for _, local := range results {
+		for _, ts := range local {
+			if _, dup := seen[ts]; dup {
+				t.Fatalf("duplicate timestamp %d from concurrent nowUTC", ts)
+			}
+			seen[ts] = struct{}{}
+		}
 	}
 }

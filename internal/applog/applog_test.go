@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -173,6 +174,7 @@ func TestRotatingWriterConcurrentSafe(t *testing.T) {
 	wg.Wait()
 }
 
+// serial: mutates global applog and standard log output
 func TestFormatRedactionAndLevels(t *testing.T) {
 	var buf bytes.Buffer
 	restore := SetOutputForTest(&buf)
@@ -212,6 +214,7 @@ func TestFormatRedactionAndLevels(t *testing.T) {
 	}
 }
 
+// serial: mutates global applog and standard log output
 func TestStdLogBridgeClassification(t *testing.T) {
 	var buf bytes.Buffer
 	restore := SetOutputForTest(&buf)
@@ -237,6 +240,7 @@ func TestStdLogBridgeClassification(t *testing.T) {
 	}
 }
 
+// serial: mutates global applog and standard log output
 func TestInitFileIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "server.log")
@@ -262,5 +266,81 @@ func TestInitFileIdempotent(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "INF [server] hello.world ok=true") {
 		t.Fatalf("expected log line in file, got %q", string(data))
+	}
+}
+
+// serial: mutates global applog and standard log output
+func TestInitAndSetOutputConcurrentWithStdLogNoDeadlock(t *testing.T) {
+	restore := SetOutputForTest(io.Discard)
+	defer restore()
+
+	dir := t.TempDir()
+	paths := []string{
+		filepath.Join(dir, "a.log"),
+		filepath.Join(dir, "b.log"),
+		filepath.Join(dir, "c.log"),
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		stop := make(chan struct{})
+
+		for g := 0; g < 4; g++ {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for i := 0; ; i++ {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					log.Printf("warn: [worker-%d] concurrent std log line %d", id, i)
+					Info("applog_test", "concurrent.emit", "worker", id, "seq", i)
+				}
+			}(g)
+		}
+
+		var initWG sync.WaitGroup
+		for g := 0; g < 2; g++ {
+			initWG.Add(1)
+			go func(id int) {
+				defer initWG.Done()
+				for i := 0; i < 40; i++ {
+					closer, err := InitFile(paths[(i+id)%len(paths)])
+					if err != nil {
+						t.Errorf("InitFile failed: %v", err)
+						return
+					}
+					log.Printf("after init worker=%d iter=%d", id, i)
+					if err := closer(); err != nil {
+						t.Errorf("closer failed: %v", err)
+						return
+					}
+				}
+			}(g)
+		}
+
+		initWG.Add(1)
+		go func() {
+			defer initWG.Done()
+			for i := 0; i < 40; i++ {
+				unswap := SetOutputForTest(io.Discard)
+				log.Printf("during SetOutputForTest iter=%d", i)
+				unswap()
+			}
+		}()
+
+		initWG.Wait()
+		close(stop)
+		wg.Wait()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock detected during concurrent applog.InitFile / SetOutputForTest and log.Printf")
 	}
 }
