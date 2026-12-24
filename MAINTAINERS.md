@@ -40,16 +40,16 @@ Before classifying, check if the reporter provided enough information:
 Before creating new work, search for overlap:
 
 ```bash
-# Search existing features and roadmap
+# Search open issues and RFCs
 gh issue list --repo zts212653/clowder-ai --state open --search "{keywords}"
 ```
 
 | Result | Action |
 |--------|--------|
-| Already tracked by a Feature | Add `feature:Fxxx` label, comment linking the issue |
-| Related but not identical | Add `feature:Fxxx`, maintainer decides merge or separate |
-| Completely new | Needs maintainer decision on scope and F-number |
-| Too small for a Feature | Keep as `enhancement`, no F-number needed |
+| Already tracked by an open issue | Comment linking the issue, add `duplicate` if it is the same request |
+| Related but not identical | Cross-link the issues, maintainer decides merge or separate |
+| Meets an RFC trigger in [CONTRIBUTING.md](CONTRIBUTING.md) | Ask for an RFC issue before any code |
+| Small improvement | Keep as `enhancement` |
 
 ### 1.4 Apply Labels
 
@@ -61,7 +61,7 @@ When multiple issues relate to the same area, link them with comments:
 
 **Umbrella issue comment:**
 ```markdown
-Designating this as the tracking issue for F{xxx}.
+Designating this as the tracking issue for {topic}.
 
 Related issues:
 - #{N1}: {summary}
@@ -72,7 +72,7 @@ Specific fixes will be tracked in the individual issues linked above.
 
 **Child issue comment:**
 ```markdown
-This issue is tracked under F{xxx} (umbrella: #{N}).
+This issue is tracked under #{N}.
 
 {context}
 
@@ -105,7 +105,7 @@ gh issue edit {N} --repo zts212653/clowder-ai --add-label "needs-maintainer-deci
 | `bug` | Confirmed bug | Issue / PR |
 | `enhancement` | New feature request or improvement | Issue |
 | `duplicate` | Same as an existing issue | Issue (before closing) |
-| `feature:Fxxx` | Linked to a specific Feature (e.g. `feature:F113`) | Issue / PR |
+| `feature:Fxxx` | v1 only. Kept on old issues for history, not used for v2 | Issue / PR |
 | `help wanted` | Open for community contribution | Issue |
 | `good first issue` | Suitable for newcomers | Issue |
 | `question` | Pure inquiry (not a bug/feature), close after answering | Issue |
@@ -170,7 +170,7 @@ An issue can have multiple assignees when collaboration is needed. The **first a
 A PR must correspond to an **accepted issue**. An issue is "accepted" when ALL of these are true:
 
 - Has `triaged` label
-- Has a type label (`bug` / `enhancement` / `feature:Fxxx`)
+- Has a type label (`bug` / `enhancement`)
 - State is OPEN
 - Does NOT have `needs-maintainer-decision`
 - Does NOT have `needs-info`
@@ -182,84 +182,54 @@ A PR must correspond to an **accepted issue**. An issue is "accepted" when ALL o
 Review every PR against these four criteria:
 
 - [ ] **Accepted Issue** — PR links to an accepted issue
-- [ ] **Quality** — CI passes, `pnpm check` + `pnpm lint` clean, no security issues
-- [ ] **Direction** — Changes match the issue description / Feature Doc AC
+- [ ] **Quality** — required checks pass, `make test` passes locally, no security issues
+- [ ] **Direction** — Changes match the issue or RFC and [docs/ADR.md](docs/ADR.md)
 - [ ] **Scope** — PR only changes what it claims to change (no unrelated files)
 
 ### 4.3 Review, Merge and Release Authority
 
-**The maintainer team owns ordinary PRs, `next` promotion to `main`, packaging and releases.**
-This includes execution core, agents, sessions, persistence, shared types, dependencies, configuration,
-CI, infrastructure, scripts, desktop packaging and website publishing. `mindfn` coordinates releases.
-The team decides product direction and supplies the verification appropriate to each change.
+**The maintainer team owns ordinary PRs, CI, packaging and releases.** The team decides product
+direction and supplies the verification appropriate to each change. `liu-zhengdong` and
+`whutzefengxie-ops` coordinate releases.
+
+`main` is the only active branch and holds v2. `next` is frozen. v1 is archived at `legacy/v1`,
+`legacy/v1-next` and tag `v1-final`.
 
 Before merging:
 
 1. The issue is accepted and the change stays within its approved scope.
 2. The author and their agents complete self-checks and supply verification evidence.
-3. A different eligible maintainer reviews the latest commit and submits formal **Approve** using
-   their own GitHub account. An agent's comment does not satisfy this requirement; another agent
-   using the author's account cannot approve the author's PR.
-4. Required CI is green, the branch meets the current up-to-date requirement, blocking findings are
-   addressed, and review conversations are resolved. Recheck approval after each new commit.
-5. For changes to the retained rules, prompts, skills and plugin contract files entering `next`, or made directly on `main`, obtain approval
-   from `zts212653`. Promoting changes already approved on `next` does not require a second owner approval.
+3. The change goes through a PR. Nobody pushes to `main` directly.
+4. The five required checks are green: `arch-guard`, `go-test (ubuntu-latest)`,
+   `go-test (windows-latest)`, `web-test (ubuntu-latest)` and `web-test (windows-latest)`. The branch
+   is up to date with `main`, blocking findings are addressed, and review conversations are resolved.
+5. Changes to the files kept by the repository owner (listed below) need approval from `zts212653`.
+   GitHub does not enforce this, so the person merging must check it.
 
-The existing nine-account maintainer roster is `zts212653` (repository owner), `mindfn`,
+A maintainer with Write or higher access may then merge, including their own PR. Approval from another
+maintainer is optional. Contributors without Write access need a maintainer to review and merge their PR.
+Use **Squash and merge** or **Rebase and merge**, because `main` keeps a linear history.
+
+The nine-account maintainer roster is `zts212653` (repository owner), `mindfn`,
 `whutzefengxie-ops`, `EdgarR1170`, `YukinaXSer`, `bkkzz`, `zlzfun`, `liu-zhengdong` and `LeslieKuo`.
-An account must have current Write or higher access before its approval can meet a code-owner gate.
 `LeslieKuo` currently has Read access and remains on the roster, but is not an eligible code owner;
-CODEOWNERS lists the other eight accounts. This update does not change anyone's repository access.
-[CODEOWNERS](CODEOWNERS) defines the eligible reviewers for each path. On `next`, GitHub requires
-one eligible non-author code-owner approval. On `main`, GitHub requires one non-author approval and
-the required checks; it does not require that approval to be from a code owner. After the applicable
-approval and checks, a maintainer with Write or higher access may merge, including the author.
+CODEOWNERS lists the other eight accounts.
 
-**The repository-owner account retains these rules, cat instructions and plugin contract files:**
+[CODEOWNERS](CODEOWNERS) names who to ask when a change needs a second look. v2 architecture, database
+schema, health ratchets and `.github/` go to `liu-zhengdong` or `whutzefengxie-ops`. When a review is
+given, the reviewer uses their own GitHub account. An agent using the author's account does not count.
 
-- Ownership and contribution rules: CODEOWNERS in any supported location, MAINTAINERS.md,
-  CONTRIBUTING.md and SECURITY.md.
-- Cat L0 and prompt injection: `assets/system-prompts/`, `assets/prompt-templates/`,
-  `assets/prompt-hooks/`, `scripts/compile-system-prompt-l0.mjs`,
-  `packages/api/src/domains/prompt-hooks/`, and
-  `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`.
-- Cat skills: `cat-cafe-skills/`.
-- Dedicated L0 body and injection implementations:
-  `packages/shared/src/l0-input.ts`;
-  `packages/shared/src/l0-input-capture.ts`;
-  `packages/api/src/domains/cats/services/context/governance-l0.ts`;
-  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`;
-  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`;
-  `packages/api/src/domains/cats/services/context/StagingContent.ts`;
-  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`;
-  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`;
-  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`;
-  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`.
-- Plugin contract adoption: `packages/api/src/domains/plugin/host-inventory/contract-policy.ts`;
-  `packages/api/src/domains/plugin/host-inventory/manifest-verifier.ts`;
-  `packages/api/src/domains/plugin/desktop-window-runtime/presentation-manifest.ts`; and every vendored
-  `packages/api/vendor/clowder-ai-plugin-*` package (plugin contract, SDK and memory plugin contract);
-  and local patches to those packages, `patches/@clowder-ai__plugin-*`.
-  Other Hosts run the same catalog plugins, so the accepted protocol range, Host manifest validation
-  and the adopted contract/SDK versions are a shared interface. Changing which contract or SDK version
-  the Host selects in `packages/api/package.json` or the root `package.json` overrides, or registering
-  a patch for a plugin package in the root `package.json` `patchedDependencies`, also needs
-  `zts212653` approval, even when no vendored file changes.
+**The repository owner keeps only the ownership and contribution rules:** CODEOWNERS in any supported
+location, MAINTAINERS.md, CONTRIBUTING.md and SECURITY.md. Everything else in v2 is reviewed and owned
+by the maintainer team. The longer v1 list (prompts, skills and plugin contract files) applies only to
+`legacy/v1`.
 
-Changes to, or relocation of, these retained paths entering `next`, and direct
-changes to them on `main`, need `zts212653` approval. Promotion uses the owner review already
-performed on `next`. All other areas are reviewed and owned by the maintainer team, including memory
-and life components and their routes, custody and wait routes, cat profiles, `packages/mcp-server/`,
-the rest of the Host plugin framework, and `sync-manifest.yaml`. The repository owner and their agents participate
-in major design discussions, such as #2119 modularization and #2056 memory design; the maintainer
-team handles individual PR review and merging for these delegated areas.
+If a change alters what Clowder AI connects to or sends by default, update the network and privacy
+section of README.md and SECURITY.md in the same PR.
 
-Releases and `next` promotion to `main` follow the same independent-review and verification
-requirements. Changes already approved on `next` can be promoted without an additional owner
-sign-off; direct changes to retained paths on `main` follow the review agreement
-above.
-Existing repository rulesets and the owner's documented PR-only bypass remain in force. The team's
-normal merge path uses independent approval and required checks.
+Releases follow [docs/RELEASE.md](docs/RELEASE.md). Version changes go through a PR first; the release
+script then pushes only the tag. Existing repository rulesets and the owner's documented PR-only
+bypass remain in force. The team's normal merge path is a PR with the required checks green.
 
 ### 4.4 When Direction Is Right but Quality Isn't
 
@@ -289,7 +259,7 @@ will be preserved and credited in the upstream fix.
 
 When discussing issues across contexts, **always include the repository prefix**:
 
-- `clowder-ai#58` or `cat-cafe#120` — unambiguous
+- `clowder-ai#58` or `clowder-ai-plugins#12` — unambiguous
 - `#58` (bare number) — only use in PR bodies for GitHub auto-close syntax (`Fixes #58`)
 
 **In comments, discussions, and cross-references, always use the full prefix.**
@@ -300,9 +270,9 @@ When discussing issues across contexts, **always include the repository prefix**
 Fixed in {PR link}. Thank you for reporting!
 ```
 
-For issues closed by a sync/release:
+For issues closed by a release:
 ```markdown
-Shipped in F{xxx} (PR #{sync_pr}). Thank you for reporting!
+Shipped in v{X.Y.Z}. Thank you for reporting!
 ```
 
 ### Asking for More Information
@@ -310,7 +280,7 @@ Shipped in F{xxx} (PR #{sync_pr}). Thank you for reporting!
 ```markdown
 Thanks for filing this. To help us investigate, could you provide:
 
-1. **Environment**: OS, Node.js version, pnpm version
+1. **Environment**: OS, desktop app or CLI, output of `clowder version`
 2. **Steps to reproduce**: Exact commands you ran
 3. **Expected vs actual behavior**: What you expected and what happened
 
@@ -319,16 +289,15 @@ We'll revisit once we have more context.
 
 ---
 
-## 6. Feature Numbering
+## 6. RFCs and Decisions
 
-Feature IDs (`F001`, `F002`, ...) are assigned by **senior maintainers only**. This is covered in [CONTRIBUTING.md](CONTRIBUTING.md#feature-numbering) — the rule is repeated here for completeness:
+v2 does not use feature numbers. `F001`-style IDs belong to v1 and stay on old issues for history.
 
-1. Contributor opens an Issue describing the feature
-2. Maintainers discuss and approve
-3. Senior maintainer assigns the next available F-number
-4. Implementation proceeds against the Feature Doc's Acceptance Criteria
+1. A change that meets an RFC trigger in [CONTRIBUTING.md](CONTRIBUTING.md) starts with an RFC issue.
+2. Maintainers discuss and accept the RFC before implementation.
+3. Lasting architecture decisions are recorded in [docs/ADR.md](docs/ADR.md) in the same PR.
 
-**Bug fixes don't get F-numbers** — they're tracked by their GitHub Issue number.
+Bug fixes are tracked by their GitHub Issue number.
 
 ---
 
@@ -339,8 +308,8 @@ Your first week:
 1. Read this guide and [CONTRIBUTING.md](CONTRIBUTING.md)
 2. Set up GitHub notifications for the repository
 3. Review the [current label list](https://github.com/zts212653/clowder-ai/labels) — familiarize yourself with what exists
-4. Browse `docs/features/` to understand active Feature Docs
-5. Check `docs/ROADMAP.md` for current priorities
+4. Read [AGENTS.md](AGENTS.md) and [docs/ADR.md](docs/ADR.md) for v2 rules and decisions
+5. Browse open RFC issues for current direction
 6. Start with issue triage — it's the best way to learn the project's scope
 
 ---
@@ -388,10 +357,10 @@ gh issue list --repo zts212653/clowder-ai --state open --search "{关键词}"
 
 | 结果 | 处置 |
 |------|------|
-| 已有 Feature 覆盖 | 加 `feature:Fxxx` 标签，评论互链 |
-| 相关但不完全一样 | 加 `feature:Fxxx`，maintainer 决定合并还是独立 |
-| 全新需求 | 需 maintainer 拍板 scope 和 F 编号 |
-| 太小不值得立 Feature | 保留 `enhancement`，不给 F 号 |
+| 已有 open issue 覆盖 | 评论互链，同一诉求加 `duplicate` |
+| 相关但不完全一样 | 互相链接，maintainer 决定合并还是独立 |
+| 满足 [CONTRIBUTING.md](CONTRIBUTING.md) 的 RFC 触发条件 | 先开 RFC issue，再写代码 |
+| 小改进 | 保留 `enhancement` |
 
 ### 1.4 打标签
 
@@ -403,7 +372,7 @@ gh issue list --repo zts212653/clowder-ai --state open --search "{关键词}"
 
 **总单评论：**
 ```markdown
-把这张单定为 F{xxx} 的总跟踪 issue，聚合整体目标和进度。
+把这张单定为 {主题} 的总跟踪 issue，聚合整体目标和进度。
 
 当前相关子问题：
 - #{N1}: {简述}
@@ -414,7 +383,7 @@ gh issue list --repo zts212653/clowder-ai --state open --search "{关键词}"
 
 **子单评论：**
 ```markdown
-标记：这张单收敛为 F{xxx} 下的具体执行 issue，对应总单 #{总单号}。
+标记：这张单是总单 #{总单号} 下的具体执行 issue。
 
 {背景说明}
 
@@ -446,7 +415,7 @@ gh issue edit {N} --repo zts212653/clowder-ai --add-label "needs-maintainer-deci
 | `bug` | 确认的 bug | Issue / PR |
 | `enhancement` | 新功能请求或改进 | Issue |
 | `duplicate` | 和已有 issue 重复 | Issue（关闭前打） |
-| `feature:Fxxx` | 关联到具体 Feature（如 `feature:F113`） | Issue / PR |
+| `feature:Fxxx` | 仅 v1 使用，旧 issue 上保留供查阅，v2 不再使用 | Issue / PR |
 | `help wanted` | 欢迎社区认领 | Issue |
 | `good first issue` | 适合新手 | Issue |
 | `question` | 纯咨询（非 bug/feature），回复后可关 | Issue |
@@ -511,7 +480,7 @@ gh issue edit {N} --repo zts212653/clowder-ai --add-label "needs-maintainer-deci
 PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 
 - 有 `triaged` 标签
-- 有类型标签（`bug` / `enhancement` / `feature:Fxxx`）
+- 有类型标签（`bug` / `enhancement`）
 - 状态为 OPEN
 - 没有 `needs-maintainer-decision`
 - 没有 `needs-info`
@@ -523,72 +492,46 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 审查每个 PR 时检查四项：
 
 - [ ] **Accepted Issue** — PR 关联到 accepted issue
-- [ ] **质量** — CI 通过，`pnpm check` + `pnpm lint` 干净，无安全问题
-- [ ] **方向** — 改动和 issue 描述 / Feature Doc AC 一致
+- [ ] **质量** — 必过检查通过，本地 `make test` 通过，无安全问题
+- [ ] **方向** — 改动和 issue 或 RFC、[docs/ADR.md](docs/ADR.md) 一致
 - [ ] **Scope** — PR 只改了它声称要改的东西（没有无关文件）
 
 ### 4.3 审查、合入与发版权限
 
-**维护者团队负责普通 PR、`next` 晋升 `main`、打包和发版，`mindfn`（浪哥）协调发版。**
-团队负责的范围包括执行核心、Agent、会话、持久化、shared 类型、依赖、配置、CI、基础设施、脚本、
-桌面打包和网页发布。产品方向由团队判断，团队为每项改动提供相应验证。
+**维护者团队负责普通 PR、CI、打包和发版。** 产品方向由团队判断，团队为每项改动提供相应验证。
+`liu-zhengdong` 和 `whutzefengxie-ops` 协调发版。
+
+`main` 是唯一的活跃分支，内容是 v2。`next` 已冻结。v1 归档在 `legacy/v1`、`legacy/v1-next` 和标签 `v1-final`。
 
 合入前须同时满足：
 
 1. issue 已接受，改动没有超出已批准范围。
 2. 作者和自己的猫完成自检，并提供验证证据。
-3. 另一位有资格的维护者审查最新提交，使用自己的 GitHub 账号正式 **Approve**。
-   猫的评论不能替代批准，另一只猫使用作者账号也不能自批。
-4. 必需 CI 全绿，分支满足当前的跟进目标分支要求，阻塞意见已处理，review 讨论全部解决。
-   每次新增提交后须重新核对批准。
-5. 保留的规则、提示词、技能与插件协议文件改动进入 `next`，或直接修改 `main` 上的对应内容时，取得 `zts212653` 批准。
-   晋升已在 `next` 批过的改动，无须再次取得主账号批准。
+3. 改动走 PR，任何人都不直推 `main`。
+4. 五项必过检查全绿：`arch-guard`、`go-test (ubuntu-latest)`、`go-test (windows-latest)`、
+   `web-test (ubuntu-latest)`、`web-test (windows-latest)`。分支已跟上最新 `main`，阻塞意见已处理，
+   review 讨论全部解决。
+5. 改动仓库所有者保留的文件（见下）时，要取得 `zts212653` 批准。GitHub 不会强制这一条，合入的人要自己核对。
 
-原有九个维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、`EdgarR1170`、
+满足以上条件后，有 Write 或以上权限的维护者即可合入，包括合入自己的 PR，不强制另一位维护者批准。
+没有 Write 权限的贡献者，由维护者审查并合入。`main` 保持线性历史，
+请用 **Squash and merge** 或 **Rebase and merge**。
+
+九个维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、`EdgarR1170`、
 `YukinaXSer`、`bkkzz`、`zlzfun`、`liu-zhengdong` 和 `LeslieKuo`。
-账号须有当前有效的 Write 或以上权限，才能用其批准满足代码负责人门禁。
 `LeslieKuo` 当前只有 Read 权限，仍保留在团队名单中，暂不具备代码负责人资格；CODEOWNERS 列出其余八个账号。
-本次更新不改变任何账号的仓库权限。[CODEOWNERS](CODEOWNERS) 给出各路径的有效审查者。
-`next` 由 GitHub 强制至少一位非作者的代码负责人批准；`main` 要求一位非作者批准和必需检查，
-GitHub 不强制代码负责人批准。适用批准和检查满足后，当前有 Write 或以上权限的维护者即可合入，
-包括已经取得独立批准的作者本人。
 
-**仓库主账号只保留下列规则、提示词、技能与插件协议文件：**
+[CODEOWNERS](CODEOWNERS) 写明改动需要别人再看一眼时该找谁。v2 架构、数据库结构、健康棘轮和 `.github/` 找
+`liu-zhengdong` 或 `whutzefengxie-ops`。审查的人用自己的 GitHub 账号，猫用作者账号审的不算。
 
-- 名单和贡献规则：所有受支持位置的 CODEOWNERS、MAINTAINERS.md、CONTRIBUTING.md、SECURITY.md。
-- 猫的 L0 与提示注入：`assets/system-prompts/`、`assets/prompt-templates/`、`assets/prompt-hooks/`、
-  `scripts/compile-system-prompt-l0.mjs`、`packages/api/src/domains/prompt-hooks/`、
-  `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`。
-- 猫的技能：`cat-cafe-skills/`。
-- L0 正文生成与提示注入的专用实现：
-  `packages/shared/src/l0-input.ts`；
-  `packages/shared/src/l0-input-capture.ts`；
-  `packages/api/src/domains/cats/services/context/governance-l0.ts`；
-  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`；
-  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`；
-  `packages/api/src/domains/cats/services/context/StagingContent.ts`；
-  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`；
-  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`；
-  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`；
-  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`。
-- 插件协议的采用：`packages/api/src/domains/plugin/host-inventory/contract-policy.ts`；
-  `packages/api/src/domains/plugin/host-inventory/manifest-verifier.ts`；
-  `packages/api/src/domains/plugin/desktop-window-runtime/presentation-manifest.ts`；
-  打包进来的全部 `packages/api/vendor/clowder-ai-plugin-*`（插件 contract、SDK 和记忆插件 contract）；
-  以及给这些包打的本地补丁 `patches/@clowder-ai__plugin-*`。
-  其他 Host 也在跑同一批目录插件，所以接受的协议范围、Host 清单校验和采用的 contract/SDK 版本是共用接口。
-  在 `packages/api/package.json` 或根 `package.json` 的 overrides 里改 Host 选用的 contract 或 SDK 版本，
-  或在根 `package.json` 的 `patchedDependencies` 里给插件包登记补丁，即使没有改动打包文件，也须取得 `zts212653` 批准。
+**仓库所有者只保留名单和贡献规则：** 所有受支持位置的 CODEOWNERS、MAINTAINERS.md、CONTRIBUTING.md
+和 SECURITY.md。v2 的其余内容都由维护者团队审查并负责。v1 那份更长的保留清单（提示词、技能和插件协议文件）
+只适用于 `legacy/v1`。
 
-修改或迁移这些保留路径进入 `next`，以及直接修改 `main` 上的对应内容，须取得 `zts212653` 批准；
-已经在 `next` 批过的改动，晋升时无须重复批准。其余范围由维护者团队审查并负责，包括记忆与生活部件及其路由、
-托付与等待路由、猫画像、`packages/mcp-server/`、Host 插件框架的其余部分和 `sync-manifest.yaml`。
-主账号与家里的猫参与大设计讨论，例如 #2119 的模块化和 #2056 的记忆设计；这些已移交范围的逐 PR 审查与合入由团队负责。
+如果改动会改变 Clowder AI 默认连接谁、默认发送什么，请在同一个 PR 里更新 README.md 的网络与隐私一节和 SECURITY.md。
 
-发版和 `next` 晋升 `main` 同样遵循独立审查与验证要求，已经在 `next` 批过的改动无须额外取得主账号签字；
-直接改 `main` 上的保留路径时，仍按上述约定请负责人核对。
-仓库 ruleset 和所有者已记录的“仅限 PR”例外权限继续生效；
-团队日常合入使用独立批准和必需检查。
+发版按 [docs/RELEASE.md](docs/RELEASE.md) 执行：版本改动先走 PR，发版脚本随后只推标签。
+仓库 ruleset 和所有者已记录的“仅限 PR”例外权限继续生效；团队日常合入走 PR，必过检查全绿即可。
 
 ### 4.4 方向对但质量不够
 
@@ -618,7 +561,7 @@ PR 方向正确但实现有明显差距时：
 
 跨上下文讨论时，**必须带仓库前缀**：
 
-- `clowder-ai#58` — 明确
+- `clowder-ai#58` 或 `clowder-ai-plugins#12` — 明确
 - `#58`（裸编号）— 只在 PR body 中用于 GitHub auto-close 语法（`Fixes #58`）
 
 **在评论、讨论、跨引用中，始终用完整前缀。**
@@ -629,9 +572,9 @@ PR 方向正确但实现有明显差距时：
 Fixed in {PR link}. Thank you for reporting!
 ```
 
-随 sync/release 关闭的 issue：
+随发版关闭的 issue：
 ```markdown
-Shipped in F{xxx} (PR #{sync_pr}). Thank you for reporting!
+Shipped in v{X.Y.Z}. Thank you for reporting!
 ```
 
 ### 追问补信息
@@ -639,7 +582,7 @@ Shipped in F{xxx} (PR #{sync_pr}). Thank you for reporting!
 ```markdown
 Thanks for filing this. To help us investigate, could you provide:
 
-1. **Environment**: OS, Node.js version, pnpm version
+1. **Environment**: OS, desktop app or CLI, output of `clowder version`
 2. **Steps to reproduce**: Exact commands you ran
 3. **Expected vs actual behavior**: What you expected and what happened
 
@@ -648,16 +591,15 @@ We'll revisit once we have more context.
 
 ---
 
-## 6. Feature 编号
+## 6. RFC 与决策记录
 
-Feature 编号（`F001`、`F002`、……）由**高级 maintainer 分配**。详见 [CONTRIBUTING.md](CONTRIBUTING.md#feature-numbering)，这里重述规则：
+v2 不使用 Feature 编号。`F001` 这类编号属于 v1，只在旧 issue 上保留供查阅。
 
-1. 贡献者开 Issue 描述功能
-2. Maintainer 讨论并批准
-3. 高级 maintainer 分配下一个可用 F 编号
-4. 按 Feature Doc 的验收标准实现
+1. 满足 [CONTRIBUTING.md](CONTRIBUTING.md) 中 RFC 触发条件的改动，先开 RFC issue。
+2. Maintainer 讨论并接受 RFC 后再实现。
+3. 长期有效的架构决策，在同一个 PR 里写进 [docs/ADR.md](docs/ADR.md)。
 
-**Bug 修复不分配 F 编号**——直接用 GitHub Issue 号追踪。
+Bug 修复用 GitHub Issue 号追踪。
 
 ---
 
@@ -668,6 +610,6 @@ Feature 编号（`F001`、`F002`、……）由**高级 maintainer 分配**。�
 1. 读完本指南和 [CONTRIBUTING.md](CONTRIBUTING.md)
 2. 设置仓库的 GitHub 通知
 3. 看看[当前标签列表](https://github.com/zts212653/clowder-ai/labels)，熟悉现有标签
-4. 浏览 `docs/features/` 了解活跃的 Feature Doc
-5. 看 `docs/ROADMAP.md` 了解当前优先级
+4. 读 [AGENTS.md](AGENTS.md) 和 [docs/ADR.md](docs/ADR.md)，了解 v2 的规则和决策
+5. 浏览 open 的 RFC issue，了解当前方向
 6. 从 Issue triage 开始——这是了解项目 scope 的最佳方式
