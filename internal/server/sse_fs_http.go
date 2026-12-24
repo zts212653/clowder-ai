@@ -300,6 +300,77 @@ func (s *Server) handleLocalDeferRestart(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handleLocalShutdown(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New("local shutdown endpoint only accepts direct loopback requests"))
+		return
+	}
+	s.lifecycle.handoverMu.RLock()
+	fn := s.lifecycle.shutdownFn
+	s.lifecycle.handoverMu.RUnlock()
+	if fn == nil {
+		writeErr(w, http.StatusNotImplemented, errors.New("local shutdown is not enabled on this instance"))
+		return
+	}
+	var req ShutdownRequest
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := fn(r.Context(), req); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	w.Header().Set("Connection", "close")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "shutting_down"})
+}
+
+func (s *Server) handleLocalBeginFactoryReset(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New("local factory-reset endpoint only accepts direct loopback requests"))
+		return
+	}
+	s.lifecycle.handoverMu.RLock()
+	fn := s.lifecycle.beginFactoryResetFn
+	s.lifecycle.handoverMu.RUnlock()
+	if fn == nil {
+		writeErr(w, http.StatusNotImplemented, errors.New("local factory reset is not enabled on this instance"))
+		return
+	}
+	var req BeginFactoryResetRequest
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	res, err := fn(r.Context(), req.DataPath)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	w.Header().Set("Connection", "close")
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleLocalResumeFactoryReset(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New("local factory-reset endpoint only accepts direct loopback requests"))
+		return
+	}
+	s.lifecycle.handoverMu.RLock()
+	fn := s.lifecycle.resumeFactoryResetFn
+	s.lifecycle.handoverMu.RUnlock()
+	if fn == nil {
+		writeErr(w, http.StatusNotImplemented, errors.New("local factory reset is not enabled on this instance"))
+		return
+	}
+	if err := fn(r.Context()); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	w.Header().Set("Connection", "close")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "resumed"})
+}
+
 func (s *Server) handleLocalPlannedRestart(w http.ResponseWriter, r *http.Request) {
 	if !isLoopbackRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New("local planned-restart endpoint only accepts direct loopback requests"))

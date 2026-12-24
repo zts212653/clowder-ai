@@ -10,9 +10,12 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
-
-	_ "modernc.org/sqlite"
 )
+
+// Note: SQLite reads below rely on the "sqlite" database/sql driver registered
+// by the host binary (cmd/clowder via internal/store) so lightweight packages
+// importing internal/runtime (such as the thin desktop shell via plugins/storage)
+// do not link modernc.org/sqlite (~7 MB).
 
 // AntigravityGeminiDirEnv carries an isolated `.gemini` directory path from
 // accounts.PrepareRuntime into AntigravityRunner so `agy acp` receives

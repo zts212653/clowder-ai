@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/server"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
@@ -39,7 +39,7 @@ func (u *desktopUpdater) queryWorking(backendURL string) ([]string, error) {
 // backend (e.g. triggered by `clowder update --from-source` while topics are active):
 // it records the pending update and watches for all topics to settle idle before
 // performing a quiet relaunch.
-func (u *desktopUpdater) ArmDeferredRestart(_ context.Context, req server.DeferRestartRequest) (server.DeferRestartResult, error) {
+func (u *desktopUpdater) ArmDeferredRestart(_ context.Context, req handoff.DeferRestartRequest) (handoff.DeferRestartResult, error) {
 	var install *updater.DesktopInstall
 	if p := strings.TrimSpace(req.DesktopPath); p != "" {
 		if detected, ok := updater.DetectDesktopInstall(p); ok {
@@ -57,7 +57,7 @@ func (u *desktopUpdater) ArmDeferredRestart(_ context.Context, req server.DeferR
 		}
 	}
 	if install == nil {
-		return server.DeferRestartResult{Armed: false, Mode: "desktop"}, errors.New("无法定位当前桌面端安装路径")
+		return handoff.DeferRestartResult{Armed: false, Mode: "desktop"}, errors.New("无法定位当前桌面端安装路径")
 	}
 
 	tag := strings.TrimSpace(req.TargetVersion)
@@ -81,7 +81,7 @@ func (u *desktopUpdater) ArmDeferredRestart(_ context.Context, req server.DeferR
 		st.Error = ""
 	})
 	u.armIdleRestartWatcher(install, tag)
-	return server.DeferRestartResult{
+	return handoff.DeferRestartResult{
 		Armed:         true,
 		Mode:          "desktop",
 		TargetVersion: tag,

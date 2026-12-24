@@ -35,17 +35,10 @@ type SystemRuntimeInfo struct {
 }
 
 // SystemRestartRequest controls a user-initiated restart via POST /api/v1/system/restart.
-type SystemRestartRequest struct {
-	Mode   string `json:"mode,omitempty"` // "auto" (default) | "now" | "when_idle"
-	Reason string `json:"reason,omitempty"`
-}
+type SystemRestartRequest = handoff.SystemRestartRequest
 
 // SystemRestartResult reports the accepted or guarded outcome of POST /api/v1/system/restart.
-type SystemRestartResult struct {
-	Status        string   `json:"status"`             // "restarting" | "waiting_idle" | "confirm_required"
-	Strategy      string   `json:"strategy,omitempty"` // "hot_handover" | "planned_restart" | "deferred_idle"
-	WorkingTopics []string `json:"workingTopics,omitempty"`
-}
+type SystemRestartResult = handoff.SystemRestartResult
 
 // SystemOpenRequest opens a host log file or data directory locally via POST /api/v1/system/open.
 type SystemOpenRequest struct {

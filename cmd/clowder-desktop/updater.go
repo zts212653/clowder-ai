@@ -15,9 +15,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
-	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -34,9 +32,10 @@ type desktopUpdater struct {
 	app                     *application.App
 	mainWin                 *application.WebviewWindow
 	backendURL              string
-	embedded                *localserver.Instance
+	attached                bool
 	dataPath                string
 	quitting                *atomic.Bool
+	keepBackendOnQuit       *atomic.Bool
 	menuItem                *application.MenuItem
 	repo                    string
 	apiBase                 string
@@ -48,6 +47,7 @@ type desktopUpdater struct {
 	clearPlannedRestartFn   func(ctx context.Context) error
 	scheduleRelaunchFn      func(*updater.DesktopInstall, time.Duration) error
 	queryWorkingFn          func(string) ([]string, error)
+	supportsHotHandoverFn   func() bool
 	quitAppFn               func()
 	forceExitFn             func(int)
 	appUpdateProviderFn     func() (plugins.ActiveAppUpdateProvider, bool)
@@ -71,8 +71,9 @@ func newDesktopUpdater(
 	app *application.App,
 	mainWin *application.WebviewWindow,
 	backendURL string,
-	embedded *localserver.Instance,
+	attached bool,
 	quitting *atomic.Bool,
+	keepBackendOnQuit *atomic.Bool,
 	menuItem *application.MenuItem,
 	currentVersion string,
 ) *desktopUpdater {
@@ -81,8 +82,9 @@ func newDesktopUpdater(
 		app:                 app,
 		mainWin:             mainWin,
 		backendURL:          backendURL,
-		embedded:            embedded,
+		attached:            attached,
 		quitting:            quitting,
+		keepBackendOnQuit:   keepBackendOnQuit,
 		menuItem:            menuItem,
 		repo:                repo,
 		apiBase:             apiBase,
@@ -122,17 +124,17 @@ func (u *desktopUpdater) SetProgressCallback(onProgress func(updater.UpdateProgr
 	u.mu.Unlock()
 }
 
-func (u *desktopUpdater) SetBackend(backendURL string, embedded *localserver.Instance) {
+func (u *desktopUpdater) SetBackend(backendURL string, attached bool) {
 	u.mu.Lock()
 	u.backendURL = backendURL
-	u.embedded = embedded
+	u.attached = attached
 	u.mu.Unlock()
 }
 
-func (u *desktopUpdater) getBackend() (string, *localserver.Instance) {
+func (u *desktopUpdater) getBackend() (string, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.backendURL, u.embedded
+	return u.backendURL, u.attached
 }
 
 func (u *desktopUpdater) Status() updater.UpdateStatus {
@@ -578,31 +580,55 @@ func (u *desktopUpdater) performUpdate(rel *updater.Release, install *updater.De
 }
 
 func (u *desktopUpdater) tryRestartNow(install *updater.DesktopInstall, tag string, forceRestart bool) {
-	backendURL, embedded := u.getBackend()
-	// 1. Embedded desktop on Unix: hand off the live socket to the new desktop app
-	// immediately even while topics are working; this process hides and drains silently.
-	if embedded != nil && handoff.Supported() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		_, err := embedded.Handover(ctx, server.HandoverRequest{Reason: "desktop update " + tag})
+	backendURL, attached := u.getBackend()
+
+	// 1. Unix hot handover: transfer the live socket inside `clowder serve` to the
+	//    updated CLI binary without interrupting any active topics, then relaunch
+	//    this thin desktop shell while keeping the new backend alive across quit.
+	hotHandover := handoff.Supported()
+	if u.supportsHotHandoverFn != nil {
+		hotHandover = u.supportsHotHandoverFn()
+	}
+	if hotHandover && backendURL != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, err := handoff.RequestHandover(ctx, backendURL, handoff.HandoverRequest{
+			ExePath: install.CLIBinPath,
+			Reason:  "desktop update " + tag,
+		})
 		cancel()
 		if err == nil {
+			if u.keepBackendOnQuit != nil {
+				u.keepBackendOnQuit.Store(true)
+			}
+			if err := u.scheduleRelaunch(install, 1*time.Second); err != nil {
+				if u.keepBackendOnQuit != nil {
+					u.keepBackendOnQuit.Store(false)
+				}
+				u.updateStatus(func(st *updater.UpdateStatus) {
+					st.State = updater.UpdateStateError
+					st.Error = dt(
+						fmt.Sprintf("已成功更新至 %s，但自动重启失败（%v），请退出后重新打开 Clowder AI。", tag, err),
+						fmt.Sprintf("Updated to %s, but auto-relaunch failed (%v). Please quit and reopen Clowder AI.", tag, err),
+					)
+				})
+				return
+			}
+			u.quitForRelaunch()
 			return
 		}
-		log.Printf("warn: desktop hot handover failed (%v); falling back to idle-guarded relaunch", err)
+		log.Printf("warn: backend hot handover during desktop update failed (%v); falling back to idle-guarded relaunch", err)
 	}
 
-	// 2. Attached desktop (external server): hot-reload the external server if supported,
-	// then relaunch this thin desktop shell without interrupting any running agents.
-	if embedded == nil {
-		if handoff.Supported() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_, _ = localserver.RequestHandover(ctx, backendURL, server.HandoverRequest{
-				ExePath: install.CLIBinPath,
-				Reason:  "desktop update " + tag,
-			})
-			cancel()
+	// 2. Non-handover platforms (Windows) with external attached server: only relaunch
+	//    this thin desktop shell without interrupting the user's external server.
+	if attached {
+		if u.keepBackendOnQuit != nil {
+			u.keepBackendOnQuit.Store(true)
 		}
 		if err := u.scheduleRelaunch(install, 1*time.Second); err != nil {
+			if u.keepBackendOnQuit != nil {
+				u.keepBackendOnQuit.Store(false)
+			}
 			u.updateStatus(func(st *updater.UpdateStatus) {
 				st.State = updater.UpdateStateError
 				st.Error = dt(
@@ -616,7 +642,7 @@ func (u *desktopUpdater) tryRestartNow(install *updater.DesktopInstall, tag stri
 		return
 	}
 
-	// 3. Fallback (Windows or handover failure): guard against interrupting active topics unless forced.
+	// 3. Desktop-managed backend on Windows: guard against interrupting active topics unless forced.
 	if !forceRestart {
 		if working, err := u.queryWorking(backendURL); err == nil && len(working) > 0 {
 			u.setMenuLabel(dt("已就绪 "+tag+" · 空闲后自动重启", "Ready "+tag+" · Auto-Restart When Idle"), true)
@@ -632,18 +658,17 @@ func (u *desktopUpdater) tryRestartNow(install *updater.DesktopInstall, tag stri
 	u.StopIdleWatcher()
 
 	// Flush active streams and persist a one-shot short-TTL handover manifest BEFORE
-	// scheduling relaunch / entering quitForRelaunch() so even if the 8s quit watchdog
-	// force-exits, active topics are safely preserved and auto-resumed on next launch.
+	// shutting down the managed clowder serve and relaunching the new desktop shell.
 	restartReason := "desktop update " + tag
 	prepCtx, prepCancel := context.WithTimeout(context.Background(), 3*time.Second)
-	if err := u.preparePlannedRestart(prepCtx, embedded, restartReason); err != nil {
+	if err := u.preparePlannedRestart(prepCtx, backendURL, restartReason); err != nil {
 		log.Printf("warn: prepare planned restart before desktop relaunch: %v", err)
 	}
 	prepCancel()
 
 	if err := u.scheduleRelaunch(install, 1*time.Second); err != nil {
 		clearCtx, clearCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = u.clearPlannedRestart(clearCtx, embedded)
+		_ = u.clearPlannedRestart(clearCtx, backendURL)
 		clearCancel()
 		u.updateStatus(func(st *updater.UpdateStatus) {
 			st.State = updater.UpdateStateError
@@ -654,26 +679,28 @@ func (u *desktopUpdater) tryRestartNow(install *updater.DesktopInstall, tag stri
 		})
 		return
 	}
+	// Let cleanup() gracefully shut down the old managed `clowder serve` so the relaunched
+	// desktop shell immediately spawns the updated `clowder.exe serve` and auto-resumes turns.
 	u.quitForRelaunch()
 }
 
-func (u *desktopUpdater) preparePlannedRestart(ctx context.Context, embedded *localserver.Instance, reason string) error {
+func (u *desktopUpdater) preparePlannedRestart(ctx context.Context, backendURL, reason string) error {
 	if u.preparePlannedRestartFn != nil {
 		return u.preparePlannedRestartFn(ctx, reason)
 	}
-	if embedded != nil {
-		_, err := embedded.PreparePlannedRestart(ctx, reason, false)
+	if strings.TrimSpace(backendURL) != "" {
+		_, err := handoff.RequestPlannedRestart(ctx, backendURL, handoff.PlannedRestartRequest{Reason: reason})
 		return err
 	}
 	return nil
 }
 
-func (u *desktopUpdater) clearPlannedRestart(ctx context.Context, embedded *localserver.Instance) error {
+func (u *desktopUpdater) clearPlannedRestart(ctx context.Context, backendURL string) error {
 	if u.clearPlannedRestartFn != nil {
 		return u.clearPlannedRestartFn(ctx)
 	}
-	if embedded != nil {
-		return embedded.ClearPlannedRestart(ctx)
+	if strings.TrimSpace(backendURL) != "" {
+		return handoff.ClearPlannedRestart(ctx, backendURL)
 	}
 	return nil
 }
@@ -700,16 +727,17 @@ func (u *desktopUpdater) quitForRelaunch() {
 			timeout = defaultQuitWatchdogTimeout
 		}
 		exitFn := u.forceExitFn
-		_, embedded := u.getBackend()
+		backendURL, attached := u.getBackend()
+		keepBackend := u.keepBackendOnQuit != nil && u.keepBackendOnQuit.Load()
 		go func() {
 			timer := time.NewTimer(timeout)
 			defer timer.Stop()
 			<-timer.C
 			log.Printf("warn: desktop quit exceeded %s during update relaunch; forcing exit so updated app can start", timeout)
 			releaseDesktopInstance()
-			if embedded != nil && !embedded.HandedOff() {
+			if !keepBackend && !attached && strings.TrimSpace(backendURL) != "" {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = embedded.Close(ctx)
+				_ = handoff.RequestShutdown(ctx, backendURL, "desktop update relaunch timeout")
 				cancel()
 			}
 			exitFn(0)

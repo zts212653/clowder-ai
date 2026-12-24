@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 )
 
 func TestFactoryResetBridgeGuards(t *testing.T) {
 	dir := t.TempDir()
-	target := &backendTarget{Attached: true, Instance: &localserver.Instance{}}
+	target := &backendTarget{URL: "http://127.0.0.1:4321", Attached: true}
 	shell := &desktopShell{dataPath: filepath.Join(dir, "clowder.db"), backendCtrl: &desktopBackendController{target: target}}
 	c := &desktopSystemController{shell: shell}
 	b := &desktopBridge{token: "isolated-test"}
@@ -43,10 +43,10 @@ func TestFactoryResetBridgeGuards(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	c.beginResetFn = func(context.Context, string) ([]localserver.ResetTopic, func(), error) {
+	c.beginResetFn = func(context.Context, string) ([]handoff.ResetTopic, func(), error) {
 		close(entered)
 		<-release
-		return []localserver.ResetTopic{{ID: "topic-id", Title: "busy topic", Status: "working"}}, nil, nil
+		return []handoff.ResetTopic{{ID: "topic-id", Title: "busy topic", Status: "working"}}, nil, nil
 	}
 	result := make(chan *httptest.ResponseRecorder, 1)
 	go func() { result <- post("RESET", dir, b.token) }()
@@ -62,7 +62,7 @@ func TestFactoryResetBridgeGuards(t *testing.T) {
 	}
 	w := <-result
 	var body struct {
-		WorkingTopics []localserver.ResetTopic `json:"workingTopics"`
+		WorkingTopics []handoff.ResetTopic `json:"workingTopics"`
 	}
 	if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.WorkingTopics) != 1 || body.WorkingTopics[0].ID != "topic-id" {
 		t.Fatalf("busy response: %d %s", w.Code, w.Body)
