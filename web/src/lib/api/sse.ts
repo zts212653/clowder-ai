@@ -14,7 +14,6 @@ import type {
   Approval,
   AuthRequiredEvent,
   CatCafePreset,
-  DetectedHarness,
   GroupResult,
   Message,
   Project,
@@ -217,7 +216,6 @@ export interface GlobalSSEHandlers {
   onGroupsChanged?: (d: GroupResult) => void;
   onProjectsChanged?: (d: { projects?: Project[]; deletedProjectId?: string }) => void;
   onAgentsChanged?: (d: { agents?: Agent[] }) => void;
-  onHarnessesChanged?: (d: { harnesses?: DetectedHarness[] }) => void;
   onUIStyleChanged?: (d: UIStyleSnapshot) => void;
   onUserProfileUpdated?: (p: UserProfile) => void;
   onAutoCheck?: (enabled: boolean) => void;
@@ -275,7 +273,6 @@ const GLOBAL_SSE_DISPATCHERS: Record<string, (val: unknown) => void> = {
   topic_groups_changed: (v) => dispatchGlobal((s, d) => s.onGroupsChanged?.(d), v as GroupResult),
   projects_changed: (v) => dispatchGlobal((s, d) => s.onProjectsChanged?.(d), v as { projects?: Project[]; deletedProjectId?: string }),
   agents_changed: (v) => dispatchGlobal((s, d) => s.onAgentsChanged?.(d), v as { agents?: Agent[] }),
-  harnesses_changed: (v) => dispatchGlobal((s, d) => s.onHarnessesChanged?.(d), v as { harnesses?: DetectedHarness[] }),
   ui_style_changed: (v) => dispatchGlobal((s, d) => s.onUIStyleChanged?.(d), v as UIStyleSnapshot),
   user_profile_updated: (v) => dispatchGlobal((s, d) => s.onUserProfileUpdated?.(d), v as UserProfile),
   update_auto_check: (v) => dispatchGlobal((s, d) => s.onAutoCheck?.(d), (v as { enabled: boolean }).enabled),
@@ -379,7 +376,6 @@ function ensureSharedGlobalES(preserveOpenedOnce = false): void {
     "topic_groups_changed",
     "projects_changed",
     "agents_changed",
-    "harnesses_changed",
     "ui_style_changed",
     "user_profile_updated",
     "update_auto_check",

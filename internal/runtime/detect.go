@@ -186,123 +186,76 @@ func buildHarnessSkeleton(spec AdapterSpec) DetectedHarness {
 	return h
 }
 
-func cloneDetectedHarnesses(src []DetectedHarness) []DetectedHarness {
-	out := make([]DetectedHarness, len(src))
-	copy(out, src)
-	return out
-}
-
 // DetectLocalHarnesses probes locally installed CLI harnesses concurrently,
 // collecting their versions and live available models & reasoning effort levels
 // from the single BuiltinSpecs() source of truth.
 func DetectLocalHarnesses(ctx context.Context) []DetectedHarness {
-	return DetectLocalHarnessesProgressive(ctx, nil)
-}
-
-// DetectLocalHarnessesProgressive probes locally installed CLI harnesses concurrently
-// and invokes onUpdate with an immutable snapshot after fast binary discovery and
-// whenever any individual version, auth, or model probe completes.
-func DetectLocalHarnessesProgressive(ctx context.Context, onUpdate func([]DetectedHarness)) []DetectedHarness {
 	specs := AllSpecs()
 	out := make([]DetectedHarness, len(specs))
-	var resolveWG sync.WaitGroup
+	var wg sync.WaitGroup
 	for i, spec := range specs {
 		out[i] = buildHarnessSkeleton(spec)
-		resolveWG.Add(1)
+		wg.Add(1)
 		go func(idx int, sp AdapterSpec) {
-			defer resolveWG.Done()
-			if p, ok := ResolveSpecBinary(sp); ok && p != "" {
-				out[idx].Installed = true
-				out[idx].Path = p
-			}
+			defer wg.Done()
+			probeSingleLocalHarness(ctx, sp, &out[idx])
 		}(i, spec)
 	}
-	resolveWG.Wait()
+	wg.Wait()
+	return out
+}
 
-	var mu sync.Mutex
-	var publishMu sync.Mutex
-	publish := func() {
-		if onUpdate == nil {
-			return
-		}
-		publishMu.Lock()
-		defer publishMu.Unlock()
-		mu.Lock()
-		snap := cloneDetectedHarnesses(out)
-		mu.Unlock()
-		onUpdate(snap)
+func probeSingleLocalHarness(ctx context.Context, sp AdapterSpec, dst *DetectedHarness) {
+	p, ok := ResolveSpecBinary(sp)
+	if !ok || p == "" {
+		return
 	}
-	publish()
+	dst.Installed = true
+	dst.Path = p
 
-	var probeWG sync.WaitGroup
-	for i, spec := range specs {
-		if !out[i].Installed {
-			continue
-		}
-		binPath := out[i].Path
-		if !spec.SkipVersionProbe {
-			probeWG.Add(1)
-			go func(idx int, p string) {
-				defer probeWG.Done()
-				v := probeBinaryVersion(ctx, p)
-				if v == "" {
-					return
-				}
-				mu.Lock()
-				out[idx].Version = v
-				mu.Unlock()
-				publish()
-			}(i, binPath)
-		}
-		if spec.ProbeModels != nil {
-			probeWG.Add(1)
-			go func(idx int, sp AdapterSpec, p string) {
-				defer probeWG.Done()
-				probed, ok := sp.ProbeModels(ctx, p)
-				if !ok {
-					return
-				}
-				mu.Lock()
-				out[idx].ModelOptions = probed.Options
-				out[idx].Models = modelIDsFromOptions(probed.Options)
-				out[idx].ModelsSource = "live"
+	var innerWG sync.WaitGroup
+	if !sp.SkipVersionProbe {
+		innerWG.Add(1)
+		go func() {
+			defer innerWG.Done()
+			dst.Version = probeBinaryVersion(ctx, p)
+		}()
+	}
+	if sp.ProbeModels != nil {
+		innerWG.Add(1)
+		go func() {
+			defer innerWG.Done()
+			if probed, ok := sp.ProbeModels(ctx, p); ok {
+				dst.ModelOptions = probed.Options
+				dst.Models = modelIDsFromOptions(probed.Options)
+				dst.ModelsSource = "live"
 				if probed.DefaultModel != "" {
-					out[idx].DefaultModel = probed.DefaultModel
+					dst.DefaultModel = probed.DefaultModel
 				}
 				if probed.DefaultModelLabel != "" {
-					out[idx].DefaultModelLabel = probed.DefaultModelLabel
+					dst.DefaultModelLabel = probed.DefaultModelLabel
 				}
 				if len(probed.DefaultEffortLevels) > 0 {
-					out[idx].DefaultEffortLevels = probed.DefaultEffortLevels
+					dst.DefaultEffortLevels = probed.DefaultEffortLevels
 				}
 				if probed.DefaultEffort != "" {
-					out[idx].DefaultEffort = probed.DefaultEffort
+					dst.DefaultEffort = probed.DefaultEffort
 				}
-				mu.Unlock()
-				publish()
-			}(i, spec, binPath)
-		}
-		if spec.Auth != nil && spec.Auth.CheckAuth != nil {
-			probeWG.Add(1)
-			go func(idx int, sp AdapterSpec, p string) {
-				defer probeWG.Done()
-				st := sp.Auth.CheckAuth(ctx, p)
-				mu.Lock()
-				out[idx].AuthStatus = st.State
-				out[idx].AuthAccount = st.Account
-				out[idx].AuthDetail = st.Detail
-				out[idx].AuthProvider = st.Provider
-				mu.Unlock()
-				publish()
-			}(i, spec, binPath)
-		}
+			}
+		}()
 	}
-	probeWG.Wait()
-
-	mu.Lock()
-	finalSnap := cloneDetectedHarnesses(out)
-	mu.Unlock()
-	return finalSnap
+	if sp.Auth != nil && sp.Auth.CheckAuth != nil {
+		innerWG.Add(1)
+		go func() {
+			defer innerWG.Done()
+			st := sp.Auth.CheckAuth(ctx, p)
+			dst.AuthStatus = st.State
+			dst.AuthAccount = st.Account
+			dst.AuthDetail = st.Detail
+			dst.AuthProvider = st.Provider
+		}()
+	}
+	innerWG.Wait()
 }
 
 func probeBinaryVersion(ctx context.Context, binPath string) string {

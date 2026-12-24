@@ -78,21 +78,11 @@ type serverBrowserState struct {
 	detectedAt    time.Time
 }
 
-type harnessProbeRun struct {
-	done      chan struct{}
-	startedAt time.Time
-	gen       uint64
-	refresh   bool
-	baseCache []runtime.DetectedHarness
-}
-
 type serverHarnessState struct {
 	mu                      sync.Mutex
 	cache                   []runtime.DetectedHarness
-	cachePartial            bool
 	generation              uint64
-	inFlight                *harnessProbeRun
-	fastWait                time.Duration // optional override for HTTP fast-return window
+	inFlight                chan struct{}
 	detectFn                func(context.Context) []runtime.DetectedHarness
 	autoProvisionMu         sync.Mutex
 	agentMutationMu         sync.Mutex

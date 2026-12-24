@@ -66,84 +66,38 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-const defaultHarnessFastWait = 400 * time.Millisecond
-
-func (s *Server) harnessFastWait() time.Duration {
-	s.harnessState.mu.Lock()
-	d := s.harnessState.fastWait
-	s.harnessState.mu.Unlock()
-	if d > 0 {
-		return d
-	}
-	return defaultHarnessFastWait
-}
-
 func (s *Server) invalidateHarnessesCache() {
 	s.harnessState.mu.Lock()
 	s.harnessState.cache = nil
-	s.harnessState.cachePartial = false
 	s.harnessState.generation++
+	s.harnessState.inFlight = nil
 	s.harnessState.mu.Unlock()
 }
 
 // triggerAsyncHarnessRefresh schedules a tracked background harness refresh that is
 // cancelled and reaped when Server.Close() runs.
-func (s *Server) triggerAsyncHarnessRefresh(refresh bool, timeout time.Duration) {
-	s.lifecycle.mu.Lock()
-	if s.lifecycle.closed {
-		s.lifecycle.mu.Unlock()
-		return
-	}
-	parent := s.lifecycle.ctx
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-
-	go func() {
-		defer s.lifecycle.bgWG.Done()
-		ctx, cancel := context.WithTimeout(parent, timeout)
-		defer cancel()
-		_, _ = s.getHarnesses(ctx, refresh)
-	}()
+func (s *Server) triggerAsyncHarnessRefresh(refresh bool, _ time.Duration) {
+	_, _, _ = s.startHarnessProbe(refresh)
 }
 
 // WarmHarnesses asynchronously primes the local harness & model cache after startup.
-func (s *Server) WarmHarnesses(ctx context.Context) {
-	s.lifecycle.mu.Lock()
-	if s.lifecycle.closed {
-		s.lifecycle.mu.Unlock()
-		return
-	}
-	lifeCtx := s.lifecycle.ctx
-	s.lifecycle.bgWG.Add(1)
-	s.lifecycle.mu.Unlock()
-
-	go func() {
-		defer s.lifecycle.bgWG.Done()
-		if ctx == nil {
-			ctx = lifeCtx
-		} else {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithCancel(ctx)
-			stop := context.AfterFunc(lifeCtx, cancel)
-			defer stop()
-			defer cancel()
-		}
-		_, _ = s.getHarnesses(ctx, false)
-	}()
+func (s *Server) WarmHarnesses(_ context.Context) {
+	_, _, _ = s.startHarnessProbe(false)
 }
 
-// ensureHarnessProbe returns an already-complete cached snapshot when available,
-// or joins/starts the single in-flight background probe for the current cache generation.
-func (s *Server) ensureHarnessProbe(refresh bool) ([]runtime.DetectedHarness, *harnessProbeRun, error) {
+// startHarnessProbe returns an existing cache hit immediately, or joins/starts the
+// single background probe for the current cache generation without blocking callers.
+func (s *Server) startHarnessProbe(refresh bool) ([]runtime.DetectedHarness, chan struct{}, error) {
 	s.harnessState.mu.Lock()
-	if !refresh && len(s.harnessState.cache) > 0 && !s.harnessState.cachePartial {
+	if !refresh && len(s.harnessState.cache) > 0 {
 		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
 		return cached, nil, nil
 	}
-	if run := s.harnessState.inFlight; run != nil && run.gen == s.harnessState.generation {
+	if ch := s.harnessState.inFlight; ch != nil {
+		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
-		return nil, run, nil
+		return cached, ch, nil
 	}
 	s.harnessState.mu.Unlock()
 
@@ -165,29 +119,26 @@ func (s *Server) ensureHarnessProbe(refresh bool) ([]runtime.DetectedHarness, *h
 	s.lifecycle.mu.Unlock()
 
 	s.harnessState.mu.Lock()
-	if !refresh && len(s.harnessState.cache) > 0 && !s.harnessState.cachePartial {
+	if !refresh && len(s.harnessState.cache) > 0 {
 		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
 		s.lifecycle.bgWG.Done()
 		return cached, nil, nil
 	}
-	if run := s.harnessState.inFlight; run != nil && run.gen == s.harnessState.generation {
+	if ch := s.harnessState.inFlight; ch != nil {
+		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
 		s.lifecycle.bgWG.Done()
-		return nil, run, nil
+		return cached, ch, nil
 	}
-	run := &harnessProbeRun{
-		done:      make(chan struct{}),
-		startedAt: time.Now(),
-		gen:       s.harnessState.generation,
-		refresh:   refresh,
-		baseCache: s.harnessState.cache,
-	}
-	s.harnessState.inFlight = run
+	ch := make(chan struct{})
+	gen := s.harnessState.generation
+	baseCache := s.harnessState.cache
+	s.harnessState.inFlight = ch
 	s.harnessState.mu.Unlock()
 
-	go s.runHarnessProbe(baseCtx, run)
-	return nil, run, nil
+	go s.runHarnessProbe(baseCtx, ch, gen, refresh, baseCache)
+	return baseCache, ch, nil
 }
 
 func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.DetectedHarness, error) {
@@ -198,25 +149,22 @@ func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.Dete
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		cached, run, err := s.ensureHarnessProbe(refresh)
+		cached, ch, err := s.startHarnessProbe(refresh)
 		if err != nil {
 			return nil, err
 		}
-		if run == nil {
+		if ch == nil {
 			return cached, nil
 		}
 		select {
-		case <-run.done:
-			if s.lifecycle.ctx != nil {
-				if err := s.lifecycle.ctx.Err(); err != nil {
-					return nil, err
-				}
+		case <-ch:
+			if s.lifecycle.ctx != nil && s.lifecycle.ctx.Err() != nil {
+				return nil, s.lifecycle.ctx.Err()
 			}
 			s.harnessState.mu.Lock()
 			cached = s.harnessState.cache
-			partial := s.harnessState.cachePartial
 			s.harnessState.mu.Unlock()
-			if len(cached) > 0 && !partial {
+			if len(cached) > 0 {
 				return cached, nil
 			}
 			refresh = false
@@ -226,68 +174,25 @@ func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.Dete
 	}
 }
 
-// getHarnessesFast serves HTTP callers within a short bounded fast window while
-// letting slow CLI probes finish asynchronously in the background.
-func (s *Server) getHarnessesFast(ctx context.Context, refresh bool) ([]runtime.DetectedHarness, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	cached, run, err := s.ensureHarnessProbe(refresh)
-	if err != nil {
-		return nil, err
-	}
-	if run == nil {
-		return cached, nil
-	}
-
-	remaining := s.harnessFastWait() - time.Since(run.startedAt)
-	if remaining > 0 {
-		timer := time.NewTimer(remaining)
-		defer timer.Stop()
-		select {
-		case <-run.done:
-		case <-timer.C:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	if s.lifecycle.ctx != nil {
-		if err := s.lifecycle.ctx.Err(); err != nil {
-			return nil, err
-		}
-	}
-
-	s.harnessState.mu.Lock()
-	snap := s.harnessState.cache
-	s.harnessState.mu.Unlock()
-	if len(snap) > 0 {
-		return snap, nil
-	}
-	return runtime.BuildLocalHarnessSkeletons(), nil
-}
-
-func (s *Server) runHarnessProbe(baseCtx context.Context, run *harnessProbeRun) {
+func (s *Server) runHarnessProbe(baseCtx context.Context, ch chan struct{}, gen uint64, refresh bool, baseCache []runtime.DetectedHarness) {
 	defer s.lifecycle.bgWG.Done()
-	doneClosed := false
-	closeRun := func() {
-		if !doneClosed {
-			doneClosed = true
-			close(run.done)
+	closed := false
+	closeDone := func() {
+		if !closed {
+			closed = true
+			close(ch)
 		}
 	}
 	defer func() {
 		s.harnessState.mu.Lock()
-		if s.harnessState.inFlight == run {
+		if s.harnessState.inFlight == ch {
 			s.harnessState.inFlight = nil
 		}
 		s.harnessState.mu.Unlock()
-		closeRun()
+		closeDone()
 	}()
 
-	if run.refresh {
+	if refresh {
 		runtime.HydrateProcessPATH(true)
 		if s.accounts != nil {
 			s.accounts.InvalidateCache()
@@ -308,38 +213,26 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, run *harnessProbeRun) 
 	if detectFn != nil {
 		detected = detectFn(probeCtx)
 	} else {
-		detected = runtime.DetectLocalHarnessesProgressive(probeCtx, func(partial []runtime.DetectedHarness) {
-			if baseCtx.Err() != nil {
-				return
-			}
-			preserveCachedHarnessFields(partial, run.baseCache)
-			s.harnessState.mu.Lock()
-			if s.harnessState.generation == run.gen {
-				s.harnessState.cache = partial
-				s.harnessState.cachePartial = true
-			}
-			s.harnessState.mu.Unlock()
-		})
+		detected = runtime.DetectLocalHarnesses(probeCtx)
 	}
 	if baseCtx.Err() != nil {
 		return
 	}
 
-	preserveCachedLiveModels(detected, run.baseCache)
+	preserveCachedLiveModels(detected, baseCache)
 
 	s.harnessState.mu.Lock()
-	current := s.harnessState.generation == run.gen
+	current := s.harnessState.generation == gen
 	if current {
 		s.harnessState.cache = detected
-		s.harnessState.cachePartial = false
 	}
-	if s.harnessState.inFlight == run {
+	if s.harnessState.inFlight == ch {
 		s.harnessState.inFlight = nil
 	}
 	s.harnessState.mu.Unlock()
 
 	if !current {
-		closeRun()
+		closeDone()
 		return
 	}
 
@@ -352,61 +245,10 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, run *harnessProbeRun) 
 	}
 	s.harnessState.authFailureMu.Unlock()
 
-	// Unblock callers waiting on the probe result as soon as cache & auth readiness are updated.
-	closeRun()
-
+	closeDone()
 	s.syncNewLibraryTargets()
 	s.maybeAutoProvisionAgents(baseCtx, readyAdaptersFromHarnesses(detected))
 	s.publishAgentsChanged(context.Background(), nil)
-	s.publishHarnessesChanged(detected)
-}
-
-func (s *Server) publishHarnessesChanged(harnesses []runtime.DetectedHarness) {
-	if s == nil || s.engine == nil || len(harnesses) == 0 {
-		return
-	}
-	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
-		Type: "harnesses_changed",
-		Data: map[string]any{"harnesses": harnesses},
-	})
-}
-
-func preserveCachedHarnessFields(partial, cached []runtime.DetectedHarness) {
-	if len(cached) == 0 {
-		return
-	}
-	prevByID := make(map[string]runtime.DetectedHarness, len(cached))
-	for _, prev := range cached {
-		prevByID[prev.ID] = prev
-	}
-	for i := range partial {
-		cur := partial[i]
-		if !cur.Installed {
-			continue
-		}
-		prev, ok := prevByID[cur.ID]
-		if !ok || !prev.Installed {
-			continue
-		}
-		if cur.Version == "" && prev.Version != "" {
-			partial[i].Version = prev.Version
-		}
-		if cur.AuthStatus == "" && prev.AuthStatus != "" {
-			partial[i].AuthStatus = prev.AuthStatus
-			partial[i].AuthAccount = prev.AuthAccount
-			partial[i].AuthDetail = prev.AuthDetail
-			partial[i].AuthProvider = prev.AuthProvider
-		}
-		if cur.ModelsSource != "live" && prev.ModelsSource == "live" {
-			partial[i].Models = prev.Models
-			partial[i].ModelOptions = prev.ModelOptions
-			partial[i].ModelsSource = prev.ModelsSource
-			partial[i].DefaultModel = prev.DefaultModel
-			partial[i].DefaultModelLabel = prev.DefaultModelLabel
-			partial[i].DefaultEffortLevels = prev.DefaultEffortLevels
-			partial[i].DefaultEffort = prev.DefaultEffort
-		}
-	}
 }
 
 func (s *Server) lifeCtxOrBg() context.Context {
@@ -536,13 +378,15 @@ func preserveCachedLiveModels(detected, cached []runtime.DetectedHarness) {
 
 func (s *Server) handleListHarnesses(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
-
-	detected, err := s.getHarnessesFast(r.Context(), refresh)
+	cached, _, err := s.startHarnessProbe(refresh)
 	if err != nil {
 		writeErr(w, http.StatusRequestTimeout, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"harnesses": detected})
+	if len(cached) == 0 {
+		cached = runtime.BuildLocalHarnessSkeletons()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"harnesses": cached})
 }
 
 func (s *Server) lookupDefaultEffort(_ context.Context, adapter, model string) string {

@@ -106,6 +106,9 @@ func TestExternalPiLoginInvalidatesHarnessesAndReadiness(t *testing.T) {
 		return runtime.DetectedHarness{}
 	}
 
+	// Prime cold cache via non-blocking GET + wait for background singleflight probe.
+	_ = getHarnesses()
+	srv.lifecycle.bgWG.Wait()
 	before := getHarnesses()
 	if !before.Installed || before.AuthStatus != runtime.AuthStateLoggedOut {
 		t.Fatalf("expected installed logged_out pi before login, got %+v", before)
@@ -122,6 +125,7 @@ func TestExternalPiLoginInvalidatesHarnessesAndReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr.ListFresh(ctx)
+	srv.lifecycle.bgWG.Wait()
 
 	after := getHarnesses()
 	if !after.Installed || after.AuthStatus != runtime.AuthStateLoggedIn {
