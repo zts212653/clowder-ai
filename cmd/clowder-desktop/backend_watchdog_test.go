@@ -119,7 +119,7 @@ func TestBackendControllerShutdownManagedOnlyStopsManagedServer(t *testing.T) {
 	var calls int
 	var lastReason string
 
-	attachedCtrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:1", Attached: true}, "127.0.0.1:1", "", "v2.1.0", &quitting)
+	attachedCtrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49996", Attached: true}, "127.0.0.1:49996", "", "v2.1.0", &quitting)
 	attachedCtrl.queryRuntimeFn = func(context.Context, string) (handoff.RuntimeSnapshot, error) {
 		return handoff.RuntimeSnapshot{PID: 9999, ManagedByDesktop: false}, nil
 	}

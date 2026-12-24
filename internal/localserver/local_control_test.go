@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
 func TestManagedByDesktopStateAndLocalControlEndpoints(t *testing.T) {
@@ -205,4 +206,58 @@ func TestStartRejectsFreshFactoryResetTicketAndReleasesLock(t *testing.T) {
 		t.Fatalf("expected server.lock released after reset refusal, got %v", err)
 	}
 	lock.Release()
+}
+
+func TestLocalShutdownIgnoredDuringThinDesktopShellRestart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+	inst, err := Start(context.Background(), Options{
+		Addr:             "127.0.0.1:0",
+		DataPath:         dbPath,
+		Version:          "v2.1.0-shell-restart",
+		ManagedByDesktop: true,
+		SkipHandoverTake: true,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = inst.Close(ctx)
+	})
+
+	if err := updater.MarkKeepBackendOnQuit(dir); err != nil {
+		t.Fatalf("MarkKeepBackendOnQuit: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Outgoing desktop shell (even a pre-fix binary) sending "desktop quit" during a
+	// shell-only restart must be rejected with ErrDesktopManagedRequired so it exits
+	// immediately without stopping the newly handed-over backend.
+	if err := handoff.RequestShutdown(ctx, inst.URL(), "desktop quit"); !errors.Is(err, handoff.ErrDesktopManagedRequired) {
+		t.Fatalf("expected ErrDesktopManagedRequired during shell-only restart, got %v", err)
+	}
+	select {
+	case <-inst.ShutdownRequested():
+		t.Fatal("server must NOT shut down when keep-backend-on-quit marker is active")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, ok := handoff.QueryHealth(inst.URL()); !ok {
+		t.Fatal("server must remain healthy after suppressed desktop quit")
+	}
+
+	// Once the shell restart clears the marker, a subsequent manual Quit shuts down normally.
+	updater.ClearKeepBackendOnQuit(dir)
+	if err := handoff.RequestShutdown(ctx, inst.URL(), "desktop quit"); err != nil {
+		t.Fatalf("RequestShutdown after ClearKeepBackendOnQuit: %v", err)
+	}
+	select {
+	case <-inst.ShutdownRequested():
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected ShutdownRequested after manual desktop quit once marker cleared")
+	}
 }

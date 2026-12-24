@@ -358,7 +358,7 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 	// If desktop owns the embedded server and --restart-desktop was requested (Windows idle watcher),
 	// relaunching the desktop binary cleanly stops the embedded backend and brings up the new build.
 	if dp := strings.TrimSpace(*restartDesktopPath); dp != "" {
-		if inst, ok := updater.DetectDesktopInstall(dp); ok && updater.IsDesktopRunning() {
+		if inst, ok := updater.DetectDesktopInstall(dp); ok && updater.IsDesktopRunningForData(absData) {
 			plannedPreparedAddr := ""
 			if st, readErr := readServerState(absData); readErr == nil && isProcessAlive(st.PID) && strings.TrimSpace(st.Addr) != "" {
 				plannedPreparedAddr = st.Addr
@@ -370,7 +370,10 @@ func runRestartCLI(args []string, defaultDB string, out io.Writer) error {
 				cancel()
 			}
 			_ = updater.MarkQuietRestart(filepath.Dir(absData), false)
-			if err := updater.RestartDesktopApp(inst); err != nil {
+			if err := updater.RestartDesktopAppWithOptions(inst, updater.RestartDesktopOptions{
+				DataPath:    absData,
+				KeepBackend: false,
+			}); err != nil {
 				clearPlannedRestartBestEffort(plannedPreparedAddr)
 				return fmt.Errorf("重启桌面版失败: %w", err)
 			}
@@ -457,11 +460,14 @@ func finalizeRestartPostChecks(addr, absData, verifyBackup, restartDesktopPath s
 		}
 	}
 	if restartDesktopPath != "" {
-		if inst, ok := updater.DetectDesktopInstall(restartDesktopPath); ok && updater.IsDesktopRunning() {
+		if inst, ok := updater.DetectDesktopInstall(restartDesktopPath); ok && updater.IsDesktopRunningForData(absData) {
 			if out != nil {
 				fmt.Fprintf(out, "正在重启桌面版（%s）...\n", inst.Path)
 			}
-			if err := updater.RestartDesktopApp(inst); err != nil && out != nil {
+			if err := updater.RestartDesktopAppWithOptions(inst, updater.RestartDesktopOptions{
+				DataPath:    absData,
+				KeepBackend: true,
+			}); err != nil && out != nil {
 				fmt.Fprintf(out, "警告：桌面版自动拉起失败（请手动重新打开）: %v\n", err)
 			}
 		}
