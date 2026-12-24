@@ -99,15 +99,25 @@ func TestWinAuthBrowserLiveCaptureAndAsyncClose(t *testing.T) {
 	}
 	defer windows.FreeLibrary(hMod)
 
+	var round int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if round == 2 && r.Header.Get("Cookie") != "" {
+			http.Error(w, "stale cookie leaked into isolated login window", http.StatusInternalServerError)
+			return
+		}
+		sid := fmt.Sprintf("secret-cookie-%d", round)
+		tok := fmt.Sprintf("jwt-%d", round)
 		http.SetCookie(w, &http.Cookie{
 			Name:     "sso_sid",
-			Value:    "secret-cookie-val",
+			Value:    sid,
 			Path:     "/",
 			HttpOnly: true,
 		})
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprint(w, `<!doctype html><html><body><script>localStorage.setItem("token","jwt-12345");</script>ok</body></html>`)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><body><script>
+if (%d === 2 && localStorage.getItem("token")) { throw new Error("stale localStorage leaked"); }
+localStorage.setItem("token", %q);
+</script>ok</body></html>`, round, tok)
 	}))
 	defer srv.Close()
 
@@ -123,55 +133,61 @@ func TestWinAuthBrowserLiveCaptureAndAsyncClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sess := &winAuthBrowserSession{
-		req:          req,
-		targetOrigin: origin,
-		probeJS:      buildAuthProbeJS(origin, req.StorageKeys, req.ReadyStorageKey),
-		resultCh:     make(chan winAuthBrowserResult, 1),
-	}
-	sess.startOnUI()
-
 	user32 := windows.NewLazySystemDLL("user32.dll")
 	peekMsg := user32.NewProc("PeekMessageW")
 	translateMsg := user32.NewProc("TranslateMessage")
 	dispatchMsg := user32.NewProc("DispatchMessageW")
 
-	deadline := time.Now().Add(20 * time.Second)
-	var got *winAuthBrowserResult
-	var afterGot time.Time
+	runOnce := func(idx int, wantToken string) {
+		round = idx
+		sess := &winAuthBrowserSession{
+			req:          req,
+			targetOrigin: origin,
+			probeJS:      buildAuthProbeJS(origin, req.StorageKeys, req.ReadyStorageKey),
+			resultCh:     make(chan winAuthBrowserResult, 1),
+		}
+		sess.startOnUI()
 
-	for time.Now().Before(deadline) {
-		var msg winAuthTestMSG
-		for {
-			r, _, _ := peekMsg.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1) // PM_REMOVE
-			if r == 0 {
+		deadline := time.Now().Add(20 * time.Second)
+		var got *winAuthBrowserResult
+		var afterGot time.Time
+
+		for time.Now().Before(deadline) {
+			var msg winAuthTestMSG
+			for {
+				r, _, _ := peekMsg.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1) // PM_REMOVE
+				if r == 0 {
+					break
+				}
+				_, _, _ = translateMsg.Call(uintptr(unsafe.Pointer(&msg)))
+				_, _, _ = dispatchMsg.Call(uintptr(unsafe.Pointer(&msg)))
+			}
+			if got == nil {
+				select {
+				case res := <-sess.resultCh:
+					got = &res
+					afterGot = time.Now().Add(1500 * time.Millisecond)
+				default:
+				}
+			} else if time.Now().After(afterGot) {
 				break
 			}
-			_, _, _ = translateMsg.Call(uintptr(unsafe.Pointer(&msg)))
-			_, _, _ = dispatchMsg.Call(uintptr(unsafe.Pointer(&msg)))
+			time.Sleep(10 * time.Millisecond)
 		}
 		if got == nil {
-			select {
-			case res := <-sess.resultCh:
-				got = &res
-				afterGot = time.Now().Add(1500 * time.Millisecond)
-			default:
-			}
-		} else if time.Now().After(afterGot) {
-			break
+			t.Fatalf("round %d: timed out waiting for auth capture", idx)
 		}
-		time.Sleep(10 * time.Millisecond)
+		if got.err != nil {
+			t.Fatalf("round %d: unexpected capture error: %v", idx, got.err)
+		}
+		if got.session == nil || len(got.session.Cookies) == 0 || got.session.Storage["token"] != wantToken {
+			t.Fatalf("round %d: unexpected captured session: %+v", idx, got.session)
+		}
+		if !sess.closed.Load() || sess.hwnd != 0 {
+			t.Fatalf("round %d: expected auth window fully closed after async teardown, closed=%v hwnd=0x%x", idx, sess.closed.Load(), sess.hwnd)
+		}
 	}
-	if got == nil {
-		t.Fatal("timed out waiting for auth capture")
-	}
-	if got.err != nil {
-		t.Fatalf("unexpected capture error: %v", got.err)
-	}
-	if got.session == nil || len(got.session.Cookies) == 0 || got.session.Storage["token"] != "jwt-12345" {
-		t.Fatalf("unexpected captured session: %+v", got.session)
-	}
-	if !sess.closed.Load() || sess.hwnd != 0 {
-		t.Fatalf("expected auth window fully closed after async teardown, closed=%v hwnd=0x%x", sess.closed.Load(), sess.hwnd)
-	}
+
+	runOnce(1, "jwt-1")
+	runOnce(2, "jwt-2")
 }
