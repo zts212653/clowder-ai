@@ -356,6 +356,166 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "6a6a6daef",
+      "fullHash": "6a6a6daeffb25384d133229182bcf1db6dc76a3d",
+      "tag": "",
+      "ts": 1798142901,
+      "msg": "fix(engine): 静默 DM 回镜在不支持 Steer 适配器上降级排队兜底 (#2546)",
+      "env": "linux/x64 · CI",
+      "go": {
+        "ACPParserLongReply": {
+          "ns": 21537567,
+          "bytes": 5166066,
+          "allocs": 5798,
+          "mbps": 129.63
+        },
+        "ClaudeParserLongReply": {
+          "ns": 11744276,
+          "bytes": 4850850,
+          "allocs": 5782,
+          "mbps": 218.54
+        },
+        "CodexParserLongReply": {
+          "ns": 17367328,
+          "bytes": 3359514,
+          "allocs": 4070,
+          "mbps": 147.34
+        },
+        "StreamBufferLongTurn": {
+          "ns": 2322682,
+          "bytes": 2501544,
+          "allocs": 1098
+        },
+        "BrokerPublish4WayBurst": {
+          "ns": 1140572,
+          "bytes": 368621,
+          "allocs": 4019
+        },
+        "BuildSystemPrompt": {
+          "ns": 100806,
+          "bytes": 114601,
+          "allocs": 153
+        },
+        "BuildTurnPrompt": {
+          "ns": 215940,
+          "bytes": 282840,
+          "allocs": 487
+        },
+        "ListTopics300": {
+          "ns": 6186828,
+          "bytes": 945892,
+          "allocs": 13688
+        },
+        "ListAttentionTopics300": {
+          "ns": 433455,
+          "bytes": 23887,
+          "allocs": 395
+        },
+        "ListMessagesPageHeavyTools": {
+          "ns": 10154652,
+          "bytes": 11079565,
+          "allocs": 1772
+        },
+        "SearchFTS3000Messages": {
+          "ns": 4510076,
+          "bytes": 190782,
+          "allocs": 1426
+        },
+        "UpdateStreamingProgress/ContentOnly_SkipTools": {
+          "ns": 92448,
+          "bytes": 519,
+          "allocs": 11
+        },
+        "UpdateStreamingProgress/With120KBToolEvents": {
+          "ns": 254951,
+          "bytes": 287166,
+          "allocs": 17
+        },
+        "RoutingHistoryLargeTopic/FullListMessages": {
+          "ns": 307284257,
+          "bytes": 368762672,
+          "allocs": 55549
+        },
+        "RoutingHistoryLargeTopic/SlimListRoutingHistory": {
+          "ns": 27525093,
+          "bytes": 451424,
+          "allocs": 7048
+        },
+        "LatestPublicMessagesByTopic/LegacyRowNumberWindow": {
+          "ns": 8052449,
+          "bytes": 918000,
+          "allocs": 8786
+        },
+        "LatestPublicMessagesByTopic/IndexedPerTopicSeek": {
+          "ns": 1636008,
+          "bytes": 918321,
+          "allocs": 8788
+        },
+        "WorktreeHistoryWindow/LegacyFullThenSlice16": {
+          "ns": 309644514,
+          "bytes": 368762672,
+          "allocs": 55549
+        },
+        "WorktreeHistoryWindow/BoundedListRecentMessages": {
+          "ns": 7593246,
+          "bytes": 8434613,
+          "allocs": 1360
+        },
+        "ListWorks200": {
+          "ns": 892688,
+          "bytes": 373135,
+          "allocs": 7672
+        },
+        "BuildSummary3000Calls": {
+          "ns": 34311368,
+          "bytes": 9171250,
+          "allocs": 73475
+        },
+        "HTTPListTopics300": {
+          "ns": 5433294,
+          "bytes": 1537258,
+          "allocs": 13752
+        },
+        "HTTPInbox300": {
+          "ns": 601417,
+          "bytes": 41553,
+          "allocs": 570
+        },
+        "HTTPListMessagesPageHeavyTools": {
+          "ns": 12352428,
+          "bytes": 16817466,
+          "allocs": 959
+        },
+        "SSEStream200Deltas": {
+          "ns": 800817,
+          "bytes": 269304,
+          "allocs": 3876
+        },
+        "StorageUntrackedDirectory/normal": {
+          "ns": 1961032
+        },
+        "StorageUntrackedDirectory/all": {
+          "ns": 4054758
+        },
+        "PublishWorkFromLocal/32MiB": {
+          "ns": 12727412,
+          "bytes": 56402,
+          "allocs": 591
+        },
+        "PublishWorkFromLocal/102MiB": {
+          "ns": 39731313,
+          "bytes": 42509,
+          "allocs": 499
+        },
+        "PublishWorkFromLocal/512MiB": {
+          "ns": 206392404,
+          "bytes": 41968,
+          "allocs": 476
+        }
+      },
+      "web": {}
     }
   ]
 }
