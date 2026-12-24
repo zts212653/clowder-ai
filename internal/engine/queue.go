@@ -312,7 +312,6 @@ func (e *Engine) materializeQueueMessage(ctx context.Context, entry store.QueueE
 	}
 
 	if senderType == store.SenderUser {
-		e.resetSpawnQuota(entry.TopicID)
 		tp, tErr := e.store.GetTopic(ctx, entry.TopicID)
 		if tErr == nil {
 			tp.DMCountUsed = 0

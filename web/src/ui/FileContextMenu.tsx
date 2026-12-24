@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import type { Locale, Project } from "../lib/api";
 import {
   detectFallbackHostOS,
+  formatFileActionError,
   getRevealActionLabel,
   matchProjectRelativePath,
   normalizeHostOS,
@@ -76,21 +77,6 @@ interface FileActionProviderProps {
   onQuoteFile: (refText: string) => void;
   onRevealInFileTree: (absPath: string) => void;
   children: React.ReactNode;
-}
-
-function formatActionError(err: unknown, fallback: string, locale?: Locale): string {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  if (!msg) return fallback;
-  if (/not found/i.test(msg)) {
-    return tr("找不到该文件（可能已被移动或删除）", "File not found (it may have been moved or deleted)", locale);
-  }
-  if (/only available on localhost/i.test(msg)) {
-    return tr("仅限本机访问时打开本地文件管理器", "Local file manager can only be opened on localhost", locale);
-  }
-  if (/executable files cannot be launched/i.test(msg)) {
-    return tr("出于安全限制，可执行文件请通过文件管理器查看", "For security, open executable files via your file manager", locale);
-  }
-  return msg;
 }
 
 function useFileMenuBehavior(
@@ -213,7 +199,7 @@ function useFileActionHandlers({
         const ok = await openTarget({ kind: "file", topicId, fileRef }, "reveal");
         if (!ok) showToast(fallback, true);
       } catch (err) {
-        showToast(formatActionError(err, fallback, resolvedLocale), true);
+        showToast(formatFileActionError(err, fallback, resolvedLocale), true);
       }
     },
     [topicId, revealLabel, resolvedLocale, showToast],
@@ -226,7 +212,7 @@ function useFileActionHandlers({
         const ok = await openTarget({ kind: "file", topicId, fileRef }, "external");
         if (!ok) showToast(fallback, true);
       } catch (err) {
-        showToast(formatActionError(err, fallback, resolvedLocale), true);
+        showToast(formatFileActionError(err, fallback, resolvedLocale), true);
       }
     },
     [topicId, resolvedLocale, showToast],

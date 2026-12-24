@@ -345,10 +345,8 @@ func (s *Server) lookupDefaultEffort(_ context.Context, adapter, model string) s
 			continue
 		}
 		if model != "" {
-			for _, opt := range h.ModelOptions {
-				if strings.EqualFold(opt.ID, model) && strings.TrimSpace(opt.DefaultEffort) != "" {
-					return strings.TrimSpace(opt.DefaultEffort)
-				}
+			if opt := runtime.ResolveModelOption(h.ModelOptions, model); opt != nil && strings.TrimSpace(opt.DefaultEffort) != "" {
+				return strings.TrimSpace(opt.DefaultEffort)
 			}
 		}
 		if strings.TrimSpace(h.DefaultEffort) != "" {

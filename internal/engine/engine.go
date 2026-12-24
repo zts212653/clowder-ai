@@ -82,8 +82,10 @@ type QueueHandoffInput struct {
 }
 
 type QueueHandoffResult struct {
-	FromAgentID string             `json:"fromAgentId"`
-	Action      store.ActionIntent `json:"action"`
+	FromAgentID    string             `json:"fromAgentId"`
+	Action         store.ActionIntent `json:"action"`
+	AddedTargets   []string           `json:"addedTargets,omitempty"`
+	UpdatedTargets []string           `json:"updatedTargets,omitempty"`
 }
 
 type TurnAccountBinding struct {
@@ -111,11 +113,6 @@ type engineHooks struct {
 	prompts      promptHooks
 	turns        turnHooks
 	topicUpdated []func(store.Topic)
-}
-
-type engineSpawnQuota struct {
-	mu   sync.Mutex
-	used map[string]int
 }
 
 type engineStreamStore struct {
@@ -162,10 +159,24 @@ type engineEndlessState struct {
 	timerSeq    uint64
 }
 
-// engineSlotCoord groups per-topic stop-epoch and parallel-finalization counters guarded by Engine.mu.
+type accountLaunchKey struct {
+	adapter   string
+	accountID string
+}
+
+type accountLaunchState struct {
+	next      time.Time
+	lastOwner slotKey
+}
+
+// engineSlotCoord groups per-topic stop-epoch, parallel-finalization counters, and
+// per-account launch stagger state guarded by Engine.mu.
 type engineSlotCoord struct {
-	pendingParallelFinals map[string]int
-	topicStopEpoch        map[string]uint64
+	pendingParallelFinals   map[string]int
+	topicStopEpoch          map[string]uint64
+	accountLaunchStagger    time.Duration
+	accountLaunchStaggerSet bool
+	accountLaunchNext       map[accountLaunchKey]accountLaunchState
 }
 
 type Engine struct {
@@ -177,18 +188,20 @@ type Engine struct {
 	cliEnv     engineCLIEnv
 	approvals  engineApprovalRegistry
 	hooks      engineHooks
-	spawnQuota engineSpawnQuota
 	streams    engineStreamStore
 	topicDrain engineTopicDrainLocks
 
-	mu                   sync.Mutex
-	slots                map[slotKey]*agentSlot
-	remoteSlots          map[slotKey][]*remoteSlot
-	handover             engineHandoverState
-	plannedRestart       enginePlannedRestartState
-	endless              engineEndlessState
-	slotCoord            engineSlotCoord
-	transientRetryDelays []time.Duration
+	mu                      sync.Mutex
+	slots                   map[slotKey]*agentSlot
+	remoteSlots             map[slotKey][]*remoteSlot
+	handover                engineHandoverState
+	plannedRestart          enginePlannedRestartState
+	endless                 engineEndlessState
+	slotCoord               engineSlotCoord
+	transientRetryDelays    []time.Duration
+	rateLimitRetryDelays    []time.Duration
+	rateLimitRetryDelaysSet bool
+	retryCountdownTick      time.Duration
 
 	wg            sync.WaitGroup
 	autoArchiveMu sync.Mutex
@@ -316,6 +329,8 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 			stagger: defaultPlannedRestartStagger,
 		},
 		transientRetryDelays: append([]time.Duration(nil), defaultTransientRetryDelays...),
+		rateLimitRetryDelays: append([]time.Duration(nil), defaultRateLimitRetryDelays...),
+		retryCountdownTick:   defaultRetryCountdownTick,
 		endless: engineEndlessState{
 			tuning:      defaultEndlessTuning(),
 			timers:      map[string]endlessTimerEntry{},
@@ -324,6 +339,8 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 		slotCoord: engineSlotCoord{
 			pendingParallelFinals: map[string]int{},
 			topicStopEpoch:        map[string]uint64{},
+			accountLaunchStagger:  defaultAccountLaunchStagger,
+			accountLaunchNext:     map[accountLaunchKey]accountLaunchState{},
 		},
 		streams: engineStreamStore{
 			bufs: map[string]*streamBuffer{},
@@ -336,10 +353,15 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 
 // SetTransientRetryDelays overrides the bounded backoff schedule for retryable
 // upstream/transport errors (primarily for deterministic tests). Passing nil or
-// an empty slice disables automatic transient retries.
+// an empty slice disables automatic transient retries. When rate-limit retries
+// have not been overridden separately via SetRateLimitRetryDelays, they follow
+// this schedule so existing tests stay fast and deterministic.
 func (e *Engine) SetTransientRetryDelays(delays []time.Duration) {
 	e.mu.Lock()
 	e.transientRetryDelays = append([]time.Duration(nil), delays...)
+	if !e.rateLimitRetryDelaysSet {
+		e.rateLimitRetryDelays = append([]time.Duration(nil), delays...)
+	}
 	e.mu.Unlock()
 }
 
@@ -348,6 +370,90 @@ func (e *Engine) getTransientRetryDelays() []time.Duration {
 	out := append([]time.Duration(nil), e.transientRetryDelays...)
 	e.mu.Unlock()
 	return out
+}
+
+// SetRateLimitRetryDelays overrides the bounded backoff schedule used specifically
+// for upstream QPM/RPM/429 rate-limit errors.
+func (e *Engine) SetRateLimitRetryDelays(delays []time.Duration) {
+	e.mu.Lock()
+	e.rateLimitRetryDelays = append([]time.Duration(nil), delays...)
+	e.rateLimitRetryDelaysSet = true
+	e.mu.Unlock()
+}
+
+func (e *Engine) getRateLimitRetryDelays() []time.Duration {
+	e.mu.Lock()
+	out := append([]time.Duration(nil), e.rateLimitRetryDelays...)
+	e.mu.Unlock()
+	return out
+}
+
+// SetAccountLaunchStagger overrides the minimum launch interval between turns
+// sharing the same (adapter, account). Passing <= 0 disables staggering.
+func (e *Engine) SetAccountLaunchStagger(d time.Duration) {
+	e.mu.Lock()
+	if d < 0 {
+		d = 0
+	}
+	e.slotCoord.accountLaunchStagger = d
+	e.slotCoord.accountLaunchStaggerSet = true
+	clear(e.slotCoord.accountLaunchNext)
+	e.mu.Unlock()
+}
+
+// SetRetryCountdownTickForTest overrides the live countdown update interval emitted
+// during retry backoff (defaults to 1s).
+func (e *Engine) SetRetryCountdownTickForTest(d time.Duration) {
+	e.mu.Lock()
+	if d < 0 {
+		d = 0
+	}
+	e.retryCountdownTick = d
+	e.mu.Unlock()
+}
+
+func (e *Engine) getRetryCountdownTick() time.Duration {
+	e.mu.Lock()
+	d := e.retryCountdownTick
+	e.mu.Unlock()
+	return d
+}
+
+// reserveAccountLaunchSlot reserves the next staggered start time for (adapter, accountID)
+// and returns how long the caller should wait before launching the CLI turn.
+// Consecutive turns by the same (topicID, agentID) slot do not stagger behind themselves.
+func (e *Engine) reserveAccountLaunchSlot(owner slotKey, adapter, accountID string) time.Duration {
+	key := accountLaunchKey{
+		adapter:   strings.ToLower(strings.TrimSpace(adapter)),
+		accountID: strings.TrimSpace(accountID),
+	}
+	if key.adapter == "" {
+		return 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.slotCoord.accountLaunchStaggerSet && key.adapter == "mock" {
+		return 0
+	}
+	interval := e.slotCoord.accountLaunchStagger
+	if interval <= 0 {
+		return 0
+	}
+	now := time.Now()
+	for k, st := range e.slotCoord.accountLaunchNext {
+		if !st.next.After(now) {
+			delete(e.slotCoord.accountLaunchNext, k)
+		}
+	}
+	scheduled := now
+	if prev, ok := e.slotCoord.accountLaunchNext[key]; ok && prev.next.After(now) && prev.lastOwner != owner {
+		scheduled = prev.next
+	}
+	e.slotCoord.accountLaunchNext[key] = accountLaunchState{
+		next:      scheduled.Add(interval),
+		lastOwner: owner,
+	}
+	return scheduled.Sub(now)
 }
 
 func (e *Engine) Broker() *Broker {

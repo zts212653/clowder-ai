@@ -104,11 +104,11 @@ function findEffectiveModelOption(
   const options = harness?.modelOptions ?? [];
   const explicit = agentModel.trim();
   if (explicit) {
-    return options.find((o) => o.id === explicit);
+    return resolveModelOption(explicit, options);
   }
   const defId = (harness?.defaultModel ?? "").trim();
   if (defId) {
-    const byId = options.find((o) => o.id === defId);
+    const byId = resolveModelOption(defId, options);
     if (byId) return byId;
   }
   return options.find((o) => o.isDefault);
@@ -214,7 +214,7 @@ export function resolveAgentRuntimeDisplay(
     modelId = defId || (matchedOpt?.id ?? "").trim();
     if (defLabel) {
       modelLabel =
-        matchedOpt && matchedOpt.id === defId && defLabel === matchedOpt.label
+        matchedOpt && defLabel === matchedOpt.label
           ? pickCleanModelLabel(agent.adapter, matchedOpt)
           : defLabel;
     } else if (matchedOpt) {
@@ -385,13 +385,12 @@ export function areSameModelId(
   return reqHasEffort !== actHasEffort && reqNoEffort === actNoEffort;
 }
 
-export function resolveModelOptionById(
+export function resolveModelOption<T extends ModelOption>(
   modelId: string,
-  harness?: DetectedHarness,
-): ModelOption | undefined {
+  options: readonly T[],
+): T | undefined {
   const clean = modelId.trim();
-  if (!clean) return undefined;
-  const options = harness?.modelOptions ?? [];
+  if (!clean || options.length === 0) return undefined;
   const exact = options.find((o) => o.id === clean);
   if (exact) return exact;
   const lower = clean.toLowerCase();
@@ -406,6 +405,13 @@ export function resolveModelOptionById(
   if (!slug) return undefined;
   return options.find((o) => normalizeModelSlug(o.id) === slug)
     ?? options.find((o) => o.resolvedModel && normalizeModelSlug(o.resolvedModel) === slug);
+}
+
+export function resolveModelOptionById(
+  modelId: string,
+  harness?: DetectedHarness,
+): ModelOption | undefined {
+  return resolveModelOption(modelId, harness?.modelOptions ?? []);
 }
 
 export function resolveModelLabel(

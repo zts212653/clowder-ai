@@ -31,7 +31,6 @@
 
 .work-gallery-actions a { text-decoration: none; }
 
-.work-gallery-tools .work-download-bar,
 .work-gallery-tools [role="alert"] {
   flex: 1 0 100%;
   min-width: 0;

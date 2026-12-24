@@ -62,12 +62,6 @@ export interface Work {
   updatedAt: string;
 }
 
-export interface WorkDownloadResult {
-  ok: boolean;
-  path: string;
-  index: number;
-}
-
 export interface WorkCover {
   kind: "pptx" | "none";
   slideCount?: number;
@@ -143,16 +137,6 @@ export const worksApi = {
     req<{ deleted: boolean; id: string }>(`/api/v1/works/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
-  downloadWorkVersion: (workId: string, version: number, target?: WorkTarget) =>
-    req<WorkDownloadResult>(
-      `/api/v1/works/${encodeURIComponent(workId)}/versions/${version}/download${target ? "?" + selection(target) : ""}`,
-      { method: "POST" },
-    ),
-  revealWorkDownload: (workId: string, version: number, index: number, target?: WorkTarget) =>
-    req<{ ok: boolean }>(
-      `/api/v1/works/${encodeURIComponent(workId)}/versions/${version}/download/reveal`,
-      { method: "POST", body: JSON.stringify({ index, ...target }) },
-    ),
   shareWork: (workId: string, payload: WorkShareRequest) =>
     req<WorkShareResult>(`/api/v1/works/${encodeURIComponent(workId)}/share`, {
       method: "POST",

@@ -3,35 +3,15 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
-import { api, workVersionRawUrl, type WorkImageItem, type WorkCardRef } from "../src/lib/api.ts";
-import { createWorkDownloadController } from "../src/lib/workDownload.ts";
+import { workVersionRawUrl, type WorkImageItem, type WorkCardRef } from "../src/lib/api.ts";
 import { galleryMove, galleryView, initialGallery } from "../src/lib/workGallery.ts";
 
-test("gallery raw and saved copy selectors agree for an item, the archive and a plain work", async () => {
-  const saved = globalThis.fetch;
-  const calls: Array<[string, unknown]> = [];
-  globalThis.fetch = async (url, init) => {
-    assert.equal(init?.method, "POST");
-    calls.push([String(url), init.body ? JSON.parse(String(init.body)) : null]);
-    return Response.json({ ok: true, index: 7, path: "Downloads/test" });
-  };
-  const controller = createWorkDownloadController("abc", 2, api, () => {});
-  try {
-    const base = "/api/v1/works/abc/versions/2";
-    assert.equal(workVersionRawUrl("abc", 2), base + "/raw");
-    assert.equal(workVersionRawUrl("abc", 2, false, { item: 3 }), base + "/raw?item=3");
-    for (const [target, suffix] of [[{ item: 3 }, "item=3"], [{ bundle: "zip" }, "bundle=zip"], [undefined, ""]] as const) {
-      assert.equal(workVersionRawUrl("abc", 2, true, target), base + "/raw?download=1" + (suffix && "&" + suffix));
-      await controller.download(target);
-      await controller.reveal();
-      assert.deepEqual(calls.splice(0), [
-        [base + "/download" + (suffix && "?" + suffix), null],
-        [base + "/download/reveal", { index: 7, ...target }],
-      ]);
-    }
-  } finally {
-    controller.dispose();
-    globalThis.fetch = saved;
+test("gallery raw and download selectors agree for an item, the archive and a plain work", () => {
+  const base = "/api/v1/works/abc/versions/2";
+  assert.equal(workVersionRawUrl("abc", 2), base + "/raw");
+  assert.equal(workVersionRawUrl("abc", 2, false, { item: 3 }), base + "/raw?item=3");
+  for (const [target, suffix] of [[{ item: 3 }, "item=3"], [{ bundle: "zip" }, "bundle=zip"], [undefined, ""]] as const) {
+    assert.equal(workVersionRawUrl("abc", 2, true, target), base + "/raw?download=1" + (suffix && "&" + suffix));
   }
 });
 

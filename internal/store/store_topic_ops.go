@@ -542,7 +542,7 @@ func (s *Store) listTopicAttentionTargetsByIDs(ctx context.Context, topics []Top
 			}
 			wantError := statusByTopic[topicID] == TopicError
 			if wantError {
-				if MessageStatus(statusRaw) != StatusError {
+				if MessageStatus(statusRaw) != StatusError && MessageStatus(statusRaw) != StatusInterrupted {
 					continue
 				}
 			} else {

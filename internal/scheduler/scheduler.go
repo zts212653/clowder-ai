@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -485,7 +486,6 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 		}
 
 		prevCheckStatus := sc.LastCheckStatus
-		prevCheckSummary := sc.LastCheckSummary
 		prevRunStatus = sc.LastStatus
 		prevRunError = sc.LastError
 
@@ -496,14 +496,14 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 		if res.Status != CheckStatusMatched {
 			if res.Status == CheckStatusError {
 				applog.Warn("scheduler", "check.error", "id", applog.ShortID(sc.ID), "name", sc.Name, "exit", res.ExitCode, "summary", res.Summary)
-				if s.engine != nil && shouldNotifyScheduleFailure(prevCheckStatus, prevCheckSummary, res.Summary) {
-					s.engine.NotifyScheduleFailure(ctx, resolveScheduleFailureTopicID(sc), sc, engine.ScheduleFailureStageCheck, res.Summary, checkFailureDetail(res))
+				if s.engine != nil {
+					return s.triggerCheckRepair(ctx, sc, manual, triggerAt, runAt, res, prevRunStatus, prevRunError)
 				}
-			} else {
-				applog.Info("scheduler", "check.skipped", "id", applog.ShortID(sc.ID), "name", sc.Name, "exit", res.ExitCode, "durMs", res.DurationMS)
-				if prevCheckStatus == CheckStatusError && s.engine != nil {
-					s.engine.ClearScheduleFailureStatus(ctx, resolveScheduleFailureTopicID(sc), sc)
-				}
+				return RunOutcome{Triggered: false, CheckResult: checkResPtr}, nil
+			}
+			applog.Info("scheduler", "check.skipped", "id", applog.ShortID(sc.ID), "name", sc.Name, "exit", res.ExitCode, "durMs", res.DurationMS)
+			if prevCheckStatus == CheckStatusError && s.engine != nil {
+				s.engine.ClearScheduleFailureStatus(ctx, resolveScheduleFailureTopicID(sc), sc)
 			}
 			return RunOutcome{Triggered: false, CheckResult: checkResPtr}, nil
 		}
@@ -554,6 +554,59 @@ func (s *Scheduler) fireSchedule(ctx context.Context, sc store.Schedule, manual 
 	// Persist the bound topic as "running" first so ObserveTopicUpdate cannot miss
 	// a concurrent completion, then atomically settle once in case the turn already
 	// finished before this write landed.
+	_ = s.store.UpdateScheduleRunState(ctx, sc.ID, &runAt, "running", "", tp.ID, boundTopicID)
+	_, _ = s.store.SettleRunningScheduleByTopic(ctx, tp.ID)
+	s.publishChanged()
+	return RunOutcome{Triggered: true, CheckResult: checkResPtr, Topic: tp, Message: msg}, nil
+}
+
+func (s *Scheduler) triggerCheckRepair(
+	ctx context.Context,
+	sc store.Schedule,
+	manual bool,
+	triggerAt time.Time,
+	runAt time.Time,
+	res CheckResult,
+	prevRunStatus string,
+	prevRunError string,
+) (RunOutcome, error) {
+	checkResPtr := &res
+	_ = s.store.UpdateScheduleRunState(ctx, sc.ID, &runAt, "running", "", "", "")
+	s.publishChanged()
+
+	tp, msg, err := s.engine.TriggerScheduleCheckRepair(ctx, sc, manual, triggerAt, engine.ScheduleCheckFailure{
+		ExitCode:   res.ExitCode,
+		TimedOut:   res.TimedOut,
+		TimeoutSec: NormalizeCheckTimeout(sc.CheckTimeoutSec),
+		Summary:    res.Summary,
+		Stdout:     res.Stdout,
+		Stderr:     res.Stderr,
+		WorkingDir: res.WorkingDir,
+	})
+	if err != nil {
+		applog.Error("scheduler", "check.repair_fail", "id", applog.ShortID(sc.ID), "name", sc.Name, "manual", manual, "err", err)
+		lastTopicID := tp.ID
+		if lastTopicID == "" {
+			lastTopicID = sc.LastTopicID
+		}
+		_ = s.store.UpdateScheduleRunState(ctx, sc.ID, &runAt, "error", err.Error(), lastTopicID, "")
+		if shouldNotifyScheduleFailure(prevRunStatus, prevRunError, err.Error()) {
+			targetTopicID := strings.TrimSpace(tp.ID)
+			if targetTopicID == "" {
+				targetTopicID = resolveScheduleFailureTopicID(sc)
+			}
+			fallbackSummary := fmt.Sprintf("%s（无法唤醒成员排查：%s）", res.Summary, err.Error())
+			s.engine.NotifyScheduleFailure(ctx, targetTopicID, sc, engine.ScheduleFailureStageCheck, fallbackSummary, checkFailureDetail(res))
+		}
+		s.publishChanged()
+		return RunOutcome{Triggered: false, CheckResult: checkResPtr, Topic: tp, Message: msg}, err
+	}
+	applog.Info("scheduler", "check.repair_fired", "id", applog.ShortID(sc.ID), "name", sc.Name, "topic", applog.ShortID(tp.ID), "manual", manual)
+
+	boundTopicID := ""
+	if sc.TopicMode == store.ScheduleTopicReuse {
+		boundTopicID = tp.ID
+	}
 	_ = s.store.UpdateScheduleRunState(ctx, sc.ID, &runAt, "running", "", tp.ID, boundTopicID)
 	_, _ = s.store.SettleRunningScheduleByTopic(ctx, tp.ID)
 	s.publishChanged()

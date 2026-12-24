@@ -1,6 +1,7 @@
 import { Download, Maximize2, Minus, Plus, X } from "lucide-react";
 import { useCallback, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { downloadBlobFile } from "../../lib/desktopDownload";
 import { useI18n } from "../../lib/i18n";
 import { MAX_STAGE_ZOOM, MIN_STAGE_ZOOM, useZoomPanStage } from "./useZoomPanStage";
 import "./MediaLightbox.css";
@@ -295,12 +296,7 @@ export function downloadSvgFile(svgMarkup: string, filename: string): void {
     ? svgMarkup
     : svgMarkup.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   const blob = new Blob([withXmlns], { type: "image/svg+xml;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  void downloadBlobFile(blob, filename);
 }
 
 export interface SvgInlineFrameProps {

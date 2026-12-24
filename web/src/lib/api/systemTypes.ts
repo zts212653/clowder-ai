@@ -71,7 +71,7 @@ export interface Schedule {
   freshSession: boolean;
   enabled: boolean;
   lastRunAt?: string;
-  lastStatus?: string; // "" | "running" | "ok" | "error"
+  lastStatus?: string; // "" | "running" | "ok" | "interrupted" | "error"
   lastError?: string;
   lastTopicId?: string;
   lastCheckAt?: string;
@@ -110,7 +110,7 @@ export interface ScheduleRunSummary {
   topicTitle: string;
   topicStatus: TopicStatus;
   manual?: boolean;
-  status: "running" | "ok" | "error";
+  status: "running" | "ok" | "interrupted" | "error";
   summary: string;
   triggeredAt: string;
 }

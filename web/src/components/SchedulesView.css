@@ -193,6 +193,10 @@
   background: var(--danger);
 }
 
+.sched-dot.is-interrupted {
+  background: var(--amber);
+}
+
 @keyframes sched-pulse {
   0%, 100% {
     opacity: 1;

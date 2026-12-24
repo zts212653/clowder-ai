@@ -344,7 +344,7 @@ func (s *Store) HasGroupSeqMessage(ctx context.Context, topicID string, seq int6
 }
 
 // ResolveCatGroupMemberOwnerTags returns a collision-free @-mention owner tag for each member DeviceID.
-// Unambiguous display names stay clean (e.g. "刘政东"), while duplicate display names across distinct
+// Unambiguous display names stay clean (e.g. "小明"), while duplicate display names across distinct
 // devices (e.g. two hosts still using "我的猫咖") get a short 4-char device suffix ("我的猫咖-121d").
 func ResolveCatGroupMemberOwnerTags(members []CatGroupMember) map[string]string {
 	baseByDevice := make(map[string]string, len(members))

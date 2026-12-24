@@ -1,4 +1,6 @@
 import { isAuthErrorText } from "./authError.ts";
+import { parseLoopDeepLink } from "./loopLink.ts";
+import { parseTopicDeepLink } from "./topicLink.ts";
 
 function normalizeInlineLabel(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -199,4 +201,103 @@ export function buildCompanionTopbarTooltip(displayName: string, isEn: boolean):
   return isEn
     ? `Companion · ${cleanName}\nClick to switch Main Cat`
     : `伙伴 · ${cleanName}\n点击切换常驻主猫`;
+}
+
+const RAW_LOOP_ID_RE = /^loop_[0-9a-f]{4,}$/i;
+const RAW_MEM_ID_RE = /^mem_[0-9a-f]{4,}$/i;
+const RAW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isRawInternalCueId(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  const lower = s.toLowerCase();
+  if (
+    lower.startsWith("clowder://loop/") ||
+    lower.startsWith("clowder://topic/") ||
+    lower.startsWith("loop:") ||
+    lower.startsWith("topic:")
+  ) {
+    return true;
+  }
+  return RAW_LOOP_ID_RE.test(s) || RAW_MEM_ID_RE.test(s) || RAW_UUID_RE.test(s);
+}
+
+export interface ParsedProactiveRoutingNote {
+  isProactive: boolean;
+  cue: string;
+  plainNote: string;
+}
+
+export interface ProactiveCueLookup {
+  loopTitles?: ReadonlyMap<string, string>;
+  topicTitles?: ReadonlyMap<string, string>;
+}
+
+export function isProactiveRoutingNote(routingNote?: string): boolean {
+  const trimmed = (routingNote ?? "").trim();
+  return trimmed === "proactive" || trimmed.startsWith("proactive:");
+}
+
+export function parseProactiveRoutingNote(
+  routingNote: string | undefined,
+  lookup?: ProactiveCueLookup,
+): ParsedProactiveRoutingNote {
+  const trimmed = (routingNote ?? "").trim();
+  if (!trimmed) {
+    return { isProactive: false, cue: "", plainNote: "" };
+  }
+  if (trimmed === "proactive") {
+    return { isProactive: true, cue: "", plainNote: "" };
+  }
+  if (!trimmed.startsWith("proactive:")) {
+    return { isProactive: false, cue: "", plainNote: trimmed };
+  }
+
+  const raw = trimmed.slice("proactive:".length).trim();
+  if (!raw) {
+    return { isProactive: true, cue: "", plainNote: "" };
+  }
+
+  const loopLink = parseLoopDeepLink(raw);
+  if (loopLink) {
+    const title = lookup?.loopTitles?.get(loopLink.loopId)?.trim();
+    if (title) return { isProactive: true, cue: title, plainNote: "" };
+    const label = loopLink.label?.trim() ?? "";
+    if (label && !isRawInternalCueId(label)) {
+      return { isProactive: true, cue: label, plainNote: "" };
+    }
+    return { isProactive: true, cue: "", plainNote: "" };
+  }
+
+  const topicLink = parseTopicDeepLink(raw);
+  if (topicLink) {
+    const title = lookup?.topicTitles?.get(topicLink.topicId)?.trim();
+    if (title) return { isProactive: true, cue: title, plainNote: "" };
+    const label = topicLink.label?.trim() ?? "";
+    if (label && !isRawInternalCueId(label)) {
+      return { isProactive: true, cue: label, plainNote: "" };
+    }
+    return { isProactive: true, cue: "", plainNote: "" };
+  }
+
+  const lower = raw.toLowerCase();
+  if (lower.startsWith("loop:")) {
+    const id = raw.slice("loop:".length).trim();
+    return { isProactive: true, cue: lookup?.loopTitles?.get(id)?.trim() ?? "", plainNote: "" };
+  }
+  if (RAW_LOOP_ID_RE.test(raw)) {
+    return { isProactive: true, cue: lookup?.loopTitles?.get(raw)?.trim() ?? "", plainNote: "" };
+  }
+  if (lower.startsWith("topic:")) {
+    const id = raw.slice("topic:".length).trim();
+    return { isProactive: true, cue: lookup?.topicTitles?.get(id)?.trim() ?? "", plainNote: "" };
+  }
+  if (RAW_UUID_RE.test(raw)) {
+    return { isProactive: true, cue: lookup?.topicTitles?.get(raw)?.trim() ?? "", plainNote: "" };
+  }
+  if (RAW_MEM_ID_RE.test(raw)) {
+    return { isProactive: true, cue: "", plainNote: "" };
+  }
+
+  return { isProactive: true, cue: raw, plainNote: "" };
 }

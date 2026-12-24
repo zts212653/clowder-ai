@@ -34,11 +34,8 @@ func (s *Server) autoGroupEffort(ctx context.Context, a store.Agent) (string, er
 			continue
 		}
 		levels = h.DefaultEffortLevels
-		for _, m := range h.ModelOptions {
-			if m.ID == a.Model && len(m.EffortLevels) > 0 {
-				levels = m.EffortLevels
-				break
-			}
+		if opt := runtime.ResolveModelOption(h.ModelOptions, a.Model); opt != nil && len(opt.EffortLevels) > 0 {
+			levels = opt.EffortLevels
 		}
 		break
 	}

@@ -497,6 +497,7 @@ func TestGroupWorkingLifecycleRefreshClearAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	gm.updateWorking(g.ID, catWP)
 	if err := gm.processIncomingRecord(ctx, g, relay.RoomMessageRecord{
 		RoomID:         g.ID,
 		Seq:            1,

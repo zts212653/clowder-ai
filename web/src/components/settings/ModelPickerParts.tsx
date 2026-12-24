@@ -104,6 +104,7 @@ function ModelPickerGroupSection({
   group,
   showHeader,
   model,
+  selectedOptionId,
   reasoningEffort,
   query,
   expanded,
@@ -113,6 +114,7 @@ function ModelPickerGroupSection({
   group: ModelGroup;
   showHeader: boolean;
   model: string;
+  selectedOptionId: string;
   reasoningEffort: string;
   query: string;
   expanded: boolean;
@@ -129,7 +131,7 @@ function ModelPickerGroupSection({
     <div className="model-pop-a-group">
       {showHeader && <div className="model-pop-a-group-head">{group.name}</div>}
       {visibleItems.map((opt) => {
-        const isSelected = model === opt.id;
+        const isSelected = selectedOptionId ? opt.id === selectedOptionId : model === opt.id;
         const showMeta = Boolean(opt.subText && opt.subText !== opt.cleanName);
         return (
           <button
@@ -164,6 +166,7 @@ function ModelPickerGroupSection({
 
 interface ModelPickerListProps {
   model: string;
+  selectedOptionId: string;
   reasoningEffort: string;
   harness?: DetectedHarness;
   optionsLength: number;
@@ -183,6 +186,7 @@ interface ModelPickerListProps {
 
 export function ModelPickerList({
   model,
+  selectedOptionId,
   reasoningEffort,
   harness,
   optionsLength,
@@ -237,6 +241,7 @@ export function ModelPickerList({
           group={g}
           showHeader={groups.length > 1 || g.name !== defaultGroupName}
           model={model}
+          selectedOptionId={selectedOptionId}
           reasoningEffort={reasoningEffort}
           query={query}
           expanded={Boolean(expandedGroups[g.name])}

@@ -222,7 +222,7 @@ func TestScheduleCheckAPIAndTestEndpoint(t *testing.T) {
 		t.Fatalf("unexpected created conditional schedule: %d %+v", createResp.StatusCode, created)
 	}
 
-	// 3. Test saved schedule check
+	// 3. Test saved schedule check (also refreshes persisted LastCheckStatus when no draft overrides are sent)
 	testResp, err := http.Post(ts.URL+"/api/v1/schedules/"+created.ID+"/test-check", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -232,6 +232,10 @@ func TestScheduleCheckAPIAndTestEndpoint(t *testing.T) {
 	testResp.Body.Close()
 	if testResp.StatusCode != http.StatusOK || testRes.Status != scheduler.CheckStatusSkipped || testRes.ExitCode != 1 {
 		t.Fatalf("unexpected saved test-check: %d %+v", testResp.StatusCode, testRes)
+	}
+	afterSavedTest, err := st.GetSchedule(context.Background(), created.ID)
+	if err != nil || afterSavedTest.LastCheckStatus != scheduler.CheckStatusSkipped {
+		t.Fatalf("expected saved test-check to persist lastCheckStatus=skipped, got %+v (err=%v)", afterSavedTest, err)
 	}
 
 	// 4. Run now respects check -> triggered=false

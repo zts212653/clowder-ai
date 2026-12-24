@@ -125,6 +125,13 @@ export function buildScheduleSubtitle(
     return L(`上次检查 ${at}异常 · ${summary}`, `Last check ${at}error · ${summary}`);
   }
   if (!draft.enabled) return L("当前已暂停", "Paused");
+  if (selectedSchedule?.lastStatus === "interrupted") {
+    const at = selectedSchedule.lastRunAt ? `${formatDateTime(selectedSchedule.lastRunAt)} ` : "";
+    return L(
+      `上次触发 ${at}已中断 · 将按计划继续下次执行`,
+      `Last run ${at}interrupted · next run will proceed as scheduled`,
+    );
+  }
   const parts: string[] = [];
   const hasCheck = Boolean(draft.checkCmd.trim());
   if (hasCheck && selectedSchedule?.lastCheckAt) {

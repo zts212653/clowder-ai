@@ -345,15 +345,13 @@ func (s *Server) groupEffort(a store.Agent) string {
 	defer s.harnessState.mu.Unlock()
 	for _, h := range s.harnessState.cache {
 		if h.ID == a.Adapter {
-			for _, m := range h.ModelOptions {
-				if m.ID == a.Model && m.EffortLevels != nil {
-					for _, e := range []string{"low", "minimal"} {
-						if slices.Contains(m.EffortLevels, e) {
-							return e
-						}
+			if opt := runtime.ResolveModelOption(h.ModelOptions, a.Model); opt != nil && opt.EffortLevels != nil {
+				for _, e := range []string{"low", "minimal"} {
+					if slices.Contains(opt.EffortLevels, e) {
+						return e
 					}
-					return a.ReasoningEffort
 				}
+				return a.ReasoningEffort
 			}
 		}
 	}

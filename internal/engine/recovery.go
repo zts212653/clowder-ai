@@ -35,9 +35,21 @@ type ClassifiedError struct {
 }
 
 var (
-	// defaultTransientRetryDelays bounds automatic recovery to 2 retries (3 total attempts)
-	// in accordance with ADR 003 (no silent hangs or unbounded retries).
+	// defaultTransientRetryDelays bounds automatic recovery for generic transient
+	// transport/5xx errors to 2 retries (3 total attempts) in accordance with ADR 003
+	// (no silent hangs or unbounded retries).
 	defaultTransientRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second}
+
+	// defaultRateLimitRetryDelays gives upstream QPM/RPM rate limits 3 bounded retries
+	// (3s -> 10s -> 25s, plus jitter) so parallel same-account bursts can clear a
+	// 60-second rate-limit window while remaining strictly bounded with live countdowns.
+	defaultRateLimitRetryDelays = []time.Duration{3 * time.Second, 10 * time.Second, 25 * time.Second}
+
+	// defaultAccountLaunchStagger spaces simultaneous turns sharing the same
+	// (adapter, account) by 1.5s to avoid firing bursty parallel requests in lockstep.
+	defaultAccountLaunchStagger = 1500 * time.Millisecond
+
+	defaultRetryCountdownTick = time.Second
 
 	sessionEntityNotFoundRe = regexp.MustCompile(
 		`(?i)\b(?:conversation|session|thread)\s+["'` + "`" + `]?[^\s"'` + "`" + `]+["'` + "`" + `]?\s+(?:not found|was not found|does not exist|expired|is invalid|invalid)\b`,
@@ -193,6 +205,7 @@ var (
 		"rate_limit_exceeded",
 		"并发",
 		"请求过于频繁",
+		"每分钟请求上限",
 		"频率限制",
 		"频控",
 		"触发限流",

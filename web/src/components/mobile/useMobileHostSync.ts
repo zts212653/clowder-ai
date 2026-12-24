@@ -28,6 +28,8 @@ import {
   writeCachedLocale,
 } from "../../lib/i18n";
 import { buildInboxPendingEntries } from "../../lib/inbox";
+import { loadMobileHostAppearance } from "../../lib/mobileHostAppearance";
+import { MobileStartupStream } from "../../lib/mobileStartupStream";
 import { reconcileHostTopicsSnapshot } from "../../lib/mobileSyncReconcile";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import {
@@ -161,6 +163,7 @@ interface MobileHostGlobalEventsParams {
 function buildMobileHostGlobalHandlers(
   params: Omit<MobileHostGlobalEventsParams, "sessionReady">,
   isCurrentHost: () => boolean,
+  stream: MobileStartupStream,
 ): Parameters<typeof subscribeGlobalEvents>[0] {
   const {
     subscribedHostId, setTopics, setProjects, setAgents, setHarnesses,
@@ -173,20 +176,21 @@ function buildMobileHostGlobalHandlers(
     if (!isCurrentHost()) return;
     const token = ++hostSyncToken;
     activeSync = { token, updatedTopics: new Map(), deletedTopics: new Set() };
-    void fetchActiveHostDataBundle()
-      .then(([styleSnap, agList, harnessRes, projList, tpList, _inboxSnap, groupsSnap]) => {
-        if (!isCurrentHost() || hostSyncToken !== token) return;
+    const isStale = () => !isCurrentHost() || hostSyncToken !== token;
+    void fetchActiveHostDataBundle(isStale)
+      .then(([{ styleSnap, agents }, harnessRes, projList, tpList, groupsSnap]) => {
+        if (isStale()) return;
         const captured = activeSync && activeSync.token === token ? activeSync : null;
         if (activeSync && activeSync.token === token) activeSync = null;
         const finalStyle = captured?.styleSnap ?? styleSnap;
         if (finalStyle) applyHostStyleSnapshot(finalStyle, subscribedHostId);
         if (captured?.agents) setAgents(captured.agents);
-        else if (!finalStyle?.agents) setAgents(agList);
+        else if (!finalStyle?.agents && agents) setAgents(agents);
         if (harnessRes && harnessRes.length > 0) {
           syncDetectedHarnesses(harnessRes);
           setHarnesses(harnessRes);
         }
-        setProjects(captured?.projects ?? projList);
+        setProjects(captured?.projects ?? projList ?? []);
         setTopics(
           captured
             ? reconcileHostTopicsSnapshot(tpList, captured.updatedTopics, captured.deletedTopics)
@@ -201,10 +205,10 @@ function buildMobileHostGlobalHandlers(
   };
 
   return {
-    onReconnect: syncHostSnapshot,
-    onResync: syncHostSnapshot,
+    ...stream.handlers(syncHostSnapshot),
     onTopicUpdated: (updated) => {
       if (!isCurrentHost()) return;
+      stream.changed();
       if (activeSync) {
         activeSync.deletedTopics.delete(updated.id);
         activeSync.updatedTopics.set(updated.id, updated);
@@ -219,6 +223,7 @@ function buildMobileHostGlobalHandlers(
     },
     onTopicDeleted: ({ topicId }) => {
       if (!isCurrentHost()) return;
+      stream.changed();
       if (activeSync) {
         activeSync.updatedTopics.delete(topicId);
         activeSync.deletedTopics.add(topicId);
@@ -227,10 +232,12 @@ function buildMobileHostGlobalHandlers(
     },
     onApprovalUpdated: () => {
       if (!isCurrentHost()) return;
+      stream.changed();
       void refreshAllHostsInbox();
     },
     onProjectsChanged: ({ projects: next, deletedProjectId }) => {
       if (!isCurrentHost()) return;
+      stream.changed();
       if (Array.isArray(next)) {
         if (activeSync) activeSync.projects = next;
         setProjects(next);
@@ -246,6 +253,7 @@ function buildMobileHostGlobalHandlers(
     },
     onAgentsChanged: ({ agents: next }) => {
       if (!isCurrentHost()) return;
+      stream.changed();
       if (next) {
         if (activeSync) activeSync.agents = next;
         setAgents(next);
@@ -254,6 +262,7 @@ function buildMobileHostGlobalHandlers(
         .listHarnesses(false)
         .then((res) => {
           if (!isCurrentHost()) return;
+          stream.changed();
           if (res && res.length > 0) {
             syncDetectedHarnesses(res);
             setHarnesses(res);
@@ -263,44 +272,57 @@ function buildMobileHostGlobalHandlers(
     },
     onUIStyleChanged: (styleSnap) => {
       if (!isCurrentHost()) return;
+      stream.changed();
       if (activeSync) activeSync.styleSnap = styleSnap;
       applyHostStyleSnapshot(styleSnap, subscribedHostId);
     },
     onPluginsUpdated: ({ presets }) => {
       if (!isCurrentHost()) return;
+      stream.changed();
       if (presets && presets.length > 0) setCatPresets(presets);
     },
     onGroupsUpdated: (nextSnap) => {
       if (!isCurrentHost()) return;
+      stream.changed();
       setGroupsSnapshot(nextSnap);
     },
   };
 }
 
 function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
+  const streamRef = useRef<MobileStartupStream | null>(null);
   const {
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
     setAgents, setHarnesses, setCatPresets, setGroupsSnapshot, applyHostStyleSnapshot, refreshAllHostsInbox,
   } = params;
   useEffect(() => {
     if (!subscribedHostId || !sessionReady) return;
-    const isCurrentHost = () => activeHostIdRef.current === subscribedHostId;
-    return subscribeGlobalEvents(
+    const stream = new MobileStartupStream(subscribedHostId);
+    streamRef.current = stream;
+    const isCurrentHost = () => streamRef.current === stream && activeHostIdRef.current === subscribedHostId;
+    const unsubscribe = subscribeGlobalEvents(
       buildMobileHostGlobalHandlers(
         {
           subscribedHostId, activeHostIdRef, setTopics, setProjects, setAgents,
           setHarnesses, setCatPresets, setGroupsSnapshot, applyHostStyleSnapshot, refreshAllHostsInbox,
         },
-        isCurrentHost,
+        isCurrentHost, stream,
       ),
     );
+    return () => {
+      streamRef.current = null;
+      stream.setReady(false);
+      unsubscribe();
+    };
   }, [
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
     setAgents, setHarnesses, setCatPresets, setGroupsSnapshot, applyHostStyleSnapshot, refreshAllHostsInbox,
   ]);
+  return streamRef;
 }
 
 interface UseActiveHostLoaderOptions {
+  streamRef: React.RefObject<MobileStartupStream | null>;
   activeHostId: string;
   activeHostName: string;
   activeHostOnline: boolean;
@@ -321,19 +343,18 @@ interface UseActiveHostLoaderOptions {
   setPendingByHost: React.Dispatch<React.SetStateAction<Record<string, MultiHostInboxEntry[]>>>;
 }
 
-async function fetchActiveHostDataBundle() {
+async function fetchActiveHostDataBundle(isStale: () => boolean) {
   return Promise.all([
-    api.getUIStyle().catch(() => null),
-    api.listAgents(),
+    loadMobileHostAppearance(api, isStale),
     api.listHarnesses(false).catch(() => null),
-    api.listProjects().catch(() => [] as Project[]),
+    api.listProjects().catch(() => null),
     api.listTopics(),
-    api.getInbox().catch(() => null),
     api.getGroups().catch(() => null),
   ]);
 }
 
 function useActiveHostLoader({
+  streamRef,
   activeHostId,
   activeHostName,
   activeHostOnline,
@@ -372,17 +393,28 @@ function useActiveHostLoader({
     setHostLoadError("");
     try {
       await relayClient.ensureSession(reqHostId);
+      // A render that started the handshake still owns its errors. Leave the
+      // snapshot to the ready render, after it has installed the subscription.
+      if (!activeHostSessionReady || isStale()) return;
+      const stream = streamRef.current;
+      const revision = stream?.hostId === reqHostId && relayClient.getSnapshot().hosts.length === 1
+        ? await stream.beforeRead() : null;
       if (isStale()) return;
-      const [styleSnap, agList, harnessRes, projList, tpList, inboxSnap, groupsSnap] =
-        await fetchActiveHostDataBundle();
+      // Resync refreshes all inboxes separately. Only the initial load needs
+      // an inbox alongside this host's snapshot.
+      const [snapshot, inboxSnap] = await Promise.all([
+        fetchActiveHostDataBundle(isStale),
+        api.getInbox().catch(() => null),
+      ]);
+      const [{ styleSnap, agents }, harnessRes, projList, tpList, groupsSnap] = snapshot;
       if (isStale()) return;
       if (styleSnap) applyHostStyleSnapshot(styleSnap, reqHostId);
-      if (!styleSnap?.agents) setAgents(agList);
+      if (!styleSnap?.agents && agents) setAgents(agents);
       if (harnessRes && harnessRes.length > 0) {
         syncDetectedHarnesses(harnessRes);
         setHarnesses(harnessRes);
       }
-      setProjects(projList);
+      setProjects(projList ?? []);
       setTopics(tpList);
       setGroupsSnapshot(groupsSnap);
       if (inboxSnap) {
@@ -397,14 +429,19 @@ function useActiveHostLoader({
         }));
       }
       onSelectDefaultTopicRef.current(tpList);
-      reconnectGlobalEvents();
+      // Retry incomplete reads, except for groups. The relay doesn't expose
+      // /groups on all hosts, so its absence must not force another full load.
+      const complete = styleSnap && harnessRes && projList && inboxSnap;
+      if (!complete || !stream?.coversRead(revision, streamRef.current, relayClient.getSnapshot().hosts.length)) {
+        reconnectGlobalEvents();
+      }
     } catch (e) {
       if (isStale()) return;
       setHostLoadError(e instanceof Error ? e.message : String(e));
     }
   }, [
-    activeHostId, activeHostName, activeHostOnline, activeHostStatusKnown,
-    activeHostIdRef, hostLoadSeqRef, onSelectDefaultTopicRef, onResetEmptyHostRef,
+    activeHostId, activeHostName, activeHostOnline, activeHostStatusKnown, activeHostSessionReady,
+    streamRef, activeHostIdRef, hostLoadSeqRef, onSelectDefaultTopicRef, onResetEmptyHostRef,
     applyHostStyleSnapshot, setAgents, setHarnesses, setProjects, setTopics,
     setGroupsSnapshot, setHostLoadError, setHandledApprovals, setPendingByHost,
   ]);
@@ -412,7 +449,7 @@ function useActiveHostLoader({
   useEffect(() => {
     if (!activeHostId || (activeHostStatusKnown && !activeHostOnline)) return;
     void loadActiveHostData();
-  }, [activeHostId, activeHostOnline, activeHostStatusKnown, activeHostSessionReady, loadActiveHostData]);
+  }, [activeHostId, activeHostOnline, activeHostStatusKnown, loadActiveHostData]);
 
   return loadActiveHostData;
 }
@@ -540,17 +577,17 @@ export function useMobileHostSync({
     setPendingByHost(nextMap);
   }, []);
 
-  const loadActiveHostData = useActiveHostLoader({
-    activeHostId, activeHostName, activeHostOnline, activeHostStatusKnown, activeHostSessionReady,
-    activeHostIdRef, hostLoadSeqRef, onSelectDefaultTopicRef, onResetEmptyHostRef,
-    applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, setAgents, setHarnesses,
-    setProjects, setTopics, setGroupsSnapshot, setHostLoadError, setHandledApprovals, setPendingByHost,
-  });
-
-  useMobileHostGlobalEvents({
+  const streamRef = useMobileHostGlobalEvents({
     subscribedHostId: activeHostId, sessionReady: activeHostSessionReady, activeHostIdRef,
     setTopics, setProjects, setAgents, setHarnesses, setCatPresets: appearance.setCatPresets,
     setGroupsSnapshot, applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, refreshAllHostsInbox,
+  });
+
+  const loadActiveHostData = useActiveHostLoader({
+    activeHostId, activeHostName, activeHostOnline, activeHostStatusKnown, activeHostSessionReady,
+    streamRef, activeHostIdRef, hostLoadSeqRef, onSelectDefaultTopicRef, onResetEmptyHostRef,
+    applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, setAgents, setHarnesses,
+    setProjects, setTopics, setGroupsSnapshot, setHostLoadError, setHandledApprovals, setPendingByHost,
   });
 
   const readyAgents = useMemo(() => agents.filter((a) => isAgentReady(a)), [agents]);

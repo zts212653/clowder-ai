@@ -90,8 +90,8 @@ func TestSpawnSubtopicInheritanceAutoTagAndGuardrails(t *testing.T) {
 		}
 	}
 
-	// 3. Breadth guardrail: up to MaxAgentSpawnPerRound (5) per round on same source.
-	for i := 2; i <= MaxAgentSpawnPerRound; i++ {
+	// 3. No per-round breadth cap: agents can spawn >5 sibling subtopics from the same source.
+	for i := 2; i <= 7; i++ {
 		if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
 			SourceTopicID: src.ID,
 			Title:         "支线",
@@ -99,13 +99,6 @@ func TestSpawnSubtopicInheritanceAutoTagAndGuardrails(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("spawn #%d failed unexpectedly: %v", i, err)
 		}
-	}
-	if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
-		SourceTopicID: src.ID,
-		Title:         "超限支线",
-		FromAgent:     true,
-	}); err == nil {
-		t.Fatalf("expected 6th agent spawn in same round to be rejected")
 	}
 
 	// 4. Depth guardrail: agent cannot recursively spawn past MaxAgentSpawnDepth (3).
@@ -365,7 +358,7 @@ func TestSpawnSubtopicDailyCrossProjectAndStandalone(t *testing.T) {
 		t.Fatalf("expected ambiguous project name error, got %v", err)
 	}
 
-	// 6. Explicit unknown lead/preferred or bad sourceMessageId fail fast without consuming spawn quota.
+	// 6. Explicit unknown lead/preferred or bad sourceMessageId fail fast before creating a topic.
 	ghostLead := "ghost-lead"
 	if _, err := eng.SpawnSubtopic(ctx, SpawnSubtopicRequest{
 		SourceTopicID: srcProjTopic.ID,

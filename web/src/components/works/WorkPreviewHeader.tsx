@@ -1,13 +1,10 @@
 import {
-  AlertCircle,
-  Check,
   ChevronDown,
   ChevronLeft,
   Code2,
   Download,
   ExternalLink,
   Eye,
-  FolderOpen,
   Library,
   Maximize2,
   MessageSquareQuote,
@@ -21,10 +18,8 @@ import type { Agent, Work, WorkCardRef, WorkKind, WorkVersion } from "../../lib/
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { relayClient } from "../../lib/relayClient";
-import type { WorkDownloadState } from "../../lib/workDownload";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { SelectField } from "../../ui/SelectField";
-import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { formatRelativeWorkTime, formatWorkSize, getWorkKindLabel } from "./workFormat";
 import { WorkSharePopover, type WorkShareContextProps } from "./WorkSharePopover";
 
@@ -58,12 +53,7 @@ interface WorkPreviewHeaderProps {
   canOpenDetached: boolean;
   quickBrowserAvailable: boolean;
   onOpenDetached: () => void;
-  desktopApp: boolean;
-  downloading: boolean;
   downloadUrl: string;
-  activeDownload: WorkDownloadState | null;
-  onDownloadClick?: () => void;
-  onRevealClick?: () => void;
   onOpenLibrary?: (workId: string, version: number) => void;
   onDeleteWork: () => void;
   authorAgent?: Agent;
@@ -203,10 +193,7 @@ type WorkHeaderDownloadAndManageProps = Pick<
   | "canOpenDetached"
   | "quickBrowserAvailable"
   | "onOpenDetached"
-  | "desktopApp"
-  | "downloading"
   | "downloadUrl"
-  | "onDownloadClick"
   | "onOpenLibrary"
 > & {
   confirmDelete: boolean;
@@ -230,19 +217,7 @@ function WorkHeaderDownloadAndManage(p: WorkHeaderDownloadAndManageProps) {
           <ExternalLink size={14} />
         </button>
       )}
-      {gallery ? null : p.desktopApp ? (
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={p.onDownloadClick}
-          disabled={p.downloading}
-          aria-busy={p.downloading}
-          title={p.downloading ? L("正在保存…", "Saving…") : L(`下载 ${p.activeVer.fileName}`, `Download ${p.activeVer.fileName}`)}
-          aria-label={L("下载作品", "Download work")}
-        >
-          {p.downloading ? <WorkingIndicator tone="inherit" size={14} /> : <Download size={14} />}
-        </button>
-      ) : (
+      {gallery ? null : (
         <a
           href={p.downloadUrl}
           download={p.activeVer.fileName}
@@ -296,10 +271,7 @@ function WorkHeaderActionButtons(
     | "canOpenDetached"
     | "quickBrowserAvailable"
     | "onOpenDetached"
-    | "desktopApp"
-    | "downloading"
     | "downloadUrl"
-    | "onDownloadClick"
     | "onOpenLibrary"
   > & {
     confirmDelete: boolean;
@@ -372,79 +344,6 @@ function WorkHeaderActionButtons(
       )}
       <WorkHeaderDownloadAndManage {...props} />
     </>
-  );
-}
-
-export function WorkDownloadStatusBar({
-  activeVer,
-  activeDownload,
-  onDownloadClick,
-  onRevealClick,
-}: {
-  activeVer: WorkVersion;
-  activeDownload: WorkDownloadState;
-  onDownloadClick: () => void;
-  onRevealClick: () => void;
-}) {
-  const { L } = useI18n();
-  return (
-    <div className="work-download-bar" role="status" aria-live="polite">
-      {activeDownload.phase === "downloading" && (
-        <div className="work-download-row">
-          <WorkingIndicator tone="inherit" size={13} className="work-download-ico" />
-          <span className="work-download-text">
-            {L(`正在保存 ${activeVer.fileName}…`, `Saving ${activeVer.fileName}…`)}
-          </span>
-        </div>
-      )}
-      {activeDownload.phase === "error" && (
-        <div className="work-download-row is-error">
-          <AlertCircle size={13} className="work-download-ico" />
-          <span className="work-download-text">
-            {L(
-              `保存失败（${activeVer.fileName}）：${activeDownload.error}`,
-              `Failed to save (${activeVer.fileName}): ${activeDownload.error}`,
-            )}
-          </span>
-          <button type="button" className="work-act-btn" onClick={onDownloadClick}>
-            <span>{L("重试", "Retry")}</span>
-          </button>
-        </div>
-      )}
-      {activeDownload.phase !== "downloading" && activeDownload.saved && (
-        <div className="work-download-row is-saved">
-          <Check size={13} className="work-download-ico" />
-          <span className="work-download-text">
-            {L("已保存到", "Saved to")}{" "}
-            <span className="work-download-path">{activeDownload.saved.path}</span>
-          </span>
-          <button
-            type="button"
-            className="work-act-btn"
-            onClick={onRevealClick}
-            disabled={activeDownload.revealBusy}
-            aria-busy={activeDownload.revealBusy}
-          >
-            <FolderOpen size={13} />
-            <span>
-              {activeDownload.revealBusy
-                ? L("正在打开…", "Opening…")
-                : activeDownload.revealError
-                  ? L("重试打开", "Retry opening")
-                  : L("打开所在目录", "Show in folder")}
-            </span>
-          </button>
-          {activeDownload.revealError && (
-            <span className="work-download-text is-error">
-              {L(
-                `无法打开所在目录：${activeDownload.revealError}`,
-                `Unable to open folder: ${activeDownload.revealError}`,
-              )}
-            </span>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -625,15 +524,6 @@ export function WorkPreviewHeader(props: WorkPreviewHeaderProps) {
           workTitle={props.work.title}
           version={props.activeVer.version}
           onClose={() => setShareOpen(false)}
-        />
-      )}
-
-      {props.desktopApp && props.onDownloadClick && props.onRevealClick && props.activeDownload && props.activeDownload.phase !== "idle" && (
-        <WorkDownloadStatusBar
-          activeVer={props.activeVer}
-          activeDownload={props.activeDownload}
-          onDownloadClick={props.onDownloadClick}
-          onRevealClick={props.onRevealClick}
         />
       )}
 

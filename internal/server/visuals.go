@@ -417,14 +417,21 @@ func (s *Server) resolveTopicFileOnce(ctx context.Context, tp store.Topic, clean
 		}
 	}
 
-	// 3. Fallback: bare filename or partial relative path within this topic's own projects/worktrees.
+	// 3. Fallback: match bare filename or partial relative path against recent absolute paths
+	// read, edited, or referenced in this topic (handles files outside attached project roots
+	// and disambiguates duplicate basenames toward the file actually inspected in this topic).
+	if res, root, ok := s.findRelativePathInTopicContext(ctx, tp, cleanPath, ownRoots); ok {
+		return res, root, nil
+	}
+
+	// 4. Fallback: bare filename or partial relative path within this topic's own projects/worktrees.
 	if len(topicRoots) > 0 {
 		if res, root, fErr := findRelativePathInRoots(cleanPath, topicRoots); fErr == nil {
 			return res, root, nil
 		}
 	}
 
-	// 4. Finally allow exact root-relative matches in other known workspace roots.
+	// 5. Finally allow exact root-relative matches in other known workspace roots.
 	if trimmed != ".." && !strings.HasPrefix(trimmed, "../") && !strings.HasPrefix(trimmed, `..\`) {
 		for _, root := range s.collectTopicAllowedRoots(ctx, tp) {
 			joined := filepath.Join(root, trimmed)

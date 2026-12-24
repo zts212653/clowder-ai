@@ -25,10 +25,16 @@ func isolateAccountsTestEnv(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	// Point XDG_DATA_HOME / APPDATA inside the temp home instead of "" so CLIs
+	// like devin that join $XDG_DATA_HOME/devin never fall back to a relative
+	// ./devin directory inside the package workspace.
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	for _, k := range []string{
 		"CLOWDER_HOST_HOME",
 		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "KIMI_CODE_HOME", "KIMI_SHARE_DIR",
-		"GEMINI_CLI_HOME", "DSH_HOME", "PI_CODING_AGENT_DIR", "XDG_DATA_HOME", "APPDATA",
+		"GEMINI_CLI_HOME", "DSH_HOME", "PI_CODING_AGENT_DIR",
 	} {
 		t.Setenv(k, "")
 	}

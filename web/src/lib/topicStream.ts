@@ -253,6 +253,8 @@ function canReuseMessageSnapshot(prev: Message, next: Message): boolean {
     (prev.workRefs?.length ?? 0) !== (next.workRefs?.length ?? 0) ||
     (prev.attachments?.length ?? 0) !== (next.attachments?.length ?? 0) ||
     (prev.action?.action ?? "") !== (next.action?.action ?? "") ||
+    (prev.action?.targets?.length ?? 0) !== (next.action?.targets?.length ?? 0) ||
+    (prev.action?.dispatches?.length ?? 0) !== (next.action?.dispatches?.length ?? 0) ||
     (prev.toolEvents?.length ?? 0) !== (next.toolEvents?.length ?? 0)
   ) {
     return false;

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { RefObject } from "react";
 import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
+import { describeFilePreviewError } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import { isOfficeDocument } from "../lib/workFileKind";
 import type { WorkbenchTab } from "../lib/workbenchTabs";
@@ -285,27 +286,13 @@ export function FileTabErrorView({
   fallbackPath: string;
   actionPath: string;
 }) {
-  const { L } = useI18n();
+  const { L, resolvedLocale } = useI18n();
   const fileActions = useFileActions();
+  const { title, subtitle } = describeFilePreviewError(errorInfo, resolvedLocale);
   return (
     <div className="center-viewer-fallback">
-      <div className="center-viewer-fallback-title">
-        {errorInfo.code === "permission_denied"
-          ? L("无权读取该文件", "Permission denied")
-          : errorInfo.code === "not_found"
-            ? L("找不到该文件", "File not found")
-            : L("无法预览文件", "Unable to preview file")}
-      </div>
-      <div className="center-viewer-fallback-sub">
-        {errorInfo.code === "permission_denied"
-          ? L(
-              "当前系统账号没有此文件或目录的读取权限；你可以尝试在文件管理器中查看。",
-              "Your system account does not have permission to read this file or folder. Try opening it in your file manager.",
-            )
-          : errorInfo.code === "not_found"
-            ? L("文件可能已被移动、重命名或清理。", "This file may have been moved, renamed, or removed.")
-            : errorInfo.message}
-      </div>
+      <div className="center-viewer-fallback-title">{title}</div>
+      <div className="center-viewer-fallback-sub">{subtitle}</div>
       <div className="center-viewer-fallback-path">{errorInfo.path || fallbackPath}</div>
       {fileActions && errorInfo.code === "permission_denied" && (
         <div className="center-viewer-fallback-actions">
@@ -477,6 +464,7 @@ export function FileTabCodeView({
           <div
             key={lineNo}
             ref={isFocusTarget ? focusRowRef : undefined}
+            data-line-no={lineNo}
             className={`md-file-line${isSelected ? " is-focus" : ""}`}
           >
             <button

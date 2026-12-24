@@ -30,7 +30,15 @@ export function ScheduleRunsList({ runs, onJumpToTopic }: ScheduleRunsListProps)
             {r.status === "running" ? (
               <WorkingIndicator size={11} />
             ) : (
-              <span className={`sched-dot${r.status === "error" ? " is-error" : " is-enabled"}`} />
+              <span
+                className={`sched-dot${
+                  r.status === "error"
+                    ? " is-error"
+                    : r.status === "interrupted"
+                      ? " is-interrupted"
+                      : " is-enabled"
+                }`}
+              />
             )}
             <span className="sched-run-time">{formatDateTime(r.triggeredAt)}</span>
             {r.manual && <span className="sched-chip">{L("手动", "Manual")}</span>}

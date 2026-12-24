@@ -73,9 +73,10 @@ func (s *Server) handleRevealTopicFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cleanPath, _, _ := parseFileRefSpec(rawPath)
 	resolved, _, err := s.resolveTopicLocalActionPath(r.Context(), topicID, rawPath)
 	if err != nil {
-		writeFileActionError(w, err)
+		writeFileActionError(w, cleanPath, err)
 		return
 	}
 
@@ -125,7 +126,7 @@ func (s *Server) handleOpenTopicFileDefault(w http.ResponseWriter, r *http.Reque
 			writeErr(w, http.StatusForbidden, errors.New(errBlockedDefaultOpenMsg))
 			return
 		}
-		writeFileActionError(w, err)
+		writeFileActionError(w, cleanPath, err)
 		return
 	}
 	if info.IsDir() {
@@ -144,7 +145,7 @@ func (s *Server) handleOpenTopicFileDefault(w http.ResponseWriter, r *http.Reque
 			writeErr(w, http.StatusForbidden, errors.New(errBlockedDefaultOpenMsg))
 			return
 		}
-		writeFileActionError(w, err)
+		writeFileActionError(w, resolved, err)
 		return
 	}
 
@@ -201,12 +202,26 @@ func (s *Server) handleLocalOpenURL(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func writeFileActionError(w http.ResponseWriter, err error) {
+func writeFileActionError(w http.ResponseWriter, cleanPath string, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
 	case errors.Is(err, os.ErrNotExist):
-		writeErr(w, http.StatusNotFound, errors.New("file not found"))
+		if isUnresolvedRelativePath(cleanPath) {
+			writeErrWithFields(
+				w,
+				http.StatusNotFound,
+				errors.New("path cannot be resolved in current project or topic history"),
+				map[string]any{"code": "unresolved_path", "path": cleanPath},
+			)
+			return
+		}
+		writeErrWithFields(
+			w,
+			http.StatusNotFound,
+			errors.New("file not found"),
+			map[string]any{"code": "not_found", "path": cleanPath},
+		)
 	case errors.Is(err, os.ErrPermission):
 		writeErr(w, http.StatusForbidden, errors.New("permission denied"))
 	default:
