@@ -1,4 +1,3 @@
-import { basename } from 'node:path';
 import type { AgentService, ProviderCompactionObservation } from '../../../types.js';
 import type { AcpClient } from './AcpClient.js';
 
@@ -18,20 +17,67 @@ export interface NativeCompactionNotNeeded {
   readonly outcome: 'not_needed';
 }
 
-/** Official mcode entry, including the Node pin needed by its native SQLite dependency. */
-export function isMcodeAcpLaunch(acpConfig: {
-  readonly command: string;
-  readonly startupArgs?: readonly string[];
-}): boolean {
-  const command = basename(acpConfig.command.replaceAll('\\', '/')).replace(/\.(?:cmd|exe)$/i, '');
-  if (command === 'mcode') return true;
-  const entry = acpConfig.startupArgs?.[0];
-  return (
-    command === 'node' &&
-    typeof entry === 'string' &&
-    acpConfig.startupArgs?.[1] === 'acp' &&
-    /(?:^|[/\\])node_modules[/\\]@minimax-ai[/\\]code[/\\]cli\.js$/.test(entry)
-  );
+const MCODE_LAUNCHER = /^mcode(?:\.(?:cmd|exe|ps1|js|cjs|mjs))?$/;
+const SCRIPT_RUNNER = /^node(?:\.exe)?$/;
+const MCODE_CLI = /^cli\.(?:js|mjs|cjs)$/;
+const MCODE_PACKAGE = /(?:^|\/)@minimax-ai\/code\//;
+// Node options whose separate value is itself a module path: that value is never the executed script.
+const NODE_PATH_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']);
+
+/** Lower-cased path with `/` separators, so a Windows launcher matches the same way as a POSIX one. */
+function normalizedPath(token: string): string {
+  return token.trim().replaceAll('\\', '/').toLowerCase();
+}
+function baseName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** What a launch executes: the command itself, or for `node [options] <script> [args]` that script and its args. */
+function executedScript(
+  command: string,
+  args: readonly unknown[],
+): { script: string; args: readonly unknown[] } | undefined {
+  const entry = normalizedPath(command);
+  if (!SCRIPT_RUNNER.test(baseName(entry))) return { script: entry, args };
+  let expectsValue = false;
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index];
+    if (typeof token !== 'string' || !token.trim()) continue;
+    if (expectsValue) {
+      expectsValue = false;
+      continue;
+    }
+    if (NODE_PATH_OPTIONS.has(token)) {
+      expectsValue = true;
+      continue;
+    }
+    if (token.startsWith('-')) continue;
+    return { script: normalizedPath(token), args: args.slice(index + 1) };
+  }
+  return undefined;
+}
+
+/**
+ * Official mcode entry, including the Node pin needed by its native SQLite dependency: what the
+ * launch executes is the `mcode` launcher (0.8.8 `bin.mcode`, including the Windows shims) or the
+ * packaged `@minimax-ai/code` cli.js, run directly or as the script of a Node runner, and the `acp`
+ * subcommand follows that entry. Arguments never stand in for the entry: `--workspace /tmp/mcode`
+ * on another client, or another script that merely passes the mcode cli as an option value, stay
+ * what they are.
+ */
+export function isMcodeAcpLaunch(
+  acpConfig?: {
+    readonly command?: string | null;
+    readonly startupArgs?: readonly string[] | null;
+  } | null,
+): boolean {
+  const command = acpConfig?.command?.trim();
+  if (!command) return false;
+  const executed = executedScript(command, acpConfig?.startupArgs ?? []);
+  if (!executed) return false;
+  const file = baseName(executed.script);
+  const isMcode = MCODE_LAUNCHER.test(file) || (MCODE_CLI.test(file) && MCODE_PACKAGE.test(executed.script));
+  return isMcode && executed.args.includes('acp');
 }
 
 /**

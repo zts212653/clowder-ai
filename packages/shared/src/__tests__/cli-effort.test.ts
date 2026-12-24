@@ -183,117 +183,39 @@ describe('CLI effort capabilities', () => {
   });
 });
 
-describe('MiniMax Code ACP effort tiers', () => {
-  // mcode 0.8.8 advertises a "Thinking effort" session option only for models whose mcode config
-  // declares thinking.effortOptions (M4 and M3.1-Flash: five tiers plus its own `default` sentinel).
-  // Other ACP clients (Trae, CodeBuddy, Grok) run the same models without that option, so the tiers
-  // belong to a member only when its launch is MiniMax Code itself.
-  const TIERS = ['low', 'medium', 'high', 'xhigh', 'max'];
-  const MCODE_MODELS = ['minimax/MiniMax-M4', 'MiniMax-M3.1-Flash', 'minimax/MiniMax-M4#thinking', 'minimax-m4'];
-  const MCODE_LAUNCH = {
-    command: 'node',
-    startupArgs: ['/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'acp'],
-  };
+describe('MiniMax Code ACP effort tiers (adapter-declared)', () => {
+  // The tiers themselves live with the ACP adapter, which declares them from the member's real
+  // launch. Shared only arbitrates: a declaration wins, no declaration falls to the provider
+  // table, and neither path invents a Host-side default.
+  const TIERS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+  const DECLARED = TIERS;
 
-  it.each([
-    ['the packaged cli.js under node', MCODE_LAUNCH],
-    ['the mcode binary', { command: 'mcode', startupArgs: ['acp'] }],
-    ['the Windows launcher', { command: 'mcode.cmd', startupArgs: ['acp'] }],
-    ['the Windows launcher spelled in uppercase', { command: 'MCODE.CMD', startupArgs: ['acp'] }],
-    ['the mcode binary by absolute path', { command: '/opt/homebrew/bin/mcode', startupArgs: ['acp'] }],
-    [
-      'the packaged cli.js executed directly',
-      { command: '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', startupArgs: ['acp'] },
-    ],
-    [
-      'the packaged cli.js after a path-taking node option value',
-      {
-        command: 'node',
-        startupArgs: ['--require', './preload.js', '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'acp'],
-      },
-    ],
-    [
-      'the packaged cli.js under a Windows node',
-      {
-        command: 'C:\\Program Files\\nodejs\\node.exe',
-        startupArgs: ['C:\\nvm\\v24\\node_modules\\@minimax-ai\\code\\cli.js', 'acp'],
-      },
-    ],
-    [
-      'a launch with malformed extra arguments',
-      { command: 'mcode', startupArgs: [null, 'acp'] as unknown as string[] },
-    ],
-  ])('offers the five mcode tiers to a member launched as %s', (_launch, acpLaunch) => {
-    expect(getCliEffortOptionsForProvider('acp', 'minimax/MiniMax-M4', acpLaunch)).toEqual(TIERS);
-  });
-
-  it.each(MCODE_MODELS)('offers the five mcode tiers for %s without inventing a Host-side default', (model) => {
-    expect(getCliEffortOptionsForProvider('acp', model, MCODE_LAUNCH)).toEqual(TIERS);
-    expect(getDefaultCliEffortForProvider('acp', model)).toBeNull();
-    expect(resolveCliEffortOverride('acp', model, '', 'high')).toEqual({
+  it('a declaration wins even though the provider table has no entry for this client', () => {
+    expect(getCliEffortOptionsForProvider('acp', 'minimax/MiniMax-M4', DECLARED)).toEqual(TIERS);
+    expect(isValidCliEffortForProvider('acp', 'high', 'minimax/MiniMax-M4', DECLARED)).toBe(true);
+    expect(resolveCliEffortOverride('acp', 'minimax/MiniMax-M4', '', 'high', DECLARED)).toEqual({
       effective: 'high',
       source: 'thread_override',
       compatibility: 'compatible',
     });
-    expect(resolveCliEffortOverride('acp', model, '', 'ultra')).toEqual({
-      effective: '',
-      source: 'inherited',
-      compatibility: 'incompatible',
-    });
   });
 
-  it.each([
-    ['Trae', { command: 'traecli', startupArgs: ['acp', 'serve'] }],
-    ['CodeBuddy', { command: 'codebuddy', startupArgs: ['--acp', '--model', 'minimax-m4'] }],
-    ['Grok', { command: 'grok', startupArgs: ['agent', '--model', 'minimax-m4', 'stdio'] }],
-    [
-      'CodeBuddy with a workspace argument that merely mentions the package',
-      { command: 'codebuddy', startupArgs: ['--workspace', '/tmp/@minimax-ai/code-notes', 'acp'] },
-    ],
-    [
-      'Trae with a workspace argument named after the binary',
-      { command: 'traecli', startupArgs: ['--workspace', '/tmp/mcode', 'acp'] },
-    ],
-    [
-      'a look-alike package under node',
-      { command: 'node', startupArgs: ['/tmp/@minimax-ai/code-notes/cli.js', 'acp'] },
-    ],
-    [
-      'another script that passes the mcode cli as an option value',
-      {
-        command: 'node',
-        startupArgs: ['/tmp/other-acp.js', '--config', '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'acp'],
-      },
-    ],
-    [
-      'the packaged cli.js without the ACP subcommand',
-      { ...MCODE_LAUNCH, startupArgs: MCODE_LAUNCH.startupArgs.slice(0, 1) },
-    ],
-    [
-      'the mcode cli executed directly without the ACP subcommand',
-      { command: '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', startupArgs: ['serve'] },
-    ],
-    ['the mcode binary without the ACP subcommand', { command: 'mcode', startupArgs: ['serve'] }],
-    [
-      'a node flag value that names the package',
-      {
-        command: 'node',
-        startupArgs: ['--require', '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'other.js', 'acp'],
-      },
-    ],
-  ])('offers no tier to %s running the same models', (_client, acpLaunch) => {
-    for (const model of MCODE_MODELS) expect(getCliEffortOptionsForProvider('acp', model, acpLaunch)).toBeNull();
+  it('an explicit empty declaration declares nothing, without inventing a default', () => {
+    for (const model of ['minimax/MiniMax-M4', 'minimax/MiniMax-M3.1-Flash']) {
+      expect(getCliEffortOptionsForProvider('acp', model, null)).toBeNull();
+      expect(getDefaultCliEffortForProvider('acp', model)).toBeNull();
+      expect(isValidCliEffortForProvider('acp', 'high', model, null)).toBe(false);
+      expect(resolveCliEffortOverride('acp', model, '', 'high', null)).toEqual({
+        effective: '',
+        source: 'inherited',
+        compatibility: 'incompatible',
+      });
+    }
   });
 
-  it('offers no tier without a known launch, or for a model that declares none', () => {
-    for (const model of MCODE_MODELS) expect(getCliEffortOptionsForProvider('acp', model)).toBeNull();
-    for (const model of [
-      'custom_provider:zhipu-ai-coding-plan/glm-5.4',
-      'custom_provider:provider-bf746e/qwen4-max',
-      'minimax/MiniMax-M3#none-thinking',
-      'minimax/MiniMax-M3.1',
-    ]) {
-      expect(getCliEffortOptionsForProvider('acp', model, MCODE_LAUNCH)).toBeNull();
+  it('without a declaration the provider table decides, so this client offers nothing', () => {
+    for (const model of ['minimax/MiniMax-M4', 'minimax/MiniMax-M3.1-Flash']) {
+      expect(getCliEffortOptionsForProvider('acp', model)).toBeNull();
       expect(isValidCliEffortForProvider('acp', 'high', model)).toBe(false);
     }
   });

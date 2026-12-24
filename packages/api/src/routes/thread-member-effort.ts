@@ -13,6 +13,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { getCatEffort, getRegisteredAcpConfig, isCatAvailable } from '../config/cat-config-loader.js';
 import { getCatModel } from '../config/cat-models.js';
+import { declaredAcpEffortOptions } from '../domains/cats/services/agents/providers/acp/declared-effort-options.js';
 import type { IThreadStore, Thread } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import { canAccessThread, isSharedDefaultThread } from '../domains/guides/guide-state-access.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
@@ -32,13 +33,11 @@ function getParticipantIds(thread: Pick<Thread, 'participants'>): Set<string> {
   return new Set(thread.participants.map(String));
 }
 
-/** An ACP member's sessions can only offer what its client advertises, so the capability is judged
- * against the launch the Host will really use (MiniMax Code offers thinking effort; Trae or
- * CodeBuddy running the same model does not). */
-function resolveAcpLaunchForEffort(catId: string, config: { clientId: string }) {
-  return config.clientId === 'acp'
-    ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false })
-    : undefined;
+/** The member's own adapter declares its tiers from the launch the Host will really use; a member
+ * with no registered launch declares nothing, and its provider table decides instead. */
+function declaredEffortOptionsFor(catId: string, model: string | null | undefined) {
+  const acpLaunch = getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false });
+  return acpLaunch ? declaredAcpEffortOptions(acpLaunch, model) : undefined;
 }
 
 function resolveEffectiveModelForEffort(catId: string): string {
@@ -59,7 +58,8 @@ function buildEffortRow(
   if (!config || !isCatAvailable(catId)) return null;
 
   const effectiveModel = resolveEffectiveModelForEffort(catId);
-  const options = getCliEffortOptionsForProvider(config.clientId, effectiveModel, resolveAcpLaunchForEffort(catId, config));
+  const declaredOptions = declaredEffortOptionsFor(catId, effectiveModel);
+  const options = getCliEffortOptionsForProvider(config.clientId, effectiveModel, declaredOptions);
   if (!options) return null;
 
   const rawInherited = getCatEffort(catId, undefined, config.clientId, effectiveModel);
@@ -68,7 +68,7 @@ function buildEffortRow(
     (config.clientId === 'google' || config.clientId === 'antigravity'
       ? (inferGoogleModelEffort(effectiveModel) ?? 'high')
       : rawInherited);
-  const resolution = resolveCliEffortOverride(config.clientId, effectiveModel, inherited, rawOverride);
+  const resolution = resolveCliEffortOverride(config.clientId, effectiveModel, inherited, rawOverride, declaredOptions);
   return {
     catId: createCatId(catId),
     displayName: config.displayName,
@@ -144,7 +144,11 @@ export const threadMemberEffortRoutes: FastifyPluginAsync<ThreadMemberEffortRout
       const config = catRegistry.tryGet(catId)?.config;
       const effectiveModel = config ? resolveEffectiveModelForEffort(catId) : null;
       const options = config
-        ? getCliEffortOptionsForProvider(config.clientId, effectiveModel, resolveAcpLaunchForEffort(catId, config))
+        ? getCliEffortOptionsForProvider(
+            config.clientId,
+            effectiveModel,
+            declaredEffortOptionsFor(catId, effectiveModel),
+          )
         : null;
       if (!config || !isCatAvailable(catId) || !options) {
         reply.status(400);

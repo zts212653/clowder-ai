@@ -25,7 +25,6 @@ import {
   hostAcpUpdate,
 } from '../../../../plugin/declared/agent-adapter-session-provider.js';
 import type { AgentService, MessageMetadata, PreparedProviderRequestV1 } from '../../types.js';
-import { awaitHostEffortWrite } from './host-effort-write.js';
 import {
   type AcpClient,
   AcpProtocolError,
@@ -36,6 +35,7 @@ import {
 import { readAcpImageBlocks, withAcpImages } from '../providers/acp/acp-image-input.js';
 import { AcpImageInputError } from '../providers/acp/acp-prompt-content.js';
 import { AcpSessionBindingError } from '../providers/acp/active-session-cache.js';
+import { declaredAcpEffortOptions } from '../providers/acp/declared-effort-options.js';
 import { AcpChildExitTimeout } from '../providers/acp/lifecycle/acp-child-shutdown.js';
 import { createAcpPermissionHandler } from '../providers/acp/permissions/acp-permission-interaction.js';
 import {
@@ -51,6 +51,7 @@ import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableE
 import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from './acp-event-projection.js';
 import { createAcpStdioLeases } from './acp-stdio-leases.js';
 import { settlePendingAcpRecalls } from './acp-tool-projection.js';
+import { awaitHostEffortWrite } from './host-effort-write.js';
 
 type Pool = ReturnType<typeof createAcpStdioLeases>;
 type Lease = Awaited<ReturnType<Pool['acquire']>>;
@@ -231,7 +232,7 @@ export function createAcpStdioSessionProvider({
       // only when its member launches MiniMax Code's ACP server on a model that declares tiers. Every
       // other configured ACP member keeps whatever its own client holds; the Host neither writes nor
       // resets it.
-      const takesEffort = getCliEffortOptionsForProvider(config.clientId, desired.model, acpConfig()) !== null;
+      const takesEffort = declaredAcpEffortOptions(acpConfig(), desired.model) !== null;
       // A configured agent decides per model whether it offers a thinking-effort option and which
       // values are legal. Only an explicit tier is ever written, resolved against what this turn's
       // session advertises: a thread override applies from the next reply, and a tier changed behind the

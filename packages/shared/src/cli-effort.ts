@@ -35,83 +35,6 @@ const OPENAI_MAX_ULTRA_EFFORT_OPTIONS: readonly CliEffortPreset[] = [...OPENAI_M
 const OPENAI_MAX_MODELS = new Set(['gpt-5.6-luna', 'gpt-6-luna']);
 const OPENAI_MAX_ULTRA_MODELS = new Set(['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra', 'gpt-6-sol']);
 
-/** How a member's ACP client is launched, as the Host spawns it (the member's raw `acp` section). */
-export interface AcpClientLaunch {
-  command?: string | null;
-  startupArgs?: readonly string[] | null;
-}
-
-// MiniMax Code's ACP server advertises a "Thinking effort" session option only for models whose
-// mcode config declares thinking.effortOptions — 0.8.8 ships five tiers plus its own `default`
-// sentinel for exactly these two models. Other ACP clients (Trae, CodeBuddy, …) run the same models
-// without that option, so a member has the tiers only when it launches MiniMax Code itself. The
-// agent stays the authority: a tier the live session does not advertise is never written to it.
-const MCODE_EFFORT_TIERS: readonly CliEffortPreset[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-const MCODE_EFFORT_MODELS = new Set(['minimax-m4', 'minimax-m3.1-flash']);
-
-const MCODE_LAUNCHER = /^mcode(?:\.(?:cmd|exe|ps1|js|cjs|mjs))?$/;
-const SCRIPT_RUNNER = /^node(?:\.exe)?$/;
-const MCODE_CLI = /^cli\.(?:js|mjs|cjs)$/;
-const MCODE_PACKAGE = /(?:^|\/)@minimax-ai\/code\//;
-// Node options whose separate value is itself a module path: that value is never the executed script.
-const NODE_PATH_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']);
-
-/** Lower-cased path with `/` separators, so a Windows launcher matches the same way as a POSIX one. */
-function normalizedPath(token: string): string {
-  return token.trim().replaceAll('\\', '/').toLowerCase();
-}
-function baseName(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1);
-}
-
-/** What a launch executes: the command itself, or for `node [options] <script> [args]` that script and its args. */
-function executedScript(
-  command: string,
-  args: readonly unknown[],
-): { script: string; args: readonly unknown[] } | undefined {
-  const entry = normalizedPath(command);
-  if (!SCRIPT_RUNNER.test(baseName(entry))) return { script: entry, args };
-  let expectsValue = false;
-  for (let index = 0; index < args.length; index++) {
-    const token = args[index];
-    if (typeof token !== 'string' || !token.trim()) continue;
-    if (expectsValue) {
-      expectsValue = false;
-      continue;
-    }
-    if (NODE_PATH_OPTIONS.has(token)) {
-      expectsValue = true;
-      continue;
-    }
-    if (token.startsWith('-')) continue;
-    return { script: normalizedPath(token), args: args.slice(index + 1) };
-  }
-  return undefined;
-}
-
-/**
- * True when the launch runs MiniMax Code's ACP server: what it executes is the `mcode` launcher
- * (0.8.8 `bin.mcode`, including the Windows shims) or the packaged `@minimax-ai/code` cli.js, run
- * directly or as the script of a Node runner, and the `acp` subcommand follows that entry.
- * Arguments never stand in for the entry: `--workspace /tmp/mcode` on another client, or another
- * script that merely passes the mcode cli as an option value, stay what they are.
- */
-function isMcodeAcpLaunch(launch: AcpClientLaunch | null | undefined): boolean {
-  const command = launch?.command?.trim();
-  if (!command) return false;
-  const executed = executedScript(command, launch?.startupArgs ?? []);
-  if (!executed) return false;
-  const file = baseName(executed.script);
-  const isMcode = MCODE_LAUNCHER.test(file) || (MCODE_CLI.test(file) && MCODE_PACKAGE.test(executed.script));
-  return isMcode && executed.args.includes('acp');
-}
-
-function getMcodeEffortTiers(model: string | null | undefined): readonly CliEffortPreset[] | null {
-  // A `#variant` suffix (e.g. `MiniMax-M3#none-thinking`) selects a thinking mode, not another model.
-  const modelId = normalizeModelSlug(model)?.split('#')[0];
-  return modelId && MCODE_EFFORT_MODELS.has(modelId) ? MCODE_EFFORT_TIERS : null;
-}
-
 const CLI_EFFORT_DEFAULT_BY_PROVIDER: Record<CliEffortProvider, CliEffortPreset> = {
   anthropic: 'max',
   openai: 'xhigh',
@@ -191,10 +114,12 @@ function isKimiEffortCapableModel(model: string | null | undefined): boolean {
 export function getCliEffortOptionsForProvider(
   provider: CatProvider | string,
   model?: string | null,
-  acpLaunch?: AcpClientLaunch | null,
+  declaredOptions?: readonly CliEffortPreset[] | null,
 ): readonly CliEffortPreset[] | null {
-  // An ACP member's capability depends on which client it launches; an unknown launch offers nothing.
-  if (provider === 'acp') return isMcodeAcpLaunch(acpLaunch) ? getMcodeEffortTiers(model) : null;
+  // A member's adapter may declare its tiers from the launch the Host will really use (see the ACP
+  // adapter); the declaration wins. Without one, the provider table decides — and a provider with
+  // no table entry offers nothing, so no Host-side default is ever invented.
+  if (declaredOptions !== undefined) return declaredOptions;
   if (!isCliEffortProvider(provider)) return null;
   if (provider === 'openai') return getOpenAiEffortOptions(model);
   if (provider === 'kimi') return isKimiEffortCapableModel(model) ? CLI_EFFORT_OPTIONS_BY_PROVIDER.kimi : null;
@@ -219,11 +144,13 @@ export function isValidCliEffortForProvider(
   provider: CatProvider | string,
   effort: string | null | undefined,
   model?: string | null,
+  declaredOptions?: readonly CliEffortPreset[] | null,
 ): effort is CliEffortPreset {
   if (!effort) return false;
   // Value legality is a per-model fact: it judges overrides a member already carries. Whether a member
-  // offers the option at all additionally depends on its launch (see getCliEffortOptionsForProvider).
-  const options = provider === 'acp' ? getMcodeEffortTiers(model) : getCliEffortOptionsForProvider(provider, model);
+  // offers the option at all additionally depends on its adapter declaration (see
+  // getCliEffortOptionsForProvider).
+  const options = declaredOptions !== undefined ? declaredOptions : getCliEffortOptionsForProvider(provider, model);
   return options ? options.includes(effort as CliEffortPreset) : false;
 }
 
@@ -252,11 +179,12 @@ export function resolveCliEffortOverride(
   model: string | null | undefined,
   inherited: CliEffortValue,
   override: CliEffortPreset | null | undefined,
+  declaredOptions?: readonly CliEffortPreset[] | null,
 ): CliEffortOverrideResolution {
   if (!override) {
     return { effective: inherited, source: 'inherited', compatibility: 'compatible' };
   }
-  if (!isValidCliEffortForProvider(provider, override, model)) {
+  if (!isValidCliEffortForProvider(provider, override, model, declaredOptions)) {
     return { effective: inherited, source: 'inherited', compatibility: 'incompatible' };
   }
   return { effective: override, source: 'thread_override', compatibility: 'compatible' };
