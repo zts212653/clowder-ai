@@ -10,7 +10,14 @@
  * 默认持久化；用户可见状态禁止默认 TTL（LL-048）。
  */
 
-import type { CatId, CliEffortPreset, CliEffortValue, CodexSpeedValue, ThreadKind, ThreadPhase } from '@cat-cafe/shared';
+import type {
+  CatId,
+  CliEffortPreset,
+  CliEffortValue,
+  CodexSpeedValue,
+  ThreadKind,
+  ThreadPhase,
+} from '@cat-cafe/shared';
 import {
   CLI_EFFORT_VALUES,
   CODEX_SPEED_VALUES,
