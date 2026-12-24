@@ -500,8 +500,8 @@ export function App() {
   const openTopicLink = useCallback(
     (topicId: string, messageId?: string) => {
       rt.openTopicById(topicId);
+      rt.workbench.setSceneExpanded(false);
       if (messageId) {
-        rt.workbench.setSceneExpanded(false);
         rt.workbench.requestFocusMessage(topicId, messageId);
       }
     },

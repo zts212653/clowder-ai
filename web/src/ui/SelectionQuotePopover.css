@@ -1,6 +1,6 @@
 .selection-quote-popover {
   position: fixed;
-  z-index: 950;
+  z-index: var(--z-tooltip);
   transform: translate(-50%, -100%);
   pointer-events: auto;
   animation: selection-quote-in 110ms ease-out;

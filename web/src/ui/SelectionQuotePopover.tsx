@@ -37,6 +37,41 @@ function getRangeDisplayRect(range: Range): DOMRect | null {
   return first ?? null;
 }
 
+function readLiveSelectionState(
+  container: HTMLElement | null,
+  resolveSource: (range: Range, selectedText: string) => QuoteSource | null,
+): SelectionQuoteState | null {
+  if (!container) return null;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (
+    !container.contains(range.startContainer) ||
+    !container.contains(range.endContainer)
+  ) {
+    return null;
+  }
+  const startEl = closestElement(range.startContainer);
+  const endEl = closestElement(range.endContainer);
+  if (
+    startEl?.closest(EXCLUDED_EDITOR_SELECTOR) ||
+    endEl?.closest(EXCLUDED_EDITOR_SELECTOR)
+  ) {
+    return null;
+  }
+  const text = sel.toString();
+  if (!text.trim()) return null;
+  const source = resolveSource(range, text);
+  if (!source) return null;
+  const rect = getRangeDisplayRect(range);
+  if (!rect) return null;
+  const pos = computeQuotePopoverPosition(rect, {
+    width: window.innerWidth,
+    height: window.innerHeight,
+  });
+  return { text, source, pos };
+}
+
 export function SelectionQuotePopover({
   containerRef,
   resolveSource,
@@ -68,53 +103,7 @@ export function SelectionQuotePopover({
     };
 
     const inspectSelection = () => {
-      const container = containerRef.current;
-      if (!container) {
-        setState(null);
-        return;
-      }
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-        setState(null);
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      if (
-        !container.contains(range.startContainer) ||
-        !container.contains(range.endContainer)
-      ) {
-        setState(null);
-        return;
-      }
-      const startEl = closestElement(range.startContainer);
-      const endEl = closestElement(range.endContainer);
-      if (
-        startEl?.closest(EXCLUDED_EDITOR_SELECTOR) ||
-        endEl?.closest(EXCLUDED_EDITOR_SELECTOR)
-      ) {
-        setState(null);
-        return;
-      }
-      const text = sel.toString();
-      if (!text.trim()) {
-        setState(null);
-        return;
-      }
-      const source = resolveSourceRef.current(range, text);
-      if (!source) {
-        setState(null);
-        return;
-      }
-      const rect = getRangeDisplayRect(range);
-      if (!rect) {
-        setState(null);
-        return;
-      }
-      const pos = computeQuotePopoverPosition(rect, {
-        width: window.innerWidth,
-        height: window.innerHeight,
-      });
-      setState({ text, source, pos });
+      setState(readLiveSelectionState(containerRef.current, resolveSourceRef.current));
     };
 
     const scheduleInspect = () => {
@@ -162,6 +151,7 @@ export function SelectionQuotePopover({
       if (pointerDragging) return;
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        cancelPendingInspect();
         setState(null);
         return;
       }
@@ -172,8 +162,17 @@ export function SelectionQuotePopover({
         !container.contains(range.startContainer) ||
         !container.contains(range.endContainer)
       ) {
+        cancelPendingInspect();
         setState(null);
+        return;
       }
+      scheduleInspect();
+    };
+
+    const handlePointerReset = () => {
+      pointerDragging = false;
+      cancelPendingInspect();
+      setState(null);
     };
 
     const handleViewportDismiss = () => {
@@ -183,9 +182,11 @@ export function SelectionQuotePopover({
 
     document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("pointerup", handlePointerUp, true);
+    document.addEventListener("pointercancel", handlePointerReset, true);
     document.addEventListener("keyup", handleKeyUp);
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("selectionchange", handleSelectionChange);
+    window.addEventListener("blur", handlePointerReset);
     window.addEventListener("scroll", handleViewportDismiss, true);
     window.addEventListener("resize", handleViewportDismiss);
 
@@ -193,9 +194,11 @@ export function SelectionQuotePopover({
       cancelPendingInspect();
       document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("pointerup", handlePointerUp, true);
+      document.removeEventListener("pointercancel", handlePointerReset, true);
       document.removeEventListener("keyup", handleKeyUp);
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("selectionchange", handleSelectionChange);
+      window.removeEventListener("blur", handlePointerReset);
       window.removeEventListener("scroll", handleViewportDismiss, true);
       window.removeEventListener("resize", handleViewportDismiss);
     };
@@ -204,7 +207,9 @@ export function SelectionQuotePopover({
   if (!state || typeof document === "undefined") return null;
 
   const handleQuoteClick = () => {
-    const quoteBlock = formatSelectionQuote(state.text, state.source);
+    const live = readLiveSelectionState(containerRef.current, resolveSourceRef.current);
+    const active = live ?? state;
+    const quoteBlock = formatSelectionQuote(active.text, active.source);
     window.getSelection()?.removeAllRanges();
     setState(null);
     if (quoteBlock) {
