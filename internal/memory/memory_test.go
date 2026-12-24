@@ -1281,3 +1281,26 @@ func TestMemoryAutomationOffSkipsExtraction(t *testing.T) {
 	svc = openSvc(t, dir, WithCompleter(comp))
 	check()
 }
+
+func TestHandleTurnProjectlessGlobalKinds(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{KindRule, KindProfile, KindPreference} {
+		t.Run(kind, func(t *testing.T) {
+			svc := openSvc(t, t.TempDir())
+			owner := Actor{Agent: "organizer"}
+			_, err := svc.SetConfig(ctx, Config{Enabled: true, AgentID: owner.Agent, DreamIntervalMinutes: 60})
+			must(t, err == nil, "config: %v", err)
+			old := save(t, svc, owner, Input{Scope: ScopeAgent, Kind: kind, Text: "retired detail"})
+			if err := svc.Forget(ctx, owner, old.ID); err != nil {
+				t.Fatal(err)
+			}
+			comp := func(context.Context, string, string, string) (string, error) {
+				return fmt.Sprintf(`{"facts":[{"kind":%q,"text":"retired detail"},{"kind":%q,"text":"current detail"}]}`, kind, kind), nil
+			}
+			err = svc.handleTurn(ctx, svc.Store, comp, Event{Kind: "turn", Channel: "public", UserText: "retired detail and current detail"})
+			must(t, err == nil, "turn: %v", err)
+			rows, err := svc.ListItems(ctx, "", ScopeGlobal)
+			must(t, err == nil && len(rows) == 1 && rows[0].Text == "current detail" && rows[0].Kind == kind, "global: %+v %v", rows, err)
+		})
+	}
+}

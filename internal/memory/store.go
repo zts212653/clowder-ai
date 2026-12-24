@@ -212,9 +212,13 @@ func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extra
 		return Memory{}, err
 	}
 	m.Owner = owner
-	if extracted && m.Scope == ScopeGlobal && a.Project != "" {
-		// Older extractions stored even general rules under the originating project.
-		blocked, err := forgottenFence(ctx, tx, ScopeProject, a.Project, m.Text)
+	if extracted && m.Scope == ScopeGlobal && (a.Project != "" || a.Agent != "") {
+		// Older extractions used the project or, for unbound topics, the agent.
+		sourceScope, sourceOwner := ScopeAgent, a.Agent
+		if a.Project != "" {
+			sourceScope, sourceOwner = ScopeProject, a.Project
+		}
+		blocked, err := forgottenFence(ctx, tx, sourceScope, sourceOwner, m.Text)
 		if err != nil {
 			return Memory{}, err
 		}
