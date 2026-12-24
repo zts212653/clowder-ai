@@ -30,6 +30,12 @@ const (
 	CheckStatusError   = "error"
 )
 
+const (
+	envCheckState   = "CLOWDER_CHECK_STATE"
+	envCheckPending = "CLOWDER_CHECK_PENDING"
+	envScheduleDry  = "CLOWDER_SCHEDULE_DRY_RUN"
+)
+
 // CheckResult captures the outcome of running a schedule's pre-flight check script.
 //
 // Exit code contract:
@@ -108,7 +114,26 @@ func resolveCheckWorkingDir(projectPaths []string) (string, error) {
 }
 
 // RunCheck executes a schedule's pre-flight condition script locally without waking any agent.
+// It is the read-only trial path: the script receives CLOWDER_SCHEDULE_DRY_RUN=1, never
+// CLOWDER_CHECK_PENDING, and writes no state.
 func RunCheck(ctx context.Context, sc store.Schedule) CheckResult {
+	return runCheckWithEnv(ctx, sc, checkEnvOptions{dryRun: true})
+}
+
+// RunCheckWithState is RunCheck with a read-only CLOWDER_CHECK_STATE path so a saved
+// schedule's trial can inherit the host-managed cooldown state. Callers derive the
+// path from the store via ScheduleCheckStatePath; it never writes that path.
+func RunCheckWithState(ctx context.Context, sc store.Schedule, statePath string) CheckResult {
+	return runCheckWithEnv(ctx, sc, checkEnvOptions{dryRun: true, statePath: statePath})
+}
+
+type checkEnvOptions struct {
+	dryRun      bool
+	statePath   string
+	pendingPath string
+}
+
+func runCheckWithEnv(ctx context.Context, sc store.Schedule, opts checkEnvOptions) CheckResult {
 	script := strings.TrimSpace(sc.CheckCmd)
 	if script == "" {
 		return CheckResult{Status: CheckStatusMatched, Summary: "未配置前置条件"}
@@ -128,7 +153,7 @@ func RunCheck(ctx context.Context, sc store.Schedule) CheckResult {
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
-	cmd := buildScheduleCheckCmd(runCtx, sc, script, wd)
+	cmd := buildScheduleCheckCmd(runCtx, sc, script, wd, opts)
 	stdout := &limitedBuffer{limit: maxCheckStdoutBytes}
 	stderr := &limitedBuffer{limit: maxCheckStderrBytes}
 	cmd.Stdout = stdout
@@ -150,7 +175,7 @@ func RunCheck(ctx context.Context, sc store.Schedule) CheckResult {
 	return classifyCheckResult(res, runCtx.Err(), err, timeoutSec)
 }
 
-func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd string) *exec.Cmd {
+func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd string, opts checkEnvOptions) *exec.Cmd {
 	var cmd *exec.Cmd
 	if goruntime.GOOS == "windows" {
 		psScript := "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; " + script
@@ -161,7 +186,17 @@ func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd
 	if wd != "" {
 		cmd.Dir = wd
 	}
-	env := append([]string(nil), os.Environ()...)
+	// Never inherit the host process's own protocol variables: a trial run must not
+	// see a leftover pending path, and a formal run must not inherit dry-run mode.
+	base := os.Environ()
+	env := make([]string, 0, len(base)+8)
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, envCheckState) || strings.EqualFold(name, envCheckPending) || strings.EqualFold(name, envScheduleDry) {
+			continue
+		}
+		env = append(env, kv)
+	}
 	if sc.ID != "" {
 		env = append(env, "CLOWDER_SCHEDULE_ID="+sc.ID)
 	}
@@ -173,6 +208,15 @@ func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd
 	}
 	if sc.LastRunAt != nil && !sc.LastRunAt.IsZero() {
 		env = append(env, "CLOWDER_SCHEDULE_LAST_RUN="+sc.LastRunAt.UTC().Format(time.RFC3339))
+	}
+	if opts.dryRun {
+		env = append(env, envScheduleDry+"=1")
+	}
+	if opts.statePath != "" {
+		env = append(env, envCheckState+"="+opts.statePath)
+	}
+	if opts.pendingPath != "" {
+		env = append(env, envCheckPending+"="+opts.pendingPath)
 	}
 	cmd.Env = env
 	return cmd

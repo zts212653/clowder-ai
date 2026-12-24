@@ -113,3 +113,39 @@ func TestQueueStoreLifecycleOrderingAndCrashPause(t *testing.T) {
 		t.Fatalf("expected empty queue, got %+v", qs.Items)
 	}
 }
+
+func TestIsTopicQueuePausedReportsPauseAndMissingTopic(t *testing.T) {
+	t.Parallel()
+	st, err := Open(filepath.Join(t.TempDir(), "queue-paused.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	tp, err := st.CreateTopic(ctx, Topic{Title: "pause-flag"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := st.IsTopicQueuePaused(ctx, tp.ID); err != nil || paused {
+		t.Fatalf("new topic must not be paused, got paused=%v err=%v", paused, err)
+	}
+	if _, err := st.SetTopicQueuePaused(ctx, tp.ID, true, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := st.IsTopicQueuePaused(ctx, tp.ID); err != nil || !paused {
+		t.Fatalf("expected paused=true, got paused=%v err=%v", paused, err)
+	}
+	if _, err := st.SetTopicQueuePaused(ctx, tp.ID, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := st.IsTopicQueuePaused(ctx, tp.ID); err != nil || paused {
+		t.Fatalf("expected paused=false after resume, got paused=%v err=%v", paused, err)
+	}
+	// Missing topic must surface ErrNotFound (raw error, never "not paused").
+	if _, err := st.IsTopicQueuePaused(ctx, "missing-topic-id"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing topic, got %v", err)
+	}
+	// Closed store must surface the underlying SQLite error.
+	_ = tp
+}

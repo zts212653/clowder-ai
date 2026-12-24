@@ -159,6 +159,24 @@ func bumpQueueRevisionTx(ctx context.Context, tx *sql.Tx, topicID string) (int64
 	return rev, nil
 }
 
+// IsTopicQueuePaused reports whether the topic's persistent queue is paused.
+// It reads only the topic's pause flag and returns the raw store error when the
+// topic cannot be read, so callers can fail closed instead of treating a read
+// failure as "not paused".
+func (s *Store) IsTopicQueuePaused(ctx context.Context, topicID string) (bool, error) {
+	var pausedInt int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT queue_paused FROM topics WHERE id = ?`, topicID,
+	).Scan(&pausedInt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	return pausedInt != 0, nil
+}
+
 func (s *Store) GetTopicQueueState(ctx context.Context, topicID string) (TopicQueueState, error) {
 	var st TopicQueueState
 	st.TopicID = topicID

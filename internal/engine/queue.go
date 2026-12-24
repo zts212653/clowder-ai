@@ -2,11 +2,13 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -378,7 +380,13 @@ func (e *Engine) tryDrainTopic(topicID string) {
 
 	ctx := context.Background()
 	qs, err := e.store.GetTopicQueueState(ctx, topicID)
-	if err != nil || qs.Paused || len(qs.Items) == 0 {
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			applog.Warn("engine", "queue.drain_state_failed", "topic", applog.ShortID(topicID), "err", err)
+		}
+		return
+	}
+	if qs.Paused || len(qs.Items) == 0 {
 		return
 	}
 

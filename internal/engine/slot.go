@@ -480,7 +480,9 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		parallelErrMsg = &m
 		return
 	}
-	e.dispatchHandoffReturn(topicID, target, "", "汇总各方并行产出并给出结论", msg, hop)
+	if err := e.dispatchHandoffReturn(topicID, target, "", "汇总各方并行产出并给出结论", msg, hop); err != nil {
+		e.reportDeliveryFailure(topicID, fmt.Sprintf("并行汇总回传 @%s 失败", target), err, "")
+	}
 }
 
 func (e *Engine) enqueue(task queuedTask) error {

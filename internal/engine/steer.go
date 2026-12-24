@@ -342,13 +342,31 @@ func (e *Engine) CancelForDrainTimeout(topicID, agentID string, timeout time.Dur
 
 	if hasPublic {
 		ctx := context.Background()
-		if qs, err := e.store.GetTopicQueueState(ctx, topicID); err == nil && len(qs.Items) > 0 && !qs.Paused {
-			_, _ = e.store.SetTopicQueuePaused(ctx, topicID, true, topicNote)
-			e.publishQueueUpdated(topicID)
-		}
+		e.pausePendingQueueOnCancel(ctx, topicID, topicNote)
 	}
 	for _, cancel := range cancels {
 		cancel()
+	}
+}
+
+// pausePendingQueueOnCancel pauses the topic's persistent queue when pending items
+// exist and it is not already paused. A failed queue-state read is logged and
+// treated conservatively (pause anyway), never as "nothing is queued", so items
+// cannot auto-start after a cancel or drain timeout.
+func (e *Engine) pausePendingQueueOnCancel(ctx context.Context, topicID, reason string) {
+	qs, err := e.store.GetTopicQueueState(ctx, topicID)
+	if err != nil {
+		applog.Warn("engine", "queue.pause_state_read_failed", "topic", applog.ShortID(topicID), "err", err)
+		if _, pErr := e.store.SetTopicQueuePaused(ctx, topicID, true, reason); pErr == nil {
+			e.publishQueueUpdated(topicID)
+		}
+		return
+	}
+	if len(qs.Items) == 0 || qs.Paused {
+		return
+	}
+	if _, pErr := e.store.SetTopicQueuePaused(ctx, topicID, true, reason); pErr == nil {
+		e.publishQueueUpdated(topicID)
 	}
 }
 
@@ -396,10 +414,7 @@ func (e *Engine) cancelTopic(topicID, agentID string, keepQueue bool) {
 		_, _ = e.store.SetTopicQueuePaused(ctx, topicID, false, "")
 		e.publishQueueUpdated(topicID)
 	} else if keepQueue && len(remainingIDs) == 0 && (agentID == "" || canceledTarget) {
-		if qs, err := e.store.GetTopicQueueState(ctx, topicID); err == nil && len(qs.Items) > 0 && !qs.Paused {
-			_, _ = e.store.SetTopicQueuePaused(ctx, topicID, true, "已停止当前运行，排队项已暂挂，点击恢复继续")
-			e.publishQueueUpdated(topicID)
-		}
+		e.pausePendingQueueOnCancel(ctx, topicID, "已停止当前运行，排队项已暂挂，点击恢复继续")
 	}
 
 	tp, err := e.store.GetTopic(ctx, topicID)

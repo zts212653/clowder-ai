@@ -394,17 +394,22 @@ func (e *Engine) dispatchScheduleQueuedTargets(
 	queuedIDs []string,
 ) error {
 	var idleIDs, busyIDs []string
-	qs, qErr := e.store.GetTopicQueueState(ctx, topicID)
-	queuePaused := qErr == nil && qs.Paused
+	paused, qErr := e.store.IsTopicQueuePaused(ctx, topicID)
+	if qErr != nil {
+		return fmt.Errorf("read topic queue state: %w", qErr)
+	}
 	for _, id := range queuedIDs {
-		if queuePaused || e.isAgentActive(topicID, id) {
+		if paused || e.isAgentActive(topicID, id) {
 			busyIDs = append(busyIDs, id)
 		} else {
 			idleIDs = append(idleIDs, id)
 		}
 	}
+	// Persist busy targets first; a partial failure returns the raw error without
+	// retrying the whole batch, so delivery order and already-received work stay intact.
+	var enqErr error
 	if len(busyIDs) > 0 {
-		_, _ = e.enqueuePersistentEntry(ctx, store.QueueEntry{
+		if _, err := e.enqueuePersistentEntry(ctx, store.QueueEntry{
 			TopicID:         topicID,
 			SourceType:      store.QueueSourceSchedule,
 			SourceMessageID: schedMsg.ID,
@@ -414,12 +419,16 @@ func (e *Engine) dispatchScheduleQueuedTargets(
 			Mode:            string(routingMode),
 			RoutingNote:     routingNote,
 			Priority:        0,
-		})
+		}); err != nil {
+			enqErr = fmt.Errorf("enqueue scheduled targets: %w", err)
+		}
 	}
 	if len(idleIDs) > 0 {
-		return e.dispatchTargets(topicID, idleIDs, routingMode, schedMsg, false, "", routingNote, 0, "")
+		if err := e.dispatchTargets(topicID, idleIDs, routingMode, schedMsg, false, "", routingNote, 0, ""); err != nil && enqErr == nil {
+			enqErr = err
+		}
 	}
-	return nil
+	return enqErr
 }
 
 // ScheduleFailureStage categorizes where a scheduled run failed before or during trigger.

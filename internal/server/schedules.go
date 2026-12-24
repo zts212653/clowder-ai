@@ -582,7 +582,10 @@ func (s *Server) handleTestScheduleCheck(w http.ResponseWriter, r *http.Request)
 	}
 
 	prevCheckStatus := target.LastCheckStatus
-	res := scheduler.RunCheck(r.Context(), target)
+	// Trial runs stay read-only but share the saved schedule's host-owned state
+	// path derived from the store, so the script sees the real cooldown location.
+	statePath := scheduler.ScheduleCheckStatePath(s.store.Path(), target.ID)
+	res := scheduler.RunCheckWithState(r.Context(), target, statePath)
 	if id != "" && !hasOverride {
 		_ = s.store.UpdateScheduleCheckState(r.Context(), id, time.Now().UTC(), res.Status, res.Summary)
 		if res.Status != scheduler.CheckStatusError && prevCheckStatus == scheduler.CheckStatusError && s.engine != nil {
