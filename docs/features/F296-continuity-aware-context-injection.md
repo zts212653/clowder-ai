@@ -8,7 +8,7 @@ description: "按真实 runtime continuity 区分冷启动与热续，并让上�
 description_source: human
 description_author: codex-sol
 description_updated_at: 2026-08-31T16:45:00-07:00
-tips_exempt: "Renewed 2026-10-14 for F325 Native missing-binding cold adoption and F321's automatic first-owner-message historical clue. Native setup and normal work are covered by the F325 member/Chat tip; source navigation remains in existing reply cue controls and F321 memory curation. These internal continuity changes add no separate F296 user action."
+tips_exempt: "Renewed 2026-12-24 for the MiniMax Code native compaction adapter: an mcode member now implements the existing compact-native control, so its context window can be reclaimed under the member's own session custody. This change ships the provider only — the member-row compaction entry arrives with the route wiring, so it adds no separate F296 user action yet. Earlier renewal (2026-10-14) covered F325 Native missing-binding cold adoption and F321's automatic first-owner-message historical clue; those remain covered by the F325 member/Chat tip and F321 memory curation."
 ---
 
 # F296: Continuity-Aware Context Injection — 冷启动可信定向包 + 热续增量
@@ -713,6 +713,16 @@ final-generation card 与 mapper-only canonical subject 均有真实 route fixtu
 | S2 | hot epoch + large delta | 同一只猫 | 一次新增 100 条 → 只压缩这 100 条 → 不重载旧 memory/Related Evidence | large-delta route fixture |
 | S3 | compacted epoch | 同一只猫 | provider 发出 compaction → epoch+1 → 重发可信定向包但不重放已读消息 | compaction transition fixture |
 | S4 | missing truth source | 新猫 | artifact 已删除或 subject 已 supersede → 导航显示未定位 + drill 入口 | stale artifact fixture |
+
+### MiniMax Code 手动原生压缩适配
+
+- **Scope unit**: user x cat x thread x native session；适用于以 MiniMax Code CLI 作为 ACP 载体的成员。
+- **Entry**: 成员服务在识别到 mcode 启动形态后暴露 `requestNativeCompaction`。`isMcodeAcpLaunch` 识别官方 mcode 入口：`mcode` 命令，以及 Node 固定路径的 `@minimax-ai/code/cli.js acp` 启动形态（后者是 Node 固定依赖的安装方式）。
+- **Flow**: 压缩在成员自己的会话占用下进行——租约池拒绝同一会话的第二个占用者，因此普通回合与压缩不会同时写同一个原生会话；压缩先按原生会话 id 加载，再发出 `/compact`。
+- **Admission**: 压缩与普通回合共用同一套 currentness 检查：拿租约之前一次、拿到租约并触达会话之前一次，租约池在冷启动拉起新进程之前再一次。启动参数已变更的陈旧成员在触达 ACP 线之前即以 `StaleServiceSourceConflict` 被拒，不会去压缩一个陈旧会话。普通回合的准入语义保持不变（currentness 回调只由压缩路径传入）。
+- **Results**: 明确完成才提交 compaction observation；失败保留原历史并给出错误，不隐式新建替代会话。
+- **Evidence**: [控制器回归](../../packages/api/test/acp/mcode-native-compaction.test.ts)、[会话占用](../../packages/api/test/acp/mcode-session-custody.test.ts) 与[陈旧成员准入](../../packages/api/test/acp/mcode-compaction-admission.test.js)。
+
 
 ## Acceptance Criteria
 

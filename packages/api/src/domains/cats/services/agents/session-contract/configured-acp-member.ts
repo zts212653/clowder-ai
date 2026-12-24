@@ -27,6 +27,7 @@ import {
   acpAccountConstructionSource,
   acpLaunchConstructionSource,
 } from '../providers/acp/configuration/acp-construction-source.js';
+import { createMcodeNativeCompaction, isMcodeAcpLaunch } from '../providers/acp/mcode-native-compaction.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { AgentServiceUnavailableError, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { retiredAgentExecutionFailure } from '../registry/retired-agent-execution.js';
@@ -181,6 +182,10 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
     leases,
     assertCurrent,
   });
+  // The compact shares the turn's admission: a stale member never reaches its session.
+  const requestNativeCompaction = isMcodeAcpLaunch(acpConfig)
+    ? createMcodeNativeCompaction({ pool: leases, lifetime: lifetime.signal, projectRoot, assertCurrent })
+    : undefined;
   const info = { provider: config.provider ?? 'acp', model: launch.model ?? config.defaultModel };
   const bridge = new AgentSessionBridgeService({
     catId: profileId,
@@ -286,7 +291,10 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
       activeInvocationGuidance: 'unsupported',
     }),
     contextBinding: () => ({ model, source: 'service_spawn' }),
-    contextCapability: provider.contextCapability,
+    contextCapability: requestNativeCompaction
+      ? () => ({ ...provider.contextCapability(), nativeCompressionControl: true })
+      : provider.contextCapability,
+    ...(requestNativeCompaction && { requestNativeCompaction }),
     captureInvocationOptions(options) {
       if ('accountRef' in options && options.accountRef !== accountSource.account?.id)
         throw new StaleServiceSourceConflict('ACP selected account changed; refresh this member before admission.');

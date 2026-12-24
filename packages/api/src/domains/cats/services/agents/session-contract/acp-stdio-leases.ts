@@ -68,7 +68,11 @@ export function createAcpStdioLeases(input: {
   };
 
   return {
-    async acquire(requestedId: string | undefined, signal: AbortSignal) {
+    async acquire(
+      requestedId: string | undefined,
+      signal: AbortSignal,
+      currentness?: { readonly assertCurrent?: () => void },
+    ) {
       if (retiring) throw new Error('ACP carrier is retiring');
       const admission = AbortSignal.any([input.lifetime, signal, AbortSignal.timeout(30_000)]);
       admission.throwIfAborted();
@@ -101,6 +105,8 @@ export function createAcpStdioLeases(input: {
       let carrier = owner && canLease(owner) ? owner : [...carriers].find(canLease);
       if (carrier) warmHitCount++;
       else {
+        // A caller that waited here owns its launch only while its member is still current.
+        currentness?.assertCurrent?.();
         if (carriers.size >= input.maxProcesses) throw new Error('ACP process pool at capacity');
         const client = input.createClient();
         carrier = {
