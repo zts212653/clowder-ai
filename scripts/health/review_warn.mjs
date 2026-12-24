@@ -9,6 +9,7 @@ import {
   isAdrOrRulesDoc,
   isInternalBizGo,
   isNonTestSource,
+  isTestSource,
   subsystemOf,
   topModule,
 } from "./analyzer.mjs";
@@ -22,6 +23,8 @@ export const SEMANTIC_REVIEW_THRESHOLDS = Object.freeze({
   newHttpRoutes: 2,
   newStoreTables: 1,
   adrDocsChanged: 1,
+  testNetLoc: 250,
+  testToBizRatio: 3,
 });
 
 function tryGit(rootDir, args, opts = {}) {
@@ -181,38 +184,48 @@ export function scanSemanticReviewDelta(
   const base = resolveReviewBase(rootDir, { baseRef, headRef, env });
   if (!base) return null;
 
-  const numstatRaw = tryGit(rootDir, ["diff", "--no-renames", "--numstat", "-z", base.commit, ...(base.headCommit ? [base.headCommit] : []), "--"]);
+  const diff = (...flags) => tryGit(rootDir, ["diff", ...flags, "-z", base.commit, ...(base.headCommit ? [base.headCommit] : []), "--"]);
+  const numstatRaw = diff("--no-renames", "--numstat");
   if (numstatRaw === null) return null;
 
   const changedFiles = new Set();
   const subsystems = new Map();
-  let addedBizLoc = 0;
-  let deletedBizLoc = 0;
-  let netBizLoc = 0;
+  const testFiles = new Map();
+  let addedBizLoc = 0, deletedBizLoc = 0, testAdd = 0, testNetLoc = 0;
+
+  const tally = (rel, added, deleted) => {
+    const net = added - deleted;
+    if (isNonTestSource(rel)) {
+      addedBizLoc += added;
+      deletedBizLoc += deleted;
+      const sub = subsystemOf(rel);
+      subsystems.set(sub, (subsystems.get(sub) || 0) + net);
+    } else if (isTestSource(rel)) {
+      testAdd += added;
+      testNetLoc += net;
+      testFiles.set(rel, (testFiles.get(rel) || 0) + net);
+    }
+  };
 
   for (const entry of numstatRaw.split("\0")) {
     if (!entry) continue;
-    const tab1 = entry.indexOf("\t");
-    if (tab1 < 0) continue;
-    const tab2 = entry.indexOf("\t", tab1 + 1);
-    if (tab2 < 0) continue;
-    const addStr = entry.slice(0, tab1);
-    const delStr = entry.slice(tab1 + 1, tab2);
-    const rel = entry.slice(tab2 + 1).replace(/\\/g, "/");
+    const [addStr, delStr, ...parts] = entry.split("\t");
+    const rel = parts.join("\t").replace(/\\/g, "/");
     if (!rel) continue;
     changedFiles.add(rel);
     if (addStr === "-" || delStr === "-") continue;
-    if (!isNonTestSource(rel)) continue;
-    const added = parseInt(addStr, 10) || 0;
-    const deleted = parseInt(delStr, 10) || 0;
-    const net = added - deleted;
-    addedBizLoc += added;
-    deletedBizLoc += deleted;
-    netBizLoc += net;
-    const sub = subsystemOf(rel);
-    subsystems.set(sub, (subsystems.get(sub) || 0) + net);
+    tally(rel, parseInt(addStr, 10) || 0, parseInt(delStr, 10) || 0);
   }
 
+  // Keep cross-category moves in the totals, but exclude unchanged test-to-test moves from additions.
+  const moves = testAdd > testNetLoc && diff("-M100%", "--diff-filter=R", "--name-status")?.split("\0");
+  for (let i = 0; moves && i + 2 < moves.length; i += 3) {
+    const from = moves[i + 1], to = moves[i + 2];
+    if (isTestSource(from) && testFiles.has(to)) {
+      testAdd -= testFiles.get(to);
+      testFiles.delete(to);
+    }
+  }
   const untrackedRaw = !base.headCommit && tryGit(rootDir, ["ls-files", "-z", "--others", "--exclude-standard"]);
   if (untrackedRaw) {
     for (const rawRel of untrackedRaw.split("\0")) {
@@ -220,18 +233,16 @@ export function scanSemanticReviewDelta(
       const rel = rawRel.replace(/\\/g, "/");
       if (changedFiles.has(rel)) continue;
       changedFiles.add(rel);
-      if (!isNonTestSource(rel)) continue;
+      if (!isNonTestSource(rel) && !isTestSource(rel)) continue;
       const abs = path.join(rootDir, rel);
       try {
-        if (!fs.statSync(abs).isFile()) continue;
+        const stat = fs.lstatSync(abs);
+        if (stat.isSymbolicLink()) { tally(rel, 1, 0); continue; }
+        if (!stat.isFile()) continue;
         const buf = fs.readFileSync(abs);
         if (buf.includes(0)) continue; // skip binary files
         const loc = countLines(buf.toString("utf8"));
-        if (loc <= 0) continue;
-        addedBizLoc += loc;
-        netBizLoc += loc;
-        const sub = subsystemOf(rel);
-        subsystems.set(sub, (subsystems.get(sub) || 0) + loc);
+        if (loc > 0) tally(rel, loc, 0);
       } catch {
         // Ignore vanished untracked files.
       }
@@ -272,11 +283,12 @@ export function scanSemanticReviewDelta(
       .sort();
   }
 
-  const topSubsystems = [...subsystems.entries()]
-    .filter(([, net]) => net > 0)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 3)
-    .map(([name, net]) => ({ name, net }));
+  const topByNet = (map, key) =>
+    [...map.entries()]
+      .filter(([, net]) => net > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 3)
+      .map(([k, net]) => ({ [key]: k, net }));
 
   return {
     baseRef: base.ref,
@@ -285,11 +297,14 @@ export function scanSemanticReviewDelta(
     changedFileCount: changedFiles.size,
     addedBizLoc,
     deletedBizLoc,
-    netBizLoc,
+    netBizLoc: addedBizLoc - deletedBizLoc,
+    testAdd,
+    testNetLoc,
     addedRoutes,
     addedTables,
     adrDocs,
-    topSubsystems,
+    topSubsystems: topByNet(subsystems, "name"),
+    topTestFiles: topByNet(testFiles, "file"),
   };
 }
 
@@ -315,6 +330,14 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
   if (delta.adrDocs.length >= thresholds.adrDocsChanged) {
     reasons.push(`改动红线/ADR 文档（${delta.adrDocs.join(", ")}）`);
   }
+  const minTestNet = thresholds.testNetLoc ?? SEMANTIC_REVIEW_THRESHOLDS.testNetLoc;
+  const ratio = thresholds.testToBizRatio ?? SEMANTIC_REVIEW_THRESHOLDS.testToBizRatio;
+  if ((delta.testNetLoc || 0) >= minTestNet && (delta.testAdd || 0) > ratio * Math.max(1, delta.netBizLoc || 0)) {
+    const top = (delta.topTestFiles || []).map((f) => `${f.file} +${f.net}`).join(", ");
+    reasons.push(
+      `测试代码膨胀（净增 +${delta.testNetLoc} / 新增 +${delta.testAdd}，> 业务净增 ${ratio}×${top ? `；Top：${top}` : ""}；请优先复用表驱动/共享夹具，检查是否复制粘贴了脚手架）`,
+    );
+  }
 
   if (reasons.length === 0) return null;
 
@@ -335,10 +358,13 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
       netBizLoc: delta.netBizLoc,
       addedBizLoc: delta.addedBizLoc,
       deletedBizLoc: delta.deletedBizLoc,
+      testAdd: delta.testAdd || 0,
+      testNetLoc: delta.testNetLoc || 0,
       addedRoutes: delta.addedRoutes,
       addedTables: delta.addedTables,
       adrDocs: delta.adrDocs,
       topSubsystems: delta.topSubsystems,
+      topTestFiles: delta.topTestFiles || [],
     },
     message: `相对 ${delta.baseRef} 触达语义审校阈值（${reasons.join("；")}${subNote}），建议做独立语义审校（核查补丁链、常驻复杂度与 ADR/安全边界）`,
   };

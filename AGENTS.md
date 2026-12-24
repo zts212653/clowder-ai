@@ -13,6 +13,7 @@
 ## 全局硬红线
 
 - **单机极简与反过度防御（Non-Goals）**：本机单进程 Go + SQLite 工作台，严禁按分布式/金融清算标准堆跨表事务对账、二阶段提交、持久化 Jobs 队列表或独立 Task 状态机；SQLite 建表以实体内聚为准——具备独立生命周期或独立子系统内聚状态时允许新建小表，严禁多头状态机/空壳表，也不为躲建表向 `topics`/`messages` 盲目堆稀疏列（业务表由 `TestStoreSchemaTableAllowlist` 登记校验，单表宽表由 `health-check` 预警）；一 PR 一事，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **复用优先与减法自审**：修改与测试优先复用既有通道、共享夹具与表驱动用例（禁为小修复制粘贴百行脚手架），提交前自审 `git diff --stat`，超阈值（`fix` 业务净增 >150 或测试净增 ≥250 且新增 > 业务 3×）先删减或过异猫减法审校。
 - **CLI 跨端全量对齐**：`runtime.BuiltinSpecs()` 是内置 CLI 唯一真源。新增内置 CLI 或跨 CLI 能力（账号、资源库、用量、登录、写回、主题、升级）须一次性补齐全部内置 CLI，严禁硬编码 `"codex"/"claude"` 子集；由 `TestAllBuiltinHarnesses*Parity` 穷举硬拦，自升级须具备查版来源及 Unix/Windows 路径契约测试。
 - **CLI 优先接入 ACP + 真机闭环**：支持原生 ACP 的 CLI 一律优先接入共享 `ACPRunner`（`internal/runtime/acp.go`），不用 `--print`；仅 Claude 双向 `stream-json`、Codex `app-server` 等官方专有双向协议例外。凡改动 `internal/accounts` / `internal/runtime` 的凭证路径、环境变量或调用参数，须用本机真实 CLI 在隔离临时 `HOME` 下实测最小闭环，严禁只靠 mock。
 - **Windows 跨端兼容**：后台子进程一律用 `procutil.Command`/`CommandContext` 或 `procutil.HideWindow`；URL / `io/fs` 只用 `path` 不用 `filepath`；路径比较与真实路径解析用 `procutil.SamePath`/`HasPathPrefix`/`PathKey`/`EvalPath`（禁直调 `filepath.EvalSymlinks`）；`os.Symlink` 失败须回退复制；PowerShell 强制 UTF-8；前端禁硬编码裸 `⌘`。由 `TestWindowsCompat*`、`web/tests/windowsCompat.test.ts` 与 `make test` 硬拦；改动涉及 `procutil`、路径/FS/附件/作品、`scheduler`、`plugins`、`updater` 或跨平台测试断言时，合 `main` 前必跑 `make test-windows-changed`。

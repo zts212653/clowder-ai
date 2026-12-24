@@ -276,6 +276,10 @@ export function isNonTestSource(filePath) {
   return !filePath.includes("/") && filePath.endsWith(".go");
 }
 
+export function isTestSource(filePath) {
+  return !!filePath && !GENERATED_PATH_RE.test(filePath) && !NON_SOURCE_EXT_RE.test(filePath) && TEST_PATH_RE.test(filePath);
+}
+
 /**
  * Coarse subsystem bucket for tracking conserved growth per domain/module.
  */

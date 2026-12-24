@@ -1536,6 +1536,7 @@ test("collect.mjs tracks conserved mass, public surface, ADR edits, and title-fr
 
 test("semantic-review-warn emits non-blocking conserved-quantity warning without false positives", (t) => {
   const repo = makeTempRepo({
+    "internal/core/old_test.go": "package core\n" + "// unchanged\n".repeat(599),
     "AGENTS.md": "# rules\n",
     "docs/ADR.md": "# ADR\n",
     "internal/server/routes.go": [
@@ -1582,14 +1583,14 @@ test("semantic-review-warn emits non-blocking conserved-quantity warning without
   git("checkout", "-qb", "feat/check-review-warn");
 
   // 1) Noise-free cases:
-  //    - 1,000 lines of test code (excluded by isNonTestSource)
+  //    - 200 lines of test code (excluded from netBizLoc and below test bloat threshold 250)
   //    - Moving an existing route to another server file (conserved route set -> 0 added)
   //    - Adding only 1 new route (below threshold of 2)
   //    - Pure rename via git mv + net deletion
   //    - Altering a column without creating a new table
   fs.writeFileSync(
     path.join(repo.dir, "internal/core/big_test.go"),
-    "package core\n" + "// test line\n".repeat(1000),
+    "package core\n" + "// test line\n".repeat(200),
   );
   fs.writeFileSync(
     path.join(repo.dir, "internal/server/routes.go"),
@@ -1609,12 +1610,16 @@ test("semantic-review-warn emits non-blocking conserved-quantity warning without
       "",
     ].join("\n"),
   );
+  git("mv", "internal/core/old_test.go", "internal/core/moved_test.go");
   git("mv", "internal/core/a.go", "internal/core/a_renamed.go");
   git("add", ".");
   git("commit", "-qm", "chore: test noise-free conserved checks");
 
   const quietScan = scanWorkspace(repo.dir);
   assert.equal(quietScan.semanticReviewDelta.netBizLoc < SEMANTIC_REVIEW_THRESHOLDS.netBizLoc, true);
+  assert.equal(quietScan.semanticReviewDelta.testAdd, 201);
+  assert.equal(quietScan.semanticReviewDelta.testNetLoc, 201);
+  assert.deepEqual(quietScan.semanticReviewDelta.topTestFiles, [{ file: "internal/core/big_test.go", net: 201 }]);
   assert.deepEqual(quietScan.semanticReviewDelta.addedRoutes, ["GET /api/v1/only-one-new"]);
   assert.deepEqual(quietScan.semanticReviewDelta.addedTables, []);
   assert.deepEqual(quietScan.semanticReviewDelta.adrDocs, []);
@@ -1622,6 +1627,20 @@ test("semantic-review-warn emits non-blocking conserved-quantity warning without
   const quietRes = evaluateRatchet(quietScan, {});
   assert.equal(quietRes.passed, true);
   assert.deepEqual(quietRes.warnings.filter((w) => w.rule === "semantic-review-warn"), []);
+
+  // 1b) Test-bloat advisory mirror: >=250 net test LOC & >3x biz LOC warns with top files, while proportional large features stay silent.
+  const bloatWarn = evaluateSemanticReviewWarning({
+    ...quietScan.semanticReviewDelta,
+    netBizLoc: 10,
+    testAdd: 320,
+    testNetLoc: 300,
+    topTestFiles: [{ file: "internal/engine/peer_test.go", net: 300 }],
+  });
+  assert.ok(bloatWarn && bloatWarn.reasons.some((r) => r.includes("internal/engine/peer_test.go +300") && r.includes("表驱动/共享夹具")));
+  assert.equal(
+    evaluateSemanticReviewWarning({ ...quietScan.semanticReviewDelta, netBizLoc: 200, testAdd: 500, testNetLoc: 480 }),
+    null,
+  );
 
   // 2) Trigger all 4 conserved signals across languages (ObjC + untracked Chinese path),
   //    2nd new HTTP route, 1 new SQLite table, and ADR edit — all non-blocking.
