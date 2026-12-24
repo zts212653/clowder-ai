@@ -215,7 +215,7 @@ function WorkHeaderDownloadAndManage(p: WorkHeaderDownloadAndManageProps) {
           <ExternalLink size={14} />
         </button>
       )}
-      {gallery ? null : (
+      {gallery || !p.downloadUrl ? null : (
         <a
           href={p.downloadUrl}
           download={p.activeVer.fileName}

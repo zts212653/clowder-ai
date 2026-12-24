@@ -15,6 +15,7 @@ import { isOfficeDocument } from "../lib/workFileKind";
 import { resolveWorkOpenExternalUrl } from "../lib/workPreviewFit";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { MarkdownContent } from "./markdown/MarkdownContent";
+import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
 import { PluginViewFrame } from "../ui/PluginViewFrame";
 import { useWorkPreviewData } from "./works/useWorkPreviewData";
 import { useWorkPreviewFit } from "./works/useWorkPreviewFit";
@@ -167,16 +168,31 @@ function WorkPreviewMediaContent({
   work,
   activeVer,
   rawUrl,
+  downloadUrl,
+  remoteVideoBlocked,
+  onRetry,
 }: {
   work: Work;
   activeVer: WorkVersion;
   rawUrl: string;
+  downloadUrl?: string;
+  remoteVideoBlocked?: boolean;
+  onRetry?: () => void;
 }) {
-  const isVideo = activeVer.mimeType.startsWith("video/");
+  const isVideo =
+    activeVer.mimeType.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv)$/i.test(activeVer.fileName);
   return (
     <div className="work-detail-media-wrap">
       {isVideo ? (
-        <video key={rawUrl} src={rawUrl} controls preload="metadata" />
+        <VideoPreviewPlayer
+          src={rawUrl}
+          title={activeVer.fileName || work.title}
+          sizeBytes={activeVer.sizeBytes}
+          downloadHref={remoteVideoBlocked ? undefined : downloadUrl}
+          remoteBlocked={remoteVideoBlocked}
+          variant="work"
+          onRetry={onRetry}
+        />
       ) : (
         <div className="work-detail-audio-card">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -335,7 +351,16 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
           onOpenPreviewPlugins={p.onOpenPreviewPlugins}
         />
       )}
-      {verKind === "media" && <WorkPreviewMediaContent work={work} activeVer={activeVer} rawUrl={rawUrl} />}
+      {verKind === "media" && (
+        <WorkPreviewMediaContent
+          work={work}
+          activeVer={activeVer}
+          rawUrl={rawUrl}
+          downloadUrl={p.downloadUrl}
+          remoteVideoBlocked={data.remoteVideoBlocked}
+          onRetry={data.triggerRetry}
+        />
+      )}
       {verKind !== "html" && verKind !== "image" && verKind !== "doc" && verKind !== "media" && (
         <div className="works-empty">
           <FileText size={24} />
@@ -376,9 +401,11 @@ function buildWorkSurfaceViewMeta({
     if (!externalPreviewUrl) return;
     void openQuickBrowserLink(externalPreviewUrl);
   };
-  const downloadUrl = rawUrl.startsWith("blob:")
-    ? rawUrl
-    : workVersionRawUrl(work.id, activeVer.version, true);
+  const downloadUrl = data.remoteVideoBlocked
+    ? ""
+    : rawUrl.startsWith("blob:")
+      ? rawUrl
+      : workVersionRawUrl(work.id, activeVer.version, true);
   const authorAgent = activeVer.agentId
     ? agentMap.get(activeVer.agentId)
     : work.agentId

@@ -93,9 +93,14 @@
   transition: background 120ms ease, color 120ms ease;
 }
 
-.center-viewer-btn:hover {
+.center-viewer-btn:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink-strong);
+}
+
+.center-viewer-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .center-viewer-btn.is-accent {
@@ -179,13 +184,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.center-viewer-video {
-  max-width: 100%;
-  max-height: calc(100vh - 180px);
-  border-radius: 8px;
-  background: #000;
 }
 
 .center-viewer-audio {
