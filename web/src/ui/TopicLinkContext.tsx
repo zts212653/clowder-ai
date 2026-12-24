@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 
 export interface TopicLinkContextValue {
   topicTitles: ReadonlyMap<string, string>;
-  onSelectTopic?: (topicId: string) => void;
+  onSelectTopic?: (topicId: string, messageId?: string) => void;
   onEnsureTopicTitles?: (topicIds: readonly string[]) => void;
   loopTitles?: ReadonlyMap<string, string>;
   onSelectLoop?: (loopId: string) => void;

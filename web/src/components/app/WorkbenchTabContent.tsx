@@ -44,6 +44,7 @@ export interface WorkbenchTabContentProps {
   quoteInlineInChat: (token: string) => void;
   quoteInlineInChatRef: React.RefObject<(token: string) => void>;
   quoteInChat: (text: string) => void;
+  quoteBlockInChat: (quoteBlock: string) => void;
   shareContext?: WorkShareContextProps;
 }
 
@@ -153,6 +154,7 @@ function WorkTabContent({
   openPreviewPlugins,
   focusApproval,
   quoteInlineInChat,
+  quoteBlockInChat,
   shareContext,
 }: {
   activeTopic: Topic;
@@ -167,6 +169,7 @@ function WorkTabContent({
   openPreviewPlugins: WorkbenchTabContentProps["openPreviewPlugins"];
   focusApproval: WorkbenchTabContentProps["focusApproval"];
   quoteInlineInChat: WorkbenchTabContentProps["quoteInlineInChat"];
+  quoteBlockInChat: WorkbenchTabContentProps["quoteBlockInChat"];
   shareContext?: WorkShareContextProps;
 }) {
   return (
@@ -201,6 +204,7 @@ function WorkTabContent({
       onOpenLibrary={openWorkLibrary}
       onOpenWork={openWorkView}
       onQuoteWork={(work, ver) => quoteInlineInChat(workQuote(work, ver.version))}
+      onQuoteSelection={quoteBlockInChat}
       shareContext={shareContext}
     />
   );
@@ -210,7 +214,7 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
   const {
     activeTopic, activeWorkbenchTab, agents, works, worktreeRepos = [], windowFixed, approvalPin, sourceApproval,
     workbenchByTopicRef, applyTopicWorkbench, openWorkbenchTab, openWorkView, openWorkLibrary,
-    openPreviewPlugins, focusApproval, quoteInlineInChat, quoteInlineInChatRef, quoteInChat, shareContext,
+    openPreviewPlugins, focusApproval, quoteInlineInChat, quoteInlineInChatRef, quoteInChat, quoteBlockInChat, shareContext,
   } = props;
   if (!activeWorkbenchTab) return null;
 
@@ -255,6 +259,7 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
         openPreviewPlugins={openPreviewPlugins}
         focusApproval={focusApproval}
         quoteInlineInChat={quoteInlineInChat}
+        quoteBlockInChat={quoteBlockInChat}
         shareContext={shareContext}
       />
     );
@@ -284,6 +289,7 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
         openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
       }
       onQuoteFile={quoteInlineInChat}
+      onQuoteSelection={quoteBlockInChat}
       onOpenWork={openWorkView}
     />
   );

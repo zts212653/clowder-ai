@@ -9,7 +9,11 @@ import {
 } from "react";
 import { api, type Message } from "../../lib/api";
 import { subscribeDesktopFilesDropped, supportsDesktopFileDrop } from "../../lib/desktopBridge";
-import { insertDraftInlineTokens, updateTopicDraft } from "../../lib/draftStore";
+import {
+  insertDraftInlineTokens,
+  insertDraftQuoteBlock,
+  updateTopicDraft,
+} from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
 import {
   copyUserMessageToClipboard,
@@ -55,6 +59,18 @@ function useChatCopyAndReuse(
   const handleQuoteFile = useCallback(
     (refText: string) => {
       const handledLive = insertDraftInlineTokens(topicIdRef.current, [refText]);
+      if (!handledLive) {
+        window.requestAnimationFrame(() => {
+          composerRef.current?.focus();
+        });
+      }
+    },
+    [topicIdRef, composerRef],
+  );
+
+  const handleQuoteBlock = useCallback(
+    (quoteBlock: string) => {
+      const handledLive = insertDraftQuoteBlock(topicIdRef.current, quoteBlock);
       if (!handledLive) {
         window.requestAnimationFrame(() => {
           composerRef.current?.focus();
@@ -115,6 +131,7 @@ function useChatCopyAndReuse(
     copiedMsgId,
     handleFillComposer,
     handleQuoteFile,
+    handleQuoteBlock,
     handleCopyContent,
     handleCopyUserMessage,
     handleReuseUserMessage,
