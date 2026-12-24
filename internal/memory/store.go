@@ -181,7 +181,24 @@ func (s *Store) put(ctx context.Context, tx *sql.Tx, m *Memory) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO memories(id,scope,owner,kind,text,fingerprint,archived,updated,version,payload) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,owner=excluded.owner,kind=excluded.kind,text=excluded.text,fingerprint=excluded.fingerprint,archived=excluded.archived,updated=excluded.updated,version=excluded.version,payload=excluded.payload`, m.ID, m.Scope, m.Owner, m.Kind, m.Text, fingerprint(m.Text), m.Archived, m.Updated, m.Version, string(data))
+	if _, err := tx.ExecContext(ctx, `INSERT INTO memories(id,scope,owner,kind,text,fingerprint,archived,updated,version,payload) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,owner=excluded.owner,kind=excluded.kind,text=excluded.text,fingerprint=excluded.fingerprint,archived=excluded.archived,updated=excluded.updated,version=excluded.version,payload=excluded.payload`, m.ID, m.Scope, m.Owner, m.Kind, m.Text, fingerprint(m.Text), m.Archived, m.Updated, m.Version, string(data)); err != nil {
+		return err
+	}
+	return s.indexPut(ctx, tx, m)
+}
+
+// indexPut fills the FTS row with the raw text plus search tokens after an
+// upsert. Archived rows are cleared by the UPDATE trigger and never refilled.
+func (s *Store) indexPut(ctx context.Context, tx *sql.Tx, m *Memory) error {
+	// Triggers already delete/reinsert by rowid; rewriting here keeps tokens
+	// accurate for both old and new writers.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM memories_fts WHERE rowid=(SELECT rowid FROM memories WHERE id=?)", m.ID); err != nil {
+		return err
+	}
+	if m.Archived != "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO memories_fts(rowid,text,tokens) SELECT rowid,?,? FROM memories WHERE id=?", m.Text, ftsIndexText(m.Text, m.Key), m.ID)
 	return err
 }
 func forgottenFence(ctx context.Context, tx *sql.Tx, scope, owner, text string) (bool, error) {
@@ -244,6 +261,12 @@ func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extra
 		old := olds[0]
 		if old.Key == "" {
 			old.Key = m.Key
+		}
+		if old.Key != m.Key {
+			// Same text under a different stable key is a distinct fact; only an
+			// identical key (or both empty) reuses the existing row.
+			m.ID, m.Updated = uuid.NewString(), s.now().UnixMilli()
+			return m, s.put(ctx, tx, &m)
 		}
 		old.Updated = s.now().UnixMilli()
 		return old, s.put(ctx, tx, &old)
@@ -334,82 +357,6 @@ func visibleCond(a Actor, q Query) (string, []any) {
 		cond, args = cond+" AND m.kind=?", append(args, q.Kind)
 	}
 	return cond, args
-}
-func queryTokens(query string) []string {
-	seen := map[string]bool{}
-	tokens := make([]string, 0, 32)
-	for _, tok := range tokenize(query) {
-		if len(tokens) >= 32 {
-			break
-		}
-		if seen[tok] {
-			continue
-		}
-		seen[tok] = true
-		tokens = append(tokens, tok)
-	}
-	return tokens
-}
-func hasHan(s string) bool {
-	return strings.IndexFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0
-}
-func ftsQuery(tokens []string) string {
-	parts := make([]string, 0, len(tokens))
-	for _, tok := range tokens {
-		parts = append(parts, `"`+strings.ReplaceAll(tok, `"`, `""`)+`"`)
-	}
-	return strings.Join(parts, " OR ")
-}
-func (s *Store) Search(ctx context.Context, a Actor, q Query) ([]Memory, error) {
-	if s == nil {
-		return nil, sql.ErrConnDone
-	}
-	a, err := normalizeActor(a)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkIdentity(a, q.Project); err != nil {
-		return nil, err
-	}
-	if q.Limit == 0 {
-		q.Limit = 10
-	}
-	q.Query = strings.TrimSpace(q.Query)
-	if q.Limit < 1 || q.Limit > 50 || len(q.Query) > 8192 || (q.Kind != "" && !validKind(q.Kind)) || (q.Scope != "" && q.Scope != "all" && !validScope(q.Scope)) {
-		return nil, ErrInvalid
-	}
-	cond, args := visibleCond(a, q)
-	order := " ORDER BY m.updated DESC,m.rowid DESC"
-	if q.Query != "" {
-		lower := strings.ToLower(q.Query)
-		tokens := queryTokens(q.Query)
-		match := []string{"instr(lower(m.text),?)>0", "instr(lower(coalesce(json_extract(m.payload,'$.key'),'')),?)>0"}
-		matchArgs := []any{lower, lower}
-		if fts := ftsQuery(tokens); fts != "" {
-			match = append([]string{"m.rowid IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?)"}, match...)
-			matchArgs = append([]any{fts}, matchArgs...)
-		}
-		for _, tok := range tokens {
-			if hasHan(tok) {
-				match = append(match, "instr(lower(m.text),?)>0")
-				matchArgs = append(matchArgs, tok)
-			}
-		}
-		cond += " AND (" + strings.Join(match, " OR ") + ")"
-		args = append(args, matchArgs...)
-		if len(tokens) > 0 {
-			termHits := make([]string, 0, len(tokens))
-			orderArgs := make([]any, 0, len(tokens)+1)
-			orderArgs = append(orderArgs, lower)
-			for _, tok := range tokens {
-				termHits = append(termHits, "(instr(lower(m.text),?)>0)")
-				orderArgs = append(orderArgs, tok)
-			}
-			order = " ORDER BY (instr(lower(m.text),?)>0) DESC,(" + strings.Join(termHits, "+") + ") DESC,m.updated DESC,m.rowid DESC"
-			args = append(args, orderArgs...)
-		}
-	}
-	return queryMemories(ctx, s.db, "SELECT m.payload FROM memories m WHERE "+cond+order+" LIMIT ?", append(args, q.Limit)...)
 }
 func views(mems []Memory) []ItemView {
 	out := make([]ItemView, 0, len(mems))

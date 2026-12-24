@@ -21,10 +21,10 @@ import (
 const memoryHelp = `clowder memory — 猫咖内置长期记忆（无需安装 MCP）
 用法:
   clowder memory status
-  clowder memory search [--scope all|global|project|agent] [--kind <kind>] [--limit 10] [--topic <id>] [--agent <id>] <query>
+  clowder memory search [--scope all|global|project|agent] [--kind <kind>] [--limit 10] [--topic <id>] [--agent <id>] [--query <query>] [<query>]
   clowder memory save [--scope global|project|agent] [--kind fact] [--topic <id>] [--agent <id>] <text>
   clowder memory forget [--topic <id>] [--agent <id>] <id>
-  clowder memory list [--scope all|global|project|agent] [--topic <id>] [--agent <id>] [query]
+  clowder memory list [--scope all|global|project|agent] [--topic <id>] [--agent <id>] [--query <query>] [query]
   clowder memory dream [run]
 通用参数:
   --api <url>      猫咖服务地址（默认复用 CLOWDER_API_URL 或本机运行中服务）
@@ -264,23 +264,42 @@ func dispatchMemorySubcommand(sub string, rest []string, base string, ctxOpts me
 }
 
 func runMemorySearchSubcommand(rest []string, ctxOpts memoryContextOpts, out io.Writer, call func(string, map[string]any, memoryContextOpts) error) error {
-	fs := newMemoryFlagSet("search", "clowder memory search [--scope all|global|project|agent] [--kind <kind>] [--limit 10] [--topic <id>] [--agent <id>] <query>",
-		"默认复用 CLOWDER_TOPIC_ID / CLOWDER_AGENT_ID；未绑定上下文时仅返回 global 记忆。", out)
+	fs := newMemoryFlagSet("search", "clowder memory search [--scope all|global|project|agent] [--kind <kind>] [--limit 10] [--topic <id>] [--agent <id>] [--query <query>] [<query>]",
+		"默认复用 CLOWDER_TOPIC_ID / CLOWDER_AGENT_ID；未绑定上下文时仅返回 global 记忆。--query 可传以 - 开头的关键词（如 --query=--effort）。", out)
 	kind := fs.String("kind", "", "按类型过滤（profile|preference|rule|reference|fact|procedure|episode）")
 	scope := fs.String("scope", "all", "按作用域过滤（all|global|project|agent）")
 	limit := fs.Int("limit", 10, "最大返回条数（1-50）")
+	queryFlag := fs.String("query", "", "搜索关键词（以 - 开头的词也可用 --query=--effort 传入）")
 	topic, agent := bindMemoryContextFlags(fs, ctxOpts)
-	if helped, err := parseMemoryFlags(fs, rest, "kind", "scope", "limit", "topic", "agent"); helped || err != nil {
+	if helped, err := parseMemoryFlags(fs, rest, "kind", "scope", "limit", "topic", "agent", "query"); helped || err != nil {
 		return err
 	}
 	if *limit < 1 || *limit > 50 {
 		return fmt.Errorf("--limit 需要 1-50 的整数")
 	}
-	args := map[string]any{"query": strings.TrimSpace(strings.Join(fs.Args(), " ")), "scope": strings.TrimSpace(*scope), "limit": *limit}
+	query, err := memoryQueryFromArgs(fs.Args(), *queryFlag)
+	if err != nil {
+		return err
+	}
+	args := map[string]any{"query": query, "scope": strings.TrimSpace(*scope), "limit": *limit}
 	if v := strings.TrimSpace(*kind); v != "" {
 		args["kind"] = v
 	}
 	return call("memory_search", args, memoryContextOpts{topic: *topic, agent: *agent})
+}
+
+// memoryQueryFromArgs resolves either --query or positional words, rejecting
+// both at once so a typo cannot silently drop one side.
+func memoryQueryFromArgs(positional []string, queryFlag string) (string, error) {
+	pos := strings.TrimSpace(strings.Join(positional, " "))
+	flagVal := strings.TrimSpace(queryFlag)
+	if flagVal != "" && pos != "" {
+		return "", fmt.Errorf("search/list 关键词只能传一种：位置参数或 --query，不能同时传")
+	}
+	if flagVal != "" {
+		return flagVal, nil
+	}
+	return pos, nil
 }
 
 func runMemorySaveSubcommand(rest []string, ctxOpts memoryContextOpts, out io.Writer, call func(string, map[string]any, memoryContextOpts) error) error {
@@ -317,15 +336,20 @@ func runMemoryForgetSubcommand(rest []string, ctxOpts memoryContextOpts, out io.
 }
 
 func runMemoryListSubcommand(rest []string, ctxOpts memoryContextOpts, out io.Writer, emit func(string, string, http.Header) error) error {
-	fs := newMemoryFlagSet("list", "clowder memory list [--scope all|global|project|agent] [--topic <id>] [--agent <id>] [query]",
-		"默认复用 CLOWDER_TOPIC_ID / CLOWDER_AGENT_ID；未绑定上下文时仅返回 global 记忆。", out)
+	fs := newMemoryFlagSet("list", "clowder memory list [--scope all|global|project|agent] [--topic <id>] [--agent <id>] [--query <query>] [query]",
+		"默认复用 CLOWDER_TOPIC_ID / CLOWDER_AGENT_ID；未绑定上下文时仅返回 global 记忆。--query 可传以 - 开头的关键词。", out)
 	scope := fs.String("scope", "all", "按作用域过滤（all|global|project|agent）")
+	queryFlag := fs.String("query", "", "搜索关键词（以 - 开头的词也可用 --query=--effort 传入）")
 	topic, agent := bindMemoryContextFlags(fs, ctxOpts)
-	if helped, err := parseMemoryFlags(fs, rest, "scope", "topic", "agent"); helped || err != nil {
+	if helped, err := parseMemoryFlags(fs, rest, "scope", "topic", "agent", "query"); helped || err != nil {
+		return err
+	}
+	query, err := memoryQueryFromArgs(fs.Args(), *queryFlag)
+	if err != nil {
 		return err
 	}
 	q := url.Values{}
-	if query := strings.TrimSpace(strings.Join(fs.Args(), " ")); query != "" {
+	if query != "" {
 		q.Set("q", query)
 	}
 	if v := strings.TrimSpace(*scope); v != "" && v != "all" {

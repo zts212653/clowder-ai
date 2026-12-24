@@ -273,7 +273,12 @@ func TestWALAndV1Upgrade(t *testing.T) {
 	_ = svc.db.QueryRow(`SELECT count(*) FROM settings`).Scan(&settingCount)
 	_ = svc.db.QueryRow(`SELECT value FROM settings WHERE key='config'`).Scan(&rawCfg)
 	_ = svc.db.QueryRow(`SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'SQLite'`).Scan(&fts)
-	must(t, tables == 4 && settingCount == 1 && fts >= 1 && !strings.Contains(rawCfg, "provider") && !strings.Contains(rawCfg, "model") && !strings.Contains(rawCfg, "hourlyTokens") && !strings.Contains(rawCfg, "dailyTokens") && !strings.Contains(rawCfg, "revoked"), "upgrade cleanup tables=%d settings=%d fts=%d cfg=%s", tables, settingCount, fts, rawCfg)
+	// settings holds the config row plus the FTS index version marker; no
+	// legacy provider/token keys survive.
+	must(t, tables == 4 && settingCount == 2 && fts >= 1 && !strings.Contains(rawCfg, "provider") && !strings.Contains(rawCfg, "model") && !strings.Contains(rawCfg, "hourlyTokens") && !strings.Contains(rawCfg, "dailyTokens") && !strings.Contains(rawCfg, "revoked"), "upgrade cleanup tables=%d settings=%d fts=%d cfg=%s", tables, settingCount, fts, rawCfg)
+	var leftover string
+	_ = svc.db.QueryRow(`SELECT group_concat(key, ',') FROM settings ORDER BY key`).Scan(&leftover)
+	must(t, leftover == "config,fts_index_version", "unexpected settings keys %q", leftover)
 	list, err := svc.Search(ctx, Actor{Project: oldProj}, Query{Query: "SQLite", Limit: 10})
 	must(t, err == nil && len(list) == 1 && list[0].ID == "legacy-1" && list[0].Updated == 1700000000000 && list[0].Version == 1, "legacy search %v %+v", err, list)
 	runs, err := svc.ListDreams(ctx)

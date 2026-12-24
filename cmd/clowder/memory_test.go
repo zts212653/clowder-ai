@@ -242,6 +242,64 @@ func TestMemoryCLIEndToEndWithServerContextValidation(t *testing.T) {
 	}
 }
 
+func TestMemoryCLIQueryFlagFormsAndConflicts(t *testing.T) {
+	var gotQuery string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/memory/mcp":
+			var req struct {
+				Params struct {
+					Arguments map[string]any `json:"arguments"`
+				} `json:"params"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			gotQuery, _ = req.Params.Arguments["query"].(string)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"[]"}]}}`))
+		case "/api/v1/memory/items":
+			gotQuery = r.URL.Query().Get("q")
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}
+	}))
+	defer ts.Close()
+
+	run := func(args ...string) error {
+		var out bytes.Buffer
+		return runMemoryCLI(append([]string{"--api", ts.URL}, args...), "", &out)
+	}
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"search", "--query=--effort"}, "--effort"},
+		{[]string{"search", "--query", "--effort"}, "--effort"},
+		{[]string{"search", "--", "--effort"}, "--effort"},
+		{[]string{"search", "记忆 召回", "--limit", "5"}, "记忆 召回"},
+		{[]string{"search", "--scope", "project", "--query=Windows 静默"}, "Windows 静默"},
+		{[]string{"list", "--query=--effort"}, "--effort"},
+		{[]string{"list", "--", "--effort"}, "--effort"},
+	}
+	for _, c := range cases {
+		gotQuery = "<unset>"
+		if err := run(c.args...); err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		if gotQuery != c.want {
+			t.Fatalf("%v query = %q, want %q", c.args, gotQuery, c.want)
+		}
+	}
+	// Positional query plus --query must error instead of silently picking one.
+	for _, args := range [][]string{{"search", "foo", "--query", "bar"}, {"list", "foo", "--query=bar"}} {
+		if err := run(args...); err == nil {
+			t.Fatalf("%v accepted both positional and --query", args)
+		}
+	}
+	// Unknown flags still rejected.
+	if err := run("search", "--bogus", "x"); err == nil {
+		t.Fatal("unknown flag accepted")
+	}
+}
+
 func TestMemoryCLIDreamTimeoutSurfacesClearError(t *testing.T) {
 	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
