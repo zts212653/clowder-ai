@@ -7,7 +7,14 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
-import { createFakeMcode, type HostAppliedEffort, M4, M31, MCODE_LAUNCH } from '../helpers/mcode-effort-fake-agent.js';
+import {
+  createFakeMcode,
+  type HostAppliedEfforts,
+  type HostEffortConfirmation,
+  M4,
+  M31,
+  MCODE_LAUNCH,
+} from '../helpers/mcode-effort-fake-agent.js';
 
 // The only simulated boundary is the ACP wire of a MiniMax Code agent (see mcode-effort-fake-agent).
 // Session leases, the provider turn and the session-configuration writes are production code. The
@@ -29,8 +36,8 @@ function mcode(
   const catId = `mcode-effort-${nextId++}`;
   const agent = createFakeMcode({ target, modelGate, advertisesEffort });
   // One member id per agent, so the thread-scoped record never crosses tests.
-  const persisted: { applied: HostAppliedEffort | null } = { applied: null };
-  const recorded: Array<HostAppliedEffort | null> = [];
+  const persisted: { applied: HostAppliedEfforts | undefined } = { applied: undefined };
+  const recorded: HostEffortConfirmation[] = [];
   // Each build is one provider instance over the same agent; the fixture resolves `sessionId` as the
   // native session to resume, so a later instance can reopen what an earlier one left behind.
   const build = () => {
@@ -45,10 +52,13 @@ function mcode(
       for await (const event of member.invoke('hello', {
         sessionId: resume ?? 'thread-session',
         ...(reasoningEffortOverride ? { reasoningEffortOverride } : {}),
-        ...(persisted.applied ? { hostAppliedEffort: persisted.applied } : {}),
-        recordHostEffortApplied: (applied) => {
-          persisted.applied = applied;
-          recorded.push(applied);
+        hostAppliedEffort: persisted.applied,
+        recordHostEffortApplied: (nativeSessionId, effort) => {
+          const next = { ...persisted.applied };
+          if (effort === null) delete next[nativeSessionId];
+          else next[nativeSessionId] = effort;
+          persisted.applied = Object.keys(next).length > 0 ? next : undefined;
+          recorded.push({ nativeSessionId, effort });
         },
       }))
         events.push(event);
@@ -111,7 +121,7 @@ test('a thread override reaches the agent option and follows later changes', asy
     // A changed override applies from the next reply on the same session.
     await f.invoke('max');
     assert.deepEqual(writes(f, 'native-0').at(-1), ['thinkingEffort', 'max']);
-    assert.deepEqual(f.persisted.applied, { nativeSessionId: 'native-0', effort: 'max' });
+    assert.deepEqual(f.persisted.applied, { 'native-0': 'max' });
   } finally {
     await f.stop();
   }
@@ -150,7 +160,7 @@ test('clearing the override restores the agent default read for the session’s 
     ]);
     assert.deepEqual(writes(f, 'native-1'), [['model', M4]]);
     assert.equal(f.agent.state.efforts['native-1'], undefined);
-    assert.deepEqual(f.recorded.at(-1), null);
+    assert.deepEqual(f.recorded.at(-1), { nativeSessionId: 'native-0', effort: null });
     assert.deepEqual(notices(events), []);
   } finally {
     await f.stop();
@@ -203,13 +213,13 @@ test('a tier written by an earlier Host process is undone by the next one', asyn
     return JSON.parse(line.slice('__RESULT__'.length)) as {
       last: string;
       sent: Array<{ session: string; configId: string; value: string }>;
-      applied: HostAppliedEffort | null;
+      applied: HostAppliedEfforts | null;
     };
   };
   try {
     const first = runHostProcess('write');
     assert.equal(first.last, 'done');
-    assert.deepEqual(first.applied, { nativeSessionId: 'native-0', effort: 'high' });
+    assert.deepEqual(first.applied, { 'native-0': 'high' });
     const written = JSON.parse(readFileSync(statePath, 'utf8')) as { agent: { efforts: Record<string, string> } };
     assert.equal(written.agent.efforts['native-0'], 'high');
 
@@ -283,7 +293,7 @@ test('a Host-written tier that the session no longer carries is not restored ove
   const f = mcode(M4);
   try {
     await f.invoke('high');
-    assert.deepEqual(f.persisted.applied, { nativeSessionId: 'native-0', effort: 'high' });
+    assert.deepEqual(f.persisted.applied, { 'native-0': 'high' });
     // The agent moved on to `max` after the Host's write.
     f.agent.state.efforts['native-0'] = 'max';
     const events = await f.invoke();
@@ -294,8 +304,8 @@ test('a Host-written tier that the session no longer carries is not restored ove
       ['thinkingEffort', 'high'],
     ]);
     // The stale record is dropped: the Host's tier is gone from the session.
-    assert.deepEqual(f.recorded.at(-1), null);
-    assert.equal(f.persisted.applied, null);
+    assert.deepEqual(f.recorded.at(-1), { nativeSessionId: 'native-0', effort: null });
+    assert.equal(f.persisted.applied, undefined);
     assert.equal(notices(events).length, 1);
     assert.match(notices(events)[0], /did not set/);
   } finally {
@@ -314,12 +324,12 @@ test('a rejected restore is reported and retried on the next reply', async () =>
     assert.equal(notices(events).length, 1);
     assert.match(notices(events)[0], /still runs "high"/);
     // The record stays, so the next reply retries.
-    assert.deepEqual(f.persisted.applied, { nativeSessionId: 'native-0', effort: 'high' });
+    assert.deepEqual(f.persisted.applied, { 'native-0': 'high' });
 
     const retry = await f.invoke();
     assert.equal(f.agent.state.efforts['native-0'], 'default');
     assert.deepEqual(notices(retry), []);
-    assert.equal(f.persisted.applied, null);
+    assert.equal(f.persisted.applied, undefined);
   } finally {
     await f.stop();
   }
@@ -365,7 +375,7 @@ test('a tier no Host run has on record is reported once and left untouched', asy
 test('a record that names another native session is no credential for this one', async () => {
   const f = mcode(M4);
   try {
-    f.persisted.applied = { nativeSessionId: 'native-elsewhere', effort: 'high' };
+    f.persisted.applied = { 'native-elsewhere': 'high' };
     await f.invoke();
     f.agent.state.efforts['native-0'] = 'high';
     const events = await f.invoke();
@@ -410,5 +420,80 @@ test('an override the agent cannot take keeps the turn and says so', async () =>
     assert.deepEqual(f.recorded, []);
   } finally {
     await f.stop();
+  }
+});
+
+// The credential follows the native session, not the member: a thread that moved on to a newer session
+// and then restored an older one (「恢复为当前」) must still be able to clear what the Host wrote to the
+// older one, and what it wrote to the newer one must stay untouched. Production SessionChainStore and
+// ThreadStore; the thread store is wired the way the invocation pipeline wires it.
+test('clearing an older session restored as current undoes its own tier and leaves the newer session’s tier alone', async () => {
+  const { SessionChainStore } = await import('../../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+  const { ThreadStore } = await import('../../dist/domains/cats/services/stores/ports/ThreadStore.js');
+  const userId = 'effort-session-switch';
+  const catId = `mcode-effort-${nextId++}`;
+  const agent = createFakeMcode({ target: M4 });
+  const member = scriptedAcpMember({
+    config: { id: catId, clientId: 'acp', defaultModel: M4, mcpSupport: false },
+    client: agent.client,
+    acpConfig: MCODE_LAUNCH,
+    projectRoot: '/tmp',
+  });
+  const threadStore = new ThreadStore();
+  const threadId = threadStore.create(userId, 'effort-session-switch').id;
+  const chain = new SessionChainStore();
+  const turn = async (hostSessionId: string, nativeSessionId?: string) => {
+    const events: Event[] = [];
+    for await (const event of member.invoke('hello', {
+      hostSessionId,
+      sessionId: nativeSessionId,
+      reasoningEffortOverride: threadStore.getMemberEffort(threadId, catId, userId),
+      hostAppliedEffort: threadStore.getMemberEffortApplied(threadId, catId, userId),
+      recordHostEffortApplied: (native, effort) =>
+        threadStore.updateMemberEffortApplied(threadId, catId, native, effort),
+    }))
+      events.push(event);
+    assert.equal(events.at(-1)?.type, 'done', JSON.stringify(events));
+    assert.equal(
+      events.some((event) => event.type === 'error'),
+      false,
+      JSON.stringify(events),
+    );
+    return events;
+  };
+  try {
+    const sessionA = chain.create({ catId, threadId, userId, cliSessionId: 'native-0' });
+    threadStore.updateMemberEffort(threadId, catId, 'high');
+    await turn(sessionA.id);
+    assert.equal(agent.state.efforts['native-0'], 'high');
+
+    // The thread moves on: A is sealed, B takes over with another tier.
+    chain.update(sessionA.id, { status: 'sealed', sealReason: 'threshold', sealedAt: Date.now() });
+    const sessionB = chain.create({ catId, threadId, userId, cliSessionId: 'native-1' });
+    threadStore.updateMemberEffort(threadId, catId, 'max');
+    await turn(sessionB.id);
+    assert.equal(agent.state.efforts['native-1'], 'max');
+    assert.deepEqual(threadStore.getMemberEffortApplied(threadId, catId, userId), {
+      'native-0': 'high',
+      'native-1': 'max',
+    });
+
+    // 「恢复为当前」 brings A back; clearing the override must undo A's tier only.
+    const restored = chain.restoreActiveSession({
+      targetSessionId: sessionA.id,
+      expectedActiveSessionId: sessionB.id,
+      displacedSealReason: 'manual_session_switch',
+    });
+    assert.equal(restored.status, 'restored');
+    threadStore.updateMemberEffort(threadId, catId, null);
+    const active = chain.getActive(catId, threadId, userId);
+    assert.equal(active?.id, sessionA.id);
+    const events = await turn(active.id, active.cliSessionId);
+    assert.deepEqual(notices(events), []);
+    assert.equal(agent.state.efforts['native-0'], 'default');
+    assert.equal(agent.state.efforts['native-1'], 'max');
+    assert.deepEqual(threadStore.getMemberEffortApplied(threadId, catId, userId), { 'native-1': 'max' });
+  } finally {
+    await member.stop();
   }
 });

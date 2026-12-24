@@ -109,4 +109,7 @@ export function createFakeMcode(options: FakeMcodeOptions = {}) {
   return { client, state, sent, opened, faults };
 }
 
-export type HostAppliedEffort = { nativeSessionId: string; effort: string };
+/** The thread store's record of Host-written tiers, by native session, as the pipeline hands it to the provider. */
+export type HostAppliedEfforts = Readonly<Record<string, string>>;
+/** What the provider confirms to the pipeline for one native session. */
+export type HostEffortConfirmation = { nativeSessionId: string; effort: string | null };

@@ -828,23 +828,30 @@ describe('RedisThreadStore', { skip: redisIsolationSkipReason(REDIS_URL) }, () =
     assert.equal((await store.get(thread.id)).memberEffortOverrides, undefined);
   });
 
-  it('F262: the Host-written tier is its own sidecar field and fails closed on clear and corruption', async () => {
+  it('F262: the Host-written tier is one sidecar field per native session and fails closed on clear and corruption', async () => {
     const thread = await store.create('user1', 'Effort Applied');
-    const applied = { nativeSessionId: 'native-1', effort: 'high' };
+    const detail = threadDetailKey(thread.id);
 
-    await store.updateMemberEffortApplied(thread.id, 'codex-sol', applied);
-    assert.deepEqual(
-      JSON.parse(await redis.hget(threadDetailKey(thread.id), 'memberEffortApplied:codex-sol')),
-      applied,
-    );
-    assert.deepEqual(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), applied);
+    await store.updateMemberEffortApplied(thread.id, 'codex-sol', 'native-1', 'high');
+    assert.equal(await redis.hget(detail, 'memberEffortApplied:codex-sol:native-1'), 'high');
+    assert.deepEqual(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), { 'native-1': 'high' });
     // It never shows up as an override.
     assert.deepEqual(await store.getMemberEfforts(thread.id, 'user1'), {});
 
-    await store.updateMemberEffortApplied(thread.id, 'codex-sol', null);
+    // A newer session's tier is its own field: the older session's credential survives it, and
+    // clearing one session deletes only that field (A → B → restore A → clear).
+    await store.updateMemberEffortApplied(thread.id, 'codex-sol', 'native-2', 'max');
+    assert.deepEqual(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), {
+      'native-1': 'high',
+      'native-2': 'max',
+    });
+    await store.updateMemberEffortApplied(thread.id, 'codex-sol', 'native-1', null);
+    assert.equal(await redis.hexists(detail, 'memberEffortApplied:codex-sol:native-1'), 0);
+    assert.deepEqual(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), { 'native-2': 'max' });
+    await store.updateMemberEffortApplied(thread.id, 'codex-sol', 'native-2', null);
     assert.equal(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), undefined);
 
-    await redis.hset(threadDetailKey(thread.id), 'memberEffortApplied:codex-sol', '{"nativeSessionId":7}');
+    await redis.hset(detail, 'memberEffortApplied:codex-sol:native-1', '{"nativeSessionId":7}');
     assert.equal(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), undefined);
   });
 

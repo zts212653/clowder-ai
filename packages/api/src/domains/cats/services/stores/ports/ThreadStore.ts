@@ -30,13 +30,13 @@ import { mergeThreadRoadmap, type RoadmapMutation, type ThreadRoadmap, threadRoa
 export const DEFAULT_THREAD_ID = 'default';
 
 /**
- * F262: A thinking tier the Host wrote to one member's native session for one thread. ACP has no
- * "clear", so this is the only credential under which the Host may put the agent's default back.
+ * F262: Per native session (keyed by its id), the thinking tier the Host last wrote for one member in
+ * one thread. ACP has no "clear", so an entry is the only credential under which the Host may put the
+ * agent's default back. The key is the native session, not the member: a sealed session restored later
+ * still carries its own credential, and what the Host writes to a newer session neither replaces it
+ * nor erases it.
  */
-export interface HostAppliedEffort {
-  nativeSessionId: string;
-  effort: CliEffortValue;
-}
+export type HostAppliedEfforts = Readonly<Record<string, CliEffortValue>>;
 
 export type UserRequestedTitleResult = 'applied' | 'revision_conflict' | 'stale_request' | 'not_found' | 'deleted';
 
@@ -349,10 +349,10 @@ export interface Thread {
   /** F262: In-memory raw thread × cat effort overrides. Redis keeps these as sidecar hash fields. */
   memberEffortOverrides?: Partial<Record<CatId, CliEffortPreset>>;
   /**
-   * F262: The tier the Host last wrote to a member's native session for this thread, bound to that native
-   * session. Redis keeps these as sidecar hash fields, so it outlives a Host process restart.
+   * F262: Per cat, the tier the Host last wrote to each native session of this thread. Redis keeps one
+   * sidecar hash field per native session, so it outlives a Host process restart.
    */
-  memberEffortApplied?: Partial<Record<CatId, HostAppliedEffort>>;
+  memberEffortApplied?: Partial<Record<CatId, Record<string, CliEffortValue>>>;
   /** F291: In-memory raw thread × cat speed overrides. Redis keeps these as persistent sidecar hash fields. */
   memberSpeedOverrides?: Partial<Record<CatId, CodexSpeedValue>>;
   /** F247 AC-B1c-1 (KD-20 + KD-21): Local-only operational sidecar — per-cloud-cat
@@ -933,17 +933,22 @@ export interface IThreadStore {
   ): void | Promise<void>;
   /** F262: Set or clear one raw thread × cat effort override. */
   updateMemberEffort(threadId: string, catId: CatId, effort: CliEffortPreset | null): void | Promise<void>;
-  /** F262: Record or clear the tier the Host wrote to a member's native session for one thread. */
-  updateMemberEffortApplied(threadId: string, catId: CatId, applied: HostAppliedEffort | null): void | Promise<void>;
+  /** F262: Record or clear the tier the Host wrote to one native session of a member in one thread. */
+  updateMemberEffortApplied(
+    threadId: string,
+    catId: CatId,
+    nativeSessionId: string,
+    effort: CliEffortValue | null,
+  ): void | Promise<void>;
   /**
-   * F262: Read the tier the Host last wrote for one thread × cat. As with the override, `userId` is
-   * caller-enforced context; ownership checks stay above the store.
+   * F262: Read every tier the Host last wrote for one thread × cat, by native session. As with the
+   * override, `userId` is caller-enforced context; ownership checks stay above the store.
    */
   getMemberEffortApplied(
     threadId: string,
     catId: CatId,
     userId: string,
-  ): HostAppliedEffort | undefined | Promise<HostAppliedEffort | undefined>;
+  ): HostAppliedEfforts | undefined | Promise<HostAppliedEfforts | undefined>;
   /**
    * F262: Read one raw effort override.
    * `userId` carries the caller's authenticated scope for port consistency; implementations key only by
@@ -1736,20 +1741,28 @@ export class ThreadStore implements IThreadStore {
     return this.get(threadId)?.memberEffortOverrides?.[catId];
   }
 
-  updateMemberEffortApplied(threadId: string, catId: CatId, applied: HostAppliedEffort | null): void {
+  updateMemberEffortApplied(
+    threadId: string,
+    catId: CatId,
+    nativeSessionId: string,
+    effort: CliEffortValue | null,
+  ): void {
     const thread = this.get(threadId);
     if (!thread) return;
-    if (applied === null) {
-      if (!thread.memberEffortApplied) return;
-      delete thread.memberEffortApplied[catId];
-      if (Object.keys(thread.memberEffortApplied).length === 0) delete thread.memberEffortApplied;
+    const byCat = thread.memberEffortApplied;
+    if (effort === null) {
+      const sessions = byCat?.[catId];
+      if (!byCat || !sessions) return;
+      delete sessions[nativeSessionId];
+      if (Object.keys(sessions).length === 0) delete byCat[catId];
+      if (Object.keys(byCat).length === 0) delete thread.memberEffortApplied;
       return;
     }
     if (!thread.memberEffortApplied) thread.memberEffortApplied = {};
-    thread.memberEffortApplied[catId] = applied;
+    thread.memberEffortApplied[catId] = { ...thread.memberEffortApplied[catId], [nativeSessionId]: effort };
   }
 
-  getMemberEffortApplied(threadId: string, catId: CatId, _userId: string): HostAppliedEffort | undefined {
+  getMemberEffortApplied(threadId: string, catId: CatId, _userId: string): HostAppliedEfforts | undefined {
     return this.get(threadId)?.memberEffortApplied?.[catId];
   }
 

@@ -39,7 +39,7 @@ import {
   kimiAdapterRef,
   resolveRuntimeMemberSessionRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
-import type { HostAppliedEffort } from '../../stores/ports/ThreadStore.js';
+import type { HostAppliedEfforts } from '../../stores/ports/ThreadStore.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import { sessionImplementationKey } from '../session-contract/implementation-registry.js';
 import { resolveSavedAgentProvider } from '../session-contract/plugin-agent-provider.js';
@@ -80,7 +80,7 @@ export interface FrozenExecutionBinding {
   readonly threadPreferences?: Readonly<{
     reasoningEffortOverride?: CliEffortPreset;
     /** F262: Read with the override; the credential a provider needs to undo its own earlier write. */
-    hostAppliedEffort?: HostAppliedEffort;
+    hostAppliedEffort?: HostAppliedEfforts;
     speedOverride?: CodexSpeedValue;
     effortReadFailed: boolean;
     speedReadFailed: boolean;

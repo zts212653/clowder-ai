@@ -6,14 +6,14 @@ import { scriptedAcpMember } from './configured-acp-member.js';
 import {
   createFakeMcode,
   type FakeMcodeState,
-  type HostAppliedEffort,
+  type HostAppliedEfforts,
   M4,
   MCODE_LAUNCH,
 } from './mcode-effort-fake-agent.js';
 
 interface StateFile {
   agent: FakeMcodeState;
-  applied: HostAppliedEffort | null;
+  applied: HostAppliedEfforts | null;
 }
 
 const [statePath, phase, resume] = process.argv.slice(2);
@@ -32,9 +32,12 @@ try {
   for await (const event of member.invoke('hello', {
     sessionId: resume ?? 'thread-session',
     ...(phase === 'write' ? { reasoningEffortOverride: 'high' } : {}),
-    hostAppliedEffort: file.applied ?? undefined,
-    recordHostEffortApplied: (applied) => {
-      file.applied = applied;
+    hostAppliedEffort: file.applied && Object.keys(file.applied).length > 0 ? file.applied : undefined,
+    recordHostEffortApplied: (nativeSessionId, effort) => {
+      const next = { ...(file.applied ?? {}) };
+      if (effort === null) delete next[nativeSessionId];
+      else next[nativeSessionId] = effort;
+      file.applied = Object.keys(next).length > 0 ? next : null;
     },
   }))
     events.push(event);
