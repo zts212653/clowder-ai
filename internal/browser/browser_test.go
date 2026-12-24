@@ -492,6 +492,13 @@ func TestHTTPBrowserSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
+	for !r.Status().Connected {
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for extension socket registration")
+		case <-time.After(time.Millisecond):
+		}
+	}
 	post := func(id, method string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, "POST", "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{"name":"browser_tabs","arguments":{"action":"list"}}}`))
 		req.RemoteAddr = "127.0.0.1:1234"
