@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -276,7 +277,7 @@ func TestPublishWorkFromLocalStripsAttachmentPrefix(t *testing.T) {
 	if pub.Version.FileName != "演示原片.mp4" {
 		t.Fatalf("expected stripped filename 演示原片.mp4, got %q", pub.Version.FileName)
 	}
-	if pub.Version.SourcePath != attFile {
+	if !procutil.SamePath(pub.Version.SourcePath, attFile) {
 		t.Fatalf("expected SourcePath %q, got %q", attFile, pub.Version.SourcePath)
 	}
 }
