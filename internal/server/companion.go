@@ -40,20 +40,32 @@ func (s *Server) SetCompanionManager(mgr *companion.Manager) {
 	}
 }
 
-func (s *Server) companionMgr() *companion.Manager {
+// companionMgr lazily creates the companion manager from the engine data
+// path. There is deliberately no fallback to the default data directory:
+// without a data path the manager would silently write into the real HOME,
+// so callers get an error instead.
+func (s *Server) companionMgr() (*companion.Manager, error) {
 	if s.companion == nil {
-		dir := companion.DefaultDirForDB("")
-		if s.engine != nil && s.engine.DataPath() != "" {
-			dir = companion.DefaultDirForDB(s.engine.DataPath())
+		dataPath := ""
+		if s.engine != nil {
+			dataPath = s.engine.DataPath()
 		}
-		mgr := companion.NewManager(dir, s.store, s.engine, s.runners)
+		if dataPath == "" {
+			return nil, errors.New("companion manager unavailable: server has no data path (set a companion manager or configure the engine data path)")
+		}
+		mgr := companion.NewManager(companion.DefaultDirForDB(dataPath), s.store, s.engine, s.runners)
 		s.SetCompanionManager(mgr)
 	}
-	return s.companion
+	return s.companion, nil
 }
 
 func (s *Server) handleGetCompanion(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.companionMgr().EnsureReady(r.Context())
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	snap, err := mgr.EnsureReady(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -67,7 +79,12 @@ func (s *Server) handlePatchCompanionConfig(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	snap, err := s.companionMgr().UpdateConfig(r.Context(), in)
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	snap, err := mgr.UpdateConfig(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -90,7 +107,11 @@ func writeMainAgentNotReadyErr(w http.ResponseWriter, err error) bool {
 }
 
 func (s *Server) handleOrganizeCompanion(w http.ResponseWriter, r *http.Request) {
-	mgr := s.companionMgr()
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
 	if _, err := mgr.EnsureReady(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -126,7 +147,12 @@ func (s *Server) handleCreateCompanionMemory(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	mem, err := s.companionMgr().CreateMemory(r.Context(), in)
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	mem, err := mgr.CreateMemory(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -148,7 +174,12 @@ func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Reque
 	if payload.ByAgent || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent") {
 		in.ByAgent = true
 	}
-	mem, err := s.companionMgr().UpdateMemory(r.Context(), id, in)
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	mem, err := mgr.UpdateMemory(r.Context(), id, in)
 	if err != nil {
 		switch {
 		case errors.Is(err, companion.ErrMemoryNotFound):
@@ -166,7 +197,12 @@ func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleDeleteCompanionMemory(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	byAgent := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Clowder-Actor")), "agent")
-	if err := s.companionMgr().DeleteMemoryByActor(r.Context(), id, byAgent); err != nil {
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	if err := mgr.DeleteMemoryByActor(r.Context(), id, byAgent); err != nil {
 		switch {
 		case errors.Is(err, companion.ErrMemoryNotFound):
 			writeErr(w, http.StatusNotFound, err)
@@ -186,7 +222,12 @@ func (s *Server) handleCreateCompanionLoop(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	lp, err := s.companionMgr().CreateLoop(r.Context(), in)
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	lp, err := mgr.CreateLoop(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -201,7 +242,12 @@ func (s *Server) handlePatchCompanionLoop(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	lp, err := s.companionMgr().UpdateLoop(r.Context(), id, in)
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	lp, err := mgr.UpdateLoop(r.Context(), id, in)
 	if err != nil {
 		if errors.Is(err, companion.ErrLoopNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -215,7 +261,12 @@ func (s *Server) handlePatchCompanionLoop(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleDeleteCompanionLoop(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	if err := s.companionMgr().DeleteLoop(r.Context(), id); err != nil {
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	if err := mgr.DeleteLoop(r.Context(), id); err != nil {
 		if errors.Is(err, companion.ErrLoopNotFound) {
 			writeErr(w, http.StatusNotFound, err)
 			return
@@ -235,7 +286,12 @@ func (s *Server) handleCompanionSay(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := s.companionMgr().PostProactiveMessage(r.Context(), req.Content, req.Cue)
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	res, err := mgr.PostProactiveMessage(r.Context(), req.Content, req.Cue)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -252,7 +308,12 @@ func (s *Server) handleSetCompanionGreeting(w http.ResponseWriter, r *http.Reque
 	if strings.TrimSpace(in.AgentID) == "" {
 		in.AgentID = strings.TrimSpace(r.Header.Get("X-Clowder-Agent-ID"))
 	}
-	snap, err := s.companionMgr().SetGreeting(r.Context(), in)
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	snap, err := mgr.SetGreeting(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -261,7 +322,12 @@ func (s *Server) handleSetCompanionGreeting(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleClearCompanionGreeting(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.companionMgr().ClearGreeting(r.Context())
+	mgr, mgrErr := s.companionMgr()
+	if mgrErr != nil {
+		writeErr(w, http.StatusInternalServerError, mgrErr)
+		return
+	}
+	snap, err := mgr.ClearGreeting(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
