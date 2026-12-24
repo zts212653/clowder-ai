@@ -79,23 +79,6 @@ func releaseDesktopInstance() {
 	instLockMu.Unlock()
 }
 
-// retakeDesktopInstance re-acquires the flock if a handover rolls back.
-func retakeDesktopInstance() {
-	instLockMu.Lock()
-	dp := instDataPath
-	hasLock := instLockFile != nil
-	instLockMu.Unlock()
-	if hasLock || dp == "" {
-		return
-	}
-	for i := 0; i < 10; i++ {
-		if ok, err := holdDesktopInstance(dp); ok || err != nil {
-			return
-		}
-		time.Sleep(80 * time.Millisecond)
-	}
-}
-
 func waitForPredecessorExit(pid int, maxWait time.Duration) bool {
 	if pid <= 0 {
 		return true

@@ -17,10 +17,8 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
-	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -48,7 +46,7 @@ type desktopSystemController struct {
 	autostartSetFn       func(enabled bool) error
 	openFileFn           func(path string) error
 	reloadWindowFn       func()
-	beginResetFn         func(context.Context, string) ([]localserver.ResetTopic, func(), error)
+	beginResetFn         func(context.Context, string) ([]handoff.ResetTopic, func(), error)
 	queryWorkingFn       func() []string
 	scheduleRelaunchFn   func(delay time.Duration) error
 	quitAppFn            func()
@@ -74,18 +72,18 @@ func newDesktopSystemController(
 	}
 }
 
-func (c *desktopSystemController) currentBackend() (string, bool, *localserver.Instance) {
+func (c *desktopSystemController) currentBackend() (string, bool) {
 	if c.shell != nil && c.shell.backendCtrl != nil {
 		return c.shell.backendCtrl.Current()
 	}
-	return "", false, nil
+	return "", false
 }
 
 func (c *desktopSystemController) dataAndLogPaths() (string, string) {
 	if c.shell == nil || strings.TrimSpace(c.shell.dataPath) == "" {
 		return "", ""
 	}
-	return filepath.Dir(c.shell.dataPath), localserver.LogPath(c.shell.dataPath)
+	return filepath.Dir(c.shell.dataPath), handoff.LogPath(c.shell.dataPath)
 }
 
 func (c *desktopSystemController) queryAutostart() (supported bool, enabled bool) {
@@ -103,25 +101,37 @@ func (c *desktopSystemController) queryAutostart() (supported bool, enabled bool
 	return true, en
 }
 
-func (c *desktopSystemController) queryWorkingTopics() []string {
+func (c *desktopSystemController) queryWorkingTopicsWithErr() ([]string, error) {
 	if c.queryWorkingFn != nil {
-		return c.queryWorkingFn()
+		return c.queryWorkingFn(), nil
 	}
-	curURL, _, embedded := c.currentBackend()
-	if embedded != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		return embedded.ActiveTopicTitles(ctx)
+	curURL, _ := c.currentBackend()
+	if strings.TrimSpace(curURL) == "" {
+		return nil, errors.New("backend URL is unavailable")
 	}
-	if curURL == "" {
-		return nil
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rt, err := handoff.QueryRuntime(ctx, curURL)
+	if err == nil {
+		if c.shell != nil && c.shell.backendCtrl != nil {
+			liveManaged := rt.ManagedByDesktop && runtimeMatchesDataDir(rt, c.shell.dataPath)
+			c.shell.backendCtrl.updateTargetIdentity(curURL, !liveManaged, rt.PID)
+		}
+		return rt.WorkingTopics, nil
 	}
-	topics, _ := updater.QueryWorkingTopics(curURL)
+	if errors.Is(err, handoff.ErrHandoverNotSupported) {
+		return updater.QueryWorkingTopics(curURL)
+	}
+	return nil, err
+}
+
+func (c *desktopSystemController) queryWorkingTopics() []string {
+	topics, _ := c.queryWorkingTopicsWithErr()
 	return topics
 }
 
 func (c *desktopSystemController) State() desktopSystemState {
-	curURL, attached, embedded := c.currentBackend()
+	curURL, attached := c.currentBackend()
 	dataDir, logPath := c.dataAndLogPaths()
 	autoSupported, autoEnabled := c.queryAutostart()
 	c.mu.Lock()
@@ -130,7 +140,7 @@ func (c *desktopSystemController) State() desktopSystemState {
 	reason := ""
 	if attached {
 		reason = "attached"
-	} else if embedded == nil || !filepath.IsAbs(dataDir) {
+	} else if strings.TrimSpace(curURL) == "" || !filepath.IsAbs(dataDir) {
 		reason = "unavailable"
 	}
 	mode := "embedded"
@@ -271,14 +281,14 @@ func (c *desktopSystemController) Restart(req desktopSystemRestartRequest) (desk
 		reason = "desktop manual restart"
 	}
 
-	curURL, attached, embedded := c.currentBackend()
+	curURL, attached := c.currentBackend()
 
 	// Attached external server: coordinate backend restart and desktop relaunch.
-	if attached || embedded == nil {
+	if attached {
 		return c.restartAttached(curURL, mode, reason)
 	}
 
-	// Embedded server on Unix: seamless hot handover unless caller explicitly asked to wait for idle.
+	// Desktop-managed server on Unix: seamless hot handover unless caller explicitly asked to wait for idle.
 	if handoff.Supported() && mode != "when_idle" {
 		working := c.queryWorkingTopics()
 		if !c.restartInFlight.CompareAndSwap(false, true) {
@@ -286,12 +296,26 @@ func (c *desktopSystemController) Restart(req desktopSystemRestartRequest) (desk
 		}
 		go func() {
 			time.Sleep(manualRestartDispatchDelay)
-			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			defer cancel()
-			if _, err := embedded.Handover(ctx, server.HandoverRequest{Reason: reason}); err != nil {
-				c.restartInFlight.Store(false)
-				log.Printf("warn: desktop manual hot handover failed: %v", err)
+			if curURL != "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				_, err := handoff.RequestHandover(ctx, curURL, handoff.HandoverRequest{Reason: reason})
+				cancel()
+				if err != nil {
+					log.Printf("warn: desktop manual hot handover failed: %v", err)
+				}
 			}
+			if c.shell != nil {
+				c.shell.keepBackendOnQuit.Store(true)
+			}
+			if err := c.scheduleSelfRelaunch(1 * time.Second); err != nil {
+				if c.shell != nil {
+					c.shell.keepBackendOnQuit.Store(false)
+				}
+				c.restartInFlight.Store(false)
+				log.Printf("warn: desktop relaunch after hot handover failed: %v", err)
+				return
+			}
+			c.quitForRestart()
 		}()
 		return desktopSystemRestartResult{
 			Status:        "restarting",
@@ -300,9 +324,9 @@ func (c *desktopSystemController) Restart(req desktopSystemRestartRequest) (desk
 		}, nil
 	}
 
-	// Embedded server without hot handover (Windows) or explicit when_idle.
-	working := c.queryWorkingTopics()
-	if mode == "auto" && len(working) > 0 {
+	// Desktop-managed server without hot handover (Windows) or explicit when_idle.
+	working, workErr := c.queryWorkingTopicsWithErr()
+	if mode == "auto" && (workErr != nil || len(working) > 0) {
 		return desktopSystemRestartResult{
 			Status:        "confirm_required",
 			WorkingTopics: working,
@@ -323,7 +347,7 @@ func (c *desktopSystemController) Restart(req desktopSystemRestartRequest) (desk
 	}
 	go func() {
 		time.Sleep(manualRestartDispatchDelay)
-		if err := c.executeEmbeddedColdRestart(embedded, reason); err != nil {
+		if err := c.executeManagedColdRestart(curURL, reason); err != nil {
 			c.restartInFlight.Store(false)
 			log.Printf("warn: desktop cold restart failed: %v", err)
 		}
@@ -345,10 +369,16 @@ func (c *desktopSystemController) restartAttached(curURL, mode, reason string) (
 			time.Sleep(manualRestartDispatchDelay)
 			if curURL != "" {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				_, _ = localserver.RequestHandover(ctx, curURL, server.HandoverRequest{Reason: reason})
+				_, _ = handoff.RequestHandover(ctx, curURL, handoff.HandoverRequest{Reason: reason})
 				cancel()
 			}
+			if c.shell != nil {
+				c.shell.keepBackendOnQuit.Store(true)
+			}
 			if err := c.scheduleSelfRelaunch(1 * time.Second); err != nil {
+				if c.shell != nil {
+					c.shell.keepBackendOnQuit.Store(false)
+				}
 				c.restartInFlight.Store(false)
 				log.Printf("warn: attached desktop relaunch failed: %v", err)
 				return
@@ -361,7 +391,7 @@ func (c *desktopSystemController) restartAttached(curURL, mode, reason string) (
 	if curURL == "" {
 		return desktopSystemRestartResult{}, errors.New("backend URL is unavailable")
 	}
-	payload, _ := json.Marshal(server.SystemRestartRequest{Mode: mode, Reason: reason})
+	payload, _ := json.Marshal(handoff.SystemRestartRequest{Mode: mode, Reason: reason})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(curURL, "/")+"/api/v1/system/restart", bytes.NewReader(payload))
@@ -417,7 +447,8 @@ func (c *desktopSystemController) armManualIdleRestart(reason string) {
 				if c.shell != nil && c.shell.quitting.Load() {
 					return
 				}
-				if len(c.queryWorkingTopics()) > 0 {
+				working, workErr := c.queryWorkingTopicsWithErr()
+				if workErr != nil || len(working) > 0 {
 					idleCount = 0
 					continue
 				}
@@ -425,14 +456,14 @@ func (c *desktopSystemController) armManualIdleRestart(reason string) {
 				if idleCount < defaultIdleStableTicks {
 					continue
 				}
-				_, _, embedded := c.currentBackend()
+				curURL, _ := c.currentBackend()
 				if !c.restartInFlight.CompareAndSwap(false, true) {
 					return
 				}
 				if c.updater != nil {
 					c.updater.markQuietRestartForIdle()
 				}
-				if err := c.executeEmbeddedColdRestart(embedded, reason); err != nil {
+				if err := c.executeManagedColdRestart(curURL, reason); err != nil {
 					c.restartInFlight.Store(false)
 					log.Printf("warn: manual idle restart failed: %v", err)
 				}
@@ -442,20 +473,20 @@ func (c *desktopSystemController) armManualIdleRestart(reason string) {
 	}()
 }
 
-func (c *desktopSystemController) executeEmbeddedColdRestart(embedded *localserver.Instance, reason string) error {
+func (c *desktopSystemController) executeManagedColdRestart(backendURL, reason string) error {
 	c.StopIdleWatcher()
-	if embedded != nil {
+	if strings.TrimSpace(backendURL) != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_, err := embedded.PreparePlannedRestart(ctx, reason, false)
+		_, err := handoff.RequestPlannedRestart(ctx, backendURL, handoff.PlannedRestartRequest{Reason: reason})
 		cancel()
 		if err != nil {
 			log.Printf("warn: prepare planned restart before manual restart: %v", err)
 		}
 	}
 	if err := c.scheduleSelfRelaunch(1 * time.Second); err != nil {
-		if embedded != nil {
+		if strings.TrimSpace(backendURL) != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = embedded.ClearPlannedRestart(ctx)
+			_ = handoff.ClearPlannedRestart(ctx, backendURL)
 			cancel()
 		}
 		return err
@@ -486,7 +517,7 @@ func (c *desktopSystemController) scheduleUnpackagedRelaunch(delay time.Duration
 		exe = strings.TrimSpace(c.shell.startExe)
 	}
 	if exe == "" {
-		resolved, err := localserver.ResolveExecutablePath()
+		resolved, err := handoff.ResolveExecutablePath()
 		if err != nil {
 			return err
 		}
@@ -564,17 +595,22 @@ func (c *desktopSystemController) OnTrayRestartClick() {
 }
 
 func (c *desktopSystemController) RequestQuit() {
-	_, attached, embedded := c.currentBackend()
-	if attached || embedded == nil {
+	if c.shell != nil && c.shell.backendCtrl != nil {
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		_, _, _ = c.shell.backendCtrl.syncTargetIdentity(syncCtx)
+		syncCancel()
+	}
+	_, attached := c.currentBackend()
+	if attached {
 		c.quitNow()
 		return
 	}
-	working := c.queryWorkingTopics()
-	if len(working) == 0 {
+	working, err := c.queryWorkingTopicsWithErr()
+	if err == nil && len(working) == 0 {
 		c.quitNow()
 		return
 	}
-	c.showQuitConfirmDialog(working)
+	c.showQuitConfirmDialog(working, err)
 }
 
 func (c *desktopSystemController) quitNow() {
@@ -608,10 +644,18 @@ func (c *desktopSystemController) showRestartConfirmDialog(working []string) {
 		return
 	}
 	sample := formatTopicSample(working)
-	msg := dt(
-		fmt.Sprintf("当前有 %d 个话题正在运行（%s）。你可以等待它们完成后自动重启，或立即重启（运行中的任务将自动续跑）。", len(working), sample),
-		fmt.Sprintf("%d topic(s) are currently running (%s). You can restart automatically once idle, or restart now and auto-resume.", len(working), sample),
-	)
+	var msg string
+	if len(working) == 0 {
+		msg = dt(
+			"暂时无法确认后台任务运行状态。你可以等待空闲后自动重启，或立即重启（运行中的任务将自动续跑）。",
+			"Unable to confirm whether background tasks are running. You can restart once idle is confirmed, or restart now and auto-resume.",
+		)
+	} else {
+		msg = dt(
+			fmt.Sprintf("当前有 %d 个话题正在运行（%s）。你可以等待它们完成后自动重启，或立即重启（运行中的任务将自动续跑）。", len(working), sample),
+			fmt.Sprintf("%d topic(s) are currently running (%s). You can restart automatically once idle, or restart now and auto-resume.", len(working), sample),
+		)
+	}
 	application.InvokeAsync(func() {
 		dlg := c.app.Dialog.Question().
 			SetTitle(dt("有任务正在运行", "Active Tasks Running")).
@@ -636,16 +680,26 @@ func (c *desktopSystemController) showRestartConfirmDialog(working []string) {
 	})
 }
 
-func (c *desktopSystemController) showQuitConfirmDialog(working []string) {
+func (c *desktopSystemController) showQuitConfirmDialog(working []string, queryErr error) {
 	if c.app == nil {
-		c.quitNow()
+		if queryErr == nil && len(working) == 0 {
+			c.quitNow()
+		}
 		return
 	}
-	sample := formatTopicSample(working)
-	msg := dt(
-		fmt.Sprintf("当前有 %d 个话题正在后台运行（%s）。现在退出会中断这些任务，确定要退出吗？", len(working), sample),
-		fmt.Sprintf("%d topic(s) are currently running in the background (%s). Quitting now will interrupt them. Quit anyway?", len(working), sample),
-	)
+	var msg string
+	if queryErr != nil {
+		msg = dt(
+			"暂时无法确认后台是否仍有任务在运行，现在退出可能会中断正在进行的任务，确定要退出吗？",
+			"Unable to confirm whether background tasks are still running. Quitting now may interrupt active tasks. Quit anyway?",
+		)
+	} else {
+		sample := formatTopicSample(working)
+		msg = dt(
+			fmt.Sprintf("当前有 %d 个话题正在后台运行（%s）。现在退出会中断这些任务，确定要退出吗？", len(working), sample),
+			fmt.Sprintf("%d topic(s) are currently running in the background (%s). Quitting now will interrupt them. Quit anyway?", len(working), sample),
+		)
+	}
 	application.InvokeAsync(func() {
 		dlg := c.app.Dialog.Question().
 			SetTitle(dt("仍有任务正在运行", "Tasks Still Running")).

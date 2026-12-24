@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
@@ -143,5 +144,26 @@ func TestFactoryResetRetryExpiry(t *testing.T) {
 	nonce = resetFixture(t, db, time.Now())
 	if err := RunFactoryResetAfter(db, nonce, 2147483647); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFactoryResetRefusesDeletionWhileServerLockHeld(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "locked.db")
+	file(t, db)
+	// Use a short remaining TTL so AcquireServerLockWithWait fails quickly without waiting 5s.
+	nonce := resetFixture(t, db, time.Now().Add(-resetTTL+700*time.Millisecond))
+
+	lock, err := handoff.AcquireServerLock(db)
+	if err != nil {
+		t.Fatalf("AcquireServerLock: %v", err)
+	}
+	defer lock.Release()
+
+	err = RunFactoryResetAfter(db, nonce, 2147483647)
+	if !errors.Is(err, handoff.ErrServerLockBusy) {
+		t.Fatalf("expected ErrServerLockBusy when server.lock is held, got %v", err)
+	}
+	if _, statErr := os.Stat(db); statErr != nil {
+		t.Fatalf("database must NOT be deleted while server.lock is held: %v", statErr)
 	}
 }

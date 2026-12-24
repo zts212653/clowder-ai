@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
-	"github.com/meow-club/clowder-ai-air/internal/localserver"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 const (
@@ -26,22 +30,24 @@ type desktopBackendRecoveryResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// desktopBackendController owns the active backend target for clowder-desktop
-// and automatically recovers when an attached external backend stops listening.
+// desktopBackendController owns the active backend target for the thin desktop shell
+// and automatically recovers when the backend stops listening (whether external or
+// a desktop-managed detached `clowder serve` child).
 type desktopBackendController struct {
 	preferredAddr string
 	dataPath      string
 	version       string
-	handoverHooks *localserver.HandoverHooks
 	quitting      *atomic.Bool
 
 	watchdogInterval time.Duration
 	failureThreshold int
 	recheckDelay     time.Duration
 
-	queryHealthFn      func(addr string) (localserver.HealthSnapshot, bool)
-	resolveBackendFn   func(addr, dataPath, ver string, handover *localserver.HandoverHooks) (*backendTarget, error)
+	queryHealthFn      func(addr string) (handoff.HealthSnapshot, bool)
+	queryRuntimeFn     func(ctx context.Context, addr string) (handoff.RuntimeSnapshot, error)
+	resolveBackendFn   func(addr, dataPath, ver string) (*backendTarget, error)
 	hasHandoverOfferFn func(dataPath string) bool
+	shutdownFn         func(ctx context.Context, addr, reason string) error
 
 	mu               sync.RWMutex
 	target           *backendTarget
@@ -55,21 +61,21 @@ func newDesktopBackendController(
 	preferredAddr string,
 	dataPath string,
 	ver string,
-	handoverHooks *localserver.HandoverHooks,
 	quitting *atomic.Bool,
 ) *desktopBackendController {
 	return &desktopBackendController{
 		preferredAddr:      preferredAddr,
 		dataPath:           dataPath,
 		version:            ver,
-		handoverHooks:      handoverHooks,
 		quitting:           quitting,
 		watchdogInterval:   defaultAttachedWatchdogInterval,
 		failureThreshold:   defaultAttachedFailureThreshold,
 		recheckDelay:       defaultAttachedRecheckGraceWindow,
-		queryHealthFn:      localserver.QueryHealth,
+		queryHealthFn:      handoff.QueryHealth,
+		queryRuntimeFn:     handoff.QueryRuntime,
 		resolveBackendFn:   resolveOrStartBackend,
-		hasHandoverOfferFn: localserver.HasHandoverOffer,
+		hasHandoverOfferFn: handoff.HasHandoverOffer,
+		shutdownFn:         handoff.RequestShutdown,
 		target:             initial,
 	}
 }
@@ -80,31 +86,172 @@ func (c *desktopBackendController) SetOnBackendChanged(fn func(prevURL string, n
 	c.mu.Unlock()
 }
 
-func (c *desktopBackendController) Current() (string, bool, *localserver.Instance) {
+func (c *desktopBackendController) Current() (string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.target == nil {
-		return "", false, nil
+		return "", false
 	}
-	return c.target.URL, c.target.Attached, c.target.Instance
+	return c.target.URL, c.target.Attached
 }
 
-func (c *desktopBackendController) CloseEmbedded(ctx context.Context) error {
+// runtimeMatchesDataDir verifies that a live backend reporting DataDir actually
+// belongs to this desktop shell's configured data directory before claiming
+// desktop-managed ownership over it.
+func runtimeMatchesDataDir(rt handoff.RuntimeSnapshot, dataPath string) bool {
+	rtDir := strings.TrimSpace(rt.DataDir)
+	dp := strings.TrimSpace(dataPath)
+	if rtDir == "" || dp == "" {
+		return true
+	}
+	absData, err := filepath.Abs(dp)
+	if err != nil {
+		absData = dp
+	}
+	return procutil.SamePath(rtDir, filepath.Dir(absData))
+}
+
+// syncTargetIdentity refreshes PID and desktop-managed ownership from the live
+// backend's /api/v1/system/runtime (falling back to server.json) so cached startup
+// identity never goes stale after hot handovers or port reuse by an independent server.
+func (c *desktopBackendController) syncTargetIdentity(ctx context.Context) (curURL string, attached bool, pid int) {
 	c.mu.RLock()
-	var inst *localserver.Instance
-	if c.target != nil {
-		inst = c.target.Instance
-	}
+	target := c.target
 	c.mu.RUnlock()
-	if inst != nil && !inst.HandedOff() {
-		return inst.Close(ctx)
+	if target == nil || strings.TrimSpace(target.URL) == "" {
+		return "", false, 0
 	}
-	return nil
+	curURL, attached, pid = target.URL, target.Attached, target.PID
+
+	rtFn := c.queryRuntimeFn
+	if rtFn != nil {
+		if ctx == nil {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			defer cancel()
+		}
+		if rt, err := rtFn(ctx, curURL); err == nil {
+			liveManaged := rt.ManagedByDesktop && runtimeMatchesDataDir(rt, c.dataPath)
+			liveAttached := !liveManaged
+			livePID := pid
+			if rt.PID > 0 {
+				livePID = rt.PID
+			}
+			c.updateTargetIdentity(curURL, liveAttached, livePID)
+			return curURL, liveAttached, livePID
+		}
+	}
+
+	if c.dataPath != "" {
+		if st, err := handoff.ReadState(c.dataPath); err == nil && st != nil && st.PID > 0 {
+			if normalizeOriginOrURL(handoff.NormalizeLoopbackURL(st.Addr)) == normalizeOriginOrURL(curURL) {
+				liveAttached := !st.ManagedByDesktop
+				c.updateTargetIdentity(curURL, liveAttached, st.PID)
+				return curURL, liveAttached, st.PID
+			}
+		}
+	}
+	return curURL, attached, pid
 }
 
-// RecoverNow verifies the current backend health and, if an attached external
-// backend has stopped listening, re-attaches to a live server or starts an
-// embedded localserver on the same address (falling back to an ephemeral port).
+func (c *desktopBackendController) updateTargetIdentity(curURL string, attached bool, pid int) {
+	c.mu.Lock()
+	if c.target == nil || normalizeOriginOrURL(c.target.URL) != normalizeOriginOrURL(curURL) {
+		c.mu.Unlock()
+		return
+	}
+	changed := c.target.Attached != attached || (pid > 0 && c.target.PID != pid)
+	if !changed {
+		c.mu.Unlock()
+		return
+	}
+	next := &backendTarget{
+		URL:      c.target.URL,
+		Attached: attached,
+		PID:      pid,
+	}
+	c.target = next
+	cb := c.onBackendChanged
+	c.mu.Unlock()
+	if cb != nil {
+		cb(curURL, next)
+	}
+}
+
+// ShutdownManaged gracefully stops a desktop-managed `clowder serve` backend when
+// the user explicitly quits the desktop app, skipping independent external servers
+// (Attached=true or server-rejected ErrDesktopManagedRequired) without error.
+func (c *desktopBackendController) ShutdownManaged(ctx context.Context, reason string) error {
+	return c.shutdownManaged(ctx, reason, false)
+}
+
+// StopManagedForReset stops the desktop-managed backend before factory reset and
+// requires confirmed ownership & full shutdown: losing managed ownership mid-reset
+// returns ErrDesktopManagedRequired instead of silently skipping.
+func (c *desktopBackendController) StopManagedForReset(ctx context.Context, reason string) error {
+	return c.shutdownManaged(ctx, reason, true)
+}
+
+func (c *desktopBackendController) shutdownManaged(ctx context.Context, reason string, requireManaged bool) error {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+	}
+	curURL, attached, pid := c.syncTargetIdentity(ctx)
+	if attached || strings.TrimSpace(curURL) == "" {
+		if requireManaged {
+			return handoff.ErrDesktopManagedRequired
+		}
+		return nil
+	}
+	fn := c.shutdownFn
+	if fn == nil {
+		fn = handoff.RequestShutdown
+	}
+	if err := fn(ctx, curURL, reason); err != nil {
+		if errors.Is(err, handoff.ErrDesktopManagedRequired) {
+			c.updateTargetIdentity(curURL, true, pid)
+			if requireManaged {
+				return handoff.ErrDesktopManagedRequired
+			}
+			return nil
+		}
+		return err
+	}
+	return c.waitBackendStopped(ctx, curURL, pid)
+}
+
+func (c *desktopBackendController) waitBackendStopped(ctx context.Context, backendURL string, pid int) error {
+	healthFn := c.queryHealthFn
+	if healthFn == nil {
+		healthFn = handoff.QueryHealth
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		_, alive := healthFn(backendURL)
+		stateGone := true
+		if c.dataPath != "" {
+			if st, err := handoff.ReadState(c.dataPath); err == nil && st != nil {
+				if (pid > 0 && st.PID == pid) || (pid == 0 && normalizeOriginOrURL(handoff.NormalizeLoopbackURL(st.Addr)) == normalizeOriginOrURL(backendURL)) {
+					stateGone = false
+				}
+			}
+		}
+		if !alive && stateGone {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for managed server (pid=%d, alive=%v, stateGone=%v) to stop: %w", pid, alive, stateGone, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// RecoverNow verifies the current backend health and, if the backend has stopped
+// listening, re-attaches to a live server or launches a detached `clowder serve`.
 func (c *desktopBackendController) RecoverNow() desktopBackendRecoveryResult {
 	c.recoverMu.Lock()
 	defer c.recoverMu.Unlock()
@@ -113,32 +260,17 @@ func (c *desktopBackendController) RecoverNow() desktopBackendRecoveryResult {
 		return desktopBackendRecoveryResult{Status: "failed", Error: "desktop is shutting down"}
 	}
 
-	curURL, attached, inst := c.Current()
-	if inst != nil {
-		if _, ok := c.queryHealthFn(curURL); ok {
-			return desktopBackendRecoveryResult{
-				Status:   "healthy",
-				URL:      curURL,
-				Attached: false,
-			}
-		}
-		return desktopBackendRecoveryResult{
-			Status:   "failed",
-			URL:      curURL,
-			Attached: false,
-			Error:    dt("内置服务暂不可达", "Embedded server is temporarily unreachable"),
-		}
-	}
-
+	curURL, attached := c.Current()
 	if _, ok := c.queryHealthFn(curURL); ok {
+		_, liveAttached, _ := c.syncTargetIdentity(nil)
 		return desktopBackendRecoveryResult{
 			Status:   "healthy",
 			URL:      curURL,
-			Attached: attached,
+			Attached: liveAttached,
 		}
 	}
 
-	// Avoid racing with an external server currently executing a hot handover.
+	// Avoid racing with a backend currently executing a hot handover.
 	if c.hasHandoverOfferFn != nil && c.hasHandoverOfferFn(c.dataPath) {
 		return desktopBackendRecoveryResult{
 			Status:   "failed",
@@ -149,7 +281,7 @@ func (c *desktopBackendController) RecoverNow() desktopBackendRecoveryResult {
 	}
 
 	listenAddr := extractListenAddr(curURL, c.preferredAddr)
-	next, err := c.resolveBackendFn(listenAddr, c.dataPath, c.version, c.handoverHooks)
+	next, err := c.resolveBackendFn(listenAddr, c.dataPath, c.version)
 	if err != nil {
 		applog.Error("desktop", "backend.recover_failed", "prevURL", curURL, "err", err)
 		return desktopBackendRecoveryResult{
@@ -184,15 +316,9 @@ func (c *desktopBackendController) RecoverNow() desktopBackendRecoveryResult {
 	}
 }
 
-// StartAttachedWatchdog monitors an attached external backend and triggers
-// RecoverNow once consecutive health checks confirm the server is gone.
-// It exits automatically once stopCh closes or desktop takes over an embedded server.
+// StartAttachedWatchdog monitors the backend and triggers RecoverNow once consecutive
+// health checks confirm the server is gone. Runs until stopCh closes or desktop quits.
 func (c *desktopBackendController) StartAttachedWatchdog(stopCh <-chan struct{}) {
-	_, attached, inst := c.Current()
-	if !attached || inst != nil {
-		return
-	}
-
 	interval := c.watchdogInterval
 	if interval <= 0 {
 		interval = defaultAttachedWatchdogInterval
@@ -217,10 +343,7 @@ func (c *desktopBackendController) StartAttachedWatchdog(stopCh <-chan struct{})
 			if c.quitting != nil && c.quitting.Load() {
 				return
 			}
-			curURL, isAttached, curInst := c.Current()
-			if !isAttached || curInst != nil {
-				return
-			}
+			curURL, _ := c.Current()
 			if _, ok := c.queryHealthFn(curURL); ok {
 				failures = 0
 				continue
@@ -228,8 +351,6 @@ func (c *desktopBackendController) StartAttachedWatchdog(stopCh <-chan struct{})
 
 			failures++
 			if failures < threshold {
-				// Quick confirmation check so a genuine outage recovers in ~1-2s
-				// without waiting an entire second polling interval.
 				if c.recheckDelay > 0 {
 					timer := time.NewTimer(c.recheckDelay)
 					select {
@@ -250,16 +371,8 @@ func (c *desktopBackendController) StartAttachedWatchdog(stopCh <-chan struct{})
 			}
 
 			res := c.RecoverNow()
-			if res.Status == "healthy" {
+			if res.Status == "healthy" || res.Status == "recovered" {
 				failures = 0
-				continue
-			}
-			if res.Status == "recovered" {
-				failures = 0
-				if !res.Attached {
-					// Desktop now owns the embedded localserver; no further attached polling needed.
-					return
-				}
 			}
 		}
 	}()
@@ -272,7 +385,7 @@ func extractListenAddr(rawURL, fallback string) string {
 	if strings.TrimSpace(fallback) != "" {
 		return strings.TrimSpace(fallback)
 	}
-	return localserver.DefaultListenAddr
+	return handoff.DefaultListenAddr
 }
 
 func normalizeOriginOrURL(raw string) string {

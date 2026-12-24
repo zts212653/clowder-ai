@@ -10,7 +10,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
-	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
@@ -102,7 +101,7 @@ func (u *desktopUpdater) checkWithPluginProvider(
 	if err != nil {
 		return u.handleCheckSyncError(channel, nowStr, interactive, err)
 	}
-	rel := server.ConvertPluginRelease(res.Release)
+	rel := toUpdaterRelease(res.Release)
 	if rel == nil || rel.TagName == "" {
 		return u.handleCheckSyncError(channel, nowStr, interactive, fmt.Errorf("更新源 %s 未返回有效版本信息", prov.EffectiveSourceName()))
 	}
@@ -110,7 +109,7 @@ func (u *desktopUpdater) checkWithPluginProvider(
 	isPre := rel.Prerelease || updater.IsPrereleaseVersion(rel.TagName)
 	hasUpdate := updater.IsNewerVersion(u.currentVersion, rel.TagName)
 	asset := rel.FindAsset(updater.DesktopAssetName(rel.TagName, runtime.GOOS, runtime.GOARCH))
-	body, notes := server.BuildPluginReleaseNotes(rel, res.Releases)
+	body, notes := buildDesktopPluginReleaseNotes(rel, res.Releases)
 
 	if !hasUpdate {
 		return u.recordCheckUpToDate(&prov, channel, nowStr, rel, body, notes, isPre, interactive)
@@ -161,7 +160,78 @@ func (u *desktopUpdater) handleDownloadAuthRequired(
 }
 
 func (u *desktopUpdater) makePluginAssetDownloader(prov plugins.ActiveAppUpdateProvider) updater.AssetDownloadFunc {
-	return server.NewPluginAssetDownloader(prov, "desktop", runtime.GOOS, runtime.GOARCH, u.capturePluginAuth)
+	return func(rel *updater.Release, asset *updater.Asset, destPath string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		res, err := prov.DownloadWithAuth(ctx, plugins.AppUpdateDownloadRequest{
+			Release:     toPluginRelease(rel),
+			Asset:       toPluginAsset(asset),
+			DestPath:    destPath,
+			RuntimeKind: "desktop",
+			GOOS:        runtime.GOOS,
+			GOARCH:      runtime.GOARCH,
+		}, u.capturePluginAuth)
+		if err != nil {
+			return "", err
+		}
+		return res.SHA256, nil
+	}
+}
+
+func toUpdaterRelease(src *plugins.AppUpdateRelease) *updater.Release {
+	if src == nil {
+		return nil
+	}
+	assets := make([]updater.Asset, 0, len(src.Assets))
+	for _, a := range src.Assets {
+		assets = append(assets, updater.Asset{
+			ID: strings.TrimSpace(a.ID), Name: strings.TrimSpace(a.Name),
+			BrowserDownloadURL: strings.TrimSpace(a.BrowserDownloadURL), SHA256: strings.TrimSpace(a.SHA256),
+		})
+	}
+	return &updater.Release{
+		ID: strings.TrimSpace(src.ID), TagName: strings.TrimSpace(src.TagName),
+		Name: strings.TrimSpace(src.Name), HTMLURL: strings.TrimSpace(src.HTMLURL),
+		Body: strings.TrimSpace(src.Body), PublishedAt: strings.TrimSpace(src.PublishedAt),
+		Draft: src.Draft, Prerelease: src.Prerelease, Assets: assets,
+	}
+}
+
+func toPluginRelease(src *updater.Release) plugins.AppUpdateRelease {
+	if src == nil {
+		return plugins.AppUpdateRelease{}
+	}
+	assets := make([]plugins.AppUpdateAsset, 0, len(src.Assets))
+	for i := range src.Assets {
+		assets = append(assets, toPluginAsset(&src.Assets[i]))
+	}
+	return plugins.AppUpdateRelease{
+		ID: src.ID, TagName: src.TagName, Name: src.Name, HTMLURL: src.HTMLURL,
+		Body: src.Body, PublishedAt: src.PublishedAt, Draft: src.Draft, Prerelease: src.Prerelease, Assets: assets,
+	}
+}
+
+func toPluginAsset(src *updater.Asset) plugins.AppUpdateAsset {
+	if src == nil {
+		return plugins.AppUpdateAsset{}
+	}
+	return plugins.AppUpdateAsset{ID: src.ID, Name: src.Name, BrowserDownloadURL: src.BrowserDownloadURL, SHA256: src.SHA256}
+}
+
+func buildDesktopPluginReleaseNotes(rel *updater.Release, history []plugins.AppUpdateRelease) (string, []updater.UpdateReleaseNote) {
+	if rel == nil {
+		return "", nil
+	}
+	rels := make([]updater.Release, 0, len(history))
+	for i := range history {
+		if converted := toUpdaterRelease(&history[i]); converted != nil && converted.TagName != "" {
+			rels = append(rels, *converted)
+		}
+	}
+	if len(rels) == 0 {
+		rels = []updater.Release{*rel}
+	}
+	return strings.TrimSpace(rel.Body), updater.ReleaseNotesFromHistory(rels)
 }
 
 func (u *desktopUpdater) recordCheckUpToDate(

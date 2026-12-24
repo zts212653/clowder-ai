@@ -17,15 +17,6 @@ const (
 	defaultIdleRestartStableTicks  = 2
 )
 
-// SetDeferRestartHandler overrides the default headless-server deferred-restart handler
-// (e.g. so the desktop host can coordinate quiet desktop relaunch when idle).
-func (inst *Instance) SetDeferRestartHandler(fn func(ctx context.Context, req server.DeferRestartRequest) (server.DeferRestartResult, error)) {
-	if inst == nil || inst.srv == nil {
-		return
-	}
-	inst.srv.SetDeferRestartHandler(fn)
-}
-
 func (inst *Instance) stopIdleRestartWatcher() {
 	if inst == nil {
 		return
