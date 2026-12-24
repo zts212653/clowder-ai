@@ -18,7 +18,7 @@ import {
   settleReorderSuccess,
 } from "../lib/sidebarView";
 import { toast } from "../lib/toast";
-import { applyManualTopicOrder, compareTopics, mergeTopicsReorder } from "../lib/topicFilter";
+import { applyManualTopicOrder, compareTopics, mergeTopicsReorder, syncKnownTopicsSortOrder } from "../lib/topicFilter";
 import { setPrimaryProject } from "../lib/topicProjects";
 import { VIEW_CACHE_KEYS, deleteCached } from "../lib/viewCache";
 import { workQuote } from "../lib/works";
@@ -319,11 +319,8 @@ export function useTopicActions(options: UseTopicActionsOptions) {
       try {
         const saved = await api.reorderTopics(fullOrder);
         if (!settleReorderSuccess(tracker, seq, saved)) return true;
-        setTopics((prev) => {
-          const next = mergeTopicsReorder(prev, saved);
-          for (const t of next) knownTopicsRef.current.set(t.id, t);
-          return next;
-        });
+        syncKnownTopicsSortOrder(knownTopicsRef.current, saved);
+        setTopics((prev) => mergeTopicsReorder(prev, saved));
         return true;
       } catch {
         const rollback = settleReorderFailure(tracker, seq);

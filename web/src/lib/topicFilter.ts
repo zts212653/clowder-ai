@@ -300,11 +300,14 @@ export function mergeTopicSnapshot(existing: Topic | undefined, incoming: Topic)
 
 /**
  * Merges a read/unread HTTP response into an existing topic snapshot.
- * Strictly older responses never regress status or main fields; same/newer responses
- * apply read state and attention-clearing fields (e.g. ClearTopicAttentionQuiet).
+ * Strictly older responses never regress status or main fields; strictly newer
+ * responses return the full incoming snapshot (preserving updatedAt and all fields);
+ * equal timestamps merge read state and attention-clearing fields (e.g. ClearTopicAttentionQuiet).
  */
 export function mergeTopicReadSnapshot(existing: Topic, incoming: Topic): Topic {
-  if (isTopicSnapshotStale(existing, incoming)) return existing;
+  const cmp = compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "");
+  if (cmp < 0) return existing;
+  if (cmp > 0) return incoming;
   return {
     ...existing,
     lastReadSeq: incoming.lastReadSeq,
@@ -350,6 +353,21 @@ export function mergeTopicsReorder(existingList: Topic[], reordered: Topic[]): T
       return nextOrder === undefined ? item : { ...item, sortOrder: nextOrder };
     })
     .sort(compareTopics);
+}
+
+/**
+ * Updates only `sortOrder` in a known-topics cache map without overwriting newer status or metadata.
+ */
+export function syncKnownTopicsSortOrder(known: Map<string, Topic>, reordered: Topic[]): void {
+  for (let idx = 0; idx < reordered.length; idx++) {
+    const incoming = reordered[idx];
+    const existing = known.get(incoming.id);
+    if (!existing) continue;
+    const nextOrder = incoming.sortOrder ?? idx + 1;
+    if (existing.sortOrder !== nextOrder) {
+      known.set(incoming.id, { ...existing, sortOrder: nextOrder });
+    }
+  }
 }
 
 export type TopicSortBy = "activity" | "created" | "manual";

@@ -14,7 +14,13 @@ import {
   type FocusContext,
 } from "../lib/notifications";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
-import { isTopicSnapshotStale, mergeTopicSnapshot, mergeTopicsReorder, upsertActiveTopic } from "../lib/topicFilter";
+import {
+  isTopicSnapshotStale,
+  mergeTopicSnapshot,
+  mergeTopicsReorder,
+  syncKnownTopicsSortOrder,
+  upsertActiveTopic,
+} from "../lib/topicFilter";
 import { VIEW_CACHE_KEYS, deleteCachedByPrefix, setCached, type HostRelayPolicyCache } from "../lib/viewCache";
 
 export interface UseGlobalEventStreamOptions {
@@ -223,11 +229,8 @@ function buildGlobalEventHandlers(params: {
       handleTopicUpdatedEvent(updated, { workspace, prefs, worktrees, dispatcherRef, getCurrentFocusContext }),
     onTopicsReordered: ({ topics: reordered }: { topics?: import("../lib/api").Topic[] }) => {
       if (!Array.isArray(reordered)) return;
-      workspace.setTopics((prev) => {
-        const next = mergeTopicsReorder(prev, reordered);
-        for (const t of next) workspace.knownTopicsRef.current.set(t.id, t);
-        return next;
-      });
+      syncKnownTopicsSortOrder(workspace.knownTopicsRef.current, reordered);
+      workspace.setTopics((prev) => mergeTopicsReorder(prev, reordered));
     },
     onTopicDeleted: ({ topicId }: { topicId: string }) => {
       const prevTopic = workspace.knownTopicsRef.current.get(topicId);

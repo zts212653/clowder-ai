@@ -161,12 +161,12 @@ export function reconcileHostTopicsSnapshot(
     if (bufferedDeletes.has(updated.id)) continue;
     const idx = indexById.get(updated.id);
     if (idx === undefined) {
-      added.unshift(updated);
+      added.push(updated);
       continue;
     }
     if (!isTopicSnapshotStale(out[idx], updated)) {
       out[idx] = updated;
     }
   }
-  return added.length > 0 ? [...added, ...out] : out;
+  return added.length > 0 ? [...added.reverse(), ...out] : out;
 }

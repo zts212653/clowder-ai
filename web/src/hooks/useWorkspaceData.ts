@@ -349,12 +349,15 @@ function useArchivedTopicsCache(knownTopicsRef: React.RefObject<Map<string, Topi
     try {
       const archivedList = await api.listTopics({ archived: "only" });
       if (seq !== archivedRefreshSeqRef.current) return;
-      for (const t of archivedList) knownTopicsRef.current.set(t.id, t);
-      archivedTopicsRef.current = archivedList;
-      archivedTopicsCountRef.current = archivedList.length;
+      const mergedArchived = archivedList
+        .map((t) => mergeTopicSnapshot(knownTopicsRef.current.get(t.id), t))
+        .filter((t) => t.archived);
+      for (const t of mergedArchived) knownTopicsRef.current.set(t.id, t);
+      archivedTopicsRef.current = mergedArchived;
+      archivedTopicsCountRef.current = mergedArchived.length;
       archivedTopicsLoadedRef.current = true;
-      setArchivedTopics(archivedList);
-      setArchivedTopicsCount(archivedList.length);
+      setArchivedTopics(mergedArchived);
+      setArchivedTopicsCount(mergedArchived.length);
       setArchivedTopicsLoaded(true);
     } catch {
       // Keep archivedTopicsLoaded unchanged so subsequent views can retry cleanly.
@@ -496,8 +499,12 @@ export function useWorkspaceData({
   const refreshTopics = useCallback(async (onFailure?: (error: unknown) => void) => {
     try {
       const { topics: list, archivedCount } = await api.listTopicsWithMeta();
-      const mergedList = list.map((t) => mergeTopicSnapshot(knownTopicsRef.current.get(t.id), t));
-      const nextKnown = indexKnownTopicsAndPingNotes(mergedList, lastPingNoteByTopicRef.current);
+      const mergedRaw = list.map((t) => mergeTopicSnapshot(knownTopicsRef.current.get(t.id), t));
+      const activeMerged = mergedRaw.filter((t) => !t.archived);
+      const nextKnown = indexKnownTopicsAndPingNotes(activeMerged, lastPingNoteByTopicRef.current);
+      for (const t of mergedRaw) {
+        if (t.archived) nextKnown.set(t.id, t);
+      }
       if (archivedTopicsLoadedRef.current) {
         for (const t of archivedTopicsRef.current) {
           if (!nextKnown.has(t.id)) nextKnown.set(t.id, t);
@@ -505,9 +512,9 @@ export function useWorkspaceData({
       }
       knownTopicsRef.current = nextKnown;
       initialTopicsSeededRef.current = true;
-      setTopics((prev) => mergeTopicsSnapshotList(prev, mergedList));
+      setTopics((prev) => mergeTopicsSnapshotList(prev, activeMerged).filter((t) => !t.archived));
       setArchivedCount(archivedCount);
-      setActiveTopicId((prev) => (prev || creatingNewTopicRef.current ? prev : (mergedList[0]?.id ?? null)));
+      setActiveTopicId((prev) => (prev || creatingNewTopicRef.current ? prev : (activeMerged[0]?.id ?? null)));
       setTopicsLoaded(true);
       if (archivedTopicsLoadedRef.current) {
         void refreshArchivedTopics();

@@ -745,7 +745,7 @@ function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
     if (!activeTopic) return;
     try {
       const updated = await api.dismissNeedsReply(activeTopic.id);
-      setTopics((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      setTopics((prev) => prev.map((t) => (t.id === updated.id ? mergeTopicSnapshot(t, updated) : t)));
       showToast(L("已标为已知晓", "Marked as acknowledged"));
       void refreshAllHostsInbox();
     } catch (e) {
@@ -758,7 +758,7 @@ function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
       if (!activeTopic) return;
       try {
         const updated = await api.updateTopic(activeTopic.id, { agentEfforts: nextEfforts });
-        setTopics((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        setTopics((prev) => prev.map((t) => (t.id === updated.id ? mergeTopicSnapshot(t, updated) : t)));
       } catch (e) {
         showToast(
           e instanceof Error ? e.message : L("调整思考强度失败", "Failed to update reasoning effort"),
