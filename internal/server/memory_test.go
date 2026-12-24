@@ -175,7 +175,7 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 	rec = do("POST", "/api/v1/memory/dreams/"+dreamResp.Run.ID+"/rollback", nil, nil, "", "")
 	memTestMust(t, rec.Code == 200, "rollback: %d %s", rec.Code, rec.Body.String())
 	t.Setenv("CLOWDER_TOPIC_ID", "topic-leak")
-	_, err = eng.PostUserMessage(ctx, engine.PostInput{TopicID: topic.ID, Content: "@cat-memory 请记住公开结论 token: sk-live-public-leak1234"})
+	_, err = eng.PostUserMessage(ctx, engine.PostInput{TopicID: topic.ID, Content: "@cat-memory 请记住公开结论 token: sk-live-public-leak1234 " + strings.Repeat("。", 2000)})
 	memTestMust(t, err == nil, "post: %v", err)
 	eng.Wait()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && len(getItems("/api/v1/memory/items?q=公开结论", nil)) != 1; time.Sleep(25 * time.Millisecond) {
@@ -189,19 +189,24 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 	mu.Lock()
 	memCwdCopy := memCwd
 	foundExtract := false
+	foundChat := false
 	for _, req := range reqs {
 		if !isExtractPrompt(req.SystemPrompt) && !strings.Contains(req.SystemPrompt, "consolidation") {
+			if req.AgentID == "cat-memory" {
+				foundChat = true
+				memTestMust(t, req.ReasoningEffort == "high", "normal chat reasoning effort altered: %q", req.ReasoningEffort)
+			}
 			continue
 		}
 		stripHasTopic := strings.Contains(strings.Join(req.StripEnv, " "), "CLOWDER_TOPIC_ID")
-		memTestMust(t, req.AgentID == "cat-memory" && req.Model == "mock-model-x" && len(req.AdditionalDirs) == 0 && req.SessionID == "" && req.Env["CLOWDER_TOPIC_ID"] == "" && stripHasTopic, "memory request wrong: %+v", req)
+		memTestMust(t, req.AgentID == "cat-memory" && req.Model == "mock-model-x" && req.ReasoningEffort == "low" && len(req.AdditionalDirs) == 0 && req.SessionID == "" && req.Env["CLOWDER_TOPIC_ID"] == "" && stripHasTopic, "memory request wrong: %+v", req)
 		if isExtractPrompt(req.SystemPrompt) {
 			foundExtract = true
-			memTestMust(t, !strings.Contains(req.Prompt, "sk-live-public-leak1234") && strings.Contains(req.Prompt, "[redacted]") && !strings.Contains(req.Prompt, "PRIVATE_DM_LEAK"), "extract prompt leaked: %+v", req)
+			memTestMust(t, strings.Contains(req.Prompt, `"userMessages"`) && !strings.Contains(req.Prompt, "sk-live-public-leak1234") && strings.Contains(req.Prompt, "[redacted]") && !strings.Contains(req.Prompt, "PRIVATE_DM_LEAK"), "extract prompt leaked: %+v", req)
 		}
 	}
 	mu.Unlock()
-	memTestMust(t, foundExtract && memCwdCopy != "", "auto extraction did not call selected cat")
+	memTestMust(t, foundExtract && foundChat && memCwdCopy != "", "auto extraction/chat did not call selected cat")
 	if _, err := os.Stat(memCwdCopy); !os.IsNotExist(err) {
 		t.Fatalf("memory cwd not cleaned: %s (%v)", memCwdCopy, err)
 	}
@@ -1017,7 +1022,7 @@ func TestMemoryAutoExtractUsesResolvedLocale(t *testing.T) {
 		mu.Lock()
 		reply = `{"facts":[{"text":"` + fact + `","kind":"fact"}]}`
 		mu.Unlock()
-		_, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: topic.ID, Content: "@cat-locale " + marker})
+		_, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: topic.ID, Content: "@cat-locale " + marker + strings.Repeat("。", 2000)})
 		memTestMust(t, err == nil, "post %s: %v", pref, err)
 		eng.Wait()
 		var items []memory.ItemView

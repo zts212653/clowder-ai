@@ -175,6 +175,25 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 						},
 					},
 				})
+			case "effort_low_unsupported":
+				writeMsg(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"sessionId": "acp-opt-sess",
+						"configOptions": []map[string]any{
+							{
+								"id":           "thinkingEffort",
+								"category":     "thought_level",
+								"currentValue": "high",
+								"options": []map[string]any{
+									{"value": "high", "name": "High"},
+									{"value": "max", "name": "Max"},
+								},
+							},
+						},
+					},
+				})
 			default:
 				writeMsg(map[string]any{
 					"jsonrpc": "2.0",
@@ -578,6 +597,27 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 		}
 		if !sawUpdate {
 			t.Fatalf("expected EventModelUpdate with actual effort=default, got %+v", events)
+		}
+	})
+
+	t.Run("warns and keeps current effort when requested low is unsupported", func(t *testing.T) {
+		records, events, logs := runACPOptionsScenario(t, "effort_low_unsupported", "", RunRequest{
+			ReasoningEffort: "low",
+		})
+		if got := findSetConfigCalls(records, "thinkingEffort"); len(got) != 0 {
+			t.Fatalf("expected no thinkingEffort call when low is unsupported, got %v", got)
+		}
+		if !strings.Contains(logs, "acp.effort_unsupported") {
+			t.Fatalf("expected acp.effort_unsupported warning in logs, got %q", logs)
+		}
+		var sawUpdate bool
+		for _, ev := range events {
+			if ev.Kind == EventModelUpdate && ev.ReasoningEffort == "high" {
+				sawUpdate = true
+			}
+		}
+		if !sawUpdate {
+			t.Fatalf("expected EventModelUpdate keeping current effort=high, got %+v", events)
 		}
 	})
 
