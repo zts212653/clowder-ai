@@ -15,8 +15,6 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import type { Agent, Work } from "../../lib/api";
 import { buildMentionAliasTable, type FriendChipTarget } from "../../lib/composerHighlight";
 import { markdownUrlTransform, rehypeNormalizeLocalFileHrefs } from "../../lib/fileRef";
@@ -46,8 +44,8 @@ import {
   renderVideoNode,
   type MarkdownRenderContext,
 } from "./markdownDecorators";
+import { REMARK_PLUGINS } from "./markdownPlugins";
 import { preprocessMarkdown } from "./preprocess";
-import { remarkAutolinkBoundary } from "./remarkAutolinkBoundary";
 import { TableBlock } from "./TableBlock";
 
 export interface MarkdownContentProps {
@@ -122,7 +120,6 @@ const sanitizeSchema = {
   },
 };
 
-const REMARK_PLUGINS = [remarkGfm, remarkAutolinkBoundary, remarkMath];
 const REHYPE_PLUGINS: React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"] = [
   rehypeRaw,
   rehypeNormalizeLocalFileHrefs,
