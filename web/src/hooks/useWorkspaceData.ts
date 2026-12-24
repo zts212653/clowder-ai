@@ -16,12 +16,14 @@ import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
 import {
   applyArchivedTopicDeleted,
   applyArchivedTopicUpdated,
+  applyFetchedExternalTopic,
   applyKnownTopicUpdate,
   mergeTopicListByRead,
   mergeTopicsSnapshotList,
   reconcileTopicList,
   removeKnownTopicFromCache,
   syncKnownTopicRead,
+  syncPingNotesAfterRefresh,
 } from "../lib/topicFilter";
 
 export interface UseWorkspaceDataOptions {
@@ -37,10 +39,11 @@ export interface UseWorkspaceDataOptions {
 function useTopicReadState(params: {
   activeTopicIdRef: React.RefObject<string | null>;
   knownTopicsRef: React.RefObject<Map<string, Topic>>;
+  lastPingNoteByTopicRef: React.RefObject<Map<string, string>>;
   setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
   getCurrentFocusContext: () => FocusContext;
 }) {
-  const { activeTopicIdRef, knownTopicsRef, setTopics, getCurrentFocusContext } = params;
+  const { activeTopicIdRef, knownTopicsRef, lastPingNoteByTopicRef, setTopics, getCurrentFocusContext } = params;
   const [manuallyUnreadTopicId, setManuallyUnreadTopicId] = useState<string | null>(null);
   const manuallyUnreadTopicIdRef = useRef<string | null>(null);
 
@@ -52,7 +55,7 @@ function useTopicReadState(params: {
       }
       try {
         const updated = await api.markTopicUnread(t.id);
-        syncKnownTopicRead(knownTopicsRef.current, updated);
+        syncKnownTopicRead(knownTopicsRef.current, updated, lastPingNoteByTopicRef.current);
         setTopics((prev) => mergeTopicListByRead(prev, updated));
       } catch {
         if (manuallyUnreadTopicIdRef.current === t.id) {
@@ -61,7 +64,7 @@ function useTopicReadState(params: {
         }
       }
     },
-    [activeTopicIdRef, knownTopicsRef, setTopics],
+    [activeTopicIdRef, knownTopicsRef, lastPingNoteByTopicRef, setTopics],
   );
 
   const handleMarkTopicRead = useCallback(async (t: Topic) => {
@@ -71,12 +74,12 @@ function useTopicReadState(params: {
     }
     try {
       const updated = await api.markTopicRead(t.id);
-      syncKnownTopicRead(knownTopicsRef.current, updated);
+      syncKnownTopicRead(knownTopicsRef.current, updated, lastPingNoteByTopicRef.current);
       setTopics((prev) => mergeTopicListByRead(prev, updated));
     } catch {
       // ignore transient read-sync errors
     }
-  }, [knownTopicsRef, setTopics]);
+  }, [knownTopicsRef, lastPingNoteByTopicRef, setTopics]);
 
   const handleMarkTopicsRead = useCallback(async (topicIds: string[]) => {
     const ids = Array.from(new Set(topicIds.map((id) => id.trim()).filter(Boolean)));
@@ -90,7 +93,7 @@ function useTopicReadState(params: {
     try {
       const updated = await api.markTopicsReadBatch(ids);
       if (updated.length > 0) {
-        syncKnownTopicRead(knownTopicsRef.current, updated);
+        syncKnownTopicRead(knownTopicsRef.current, updated, lastPingNoteByTopicRef.current);
         setTopics((prev) => mergeTopicListByRead(prev, updated));
       }
       return updated;
@@ -101,7 +104,7 @@ function useTopicReadState(params: {
       }
       throw err;
     }
-  }, [knownTopicsRef, setTopics]);
+  }, [knownTopicsRef, lastPingNoteByTopicRef, setTopics]);
 
   const markReadIfVisible = useCallback(
     (topicId: string, upToSeq?: number) => {
@@ -111,14 +114,14 @@ function useTopicReadState(params: {
       void api
         .markTopicRead(topicId, upToSeq)
         .then((updated) => {
-          syncKnownTopicRead(knownTopicsRef.current, updated);
+          syncKnownTopicRead(knownTopicsRef.current, updated, lastPingNoteByTopicRef.current);
           setTopics((prev) => mergeTopicListByRead(prev, updated));
         })
         .catch(() => {
           // ignore transient read-sync errors
         });
     },
-    [getCurrentFocusContext, knownTopicsRef, setTopics],
+    [getCurrentFocusContext, knownTopicsRef, lastPingNoteByTopicRef, setTopics],
   );
 
   const clearManualUnread = useCallback(() => {
@@ -147,13 +150,13 @@ function useExternalTopicAndTitles(params: {
   topicsRef: React.RefObject<Topic[]>;
   externalTopic: Topic | null;
   externalTopicRef: React.RefObject<Topic | null>;
-  updateKnownTopic: (updated: Topic) => void;
+  applyFetchedTopic: (fetched: Topic) => void;
   setExternalTopic: React.Dispatch<React.SetStateAction<Topic | null>>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
 }) {
   const {
     activeTopicId, creatingNewTopic, topics, archivedTopics, topicsLoaded,
-    topicsRef, externalTopic, externalTopicRef, updateKnownTopic, setExternalTopic, setActiveTopicId,
+    topicsRef, externalTopic, externalTopicRef, applyFetchedTopic, setExternalTopic, setActiveTopicId,
   } = params;
   const [extraTopicTitles, setExtraTopicTitles] = useState<Record<string, string>>({});
   const fetchedTopicTitleIdsRef = useRef<Set<string>>(new Set());
@@ -171,7 +174,7 @@ function useExternalTopicAndTitles(params: {
       .getTopic(activeTopicId)
       .then((res) => {
         if (cancelled) return;
-        updateKnownTopic(res.topic);
+        applyFetchedTopic(res.topic);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -183,7 +186,7 @@ function useExternalTopicAndTitles(params: {
         }
       });
     return () => { cancelled = true; };
-  }, [activeTopicId, creatingNewTopic, topics, topicsLoaded, setActiveTopicId, setExternalTopic, updateKnownTopic, externalTopicRef, topicsRef]);
+  }, [activeTopicId, creatingNewTopic, topics, topicsLoaded, setActiveTopicId, setExternalTopic, applyFetchedTopic, externalTopicRef, topicsRef]);
 
   const topicTitles = useMemo(() => {
     const map = new Map<string, string>();
@@ -308,21 +311,10 @@ function applyProjectGroupToTopics(
   );
 }
 
-function syncPingNotesAfterRefresh(
-  known: ReadonlyMap<string, Topic>,
-  activeMerged: readonly Topic[],
-  lastPingNoteByTopic: Map<string, string>,
-): void {
-  for (const id of lastPingNoteByTopic.keys()) {
-    if (!known.has(id)) lastPingNoteByTopic.delete(id);
-  }
-  for (const t of activeMerged) {
-    if (t.needsReplyNote) lastPingNoteByTopic.set(t.id, t.needsReplyNote.trim());
-    else lastPingNoteByTopic.delete(t.id);
-  }
-}
-
-function useArchivedTopicsCache(knownTopicsRef: React.RefObject<Map<string, Topic>>) {
+function useArchivedTopicsCache(
+  knownTopicsRef: React.RefObject<Map<string, Topic>>,
+  lastPingNoteByTopicRef: React.RefObject<Map<string, string>>,
+) {
   const [archivedTopics, setArchivedTopics] = useState<Topic[]>([]);
   const [archivedTopicsCount, setArchivedTopicsCount] = useState(0);
   const [archivedTopicsLoaded, setArchivedTopicsLoaded] = useState(false);
@@ -353,6 +345,7 @@ function useArchivedTopicsCache(knownTopicsRef: React.RefObject<Map<string, Topi
       const { known: nextKnown, items: mergedArchived } = reconcileTopicList(
         before, knownTopicsRef.current, archivedList, "archived",
       );
+      syncPingNotesAfterRefresh(nextKnown, lastPingNoteByTopicRef.current);
       knownTopicsRef.current = nextKnown;
       archivedTopicsRef.current = mergedArchived;
       archivedTopicsCountRef.current = mergedArchived.length;
@@ -367,7 +360,7 @@ function useArchivedTopicsCache(knownTopicsRef: React.RefObject<Map<string, Topi
         setArchivedTopicsLoading(false);
       }
     }
-  }, [knownTopicsRef]);
+  }, [knownTopicsRef, lastPingNoteByTopicRef]);
 
   const ensureArchivedTopicsLoaded = useCallback(() => {
     if (archivedTopicsLoadedRef.current) return Promise.resolve();
@@ -462,7 +455,7 @@ export function useWorkspaceData({
   const suppressedStopUntilRef = useRef<Map<string, number>>(new Map());
   const lastPingNoteByTopicRef = useRef<Map<string, string>>(new Map());
 
-  const archived = useArchivedTopicsCache(knownTopicsRef);
+  const archived = useArchivedTopicsCache(knownTopicsRef, lastPingNoteByTopicRef);
   const {
     archivedTopics,
     setArchivedTopics,
@@ -502,7 +495,7 @@ export function useWorkspaceData({
       const { known: nextKnown, items: activeMerged } = reconcileTopicList(
         before, knownTopicsRef.current, list, "active",
       );
-      syncPingNotesAfterRefresh(nextKnown, activeMerged, lastPingNoteByTopicRef.current);
+      syncPingNotesAfterRefresh(nextKnown, lastPingNoteByTopicRef.current, activeMerged);
       knownTopicsRef.current = nextKnown;
       initialTopicsSeededRef.current = true;
       setTopics((prev) => mergeTopicsSnapshotList(prev, activeMerged).filter((t) => !t.archived));
@@ -525,6 +518,13 @@ export function useWorkspaceData({
     }, updated);
   }, [syncArchivedTopicUpdated]);
 
+  const applyFetchedTopic = useCallback((fetched: Topic) => {
+    applyFetchedExternalTopic({
+      knownTopicsRef, lastPingNoteByTopicRef, externalTopicRef, archivedTopicsLoadedRef,
+      setTopics, setExternalTopic, syncArchivedTopicUpdated,
+    }, fetched);
+  }, [archivedTopicsLoadedRef, syncArchivedTopicUpdated]);
+
   const removeKnownTopic = useCallback((topicId: string) => {
     removeKnownTopicFromCache({
       knownTopicsRef, lastPingNoteByTopicRef, suppressedStopUntilRef,
@@ -535,9 +535,11 @@ export function useWorkspaceData({
   const secondary = useWorkspaceSecondaryResources(setActiveWorkId);
   const { topicTitles, ensureTopicTitles } = useExternalTopicAndTitles({
     activeTopicId, creatingNewTopic, topics, archivedTopics, topicsLoaded,
-    topicsRef, externalTopic, externalTopicRef, updateKnownTopic, setExternalTopic, setActiveTopicId,
+    topicsRef, externalTopic, externalTopicRef, applyFetchedTopic, setExternalTopic, setActiveTopicId,
   });
-  const readState = useTopicReadState({ activeTopicIdRef, knownTopicsRef, setTopics, getCurrentFocusContext });
+  const readState = useTopicReadState({
+    activeTopicIdRef, knownTopicsRef, lastPingNoteByTopicRef, setTopics, getCurrentFocusContext,
+  });
 
   return {
     agents, setAgents, refreshAgents, projects, setProjects, refreshProjects, applyGroups,

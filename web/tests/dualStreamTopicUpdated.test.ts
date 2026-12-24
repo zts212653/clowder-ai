@@ -6,11 +6,13 @@ import { DEFAULT_NOTIFICATION_PREFS, type DetectedAlert } from "../src/lib/notif
 import {
   applyArchivedTopicDeleted,
   applyArchivedTopicUpdated,
+  applyFetchedExternalTopic,
   applyKnownTopicUpdate,
   mergeTopicsSnapshotList,
   reconcileTopicList,
   removeKnownTopicFromCache,
   syncKnownTopicRead,
+  syncPingNotesAfterRefresh,
   type ArchivedTopicsCacheState,
 } from "../src/lib/topicFilter.ts";
 
@@ -82,6 +84,7 @@ function createHarness(
   };
   const knownTopicsRef = { current: new Map<string, Topic>() };
   const externalTopicRef = { current: externalTopic };
+  const archivedTopicsLoadedRef = { get current() { return archivedState.archivedLoaded; } };
   const initialTopicsSeededRef = { current: true };
   const suppressedStopUntilRef = { current: new Map<string, number>() };
   const lastPingNoteByTopicRef = { current: new Map<string, string>() };
@@ -92,6 +95,7 @@ function createHarness(
     lastPingNoteByTopicRef,
     suppressedStopUntilRef,
     externalTopicRef,
+    archivedTopicsLoadedRef,
     setTopics: (updater: (prev: Topic[]) => Topic[]) => {
       topics = updater(topics);
     },
@@ -109,6 +113,7 @@ function createHarness(
 
   // Directly delegate to production pure cache helpers (no hand-written duplicates).
   const updateKnownTopic = (updated: Topic) => applyKnownTopicUpdate(cacheState, updated);
+  const applyFetchedTopic = (fetched: Topic) => applyFetchedExternalTopic(cacheState, fetched);
   const removeKnownTopic = (topicId: string) => removeKnownTopicFromCache(cacheState, topicId);
 
   const sharedOnTopicUpdated = (updated: Topic) =>
@@ -152,9 +157,7 @@ function createHarness(
     const { known: nextKnown, items: activeMerged } = reconcileTopicList(
       before, knownTopicsRef.current, incoming, "active",
     );
-    for (const id of lastPingNoteByTopicRef.current.keys()) {
-      if (!nextKnown.has(id)) lastPingNoteByTopicRef.current.delete(id);
-    }
+    syncPingNotesAfterRefresh(nextKnown, lastPingNoteByTopicRef.current, activeMerged);
     knownTopicsRef.current = nextKnown;
     topics = mergeTopicsSnapshotList(topics, activeMerged).filter((t) => !t.archived);
     archivedState = { ...archivedState, archivedCount: Math.max(0, archivedCount) };
@@ -167,6 +170,7 @@ function createHarness(
     const { known: nextKnown, items: mergedArchived } = reconcileTopicList(
       before, knownTopicsRef.current, incoming, "archived",
     );
+    syncPingNotesAfterRefresh(nextKnown, lastPingNoteByTopicRef.current);
     knownTopicsRef.current = nextKnown;
     archivedState = {
       archivedTopics: mergedArchived,
@@ -180,11 +184,13 @@ function createHarness(
     topicOnTopicUpdated: topicHandlers.onTopicUpdated,
     topicOnTopicDeleted: topicHandlers.onTopicDeleted,
     updateKnownTopic,
+    applyFetchedTopic,
     removeKnownTopic,
     simulateActiveRefresh,
     simulateArchivedRefresh,
     snapshotKnown: () => new Map(knownTopicsRef.current),
     getKnownMap: () => knownTopicsRef.current,
+    getPingNotesMap: () => lastPingNoteByTopicRef.current,
     getTopics: () => topics,
     getExternalTopic: () => externalTopic,
     getArchivedState: () => archivedState,
@@ -233,30 +239,44 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
     assert.equal(h.getTopics()[0]?.archived, false);
   }
 
-  // 3. Archived refresh in-flight receives new archive, restore, and hard delete: stale list does not clobber or re-insert.
+  // 3. Archived refresh in-flight receives new archive, restore, and hard delete; pruned ID also clears ping note.
   {
     const h = createHarness(handleTopicUpdatedEvent, buildTopicMetaEventHandlers, { archivedLoaded: true });
-    const oldStable = makeTopic({ id: "t-stable-gone", archived: true, updatedAt: "2026-12-24T10:00:00.100Z" });
+    const activeKeep = makeTopic({
+      id: "t-active-keep",
+      archived: false,
+      needsReplyNote: "keep active ping",
+      updatedAt: "2026-12-24T10:00:00.100Z",
+    });
+    const oldStable = makeTopic({
+      id: "t-stable-gone",
+      archived: true,
+      needsReplyNote: "stale archived ping",
+      updatedAt: "2026-12-24T10:00:00.100Z",
+    });
     const oldRestored = makeTopic({ id: "t-to-restore", archived: true, updatedAt: "2026-12-24T10:00:00.100Z" });
     const oldDeleted = makeTopic({ id: "t-to-delete", archived: true, updatedAt: "2026-12-24T10:00:00.100Z" });
+    h.updateKnownTopic(activeKeep);
     h.updateKnownTopic(oldStable);
     h.updateKnownTopic(oldRestored);
     h.updateKnownTopic(oldDeleted);
+    h.getPingNotesMap().set("t-active-keep", "keep active ping");
+    h.getPingNotesMap().set("t-stable-gone", "stale archived ping");
 
     const before = h.snapshotKnown();
-    // In-flight mutations:
     const newArch = makeTopic({ id: "t-new-arch", archived: true, updatedAt: "2026-12-24T10:00:00.500Z" });
     const restored = makeTopic({ id: "t-to-restore", archived: false, updatedAt: "2026-12-24T10:00:00.600Z" });
     h.globalOnTopicUpdated(newArch);
     h.globalOnTopicUpdated(restored);
     h.removeKnownTopic("t-to-delete");
 
-    // Stale archived list arrives containing oldRestored + oldDeleted, omitting oldStable and newArch:
     h.simulateArchivedRefresh(before, [oldRestored, oldDeleted]);
-    assert.equal(h.getKnown("t-stable-gone"), undefined); // unchanged missing entry pruned
-    assert.equal(h.getKnown("t-new-arch")?.archived, true); // in-flight archive preserved
-    assert.equal(h.getKnown("t-to-restore")?.archived, false); // in-flight restore preserved
-    assert.equal(h.getKnown("t-to-delete"), undefined); // in-flight delete never re-inserted
+    assert.equal(h.getKnown("t-stable-gone"), undefined);
+    assert.equal(h.getLastPingNote("t-stable-gone"), undefined); // pruned archive clears ping note
+    assert.equal(h.getLastPingNote("t-active-keep"), "keep active ping"); // active ping preserved
+    assert.equal(h.getKnown("t-new-arch")?.archived, true);
+    assert.equal(h.getKnown("t-to-restore")?.archived, false);
+    assert.equal(h.getKnown("t-to-delete"), undefined);
     assert.deepEqual(h.getArchivedState().archivedTopics.map((t) => t.id), ["t-new-arch"]);
   }
 
@@ -297,18 +317,54 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
     assert.equal(h.getKnown("t-just-arch")?.updatedAt, "2026-12-24T10:00:00.400Z");
   }
 
-  // 6. Opening an archived topic directly (external .400 archived) ignores delayed .300 active restore.
+  // 6. Direct archived open from externalTopic = null, A->B switch, stale fetch vs newer known, delayed restore,
+  //    and unrelated background archive SSE never hijacking current externalTopic.
   {
-    const extArchived400 = makeTopic({ id: "t-ext", archived: true, updatedAt: "2026-12-24T10:00:00.400Z" });
     const h = createHarness(handleTopicUpdatedEvent, buildTopicMetaEventHandlers, {
-      externalTopic: extArchived400,
+      archivedLoaded: false,
+      initialArchivedCount: 2,
     });
-    const staleRestore300 = makeTopic({ id: "t-ext", archived: false, status: "working", updatedAt: "2026-12-24T10:00:00.300Z" });
-    h.globalOnTopicUpdated(staleRestore300);
-    assert.equal(h.getExternalTopic()?.archived, true);
+    const activeOther = makeTopic({ id: "t-active", archived: false, updatedAt: "2026-12-24T10:00:00.100Z" });
+    h.updateKnownTopic(activeOther);
+    const prevTopicsRef = h.getTopics();
+
+    // 6a. First open from null initializes externalTopic, preserves topics ref, and does NOT bump archivedCount.
+    const extA400 = makeTopic({ id: "t-ext-a", archived: true, updatedAt: "2026-12-24T10:00:00.400Z" });
+    h.applyFetchedTopic(extA400);
+    assert.equal(h.getExternalTopic()?.id, "t-ext-a");
     assert.equal(h.getExternalTopic()?.updatedAt, "2026-12-24T10:00:00.400Z");
-    assert.deepEqual(h.getTopics(), []);
+    assert.equal(h.getTopics(), prevTopicsRef); // no new array identity -> no repeated GET effect loop
+    assert.equal(h.getArchivedState().archivedCount, 2);
+
+    // 6b. Delayed older active restore (.300) must NOT clear externalTopic (.400 archived).
+    h.globalOnTopicUpdated(makeTopic({ id: "t-ext-a", archived: false, status: "working", updatedAt: "2026-12-24T10:00:00.300Z" }));
+    assert.equal(h.getExternalTopic()?.id, "t-ext-a");
+    assert.equal(h.getExternalTopic()?.archived, true);
     assert.equal(h.getDispatched().length, 0);
+
+    // 6c. Background unrelated archive SSE (C) must NOT hijack current externalTopic (A).
+    h.globalOnTopicUpdated(makeTopic({ id: "t-ext-c", archived: true, updatedAt: "2026-12-24T10:00:00.420Z" }));
+    assert.equal(h.getExternalTopic()?.id, "t-ext-a");
+
+    // 6d. Switching directly to archived topic B updates externalTopic from A -> B.
+    const extB410 = makeTopic({ id: "t-ext-b", archived: true, updatedAt: "2026-12-24T10:00:00.410Z" });
+    h.applyFetchedTopic(extB410);
+    assert.equal(h.getExternalTopic()?.id, "t-ext-b");
+
+    // 6e. Opening archived topic D whose known cache already holds newer .450 while fetch returns .400
+    //     still initializes externalTopic with the fresher .450 snapshot (never stuck at null).
+    const h2 = createHarness(handleTopicUpdatedEvent, buildTopicMetaEventHandlers, {
+      archivedLoaded: false,
+      initialArchivedCount: 1,
+    });
+    const d450 = makeTopic({ id: "t-ext-d", archived: true, title: "Newer D", updatedAt: "2026-12-24T10:00:00.450Z" });
+    const d400 = makeTopic({ id: "t-ext-d", archived: true, title: "Older D", updatedAt: "2026-12-24T10:00:00.400Z" });
+    h2.globalOnTopicUpdated(d450); // known has .450, externalTopic is still null
+    assert.equal(h2.getExternalTopic(), null);
+    h2.applyFetchedTopic(d400);
+    assert.equal(h2.getExternalTopic()?.id, "t-ext-d");
+    assert.equal(h2.getExternalTopic()?.updatedAt, "2026-12-24T10:00:00.450Z");
+    assert.equal(h2.getExternalTopic()?.title, "Newer D");
   }
 
   // 7a. Dual SSE: topic .300 idle -> global late .200 needs_reply does not alert or regress knownTopicsRef.
@@ -356,7 +412,7 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
     assert.equal(h.getDispatched()[0]?.kind, "ping");
   }
 
-  // 7d. Equal-timestamp quiet attention clear via HTTP read syncs into knownTopicsRef without firing alerts.
+  // 7d. Equal-timestamp quiet attention clear via HTTP read syncs into knownTopicsRef and clears lastPingNote.
   {
     const h = createHarness(handleTopicUpdatedEvent, buildTopicMetaEventHandlers);
     const ts = "2026-12-24T10:00:00.123456789Z";
@@ -369,18 +425,24 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
       updatedAt: ts,
     });
     h.updateKnownTopic(groupPing);
-    syncKnownTopicRead(h.getKnownMap(), {
-      ...groupPing,
-      status: "idle",
-      needsReplyNote: "",
-      attentionMessageId: "",
-      attentionAgentId: "",
-      lastReadSeq: 5,
-      unreadCount: 0,
-    });
+    h.getPingNotesMap().set("t-group", "群提醒");
+    syncKnownTopicRead(
+      h.getKnownMap(),
+      {
+        ...groupPing,
+        status: "idle",
+        needsReplyNote: "",
+        attentionMessageId: "",
+        attentionAgentId: "",
+        lastReadSeq: 5,
+        unreadCount: 0,
+      },
+      h.getPingNotesMap(),
+    );
     assert.equal(h.getKnown("t-group")?.status, "idle");
     assert.equal(h.getKnown("t-group")?.needsReplyNote, "");
     assert.equal(h.getKnown("t-group")?.lastReadSeq, 5);
+    assert.equal(h.getLastPingNote("t-group"), undefined);
     assert.equal(h.getDispatched().length, 0);
   }
 });

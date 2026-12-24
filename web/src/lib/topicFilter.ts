@@ -546,6 +546,29 @@ export function resolveTopicUpdate(
   return incoming;
 }
 
+function removeTopicByIdPreservingRef(prev: Topic[], id: string): Topic[] {
+  return prev.some((t) => t.id === id) ? prev.filter((t) => t.id !== id) : prev;
+}
+
+/**
+ * Removes ping-note entries for topic IDs pruned from `known`.
+ * When `activeMerged` is provided (active list refresh), also syncs active topics' `needsReplyNote`.
+ */
+export function syncPingNotesAfterRefresh(
+  known: ReadonlyMap<string, Topic>,
+  lastPingNoteByTopic: Map<string, string>,
+  activeMerged?: readonly Topic[],
+): void {
+  for (const id of lastPingNoteByTopic.keys()) {
+    if (!known.has(id)) lastPingNoteByTopic.delete(id);
+  }
+  if (!activeMerged) return;
+  for (const t of activeMerged) {
+    if (t.needsReplyNote) lastPingNoteByTopic.set(t.id, t.needsReplyNote.trim());
+    else lastPingNoteByTopic.delete(t.id);
+  }
+}
+
 /**
  * Syncs a read/unread HTTP response into the `known` cache map using `mergeTopicReadSnapshot`,
  * preserving equal-timestamp quiet attention clears without firing notifications.
@@ -553,11 +576,17 @@ export function resolveTopicUpdate(
 export function syncKnownTopicRead(
   known: Map<string, Topic>,
   incoming: Topic | Topic[],
+  lastPingNoteByTopic?: Map<string, string>,
 ): void {
   const items = Array.isArray(incoming) ? incoming : [incoming];
   for (const item of items) {
     const existing = known.get(item.id);
-    if (existing) known.set(item.id, mergeTopicReadSnapshot(existing, item));
+    if (!existing) continue;
+    const merged = mergeTopicReadSnapshot(existing, item);
+    known.set(item.id, merged);
+    if (lastPingNoteByTopic && !(merged.needsReplyNote ?? "").trim()) {
+      lastPingNoteByTopic.delete(item.id);
+    }
   }
 }
 
@@ -566,6 +595,7 @@ export interface TopicCacheMutableState {
   lastPingNoteByTopicRef: { current: Map<string, string> };
   suppressedStopUntilRef: { current: Map<string, number> };
   externalTopicRef: { current: Topic | null };
+  archivedTopicsLoadedRef: { current: boolean };
   setTopics: (updater: (prev: Topic[]) => Topic[]) => void;
   setExternalTopic: (updater: (prev: Topic | null) => Topic | null) => void;
   syncArchivedTopicUpdated: (prevTopic: Topic | undefined, updated: Topic) => void;
@@ -595,7 +625,7 @@ export function applyKnownTopicUpdate(
   if (!(resolved.needsReplyNote ?? "").trim()) state.lastPingNoteByTopicRef.current.delete(resolved.id);
   state.syncArchivedTopicUpdated(prevTopic, resolved);
   if (resolved.archived) {
-    state.setTopics((prev) => prev.filter((t) => t.id !== resolved.id));
+    state.setTopics((prev) => removeTopicByIdPreservingRef(prev, resolved.id));
     state.setExternalTopic((prev) => (prev?.id === resolved.id ? mergeTopicSnapshot(prev, resolved) : prev));
   } else {
     state.setTopics((prev) => upsertActiveTopic(prev, resolved));
@@ -604,6 +634,48 @@ export function applyKnownTopicUpdate(
     );
   }
   return resolved;
+}
+
+/**
+ * Applies a fetched topic snapshot when directly opening an archived/external topic.
+ * Always initializes or switches `externalTopic` using the freshest known snapshot when archived
+ * without triggering spurious `topics` array changes or double-counting archivedCount.
+ */
+export function applyFetchedExternalTopic(
+  state: Pick<
+    TopicCacheMutableState,
+    | "knownTopicsRef"
+    | "lastPingNoteByTopicRef"
+    | "externalTopicRef"
+    | "archivedTopicsLoadedRef"
+    | "setTopics"
+    | "setExternalTopic"
+    | "syncArchivedTopicUpdated"
+  >,
+  fetched: Topic,
+): Topic | null {
+  const existing = state.knownTopicsRef.current.get(fetched.id);
+  const currentExt =
+    state.externalTopicRef.current?.id === fetched.id ? state.externalTopicRef.current : null;
+  const baseline = currentExt ? mergeTopicSnapshot(existing, currentExt) : existing;
+  const effective = mergeTopicSnapshot(baseline, fetched);
+
+  if (effective.archived) {
+    state.knownTopicsRef.current.set(effective.id, effective);
+    if (!(effective.needsReplyNote ?? "").trim()) {
+      state.lastPingNoteByTopicRef.current.delete(effective.id);
+    }
+    if (existing !== undefined || state.archivedTopicsLoadedRef.current) {
+      state.syncArchivedTopicUpdated(existing, effective);
+    }
+    state.setTopics((prev) => removeTopicByIdPreservingRef(prev, effective.id));
+    state.setExternalTopic((prev) =>
+      prev?.id === effective.id ? mergeTopicSnapshot(prev, effective) : effective,
+    );
+    return effective;
+  }
+
+  return applyKnownTopicUpdate(state, effective);
 }
 
 /**
@@ -627,7 +699,7 @@ export function removeKnownTopicFromCache(
   state.lastPingNoteByTopicRef.current.delete(topicId);
   state.suppressedStopUntilRef.current.delete(topicId);
   state.syncArchivedTopicDeleted(prevTopic, topicId);
-  state.setTopics((prev) => prev.filter((t) => t.id !== topicId));
+  state.setTopics((prev) => removeTopicByIdPreservingRef(prev, topicId));
   state.setExternalTopic((prev) => (prev?.id === topicId ? null : prev));
   return prevTopic;
 }
