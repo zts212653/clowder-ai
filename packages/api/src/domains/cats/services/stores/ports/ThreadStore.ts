@@ -9,6 +9,7 @@
 import type {
   CatId,
   CliEffortPreset,
+  CliEffortValue,
   CodexSpeedValue,
   DeclaredWorkMode,
   ThreadKind,
@@ -27,6 +28,15 @@ import { mergeThreadRoadmap, type RoadmapMutation, type ThreadRoadmap, threadRoa
 
 /** Default thread ID for the lobby (backwards-compatible single-thread mode) */
 export const DEFAULT_THREAD_ID = 'default';
+
+/**
+ * F262: A thinking tier the Host wrote to one member's native session for one thread. ACP has no
+ * "clear", so this is the only credential under which the Host may put the agent's default back.
+ */
+export interface HostAppliedEffort {
+  nativeSessionId: string;
+  effort: CliEffortValue;
+}
 
 export type UserRequestedTitleResult = 'applied' | 'revision_conflict' | 'stale_request' | 'not_found' | 'deleted';
 
@@ -338,6 +348,11 @@ export interface Thread {
   memberSessionStrategy?: Record<string, 'resume' | 'reborn'>;
   /** F262: In-memory raw thread × cat effort overrides. Redis keeps these as sidecar hash fields. */
   memberEffortOverrides?: Partial<Record<CatId, CliEffortPreset>>;
+  /**
+   * F262: The tier the Host last wrote to a member's native session for this thread, bound to that native
+   * session. Redis keeps these as sidecar hash fields, so it outlives a Host process restart.
+   */
+  memberEffortApplied?: Partial<Record<CatId, HostAppliedEffort>>;
   /** F291: In-memory raw thread × cat speed overrides. Redis keeps these as persistent sidecar hash fields. */
   memberSpeedOverrides?: Partial<Record<CatId, CodexSpeedValue>>;
   /** F247 AC-B1c-1 (KD-20 + KD-21): Local-only operational sidecar — per-cloud-cat
@@ -918,6 +933,17 @@ export interface IThreadStore {
   ): void | Promise<void>;
   /** F262: Set or clear one raw thread × cat effort override. */
   updateMemberEffort(threadId: string, catId: CatId, effort: CliEffortPreset | null): void | Promise<void>;
+  /** F262: Record or clear the tier the Host wrote to a member's native session for one thread. */
+  updateMemberEffortApplied(threadId: string, catId: CatId, applied: HostAppliedEffort | null): void | Promise<void>;
+  /**
+   * F262: Read the tier the Host last wrote for one thread × cat. As with the override, `userId` is
+   * caller-enforced context; ownership checks stay above the store.
+   */
+  getMemberEffortApplied(
+    threadId: string,
+    catId: CatId,
+    userId: string,
+  ): HostAppliedEffort | undefined | Promise<HostAppliedEffort | undefined>;
   /**
    * F262: Read one raw effort override.
    * `userId` carries the caller's authenticated scope for port consistency; implementations key only by
@@ -1708,6 +1734,23 @@ export class ThreadStore implements IThreadStore {
 
   getMemberEffort(threadId: string, catId: CatId, _userId: string): CliEffortPreset | undefined {
     return this.get(threadId)?.memberEffortOverrides?.[catId];
+  }
+
+  updateMemberEffortApplied(threadId: string, catId: CatId, applied: HostAppliedEffort | null): void {
+    const thread = this.get(threadId);
+    if (!thread) return;
+    if (applied === null) {
+      if (!thread.memberEffortApplied) return;
+      delete thread.memberEffortApplied[catId];
+      if (Object.keys(thread.memberEffortApplied).length === 0) delete thread.memberEffortApplied;
+      return;
+    }
+    if (!thread.memberEffortApplied) thread.memberEffortApplied = {};
+    thread.memberEffortApplied[catId] = applied;
+  }
+
+  getMemberEffortApplied(threadId: string, catId: CatId, _userId: string): HostAppliedEffort | undefined {
+    return this.get(threadId)?.memberEffortApplied?.[catId];
   }
 
   getMemberEfforts(threadId: string, _userId: string): Partial<Record<CatId, CliEffortPreset>> {

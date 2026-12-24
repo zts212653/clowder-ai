@@ -828,6 +828,26 @@ describe('RedisThreadStore', { skip: redisIsolationSkipReason(REDIS_URL) }, () =
     assert.equal((await store.get(thread.id)).memberEffortOverrides, undefined);
   });
 
+  it('F262: the Host-written tier is its own sidecar field and fails closed on clear and corruption', async () => {
+    const thread = await store.create('user1', 'Effort Applied');
+    const applied = { nativeSessionId: 'native-1', effort: 'high' };
+
+    await store.updateMemberEffortApplied(thread.id, 'codex-sol', applied);
+    assert.deepEqual(
+      JSON.parse(await redis.hget(threadDetailKey(thread.id), 'memberEffortApplied:codex-sol')),
+      applied,
+    );
+    assert.deepEqual(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), applied);
+    // It never shows up as an override.
+    assert.deepEqual(await store.getMemberEfforts(thread.id, 'user1'), {});
+
+    await store.updateMemberEffortApplied(thread.id, 'codex-sol', null);
+    assert.equal(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), undefined);
+
+    await redis.hset(threadDetailKey(thread.id), 'memberEffortApplied:codex-sol', '{"nativeSessionId":7}');
+    assert.equal(await store.getMemberEffortApplied(thread.id, 'codex-sol', 'user1'), undefined);
+  });
+
   it('F262: clear, corrupt raw value, and deleted-thread writes fail closed', async () => {
     const thread = await store.create('user1', 'Effort Safety');
     await store.updateMemberEffort(thread.id, 'codex-sol', 'ultra');

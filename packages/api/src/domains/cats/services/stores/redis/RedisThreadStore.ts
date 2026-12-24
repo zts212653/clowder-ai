@@ -27,6 +27,7 @@ import type {
   BootcampStateV1,
   EnsureOnboardingThreadResult,
   ExternalRuntimeAnchorRuntime,
+  HostAppliedEffort,
   IThreadStore,
   MentionActionabilityMode,
   Thread,
@@ -73,6 +74,20 @@ const CODEX_SPEED_VALUE_SET = new Set<string>(CODEX_SPEED_VALUES);
 
 function parseCliEffortValue(raw: string | null | undefined): CliEffortPreset | undefined {
   return raw && CLI_EFFORT_VALUE_SET.has(raw) ? (raw as CliEffortPreset) : undefined;
+}
+
+function parseHostAppliedEffort(raw: string | null | undefined): HostAppliedEffort | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    const { nativeSessionId, effort } = parsed as { nativeSessionId?: unknown; effort?: unknown };
+    return typeof nativeSessionId === 'string' && nativeSessionId && typeof effort === 'string' && effort
+      ? { nativeSessionId, effort }
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseCodexSpeedValue(raw: string | null | undefined): CodexSpeedValue | undefined {
@@ -1977,6 +1992,25 @@ export class RedisThreadStore implements IThreadStore {
   async getMemberEffort(threadId: string, catId: CatId, _userId: string): Promise<CliEffortPreset | undefined> {
     const raw = await this.redis.hget(ThreadKeys.detail(threadId), `memberEffort:${catId}`);
     return parseCliEffortValue(raw);
+  }
+
+  async updateMemberEffortApplied(threadId: string, catId: CatId, applied: HostAppliedEffort | null): Promise<void> {
+    const key = ThreadKeys.detail(threadId);
+    const field = `memberEffortApplied:${catId}`;
+    if (applied === null) {
+      await this.deleteDetailFields(key, field);
+    } else {
+      await this.setDetailFields(key, field, JSON.stringify(applied));
+    }
+  }
+
+  async getMemberEffortApplied(
+    threadId: string,
+    catId: CatId,
+    _userId: string,
+  ): Promise<HostAppliedEffort | undefined> {
+    const raw = await this.redis.hget(ThreadKeys.detail(threadId), `memberEffortApplied:${catId}`);
+    return parseHostAppliedEffort(raw);
   }
 
   async getMemberEfforts(threadId: string, _userId: string): Promise<Partial<Record<CatId, CliEffortPreset>>> {

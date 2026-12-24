@@ -788,6 +788,26 @@ describe('ThreadStore', () => {
     assert.deepEqual(store.getMemberEfforts('ghost-thread', 'user-1'), {});
   });
 
+  test('F262: the Host-written tier is kept per thread × cat, bound to its native session, and clearable', async () => {
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const store = new ThreadStore();
+    const thread = store.create('user-1', 'effort-applied');
+    const applied = { nativeSessionId: 'native-1', effort: 'high' };
+
+    store.updateMemberEffortApplied(thread.id, 'catA', applied);
+    assert.deepEqual(store.getMemberEffortApplied(thread.id, 'catA', 'user-1'), applied);
+    assert.equal(store.getMemberEffortApplied(thread.id, 'catB', 'user-1'), undefined);
+    // It is a credential for undoing an override, never an override itself.
+    assert.deepEqual(store.getMemberEfforts(thread.id, 'user-1'), {});
+
+    store.updateMemberEffortApplied(thread.id, 'catA', null);
+    assert.equal(store.getMemberEffortApplied(thread.id, 'catA', 'user-1'), undefined);
+    assert.equal(store.get(thread.id).memberEffortApplied, undefined);
+
+    store.updateMemberEffortApplied('ghost-thread', 'catA', applied);
+    assert.equal(store.getMemberEffortApplied('ghost-thread', 'catA', 'user-1'), undefined);
+  });
+
   test('F291: member speed overrides are isolated, clearable, and persistent for the thread lifetime', async () => {
     const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
     const store = new ThreadStore();

@@ -41,9 +41,6 @@ import {
   applySessionConfiguration,
   captureNativeDefaults,
   defaultsForNativeResume,
-  forgetHostEffort,
-  hostWrittenEffort,
-  rememberHostEffort,
   replayableSessionPreferences,
   reportedSessionModel,
   resolveSessionOption,
@@ -237,18 +234,33 @@ export function createAcpStdioSessionProvider({
       // A configured agent decides per model whether it offers a thinking-effort option and which
       // values are legal. Only an explicit tier is ever written, resolved against what this turn's
       // session advertises: a thread override applies from the next reply, and a tier changed behind the
-      // Host is corrected. The record of that write only says the Host is the tier's author. ACP has no
-      // "clear": restoring the agent's default is legitimate only for a tier the Host wrote, and the
-      // default itself is read from a probe session set to the resumed session's model.
+      // Host is corrected. ACP has no "clear", so the Host undoes only a tier it wrote itself, and only
+      // while the session still carries it: the credential is the thread's persisted record of the last
+      // tier the Host actually wrote to this native session, and the agent's default is read from a probe
+      // session set to the resumed session's model.
+      const recorded = options?.hostAppliedEffort;
       const applyConfiguredEffort = async (
         session: AcpNewSessionResult,
         resumed: boolean,
       ): Promise<string | undefined> => {
         if (!takesEffort) return;
+        const confirm = (effort: string | null) =>
+          options?.recordHostEffortApplied?.(effort === null ? null : { nativeSessionId: session.sessionId, effort });
         if (configuredEffort) {
+          let wrote = false;
           try {
-            await applySessionConfiguration(wire, session, { effort: configuredEffort });
-            rememberHostEffort(config.id, session.sessionId, configuredEffort);
+            await applySessionConfiguration(
+              wire,
+              session,
+              { effort: configuredEffort },
+              {
+                // A tier the session already carried was not written here: matching it is not authorship.
+                beforeSend: (kind) => {
+                  if (kind === 'thought_level') wrote = true;
+                },
+              },
+            );
+            if (wrote) confirm(configuredEffort);
           } catch (error) {
             if (!threadEffortOverride) return;
             const reason = error instanceof Error ? error.message : String(error);
@@ -261,7 +273,7 @@ export function createAcpStdioSessionProvider({
         // A session this instance opened never received a tier from the Host.
         if (!resumed) return;
         const current = replayableSessionPreferences(session).effort;
-        // Nothing advertised is nothing to compare or undo; a record stays for when the option is back.
+        // Nothing advertised is nothing to compare or undo; the record stays for when the option is back.
         if (!current) return;
         const agentDefault = async () => {
           const { effort } = await defaultsForNativeResume(
@@ -273,11 +285,15 @@ export function createAcpStdioSessionProvider({
           if (!effort) throw new Error('the agent reported no default thinking effort for this model');
           return effort;
         };
-        if (!hostWrittenEffort(config.id, session.sessionId)) {
-          // A tier no Host run has on record is the agent's own or someone else's setting: reported
-          // once per session, never rewritten.
+        // The credential must name this native session and the tier it still carries. Anything else is
+        // the agent's own or someone else's setting: reported once, never rewritten. A stale record is
+        // dropped here, since the Host's tier is no longer what the session runs.
+        const own =
+          recorded?.nativeSessionId === session.sessionId && recorded.effort === current ? recorded : undefined;
+        if (recorded?.nativeSessionId === session.sessionId && !own) confirm(null);
+        if (!own) {
           if (saved.foreignEffortNoted) return;
-          let differs: boolean;
+          let differs = false;
           try {
             differs = (await agentDefault()) !== current;
           } catch {
@@ -285,14 +301,14 @@ export function createAcpStdioSessionProvider({
           }
           if (!differs) return;
           saved.foreignEffortNoted = true;
-          return `This session still runs thinking effort "${current}", which the Host did not set in this run, so clearing the override leaves it untouched. Pick a tier to replace it, or start a new session for the agent default.`;
+          return `This session still runs thinking effort "${current}", which the Host did not set, so clearing the override leaves it untouched. Pick a tier to replace it, or start a new session for the agent default.`;
         }
         try {
           const effort = await agentDefault();
           if (effort !== current) await applySessionConfiguration(wire, session, { effort });
           // Only a confirmed restore ends the Host's authorship; otherwise the record keeps the next
           // reply retrying.
-          forgetHostEffort(config.id, session.sessionId);
+          confirm(null);
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           return `The cleared thinking-effort override could not be undone on this session, which still runs "${current}": ${reason} The next reply retries.`;

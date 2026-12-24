@@ -202,6 +202,17 @@ describe('MiniMax Code ACP effort tiers', () => {
     ['the Windows launcher spelled in uppercase', { command: 'MCODE.CMD', startupArgs: ['acp'] }],
     ['the mcode binary by absolute path', { command: '/opt/homebrew/bin/mcode', startupArgs: ['acp'] }],
     [
+      'the packaged cli.js executed directly',
+      { command: '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', startupArgs: ['acp'] },
+    ],
+    [
+      'the packaged cli.js after a path-taking node option value',
+      {
+        command: 'node',
+        startupArgs: ['--require', './preload.js', '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'acp'],
+      },
+    ],
+    [
       'the packaged cli.js under a Windows node',
       {
         command: 'C:\\Program Files\\nodejs\\node.exe',
@@ -248,8 +259,19 @@ describe('MiniMax Code ACP effort tiers', () => {
       { command: 'node', startupArgs: ['/tmp/@minimax-ai/code-notes/cli.js', 'acp'] },
     ],
     [
+      'another script that passes the mcode cli as an option value',
+      {
+        command: 'node',
+        startupArgs: ['/tmp/other-acp.js', '--config', '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'acp'],
+      },
+    ],
+    [
       'the packaged cli.js without the ACP subcommand',
-      MCODE_LAUNCH && { ...MCODE_LAUNCH, startupArgs: MCODE_LAUNCH.startupArgs.slice(0, 1) },
+      { ...MCODE_LAUNCH, startupArgs: MCODE_LAUNCH.startupArgs.slice(0, 1) },
+    ],
+    [
+      'the mcode cli executed directly without the ACP subcommand',
+      { command: '/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', startupArgs: ['serve'] },
     ],
     ['the mcode binary without the ACP subcommand', { command: 'mcode', startupArgs: ['serve'] }],
     [

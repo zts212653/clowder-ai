@@ -674,6 +674,86 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(optionsSeen[1]?.reasoningEffortOverride, 'low');
   });
 
+  it('F262 carries the Host-written tier with the override and persists the provider’s confirmation', async () => {
+    const updates = [];
+    let applied = { nativeSessionId: 'native-7', effort: 'high' };
+    const deps = {
+      ...makeDeps(),
+      threadStore: {
+        get: () => null,
+        getMemberEffort: () => undefined,
+        getMemberEffortApplied() {
+          return applied;
+        },
+        updateMemberEffortApplied(threadId, catId, next) {
+          updates.push({ threadId, catId, next });
+          applied = next;
+        },
+      },
+    };
+    const seen = [];
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      async *invoke(_prompt, options) {
+        seen.push(options ?? {});
+        options.recordHostEffortApplied(null);
+        yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+      },
+    };
+    await collect(
+      invokeSingleCat(deps, {
+        catId: 'codex',
+        service,
+        prompt: 'test',
+        userId: 'user-thread-effort',
+        threadId: 'thread-effort-applied',
+        isLastCat: true,
+      }),
+    );
+    assert.deepEqual(seen[0]?.hostAppliedEffort, { nativeSessionId: 'native-7', effort: 'high' });
+    assert.deepEqual(updates, [{ threadId: 'thread-effort-applied', catId: 'codex', next: null }]);
+
+    // A store that cannot read or write the record costs only the undo, never the turn.
+    const broken = {
+      get: () => null,
+      getMemberEffort: () => undefined,
+      getMemberEffortApplied() {
+        throw new Error('redis unavailable');
+      },
+      updateMemberEffortApplied() {
+        throw new Error('redis unavailable');
+      },
+    };
+    const degraded = [];
+    const degradedService = {
+      l0CompilerFn: dummyL0CompilerFn,
+      async *invoke(_prompt, options) {
+        degraded.push(options ?? {});
+        yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+      },
+    };
+    const messages = await collect(
+      invokeSingleCat(
+        { ...makeDeps(), threadStore: broken },
+        {
+          catId: 'codex',
+          service: degradedService,
+          prompt: 'test',
+          userId: 'user-thread-effort',
+          threadId: 'thread-effort-broken',
+          isLastCat: true,
+        },
+      ),
+    );
+    assert.equal(degraded[0]?.hostAppliedEffort, undefined);
+    assert.equal(typeof degraded[0]?.recordHostEffortApplied, 'function');
+    assert.doesNotThrow(() => degraded[0].recordHostEffortApplied({ nativeSessionId: 'native-1', effort: 'high' }));
+    assert.equal(
+      messages.some((message) => message.type === 'error'),
+      false,
+    );
+  });
+
   it('F262 fails open to inherited effort and emits visible diagnostics when the override read fails', async () => {
     const optionsSeen = [];
     const deps = {

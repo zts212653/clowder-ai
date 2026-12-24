@@ -53,36 +53,57 @@ const MCODE_LAUNCHER = /^mcode(?:\.(?:cmd|exe|ps1|js|cjs|mjs))?$/;
 const SCRIPT_RUNNER = /^node(?:\.exe)?$/;
 const MCODE_CLI = /^cli\.(?:js|mjs|cjs)$/;
 const MCODE_PACKAGE = /(?:^|\/)@minimax-ai\/code\//;
+// Node options whose separate value is itself a module path: that value is never the executed script.
+const NODE_PATH_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']);
 
 /** Lower-cased path with `/` separators, so a Windows launcher matches the same way as a POSIX one. */
 function normalizedPath(token: string): string {
   return token.trim().replaceAll('\\', '/').toLowerCase();
 }
+function baseName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** What a launch executes: the command itself, or for `node [options] <script> [args]` that script and its args. */
+function executedScript(
+  command: string,
+  args: readonly unknown[],
+): { script: string; args: readonly unknown[] } | undefined {
+  const entry = normalizedPath(command);
+  if (!SCRIPT_RUNNER.test(baseName(entry))) return { script: entry, args };
+  let expectsValue = false;
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index];
+    if (typeof token !== 'string' || !token.trim()) continue;
+    if (expectsValue) {
+      expectsValue = false;
+      continue;
+    }
+    if (NODE_PATH_OPTIONS.has(token)) {
+      expectsValue = true;
+      continue;
+    }
+    if (token.startsWith('-')) continue;
+    return { script: normalizedPath(token), args: args.slice(index + 1) };
+  }
+  return undefined;
+}
 
 /**
- * True when the launch runs MiniMax Code's ACP server: the executed entry is its `mcode` launcher
- * (0.8.8 `bin.mcode`, including the Windows shims) or the packaged `@minimax-ai/code` cli.js under
- * a script runner, and the `acp` subcommand follows. Arguments are never consulted for the entry, so
- * `--workspace /tmp/mcode` on another client stays another client.
+ * True when the launch runs MiniMax Code's ACP server: what it executes is the `mcode` launcher
+ * (0.8.8 `bin.mcode`, including the Windows shims) or the packaged `@minimax-ai/code` cli.js, run
+ * directly or as the script of a Node runner, and the `acp` subcommand follows that entry.
+ * Arguments never stand in for the entry: `--workspace /tmp/mcode` on another client, or another
+ * script that merely passes the mcode cli as an option value, stay what they are.
  */
 function isMcodeAcpLaunch(launch: AcpClientLaunch | null | undefined): boolean {
   const command = launch?.command?.trim();
-  const args: readonly unknown[] = launch?.startupArgs ?? [];
   if (!command) return false;
-  const acpAt = args.indexOf('acp');
-  if (acpAt < 0) return false;
-  const entry = normalizedPath(command);
-  if (MCODE_LAUNCHER.test(entry.slice(entry.lastIndexOf('/') + 1))) return true;
-  if (!SCRIPT_RUNNER.test(entry.slice(entry.lastIndexOf('/') + 1))) return false;
-  // `node <cli.js> … acp`: the executed script is the last non-flag argument before the subcommand,
-  // which keeps a value such as `--require …/cli.js` from posing as the entry.
-  for (let index = acpAt - 1; index >= 0; index--) {
-    const token = args[index];
-    if (typeof token !== 'string' || !token.trim() || token.startsWith('-')) continue;
-    const script = normalizedPath(token);
-    return MCODE_CLI.test(script.slice(script.lastIndexOf('/') + 1)) && MCODE_PACKAGE.test(script);
-  }
-  return false;
+  const executed = executedScript(command, launch?.startupArgs ?? []);
+  if (!executed) return false;
+  const file = baseName(executed.script);
+  const isMcode = MCODE_LAUNCHER.test(file) || (MCODE_CLI.test(file) && MCODE_PACKAGE.test(executed.script));
+  return isMcode && executed.args.includes('acp');
 }
 
 function getMcodeEffortTiers(model: string | null | undefined): readonly CliEffortPreset[] | null {
