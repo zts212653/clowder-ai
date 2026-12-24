@@ -272,7 +272,7 @@ func TestReleaseAssetNameAndZipExtraction(t *testing.T) {
 func TestDaemonStartStatusRestartStopEndToEnd(t *testing.T) {
 	tmp := t.TempDir()
 	binPath := filepath.Join(tmp, binaryFilename(runtime.GOOS))
-	buildCmd := exec.Command("go", "build", "-ldflags", "-X main.version=v2.9.9-test", "-o", binPath, ".")
+	buildCmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version=v2.9.9-test", "-o", binPath, ".")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("build test clowder binary: %v (%s)", err, string(out))
 	}

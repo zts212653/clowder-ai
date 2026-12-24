@@ -226,3 +226,187 @@ func TestHandoffCLIDoubleDashPreservesDashGoal(t *testing.T) {
 		t.Fatalf("unexpected handoff payloads: targets=%v goals=%v efforts=%v", gotTargets, gotGoals, gotEfforts)
 	}
 }
+
+func TestHandoffCLIMultiAccumulateAndUpdateSummary(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "handoff-cli-multi.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	for _, a := range []store.Agent{
+		{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+		{ID: "gemini", Name: "Gemini", DisplayName: "Gemini", Adapter: "mock", Available: true},
+	} {
+		if _, err := st.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "CLI 多次交接汇总"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var tsURL string
+	var mu sync.Mutex
+	var outs []string
+	var errTypo error
+	claudeTurns := 0
+
+	reg := runtime.NewDefaultRegistry()
+	reg.Register("mock", &runtime.MockRunner{
+		Handler: func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if req.AgentID == "claude" {
+				mu.Lock()
+				claudeTurns++
+				turnNum := claudeTurns
+				mu.Unlock()
+				if turnNum == 1 {
+					runOne := func(args ...string) (string, error) {
+						var buf bytes.Buffer
+						full := append([]string{"--api", tsURL, "--topic", tp.ID, "--from", "claude"}, args...)
+						err := runHandoffCLI(full, "", nil, &buf)
+						return buf.String(), err
+					}
+					o1, e1 := runOne("codex", "初稿后端", "--effort", "low")
+					o2, e2 := runOne("gemini", "补齐前端", "--effort", "high")
+					o3, e3 := runOne("codex", "修订后端", "--effort", "medium")
+					_, e4 := runOne("codex,unknown_cat", "含无效目标")
+					if e1 != nil || e2 != nil || e3 != nil {
+						t.Errorf("unexpected CLI handoff errors: e1=%v e2=%v e3=%v", e1, e2, e3)
+					}
+					mu.Lock()
+					outs = []string{o1, o2, o3}
+					errTypo = e4
+					mu.Unlock()
+				}
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+		},
+	})
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	tsURL = ts.URL
+
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: tp.ID, Content: "@Claude 开始"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if claudeTurns != 2 {
+		t.Fatalf("expected claude to be woken up for summary after accumulated parallel handoff, turns=%d", claudeTurns)
+	}
+	if len(outs) != 3 {
+		t.Fatalf("expected 3 CLI outputs, got %v", outs)
+	}
+	if !strings.Contains(outs[0], "已登记交接给 @codex") || strings.Contains(outs[0], "完成后交回") {
+		t.Errorf("unexpected 1st CLI output: %q", outs[0])
+	}
+	if !strings.Contains(outs[1], "已追加交接给 @gemini") || !strings.Contains(outs[1], "共登记 2 位并行目标") || !strings.Contains(outs[1], "补齐前端") || !strings.Contains(outs[1], "[档位: high]") || !strings.Contains(outs[1], "[完成后交回 @claude]") {
+		t.Errorf("unexpected 2nd CLI output: %q", outs[1])
+	}
+	if !strings.Contains(outs[2], "已更新对 @codex 的交接内容") || !strings.Contains(outs[2], "修订后端") || !strings.Contains(outs[2], "[档位: medium]") || !strings.Contains(outs[2], "[完成后交回 @claude]") {
+		t.Errorf("unexpected 3rd CLI output: %q", outs[2])
+	}
+	if errTypo == nil || !strings.Contains(errTypo.Error(), "unknown_cat") {
+		t.Errorf("expected error mentioning unknown_cat, got %v", errTypo)
+	}
+}
+
+func TestHandoffCLIParallelDefaultSenderAndExplicitHuman(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "handoff-cli-parallel-then.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	for _, a := range []store.Agent{
+		{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+		{ID: "gemini", Name: "Gemini", DisplayName: "Gemini", Adapter: "mock", Available: true},
+	} {
+		if _, err := st.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tpDefault, err := st.CreateTopic(ctx, store.Topic{Title: "并行默认交回发起者"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpHuman, err := st.CreateTopic(ctx, store.Topic{Title: "并行显式停给人类"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var tsURL string
+	var mu sync.Mutex
+	claudeTurnsByTopic := map[string]int{}
+	outByTopic := map[string]string{}
+
+	reg := runtime.NewDefaultRegistry()
+	reg.Register("mock", &runtime.MockRunner{
+		Handler: func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			topicID := req.Env["CLOWDER_TOPIC_ID"]
+			if req.AgentID == "claude" {
+				mu.Lock()
+				claudeTurnsByTopic[topicID]++
+				turnNum := claudeTurnsByTopic[topicID]
+				mu.Unlock()
+				if turnNum == 1 {
+					var buf bytes.Buffer
+					args := []string{"--api", tsURL, "--topic", topicID, "--from", "claude", "codex,gemini", "并行调研", "--parallel"}
+					if topicID == tpHuman.ID {
+						args = append(args, "--then", "human")
+					}
+					if err := runHandoffCLI(args, "", nil, &buf); err != nil {
+						t.Errorf("runHandoffCLI failed for topic %s: %v", topicID, err)
+					}
+					mu.Lock()
+					outByTopic[topicID] = buf.String()
+					mu.Unlock()
+				}
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+		},
+	})
+
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	tsURL = ts.URL
+	eng.SetCLIEnv(ts.URL, "clowder", "")
+
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: tpDefault.ID, Content: "@Claude 开始"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: tpHuman.ID, Content: "@Claude 开始"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if claudeTurnsByTopic[tpDefault.ID] != 2 {
+		t.Fatalf("expected default parallel to wake sender claude for summary, turns=%d", claudeTurnsByTopic[tpDefault.ID])
+	}
+	if !strings.Contains(outByTopic[tpDefault.ID], "[完成后交回 @claude]") {
+		t.Errorf("expected default parallel CLI summary to announce return to @claude, got %q", outByTopic[tpDefault.ID])
+	}
+	if claudeTurnsByTopic[tpHuman.ID] != 1 {
+		t.Fatalf("expected explicit --then human NOT to wake sender claude, turns=%d", claudeTurnsByTopic[tpHuman.ID])
+	}
+	if !strings.Contains(outByTopic[tpHuman.ID], "[完成后停给人类查看，不自动唤醒成员]") {
+		t.Errorf("expected explicit --then human CLI summary to announce no auto-wake, got %q", outByTopic[tpHuman.ID])
+	}
+}

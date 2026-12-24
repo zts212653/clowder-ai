@@ -284,6 +284,7 @@ func (h engineBridgeHandler) QueueHandoff(ctx context.Context, req handoff.Hando
 		FromAgentID: req.FromAgentID,
 		Targets:     req.Targets,
 		Goal:        req.Goal,
+		Effort:      req.Effort,
 		ThenNotify:  req.ThenNotify,
 		Title:       req.Title,
 		Parallel:    req.Parallel,
@@ -295,14 +296,25 @@ func (h engineBridgeHandler) QueueHandoff(ctx context.Context, req handoff.Hando
 			Error:  err.Error(),
 		}
 	}
+	var dispatches []handoff.HandoffDispatch
+	if len(res.Action.Dispatches) > 0 {
+		dispatches = make([]handoff.HandoffDispatch, len(res.Action.Dispatches))
+		for i, d := range res.Action.Dispatches {
+			dispatches[i] = handoff.HandoffDispatch{Target: d.Target, Goal: d.Goal, Effort: d.Effort}
+		}
+	}
 	return handoff.HandoffResponse{
-		OK:          true,
-		FromAgentID: res.FromAgentID,
-		Action:      res.Action.Action,
-		Targets:     res.Action.Targets,
-		Goal:        res.Action.Goal,
-		ThenNotify:  res.Action.ThenNotify,
-		Title:       res.Action.Title,
+		OK:             true,
+		FromAgentID:    res.FromAgentID,
+		Action:         res.Action.Action,
+		Targets:        res.Action.Targets,
+		Goal:           res.Action.Goal,
+		Effort:         res.Action.Effort,
+		ThenNotify:     res.Action.ThenNotify,
+		Title:          res.Action.Title,
+		Dispatches:     dispatches,
+		AddedTargets:   res.AddedTargets,
+		UpdatedTargets: res.UpdatedTargets,
 	}
 }
 

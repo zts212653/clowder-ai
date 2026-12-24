@@ -102,6 +102,130 @@ func TestStoreTopicProjectsAndSettings(t *testing.T) {
 	if tpAfter.Status != TopicError {
 		t.Fatalf("expected topic status error after crash recovery, got %s", tpAfter.Status)
 	}
+	if tpAfter.StatusNote != interruptedTopicStatusNote {
+		t.Fatalf("expected factual interruption note %q, got %q", interruptedTopicStatusNote, tpAfter.StatusNote)
+	}
+	if tpAfter.AttentionMessageID != m2.ID {
+		t.Fatalf("expected attentionMessageId to target interrupted message %s, got %q", m2.ID, tpAfter.AttentionMessageID)
+	}
+}
+
+func TestMarkInterruptedStreamingMessagesSeparatesScheduledAndUserTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	// 1. Dedicated scheduled run (including multi-hop agent handoff) settles quietly to idle.
+	schedTopic, err := s.CreateTopic(ctx, Topic{
+		Title:      "定时巡检",
+		ScheduleID: "sched-1",
+		Status:     TopicWorking,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create schedTopic: %v", err)
+	}
+	_, _ = s.CreateMessage(ctx, Message{
+		TopicID:    schedTopic.ID,
+		SenderType: SenderSchedule,
+		SenderName: "每日巡检",
+		Content:    "run check",
+		Status:     StatusComplete,
+	})
+	_, _ = s.CreateMessage(ctx, Message{
+		TopicID:    schedTopic.ID,
+		SenderType: SenderAgent,
+		AgentID:    "claude",
+		Content:    "handing off",
+		Status:     StatusComplete,
+	})
+	schedStreaming, _ := s.CreateMessage(ctx, Message{
+		TopicID:    schedTopic.ID,
+		SenderType: SenderAgent,
+		AgentID:    "codex",
+		Content:    "working...",
+		Status:     StatusStreaming,
+	})
+
+	// 2. Reused scheduled topic whose latest public trigger is a manual user turn still alerts.
+	reuseUserTopic, err := s.CreateTopic(ctx, Topic{
+		Title:      "复用话题手动对话",
+		ScheduleID: "sched-1",
+		Status:     TopicWorking,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create reuseUserTopic: %v", err)
+	}
+	_, _ = s.CreateMessage(ctx, Message{
+		TopicID:    reuseUserTopic.ID,
+		SenderType: SenderSchedule,
+		SenderName: "每日巡检",
+		Content:    "older schedule run",
+		Status:     StatusComplete,
+	})
+	_, _ = s.CreateMessage(ctx, Message{
+		TopicID:    reuseUserTopic.ID,
+		SenderType: SenderUser,
+		Content:    "帮我看看刚才那条",
+		Status:     StatusComplete,
+	})
+	userStreaming, _ := s.CreateMessage(ctx, Message{
+		TopicID:    reuseUserTopic.ID,
+		SenderType: SenderAgent,
+		AgentID:    "claude",
+		Content:    "正在分析",
+		Status:     StatusStreaming,
+	})
+
+	n, err := s.MarkInterruptedStreamingMessages(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("expected 2 interrupted messages, got %d, err=%v", n, err)
+	}
+
+	gotSchedMsg, _ := s.GetMessage(ctx, schedStreaming.ID)
+	if gotSchedMsg.Status != StatusInterrupted {
+		t.Fatalf("expected scheduled message interrupted, got %s", gotSchedMsg.Status)
+	}
+	gotSchedTopic, _ := s.GetTopic(ctx, schedTopic.ID)
+	if gotSchedTopic.Status != TopicIdle || gotSchedTopic.StatusNote != "" {
+		t.Fatalf("expected scheduled topic to settle quietly to idle, got status=%s note=%q", gotSchedTopic.Status, gotSchedTopic.StatusNote)
+	}
+
+	gotUserTopic, _ := s.GetTopic(ctx, reuseUserTopic.ID)
+	if gotUserTopic.Status != TopicError || gotUserTopic.StatusNote != interruptedTopicStatusNote {
+		t.Fatalf("expected manual user turn in reused topic to alert factually, got status=%s note=%q", gotUserTopic.Status, gotUserTopic.StatusNote)
+	}
+	if gotUserTopic.AttentionMessageID != userStreaming.ID {
+		t.Fatalf("expected attentionMessageId=%s, got %q", userStreaming.ID, gotUserTopic.AttentionMessageID)
+	}
+
+	// 3. Predecessor crash recovery (MarkSpecificStreamingMessagesInterrupted) follows the same rule.
+	schedTopic.Status = TopicWorking
+	if _, err := s.UpdateTopic(ctx, schedTopic); err != nil {
+		t.Fatalf("re-arm schedTopic: %v", err)
+	}
+	schedStreaming2, _ := s.CreateMessage(ctx, Message{
+		TopicID:    schedTopic.ID,
+		SenderType: SenderAgent,
+		AgentID:    "claude",
+		Content:    "streaming on predecessor",
+		Status:     StatusStreaming,
+	})
+	affected := s.MarkSpecificStreamingMessagesInterrupted(ctx, []InterruptedSlot{{
+		TopicID:   schedTopic.ID,
+		AgentID:   "claude",
+		MessageID: schedStreaming2.ID,
+	}})
+	if len(affected) != 1 || affected[0] != schedTopic.ID {
+		t.Fatalf("expected schedTopic affected, got %v", affected)
+	}
+	gotSchedTopic2, _ := s.GetTopic(ctx, schedTopic.ID)
+	if gotSchedTopic2.Status != TopicIdle || gotSchedTopic2.StatusNote != "" {
+		t.Fatalf("expected scheduled topic on predecessor crash to settle quietly to idle, got status=%s note=%q", gotSchedTopic2.Status, gotSchedTopic2.StatusNote)
+	}
 }
 
 func TestMarkSpecificStreamingMessagesInterruptedScoped(t *testing.T) {

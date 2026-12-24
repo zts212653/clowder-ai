@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -270,13 +271,17 @@ func (tr *turnRunner) nextRetryDecision(cls ClassifiedError, rawErr string, resu
 		}
 		return delay, formatEndlessRetryStepInput(cls, rawErr, nextAttempt, delay, resumeMidTurn), true
 	}
-	if curRetries < len(tr.retryDelays) {
+	delays := tr.retryDelays
+	if cls.Kind == ErrorKindRateLimit {
+		delays = tr.rateLimitRetryDelays
+	}
+	if curRetries < len(delays) {
 		nextAttempt := curRetries + 1
-		delay := tr.retryDelays[nextAttempt-1]
+		delay := delays[nextAttempt-1]
 		if cls.Kind == ErrorKindRateLimit {
 			delay = jitterRateLimitDelay(delay)
 		}
-		return delay, formatRetryStepInput(cls, rawErr, nextAttempt, len(tr.retryDelays), delay, resumeMidTurn), true
+		return delay, formatRetryStepInput(cls, rawErr, nextAttempt, len(delays), delay, resumeMidTurn), true
 	}
 	return 0, "", false
 }
@@ -300,29 +305,8 @@ func (tr *turnRunner) recordRecoveryStep(stepID, toolName, input, rawDetail stri
 		Data: map[string]any{"messageId": useMsgID, "agentId": tr.agent.ID, "event": stampedUse, "rev": useRev},
 	})
 
-	if delay > 0 {
-		timer := time.NewTimer(delay)
-		select {
-		case <-timer.C:
-		case <-tr.ctx.Done():
-			timer.Stop()
-			doneNow := time.Now().UTC()
-			resEv := store.ToolEvent{
-				ID:         stepID,
-				Type:       "tool_result",
-				ToolName:   toolName,
-				Output:     "已取消自动重试",
-				Status:     "error",
-				DurationMS: doneNow.Sub(startNow).Milliseconds(),
-				Timestamp:  doneNow,
-			}
-			resMsgID, resRev, stampedRes := tr.seg.appendToolResult(resEv)
-			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
-				Type: "tool_event",
-				Data: map[string]any{"messageId": resMsgID, "agentId": tr.agent.ID, "event": stampedRes, "rev": resRev},
-			})
-			return false
-		}
+	if delay > 0 && !tr.waitRecoveryDelayWithCountdown(stepID, toolName, input, startNow, delay) {
+		return false
 	}
 
 	doneNow := time.Now().UTC()
@@ -345,4 +329,147 @@ func (tr *turnRunner) recordRecoveryStep(stepID, toolName, input, rawDetail stri
 		Data: map[string]any{"messageId": resMsgID, "agentId": tr.agent.ID, "event": stampedRes, "rev": resRev},
 	})
 	return true
+}
+
+func (tr *turnRunner) waitAccountLaunchStagger() bool {
+	accountKey := strings.TrimSpace(tr.agent.AccountID)
+	if accountKey == "" {
+		accountKey = strings.TrimSpace(tr.executedAccount)
+	}
+	delay := tr.e.reserveAccountLaunchSlot(slotKey{topicID: tr.task.topicID, agentID: tr.agent.ID}, tr.agent.Adapter, accountKey)
+	if delay <= 0 {
+		return true
+	}
+
+	applog.Info("engine", "turn.stagger",
+		"topic", applog.ShortID(tr.task.topicID),
+		"agent", tr.agent.ID,
+		"adapter", tr.agent.Adapter,
+		"account", accountKey,
+		"delay", delay,
+	)
+
+	activity := i18n.Pick(
+		tr.turnLocale,
+		fmt.Sprintf("同账号错峰等待 %.1fs", delay.Seconds()),
+		fmt.Sprintf("Staggering same-account launch (%.1fs)", delay.Seconds()),
+	)
+	tr.e.mu.Lock()
+	tr.slot.lastActivity = activity
+	startedAt := tr.slot.startedAt
+	tr.e.mu.Unlock()
+
+	statusData := map[string]any{
+		"agentId":   tr.agent.ID,
+		"status":    "working",
+		"messageId": tr.seg.currentMsgID(),
+		"activity":  activity,
+	}
+	if !startedAt.IsZero() {
+		statusData["startedAt"] = startedAt.Format(time.RFC3339Nano)
+	}
+	tr.e.broker.Publish(tr.task.topicID, SSEEvent{Type: "agent_status", Data: statusData})
+
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		tr.e.mu.Lock()
+		if tr.slot.lastActivity == activity {
+			tr.slot.lastActivity = i18n.Pick(tr.turnLocale, "启动中", "Starting")
+		}
+		tr.e.mu.Unlock()
+		return true
+	case <-tr.ctx.Done():
+		return false
+	}
+}
+
+func (tr *turnRunner) waitRecoveryDelayWithCountdown(stepID, toolName, input string, startNow time.Time, delay time.Duration) bool {
+	deadline := startNow.Add(delay)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	tick := tr.e.getRetryCountdownTick()
+	var ticker *time.Ticker
+	var tickCh <-chan time.Time
+	lastText := ""
+	publishCountdown := func(now time.Time) {
+		remaining := deadline.Sub(now)
+		if remaining <= 0 {
+			return
+		}
+		text := formatRetryCountdown(input, remaining)
+		if text == lastText {
+			return
+		}
+		lastText = text
+		nowUTC := now.UTC()
+		tr.e.mu.Lock()
+		tr.slot.lastActivity = text
+		tr.slot.lastEventAt = nowUTC
+		tr.e.mu.Unlock()
+		if msgID, rev, preview, updated := tr.seg.updateToolProgress(stepID, text, true); updated {
+			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
+				Type: "tool_progress",
+				Data: map[string]any{
+					"messageId": msgID,
+					"agentId":   tr.agent.ID,
+					"toolUseId": stepID,
+					"output":    preview,
+					"rev":       rev,
+					"timestamp": nowUTC.Format(time.RFC3339Nano),
+				},
+			})
+		}
+	}
+
+	if tick > 0 && delay >= tick {
+		publishCountdown(time.Now())
+		ticker = time.NewTicker(tick)
+		defer ticker.Stop()
+		tickCh = ticker.C
+	}
+
+	for {
+		select {
+		case <-timer.C:
+			return true
+		case now := <-tickCh:
+			publishCountdown(now)
+		case <-tr.ctx.Done():
+			doneNow := time.Now().UTC()
+			resEv := store.ToolEvent{
+				ID:         stepID,
+				Type:       "tool_result",
+				ToolName:   toolName,
+				Output:     "已取消自动重试",
+				Status:     "error",
+				DurationMS: doneNow.Sub(startNow).Milliseconds(),
+				Timestamp:  doneNow,
+			}
+			resMsgID, resRev, stampedRes := tr.seg.appendToolResult(resEv)
+			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
+				Type: "tool_event",
+				Data: map[string]any{"messageId": resMsgID, "agentId": tr.agent.ID, "event": stampedRes, "rev": resRev},
+			})
+			return false
+		}
+	}
+}
+
+func formatRetryCountdown(stepInput string, remaining time.Duration) string {
+	action := "重试"
+	if strings.Contains(stepInput, "续跑") {
+		action = "续跑"
+	}
+	if remaining >= time.Second {
+		sec := int((remaining + time.Second - 1) / time.Second)
+		return fmt.Sprintf("等待退避中，剩余 %ds 后自动%s…", sec, action)
+	}
+	ms := remaining.Milliseconds()
+	if ms < 1 {
+		ms = 1
+	}
+	return fmt.Sprintf("等待退避中，剩余 %dms 后自动%s…", ms, action)
 }

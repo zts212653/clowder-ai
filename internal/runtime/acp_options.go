@@ -297,6 +297,9 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSession
 		}
 		return model, effort, err
 	}
+	if meta.Models != nil && len(meta.Models.AvailableModels) > 0 {
+		model = resolveACPFlatModelID(meta.Models.AvailableModels, model)
+	}
 	if meta.Models == nil || strings.TrimSpace(meta.Models.CurrentModelID) != model {
 		_, err = conn.Call(ctx, "session/set_model", map[string]any{
 			"sessionId": meta.SessionID,
@@ -304,6 +307,44 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta acpSession
 		})
 	}
 	return model, effort, err
+}
+
+func resolveACPFlatModelID(available []struct {
+	ModelID     string `json:"modelId"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}, requested string) string {
+	req := strings.TrimSpace(requested)
+	if req == "" || len(available) == 0 {
+		return requested
+	}
+	var ciMatches, slugMatches []string
+	reqSlug := normalizeACPModelSlug(req)
+	for _, m := range available {
+		id := strings.TrimSpace(m.ModelID)
+		if id == "" {
+			id = strings.TrimSpace(m.ID)
+		}
+		if id == "" {
+			continue
+		}
+		if id == req {
+			return id
+		}
+		if strings.EqualFold(id, req) {
+			ciMatches = append(ciMatches, id)
+		} else if reqSlug != "" && normalizeACPModelSlug(id) == reqSlug {
+			slugMatches = append(slugMatches, id)
+		}
+	}
+	if len(ciMatches) == 1 {
+		return ciMatches[0]
+	}
+	if len(slugMatches) == 1 {
+		return slugMatches[0]
+	}
+	return requested
 }
 
 func resolveACPModelOption(opt *acpConfigOption, requested string) (model string, inferredEffort string) {

@@ -153,6 +153,13 @@ type CancelRequest struct {
 	AgentID string `json:"agentId,omitempty"`
 }
 
+// HandoffDispatch mirrors per-target handoff overrides over the handover bridge.
+type HandoffDispatch struct {
+	Target string `json:"target"`
+	Goal   string `json:"goal,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
 // HandoffRequest forwards a mid-turn QueueHandoff call from successor to the draining
 // predecessor that owns the sender's active turn.
 type HandoffRequest struct {
@@ -160,6 +167,7 @@ type HandoffRequest struct {
 	FromAgentID string   `json:"fromAgentId"`
 	Targets     []string `json:"targets"`
 	Goal        string   `json:"goal,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
 	ThenNotify  string   `json:"thenNotify,omitempty"`
 	Title       string   `json:"title,omitempty"`
 	Parallel    bool     `json:"parallel,omitempty"`
@@ -167,15 +175,19 @@ type HandoffRequest struct {
 
 // HandoffResponse reports the result of forwarding QueueHandoff to the predecessor.
 type HandoffResponse struct {
-	OK          bool     `json:"ok"`
-	Closed      bool     `json:"closed,omitempty"`
-	Error       string   `json:"error,omitempty"`
-	FromAgentID string   `json:"fromAgentId,omitempty"`
-	Action      string   `json:"action,omitempty"`
-	Targets     []string `json:"targets,omitempty"`
-	Goal        string   `json:"goal,omitempty"`
-	ThenNotify  string   `json:"thenNotify,omitempty"`
-	Title       string   `json:"title,omitempty"`
+	OK             bool              `json:"ok"`
+	Closed         bool              `json:"closed,omitempty"`
+	Error          string            `json:"error,omitempty"`
+	FromAgentID    string            `json:"fromAgentId,omitempty"`
+	Action         string            `json:"action,omitempty"`
+	Targets        []string          `json:"targets,omitempty"`
+	Goal           string            `json:"goal,omitempty"`
+	Effort         string            `json:"effort,omitempty"`
+	ThenNotify     string            `json:"thenNotify,omitempty"`
+	Title          string            `json:"title,omitempty"`
+	Dispatches     []HandoffDispatch `json:"dispatches,omitempty"`
+	AddedTargets   []string          `json:"addedTargets,omitempty"`
+	UpdatedTargets []string          `json:"updatedTargets,omitempty"`
 }
 
 // HasOffer reports whether a fresh, live handover offer exists for dataPath in dataDir.

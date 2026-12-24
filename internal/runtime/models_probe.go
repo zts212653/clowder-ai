@@ -378,3 +378,89 @@ func modelIDsFromOptions(opts []ModelOption) []string {
 	}
 	return out
 }
+
+// ResolveModelOption finds the best matching ModelOption for modelID, preferring exact
+// and case-insensitive ID matches before falling back to context-suffix-stripped,
+// ResolvedModel, and provider-agnostic slug matches (e.g. "provider/model" vs "model").
+func ResolveModelOption(options []ModelOption, modelID string) *ModelOption {
+	clean := strings.TrimSpace(modelID)
+	if clean == "" || len(options) == 0 {
+		return nil
+	}
+	for i := range options {
+		if strings.TrimSpace(options[i].ID) == clean {
+			return &options[i]
+		}
+	}
+	for i := range options {
+		if strings.EqualFold(strings.TrimSpace(options[i].ID), clean) {
+			return &options[i]
+		}
+	}
+	base := stripModelContextSuffix(strings.ToLower(clean))
+	for i := range options {
+		if stripModelContextSuffix(strings.ToLower(strings.TrimSpace(options[i].ID))) == base {
+			return &options[i]
+		}
+	}
+	for i := range options {
+		if rm := strings.TrimSpace(options[i].ResolvedModel); rm != "" && strings.EqualFold(rm, clean) {
+			return &options[i]
+		}
+	}
+	for i := range options {
+		if rm := strings.TrimSpace(options[i].ResolvedModel); rm != "" && stripModelContextSuffix(strings.ToLower(rm)) == base {
+			return &options[i]
+		}
+	}
+	slug := normalizeModelOptionSlug(clean)
+	if slug == "" {
+		return nil
+	}
+	for i := range options {
+		if normalizeModelOptionSlug(options[i].ID) == slug {
+			return &options[i]
+		}
+	}
+	for i := range options {
+		if rm := strings.TrimSpace(options[i].ResolvedModel); rm != "" && normalizeModelOptionSlug(rm) == slug {
+			return &options[i]
+		}
+	}
+	return nil
+}
+
+func stripModelContextSuffix(lower string) string {
+	if !strings.HasSuffix(lower, "]") {
+		return lower
+	}
+	open := strings.LastIndexByte(lower, '[')
+	if open < 0 || open+2 >= len(lower)-1 {
+		return lower
+	}
+	unit := lower[len(lower)-2]
+	if unit != 'k' && unit != 'm' {
+		return lower
+	}
+	digits := lower[open+1 : len(lower)-2]
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return lower
+		}
+	}
+	return lower[:open]
+}
+
+func normalizeModelOptionSlug(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "[") {
+		var tuple []string
+		if json.Unmarshal([]byte(s), &tuple) == nil && len(tuple) == 2 {
+			s = strings.TrimSpace(tuple[1])
+		}
+	}
+	if slash := strings.LastIndexByte(s, '/'); slash >= 0 {
+		s = s[slash+1:]
+	}
+	return stripModelContextSuffix(strings.ToLower(s))
+}

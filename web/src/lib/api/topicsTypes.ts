@@ -257,6 +257,12 @@ export interface Usage {
   toolCalls?: number;
 }
 
+export interface ActionDispatch {
+  target: string;
+  goal?: string;
+  effort?: string;
+}
+
 export interface ActionIntent {
   action: "handoff" | "parallel" | "done";
   targets?: string[];
@@ -264,6 +270,7 @@ export interface ActionIntent {
   thenNotify?: string;
   effort?: string;
   title?: string;
+  dispatches?: ActionDispatch[];
 }
 
 export interface Attachment {

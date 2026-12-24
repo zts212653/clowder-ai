@@ -31,6 +31,7 @@ export interface DesktopBridgeInfo {
   supportsEmbeddedBrowser?: boolean;
   supportsSystemControls?: boolean;
   supportsPluginAuth?: boolean;
+  supportsDownload?: boolean;
   customTitlebar?: boolean;
 }
 
@@ -123,6 +124,7 @@ const BRIDGE_BOOL_FLAGS = [
   "supportsQuickBrowser",
   "supportsSystemControls",
   "supportsPluginAuth",
+  "supportsDownload",
   "customTitlebar",
 ] as const;
 
@@ -207,6 +209,7 @@ function loadDesktopBridgeInfo(): DesktopBridgeInfo | null {
 function applyDesktopChromeDataset(info: DesktopBridgeInfo | null): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
+  if (!root?.dataset) return;
   if (info?.customTitlebar && info.platform) {
     root.dataset.desktopChrome = info.platform;
   } else {
@@ -233,7 +236,82 @@ export const supportsDesktopFileDrop = (): boolean => Boolean(getDesktopBridgeIn
 export const supportsDesktopQuickBrowser = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsQuickBrowser);
 export const supportsDesktopSystemControls = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsSystemControls);
 export const supportsDesktopPluginAuth = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsPluginAuth);
+export const supportsDesktopDownload = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsDownload);
 export const getDesktopPlatform = (): string => getDesktopBridgeInfo()?.platform ?? "";
+
+export interface DesktopDownloadSaveResult {
+  saved?: boolean;
+  cancelled?: boolean;
+  busy?: boolean;
+  path?: string;
+  fileName?: string;
+  bytes?: number;
+  revealToken?: string;
+  error?: string;
+}
+
+async function parseDesktopDownloadResponse(res: Response | null): Promise<DesktopDownloadSaveResult> {
+  if (!res) {
+    return { error: tr("无法连接桌面端保存服务", "Cannot connect to desktop save service") };
+  }
+  const data = (await res.json().catch(() => null)) as Partial<DesktopDownloadSaveResult> | null;
+  if (res.status === 409) {
+    return { busy: true, error: data?.error };
+  }
+  if (!res.ok) {
+    return {
+      error: data?.error || tr(`保存失败（HTTP ${res.status}）`, `Save failed (HTTP ${res.status})`),
+    };
+  }
+  if (data?.cancelled) {
+    return { cancelled: true };
+  }
+  return {
+    saved: Boolean(data?.saved),
+    path: typeof data?.path === "string" ? data.path : undefined,
+    fileName: typeof data?.fileName === "string" ? data.fileName : undefined,
+    bytes: typeof data?.bytes === "number" ? data.bytes : undefined,
+    revealToken: typeof data?.revealToken === "string" ? data.revealToken : undefined,
+  };
+}
+
+export async function saveDesktopDownloadFromBackend(
+  path: string,
+  fileName?: string,
+): Promise<DesktopDownloadSaveResult> {
+  const res = await bridgeFetch("/download/save", {
+    method: "POST",
+    body: { path, fileName: fileName ?? "" },
+  });
+  return parseDesktopDownloadResponse(res);
+}
+
+export async function saveDesktopDownloadBlob(
+  blob: Blob,
+  fileName?: string,
+): Promise<DesktopDownloadSaveResult> {
+  const info = getDesktopBridgeInfo();
+  if (!info) {
+    return { error: tr("桌面端保存服务不可用", "Desktop save service unavailable") };
+  }
+  const qs = fileName ? `?name=${encodeURIComponent(fileName)}` : "";
+  try {
+    const res = await fetch(`${info.bridgeUrl}/download/save${qs}`, {
+      method: "POST",
+      headers: {
+        [DESKTOP_BRIDGE_TOKEN_HEADER]: info.token,
+        "Content-Type": blob.type || "application/octet-stream",
+      },
+      body: blob,
+    });
+    return parseDesktopDownloadResponse(res);
+  } catch {
+    return { error: tr("无法连接桌面端保存服务", "Cannot connect to desktop save service") };
+  }
+}
+
+export const revealDesktopDownload = (token: string): Promise<boolean> =>
+  token ? bridgeOk("/download/reveal", { token }) : Promise.resolve(false);
 
 export interface DesktopPluginAuthResult { ok: boolean; cancelled?: boolean; capturedAt?: string; }
 

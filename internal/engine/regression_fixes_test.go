@@ -294,8 +294,8 @@ func TestParallelHumanSummaryAndStoppedTopicNoRedispatch(t *testing.T) {
 	eng.Wait()
 	msgs, _ := st.ListMessages(ctx, tp.ID, 0)
 	summary := findSystemSummary(msgs)
-	if !strings.Contains(summary, "@codex 成功") || !strings.Contains(summary, "@gemini 失败") {
-		t.Fatalf("human summary missing per-target outcomes: %q", summary)
+	if !strings.Contains(summary, "@codex 成功") || !strings.Contains(summary, "@gemini 失败") || !strings.Contains(summary, "待人类查看") {
+		t.Fatalf("human summary missing per-target outcomes or human notice: %q", summary)
 	}
 	if cur, _ := st.GetTopic(ctx, tp.ID); cur.Status != store.TopicError {
 		t.Fatalf("expected failure state preserved after human summary, got %q", cur.Status)

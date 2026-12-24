@@ -1,4 +1,4 @@
-import type { Project } from "./api";
+import { ApiError, type Locale, type Project } from "./api.ts";
 import { tr } from "./i18n.ts";
 import { parseLoopDeepLink } from "./loopLink.ts";
 import { parseTopicDeepLink } from "./topicLink.ts";
@@ -580,4 +580,67 @@ export function getRevealActionLabel(os?: string): string {
     default:
       return tr("在文件管理器中显示", "Show in File Manager");
   }
+}
+
+export function describeFilePreviewError(
+  errorInfo: { code?: string; message: string },
+  locale?: Locale,
+): { title: string; subtitle: string } {
+  if (errorInfo.code === "permission_denied") {
+    return {
+      title: tr("无权读取该文件", "Permission denied", locale),
+      subtitle: tr(
+        "当前系统账号没有此文件或目录的读取权限；你可以尝试在文件管理器中查看。",
+        "Your system account does not have permission to read this file or folder. Try opening it in your file manager.",
+        locale,
+      ),
+    };
+  }
+  if (errorInfo.code === "unresolved_path") {
+    return {
+      title: tr("无法定位该文件", "Unable to locate file", locale),
+      subtitle: tr(
+        "仅包含文件名或相对路径，未在当前关联项目及本话题读取记录中找到对应文件。",
+        "Only a filename or relative path was provided, and no matching file was found in attached projects or this topic's history.",
+        locale,
+      ),
+    };
+  }
+  if (errorInfo.code === "not_found") {
+    return {
+      title: tr("找不到该文件", "File not found", locale),
+      subtitle: tr(
+        "文件可能已被移动、重命名或清理。",
+        "This file may have been moved, renamed, or removed.",
+        locale,
+      ),
+    };
+  }
+  return {
+    title: tr("无法预览文件", "Unable to preview file", locale),
+    subtitle: errorInfo.message,
+  };
+}
+
+export function formatFileActionError(err: unknown, fallback: string, locale?: Locale): string {
+  const code = err instanceof ApiError ? err.code : undefined;
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (code === "unresolved_path" || /cannot be resolved/i.test(msg)) {
+    return tr(
+      "无法定位该文件（仅含文件名或相对路径，未在关联项目及本话题记录中找到）",
+      "Unable to locate file (only a filename or relative path was provided; not found in attached projects or topic history)",
+      locale,
+    );
+  }
+  if (!msg) return fallback;
+  if (/not found/i.test(msg)) {
+    return tr("找不到该文件（可能已被移动或删除）", "File not found (it may have been moved or deleted)", locale);
+  }
+  if (/only available on localhost/i.test(msg)) {
+    return tr("仅限本机访问时打开本地文件管理器", "Local file manager can only be opened on localhost", locale);
+  }
+  if (/executable files cannot be launched/i.test(msg)) {
+    return tr("出于安全限制，可执行文件请通过文件管理器查看", "For security, open executable files via your file manager", locale);
+  }
+  return msg;
 }

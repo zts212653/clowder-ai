@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,7 +153,8 @@ func TestAttachmentUploadCrossPlatformNamesAndRoundTrip(t *testing.T) {
 
 func TestWorkPublishCrossPlatformNamesDownloadAndRoundTrip(t *testing.T) {
 	t.Parallel()
-	env := newWorkDownloadTestEnv(t)
+	srv, _, _, _, _ := newAttachmentTestServer(t)
+	h := srv.Handler()
 
 	cases := []struct {
 		slug    string
@@ -167,7 +170,34 @@ func TestWorkPublishCrossPlatformNamesDownloadAndRoundTrip(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.rawName, func(t *testing.T) {
-			work, ver := publishWorkForDownloadTest(t, env.ts.URL, tc.slug, tc.rawName, tc.payload)
+			var body bytes.Buffer
+			mw := multipart.NewWriter(&body)
+			_ = mw.WriteField("slug", tc.slug)
+			_ = mw.WriteField("title", tc.slug)
+			fw, err := mw.CreateFormFile("file", tc.rawName)
+			if err != nil {
+				t.Fatalf("CreateFormFile: %v", err)
+			}
+			if _, err := fw.Write(tc.payload); err != nil {
+				t.Fatalf("write payload: %v", err)
+			}
+			_ = mw.Close()
+
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/works", &body)
+			req.Header.Set("Content-Type", mw.FormDataContentType())
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("publish work status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			var pub struct {
+				Work    store.Work        `json:"work"`
+				Version store.WorkVersion `json:"version"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &pub); err != nil {
+				t.Fatalf("decode publish response: %v", err)
+			}
+			work, ver := pub.Work, pub.Version
 			if err := validateWorkDownloadFileName(ver.FileName); err != nil {
 				t.Fatalf("published work filename %q failed validation: %v", ver.FileName, err)
 			}
@@ -175,25 +205,20 @@ func TestWorkPublishCrossPlatformNamesDownloadAndRoundTrip(t *testing.T) {
 				t.Fatalf("version size=%d want %d", ver.SizeBytes, len(tc.payload))
 			}
 
-			rawResp, err := http.Get(env.ts.URL + "/api/v1/works/" + work.ID + "/versions/1/raw")
-			if err != nil {
-				t.Fatalf("GET raw: %v", err)
-			}
-			rawBody, _ := io.ReadAll(rawResp.Body)
-			_ = rawResp.Body.Close()
-			if rawResp.StatusCode != http.StatusOK || !bytes.Equal(rawBody, tc.payload) {
-				t.Fatalf("raw status=%d body=%q want %q", rawResp.StatusCode, rawBody, tc.payload)
+			rawRec := httptest.NewRecorder()
+			h.ServeHTTP(rawRec, httptest.NewRequest(http.MethodGet, "/api/v1/works/"+work.ID+"/versions/1/raw", nil))
+			if rawRec.Code != http.StatusOK || !bytes.Equal(rawRec.Body.Bytes(), tc.payload) {
+				t.Fatalf("raw status=%d body=%q want %q", rawRec.Code, rawRec.Body.Bytes(), tc.payload)
 			}
 
-			dlRec := doLocalRequest(t, env.handler, http.MethodPost,
-				"/api/v1/works/"+work.ID+"/versions/1/download", "", nil)
-			savedPath, _ := decodeWorkDownloadResponse(t, dlRec)
-			gotBytes, err := os.ReadFile(savedPath)
-			if err != nil {
-				t.Fatalf("read downloaded work file: %v", err)
+			dlRec := httptest.NewRecorder()
+			h.ServeHTTP(dlRec, httptest.NewRequest(http.MethodGet, "/api/v1/works/"+work.ID+"/versions/1/raw?download=1", nil))
+			if dlRec.Code != http.StatusOK || !bytes.Equal(dlRec.Body.Bytes(), tc.payload) {
+				t.Fatalf("raw?download=1 status=%d body=%q want %q", dlRec.Code, dlRec.Body.Bytes(), tc.payload)
 			}
-			if !bytes.Equal(gotBytes, tc.payload) {
-				t.Fatalf("downloaded work bytes=%q want %q", gotBytes, tc.payload)
+			disp, params, err := mime.ParseMediaType(dlRec.Header().Get("Content-Disposition"))
+			if err != nil || disp != "attachment" || params["filename"] != ver.FileName {
+				t.Fatalf("Content-Disposition = %q (err=%v), want attachment filename=%q", dlRec.Header().Get("Content-Disposition"), err, ver.FileName)
 			}
 		})
 	}
@@ -309,7 +334,19 @@ func TestWorkPublishFailureCleansUpEmptyDirsAndPreservesHistory(t *testing.T) {
 
 	// 2. Publish healthy v1, then inject rename failure on v2: empty v2/ is cleaned up while v1/ stays intact.
 	srv.osHooks.workSnapshotRename = nil
-	work, _ := publishWorkForDownloadTest(t, ts.URL, "keep-history", "report.txt", []byte("v1-good"))
+	respGood := uploadMultipartWork(t, ts.URL, map[string]string{"slug": "keep-history", "silent": "1"}, "report.txt", []byte("v1-good"))
+	goodBody, _ := io.ReadAll(respGood.Body)
+	_ = respGood.Body.Close()
+	if respGood.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for v1 publish, got %d body=%s", respGood.StatusCode, string(goodBody))
+	}
+	var pubGood struct {
+		Work store.Work `json:"work"`
+	}
+	if err := json.Unmarshal(goodBody, &pubGood); err != nil {
+		t.Fatalf("decode v1 publish: %v", err)
+	}
+	work := pubGood.Work
 	v1File := filepath.Join(worksRoot, work.ID, "v1", "report.txt")
 	if got, err := os.ReadFile(v1File); err != nil || string(got) != "v1-good" {
 		t.Fatalf("expected v1 file intact: %q err=%v", string(got), err)

@@ -12,7 +12,7 @@ import type { Agent, DetectedHarness, ModelOption } from "../../lib/api";
 import { tr, useI18n } from "../../lib/i18n";
 import { supportsFast } from "../../lib/memberDraft";
 import { buildDefaultModelTooltip } from "../../lib/modelPickerTooltip";
-import { formatEffortShort } from "../../lib/topicEffort";
+import { formatEffortShort, resolveModelOption } from "../../lib/topicEffort";
 import { getHarnessInfo } from "../../ui/AgentAvatar";
 import {
   COLLAPSED_GROUP_LIMIT,
@@ -105,7 +105,7 @@ export function getDisplayModelTitle(
 ): string {
   const m = model.trim();
   if (!m) return tr("CLI 默认", "CLI Default");
-  const opt = options.find((x) => x.id === m);
+  const opt = resolveModelOption(m, options);
   if (!opt) return m;
   return normalizeModelOption(adapter, opt).cleanName;
 }
@@ -239,7 +239,7 @@ function useModelPickerDerived({
     [adapter, options, resolvedLocale],
   );
   const selectedOpt = useMemo(
-    () => (model ? normalized.find((o) => o.id === model) ?? null : null),
+    () => (model ? resolveModelOption(model, normalized) ?? null : null),
     [model, normalized],
   );
   const availableEfforts = useMemo(
@@ -252,7 +252,9 @@ function useModelPickerDerived({
   );
   const defaultModelHint = harness?.defaultModelLabel || harness?.defaultModel || "";
   const defaultModel = harness?.defaultModel?.trim();
-  const defaultOption = options.find((opt) => (defaultModel ? opt.id === defaultModel : opt.isDefault));
+  const defaultOption = defaultModel
+    ? resolveModelOption(defaultModel, options)
+    : options.find((opt) => opt.isDefault);
   const defaultModelTitle = buildDefaultModelTooltip({
     defaultModel,
     defaultModelLabel: harness?.defaultModelLabel,
@@ -278,6 +280,7 @@ function useModelPickerDerived({
       : L(`${getHarnessInfo(adapter).label} 指定模型`, `${getHarnessInfo(adapter).label} custom model`);
 
   return {
+    selectedOptionId: selectedOpt?.id ?? "",
     availableEfforts, defaultEffortHint, defaultModelHint, defaultModelTitle,
     ...grouped, defaultGroupName, showDefaultRow, currentTitle, currentSub,
   };
@@ -290,7 +293,7 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps) {
   const [query, setQuery] = useState("");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [showCustomInput, setShowCustomInput] = useState(() =>
-    Boolean(model && !options.some((o) => o.id === model)),
+    Boolean(model && !resolveModelOption(model, options)),
   );
   const [customDraft, setCustomDraft] = useState(model);
 
@@ -336,6 +339,7 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps) {
       />
       <ModelPickerList
         model={model}
+        selectedOptionId={d.selectedOptionId}
         reasoningEffort={reasoningEffort}
         harness={harness}
         optionsLength={options.length}

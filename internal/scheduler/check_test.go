@@ -194,7 +194,7 @@ func TestSchedulerConditionalTriggerAndOutputInjection(t *testing.T) {
 		t.Fatalf("expected force run to trigger topic, got %+v", outForce)
 	}
 
-	// B. Condition exit 2 -> check error, does not wake agent.
+	// B. Condition exit 2 -> check error, wakes agent to diagnose and repair script (not original prompt).
 	errSched, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "cond-err",
 		CronExpr:        "*/5 * * * *",
@@ -213,12 +213,22 @@ func TestSchedulerConditionalTriggerAndOutputInjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outErr.Triggered || outErr.CheckResult == nil || outErr.CheckResult.Status != CheckStatusError {
-		t.Fatalf("expected check error outcome, got %+v", outErr)
+	eng.Wait()
+	if !outErr.Triggered || outErr.CheckResult == nil || outErr.CheckResult.Status != CheckStatusError {
+		t.Fatalf("expected check error to trigger repair wake, got %+v", outErr)
+	}
+	if outErr.Topic.ID == "" || outErr.Message.SenderType != store.SenderSchedule {
+		t.Fatalf("expected schedule repair message in topic, got %+v", outErr)
+	}
+	if strings.Contains(outErr.Message.Content, "排查告警") || !strings.Contains(outErr.Message.Content, "前置条件脚本执行失败") {
+		t.Fatalf("expected repair prompt instead of original prompt, got %q", outErr.Message.Content)
+	}
+	if outErr.Message.ScheduleMeta == nil || !strings.Contains(outErr.Message.ScheduleMeta.CheckOutput, "bad command") {
+		t.Fatalf("expected stderr attached in ScheduleMeta.CheckOutput, got %+v", outErr.Message.ScheduleMeta)
 	}
 	gotErr, _ := st.GetSchedule(ctx, errSched.ID)
-	if gotErr.LastRunAt != nil || gotErr.LastCheckStatus != CheckStatusError {
-		t.Fatalf("check error must not wake agent: %+v", gotErr)
+	if gotErr.LastRunAt == nil || gotErr.LastCheckStatus != CheckStatusError || gotErr.TopicID != outErr.Topic.ID {
+		t.Fatalf("expected repair wake to record run and bind topic while keeping check error status: %+v", gotErr)
 	}
 
 	// C. Condition exit 0 (no placeholder) -> wakes agent, attaches CheckOutput to ScheduleMeta.
@@ -737,7 +747,7 @@ func TestRunCheckBrokenScriptClassifiedAsError(t *testing.T) {
 	}
 }
 
-func TestScheduleCheckFailureNotifiesBoundTopicWithDedupAndRecovery(t *testing.T) {
+func TestScheduleCheckFailureWakesAgentEveryTimeAndFallsBackWhenNoAgent(t *testing.T) {
 	t.Parallel()
 	st, eng, sched := setupSchedulerTest(t)
 	ctx := context.Background()
@@ -751,7 +761,7 @@ func TestScheduleCheckFailureNotifiesBoundTopicWithDedupAndRecovery(t *testing.T
 		Name:            "broken-precheck",
 		CronExpr:        "*/5 * * * *",
 		Timezone:        "UTC",
-		Prompt:          "排查异常",
+		Prompt:          "正常巡检业务",
 		CheckCmd:        "clowder_nonexistent_cmd_xyz_98765",
 		CheckTimeoutSec: 10,
 		AgentIDs:        []string{"mock"},
@@ -763,99 +773,60 @@ func TestScheduleCheckFailureNotifiesBoundTopicWithDedupAndRecovery(t *testing.T
 		t.Fatal(err)
 	}
 
-	// 1. First failure: surfaces system error message in bound topic and marks topic as error (Inbox-visible).
+	// 1. First failure: wakes the agent in the bound topic to repair the script (no TopicError Inbox interruption).
 	out1, err := sched.RunNowWithOptions(ctx, sc.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out1.Triggered || out1.CheckResult == nil || out1.CheckResult.Status != CheckStatusError {
-		t.Fatalf("expected CheckStatusError on first run, got %+v", out1)
+	eng.Wait()
+	if !out1.Triggered || out1.CheckResult == nil || out1.CheckResult.Status != CheckStatusError {
+		t.Fatalf("expected check error to wake agent on first run, got %+v", out1)
 	}
-	msgs1, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(out1.Message.Content, sc.ID) || !strings.Contains(out1.Message.Content, "clowder_nonexistent_cmd_xyz_98765") {
+		t.Fatalf("expected repair message to contain schedule ID and checkCmd, got %q", out1.Message.Content)
 	}
-	if len(msgs1) != 1 || msgs1[0].SenderType != store.SenderSystem || msgs1[0].Status != store.StatusError {
-		t.Fatalf("expected 1 system error message in bound topic, got %+v", msgs1)
+	if !strings.Contains(out1.Message.Content, "clowder schedule test "+sc.ID) {
+		t.Fatalf("expected repair message to guide verification with clowder schedule test, got %q", out1.Message.Content)
 	}
-	if !strings.Contains(msgs1[0].Content, "broken-precheck") {
-		t.Fatalf("expected schedule name in notice content, got %q", msgs1[0].Content)
+	if out1.Message.ScheduleMeta == nil || strings.TrimSpace(out1.Message.ScheduleMeta.CheckOutput) == "" {
+		t.Fatalf("expected diagnostic output in ScheduleMeta.CheckOutput, got %+v", out1.Message.ScheduleMeta)
 	}
 	tp1, err := st.GetTopic(ctx, tp.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tp1.Status != store.TopicError || tp1.AttentionMessageID != msgs1[0].ID {
-		t.Fatalf("expected bound topic TopicError with AttentionMessageID=%s, got status=%s attention=%s", msgs1[0].ID, tp1.Status, tp1.AttentionMessageID)
+	if tp1.Status != store.TopicIdle {
+		t.Fatalf("expected topic to settle back to TopicIdle after agent repair turn, got %s (%q)", tp1.Status, tp1.StatusNote)
 	}
 
-	// 2. Repeating identical failure is deduplicated (no spam).
+	// 2. Repeating identical failure STILL wakes the agent again (no first-failure-only suppression).
 	out2, err := sched.RunNowWithOptions(ctx, sc.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out2.CheckResult == nil || out2.CheckResult.Status != CheckStatusError {
-		t.Fatalf("expected CheckStatusError on repeat run, got %+v", out2)
+	eng.Wait()
+	if !out2.Triggered || out2.CheckResult == nil || out2.CheckResult.Status != CheckStatusError {
+		t.Fatalf("expected repeated check failure to also wake agent, got %+v", out2)
 	}
-	msgs2, _ := st.ListMessages(ctx, tp.ID, 0)
-	if len(msgs2) != 1 {
-		t.Fatalf("expected identical repeat error to be deduplicated (1 message), got %d", len(msgs2))
+	if out2.Message.ID == out1.Message.ID {
+		t.Fatalf("expected a new repair message on repeated failure")
 	}
-
-	// 3. New distinct error notifies again.
-	latest, _ := st.GetSchedule(ctx, sc.ID)
-	latest.CheckCmd = shellStderrExit("different failure reason", 2)
-	if _, err := st.UpdateSchedule(ctx, latest); err != nil {
-		t.Fatal(err)
+	msgsAfter2, _ := st.ListMessages(ctx, tp.ID, 0)
+	schedMsgCount := 0
+	agentReplyCount := 0
+	for _, m := range msgsAfter2 {
+		if m.SenderType == store.SenderSchedule {
+			schedMsgCount++
+		}
+		if m.SenderType == store.SenderAgent {
+			agentReplyCount++
+		}
 	}
-	if _, err := sched.RunNowWithOptions(ctx, sc.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	msgs3, _ := st.ListMessages(ctx, tp.ID, 0)
-	if len(msgs3) != 2 || !strings.Contains(msgs3[1].Content, "different failure reason") {
-		t.Fatalf("expected 2nd notice on changed error, got %+v", msgs3)
-	}
-
-	// 4. Recovery (healthy skipped check) clears the schedule-owned TopicError back to TopicIdle.
-	latest, _ = st.GetSchedule(ctx, sc.ID)
-	latest.CheckCmd = shellEchoExit("all clear", 1)
-	if _, err := st.UpdateSchedule(ctx, latest); err != nil {
-		t.Fatal(err)
-	}
-	out4, err := sched.RunNowWithOptions(ctx, sc.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out4.CheckResult == nil || out4.CheckResult.Status != CheckStatusSkipped {
-		t.Fatalf("expected CheckStatusSkipped on recovery, got %+v", out4)
-	}
-	tpAfter, _ := st.GetTopic(ctx, tp.ID)
-	if tpAfter.Status != store.TopicIdle {
-		t.Fatalf("expected bound topic to auto-clear back to TopicIdle on recovery, got %s (%q)", tpAfter.Status, tpAfter.StatusNote)
+	if schedMsgCount != 2 || agentReplyCount != 2 {
+		t.Fatalf("expected 2 repair triggers and 2 agent replies, got sched=%d agent=%d", schedMsgCount, agentReplyCount)
 	}
 
-	// 5. Does not clobber pending TopicNeedsReply when notifying a check failure.
-	if _, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicNeedsReply, "等你拍板", "等你拍板"); err != nil {
-		t.Fatal(err)
-	}
-	latest, _ = st.GetSchedule(ctx, sc.ID)
-	latest.CheckCmd = shellStderrExit("failed while waiting", 2)
-	if _, err := st.UpdateSchedule(ctx, latest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sched.RunNowWithOptions(ctx, sc.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	tpNeedsReply, _ := st.GetTopic(ctx, tp.ID)
-	if tpNeedsReply.Status != store.TopicNeedsReply {
-		t.Fatalf("expected TopicNeedsReply to remain intact, got %s", tpNeedsReply.Status)
-	}
-	msgs5, _ := st.ListMessages(ctx, tp.ID, 0)
-	if len(msgs5) != 3 {
-		t.Fatalf("expected 3rd system notice posted even while TopicNeedsReply, got %d", len(msgs5))
-	}
-
-	// 6. ScheduleTopicNew must not create stray topics on check error.
+	// 3. ScheduleTopicNew mode also wakes the agent in a new topic to repair the script.
 	topicsBefore, _ := st.ListTopics(ctx)
 	newModeSched, err := st.CreateSchedule(ctx, store.Schedule{
 		Name:            "new-mode-err",
@@ -871,12 +842,89 @@ func TestScheduleCheckFailureNotifiesBoundTopicWithDedupAndRecovery(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sched.RunNowWithOptions(ctx, newModeSched.ID, false); err != nil {
+	outNew, err := sched.RunNowWithOptions(ctx, newModeSched.ID, false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	eng.Wait()
+	if !outNew.Triggered || outNew.Topic.ID == "" {
+		t.Fatalf("expected ScheduleTopicNew check error to wake agent in new topic, got %+v", outNew)
+	}
 	topicsAfter, _ := st.ListTopics(ctx)
-	if len(topicsAfter) != len(topicsBefore) {
-		t.Fatalf("expected ScheduleTopicNew error not to spawn stray topics, before=%d after=%d", len(topicsBefore), len(topicsAfter))
+	if len(topicsAfter) != len(topicsBefore)+1 {
+		t.Fatalf("expected ScheduleTopicNew repair wake to create 1 topic, before=%d after=%d", len(topicsBefore), len(topicsAfter))
+	}
+
+	// 4. Fallback when NO agent is available: surfaces system error notice to human with dedup and recovery.
+	if err := st.DeleteAgent(ctx, "mock"); err != nil {
+		t.Fatal(err)
+	}
+	tpFallback, err := st.CreateTopic(ctx, store.Topic{Title: "无成员兜底话题", Status: store.TopicIdle}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackSched, err := st.CreateSchedule(ctx, store.Schedule{
+		Name:            "no-agent-fallback",
+		CronExpr:        "*/5 * * * *",
+		Timezone:        "UTC",
+		Prompt:          "巡检",
+		CheckCmd:        shellStderrExit("script broke", 2),
+		CheckTimeoutSec: 10,
+		AgentIDs:        []string{"mock"},
+		TopicMode:       store.ScheduleTopicReuse,
+		TopicID:         tpFallback.ID,
+		Enabled:         true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outFb1, err := sched.RunNowWithOptions(ctx, fallbackSched.ID, false)
+	if err == nil || outFb1.Triggered {
+		t.Fatalf("expected fallback error when no agent available, got out=%+v err=%v", outFb1, err)
+	}
+	msgsFb1, _ := st.ListMessages(ctx, tpFallback.ID, 0)
+	if len(msgsFb1) != 1 || msgsFb1[0].SenderType != store.SenderSystem || msgsFb1[0].Status != store.StatusError {
+		t.Fatalf("expected 1 fallback system error message, got %+v", msgsFb1)
+	}
+	tpFb1, _ := st.GetTopic(ctx, tpFallback.ID)
+	if tpFb1.Status != store.TopicError {
+		t.Fatalf("expected fallback topic TopicError, got %s", tpFb1.Status)
+	}
+
+	// Identical fallback error is deduplicated.
+	_, _ = sched.RunNowWithOptions(ctx, fallbackSched.ID, false)
+	msgsFb2, _ := st.ListMessages(ctx, tpFallback.ID, 0)
+	if len(msgsFb2) != 1 {
+		t.Fatalf("expected identical fallback error to be deduplicated, got %d", len(msgsFb2))
+	}
+
+	// Recovery clears fallback TopicError back to TopicIdle.
+	latestFb, _ := st.GetSchedule(ctx, fallbackSched.ID)
+	latestFb.CheckCmd = shellEchoExit("all clear", 1)
+	if _, err := st.UpdateSchedule(ctx, latestFb); err != nil {
+		t.Fatal(err)
+	}
+	outRec, err := sched.RunNowWithOptions(ctx, fallbackSched.ID, false)
+	if err != nil || outRec.CheckResult == nil || outRec.CheckResult.Status != CheckStatusSkipped {
+		t.Fatalf("expected healthy skipped check on recovery, got out=%+v err=%v", outRec, err)
+	}
+	tpFbAfter, _ := st.GetTopic(ctx, tpFallback.ID)
+	if tpFbAfter.Status != store.TopicIdle {
+		t.Fatalf("expected fallback topic to clear back to TopicIdle on recovery, got %s (%q)", tpFbAfter.Status, tpFbAfter.StatusNote)
+	}
+
+	// Fallback notification does not clobber pending TopicNeedsReply.
+	if _, err := st.UpdateTopicStatus(ctx, tpFallback.ID, store.TopicNeedsReply, "等你拍板", "等你拍板"); err != nil {
+		t.Fatal(err)
+	}
+	latestFb, _ = st.GetSchedule(ctx, fallbackSched.ID)
+	latestFb.CheckCmd = shellStderrExit("failed while waiting", 2)
+	if _, err := st.UpdateSchedule(ctx, latestFb); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = sched.RunNowWithOptions(ctx, fallbackSched.ID, false)
+	tpNeedsReply, _ := st.GetTopic(ctx, tpFallback.ID)
+	if tpNeedsReply.Status != store.TopicNeedsReply {
+		t.Fatalf("expected TopicNeedsReply to remain intact on fallback error, got %s", tpNeedsReply.Status)
 	}
 }

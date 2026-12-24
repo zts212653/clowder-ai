@@ -35,7 +35,7 @@ const (
 // Exit code contract:
 //   - 0      -> matched (wake agents and pass stdout as context)
 //   - 1      -> skipped (condition not met; silent no-op, zero token cost)
-//   - >= 2 / timeout / spawn error -> error (surface error without waking agents)
+//   - >= 2 / timeout / execution failure -> error (wake agents to diagnose and repair script)
 type CheckResult struct {
 	Status     string `json:"status"`
 	ExitCode   int    `json:"exitCode"`

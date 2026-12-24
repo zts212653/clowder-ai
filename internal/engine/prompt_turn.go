@@ -201,6 +201,14 @@ func buildTurnPromptWithLimitAndLocale(
 	return buildTurnPromptWithLimitAndLocaleOpts(self, agentNames, allMessages, seenIDs, hasSession, trigger, critique, handoffGoal, historyBudgetRunes, perMsgBudgetRunes, loc, formatExternalEventPromptForLocale, concurrentPeers...)
 }
 
+func inferReplyChannelForTrigger(trigger store.Message) store.MessageChannel {
+	replyCh := normalizeChannel(trigger.Channel)
+	if replyCh == store.ChannelDM && trigger.Action != nil && (trigger.Action.Action == "handoff" || trigger.Action.Action == "parallel") {
+		return store.ChannelPublic
+	}
+	return replyCh
+}
+
 func buildTurnPromptWithLimitAndLocaleOpts(
 	self store.Agent,
 	agentNames map[string]string,
@@ -216,7 +224,31 @@ func buildTurnPromptWithLimitAndLocaleOpts(
 	renderEvent func(store.Message, i18n.Locale) string,
 	concurrentPeers ...ConcurrentPeerHint,
 ) TurnPromptResult {
+	return buildTurnPromptForChannel(
+		self, agentNames, allMessages, seenIDs, hasSession, trigger,
+		inferReplyChannelForTrigger(trigger),
+		critique, handoffGoal, historyBudgetRunes, perMsgBudgetRunes, loc, renderEvent, concurrentPeers...,
+	)
+}
+
+func buildTurnPromptForChannel(
+	self store.Agent,
+	agentNames map[string]string,
+	allMessages []store.Message,
+	seenIDs map[string]bool,
+	hasSession bool,
+	trigger store.Message,
+	replyChannel store.MessageChannel,
+	critique bool,
+	handoffGoal string,
+	historyBudgetRunes int,
+	perMsgBudgetRunes int,
+	loc i18n.Locale,
+	renderEvent func(store.Message, i18n.Locale) string,
+	concurrentPeers ...ConcurrentPeerHint,
+) TurnPromptResult {
 	c := turnCopyForLocale(loc)
+	replyChannel = normalizeChannel(replyChannel)
 	var b strings.Builder
 	var result TurnPromptResult
 
@@ -239,7 +271,7 @@ func buildTurnPromptWithLimitAndLocaleOpts(
 		fmt.Fprintf(&b, c.handoffGoalFmt, strings.TrimSpace(handoffGoal))
 	}
 
-	writeTurnTriggerSection(&b, self.ID, agentNames, trigger, loc, c, renderEvent)
+	writeTurnTriggerSection(&b, self.ID, agentNames, trigger, replyChannel, loc, c, renderEvent)
 	result.Prompt = b.String()
 	return result
 }
@@ -382,7 +414,7 @@ func writeTurnHistorySection(
 	return omitted
 }
 
-func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[string]string, trigger store.Message, loc i18n.Locale, c *turnPromptCopy, renderEvent func(store.Message, i18n.Locale) string) {
+func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[string]string, trigger store.Message, replyChannel store.MessageChannel, loc i18n.Locale, c *turnPromptCopy, renderEvent func(store.Message, i18n.Locale) string) {
 	switch trigger.SenderType {
 	case store.SenderEvent:
 		b.WriteString(renderEvent(trigger, loc))
@@ -400,7 +432,7 @@ func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[s
 			fmt.Fprintf(b, "\n\n%s\n%s", c.precheckHeading, strings.TrimSpace(trigger.ScheduleMeta.CheckOutput))
 		}
 	default:
-		sender := resolveTriggerSender(selfID, agentNames, trigger, c)
+		sender := resolveTriggerSender(selfID, agentNames, trigger, replyChannel, c)
 		if strings.TrimSpace(trigger.Content) != "" {
 			fmt.Fprintf(b, "[%s]\n%s", sender, trigger.Content)
 		} else {
@@ -413,7 +445,7 @@ func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[s
 	if attBlock := formatAttachmentBlockForLocale(trigger.Attachments, loc); attBlock != "" {
 		fmt.Fprintf(b, "\n\n%s", attBlock)
 	}
-	if trigger.Channel == store.ChannelDM {
+	if replyChannel == store.ChannelDM && trigger.Channel == store.ChannelDM {
 		if trigger.PeerTopicID != "" {
 			b.WriteString(c.crossDMNote)
 		} else {
@@ -422,11 +454,14 @@ func writeTurnTriggerSection(b *strings.Builder, selfID string, agentNames map[s
 	}
 }
 
-func resolveTriggerSender(selfID string, agentNames map[string]string, trigger store.Message, c *turnPromptCopy) string {
+func resolveTriggerSender(selfID string, agentNames map[string]string, trigger store.Message, replyChannel store.MessageChannel, c *turnPromptCopy) string {
 	if trigger.Channel == store.ChannelDM && trigger.SenderType == store.SenderAgent {
 		fromName := trigger.AgentID
 		if n, ok := agentNames[trigger.AgentID]; ok {
 			fromName = n
+		}
+		if replyChannel != store.ChannelDM {
+			return fromName + c.triggerSameDMHandoffSuffix
 		}
 		if trigger.PeerTopicID != "" {
 			peerTitle := strings.TrimSpace(trigger.PeerTopicTitle)

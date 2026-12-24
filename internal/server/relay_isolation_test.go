@@ -305,8 +305,6 @@ func TestRemoteTunnelIsolationEndToEnd(t *testing.T) {
 	var openCalled, revealCalled int
 	srv.osHooks.openFile = func(string) error { openCalled++; return nil }
 	srv.osHooks.revealFile = func(string) error { revealCalled++; return nil }
-	downloadsDir := filepath.Join(t.TempDir(), "Downloads")
-	srv.osHooks.workDownloads = func() (string, error) { return downloadsDir, nil }
 
 	send := dialPairedTestTunnel(t, srv.Handler())
 
@@ -392,8 +390,6 @@ func TestRemoteTunnelIsolationEndToEnd(t *testing.T) {
 		{http.MethodPost, "/api/v1/library/sync", "{}"},
 		{http.MethodPost, fmt.Sprintf("/api/v1/topics/%s/file/open", tp.ID), `{"path":"README.md"}`},
 		{http.MethodPost, fmt.Sprintf("/api/v1/topics/%s/file/reveal", tp.ID), `{"path":"README.md"}`},
-		{http.MethodPost, fmt.Sprintf("/api/v1/works/%s/versions/1/download", workID), ""},
-		{http.MethodPost, fmt.Sprintf("/api/v1/works/%s/versions/1/download/reveal", workID), `{"index":0}`},
 		{http.MethodPost, "/api/v1/system/open", `{"target":"data_dir"}`},
 		{http.MethodPost, "/api/v1/system/restart", `{"mode":"auto"}`},
 		{http.MethodGet, "/api/v1/terminals", ""},
@@ -416,14 +412,11 @@ func TestRemoteTunnelIsolationEndToEnd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outsideDir, "CLAUDE.md")); !os.IsNotExist(err) {
 		t.Fatalf("CLAUDE.md must not be created via remote tunnel")
 	}
-	if _, err := os.Stat(downloadsDir); !os.IsNotExist(err) {
-		t.Fatalf("host Downloads directory must not be written via remote tunnel")
-	}
 }
 
 func TestLocalRequestsBlockUNCAndDirectHandlersRejectTunnel(t *testing.T) {
 	t.Parallel()
-	srv, tp, repoDir, _, outsideDir, outsideFile, _, _, workID := setupRelayIsolationServer(t)
+	srv, tp, repoDir, _, outsideDir, outsideFile, _, _, _ := setupRelayIsolationServer(t)
 
 	// 1. Direct local requests still allow legitimate outside local files, but reject UNC / device paths.
 	okReq := newLocalReq(http.MethodGet, fmt.Sprintf("/api/v1/topics/%s/file?path=%s", tp.ID, url.QueryEscape(outsideFile)), "")
@@ -486,26 +479,6 @@ func TestLocalRequestsBlockUNCAndDirectHandlersRejectTunnel(t *testing.T) {
 			req: func() *http.Request {
 				r := makeTunneled(http.MethodPost, "/api/v1/topics/"+tp.ID+"/file/reveal", `{"path":"README.md"}`)
 				r.SetPathValue("id", tp.ID)
-				return r
-			}(),
-		},
-		{
-			name: "handleDownloadWorkVersion",
-			fn:   srv.handleDownloadWorkVersion,
-			req: func() *http.Request {
-				r := makeTunneled(http.MethodPost, "/api/v1/works/"+workID+"/versions/1/download", "")
-				r.SetPathValue("id", workID)
-				r.SetPathValue("ver", "1")
-				return r
-			}(),
-		},
-		{
-			name: "handleRevealWorkDownload",
-			fn:   srv.handleRevealWorkDownload,
-			req: func() *http.Request {
-				r := makeTunneled(http.MethodPost, "/api/v1/works/"+workID+"/versions/1/download/reveal", `{"index":0}`)
-				r.SetPathValue("id", workID)
-				r.SetPathValue("ver", "1")
 				return r
 			}(),
 		},

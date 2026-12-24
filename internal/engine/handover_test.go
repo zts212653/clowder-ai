@@ -637,8 +637,12 @@ func TestEngineDrainBridgeQueueHandoffAndActiveTurnInfo(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	bs.Close()
 
-	// Negative case: a draining DM slot must still reject QueueHandoff across the bridge
+	// Negative case: a draining cross-topic DM slot must still reject QueueHandoff across the bridge
 	// and must report ChannelDM via ActiveTurnInfo (with ActiveMessageID returning "").
+	originTP, err := stOld.CreateTopic(context.Background(), store.Topic{Title: "Cross-Topic DM Origin"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dmStarted := make(chan struct{})
 	dmRelease := make(chan struct{})
 	oldMock.Handler = func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
@@ -654,9 +658,10 @@ func TestEngineDrainBridgeQueueHandoffAndActiveTurnInfo(t *testing.T) {
 	engOld.ExitDrainMode()
 	if _, err := engOld.SendPeerDM(context.Background(), PeerDMInput{
 		TopicID:     tp.ID,
+		FromTopicID: originTP.ID,
 		FromAgentID: cat2.ID,
 		ToAgentID:   cat1.ID,
-		Content:     "quick dm check",
+		Content:     "quick cross-topic dm check",
 	}); err != nil {
 		t.Fatalf("SendPeerDM: %v", err)
 	}

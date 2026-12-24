@@ -551,7 +551,7 @@ func runScheduleTestCLI(args []string, defaultDB string, out io.Writer) error {
 	case "skipped":
 		label = "未命中（静默跳过）"
 	case "error":
-		label = "脚本异常（不唤醒成员）"
+		label = "脚本异常（将唤醒成员排查修复）"
 	}
 	fmt.Fprintf(out, "试跑结果：%s  [exit=%d, %dms]\n", label, res.ExitCode, res.DurationMS)
 	if res.WorkingDir != "" {
@@ -626,6 +626,10 @@ func runScheduleRunCLI(args []string, defaultDB string, out io.Writer) error {
 		return err
 	}
 	if res.Triggered {
+		if res.CheckResult != nil && res.CheckResult.Status == "error" {
+			fmt.Fprintf(out, "前置脚本异常，已唤醒成员排查修复（topicId=%s, messageId=%s）\n", res.TopicID, res.MessageID)
+			return nil
+		}
 		fmt.Fprintf(out, "已触发唤醒（topicId=%s, messageId=%s）\n", res.TopicID, res.MessageID)
 		return nil
 	}
