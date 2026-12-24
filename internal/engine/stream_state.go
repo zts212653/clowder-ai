@@ -19,6 +19,8 @@ type streamBuffer struct {
 	utf16Len         int
 	thinking         strings.Builder
 	toolEvents       []store.ToolEvent
+	approxToolBytes  int
+	trimmedToolIdx   int
 	usage            *store.Usage
 	activeThinkIdx   int
 	activeThinkStart int
@@ -377,6 +379,10 @@ func (sb *streamBuffer) appendToolEvent(ev store.ToolEvent) (int64, store.ToolEv
 	}
 	ev.TextOffset = sb.utf16Len
 	sb.toolEvents = append(sb.toolEvents, ev)
+	sb.approxToolBytes += approxToolEventBytes(ev)
+	if sb.approxToolBytes > store.MaxPersistedToolEventsBytes {
+		sb.trimOlderToolPayloadsLocked()
+	}
 	if sb.content.Len() > 0 {
 		sb.needSegSep = true
 	}
@@ -385,6 +391,44 @@ func (sb *streamBuffer) appendToolEvent(ev store.ToolEvent) (int64, store.ToolEv
 	sb.toolsRev++
 	sb.mu.Unlock()
 	return rev, ev
+}
+
+func approxToolEventBytes(ev store.ToolEvent) int {
+	return len(ev.Input) + len(ev.Output) + len(ev.ToolName) + len(ev.ID) + 160
+}
+
+// trimOlderToolPayloadsLocked condenses large inputs/outputs on completed historical
+// tool steps in place (without shifting indices like activeThinkIdx) using an advancing
+// watermark so each historical event is compacted at most once in amortized O(1).
+func (sb *streamBuffer) trimOlderToolPayloadsLocked() {
+	const keepHead = 2
+	const keepTail = 6
+	limit := len(sb.toolEvents) - keepTail
+	if limit <= keepHead {
+		return
+	}
+	start := max(keepHead, sb.trimmedToolIdx)
+	if start >= limit {
+		return
+	}
+	for i := start; i < limit; i++ {
+		ev := &sb.toolEvents[i]
+		if ev.Type != "tool_use" && ev.Type != "tool_result" {
+			continue
+		}
+		before := approxToolEventBytes(*ev)
+		if len(ev.Input) > 256 {
+			ev.Input = store.CompactToolInputSummary(ev.Input, 256)
+		}
+		if len(ev.Output) > 256 {
+			ev.Output = fmt.Sprintf("[omitted %d bytes to fit tool_events budget]", len(ev.Output))
+		}
+		after := approxToolEventBytes(*ev)
+		if before > after {
+			sb.approxToolBytes -= before - after
+		}
+	}
+	sb.trimmedToolIdx = limit
 }
 
 func (sb *streamBuffer) updateToolProgress(toolID, chunk string, replace bool) (rev int64, preview string, updated bool) {

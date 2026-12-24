@@ -117,7 +117,46 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.migrateSortableTimestamps(ctx); err != nil {
 		return err
 	}
-	return s.migrateProjectPathKeys(ctx)
+	if err := s.migrateProjectPathKeys(ctx); err != nil {
+		return err
+	}
+	s.migrateDropZombieTables(ctx)
+	return s.migrateCompactOversizedToolEvents(ctx)
+}
+
+// migrateDropZombieTables removes long-retired legacy tables that have zero references in
+// current business code while preserving hot-handover compatibility (ADR 014).
+func (s *Store) migrateDropZombieTables(ctx context.Context) {
+	_, _ = s.db.ExecContext(ctx, `DROP TABLE IF EXISTS checklist_items`)
+	_, _ = s.db.ExecContext(ctx, `DROP TABLE IF EXISTS topic_tags`)
+	// Drop legacy empty `memories` table from pre-ADR-022 databases (long-term memories
+	// now live exclusively in the separate memory.db). Guard on empty count for safety.
+	var exists int
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='memories')`).Scan(&exists); err == nil && exists == 1 {
+		var rows int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memories`).Scan(&rows); err == nil && rows == 0 {
+			_, _ = s.db.ExecContext(ctx, `DROP TABLE IF EXISTS memories`)
+		}
+	}
+}
+
+const settingToolEventsCompactedV1 = "maintenance_tool_events_compacted_v1"
+
+// migrateCompactOversizedToolEvents performs a one-time idempotent compaction of historical
+// completed messages whose tool_events_json exceeded MaxPersistedToolEventsBytes.
+// Message content, thinking, and FTS indexes are left strictly untouched.
+func (s *Store) migrateCompactOversizedToolEvents(ctx context.Context) error {
+	val, err := s.GetSetting(ctx, settingToolEventsCompactedV1)
+	if err != nil {
+		return err
+	}
+	if val == "1" {
+		return nil
+	}
+	if _, _, err := s.CompactOversizedToolEvents(ctx, MaxPersistedToolEventsBytes); err != nil {
+		return err
+	}
+	return s.SetSetting(ctx, settingToolEventsCompactedV1, "1")
 }
 
 func (s *Store) migrateBaseSchema(ctx context.Context) error {

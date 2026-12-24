@@ -10,7 +10,7 @@ import (
 )
 
 func makeHeavyToolEvents(approxBytes int) []ToolEvent {
-	// Mirror live dogfood distribution (~120 KB average tool_events_json per active agent turn).
+	// Exercise near-ceiling tool_events_json payloads (bounded by MaxPersistedToolEventsBytes).
 	const eventsPerMsg = 12
 	chunkLen := max(256, approxBytes/eventsPerMsg)
 	payload := strings.Repeat("output line from command/read tool execution benchmark\n", chunkLen/55+1)
@@ -102,7 +102,7 @@ func seedStoreBenchFixture(b *testing.B, topicsCount, hotMsgsCount, totalSearchM
 		}
 	}
 
-	heavyTools := makeHeavyToolEvents(120 * 1024)
+	heavyTools := makeHeavyToolEvents(MaxPersistedToolEventsBytes - 8*1024)
 	contentBody := strings.Repeat("猫咖性能评估与流式增量写入分析记录，定位内存分配与热点路径。", 10)
 	for i := 0; i < hotMsgsCount; i++ {
 		if _, err := st.CreateMessage(ctx, Message{

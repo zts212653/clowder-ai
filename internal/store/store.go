@@ -25,13 +25,15 @@ var (
 
 // Store is the single owner of SQLite persistence.
 type Store struct {
-	db              *sql.DB
-	path            string
-	pathKeyFn       func(string) string
-	hasStreamRevCol bool
-	hasWorkRefCol   atomic.Bool
-	publicSeqMu     sync.Mutex
-	publicMaxSeq    map[string]int64
+	db                   *sql.DB
+	path                 string
+	pathKeyFn            func(string) string
+	hasStreamRevCol      bool
+	hasWorkRefCol        atomic.Bool
+	lastQuotaPruneUnix   atomic.Int64
+	lastReceiptPruneUnix atomic.Int64
+	publicSeqMu          sync.Mutex
+	publicMaxSeq         map[string]int64
 }
 
 func (s *Store) projectPathKey(p string) string {
