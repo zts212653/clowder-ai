@@ -1,0 +1,290 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	_ "modernc.org/sqlite"
+)
+
+var (
+	ErrNotFound           = errors.New("not found")
+	ErrInvalidProjectPath = errors.New("invalid project path")
+	ErrInvalidTopicStatus = errors.New("invalid topic status")
+	memDBSeq              atomic.Uint64
+)
+
+// Store is the single owner of SQLite persistence.
+type Store struct {
+	db              *sql.DB
+	path            string
+	pathKeyFn       func(string) string
+	hasStreamRevCol bool
+	hasWorkRefCol   atomic.Bool
+	publicSeqMu     sync.Mutex
+	publicMaxSeq    map[string]int64
+}
+
+func (s *Store) projectPathKey(p string) string {
+	if s != nil && s.pathKeyFn != nil {
+		return s.pathKeyFn(p)
+	}
+	return procutil.CanonicalPathKey(p)
+}
+
+// InterruptedSlot identifies an upstream (topicID, agentID, messageID) execution slot
+// left unacknowledged when its draining predecessor disconnected.
+type InterruptedSlot struct {
+	TopicID   string
+	AgentID   string
+	MessageID string
+}
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func Open(dbPath string) (*Store, error) {
+	if dbPath != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+			return nil, fmt.Errorf("mkdir db dir: %w", err)
+		}
+	}
+
+	dsn := dbPath
+	if dbPath != ":memory:" {
+		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)", dbPath)
+	} else {
+		dsn = fmt.Sprintf("file:clowder_mem_%d?mode=memory&cache=shared&_pragma=foreign_keys(ON)", memDBSeq.Add(1))
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	s := &Store{db: db, path: dbPath}
+	if err := s.migrate(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	s.hasStreamRevCol = true
+	s.hasWorkRefCol.Store(s.hasMessageColumn(context.Background(), "work_ref_json"))
+	return s, nil
+}
+
+// Path returns the underlying database path passed to Open.
+func (s *Store) Path() string {
+	if s == nil {
+		return ""
+	}
+	return s.path
+}
+
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+// MarkInterruptedStreamingMessages resets any dangling streaming messages from a previous run
+// and updates any stuck `working` topics to `error` so nothing ever silently hangs.
+func (s *Store) MarkInterruptedStreamingMessages(ctx context.Context) (int64, error) {
+	return s.MarkInterruptedStreamingMessagesExcept(ctx, nil, nil)
+}
+
+// MarkInterruptedStreamingMessagesExcept resets dangling streaming messages and stuck
+// `working` topics while sparing messages/topics still actively draining in a predecessor
+// instance during hot handover.
+func (s *Store) MarkInterruptedStreamingMessagesExcept(ctx context.Context, keepTopicIDs, keepMessageIDs []string) (int64, error) {
+	nowStr := formatSortableTimestamp(time.Now())
+	var (
+		res sql.Result
+		err error
+	)
+	if len(keepMessageIDs) == 0 && len(keepTopicIDs) == 0 {
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE messages SET status = ?, updated_at = ? WHERE status = ?`,
+			string(StatusInterrupted), nowStr, string(StatusStreaming),
+		)
+	} else {
+		var conds []string
+		args := []any{string(StatusInterrupted), nowStr, string(StatusStreaming)}
+		if len(keepMessageIDs) > 0 {
+			conds = append(conds, fmt.Sprintf("id NOT IN (%s)", placeholders(len(keepMessageIDs))))
+			for _, id := range keepMessageIDs {
+				args = append(args, id)
+			}
+		}
+		if len(keepTopicIDs) > 0 {
+			conds = append(conds, fmt.Sprintf("topic_id NOT IN (%s)", placeholders(len(keepTopicIDs))))
+			for _, id := range keepTopicIDs {
+				args = append(args, id)
+			}
+		}
+		query := `UPDATE messages SET status = ?, updated_at = ? WHERE status = ? AND ` + strings.Join(conds, " AND ")
+		res, err = s.db.ExecContext(ctx, query, args...)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	if len(keepTopicIDs) == 0 {
+		_, _ = s.db.ExecContext(ctx,
+			`UPDATE topics SET status = ?, status_note = ? WHERE status = ?`,
+			string(TopicError), "上次运行被中断，请确认是否继续", string(TopicWorking),
+		)
+	} else {
+		args := []any{string(TopicError), "上次运行被中断，请确认是否继续", string(TopicWorking)}
+		for _, id := range keepTopicIDs {
+			args = append(args, id)
+		}
+		query := fmt.Sprintf(
+			`UPDATE topics SET status = ?, status_note = ? WHERE status = ? AND id NOT IN (%s)`,
+			placeholders(len(keepTopicIDs)),
+		)
+		_, _ = s.db.ExecContext(ctx, query, args...)
+	}
+	return res.RowsAffected()
+}
+
+// MarkSpecificStreamingMessagesInterrupted cleans up only the specific streaming messages
+// owned by a crashed draining predecessor and returns the topic IDs where at least one
+// streaming message was actually interrupted. Other active runs in the same topic on
+// healthy instances remain untouched.
+func (s *Store) MarkSpecificStreamingMessagesInterrupted(ctx context.Context, slots []InterruptedSlot) []string {
+	if len(slots) == 0 {
+		return nil
+	}
+	nowStr := formatSortableTimestamp(time.Now())
+	affectedSeen := make(map[string]struct{}, len(slots))
+	var affectedTopics []string
+	for _, sl := range slots {
+		var (
+			res sql.Result
+			err error
+		)
+		switch {
+		case sl.MessageID != "":
+			res, err = s.db.ExecContext(ctx,
+				`UPDATE messages SET status = ?, updated_at = ? WHERE status = ? AND id = ?`,
+				string(StatusInterrupted), nowStr, string(StatusStreaming), sl.MessageID,
+			)
+		case sl.TopicID != "" && sl.AgentID != "":
+			res, err = s.db.ExecContext(ctx,
+				`UPDATE messages SET status = ?, updated_at = ? WHERE status = ? AND topic_id = ? AND agent_id = ?`,
+				string(StatusInterrupted), nowStr, string(StatusStreaming), sl.TopicID, sl.AgentID,
+			)
+		case sl.TopicID != "":
+			res, err = s.db.ExecContext(ctx,
+				`UPDATE messages SET status = ?, updated_at = ? WHERE status = ? AND topic_id = ?`,
+				string(StatusInterrupted), nowStr, string(StatusStreaming), sl.TopicID,
+			)
+		}
+		if err != nil || res == nil {
+			continue
+		}
+		if n, _ := res.RowsAffected(); n > 0 && sl.TopicID != "" {
+			if _, ok := affectedSeen[sl.TopicID]; !ok {
+				affectedSeen[sl.TopicID] = struct{}{}
+				affectedTopics = append(affectedTopics, sl.TopicID)
+			}
+		}
+	}
+	if len(affectedTopics) > 0 {
+		tArgs := []any{string(TopicError), "旧实例异常退出，部分运行被中断，请确认是否继续", string(TopicWorking)}
+		for _, id := range affectedTopics {
+			tArgs = append(tArgs, id)
+		}
+		tQuery := fmt.Sprintf(
+			`UPDATE topics SET status = ?, status_note = ? WHERE status = ? AND id IN (%s)`,
+			placeholders(len(affectedTopics)),
+		)
+		_, _ = s.db.ExecContext(ctx, tQuery, tArgs...)
+	}
+	return affectedTopics
+}
+
+// --- Settings ---
+
+func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
+	var val string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return val, err
+}
+
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	now := formatSortableTimestamp(time.Now())
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, now,
+	)
+	return err
+}
+
+// DeleteSetting removes a setting key if present.
+func (s *Store) DeleteSetting(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+	return err
+}
+
+// ConsumeSetting atomically reads and deletes a setting key inside a single transaction.
+// Returns ("", false, nil) when the key does not exist.
+func (s *Store) ConsumeSetting(ctx context.Context, key string) (string, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var val string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key); err != nil {
+		return "", false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}
+
+// --- Shared helpers ---
+
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("?,", n-1) + "?"
+}
+
+// formatSortableTimestamp emits a fixed-width UTC RFC3339Nano timestamp so SQLite string
+// comparisons stay strictly monotonic even across whole-second boundaries.
+func formatSortableTimestamp(ts time.Time) string {
+	return ts.UTC().Format("2006-01-02T15:04:05.000000000Z")
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}

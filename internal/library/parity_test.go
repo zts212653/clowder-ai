@@ -1,0 +1,392 @@
+package library
+
+import (
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+)
+
+// TestAllBuiltinHarnessesLibraryParity is a structural enforcement guard:
+// whenever a new built-in CLI is added to runtime.BuiltinSpecs(), this test FAILS
+// unless internal/library defines a full Target (instructions, MCP format, skills,
+// TargetOrder, and project-level skills directory) for it.
+func TestAllBuiltinHarnessesLibraryParity(t *testing.T) {
+	specs := runtime.BuiltinSpecs()
+	if len(specs) == 0 {
+		t.Fatal("runtime.BuiltinSpecs() returned empty list")
+	}
+
+	tmpHome := t.TempDir()
+	targets := DetectTargets(tmpHome, false)
+	byID := targetMap(targets)
+
+	mgr := NewManager(filepath.Join(tmpHome, ".clowder-l", "library"), Options{
+		HomeDir:     tmpHome,
+		DisablePATH: true,
+	})
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sampleDesired := map[string]MCPServer{
+		"demo": {
+			Name:      "demo",
+			Transport: "stdio",
+			Command:   "echo",
+			Args:      []string{"hi"},
+		},
+		"clowder-artifacts": {Name: "clowder-artifacts", Transport: "stdio", Command: exe, Args: []string{"mcp", "artifacts"}, Local: true},
+		"clowder-memory": {
+			Name:      "clowder-memory",
+			Transport: "stdio",
+			Command:   exe,
+			Args:      []string{"mcp", "memory"},
+		},
+	}
+
+	for _, sp := range specs {
+		tid := TargetIDForRuntimeSpec(sp.ID)
+		tg, ok := byID[tid]
+		if !ok {
+			t.Errorf("CLI %q (%s) 已注册在 runtime.BuiltinSpecs()，但缺少 internal/library Target %q；禁止遗漏内置 CLI", sp.ID, sp.Label, tid)
+			continue
+		}
+		if !slices.Contains(TargetOrder, tid) {
+			t.Errorf("CLI %q 的资源库目标 %q 未列入 TargetOrder", sp.ID, tid)
+		}
+		if strings.TrimSpace(tg.InstructionsPath) == "" && strings.TrimSpace(tg.InstructionsJSON) == "" {
+			t.Errorf("CLI %q (%s) 资源库目标 %q 缺少 InstructionsPath", sp.ID, sp.Label, tid)
+		}
+		if strings.TrimSpace(tg.MCPPath) == "" || strings.TrimSpace(string(tg.MCPFormat)) == "" {
+			t.Errorf("CLI %q (%s) 资源库目标 %q 缺少 MCPPath 或 MCPFormat", sp.ID, sp.Label, tid)
+		} else {
+			// Verify the target's MCP format is actually writable by syncMCPFile without error.
+			testFile := filepath.Join(t.TempDir(), filepath.Base(tg.MCPPath))
+			fileRes, err := mgr.syncMCPFile(testFile, tg.MCPFormat, sampleDesired, map[string]bool{}, false)
+			if err != nil {
+				t.Errorf("CLI %q (%s) MCPFormat=%q 写入失败: %v", sp.ID, sp.Label, tg.MCPFormat, err)
+			}
+			written := fileRes.written
+			if !slices.Contains(written, "clowder-artifacts") {
+				t.Errorf("%s missing clowder-artifacts", tid)
+			}
+			if tg.MCPFormat == fmtCodex {
+				content, err := os.ReadFile(testFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, k := range []string{"CLOWDER_TOPIC_ID", "CLOWDER_AGENT_ID", "CLOWDER_DATA_PATH", "CLOWDER_API_URL"} {
+					if strings.Count(string(content), k) != 2 || !strings.Contains(string(content), "env_vars") {
+						t.Errorf("expected both context servers to inherit %s: %s", k, content)
+					}
+				}
+			}
+			if !slices.Contains(written, "demo") {
+				t.Errorf("CLI %q (%s) MCPFormat=%q 未写入 demo MCP 条目: %v", sp.ID, sp.Label, tg.MCPFormat, written)
+			}
+			if !slices.Contains(written, "clowder-memory") {
+				t.Errorf("CLI %q (%s) MCPFormat=%q 未写入 clowder-memory 条目: %v", sp.ID, sp.Label, tg.MCPFormat, written)
+			}
+		}
+		if strings.TrimSpace(tg.SkillsDir) == "" {
+			t.Errorf("CLI %q (%s) 资源库目标 %q 缺少 SkillsDir", sp.ID, sp.Label, tid)
+		}
+		if strings.TrimSpace(projectSkillsDirs[tid]) == "" {
+			t.Errorf("CLI %q (%s) 资源库目标 %q 缺少 projectSkillsDirs 映射", sp.ID, sp.Label, tid)
+		}
+		if len(projectInstrNames[tid]) == 0 && tid != "antigravity" {
+			t.Errorf("CLI %q (%s) 资源库目标 %q 缺少 projectInstrNames 映射", sp.ID, sp.Label, tid)
+		}
+	}
+}
+
+// TestKimiLibrarySyncRoundTrip verifies end-to-end instructions, MCP (fmtKimi), and skills sync for Kimi Code.
+func TestKimiLibrarySyncRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	kimiDir := filepath.Join(home, ".kimi-code")
+	if err := os.MkdirAll(kimiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(filepath.Join(home, ".clowder-l", "library"), Options{
+		HomeDir:     home,
+		DisablePATH: true,
+	})
+
+	// 1. Instructions sync to ~/.kimi-code/AGENTS.md
+	if _, err := mgr.SetInstructionAgents([]string{"kimi"}); err != nil {
+		t.Fatalf("set instruction agents: %v", err)
+	}
+	txt := "Always keep code concise."
+	if _, err := mgr.UpdateInstructionSet(DefaultSetID, UpdateInstrSetInput{Text: &txt}); err != nil {
+		t.Fatalf("update default instruction set: %v", err)
+	}
+	instrBytes, err := os.ReadFile(filepath.Join(kimiDir, "AGENTS.md"))
+	if err != nil || !strings.Contains(string(instrBytes), "Always keep code concise.") {
+		t.Fatalf("expected Kimi AGENTS.md synced, got err=%v content=%q", err, string(instrBytes))
+	}
+
+	// 2. MCP sync to ~/.kimi-code/mcp.json with fmtKimi (transport + toolTimeoutMs)
+	if _, err := mgr.UpsertMCP(MCPServer{
+		Name:        "clowder-search",
+		Transport:   "stdio",
+		Command:     "clowder",
+		Args:        []string{"mcp", "web-search"},
+		CallTimeout: 60,
+		Agents:      []string{"kimi"},
+	}); err != nil {
+		t.Fatalf("upsert mcp for kimi: %v", err)
+	}
+	mcpBytes, err := os.ReadFile(filepath.Join(kimiDir, "mcp.json"))
+	if err != nil {
+		t.Fatalf("read kimi mcp.json: %v", err)
+	}
+	mcpStr := string(mcpBytes)
+	if !strings.Contains(mcpStr, `"transport": "stdio"`) || !strings.Contains(mcpStr, `"toolTimeoutMs": 60000`) {
+		t.Fatalf("unexpected kimi mcp.json content:\n%s", mcpStr)
+	}
+}
+
+func isolateLibraryProbeEnv(t *testing.T) (home string, binDir string) {
+	t.Helper()
+	home = t.TempDir()
+	binDir = t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLOWDER_HOST_HOME", "")
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("PATH", binDir)
+	for _, k := range []string{
+		"CLAUDE_CONFIG_DIR", "CODEX_HOME", "DSH_HOME", "DSH_DESKTOP_ROOT",
+		"PI_CODING_AGENT_DIR", "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "GROK_HOME",
+		"GROK_BIN_DIR", "CODEBUDDY_CONFIG_DIR", "WORKBUDDY_CONFIG_DIR",
+		"NPM_CONFIG_PREFIX", "NPM_CONFIG_CACHE", "PNPM_HOME", "NVM_DIR",
+		"NVM_HOME", "NVM_SYMLINK", "FNM_DIR",
+	} {
+		t.Setenv(k, "")
+	}
+	return home, binDir
+}
+
+func createFakeExecutable(t *testing.T, dir, name string) string {
+	t.Helper()
+	fileName := name
+	content := "#!/bin/sh\nexit 0\n"
+	if goruntime.GOOS == "windows" {
+		fileName = name + ".cmd"
+		content = "@echo off\r\nexit /b 0\r\n"
+	}
+	p := filepath.Join(dir, fileName)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestDetectTargetsMatchesRuntimeSingleSourceOfTruth(t *testing.T) {
+	home, binDir := isolateLibraryProbeEnv(t)
+
+	// 1. Seed stale config directories/files for EVERY built-in target (simulating uninstalled leftovers).
+	staleDirs := []string{
+		filepath.Join(home, ".claude"),
+		filepath.Join(home, ".codex"),
+		filepath.Join(home, ".gemini", "antigravity-cli"),
+		filepath.Join(home, ".antigravity"),
+		filepath.Join(home, ".gemini", "antigravity"),
+		filepath.Join(home, ".gemini", "config"),
+		filepath.Join(home, ".config", "devin"),
+		filepath.Join(home, ".dsh", "profiles", "desktop"),
+		filepath.Join(home, ".pi", "agent"),
+		filepath.Join(home, ".kimi"),
+		filepath.Join(home, ".kimi-code"),
+		filepath.Join(home, ".grok"),
+		filepath.Join(home, ".zcode", "cli"),
+		filepath.Join(home, ".codebuddy"),
+		filepath.Join(home, ".workbuddy", "app"),
+		filepath.Join(home, ".cursor"),
+		filepath.Join(home, ".config", "opencode"),
+	}
+	for _, d := range staleDirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{
+		filepath.Join(home, ".claude.json"),
+		filepath.Join(home, ".gemini", "settings.json"),
+	} {
+		if err := os.WriteFile(f, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Production mode (usePATH=true): NONE of the stale dirs should be treated as installed.
+	targets := DetectTargets(home, true)
+	for _, tg := range targets {
+		if tg.Installed {
+			t.Errorf("target %q unexpectedly marked Installed=true from stale config dir without executable/app", tg.ID)
+		}
+	}
+
+	// Manager.View() must expose zero targets and Sync() must NOT write into uninstalled dirs.
+	mgr := NewManager(filepath.Join(home, ".clowder-l", "library"), Options{HomeDir: home})
+	view, err := mgr.View()
+	if err != nil {
+		t.Fatalf("View() failed: %v", err)
+	}
+	if len(view.Targets) != 0 {
+		t.Fatalf("expected 0 installed targets with only stale dirs, got %d: %+v", len(view.Targets), view.Targets)
+	}
+	if _, err := mgr.SetInstructionAgents([]string{"claude", "codex", "gemini"}); err != nil {
+		t.Fatalf("SetInstructionAgents: %v", err)
+	}
+	txt := "Should not be written to uninstalled targets."
+	if _, err := mgr.UpdateInstructionSet(DefaultSetID, UpdateInstrSetInput{Text: &txt}); err != nil {
+		t.Fatalf("UpdateInstructionSet: %v", err)
+	}
+	for _, forbidden := range []string{
+		filepath.Join(home, ".claude", "CLAUDE.md"),
+		filepath.Join(home, ".codex", "AGENTS.md"),
+		filepath.Join(home, ".gemini", "GEMINI.md"),
+	} {
+		if _, err := os.Stat(forbidden); err == nil {
+			t.Errorf("uninstalled target file %q should not have been created", forbidden)
+		}
+	}
+
+	// 2. Every built-in runtime CLI must flip Installed in lockstep with runtime.IsAdapterInstalled.
+	cliTargetIDForSpec := func(specID string) string {
+		switch specID {
+		case "deepseek":
+			return "dsh"
+		case "antigravity":
+			return "agy"
+		default:
+			return specID
+		}
+	}
+	for _, sp := range runtime.BuiltinSpecs() {
+		if sp.Binary == "" {
+			continue
+		}
+		tid := cliTargetIDForSpec(sp.ID)
+		if runtime.IsAdapterInstalled(sp.ID) {
+			t.Fatalf("expected runtime.IsAdapterInstalled(%q) == false before installing fake binary", sp.ID)
+		}
+
+		fakeBin := createFakeExecutable(t, binDir, sp.Binary)
+		if !runtime.IsAdapterInstalled(sp.ID) {
+			t.Fatalf("expected runtime.IsAdapterInstalled(%q) == true after placing %s", sp.ID, fakeBin)
+		}
+		byID := targetMap(DetectTargets(home, true))
+		if tg := byID[tid]; tg == nil || !tg.Installed {
+			t.Errorf("spec %q installed via %s, but library target %q reported Installed=%v", sp.ID, fakeBin, tid, tg != nil && tg.Installed)
+		}
+
+		if err := os.Remove(fakeBin); err != nil {
+			t.Fatal(err)
+		}
+		if runtime.IsAdapterInstalled(sp.ID) {
+			t.Fatalf("expected runtime.IsAdapterInstalled(%q) == false after removing %s", sp.ID, fakeBin)
+		}
+		byID = targetMap(DetectTargets(home, true))
+		if tg := byID[tid]; tg != nil && tg.Installed {
+			t.Errorf("spec %q removed, but library target %q still reported Installed=true", sp.ID, tid)
+		}
+	}
+}
+
+func TestDetectTargetsDesktopAndPluginSingleSourceOfTruth(t *testing.T) {
+	home, _ := isolateLibraryProbeEnv(t)
+
+	// 1. Desktop-only apps (macOS / Windows) are detected via real app installation, not stale config dirs.
+	if err := os.MkdirAll(filepath.Join(home, ".workbuddy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	switch goruntime.GOOS {
+	case "darwin":
+		for _, app := range []string{"Cursor.app", "Antigravity.app"} {
+			if err := os.MkdirAll(filepath.Join(home, "Applications", app), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// DeepSeek Harness Desktop bundle without ~/.dsh dir or PATH dsh
+		dshRoot := filepath.Join(home, "DSHDesktop")
+		createFakeExecutable(t, filepath.Join(dshRoot, "Contents", "Resources", "runtime", "cli", "bin"), "dsh")
+		t.Setenv("DSH_DESKTOP_ROOT", dshRoot)
+
+		byID := targetMap(DetectTargets(home, true))
+		if !byID["cursor"].Installed {
+			t.Errorf("expected cursor Installed=true when ~/Applications/Cursor.app exists")
+		}
+		if !byID["antigravity"].Installed {
+			t.Errorf("expected antigravity Installed=true when ~/Applications/Antigravity.app exists")
+		}
+		if !byID["dsh"].Installed {
+			t.Errorf("expected dsh Installed=true when DeepSeek Harness Desktop bundle exists without ~/.dsh")
+		}
+		if byID["workbuddy"].Installed {
+			t.Errorf("expected workbuddy Installed=false with only stale ~/.workbuddy dir")
+		}
+	case "windows":
+		localApp := filepath.Join(home, "AppData", "Local")
+		for _, rel := range []string{"Programs/cursor/Cursor.exe", "Programs/Antigravity/Antigravity.exe"} {
+			p := filepath.Join(localApp, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("exe"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		byID := targetMap(DetectTargets(home, true))
+		if !byID["cursor"].Installed {
+			t.Errorf("expected cursor Installed=true when Cursor.exe exists")
+		}
+		if !byID["antigravity"].Installed {
+			t.Errorf("expected antigravity Installed=true when Antigravity.exe exists")
+		}
+		if byID["workbuddy"].Installed {
+			t.Errorf("expected workbuddy Installed=false with only stale ~/.workbuddy dir")
+		}
+	}
+
+	// 2. External plugin targets follow ResolveBinary rather than stale config directories.
+	t.Cleanup(func() { RegisterPluginTargets(nil) })
+	if err := os.MkdirAll(filepath.Join(home, ".fakeplug"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pluginInstalled := false
+	RegisterPluginTargets([]PluginTargetSpec{
+		{
+			ID:       "fakeplug",
+			Name:     "Fake Plugin",
+			Binaries: []string{"fakeplug"},
+			ResolveBinary: func() (string, bool) {
+				if pluginInstalled {
+					return "/fake/bin/fakeplug", true
+				}
+				return "", false
+			},
+			ConfigDirUnix:    "~/.fakeplug",
+			ConfigDirWindows: "~/.fakeplug",
+			InstructionsPath: "AGENTS.md",
+		},
+	})
+	if byID := targetMap(DetectTargets(home, true)); byID["fakeplug"].Installed {
+		t.Fatalf("expected plugin target Installed=false when ResolveBinary returns false despite stale dir")
+	}
+	pluginInstalled = true
+	if byID := targetMap(DetectTargets(home, true)); !byID["fakeplug"].Installed {
+		t.Fatalf("expected plugin target Installed=true when ResolveBinary returns true")
+	}
+}

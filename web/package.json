@@ -1,0 +1,42 @@
+{
+  "name": "clowder-web",
+  "private": true,
+  "version": "2.0.51",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "lint": "oxlint -c .oxlintrc.json src tests",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build && node ../scripts/health/bundle_budget.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/noto-sans-mono": "^5.3.1",
+    "@fontsource-variable/noto-sans-sc": "^5.2.5",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "dompurify": "^3.5.1",
+    "highlight.js": "^11.12.0",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.511.0",
+    "mermaid": "^12.4.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
+    "rehype-raw": "^7.0.0",
+    "rehype-sanitize": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/dompurify": "^3.2.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.5.2",
+    "oxlint": "^1.98.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

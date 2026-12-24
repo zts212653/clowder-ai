@@ -1,0 +1,314 @@
+package accounts
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+)
+
+func TestLinkOrCopyIfMissingFallsBackToCopyOnSymlinkFailure(t *testing.T) {
+	srcRoot := t.TempDir()
+	dstRoot := t.TempDir()
+
+	// 1. Regular file fallback
+	srcFile := filepath.Join(srcRoot, "CLAUDE.md")
+	if err := os.WriteFile(srcFile, []byte("# host instructions\n"), 0o600); err != nil {
+		t.Fatalf("write src file: %v", err)
+	}
+	dstFile := filepath.Join(dstRoot, "CLAUDE.md")
+	failSymlink := func(_, _ string) error {
+		return errors.New("A required privilege is not held by the client")
+	}
+	if err := linkOrCopyIfMissing(srcFile, dstFile, failSymlink); err != nil {
+		t.Fatalf("linkOrCopyIfMissing file: %v", err)
+	}
+	gotFile, err := os.ReadFile(dstFile)
+	if err != nil || string(gotFile) != "# host instructions\n" {
+		t.Fatalf("copied file content = %q (err=%v)", string(gotFile), err)
+	}
+
+	// 2. Recursive directory fallback (e.g. skills/)
+	srcSkill := filepath.Join(srcRoot, "skills", "demo", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(srcSkill), 0o755); err != nil {
+		t.Fatalf("mkdir src skills: %v", err)
+	}
+	if err := os.WriteFile(srcSkill, []byte("skill body"), 0o600); err != nil {
+		t.Fatalf("write src skill: %v", err)
+	}
+	dstSkillsDir := filepath.Join(dstRoot, "skills")
+	if err := linkOrCopyIfMissing(filepath.Join(srcRoot, "skills"), dstSkillsDir, failSymlink); err != nil {
+		t.Fatalf("linkOrCopyIfMissing dir: %v", err)
+	}
+	gotSkill, err := os.ReadFile(filepath.Join(dstSkillsDir, "demo", "SKILL.md"))
+	if err != nil || string(gotSkill) != "skill body" {
+		t.Fatalf("copied skill content = %q (err=%v)", string(gotSkill), err)
+	}
+}
+
+func TestPrepareDefaultCodexRuntimeIsolatesActiveAccountAndSyncsBack(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	hostHome := filepath.Join(tmp, "host-codex")
+	if err := os.MkdirAll(filepath.Join(hostHome, "skills", "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, "AGENTS.md"), []byte("# host codex rules\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, "skills", "demo", "SKILL.md"), []byte("skill-ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, "config.toml"), []byte("cli_auth_credentials_store = \"keyring\"\nmodel = \"gpt-5.4\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	initialAuth := `{"tokens":{"access_token":"tok-v1","refresh_token":"ref-v1","account_id":"acct-default"}}`
+	if err := os.WriteFile(filepath.Join(hostHome, "auth.json"), []byte(initialAuth), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewManager(filepath.Join(tmp, "vault", "accounts.json"))
+	m.codexHomeFn = func() string { return hostHome }
+	m.runCmdFn = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, []byte, error) {
+		t.Fatalf("unexpected external command during test (must not touch OS Keychain): %s %v", name, args)
+		return nil, nil, nil
+	}
+
+	active, ok := m.ActiveAccount(ctx, AdapterCodex)
+	if !ok {
+		t.Fatalf("expected active host codex account to be discovered")
+	}
+
+	// Default mode (stripAPIKeyEnv=false) reuses the active account's isolated profile dir
+	// without stripping host OPENAI_API_KEY / CODEX_API_KEY.
+	prep, err := m.PrepareDefaultCodexRuntime(ctx, active.ID, false)
+	if err != nil {
+		t.Fatalf("PrepareDefaultCodexRuntime: %v", err)
+	}
+	isoHome := prep.ExtraEnv["CODEX_HOME"]
+	if isoHome == "" || procutil.SamePath(isoHome, hostHome) {
+		t.Fatalf("expected isolated CODEX_HOME distinct from host %q, got %q", hostHome, isoHome)
+	}
+	wantDir := m.accountProfileDir(AdapterCodex, active.ID)
+	if !procutil.SamePath(isoHome, wantDir) {
+		t.Fatalf("expected isolated CODEX_HOME %q to reuse account profile dir %q", isoHome, wantDir)
+	}
+	if len(prep.StripEnv) != 0 {
+		t.Fatalf("expected empty StripEnv when stripAPIKeyEnv=false, got %v", prep.StripEnv)
+	}
+
+	// Verify config.toml, AGENTS.md, and skills are materialized inside isolated CODEX_HOME.
+	cfgBytes, err := os.ReadFile(filepath.Join(isoHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read isolated config.toml: %v", err)
+	}
+	if !strings.Contains(string(cfgBytes), `cli_auth_credentials_store = "file"`) || !strings.Contains(string(cfgBytes), `model = "gpt-5.4"`) {
+		t.Fatalf("unexpected isolated config.toml: %s", string(cfgBytes))
+	}
+	if got, err := os.ReadFile(filepath.Join(isoHome, "AGENTS.md")); err != nil || string(got) != "# host codex rules\n" {
+		t.Fatalf("expected AGENTS.md in isolated CODEX_HOME, got %q (err=%v)", string(got), err)
+	}
+	if got, err := os.ReadFile(filepath.Join(isoHome, "skills", "demo", "SKILL.md")); err != nil || string(got) != "skill-ok" {
+		t.Fatalf("expected skills in isolated CODEX_HOME, got %q (err=%v)", string(got), err)
+	}
+
+	// Simulate OAuth token rotation inside isolated CODEX_HOME and verify Cleanup syncs back to host & vault.
+	rotatedAuth := `{"tokens":{"access_token":"tok-v2","refresh_token":"ref-v2","account_id":"acct-default"}}`
+	if err := writeFileAtomic(filepath.Join(isoHome, "auth.json"), []byte(rotatedAuth), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if prep.Cleanup == nil {
+		t.Fatalf("expected non-nil Cleanup hook")
+	}
+	prep.Cleanup()
+
+	hostAfter, err := os.ReadFile(filepath.Join(hostHome, "auth.json"))
+	if err != nil || !strings.Contains(string(hostAfter), "tok-v2") {
+		t.Fatalf("expected host auth.json updated after Cleanup, got %q (err=%v)", string(hostAfter), err)
+	}
+
+	// Auto-switch mode (stripAPIKeyEnv=true) must keep StripEnv so env API keys cannot override the switched account.
+	t.Setenv("OPENAI_API_KEY", "")
+	if err := os.WriteFile(filepath.Join(hostHome, "config.toml"), []byte("model_provider='x'\n[model_providers.x]\nname='demo'\nenv_key='OPENAI_API_KEY'"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, ".env"), []byte("OPENAI_API_KEY=fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prepSwitched, err := m.PrepareDefaultCodexRuntime(ctx, active.ID, true)
+	if _, ok := prepSwitched.ExtraEnv["OPENAI_API_KEY"]; ok {
+		t.Fatal("host key injected into bound profile")
+	}
+	if err != nil {
+		t.Fatalf("PrepareDefaultCodexRuntime(strip=true): %v", err)
+	}
+	if len(prepSwitched.StripEnv) == 0 {
+		t.Fatalf("expected StripEnv to be preserved when stripAPIKeyEnv=true")
+	}
+}
+
+func TestPrepareDefaultCodexRuntimeFallbackForAPIKeyAndMissingAuth(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	hostHome := filepath.Join(tmp, "host-codex")
+	if err := os.MkdirAll(hostHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, "config.toml"), []byte("model = \"gpt-5.4\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	apiKeyAuth := `{"auth_mode":"apikey","OPENAI_API_KEY":"sk-host-test-key"}`
+	if err := os.WriteFile(filepath.Join(hostHome, "auth.json"), []byte(apiKeyAuth), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewManager(filepath.Join(tmp, "vault", "accounts.json"))
+	m.codexHomeFn = func() string { return hostHome }
+	m.runCmdFn = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, []byte, error) {
+		t.Fatalf("unexpected external command during test (must not touch OS Keychain): %s %v", name, args)
+		return nil, nil, nil
+	}
+
+	// 1. API-key auth (or unknown/lapsed preferredAccountID) falls back to account-profiles/codex/default.
+	prep, err := m.PrepareDefaultCodexRuntime(ctx, "nonexistent-account", false)
+	if err != nil {
+		t.Fatalf("PrepareDefaultCodexRuntime fallback: %v", err)
+	}
+	isoHome := prep.ExtraEnv["CODEX_HOME"]
+	wantDir := m.accountProfileDir(AdapterCodex, "default")
+	if !procutil.SamePath(isoHome, wantDir) {
+		t.Fatalf("expected fallback CODEX_HOME %q, got %q", wantDir, isoHome)
+	}
+	if len(prep.StripEnv) != 0 {
+		t.Fatalf("fallback must not strip host API key env vars, got %v", prep.StripEnv)
+	}
+	gotAuth, err := os.ReadFile(filepath.Join(isoHome, "auth.json"))
+	if err != nil || !strings.Contains(string(gotAuth), "sk-host-test-key") {
+		t.Fatalf("expected apikey auth.json copied to default isolated profile, got %q (err=%v)", string(gotAuth), err)
+	}
+
+	// 2. When host removes auth.json (pure env-var auth), stale auth.json in default profile must be cleared.
+	if err := os.Remove(filepath.Join(hostHome, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	prep2, err := m.PrepareDefaultCodexRuntime(ctx, "", false)
+	if err != nil {
+		t.Fatalf("PrepareDefaultCodexRuntime without host auth: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(prep2.ProfileDir, "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected stale auth.json removed when host has no auth.json, stat err=%v", err)
+	}
+}
+
+func TestCodexKeychainRespectsAllowKeychainFlag(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "codex-home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("cli_auth_credentials_store = \"keyring\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewManager(filepath.Join(tmp, "vault", "accounts.json"))
+	if m.allowKeychain {
+		t.Fatalf("expected NewManager to disable host keychain access under go test by default")
+	}
+
+	var calls []string
+	m.runCmdFn = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, []byte, error) {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		if name == "security" && len(args) > 0 && args[0] == "find-generic-password" {
+			return []byte(`{"tokens":{"access_token":"kc-tok","account_id":"kc-acct"}}`), nil, nil
+		}
+		return nil, nil, nil
+	}
+
+	// With allowKeychain == false, neither read nor write may invoke `security`.
+	if _, ok := m.readCodexLiveRaw(ctx, home); ok {
+		t.Fatalf("expected no auth when auth.json is absent and allowKeychain is false")
+	}
+	if err := m.writeCodexLiveRaw(ctx, home, []byte(`{"tokens":{"access_token":"file-tok"}}`)); err != nil {
+		t.Fatalf("writeCodexLiveRaw(allowKeychain=false): %v", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("expected zero security calls when allowKeychain=false, got %v", calls)
+	}
+
+	if runtime.GOOS != "darwin" {
+		return
+	}
+
+	// With allowKeychain == true (production behavior), darwin keyring mode reads and writes Keychain.
+	m.allowKeychain = true
+	if raw, ok := m.readCodexLiveRaw(ctx, home); !ok || !strings.Contains(string(raw), "kc-tok") {
+		t.Fatalf("expected keychain read when allowKeychain=true, got ok=%v raw=%q", ok, string(raw))
+	}
+	if err := m.writeCodexLiveRaw(ctx, home, []byte(`{"tokens":{"access_token":"kc-tok-v2"}}`)); err != nil {
+		t.Fatalf("writeCodexLiveRaw(allowKeychain=true): %v", err)
+	}
+	wantAcct := codexKeychainAccount(home)
+	joined := strings.Join(calls, "\n")
+	if !strings.Contains(joined, "security find-generic-password -s Codex Auth -a "+wantAcct+" -w") {
+		t.Fatalf("expected find-generic-password call for %s, got:\n%s", wantAcct, joined)
+	}
+	if !strings.Contains(joined, "security add-generic-password -U -s Codex Auth -a "+wantAcct+" -w") {
+		t.Fatalf("expected add-generic-password call for %s, got:\n%s", wantAcct, joined)
+	}
+}
+
+func TestDefaultCodexProviderEnv(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("RD_KEY", "")
+	m := NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	m.codexHomeFn = func() string { return home }
+	for name, value := range map[string]string{"config.toml": "model_instructions_file='.env'\nmodel_provider='demo'\n[model_providers.demo]\nname='demo'\nbase_url='http://localhost:1234/v1'\nenv_key='RD_KEY'\nexperimental_bearer_token='fixture'", ".env": "RD_KEY=\nRD_KEY=fixture\nOTHER=unused"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prep, err := m.PrepareDefaultCodexRuntime(t.Context(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prep.Cleanup()
+	if len(prep.ExtraEnv) != 2 || prep.ExtraEnv["RD_KEY"] != "fixture" {
+		t.Fatal("expected only selected provider variable and CODEX_HOME")
+	}
+	if _, err := os.Lstat(filepath.Join(prep.ExtraEnv["CODEX_HOME"], ".env")); !os.IsNotExist(err) {
+		t.Fatal("unexpected profile .env", err)
+	}
+}
+
+func TestCodexNestedDotEnvExcluded(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", ".ENV", "ok.txt"} {
+		if err := os.WriteFile(filepath.Join(home, "sub", name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := "a='sub/.env'\nb='sub\\.ENV'\nc='sub/ok.txt'"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareCodexProfileDir(home, dir, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", ".ENV"} {
+		if _, err := os.Lstat(filepath.Join(dir, "sub", name)); !os.IsNotExist(err) {
+			t.Fatal("copied dotenv", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sub", "ok.txt")); err != nil {
+		t.Fatal(err)
+	}
+}

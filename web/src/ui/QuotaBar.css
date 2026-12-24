@@ -1,0 +1,116 @@
+/* QuotaBar — progress bar with circular time-based pace slider & right pace slot */
+
+.quota-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  flex: none;
+}
+
+.quota-bar-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--hairline);
+}
+
+:root[data-theme="dark"] .quota-bar-track {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.quota-bar-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.quota-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.25s ease;
+}
+
+.quota-bar-fill.is-ok {
+  background: var(--blue);
+}
+
+.quota-bar-fill.is-warn {
+  background: var(--amber);
+}
+
+.quota-bar-fill.is-danger {
+  background: var(--danger);
+}
+
+.quota-bar-knob {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  border-radius: 99px;
+  background: var(--quota-bar-halo, var(--paper));
+  border: 2px solid var(--ink-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+  transition: left 0.25s ease, border-color 0.2s ease;
+  pointer-events: none;
+}
+
+.quota-bar-knob.is-fast {
+  border-color: var(--amber);
+}
+
+.quota-bar-knob.is-slow {
+  border-color: var(--green);
+}
+
+.quota-bar-knob.is-even {
+  border-color: var(--ink-strong);
+}
+
+.quota-pace-slot {
+  min-width: 58px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 0.78571rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+
+.quota-pace-slot.is-fast {
+  color: var(--amber);
+}
+
+.quota-pace-slot.is-slow {
+  color: var(--green);
+  font-weight: 500;
+}
+
+.quota-pace-slot.is-even {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.acct-quota-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--ink-2);
+  font-size: 0.78571rem;
+  margin-top: 6px;
+}
+.acct-quota-footer button {
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--blue);
+}
+.acct-trend-link { margin-left: auto; }

@@ -1,0 +1,425 @@
+import {
+  BrowserSessionCipher,
+  b64StdDecode,
+  b64StdEncode,
+  b64uDecode,
+  b64uEncode,
+  buildHandshakeInitTranscript,
+  buildHandshakeRespTranscript,
+  computePairProof,
+  generateEphemeralECDH,
+  signRawECDSA,
+  verifyRawECDSA,
+  type ClientIdentity,
+  type PairedHost,
+} from "./relayCrypto.ts";
+import { tr } from "./i18n.ts";
+
+export interface RelayHostState extends PairedHost {
+  online: boolean;
+  statusKnown: boolean;
+  sessionReady: boolean;
+  lastError?: string;
+  daemonVersion?: string;
+}
+
+export interface RelayClientSnapshot {
+  remoteMode: boolean;
+  hosts: RelayHostState[];
+  activeHostId: string;
+  relayConnected: boolean;
+  relayState: "idle" | "connecting" | "connected" | "reconnecting";
+}
+
+export interface WireEnvelope {
+  op: string;
+  deviceId?: string;
+  sessionId?: string;
+  deviceIds?: string[];
+  deviceName?: string;
+  online?: boolean;
+  payload?: unknown;
+  seq?: number;
+  ct?: string;
+  error?: string;
+}
+
+export interface HandshakeResp {
+  deviceId: string;
+  deviceName: string;
+  daemonVersion?: string;
+  daemonEphPub: string;
+  daemonNonce: string;
+  paired?: boolean;
+  sig: string;
+}
+
+export interface TunnelFrame {
+  t: "http_req" | "http_res" | "sse_open" | "sse_chunk" | "sse_close" | "ping" | "pong";
+  id?: string;
+  method?: string;
+  path?: string;
+  status?: number;
+  headers?: Record<string, string>;
+  bodyB64?: string;
+  bodyEnc?: string;
+  chunk?: string;
+  error?: string;
+}
+
+export interface PendingHTTP {
+  resolve: (res: TunneledResponse) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface ActiveSSE {
+  id: string;
+  path: string;
+  buffer: string;
+  onEvent: (eventName: string, data: string) => void;
+  onClose?: () => void;
+}
+
+export interface TunneledResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  bytes: Uint8Array;
+  text: () => string;
+  json: <T = unknown>() => T;
+}
+
+export interface LiveSession {
+  deviceId: string;
+  sessionId: string;
+  cipher: BrowserSessionCipher;
+  pendingHttp: Map<string, PendingHTTP>;
+  sseStreams: Map<string, ActiveSSE>;
+  sendChain: Promise<void>;
+  recvChain: Promise<void>;
+}
+
+export interface PendingHandshake {
+  deviceId: string;
+  sessionId: string;
+  clientEphPriv: CryptoKey;
+  clientEphPubB64: string;
+  clientNonceB64: string;
+  daemonSignPub: Uint8Array;
+  resolve: (sess: LiveSession, resp: HandshakeResp) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export const ACTIVE_HOST_STORAGE_KEY = "clowder.relay.activeHostId";
+export const td = new TextDecoder();
+export const te = new TextEncoder();
+export const SUPPORTS_GZIP_STREAM = typeof DecompressionStream !== "undefined";
+
+export async function gunzipBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  const ds = new DecompressionStream("gzip");
+  const writer = ds.writable.getWriter();
+  void writer.write(compressed as BufferSource).then(() => writer.close());
+  const chunks: Uint8Array[] = [];
+  const reader = ds.readable.getReader();
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+export function randomId(prefix: string): string {
+  const b = new Uint8Array(8);
+  crypto.getRandomValues(b);
+  return `${prefix}-${b64uEncode(b)}`;
+}
+
+export interface PhoneNameNavigatorLike {
+  userAgent?: string;
+  userAgentData?: {
+    platform?: string;
+    mobile?: boolean;
+    getHighEntropyValues?: (hints: string[]) => Promise<{ model?: string }>;
+  };
+}
+
+const IGNORED_ANDROID_UA_TOKENS = new Set(["k", "wv", "mobile", "tablet", "u", "linux", "android"]);
+
+function cleanAndroidModelCandidate(raw: string): string {
+  const cleaned = raw.replace(/\s*Build\/.*$/i, "").trim();
+  if (!cleaned || cleaned.length <= 1) return "";
+  if (IGNORED_ANDROID_UA_TOKENS.has(cleaned.toLowerCase())) return "";
+  if (/^[a-z]{2}(?:-[a-z]{2}|-[A-Z]{2}|-Hans|-Hant)$/.test(cleaned)) return "";
+  return cleaned;
+}
+
+export function guessPhoneNameFromUA(ua: string, highEntropyModel?: string): string {
+  const modelHint = cleanAndroidModelCandidate(highEntropyModel || "");
+  if (/iPhone/i.test(ua)) return "iPhone Safari";
+  if (/iPad/i.test(ua)) return "iPad";
+  if (/Android/i.test(ua)) {
+    if (modelHint) return modelHint;
+    const m = ua.match(/Android [^;)]*;\s*([^)]+)\)/i);
+    if (m && m[1]) {
+      for (const part of m[1].split(";")) {
+        const candidate = cleanAndroidModelCandidate(part);
+        if (candidate) return candidate;
+      }
+    }
+    return tr("Android 手机", "Android phone");
+  }
+  if (modelHint) return modelHint;
+  return tr("远程浏览器", "Remote browser");
+}
+
+export async function resolvePhoneName(nav?: PhoneNameNavigatorLike): Promise<string> {
+  const source =
+    nav ?? (typeof navigator !== "undefined" ? (navigator as PhoneNameNavigatorLike) : undefined);
+  if (!source) return tr("手机浏览器", "Mobile browser");
+  const ua = source.userAgent || "";
+  let modelHint = "";
+  if (typeof source.userAgentData?.getHighEntropyValues === "function") {
+    try {
+      const hints = await source.userAgentData.getHighEntropyValues(["model"]);
+      if (typeof hints?.model === "string") {
+        modelHint = hints.model;
+      }
+    } catch {
+      // Ignore client-hints permission/browser errors and fall back to UA parsing.
+    }
+  }
+  return guessPhoneNameFromUA(ua, modelHint);
+}
+
+export function toRelayClientWSURL(relayHttpBase: string, token?: string): string {
+  const u = new URL(relayHttpBase);
+  u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  u.pathname = `${u.pathname.replace(/\/+$/, "")}/relay/client`;
+  if (token) {
+    u.searchParams.set("token", token);
+  }
+  return u.toString();
+}
+
+export function parseSSEChunks(stream: ActiveSSE, chunk: string): void {
+  stream.buffer += chunk.replace(/\r\n/g, "\n");
+  let sep = stream.buffer.indexOf("\n\n");
+  while (sep >= 0) {
+    const block = stream.buffer.slice(0, sep);
+    stream.buffer = stream.buffer.slice(sep + 2);
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      const colon = line.indexOf(":");
+      const field = colon >= 0 ? line.slice(0, colon) : line;
+      let val = colon >= 0 ? line.slice(colon + 1) : "";
+      if (val.startsWith(" ")) val = val.slice(1);
+      if (field === "event") eventName = val || "message";
+      else if (field === "data") dataLines.push(val);
+    }
+    if (dataLines.length > 0 || eventName !== "message") {
+      stream.onEvent(eventName, dataLines.join("\n"));
+    }
+    sep = stream.buffer.indexOf("\n\n");
+  }
+}
+
+export async function encodeTunnelRequestPayload(init?: RequestInit): Promise<{
+  method: string;
+  headers: Record<string, string>;
+  bodyB64?: string;
+}> {
+  const method = (init?.method ?? "GET").toUpperCase();
+  const headers: Record<string, string> = {};
+  if (SUPPORTS_GZIP_STREAM) {
+    headers["X-Clowder-Accept-Gzip"] = "1";
+  }
+  if (init?.headers) {
+    if (init.headers instanceof Headers) {
+      init.headers.forEach((v, k) => {
+        headers[k] = v;
+      });
+    } else if (Array.isArray(init.headers)) {
+      for (const [k, v] of init.headers) headers[k] = v;
+    } else {
+      Object.assign(headers, init.headers);
+    }
+  }
+  let bodyB64: string | undefined;
+  if (init?.body != null) {
+    if (typeof init.body === "string") {
+      bodyB64 = b64StdEncode(te.encode(init.body));
+    } else if (init.body instanceof Uint8Array) {
+      bodyB64 = b64StdEncode(init.body);
+    } else if (init.body instanceof ArrayBuffer) {
+      bodyB64 = b64StdEncode(new Uint8Array(init.body));
+    } else if (typeof Blob !== "undefined" && init.body instanceof Blob) {
+      bodyB64 = b64StdEncode(new Uint8Array(await init.body.arrayBuffer()));
+    } else if (typeof FormData !== "undefined" && init.body instanceof FormData) {
+      const res = new Response(init.body);
+      const ct = res.headers.get("Content-Type");
+      if (ct) headers["Content-Type"] = ct;
+      bodyB64 = b64StdEncode(new Uint8Array(await res.arrayBuffer()));
+    }
+  }
+  return { method, headers, bodyB64 };
+}
+
+export async function buildHandshakeInitBundle(
+  identity: ClientIdentity,
+  deviceId: string,
+  pairSecret?: Uint8Array,
+): Promise<{
+  sessionId: string;
+  ephPriv: CryptoKey;
+  ephPubB64: string;
+  nonceB64: string;
+  payload: Record<string, string>;
+}> {
+  const sessionId = randomId("s");
+  const eph = await generateEphemeralECDH();
+  const nonce = new Uint8Array(16);
+  crypto.getRandomValues(nonce);
+  const nonceB64 = b64uEncode(nonce);
+  const t1 = buildHandshakeInitTranscript(deviceId, identity.clientId, eph.publicRawB64, nonceB64);
+  const sig = await signRawECDSA(identity.privateKey, t1);
+  const payload: Record<string, string> = {
+    clientId: identity.clientId,
+    clientSignPub: identity.signPubB64,
+    clientEphPub: eph.publicRawB64,
+    clientNonce: nonceB64,
+    clientName: await resolvePhoneName(),
+    sig: b64uEncode(sig),
+  };
+  if (pairSecret && pairSecret.length > 0) {
+    payload.pairProof = b64uEncode(await computePairProof(pairSecret, t1));
+  }
+  return { sessionId, ephPriv: eph.privateKey, ephPubB64: eph.publicRawB64, nonceB64, payload };
+}
+
+export async function verifyHandshakeRespAndDerive(
+  identity: ClientIdentity,
+  hs: PendingHandshake,
+  resp: HandshakeResp,
+): Promise<LiveSession> {
+  const t2 = buildHandshakeRespTranscript(
+    hs.deviceId, identity.clientId, hs.clientEphPubB64, hs.clientNonceB64,
+    resp.daemonEphPub, resp.daemonNonce,
+  );
+  const ok = await verifyRawECDSA(hs.daemonSignPub, t2, b64uDecode(resp.sig));
+  if (!ok) {
+    throw new Error(tr(
+      "设备公钥签名校验失败（疑似中间人攻击，已中止连接）",
+      "Host public key signature verification failed (possible MITM attack — connection aborted)",
+    ));
+  }
+  const cipher = await BrowserSessionCipher.derive(hs.sessionId, hs.clientEphPriv, b64uDecode(resp.daemonEphPub), t2);
+  return {
+    deviceId: hs.deviceId, sessionId: hs.sessionId, cipher,
+    pendingHttp: new Map(), sseStreams: new Map(),
+    sendChain: Promise.resolve(), recvChain: Promise.resolve(),
+  };
+}
+
+export function formatRelayHandshakeError(code?: string): string {
+  if (code === "device_offline") return tr("目标电脑当前离线", "Target computer is currently offline");
+  if (code === "client not paired") return tr("配对已失效，请重新扫码配对", "Pairing expired — please scan QR code again");
+  return code || tr("连接失败", "Connection failed");
+}
+
+export function buildRelaySnapshot(params: {
+  remoteMode: boolean;
+  hosts: Iterable<RelayHostState>;
+  activeHostId: string;
+  sockets: Iterable<WebSocket>;
+  hasEverConnected: boolean;
+}): RelayClientSnapshot {
+  const hosts = Array.from(params.hosts, (h) => ({ ...h }));
+  let relayConnected = false;
+  const openState = typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1;
+  for (const ws of params.sockets) {
+    if (ws.readyState === openState) {
+      relayConnected = true;
+      break;
+    }
+  }
+  let relayState: RelayClientSnapshot["relayState"] = "idle";
+  if (relayConnected) {
+    relayState = "connected";
+  } else if (hosts.length > 0) {
+    relayState = params.hasEverConnected ? "reconnecting" : "connecting";
+  }
+  return {
+    remoteMode: params.remoteMode,
+    hosts,
+    activeHostId: params.activeHostId,
+    relayConnected,
+    relayState,
+  };
+}
+
+export function formatRelayDropReason(reason?: string): string {
+  switch (reason) {
+    case "device_offline":
+      return tr("目标电脑当前离线", "Target computer is currently offline");
+    case "relay_disconnected":
+      return tr("中继连接已断开", "Relay connection closed");
+    case "session_closed":
+      return tr("远程会话已断开，正在重连", "Remote session closed — reconnecting");
+    case "decryption_failed":
+      return tr("远程加密会话异常，正在重连", "Encrypted session interrupted — reconnecting");
+    case "client_revoked":
+      return tr("该设备配对已被撤销，请重新扫码配对", "This device pairing was revoked — please scan QR code again");
+    case "removed":
+      return tr("已移除目标电脑", "Target computer removed");
+    default:
+      return reason || tr("远程连接已断开", "Remote connection closed");
+  }
+}
+
+export function toPairedHostRecord(host: RelayHostState): PairedHost {
+  return {
+    deviceId: host.deviceId,
+    deviceName: host.deviceName,
+    relayUrl: host.relayUrl,
+    token: host.token,
+    signPubB64: host.signPubB64,
+    fingerprint: host.fingerprint,
+    pairedAt: host.pairedAt,
+    lastConnectedAt: host.lastConnectedAt,
+  };
+}
+
+export async function decodeTunneledHttpResponse(tf: TunnelFrame): Promise<TunneledResponse> {
+  let bytes = tf.bodyB64 ? b64StdDecode(tf.bodyB64) : new Uint8Array(0);
+  if (tf.bodyEnc === "gzip" && bytes.byteLength > 0) {
+    try {
+      bytes = await gunzipBytes(bytes);
+    } catch {
+      throw new Error(tr("响应解压失败", "Failed to decompress response"));
+    }
+  }
+  const status = tf.status ?? 200;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status >= 200 && status < 300 ? "OK" : "Error",
+    headers: tf.headers ?? {},
+    bytes,
+    text: () => td.decode(bytes),
+    json: <T = unknown>() => JSON.parse(td.decode(bytes)) as T,
+  };
+}

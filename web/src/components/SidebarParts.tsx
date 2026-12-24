@@ -1,0 +1,471 @@
+import { Plus, SlidersHorizontal } from "lucide-react";
+import type { ComponentProps, ReactNode, RefObject } from "react";
+import type { Agent, Topic } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import { canDragUnitInZone } from "../lib/sidebarView";
+import { SidebarFilterChips } from "./sidebar/SidebarFilterChips";
+import { SidebarPinnedSection } from "./sidebar/SidebarPinnedSection";
+import { SidebarProjectGroups } from "./sidebar/SidebarProjectGroups";
+import { SidebarTopicRow, type SidebarRowContext } from "./sidebar/SidebarTopicRows";
+import { SidebarUnitsList } from "./sidebar/SidebarUnitsList";
+import type { useSidebarState } from "./sidebar/useSidebarState";
+import { SidebarViewMenu, getSortLabel } from "./SidebarViewMenu";
+import {
+  TopicContextMenu,
+  type TopicContextMenuState,
+} from "../ui/TopicContextMenu";
+import type { useTopicGroups } from "./sidebar/TopicGroups";
+
+type SidebarStateResult = ReturnType<typeof useSidebarState>;
+type TopicGroupsManual = ReturnType<typeof useTopicGroups>;
+
+export function SidebarNewTopicAction({
+  wrapperClassName,
+  newTopicActive,
+  label,
+  onNewTopic,
+}: {
+  wrapperClassName: "sb-top-action" | "sb-footer";
+  newTopicActive: boolean;
+  label: string;
+  onNewTopic: () => void;
+}) {
+  return (
+    <div className={wrapperClassName}>
+      <button
+        type="button"
+        className={`sb-new-topic-btn${newTopicActive ? " is-active" : ""}`}
+        title={label}
+        onClick={onNewTopic}
+      >
+        <Plus size={15} strokeWidth={2} />
+        <span>{label}</span>
+      </button>
+    </div>
+  );
+}
+
+function SidebarMainBody({
+  state,
+  archivedTopicsLoading,
+  pinnedSectionRef,
+  onNewTopicWithProject,
+  onJumpToPinned,
+  manual,
+  rowCtx,
+}: {
+  state: SidebarStateResult;
+  archivedTopicsLoading?: boolean;
+  pinnedSectionRef: RefObject<HTMLDivElement | null>;
+  onNewTopicWithProject?: (projectId: string | null) => void;
+  onJumpToPinned: (targetTopicId?: string) => void;
+  manual: TopicGroupsManual;
+  rowCtx: SidebarRowContext;
+}) {
+  const { L } = useI18n();
+
+  if (state.archivedOnly && archivedTopicsLoading && state.regularItems.length === 0) {
+    return (
+      <div className="sb-empty">
+        <span>{L("正在加载已归档话题…", "Loading archived topics…")}</span>
+      </div>
+    );
+  }
+
+  if (state.pinnedOnly) {
+    return state.pinnedItems.length > 0 ? (
+      <SidebarPinnedSection
+        pinnedItems={state.pinnedItems}
+        urgentStyle
+        enableDrag={false}
+        hideHeader
+        sectionRef={pinnedSectionRef}
+        rowCtx={rowCtx}
+      />
+    ) : (
+      <div className="sb-empty">
+        <span>{L("当前条件下没有匹配的置顶话题", "No pinned topics match current filters")}</span>
+        <button type="button" className="sb-empty-reset" onClick={state.resetFilters}>
+          {L("清空筛选", "Clear filters")}
+        </button>
+      </div>
+    );
+  }
+
+  if (state.useProjectGroups && state.projectGroups.length > 0) {
+    return (
+      <SidebarProjectGroups
+        projectGroups={state.projectGroups}
+        draggableProjectIds={state.draggableProjectIds}
+        canDragProjectsNow={state.canDragProjectsNow}
+        archivedOnly={state.archivedOnly}
+        filterActive={state.filterActive}
+        queryActive={Boolean(state.query.trim())}
+        collapsedProjectIds={state.collapsedProjectIds}
+        folderDisplayLimits={state.folderDisplayLimits}
+        onToggleProjectCollapsed={state.toggleProjectCollapsed}
+        onExpandFolderLimit={state.expandFolderDisplayLimit}
+        onCollapseFolderLimit={state.collapseFolderDisplayLimit}
+        onReorderProjectOrder={state.setProjectOrder}
+        onNewTopicWithProject={onNewTopicWithProject}
+        onJumpToPinned={onJumpToPinned}
+        manual={manual}
+        rowCtx={rowCtx}
+      />
+    );
+  }
+
+  if (state.useTopicTree && state.builtTree.units.length > 0) {
+    return (
+      <SidebarUnitsList
+        units={state.builtTree.units}
+        hasTreeBranches={state.builtTree.hasTreeBranches}
+        groupId="__all__"
+        showMultiProjectHint={false}
+        ctx={rowCtx}
+      />
+    );
+  }
+
+  if (state.regularItems.length > 0) {
+    return (
+      <>
+        {state.regularItems.map((topic) => (
+          <SidebarTopicRow
+            key={topic.id}
+            topic={topic}
+            urgentStyle={state.filterActive}
+            ctx={rowCtx}
+          />
+        ))}
+      </>
+    );
+  }
+
+  if (state.mainList.length > 0) return null;
+
+  if (state.filterActive || state.query.trim()) {
+    return (
+      <div className="sb-empty">
+        <span>{L("当前条件下没有匹配的话题", "No topics match current filters")}</span>
+        {state.filterActive && (
+          <button type="button" className="sb-empty-reset" onClick={state.resetFilters}>
+            {L("清空筛选", "Clear filters")}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="sb-empty">
+      <span>{L("暂无活跃话题", "No active topics")}</span>
+    </div>
+  );
+}
+
+export function SidebarMainSection({
+  state,
+  archivedTopicsLoading,
+  showPinnedSection,
+  filterOpen,
+  setFilterOpen,
+  filterBtnRef,
+  pinnedSectionRef,
+  onNewTopicWithProject,
+  onJumpToPinned,
+  manual,
+  rowCtx,
+}: {
+  state: SidebarStateResult;
+  archivedTopicsLoading?: boolean;
+  showPinnedSection: boolean;
+  filterOpen: boolean;
+  setFilterOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  filterBtnRef: RefObject<HTMLButtonElement | null>;
+  pinnedSectionRef: RefObject<HTMLDivElement | null>;
+  onNewTopicWithProject?: (projectId: string | null) => void;
+  onJumpToPinned: (targetTopicId?: string) => void;
+  manual: TopicGroupsManual;
+  rowCtx: SidebarRowContext;
+}) {
+  const { resolvedLocale, L } = useI18n();
+  const sortLabel = getSortLabel(state.viewPrefs.sortBy, resolvedLocale);
+  const mainSectionTitle = state.archivedOnly
+    ? L("已归档话题", "Archived topics")
+    : state.filterActive
+      ? L("筛选结果", "Filtered")
+      : state.useProjectGroups
+        ? L("项目", "Projects")
+        : L("全部话题", "All topics");
+  const mainSectionCount =
+    state.archivedOnly && archivedTopicsLoading && state.pool.length === 0
+      ? "…"
+      : state.filterActive
+        ? `${state.mainList.length}/${state.pool.length}`
+        : `${state.regularItems.length}`;
+
+  return (
+    <div className="sb-section">
+      <div className="sb-section-head">
+        <span className="sb-section-head-left">
+          <span className="sb-section-head-primary">
+            <span className="sb-section-head-title" title={mainSectionTitle}>
+              {mainSectionTitle}
+            </span>
+            <span className="sb-count">{mainSectionCount}</span>
+          </span>
+          {state.viewPrefs.sortBy !== "activity" && (
+            <span className="sb-sort-hint" title={sortLabel}>
+              {sortLabel}
+            </span>
+          )}
+        </span>
+        <span className="sb-section-head-right">
+          <button
+            ref={filterBtnRef}
+            type="button"
+            className={`sb-filter-btn${filterOpen ? " is-open" : ""}${state.filterActive ? " has-filter" : ""}`}
+            title={filterOpen ? undefined : L("分组、排序与筛选", "Group, sort & filter")}
+            aria-label={L("分组、排序与筛选", "Group, sort & filter")}
+            aria-expanded={filterOpen}
+            aria-haspopup="dialog"
+            onClick={() => setFilterOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={13} />
+          </button>
+        </span>
+      </div>
+
+      {state.filterActive && (
+        <SidebarFilterChips
+          filter={state.filter}
+          projectNameById={state.projectNameById}
+          agentById={state.agentById}
+          onToggleStatus={state.toggleStatus}
+          onToggleProject={state.toggleProject}
+          onToggleAgent={state.toggleAgent}
+          onResetFilters={state.resetFilters}
+        />
+      )}
+
+      {state.filterActive && !state.archivedOnly && showPinnedSection && (
+        <SidebarPinnedSection
+          pinnedItems={state.pinnedItems}
+          urgentStyle
+          enableDrag={false}
+          inFilter
+          sectionRef={pinnedSectionRef}
+          rowCtx={rowCtx}
+        />
+      )}
+
+      <SidebarMainBody
+        state={state}
+        archivedTopicsLoading={archivedTopicsLoading}
+        pinnedSectionRef={pinnedSectionRef}
+        onNewTopicWithProject={onNewTopicWithProject}
+        onJumpToPinned={onJumpToPinned}
+        manual={manual}
+        rowCtx={rowCtx}
+      />
+    </div>
+  );
+}
+
+export function SidebarTopicListArea({
+  catGroupsSection,
+  state,
+  topicsCount,
+  archivedTopicsCount,
+  archivedTopicsLoading,
+  emptyTopicsLabel,
+  canReorderTopics,
+  listRef,
+  pinnedSectionRef,
+  filterBtnRef,
+  filterOpen,
+  setFilterOpen,
+  onNewTopicWithProject,
+  onJumpToPinned,
+  manual,
+  rowCtx,
+}: {
+  catGroupsSection?: ReactNode;
+  state: SidebarStateResult;
+  topicsCount: number;
+  archivedTopicsCount: number;
+  archivedTopicsLoading?: boolean;
+  emptyTopicsLabel: string;
+  canReorderTopics: boolean;
+  listRef: RefObject<HTMLDivElement | null>;
+  pinnedSectionRef: RefObject<HTMLDivElement | null>;
+  filterBtnRef: RefObject<HTMLButtonElement | null>;
+  filterOpen: boolean;
+  setFilterOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  onNewTopicWithProject?: (projectId: string | null) => void;
+  onJumpToPinned: (targetTopicId?: string) => void;
+  manual: TopicGroupsManual;
+  rowCtx: SidebarRowContext;
+}) {
+  const { L } = useI18n();
+  const hasAnyTopicsInWorkspace =
+    state.projectGroups.length > 0 || topicsCount > 0 || archivedTopicsCount > 0;
+  const showMainSection =
+    state.filterActive || state.mainList.length > 0 || hasAnyTopicsInWorkspace;
+  const showPinnedSection = !state.archivedOnly && !state.pinnedOnly && state.pinnedItems.length > 0;
+  const canDragGlobalPinned =
+    canDragUnitInZone(true, state.viewPrefs, state.dragGuard) &&
+    state.pinnedItems.length > 1 &&
+    canReorderTopics;
+
+  return (
+    <div className="sb-topic-list-wrap">
+      {manual.overlay}
+      {manual.batchList || (
+        <div className="topic-list" ref={listRef}>
+          {!state.filterActive && !state.archivedOnly && showPinnedSection && (
+            <SidebarPinnedSection
+              pinnedItems={state.pinnedItems}
+              urgentStyle={false}
+              enableDrag={canDragGlobalPinned}
+              sectionRef={pinnedSectionRef}
+              rowCtx={rowCtx}
+            />
+          )}
+          {catGroupsSection}
+          {!hasAnyTopicsInWorkspace && !state.filterActive && (
+            <div className="sb-empty">
+              {state.query.trim() ? L("没有匹配的话题", "No matching topics") : emptyTopicsLabel}
+            </div>
+          )}
+          {showMainSection && (
+            <SidebarMainSection
+              state={state}
+              archivedTopicsLoading={archivedTopicsLoading}
+              showPinnedSection={showPinnedSection}
+              filterOpen={filterOpen}
+              setFilterOpen={setFilterOpen}
+              filterBtnRef={filterBtnRef}
+              pinnedSectionRef={pinnedSectionRef}
+              onNewTopicWithProject={onNewTopicWithProject}
+              onJumpToPinned={onJumpToPinned}
+              manual={manual}
+              rowCtx={rowCtx}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SidebarOverlays({
+  filterOpen,
+  popRef,
+  popPos,
+  state,
+  agents,
+  manualContext,
+  ctxMenu,
+  ctxMenuTopic,
+  activeTopicId,
+  chatViewActive,
+  newTopicActive,
+  manuallyUnreadTopicId,
+  onInsertTopicRef,
+  onCloseContextMenu,
+  onTogglePin,
+  onStartRename,
+  onChooseProject,
+  onSpawnSubtopic,
+  onDetachTopic,
+  onMarkTopicUnread,
+  onMarkTopicRead,
+  onArchiveTopic,
+  onUnarchiveTopic,
+  onDeleteTopic,
+  onNotify,
+}: {
+  filterOpen: boolean;
+  popRef: RefObject<HTMLDivElement | null>;
+  popPos: ComponentProps<typeof SidebarViewMenu>["popPos"];
+  state: SidebarStateResult;
+  agents: Agent[];
+  manualContext: (t: Topic, organizeAll: boolean) => void;
+  ctxMenu: TopicContextMenuState | null;
+  ctxMenuTopic?: Topic;
+  activeTopicId: string | null;
+  chatViewActive: boolean;
+  newTopicActive: boolean;
+  manuallyUnreadTopicId: string | null;
+  onInsertTopicRef?: (t: Topic) => void;
+  onCloseContextMenu: () => void;
+  onTogglePin: (t: Topic) => void;
+  onStartRename: (t: Topic) => void;
+  onChooseProject: (menu: TopicContextMenuState) => void;
+  onSpawnSubtopic?: (sourceTopic: Topic) => void;
+  onDetachTopic?: (topic: Topic) => void;
+  onMarkTopicUnread?: (t: Topic) => void;
+  onMarkTopicRead?: (t: Topic) => void;
+  onArchiveTopic: (t: Topic) => void;
+  onUnarchiveTopic?: (t: Topic) => void;
+  onDeleteTopic?: (t: Topic) => void;
+  onNotify: (
+    text: string,
+    isError?: boolean,
+    action?: { label: string; onClick: () => void },
+  ) => void;
+}) {
+  return (
+    <>
+      {filterOpen && (
+        <SidebarViewMenu
+          popRef={popRef}
+          popPos={popPos}
+          viewPrefs={state.viewPrefs}
+          onChangeGroupBy={state.handleChangeGroupBy}
+          onChangeSortBy={state.handleChangeSortBy}
+          filter={state.filter}
+          filterActive={state.filterActive}
+          matchedCount={state.mainList.length}
+          statusCounts={state.statusCounts}
+          filterProjects={state.filterProjects}
+          unassignedCount={state.unassignedCount}
+          agents={agents}
+          onToggleStatus={state.toggleStatus}
+          onToggleProject={state.toggleProject}
+          onToggleAgent={state.toggleAgent}
+          onResetFilters={state.resetFilters}
+          hasCustomProjectOrder={state.hasCustomProjectOrder}
+          onResetProjectOrder={state.resetProjectOrder}
+        />
+      )}
+      <TopicContextMenu
+        onGroup={manualContext}
+        menu={ctxMenu}
+        liveTopic={ctxMenuTopic}
+        canInsertToComposer={Boolean(
+          onInsertTopicRef &&
+            ctxMenu &&
+            (newTopicActive ||
+              (chatViewActive && activeTopicId && ctxMenu.topic.id !== activeTopicId)),
+        )}
+        isManuallyUnread={Boolean(ctxMenu && ctxMenu.topic.id === manuallyUnreadTopicId)}
+        onClose={onCloseContextMenu}
+        onTogglePin={onTogglePin}
+        onStartRename={onStartRename}
+        onChooseProject={onChooseProject}
+        onSpawnSubtopic={onSpawnSubtopic}
+        onDetachTopic={onDetachTopic}
+        onInsertTopicRef={onInsertTopicRef}
+        onMarkTopicUnread={onMarkTopicUnread}
+        onMarkTopicRead={onMarkTopicRead}
+        onArchiveTopic={onArchiveTopic}
+        onUnarchiveTopic={onUnarchiveTopic}
+        onDeleteTopic={onDeleteTopic}
+        onNotify={onNotify}
+      />
+    </>
+  );
+}

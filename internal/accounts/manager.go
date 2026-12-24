@@ -1,0 +1,518 @@
+package accounts
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/usage"
+)
+
+const (
+	defaultCodexBaseURL  = "https://chatgpt.com/backend-api"
+	defaultClaudeBaseURL = "https://api.anthropic.com"
+	defaultKimiBaseURL   = "https://api.kimi.com/coding/v1"
+)
+
+// Manager owns the single-holder multi-account credential vault (<dataDir>/accounts.json),
+// live host synchronization, atomic switching, Magpie import, per-account quota probing,
+// and optional auto-switch across every built-in CLI registered in runtime.BuiltinSpecs().
+type Manager struct {
+	vaultPath           string
+	probeInFlight       map[string]*quotaFlight
+	quotaObserver       func(context.Context, []AccountView)
+	directQuotaObserver func(usage.QuotaCard)
+	goKeyFlights        map[string]*goKeyFlight
+
+	mu                  sync.Mutex
+	switchMu            sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
+	lifeCtx             context.Context
+	lifeCancel          context.CancelFunc
+	closed              bool
+	bgWG                sync.WaitGroup
+	quotas              map[string]AccountQuota
+	providerProbes      map[string]APIProviderKeyProbe
+	profileMu           sync.Mutex
+	profileActiveCount  map[string]int
+	profileLocks        map[string]*sync.Mutex
+	onSwitchFns         []func(adapter string)
+	liveSyncTTL         time.Duration
+	capsCacheTTL        time.Duration
+	liveSyncedAt        time.Time
+	liveSyncSpecSig     string
+	cachedLiveIDs       map[string]string
+	cachedDismissedLive map[string]int
+	lastDismissedLive   map[string]int
+	lastLiveFoundIDs    map[string]map[string]bool
+	capsCachedAt        time.Time
+	capsCacheSpecSig    string
+	capsCache           []AdapterCapability
+
+	drivers      map[string]AccountDriver
+	adapterOrder map[string]int
+
+	httpClient           *http.Client
+	codexBaseURL         string
+	codexTokenURL        string
+	claudeBaseURL        string
+	claudeTokenURL       string
+	kimiBaseURL          string
+	moonshotBaseURL      string
+	deepseekBaseURL      string
+	devinServerURL       string
+	grokBaseURL          string
+	geminiBaseURL        string
+	googleAIUltraBaseURL string
+	agyCodeAssistBaseURL string
+	codexHomeFn          func() string
+	claudeDirFn          func() string
+	claudeProfilePathFn  func() string
+	agyTokenPathFn       func() string
+	grokHomeFn           func() string
+	devinCredPathFn      func() string
+	kimiHomeFn           func() string
+	geminiHomeFn         func() string
+	dshHomeFn            func() string
+	opencodeDBPathFn     func() string
+	onProviderChange     func(string)
+	opencodeAuthPathFn   func() string
+	piAgentDirFn         func() string
+	magpieLoginsPathFn   func() string
+	allowKeychain        bool
+	devinLiveSwapForTest bool
+	keyringReadFn        func(ctx context.Context, service, account string) ([]byte, bool)
+	keyringWriteFn       func(ctx context.Context, service, account string, raw []byte) error
+	runCmdFn             func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, []byte, error)
+}
+
+// DefaultVaultPathForDB returns <dir-of-db>/accounts.json.
+func DefaultVaultPathForDB(dbPath string) string {
+	if strings.TrimSpace(dbPath) == "" || dbPath == ":memory:" {
+		return filepath.Join(os.TempDir(), "clowder-accounts-memory.json")
+	}
+	abs, err := filepath.Abs(dbPath)
+	if err != nil {
+		abs = dbPath
+	}
+	return filepath.Join(filepath.Dir(abs), "accounts.json")
+}
+
+func defaultMagpieLoginsPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "magpie", "logins.json")
+}
+
+func runCmdDefault(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, []byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	procutil.HideWindow(cmd)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	if env != nil {
+		cmd.Env = env
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+func NewManager(vaultPath string) *Manager {
+	drivers := map[string]AccountDriver{}
+	for _, d := range BuiltinDrivers() {
+		drivers[d.ID()] = d
+	}
+	order := map[string]int{}
+	for idx, sp := range clowderruntime.BuiltinSpecs() {
+		order[sp.ID] = idx
+	}
+
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	m := &Manager{
+		vaultPath:            vaultPath,
+		lifeCtx:              lifeCtx,
+		lifeCancel:           lifeCancel,
+		quotas:               map[string]AccountQuota{},
+		providerProbes:       map[string]APIProviderKeyProbe{},
+		liveSyncTTL:          8 * time.Second,
+		capsCacheTTL:         15 * time.Second,
+		drivers:              drivers,
+		adapterOrder:         order,
+		httpClient:           usage.NewQuotaHTTPClient(),
+		codexBaseURL:         defaultCodexBaseURL,
+		claudeBaseURL:        defaultClaudeBaseURL,
+		kimiBaseURL:          defaultKimiBaseURL,
+		deepseekBaseURL:      "https://api.deepseek.com",
+		grokBaseURL:          clowderruntime.DefaultGrokBaseURL,
+		geminiBaseURL:        "https://cloudcode-pa.googleapis.com",
+		googleAIUltraBaseURL: clowderruntime.DefaultGoogleAIUltraBaseURL,
+		codexHomeFn:          defaultCodexHome,
+		claudeDirFn:          defaultClaudeDir,
+		agyTokenPathFn:       defaultAgyTokenPath,
+		grokHomeFn:           defaultGrokHome,
+		devinCredPathFn:      defaultDevinCredPath,
+		kimiHomeFn:           defaultKimiHome,
+		geminiHomeFn:         defaultGeminiHome,
+		dshHomeFn:            defaultDSHHome,
+		opencodeAuthPathFn:   defaultOpenCodeAuthPath,
+		piAgentDirFn:         defaultPiAgentDir,
+		magpieLoginsPathFn:   defaultMagpieLoginsPath,
+		allowKeychain:        flag.Lookup("test.v") == nil,
+		runCmdFn:             runCmdDefault,
+	}
+	m.claudeProfilePathFn = func() string {
+		return defaultClaudeProfilePath(m.claudeDirFn())
+	}
+	return m
+}
+
+// Close cancels in-flight background quota probes and waits for them to exit so
+// vault files cannot be written after shutdown or handover.
+func (m *Manager) Close() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.closed = true
+	cancel := m.lifeCancel
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	m.bgWG.Wait()
+}
+
+func (m *Manager) backgroundCtx() context.Context {
+	if m != nil && m.lifeCtx != nil {
+		return m.lifeCtx
+	}
+	return context.Background()
+}
+
+// Driver returns the registered AccountDriver for an adapter ID (built-in or plugin).
+func (m *Manager) Driver(adapter string) (AccountDriver, bool) {
+	id := strings.ToLower(strings.TrimSpace(adapter))
+	if d, ok := m.drivers[id]; ok {
+		return d, true
+	}
+	return lookupPluginDriver(id)
+}
+
+func (m *Manager) adapterOrderIndex(adapter string) (int, bool) {
+	id := strings.ToLower(strings.TrimSpace(adapter))
+	if idx, ok := m.adapterOrder[id]; ok {
+		return idx, true
+	}
+	for idx, sp := range clowderruntime.AllSpecs() {
+		if sp.ID == id {
+			return idx, true
+		}
+	}
+	return 999, false
+}
+
+func specSignature(specs []clowderruntime.AdapterSpec) string {
+	var b strings.Builder
+	for i, sp := range specs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(sp.ID)
+	}
+	return b.String()
+}
+
+func (m *Manager) invalidateLiveCacheLocked() {
+	m.liveSyncedAt = time.Time{}
+	m.liveSyncSpecSig = ""
+	// Keep the last identity for read-only event snapshots. liveSyncedAt invalidates List.
+	m.cachedDismissedLive = nil
+}
+
+// InvalidateCache clears the short-TTL live host sync and CLI capability caches
+// so the next List() or Capabilities() call probes the host immediately.
+func (m *Manager) InvalidateCache() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.invalidateLiveCacheLocked()
+	m.capsCachedAt = time.Time{}
+	m.capsCacheSpecSig = ""
+	m.capsCache = nil
+	m.mu.Unlock()
+}
+
+// Capabilities returns the ordered capability catalog for EVERY CLI in runtime.AllSpecs() (built-in + plugin).
+func (m *Manager) Capabilities() []AdapterCapability {
+	specs := clowderruntime.AllSpecs()
+	sig := specSignature(specs)
+
+	m.mu.Lock()
+	if m.capsCacheTTL > 0 && !m.capsCachedAt.IsZero() && time.Since(m.capsCachedAt) < m.capsCacheTTL && m.capsCacheSpecSig == sig && len(m.capsCache) == len(specs) {
+		out := make([]AdapterCapability, len(m.capsCache))
+		copy(out, m.capsCache)
+		m.mu.Unlock()
+		return out
+	}
+	m.mu.Unlock()
+
+	out := make([]AdapterCapability, 0, len(specs))
+	for _, sp := range specs {
+		inst := isHarnessInstalled(sp)
+		if d, ok := m.Driver(sp.ID); ok {
+			out = append(out, d.Capability(sp, inst))
+		} else {
+			out = append(out, AdapterCapability{
+				ID:                sp.ID,
+				Label:             sp.Label,
+				Installed:         inst,
+				Supported:         false,
+				UnsupportedReason: "尚未注册该 CLI 的多账号驱动",
+			})
+		}
+	}
+
+	m.mu.Lock()
+	if m.capsCacheTTL > 0 {
+		cached := make([]AdapterCapability, len(out))
+		copy(cached, out)
+		m.capsCache = cached
+		m.capsCacheSpecSig = sig
+		m.capsCachedAt = time.Now()
+	}
+	m.mu.Unlock()
+	return out
+}
+
+// OnSwitch registers a callback fired whenever an adapter switches active account.
+func (m *Manager) OnSwitch(fn func(adapter string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if fn != nil {
+		m.onSwitchFns = append(m.onSwitchFns, fn)
+	}
+}
+
+func (m *Manager) notifySwitch(adapter string) {
+	m.mu.Lock()
+	fns := append([]func(string){}, m.onSwitchFns...)
+	m.mu.Unlock()
+	for _, fn := range fns {
+		fn(adapter)
+	}
+}
+
+func (m *Manager) notifySwitchAdapters(adapters []string) {
+	for _, adapter := range adapters {
+		m.notifySwitch(adapter)
+	}
+}
+
+func (m *Manager) readVaultLocked() VaultFile {
+	v := VaultFile{
+		Version:    1,
+		AutoSwitch: map[string]bool{},
+		Accounts:   []Account{},
+	}
+	for _, sp := range clowderruntime.AllSpecs() {
+		v.AutoSwitch[sp.ID] = false
+	}
+	raw, err := os.ReadFile(m.vaultPath)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return v
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		v = VaultFile{Version: 1, AutoSwitch: map[string]bool{}, Accounts: []Account{}}
+	}
+	if v.Version == 0 {
+		v.Version = 1
+	}
+	if v.AutoSwitch == nil {
+		v.AutoSwitch = map[string]bool{}
+	}
+	for _, sp := range clowderruntime.AllSpecs() {
+		if _, ok := v.AutoSwitch[sp.ID]; !ok {
+			v.AutoSwitch[sp.ID] = false
+		}
+	}
+	for _, a := range v.Accounts {
+		if a.LastQuota != nil {
+			if _, exists := m.quotas[a.ID]; !exists {
+				qCopy := *a.LastQuota
+				qCopy.UpdatedAuth = nil
+				m.quotas[a.ID] = qCopy
+			}
+		}
+	}
+	return v
+}
+
+func (m *Manager) writeVaultLocked(v VaultFile) error {
+	m.invalidateLiveCacheLocked()
+	if m.vaultPath == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(m.vaultPath), 0o700); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	out = append(out, '\n')
+	return writeFileAtomic(m.vaultPath, out, 0o600)
+}
+
+func stableAccountID(adapter, user string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(adapter)) + ":" + strings.ToLower(strings.TrimSpace(user))))
+	return adapter + "-" + hex.EncodeToString(sum[:6])
+}
+
+func timePtrEqual(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Equal(*b)
+}
+
+func jsonRawEqual(a, b json.RawMessage) bool {
+	ta := bytes.TrimSpace(a)
+	tb := bytes.TrimSpace(b)
+	if len(ta) == 0 && len(tb) == 0 {
+		return true
+	}
+	if bytes.Equal(ta, tb) {
+		return true
+	}
+	var ca, cb bytes.Buffer
+	if json.Compact(&ca, ta) == nil && json.Compact(&cb, tb) == nil {
+		return bytes.Equal(ca.Bytes(), cb.Bytes())
+	}
+	return false
+}
+
+func accountsSemanticallyEqual(a, b Account) bool {
+	return a.ID == b.ID &&
+		a.Adapter == b.Adapter &&
+		a.User == b.User &&
+		a.Email == b.Email &&
+		a.Alias == b.Alias &&
+		a.Plan == b.Plan &&
+		a.Source == b.Source &&
+		a.AuthKind == b.AuthKind &&
+		a.InPool == b.InPool &&
+		a.Lapsed == b.Lapsed &&
+		timePtrEqual(a.Until, b.Until) &&
+		jsonRawEqual(a.Auth, b.Auth) &&
+		jsonRawEqual(a.Profile, b.Profile)
+}
+
+// upsertAccount merges incoming into list. It reports whether the entry mutated and whether
+// valid credentials were newly added, rotated, or recovered from a lapsed state.
+func upsertAccount(list []Account, incoming Account) ([]Account, Account, bool, bool) {
+	now := time.Now().UTC()
+	if incoming.ID == "" {
+		incoming.ID = stableAccountID(incoming.Adapter, incoming.User)
+	}
+	if incoming.SeenAt.IsZero() {
+		incoming.SeenAt = now
+	}
+	incoming.UpdatedAt = now
+	if incoming.AuthKind == "" {
+		incoming.AuthKind = AuthKindOAuth
+	}
+
+	for i := range list {
+		if list[i].Adapter == incoming.Adapter &&
+			(list[i].ID == incoming.ID || strings.EqualFold(list[i].User, incoming.User)) {
+			existing := list[i]
+			if existing.Alias != "" && (incoming.Alias == "" || incoming.Source == "live") {
+				incoming.Alias = existing.Alias
+			}
+			incoming.ID = existing.ID
+			incoming.InPool = existing.InPool
+			if incoming.Plan == "" {
+				incoming.Plan = existing.Plan
+			}
+			if incoming.Until == nil {
+				incoming.Until = existing.Until
+			}
+			if incoming.Source == "live" && existing.Source != "" && existing.Source != "live" {
+				incoming.Source = existing.Source
+			}
+			if len(incoming.Auth) == 0 {
+				incoming.Auth = existing.Auth
+			}
+			if len(incoming.Profile) == 0 {
+				incoming.Profile = existing.Profile
+			}
+			if incoming.Email == "" && existing.Email != "" {
+				incoming.Email = existing.Email
+			}
+			if incoming.LastQuota == nil && existing.LastQuota != nil {
+				incoming.LastQuota = existing.LastQuota
+			}
+			// Preserve existing Lapsed status when re-reading identical unchanged host credentials,
+			// so expired live credentials are not silently wiped back to healthy on the next sync.
+			authUnchanged := jsonRawEqual(existing.Auth, incoming.Auth)
+			if authUnchanged && strings.TrimSpace(incoming.Lapsed) == "" && strings.TrimSpace(existing.Lapsed) != "" {
+				incoming.Lapsed = existing.Lapsed
+			}
+			if accountsSemanticallyEqual(existing, incoming) {
+				return list, existing, false, false
+			}
+			validAuth := len(bytes.TrimSpace(incoming.Auth)) > 0 && strings.TrimSpace(incoming.Lapsed) == ""
+			credentialChanged := validAuth &&
+				(!authUnchanged || strings.TrimSpace(existing.Lapsed) != "")
+			list[i] = incoming
+			return list, list[i], true, credentialChanged
+		}
+	}
+	list = append(list, incoming)
+	return list, incoming, true, len(bytes.TrimSpace(incoming.Auth)) > 0
+}
+
+func findAccountIndex(list []Account, query, adapterFilter string) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	for i, a := range list {
+		if adapterFilter != "" && a.Adapter != adapterFilter {
+			continue
+		}
+		if strings.ToLower(a.ID) == q {
+			return i
+		}
+	}
+	for i, a := range list {
+		if adapterFilter != "" && a.Adapter != adapterFilter {
+			continue
+		}
+		if strings.ToLower(a.User) == q || strings.ToLower(a.Email) == q || strings.ToLower(a.Alias) == q {
+			return i
+		}
+	}
+	return -1
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return procutil.WriteFileAtomic(path, data, perm)
+}

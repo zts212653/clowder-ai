@@ -1,0 +1,90 @@
+/* SettingsHeader — unified top bar across all settings tabs and subpages */
+
+.settings-head {
+  min-height: 56px;
+  padding: 8px 24px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  font-size: 1.28571rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  flex-shrink: 0;
+}
+
+.settings-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-head-title {
+  font-size: 1.28571rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.settings-head-crumb {
+  min-width: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-head-back {
+  height: 28px;
+  padding: 0 7px 0 4px;
+  margin-left: -6px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.settings-head-back:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.settings-head-sep {
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--ink-3);
+  opacity: 0.65;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.settings-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 680px) {
+  .settings-head {
+    min-height: 48px;
+    padding: 8px 14px;
+    gap: 8px;
+  }
+}

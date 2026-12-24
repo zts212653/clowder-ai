@@ -1,0 +1,695 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+// turnRunner encapsulates the per-turn state and phased lifecycle of executeTask:
+// prepare -> start stream -> attempt/retry loop -> finalize.
+type turnRunner struct {
+	e    *Engine
+	ctx  context.Context
+	slot *agentSlot
+	task queuedTask
+
+	agent           store.Agent
+	tp              store.Topic
+	runner          runtime.Runner
+	allAgents       []store.Agent
+	agentNames      map[string]string
+	sess            store.AgentSession
+	turnLocale      i18n.Locale
+	sysPrompt       string
+	concurrentPeers []ConcurrentPeerHint
+	exhaustedPeers  []ExhaustedPeerHint
+	snapshot        contextSnapshot
+	spec            runtime.AdapterSpec
+
+	cwd                    string
+	cwdErr                 error
+	additionalDirs         []string
+	channel                store.MessageChannel
+	apiURL                 string
+	binPath                string
+	dataPath               string
+	runEnv                 map[string]string
+	stripEnv               []string
+	baseTriggerAttachments []runtime.Attachment
+	retryDelays            []time.Duration
+
+	executedAccount  string
+	accountBindErr   error
+	cleanups         []func()
+	failoverCleanups []func()
+
+	seg       *runSegment
+	stopFlush chan struct{}
+	flushDone chan struct{}
+	flushOnce sync.Once
+
+	promptRes              TurnPromptResult
+	seenAtStart            int64
+	initialRequestedSessID string
+	requestedSessID        string
+	newSessID              string
+	persistedSessID        string
+	sessLastEffort         string
+	sessLastContextHash    string
+	recordedLastEffort     string
+
+	accUsage              store.Usage
+	hasAccUsage           bool
+	durationIncomplete    bool
+	apiDurationIncomplete bool
+	requestedModel        string
+	reroutedFromModel     string
+	modelRerouted         bool
+	observedModel         string
+	observedEffort        string
+	effectiveEffort       string
+	effortSource          string
+	lastPublishedUsage    store.Usage
+
+	turnStart            time.Time
+	firstContentAt       time.Time
+	toolUseCount         int
+	toolIntervals        []timeInterval
+	attempt              int
+	hasModelProgress     bool
+	hasNonWhitespaceText bool
+	hasThinking          bool
+	retriedFresh         bool
+	quotaFailoverTried   bool
+	transientRetries     int
+	emptyReplyRetries    int
+	currentPrompt        string
+	currentAttachments   []runtime.Attachment
+	errText              string
+	errPhase             string
+	finalCls             ClassifiedError
+}
+
+func (tr *turnRunner) addCleanup(fn func()) {
+	if fn != nil {
+		tr.cleanups = append(tr.cleanups, fn)
+	}
+}
+
+func (tr *turnRunner) addFailoverCleanup(fn func()) {
+	if fn != nil {
+		tr.failoverCleanups = append(tr.failoverCleanups, fn)
+	}
+}
+
+func runCleanupSlice(list *[]func()) {
+	fns := *list
+	*list = nil
+	for _, fn := range fns {
+		defer fn()
+	}
+}
+
+func (tr *turnRunner) runCleanups() {
+	runCleanupSlice(&tr.cleanups)
+}
+
+func (tr *turnRunner) runFailoverCleanups() {
+	runCleanupSlice(&tr.failoverCleanups)
+}
+
+func (tr *turnRunner) stopFlusher() {
+	if tr.stopFlush == nil {
+		return
+	}
+	tr.flushOnce.Do(func() {
+		close(tr.stopFlush)
+		<-tr.flushDone
+	})
+}
+
+func (e *Engine) executeTask(ctx context.Context, slot *agentSlot, task queuedTask) (status store.MessageStatus, suppressReturn bool) {
+	defer func() {
+		if status == "" {
+			if ctx.Err() != nil {
+				status = store.StatusInterrupted
+			} else {
+				status = store.StatusError
+			}
+		}
+	}()
+
+	tr := &turnRunner{
+		e:        e,
+		ctx:      ctx,
+		slot:     slot,
+		task:     task,
+		errPhase: "执行出错",
+	}
+	defer tr.runCleanups()
+
+	if !tr.prepare() {
+		return
+	}
+	if store.IsGroupTopicExternalKey(tr.tp.ExternalKey) && tr.channel != store.ChannelDM {
+		stopGroupWorking := e.startGroupTurnWorking(tr.task.topicID, tr.agent)
+		tr.addCleanup(stopGroupWorking)
+	}
+
+	msg, ok := tr.createMessageAndPrepareEnv()
+	if !ok {
+		return
+	}
+
+	tr.applyBeforeRunHook()
+	tr.startStreaming(msg)
+	defer tr.stopStreaming()
+	defer tr.stopFlusher()
+	defer tr.runFailoverCleanups()
+
+	tr.runAttempts()
+	return tr.finalize()
+}
+
+func (tr *turnRunner) prepare() bool {
+	e := tr.e
+	ctx := tr.ctx
+	task := tr.task
+
+	agent, err := e.store.GetResolvedAgent(ctx, task.agentID)
+	if err != nil {
+		e.updateTopicStatus(task.topicID, store.TopicError, fmt.Sprintf("未找到成员 %q", task.agentID))
+		return false
+	}
+	tp, err := e.store.GetTopic(ctx, task.topicID)
+	if err != nil {
+		return false
+	}
+	runner, err := e.runners.Get(agent.Adapter)
+	if err != nil {
+		e.updateTopicStatus(task.topicID, store.TopicError, err.Error())
+		return false
+	}
+
+	allAgents, _ := e.listResolvedAgents(ctx)
+	agentNames := make(map[string]string, len(allAgents))
+	for _, a := range allAgents {
+		agentNames[a.ID] = a.DisplayName
+	}
+
+	sess, _ := e.store.GetAgentSession(ctx, task.topicID, agent.ID)
+	apiURL, binPath, dataPath := e.getCLIEnv()
+	tr.apiURL = apiURL
+	tr.binPath = binPath
+	tr.dataPath = dataPath
+
+	turnLocale := e.resolvedLocale(ctx)
+	sysPrompt, compCtx, fallbackInstr := tr.buildTurnSystemPrompt(agent, tp, allAgents, apiURL, dataPath, turnLocale)
+	var concurrentPeers []ConcurrentPeerHint
+	if apiURL != "" {
+		concurrentPeers = e.SameProjectActivePeers(ctx, tp, agentNames)
+	}
+	exhaustedPeers := CollectExhaustedPeerHints(agent.ID, allAgents, turnLocale)
+
+	spec, _ := runtime.FindSpec(agent.Adapter)
+
+	tr.agent = agent
+	tr.tp = tp
+	tr.runner = runner
+	tr.allAgents = allAgents
+	tr.agentNames = agentNames
+
+	e.mu.Lock()
+	tr.slot.activeAdapter = strings.ToLower(strings.TrimSpace(agent.Adapter))
+	tr.slot.activeAccountID = strings.TrimSpace(agent.AccountID)
+	e.mu.Unlock()
+	tr.addCleanup(func() {
+		e.mu.Lock()
+		tr.slot.activeAdapter = ""
+		tr.slot.activeAccountID = ""
+		e.mu.Unlock()
+	})
+	tr.sess = sess
+	tr.sessLastEffort = sess.LastEffort
+	tr.sessLastContextHash = sess.LastContextHash
+	tr.turnLocale = turnLocale
+	tr.sysPrompt = sysPrompt
+	tr.concurrentPeers = concurrentPeers
+	tr.exhaustedPeers = exhaustedPeers
+	tr.snapshot = BuildDynamicContextSnapshot(agent, tp, allAgents, compCtx, fallbackInstr)
+	tr.spec = spec
+	tr.requestedSessID = sess.CLISessionID
+	tr.persistedSessID = sess.CLISessionID
+	tr.requestedModel = strings.TrimSpace(agent.Model)
+	tr.retryDelays = e.getTransientRetryDelays()
+
+	tr.promptRes, tr.seenAtStart = tr.preparePrompt(tr.requestedSessID)
+
+	if len(tp.Projects) > 0 {
+		validCwd, cwdErr := store.ValidateProjectPath(tp.Projects[0].Path)
+		if cwdErr != nil {
+			tr.cwdErr = fmt.Errorf("项目工作目录无效（%s）：%w", tp.Projects[0].Path, cwdErr)
+		} else {
+			tr.cwd = validCwd
+		}
+		for _, p := range tp.Projects[1:] {
+			validAdd, addErr := store.ValidateProjectPath(p.Path)
+			if addErr == nil && validAdd != "" && !procutil.SamePath(validAdd, tr.cwd) {
+				tr.additionalDirs = append(tr.additionalDirs, validAdd)
+			}
+		}
+	}
+
+	tr.channel = task.replyChannel
+	if tr.channel == "" {
+		tr.channel = store.ChannelPublic
+	}
+	return true
+}
+
+func (tr *turnRunner) buildTurnSystemPrompt(
+	agent store.Agent,
+	tp store.Topic,
+	allAgents []store.Agent,
+	apiURL, dataPath string,
+	turnLocale i18n.Locale,
+) (sysPrompt, compCtx, fallbackInstr string) {
+	e := tr.e
+	ctx := tr.ctx
+
+	var commonsSchema []string
+	if apiURL != "" && dataPath != "" {
+		schemaCtx, cancelSchema := context.WithTimeout(ctx, 2*time.Second)
+		commonsSchema, _ = store.CommonsSchema(schemaCtx, dataPath)
+		cancelSchema()
+	}
+
+	ph := e.snapshotPromptHooks()
+
+	if ph.fallbackInstructions != nil {
+		fallbackInstr = ph.fallbackInstructions(agent.Adapter)
+	}
+	lineage := e.buildTopicLineage(ctx, tp)
+	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", commonsSchema, fallbackInstr, lineage, turnLocale)
+	// Dedicated friend topics must never receive the owner's living memories.
+	if ph.companionPrompt != nil && !store.IsFriendTopicExternalKey(tp.ExternalKey) {
+		if compCtx = strings.TrimSpace(ph.companionPrompt(agent.ID, tp.ID)); compCtx != "" {
+			sysPrompt += "\n\n" + compCtx
+		}
+	}
+	if apiURL != "" && ph.friendsPrompt != nil {
+		if frCtx := strings.TrimSpace(ph.friendsPrompt(turnLocale)); frCtx != "" {
+			sysPrompt += "\n\n" + frCtx
+		}
+	}
+	if ph.groupPrompt != nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
+		if grpCtx := strings.TrimSpace(ph.groupPrompt(tp.ID, turnLocale)); grpCtx != "" {
+			sysPrompt += "\n\n" + grpCtx
+		}
+	}
+	return sysPrompt, compCtx, fallbackInstr
+}
+
+func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) {
+	e := tr.e
+	ctx := tr.ctx
+	task := tr.task
+
+	allMsgs, _ := e.store.ListMessages(ctx, task.topicID, 0)
+	if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) {
+		if trigFriendID, trigThreadID := extractFriendTriggerContext(task.trigger); trigThreadID != "" {
+			filteredMsgs := make([]store.Message, 0, len(allMsgs))
+			for _, m := range allMsgs {
+				if m.Seq > task.trigger.Seq {
+					if mFriendID, mThreadID := extractFriendTriggerContext(m); mThreadID != "" && (mThreadID != trigThreadID || mFriendID != trigFriendID) {
+						continue
+					}
+				}
+				filteredMsgs = append(filteredMsgs, m)
+			}
+			allMsgs = filteredMsgs
+		}
+	}
+	var seenIDs map[string]bool
+	if cliSessID != "" {
+		seenIDs, _ = e.store.ListSeenMessageIDs(ctx, task.topicID, tr.agent.ID)
+	}
+	seenAtStart := task.trigger.Seq
+	for _, m := range allMsgs {
+		if m.Status != store.StatusStreaming && m.Seq > seenAtStart {
+			seenAtStart = m.Seq
+		}
+	}
+	res := buildTurnPromptWithLimitAndLocaleOpts(
+		tr.agent,
+		tr.agentNames,
+		allMsgs,
+		seenIDs,
+		cliSessID != "",
+		task.trigger,
+		task.critique,
+		task.handoffGoal,
+		maxHistoryRunes, maxPerMsgRunes, tr.turnLocale, e.formatExternalEventPromptForLocale,
+		tr.concurrentPeers...,
+	)
+	latestTP := tr.tp
+	if fresh, gErr := e.store.GetTopic(ctx, task.topicID); gErr == nil {
+		latestTP = fresh
+	}
+	if quotaNotice := FormatExhaustedPeersNotice(tr.exhaustedPeers, tr.turnLocale); quotaNotice != "" {
+		if strings.TrimSpace(res.Prompt) != "" {
+			res.Prompt = quotaNotice + "\n\n" + res.Prompt
+		} else {
+			res.Prompt = quotaNotice
+		}
+	}
+	if goalPrefix := formatEndlessGoalPrefixForLocale(latestTP, tr.agent, task.trigger, tr.turnLocale); goalPrefix != "" {
+		if strings.TrimSpace(res.Prompt) != "" {
+			res.Prompt = goalPrefix + "\n\n" + res.Prompt
+		} else {
+			res.Prompt = goalPrefix
+		}
+	}
+	if refHints := e.resolveReferencedTopicHints(ctx, task.topicID, task.trigger.Content); len(refHints) > 0 {
+		if refBlock := formatReferencedTopicsBlockForLocale(refHints, tr.turnLocale); refBlock != "" {
+			res.Prompt += "\n\n" + refBlock
+		}
+	}
+	if hint := formatTopicTitleHintForLocale(latestTP, task.trigger, tr.turnLocale); hint != "" {
+		res.Prompt += "\n\n" + hint
+	}
+	if task.endlessRound > 0 {
+		res.Prompt += "\n\n" + formatEndlessContinuationHint(
+			task.endlessRound,
+			task.endlessFreshSession,
+			strings.TrimSpace(latestTP.EndlessGoal) != "",
+			tr.turnLocale,
+		)
+	}
+	if langHint := formatTurnLanguageDirective(tr.turnLocale, task.trigger.Channel == store.ChannelDM); langHint != "" {
+		if strings.TrimSpace(res.Prompt) != "" {
+			res.Prompt += "\n\n" + langHint
+		} else {
+			res.Prompt = langHint
+		}
+	}
+	if idAnchor := formatTurnIdentityAnchorForLocale(tr.agent, latestTP, task.trigger, tr.turnLocale); idAnchor != "" {
+		if strings.TrimSpace(res.Prompt) != "" {
+			res.Prompt += "\n\n" + idAnchor
+		} else {
+			res.Prompt = idAnchor
+		}
+	}
+	if cliSessID == "" {
+		tr.sessLastContextHash = ""
+	} else {
+		res.Prompt = tr.snapshot.forTurn(tr.sessLastContextHash, tr.turnLocale, tr.spec.SystemPromptMode) + res.Prompt
+	}
+	return res, seenAtStart
+}
+
+func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
+	e := tr.e
+	task := tr.task
+
+	createRec := store.Message{
+		TopicID:          task.topicID,
+		Channel:          tr.channel,
+		SenderType:       store.SenderAgent,
+		SenderName:       tr.agent.DisplayName,
+		AgentID:          tr.agent.ID,
+		RecipientAgentID: task.replyToAgentID,
+		RoutingNote:      task.routingNote,
+		Status:           store.StatusStreaming,
+		TriggerMessageID: task.trigger.ID,
+		HopDepth:         task.hopDepth,
+	}
+	if tr.channel == store.ChannelDM && task.replyToTopicID != "" && task.replyToTopicID != task.topicID {
+		createRec.PeerTopicID = task.replyToTopicID
+		createRec.PeerTopicTitle = task.replyToTopicTitle
+		createRec.PeerDirection = store.PeerDirOut
+	}
+	msg, err := e.store.CreateMessage(context.Background(), createRec)
+	if err != nil {
+		return store.Message{}, false
+	}
+
+	e.mu.Lock()
+	initStartedAt := tr.slot.startedAt
+	e.mu.Unlock()
+	workingData := map[string]any{"agentId": tr.agent.ID, "status": "working", "messageId": msg.ID}
+	if !initStartedAt.IsZero() {
+		workingData["startedAt"] = initStartedAt.Format(time.RFC3339Nano)
+	}
+	e.broker.Publish(task.topicID, SSEEvent{
+		Type: "agent_status",
+		Data: workingData,
+	})
+	e.broker.Publish(task.topicID, SSEEvent{Type: "message_created", Data: msg})
+
+	apiURL, binPath, dataPath := tr.apiURL, tr.binPath, tr.dataPath
+	if apiURL != "" {
+		if binPath == "" {
+			binPath = "clowder"
+		}
+		tr.runEnv = map[string]string{
+			"CLOWDER_API_URL":    apiURL,
+			"CLOWDER_TOPIC_ID":   task.topicID,
+			"CLOWDER_MESSAGE_ID": msg.ID,
+			"CLOWDER_AGENT_ID":   tr.agent.ID,
+			"CLOWDER_BIN":        binPath,
+			"CLOWDER_DATA_PATH":  dataPath,
+			"CLOWDER_LOCALE":     string(tr.turnLocale),
+		}
+	}
+	if friendDeviceID, friendThreadID := extractFriendTriggerContext(task.trigger); friendDeviceID != "" && friendThreadID != "" {
+		if tr.runEnv == nil {
+			tr.runEnv = map[string]string{}
+		}
+		tr.runEnv[FriendDeviceIDEnv] = friendDeviceID
+		tr.runEnv[FriendThreadIDEnv] = friendThreadID
+	}
+	if visualDir, vErr := TopicVisualDir(dataPath, task.topicID); vErr == nil && visualDir != "" {
+		if mkErr := os.MkdirAll(visualDir, 0700); mkErr == nil {
+			if tr.runEnv == nil {
+				tr.runEnv = map[string]string{}
+			}
+			tr.runEnv["CLOWDER_VISUAL_DIR"] = visualDir
+			tr.runEnv["ORCA_CHAT_SCRATCH_DIR"] = visualDir
+		}
+	}
+	if attDir, aErr := TopicAttachmentsDir(dataPath, task.topicID); aErr == nil && attDir != "" {
+		if info, statErr := os.Stat(attDir); statErr == nil && info.IsDir() {
+			if attDir != tr.cwd {
+				tr.additionalDirs = append(tr.additionalDirs, attDir)
+			}
+		}
+	}
+
+	tr.baseTriggerAttachments = toRuntimeAttachments(task.trigger.Attachments)
+	if task.trigger.SenderType == store.SenderUser && task.trigger.Content != "" {
+		refDirs, refImgs := extractReferencedLocalPaths(task.trigger.Content, tr.cwd, tr.additionalDirs, tr.baseTriggerAttachments)
+		if len(refDirs) > 0 {
+			tr.additionalDirs = append(tr.additionalDirs, refDirs...)
+		}
+		if len(refImgs) > 0 {
+			tr.baseTriggerAttachments = append(tr.baseTriggerAttachments, refImgs...)
+		}
+	}
+	return msg, true
+}
+
+func (tr *turnRunner) applyBeforeRunHook() {
+	e := tr.e
+	e.hooks.mu.RLock()
+	beforeHook := e.hooks.turns.beforeRun
+	e.hooks.mu.RUnlock()
+	if beforeHook == nil {
+		return
+	}
+	binding, bErr := beforeHook(tr.ctx, tr.agent)
+	if bErr != nil {
+		tr.accountBindErr = bErr
+		return
+	}
+	tr.executedAccount = strings.TrimSpace(binding.AccountLabel)
+	if binding.ResetSession && tr.requestedSessID != "" {
+		tr.requestedSessID = ""
+		tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
+	}
+	if len(binding.ExtraEnv) > 0 {
+		if tr.runEnv == nil {
+			tr.runEnv = map[string]string{}
+		}
+		for k, v := range binding.ExtraEnv {
+			tr.runEnv[k] = v
+		}
+	}
+	tr.stripEnv = binding.StripEnv
+	tr.addCleanup(binding.Cleanup)
+}
+
+const streamPersistInterval = 2500 * time.Millisecond
+
+func (tr *turnRunner) startStreaming(msg store.Message) {
+	e := tr.e
+	sb := e.registerStream(tr.task.topicID, msg.ID)
+	tr.seg = newRunSegment(e, tr.slot, tr.task, msg, tr.channel, sb)
+	e.mu.Lock()
+	tr.slot.activeMsgID = msg.ID
+	tr.slot.activeSeg = tr.seg
+	e.mu.Unlock()
+
+	tr.stopFlush = make(chan struct{})
+	tr.flushDone = make(chan struct{})
+	go func() {
+		defer close(tr.flushDone)
+		ticker := time.NewTicker(streamPersistInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-tr.stopFlush:
+				return
+			case <-ticker.C:
+				tr.seg.flush()
+			case <-tr.seg.flushSignal():
+				tr.seg.flush()
+			}
+		}
+	}()
+}
+
+func (tr *turnRunner) stopStreaming() {
+	if tr.seg == nil {
+		return
+	}
+	tr.e.unregisterStream(tr.seg.currentMsgID())
+	tr.e.mu.Lock()
+	if tr.slot.activeSeg == tr.seg {
+		tr.slot.activeSeg = nil
+	}
+	tr.e.mu.Unlock()
+}
+
+func (tr *turnRunner) runAttempts() {
+	tr.initialRequestedSessID = tr.requestedSessID
+	tr.newSessID = tr.requestedSessID
+	tr.turnStart = time.Now()
+	tr.currentPrompt = tr.promptRes.Prompt
+	tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
+
+	applog.Info("engine", "turn.start",
+		"topic", applog.ShortID(tr.task.topicID),
+		"agent", tr.agent.ID,
+		"adapter", tr.agent.Adapter,
+		"model", tr.agent.Model,
+		"trigger", tr.task.trigger.SenderType,
+		"channel", tr.channel,
+		"resume", tr.requestedSessID != "",
+		"account", tr.executedAccount,
+	)
+
+	for {
+		if tr.cwdErr != nil {
+			tr.errText = tr.cwdErr.Error()
+			tr.errPhase = "工作目录校验失败"
+			break
+		}
+		if tr.accountBindErr != nil {
+			tr.errText = tr.accountBindErr.Error()
+			tr.errPhase = "账号准备失败"
+			break
+		}
+		tr.errText = ""
+		tr.seg.resetActiveThinking()
+		runReqSessID := tr.requestedSessID
+		var runEffort string
+		runEffort, tr.recordedLastEffort, tr.effectiveEffort, tr.effortSource = tr.e.resolveTurnEffort(
+			tr.ctx, tr.tp, tr.agent, runReqSessID, tr.sessLastEffort, tr.task.effortOverride,
+		)
+		tr.publishLiveUsage(nil)
+
+		runStripEnv := tr.stripEnv
+		if tr.runEnv[FriendThreadIDEnv] == "" {
+			runStripEnv = append(append([]string(nil), tr.stripEnv...), FriendThreadIDEnv, FriendDeviceIDEnv)
+		}
+		handle, runErr := tr.runner.Run(tr.ctx, runtime.RunRequest{
+			AgentID:          tr.agent.ID,
+			Model:            tr.agent.Model,
+			ReasoningEffort:  runEffort,
+			CodexServiceTier: tr.agent.CodexServiceTier,
+			Cwd:              tr.cwd,
+			AdditionalDirs:   tr.additionalDirs,
+			SessionID:        runReqSessID,
+			SystemPrompt:     tr.sysPrompt,
+			Prompt:           tr.currentPrompt,
+			Attachments:      tr.currentAttachments,
+			Env:              tr.runEnv,
+			StripEnv:         runStripEnv,
+		})
+		if runErr != nil {
+			if tr.handleStartError(runReqSessID, runErr) {
+				tr.attempt++
+				continue
+			}
+			break
+		}
+
+		tr.bindActiveHandle(handle)
+		attemptUsage := tr.consumeAttemptEvents(handle, tr.attempt)
+		tr.clearActiveHandle(handle)
+		tr.mergeUsage(attemptUsage)
+
+		if tr.ctx.Err() != nil {
+			break
+		}
+		if tr.errText == "" {
+			if tr.handleEmptyReplyGuard() {
+				tr.attempt++
+				continue
+			}
+			break
+		}
+
+		cls := ClassifyRuntimeError(nil, tr.errText)
+		if tr.tryQuotaFailover(cls) || tr.tryStreamSessionRebuild(runReqSessID, cls) || tr.tryTransientErrorRetry(runReqSessID, cls) {
+			tr.attempt++
+			continue
+		}
+
+		tr.errPhase = "执行出错"
+		tr.finalCls = cls
+		break
+	}
+}
+
+func (tr *turnRunner) bindActiveHandle(handle runtime.RunHandle) {
+	tr.e.mu.Lock()
+	tr.slot.handle = handle
+	if tr.slot.handleReady != nil {
+		select {
+		case <-tr.slot.handleReady:
+		default:
+			close(tr.slot.handleReady)
+		}
+	}
+	tr.e.mu.Unlock()
+}
+
+func (tr *turnRunner) clearActiveHandle(handle runtime.RunHandle) {
+	tr.e.mu.Lock()
+	if tr.slot.handle == handle {
+		tr.slot.handle = nil
+	}
+	tr.e.mu.Unlock()
+}

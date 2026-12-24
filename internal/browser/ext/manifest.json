@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Clowder Browser",
+  "version": "0.1.0",
+  "description": "Lets agents in Clowder AI use your signed-in Chrome tabs in isolated tab groups and automatically closes finished agent tabs.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhgCd3yO7tksIyRncVwqI6JClQY8wvR8o4xWJwt/9MxKdlYwlGhkrCZf75mQhAoWvrrU26DW4jfCTppBFQjsZ5/QHQUK/+2NX9mi+AgnCShp1nAuX/33ZgTf4g+4JiXwhzJgDoLbRJu8vvXLZo0eSBsGHBjHz3aEhbnGBkQ5EEg8Pwve9tAazZjuFpWPrJSMgtG/tEVYlJFBW/w+3jS6Iix0QiRQ1oPntPdFAxMGzEuIe7akShLObiKP/TRe2TWa+Ys/qd6G1+qA4Trs5MveQCqVtRODBLl2n3D7f9vSJgSCFggdDiKtqmsYEut7ggjRoA4hapAp/6us6ku0eaGtVrwIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "Clowder Browser", "default_popup": "popup.html" },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  }
+}

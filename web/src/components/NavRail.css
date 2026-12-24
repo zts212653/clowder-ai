@@ -1,0 +1,146 @@
+/* Slim Left Navigation Rail (44px) — workspace tools, plugins & settings */
+
+.nav-rail {
+  width: 44px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px 6px 2px 0;
+  margin-right: 6px;
+  border-right: 1px solid var(--hairline);
+  user-select: none;
+}
+
+.nav-rail-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.nav-rail-sep {
+  width: 20px;
+  height: 1px;
+  background: var(--hairline);
+  margin: 7px 0;
+  flex-shrink: 0;
+}
+
+.nav-rail-tools {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.nav-rail-tools::-webkit-scrollbar {
+  display: none;
+}
+
+.nav-rail-bottom {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.nav-rail-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.nav-rail-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.nav-rail-btn.is-selected {
+  background: var(--paper);
+  color: var(--ink-strong);
+  box-shadow: var(--shadow-island);
+}
+
+/* Stay inside the 44px rail (38px content width) so overflow-x: hidden never clips the ring. */
+.nav-rail-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 2px var(--blue-tint);
+  color: var(--ink-strong);
+}
+
+.nav-rail-btn.is-selected:focus-visible {
+  box-shadow: var(--shadow-island), 0 0 0 2px var(--blue-tint);
+}
+
+.nav-rail-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 1.5px var(--shell);
+}
+
+.nav-rail-btn.is-selected .nav-rail-dot {
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.nav-rail-dot.is-blue {
+  background: var(--blue);
+}
+
+.nav-rail-dot.is-green {
+  background: var(--green);
+}
+
+.nav-rail-dot.is-error {
+  background: var(--danger);
+}
+
+.nav-rail-working {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border-radius: 50%;
+  background: var(--shell);
+}
+
+.nav-rail-btn.is-selected .nav-rail-working {
+  background: var(--paper);
+}
+
+.nav-rail-dot.is-breathing {
+  animation: nav-rail-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes nav-rail-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+}

@@ -1,0 +1,205 @@
+/* Inline MCP diff & baseline picker (colocated with DiscoveredMcpSection) */
+
+.lib-tag.is-err {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.lib-tag.is-err::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.lib-tag.is-blue {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.lib-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lib-diff-title {
+  font-size: 0.85714rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.lib-diff-hint {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+}
+
+.lib-diff-variants {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lib-diff-card {
+  background: var(--paper);
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lib-diff-card.is-selected {
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+
+.lib-diff-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lib-diff-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.89286rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+  cursor: pointer;
+}
+
+.lib-diff-radio input {
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+.lib-diff-kv {
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.lib-diff-kv code {
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  background: var(--subtle);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--ink);
+}
+
+.lib-diff-targets {
+  background: var(--paper);
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lib-diff-checks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px 0 6px;
+  border-radius: 7px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  background: var(--subtle);
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lib-diff-pill input {
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+.lib-diff-pill.is-checked {
+  background: var(--paper);
+  color: var(--ink-strong);
+  border-color: var(--hairline-strong);
+}
+
+.lib-diff-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lib-diff-backup {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.lib-diff-backup code {
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  color: var(--ink-2);
+}
+
+.lib-residual-foot {
+  padding: 0 14px 10px 51px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.lib-group-count {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-browser-chev {
+  flex: none;
+  color: var(--ink-3);
+  transition: transform 160ms ease;
+}
+
+.lib-row.is-open .lib-browser-chev {
+  transform: rotate(90deg);
+}
+
+@media (max-width: 768px) {
+  .lib-residual-foot {
+    padding-left: 14px;
+  }
+
+  .lib-diff-kv {
+    padding-left: 0;
+  }
+
+  .lib-group-item > .lib-row {
+    flex-wrap: wrap;
+  }
+
+  .lib-group-item > .lib-row > .lib-browser-acts {
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+}

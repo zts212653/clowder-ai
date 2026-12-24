@@ -1,0 +1,204 @@
+package updater
+
+import (
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/tc-hib/winres"
+	"github.com/tc-hib/winres/version"
+)
+
+var winManifestVersionRe = regexp.MustCompile(`(name="com\.clowder-ai\.desktop"\s+version=")[^"]+(")`)
+
+func winresArchForGOARCH(goarch string) (winres.Arch, error) {
+	switch strings.ToLower(strings.TrimSpace(goarch)) {
+	case "amd64":
+		return winres.ArchAMD64, nil
+	case "arm64":
+		return winres.ArchARM64, nil
+	case "386":
+		return winres.ArchI386, nil
+	default:
+		return "", fmt.Errorf("unsupported Windows arch for resource embedding: %q", goarch)
+	}
+}
+
+// buildWinDesktopResourceSet loads the Windows desktop icon, manifest, and
+// version metadata from repoRoot/build/desktop/windows into a Win32 resource
+// set matching `wails3 generate syso` (app icon at resource ID 3 / RT_ICON).
+func buildWinDesktopResourceSet(repoRoot, ver string) (*winres.ResourceSet, error) {
+	winDir := filepath.Join(repoRoot, "build", "desktop", "windows")
+	iconPath := filepath.Join(winDir, "icon.ico")
+	manifestPath := filepath.Join(winDir, "wails.exe.manifest")
+	infoPath := filepath.Join(winDir, "info.json")
+
+	rs := &winres.ResourceSet{}
+
+	iconFile, err := os.Open(iconPath)
+	if err != nil {
+		return nil, fmt.Errorf("open Windows icon %s: %w", iconPath, err)
+	}
+	ico, icoErr := winres.LoadICO(iconFile)
+	closeErr := iconFile.Close()
+	if icoErr != nil {
+		return nil, fmt.Errorf("decode Windows icon %s: %w", iconPath, icoErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close Windows icon %s: %w", iconPath, closeErr)
+	}
+	// Wails v3 loads the window/tray/dialog app icon from resource ID 3 (RT_ICON).
+	if err := rs.SetIcon(winres.RT_ICON, ico); err != nil {
+		return nil, fmt.Errorf("embed Windows icon: %w", err)
+	}
+
+	numVer, hasSemver := parseNumericWinVersion(ver)
+
+	if manifestData, err := os.ReadFile(manifestPath); err == nil {
+		if hasSemver {
+			manifestData = winManifestVersionRe.ReplaceAll(manifestData, []byte("${1}"+numVer+".0${2}"))
+		}
+		xmlManifest, err := winres.AppManifestFromXML(manifestData)
+		if err != nil {
+			return nil, fmt.Errorf("parse Windows manifest %s: %w", manifestPath, err)
+		}
+		rs.SetManifest(xmlManifest)
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read Windows manifest %s: %w", manifestPath, err)
+	}
+
+	if infoData, err := os.ReadFile(infoPath); err == nil && len(strings.TrimSpace(string(infoData))) > 0 {
+		var vi version.Info
+		if err := vi.UnmarshalJSON(infoData); err != nil {
+			return nil, fmt.Errorf("parse Windows version info %s: %w", infoPath, err)
+		}
+		if hasSemver {
+			vi.SetFileVersion(numVer)
+			vi.SetProductVersion(numVer)
+			displayVer := strings.TrimPrefix(strings.TrimSpace(ver), "v")
+			if displayVer == "" {
+				displayVer = numVer
+			}
+			_ = vi.Set(version.LangDefault, version.FileVersion, displayVer)
+			_ = vi.Set(version.LangDefault, version.ProductVersion, displayVer)
+		}
+		rs.SetVersionInfo(vi)
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read Windows version info %s: %w", infoPath, err)
+	}
+
+	return rs, nil
+}
+
+func parseNumericWinVersion(ver string) (string, bool) {
+	sv, ok := parseSemver(ver)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%d.%d.%d", sv.major, sv.minor, sv.patch), true
+}
+
+// generateWinDesktopSyso writes a Windows COFF resource object (.syso) for
+// cmd/clowder-desktop so `go build` embeds the app icon, DPI manifest, and
+// version metadata into clowder-desktop.exe without requiring an external wails3 CLI.
+func generateWinDesktopSyso(repoRoot, outPath, goarch, ver string) error {
+	targetArch, err := winresArchForGOARCH(goarch)
+	if err != nil {
+		return err
+	}
+	rs, err := buildWinDesktopResourceSet(repoRoot, ver)
+	if err != nil {
+		return err
+	}
+
+	tmpPath := outPath + ".tmp"
+	f, err := os.Create(tmpPath)
+	if err != nil {
+		return fmt.Errorf("create Windows resource object %s: %w", tmpPath, err)
+	}
+	writeErr := rs.WriteObject(f, targetArch)
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = procutil.Remove(tmpPath)
+		return fmt.Errorf("write Windows resource object: %w", writeErr)
+	}
+	if closeErr != nil {
+		_ = procutil.Remove(tmpPath)
+		return fmt.Errorf("close Windows resource object: %w", closeErr)
+	}
+	if err := procutil.RenameWithRetry(tmpPath, outPath); err != nil {
+		_ = procutil.Remove(tmpPath)
+		return fmt.Errorf("install Windows resource object %s: %w", outPath, err)
+	}
+	return nil
+}
+
+// prepareWinDesktopSyso stages cmd/clowder-desktop/rsrc_windows_<arch>.syso for
+// a single source build and returns a cleanup callback that removes it if we created it.
+func prepareWinDesktopSyso(repoRoot, goarch, ver string) (func(), error) {
+	sysoPath := filepath.Join(repoRoot, "cmd", "clowder-desktop", fmt.Sprintf("rsrc_windows_%s.syso", goarch))
+	if _, err := os.Stat(sysoPath); err == nil {
+		// Respect a pre-existing .syso (e.g. manually generated by caller).
+		return func() {}, nil
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err := generateWinDesktopSyso(repoRoot, sysoPath, goarch, ver); err != nil {
+		return nil, err
+	}
+	return func() {
+		_ = procutil.Remove(sysoPath)
+	}, nil
+}
+
+func buildWinDesktopFromSource(opts DesktopSourceOptions, tmpDir, ver, ldflags string) error {
+	if opts.Out != nil {
+		fmt.Fprintf(opts.Out, "正在从源码构建桌面版（%s）...\n", opts.Install.Path)
+	}
+	cleanupSyso, err := prepareWinDesktopSyso(opts.RepoRoot, runtime.GOARCH, ver)
+	if err != nil {
+		return fmt.Errorf("准备 Windows 桌面版图标与资源失败: %w", err)
+	}
+	defer cleanupSyso()
+
+	desktopBin := filepath.Join(tmpDir, "clowder-desktop.exe")
+	cmd := procutil.Command("go", "build", "-tags", "production", "-trimpath", "-ldflags", ldflags+" -H windowsgui", "-o", desktopBin, "./cmd/clowder-desktop")
+	cmd.Dir = opts.RepoRoot
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd.Stdout = opts.Out
+	cmd.Stderr = opts.Out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("构建 Windows 桌面版失败: %w", err)
+	}
+	items := []fileReplace{{target: opts.Install.Path, src: desktopBin}}
+	if opts.CLIBinPath != "" && opts.Install.CLIBinPath != "" && !sameCleanPath(opts.CLIBinPath, opts.Install.CLIBinPath) {
+		items = append(items, fileReplace{target: opts.Install.CLIBinPath, src: opts.CLIBinPath})
+	}
+	if err := replaceFilesAtomic(items); err != nil {
+		return fmt.Errorf("更新 Windows 桌面版及同目录 CLI 失败: %w", err)
+	}
+	notifyWindowsShellIconUpdated(opts.Install.Path)
+	if opts.Out != nil {
+		fmt.Fprintf(opts.Out, "已同步更新桌面版至 %s（%s）\n", ver, opts.Install.Path)
+	}
+	return nil
+}
+
+// readCOFFMachine reads the 2-byte COFF machine header from a .syso file (test helper).
+func readCOFFMachine(sysoPath string) (uint16, error) {
+	f, err := os.Open(sysoPath)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	var buf [2]byte
+	if _, err := f.Read(buf[:]); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint16(buf[:]), nil
+}

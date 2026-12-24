@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { preprocessMarkdown } from "../src/components/markdown/preprocess.ts";
+
+function joinedText(raw: string, streaming = false): string {
+  return preprocessMarkdown(raw, streaming)
+    .segments.filter((s) => s.kind === "markdown")
+    .map((s) => s.text)
+    .join("\n");
+}
+
+test("preprocessMarkdown preserves inline and fenced clowder-action text verbatim", () => {
+  const samples = [
+    "1. **当前话题接力**\n" +
+      "   - 跑 `clowder handoff`（或在回复里提到 ```clowder-action` 字样）。\n" +
+      "2. **后台私聊唤醒**\n" +
+      "   - 跑 `clowder peer send`。\n" +
+      "3. 也可以说明 `<clowder-action>` 标签。",
+    "历史示例：\n```clowder-action\n{\"action\":\"done\",\"title\":\"普通代码块\"}\n```\n\n正文收尾。",
+    "半截示例：\n```clowder-action\n{\"action\":\"done\"",
+  ];
+
+  for (const raw of samples) {
+    for (const streaming of [false, true]) {
+      const out = joinedText(raw, streaming);
+      assert.equal(out, raw, `streaming=${streaming}: markdown prose must never be stripped`);
+    }
+  }
+});
+
+test("preprocessMarkdown splits long streaming markdown into stable prefix chunks and rejoins cleanly when complete", () => {
+  const para = (n: number) =>
+    `### Section ${n}\n\n` +
+    `Paragraph ${n} with code \`const x${n} = ${n};\` and prose explaining rendering behavior.\n\n` +
+    "```ts\n" +
+    `export const v${n} = ${n};\n` +
+    "```";
+  const prefix = Array.from({ length: 10 }, (_, idx) => para(idx + 1)).join("\n\n");
+  const snap1 = `${prefix}\n\nTail chunk alpha`;
+  const snap2 = `${prefix}\n\nTail chunk alpha + beta`;
+
+  const res1 = preprocessMarkdown(snap1, true);
+  const res2 = preprocessMarkdown(snap2, true);
+  assert.ok(res1.segments.length >= 2, `expected streaming split into >=2 segments, got ${res1.segments.length}`);
+  assert.equal(res1.segments.length, res2.segments.length);
+  // Every sealed prefix segment must stay byte-identical so React.memo skips re-parsing it.
+  for (let i = 0; i < res1.segments.length - 1; i += 1) {
+    assert.deepEqual(res1.segments[i], res2.segments[i]);
+  }
+  // Once streaming finishes, merge back to a single markdown segment for full cross-document syntax.
+  const done = preprocessMarkdown(snap2, false);
+  assert.equal(done.segments.length, 1);
+  assert.equal(done.segments[0].kind, "markdown");
+});

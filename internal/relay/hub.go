@@ -1,0 +1,629 @@
+package relay
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// Hub is the stateless blind relay server deployed on Tencent Cloud (`clowder relay`).
+// It serves the embedded PWA static assets and blindly routes E2EE envelopes between
+// authenticated Clowder daemons and phone PWA clients.
+type Hub struct {
+	token        string
+	webFS        fs.FS
+	version      string
+	startedAt    time.Time
+	offlineGrace time.Duration
+
+	mu             sync.RWMutex
+	daemons        map[string]*hubDaemon
+	clients        map[*hubClient]struct{}
+	sessions       map[string]*hubSession // sessionId -> route
+	offlineTimers  map[string]*time.Timer
+	invites        *blindInviteStore
+	mailbox        *peerMailboxStore
+	rooms          *RoomStore
+	telemetry      *TelemetryStore
+	telemetryLimit *telemetryLimiter
+
+	roomReplayMu sync.Mutex
+	roomReplays  map[string]time.Time
+}
+
+type hubDaemon struct {
+	deviceID    string
+	signPub     string
+	deviceName  string
+	remoteIP    string
+	connectedAt time.Time
+	conn        *websocket.Conn
+	writeMu     sync.Mutex // used only during initial challenge/register handshake before writer starts
+	writer      *wsWritePump
+	watchMu     sync.Mutex
+	watched     map[string]struct{}
+	reasonMu    sync.Mutex
+	closeReason string
+	cancel      context.CancelFunc
+}
+
+func (d *hubDaemon) setCloseReason(reason string) {
+	if reason == "" {
+		return
+	}
+	d.reasonMu.Lock()
+	if d.closeReason == "" {
+		d.closeReason = reason
+	}
+	d.reasonMu.Unlock()
+}
+
+func (d *hubDaemon) getCloseReason(fallback string) string {
+	d.reasonMu.Lock()
+	r := d.closeReason
+	d.reasonMu.Unlock()
+	if r != "" {
+		return r
+	}
+	return fallback
+}
+
+func (d *hubDaemon) enqueue(env Envelope) bool {
+	return d.writer.enqueue(env)
+}
+
+type hubClient struct {
+	remoteIP    string
+	connectedAt time.Time
+	conn        *websocket.Conn
+	writer      *wsWritePump
+	mu          sync.Mutex
+	watched     map[string]struct{}
+	reasonMu    sync.Mutex
+	closeReason string
+	cancel      context.CancelFunc
+}
+
+func (c *hubClient) setCloseReason(reason string) {
+	if reason == "" {
+		return
+	}
+	c.reasonMu.Lock()
+	if c.closeReason == "" {
+		c.closeReason = reason
+	}
+	c.reasonMu.Unlock()
+}
+
+func (c *hubClient) getCloseReason(fallback string) string {
+	c.reasonMu.Lock()
+	r := c.closeReason
+	c.reasonMu.Unlock()
+	if r != "" {
+		return r
+	}
+	return fallback
+}
+
+func (c *hubClient) enqueue(env Envelope) bool {
+	return c.writer.enqueue(env)
+}
+
+type hubSession struct {
+	sessionID string
+	deviceID  string
+	client    *hubClient
+}
+
+// NewHub creates a stateless blind relay hub. webFS may be nil in headless tests.
+func NewHub(token string, webFS fs.FS, version string) *Hub {
+	return &Hub{
+		token:          strings.TrimSpace(token),
+		webFS:          webFS,
+		version:        version,
+		startedAt:      time.Now(),
+		offlineGrace:   defaultOfflineGrace,
+		daemons:        make(map[string]*hubDaemon),
+		clients:        make(map[*hubClient]struct{}),
+		sessions:       make(map[string]*hubSession),
+		offlineTimers:  make(map[string]*time.Timer),
+		invites:        newBlindInviteStore(),
+		mailbox:        newPeerMailboxStore(),
+		roomReplays:    make(map[string]time.Time),
+		telemetryLimit: newTelemetryLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
+	}
+}
+
+// SetOfflineGrace configures the delay before broadcasting device offline status so brief
+// reconnects or hot restarts do not flap connected phones and friends.
+func (h *Hub) SetOfflineGrace(d time.Duration) {
+	h.mu.Lock()
+	h.offlineGrace = d
+	h.mu.Unlock()
+}
+
+// EnableRooms opens and attaches the ownerless E2EE group room store onto this hub.
+func (h *Hub) EnableRooms(dir string, opts ...RoomStoreOptions) error {
+	rs, err := OpenRoomStore(dir, opts...)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	old := h.rooms
+	h.rooms = rs
+	h.mu.Unlock()
+	if h.mailbox != nil {
+		h.mailbox.attachDB(rs.db)
+	}
+	if old != nil {
+		_ = old.Close()
+	}
+	return nil
+}
+
+// Close stops any pending offline-grace timers and closes attached stores if enabled.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	for id, t := range h.offlineTimers {
+		t.Stop()
+		delete(h.offlineTimers, id)
+	}
+	rs := h.rooms
+	h.rooms = nil
+	h.mu.Unlock()
+	if h.mailbox != nil {
+		h.mailbox.attachDB(nil)
+	}
+	if rs != nil {
+		_ = rs.Close()
+	}
+	h.closeTelemetry()
+}
+
+// Handler returns the HTTP handler for `clowder relay`.
+func (h *Hub) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /relay/health", h.handleHealth)
+	mux.HandleFunc("GET /api/v1/health", h.handleHealth)
+	mux.HandleFunc("GET /relay/daemon", h.handleDaemonWS)
+	mux.HandleFunc("GET /relay/client", h.handleClientWS)
+	mux.HandleFunc("PUT /relay/invites/{id}", h.handlePutBlindInvite)
+	mux.HandleFunc("GET /relay/invites/{id}", h.handleGetBlindInvite)
+	mux.HandleFunc("DELETE /relay/invites/{id}", h.handleDeleteBlindInvite)
+	mux.HandleFunc("POST /relay/telemetry", h.handleTelemetryIngest)
+	h.registerPeerMailboxRoutes(mux)
+	h.registerRoomRoutes(mux)
+	if h.webFS != nil {
+		mux.Handle("/", h.staticWebHandler())
+	} else {
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "mode": "relay"})
+		})
+	}
+	return mux
+}
+
+// OnlineDeviceCount returns the number of currently connected daemons.
+func (h *Hub) OnlineDeviceCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.daemons)
+}
+
+func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
+	h.mu.RLock()
+	onlineDevices := len(h.daemons)
+	activeClients := len(h.clients)
+	activeSessions := len(h.sessions)
+	telemetryEnabled := h.telemetry != nil
+	h.mu.RUnlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":           "ok",
+		"mode":             "relay",
+		"version":          h.version,
+		"onlineDevices":    onlineDevices,
+		"activeClients":    activeClients,
+		"activeSessions":   activeSessions,
+		"uptimeSec":        int64(time.Since(h.startedAt).Seconds()),
+		"tokenRequired":    h.token != "",
+		"telemetryEnabled": telemetryEnabled,
+	})
+}
+
+func (h *Hub) checkAccessToken(r *http.Request) bool {
+	if h.token == "" {
+		return true
+	}
+	got := ""
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+		got = strings.TrimSpace(auth[7:])
+	}
+	if got == "" {
+		got = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	if len(got) != len(h.token) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(h.token)) == 1
+}
+
+func formatReadCloseReason(err error) string {
+	if err == nil {
+		return "closed"
+	}
+	if status := websocket.CloseStatus(err); status != -1 {
+		return "ws_close:" + status.String()
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	return err.Error()
+}
+
+func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
+	if !h.checkAccessToken(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true, // Daemons connect from native Go clients without browser Origin
+	})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(wsReadLimit)
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	remoteIP := clientIPFromRequest(r)
+	d, ok := h.authenticateDaemonWS(ctx, conn, cancel, remoteIP)
+	if !ok {
+		return
+	}
+	d.connectedAt = time.Now()
+	d.writer = newWSWritePump(ctx, conn, cancel, wsSendQueueSize, d.setCloseReason)
+	if !h.registerDaemon(d) {
+		return
+	}
+	startPingLoop(ctx, conn, cancel, func() {
+		d.setCloseReason("ping_timeout")
+	})
+
+	var readErr error
+	defer func() {
+		h.unregisterDaemon(d, readErr)
+	}()
+
+	for {
+		env, err := readEnvelope(ctx, conn)
+		if err != nil {
+			readErr = err
+			return
+		}
+		h.dispatchDaemonEnvelope(d, env)
+	}
+}
+
+func (h *Hub) authenticateDaemonWS(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc, remoteIP string) (*hubDaemon, bool) {
+	// Step 1: Challenge daemon to prove ownership of deviceId private key.
+	nonceBytes, err := RandomBytes(24)
+	if err != nil {
+		return nil, false
+	}
+	nonceB64 := B64U(nonceBytes)
+	d := &hubDaemon{conn: conn, remoteIP: remoteIP, watched: make(map[string]struct{}), cancel: cancel}
+	if err := writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "challenge", Nonce: nonceB64}); err != nil {
+		return nil, false
+	}
+
+	regCtx, regCancel := context.WithTimeout(ctx, registerTimeout)
+	regEnv, err := readEnvelope(regCtx, conn)
+	regCancel()
+	if err != nil || regEnv.Op != "register" {
+		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "expected register"})
+		log.Printf("relay hub: daemon auth failed ip=%s reason=expected_register err=%v", remoteIP, err)
+		return nil, false
+	}
+	pubRaw, err := DecodeB64U(regEnv.SignPub)
+	if err != nil {
+		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "invalid signPub"})
+		return nil, false
+	}
+	sigRaw, err := DecodeB64U(regEnv.Sig)
+	if err != nil {
+		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "invalid signature"})
+		return nil, false
+	}
+	expectedID := KeyIDFromPublicBytes(pubRaw)
+	if regEnv.DeviceID == "" || regEnv.DeviceID != expectedID {
+		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "deviceId mismatch"})
+		return nil, false
+	}
+	if !VerifyRawSignature(pubRaw, BuildRegisterTranscript(expectedID, nonceB64), sigRaw) {
+		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "invalid registration signature"})
+		log.Printf("relay hub: daemon auth failed device=%s ip=%s reason=bad_sig", expectedID, remoteIP)
+		return nil, false
+	}
+	d.deviceID = expectedID
+	d.signPub = strings.TrimSpace(regEnv.SignPub)
+	d.deviceName = strings.TrimSpace(regEnv.DeviceName)
+	return d, true
+}
+
+func (h *Hub) registerDaemon(d *hubDaemon) bool {
+	// Register daemon (evict stale connection for same deviceId if any).
+	var evicted *hubDaemon
+	reconnected := false
+	h.mu.Lock()
+	if t, ok := h.offlineTimers[d.deviceID]; ok {
+		t.Stop()
+		delete(h.offlineTimers, d.deviceID)
+		reconnected = true
+	}
+	if old, ok := h.daemons[d.deviceID]; ok && old != d {
+		evicted = old
+	}
+	h.daemons[d.deviceID] = d
+	onlineCount := len(h.daemons)
+	h.mu.Unlock()
+
+	if evicted != nil {
+		evicted.setCloseReason("replaced")
+		evicted.cancel()
+		_ = evicted.conn.Close(websocket.StatusNormalClosure, "replaced")
+	}
+	if !d.enqueue(Envelope{Op: "registered", DeviceID: d.deviceID}) {
+		h.unregisterDaemon(d, errors.New("register_ack_failed"))
+		return false
+	}
+	if h.mailbox != nil {
+		_ = h.mailbox.UpsertPeerKey(context.Background(), d.deviceID, d.signPub, d.deviceName)
+	}
+	log.Printf("relay hub: daemon online device=%s name=%q ip=%s replaced=%v reconnected=%v online=%d",
+		d.deviceID, d.deviceName, d.remoteIP, evicted != nil, reconnected, onlineCount)
+	h.broadcastDeviceStatus(d.deviceID, true, d.deviceName)
+	return true
+}
+
+func (h *Hub) dispatchDaemonEnvelope(d *hubDaemon, env Envelope) {
+	switch env.Op {
+	case "hs_resp", "frame", "session_close", "error":
+		h.forwardDaemonSessionEnvelope(d, env)
+	case "peer_watch":
+		h.handleDaemonPeerWatch(d, env.DeviceIDs)
+	case "peer_send":
+		h.forwardDaemonPeerSend(d, env)
+	case "peer_ack", "peer_err":
+		h.forwardDaemonPeerReply(d, env)
+	}
+}
+
+func (h *Hub) forwardDaemonSessionEnvelope(d *hubDaemon, env Envelope) {
+	if env.SessionID == "" {
+		return
+	}
+	h.mu.RLock()
+	sess := h.sessions[env.SessionID]
+	h.mu.RUnlock()
+	if sess == nil || sess.deviceID != d.deviceID {
+		return
+	}
+	env.DeviceID = d.deviceID
+	if env.Op == "session_close" {
+		h.mu.Lock()
+		if cur, ok := h.sessions[env.SessionID]; ok && cur == sess {
+			delete(h.sessions, env.SessionID)
+		}
+		h.mu.Unlock()
+	}
+	if !sess.client.enqueue(env) {
+		h.mu.Lock()
+		if cur, ok := h.sessions[env.SessionID]; ok && cur == sess {
+			delete(h.sessions, env.SessionID)
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *Hub) handleDaemonPeerWatch(d *hubDaemon, deviceIDs []string) {
+	d.watchMu.Lock()
+	d.watched = make(map[string]struct{}, len(deviceIDs))
+	for _, id := range deviceIDs {
+		id = strings.TrimSpace(id)
+		if id != "" && id != d.deviceID {
+			d.watched[id] = struct{}{}
+		}
+	}
+	d.watchMu.Unlock()
+
+	for _, id := range deviceIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || id == d.deviceID {
+			continue
+		}
+		h.mu.RLock()
+		target := h.daemons[id]
+		h.mu.RUnlock()
+		on := target != nil
+		name := ""
+		if target != nil {
+			name = target.deviceName
+		}
+		if !d.enqueue(Envelope{
+			Op: "peer_status", DeviceID: id, DeviceName: name, Online: &on,
+		}) {
+			return
+		}
+	}
+}
+
+func (h *Hub) forwardDaemonPeerSend(d *hubDaemon, env Envelope) {
+	targetID := strings.TrimSpace(env.DeviceID)
+	if targetID == "" || env.SessionID == "" {
+		return
+	}
+	h.mu.RLock()
+	target := h.daemons[targetID]
+	h.mu.RUnlock()
+	if target == nil {
+		log.Printf("relay hub: peer_send drop from=%s to=%s reason=target_offline", d.deviceID, targetID)
+		_ = d.enqueue(Envelope{
+			Op: "peer_err", DeviceID: targetID, SessionID: env.SessionID, Error: "device_offline",
+		})
+		return
+	}
+	if !target.enqueue(Envelope{
+		Op: "peer_recv", DeviceID: targetID, FromDeviceID: d.deviceID,
+		SessionID: env.SessionID, Payload: env.Payload,
+	}) {
+		log.Printf("relay hub: peer_send drop from=%s to=%s reason=target_write_failed", d.deviceID, targetID)
+		_ = d.enqueue(Envelope{
+			Op: "peer_err", DeviceID: targetID, SessionID: env.SessionID, Error: "device_offline",
+		})
+	}
+}
+
+func (h *Hub) forwardDaemonPeerReply(d *hubDaemon, env Envelope) {
+	targetID := strings.TrimSpace(env.DeviceID)
+	if targetID == "" || env.SessionID == "" {
+		return
+	}
+	h.mu.RLock()
+	target := h.daemons[targetID]
+	h.mu.RUnlock()
+	if target == nil {
+		return
+	}
+	_ = target.enqueue(Envelope{
+		Op: env.Op, DeviceID: targetID, FromDeviceID: d.deviceID,
+		SessionID: env.SessionID, Payload: env.Payload, Error: env.Error,
+	})
+}
+
+func (h *Hub) unregisterDaemon(d *hubDaemon, readErr error) {
+	var orphaned []*hubSession
+	removed := false
+	broadcastNow := false
+	onlineCount := 0
+
+	h.mu.Lock()
+	if cur, ok := h.daemons[d.deviceID]; ok && cur == d {
+		delete(h.daemons, d.deviceID)
+		removed = true
+		for sid, sess := range h.sessions {
+			if sess.deviceID == d.deviceID {
+				orphaned = append(orphaned, sess)
+				delete(h.sessions, sid)
+			}
+		}
+		if h.offlineGrace <= 0 {
+			broadcastNow = true
+		} else {
+			if prev, ok := h.offlineTimers[d.deviceID]; ok {
+				prev.Stop()
+			}
+			devID := d.deviceID
+			devName := d.deviceName
+			var timer *time.Timer
+			timer = time.AfterFunc(h.offlineGrace, func() {
+				h.mu.Lock()
+				if curT, ok := h.offlineTimers[devID]; !ok || curT != timer {
+					h.mu.Unlock()
+					return
+				}
+				delete(h.offlineTimers, devID)
+				stillOffline := h.daemons[devID] == nil
+				h.mu.Unlock()
+				if stillOffline {
+					h.broadcastDeviceStatus(devID, false, devName)
+				}
+			})
+			h.offlineTimers[devID] = timer
+		}
+	}
+	onlineCount = len(h.daemons)
+	h.mu.Unlock()
+
+	reason := d.getCloseReason(formatReadCloseReason(readErr))
+	uptime := time.Since(d.connectedAt).Round(time.Second)
+	if !removed {
+		log.Printf("relay hub: daemon closed (superseded) device=%s ip=%s uptime=%s reason=%s online=%d",
+			d.deviceID, d.remoteIP, uptime, reason, onlineCount)
+		return
+	}
+	log.Printf("relay hub: daemon offline device=%s name=%q ip=%s uptime=%s reason=%s online=%d",
+		d.deviceID, d.deviceName, d.remoteIP, uptime, reason, onlineCount)
+
+	for _, sess := range orphaned {
+		_ = sess.client.enqueue(Envelope{
+			Op:        "session_close",
+			DeviceID:  d.deviceID,
+			SessionID: sess.sessionID,
+			Error:     "device_offline",
+		})
+	}
+	if broadcastNow {
+		h.broadcastDeviceStatus(d.deviceID, false, d.deviceName)
+	}
+}
+
+func (h *Hub) broadcastDeviceStatus(deviceID string, online bool, deviceName string) {
+	h.mu.RLock()
+	clients := make([]*hubClient, 0, len(h.clients))
+	for c := range h.clients {
+		clients = append(clients, c)
+	}
+	daemons := make([]*hubDaemon, 0, len(h.daemons))
+	for _, dm := range h.daemons {
+		if dm.deviceID != deviceID {
+			daemons = append(daemons, dm)
+		}
+	}
+	h.mu.RUnlock()
+
+	on := online
+	env := Envelope{
+		Op:         "device_status",
+		DeviceID:   deviceID,
+		DeviceName: deviceName,
+		Online:     &on,
+	}
+	for _, c := range clients {
+		c.mu.Lock()
+		_, watching := c.watched[deviceID]
+		c.mu.Unlock()
+		if watching {
+			_ = c.enqueue(env)
+		}
+	}
+
+	peerEnv := Envelope{
+		Op:         "peer_status",
+		DeviceID:   deviceID,
+		DeviceName: deviceName,
+		Online:     &on,
+	}
+	for _, dm := range daemons {
+		dm.watchMu.Lock()
+		_, watching := dm.watched[deviceID]
+		dm.watchMu.Unlock()
+		if watching {
+			_ = dm.enqueue(peerEnv)
+		}
+	}
+}

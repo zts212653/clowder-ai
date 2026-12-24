@@ -1,0 +1,43 @@
+name: RFC / 架构演进提案
+description: 凡涉及新增 SQLite 表、核心编排引擎大改或新特性设计，请先提交 RFC 对齐后再动工
+title: "[RFC] "
+labels: ["rfc"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先阅读仓库根目录的 `CONTRIBUTING.md` 与 `AGENTS.md`（ADR 红线）。
+        Clowder AI 是本机单进程 Go + SQLite 工作台，优先极简直觉与低维护成本，默认拒收分布式/金融级过度防御与多头状态机。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 1. 真实痛点与复现场景
+      description: 人类日常使用中具体遇到了什么问题？为什么必须现在解决？
+    validations:
+      required: true
+
+  - type: textarea
+    id: minimal-approach
+    attributes:
+      label: 2. 极简方案（优先 0 新表 / 最小改动）
+      description: 如果只能用 1/10 的改动量解决核心痛点，方案是什么？
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: schema-impact
+    attributes:
+      label: 3. Schema 与状态源影响
+      options:
+        - label: 不新增 SQLite 表（优先现有表加列或纯内存态）
+        - label: 需要新增 SQLite 表（请在下方说明为何不能复用现有表或内存态）
+        - label: 涉及跨 CLI 能力（已确认能对齐 `runtime.BuiltinSpecs()` 全部内置 CLI）
+
+  - type: textarea
+    id: risk-cost
+    attributes:
+      label: 4. 风险与恢复成本评估（反过度防御校验）
+      description: 如果砍掉方案里的防御性持久化/对账/状态机，在个人本机单进程场景下真实出问题的概率多高？人类手动重发或重试一次的成本有多大？
+    validations:
+      required: true

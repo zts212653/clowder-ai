@@ -1,0 +1,273 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/server"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func TestAgentProfileCLI(t *testing.T) {
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	if _, err := st.CreateAgent(context.Background(), store.Agent{
+		ID:          "codex",
+		Name:        "砚砚",
+		DisplayName: "砚砚",
+		Adapter:     "mock",
+		Available:   true,
+	}); err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := runAgentCLI([]string{
+		"profile", "set", "砚砚",
+		"--api", ts.URL,
+		"--summary", "审校把关手",
+		"--strengths", "擅长边界检查",
+		"--cautions", "防过度细化",
+		"--personality", "严谨带点小毒舌",
+		"--moments", "管额度叫猫粮",
+		"--sources", "PR审查,测试回归",
+	}, "", nil, &out); err != nil {
+		t.Fatalf("profile set by display name: %v", err)
+	}
+	if !strings.Contains(out.String(), "已更新 砚砚") {
+		t.Fatalf("unexpected set output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := runAgentCLI([]string{"profile", "list", "--api", ts.URL}, "", nil, &out); err != nil {
+		t.Fatalf("profile list: %v", err)
+	}
+	for _, want := range []string{"砚砚", "审校把关手", "擅长边界检查", "防过度细化", "严谨带点小毒舌", "管额度叫猫粮", "PR审查、测试回归"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("list output missing %q:\n%s", want, out.String())
+		}
+	}
+
+	// Unlocked agent auto-update preserves existing human-defined summary while updating dynamic fields.
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"profile", "set", "codex",
+		"--api", ts.URL,
+		"--as-agent",
+		"--summary", "单次搬家任务流水账",
+		"--strengths", "擅长边界检查与回归审计",
+	}, "", nil, &out); err != nil {
+		t.Fatalf("agent profile update on unlocked profile: %v", err)
+	}
+	if !strings.Contains(out.String(), "保留") {
+		t.Fatal(out.String())
+	}
+	mid, _ := st.GetAgent(context.Background(), "codex")
+	if mid.Profile.Summary != "审校把关手" {
+		t.Fatalf("expected human summary preserved on --as-agent update, got %q", mid.Profile.Summary)
+	}
+	if mid.Profile.Strengths != "擅长边界检查与回归审计" {
+		t.Fatalf("expected strengths updated on --as-agent update, got %q", mid.Profile.Strengths)
+	}
+
+	// Lock profile -> --as-agent fails with locked error.
+	locked := false
+	if _, err := st.UpdateAgentProfile(context.Background(), "codex", store.AgentProfilePatch{AutoUpdate: &locked}); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	if err := runAgentCLI([]string{"profile", "set", "codex", "--api", ts.URL, "--as-agent", "--summary", "非法改写"}, "", nil, &out); err == nil {
+		t.Fatalf("expected locked profile to reject --as-agent")
+	}
+
+	// Human clear succeeds.
+	out.Reset()
+	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL}, "", nil, &out); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	got, _ := st.GetAgent(context.Background(), "codex")
+	if got.Profile.HasContent() {
+		t.Fatalf("expected cleared profile, got %+v", got.Profile)
+	}
+}
+
+func TestAgentCreateCloneAndProfileCLI(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	if _, err := st.CreateAgent(ctx, store.Agent{
+		ID:              "banban",
+		Name:            "banban",
+		DisplayName:     "斑斑",
+		CustomName:      true,
+		Adapter:         "claude",
+		Model:           "claude-opus-4-6",
+		ReasoningEffort: "high",
+		Color:           "#D97757",
+		Available:       true,
+	}); err != nil {
+		t.Fatalf("CreateAgent seed: %v", err)
+	}
+
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Clone from existing cat + role preset + explicit profile override + display-name only.
+	var out bytes.Buffer
+	if err := runAgentCLI([]string{
+		"create",
+		"--api", ts.URL,
+		"--from", "斑斑",
+		"--display-name", "斑斑·审",
+		"--role", "pm",
+		"--summary", "专审前端与架构减法",
+		"--personality", "直爽犀利",
+	}, "", strings.NewReader(""), &out); err != nil {
+		t.Fatalf("agent create --from/--role failed: %v", err)
+	}
+	var cloned store.Agent
+	if err := json.Unmarshal(out.Bytes(), &cloned); err != nil {
+		t.Fatalf("decode cloned JSON: %v (out=%s)", err, out.String())
+	}
+	if cloned.Adapter != "claude" || cloned.Model != "claude-opus-4-6" || cloned.ReasoningEffort != "high" || cloned.Color != "#D97757" {
+		t.Fatalf("cloned runtime fields mismatch: %+v", cloned)
+	}
+	if cloned.DisplayName != "斑斑·审" || cloned.Name == "" {
+		t.Fatalf("unexpected clone name/displayName: %+v", cloned)
+	}
+	if cloned.Profile.Summary != "专审前端与架构减法" || cloned.Profile.Personality != "直爽犀利" || cloned.Profile.Strengths == "" || !cloned.Profile.AutoUpdate {
+		t.Fatalf("expected role preset + flag overrides in profile, got %+v", cloned.Profile)
+	}
+
+	// 2. Cloning with a different --adapter must NOT carry over old adapter's model/color.
+	out.Reset()
+	if err := runAgentCLI([]string{
+		"create",
+		"--api", ts.URL,
+		"--from", "banban",
+		"--adapter", "codex",
+		"--display-name", "审审",
+	}, "", strings.NewReader(""), &out); err != nil {
+		t.Fatalf("agent create --from with adapter override failed: %v", err)
+	}
+	var switched store.Agent
+	if err := json.Unmarshal(out.Bytes(), &switched); err != nil {
+		t.Fatalf("decode switched JSON: %v", err)
+	}
+	codexSpec, _ := runtime.FindSpec("codex")
+	if switched.Adapter != "codex" || switched.Model != "" || switched.Color != codexSpec.Color {
+		t.Fatalf("expected clean codex adapter defaults, got adapter=%q model=%q color=%q (want color=%q)",
+			switched.Adapter, switched.Model, switched.Color, codexSpec.Color)
+	}
+
+	// 3. agent update must reject --from and profile flags (ADR 019).
+	out.Reset()
+	if err := runAgentCLI([]string{"update", cloned.ID, "--from", "banban", "--api", ts.URL}, "", strings.NewReader(""), &out); err == nil {
+		t.Fatalf("expected agent update --from to fail")
+	}
+	out.Reset()
+	if err := runAgentCLI([]string{"update", cloned.ID, "--summary", "非法改画像", "--api", ts.URL}, "", strings.NewReader(""), &out); err == nil {
+		t.Fatalf("expected agent update --summary to fail")
+	}
+}
+
+func TestCLIToolsModelsCLI(t *testing.T) {
+	t.Parallel()
+	var gotRefresh string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/harnesses" {
+			http.NotFound(w, r)
+			return
+		}
+		gotRefresh = r.URL.Query().Get("refresh")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"harnesses": []runtime.DetectedHarness{
+				{
+					ID:                  "claude",
+					Label:               "Claude Code",
+					Installed:           true,
+					AuthStatus:          "logged_in",
+					AuthAccount:         "alice@example.com",
+					DefaultModel:        "claude-opus-4-6",
+					DefaultEffort:       "high",
+					DefaultEffortLevels: []string{"low", "medium", "high"},
+					ModelsSource:        "live",
+					ModelOptions: []runtime.ModelOption{
+						{ID: "claude-opus-4-6", EffortLevels: []string{"low", "medium", "high"}},
+						{ID: "claude-sonnet-4-6"},
+					},
+				},
+				{
+					ID:        "codex",
+					Label:     "Codex",
+					Installed: false,
+					Models:    []string{"gpt-5.4"},
+				},
+			},
+		})
+	}))
+	defer ts.Close()
+
+	// Text output filtered to claude with --refresh.
+	var out bytes.Buffer
+	if err := runCLIToolsCommandWithDB([]string{"models", "claude", "--refresh", "--api", ts.URL}, "", &out); err != nil {
+		t.Fatalf("cli models claude failed: %v", err)
+	}
+	if gotRefresh != "1" {
+		t.Fatalf("expected refresh=1 query, got %q", gotRefresh)
+	}
+	text := out.String()
+	for _, want := range []string{"claude", "Claude Code", "alice@example.com", "claude-opus-4-6", "claude-sonnet-4-6", "low, medium, high"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("cli models output missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "codex") {
+		t.Errorf("filtered output should not include codex:\n%s", text)
+	}
+
+	// JSON output for all harnesses.
+	out.Reset()
+	if err := runCLIToolsCommandWithDB([]string{"models", "--json", "--api", ts.URL}, "", &out); err != nil {
+		t.Fatalf("cli models --json failed: %v", err)
+	}
+	var parsed struct {
+		Harnesses []runtime.DetectedHarness `json:"harnesses"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil || len(parsed.Harnesses) != 2 {
+		t.Fatalf("unexpected json output: err=%v count=%d out=%s", err, len(parsed.Harnesses), out.String())
+	}
+
+	// Unknown adapter returns clear error.
+	out.Reset()
+	if err := runCLIToolsCommandWithDB([]string{"models", "nonexistent-cli", "--api", ts.URL}, "", &out); err == nil {
+		t.Fatalf("expected error for unknown adapter filter")
+	}
+}

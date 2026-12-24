@@ -1,0 +1,255 @@
+/* LibraryModals — modal sheet, form fields, guided install steps & markdown preview */
+
+.lib-modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.lib-modal {
+  width: min(640px, 100%);
+  max-height: 84vh;
+  background: var(--paper);
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.lib-modal-head {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lib-modal-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.lib-modal-body {
+  padding: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.lib-modal-foot {
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.lib-modal-foot.is-split {
+  justify-content: space-between;
+}
+
+.lib-modal-foot-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lib-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.lib-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lib-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.lib-field label {
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.lib-pre {
+  margin: 0;
+  font-family: var(--font-code);
+  font-size: 0.85714rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+}
+
+.lib-guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lib-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.lib-step-badge {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: 0.82143rem;
+  font-weight: 600;
+  display: inline-grid;
+  place-items: center;
+  margin-top: 1px;
+}
+
+.lib-step-badge.is-done {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.lib-guide-step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lib-guide-step-title {
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.lib-guide-browsers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.lib-guide-browsers-label {
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  flex: none;
+}
+
+.lib-guide-browsers-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-guide-browser-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 0.85714rem;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.lib-guide-browser-btn:hover {
+  background: var(--subtle);
+  color: var(--ink-strong);
+}
+
+.lib-guide-browser-btn.is-active {
+  background: var(--subtle);
+  border-color: var(--ink-2);
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.lib-guide-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  flex: none;
+}
+
+.lib-guide-browser-meta {
+  font-size: 0.78571rem;
+  color: var(--green);
+}
+
+.lib-guide-inline-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lib-guide-copy-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: none;
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: 0.82143rem;
+  cursor: pointer;
+}
+
+.lib-guide-copy-link:hover {
+  color: var(--ink-strong);
+}
+
+.lib-guide-url-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 6px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--subtle);
+}
+
+.lib-guide-url-text {
+  font-size: 0.89286rem;
+  color: var(--ink-strong);
+  user-select: all;
+  -webkit-user-select: all;
+  cursor: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .lib-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,209 @@
+/* TopicEffortPicker — per-topic reasoning effort override beside MemberMentionPicker */
+
+.topic-effort-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.topic-effort-trigger {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  background: transparent;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.topic-effort-trigger[data-effort-tier] {
+  color: var(--_ef-ink);
+}
+
+.topic-effort-trigger:hover,
+.topic-effort-trigger.is-open {
+  background: var(--hover);
+  color: var(--_ef-ink, var(--ink-strong));
+}
+
+.topic-effort-trigger.is-overridden {
+  background: var(--_ef-bg, var(--blue-tint));
+  color: var(--_ef-ink, var(--blue));
+  font-weight: 500;
+}
+
+.topic-effort-trigger.is-overridden:hover,
+.topic-effort-trigger.is-overridden.is-open {
+  filter: brightness(0.96);
+}
+
+.topic-effort-inf {
+  flex-shrink: 0;
+}
+
+.topic-effort-chev {
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.topic-effort-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--blue);
+  flex-shrink: 0;
+}
+
+.topic-effort-pop {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  min-width: 278px;
+  max-width: min(360px, calc(100vw - 32px));
+  background: var(--elevated);
+  border-radius: 11px;
+  box-shadow: var(--shadow-pop);
+  padding: 8px 10px 10px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.topic-effort-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.topic-effort-tab {
+  height: 26px;
+  padding: 0 8px 0 5px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  background: var(--subtle);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.topic-effort-tab:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.topic-effort-tab.is-active {
+  background: var(--selected);
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.topic-effort-tab-name {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-effort-tab-val {
+  font-size: 0.78571rem;
+  color: var(--_ef-ink, var(--ink-3));
+}
+
+.topic-effort-tab-val.is-overridden {
+  font-weight: 600;
+}
+
+.topic-effort-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.topic-effort-head-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  font-size: 0.85714rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.topic-effort-head-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-effort-reset {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  white-space: nowrap;
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+
+.topic-effort-reset.is-active {
+  color: var(--blue);
+}
+
+.topic-effort-reset.is-active:hover {
+  background: var(--blue-tint);
+}
+
+.topic-effort-track {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--subtle);
+}
+
+.topic-effort-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.85714rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.topic-effort-pill:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.topic-effort-pill.is-active {
+  background: var(--_ef-bg, var(--paper));
+  color: var(--_ef-ink, var(--ink-strong));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06);
+}
+
+:root[data-theme="dark"] .topic-effort-pill.is-active {
+  background: var(--_ef-bg, var(--elevated));
+}
+
+.topic-effort-pill.is-persistent.is-active {
+  color: var(--_ef-ink, var(--blue));
+}

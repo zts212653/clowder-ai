@@ -1,0 +1,72 @@
+/* FileContextMenu — unified quiet context menu for files, folders & images */
+
+.file-ctx-menu {
+  position: fixed;
+  z-index: 260;
+  min-width: 196px;
+  max-width: 268px;
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-pop);
+  user-select: none;
+  font-size: 0.92857rem;
+}
+
+.file-ctx-head {
+  padding: 4px 8px 5px;
+  font-family: var(--font-code);
+  font-size: 0.78571rem;
+  font-weight: 500;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 4px;
+}
+
+.file-ctx-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.file-ctx-item {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 0.89286rem;
+  color: var(--ink-strong);
+  text-align: left;
+  text-decoration: none;
+  background: transparent;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.file-ctx-item:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.file-ctx-ico {
+  flex-shrink: 0;
+  color: var(--ink-2);
+}
+
+.file-ctx-item:hover .file-ctx-ico {
+  color: var(--ink-strong);
+}
+
+.file-ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hairline);
+}

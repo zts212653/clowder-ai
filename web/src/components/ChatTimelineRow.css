@@ -1,0 +1,522 @@
+/* ChatTimelineRow — agent footer actions, human side-ear actions & attachment copy controls */
+
+.msg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin-top: 2px;
+}
+
+.msg-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -5px;
+  opacity: 0.88;
+  transition: opacity 0.12s ease;
+}
+
+.msg-agent-row:hover .msg-footer-actions,
+.msg-agent-row:focus-within .msg-footer-actions {
+  opacity: 1;
+}
+
+.msg-user-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.msg-user-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 11px;
+  min-width: 0;
+  /* Cap width on the row-level wrapper (bubble + 11px gap + 36px avatar) rather than
+     putting a percentage max-width on .msg-user inside this shrink-to-fit flex box,
+     which would shrink even short messages by ~24% and force premature line wraps. */
+  max-width: min(calc(76% + 47px), 667px);
+}
+
+.msg-user-main > .msg-user {
+  align-self: auto;
+  max-width: none;
+}
+
+.msg-user-avatar {
+  margin-top: 1px;
+}
+
+.msg-peer-avatar {
+  margin-top: 1px;
+}
+
+.msg-peer-bubble {
+  --reply-fold-bg: var(--subtle);
+  align-self: flex-start;
+  max-width: min(84%, 680px);
+  background: var(--subtle);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: var(--font-size-content);
+  line-height: 1.62;
+  color: var(--ink);
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.msg-peer-atts {
+  margin-top: 4px;
+}
+
+.dm-item-atts,
+.friend-glass-atts {
+  margin-top: 6px;
+}
+
+.msg-block > .msg-user-note,
+.msg-block > .msg-spawned-links.is-user {
+  padding-right: 47px;
+}
+
+.msg-user-ear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-bottom: 4px;
+  flex-shrink: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.msg-user-row:hover .msg-user-ear,
+.msg-user-row:focus-within .msg-user-ear,
+.msg-user-ear.is-copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.msg-user-time {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  font-size: 0.82143rem;
+  line-height: 1;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.msg-user-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.msg-att-img-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.msg-att-img-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--ink-2);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--hairline);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.msg-att-img-wrap:hover .msg-att-img-copy,
+.msg-att-img-wrap:focus-within .msg-att-img-copy,
+.msg-att-img-copy.is-copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.msg-att-img-copy:hover {
+  background: var(--paper);
+  color: var(--ink-strong);
+}
+
+.msg-att-img-copy.is-copied {
+  background: var(--paper);
+  color: var(--green);
+}
+
+.msg-att-chip-copy {
+  width: 26px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  border-left: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.msg-att-chip-copy:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.msg-att-chip-copy.is-copied {
+  color: var(--green);
+}
+
+@media (max-width: 560px) {
+  .msg-user-row {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 4px;
+  }
+
+  .msg-user-main {
+    gap: 8px;
+    max-width: 100%;
+  }
+
+  .msg-user-ear {
+    padding-bottom: 0;
+    padding-right: 44px;
+  }
+
+  .msg-block > .msg-user-note,
+  .msg-block > .msg-spawned-links.is-user {
+    padding-right: 44px;
+  }
+}
+
+/* Quiet inline links for subtopics spawned from a specific message */
+.msg-proactive-pill {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--blue);
+  background: var(--blue-tint);
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.45;
+}
+
+.msg-proactive-cue {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  background: var(--subtle);
+  padding: 2px 8px;
+  border-radius: 6px;
+  margin-bottom: 6px;
+}
+
+.msg-spawned-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.msg-spawned-links.is-user {
+  justify-content: flex-end;
+}
+
+.msg-spawned-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  background: transparent;
+  transition: background 120ms ease, color 120ms ease;
+  max-width: 100%;
+}
+
+.msg-spawned-link:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.msg-spawned-ico {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.msg-spawned-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 280px;
+}
+
+.msg-sched-check {
+  margin-top: 2px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+}
+
+.msg-sched-check > summary {
+  cursor: pointer;
+  color: var(--ink-3);
+  user-select: none;
+}
+
+.msg-sched-check > summary:hover {
+  color: var(--ink);
+}
+
+.msg-sched-check-pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--paper);
+  font-family: var(--font-code);
+  font-size: 0.82143rem;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.dm-resend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+  color: var(--ink-2);
+  font-size: 0.78571rem;
+  font-weight: 500;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.dm-resend-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.dm-resend-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.dm-resend-done {
+  margin-left: auto;
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+}
+
+.dm-resend-error {
+  margin-top: 2px;
+  font-size: 0.82143rem;
+  color: var(--danger);
+  line-height: 1.45;
+}
+
+.msg-user.is-friend-direct {
+  background: color-mix(in srgb, var(--blue) 8.5%, var(--paper));
+}
+
+:root[data-theme="dark"] .msg-user.is-friend-direct {
+  background: color-mix(in srgb, var(--blue) 16%, var(--paper));
+}
+
+.msg-user.is-friend-failed {
+  background: color-mix(in srgb, var(--danger) 7%, var(--paper));
+}
+
+.msg-user-note.is-friend-direct,
+.msg-user-note.is-friend-failed {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.msg-user-note.is-friend-direct {
+  color: var(--ink-2);
+}
+
+.msg-user-note.is-friend-failed {
+  color: var(--danger);
+}
+
+.msg-direct-ico {
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.msg-direct-resent {
+  color: var(--ink-3);
+}
+
+.msg-direct-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 0.78571rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--subtle);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.msg-direct-act:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.msg-direct-act.is-primary {
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.msg-direct-act.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+}
+
+.msg-direct-act:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.msg-direct-err {
+  width: 100%;
+  text-align: right;
+  font-size: 0.78571rem;
+  color: var(--danger);
+}
+
+.msg-icon-btn.is-direct-continue:hover {
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+/* Dedicated friend topic glass-box row (flat, quiet, zero fold/usage/retry chrome) */
+.friend-glass-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--subtle);
+  border: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.friend-glass-row.is-in {
+  background: var(--canvas);
+}
+
+.friend-glass-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.friend-glass-dir {
+  font-size: 0.78571rem;
+  font-weight: 550;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.friend-glass-dir.is-out {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.friend-glass-dir.is-in {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.friend-glass-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 550;
+  color: var(--ink-strong);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.friend-glass-who .agent-avatar-wrap {
+  flex-shrink: 0;
+}
+
+.friend-glass-who-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.friend-incoming-text {
+  white-space: pre-wrap;
+}
+
+.friend-glass-time {
+  margin-left: auto;
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.friend-glass-body {
+  font-size: 0.92857rem;
+  line-height: 1.5;
+  color: var(--ink);
+  min-width: 0;
+  word-break: break-word;
+}
+
+.dm-peer-topic.is-removed {
+  color: var(--ink-3);
+  background: var(--selected);
+  cursor: default;
+}

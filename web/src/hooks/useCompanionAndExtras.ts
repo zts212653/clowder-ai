@@ -1,0 +1,255 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { syncDetectedHarnesses } from "../ui/AgentAvatar";
+import {
+  api,
+  type CatGroupSnapshot,
+  type CompanionSnapshot,
+  type DetectedHarness,
+  type FriendsSnapshot,
+  type GroupWorkingEvent,
+  type Topic,
+} from "../lib/api";
+import { VIEW_CACHE_KEYS, fetchCached } from "../lib/viewCache";
+
+export interface UseCompanionAndExtrasOptions {
+  activeTopicIdRef: React.RefObject<string | null>;
+  topicsRef: React.RefObject<Topic[]>;
+  openTopicById: (id: string) => void;
+  refreshTopics: () => Promise<void>;
+  closeSettings: () => void;
+}
+
+function useHarnessesAndCommons() {
+  const [harnessesRefreshTick, setHarnessesRefreshTick] = useState(0);
+  const [harnesses, setHarnesses] = useState<DetectedHarness[]>([]);
+  const [harnessesError, setHarnessesError] = useState("");
+  const [commonsTableCount, setCommonsTableCount] = useState(0);
+  const [commonsRevision, setCommonsRevision] = useState(0);
+  const [commonsJustUpdated, setCommonsJustUpdated] = useState(false);
+
+  const commonsPulseTimerRef = useRef<number | null>(null);
+  const commonsCountReqSeqRef = useRef(0);
+  const harnessesReqSeqRef = useRef(0);
+
+  const refreshHarnesses = useCallback(async (force = true): Promise<DetectedHarness[] | null> => {
+    const seq = ++harnessesReqSeqRef.current;
+    try {
+      const list = await fetchCached(VIEW_CACHE_KEYS.harnesses, () => api.listHarnesses(force), { force });
+      if (seq !== harnessesReqSeqRef.current) return null;
+      syncDetectedHarnesses(list);
+      setHarnesses(list);
+      setHarnessesError("");
+      return list;
+    } catch (e) {
+      if (seq === harnessesReqSeqRef.current) {
+        setHarnessesError(e instanceof Error ? e.message : String(e));
+      }
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const force = harnessesRefreshTick > 0;
+    void refreshHarnesses(force);
+  }, [harnessesRefreshTick, refreshHarnesses]);
+
+  useEffect(() => {
+    return () => {
+      if (commonsPulseTimerRef.current !== null) {
+        window.clearTimeout(commonsPulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const refreshCommonsCount = useCallback(async (force = false) => {
+    const seq = ++commonsCountReqSeqRef.current;
+    try {
+      const ov = await fetchCached(
+        VIEW_CACHE_KEYS.commonsOverview,
+        () => api.getCommonsOverview(),
+        { force },
+      );
+      if (seq !== commonsCountReqSeqRef.current) return;
+      setCommonsTableCount(ov.tables.length);
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
+  const triggerCommonsUpdatedPulse = useCallback(() => {
+    setCommonsRevision((n) => n + 1);
+    setCommonsJustUpdated(true);
+    if (commonsPulseTimerRef.current !== null) {
+      window.clearTimeout(commonsPulseTimerRef.current);
+    }
+    commonsPulseTimerRef.current = window.setTimeout(() => {
+      setCommonsJustUpdated(false);
+      commonsPulseTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  return {
+    harnesses,
+    setHarnesses,
+    harnessesError,
+    refreshHarnesses,
+    harnessesRefreshTick,
+    setHarnessesRefreshTick,
+    commonsTableCount,
+    setCommonsTableCount,
+    commonsRevision,
+    setCommonsRevision,
+    commonsJustUpdated,
+    refreshCommonsCount,
+    triggerCommonsUpdatedPulse,
+  };
+}
+
+function useCompanionState({
+  activeTopicIdRef,
+  topicsRef,
+  openTopicById,
+  refreshTopics,
+  closeSettings,
+}: UseCompanionAndExtrasOptions) {
+  const [companion, setCompanion] = useState<CompanionSnapshot | null>(null);
+  const [companionPanelOpen, setCompanionPanelOpen] = useState<boolean>(true);
+  const [focusCompanionLoopId, setFocusCompanionLoopId] = useState<string | null>(null);
+  const [focusCompanionRhythm, setFocusCompanionRhythm] = useState<boolean>(false);
+
+  const refreshCompanion = useCallback(async () => {
+    try {
+      setCompanion(await api.getCompanion());
+    } catch {
+      // keep previous companion state if unavailable
+    }
+  }, []);
+
+  const loopTitles = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const lp of companion?.loops ?? []) {
+      const title = lp.title?.trim();
+      if (title) map.set(lp.id, title);
+    }
+    return map;
+  }, [companion?.loops]);
+
+  const handleSelectCompanionLoop = useCallback(
+    (loopId: string) => {
+      const dailyTopicId = companion?.config.topicId;
+      if (dailyTopicId && activeTopicIdRef.current !== dailyTopicId) openTopicById(dailyTopicId);
+      setCompanionPanelOpen(true);
+      setFocusCompanionLoopId(loopId);
+    },
+    [companion?.config.topicId, openTopicById, activeTopicIdRef],
+  );
+
+  const handleOpenCompanionSettings = useCallback(() => {
+    closeSettings();
+    setCompanionPanelOpen(true);
+    setFocusCompanionRhythm(true);
+    void (async () => {
+      let snap = companion;
+      if (!snap || !snap.config.topicId) {
+        try {
+          snap = await api.getCompanion();
+          setCompanion(snap);
+        } catch {
+          return;
+        }
+      }
+      const tid = snap.config.topicId;
+      if (!tid) return;
+      if (!topicsRef.current.some((t) => t.id === tid)) await refreshTopics();
+      openTopicById(tid);
+    })();
+  }, [companion, refreshTopics, openTopicById, closeSettings, topicsRef]);
+
+  const handleOrganizeCompanion = useCallback(async () => {
+    if (companion?.organizing) return;
+    setCompanion((prev) => (prev ? { ...prev, organizing: true } : prev));
+    try {
+      await api.organizeCompanion(true);
+    } catch (e) {
+      api.getCompanion().then((next) => setCompanion(next)).catch(() => {});
+      throw e;
+    }
+  }, [companion?.organizing]);
+
+  const handleEnableCompanionAutoOrganize = useCallback(async () => {
+    setCompanion(await api.updateCompanionConfig({ autoOrganize: true }));
+  }, []);
+
+  return {
+    companion, setCompanion, companionPanelOpen, setCompanionPanelOpen,
+    focusCompanionLoopId, setFocusCompanionLoopId, focusCompanionRhythm, setFocusCompanionRhythm,
+    refreshCompanion, loopTitles, handleSelectCompanionLoop, handleOpenCompanionSettings,
+    handleOrganizeCompanion, handleEnableCompanionAutoOrganize,
+  };
+}
+
+export function useCompanionAndExtras(options: UseCompanionAndExtrasOptions) {
+  const companionState = useCompanionState(options);
+  const harnessesAndCommons = useHarnessesAndCommons();
+  const [friendsSnapshot, setFriendsSnapshot] = useState<FriendsSnapshot | null>(null);
+  const [groupsSnapshot, setGroupsSnapshot] = useState<CatGroupSnapshot | null>(null);
+  const [memorySettingsTick, setMemorySettingsTick] = useState(0);
+  const [memoryFocusTick, setMemoryFocusTick] = useState(0);
+
+  const refreshFriends = useCallback(async () => {
+    try {
+      setFriendsSnapshot(await api.getFriends());
+    } catch {
+      // keep previous friends state if unavailable
+    }
+  }, []);
+
+  const refreshGroups = useCallback(async () => {
+    try {
+      setGroupsSnapshot(await api.getGroups());
+    } catch {
+      // keep previous groups state if unavailable
+    }
+  }, []);
+
+  const applyGroupWorking = useCallback((ev: GroupWorkingEvent) => {
+    setGroupsSnapshot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        groups: prev.groups.map((g) =>
+          g.id === ev.groupId ? { ...g, working: ev.working ?? [] } : g,
+        ),
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    void refreshFriends();
+    void refreshGroups();
+  }, [refreshFriends, refreshGroups]);
+
+  const friendsOnlineCount = useMemo(
+    () => (friendsSnapshot?.friends ?? []).filter((f) => f.status !== "offline").length,
+    [friendsSnapshot],
+  );
+  const consumeMemoryFocus = useCallback(() => setMemoryFocusTick(0), []);
+
+  return {
+    ...companionState,
+    ...harnessesAndCommons,
+    friendsSnapshot,
+    setFriendsSnapshot,
+    refreshFriends,
+    friendsOnlineCount,
+    groupsSnapshot,
+    setGroupsSnapshot,
+    refreshGroups,
+    applyGroupWorking,
+    memorySettingsTick,
+    setMemorySettingsTick,
+    memoryFocusTick,
+    setMemoryFocusTick,
+    consumeMemoryFocus,
+  };
+}

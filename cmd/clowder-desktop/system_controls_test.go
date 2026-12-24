@@ -1,0 +1,147 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestDesktopBridgeSystemRoutes(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+	shell := &desktopShell{dataPath: dbPath}
+	shell.backendCtrl = newDesktopBackendController(
+		&backendTarget{URL: "http://127.0.0.1:4200", Attached: true},
+		"127.0.0.1:4200",
+		dbPath,
+		"v2.0.39",
+		nil,
+		&shell.quitting,
+	)
+
+	br, err := startDesktopBridge("http://127.0.0.1:4200", nil, nil)
+	if err != nil {
+		t.Fatalf("startDesktopBridge: %v", err)
+	}
+	defer func() { _ = br.Close() }()
+
+	autostartEnabled := false
+	reloaded := false
+	var opened []string
+	ctrl := newDesktopSystemController(shell, nil, nil, br, nil, nil, nil)
+	ctrl.autostartIsEnabledFn = func() (bool, error) { return autostartEnabled, nil }
+	ctrl.autostartSetFn = func(en bool) error { autostartEnabled = en; return nil }
+	ctrl.reloadWindowFn = func() { reloaded = true }
+	ctrl.openFileFn = func(p string) error { opened = append(opened, p); return nil }
+	ctrl.queryWorkingFn = func() []string { return []string{"Active Topic"} }
+	br.SetSystemHandler(ctrl)
+
+	doReq := func(method, path string, body any) *http.Response {
+		t.Helper()
+		var r *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		} else {
+			r = bytes.NewReader(nil)
+		}
+		req, err := http.NewRequest(method, br.baseURL+path, r)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set(desktopBridgeTokenHdr, br.token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// 1. GET /system/state
+	resp := doReq(http.MethodGet, "/system/state", nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /system/state status=%d", resp.StatusCode)
+	}
+	var st desktopSystemState
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	if st.Mode != "attached" || !st.AutostartSupported || st.AutostartEnabled || st.DataDir != dir || len(st.WorkingTopics) != 1 {
+		t.Fatalf("unexpected system state: %+v", st)
+	}
+
+	// 2. POST /system/autostart
+	resp2 := doReq(http.MethodPost, "/system/autostart", map[string]bool{"enabled": true})
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || !autostartEnabled {
+		t.Fatalf("POST /system/autostart status=%d enabled=%v", resp2.StatusCode, autostartEnabled)
+	}
+
+	// 3. POST /system/reload-ui
+	resp3 := doReq(http.MethodPost, "/system/reload-ui", map[string]any{})
+	defer resp3.Body.Close()
+	if resp3.StatusCode != http.StatusOK || !reloaded {
+		t.Fatalf("POST /system/reload-ui status=%d reloaded=%v", resp3.StatusCode, reloaded)
+	}
+
+	// 4. POST /system/open (log fallback -> create log -> direct open -> data_dir)
+	resp4 := doReq(http.MethodPost, "/system/open", map[string]string{"target": "log"})
+	defer resp4.Body.Close()
+	var openRes1 desktopSystemOpenResult
+	_ = json.NewDecoder(resp4.Body).Decode(&openRes1)
+	if resp4.StatusCode != http.StatusOK || !openRes1.Fallback || openRes1.Path != dir {
+		t.Fatalf("expected log fallback to dataDir: status=%d res=%+v", resp4.StatusCode, openRes1)
+	}
+
+	logPath := filepath.Join(dir, "server.log")
+	if err := os.WriteFile(logPath, []byte("log line\n"), 0o644); err != nil {
+		t.Fatalf("write server.log: %v", err)
+	}
+	resp5 := doReq(http.MethodPost, "/system/open", map[string]string{"target": "log"})
+	defer resp5.Body.Close()
+	var openRes2 desktopSystemOpenResult
+	_ = json.NewDecoder(resp5.Body).Decode(&openRes2)
+	if resp5.StatusCode != http.StatusOK || openRes2.Fallback || openRes2.Path != logPath {
+		t.Fatalf("expected direct log open: status=%d res=%+v", resp5.StatusCode, openRes2)
+	}
+
+	// 5. Unauthorized request rejected
+	unauthReq, _ := http.NewRequest(http.MethodGet, br.baseURL+"/system/state", nil)
+	unauthResp, err := (&http.Client{Timeout: 5 * time.Second}).Do(unauthReq)
+	if err != nil {
+		t.Fatalf("unauth request: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", unauthResp.StatusCode)
+	}
+}
+
+func TestDesktopQuitProtectionSkipsAttachedMode(t *testing.T) {
+	shell := &desktopShell{dataPath: filepath.Join(t.TempDir(), "clowder.db")}
+	shell.backendCtrl = newDesktopBackendController(
+		&backendTarget{URL: "http://127.0.0.1:4200", Attached: true},
+		"127.0.0.1:4200",
+		shell.dataPath,
+		"v2.0.39",
+		nil,
+		&shell.quitting,
+	)
+
+	quitCalled := false
+	ctrl := newDesktopSystemController(shell, nil, nil, nil, nil, nil, nil)
+	ctrl.queryWorkingFn = func() []string { return []string{"Running Task"} }
+	ctrl.quitAppFn = func() { quitCalled = true }
+
+	// Attached desktop shell does not own background agents -> quits immediately.
+	ctrl.RequestQuit()
+	if !quitCalled {
+		t.Fatal("expected attached desktop RequestQuit to quit immediately")
+	}
+}

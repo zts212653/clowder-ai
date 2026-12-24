@@ -1,0 +1,247 @@
+.legacy-migration-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  font-size: 0.92857rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.legacy-migration-banner strong {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.legacy-copy {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.legacy-summary {
+  font-size: 0.85714rem;
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.legacy-summary.is-muted {
+  color: var(--ink-2);
+}
+
+.legacy-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.legacy-lead-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legacy-lead-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  opacity: 0.45;
+  cursor: pointer;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.legacy-lead-btn:hover {
+  opacity: 0.85;
+  background: var(--hover);
+}
+
+.legacy-lead-btn.is-active {
+  opacity: 1;
+  border-color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.legacy-lead-btn:disabled {
+  cursor: default;
+}
+
+.legacy-migration-scan-row {
+  flex-wrap: wrap;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.legacy-path-field {
+  flex: 1 1 200px;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.legacy-path-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 28px 0 8px;
+  font-family: var(--font-code);
+  font-size: 0.85714rem;
+  background: var(--paper);
+  color: var(--ink-strong);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-sm);
+}
+
+.legacy-path-input::placeholder {
+  font-family: var(--font-body);
+  color: var(--ink-3);
+}
+
+.legacy-path-clear {
+  position: absolute;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.legacy-path-clear:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.general-inset-row.legacy-result-row {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.legacy-result-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.legacy-primary-line {
+  font-size: 0.92857rem;
+  color: var(--ink-strong);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.legacy-primary-line.is-muted {
+  color: var(--ink-2);
+}
+
+.legacy-secondary-line {
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.legacy-subpath-line {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  font-family: var(--font-code);
+  margin-top: 1px;
+  overflow-wrap: anywhere;
+}
+
+.legacy-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.legacy-result-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.legacy-candidate-ctrl {
+  flex: 1 1 200px;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+.legacy-error {
+  flex-basis: 100%;
+  font-size: 0.85714rem;
+  color: var(--danger);
+}
+
+@media (max-width: 680px) {
+  .general-inset-row.legacy-result-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .legacy-result-main,
+  .legacy-copy {
+    flex: none;
+    width: 100%;
+  }
+
+  .legacy-candidate-ctrl {
+    flex: none;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .legacy-path-field {
+    flex-basis: auto;
+    width: 100%;
+  }
+
+  .legacy-result-ctrl {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 0;
+  }
+
+  .legacy-actions {
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+
+  .legacy-migration-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

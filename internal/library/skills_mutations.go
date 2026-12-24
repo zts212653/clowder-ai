@@ -1,0 +1,485 @@
+package library
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+)
+
+type preparedSkillImport struct {
+	cand         stagedSkillCandidate
+	dst          string
+	stageDir     string
+	oldDir       string
+	existsOnDisk bool
+	swapped      bool
+}
+
+func (m *Manager) ImportSkills(ctx context.Context, source string, agents []string, all bool) ([]Skill, SyncResult, error) {
+	return m.ImportSkillsWithReplace(ctx, source, agents, all, nil)
+}
+
+// ImportSkillsWithReplace imports skills from source after checking for existing names in the
+// library under m.mu. Existing skills require explicit authorization in replaceNames, are backed
+// up losslessly before swap, and preserve their existing Agents/AllAgents distribution scope.
+func (m *Manager) ImportSkillsWithReplace(ctx context.Context, source string, agents []string, all bool, replaceNames []string) ([]Skill, SyncResult, error) {
+	cleanedAgents := resourceAgents(agents, all)
+	candidates, cleanup, err := m.prepareSkillImport(ctx, source)
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err := checkBatchDuplicateSkillNames(candidates); err != nil {
+		return nil, SyncResult{}, err
+	}
+
+	replaceSet := buildReplaceSet(replaceNames)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	lib, isFresh, err := m.loadLocked()
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	existingByName, err := m.checkExistingSkillConflicts(lib, candidates, replaceSet)
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	prepared, err := m.prepareImportBatch(candidates)
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	if err := commitImportBatch(prepared); err != nil {
+		return nil, SyncResult{}, err
+	}
+	imported := applyImportedSkillsMetadata(lib, prepared, existingByName, cleanedAgents, all)
+	if err := m.persistImportBatchLocked(lib, isFresh, prepared); err != nil {
+		return nil, SyncResult{}, err
+	}
+	for i := range prepared {
+		if prepared[i].oldDir != "" {
+			_ = removeAllForce(prepared[i].oldDir)
+		}
+	}
+	res := m.syncLocked(lib, m.targets())
+	if err := m.saveLocked(lib); err != nil {
+		return imported, res, err
+	}
+	return imported, res, nil
+}
+
+func buildReplaceSet(replaceNames []string) map[string]bool {
+	replaceSet := make(map[string]bool, len(replaceNames))
+	for _, n := range replaceNames {
+		n = strings.TrimSpace(n)
+		if n != "" {
+			replaceSet[n] = true
+		}
+	}
+	return replaceSet
+}
+
+func checkBatchDuplicateSkillNames(candidates []stagedSkillCandidate) error {
+	seen := make(map[string]string, len(candidates))
+	for _, cand := range candidates {
+		if prevDir, dup := seen[cand.Name]; dup {
+			return fmt.Errorf("duplicate skill name %q in import batch (%s and %s)", cand.Name, prevDir, cand.SrcDir)
+		}
+		seen[cand.Name] = cand.SrcDir
+	}
+	return nil
+}
+
+func (m *Manager) checkExistingSkillConflicts(lib *Library, candidates []stagedSkillCandidate, replaceSet map[string]bool) (map[string]int, error) {
+	existingByName := make(map[string]int, len(lib.Skills))
+	for i := range lib.Skills {
+		existingByName[lib.Skills[i].Name] = i
+	}
+	var conflicts []string
+	for _, cand := range candidates {
+		_, inLib := existingByName[cand.Name]
+		_, onDiskErr := os.Lstat(m.skillPath(cand.Name))
+		if (inLib || onDiskErr == nil) && !replaceSet[cand.Name] {
+			conflicts = append(conflicts, cand.Name)
+		}
+	}
+	if len(conflicts) > 0 {
+		return nil, &SkillExistsError{Existing: uniqueSortedStrings(conflicts)}
+	}
+	return existingByName, nil
+}
+
+func (m *Manager) prepareImportBatch(candidates []stagedSkillCandidate) ([]preparedSkillImport, error) {
+	if err := os.MkdirAll(m.skillsRoot(), 0o755); err != nil {
+		return nil, err
+	}
+	prepared := make([]preparedSkillImport, 0, len(candidates))
+	var backupRoot string
+	for _, cand := range candidates {
+		dst := m.skillPath(cand.Name)
+		_, onDiskErr := os.Lstat(dst)
+		existsOnDisk := onDiskErr == nil
+		if existsOnDisk {
+			if backupRoot == "" {
+				backupRoot = m.backupRootDir()
+			}
+			backupDst := filepath.Join(backupRoot, "library-skills", cand.Name)
+			if err := backupTreeRaw(dst, backupDst); err != nil {
+				cleanupImportStages(prepared)
+				return nil, fmt.Errorf("backup existing library skill %s: %w", cand.Name, err)
+			}
+		}
+		stageDir := filepath.Join(m.skillsRoot(), ".clowder-stage-"+cand.Name+"-"+generateShortID())
+		if err := copyDirContents(cand.SrcDir, stageDir); err != nil {
+			_ = removeAllForce(stageDir)
+			cleanupImportStages(prepared)
+			return nil, fmt.Errorf("copy skill %s: %w", cand.Name, err)
+		}
+		oldDir := ""
+		if existsOnDisk {
+			oldDir = filepath.Join(m.skillsRoot(), ".clowder-old-"+cand.Name+"-"+generateShortID())
+		}
+		prepared = append(prepared, preparedSkillImport{
+			cand:         cand,
+			dst:          dst,
+			stageDir:     stageDir,
+			oldDir:       oldDir,
+			existsOnDisk: existsOnDisk,
+		})
+	}
+	return prepared, nil
+}
+
+func commitImportBatch(prepared []preparedSkillImport) error {
+	for i := range prepared {
+		p := &prepared[i]
+		if p.existsOnDisk {
+			if err := procutil.RenameWithRetry(p.dst, p.oldDir); err != nil {
+				return wrapRollbackErr(fmt.Errorf("replace library skill %s: %w", p.cand.Name, err), prepared)
+			}
+		}
+		if err := procutil.RenameWithRetry(p.stageDir, p.dst); err != nil {
+			var extra []string
+			if p.existsOnDisk {
+				if rErr := procutil.RenameWithRetry(p.oldDir, p.dst); rErr != nil {
+					extra = append(extra, fmt.Sprintf("restore %s: %v", p.cand.Name, rErr))
+				}
+			}
+			rbErrs := append(extra, rollbackImportSwaps(prepared)...)
+			cleanupImportStages(prepared)
+			if len(rbErrs) > 0 {
+				return fmt.Errorf("commit library skill %s: %w (rollback issues: %s)", p.cand.Name, err, strings.Join(rbErrs, "; "))
+			}
+			return fmt.Errorf("commit library skill %s: %w", p.cand.Name, err)
+		}
+		p.swapped = true
+	}
+	return nil
+}
+
+func (m *Manager) persistImportBatchLocked(lib *Library, isFresh bool, prepared []preparedSkillImport) error {
+	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
+		return wrapRollbackErr(err, prepared)
+	}
+	if err := m.saveLocked(lib); err != nil {
+		return wrapRollbackErr(err, prepared)
+	}
+	return nil
+}
+
+func wrapRollbackErr(base error, prepared []preparedSkillImport) error {
+	rbErrs := rollbackImportSwaps(prepared)
+	cleanupImportStages(prepared)
+	if len(rbErrs) > 0 {
+		return fmt.Errorf("%w (rollback issues: %s)", base, strings.Join(rbErrs, "; "))
+	}
+	return base
+}
+
+func cleanupImportStages(prepared []preparedSkillImport) {
+	for i := range prepared {
+		if prepared[i].stageDir != "" {
+			_ = removeAllForce(prepared[i].stageDir)
+		}
+	}
+}
+
+func rollbackImportSwaps(prepared []preparedSkillImport) []string {
+	var errs []string
+	for i := len(prepared) - 1; i >= 0; i-- {
+		p := &prepared[i]
+		if !p.swapped {
+			continue
+		}
+		if err := procutil.RenameWithRetry(p.dst, p.stageDir); err != nil {
+			errs = append(errs, fmt.Sprintf("revert %s: %v", p.cand.Name, err))
+			continue
+		}
+		if p.existsOnDisk && p.oldDir != "" {
+			if err := procutil.RenameWithRetry(p.oldDir, p.dst); err != nil {
+				errs = append(errs, fmt.Sprintf("restore %s: %v", p.cand.Name, err))
+				continue
+			}
+		}
+		p.swapped = false
+	}
+	return errs
+}
+
+func applyImportedSkillsMetadata(
+	lib *Library,
+	prepared []preparedSkillImport,
+	existingByName map[string]int,
+	cleanedAgents []string,
+	all bool,
+) []Skill {
+	now := time.Now().UTC().Format(time.RFC3339)
+	imported := make([]Skill, 0, len(prepared))
+	for i := range prepared {
+		cand := prepared[i].cand
+		if idx, inLib := existingByName[cand.Name]; inLib {
+			// Preserve existing distribution scope when re-importing an existing skill.
+			lib.Skills[idx].Description = cand.Description
+			lib.Skills[idx].Source = cand.Source
+			lib.Skills[idx].Subpath = cand.Subpath
+			lib.Skills[idx].UpdatedAt = now
+			imported = append(imported, lib.Skills[idx])
+			continue
+		}
+		sk := Skill{
+			Name:        cand.Name,
+			Description: cand.Description,
+			Agents:      append([]string(nil), cleanedAgents...),
+			AllAgents:   all,
+			Source:      cand.Source,
+			Subpath:     cand.Subpath,
+			UpdatedAt:   now,
+		}
+		lib.Skills = append(lib.Skills, sk)
+		imported = append(imported, sk)
+	}
+	return imported
+}
+
+func newUnmanagedProblem(g *skillDirGroup, name, dst, msg string) Problem {
+	return Problem{
+		Scope:  g.primary.ID,
+		Kind:   "skill",
+		Item:   name,
+		Code:   ProblemCodeSkillUnmanaged,
+		Path:   dst,
+		Agents: nonNilStrings(g.memberIDs()),
+		Error:  msg,
+	}
+}
+
+// TakeoverSkill backs up unmanaged skill entries for the requested agents and replaces them
+// with Clowder-managed entries, then runs a single sync pass for the batch.
+func (m *Manager) TakeoverSkill(name string, agents []string) ([]SkillBackup, SyncResult, error) {
+	name = strings.TrimSpace(name)
+	if err := validateSkillName(name); err != nil {
+		return nil, SyncResult{}, err
+	}
+	reqAgents := uniqueSortedStrings(agents)
+	if len(reqAgents) == 0 {
+		return nil, SyncResult{}, errors.New("at least one agent is required")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	lib, isFresh, err := m.loadLocked()
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+	sk := findSkillByName(lib, name)
+	if sk == nil {
+		return nil, SyncResult{}, fmt.Errorf("skill %q not found", name)
+	}
+	src := m.skillPath(name)
+	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+		return nil, SyncResult{}, fmt.Errorf("skill %q folder missing from library", name)
+	}
+
+	targets := m.targets()
+	selected, err := resolveTakeoverGroups(targets, sk, name, reqAgents)
+	if err != nil {
+		return nil, SyncResult{}, err
+	}
+
+	copyMode := lib.SkillMode == "copy"
+	backupRoot := m.backupRootDir()
+	defer m.beginRoundHashes()()
+	var backups []SkillBackup
+	takeoverProblems := map[string]Problem{}
+	for _, g := range selected {
+		backup, prob := m.takeoverSkillGroup(g, name, src, backupRoot, copyMode)
+		if prob != nil {
+			takeoverProblems[g.primary.ID+"\x00"+name] = *prob
+			continue
+		}
+		if backup != nil {
+			backups = append(backups, *backup)
+		}
+	}
+
+	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
+		return backups, SyncResult{}, err
+	}
+	res := m.syncLocked(lib, targets)
+	if len(takeoverProblems) > 0 {
+		res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
+		m.problems = res.Problems
+	}
+	if err := m.saveLocked(lib); err != nil {
+		return backups, res, err
+	}
+	return backups, res, nil
+}
+
+func findSkillByName(lib *Library, name string) *Skill {
+	for i := range lib.Skills {
+		if lib.Skills[i].Name == name {
+			return &lib.Skills[i]
+		}
+	}
+	return nil
+}
+
+func resolveTakeoverGroups(targets []*Target, sk *Skill, name string, reqAgents []string) ([]*skillDirGroup, error) {
+	groupByAgent := map[string]*skillDirGroup{}
+	for _, g := range groupSkillTargets(targets) {
+		for _, member := range g.members {
+			groupByAgent[member.ID] = g
+		}
+	}
+	var selected []*skillDirGroup
+	seenDir := map[string]bool{}
+	for _, id := range reqAgents {
+		g, ok := groupByAgent[id]
+		if !ok {
+			return nil, fmt.Errorf("agent %q is not installed or does not support skills", id)
+		}
+		key := procutil.PathKey(g.primary.SkillsDir)
+		if seenDir[key] {
+			continue
+		}
+		seenDir[key] = true
+		inScope := sk.AllAgents
+		if !inScope {
+			for _, member := range g.members {
+				if slices.Contains(sk.Agents, member.ID) {
+					inScope = true
+					break
+				}
+			}
+		}
+		if !inScope {
+			return nil, fmt.Errorf("skill %q is not assigned to agent %q", name, id)
+		}
+		selected = append(selected, g)
+	}
+	return selected, nil
+}
+
+func (m *Manager) takeoverSkillGroup(g *skillDirGroup, name, src, backupRoot string, copyMode bool) (*SkillBackup, *Problem) {
+	dst := filepath.Join(g.primary.SkillsDir, name)
+	fi, err := os.Lstat(dst)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		p := newUnmanagedProblem(g, name, dst, fmt.Sprintf("inspect failed: %v", err))
+		return nil, &p
+	}
+	if m.isManagedSkillEntry(dst, name) {
+		return nil, nil
+	}
+
+	backupDst := filepath.Join(backupRoot, "skills", g.primary.ID, name)
+	linkTarget, isLink := readDirLink(dst)
+	if isLink {
+		if strings.TrimSpace(linkTarget) == "" {
+			p := newUnmanagedProblem(g, name, dst, "backup link failed: link target is empty or unreadable")
+			return nil, &p
+		}
+	} else if !fi.IsDir() {
+		p := newUnmanagedProblem(g, name, dst, "existing entry is not a directory or link; stop distributing instead")
+		return nil, &p
+	}
+
+	staged := filepath.Join(filepath.Dir(dst), ".clowder-stage-"+name+"-"+generateShortID())
+	if err := m.stageSkillEntry(src, staged, copyMode); err != nil {
+		p := newUnmanagedProblem(g, name, dst, fmt.Sprintf("stage managed skill failed: %v", err))
+		return nil, &p
+	}
+	if isLink {
+		if err := writeBackupLinkTarget(backupDst, linkTarget); err != nil {
+			_ = removeAllForce(staged)
+			p := newUnmanagedProblem(g, name, dst, fmt.Sprintf("backup link failed: %v", err))
+			return nil, &p
+		}
+	} else if err := backupTreeRaw(dst, backupDst); err != nil {
+		_ = removeAllForce(staged)
+		p := newUnmanagedProblem(g, name, dst, fmt.Sprintf("backup failed: %v", err))
+		return nil, &p
+	}
+
+	oldPath := filepath.Join(filepath.Dir(dst), ".clowder-old-"+name+"-"+generateShortID())
+	if err := procutil.RenameWithRetry(dst, oldPath); err != nil {
+		_ = removeAllForce(staged)
+		p := newUnmanagedProblem(g, name, dst, fmt.Sprintf("move existing entry failed: %v", err))
+		return nil, &p
+	}
+	if err := procutil.RenameWithRetry(staged, dst); err != nil {
+		msg := fmt.Sprintf("place managed entry failed: %v", err)
+		if restoreErr := procutil.RenameWithRetry(oldPath, dst); restoreErr != nil {
+			msg = fmt.Sprintf("place managed entry failed: %v (rollback failed, original kept at %s: %v)", err, oldPath, restoreErr)
+		}
+		_ = removeAllForce(staged)
+		p := newUnmanagedProblem(g, name, dst, msg)
+		return nil, &p
+	}
+	if isLink {
+		_ = procutil.Remove(oldPath)
+	} else {
+		_ = removeAllForce(oldPath)
+	}
+	return &SkillBackup{
+		Agent:  g.primary.ID,
+		Agents: nonNilStrings(g.memberIDs()),
+		Path:   backupDst,
+	}, nil
+}
+
+func mergeTakeoverProblems(current []Problem, takeoverProblems map[string]Problem) []Problem {
+	merged := make([]Problem, 0, len(current)+len(takeoverProblems))
+	replaced := map[string]bool{}
+	for _, p := range current {
+		if p.Kind == "skill" {
+			key := p.Scope + "\x00" + p.Item
+			if tp, ok := takeoverProblems[key]; ok {
+				merged = append(merged, tp)
+				replaced[key] = true
+				continue
+			}
+		}
+		merged = append(merged, p)
+	}
+	for key, tp := range takeoverProblems {
+		if !replaced[key] {
+			merged = append(merged, tp)
+		}
+	}
+	return merged
+}

@@ -1,0 +1,533 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+const (
+	defaultEndlessSessionResetEvery = 15
+	defaultEndlessNoToolCooldown    = 3 * time.Second
+	defaultEndlessStepDelay         = 200 * time.Millisecond
+)
+
+var defaultEndlessRetrySchedule = []time.Duration{
+	5 * time.Second,
+	15 * time.Second,
+	30 * time.Second,
+	60 * time.Second,
+	120 * time.Second,
+	300 * time.Second,
+}
+
+type endlessTuning struct {
+	retrySchedule    []time.Duration
+	noToolCooldown   time.Duration
+	stepDelay        time.Duration
+	sessionResetKeep int
+}
+
+func defaultEndlessTuning() endlessTuning {
+	return endlessTuning{
+		retrySchedule:    append([]time.Duration(nil), defaultEndlessRetrySchedule...),
+		noToolCooldown:   defaultEndlessNoToolCooldown,
+		stepDelay:        defaultEndlessStepDelay,
+		sessionResetKeep: defaultEndlessSessionResetEvery,
+	}
+}
+
+// SetEndlessTuningForTest overrides endless-mode delays and session reset cadence for deterministic tests.
+func (e *Engine) SetEndlessTuningForTest(retrySchedule []time.Duration, noToolCooldown, stepDelay time.Duration, sessionResetEvery int) {
+	e.mu.Lock()
+	e.endless.tuning = endlessTuning{
+		retrySchedule:    append([]time.Duration(nil), retrySchedule...),
+		noToolCooldown:   noToolCooldown,
+		stepDelay:        stepDelay,
+		sessionResetKeep: sessionResetEvery,
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) getEndlessTuning() endlessTuning {
+	e.mu.Lock()
+	t := e.endless.tuning
+	e.mu.Unlock()
+	if len(t.retrySchedule) == 0 {
+		t.retrySchedule = append([]time.Duration(nil), defaultEndlessRetrySchedule...)
+	}
+	return t
+}
+
+func (e *Engine) endlessRetryDelay(attempt int) time.Duration {
+	t := e.getEndlessTuning()
+	if len(t.retrySchedule) == 0 {
+		return 5 * time.Second
+	}
+	idx := attempt - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(t.retrySchedule) {
+		idx = len(t.retrySchedule) - 1
+	}
+	return t.retrySchedule[idx]
+}
+
+type endlessTimerEntry struct {
+	id     uint64
+	cancel context.CancelFunc
+}
+
+// CancelEndlessTimer cancels any pending cooldown timer waiting to schedule the next endless round.
+func (e *Engine) CancelEndlessTimer(topicID string) {
+	e.mu.Lock()
+	e.endless.cancelEpoch[topicID]++
+	if entry, ok := e.endless.timers[topicID]; ok {
+		entry.cancel()
+		delete(e.endless.timers, topicID)
+	}
+	e.mu.Unlock()
+}
+
+// OnEndlessDisabled cancels any pending cooldown timer and settles the topic to idle
+// immediately if no agent is actively executing a final round.
+func (e *Engine) OnEndlessDisabled(topicID string) {
+	e.CancelEndlessTimer(topicID)
+	e.settleWorkingTopicIfIdle(topicID)
+}
+
+// isEndlessHardFatal reports errors that cannot recover via backoff retries (auth/model/permission/quota).
+func isEndlessHardFatal(cls ClassifiedError) bool {
+	switch cls.Kind {
+	case ErrorKindAuth, ErrorKindPermission, ErrorKindInvalidModel, ErrorKindQuotaExhausted:
+		return true
+	default:
+		return false
+	}
+}
+
+func isEndlessFatalStatusNote(note string) bool {
+	trimmed := strings.TrimSpace(note)
+	if trimmed == "" {
+		return false
+	}
+	for _, prefix := range []string{
+		"登录或鉴权失效",
+		"模型配置或上下文受限",
+		"CLI 不可用或权限受限",
+		"配额或额度已用尽",
+		"账号准备失败",
+		"未找到成员",
+	} {
+		if strings.Contains(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTopicBusy reports whether the topic currently has any active/queued slot or pending endless timer.
+func (e *Engine) IsTopicBusy(topicID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.topicHasBusyLocked(topicID, "") {
+		return true
+	}
+	_, pending := e.endless.timers[topicID]
+	return pending
+}
+
+// StartEndlessTopic immediately wakes the coordinator for an endless topic if it already has
+// conversation history and no agent is currently running or queued in that topic.
+func (e *Engine) StartEndlessTopic(ctx context.Context, topicID string) (bool, error) {
+	tp, err := e.store.GetTopic(ctx, topicID)
+	if err != nil {
+		return false, err
+	}
+	if tp.Archived || !tp.EndlessMode || strings.TrimSpace(tp.LeadAgentID) == "" {
+		return false, nil
+	}
+	qs, err := e.store.GetTopicQueueState(ctx, topicID)
+	if err != nil {
+		return false, err
+	}
+	if qs.Paused {
+		return false, nil
+	}
+	loc := e.resolvedLocale(ctx)
+	lead, err := e.getResolvedAgent(ctx, tp.LeadAgentID)
+	if err != nil || !lead.IsCallable() {
+		return false, fmt.Errorf("%s", i18n.Pick(loc, "统筹成员不可用", "Topic lead is unavailable"))
+	}
+
+	e.mu.Lock()
+	_, timerPending := e.endless.timers[topicID]
+	busy := e.topicHasBusyLocked(topicID, "") || timerPending
+	e.mu.Unlock()
+	if busy {
+		return false, nil
+	}
+
+	trigger, ok := e.latestPublicTrigger(ctx, topicID)
+	if !ok {
+		return false, nil
+	}
+
+	if tp.EndlessRounds <= 0 {
+		if bumped, ok, bErr := e.store.IncrementTopicEndlessRound(ctx, topicID); bErr == nil && ok {
+			tp = bumped
+		}
+	}
+	round := maxInt(1, tp.EndlessRounds)
+	e.updateTopicStatus(
+		topicID,
+		store.TopicWorking,
+		i18n.Pick(
+			loc,
+			fmt.Sprintf("%s 无穷死磕中（第 %d 轮）", lead.DisplayName, round),
+			fmt.Sprintf("%s in Endless mode (round %d)", lead.DisplayName, round),
+		),
+	)
+
+	err = e.enqueue(queuedTask{
+		topicID:      topicID,
+		agentID:      lead.ID,
+		trigger:      trigger,
+		endlessRound: round,
+		routingNote:  i18n.Pick(loc, fmt.Sprintf("无穷模式第 %d 轮", round), fmt.Sprintf("Endless round %d", round)),
+	})
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RecoverEndlessTopics resumes all non-archived endless topics on cold start (excluding topics
+// already draining via hot handover or halted by non-recoverable auth/model/permission errors).
+func (e *Engine) RecoverEndlessTopics(ctx context.Context) int {
+	return len(e.RecoverEndlessTopicsDetailed(ctx))
+}
+
+// RecoverEndlessTopicsDetailed resumes eligible endless topics without a restart manifest.
+func (e *Engine) RecoverEndlessTopicsDetailed(ctx context.Context) []string {
+	return e.RecoverStartupTopics(ctx, nil)
+}
+
+// RecoverStartupTopics gives interrupted parallel work priority over a fresh
+// coordinator round. Ordinary turns still defer to a successfully started lead.
+func (e *Engine) RecoverStartupTopics(ctx context.Context, manifest *PlannedRestartManifest) []string {
+	parallel := map[string]bool{}
+	if manifest != nil {
+		for _, turn := range manifest.Turns {
+			if n := turn.ParallelGroup; n > 0 && n <= len(manifest.ParallelGroups) && manifest.ParallelGroups[n-1].TopicID == turn.TopicID {
+				parallel[turn.TopicID] = true
+			}
+		}
+	}
+	deferred := map[string]bool{}
+	topics, err := e.store.ListActiveEndlessTopics(ctx)
+	if err != nil {
+		topics = nil
+	}
+	var resumed []string
+	for _, tp := range topics {
+		if tp.Status == store.TopicError && isEndlessFatalStatusNote(tp.StatusNote) {
+			continue
+		}
+		if parallel[tp.ID] {
+			deferred[tp.ID] = true
+			continue
+		}
+		started, sErr := e.StartEndlessTopic(ctx, tp.ID)
+		if sErr == nil && started {
+			resumed = append(resumed, tp.ID)
+		}
+	}
+	if manifest != nil {
+		e.recoverPlannedRestartTurns(ctx, *manifest, resumed, deferred)
+	}
+	return resumed
+}
+
+func (e *Engine) latestPublicTrigger(ctx context.Context, topicID string) (store.Message, bool) {
+	msgs, err := e.store.ListMessages(ctx, topicID, 0)
+	if err != nil {
+		return store.Message{}, false
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Channel != store.ChannelPublic || m.Status == store.StatusStreaming {
+			continue
+		}
+		if strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 && len(m.WorkRefs) == 0 {
+			continue
+		}
+		return m, true
+	}
+	return store.Message{}, false
+}
+
+// continueEndlessIfActive intercepts normal idle settlement when endless mode is enabled on the topic,
+// scheduling the coordinator's next autonomous round. Returns true if endless mode owns the transition.
+func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply *store.Message) bool {
+	ctx := context.Background()
+	e.mu.Lock()
+	expired := e.expirePlannedRestartLocked(time.Now().UTC())
+	if e.handover.shuttingDown {
+		e.mu.Unlock()
+		if expired {
+			e.deleteExpiredPlannedRestartSetting()
+		}
+		return false
+	}
+	startEpoch := e.endless.cancelEpoch[topicID]
+	e.mu.Unlock()
+	if expired {
+		e.deleteExpiredPlannedRestartSetting()
+	}
+
+	tp, err := e.store.GetTopic(ctx, topicID)
+	if err != nil || tp.Archived || !tp.EndlessMode || strings.TrimSpace(tp.LeadAgentID) == "" || tp.Status == store.TopicError {
+		return false
+	}
+
+	claimID, cancelled, deferToExisting := e.claimEndlessTransition(topicID, finishingAgentID, startEpoch)
+	if cancelled {
+		return true
+	}
+	if deferToExisting {
+		e.publishTopicUpdated(tp)
+		return true
+	}
+
+	claimed := true
+	defer func() {
+		if claimed {
+			e.releaseEndlessClaim(topicID, claimID)
+		}
+	}()
+
+	if e.isDraining() {
+		if reply != nil && reply.ID != "" {
+			if onDel := e.getOnDelegate(); onDel != nil {
+				onDel(topicID, finishingAgentID, reply.ID)
+				return true
+			}
+		}
+		return false
+	}
+
+	lead, err := e.getResolvedAgent(ctx, tp.LeadAgentID)
+	if err != nil || !lead.IsCallable() {
+		return false
+	}
+
+	updated, ok, err := e.store.IncrementTopicEndlessRound(ctx, topicID)
+	if err != nil || !ok {
+		return false
+	}
+	tp = updated
+
+	e.mu.Lock()
+	cancelled = e.endless.cancelEpoch[topicID] != startEpoch
+	e.mu.Unlock()
+	if cancelled {
+		return true
+	}
+
+	e.launchNextEndlessRound(ctx, topicID, lead, tp, reply, startEpoch, &claimed)
+	return true
+}
+
+func (e *Engine) claimEndlessTransition(topicID, finishingAgentID string, startEpoch uint64) (claimID uint64, cancelled, deferToExisting bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	otherBusy := e.topicHasBusyLocked(topicID, finishingAgentID)
+	_, timerPending := e.endless.timers[topicID]
+	if e.endless.cancelEpoch[topicID] != startEpoch {
+		return 0, true, false
+	}
+	if otherBusy || timerPending {
+		return 0, false, true
+	}
+	// Atomically claim the topic's endless transition slot while holding e.mu so no
+	// concurrent settlement or dispatch can double-increment EndlessRounds.
+	e.endless.timerSeq++
+	claimID = e.endless.timerSeq
+	e.endless.timers[topicID] = endlessTimerEntry{id: claimID, cancel: func() {}}
+	return claimID, false, false
+}
+
+func (e *Engine) releaseEndlessClaim(topicID string, claimID uint64) {
+	e.mu.Lock()
+	if cur, ok := e.endless.timers[topicID]; ok && cur.id == claimID {
+		delete(e.endless.timers, topicID)
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) launchNextEndlessRound(
+	ctx context.Context,
+	topicID string,
+	lead store.Agent,
+	tp store.Topic,
+	reply *store.Message,
+	startEpoch uint64,
+	claimed *bool,
+) {
+	tuning := e.getEndlessTuning()
+	freshSession := false
+	if tuning.sessionResetKeep > 0 && tp.EndlessRounds > 1 && tp.EndlessRounds%tuning.sessionResetKeep == 0 {
+		_ = e.store.ClearAgentSession(ctx, topicID, lead.ID)
+		freshSession = true
+	}
+
+	loc := e.resolvedLocale(ctx)
+	statusNote := i18n.Pick(
+		loc,
+		fmt.Sprintf("%s 无穷死磕中（第 %d 轮）", lead.DisplayName, tp.EndlessRounds),
+		fmt.Sprintf("%s in Endless mode (round %d)", lead.DisplayName, tp.EndlessRounds),
+	)
+	saved, updatedEndless, uErr := e.store.UpdateTopicStatusIfEndless(ctx, topicID, store.TopicWorking, statusNote)
+	if uErr != nil || !updatedEndless {
+		return
+	}
+	tp = saved
+	e.publishTopicUpdated(tp)
+
+	cooldown := tuning.stepDelay
+	if reply != nil && reply.Usage != nil {
+		if reply.Usage.ToolCalls == 0 && reply.Usage.DurationMS < 4000 {
+			cooldown = tuning.noToolCooldown
+		}
+	}
+
+	var trigger store.Message
+	if reply != nil && reply.ID != "" && reply.Channel == store.ChannelPublic {
+		trigger = *reply
+	} else if found, ok := e.latestPublicTrigger(ctx, topicID); ok {
+		trigger = found
+	}
+
+	nextRound := tp.EndlessRounds
+	*claimed = false
+	applog.Info("engine", "endless.next", "topic", applog.ShortID(topicID), "lead", lead.ID, "round", nextRound, "fresh", freshSession, "delay", cooldown)
+	e.scheduleEndlessDispatch(topicID, lead.ID, lead.DisplayName, trigger, nextRound, freshSession, cooldown, startEpoch)
+}
+
+func (e *Engine) scheduleEndlessDispatch(
+	topicID, leadID, leadName string,
+	trigger store.Message,
+	round int,
+	freshSession bool,
+	delay time.Duration,
+	expectedEpoch uint64,
+) {
+	e.mu.Lock()
+	if e.handover.shuttingDown || e.endless.cancelEpoch[topicID] != expectedEpoch {
+		if prev, ok := e.endless.timers[topicID]; ok {
+			prev.cancel()
+			delete(e.endless.timers, topicID)
+		}
+		e.mu.Unlock()
+		return
+	}
+	if prev, ok := e.endless.timers[topicID]; ok {
+		prev.cancel()
+		delete(e.endless.timers, topicID)
+	}
+	e.endless.timerSeq++
+	entryID := e.endless.timerSeq
+	timerCtx, cancel := context.WithCancel(context.Background())
+	e.endless.timers[topicID] = endlessTimerEntry{id: entryID, cancel: cancel}
+	e.mu.Unlock()
+
+	clearTimer := func() {
+		e.mu.Lock()
+		if cur, ok := e.endless.timers[topicID]; ok && cur.id == entryID {
+			delete(e.endless.timers, topicID)
+		}
+		e.mu.Unlock()
+	}
+
+	dispatch := func() {
+		if timerCtx.Err() != nil {
+			clearTimer()
+			return
+		}
+		tp, err := e.store.GetTopic(context.Background(), topicID)
+		if err != nil || tp.Archived || !tp.EndlessMode || tp.LeadAgentID != leadID {
+			clearTimer()
+			if err == nil && !tp.Archived {
+				e.settleWorkingTopicIfIdle(topicID)
+			}
+			return
+		}
+		if e.isDraining() {
+			clearTimer()
+			return
+		}
+		// Keep the timer slot occupied until enqueue marks the agent slot busy, preventing
+		// a concurrent settlement from observing an idle gap and double-incrementing EndlessRounds.
+		loc := e.resolvedLocale(context.Background())
+		err = e.enqueue(queuedTask{
+			topicID:             topicID,
+			agentID:             leadID,
+			trigger:             trigger,
+			endlessRound:        round,
+			endlessFreshSession: freshSession,
+			routingNote:         i18n.Pick(loc, fmt.Sprintf("无穷模式第 %d 轮", round), fmt.Sprintf("Endless round %d", round)),
+		})
+		clearTimer()
+		if err != nil {
+			e.updateTopicStatus(
+				topicID,
+				store.TopicError,
+				i18n.Pick(
+					loc,
+					fmt.Sprintf("%s 无穷模式入队失败：%v", leadName, err),
+					fmt.Sprintf("%s Endless enqueue failed: %v", leadName, err),
+				),
+			)
+		}
+	}
+
+	if delay <= 0 {
+		dispatch()
+		return
+	}
+
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			dispatch()
+		case <-timerCtx.Done():
+			clearTimer()
+		}
+	}()
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func (e *Engine) isTopicEndlessActive(ctx context.Context, topicID string) bool {
+	tp, err := e.store.GetTopic(ctx, topicID)
+	if err != nil {
+		return false
+	}
+	return !tp.Archived && tp.EndlessMode && strings.TrimSpace(tp.LeadAgentID) != ""
+}

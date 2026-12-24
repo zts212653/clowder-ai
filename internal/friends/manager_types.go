@@ -1,0 +1,393 @@
+package friends
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+var (
+	ErrFriendNotFound      = errors.New("friend not found")
+	ErrAmbiguousFriend     = errors.New("ambiguous friend query")
+	ErrFriendOffline       = errors.New("friend is offline")
+	ErrSelfFriend          = errors.New("cannot add this device as a friend")
+	ErrRelayNotReady       = errors.New("relay manager unavailable")
+	ErrInvalidReply        = errors.New("unauthenticated or invalid peer reply")
+	ErrRequestNotFound     = errors.New("friend request not found")
+	ErrAmbiguousRequest    = errors.New("ambiguous friend request query")
+	ErrRequestCancelled    = errors.New("对方已撤回该好友申请")
+	ErrRequestsDisabled    = errors.New("对方暂未开启接收好友申请")
+	ErrNoExposedCat        = errors.New("no exposed cat available for this friend")
+	ErrTargetCatNotExposed = errors.New("requested cat is not exposed to this friend")
+	ErrRateLimited         = errors.New("friend message rate limit exceeded")
+	ErrTooManyFriendFiles  = errors.New("单条好友消息最多发送 8 个附件")
+	ErrFriendFileNotFound  = errors.New("好友文件不存在或已过期")
+	ErrFriendFileForbidden = errors.New("无权访问该好友文件")
+)
+
+const (
+	MaxFriendFilesPerMessage     = 8
+	PeerFileTransportLAN         = "lan"
+	PeerFileTransportRelay       = "relay"
+	dedupCacheTTL                = 10 * time.Minute
+	dedupCacheMaxItems           = 512
+	defaultFriendMsgRateLimit    = 60
+	defaultFriendMsgRateWindow   = time.Minute
+	maxTrackedRatePeers          = 1024
+	lanRebindWindow              = 2500 * time.Millisecond
+	lanRebindInterval            = 40 * time.Millisecond
+	relayConnectWaitTimeout      = 3 * time.Second
+	defaultSendOfflineRetryDelay = 1800 * time.Millisecond
+)
+
+var reSafeIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// TransportVia indicates which route carried a message or probe.
+type TransportVia string
+
+const (
+	ViaLAN     TransportVia = "lan"
+	ViaRelay   TransportVia = "relay"
+	ViaOffline TransportVia = "offline"
+)
+
+// LivePeerState holds transient reachability and latency observed for a friend.
+type LivePeerState struct {
+	RelayOnline bool         `json:"relayOnline"`
+	Status      TransportVia `json:"status"` // lan | relay | offline
+	LatencyMS   int64        `json:"latencyMs,omitempty"`
+	ActiveAddr  string       `json:"activeAddr,omitempty"`
+	CheckedAt   string       `json:"checkedAt,omitempty"`
+}
+
+// FriendView is the public view returned to the UI and CLI.
+type FriendView struct {
+	ReplyPolicy    string       `json:"replyPolicy"`
+	DeviceID       string       `json:"deviceId"`
+	FriendID       string       `json:"friendId"`
+	Fingerprint    string       `json:"fingerprint"`
+	ShareNote      string       `json:"shareNote,omitempty"`
+	ExposedCatIDs  []string     `json:"exposedCatIds"`
+	Name           string       `json:"name"`
+	Avatar         string       `json:"avatar,omitempty"`
+	DeviceName     string       `json:"deviceName,omitempty"`
+	RelayURL       string       `json:"relayUrl,omitempty"`
+	LANAddrs       []string     `json:"lanAddrs"`
+	ManualLANAddrs []string     `json:"manualLanAddrs"`
+	Cats           []FriendCat  `json:"cats"`
+	TopicID        string       `json:"topicId,omitempty"`
+	AddedAt        string       `json:"addedAt"`
+	LastContactAt  string       `json:"lastContactAt,omitempty"`
+	Status         TransportVia `json:"status"`
+	LatencyMS      int64        `json:"latencyMs,omitempty"`
+	ActiveAddr     string       `json:"activeAddr,omitempty"`
+}
+
+// FriendRequestView is the public view of a pending incoming or outgoing friend request.
+type FriendRequestView struct {
+	DeviceID    string      `json:"deviceId"`
+	FriendID    string      `json:"friendId"`
+	Fingerprint string      `json:"fingerprint"`
+	Name        string      `json:"name"`
+	Avatar      string      `json:"avatar,omitempty"`
+	DeviceName  string      `json:"deviceName,omitempty"`
+	Alias       string      `json:"alias,omitempty"`
+	Note        string      `json:"note,omitempty"`
+	Cats        []FriendCat `json:"cats"`
+	Delivery    string      `json:"delivery,omitempty"` // "delivered" | "mailbox" | "local" (outgoing only)
+	RequestedAt string      `json:"requestedAt"`
+}
+
+// AddFriendResult reports the outcome of sending a friend request via permanent ID or offline card.
+type AddFriendResult struct {
+	Status  string             `json:"status"` // "pending" | "accepted" | "queued"
+	Friend  *FriendView        `json:"friend,omitempty"`
+	Request *FriendRequestView `json:"request,omitempty"`
+	Via     TransportVia       `json:"via"`
+}
+
+// SnapshotView is the complete public snapshot returned by GET /api/v1/friends.
+type SnapshotView struct {
+	DeviceID            string              `json:"deviceId"`
+	FriendID            string              `json:"friendId"`
+	Fingerprint         string              `json:"fingerprint"`
+	Profile             ProfileConfig       `json:"profile"`
+	ExposedCats         []FriendCat         `json:"exposedCats"`
+	EffectivePort       int                 `json:"effectiveLanPort"`
+	DetectedLAN         []string            `json:"detectedLanAddrs"`
+	LANListening        bool                `json:"lanListening"`
+	LANError            string              `json:"lanError,omitempty"`
+	RelayURL            string              `json:"relayUrl"`
+	RelayConnected      bool                `json:"relayConnected"`
+	RelayError          string              `json:"relayError,omitempty"`
+	PublicRelayDisabled bool                `json:"publicRelayDisabled,omitempty"`
+	Friends             []FriendView        `json:"friends"`
+	IncomingRequests    []FriendRequestView `json:"incomingRequests"`
+	OutgoingRequests    []FriendRequestView `json:"outgoingRequests"`
+}
+
+// PeerFileRef carries end-to-end encrypted file metadata inside a 1v1 friend message.
+type PeerFileRef struct {
+	FileID     string `json:"fileId"`
+	Transport  string `json:"transport"` // "lan" | "relay"
+	HubURL     string `json:"hubUrl,omitempty"`
+	Name       string `json:"name"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256"`
+	FileKeyB64 string `json:"fileKey"`
+	NonceB64   string `json:"nonce"`
+}
+
+// SendRequest describes a local request to send a text and/or file message to a friend's cat.
+type SendRequest struct {
+	FileNames      []string `json:"-"`
+	ApprovedSHA256 []string `json:"-"`
+	FriendDeviceID string   `json:"-"`
+	FriendQuery    string   `json:"friend"`
+	TargetCat      string   `json:"cat,omitempty"`
+	Text           string   `json:"text"`
+	FilePaths      []string `json:"filePaths,omitempty"`
+	ThreadID       string   `json:"threadId,omitempty"`
+	LocalTopicID   string   `json:"topicId,omitempty"`
+	LocalAgentID   string   `json:"agentId,omitempty"`
+	LocalCatName   string   `json:"catName,omitempty"`
+	IsFriendTopic  bool     `json:"isFriendTopic,omitempty"`
+	DirectHuman    bool     `json:"directHuman,omitempty"`
+	Hop            int      `json:"hop,omitempty"`
+}
+
+// SentFile deliberately omits private decryption material from CLI and approval receipts.
+type SentFile struct {
+	FileID    string `json:"fileId"`
+	Transport string `json:"transport"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+}
+
+// SendResult reports synchronous delivery outcome.
+type SendResult struct {
+	Delivered      bool         `json:"delivered"`
+	Offline        bool         `json:"offline,omitempty"`
+	FriendDeviceID string       `json:"friendDeviceId"`
+	FriendName     string       `json:"friendName"`
+	TargetCat      string       `json:"targetCat"`
+	ThreadID       string       `json:"threadId"`
+	Via            TransportVia `json:"via"`
+	LatencyMS      int64        `json:"latencyMs,omitempty"`
+	Files          []SentFile   `json:"files,omitempty"`
+	Error          string       `json:"error,omitempty"`
+}
+
+// IncomingMessage is delivered to the engine when an authenticated friend message arrives.
+type IncomingMessage struct {
+	Friend             Friend
+	FromCatName        string
+	FromHuman          bool
+	TargetCatID        string
+	TargetCatName      string
+	Text               string
+	Files              []PeerFileRef
+	ThreadID           string
+	Hop                int
+	Via                TransportVia
+	MatchedRoute       *ThreadRoute // non-nil when replying to an existing local thread
+	MatchedDirectHuman bool         // true when replying to a thread whose latest local turn was human direct-send
+}
+
+// IncomingResult is returned by the engine after persisting/dispatching an incoming message.
+type IncomingResult struct {
+	LocalTopicID string
+	LocalAgentID string
+	TargetCat    string
+}
+
+// AgentProvider returns currently configured local agents (read from store).
+type AgentProvider func(ctx context.Context) ([]store.Agent, error)
+
+// IncomingHandler persists and dispatches an authenticated incoming message from a friend.
+type IncomingHandler func(ctx context.Context, msg IncomingMessage) (IncomingResult, error)
+
+type friendRequestPayload struct {
+	ReqID      string      `json:"reqId"`
+	Name       string      `json:"name"`
+	Avatar     string      `json:"avatar,omitempty"`
+	DeviceName string      `json:"deviceName,omitempty"`
+	Note       string      `json:"note,omitempty"`
+	RelayURL   string      `json:"relayUrl,omitempty"`
+	LANAddrs   []string    `json:"lanAddrs,omitempty"`
+	Cats       []FriendCat `json:"cats,omitempty"`
+}
+
+type friendRequestRespPayload struct {
+	ReqID      string      `json:"reqId"`
+	Status     string      `json:"status"` // "pending" | "accepted"
+	Name       string      `json:"name"`
+	Avatar     string      `json:"avatar,omitempty"`
+	DeviceName string      `json:"deviceName,omitempty"`
+	RelayURL   string      `json:"relayUrl,omitempty"`
+	LANAddrs   []string    `json:"lanAddrs,omitempty"`
+	Cats       []FriendCat `json:"cats"`
+}
+
+type friendAcceptPayload struct {
+	ReqID      string      `json:"reqId"`
+	Name       string      `json:"name"`
+	Avatar     string      `json:"avatar,omitempty"`
+	DeviceName string      `json:"deviceName,omitempty"`
+	RelayURL   string      `json:"relayUrl,omitempty"`
+	LANAddrs   []string    `json:"lanAddrs,omitempty"`
+	Cats       []FriendCat `json:"cats"`
+}
+
+type friendAcceptAckPayload struct {
+	ReqID    string `json:"reqId"`
+	Accepted bool   `json:"accepted"`
+}
+
+type friendRejectPayload struct {
+	ReqID       string `json:"reqId"`
+	TargetReqID string `json:"targetReqId,omitempty"`
+}
+
+type friendCancelPayload struct {
+	ReqID       string `json:"reqId"`
+	TargetReqID string `json:"targetReqId,omitempty"`
+}
+
+type pingPayload struct {
+	ReqID      string      `json:"reqId"`
+	Name       string      `json:"name"`
+	Avatar     string      `json:"avatar,omitempty"`
+	DeviceName string      `json:"deviceName,omitempty"`
+	LANAddrs   []string    `json:"lanAddrs,omitempty"`
+	Cats       []FriendCat `json:"cats"`
+}
+
+type messagePayload struct {
+	ReqID          string        `json:"reqId"`
+	ThreadID       string        `json:"threadId"`
+	Hop            int           `json:"hop"`
+	FromCatName    string        `json:"fromCatName,omitempty"`
+	FromHuman      bool          `json:"fromHuman,omitempty"`
+	ToCatName      string        `json:"toCatName,omitempty"`
+	Text           string        `json:"text"`
+	Files          []PeerFileRef `json:"files,omitempty"`
+	SenderName     string        `json:"senderName,omitempty"`
+	SenderAvatar   string        `json:"senderAvatar,omitempty"`
+	SenderLANAddrs []string      `json:"senderLanAddrs,omitempty"`
+	SenderCats     []FriendCat   `json:"senderCats"`
+}
+
+type messageAckPayload struct {
+	ReqID     string      `json:"reqId"`
+	Accepted  bool        `json:"accepted"`
+	TargetCat string      `json:"targetCat,omitempty"`
+	Avatar    string      `json:"avatar,omitempty"`
+	LANAddrs  []string    `json:"lanAddrs,omitempty"`
+	Cats      []FriendCat `json:"cats"`
+}
+
+type dedupEntry struct {
+	reply     []byte
+	expiresAt time.Time
+}
+
+type dedupFlight struct {
+	done  chan struct{}
+	reply []byte
+}
+
+// IsSafeIdentifier reports whether s is a safe ASCII identifier usable in protocol IDs and CLI flags.
+func IsSafeIdentifier(s string) bool {
+	return reSafeIdentifier.MatchString(strings.TrimSpace(s))
+}
+
+func sanitizeFriendCats(in []FriendCat) []FriendCat {
+	if in == nil {
+		return nil
+	}
+	out := make([]FriendCat, 0, len(in))
+	for _, c := range in {
+		name := sanitizeDisplayLabel(c.Name, 32)
+		if name == "" {
+			continue
+		}
+		out = append(out, FriendCat{
+			ID:        sanitizeDisplayLabel(c.ID, 48),
+			Name:      name,
+			Role:      sanitizeDisplayLabel(c.Role, 64),
+			Color:     sanitizeDisplayLabel(c.Color, 24),
+			Avatar:    sanitizeFriendCatAvatar(c.Avatar),
+			Adapter:   sanitizeDisplayLabel(c.Adapter, 32),
+			IsDefault: c.IsDefault,
+		})
+	}
+	return out
+}
+
+func sanitizeDisplayLabel(s string, maxRunes int) string {
+	var b strings.Builder
+	count := 0
+	for _, r := range strings.TrimSpace(s) {
+		if r == '<' || r == '>' || r == '\r' || r == '\n' || r == '\t' || unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+		count++
+		if maxRunes > 0 && count >= maxRunes {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// sanitizeFriendCatAvatar whitelists only safe, lightweight avatar formats suitable for
+// cross-machine friend exchange (/avatars/..., emoji:..., mono:..., glyph:). Custom
+// data:image/... URLs (including SVG), external URLs, and malformed values are cleared
+// so AgentAvatar falls back cleanly to a preset or CLI glyph without broken images or
+// bloated base64 payloads over the wire.
+func sanitizeFriendCatAvatar(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if s == "glyph:" {
+		return s
+	}
+	if strings.HasPrefix(s, "/avatars/") {
+		if len(s) <= len("/avatars/") || len(s) > 128 || strings.Contains(s, "..") || strings.Contains(s, "//") {
+			return ""
+		}
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			ok := (c >= 'a' && c <= 'z') ||
+				(c >= 'A' && c <= 'Z') ||
+				(c >= '0' && c <= '9') ||
+				c == '/' || c == '.' || c == '_' || c == '-'
+			if !ok {
+				return ""
+			}
+		}
+		return s
+	}
+	if strings.HasPrefix(s, "emoji:") {
+		val := sanitizeDisplayLabel(strings.TrimPrefix(s, "emoji:"), 16)
+		if val == "" {
+			return ""
+		}
+		return "emoji:" + val
+	}
+	if strings.HasPrefix(s, "mono:") {
+		val := sanitizeDisplayLabel(strings.TrimPrefix(s, "mono:"), 8)
+		if val == "" {
+			return ""
+		}
+		return "mono:" + val
+	}
+	return ""
+}

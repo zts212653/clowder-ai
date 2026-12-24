@@ -1,0 +1,249 @@
+/* MobileBottomSheet — Draggable bottom sheet carrier with handle, backdrop fade & expanded detent */
+
+.m-bs-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  touch-action: none;
+}
+
+.m-bs-sheet {
+  width: 100%;
+  max-width: 540px;
+  max-height: 78dvh;
+  background: var(--canvas);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -10px 32px rgba(15, 15, 15, 0.16);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  will-change: transform;
+  animation: mSheetUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.m-bs-sheet.is-expanded {
+  max-height: 94dvh;
+}
+
+.m-bs-sheet.is-dragging {
+  animation: none;
+}
+
+@keyframes mSheetUp {
+  from {
+    transform: translate3d(0, 28px, 0);
+    opacity: 0.92;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.m-bs-chrome {
+  flex-shrink: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.m-bs-chrome:active {
+  cursor: grabbing;
+}
+
+.m-bs-handle-wrap {
+  padding: 10px 0 6px;
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-bs-handle {
+  width: 40px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: var(--hairline-strong);
+  transition: width 140ms ease, background 140ms ease;
+}
+
+.m-bs-sheet.is-dragging .m-bs-handle {
+  width: 48px;
+  background: var(--ink-3);
+}
+
+.m-bs-head {
+  padding: 2px 14px 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.m-bs-head h3 {
+  margin: 0;
+  font-size: 1.10714rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-bs-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.m-bs-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-bs-footer {
+  flex-shrink: 0;
+  padding: 8px 14px 0;
+}
+
+.m-bs-sec {
+  padding: 2px 4px 0;
+  font-size: 0.82143rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.m-bs-group {
+  background: var(--card);
+  border-radius: 12px;
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.m-bs-div {
+  height: 1px;
+  background: var(--hairline);
+  margin: 0 13px;
+}
+
+.m-bs-row {
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+
+.m-bs-row:active {
+  background: var(--hover);
+}
+
+.m-bs-row.is-selected {
+  background: var(--selected);
+}
+
+.m-bs-row-ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-bs-row-ico.is-danger {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.m-bs-row-dotwrap {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-bs-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-bs-row-title-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.m-bs-row-title {
+  min-width: 0;
+  font-size: 0.96429rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-bs-row.is-unread .m-bs-row-title {
+  font-weight: 600;
+}
+
+.m-bs-row-sub {
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-bs-row-sub.is-err {
+  color: var(--danger);
+}
+
+.m-bs-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 0.92857rem;
+  color: var(--ink-3);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .m-bs-row:hover {
+    background: var(--hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-bs-sheet {
+    animation: none;
+  }
+}

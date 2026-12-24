@@ -1,0 +1,466 @@
+package friends
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
+)
+
+var (
+	ErrInvalidGroupIdentifier = errors.New("invalid group or file identifier")
+	ErrUnsafeHubURL           = errors.New("unsafe or untrusted group hub url")
+	ErrSensitiveUploadPath    = errors.New("uploading files from sensitive directory is not allowed")
+
+	reSafeGroupIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
+)
+
+// IsSafeGroupIdentifier verifies that a roomID or fileID consists solely of 4..64 safe ASCII chars.
+func IsSafeGroupIdentifier(s string) bool {
+	return reSafeGroupIdentifier.MatchString(strings.TrimSpace(s))
+}
+
+var safeGroupImageMIMEs = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/webp": true,
+	"image/gif":  true,
+	"image/bmp":  true,
+}
+
+// IsSafeGroupImageMIME reports whether mimeType is an allowlisted raster bitmap safe for inline preview.
+func IsSafeGroupImageMIME(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	media := raw
+	if parsed, _, err := mime.ParseMediaType(raw); err == nil && parsed != "" {
+		media = parsed
+	} else if idx := strings.IndexByte(raw, ';'); idx >= 0 {
+		media = raw[:idx]
+	}
+	return safeGroupImageMIMEs[strings.ToLower(strings.TrimSpace(media))]
+}
+
+var extraReservedHubPrefixes = mustParsePrefixes(
+	"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
+	"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
+	"::/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64",
+	"2001::/32", "2001:2::/48", "2001:10::/28", "2001:20::/28", "2001:db8::/32", "2002::/16", "fec0::/10",
+)
+
+func mustParsePrefixes(cidrs ...string) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(cidrs))
+	for _, c := range cidrs {
+		out = append(out, netip.MustParsePrefix(c))
+	}
+	return out
+}
+
+func isNonPublicHubAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	for _, p := range extraReservedHubPrefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func validatePublicHubHost(rawHost string) (string, error) {
+	trimmed := strings.TrimSpace(rawHost)
+	if trimmed == "" || strings.Contains(trimmed, "%") {
+		return "", fmt.Errorf("%w: blocked host %q", ErrUnsafeHubURL, rawHost)
+	}
+	norm := strings.TrimRight(strings.ToLower(trimmed), ".")
+	switch norm {
+	case "", "localhost", "localhost.localdomain", "local", "internal", "metadata",
+		"metadata.google.internal", "metadata.goog", "metadata.tencentyun.com",
+		"instance-data", "instance-data.ec2.internal":
+		return "", fmt.Errorf("%w: blocked local/metadata host %q", ErrUnsafeHubURL, rawHost)
+	}
+	for _, suffix := range []string{".localhost", ".local", ".localdomain", ".internal", ".home.arpa", ".metadata.goog"} {
+		if strings.HasSuffix(norm, suffix) {
+			return "", fmt.Errorf("%w: blocked local/metadata host %q", ErrUnsafeHubURL, rawHost)
+		}
+	}
+	if addr, err := netip.ParseAddr(norm); err == nil {
+		if isNonPublicHubAddr(addr) {
+			return "", fmt.Errorf("%w: blocked non-public IP %q", ErrUnsafeHubURL, rawHost)
+		}
+		return addr.Unmap().String(), nil
+	}
+	return norm, nil
+}
+
+func normalizedURLOrigin(raw string) (scheme, host, port string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil {
+		return "", "", "", false
+	}
+	scheme = strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return "", "", "", false
+	}
+	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
+	if host == "" {
+		return "", "", "", false
+	}
+	port = u.Port()
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return scheme, host, port, true
+}
+
+// sameOriginURL reports whether two HTTP(S) URLs share the exact same normalized scheme, host, and port.
+func sameOriginURL(a, b string) bool {
+	sa, ha, pa, oka := normalizedURLOrigin(a)
+	sb, hb, pb, okb := normalizedURLOrigin(b)
+	return oka && okb && sa == sb && ha == hb && pa == pb
+}
+
+func defaultRelayHubURL(relayMgr *relay.Manager) string {
+	if relayMgr == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(relayMgr.EffectiveRelayURL()), "/")
+}
+
+func (m *GroupManager) defaultHubURL() string {
+	return defaultRelayHubURL(m.relayMgr)
+}
+
+// HasHub reports whether a relay hub URL is currently available for Cat Groups under active host policy.
+func (m *GroupManager) HasHub() bool {
+	return m.defaultHubURL() != ""
+}
+
+// PublicRelayDisabled reports whether the active host plugin policy disables the official public relay.
+func (m *GroupManager) PublicRelayDisabled() bool {
+	return m.relayMgr != nil && m.relayMgr.Policy().DisablePublicRelay
+}
+
+func validateRelayHubURL(relayMgr *relay.Manager, rawURL string) (string, error) {
+	defaultHub := defaultRelayHubURL(relayMgr)
+	base := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	if base == "" {
+		base = defaultHub
+	}
+	if relayMgr != nil && relayMgr.Policy().DisablePublicRelay {
+		if defaultHub == "" {
+			return "", relay.ErrPublicRelayDisabled
+		}
+		if base == "" || !sameOriginURL(base, defaultHub) {
+			return "", relay.ErrPublicRelayDisabled
+		}
+	}
+	if base == "" {
+		return "", errors.New("未配置中继服务器地址")
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrUnsafeHubURL, err)
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if (scheme != "http" && scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("%w: invalid hub url %q", ErrUnsafeHubURL, rawURL)
+	}
+	// Explicitly configured local default hub is trusted (allows self-hosted LAN relays and local httptest servers).
+	if defaultHub != "" && sameOriginURL(base, defaultHub) {
+		return base, nil
+	}
+	if _, err := validatePublicHubHost(u.Hostname()); err != nil {
+		return "", err
+	}
+	return base, nil
+}
+
+func (m *GroupManager) validateHubURL(rawURL string) (string, error) {
+	return validateRelayHubURL(m.relayMgr, rawURL)
+}
+
+func attachRelayHubAuth(relayMgr *relay.Manager, req *http.Request, targetBase string) {
+	if relayMgr == nil {
+		return
+	}
+	tok := strings.TrimSpace(relayMgr.RelayAuthToken())
+	defaultHub := defaultRelayHubURL(relayMgr)
+	if tok == "" || defaultHub == "" {
+		return
+	}
+	if sameOriginURL(targetBase, defaultHub) {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+}
+
+// attachHubAuth attaches RelayAuthToken ONLY when targetBase matches the trusted defaultHubURL origin.
+func (m *GroupManager) attachHubAuth(req *http.Request, targetBase string) {
+	attachRelayHubAuth(m.relayMgr, req, targetBase)
+}
+
+func newRelayHubHTTPClient(relayMgr *relay.Manager, targetBase string, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = httpRequestTimeout
+	}
+	defaultHub := defaultRelayHubURL(relayMgr)
+	trustedSameOrigin := defaultHub != "" && sameOriginURL(targetBase, defaultHub)
+	noRedirect := func(req *http.Request, via []*http.Request) error {
+		return errors.New("redirects are not allowed for hub requests")
+	}
+	if trustedSameOrigin {
+		return &http.Client{
+			Timeout:       timeout,
+			CheckRedirect: noRedirect,
+		}
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			norm, err := validatePublicHubHost(host)
+			if err != nil {
+				return nil, err
+			}
+			if ipAddr, perr := netip.ParseAddr(norm); perr == nil {
+				if isNonPublicHubAddr(ipAddr) {
+					return nil, fmt.Errorf("%w: blocked non-public IP %s", ErrUnsafeHubURL, norm)
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.Unmap().String(), port))
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, norm)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("%w: could not resolve %s", ErrUnsafeHubURL, norm)
+			}
+			var publicIPs []netip.Addr
+			for _, ip := range ips {
+				if ip.Zone != "" {
+					return nil, fmt.Errorf("%w: blocked address %s", ErrUnsafeHubURL, ip.String())
+				}
+				parsed, ok := netip.AddrFromSlice(ip.IP)
+				if !ok || isNonPublicHubAddr(parsed) {
+					return nil, fmt.Errorf("%w: blocked non-public address %s", ErrUnsafeHubURL, ip.IP.String())
+				}
+				publicIPs = append(publicIPs, parsed.Unmap())
+			}
+			var lastErr error
+			for _, pip := range publicIPs {
+				conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(pip.String(), port))
+				if derr == nil {
+					return conn, nil
+				}
+				lastErr = derr
+				if ctx.Err() != nil {
+					break
+				}
+			}
+			return nil, lastErr
+		},
+	}
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     transport,
+		CheckRedirect: noRedirect,
+	}
+}
+
+func (m *GroupManager) hubHTTPClient(targetBase string, timeout time.Duration) *http.Client {
+	return newRelayHubHTTPClient(m.relayMgr, targetBase, timeout)
+}
+
+func evalPathOrCleanAbs(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	if real, err := procutil.EvalPath(abs); err == nil && strings.TrimSpace(real) != "" {
+		return real
+	}
+	return filepath.Clean(abs)
+}
+
+func isFilesystemRoot(p string) bool {
+	c := filepath.Clean(p)
+	return c == "" || filepath.Dir(c) == c
+}
+
+// ValidateUploadPath resolves localPath (following symlinks/junctions) and blocks sensitive
+// credential/config directories (~/.clowder-l, current data directory, ~/.ssh, ~/.aws,
+// ~/.gnupg, ~/.kube, etc.) while allowing normal files in the instance's attachments/visuals directories.
+func (m *GroupManager) ValidateUploadPath(localPath string) (string, error) {
+	return ValidateUploadPathWithDirs(localPath, m.DataDir(), m.attachmentsDir, m.VisualsDir())
+}
+
+// ValidateUploadPathWithDirs is the shared upload path security check used by both Cat Groups
+// and 1v1 Cat Friends file transfers.
+func ValidateUploadPathWithDirs(localPath, dataDir, attachmentsDir, visualsDir string) (string, error) {
+	raw := strings.TrimSpace(localPath)
+	if raw == "" {
+		return "", errors.New("文件路径不能为空")
+	}
+	absPath, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	realPath, err := procutil.EvalPath(absPath)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(realPath)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("仅允许上传常规文件")
+	}
+	// Never allow uploading internal group key index files.
+	if strings.EqualFold(filepath.Base(realPath), ".group_files.json") {
+		return "", fmt.Errorf("%w: blocked internal metadata file", ErrSensitiveUploadPath)
+	}
+
+	homeCandidates := make([]string, 0, 2)
+	if h, herr := os.UserHomeDir(); herr == nil && strings.TrimSpace(h) != "" {
+		homeCandidates = append(homeCandidates, h)
+	}
+	if hh := strings.TrimSpace(procutil.HostHomeDir()); hh != "" {
+		dup := false
+		for _, prev := range homeCandidates {
+			if procutil.SamePath(prev, hh) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			homeCandidates = append(homeCandidates, hh)
+		}
+	}
+
+	alwaysBlockedRel := []string{
+		".ssh",
+		".aws",
+		".gnupg",
+		".kube",
+		filepath.Join(".config", "gcloud"),
+		".azure",
+		".docker",
+		".netrc",
+		".npmrc",
+		".pypirc",
+		".git-credentials",
+	}
+	for _, home := range homeCandidates {
+		for _, rel := range alwaysBlockedRel {
+			target := evalPathOrCleanAbs(filepath.Join(home, rel))
+			if target != "" && !isFilesystemRoot(target) && procutil.HasPathPrefix(realPath, target) {
+				return "", fmt.Errorf("%w: %s", ErrSensitiveUploadPath, rel)
+			}
+		}
+	}
+
+	// Exempt files inside the instance's own attachment/visual directories (excluding .group_files.json already blocked above).
+	exemptDirs := make([]string, 0, 2)
+	if att := strings.TrimSpace(attachmentsDir); att != "" {
+		if resolved := evalPathOrCleanAbs(att); resolved != "" && !isFilesystemRoot(resolved) {
+			exemptDirs = append(exemptDirs, resolved)
+		}
+	}
+	if vis := strings.TrimSpace(visualsDir); vis != "" {
+		if resolved := evalPathOrCleanAbs(vis); resolved != "" && !isFilesystemRoot(resolved) {
+			exemptDirs = append(exemptDirs, resolved)
+		}
+	}
+	inExempt := false
+	for _, ex := range exemptDirs {
+		if procutil.HasPathPrefix(realPath, ex) {
+			inExempt = true
+			break
+		}
+	}
+	if !inExempt {
+		for _, home := range homeCandidates {
+			clowderDir := evalPathOrCleanAbs(filepath.Join(home, ".clowder-l"))
+			if clowderDir != "" && !isFilesystemRoot(clowderDir) && procutil.HasPathPrefix(realPath, clowderDir) {
+				return "", fmt.Errorf("%w: ~/.clowder-l", ErrSensitiveUploadPath)
+			}
+		}
+		if resolvedData := evalPathOrCleanAbs(dataDir); resolvedData != "" && !isFilesystemRoot(resolvedData) {
+			if procutil.HasPathPrefix(realPath, resolvedData) {
+				return "", fmt.Errorf("%w: current clowder data directory", ErrSensitiveUploadPath)
+			}
+		}
+	}
+
+	return realPath, nil
+}
+
+func (m *Manager) allowIncomingFriendMessage(deviceID string, now time.Time) bool {
+	m.rateMu.Lock()
+	defer m.rateMu.Unlock()
+	limit := m.msgRateLimit
+	window := m.msgRateWindow
+	if limit <= 0 {
+		limit = defaultFriendMsgRateLimit
+	}
+	if window <= 0 {
+		window = defaultFriendMsgRateWindow
+	}
+	if m.msgRateByPeer == nil {
+		m.msgRateByPeer = make(map[string][]time.Time)
+	}
+	cutoff := now.Add(-window)
+	stamps := m.msgRateByPeer[deviceID]
+	kept := stamps[:0]
+	for _, ts := range stamps {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= limit {
+		m.msgRateByPeer[deviceID] = kept
+		return false
+	}
+	kept = append(kept, now)
+	if len(m.msgRateByPeer) >= maxTrackedRatePeers {
+		for k, list := range m.msgRateByPeer {
+			if len(list) == 0 || !list[len(list)-1].After(cutoff) {
+				delete(m.msgRateByPeer, k)
+			}
+		}
+	}
+	m.msgRateByPeer[deviceID] = kept
+	return true
+}

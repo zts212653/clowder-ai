@@ -1,0 +1,173 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type CommonsOverview, type CommonsRowDetail, type CommonsRowsPage } from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
+import { fetchCached, getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
+import { commonsRowsCacheKey, PAGE_SIZE } from "./dataCellRenderers";
+
+export interface UseCommonsDataArgs {
+  mode: "data" | "schema";
+  refreshRevision: number;
+  onTableCountChange?: (count: number) => void;
+  onFlashLabel: (text: string) => void;
+}
+
+function useCommonsRowDetailState(params: {
+  selectedTable: string;
+  hasRowId: boolean;
+  mode: "data" | "schema";
+  refreshRevision: number;
+}) {
+  const { selectedTable, hasRowId, mode, refreshRevision } = params;
+  const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
+  const [rowDetail, setRowDetail] = useState<CommonsRowDetail | null>(null);
+  const [rowDetailLoading, setRowDetailLoading] = useState(false);
+  const detailReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!selectedRowKey || !selectedTable || !hasRowId || mode !== "data") {
+      detailReqSeqRef.current++;
+      setRowDetail(null);
+      setRowDetailLoading(false);
+      return;
+    }
+    if (!/^-?\d+$/.test(selectedRowKey)) {
+      setRowDetail(null);
+      return;
+    }
+    const seq = ++detailReqSeqRef.current;
+    setRowDetailLoading(true);
+    api.getCommonsTableRow(selectedTable, selectedRowKey)
+      .then((detail) => { if (seq === detailReqSeqRef.current) setRowDetail(detail); })
+      .catch(() => { if (seq === detailReqSeqRef.current) setRowDetail(null); })
+      .finally(() => { if (seq === detailReqSeqRef.current) setRowDetailLoading(false); });
+  }, [selectedRowKey, selectedTable, hasRowId, mode, refreshRevision]);
+
+  const selectRow = useCallback((rowKey: string | null) => {
+    setSelectedRowKey(rowKey);
+    if (rowKey === null) setRowDetail(null);
+  }, []);
+
+  return { selectedRowKey, setSelectedRowKey, rowDetail, setRowDetail, rowDetailLoading, selectRow };
+}
+
+function useCommonsRowsState(
+  initialRows: CommonsRowsPage | null,
+  debouncedQuery: string,
+  sortCol: string,
+  sortDir: "asc" | "desc",
+  offset: number,
+) {
+  const [rowsPage, setRowsPage] = useState<CommonsRowsPage | null>(initialRows);
+  const [rowsLoading, setRowsLoading] = useState(false);
+  const [rowsErr, setRowsErr] = useState<string | null>(null);
+  const rowsReqSeqRef = useRef(0);
+
+  const loadRows = useCallback(async (tableName: string, silent = false) => {
+    if (!tableName) { setRowsPage(null); return; }
+    const seq = ++rowsReqSeqRef.current;
+    const cacheKey = commonsRowsCacheKey(tableName, debouncedQuery, sortCol, sortCol ? sortDir : "asc", offset);
+    const hit = getCached<CommonsRowsPage>(cacheKey);
+    if (hit) { setRowsPage(hit); setRowsErr(null); }
+    else if (!silent) setRowsLoading(true);
+    try {
+      const page = await api.getCommonsTableRows(tableName, {
+        q: debouncedQuery || undefined, sort: sortCol || undefined, dir: sortCol ? sortDir : undefined, limit: PAGE_SIZE, offset,
+      });
+      setCached(cacheKey, page, { bucketPrefix: VIEW_CACHE_KEYS.commonsRowsPrefix, maxBucketEntries: 24 });
+      if (seq !== rowsReqSeqRef.current) return;
+      setRowsPage(page); setRowsErr(null);
+    } catch (e) {
+      if (seq === rowsReqSeqRef.current) setRowsErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (!silent && seq === rowsReqSeqRef.current) setRowsLoading(false);
+    }
+  }, [debouncedQuery, sortCol, sortDir, offset]);
+
+  return { rowsPage, setRowsPage, rowsLoading, rowsErr, setRowsErr, loadRows };
+}
+
+export function useCommonsData({ mode, refreshRevision, onTableCountChange, onFlashLabel }: UseCommonsDataArgs) {
+  const { L } = useI18n();
+  const cachedOverview = getCached<CommonsOverview>(VIEW_CACHE_KEYS.commonsOverview) ?? null;
+  const initialTable = cachedOverview?.tables[0]?.name ?? "";
+  const initialRows = initialTable
+    ? getCached<CommonsRowsPage>(commonsRowsCacheKey(initialTable, "", "", "asc", 0)) ?? null
+    : null;
+
+  const [overview, setOverview] = useState<CommonsOverview | null>(cachedOverview);
+  const [overviewLoading, setOverviewLoading] = useState(!cachedOverview);
+  const [overviewErr, setOverviewErr] = useState<string | null>(null);
+  const [selectedTable, setSelectedTable] = useState<string>(initialTable);
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [sortCol, setSortCol] = useState<string>("");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [offset, setOffset] = useState(0);
+
+  const overviewReqSeqRef = useRef(0);
+  const { rowsPage, setRowsPage, rowsLoading, rowsErr, setRowsErr, loadRows } =
+    useCommonsRowsState(initialRows, debouncedQuery, sortCol, sortDir, offset);
+  const detailState = useCommonsRowDetailState({
+    selectedTable, hasRowId: Boolean(rowsPage?.hasRowId), mode, refreshRevision,
+  });
+
+  useEffect(() => {
+    const id = window.setTimeout(() => { setDebouncedQuery(searchInput.trim()); setOffset(0); }, 220);
+    return () => window.clearTimeout(id);
+  }, [searchInput]);
+
+  const loadOverview = useCallback(async (silent = false, force = false) => {
+    const seq = ++overviewReqSeqRef.current;
+    const hasHit = Boolean(getCached<CommonsOverview>(VIEW_CACHE_KEYS.commonsOverview));
+    if (!silent && !hasHit) setOverviewLoading(true);
+    try {
+      const res = await fetchCached(VIEW_CACHE_KEYS.commonsOverview, () => api.getCommonsOverview(), { force });
+      if (seq !== overviewReqSeqRef.current) return;
+      setOverview(res);
+      setOverviewErr(null);
+      onTableCountChange?.(res.tables.length);
+      if (res.tables.length === 0) {
+        setSelectedTable(""); setRowsPage(null); detailState.selectRow(null); setRowsErr(null);
+      } else {
+        setSelectedTable((curr) => (curr && res.tables.some((t) => t.name === curr) ? curr : (res.tables[0]?.name ?? "")));
+      }
+    } catch (e) {
+      if (seq === overviewReqSeqRef.current) setOverviewErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (!silent && seq === overviewReqSeqRef.current) setOverviewLoading(false);
+    }
+  }, [onTableCountChange, detailState.selectRow, setRowsPage, setRowsErr]);
+
+  useEffect(() => { void loadOverview(false); }, [loadOverview]);
+  useEffect(() => { if (selectedTable && mode === "data") void loadRows(selectedTable, false); }, [selectedTable, mode, loadRows]);
+
+  const prevRevRef = useRef(refreshRevision);
+  useEffect(() => {
+    if (refreshRevision === prevRevRef.current) return;
+    prevRevRef.current = refreshRevision;
+    void loadOverview(true, true);
+    if (selectedTable && mode === "data") void loadRows(selectedTable, true);
+    onFlashLabel(L("刚更新", "Updated"));
+  }, [refreshRevision, loadOverview, loadRows, selectedTable, mode, onFlashLabel, L]);
+
+  const selectTable = useCallback((name: string) => {
+    if (name === selectedTable) return;
+    setSelectedTable(name); setSearchInput(""); setDebouncedQuery("");
+    setSortCol(""); setSortDir("asc"); setOffset(0); detailState.selectRow(null); setRowsErr(null);
+  }, [selectedTable, detailState.selectRow, setRowsErr]);
+
+  const toggleSort = useCallback((colName: string) => {
+    if (sortCol === colName) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else { setSortCol(colName); setSortDir("asc"); }
+    setOffset(0);
+  }, [sortCol]);
+
+  return {
+    overview, overviewLoading, overviewErr, selectedTable, searchInput, setSearchInput,
+    debouncedQuery, setDebouncedQuery, sortCol, sortDir, offset, setOffset,
+    rowsPage, rowsLoading, rowsErr,
+    selectedRowKey: detailState.selectedRowKey, rowDetail: detailState.rowDetail,
+    rowDetailLoading: detailState.rowDetailLoading, loadOverview, loadRows,
+    selectTable, toggleSort, selectRow: detailState.selectRow,
+  };
+}

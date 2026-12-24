@@ -1,0 +1,337 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/storage"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func TestStorageEndpoints(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := &Server{mux: http.NewServeMux(), store: st}
+	s.registerStorage()
+	defer s.storage.Close()
+	request := func(method, route, body, ip string) int {
+		r := httptest.NewRequest(method, "/api/v1/storage/"+route, strings.NewReader(body))
+		r.RemoteAddr = ip + ":1000"
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, r)
+		return w.Code
+	}
+	const local = "127.0.0.1"
+	if request("POST", "clean-worktrees", "{}", "192.0.2.3") != 403 {
+		t.Fatal("accepted remote batch")
+	}
+	if request("POST", "clean-worktrees", `{"targets":[{"kind":"force_worktree","targetId":"a","projectId":"p"}]}`, local) != 400 {
+		t.Fatal("missing confirmation accepted")
+	}
+	const batchItem = `{"kind":"merged_worktree","targetId":"a","projectId":"p"}`
+	if request("POST", "clean-worktrees", `{"targets":[`+batchItem+`]}`, local) != 409 {
+		t.Fatal("stale cleanup accepted")
+	}
+	for _, body := range []string{"{}", `{"targets":[` + batchItem + "," + batchItem + `]}`, `{"targets":[` + batchItem + `,{"kind":"rotated_log"}]}`, `{"targets":[` + batchItem + `],"path":"outside"}`} {
+		if request("POST", "clean-worktrees", body, local) != 400 {
+			t.Fatal(body)
+		}
+	}
+	for _, route := range []string{"snapshot", "scan", "scan/cancel", "clean/cancel", "clean-worktrees", "clean", "reveal"} {
+		method := "POST"
+		if route == "snapshot" {
+			method = "GET"
+		}
+		r := httptest.NewRequest(method, "/api/v1/storage/"+route, nil)
+		r.RemoteAddr = "127.0.0.1:0"
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r.WithContext(relay.WithRemoteTunnel(r.Context())))
+		if w.Code != 403 {
+			t.Fatal(route, w.Code)
+		}
+	}
+	if request("GET", "snapshot", "", local) != 200 || s.storage.Snapshot().Status != "idle" {
+		t.Fatal()
+	}
+	for _, route := range []string{"clean", "reveal"} {
+		if request("POST", route, "{}", "192.0.2.3") != 403 || request("POST", route, `{"path":"outside"}`, local) != 409 {
+			t.Fatal(route)
+		}
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(dir, "clowder.db")
+	if err := os.WriteFile(db, []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "server.log.2")
+	if err := os.WriteFile(logPath, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.SetCommonsDataPath(db)
+
+	t.Setenv("CLOWDER_HOST_HOME", filepath.Dir(db))
+	t.Setenv("USERPROFILE", filepath.Dir(db))
+	t.Setenv("HOME", filepath.Dir(db))
+	if request("POST", "scan", "", local) != 202 {
+		t.Fatal()
+	}
+	deadline := time.Now().Add(35 * time.Second)
+	for s.storage.Snapshot().Status == "scanning" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	called := false
+	s.osHooks.revealFile = func(p string) error { called = p == db; return nil }
+	body, _ := json.Marshal(map[string]string{"path": db})
+	if request("POST", "reveal", string(body), local) != 200 || !called {
+		t.Fatal(s.storage.Snapshot().Status)
+	}
+	s.osHooks.revealFile = func(string) error { return os.ErrPermission }
+	if request("POST", "reveal", string(body), local) != 500 {
+		t.Fatal("OS error")
+	}
+	var target storage.Target
+	for _, entry := range s.storage.Snapshot().Entries {
+		if entry.Path == logPath {
+			target = storage.Target{Kind: entry.CleanKind, TargetID: entry.CleanTargetID}
+		}
+	}
+	payload, _ := json.Marshal(target)
+	if request("POST", "clean", string(payload), local) != 200 || request("POST", "clean", string(payload), local) != 409 {
+		t.Fatal("expected one-shot cleanup")
+	}
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(db); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageRechecksGitBeforeRemoval(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := t.TempDir()
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "initial")
+	tree := filepath.Join(t.TempDir(), "merged")
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", tree)
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.EnsureProject(ctx, "repo", repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EnsureProject(ctx, "duplicate", tree); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{store: st}
+	items, err := s.storageWorktrees(ctx)
+	if err != nil || len(items) != 2 {
+		t.Fatal(items, err)
+	}
+	var target storage.Entry
+	for _, e := range items {
+		if e.CleanKind != "" {
+			target = e
+		}
+	}
+	if target.CleanKind != "merged_worktree" {
+		t.Fatal(items)
+	}
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.WriteFile(exclude, []byte("*.local\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ignored := filepath.Join(tree, "new.local")
+	if err := os.WriteFile(ignored, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.storageRemover()(ctx, target, &storage.BranchResult{}); !errors.Is(err, storage.ErrUnsafe) {
+		t.Fatal(err)
+	}
+	projects, err := st.ListProjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := s.prepareRepos(ctx, projects, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.storageScan = true
+	view := in.views(ctx, "", &target)[0]
+	old := view.Worktrees[0]
+	if old.IsMain || len(old.status.Ignored) != 1 {
+		t.Fatal(old)
+	}
+	scanned := target
+	scanned.Status = old.status
+	check := in.recheck(scanned, old, view.MainBranch, storage.PRKey{}, storage.Proof{})
+	if err := check(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ignored); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(ctx, nil); !errors.Is(err, storage.ErrUnsafe) {
+		t.Fatal("missing ignored item accepted", err)
+	}
+	broken, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.engine = engine.New(broken, runtime.NewDefaultRegistry())
+	broken.Close()
+	var failure *storage.WorktreeError
+	if err := s.storageRemover()(ctx, target, &storage.BranchResult{}); !errors.As(err, &failure) || failure.Reason != "check_failed" {
+		t.Fatalf("signal failure: %v", err)
+	}
+	s.engine = nil
+	remove := s.storageRemover()
+	mustRunGit(t, tree, "switch", "-c", "other")
+	if err := remove(ctx, target, &storage.BranchResult{}); err != storage.ErrUnsafe {
+		t.Fatalf("stale target: %v", err)
+	}
+	if got, err := runGit(ctx, tree, "branch", "--show-current"); err != nil || strings.TrimSpace(string(got)) != "other" {
+		t.Fatal(string(got), err)
+	}
+	mustRunGit(t, tree, "switch", "feature")
+	mustRunGit(t, repo, "worktree", "lock", "--reason", "testing", tree)
+	if err := remove(ctx, target, &storage.BranchResult{}); !errors.As(err, &failure) || failure.Reason != "locked" {
+		t.Fatalf("locked: %v", err)
+	}
+	mustRunGit(t, repo, "worktree", "unlock", tree)
+	mustRunGit(t, repo, "config", "status.showUntrackedFiles", "no")
+	draft := filepath.Join(tree, "draft")
+	if err := os.WriteFile(draft, []byte("draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(ctx, target, &storage.BranchResult{}); !errors.As(err, &failure) || failure.Reason != "dirty" {
+		t.Fatal("removed dirty worktree")
+	}
+	if err := os.Remove(draft); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(ctx, target, &storage.BranchResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tree); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageConflictCodes(t *testing.T) {
+	t.Parallel()
+	for code, err := range map[string]error{"cleaning_busy": storage.ErrBusy, "scanning_busy": storage.ErrScanning, "stale_target": storage.ErrUnsafe} {
+		w := httptest.NewRecorder()
+		storageConflict(w, err)
+		var body map[string]string
+		if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body["code"] != code {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+}
+
+func TestStorageTierRemoval(t *testing.T) {
+	for _, mode := range []string{"keep", "dirty", "detached"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			repo := t.TempDir()
+			tree := filepath.Join(t.TempDir(), "feature")
+			mustRunGit(t, repo, "init", "-b", "main")
+			mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+			mustRunGit(t, repo, "worktree", "add", "-b", "feature", tree)
+			if mode == "detached" {
+				mustRunGit(t, tree, "switch", "--detach")
+			}
+			mustRunGit(t, tree, "commit", "--allow-empty", "-m", "unique")
+			st, err := store.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if _, err = st.EnsureProject(ctx, "repo", repo); err != nil {
+				t.Fatal(err)
+			}
+			s := &Server{store: st}
+			write := func(name string) {
+				if err := os.WriteFile(filepath.Join(tree, name), []byte("local"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "dirty" {
+				if err := os.Mkdir(filepath.Join(tree, "drafts"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				write("drafts/one.md")
+				for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
+					write(n)
+				}
+			}
+			src := storage.Sources{Scope: storage.ScopeWorktrees, Worktrees: s.storageWorktrees, DataPath: filepath.Join(t.TempDir(), "db")}
+			snap, err := src.Scan(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var target storage.Entry
+			for _, e := range snap.Entries {
+				if e.CleanTargetID != "" {
+					target = e
+				}
+			}
+			want := storage.ForceWorktree
+			if mode == "keep" {
+				want = storage.KeepBranchWorktree
+			}
+			if target.CleanKind != want || !target.SingleOnly || snap.CleanBytes != 0 || target.Detached != (mode == "detached") {
+				t.Fatal(snap)
+			}
+			remove := s.storageRemover()
+			if mode == "dirty" {
+				write("drafts/two.md")
+				if err := remove(ctx, target, &storage.BranchResult{}); !errors.Is(err, storage.ErrUnsafe) {
+					t.Fatal(err)
+				}
+				if err := os.Remove(filepath.Join(tree, "drafts/two.md")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var branch storage.BranchResult
+			if err := remove(ctx, target, &branch); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(tree); !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if mode != "detached" && branch.BranchStatus != "kept" || mode == "detached" && branch.BranchStatus != "" {
+				t.Fatal(branch)
+			}
+			mustRunGit(t, repo, "show-ref", "--verify", "refs/heads/feature")
+		})
+	}
+}
+
+func TestIgnoredRemovalPlan(t *testing.T) {
+	before := []string{"bin/", "web/node_modules/"}
+	plan := map[string]bool{"web/node_modules": true}
+	if !sameIgnored(before, before[:1], plan) || sameIgnored(before, before[:1], nil) || sameIgnored(before, before[1:], plan) || sameIgnored(before, []string{"other/"}, plan) {
+		t.Fatal("unexpected ignored change accepted or planned link refused")
+	}
+}

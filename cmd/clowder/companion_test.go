@@ -1,0 +1,381 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/companion"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/library"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/server"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func TestCompanionLoopCLIAddUpdateTopicAndList(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "clowder.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	if _, err := st.CreateAgent(ctx, store.Agent{
+		ID: "antigravity", Name: "banban", DisplayName: "斑斑", Adapter: "mock", Available: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srcTopic, err := st.CreateTopic(ctx, store.Topic{Title: "修复 Issue #71", Status: store.TopicIdle}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	lib := library.NewManager(filepath.Join(tmp, "library"), library.Options{HomeDir: filepath.Join(tmp, "home"), DisablePATH: true})
+	srv.SetLibraryManager(lib)
+	srv.SetCompanionManager(companion.NewManager(filepath.Join(tmp, "companion"), st, eng, reg))
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	t.Setenv("CLOWDER_API_URL", ts.URL)
+
+	// 1. loop add with --topic binds sourceTopicId and resolves sourceTopicTitle.
+	var out bytes.Buffer
+	if err := runCompanionCLI([]string{
+		"loop", "add", "跟进 Issue #71 修复",
+		"--due", "2d",
+		"--desc", "待提 PR",
+		"--topic", srcTopic.ID,
+		"--json",
+	}, "", &out); err != nil {
+		t.Fatalf("loop add failed: %v", err)
+	}
+	var added companion.OpenLoop
+	if err := json.Unmarshal(out.Bytes(), &added); err != nil {
+		t.Fatalf("decode loop add: %v (raw: %s)", err, out.String())
+	}
+	if added.SourceTopicID != srcTopic.ID || added.SourceTopicTitle != "修复 Issue #71" {
+		t.Fatalf("expected source topic bound & titled, got %+v", added)
+	}
+
+	// 2. loop update refreshes title/desc/due/when while preserving sourceTopicId.
+	out.Reset()
+	if err := runCompanionCLI([]string{
+		"loop", "update", added.ID,
+		"--title", "跟进 Issue #71 合入",
+		"--desc", "已提 PR，等待 CI",
+		"--due", "3d",
+		"--when", "下周复查",
+		"--json",
+	}, "", &out); err != nil {
+		t.Fatalf("loop update failed: %v", err)
+	}
+	var updated companion.OpenLoop
+	if err := json.Unmarshal(out.Bytes(), &updated); err != nil {
+		t.Fatalf("decode loop update: %v (raw: %s)", err, out.String())
+	}
+	if updated.Title != "跟进 Issue #71 合入" || updated.Desc != "已提 PR，等待 CI" || updated.WhenLabel != "下周复查" {
+		t.Fatalf("unexpected updated loop: %+v", updated)
+	}
+	if updated.SourceTopicID != srcTopic.ID || updated.SourceTopicTitle != "修复 Issue #71" {
+		t.Fatalf("expected source topic preserved on update, got %+v", updated)
+	}
+
+	// 3. companion list renders source topic info.
+	out.Reset()
+	if err := runCompanionCLI([]string{"list"}, "", &out); err != nil {
+		t.Fatalf("companion list failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "修复 Issue #71") || !strings.Contains(out.String(), srcTopic.ID) {
+		t.Fatalf("expected companion list to include source topic, got:\n%s", out.String())
+	}
+
+	// 4. loop update --topic "" clears binding cleanly.
+	out.Reset()
+	if err := runCompanionCLI([]string{"loop", "update", added.ID, "--topic", "", "--json"}, "", &out); err != nil {
+		t.Fatalf("loop update clear topic failed: %v", err)
+	}
+	var cleared companion.OpenLoop
+	if err := json.Unmarshal(out.Bytes(), &cleared); err != nil {
+		t.Fatalf("decode cleared loop: %v", err)
+	}
+	if cleared.SourceTopicID != "" || cleared.SourceTopicTitle != "" {
+		t.Fatalf("expected source topic cleared, got %+v", cleared)
+	}
+
+	// 5. Validation errors: no fields, empty --title, empty --due.
+	for _, badArgs := range [][]string{
+		{"loop", "update", added.ID},
+		{"loop", "update", added.ID, "--title", "   "},
+		{"loop", "update", added.ID, "--due", ""},
+	} {
+		out.Reset()
+		if err := runCompanionCLI(badArgs, "", &out); err == nil {
+			t.Errorf("expected error for args %v, got nil", badArgs)
+		}
+	}
+}
+
+func TestCompanionSayCLIDoubleDashPreservesDashContent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		args func(apiURL string) []string
+		want string
+	}{
+		{"double dash bullet", func(u string) []string { return []string{"say", "--api", u, "--json", "--", "- say bullet"} }, "- say bullet"},
+		{"double dash short flag", func(u string) []string { return []string{"say", "--api", u, "--json", "--", "-x"} }, "-x"},
+		{"double dash help", func(u string) []string { return []string{"say", "--api", u, "--json", "--", "--help"} }, "--help"},
+		{"markdown bullet without double dash", func(u string) []string { return []string{"say", "--api", u, "--json", "- 直接说列表"} }, "- 直接说列表"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			st, err := store.Open(filepath.Join(tmp, "clowder.db"))
+			if err != nil {
+				t.Fatalf("open store: %v", err)
+			}
+			defer st.Close()
+
+			ctx := context.Background()
+			if _, err := st.CreateAgent(ctx, store.Agent{
+				ID: "antigravity", Name: "banban", DisplayName: "斑斑", Adapter: "mock", Available: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			reg := runtime.NewDefaultRegistry()
+			eng := engine.New(st, reg)
+			srv := server.New(st, eng, reg)
+			defer srv.Close()
+			srv.SetCompanionManager(companion.NewManager(filepath.Join(tmp, "companion"), st, eng, reg))
+
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+
+			var out bytes.Buffer
+			if err := runCompanionCLI(tc.args(ts.URL), "", &out); err != nil {
+				t.Fatalf("runCompanionCLI failed: %v\nout=%s", err, out.String())
+			}
+			var res companion.SayResult
+			if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+				t.Fatalf("decode companion say json: %v (raw: %s)", err, out.String())
+			}
+			if res.Gated || res.TopicID == "" || res.MessageID == "" {
+				t.Fatalf("unexpected companion say result: %+v", res)
+			}
+			msgs, err := st.ListMessages(ctx, res.TopicID, 0)
+			if err != nil || len(msgs) == 0 {
+				t.Fatalf("list companion messages: %v (len=%d)", err, len(msgs))
+			}
+			last := msgs[len(msgs)-1]
+			if last.Content != tc.want {
+				t.Fatalf("companion say content = %q, want %q", last.Content, tc.want)
+			}
+		})
+	}
+
+	var badOut bytes.Buffer
+	if err := runCompanionCLI([]string{"say", "--api", "http://127.0.0.1:1", "--typo", "hi"}, "", &badOut); err == nil {
+		t.Fatalf("expected error for unknown flag --typo in companion say")
+	}
+}
+
+func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "clowder.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	if _, err := st.CreateAgent(ctx, store.Agent{
+		ID: "antigravity", Name: "banban", DisplayName: "斑斑", Adapter: "mock", Available: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	projDir := filepath.Join(tmp, "demo-repo")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := st.EnsureProject(ctx, "demo-repo", projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projTopic, err := st.CreateTopic(ctx, store.Topic{Title: "Demo 项目讨论", Status: store.TopicIdle}, []string{proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	srv.SetMemoryDir(filepath.Join(tmp, "memory"))
+	compMgr := companion.NewManager(filepath.Join(tmp, "companion"), st, eng, reg)
+	srv.SetCompanionManager(compMgr)
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	eng.SetCLIEnv(ts.URL, "clowder", dbPath)
+
+	snap, err := compMgr.EnsureReady(ctx)
+	if err != nil {
+		t.Fatalf("EnsureReady: %v", err)
+	}
+
+	// Simulate exact environment injected into organizer subprocess by organizer.go.
+	orgEnv := eng.BuildCLISubprocessEnv(snap.Config.TopicID, "antigravity")
+	for k, v := range orgEnv {
+		t.Setenv(k, v)
+	}
+
+	// 1. clowder companion memory set rejects over-limit writes with rune count + limit and leaves existing content intact.
+	var out bytes.Buffer
+	if err := runCompanionCLI([]string{"memory", "set", "decisions", "--content", "保留原拍板口径"}, "", &out); err != nil {
+		t.Fatalf("initial decisions memory set failed: %v", err)
+	}
+	out.Reset()
+	overText := strings.Repeat("拍", 251)
+	err = runCompanionCLI([]string{"memory", "set", "decisions", "--content", overText}, "", &out)
+	if err == nil {
+		t.Fatalf("expected non-nil error for over-limit companion memory set")
+	}
+	if !strings.Contains(err.Error(), "251") || !strings.Contains(err.Error(), "250") {
+		t.Fatalf("expected error to report current & max rune counts, got: %v", err)
+	}
+	snapAfter, err := compMgr.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range snapAfter.Memories {
+		if m.ID == "decisions" && m.Content != "保留原拍板口径" {
+			t.Fatalf("expected decisions content preserved after over-limit rejection, got %q", m.Content)
+		}
+	}
+
+	// 2. Organizer subprocess env reliably runs clowder memory save/search/list/forget even when auto-extract is off.
+	out.Reset()
+	if err := runMemoryCLI([]string{"save", "--scope", "global", "--kind", "fact", "已结案阶段事实：中继方案C已稳定收尾"}, "", &out); err != nil {
+		t.Fatalf("organizer memory save global failed: %v", err)
+	}
+	var savedGlobal struct {
+		ID    string `json:"id"`
+		Scope string `json:"scope"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &savedGlobal); err != nil || savedGlobal.ID == "" || savedGlobal.Scope != "global" {
+		t.Fatalf("unexpected global memory save output: %s (err=%v)", out.String(), err)
+	}
+
+	out.Reset()
+	if err := runMemoryCLI([]string{"save", "--scope", "project", "--topic", projTopic.ID, "--kind", "fact", "demo-repo 专用构建约定"}, "", &out); err != nil {
+		t.Fatalf("organizer memory save project with --topic failed: %v", err)
+	}
+	var savedProj struct {
+		ID    string `json:"id"`
+		Scope string `json:"scope"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &savedProj); err != nil || savedProj.ID == "" || savedProj.Scope != "project" {
+		t.Fatalf("unexpected project memory save output: %s (err=%v)", out.String(), err)
+	}
+
+	out.Reset()
+	if err := runMemoryCLI([]string{"search", "中继方案C"}, "", &out); err != nil || !strings.Contains(out.String(), "中继方案C") {
+		t.Fatalf("organizer memory search global failed: err=%v out=%s", err, out.String())
+	}
+	out.Reset()
+	if err := runMemoryCLI([]string{"list", "--scope", "project", "--topic", projTopic.ID}, "", &out); err != nil || !strings.Contains(out.String(), "demo-repo 专用构建约定") {
+		t.Fatalf("organizer memory list project failed: err=%v out=%s", err, out.String())
+	}
+	out.Reset()
+	if err := runMemoryCLI([]string{"forget", savedGlobal.ID}, "", &out); err != nil || !strings.Contains(out.String(), `"forgotten":true`) {
+		t.Fatalf("organizer memory forget failed: err=%v out=%s", err, out.String())
+	}
+}
+
+func TestCompanionGreetingCLISetShowClear(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "clowder.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	if _, err := st.CreateAgent(ctx, store.Agent{
+		ID: "antigravity", Name: "banban", DisplayName: "斑斑", Adapter: "mock", Available: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateAgent(ctx, store.Agent{
+		ID: "codex", Name: "yanyan", DisplayName: "砚砚", Adapter: "mock", Available: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	srv.SetCompanionManager(companion.NewManager(filepath.Join(tmp, "companion"), st, eng, reg))
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	t.Setenv("CLOWDER_API_URL", ts.URL)
+	t.Setenv("CLOWDER_AGENT_ID", "codex")
+
+	var out bytes.Buffer
+	if err := runCompanionCLI([]string{"greeting", "set", "回归门禁全绿了，今天盘哪块？", "--ttl", "8h", "--json"}, "", &out); err != nil {
+		t.Fatalf("greeting set failed: %v", err)
+	}
+	var setRes struct {
+		Greeting *companion.DraftGreeting `json:"greeting"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &setRes); err != nil {
+		t.Fatalf("decode greeting set: %v (raw: %s)", err, out.String())
+	}
+	if setRes.Greeting == nil || setRes.Greeting.Text != "回归门禁全绿了，今天盘哪块？" || setRes.Greeting.AgentID != "codex" || setRes.Greeting.AgentName != "砚砚" {
+		t.Fatalf("unexpected greeting set result: %+v", setRes.Greeting)
+	}
+
+	out.Reset()
+	if err := runCompanionCLI([]string{"greeting", "show"}, "", &out); err != nil {
+		t.Fatalf("greeting show failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "回归门禁全绿了，今天盘哪块？") || !strings.Contains(out.String(), "砚砚") {
+		t.Fatalf("expected greeting show output to include text and author, got:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := runCompanionCLI([]string{"list"}, "", &out); err != nil {
+		t.Fatalf("companion list failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "回归门禁全绿了，今天盘哪块？") {
+		t.Fatalf("expected companion list to include greeting, got:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := runCompanionCLI([]string{"greeting", "clear", "--json"}, "", &out); err != nil {
+		t.Fatalf("greeting clear failed: %v", err)
+	}
+	var clearRes struct {
+		Greeting *companion.DraftGreeting `json:"greeting"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &clearRes); err != nil {
+		t.Fatalf("decode greeting clear: %v", err)
+	}
+	if clearRes.Greeting != nil {
+		t.Fatalf("expected nil greeting after clear, got %+v", clearRes.Greeting)
+	}
+}

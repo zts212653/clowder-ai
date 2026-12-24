@@ -1,0 +1,621 @@
+import React, { Suspense, lazy, useLayoutEffect, useRef, useState } from "react";
+import { NavRail } from "../NavRail";
+import { NewTopicDraft } from "../NewTopicDraft";
+import { PaneResizer } from "../../ui/PaneResizer";
+import { PluginViewFrame } from "../../ui/PluginViewFrame";
+import { Sidebar } from "../Sidebar";
+
+const DataView = lazy(() =>
+  import("../DataView").then((m) => ({ default: m.DataView })),
+);
+const LibraryView = lazy(() =>
+  import("../LibraryView").then((m) => ({ default: m.LibraryView })),
+);
+const UsagePage = lazy(() =>
+  import("../UsagePage").then((m) => ({ default: m.UsagePage })),
+);
+const WorksLibrary = lazy(() =>
+  import("../WorksLibrary").then((m) => ({ default: m.WorksLibrary })),
+);
+const FriendsView = lazy(() =>
+  import("../FriendsView").then((m) => ({ default: m.FriendsView })),
+);
+const SchedulesView = lazy(() =>
+  import("../SchedulesView").then((m) => ({ default: m.SchedulesView })),
+);
+import { AppModals } from "./AppModals";
+import { GroupCreateModal } from "../groups/GroupCreateModal";
+import { TopicWorkbenchPane } from "./TopicWorkbenchPane";
+import type { useAppModals } from "../../hooks/useAppModals";
+import type { useAppPreferences } from "../../hooks/useAppPreferences";
+import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
+import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
+import type { useTopicActions } from "../../hooks/useTopicActions";
+import type { useTopicStream } from "../../hooks/useTopicStream";
+import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
+import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
+import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
+import { api, type Approval, type Topic, type Work } from "../../lib/api";
+import { NEW_TOPIC_DRAFT_KEY, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure } from "../../lib/draftStore";
+import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
+import { buildTopicDeepLink } from "../../lib/topicLink";
+
+export interface AppWorkspaceShellProps {
+  nav: {
+    chatViewActive: boolean;
+    worksOpen: boolean;
+    libraryOpen: boolean;
+    libraryCount: number;
+    setLibraryCount: (n: number) => void;
+    usageOpen: boolean;
+    dataOpen: boolean;
+    schedulesOpen: boolean;
+    friendsOpen: boolean;
+    activeSidebarSlot: { key: string; pluginId: string; entry: string; title: string } | null;
+    clearPluginNav: () => void;
+    inboxOpen: boolean;
+    setInboxOpen: React.Dispatch<React.SetStateAction<boolean>>;
+    inboxButtonRef: React.RefObject<HTMLButtonElement | null>;
+    activeInboxKey: string | null;
+    setActiveInboxKey: (key: string) => void;
+    activeWorkId: string | null;
+    activeWorkVersion: number | null;
+    setActiveWork: (id: string | null, version?: number | null) => void;
+    activeTopicId: string | null;
+    setActiveTopicId: (id: string | null) => void;
+    setCreatingNewTopic: (v: boolean) => void;
+    newTopicFocusTick: number;
+    newTopicPresetProject: { projectId: string | null; tick: number } | null;
+    resolvingTopic: boolean;
+    showDraftCanvas: boolean;
+    cliUpdatableCount: number;
+    customDesktopTitlebar: boolean;
+    openTopicById: (id: string) => void;
+    openWorkLibrary: (workId?: string | null, version?: number | null) => void;
+    openLibraryView: () => void;
+    openUsageView: () => void;
+    openDataView: () => void;
+    openLibraryMemory: () => void;
+    openSchedulesView: () => void;
+    openFriendsView: () => void;
+    openPluginSlot: (slotKey: string) => void;
+    returnToChatView: () => void;
+    toggleInboxDrawer: () => void;
+    startNewTopic: (projectId?: string | null) => void;
+  };
+  activeTopic: Topic | null;
+  activeTopicWorks: Work[];
+  approvalsById: Map<string, Approval>;
+  onMigrationStarted: (topic: Topic) => void;
+  onOpenTopic: (topicId: string) => void;
+  workspace: ReturnType<typeof useWorkspaceData>;
+  prefs: ReturnType<typeof useAppPreferences>;
+  modals: ReturnType<typeof useAppModals>;
+  extras: ReturnType<typeof useCompanionAndExtras>;
+  workbench: ReturnType<typeof useTopicWorkbench>;
+  stream: ReturnType<typeof useTopicStream>;
+  worktrees: ReturnType<typeof useTopicWorktrees>;
+  actions: ReturnType<typeof useTopicActions>;
+  windowState: ReturnType<typeof useDesktopWindowAndBadges>;
+}
+
+type SidebarSlotProps = Pick<
+  AppWorkspaceShellProps,
+  "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState"
+>;
+
+function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" | "extras">) {
+  const { nav, workspace, extras } = props;
+  return {
+    onOpenCompanion: () => {
+      void (async () => {
+        let snap = extras.companion;
+        if (!snap || !snap.config.topicId) {
+          try {
+            snap = await api.getCompanion();
+            extras.setCompanion(snap);
+          } catch {
+            return;
+          }
+        }
+        const tid = snap.config.topicId;
+        if (!tid) return;
+        if (!workspace.topics.some((t) => t.id === tid)) await workspace.refreshTopics();
+        nav.openTopicById(tid);
+      })();
+    },
+    onTogglePin: async (t: Topic) => {
+      const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
+      workspace.updateKnownTopic(updated);
+      await workspace.refreshTopics();
+    },
+    onRenameTopic: async (t: Topic, nextTitle: string) => {
+      const trimmed = nextTitle.trim();
+      if (!trimmed) return;
+      const updated = await api.updateTopic(t.id, { title: trimmed });
+      if (updated.archived) {
+        workspace.setArchivedTopics((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        workspace.setExternalTopic((prev) => (prev?.id === updated.id ? updated : prev));
+      } else {
+        workspace.setTopics((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      }
+    },
+    onInsertTopicRef: (t: Topic) => {
+      const targetDraftKey = nav.showDraftCanvas ? NEW_TOPIC_DRAFT_KEY : nav.activeTopicId;
+      if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
+    },
+  };
+}
+
+function AppSidebarSlot({
+  nav,
+  workspace,
+  prefs,
+  modals,
+  extras,
+  actions,
+  windowState,
+}: SidebarSlotProps) {
+  const handlers = buildSidebarHandlers({ nav, workspace, extras });
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const companionTopic = extras.companion?.config.topicId
+    ? workspace.topics.find((t) => t.id === extras.companion?.config.topicId) ?? null
+    : null;
+  const catGroupsHubAvailable = extras.groupsSnapshot
+    ? extras.groupsSnapshot.hubAvailable !== false
+    : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
+
+  return (
+    <>
+      <Sidebar
+        onOpenMemberSettings={modals.openMemberSettings}
+        onGroupsChanged={workspace.applyGroups}
+        onSetPrimaryProject={actions.handleSetTopicPrimaryProject}
+        onRegisterProjectPath={actions.handleRegisterProjectPath}
+        projects={workspace.projects}
+        width={prefs.effectiveSidebarWidth}
+        topics={workspace.topics}
+        archivedTopics={workspace.archivedTopics}
+        archivedTopicsCount={workspace.archivedTopicsCount}
+        archivedTopicsLoading={workspace.archivedTopicsLoading}
+        onEnsureArchivedTopics={workspace.ensureArchivedTopicsLoaded}
+        agents={workspace.agents}
+        activeTopicId={nav.activeTopicId}
+        chatViewActive={nav.chatViewActive}
+        newTopicActive={nav.showDraftCanvas}
+        inboxActive={nav.inboxOpen}
+        inboxPendingCount={windowState.inboxPendingCount}
+        inboxButtonRef={nav.inboxButtonRef}
+        companion={extras.companion}
+        companionTopic={companionTopic}
+        onOpenCompanion={handlers.onOpenCompanion}
+        catGroups={extras.groupsSnapshot?.groups ?? []}
+        catGroupsHubAvailable={catGroupsHubAvailable}
+        friends={extras.friendsSnapshot?.friends ?? []}
+        onOpenCreateGroup={() => {
+          if (catGroupsHubAvailable) setCreateGroupOpen(true);
+        }}
+        topicPendingCounts={windowState.topicPendingCounts}
+        activeScheduleTopicIds={workspace.activeScheduleTopicIds}
+        notificationsMuted={prefs.notificationPrefs.muted}
+        onToggleMute={() => prefs.setNotificationPrefs((prev) => ({ ...prev, muted: !prev.muted }))}
+        hideTopSearchBar={nav.customDesktopTitlebar}
+        newTopicButtonPosition={prefs.newTopicButtonPosition}
+        onSelectTopic={nav.openTopicById}
+        onToggleInbox={nav.toggleInboxDrawer}
+        onNewTopic={() => nav.startNewTopic()}
+        onTogglePin={handlers.onTogglePin}
+        onRenameTopic={handlers.onRenameTopic}
+        onInsertTopicRef={handlers.onInsertTopicRef}
+        onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
+        onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
+        onMarkTopicsRead={(ids) => workspace.handleMarkTopicsRead(ids)}
+        manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
+        onReorderTopics={(ids) => actions.handleReorderTopics(ids)}
+        onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
+        onUnarchiveTopic={(t) => void actions.handleUnarchiveTopic(t.id)}
+        onDeleteTopic={(t) => void actions.handleDeleteTopicPermanently(t.id)}
+        onSpawnSubtopic={(src) => void actions.handleSpawnSubtopic(src)}
+        onDetachTopic={(t) => void actions.handleDetachTopic(t)}
+        onNewTopicWithProject={(projectId) => nav.startNewTopic(projectId)}
+        onDeleteProject={actions.handleDeleteProject}
+        onOpenSearch={(q = "") => modals.openSearch(q)}
+      />
+
+      <PaneResizer
+        side="left"
+        variant="gutter"
+        width={prefs.effectiveSidebarWidth}
+        defaultWidth={SIDEBAR_WIDTH_SPEC.defaultWidth}
+        minWidth={SIDEBAR_WIDTH_SPEC.minWidth}
+        maxWidth={prefs.sidebarMaxWidth}
+        label={prefs.i18nCtxValue.L("调整侧边栏宽度", "Resize sidebar")}
+        onChange={(next) => {
+          nav.setInboxOpen(false);
+          prefs.setSidebarWidthPref(next);
+        }}
+        onCommit={(finalWidth) => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, finalWidth))}
+        onReset={() => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, SIDEBAR_WIDTH_SPEC.defaultWidth))}
+      />
+      {createGroupOpen && (
+        <GroupCreateModal
+          mode="create"
+          friends={extras.friendsSnapshot?.friends ?? []}
+          agents={workspace.agents}
+          onClose={() => setCreateGroupOpen(false)}
+          onCreated={(created) => {
+            void extras.refreshGroups();
+            void workspace.refreshTopics();
+            if (created.topicId) nav.openTopicById(created.topicId);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+type SecondaryViewProps = Pick<
+  AppWorkspaceShellProps,
+  "nav" | "workspace" | "modals" | "extras" | "workbench" | "actions"
+>;
+
+function AppKnowledgeSecondaryView({
+  nav,
+  workspace,
+  modals,
+  extras,
+  actions,
+  jumpToTopic,
+}: Omit<SecondaryViewProps, "workbench"> & { jumpToTopic: (topicId: string, msgId?: string) => void }) {
+  if (nav.dataOpen) {
+    return (
+      <DataView
+        onOpenStorage={() => {
+          modals.setSettingsInitialTab("storage");
+          modals.setSettingsOpen(true);
+        }}
+        refreshRevision={extras.commonsRevision}
+        justUpdated={extras.commonsJustUpdated}
+        onTableCountChange={extras.setCommonsTableCount}
+        agents={workspace.agents}
+        projects={workspace.projects}
+        memorySettingsTick={extras.memorySettingsTick}
+        onMemorySettingsConsumed={() => extras.setMemorySettingsTick(0)}
+        memoryFocusTick={extras.memoryFocusTick}
+        onMemoryFocusConsumed={extras.consumeMemoryFocus}
+        onOpenMemberSettings={() => modals.openMemberSettings()}
+      />
+    );
+  }
+  if (nav.usageOpen) {
+    return (
+      <UsagePage
+        quotaTarget={modals.quotaTarget}
+        onQuotaLocated={() => modals.setQuotaTarget(undefined)}
+        onOpenAccountSettings={(target) => {
+          modals.setSettingsProvider(target);
+          modals.setSettingsInitialTab("accounts");
+          modals.setSettingsOpen(true);
+        }}
+        agents={workspace.agents}
+        onJumpToTopic={jumpToTopic}
+      />
+    );
+  }
+  if (nav.libraryOpen) {
+    return (
+      <LibraryView
+        workspaceProjects={workspace.projects}
+        onSummaryChange={nav.setLibraryCount}
+        agents={workspace.agents}
+        onOpenMemorySettings={() => {
+          extras.setMemorySettingsTick((n) => n + 1);
+          nav.openLibraryMemory();
+        }}
+        onOpenMemory={nav.openLibraryMemory}
+        onOpenWorks={() => nav.openWorkLibrary()}
+        onOpenCLITools={() => {
+          modals.setSettingsFocusMemberAdd(false);
+          modals.setSettingsInitialTab("cli");
+          modals.setSettingsOpen(true);
+        }}
+      />
+    );
+  }
+  const catGroupsHubAvailable = extras.groupsSnapshot
+    ? extras.groupsSnapshot.hubAvailable !== false
+    : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
+  return (
+    <WorksLibrary
+      works={workspace.works}
+      agents={workspace.agents}
+      activeWorkId={nav.activeWorkId}
+      activeWorkVersion={nav.activeWorkVersion}
+      onSelectWork={(workId, version) => nav.setActiveWork(workId, version ?? null)}
+      onJumpToTopic={jumpToTopic}
+      onOpenPreviewPlugins={modals.openPreviewPlugins}
+      onQuoteWork={actions.handleQuoteWork}
+      onWorkUpdated={workspace.upsertWork}
+      onWorkDeleted={workspace.removeWork}
+      shareContext={{
+        friends: extras.friendsSnapshot?.friends ?? [],
+        catGroups: extras.groupsSnapshot?.groups ?? [],
+        myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
+        catGroupsHubAvailable,
+        onJumpToTopic: jumpToTopic,
+      }}
+    />
+  );
+}
+
+function AppSecondaryView(props: SecondaryViewProps) {
+  const { nav, workspace, extras, workbench } = props;
+  const jumpToTopic = (topicId: string, msgId?: string) => {
+    nav.openTopicById(topicId);
+    workbench.setSceneExpanded(false);
+    workbench.requestFocusMessage(topicId, msgId);
+  };
+
+  if (nav.activeSidebarSlot) {
+    return (
+      <PluginViewFrame
+        mode="sidebar_nav"
+        pluginId={nav.activeSidebarSlot.pluginId}
+        entry={nav.activeSidebarSlot.entry}
+        title={nav.activeSidebarSlot.title}
+        onClose={nav.clearPluginNav}
+      />
+    );
+  }
+  if (nav.friendsOpen) {
+    return (
+      <Suspense fallback={null}>
+        <FriendsView
+          agents={workspace.agents}
+          snapshot={extras.friendsSnapshot}
+          onSnapshotChange={extras.setFriendsSnapshot}
+          onOpenFriendTopic={async (deviceId) => {
+            const tp = await api.ensureFriendTopic(deviceId);
+            await Promise.all([workspace.refreshTopics(), extras.refreshGroups()]);
+            nav.openTopicById(tp.id);
+          }}
+        />
+      </Suspense>
+    );
+  }
+  if (nav.schedulesOpen) {
+    return (
+      <Suspense fallback={null}>
+        <SchedulesView
+          agents={workspace.agents}
+          projects={workspace.projects}
+          topics={workspace.topics}
+          schedules={workspace.schedules}
+          paseoAvailable={workspace.paseoAvailable}
+          refreshRevision={workspace.schedulesRevision}
+          onRefresh={workspace.refreshSchedules}
+          onJumpToTopic={jumpToTopic}
+        />
+      </Suspense>
+    );
+  }
+  return (
+    <Suspense fallback={null}>
+      <AppKnowledgeSecondaryView {...props} jumpToTopic={jumpToTopic} />
+    </Suspense>
+  );
+}
+
+function AppNavRailSlot({
+  nav,
+  workspace,
+  modals,
+  extras,
+  windowState,
+}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras" | "windowState">) {
+  return (
+    <NavRail
+      chatActive={nav.chatViewActive}
+      chatUnreadCount={windowState.unreadBadgeCount}
+      worksActive={nav.worksOpen}
+      worksCount={workspace.works.length}
+      libraryActive={nav.libraryOpen}
+      libraryCount={nav.libraryCount}
+      usageActive={nav.usageOpen}
+      dataActive={nav.dataOpen}
+      dataCount={extras.commonsTableCount}
+      dataLivePulse={extras.commonsJustUpdated}
+      schedulesActive={nav.schedulesOpen}
+      schedulesCount={workspace.schedulesActiveCount}
+      schedulesRunning={workspace.schedulesRunning}
+      schedulesErrorCount={workspace.schedulesErrorCount}
+      friendsActive={nav.friendsOpen}
+      friendsCount={extras.friendsSnapshot?.friends.length ?? 0}
+      friendsOnlineCount={extras.friendsOnlineCount}
+      friendsPendingCount={extras.friendsSnapshot?.incomingRequests?.length ?? 0}
+      activePluginKey={nav.activeSidebarSlot?.key ?? null}
+      settingsOpen={modals.settingsOpen}
+      cliUpdatableCount={nav.cliUpdatableCount}
+      onOpenChat={nav.returnToChatView}
+      onOpenWorks={() => nav.openWorkLibrary(null, null)}
+      onOpenLibrary={nav.openLibraryView}
+      onOpenUsage={nav.openUsageView}
+      onOpenData={nav.openDataView}
+      onOpenSchedules={nav.openSchedulesView}
+      onOpenFriends={nav.openFriendsView}
+      onOpenPluginSlot={(slot) => nav.openPluginSlot(slot.key)}
+      onOpenSettings={() => {
+        modals.setSettingsFocusMemberAdd(false);
+        modals.setSettingsInitialTab("general");
+        modals.setSettingsOpen(true);
+      }}
+    />
+  );
+}
+
+function AppNewTopicDraftSlot({
+  nav,
+  onMigrationStarted,
+  workspace,
+  modals,
+  extras,
+  actions,
+}: Pick<
+  AppWorkspaceShellProps,
+  "nav" | "onMigrationStarted" | "workspace" | "modals" | "extras" | "actions"
+>) {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return (
+    <NewTopicDraft
+      onMigrationStarted={onMigrationStarted}
+      projects={workspace.projects}
+      agents={workspace.agents}
+      harnesses={extras.harnesses}
+      harnessesError={extras.harnessesError}
+      onRefreshHarnesses={extras.refreshHarnesses}
+      topics={workspace.topics}
+      works={workspace.works}
+      companionGreeting={extras.companion?.config.greeting ?? null}
+      onClearGreeting={async () => {
+        extras.setCompanion(await api.clearCompanionGreeting());
+      }}
+      focusTick={nav.newTopicFocusTick}
+      presetProject={nav.newTopicPresetProject}
+      onRegisterProjectPath={actions.handleRegisterProjectPath}
+      onDeleteProject={actions.handleDeleteProject}
+      onAgentsChanged={workspace.refreshAgents}
+      onOpenMemberSettings={() => {
+        modals.setSettingsFocusMemberAdd(false);
+        modals.setSettingsMemberOpenTemplates(false);
+        modals.setSettingsInitialTab("members");
+        modals.setSettingsOpen(true);
+      }}
+      onOpenMemberTemplates={(memberId) => modals.openMemberTemplates(memberId)}
+      onOpenSettingsTab={(tab, focusAdapter) => modals.openSettingsTab(tab, focusAdapter)}
+      onRequestHarnessLogin={(req) => modals.setLoginRequest(req)}
+      onOpenWork={(workId, version) => nav.openWorkLibrary(workId, version)}
+      onOpenWorks={() => nav.openWorkLibrary(null, null)}
+      onCreateAndSend={async ({
+        title, projectId, leadAgentId, endlessMode, agentEfforts, firstMessage, attachmentIds, snapshot,
+      }) => {
+        const created = await api.createTopic({
+          title: title || "", leadAgentId, endlessMode,
+          projectIds: projectId ? [projectId] : [], agentEfforts,
+        });
+        try {
+          await api.postMessage(created.id, firstMessage, { attachmentIds });
+        } catch (error) {
+          recoverFailedSend(created.id, draftForCreatedTopic(created.id, snapshot), error);
+        }
+        workspace.updateKnownTopic(created);
+        if (mounted.current) {
+          nav.setCreatingNewTopic(false);
+          nav.setActiveTopicId(created.id);
+        }
+        void workspace.refreshTopics(error => reportTopicRefreshFailure(created.id, error));
+      }}
+    />
+  );
+}
+
+export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
+  const {
+    nav, activeTopic, activeTopicWorks, approvalsById, onMigrationStarted, onOpenTopic,
+    workspace, prefs, modals, extras, workbench, stream, worktrees, actions, windowState,
+  } = props;
+  const hasSecondaryView = Boolean(
+    nav.activeSidebarSlot || nav.friendsOpen || nav.schedulesOpen ||
+    nav.dataOpen || nav.usageOpen || nav.libraryOpen || nav.worksOpen,
+  );
+
+  return (
+    <div className="app-shell">
+      <AppNavRailSlot
+        nav={nav}
+        workspace={workspace}
+        modals={modals}
+        extras={extras}
+        windowState={windowState}
+      />
+
+      <AppSidebarSlot
+        nav={nav}
+        workspace={workspace}
+        prefs={prefs}
+        modals={modals}
+        extras={extras}
+        actions={actions}
+        windowState={windowState}
+      />
+
+      <main
+        className="main-island"
+        style={{ "--reading-pref": prefs.readingWidth + "px" } as React.CSSProperties}
+      >
+        {hasSecondaryView ? (
+          <AppSecondaryView
+            nav={nav}
+            workspace={workspace}
+            modals={modals}
+            extras={extras}
+            workbench={workbench}
+            actions={actions}
+          />
+        ) : nav.resolvingTopic ? null : !nav.showDraftCanvas && activeTopic ? (
+          <TopicWorkbenchPane
+            activeTopic={activeTopic}
+            activeTopicWorks={activeTopicWorks}
+            approvalsById={approvalsById}
+            workspace={workspace}
+            prefs={prefs}
+            modals={modals}
+            extras={extras}
+            workbench={workbench}
+            stream={stream}
+            worktrees={worktrees}
+            actions={actions}
+            windowState={windowState}
+            openTopicById={nav.openTopicById}
+            openWorkLibrary={nav.openWorkLibrary}
+            onMigrationStarted={onMigrationStarted}
+            onOpenTopic={onOpenTopic}
+          />
+        ) : (
+          <AppNewTopicDraftSlot
+            nav={nav}
+            onMigrationStarted={onMigrationStarted}
+            workspace={workspace}
+            modals={modals}
+            extras={extras}
+            actions={actions}
+          />
+        )}
+      </main>
+
+      <AppModals
+        inboxOpen={nav.inboxOpen}
+        onCloseInbox={() => nav.setInboxOpen(false)}
+        activeTopicId={nav.activeTopicId}
+        activeInboxKey={nav.activeInboxKey}
+        onSetActiveInboxKey={nav.setActiveInboxKey}
+        inboxButtonRef={nav.inboxButtonRef}
+        customDesktopTitlebar={nav.customDesktopTitlebar}
+        openTopicById={nav.openTopicById}
+        openUsageView={nav.openUsageView}
+        openWorkLibrary={nav.openWorkLibrary}
+        onMigrationStarted={onMigrationStarted}
+        workspace={workspace}
+        prefs={prefs}
+        modals={modals}
+        extras={extras}
+        workbench={workbench}
+        actions={actions}
+        windowState={windowState}
+      />
+    </div>
+  );
+}

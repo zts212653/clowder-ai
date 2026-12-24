@@ -1,0 +1,119 @@
+/* MCP Router (Plan A: top strip + inline route pill + agent push subpage) */
+
+.lib-router-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 14px;
+}
+
+.lib-glyph.is-router-on {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.lib-router-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+}
+
+.lib-router-dot {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lib-router-dot.is-direct {
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+
+.lib-route-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 0.82143rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex: none;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.lib-route-pill.is-router {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.lib-route-pill.is-router:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.lib-route-pill.is-direct {
+  background: var(--subtle);
+  color: var(--ink-2);
+}
+
+.lib-route-pill.is-direct:hover:not(:disabled) {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.lib-route-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lib-subpage-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 4px;
+  flex-wrap: wrap;
+}
+
+.lib-subpage-back {
+  height: 26px;
+  padding: 0 8px 0 4px;
+  border-radius: 6px;
+  font-size: 0.89286rem;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.lib-subpage-back:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.lib-subpage-crumb {
+  font-size: 0.89286rem;
+  color: var(--ink-3);
+}
+
+.lib-subpage-title {
+  font-size: 0.96429rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+@media (max-width: 768px) {
+  .lib-router-row {
+    flex-wrap: wrap;
+  }
+  .lib-router-row .lib-row-end {
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+  .lib-router-dots {
+    display: none;
+  }
+}

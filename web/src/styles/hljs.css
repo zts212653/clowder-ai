@@ -1,0 +1,107 @@
+/* Syntax Highlighting (highlight.js) — Quiet Paper Light & Notion Dark */
+.hljs {
+  color: var(--ink-strong);
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: #8b8982;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst,
+.hljs-meta .hljs-keyword {
+  color: #9e3262;
+}
+
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp,
+.hljs-addition {
+  color: #0f7b6c;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag .hljs-attr {
+  color: #b45309;
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-selector-id,
+.hljs-function .hljs-title,
+.hljs-title.function_ {
+  color: #1d64b8;
+}
+
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-title.class_,
+.hljs-built_in {
+  color: #6b4fbb;
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-name,
+.hljs-property {
+  color: #2b5c8f;
+}
+
+.hljs-deletion {
+  color: #c63636;
+}
+
+:root[data-theme="dark"] .hljs-comment,
+:root[data-theme="dark"] .hljs-quote {
+  color: #7c7a74;
+}
+
+:root[data-theme="dark"] .hljs-keyword,
+:root[data-theme="dark"] .hljs-selector-tag,
+:root[data-theme="dark"] .hljs-subst {
+  color: #e07ca4;
+}
+
+:root[data-theme="dark"] .hljs-string,
+:root[data-theme="dark"] .hljs-doctag,
+:root[data-theme="dark"] .hljs-regexp,
+:root[data-theme="dark"] .hljs-addition {
+  color: #64c4b2;
+}
+
+:root[data-theme="dark"] .hljs-number,
+:root[data-theme="dark"] .hljs-literal,
+:root[data-theme="dark"] .hljs-variable,
+:root[data-theme="dark"] .hljs-template-variable {
+  color: #e8b05c;
+}
+
+:root[data-theme="dark"] .hljs-title,
+:root[data-theme="dark"] .hljs-section,
+:root[data-theme="dark"] .hljs-selector-id,
+:root[data-theme="dark"] .hljs-title.function_ {
+  color: #72b4f5;
+}
+
+:root[data-theme="dark"] .hljs-type,
+:root[data-theme="dark"] .hljs-title.class_,
+:root[data-theme="dark"] .hljs-built_in {
+  color: #b59cf5;
+}
+
+:root[data-theme="dark"] .hljs-attr,
+:root[data-theme="dark"] .hljs-attribute,
+:root[data-theme="dark"] .hljs-name,
+:root[data-theme="dark"] .hljs-property {
+  color: #8cc4f0;
+}
+
+:root[data-theme="dark"] .hljs-deletion {
+  color: #ff8a80;
+}

@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import {
+  computeSidebarViewMenuPosition,
+  SIDEBAR_VIEW_MENU_WIDTH,
+  type SidebarViewMenuPosition,
+} from "../../lib/sidebarView";
+import type { TopicFilterState } from "../../lib/topicFilter";
+
+export function useSidebarScrollGutter(
+  sidebarRef: RefObject<HTMLElement | null>,
+  listRef: RefObject<HTMLDivElement | null>,
+  width: number | undefined,
+  active: boolean,
+) {
+  useLayoutEffect(() => {
+    const sbEl = sidebarRef.current;
+    const listEl = listRef.current;
+    if (!active || !sbEl || !listEl) return;
+    const syncGutter = () => {
+      const gutter = Math.max(0, Math.round(listEl.offsetWidth - listEl.clientWidth));
+      sbEl.style.setProperty("--sb-scroll-gutter", `${gutter}px`);
+    };
+    syncGutter();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncGutter);
+    ro.observe(listEl);
+    ro.observe(sbEl);
+    return () => ro.disconnect();
+  }, [sidebarRef, listRef, width, active]);
+}
+
+export function useSidebarViewMenu({
+  sidebarRef,
+  listRef,
+  filterBtnRef,
+  popRef,
+  width,
+  filter,
+  filterProjectsCount,
+  agentsCount,
+}: {
+  sidebarRef: RefObject<HTMLElement | null>;
+  listRef: RefObject<HTMLDivElement | null>;
+  filterBtnRef: RefObject<HTMLButtonElement | null>;
+  popRef: RefObject<HTMLDivElement | null>;
+  width?: number;
+  filter: TopicFilterState;
+  filterProjectsCount: number;
+  agentsCount: number;
+}) {
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [popPos, setPopPos] = useState<SidebarViewMenuPosition | null>(null);
+
+  const updatePopoverPosition = useCallback(() => {
+    const btn = filterBtnRef.current;
+    if (!btn) return;
+    const btnRect = btn.getBoundingClientRect();
+    const sbRect = sidebarRef.current?.getBoundingClientRect();
+    const popWidth = popRef.current?.offsetWidth || SIDEBAR_VIEW_MENU_WIDTH;
+    const popHeight = popRef.current?.offsetHeight || 180;
+    const next = computeSidebarViewMenuPosition(btnRect, {
+      menuWidth: popWidth,
+      menuHeight: popHeight,
+      sidebarLeft: sbRect?.left ?? null,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+    setPopPos((prev) =>
+      prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.flipSubLeft === next.flipSubLeft &&
+      prev.subBelow === next.subBelow
+        ? prev
+        : next,
+    );
+  }, [filterBtnRef, sidebarRef, popRef]);
+
+  useLayoutEffect(() => {
+    if (!filterOpen) return;
+    updatePopoverPosition();
+  }, [filterOpen, updatePopoverPosition, width, filter, filterProjectsCount, agentsCount]);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (filterBtnRef.current?.contains(target)) return;
+      if (popRef.current?.contains(target)) return;
+      setFilterOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setFilterOpen(false);
+        filterBtnRef.current?.focus();
+      }
+    };
+    const onScrollOrResize = () => updatePopoverPosition();
+    const listEl = listRef.current;
+    const popEl = popRef.current;
+    const sbEl = sidebarRef.current;
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => updatePopoverPosition());
+      if (popEl) ro.observe(popEl);
+      if (sbEl) ro.observe(sbEl);
+    }
+
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onScrollOrResize);
+    listEl?.addEventListener("scroll", onScrollOrResize, { passive: true });
+    return () => {
+      ro?.disconnect();
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onScrollOrResize);
+      listEl?.removeEventListener("scroll", onScrollOrResize);
+    };
+  }, [filterOpen, updatePopoverPosition, filterBtnRef, popRef, listRef, sidebarRef]);
+
+  return {
+    filterOpen,
+    setFilterOpen,
+    popPos,
+  };
+}

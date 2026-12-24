@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Name=Clowder AI
+Comment=Local Multi-Agent Collaboration Workspace
+Exec=/usr/local/bin/clowder-desktop %u
+Terminal=false
+Type=Application
+Icon=clowder-desktop
+Categories=Development;Utility;
+StartupWMClass=clowder-desktop

@@ -1,0 +1,449 @@
+package relay
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// TelemetryQueryOptions configures read-only aggregation over telemetry.db.
+type TelemetryQueryOptions struct {
+	Days        int
+	IncludeTest bool
+	Now         time.Time
+}
+
+type TelemetryBucket struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
+type TelemetryTokenBucket struct {
+	CLI    string `json:"cli"`
+	Tokens int64  `json:"tokens"`
+}
+
+type TelemetryOverview struct {
+	TotalInstalls      int   `json:"totalInstalls"`
+	Active1d           int   `json:"active1d"`
+	Active7d           int   `json:"active7d"`
+	Active30d          int   `json:"active30d"`
+	TopicsTotal        int64 `json:"topicsTotal"`
+	ProjectsTotal      int64 `json:"projectsTotal"`
+	AgentsTotal        int64 `json:"agentsTotal"`
+	MessagesTotal      int64 `json:"messagesTotal"`
+	TokensTotal        int64 `json:"tokensTotal"`
+	ActiveTopicsLatest int64 `json:"activeTopicsLatest"`
+	AgentTurnsLatest   int64 `json:"agentTurnsLatest"`
+	Tokens24hLatest    int64 `json:"tokens24hLatest"`
+	CacheReadLatest    int64 `json:"cacheReadLatest"`
+}
+
+type TelemetryDailyRollup struct {
+	Day                string `json:"day"`
+	ActiveInstalls     int    `json:"activeInstalls"`
+	NewInstalls        int    `json:"newInstalls"`
+	ActiveTopics24h    int64  `json:"activeTopics24h"`
+	AgentTurns24h      int64  `json:"agentTurns24h"`
+	Tokens24h          int64  `json:"tokens24h"`
+	InputTokens24h     int64  `json:"inputTokens24h"`
+	OutputTokens24h    int64  `json:"outputTokens24h"`
+	CacheReadTokens24h int64  `json:"cacheReadTokens24h"`
+}
+
+type TelemetryInstallRow struct {
+	InstallID          string           `json:"installId"`
+	FirstSeenDay       string           `json:"firstSeenDay"`
+	LastSeenDay        string           `json:"lastSeenDay"`
+	LastSeenAt         string           `json:"lastSeenAt"`
+	PingCount          int64            `json:"pingCount"`
+	Version            string           `json:"version"`
+	OS                 string           `json:"os"`
+	Arch               string           `json:"arch"`
+	Mode               string           `json:"mode"`
+	Locale             string           `json:"locale"`
+	EnabledCLIs        []string         `json:"enabledClis"`
+	TopicsTotal        int64            `json:"topicsTotal"`
+	ProjectsTotal      int64            `json:"projectsTotal"`
+	AgentsTotal        int64            `json:"agentsTotal"`
+	MessagesTotal      int64            `json:"messagesTotal"`
+	TokensTotal        int64            `json:"tokensTotal"`
+	ActiveTopics24h    int64            `json:"activeTopics24h"`
+	AgentTurns24h      int64            `json:"agentTurns24h"`
+	Tokens24h          int64            `json:"tokens24h"`
+	InputTokens24h     int64            `json:"inputTokens24h"`
+	OutputTokens24h    int64            `json:"outputTokens24h"`
+	CacheReadTokens24h int64            `json:"cacheReadTokens24h"`
+	CLITokens24h       map[string]int64 `json:"cliTokens24h,omitempty"`
+}
+
+type TelemetrySummary struct {
+	GeneratedAt       string                 `json:"generatedAt"`
+	DBPath            string                 `json:"dbPath"`
+	Days              int                    `json:"days"`
+	IncludeTest       bool                   `json:"includeTest"`
+	ExcludedTestCount int                    `json:"excludedTestCount"`
+	Overview          TelemetryOverview      `json:"overview"`
+	ByVersion         []TelemetryBucket      `json:"byVersion"`
+	ByPlatform        []TelemetryBucket      `json:"byPlatform"`
+	ByMode            []TelemetryBucket      `json:"byMode"`
+	ByEnabledCLI      []TelemetryBucket      `json:"byEnabledCli"`
+	ByCLITokens24h    []TelemetryTokenBucket `json:"byCliTokens24h"`
+	Daily             []TelemetryDailyRollup `json:"daily"`
+	Installs          []TelemetryInstallRow  `json:"installs"`
+}
+
+type TelemetryPruneResult struct {
+	DBPath          string   `json:"dbPath"`
+	DeletedInstalls int64    `json:"deletedInstalls"`
+	DeletedDaily    int64    `json:"deletedDaily"`
+	PrunedVersions  []string `json:"prunedVersions"`
+}
+
+type telemetryDailySnapshot struct {
+	day, installID, version                      string
+	activeTopics, agentTurns                     int64
+	tokens24h, input24h, output24h, cacheRead24h int64
+	cliTokens                                    map[string]int64
+}
+
+// OpenTelemetryStoreReadOnly opens an existing <dir>/telemetry.db in read-only mode
+// without creating the directory or database file.
+func OpenTelemetryStoreReadOnly(dir string) (*TelemetryStore, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil, errors.New("empty telemetry directory")
+	}
+	dbPath := filepath.Join(dir, "telemetry.db")
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("telemetry db not found (%s): %w", dbPath, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("telemetry db path is a directory: %s", dbPath)
+	}
+	dsn := fmt.Sprintf("file:%s?_pragma=query_only(ON)&_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open telemetry db read-only: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping telemetry db: %w", err)
+	}
+	return &TelemetryStore{db: db, dbPath: dbPath}, nil
+}
+
+// QuerySummary aggregates installs, breakdowns, and daily rollups from telemetry.db.
+func (s *TelemetryStore) QuerySummary(ctx context.Context, opts TelemetryQueryOptions) (TelemetrySummary, error) {
+	if s == nil {
+		return TelemetrySummary{}, errors.New("telemetry store closed")
+	}
+	days := opts.Days
+	if days <= 0 {
+		days = 7
+	}
+	now := opts.Now.UTC()
+	if opts.Now.IsZero() {
+		now = time.Now().UTC()
+	}
+	cutoff24h := now.Add(-24 * time.Hour)
+	day1Cutoff := now.AddDate(0, 0, -1).Format("2006-01-02")
+	day7Cutoff := now.AddDate(0, 0, -6).Format("2006-01-02")
+	day30Cutoff := now.AddDate(0, 0, -29).Format("2006-01-02")
+	windowCutoff := now.AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return TelemetrySummary{}, errors.New("telemetry store closed")
+	}
+
+	installs, excludedTest, firstSeenByID, err := s.loadInstallsLocked(ctx, opts.IncludeTest)
+	if err != nil {
+		return TelemetrySummary{}, err
+	}
+	latestDailyByID, windowDaily, err := s.loadDailyLocked(ctx, windowCutoff, opts.IncludeTest)
+	if err != nil {
+		return TelemetrySummary{}, err
+	}
+
+	summary := TelemetrySummary{
+		GeneratedAt:       now.Format(time.RFC3339),
+		DBPath:            s.dbPath,
+		Days:              days,
+		IncludeTest:       opts.IncludeTest,
+		ExcludedTestCount: excludedTest,
+		Installs:          make([]TelemetryInstallRow, 0, len(installs)),
+	}
+	byVersion, byPlatform, byMode, byEnabledCLI := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	byCLITokens := map[string]int64{}
+
+	for _, row := range installs {
+		if latest, ok := latestDailyByID[row.InstallID]; ok {
+			row.ActiveTopics24h, row.AgentTurns24h = latest.activeTopics, latest.agentTurns
+			row.Tokens24h, row.InputTokens24h = latest.tokens24h, latest.input24h
+			row.OutputTokens24h, row.CacheReadTokens24h = latest.output24h, latest.cacheRead24h
+			row.CLITokens24h = latest.cliTokens
+		}
+		summary.Overview.TotalInstalls++
+		if ts, err := time.Parse(time.RFC3339, row.LastSeenAt); err == nil {
+			if !ts.Before(cutoff24h) {
+				summary.Overview.Active1d++
+			}
+		} else if row.LastSeenDay >= day1Cutoff {
+			summary.Overview.Active1d++
+		}
+		if row.LastSeenDay >= day7Cutoff {
+			summary.Overview.Active7d++
+		}
+		if row.LastSeenDay >= day30Cutoff {
+			summary.Overview.Active30d++
+		}
+		summary.Overview.TopicsTotal += row.TopicsTotal
+		summary.Overview.ProjectsTotal += row.ProjectsTotal
+		summary.Overview.AgentsTotal += row.AgentsTotal
+		summary.Overview.MessagesTotal += row.MessagesTotal
+		summary.Overview.TokensTotal += row.TokensTotal
+		summary.Overview.ActiveTopicsLatest += row.ActiveTopics24h
+		summary.Overview.AgentTurnsLatest += row.AgentTurns24h
+		summary.Overview.Tokens24hLatest += row.Tokens24h
+		summary.Overview.CacheReadLatest += row.CacheReadTokens24h
+
+		byVersion[row.Version]++
+		byPlatform[row.OS+"/"+row.Arch]++
+		byMode[row.Mode]++
+		for _, cli := range row.EnabledCLIs {
+			byEnabledCLI[cli]++
+		}
+		for cli, tok := range row.CLITokens24h {
+			byCLITokens[cli] += tok
+		}
+		summary.Installs = append(summary.Installs, row)
+	}
+
+	summary.ByVersion = sortTelemetryBuckets(byVersion)
+	summary.ByPlatform = sortTelemetryBuckets(byPlatform)
+	summary.ByMode = sortTelemetryBuckets(byMode)
+	summary.ByEnabledCLI = sortTelemetryBuckets(byEnabledCLI)
+	summary.ByCLITokens24h = sortTelemetryTokenBuckets(byCLITokens)
+	summary.Daily = buildTelemetryDailyRollups(windowDaily, firstSeenByID)
+	return summary, nil
+}
+
+// PruneTestVersions deletes dev/test-version rows from both telemetry tables.
+func (s *TelemetryStore) PruneTestVersions(ctx context.Context) (TelemetryPruneResult, error) {
+	if s == nil {
+		return TelemetryPruneResult{}, errors.New("telemetry store closed")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return TelemetryPruneResult{}, errors.New("telemetry store closed")
+	}
+
+	versions, err := s.collectTestVersionsLocked(ctx)
+	if err != nil {
+		return TelemetryPruneResult{}, err
+	}
+	res := TelemetryPruneResult{DBPath: s.dbPath, PrunedVersions: versions}
+	if len(versions) == 0 {
+		return res, nil
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(versions)), ",")
+	args := make([]any, len(versions))
+	for i, v := range versions {
+		args[i] = v
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return TelemetryPruneResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	r1, err := tx.ExecContext(ctx, `DELETE FROM telemetry_installs WHERE version IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return TelemetryPruneResult{}, err
+	}
+	res.DeletedInstalls, _ = r1.RowsAffected()
+
+	r2, err := tx.ExecContext(ctx, `DELETE FROM telemetry_daily WHERE version IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return TelemetryPruneResult{}, err
+	}
+	res.DeletedDaily, _ = r2.RowsAffected()
+
+	if err := tx.Commit(); err != nil {
+		return TelemetryPruneResult{}, err
+	}
+	return res, nil
+}
+
+func (s *TelemetryStore) loadInstallsLocked(ctx context.Context, includeTest bool) ([]TelemetryInstallRow, int, map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT install_id, first_seen_day, last_seen_day, last_seen_at, ping_count,
+			version, os, arch, mode, locale, enabled_clis_json,
+			topics_total, projects_total, agents_total, messages_total, tokens_total
+		FROM telemetry_installs ORDER BY last_seen_at DESC, install_id ASC`)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	defer rows.Close()
+
+	var out []TelemetryInstallRow
+	excluded := 0
+	firstSeen := map[string]string{}
+	for rows.Next() {
+		var r TelemetryInstallRow
+		var clisJSON string
+		if err := rows.Scan(
+			&r.InstallID, &r.FirstSeenDay, &r.LastSeenDay, &r.LastSeenAt, &r.PingCount,
+			&r.Version, &r.OS, &r.Arch, &r.Mode, &r.Locale, &clisJSON,
+			&r.TopicsTotal, &r.ProjectsTotal, &r.AgentsTotal, &r.MessagesTotal, &r.TokensTotal,
+		); err != nil {
+			return nil, 0, nil, err
+		}
+		if !includeTest && IsTestTelemetryVersion(r.Version) {
+			excluded++
+			continue
+		}
+		_ = json.Unmarshal([]byte(clisJSON), &r.EnabledCLIs)
+		if r.EnabledCLIs == nil {
+			r.EnabledCLIs = []string{}
+		}
+		firstSeen[r.InstallID] = r.FirstSeenDay
+		out = append(out, r)
+	}
+	return out, excluded, firstSeen, rows.Err()
+}
+
+func (s *TelemetryStore) loadDailyLocked(ctx context.Context, windowCutoff string, includeTest bool) (map[string]telemetryDailySnapshot, []telemetryDailySnapshot, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT day, install_id, version, active_topics_24h, agent_turns_24h,
+			tokens_24h, input_tokens_24h, output_tokens_24h, cache_read_tokens_24h, cli_tokens_24h_json
+		FROM telemetry_daily ORDER BY day DESC, received_at DESC`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	latestByID := map[string]telemetryDailySnapshot{}
+	var windowRows []telemetryDailySnapshot
+	for rows.Next() {
+		var snap telemetryDailySnapshot
+		var cliTokensJSON string
+		if err := rows.Scan(
+			&snap.day, &snap.installID, &snap.version, &snap.activeTopics, &snap.agentTurns,
+			&snap.tokens24h, &snap.input24h, &snap.output24h, &snap.cacheRead24h, &cliTokensJSON,
+		); err != nil {
+			return nil, nil, err
+		}
+		if !includeTest && IsTestTelemetryVersion(snap.version) {
+			continue
+		}
+		_ = json.Unmarshal([]byte(cliTokensJSON), &snap.cliTokens)
+		if len(snap.cliTokens) == 0 {
+			snap.cliTokens = nil
+		}
+		if _, exists := latestByID[snap.installID]; !exists {
+			latestByID[snap.installID] = snap
+		}
+		if snap.day >= windowCutoff {
+			windowRows = append(windowRows, snap)
+		}
+	}
+	return latestByID, windowRows, rows.Err()
+}
+
+func (s *TelemetryStore) collectTestVersionsLocked(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT version FROM telemetry_installs
+		UNION
+		SELECT version FROM telemetry_daily`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		if IsTestTelemetryVersion(v) {
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out, rows.Err()
+}
+
+func buildTelemetryDailyRollups(windowRows []telemetryDailySnapshot, firstSeenByID map[string]string) []TelemetryDailyRollup {
+	byDay := map[string]*TelemetryDailyRollup{}
+	for _, snap := range windowRows {
+		r, ok := byDay[snap.day]
+		if !ok {
+			r = &TelemetryDailyRollup{Day: snap.day}
+			byDay[snap.day] = r
+		}
+		r.ActiveInstalls++
+		if firstSeenByID[snap.installID] == snap.day {
+			r.NewInstalls++
+		}
+		r.ActiveTopics24h += snap.activeTopics
+		r.AgentTurns24h += snap.agentTurns
+		r.Tokens24h += snap.tokens24h
+		r.InputTokens24h += snap.input24h
+		r.OutputTokens24h += snap.output24h
+		r.CacheReadTokens24h += snap.cacheRead24h
+	}
+	out := make([]TelemetryDailyRollup, 0, len(byDay))
+	for _, r := range byDay {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Day > out[j].Day })
+	return out
+}
+
+func sortTelemetryBuckets(m map[string]int) []TelemetryBucket {
+	out := make([]TelemetryBucket, 0, len(m))
+	for k, v := range m {
+		if k != "" && v > 0 {
+			out = append(out, TelemetryBucket{Key: k, Count: v})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out
+}
+
+func sortTelemetryTokenBuckets(m map[string]int64) []TelemetryTokenBucket {
+	out := make([]TelemetryTokenBucket, 0, len(m))
+	for k, v := range m {
+		if k != "" && v > 0 {
+			out = append(out, TelemetryTokenBucket{CLI: k, Tokens: v})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Tokens != out[j].Tokens {
+			return out[i].Tokens > out[j].Tokens
+		}
+		return out[i].CLI < out[j].CLI
+	})
+	return out
+}

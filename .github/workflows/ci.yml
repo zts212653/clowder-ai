@@ -2,457 +2,402 @@ name: CI
 
 on:
   push:
-    branches: [main, next]
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-      - 'designs/**'
-      - 'assets/**'
+    branches:
+      - main
   pull_request:
-    branches: [main, next]
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-      - 'designs/**'
-      - 'assets/**'
+    branches:
+      - main
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: Lint
+  go-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Resolve Go cache directories
+        id: go-cache-dirs
+        shell: bash
+        run: |
+          printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gomodcache }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-${{ runner.os }}-
+
+      - name: Cache Go build artifacts (rolling)
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gocache }}
+          key: gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            gobuild-${{ runner.os }}-
+
+      - name: Setup Node.js
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Anti-rot complexity ratchet gate
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs
+          # Semantic review runs with full history in arch-guard.
+          node scripts/health/check.mjs --base none --github-summary
+
+      - name: Run Go tests (Linux with race detector)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          make test-fmt
+          go vet ./cmd/clowder ./internal/...
+          go test -race -parallel 4 ./cmd/clowder ./internal/...
+
+      - name: Verify Windows installer upgrades
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        working-directory: build/desktop/windows/nsis
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $compiler)) { choco install nsis -y --no-progress }
+          $setup = "$env:RUNNER_TEMP\Clowder-AI-amd64-installer.exe"
+          $desktop = "$env:RUNNER_TEMP\desktop.exe"
+          Copy-Item "$env:WINDIR\System32\whoami.exe" $desktop
+          & $compiler -WX -DWAILS_SKIP_WEBVIEW2 "-DARG_WAILS_AMD64_BINARY=$desktop" "-DARG_CLI_BINARY=$env:WINDIR\System32\hostname.exe" "-DARG_OUTFILE=$setup" project.nsi
+          if ($LASTEXITCODE) { throw 'NSIS compilation failed' }
+
+          function Invoke-Setup($exe, $arguments, $expected = 0) {
+            $info = [Diagnostics.ProcessStartInfo]::new($exe, $arguments)
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $proc = [Diagnostics.Process]::Start($info)
+            try {
+              $proc.WaitForExit()
+              if ($proc.ExitCode -ne $expected) { throw "Exit $($proc.ExitCode), expected $expected" }
+            } finally { $proc.Dispose() }
+          }
+
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ClowderAI'
+          $old = 'D:\旧版 Clowder'
+          $default = "$env:LOCALAPPDATA\Programs\ClowderAI"
+          $other = "$env:RUNNER_TEMP\new folder"
+          function Test-Upgrade($dir, $arguments) {
+            Invoke-Setup $setup $arguments
+            if ((Get-ItemPropertyValue $key InstallLocation) -ne $dir -or
+                (Get-FileHash "$dir\clowder-desktop.exe").Hash -ne (Get-FileHash $desktop).Hash) {
+              throw "Wrong upgrade target: $dir"
+            }
+            Write-Host "Verified $arguments -> $dir"
+          }
+
+          New-Item -ItemType Directory $old | Out-Null
+          Set-Content "$old\clowder-desktop.exe" old
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key DisplayIcon "$old\clowder-desktop.exe"
+          Test-Upgrade $old /S
+          Remove-ItemProperty $key DisplayIcon
+          Set-Content "$old\clowder-desktop.exe" old
+          Test-Upgrade $old /S
+          Test-Upgrade $default "/S /D=$default"
+          Test-Upgrade $other "/S /D=$other"
+
+          Set-Content "$other\clowder-desktop.exe" old
+          foreach ($file in 'clowder.exe', 'clowder-desktop.exe') {
+            $lock = [IO.File]::OpenRead("$other\$file")
+            try { Invoke-Setup $setup /S 66 } finally { $lock.Dispose() }
+            if ((Get-Content "$other\clowder-desktop.exe") -ne 'old') { throw "Partial upgrade with locked $file" }
+            Write-Host "Verified exit 66 with locked $file"
+          }
+          Set-Content "$other\keep.txt" keep
+          Copy-Item "$other\uninstall.exe" "$env:RUNNER_TEMP\uninstall.exe"
+          Invoke-Setup "$env:RUNNER_TEMP\uninstall.exe" "/S _?=$other"
+          if ((Test-Path $key) -or (Test-Path "$other\clowder-desktop.exe") -or
+              (Test-Path "$other\clowder.exe") -or (Get-Content "$other\keep.txt") -ne 'keep') {
+            throw 'Unsafe or incomplete uninstall'
+          }
+
+      - name: Run Go tests (Windows native)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:CGO_ENABLED = "0"
+          go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -parallel 4 ./cmd/clowder ./cmd/clowder-desktop ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build ./cmd/clowder ./cmd/clowder-desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  web-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Lint, typecheck, test, and verify entry bundle budget (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          (cd web && (pnpm install --frozen-lockfile || pnpm install))
+          make test-web
+
+      - name: Run web tests (Windows native)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        working-directory: web
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) {
+            pnpm install
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  arch-guard:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      darwin_changed: ${{ steps.static-guard.outputs.darwin_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: node .github/scripts/check-public-test-ci-contract.mjs
-      - name: Verify real namespace receipt and privilege boundary
-        run: |
-          python3 -B .github/scripts/public-test-namespace-init.test.py
-          sudo --preserve-env "$(command -v node)" --test .github/scripts/run-public-test-distributable.test.mjs
-      - run: pnpm check
-      - name: API dev supervisor regression
-        run: node --test packages/api/test/dev-supervisor.test.js
-      - name: Browser env wrapper regression
-        run: node --test --test-name-pattern='applies --env' packages/web/test/run-with-node-env-test.test.cjs
+          node-version: 22
 
-  build:
-    name: Build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Require first-run test scripts before running them
-        run: >-
-          node scripts/check-required-package-scripts.mjs
-          --package packages/web
-          --script test:first-run-entry:api
-          --script test:first-run-entry:production
-          --script test:onboarding:production-contracts
-      - run: pnpm --filter @cat-cafe/shared build
-      - run: pnpm --filter @cat-cafe/api build
-      - name: Managed Codex layout link diagnostic
-        run: >-
-          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
-          node --import tsx --test --test-timeout=60000 --test-name-pattern="managed layout"
-          test/codex-managed-layout-diagnostic.test.ts
-      - name: ACP Host policy matrix and existing Unix permissions
-        run: >-
-          node --import tsx --test
-          packages/api/test/acp/acp-bootstrap-posix-preservation.test.ts
-          packages/api/test/acp/acp-host-policy-matrix.test.ts
-      - name: Audit diagnostics respect explicit paths
-        run: node --test scripts/logs-health-audit.test.mjs
-      - name: Plugin native auth link diagnostic
-        run: >-
-          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
-          node --import tsx --test --test-timeout=60000 --test-name-pattern="auth link"
-          test/f320-plugin-account.test.ts
-      - name: Native PR and Issue tracking source fence (original candidate bytes)
-        shell: bash
+      - name: Check architecture boundaries and platform changes
+        id: static-guard
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          candidate_dir=$(mktemp -d "$RUNNER_TEMP/native-tracking.XXXXXX")
-          curl --fail --location --retry 3 --max-time 180 \
-            https://github.com/mindfn/clowder-ai-plugins/releases/download/f202-c1-candidate-2b4f0418c1dd/f202-c1-candidate-2b4f0418c1dd.tgz \
-            --output "$candidate_dir/bundle.tgz"
-          echo "542a7e00439fc1ecbe180f7185d2eb4ca66281a3c3785f9b7348941884c6efe3  $candidate_dir/bundle.tgz" | sha256sum --check
-          tar -xzf "$candidate_dir/bundle.tgz" -C "$candidate_dir"
-          export F202_CANDIDATE_MATRIX="$candidate_dir/f202-c1-candidate-2b4f0418c1dd/candidate-matrix.json"
-          pnpm --filter @cat-cafe/api test:native-tracking-artifact
-      - name: Console member identity and persistent send strategy regressions
-        run: >-
-          pnpm --filter @cat-cafe/web exec node scripts/run-with-node-env-test.mjs pnpm exec vitest run
-          src/components/__tests__/1398-sender-identity.test.tsx
-          src/components/__tests__/MessageBundleCard-contract.test.tsx
-          src/components/__tests__/chat-input-message-disposition.test.ts
-          src/components/__tests__/chat-input-add-menu.test.tsx
-          src/components/__tests__/classic-a2a-parity.test.tsx
-          src/hooks/__tests__/useMessageDispositionPreference-settlement.test.tsx
-      - name: Personal first-run lifecycle with production API handlers
-        run: pnpm --filter @cat-cafe/web test:first-run-entry:api
-      - run: pnpm --filter @cat-cafe/web build
-      - name: Production first-run pages with real receipt and guide routes
-        env:
-          CAT_CAFE_ENTRY_EVIDENCE_DIR: ${{ github.workspace }}/.tmp/first-run-entry-ci
-        run: |
-          pnpm --filter @cat-cafe/web exec playwright install --with-deps chromium
-          pnpm --filter @cat-cafe/web test:first-run-entry:production
-      - name: Production member creation and recovery HTTP contracts
-        env:
-          CAT_CAFE_ONBOARDING_E2E_EVIDENCE: ${{ github.workspace }}/.tmp/native-team-setup-ci
-        run: pnpm --filter @cat-cafe/web test:onboarding:production-contracts
-      - name: Preserve first-run browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: first-run-entry-${{ github.sha }}-${{ runner.os }}
-          path: |
-            .tmp/first-run-entry-ci
-            .tmp/native-team-setup-ci
-          if-no-files-found: ignore
-          retention-days: 7
-
-  web-first-run-onboarding:
-    name: Test (Web First-run Onboarding)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Require first-run onboarding test script before running it
-        run: >-
-          node scripts/check-required-package-scripts.mjs
-          --package packages/web
-          --script test:first-run-onboarding
-      - run: pnpm --filter @cat-cafe/web run test:first-run-onboarding
-      - name: Member avatar hydration, identity and callback status
-        run: >-
-          pnpm --filter @cat-cafe/web exec vitest run
-          src/components/__tests__/CatAvatar-hydration-race.test.tsx
-          src/components/__tests__/CatAvatar-callback-auth-dot.test.tsx
-          src/components/__tests__/CatAvatar-ring.test.tsx
-          src/components/__tests__/cat-nameplate-avatar.test.tsx
-          src/hooks/__tests__/useConversationViewPreference-lifecycle.test.tsx
-          src/components/shell/__tests__/conversation-view-header.test.tsx
-      - name: Browser evidence rejects user echoes and accepts normal identity signatures
-        run: |
-          pnpm --filter @cat-cafe/web exec playwright install --with-deps chromium
-          node --test packages/web/test/browser/native-team-rendered-reply.test.mjs
-          node --test packages/web/test/browser/native-team-observers.test.mjs
-          node --test packages/web/test/browser/native-request-cancellations.test.mjs
-          node --test packages/web/test/browser/native-codex-history-policy.test.mjs
-          node --test packages/web/test/browser/native-team-a2a-proof.test.mjs packages/web/test/browser/native-team-transcript-observation.test.mjs
-
-  public-test-prepare:
-    name: Public test plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      mode: ${{ steps.contract.outputs.mode }}
-      plan-artifact-id: ${{ steps.plan_artifact.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.20.0
-          cache: pnpm
-      - id: contract
-        name: Detect exact public shard contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          required=(
-            packages/api/scripts/plan-public-test-shards.mjs
-            packages/api/scripts/run-public-test-shard.mjs
-            packages/api/scripts/summarize-public-test-shards.mjs
-            packages/api/scripts/select-public-test-reports.mjs
-            packages/api/scripts/public-test-provenance.mjs
-            packages/api/scripts/resolve-public-test-files.mjs
-          )
-          for file_path in "${required[@]}"; do
-            if [[ ! -f "$file_path" ]]; then
-              echo "public shard contract absent: $file_path; retaining complete serial suite" >&2
-              echo "mode=serial" >> "$GITHUB_OUTPUT"
-              exit 0
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            HEAD_SHA="$PR_HEAD_SHA"
+            BASE_SHA="$(git merge-base "$PR_BASE_SHA" "$HEAD_SHA")"
+          else
+            HEAD_SHA=HEAD
+            if [[ "$BEFORE" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              BASE_SHA="$BEFORE"
+            else
+              BASE_SHA="$(git rev-parse --verify HEAD~1 2>/dev/null || git hash-object -t tree /dev/null)"
             fi
-          done
-          if ! node -e "const {scripts = {}} = require('./packages/api/package.json'); process.exit(['test:public:plan', 'test:public:shard', 'test:public:summary'].every((name) => scripts[name]) ? 0 : 1)"; then
-            echo "public shard command contract absent; retaining complete serial suite" >&2
-            echo "mode=serial" >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-          echo "mode=sharded" >> "$GITHUB_OUTPUT"
-      - run: pnpm install --frozen-lockfile
-        if: steps.contract.outputs.mode == 'sharded'
-      - name: Build exact public-test inputs
-        if: steps.contract.outputs.mode == 'sharded'
-        run: |
-          pnpm --filter @cat-cafe/shared build
-          pnpm --filter @cat-cafe/mcp-server build
-          pnpm --filter @cat-cafe/api build
-      - name: Plan deterministic public-test shards
-        if: steps.contract.outputs.mode == 'sharded'
-        run: |
-          mkdir -p "$RUNNER_TEMP/public-test"
-          pnpm --filter @cat-cafe/api run test:public:plan -- --output "$RUNNER_TEMP/public-test/plan.json"
-      - name: Upload exact public-test plan
-        id: plan_artifact
-        if: steps.contract.outputs.mode == 'sharded'
-        uses: actions/upload-artifact@v4
-        with:
-          name: public-test-plan-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/public-test/plan.json
-          if-no-files-found: error
 
-  public-test-shards:
-    name: Public test (${{ matrix.lane }})
-    needs: public-test-prepare
-    if: needs.public-test-prepare.outputs.mode == 'sharded'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [serial-shared, distributable-1, distributable-2, distributable-3, distributable-4, distributable-5, distributable-6]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.20.0
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cat-cafe/shared build
-      - run: pnpm --filter @cat-cafe/mcp-server build
-      - run: pnpm --filter @cat-cafe/api build
-      - name: Download exact public-test plan
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ needs.public-test-prepare.outputs.plan-artifact-id }}
-          path: ${{ runner.temp }}/public-test
-          merge-multiple: true
-      - name: Install owned Redis test executables
-        if: matrix.lane != 'serial-shared'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y redis-server
-        # Tests start their own temporary instances. External-network isolation
-        # remains enforced by the lane wrapper; this is not a shared Redis service.
-      - name: Run shared-resource public-test lane
-        if: matrix.lane == 'serial-shared'
-        run: >-
-          pnpm --filter @cat-cafe/api run test:public:shard --
-          --plan "${{ runner.temp }}/public-test/plan.json"
-          --lane "${{ matrix.lane }}"
-          --report "${{ runner.temp }}/public-test/reports/${{ matrix.lane }}.json"
-        env:
-          DEFAULT_OWNER_USER_ID: default-user
-          GIT_AUTHOR_NAME: CI Runner
-          GIT_AUTHOR_EMAIL: ci@clowder-ai.dev
-          GIT_COMMITTER_NAME: CI Runner
-          GIT_COMMITTER_EMAIL: ci@clowder-ai.dev
-      - name: Run distributable public-test lane without external network
-        if: matrix.lane != 'serial-shared'
-        run: |
-          runner_uid="$(id -u)"
-          runner_gid="$(id -g)"
-          runner_path="$PATH"
-          pnpm_path="$(command -v pnpm)"
-          sudo --preserve-env unshare --net -- \
-            .github/scripts/run-public-test-distributable.sh \
-            "$runner_uid" "$runner_gid" "$runner_path" \
-            "$pnpm_path" --filter @cat-cafe/api run test:public:shard -- \
-            --plan "${{ runner.temp }}/public-test/plan.json" \
-            --lane "${{ matrix.lane }}" \
-            --report "${{ runner.temp }}/public-test/reports/${{ matrix.lane }}.json"
-        env:
-          DEFAULT_OWNER_USER_ID: default-user
-          GIT_AUTHOR_NAME: CI Runner
-          GIT_AUTHOR_EMAIL: ci@clowder-ai.dev
-          GIT_COMMITTER_NAME: CI Runner
-          GIT_COMMITTER_EMAIL: ci@clowder-ai.dev
-      - name: Upload public-test lane report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: public-test-report-${{ github.sha }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/public-test/reports/${{ matrix.lane }}.json
-          if-no-files-found: error
+          node scripts/health/review_warn.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --github-summary
+          git diff --no-renames --numstat -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/numstat"
+          NET_BIZ_LOC="$(node --input-type=module <<'JS'
+          import { readFileSync, appendFileSync } from 'node:fs'
+          import { isNonTestSource } from './scripts/health/analyzer.mjs'
 
-  public-test-summary:
-    name: Public test evidence
-    needs: [public-test-prepare, public-test-shards]
-    if: >-
-      always() && needs.public-test-prepare.result == 'success' &&
-      needs.public-test-prepare.outputs.mode == 'sharded' &&
-      needs.public-test-shards.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.20.0
-      - name: Download exact public-test plan
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ needs.public-test-prepare.outputs.plan-artifact-id }}
-          path: ${{ runner.temp }}/public-test/plan
-          merge-multiple: true
-      - name: Download all public-test report attempts without merging
-        uses: actions/download-artifact@v4
-        with:
-          pattern: public-test-report-${{ github.sha }}-*
-          path: ${{ runner.temp }}/public-test/artifacts
-          merge-multiple: false
-      - name: Prove complete public-test coverage and summarize timing
-        run: |
-          plan_path="$RUNNER_TEMP/public-test/plan/plan.json"
-          node packages/api/scripts/select-public-test-reports.mjs \
-            --plan "$plan_path" \
-            --artifacts-dir "$RUNNER_TEMP/public-test/artifacts" \
-            --reports-dir "$RUNNER_TEMP/public-test/reports" \
-            --sha "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT"
-          node packages/api/scripts/summarize-public-test-shards.mjs \
-            --plan "$plan_path" \
-            --reports-dir "$RUNNER_TEMP/public-test/reports" \
-            --output "$RUNNER_TEMP/public-test/summary.json"
-          # Coverage, provenance and failed tests remain blocking. Runner-dependent
-          # elapsed time is an optimization target; job timeouts still bound hangs.
-          node --input-type=module <<'NODE'
-          import { appendFileSync, readFileSync } from 'node:fs';
-          const summary = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/public-test/summary.json`, 'utf8'));
-          const targetMs = 600_000;
-          const seconds = (summary.criticalPathMs / 1000).toFixed(1);
-          const line = `Public tests: ${summary.selectedFileCount} files, critical path ${seconds}s, runner minutes ${summary.runnerMinutes.toFixed(2)} (timing target ${targetMs / 1000}s).`;
-          console.log(line);
-          if (summary.criticalPathMs > targetMs) {
-            console.log(`::warning title=Public test timing::${line} All coverage and provenance checks passed; the timing target is advisory.`);
+          const records = readFileSync(process.env.RUNNER_TEMP + '/numstat', 'utf8')
+          let net = 0, darwin = false
+          for (const record of records.split('\0')) {
+            if (!record) continue
+            const [added, deleted, ...path] = record.split('\t')
+            const rel = path.join('\t')
+            if (/(^|\/)[^/]*_darwin[^/]*$/.test(rel) ||
+                /^internal\/(library|procutil)\//.test(rel) ||
+                /^build\/desktop\/darwin\//.test(rel) ||
+                /^cmd\/clowder-desktop\/.*\.(m|h)$/.test(rel) ||
+                (/^cmd\/clowder-desktop\/[^/]*\.go$/.test(rel) && !rel.includes('_windows'))) {
+              darwin = true
+            }
+            if (added !== '-' && deleted !== '-' && isNonTestSource(rel)) {
+              net += Number(added) - Number(deleted)
+            }
           }
-          if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
-          NODE
-      - name: Upload public-test evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: public-test-summary-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/public-test/summary.json
-          if-no-files-found: error
+          appendFileSync(process.env.GITHUB_OUTPUT, 'darwin_changed=' + darwin + '\n')
+          console.log(net)
+          JS
+          )"
 
-  public-test-serial:
-    name: Public test (serial bootstrap)
-    needs: public-test-prepare
-    if: needs.public-test-prepare.outputs.mode == 'serial'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Run complete serial public-test suite until the exact shard contract lands
-        run: pnpm --filter @cat-cafe/api run test:public
-        env:
-          GIT_AUTHOR_NAME: CI Runner
-          GIT_AUTHOR_EMAIL: ci@clowder-ai.dev
-          GIT_COMMITTER_NAME: CI Runner
-          GIT_COMMITTER_EMAIL: ci@clowder-ai.dev
+          CHANGED_FILES="$(git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA")"
+          SCHEMA_FLAG=0
+          if printf '%s\n' "$CHANGED_FILES" | grep -Ex 'internal/(store|memory)/schema_guard_test\.go' >/dev/null; then
+            SCHEMA_FLAG=1
+          fi
+          if git diff -U0 "$BASE_SHA" "$HEAD_SHA" -- 'internal/store/*.go' 'internal/memory/*.go' ':(exclude)*_test.go' | grep -Ei '^\+.*CREATE[[:space:]]+(VIRTUAL[[:space:]]+)?TABLE' >/dev/null; then
+            SCHEMA_FLAG=1
+          fi
 
-  public-test-contract:
-    name: Public contract surfaces
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cat-cafe/shared build
-      - run: pnpm --filter @cat-cafe/mcp-server build
-      - run: pnpm --filter @cat-cafe/api build
-      - name: Install OpenCode behavior baseline
-        run: npm install --global opencode-ai@1.18.9
-      - name: Verify OpenCode model ID routing
-        run: >-
-          node --test
-          packages/api/test/opencode-model-id-ci-contract.test.js
-          packages/api/test/opencode-model-id-request.test.js
-        env:
-          REQUIRE_OPENCODE_MODEL_ID_TEST: '1'
-      - name: Desktop tests
-        run: node --test desktop/*.test.js
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.github/CODEOWNERS|internal/(store|memory)/schema_guard_test\.go|internal/procutil/audit(_fs)?_test\.go|internal/.+/parity_test\.go|scripts/health/(ratchet\.json|check\.mjs|analyzer\.mjs|ts_scan\.mjs|scan\.go|bundle_budget\.mjs)|web/(\.oxlintrc\.json|tsconfig\.json)|web/tests/(staticStatus|perfGuard|cssStructure|i18nGuard|windowsCompat|pluginHostGuard|lintGate)\.test\.ts)$' || true)"
+          ENGINE_ADDED="$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- 'internal/engine/*.go' ':(exclude)*_test.go' | awk '{sum += $1} END {print sum + 0}')"
 
-  test:
-    name: Test (Public)
-    needs: [public-test-prepare, public-test-shards, public-test-summary, public-test-serial, public-test-contract, web-first-run-onboarding]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require complete public-test evidence
-        shell: bash
+          {
+            echo "## Architecture Guardrail Summary"
+            echo ""
+            echo "- Net non-test source lines: $NET_BIZ_LOC"
+            echo "- Schema table change detected: \`$SCHEMA_FLAG\`"
+            echo "- \`internal/engine\` non-test lines added: \`$ENGINE_ADDED\`"
+            if [ -n "$GUARD_FILES" ]; then
+              echo "- Guard test files touched: \`$(echo "$GUARD_FILES" | paste -sd ', ' -)\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$GUARD_FILES" ]; then
+            echo "::warning title=架构守卫文件变更::本次变更涉及治理文件（$(echo "$GUARD_FILES" | paste -sd ', ' -)），请重点核对未放宽红线门禁。"
+          fi
+
+          {
+            echo "schema=$SCHEMA_FLAG"
+            echo "engine=$ENGINE_ADDED"
+            echo "net=$NET_BIZ_LOC"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if (( SCHEMA_FLAG )); then echo "::warning::Schema changed on main"; fi
+            if (( ENGINE_ADDED > 400 )); then echo "::warning::Engine additions exceed 400 lines"; fi
+            if (( NET_BIZ_LOC > 800 )); then echo "::warning::Net source growth exceeds 800 lines"; fi
+          fi
+
+      - name: Check PR description, RFC references and size
+        if: github.event_name == 'pull_request'
         env:
-          PREPARE_RESULT: ${{ needs.public-test-prepare.result }}
-          CONTRACT_RESULT: ${{ needs.public-test-contract.result }}
-          SHARDED_RESULT: ${{ needs.public-test-shards.result }}
-          SUMMARY_RESULT: ${{ needs.public-test-summary.result }}
-          SERIAL_RESULT: ${{ needs.public-test-serial.result }}
-          WEB_FIRST_RUN_ONBOARDING_RESULT: ${{ needs.web-first-run-onboarding.result }}
-          TEST_MODE: ${{ needs.public-test-prepare.outputs.mode }}
+          SCHEMA_FLAG: ${{ steps.static-guard.outputs.schema }}
+          ENGINE_ADDED: ${{ steps.static-guard.outputs.engine }}
+          NET_BIZ_LOC: ${{ steps.static-guard.outputs.net }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$PREPARE_RESULT" == 'success' ]]
-          [[ "$CONTRACT_RESULT" == 'success' ]]
-          [[ "$WEB_FIRST_RUN_ONBOARDING_RESULT" == 'success' ]]
-          case "$TEST_MODE" in
-            sharded)
-              [[ "$SHARDED_RESULT" == 'success' ]]
-              [[ "$SUMMARY_RESULT" == 'success' ]]
-              [[ "$SERIAL_RESULT" == 'skipped' ]]
-              ;;
-            serial)
-              [[ "$SERIAL_RESULT" == 'success' ]]
-              [[ "$SHARDED_RESULT" == 'skipped' ]]
-              [[ "$SUMMARY_RESULT" == 'skipped' ]]
-              ;;
-            *)
-              echo "unknown public-test mode: $TEST_MODE" >&2
-              exit 1
-              ;;
-          esac
+          FAILED=0
 
-  dir-size:
-    name: Directory Size Guard
-    runs-on: ubuntu-latest
+          # 1. Require substantive PR description (reject empty / comment-only template submissions).
+          STRIPPED_BODY="$(python3 - <<'PY'
+          import os, re
+          body = os.environ.get("PR_BODY", "")
+          body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+          lines = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+          print("\n".join(lines).strip())
+          PY
+          )"
+          BODY_LEN="${#STRIPPED_BODY}"
+          echo "- Substantive PR body length: $BODY_LEN" >> "$GITHUB_STEP_SUMMARY"
+          HAS_ISSUE_REF=0
+          if grep -Eq '(^|[^[:alnum:]_])#[0-9]+' <<< "$STRIPPED_BODY"; then
+            HAS_ISSUE_REF=1
+          fi
+
+          if [ "$BODY_LEN" -lt 20 ]; then
+            echo "::error title=PR 说明缺失::请按 PR 模板写明根因证据、改动层级选择与验证记录，不接受空白或仅保留模板标题的 PR。"
+            FAILED=1
+          fi
+
+          if [ "$SCHEMA_FLAG" -eq 1 ] && [ "$HAS_ISSUE_REF" -eq 0 ]; then
+            echo "::error title=Schema 变更缺少 RFC 关联::本 PR 涉及 SQLite 业务表或 schema_guard_test.go 变更，请在 PR 正文关联已对齐的 RFC Issue（#编号），详见 CONTRIBUTING.md。"
+            FAILED=1
+          elif [ "$SCHEMA_FLAG" -eq 1 ]; then
+            echo "::warning title=Schema 表变更提醒::本 PR 涉及 SQLite 业务表或 schema_guard_test.go 变更，请确认已按 RFC 对齐且未引入多头状态机。"
+          fi
+
+          if [ "$ENGINE_ADDED" -gt 400 ] && [ "$HAS_ISSUE_REF" -eq 0 ]; then
+            echo "::error title=核心编排大改缺少 RFC 关联::internal/engine 非测试代码新增 ${ENGINE_ADDED} 行（> 400），请先在 RFC Issue 对齐并在 PR 正文关联 #编号，详见 CONTRIBUTING.md。"
+            FAILED=1
+          elif [ "$ENGINE_ADDED" -gt 400 ]; then
+            echo "::warning title=核心编排改动较大提醒::internal/engine 非测试代码新增 ${ENGINE_ADDED} 行（> 400），请确认仅聚焦单一目标。"
+          fi
+
+          if (( NET_BIZ_LOC > 800 )); then
+            if ! LABELS="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '[.labels[].name]')"; then
+              echo "::warning::Using labels from the original PR event"
+              LABELS="$PR_LABELS_JSON"
+            fi
+            if ! jq -e 'index("rfc-approved") != null' <<< "$LABELS" >/dev/null; then
+              echo "::error::业务源码净增 $NET_BIZ_LOC 行，超过 800 行。请拆分 PR 或取得 rfc-approved 标签后重新运行。"
+              FAILED=1
+            fi
+          fi
+
+          exit "$FAILED"
+
+  macos-test:
+    needs: arch-guard
+    if: ${{ !cancelled() && needs.arch-guard.outputs.darwin_changed == 'true' }}
+    runs-on: macos-latest
+    env:
+      CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v4
-      - run: bash scripts/check-dir-size.sh
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Resolve Go cache directories
+        id: go-cache-dirs
+        shell: bash
+        run: |
+          printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gomodcache }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gomod-${{ runner.os }}-
+
+      - name: Cache Go build artifacts (rolling)
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gocache }}
+          key: gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            gobuild-${{ runner.os }}-
+
+      - name: Vet, build and test macOS packages
+        run: |
+          go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
+          go build ./cmd/clowder ./cmd/clowder-desktop
+          go test -race ./internal/library ./internal/procutil
+          go test -parallel 4 ./cmd/clowder-desktop ./internal/accounts ./internal/browser ./internal/handoff ./internal/i18n ./internal/netproxy ./internal/updater

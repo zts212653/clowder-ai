@@ -1,0 +1,57 @@
+/* Quiet inline expand/collapse control for truncated project & section folders */
+
+.sb-folder-more-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 27px;
+  margin-top: 1px;
+}
+
+.sb-folder-more-btn {
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  text-align: left;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-folder-more-btn:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.sb-folder-more-ico {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.sb-folder-more-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-folder-collapse-btn {
+  flex-shrink: 0;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-folder-collapse-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}

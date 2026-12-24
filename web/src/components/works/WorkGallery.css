@@ -1,0 +1,122 @@
+.work-gallery {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: 10px;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  font-size: 0.85714rem;
+}
+
+.work-gallery-tools,
+.work-gallery-actions,
+.work-gallery-info,
+.work-gallery-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.work-gallery-tools,
+.work-gallery-actions {
+  flex-wrap: wrap;
+}
+
+.work-gallery-actions {
+  margin-inline-start: auto;
+}
+
+.work-gallery-actions a { text-decoration: none; }
+
+.work-gallery-tools .work-download-bar,
+.work-gallery-tools [role="alert"] {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-gallery-info {
+  gap: 12px;
+}
+
+.work-gallery-info span:nth-child(2),
+.work-gallery-thumbs span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.work-gallery-view {
+  flex: 1;
+  min-height: 100px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  justify-items: center;
+}
+
+.work-gallery-view img,
+.work-gallery-thumbs img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
+}
+
+.work-gallery.has-checks img {
+  background: conic-gradient(var(--hairline) 25%, transparent 0 50%, var(--hairline) 0 75%, transparent 0) 0 0 / 16px 16px;
+}
+
+.work-gallery-tools .icon-btn[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--blue);
+}
+
+.work-gallery-thumbs {
+  overflow: auto;
+  flex: none;
+  padding: 3px;
+}
+
+.work-gallery-thumbs button {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+}
+
+.work-gallery-thumbs button:hover {
+  background: var(--hover);
+}
+
+.work-gallery-thumbs button[aria-current="true"] {
+  outline: 2px solid var(--blue);
+}
+
+.work-gallery-thumbs.is-grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
+  gap: 10px;
+  align-content: start;
+}
+
+.work-gallery-thumbs.is-grid button {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 4px;
+}

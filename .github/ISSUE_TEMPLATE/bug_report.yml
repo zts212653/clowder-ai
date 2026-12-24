@@ -1,54 +1,46 @@
-name: Bug Report
-description: Report a bug — include reproduction steps so we can fix it fast
-title: "Bug: "
-labels: ["bug"]
+name: Bug / 报告问题
+description: 反馈 Clowder AI 桌面端或命令行故障
+title: "[Bug] "
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! Please fill in as much detail as you can.
-
-  - type: textarea
-    id: description
+        适用于 Clowder AI v2（Go 单二进制、SQLite、React 19）。安全漏洞请[私下报告](https://github.com/zts212653/clowder-ai/security/advisories/new)。
+  - type: input
+    id: os
     attributes:
-      label: What happened?
-      description: Describe the bug clearly.
-      placeholder: "When I click X, Y happens instead of Z."
+      label: 操作系统、版本和架构
+      placeholder: Windows 11 x64
     validations:
       required: true
-
-  - type: textarea
-    id: reproduction
+  - type: input
+    id: version
     attributes:
-      label: Steps to reproduce
-      description: Step-by-step instructions so we can reproduce the issue.
-      placeholder: |
-        1. Run `pnpm dev`
-        2. Open http://localhost:3003
-        3. Click "New Chat"
-        4. See error in console
+      label: Clowder AI 版本
+      description: 粘贴 `clowder version` 输出，或填写桌面端显示的版本。
     validations:
       required: true
-
-  - type: textarea
-    id: expected
+  - type: dropdown
+    id: client
     attributes:
-      label: Expected behavior
-      description: What should have happened?
-
+      label: 使用方式
+      multiple: true
+      options:
+        - 桌面端
+        - CLI
+        - 浏览器
+    validations:
+      required: true
   - type: textarea
-    id: environment
+    id: reproduce
     attributes:
-      label: Environment
-      description: OS, Node version, browser, etc.
-      placeholder: |
-        - OS: macOS 15.2 / Ubuntu 24.04 / Windows 11
-        - Node: v22.x
-        - Browser: Chrome 130
-        - pnpm: 9.x
-
+      label: 如何复现
+      description: 按顺序写下操作、预期结果和实际结果。
+    validations:
+      required: true
   - type: textarea
     id: logs
     attributes:
-      label: Logs / Screenshots
-      description: Paste error logs or attach screenshots if relevant.
+      label: 相关日志
+      description: 可附上 clowder logs 的相关片段。请先移除令牌、密钥、私人路径和对话内容。
+      render: text

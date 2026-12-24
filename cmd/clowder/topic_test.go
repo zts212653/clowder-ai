@@ -1,0 +1,303 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/server"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func TestTopicCLISpawnRelationsAndTags(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "topic-cli.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	for _, a := range []store.Agent{
+		{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+	} {
+		if _, err := st.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reg := runtime.NewDefaultRegistry()
+	reg.Register("mock", &runtime.MockRunner{
+		Handler: func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已开始处理子任务"})
+		},
+	})
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	eng.SetCLIEnv(ts.URL, "clowder", "")
+
+	proj, _ := st.EnsureProject(ctx, "clowder-ai", t.TempDir())
+	parent, _ := st.CreateTopic(ctx, store.Topic{Title: "重构账号系统"}, []string{proj.ID})
+
+	t.Setenv("CLOWDER_API_URL", ts.URL)
+	t.Setenv("CLOWDER_TOPIC_ID", parent.ID)
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
+	t.Setenv("CLOWDER_AGENT_ID", "claude")
+
+	// 1. Spawn a native child subtopic via CLI
+	var spawnOut bytes.Buffer
+	if err := runTopicCLI([]string{
+		"spawn", "Windows 路径修复",
+		"--to", "codex",
+		"--prompt", "定位路径大小写问题",
+		"--json",
+	}, "", nil, &spawnOut); err != nil {
+		t.Fatalf("topic spawn failed: %v", err)
+	}
+	var spawned engine.SpawnSubtopicResult
+	if err := json.Unmarshal(spawnOut.Bytes(), &spawned); err != nil {
+		t.Fatalf("decode spawn json: %v (raw: %s)", err, spawnOut.String())
+	}
+	if spawned.Topic.Title != "Windows 路径修复" || spawned.Topic.SourceTopicID != parent.ID {
+		t.Fatalf("unexpected spawned topic: %#v", spawned.Topic)
+	}
+	if len(spawned.WokeTargets) != 1 || spawned.WokeTargets[0] != "codex" {
+		t.Fatalf("expected codex woken, got %#v", spawned.WokeTargets)
+	}
+
+	// 2. Check relations from spawned topic sees parent
+	var relOut bytes.Buffer
+	if err := runTopicCLI([]string{"relations", "--topic", spawned.Topic.ID}, "", nil, &relOut); err != nil {
+		t.Fatalf("topic relations failed: %v", err)
+	}
+	if !strings.Contains(relOut.String(), "[parent]") || !strings.Contains(relOut.String(), "重构账号系统") {
+		t.Fatalf("expected parent relation in output, got: %s", relOut.String())
+	}
+
+	// 3. Detach via CLI turns subtopic into standalone topic
+	var detachOut bytes.Buffer
+	if err := runTopicCLI([]string{"detach", "--topic", spawned.Topic.ID}, "", nil, &detachOut); err != nil {
+		t.Fatalf("topic detach failed: %v", err)
+	}
+	if !strings.Contains(detachOut.String(), "脱离为独立话题") {
+		t.Fatalf("unexpected detach output: %s", detachOut.String())
+	}
+	detachedTopic, _ := st.GetTopic(ctx, spawned.Topic.ID)
+	if detachedTopic.SourceTopicID != "" || detachedTopic.SpawnDepth != 0 {
+		t.Fatalf("expected topic detached, got %+v", detachedTopic)
+	}
+
+	// 4. Agent topic title naming respects manual lock
+	autoTopic, err := st.CreateTopic(ctx, store.Topic{Title: ""}, []string{proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titleOut bytes.Buffer
+	if err := runTopicCLI([]string{"title", "重构登录鉴权", "--topic", autoTopic.ID}, "", nil, &titleOut); err != nil {
+		t.Fatalf("topic title failed: %v", err)
+	}
+	if !strings.Contains(titleOut.String(), "重构登录鉴权") {
+		t.Fatalf("unexpected title output: %s", titleOut.String())
+	}
+	gotAuto, _ := st.GetTopic(ctx, autoTopic.ID)
+	if gotAuto.Title != "重构登录鉴权" || gotAuto.TitleSource != store.TitleSourceAgent {
+		t.Fatalf("expected agent title saved, got %+v", gotAuto)
+	}
+
+	// Manual rename (empty --from) locks against subsequent agent rename.
+	titleOut.Reset()
+	if err := runTopicCLI([]string{"title", "人类手动标题", "--topic", autoTopic.ID, "--from", ""}, "", nil, &titleOut); err != nil {
+		t.Fatalf("manual topic title failed: %v", err)
+	}
+	titleOut.Reset()
+	if err := runTopicCLI([]string{"title", "不应覆盖", "--topic", autoTopic.ID}, "", nil, &titleOut); err != nil {
+		t.Fatalf("locked topic title failed: %v", err)
+	}
+	gotLocked, _ := st.GetTopic(ctx, autoTopic.ID)
+	if gotLocked.Title != "人类手动标题" || gotLocked.TitleSource != store.TitleSourceManual {
+		t.Fatalf("expected manual title locked, got %+v", gotLocked)
+	}
+
+	// 5. Endless-mode topic goal: lead drafts once via stdin, peer rejected, second agent draft ignored
+	endlessTP, err := st.CreateTopic(ctx, store.Topic{
+		Title:       "持续探索",
+		LeadAgentID: "claude",
+		EndlessMode: true,
+	}, []string{proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var goalOut bytes.Buffer
+	if err := runTopicCLI([]string{"goal", "非统筹不能起草", "--topic", endlessTP.ID, "--from", "codex"}, "", nil, &goalOut); err == nil {
+		t.Fatalf("expected non-lead agent goal draft to fail")
+	}
+	goalStdin := strings.NewReader("目标：验证纯带外控制。\n红线：不污染正文。")
+	if err := runTopicCLI([]string{"goal", "-", "--topic", endlessTP.ID}, "", goalStdin, &goalOut); err != nil {
+		t.Fatalf("lead topic goal failed: %v", err)
+	}
+	gotGoal, _ := st.GetTopic(ctx, endlessTP.ID)
+	if gotGoal.EndlessGoal != "目标：验证纯带外控制。\n红线：不污染正文。" || gotGoal.EndlessGoalSource != store.EndlessGoalSourceAgent {
+		t.Fatalf("unexpected endless goal: %+v", gotGoal)
+	}
+	goalOut.Reset()
+	if err := runTopicCLI([]string{"goal", "试图覆盖", "--topic", endlessTP.ID}, "", nil, &goalOut); err != nil {
+		t.Fatalf("second topic goal failed: %v", err)
+	}
+	if !strings.Contains(goalOut.String(), "只读") {
+		t.Fatalf("expected read-only notice on second goal write, got: %s", goalOut.String())
+	}
+	gotGoalAfter, _ := st.GetTopic(ctx, endlessTP.ID)
+	if gotGoalAfter.EndlessGoal != gotGoal.EndlessGoal {
+		t.Fatalf("endless goal must remain read-only for agents, got %q", gotGoalAfter.EndlessGoal)
+	}
+
+	// 6. Project list CLI (plain & JSON) + cross-project spawn from daily companion topic
+	proj2Dir := t.TempDir()
+	proj2, err := st.EnsureProject(ctx, "heinote", proj2Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projOut bytes.Buffer
+	if err := runProjectCLI([]string{"list"}, "", &projOut); err != nil {
+		t.Fatalf("project list failed: %v", err)
+	}
+	if !strings.Contains(projOut.String(), "clowder-ai") || !strings.Contains(projOut.String(), "heinote") {
+		t.Fatalf("expected registered projects in output, got: %s", projOut.String())
+	}
+	projOut.Reset()
+	if err := runProjectCLI([]string{"list", "--json"}, "", &projOut); err != nil {
+		t.Fatalf("project list --json failed: %v", err)
+	}
+	var projJSON struct {
+		Projects []store.Project `json:"projects"`
+	}
+	if err := json.Unmarshal(projOut.Bytes(), &projJSON); err != nil || len(projJSON.Projects) != 2 {
+		t.Fatalf("expected 2 projects in json, got %+v err=%v", projJSON, err)
+	}
+
+	daily, err := st.CreateTopic(ctx, store.Topic{
+		Title:             "日常",
+		TitleSource:       store.TitleSourceManual,
+		LeadAgentID:       "claude",
+		PreferredAgentIDs: []string{"claude"},
+		ExternalKey:       store.CompanionTopicExternalKey,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLOWDER_TOPIC_ID", daily.ID)
+
+	var dailySpawnOut bytes.Buffer
+	if err := runTopicCLI([]string{
+		"spawn", "修复小黑笔记同步",
+		"--project", "heinote",
+		"--to", "codex",
+		"--prompt", "定位离线冲突问题",
+		"--json",
+	}, "", nil, &dailySpawnOut); err != nil {
+		t.Fatalf("daily cross-project spawn failed: %v", err)
+	}
+	var dailySpawned engine.SpawnSubtopicResult
+	if err := json.Unmarshal(dailySpawnOut.Bytes(), &dailySpawned); err != nil {
+		t.Fatalf("decode daily spawn json: %v", err)
+	}
+	if len(dailySpawned.Topic.Projects) != 1 || dailySpawned.Topic.Projects[0].ID != proj2.ID {
+		t.Fatalf("expected heinote project attached, got %#v", dailySpawned.Topic.Projects)
+	}
+	if len(dailySpawned.WokeTargets) != 1 || dailySpawned.WokeTargets[0] != "codex" {
+		t.Fatalf("expected codex woken, got %#v", dailySpawned.WokeTargets)
+	}
+
+	// Standalone spawn by directory path with explicit --lead
+	var standOut bytes.Buffer
+	if err := runTopicCLI([]string{
+		"spawn", "完全独立排查",
+		"--project", proj2Dir,
+		"--standalone",
+		"--lead", "claude",
+	}, "", nil, &standOut); err != nil {
+		t.Fatalf("standalone spawn failed: %v", err)
+	}
+	if !strings.Contains(standOut.String(), "已创建新话题") || !strings.Contains(standOut.String(), "项目：heinote") {
+		t.Fatalf("unexpected standalone output: %s", standOut.String())
+	}
+
+	// Unknown project returns a clear error
+	var badOut bytes.Buffer
+	if err := runTopicCLI([]string{"spawn", "坏项目测试", "--project", "does-not-exist"}, "", nil, &badOut); err == nil {
+		t.Fatalf("expected unknown project error")
+	}
+
+	// 7. Spawn with --then persists one-shot return hook and prints summary
+	var thenOut bytes.Buffer
+	if err := runTopicCLI([]string{
+		"spawn", "带回传独立任务",
+		"--project", "heinote",
+		"--standalone",
+		"--to", "codex",
+		"--then", "claude",
+		"--prompt", "完成并自动回传",
+	}, "", nil, &thenOut); err != nil {
+		t.Fatalf("topic spawn --then failed: %v", err)
+	}
+	if !strings.Contains(thenOut.String(), "收口回传") || !strings.Contains(thenOut.String(), "claude") {
+		t.Fatalf("expected --then return summary in output, got: %s", thenOut.String())
+	}
+
+	// Invalid --then member fails fast
+	var badThenOut bytes.Buffer
+	if err := runTopicCLI([]string{
+		"spawn", "坏回传成员",
+		"--then", "no-such-agent",
+	}, "", nil, &badThenOut); err == nil {
+		t.Fatalf("expected invalid --then member to fail")
+	}
+
+	// 8. topic title preserves dash-leading title after --
+	dashTopic, err := st.CreateTopic(ctx, store.Topic{Title: ""}, []string{proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"- dash title", "-x", "--help"} {
+		var out bytes.Buffer
+		if err := runTopicCLI([]string{"title", "--topic", dashTopic.ID, "--api", ts.URL, "--", want}, "", nil, &out); err != nil {
+			t.Fatalf("topic title -- %q failed: %v", want, err)
+		}
+		got, _ := st.GetTopic(ctx, dashTopic.ID)
+		if got.Title != want {
+			t.Fatalf("topic title = %q, want %q", got.Title, want)
+		}
+	}
+
+	// Overriding --source-topic must not leak CLOWDER_MESSAGE_ID from another topic.
+	t.Setenv("CLOWDER_TOPIC_ID", daily.ID)
+	t.Setenv("CLOWDER_MESSAGE_ID", "msg-from-daily-only")
+	var overrideOut bytes.Buffer
+	if err := runTopicCLI([]string{
+		"spawn", "跨源覆盖测试",
+		"--source-topic", parent.ID,
+		"--json",
+	}, "", nil, &overrideOut); err != nil {
+		t.Fatalf("spawn with overridden --source-topic failed: %v", err)
+	}
+	var overrideSpawned engine.SpawnSubtopicResult
+	if err := json.Unmarshal(overrideOut.Bytes(), &overrideSpawned); err != nil {
+		t.Fatalf("decode override spawn json: %v", err)
+	}
+	if overrideSpawned.Topic.SourceTopicID != parent.ID || overrideSpawned.Topic.SourceMessageID != "" {
+		t.Fatalf("expected overridden sourceTopicId=%q with empty sourceMessageId, got %+v", parent.ID, overrideSpawned.Topic)
+	}
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
+
+	eng.Wait()
+}

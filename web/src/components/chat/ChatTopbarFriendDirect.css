@@ -1,0 +1,70 @@
+/* ChatTopbar — quick friend cat direct-send chips */
+
+.topbar-friend-cats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border-radius: 8px;
+  background: var(--subtle);
+  flex-shrink: 0;
+}
+
+.topbar-friend-cats-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  padding-right: 2px;
+}
+
+.topbar-friend-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dot-idle);
+  flex-shrink: 0;
+}
+
+.topbar-friend-dot.is-lan {
+  background: var(--green);
+}
+
+.topbar-friend-dot.is-relay {
+  background: var(--blue);
+}
+
+.topbar-friend-cat-chip {
+  height: 22px;
+  padding: 0 6px 0 3px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.82143rem;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.topbar-friend-cat-chip:hover {
+  background: var(--paper);
+  color: var(--blue);
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06);
+}
+
+.topbar-friend-cat-chip.is-picked {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.topbar-friend-cat-name {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

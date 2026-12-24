@@ -1,0 +1,96 @@
+/* UsagePriceModal — custom model pricing editor modal */
+
+.usage-price-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 0.78571rem;
+  cursor: pointer;
+}
+
+.usage-price-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+  border-color: var(--hairline-strong);
+}
+
+.usage-price-btn.is-custom {
+  color: var(--blue);
+  border-color: rgba(35, 131, 226, 0.28);
+  background: var(--blue-tint);
+}
+
+.usage-price-btn.is-unpriced {
+  color: var(--amber);
+  border-color: rgba(196, 127, 23, 0.35);
+  background: var(--amber-tint);
+}
+
+.usage-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.usage-modal {
+  width: 100%;
+  max-width: 420px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-pop);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.usage-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.usage-modal-title {
+  font-size: 1.03571rem;
+  font-weight: 650;
+  color: var(--ink-strong);
+}
+
+.usage-modal-sub {
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+
+.usage-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.usage-field label {
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.usage-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
