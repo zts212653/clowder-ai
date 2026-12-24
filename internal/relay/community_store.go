@@ -352,7 +352,7 @@ func (s *CommunityStore) UpsertProfile(ctx context.Context, deviceID, signPub st
 	if !ok {
 		return CommunityProfile{}, fmt.Errorf("%w: lookingFor too long", ErrCommunityInvalid)
 	}
-	tags := normalizeCommunityTags(in.Tags)
+	tags := NormalizeCommunityTags(in.Tags)
 	gate := normalizeCommunityGate(in.GateMode)
 
 	s.mu.Lock()

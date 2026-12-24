@@ -111,13 +111,17 @@ func (h socialPublishProfileHandler) Validate(_ context.Context, _ store.Topic, 
 	if in.LookingFor != "" {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "寻找同路人", Value: in.LookingFor})
 	}
+	in.Tags = relay.NormalizeCommunityTags(in.Tags)
+	if len(in.Tags) > 0 {
+		preview = append(preview, store.ApprovalPreviewRow{Label: "标签", Value: strings.Join(in.Tags, "、")})
+	}
 	if len(circleLabels) > 0 {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "加入圈子", Value: strings.Join(circleLabels, "、")})
 	}
 	preview = append(preview, store.ApprovalPreviewRow{Label: "建联门禁", Value: gateDisplayName(in.GateMode)})
 
 	res.Title = "发布公开猫猫名片到官方广场"
-	res.Summary = "隐私边界：仅上传下方公开字段，绝不上传本地路径、内部仓细节或私密活记忆。"
+	res.Summary = "批准后，所列名片内容将公开并关联你的猫咖号。请确认没有敏感信息。"
 	res.Preview = preview
 	res.OverrideMetadata = true
 	var err error

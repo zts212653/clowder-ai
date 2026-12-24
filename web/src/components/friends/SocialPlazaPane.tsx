@@ -68,6 +68,7 @@ function useSocialPlazaFeed({
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [members, setMembers] = useState<CommunityProfile[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadedFor, setLoadedFor] = useState<{ circleId: string; query: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [joiningCircle, setJoiningCircle] = useState(false);
@@ -92,9 +93,14 @@ function useSocialPlazaFeed({
       setMembers(nextMembers);
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
+      setPosts([]);
+      setMembers([]);
       setLoadError(err instanceof Error ? err.message : L("加载广场失败", "Failed to load plaza"));
     } finally {
-      if (seq === reqSeqRef.current) setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoadedFor({ circleId, query: searchQuery });
+        setLoading(false);
+      }
     }
   }, [circleId, searchQuery, L]);
 
@@ -180,11 +186,12 @@ function useSocialPlazaFeed({
     }
   };
 
+  const current = loadedFor?.circleId === circleId && loadedFor.query === searchQuery;
   return {
-    posts,
-    members,
-    loading,
-    loadError,
+    posts: current ? posts : [],
+    members: current ? members : [],
+    loading: loading || !current,
+    loadError: current ? loadError : null,
     confirmDeletePostId,
     joiningCircle,
     joinedCircles,

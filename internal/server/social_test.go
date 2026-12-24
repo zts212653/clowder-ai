@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,7 +94,7 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 			Bio:         "AI 探索者",
 			NowText:     "研究 RSI 与持续学习",
 			LookingFor:  "找做无睡眠流式学习的同行",
-			Tags:        []string{"RSI"},
+			Tags:        []string{" RSI ", "rsi", "Go"},
 			Circles:     []string{"rsi", "ui-design"},
 			GateMode:    "cat_screen",
 		},
@@ -111,6 +112,16 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 	_ = json.Unmarshal(rawResp, &propOut)
 	if resp.StatusCode != http.StatusCreated || propOut.Status != "proposed" || propOut.Approval.ID == "" {
 		t.Fatalf("unexpected propose response: status=%d body=%s", resp.StatusCode, string(rawResp))
+	}
+
+	var tags string
+	for _, row := range propOut.Approval.Preview {
+		if row.Label == "标签" {
+			tags = row.Value
+		}
+	}
+	if tags != "RSI、Go" {
+		t.Fatalf("expected normalized public tags in approval preview, got %q", tags)
 	}
 
 	// Duplicate propose must deduplicate while pending.
@@ -139,6 +150,11 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 	}
 	if !srv.remoteState.social.Config().Published {
 		t.Fatalf("expected social config published=true after approval")
+	}
+
+	live := srv.remoteState.social.State(context.Background(), true).RemoteProfile
+	if live == nil || strings.Join(live.Tags, "、") != tags {
+		t.Fatalf("published tags differ from preview %q: %+v", tags, live)
 	}
 
 	// 3. Agent-originated post requires approval card; human post publishes immediately.
@@ -227,7 +243,12 @@ func TestSocialProfileRejectAppliesCooldown(t *testing.T) {
 		t.Fatalf("reject: %v", err)
 	}
 	_ = rResp.Body.Close()
-	if srv.remoteState.social.ShouldPromptProfile(time.Now().UTC()) {
-		t.Fatalf("expected profile prompt cooldown active after rejection")
+	mgr := srv.remoteState.social
+	now := time.Now().UTC()
+	if rResp.StatusCode != http.StatusOK || mgr.ShouldPromptProfile(now.Add(13*24*time.Hour)) || !mgr.ShouldPromptProfile(now.Add(15*24*time.Hour)) {
+		t.Fatal("expected 14-day cooldown after rejection")
+	}
+	if members, err := mgr.ListMembers(context.Background(), "", "", 10); err != nil || len(members) != 0 {
+		t.Fatalf("unexpected public members after rejection: %+v, err=%v", members, err)
 	}
 }

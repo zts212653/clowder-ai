@@ -331,6 +331,7 @@
 }
 
 .social-post-title {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 1.03571rem;
   font-weight: 600;

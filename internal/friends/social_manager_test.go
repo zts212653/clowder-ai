@@ -84,6 +84,13 @@ func TestManagerEndToEndAndBlocking(t *testing.T) {
 		t.Fatalf("create post: %v", err)
 	}
 
+	if err := mgrA.MarkProfileProposed(relay.CommunityProfileInput{DisplayName: "new draft"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgrA.State(ctx, false).Config.Draft.DisplayName; got != profA.DisplayName {
+		t.Fatalf("unapproved draft replaced last published name: %q", got)
+	}
+
 	// Bob sees Alice's post and member card.
 	feed, err := mgrB.ListFeed(ctx, "rsi", "", 20)
 	if err != nil || len(feed) != 1 || feed[0].ID != post.ID {
@@ -114,5 +121,33 @@ func TestManagerEndToEndAndBlocking(t *testing.T) {
 	}
 	if !mgrAReload.Config().Published || mgrAReload.Config().Draft.DisplayName != "无限" {
 		t.Fatalf("unexpected reloaded config: %+v", mgrAReload.Config())
+	}
+}
+
+func TestSocialEmptyListsSurviveConfigUpdates(t *testing.T) {
+	m, err := NewSocialManager(filepath.Join(t.TempDir(), "social.json"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(cfg SocialLocalConfig) {
+		t.Helper()
+		if cfg.BlockedDeviceIDs == nil || cfg.JoinedCircles == nil || cfg.Draft.Tags == nil || cfg.Draft.Circles == nil {
+			t.Fatalf("social state must encode lists as JSON arrays: %#v", cfg)
+		}
+	}
+	check(m.State(context.Background(), false).Config)
+	empty := []string{}
+	for _, patch := range []SocialConfigPatch{
+		{JoinedCircles: &empty, BlockDeviceID: "a"},
+		{UnblockDeviceID: "a"},
+	} {
+		cfg, err := m.UpdateConfig(patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(cfg)
+		if len(cfg.JoinedCircles) != 0 {
+			t.Fatal("leaving the last circle must persist across unrelated updates")
+		}
 	}
 }

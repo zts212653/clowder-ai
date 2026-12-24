@@ -148,7 +148,10 @@ func (m *SocialManager) MarkProfileProposed(draft relay.CommunityProfileInput, n
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := cloneSocialConfig(m.cfg)
-	next.Draft = draft
+	// While published, Draft is also the last confirmed card used offline.
+	if !next.Published {
+		next.Draft = draft
+	}
 	next.LastProfileProposedAt = now.UTC().Format(time.RFC3339)
 	next = normalizeSocialLocalConfig(next)
 	if err := m.saveLocked(next); err != nil {
@@ -487,10 +490,10 @@ func (m *SocialManager) saveLocked(cfg SocialLocalConfig) error {
 
 func cloneSocialConfig(cfg SocialLocalConfig) SocialLocalConfig {
 	out := cfg
-	out.Draft.Tags = append([]string(nil), cfg.Draft.Tags...)
-	out.Draft.Circles = append([]string(nil), cfg.Draft.Circles...)
-	out.JoinedCircles = append([]string(nil), cfg.JoinedCircles...)
-	out.BlockedDeviceIDs = append([]string(nil), cfg.BlockedDeviceIDs...)
+	out.Draft.Tags = append([]string{}, cfg.Draft.Tags...)
+	out.Draft.Circles = append([]string{}, cfg.Draft.Circles...)
+	out.JoinedCircles = append([]string{}, cfg.JoinedCircles...)
+	out.BlockedDeviceIDs = append([]string{}, cfg.BlockedDeviceIDs...)
 	return out
 }
 

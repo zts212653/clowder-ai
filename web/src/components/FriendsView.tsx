@@ -483,8 +483,13 @@ export function FriendsView({
           loadingCard={actions.loadingCard}
           busyRequestId={actions.busyRequestId}
           onSelect={(id) => {
-            sel.setSelectedId(id);
-            if (id !== ME_SELECTION) sel.setHighlightExposedCats(false);
+            if (id === ME_SELECTION) {
+              sel.setSelectedId(id);
+              sel.setSocialSelection({ kind: "me" });
+            } else {
+              sel.selectFriendById(id);
+              sel.setHighlightExposedCats(false);
+            }
           }}
           onOpenCard={() => void actions.handleOpenCard()}
           onOpenAdd={() => modals.setAddModalOpen(true)}

@@ -177,7 +177,8 @@ func cleanCommunityText(s string, maxRunes int) (string, bool) {
 	return s, true
 }
 
-func normalizeCommunityTags(raw []string) []string {
+// NormalizeCommunityTags keeps approval previews and published tags in sync.
+func NormalizeCommunityTags(raw []string) []string {
 	if len(raw) == 0 {
 		return []string{}
 	}
