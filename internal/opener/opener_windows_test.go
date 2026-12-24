@@ -11,6 +11,7 @@ import (
 )
 
 func TestWindowsExplorerPaths(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]string{
 		"C:/":                  `explorer.exe "C:\"`,
 		"D:/a b/../我的, 文件.txt": `explorer.exe /select,"D:\我的, 文件.txt"`,
@@ -26,6 +27,7 @@ func TestWindowsExplorerPaths(t *testing.T) {
 }
 
 func TestLaunchResults(t *testing.T) {
+	t.Parallel()
 	if err := checkLaunch(0); err != nil {
 		t.Fatal(err)
 	}

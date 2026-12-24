@@ -17,6 +17,7 @@ import (
 // unless internal/usage explicitly registers a QuotaSpec for it (either QuotaModeDirect
 // with a working Probe, or QuotaModeDelegated with an explicit DelegatedNote).
 func TestAllBuiltinHarnessesUsageParity(t *testing.T) {
+	t.Parallel()
 	specs := clowderruntime.BuiltinSpecs()
 	if len(specs) == 0 {
 		t.Fatal("runtime.BuiltinSpecs() returned empty list")
@@ -104,6 +105,7 @@ func TestAllBuiltinHarnessesUsageParity(t *testing.T) {
 }
 
 func TestProbeGeminiQuota(t *testing.T) {
+	t.Parallel()
 	resetAt := time.Now().UTC().Add(4 * time.Hour).Truncate(time.Second)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer gem-access-123" {

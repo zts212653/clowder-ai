@@ -85,6 +85,7 @@ func TestWKToolResults(t *testing.T) {
 }
 
 func TestWKFilterConsoleAndIsolationContract(t *testing.T) {
+	t.Parallel()
 	raw := `[{"type":"log","text":"a"},{"type":"error","text":"boom"},{"type":"warn","text":"w"},{"type":"error","text":"boom2"}]`
 	got, err := wkFilterConsole(raw, "errors", 1)
 	if err != nil || got != `[{"type":"error","text":"boom2"}]` {

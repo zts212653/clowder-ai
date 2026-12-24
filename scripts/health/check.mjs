@@ -383,6 +383,7 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
   const debtByFile = new Map();
 
   const sources = new Map();
+  const goTestSources = new Map();
   for (const rel of files) {
     const abs = path.join(rootDir, rel);
     let stat;
@@ -402,19 +403,25 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
 
     const biz = isBizNonCss(rel);
     const debtTracked = isDebtTracked(rel) && /\.(go|ts|tsx|mts|cts|js|jsx)$/.test(rel);
-    if (!biz && !debtTracked) continue;
+    const isGoTest = /^(?:internal|cmd)\/.+_test\.go$/.test(rel);
+    if (!biz && !debtTracked && !isGoTest) continue;
 
     const buf = fs.readFileSync(abs);
-    if (debtTracked && !biz) {
-      const txt = buf.toString("utf8");
-      const cd = countCodeDebtMarkers(txt);
-      const ts = isTestFile(rel) ? countTestSkips(txt) : 0;
-      const dm = cd + ts;
-      if (dm > 0) {
-        codeDebtMarkers += cd;
-        testSkips += ts;
-        debtMarkers += dm;
-        debtByFile.set(rel, dm);
+    if (isGoTest) {
+      goTestSources.set(rel, buf);
+    }
+    if (!biz) {
+      if (debtTracked) {
+        const txt = buf.toString("utf8");
+        const cd = countCodeDebtMarkers(txt);
+        const ts = isTestFile(rel) ? countTestSkips(txt) : 0;
+        const dm = cd + ts;
+        if (dm > 0) {
+          codeDebtMarkers += cd;
+          testSkips += ts;
+          debtMarkers += dm;
+          debtByFile.set(rel, dm);
+        }
       }
       continue;
     }
@@ -422,7 +429,16 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
     sources.set(rel, buf);
   }
 
-  const go = analyzeGoSources(sources);
+  const goBatch = new Map(sources);
+  for (const [rel, buf] of goTestSources) goBatch.set(rel, buf);
+  const go = analyzeGoSources(goBatch);
+  const goSerialTests = [];
+  for (const rel of [...goTestSources.keys()].sort()) {
+    const parsed = go.get(rel);
+    for (const st of parsed?.SerialTests || []) {
+      goSerialTests.push({ path: rel, name: st.name, line: st.line });
+    }
+  }
   for (const [rel, buf] of sources) {
     const info = analyzeSourceBuffer(rel, buf, go.get(rel));
     if (!info) continue;
@@ -580,6 +596,7 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
       testSkips,
       goHardPerfIssues: goHardPerfIssues.length,
       goLoopStringConcat,
+      goSerialTests: goSerialTests.length,
       docLinkIssues: docLinkIssues.length,
       compatSunsetExpired,
       compatSunsetInvalid,
@@ -597,6 +614,7 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
     goFuncs,
     webFuncs,
     goPerfIssues,
+    goSerialTests,
     docLinkIssues,
     compatSunsets,
     storeTables,
@@ -655,6 +673,7 @@ export function buildInitialRatchet(scan, limits = DEFAULT_LIMITS) {
       maxDebtMarkers: scan.summary.debtMarkers,
       maxCodeDebtMarkers: scan.summary.codeDebtMarkers ?? 0,
       maxGoLoopStringConcat: scan.summary.goLoopStringConcat ?? 0,
+      maxGoSerialTests: scan.summary.goSerialTests ?? 0,
     },
     files,
     goFuncs,
@@ -981,6 +1000,23 @@ export function evaluateRatchet(scan, ratchet) {
     improvements.push(`Go 循环内 string += 拼接减少 ${lim.maxGoLoopStringConcat} -> ${loopConcatCount}`);
   }
 
+  const serialTestsCount = scan.summary.goSerialTests ?? 0;
+  if (typeof lim.maxGoSerialTests === "number" && serialTestsCount > lim.maxGoSerialTests) {
+    const samples = (scan.goSerialTests || [])
+      .slice(0, 5)
+      .map((t) => `${t.path}:${t.line} ${t.name}`)
+      .join(", ");
+    violations.push({
+      rule: "go-serial-tests",
+      target: samples || "internal/, cmd/",
+      actual: serialTestsCount,
+      limit: lim.maxGoSerialTests,
+      message: `Go 可并行串行测试增至 ${serialTestsCount} 条（水位上限 ${lim.maxGoSerialTests} 条；请补 t.Parallel() 或注明 // serial: <原因>）：${samples}`,
+    });
+  } else if (typeof lim.maxGoSerialTests === "number" && serialTestsCount < lim.maxGoSerialTests) {
+    improvements.push(`Go 可并行串行测试减少 ${lim.maxGoSerialTests} -> ${serialTestsCount} 条`);
+  }
+
   // 6. Governance doc broken relative link gate (hard limit: 0)
   for (const issue of scan.docLinkIssues || []) {
     violations.push({
@@ -1098,6 +1134,14 @@ export function computeRatcheted(scan, ratchet) {
         typeof lim.maxGoLoopStringConcat === "number"
           ? Math.min(lim.maxGoLoopStringConcat, scan.summary.goLoopStringConcat ?? 0)
           : (scan.summary.goLoopStringConcat ?? 0),
+      ...(typeof lim.maxGoSerialTests === "number" || typeof scan.summary.goSerialTests === "number"
+        ? {
+            maxGoSerialTests:
+              typeof lim.maxGoSerialTests === "number"
+                ? Math.min(lim.maxGoSerialTests, scan.summary.goSerialTests ?? 0)
+                : (scan.summary.goSerialTests ?? 0),
+          }
+        : {}),
     },
     files: {},
     goFuncs: {},
@@ -1116,6 +1160,7 @@ export function computeRatcheted(scan, ratchet) {
   if (next.limits.maxDebtMarkers < lim.maxDebtMarkers) tightened++;
   if (typeof lim.maxCodeDebtMarkers === "number" && next.limits.maxCodeDebtMarkers < lim.maxCodeDebtMarkers) tightened++;
   if (typeof lim.maxGoLoopStringConcat === "number" && next.limits.maxGoLoopStringConcat < lim.maxGoLoopStringConcat) tightened++;
+  if (typeof lim.maxGoSerialTests === "number" && next.limits.maxGoSerialTests < lim.maxGoSerialTests) tightened++;
 
   for (const [p, base] of Object.entries(ratchet.files || {}).sort((a, b) => a[0].localeCompare(b[0]))) {
     const cur = scan.bizFiles.get(p);
@@ -1281,7 +1326,7 @@ function formatGithubSummary(scan, result, ratchet) {
     "",
     `- Gate status: **${result.passed ? "PASS" : "FAIL"}**`,
     `- System complexity: \`${s.complexity.toFixed(2)}x\` (weighted file \`${s.wFileLoc} LOC\`, ≥${LONG_FUNC_MIN_LOC}-line funcs \`${s.longFuncs}\` [Go \`${s.goLongFuncs ?? 0}\` + Web \`${s.webLongFuncs ?? 0}\`], Go net coupling \`${s.couplingEdges}/${lim.maxCouplingEdges}\` [total \`${s.totalCouplingEdges}\`, depth \`${s.maxChainDepth}/${lim.maxChainDepth ?? s.maxChainDepth}\`], Web net coupling \`${s.webCouplingEdges ?? 0}/${lim.maxWebCouplingEdges ?? s.webCouplingEdges ?? 0}\` [total \`${s.webTotalCouplingEdges ?? 0}\`, cycle modules \`${s.webCycleNodes ?? 0}/0\`, foundation reverse \`${s.webFoundationViolations ?? 0}/0\`], \`AGENTS.md\` \`${s.agentsKB}/${lim.agentsMdMaxKB} KB\`, boot docs \`${s.bootKB}/${lim.bootDocsMaxKB ?? DEFAULT_LIMITS.bootDocsMaxKB} KB\`)`,
-    `- Monolith files (≥1,000 LOC): \`${s.bigFiles}\` · Cross-file duplication: \`${(s.dupRate ?? 0).toFixed(1)}%\` (\`${s.dupLines ?? 0}/${lim.maxDupLines ?? "-"}\` norm lines) · Debt markers: \`${s.debtMarkers}/${lim.maxDebtMarkers}\` · Go perf: hard \`${s.goHardPerfIssues ?? 0}/0\`, loop-concat \`${s.goLoopStringConcat ?? 0}/${lim.maxGoLoopStringConcat ?? s.goLoopStringConcat ?? 0}\``,
+    `- Monolith files (≥1,000 LOC): \`${s.bigFiles}\` · Cross-file duplication: \`${(s.dupRate ?? 0).toFixed(1)}%\` (\`${s.dupLines ?? 0}/${lim.maxDupLines ?? "-"}\` norm lines) · Debt markers: \`${s.debtMarkers}/${lim.maxDebtMarkers}\` · Go perf: hard \`${s.goHardPerfIssues ?? 0}/0\`, loop-concat \`${s.goLoopStringConcat ?? 0}/${lim.maxGoLoopStringConcat ?? s.goLoopStringConcat ?? 0}\` · Go serial tests: \`${s.goSerialTests ?? 0}/${lim.maxGoSerialTests ?? s.goSerialTests ?? 0}\``,
   ];
   if (result.violations.length > 0) {
     lines.push("", "### Violations", "");
@@ -1465,7 +1510,7 @@ async function runCli() {
   const ms = Date.now() - t0;
   if (result.passed) {
     console.log(
-      `[health-guard] PASS (${ms}ms) · 复杂度 ${s.complexity.toFixed(2)}x | 加权文件 ${s.wFileLoc} 行 | 长函数 ${s.longFuncs}(Go ${s.goLongFuncs ?? 0}+Web ${s.webLongFuncs ?? 0}) | 巨石 ${s.bigFiles} | Go耦合 ${s.couplingEdges}/${ratchet.limits.maxCouplingEdges}(深${s.maxChainDepth}/${ratchet.limits.maxChainDepth ?? s.maxChainDepth}) | Web耦合 ${s.webCouplingEdges ?? 0}/${ratchet.limits.maxWebCouplingEdges ?? s.webCouplingEdges ?? 0}(环${s.webCycleNodes ?? 0}/0·底座反引${s.webFoundationViolations ?? 0}/0) | 重复 ${(s.dupRate ?? 0).toFixed(1)}%(${s.dupLines ?? 0}/${ratchet.limits.maxDupLines ?? "-"}行) | AGENTS.md ${s.agentsKB}/${ratchet.limits.agentsMdMaxKB}KB | 开机文档 ${s.bootKB}/${ratchet.limits.bootDocsMaxKB ?? DEFAULT_LIMITS.bootDocsMaxKB}KB | 债务标记 ${s.debtMarkers}/${ratchet.limits.maxDebtMarkers} | Go性能红线 ${s.goHardPerfIssues ?? 0}/0(循环拼接 ${s.goLoopStringConcat ?? 0}/${ratchet.limits.maxGoLoopStringConcat ?? s.goLoopStringConcat ?? 0})`
+      `[health-guard] PASS (${ms}ms) · 复杂度 ${s.complexity.toFixed(2)}x | 加权文件 ${s.wFileLoc} 行 | 长函数 ${s.longFuncs}(Go ${s.goLongFuncs ?? 0}+Web ${s.webLongFuncs ?? 0}) | 巨石 ${s.bigFiles} | Go耦合 ${s.couplingEdges}/${ratchet.limits.maxCouplingEdges}(深${s.maxChainDepth}/${ratchet.limits.maxChainDepth ?? s.maxChainDepth}) | Web耦合 ${s.webCouplingEdges ?? 0}/${ratchet.limits.maxWebCouplingEdges ?? s.webCouplingEdges ?? 0}(环${s.webCycleNodes ?? 0}/0·底座反引${s.webFoundationViolations ?? 0}/0) | 重复 ${(s.dupRate ?? 0).toFixed(1)}%(${s.dupLines ?? 0}/${ratchet.limits.maxDupLines ?? "-"}行) | AGENTS.md ${s.agentsKB}/${ratchet.limits.agentsMdMaxKB}KB | 开机文档 ${s.bootKB}/${ratchet.limits.bootDocsMaxKB ?? DEFAULT_LIMITS.bootDocsMaxKB}KB | 债务标记 ${s.debtMarkers}/${ratchet.limits.maxDebtMarkers} | Go性能红线 ${s.goHardPerfIssues ?? 0}/0(循环拼接 ${s.goLoopStringConcat ?? 0}/${ratchet.limits.maxGoLoopStringConcat ?? s.goLoopStringConcat ?? 0}) | 串行测试 ${s.goSerialTests ?? 0}/${ratchet.limits.maxGoSerialTests ?? s.goSerialTests ?? 0}`
     );
     if (result.improvements.length > 0) {
       console.log(`[health-guard] 检测到 ${result.improvements.length} 项瘦身进展，可运行 \`make health-ratchet\` 单向锁死新水位：`);

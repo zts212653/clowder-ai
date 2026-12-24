@@ -9,6 +9,7 @@ import (
 )
 
 func TestManifestContentProviderSaveCopyValidation(t *testing.T) {
+	t.Parallel()
 	t.Run("legacy manifest with .docx normalizes saveCopy to .docx only without broadening to other extensions", func(t *testing.T) {
 		var m Manifest
 		raw := `{"schemaVersion":2,"id":"genoffice","name":"GenOffice","kind":"extension","contentProviders":[{"extensions":[".docx",".pptx",".xlsx"],"entry":"dist/index.html","title":"GenOffice"}]}`
@@ -136,6 +137,7 @@ func TestManifestContentProviderSaveCopyValidation(t *testing.T) {
 }
 
 func TestInvokeHookShortCircuitsCanceledContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := invokeHook(ctx, t.TempDir(), "test", &HookSpec{Command: []string{"nonexistent-binary-should-not-spawn"}}, HookRequest{Action: "ping"})

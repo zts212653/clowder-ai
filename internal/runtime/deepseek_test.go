@@ -235,12 +235,14 @@ func mockDSHBinary(t *testing.T) string {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(root, "dsh.exe")
-	data, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(bin, data, 0700); err != nil {
-		t.Fatal(err)
+	if err := os.Link(os.Args[0], bin); err != nil {
+		data, readErr := os.ReadFile(os.Args[0])
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if writeErr := os.WriteFile(bin, data, 0700); writeErr != nil {
+			t.Fatal(writeErr)
+		}
 	}
 	return bin
 }
@@ -444,6 +446,7 @@ func TestProbeDSHPermissionDefault(t *testing.T) {
 }
 
 func TestDSHRequestEnv(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		goos, key, value string
 		keep, conflict   bool

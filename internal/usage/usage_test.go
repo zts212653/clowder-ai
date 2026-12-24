@@ -223,6 +223,7 @@ func isolateQuotaServiceForTest(t *testing.T, st *store.Store) *QuotaService {
 }
 
 func TestQuotaPersistentCacheAndStaleWhileRevalidate(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	ctx := context.Background()
 
@@ -324,6 +325,7 @@ func TestQuotaPersistentCacheAndStaleWhileRevalidate(t *testing.T) {
 }
 
 func TestQuotaBackgroundRefreshLoopAndSingleflight(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 
 	var hits atomic.Int64
@@ -486,6 +488,7 @@ func TestTupleUsagePricingDisplayAndFilters(t *testing.T) {
 }
 
 func TestQuotaCacheDropsLegacyAccountCards(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -514,6 +517,7 @@ func TestQuotaCacheDropsLegacyAccountCards(t *testing.T) {
 }
 
 func TestComputeTPSAcrossAdaptersAndLegacy(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		output         int
@@ -700,6 +704,7 @@ func TestBuildSummaryAndLedgerPreserveDurationMSWithToolAndAPITPS(t *testing.T) 
 }
 
 func TestSanitizeCSVCell(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   string

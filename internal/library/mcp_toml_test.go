@@ -9,6 +9,7 @@ import (
 )
 
 func TestParseTOMLSectionsArrayTableBoundaries(t *testing.T) {
+	t.Parallel()
 	raw := `[mcp_servers.demo]
 command = "npx"
 args = ["-y", "demo"]
@@ -48,6 +49,7 @@ theme = "quiet"
 }
 
 func TestParseTOMLTableHeaderEdgeCases(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		line    string
 		wantKey string
@@ -77,6 +79,7 @@ func TestParseTOMLTableHeaderEdgeCases(t *testing.T) {
 }
 
 func TestTOMLArrayTablesPreservedAcrossAddUpdateRemoveAndTakeover(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	codexDir := filepath.Join(home, ".codex")
@@ -175,6 +178,7 @@ theme = "quiet"
 }
 
 func TestTOMLArrayTableAtEOFAndAfterSubtablePreserved(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	codexDir := filepath.Join(home, ".codex")
@@ -217,6 +221,7 @@ action = "allow"
 }
 
 func TestReadTOMLMCPServersEdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("nested_subtables_multiline_arrays_escapes_and_order", func(t *testing.T) {
 		raw := "\xef\xbb\xbf# top comment\r\n" +
 			"model = \"gpt-5\"\r\n\r\n" +
@@ -371,6 +376,7 @@ not_a_table = "ignored"
 }
 
 func TestTOMLWriteBackPreservesCommentsUnrelatedSectionsAndCRLF(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	codexDir := filepath.Join(home, ".codex")

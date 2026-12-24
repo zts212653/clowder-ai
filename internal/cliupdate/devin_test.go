@@ -26,6 +26,7 @@ func (d devinTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestDevinUpgrade(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		marker, suffix, host, script, extra string
 		badHash                             bool
@@ -101,6 +102,7 @@ func TestDevinUpgrade(t *testing.T) {
 }
 
 func TestDevinRollback(t *testing.T) {
+	t.Parallel()
 	root, stage := t.TempDir(), t.TempDir()
 	mustWriteFile(t, root+"/helper", "old")
 	mustWriteFile(t, stage+"/helper", "new")
@@ -152,6 +154,7 @@ func TestBuiltinInstallPaths(t *testing.T) {
 }
 
 func TestDevinUnixDistribution(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "xdg/devin/cli")
 	version := filepath.Join(root, "_versions/3000.17.19")
 	bin := filepath.Join(version, "bin/devin")
@@ -177,6 +180,7 @@ func TestDevinUnixDistribution(t *testing.T) {
 }
 
 func TestDevinFederal(t *testing.T) {
+	t.Parallel()
 	for _, marker := range []string{"irm-iex-federal", "curl-bash-federal"} {
 		root := filepath.Join(t.TempDir(), "AppData/Local/devin/cli")
 		bin := filepath.Join(root, "bin/devin.exe")
@@ -194,6 +198,7 @@ func TestDevinFederal(t *testing.T) {
 }
 
 func TestDevinStandaloneBundleWithStaleBackup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin/devin.exe")
 	mustWriteFile(t, bin, "old")
@@ -226,6 +231,7 @@ func TestDevinStandaloneBundleWithStaleBackup(t *testing.T) {
 }
 
 func TestUnknownSizeDownloadRejectsOversizedResponse(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "536870913")
 		w.WriteHeader(http.StatusOK)

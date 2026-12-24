@@ -12,6 +12,7 @@ import (
 )
 
 func TestManifestSettingsValidation(t *testing.T) {
+	t.Parallel()
 	valid := Manifest{
 		SchemaVersion: ExtensionSchemaVer,
 		ID:            "relay-ext",

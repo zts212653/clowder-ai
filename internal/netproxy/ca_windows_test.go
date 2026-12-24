@@ -8,6 +8,7 @@ import (
 )
 
 func TestCollectWindowsSystemCertsDER_ReturnsValidCerts(t *testing.T) {
+	t.Parallel()
 	ders := collectWindowsSystemCertsDER()
 	if len(ders) == 0 {
 		t.Fatalf("expected at least one certificate from Windows ROOT/CA stores")

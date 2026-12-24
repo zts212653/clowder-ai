@@ -33,6 +33,7 @@ func lockFileExclusively(t *testing.T, p string) windows.Handle {
 }
 
 func TestWindowsRenameWithRetryRecoversFromExclusiveLock(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "锁 测 试")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestWindowsRenameWithRetryRecoversFromExclusiveLock(t *testing.T) {
 }
 
 func TestWindowsRenameWithRetryFailsCleanlyWhenLockHeld(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "locked.json")
 	tmp := filepath.Join(dir, "locked.json.tmp")

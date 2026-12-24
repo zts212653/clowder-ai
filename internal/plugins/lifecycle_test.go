@@ -13,6 +13,7 @@ import (
 )
 
 func TestManifestSkillsAndLifecycleHookValidation(t *testing.T) {
+	t.Parallel()
 	mf := Manifest{
 		SchemaVersion: ExtensionSchemaVer,
 		ID:            "tool-pack",
@@ -210,6 +211,7 @@ process.stdin.on("end", () => {
 }
 
 func TestCLIHarnessCapabilitiesAndLifecycleTimeout(t *testing.T) {
+	t.Parallel()
 	linkOnly := Manifest{
 		SchemaVersion: CurrentSchemaVer,
 		ID:            "linkonly",

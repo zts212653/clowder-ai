@@ -50,6 +50,7 @@ func pktLine(payload string) string {
 }
 
 func TestParseGitHubHTTPSRepo(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		url       string
 		wantOwner string
@@ -75,6 +76,7 @@ func TestParseGitHubHTTPSRepo(t *testing.T) {
 }
 
 func TestParseGitPktLineRefs(t *testing.T) {
+	t.Parallel()
 	shaHead := "c38136049352872d7cd99759baa003bee4465aa5"
 	shaTagObj := "1111111111111111111111111111111111111111"
 	shaTagCommit := "2222222222222222222222222222222222222222"

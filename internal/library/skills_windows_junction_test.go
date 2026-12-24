@@ -13,6 +13,7 @@ import (
 )
 
 func TestWindowsSkillSyncUsesLinkWithoutCopyMarkerAndCleansJunctionSafely(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	// Source skill placed in a Unicode + space path before import.

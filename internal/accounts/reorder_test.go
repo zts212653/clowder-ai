@@ -188,6 +188,7 @@ func TestReorderAccountsPersistenceAndListOrder(t *testing.T) {
 }
 
 func TestUpsertAccountPreservesManualPosition(t *testing.T) {
+	t.Parallel()
 	list := []Account{
 		{ID: "a1", Adapter: AdapterCodex, User: "u1", Alias: "One", Auth: json.RawMessage(`{"v":1}`)},
 		{ID: "a2", Adapter: AdapterCodex, User: "u2", Alias: "Two", Auth: json.RawMessage(`{"v":1}`)},
@@ -239,6 +240,7 @@ func TestDeleteProviderKeyPromotesFirstRemainingKey(t *testing.T) {
 }
 
 func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, _, _ := newIsolatedTestManager(t)
 

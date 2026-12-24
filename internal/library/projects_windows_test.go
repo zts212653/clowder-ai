@@ -14,6 +14,7 @@ import (
 )
 
 func TestWindowsLibraryProjectCaseInsensitiveDedupAndRemove(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	libDir := filepath.Join(homeDir, ".clowder-l", "library")
 	projDir := filepath.Join(homeDir, "ClowderProj")
@@ -111,6 +112,7 @@ func TestWindowsLibraryProjectCaseInsensitiveDedupAndRemove(t *testing.T) {
 }
 
 func TestWindowsLibraryLoadDeduplicatesCaseVariantProjects(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	libDir := filepath.Join(homeDir, ".clowder-l", "library")
 	projDir := filepath.Join(homeDir, "LegacyDupProj")

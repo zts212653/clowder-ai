@@ -7,6 +7,7 @@ import (
 )
 
 func TestFreshResetConsumedOnce(t *testing.T) {
+	t.Parallel()
 	b := &desktopBridge{token: "local-test"}
 	b.freshReset.Store(true)
 	for _, tc := range []struct {

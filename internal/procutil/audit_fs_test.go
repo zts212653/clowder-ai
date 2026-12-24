@@ -7,43 +7,86 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
-func walkCrossPlatformGoFiles(t *testing.T, fn func(rel string, fset *token.FileSet, file *ast.File)) {
+type parsedRepoGoFile struct {
+	rel      string
+	unixOnly bool
+	file     *ast.File
+}
+
+var (
+	repoGoASTOnce   sync.Once
+	repoGoASTFset   *token.FileSet
+	repoGoASTFiles  []parsedRepoGoFile
+	repoGoASTErrs   []string
+	repoGoASTWalkEr error
+)
+
+func loadRepoGoASTs(t *testing.T) (*token.FileSet, []parsedRepoGoFile) {
 	t.Helper()
 	root := repoRootDir(t)
-	fset := token.NewFileSet()
-
-	for _, top := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				if d.Name() == "webdist" || d.Name() == "node_modules" {
-					return filepath.SkipDir
+	repoGoASTOnce.Do(func() {
+		fset := token.NewFileSet()
+		var files []parsedRepoGoFile
+		for _, top := range []string{"cmd", "internal"} {
+			err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
 				}
+				if d.IsDir() {
+					if d.Name() == "webdist" || d.Name() == "node_modules" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+					return nil
+				}
+				relPath, relErr := filepath.Rel(root, path)
+				if relErr != nil {
+					return relErr
+				}
+				rel := filepath.ToSlash(relPath)
+				file, parseErr := parser.ParseFile(fset, path, nil, 0)
+				if parseErr != nil {
+					repoGoASTErrs = append(repoGoASTErrs, "parse "+rel+": "+parseErr.Error())
+					return nil
+				}
+				files = append(files, parsedRepoGoFile{
+					rel:      rel,
+					unixOnly: isUnixOnlyGoFile(path),
+					file:     file,
+				})
 				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || isUnixOnlyGoFile(path) {
-				return nil
-			}
-			rel := filepath.ToSlash(mustRel(t, root, path))
-			if strings.HasPrefix(rel, "internal/procutil/") {
-				return nil
-			}
-			file, err := parser.ParseFile(fset, path, nil, 0)
+			})
 			if err != nil {
-				t.Errorf("parse %s: %v", rel, err)
-				return nil
+				repoGoASTWalkEr = err
+				return
 			}
-			fn(rel, fset, file)
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", top, err)
 		}
+		repoGoASTFset = fset
+		repoGoASTFiles = files
+	})
+	if repoGoASTWalkEr != nil {
+		t.Fatalf("walk repo go files: %v", repoGoASTWalkEr)
+	}
+	for _, msg := range repoGoASTErrs {
+		t.Error(msg)
+	}
+	return repoGoASTFset, repoGoASTFiles
+}
+
+func walkCrossPlatformGoFiles(t *testing.T, fn func(rel string, fset *token.FileSet, file *ast.File)) {
+	t.Helper()
+	fset, files := loadRepoGoASTs(t)
+	for _, entry := range files {
+		if entry.unixOnly || strings.HasPrefix(entry.rel, "internal/procutil/") {
+			continue
+		}
+		fn(entry.rel, fset, entry.file)
 	}
 }
 
@@ -121,6 +164,7 @@ func findRawHomeEnvPositions(file *ast.File) []token.Pos {
 // Windows-reachable production code so transient antivirus / indexer / reader locks
 // never fail atomic file replacement on Windows.
 func TestWindowsCompatRenameWithRetryAudit(t *testing.T) {
+	t.Parallel()
 	walkCrossPlatformGoFiles(t, func(rel string, fset *token.FileSet, file *ast.File) {
 		for _, pos := range findOSCallPositions(file, "Rename") {
 			p := fset.Position(pos)
@@ -132,6 +176,7 @@ func TestWindowsCompatRenameWithRetryAudit(t *testing.T) {
 // TestWindowsCompatReadLinkAudit enforces procutil.ReadLink in all Windows-reachable
 // production code so NTFS directory junctions and `\??\` target prefixes are handled uniformly.
 func TestWindowsCompatReadLinkAudit(t *testing.T) {
+	t.Parallel()
 	walkCrossPlatformGoFiles(t, func(rel string, fset *token.FileSet, file *ast.File) {
 		for _, pos := range findOSCallPositions(file, "Readlink") {
 			p := fset.Position(pos)
@@ -144,6 +189,7 @@ func TestWindowsCompatReadLinkAudit(t *testing.T) {
 // production code so top-level NTFS junctions are detached safely, read-only trees
 // (e.g. .git/objects/*) are cleared, and transient Windows locks retry cleanly.
 func TestWindowsCompatRemoveAllAudit(t *testing.T) {
+	t.Parallel()
 	walkCrossPlatformGoFiles(t, func(rel string, fset *token.FileSet, file *ast.File) {
 		for _, pos := range findOSCallPositions(file, "RemoveAll") {
 			p := fset.Position(pos)
@@ -155,6 +201,7 @@ func TestWindowsCompatRemoveAllAudit(t *testing.T) {
 // TestWindowsCompatRemoveAudit enforces procutil.Remove in all Windows-reachable
 // production code so read-only files and transient antivirus/indexer locks retry cleanly.
 func TestWindowsCompatRemoveAudit(t *testing.T) {
+	t.Parallel()
 	walkCrossPlatformGoFiles(t, func(rel string, fset *token.FileSet, file *ast.File) {
 		for _, pos := range findOSCallPositions(file, "Remove") {
 			p := fset.Position(pos)
@@ -167,6 +214,7 @@ func TestWindowsCompatRemoveAudit(t *testing.T) {
 // in Windows-reachable production code; Windows sets USERPROFILE rather than HOME.
 // Callers must use os.UserHomeDir() or procutil.HostHomeDir().
 func TestWindowsCompatNoRawHomeEnvAudit(t *testing.T) {
+	t.Parallel()
 	walkCrossPlatformGoFiles(t, func(rel string, fset *token.FileSet, file *ast.File) {
 		for _, pos := range findRawHomeEnvPositions(file) {
 			p := fset.Position(pos)
@@ -179,6 +227,7 @@ func TestWindowsCompatNoRawHomeEnvAudit(t *testing.T) {
 // Windows-reachable production code so NTFS directory junctions, 8.3 short
 // names, and UNC/device paths are resolved safely and uniformly across OSes.
 func TestWindowsCompatEvalSymlinksAudit(t *testing.T) {
+	t.Parallel()
 	walkCrossPlatformGoFiles(t, func(rel string, fset *token.FileSet, file *ast.File) {
 		for _, pos := range findFilepathEvalSymlinksPositions(file) {
 			p := fset.Position(pos)
@@ -188,6 +237,7 @@ func TestWindowsCompatEvalSymlinksAudit(t *testing.T) {
 }
 
 func TestWindowsCompatFSAuditDetectors(t *testing.T) {
+	t.Parallel()
 	src := `package sample
 import (
 	"os"

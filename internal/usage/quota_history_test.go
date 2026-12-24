@@ -9,6 +9,7 @@ import (
 )
 
 func TestQuotaHistorySampling(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	var pts []QuotaPoint
 	for i := 30 * 288; i >= 0; i-- {
@@ -43,6 +44,7 @@ func TestQuotaHistorySampling(t *testing.T) {
 	}
 }
 func TestQuotaHistoryAnonymousFallback(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	card := QuotaCard{Provider: "codex", Account: "a", Windows: []QuotaWindow{{Name: "5h"}}}
 	snaps := []store.QuotaSnapshot{{Provider: "codex", WindowName: "5h", RecordedAt: now}}
@@ -57,6 +59,7 @@ func TestQuotaHistoryAnonymousFallback(t *testing.T) {
 	}
 }
 func TestQuotaHistoryEmitted(t *testing.T) {
+	t.Parallel()
 	qs := NewQuotaService(openTestStore(t))
 	defer qs.Close()
 	now := time.Now().UTC()
@@ -72,6 +75,7 @@ func TestQuotaHistoryEmitted(t *testing.T) {
 }
 
 func TestDenseShortWindowBudget(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	var pts []QuotaPoint
 	for i := 200; i >= 0; i-- {

@@ -69,6 +69,7 @@ func waitLastEventSSE(t *testing.T, ch <-chan SSEEvent, wantType string) map[str
 }
 
 func TestToolProgressOnlyAdvancesLastEventAtOnRealUpdate(t *testing.T) {
+	t.Parallel()
 	t.Run("unchanged progress keeps existing timestamp", func(t *testing.T) {
 		h := newLastEventHarness(t)
 		original := time.Date(2000, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -185,6 +186,7 @@ func toolPreview(h *lastEventHarness, toolID string) string {
 }
 
 func TestUsageOnlyAdvancesLastEventAtWhenTokenCountsAdvance(t *testing.T) {
+	t.Parallel()
 	h := newLastEventHarness(t)
 	h.tr.handleUsageEvent(h.st, runtime.Event{
 		Kind:         runtime.EventUsage,

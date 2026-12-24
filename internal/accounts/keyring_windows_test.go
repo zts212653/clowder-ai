@@ -8,6 +8,7 @@ import (
 )
 
 func TestDecodeWindowsCredBlobUTF8AndUTF16LE(t *testing.T) {
+	t.Parallel()
 	utf8Sample := []byte(`{"id_token_email":"user@example.com","unified":true}`)
 	if got := string(decodeWindowsCredBlob(utf8Sample)); got != string(utf8Sample) {
 		t.Fatalf("UTF-8 decode mismatch: got %q, want %q", got, string(utf8Sample))

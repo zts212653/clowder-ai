@@ -271,7 +271,7 @@ test("applyAppUpdate in browser mode does not arm premature reload timer during 
 
 test("in-flight health request cannot resurrect reload timer after switching to waiting_idle", async () => {
   const scheduled: Array<() => void> = [];
-  let resolveHealth: ((r: Response) => void) | null = null;
+  const pendingHealth: Array<(r: Response) => void> = [];
   const origWindow = (globalThis as Record<string, unknown>).window;
   const origDoc = (globalThis as Record<string, unknown>).document;
   const origFetch = globalThis.fetch;
@@ -317,7 +317,7 @@ test("in-flight health request cannot resurrect reload timer after switching to 
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/health")) {
-      return new Promise<Response>((resolve) => { resolveHealth = resolve; });
+      return new Promise<Response>((resolve) => { pendingHealth.push(resolve); });
     }
     return Response.json({ enabled: false, channel: "stable", version: "v2.0.39" });
   }) as typeof fetch;
@@ -336,17 +336,24 @@ test("in-flight health request cannot resurrect reload timer after switching to 
 
     // Fire the scheduled tick so getHealth() is now in flight.
     scheduled[0]();
-    assert.ok(resolveHealth, "expected in-flight health request");
+    const resolveTickHealth = pendingHealth.pop();
+    assert.ok(resolveTickHealth, "expected in-flight health request");
 
     // Cancel reload watch by transitioning to waiting_idle BEFORE health resolves.
     es.emit("update_state", { ...BASE_STATUS, state: "waiting_idle" });
-    resolveHealth(Response.json({ version: "v2.0.39" }));
+    resolveTickHealth(Response.json({ version: "v2.0.39" }));
     await Promise.resolve();
     await Promise.resolve();
 
     assert.equal(scheduled.length, 1, "canceled reload watch must not reschedule after late health response");
     stop();
   } finally {
+    // Resolve any remaining background /health checks (e.g. startup version drift)
+    // so client.ts's 5s AbortController timeout clears immediately instead of holding
+    // the Node test process open for 5 seconds.
+    while (pendingHealth.length > 0) {
+      pendingHealth.pop()?.(Response.json({ version: "v2.0.39" }));
+    }
     resetGlobalEventsForTest();
     resetAppUpdateForTest();
     (globalThis as Record<string, unknown>).window = origWindow;

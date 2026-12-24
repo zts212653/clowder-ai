@@ -298,6 +298,7 @@ func TestStorageCacheAndCleanupRawTempDirPath(t *testing.T) {
 }
 
 func TestStorageCacheRefreshKeepsPreviousAndLightweightProgress(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "clowder.db")
 	file(t, db)

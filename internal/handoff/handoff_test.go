@@ -163,6 +163,7 @@ func (h *stubBridgeHandler) QueueHandoff(_ context.Context, req HandoffRequest) 
 }
 
 func TestDrainBridgeEventsAndControl(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "b")
 	h := &stubBridgeHandler{}

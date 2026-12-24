@@ -19,6 +19,7 @@ import (
 )
 
 func TestResolveInstallPlanAcrossOS(t *testing.T) {
+	t.Parallel()
 	defs := map[string]Spec{}
 	for _, sp := range BuiltinSpecs() {
 		defs[sp.ID] = sp
@@ -361,6 +362,7 @@ func TestInstallGrokNativeUnix(t *testing.T) {
 }
 
 func TestManagerInstallOneSuccessAndFailure(t *testing.T) {
+	t.Parallel()
 	var installed atomic.Bool
 	var updatedID atomic.Value
 	var sawInstalling atomic.Bool

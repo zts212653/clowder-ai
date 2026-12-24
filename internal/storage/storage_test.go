@@ -16,6 +16,7 @@ import (
 )
 
 func TestAllBuiltinHarnessesStorageParity(t *testing.T) {
+	t.Parallel()
 	dirs := builtinDirs()
 	for _, spec := range runtime.BuiltinSpecs() {
 		if len(dirs[spec.ID]) == 0 {
@@ -47,6 +48,7 @@ func file(t *testing.T, p string) {
 }
 
 func TestRootsTopAndLimit(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +70,7 @@ func TestRootsTopAndLimit(t *testing.T) {
 }
 
 func TestLink(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +140,7 @@ func TestCleaning(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{}, 10)
 	m := New(func(ctx context.Context, _ ScanOptions, _ bool, _ func(Snapshot)) (Snapshot, error) {
 		started <- struct{}{}
@@ -229,6 +233,7 @@ func TestAliasedDataRootAndBackupReplacement(t *testing.T) {
 }
 
 func TestWorktreeLinksAndNonblockingClean(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -273,6 +278,7 @@ func TestWorktreeLinksAndNonblockingClean(t *testing.T) {
 }
 
 func TestCleanWorktreesPartialSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	var entries []Entry
 	for _, root := range []string{t.TempDir(), t.TempDir()} {
@@ -324,6 +330,7 @@ func TestAntigravityRoots(t *testing.T) {
 }
 
 func TestInventorySurvivesBudget(t *testing.T) {
+	t.Parallel()
 	log := filepath.Join(t.TempDir(), "server.log.1")
 	file(t, log)
 	cli, tree := t.TempDir(), t.TempDir()
@@ -367,6 +374,7 @@ func TestInventorySurvivesBudget(t *testing.T) {
 }
 
 func TestProgressKeepsInventory(t *testing.T) {
+	t.Parallel()
 	ready := make(chan struct{})
 	m := New(func(ctx context.Context, _ ScanOptions, _ bool, emit func(Snapshot)) (Snapshot, error) {
 		emit(Snapshot{Status: "scanning", Entries: []Entry{{Path: "repo"}}})
@@ -384,6 +392,7 @@ func TestProgressKeepsInventory(t *testing.T) {
 }
 
 func TestOrphanSizeAndCleanupEligibility(t *testing.T) {
+	t.Parallel()
 	for _, cat := range []string{"works", "attachments", "visuals"} {
 		t.Run(cat, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "clowder.db."+cat)
@@ -514,6 +523,7 @@ func TestStorageReadOnlyVisibility(t *testing.T) {
 }
 
 func TestStorageUntrackedLinkAndBudget(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "worktrees")
 	file(t, filepath.Join(dir, "left", "file"))
@@ -556,6 +566,7 @@ func TestStorageUntrackedLinkAndBudget(t *testing.T) {
 }
 
 func TestWorktreeDirtySnapshotAndDisconnect(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"partial_removed", "remove_timeout", "remove_failed", "junction_blocked"} {
 		t.Run(reason, func(t *testing.T) {
 			root := t.TempDir()
@@ -619,6 +630,7 @@ func TestWorktreeDirtySnapshotAndDisconnect(t *testing.T) {
 }
 
 func TestCleanupStopBetweenTargets(t *testing.T) {
+	t.Parallel()
 	var roots []Entry
 	for range 2 {
 		dir := t.TempDir()
@@ -723,6 +735,7 @@ func TestTieredStorageCapabilities(t *testing.T) {
 }
 
 func TestRevealRejectsNonLocalPaths(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{"relative/path", `\\server\share\test`, `\\?\C:\test`} {
 		if err := new(Manager).Reveal(p, func(string) error { t.Fatal("opened", p); return nil }); !errors.Is(err, ErrUnsafe) {
 			t.Fatal(p, err)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestSyncPluginResourcesLifecycleAndOwnership(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	// Make claude target look installed so skills and MCP servers actually sync.
 	claudeDir := filepath.Join(home, ".claude")

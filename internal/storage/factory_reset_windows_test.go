@@ -12,6 +12,7 @@ import (
 )
 
 func TestFactoryResetJunctionAndLockedDatabase(t *testing.T) {
+	t.Parallel()
 	dir, ext := t.TempDir(), t.TempDir()
 	db := filepath.Join(dir, "data.db")
 	file(t, db)
@@ -51,6 +52,7 @@ func TestFactoryResetJunctionAndLockedDatabase(t *testing.T) {
 }
 
 func TestFactoryResetReadOnly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "custom.db")
 	p := filepath.Join(dir, "plugins", "readonly")

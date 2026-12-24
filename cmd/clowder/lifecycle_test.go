@@ -270,6 +270,7 @@ func TestReleaseAssetNameAndZipExtraction(t *testing.T) {
 }
 
 func TestDaemonStartStatusRestartStopEndToEnd(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	binPath := filepath.Join(tmp, binaryFilename(runtime.GOOS))
 	buildCmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version=v2.9.9-test", "-o", binPath, ".")

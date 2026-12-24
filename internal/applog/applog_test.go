@@ -15,6 +15,7 @@ import (
 )
 
 func TestRotatingWriterCapsFilesAndSize(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "server.log")
 
@@ -47,6 +48,7 @@ func TestRotatingWriterCapsFilesAndSize(t *testing.T) {
 }
 
 func TestRotatingWriterDetectsExternalRotation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "server.log")
 
@@ -108,6 +110,7 @@ func TestRotatingWriterDetectsExternalRotation(t *testing.T) {
 }
 
 func TestRotatingWriterDetectsExternalTruncate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "server.log")
 
@@ -147,6 +150,7 @@ func TestRotatingWriterDetectsExternalTruncate(t *testing.T) {
 }
 
 func TestRotatingWriterConcurrentSafe(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "server.log")
 

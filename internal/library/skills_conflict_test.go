@@ -14,6 +14,7 @@ import (
 )
 
 func TestSkillConflictStructuredProblemAndTakeover(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	// Prepare a source skill to import into the library.
@@ -99,6 +100,7 @@ func TestSkillConflictStructuredProblemAndTakeover(t *testing.T) {
 }
 
 func TestTakeoverSkillRegularFileRejected(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 	src := filepath.Join(home, "src-file")
 	if err := os.MkdirAll(src, 0o755); err != nil {
@@ -135,6 +137,7 @@ func TestTakeoverSkillRegularFileRejected(t *testing.T) {
 }
 
 func TestImportSkillsDuplicatePrecheckAndPreserveScope(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 	src := filepath.Join(home, "src-dup")
 	if err := os.MkdirAll(src, 0o755); err != nil {
@@ -191,6 +194,7 @@ func TestImportSkillsDuplicatePrecheckAndPreserveScope(t *testing.T) {
 }
 
 func TestProblemEqual(t *testing.T) {
+	t.Parallel()
 	a := Problem{Scope: "codex", Kind: "skill", Item: "s", Code: ProblemCodeSkillUnmanaged, Path: "/p", Agents: []string{"a", "b"}, Error: "e"}
 	b := Problem{Scope: "codex", Kind: "skill", Item: "s", Code: ProblemCodeSkillUnmanaged, Path: "/p", Agents: []string{"a", "b"}, Error: "e"}
 	c := Problem{Scope: "codex", Kind: "skill", Item: "s", Code: ProblemCodeSkillUnmanaged, Path: "/p", Agents: []string{"a"}, Error: "e"}
@@ -203,6 +207,7 @@ func TestProblemEqual(t *testing.T) {
 }
 
 func TestBackupTreeRawPreservesUserLinksFilenameAndIsolatesMetadata(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	src := filepath.Join(base, "src")
 	ext := filepath.Join(base, "ext")
@@ -255,6 +260,7 @@ func TestBackupTreeRawPreservesUserLinksFilenameAndIsolatesMetadata(t *testing.T
 }
 
 func TestWriteBackupLinkTargetRejectsEmpty(t *testing.T) {
+	t.Parallel()
 	dst := filepath.Join(t.TempDir(), "backup")
 	if err := writeBackupLinkTarget(dst, "   "); err == nil {
 		t.Fatal("expected error for empty link target")
@@ -262,6 +268,7 @@ func TestWriteBackupLinkTargetRejectsEmpty(t *testing.T) {
 }
 
 func TestImportSkillsRejectsInBatchDuplicates(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 	batch := filepath.Join(home, "batch")
 	for _, sub := range []string{"a", "b"} {

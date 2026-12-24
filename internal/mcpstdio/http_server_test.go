@@ -10,6 +10,7 @@ import (
 )
 
 func TestServeHTTPSecurityAndDispatch(t *testing.T) {
+	t.Parallel()
 	dispatched := 0
 	opts := HTTPServerOptions{
 		ServiceName:    "test MCP",

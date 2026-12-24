@@ -10,6 +10,7 @@ import (
 // accidental regressions that would re-embed the HTTP server, embedded webdist,
 // engine, store, or pure-Go SQLite driver (~32 MB) back into clowder-desktop.
 func TestDesktopExcludesHeavyBackendDeps(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list -deps failed: %v\n%s", err, string(out))

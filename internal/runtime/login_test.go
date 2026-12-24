@@ -629,6 +629,7 @@ func TestIngestACPChunkIgnoresNoiseAndExtractsShimURL(t *testing.T) {
 }
 
 func TestAntigravityProbeFailures(t *testing.T) {
+	t.Parallel()
 	if got := parseAntigravityAuthOutput("Not signed in.", true); got.State != AuthStateLoggedOut {
 		t.Fatal(got)
 	}

@@ -10,6 +10,7 @@ import (
 )
 
 func TestMCPRouterSyncModesAndRestore(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(t.TempDir(), "library")
 

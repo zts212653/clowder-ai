@@ -59,6 +59,7 @@ func mustMakeTestCertDER(t *testing.T, cn string, notBefore, notAfter time.Time)
 }
 
 func TestFilterAndEncodeDERCerts_FiltersExpiredAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	valid := mustMakeTestCertDER(t, "Valid Corporate CA", now.Add(-time.Hour), now.Add(24*time.Hour))
 	expired := mustMakeTestCertDER(t, "Expired Corporate CA", now.Add(-48*time.Hour), now.Add(-time.Hour))
@@ -140,6 +141,7 @@ func TestSystemCAState_SafeUpgradeDowngradeAndRespectsUserEnv(t *testing.T) {
 }
 
 func TestSystemCAState_ForceAllEnvOverridesSafeMode(t *testing.T) {
+	t.Parallel()
 	env := newMemEnvStore(map[string]string{
 		envForceAllCA: "true",
 	})
@@ -153,6 +155,7 @@ func TestSystemCAState_ForceAllEnvOverridesSafeMode(t *testing.T) {
 }
 
 func TestWriteBundleIfChanged_Idempotent(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "clowder", "system-ca-bundle.pem")
 	data := []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
 	if err := writeBundleIfChanged(tmp, data); err != nil {

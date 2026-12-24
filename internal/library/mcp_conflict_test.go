@@ -187,6 +187,7 @@ env = { GITHUB_PERSONAL_ACCESS_TOKEN = "ghp_codex_secret" }
 }
 
 func TestBuiltinResidualMigrationVsThirdPartyProtection(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
@@ -279,6 +280,7 @@ args = ["-y", "third-party-memory"]
 }
 
 func TestTakeoverThenEditAndDeleteSucceeds(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
@@ -323,6 +325,7 @@ func TestTakeoverThenEditAndDeleteSucceeds(t *testing.T) {
 }
 
 func TestProjectUnmanagedMCPConflictProtection(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 
 	if _, err := mgr.UpsertMCP(MCPServer{

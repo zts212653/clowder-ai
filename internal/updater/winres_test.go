@@ -24,6 +24,7 @@ func repoRootFromUpdaterTest(t *testing.T) string {
 }
 
 func TestBuildWinDesktopResourceSet(t *testing.T) {
+	t.Parallel()
 	root := repoRootFromUpdaterTest(t)
 
 	rs, err := buildWinDesktopResourceSet(root, "v2.1.3-beta.1")
@@ -82,6 +83,7 @@ func TestBuildWinDesktopResourceSet(t *testing.T) {
 }
 
 func TestGenerateWinDesktopSysoArchHeaders(t *testing.T) {
+	t.Parallel()
 	root := repoRootFromUpdaterTest(t)
 	tmp := t.TempDir()
 
@@ -110,6 +112,7 @@ func TestGenerateWinDesktopSysoArchHeaders(t *testing.T) {
 }
 
 func TestPrepareWinDesktopSysoCleanupAndPreexisting(t *testing.T) {
+	t.Parallel()
 	srcRoot := repoRootFromUpdaterTest(t)
 	fakeRoot := t.TempDir()
 

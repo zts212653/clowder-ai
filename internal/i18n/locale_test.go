@@ -3,6 +3,7 @@ package i18n
 import "testing"
 
 func TestParseLocalePref(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want LocalePref
@@ -28,6 +29,7 @@ func TestParseLocalePref(t *testing.T) {
 }
 
 func TestParseSystemLocaleTag(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want Locale
@@ -55,6 +57,7 @@ func TestParseSystemLocaleTag(t *testing.T) {
 }
 
 func TestDetectHostLocaleFromPriorityAndFallback(t *testing.T) {
+	t.Parallel()
 	env := func(m map[string]string) func(string) string {
 		return func(k string) string { return m[k] }
 	}
@@ -73,6 +76,7 @@ func TestDetectHostLocaleFromPriorityAndFallback(t *testing.T) {
 }
 
 func TestNormalizeLocalePrefDefaultsToZhCN(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want LocalePref

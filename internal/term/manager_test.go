@@ -9,6 +9,7 @@ import (
 )
 
 func TestRingBufferWrapAndClear(t *testing.T) {
+	t.Parallel()
 	rb := newRingBuffer(8)
 	rb.Write([]byte("12345"))
 	if got := string(rb.Bytes()); got != "12345" {
@@ -29,6 +30,7 @@ func TestRingBufferWrapAndClear(t *testing.T) {
 }
 
 func TestManagerRealPTYRoundTripAndReplay(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager()
 	defer mgr.Close()
 

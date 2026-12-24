@@ -46,6 +46,7 @@ func healthHandler() http.Handler {
 }
 
 func TestFilterDesktopArgsDropsMacOSPSN(t *testing.T) {
+	t.Parallel()
 	got := filterDesktopArgs([]string{"-psn_0_12345", "--addr", "127.0.0.1:3030"})
 	if len(got) != 2 || got[0] != "--addr" || got[1] != "127.0.0.1:3030" {
 		t.Fatalf("unexpected filtered args: %v", got)
@@ -227,6 +228,7 @@ func TestDesktopFallbackSafety(t *testing.T) {
 }
 
 func TestWatchStartupUIReadyDiagnostics(t *testing.T) {
+	t.Parallel()
 	t.Run("fires timeout when uiReady stays false", func(t *testing.T) {
 		stopCh := make(chan struct{})
 		defer close(stopCh)
@@ -281,6 +283,7 @@ func TestWatchStartupUIReadyDiagnostics(t *testing.T) {
 }
 
 func TestResolveEffectiveStartHidden(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name          string
 		requested     bool
@@ -362,6 +365,7 @@ func (f *fakeTrayClickTarget) OnDoubleClick(fn func()) *application.SystemTray {
 var _ trayClickTarget = (*application.SystemTray)(nil)
 
 func TestBindTrayClickHandlersByPlatform(t *testing.T) {
+	t.Parallel()
 	for _, goos := range []string{"windows", "linux"} {
 		t.Run(goos, func(t *testing.T) {
 			tray := &fakeTrayClickTarget{}
@@ -406,6 +410,7 @@ func TestBindTrayClickHandlersByPlatform(t *testing.T) {
 }
 
 func TestHandleMainWindowClosing(t *testing.T) {
+	t.Parallel()
 	t.Run("quitting allows close directly", func(t *testing.T) {
 		var hidden, canceled, quitRequested bool
 		handleMainWindowClosing(

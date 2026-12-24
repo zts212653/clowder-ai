@@ -44,7 +44,10 @@ func makeJunction(t *testing.T, path, target string) {
 	}
 }
 
+// serial: t.Parallel() is invoked inside testJunctionRemoval
 func TestWorktreeJunctionRemoval(t *testing.T) { testJunctionRemoval(t, false) }
+
+// serial: t.Parallel() is invoked inside testJunctionRemoval
 func TestWorktreeJunctionMixed(t *testing.T) {
 	requireWindowsSymlinkPrivilege(t)
 	testJunctionRemoval(t, true)
@@ -215,6 +218,7 @@ func TestWorktreeRemovedAtDeadline(t *testing.T) {
 }
 
 func TestWorktreeJunctionSymlinkTags(t *testing.T) {
+	t.Parallel()
 	le := binary.LittleEndian
 	for flags, target := range []string{"\\??\\C:\\shared", ".pnpm\\pkg\\node_modules\\pkg"} {
 		name, err := windows.UTF16FromString(target)
@@ -247,6 +251,7 @@ func TestWorktreeJunctionSymlinkTags(t *testing.T) {
 }
 
 func TestWorktreeJunctionPNPM(t *testing.T) {
+	t.Parallel()
 	requireWindowsSymlinkPrivilege(t)
 	repo, tree, w := junctionFixture(t)
 	dir := filepath.Join(tree, "bin", "node_modules")
@@ -311,6 +316,7 @@ func makeTestSymlink(t *testing.T, target, path string) {
 }
 
 func TestWorktreeJunctionLongPaths(t *testing.T) {
+	t.Parallel()
 	tail := strings.Repeat("deep\\", 60) + "link"
 	for path, want := range map[string]string{
 		"C:\\" + tail:                "\\\\?\\C:\\" + tail,

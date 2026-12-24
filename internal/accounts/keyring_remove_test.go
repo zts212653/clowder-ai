@@ -51,6 +51,7 @@ func newTestKeyringManager(t *testing.T) (*Manager, string, map[string][]byte) {
 }
 
 func TestAntigravityReadLivePrefersUnifiedKeyringOverStaleFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, store := newTestKeyringManager(t)
 
@@ -92,6 +93,7 @@ func TestAntigravityReadLivePrefersUnifiedKeyringOverStaleFile(t *testing.T) {
 }
 
 func TestAntigravityWriteLiveTargetsUnifiedKeyringAndSyncsExistingFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, store := newTestKeyringManager(t)
 
@@ -133,6 +135,7 @@ func TestAntigravityWriteLiveTargetsUnifiedKeyringAndSyncsExistingFile(t *testin
 }
 
 func TestAntigravityWriteLiveFileOnlySwitchesUnifiedAndLegacyCleanly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	m := NewManager(filepath.Join(tmp, "accounts.json"))
@@ -189,6 +192,7 @@ func TestAntigravityWriteLiveFileOnlySwitchesUnifiedAndLegacyCleanly(t *testing.
 }
 
 func TestRemoveSoleActiveAccountDismissesWithoutMutatingHostAndSupportsRediscover(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, store := newTestKeyringManager(t)
 
@@ -269,6 +273,7 @@ func TestRemoveSoleActiveAccountDismissesWithoutMutatingHostAndSupportsRediscove
 }
 
 func TestRemoveActiveAccountWithBackupSwitchesHostFirst(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _, store := newTestKeyringManager(t)
 
@@ -317,6 +322,7 @@ func TestRemoveActiveAccountWithBackupSwitchesHostFirst(t *testing.T) {
 }
 
 func TestIsolatedHomeEnvSetsUserProfileOnWindows(t *testing.T) {
+	t.Parallel()
 	env := agyIsolatedHomeEnv("/tmp/iso")
 	if env["HOME"] != "/tmp/iso" || env[agyForceFileTokenStorageEnv] != "1" {
 		t.Fatalf("unexpected env: %+v", env)
@@ -330,6 +336,7 @@ func TestIsolatedHomeEnvSetsUserProfileOnWindows(t *testing.T) {
 }
 
 func TestAntigravityIsolatedLoginAndRuntimeForceFileTokenStorage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	m := NewManager(filepath.Join(tmp, "accounts.json"))

@@ -13,6 +13,7 @@ import (
 )
 
 func TestQuotaHTTPClientDefaults(t *testing.T) {
+	t.Parallel()
 	c := NewQuotaHTTPClient()
 	if c.Timeout != 12*time.Second {
 		t.Fatalf("timeout = %v, want 12s", c.Timeout)
@@ -34,6 +35,7 @@ func TestQuotaHTTPClientDefaults(t *testing.T) {
 }
 
 func TestQuotaRetryTransportRecoversFromRealEOFAndPreservesCache(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	var dropLimit atomic.Int32
 	dropLimit.Store(1)
@@ -109,6 +111,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestQuotaRetryTransportSkipsNonGetAndCanceledContext(t *testing.T) {
+	t.Parallel()
 	t.Run("non-GET does not retry", func(t *testing.T) {
 		var calls int
 		rt := &quotaRetryTransport{

@@ -42,6 +42,7 @@ func writeTestFile(t *testing.T, path string, data []byte) {
 }
 
 func TestSyncLiveNotifiesOnCredentialChangesOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, codexHome, claudeDir, _ := newIsolatedTestManager(t)
 	var log switchLog
@@ -81,6 +82,7 @@ func TestSyncLiveNotifiesOnCredentialChangesOnly(t *testing.T) {
 }
 
 func TestSyncLiveNotifyCallbackCanReenterManager(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, codexHome, _, _ := newIsolatedTestManager(t)
 	writeTestFile(t, filepath.Join(codexHome, "auth.json"),

@@ -21,6 +21,7 @@ import (
 )
 
 func TestCryptoIdentityAndSessionCipher(t *testing.T) {
+	t.Parallel()
 	id, err := GenerateIdentityKey()
 	if err != nil {
 		t.Fatalf("gen identity: %v", err)
@@ -177,6 +178,7 @@ func (p *testPhoneClient) handshake(
 type syncMutexStub struct{}
 
 func TestEndToEndPairingTunnelSSEAndRevocation(t *testing.T) {
+	t.Parallel()
 	const relayToken = "top-secret-relay-access-token"
 	hub := NewHub(relayToken, nil, "test-1.0")
 	hubSrv := httptest.NewServer(hub.Handler())
@@ -395,6 +397,7 @@ func TestEndToEndPairingTunnelSSEAndRevocation(t *testing.T) {
 }
 
 func TestArtifactsRemotePath(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{"/api/v1/artifacts/mcp", "/api/v1/artifacts%2fmcp", "/api/v1/%61rtifacts/mcp"} {
 		if isAllowedRemotePath(http.MethodPost, p) || isAllowedRemotePath(http.MethodPut, p) {
 			t.Errorf("allowed %s", p)
@@ -406,6 +409,7 @@ func TestArtifactsRemotePath(t *testing.T) {
 }
 
 func TestRemotePathGuardBlocksEntireMemoryNamespace(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{
 		"/api/v1/memory/mcp", "/api/v1/memory/status", "/api/v1/memory/items", "/api/v1/memory/dreams", "/api/v1/memory/unknown",
 		"/api/v1/memory", "/api/v1/%6demory/status", "/api/v1/memory%2fmcp",
@@ -417,6 +421,7 @@ func TestRemotePathGuardBlocksEntireMemoryNamespace(t *testing.T) {
 }
 
 func TestQREncoderVariousLengths(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		"https://clowder.babelgo.cn/#pair=abc",
 		strings.Repeat("A", 140),                                             // Version >= 7 (includes version info bits)
@@ -536,6 +541,7 @@ func TestBuiltInOfficialRelayDefaultAndCustomOverride(t *testing.T) {
 }
 
 func TestRemotePathGuardBlocksEntireStorageNamespace(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{
 		"/api/v1/storage/clean", "/api/v1/storage/snapshot", "/api/v1/storage/scan", "/api/v1/storage/reveal", "/api/v1/storage/unknown",
 		"/api/v1/storage", "/api/v1/%73torage/status", "/api/v1/storage%2fmcp",
@@ -547,6 +553,7 @@ func TestRemotePathGuardBlocksEntireStorageNamespace(t *testing.T) {
 }
 
 func TestConcurrentHTTPAndSSEFramesPreserveMonotonicOrder(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("", nil, "test-1.0")
 	hubSrv := httptest.NewServer(hub.Handler())
 	defer hubSrv.Close()
@@ -740,6 +747,7 @@ func TestConcurrentHTTPAndSSEFramesPreserveMonotonicOrder(t *testing.T) {
 }
 
 func TestNormalizeRelayHTTPBaseAndUpdateConfigValidation(t *testing.T) {
+	t.Parallel()
 	validCases := []struct {
 		in   string
 		want string
@@ -819,6 +827,7 @@ func TestNormalizeRelayHTTPBaseAndUpdateConfigValidation(t *testing.T) {
 }
 
 func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
+	t.Parallel()
 	allowed := []struct {
 		method string
 		path   string

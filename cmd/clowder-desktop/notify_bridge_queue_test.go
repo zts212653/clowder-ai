@@ -16,6 +16,7 @@ import (
 )
 
 func TestDesktopBridgeFullQueuePreservesUserEventsAndFIFOOrderViaHandleEvents(t *testing.T) {
+	t.Parallel()
 	b := &desktopBridge{
 		token:          "test-tok",
 		clients:        make(map[chan bridgeSSEEvent]struct{}),
@@ -128,6 +129,7 @@ func (w *pipeResponseWriter) Flush()                      {}
 func (w *pipeResponseWriter) Write(p []byte) (int, error) { return w.pw.Write(p) }
 
 func TestFormatDesktopUpdateErrorDistinguishesChecksum30sTimeout(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("download checksums.txt: %w", updater.ErrDownloadTimeout)
 	checksumMsg := formatDesktopUpdateError(updater.UpdatePhaseChecksum, err)
 	if !strings.Contains(checksumMsg, "30") {

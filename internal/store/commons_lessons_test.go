@@ -9,6 +9,7 @@ import (
 )
 
 func TestReadCommonsLessonsSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataPath := filepath.Join(t.TempDir(), "clowder.db")
 
@@ -73,6 +74,7 @@ func TestReadCommonsLessonsSnapshot(t *testing.T) {
 }
 
 func TestReadCommonsLessonsSnapshotToleratesCustomSchema(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataPath := filepath.Join(t.TempDir(), "clowder.db")
 	var out bytes.Buffer

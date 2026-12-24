@@ -72,6 +72,7 @@ func TestStorageWorktreeSharingViolation(t *testing.T) {
 }
 
 func TestStorageRechecksUnlinkedJunction(t *testing.T) {
+	t.Parallel()
 	repo, tree, _ := junctionFixture(t)
 	shared := t.TempDir()
 	makeJunction(t, filepath.Join(tree, "bin"), shared)

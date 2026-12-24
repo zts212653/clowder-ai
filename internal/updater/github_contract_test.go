@@ -199,6 +199,7 @@ func TestGitHubReleasePrimaryUpdateContract(t *testing.T) {
 // in GitHub payloads), and cleanly unmarshals both real GitHub payloads and
 // plugin string-ID payloads.
 func TestReleaseAndAssetJSONContractGuard(t *testing.T) {
+	t.Parallel()
 	var rawRel map[string]any
 	if err := json.Unmarshal([]byte(realGitHubReleasePayload), &rawRel); err != nil {
 		t.Fatalf("invalid fixture JSON: %v", err)

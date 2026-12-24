@@ -174,6 +174,7 @@ func TestTargetCacheInvalidatesOnEnvChangeAndSupportsDisabledMode(t *testing.T) 
 }
 
 func TestLibraryMetaCacheExternalEditAndImmediateWriteVisibility(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	claudeDir := filepath.Join(home, ".claude")
 	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
@@ -318,6 +319,7 @@ func TestLibraryMetaCacheExternalEditAndImmediateWriteVisibility(t *testing.T) {
 }
 
 func TestViewConcurrentReadersAndWritersRaceFree(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)

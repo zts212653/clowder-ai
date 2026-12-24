@@ -664,6 +664,7 @@ func TestSuggestBatches(t *testing.T) {
 }
 
 func TestAutoGroupSpawn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	must := func(err error) {
 		t.Helper()

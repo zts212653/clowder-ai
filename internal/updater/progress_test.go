@@ -191,6 +191,7 @@ func TestDownloadToFileWithProgressStallAbortAndTotalTimeout(t *testing.T) {
 }
 
 func TestUpdateProgressEventJSONUnder200Bytes(t *testing.T) {
+	t.Parallel()
 	ev := UpdateProgressEvent{
 		Progress: &UpdateProgress{
 			Phase:           UpdatePhaseDownloading,
@@ -213,6 +214,7 @@ func TestUpdateProgressEventJSONUnder200Bytes(t *testing.T) {
 }
 
 func TestClassifyDownloadErrPreservesBothSentinelAndCause(t *testing.T) {
+	t.Parallel()
 	cause := context.Canceled
 	err := classifyDownloadErr("pkg.zip", cause, context.Background(), true)
 	if !errors.Is(err, ErrDownloadStalled) {

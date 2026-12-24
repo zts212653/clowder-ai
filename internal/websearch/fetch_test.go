@@ -38,6 +38,7 @@ func buildLargeLinkHTML(prefixBytes, linkCount int) []byte {
 }
 
 func TestHTMLToMarkdownLinkEdgeCases(t *testing.T) {
+	t.Parallel()
 	baseURL, err := url.Parse("https://example.com/guide/intro.html")
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +125,7 @@ func TestHTMLToMarkdownLinkEdgeCases(t *testing.T) {
 }
 
 func TestHTMLToMarkdownLargeLinksLinear(t *testing.T) {
+	t.Parallel()
 	baseURL, err := url.Parse("https://example.com/index")
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +194,7 @@ func (c *cancelAfterChecksContext) Err() error {
 }
 
 func TestHTMLToMarkdownAndFetchRespectContext(t *testing.T) {
+	t.Parallel()
 	baseURL, _ := url.Parse("https://example.com/")
 	largeHTML := buildLargeLinkHTML(64<<10, 5000)
 

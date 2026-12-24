@@ -8,6 +8,7 @@ import (
 )
 
 func TestContextBuiltinCodexRoundTrip(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +42,7 @@ func TestContextBuiltinCodexRoundTrip(t *testing.T) {
 }
 
 func TestContextBuiltinLegacySync(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	m := NewManager(filepath.Join(home, "library"), Options{HomeDir: home, DisablePATH: true})
 	bin := filepath.Join(home, "bin", "clowder.exe")
