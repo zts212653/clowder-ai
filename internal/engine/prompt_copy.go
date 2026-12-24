@@ -163,6 +163,7 @@ type turnPromptCopy struct {
 	speakerCrossDMOutFmt       string
 	speakerCrossDMInFmt        string
 	speakerSameDMFmt           string
+	speakerDMOnlyFmt           string
 	speakerSelfReplySuffix     string
 	replySeqFmt                string
 	replyNoSeqFmt              string
@@ -467,6 +468,7 @@ var zhTurnCopy = turnPromptCopy{
 	speakerCrossDMOutFmt:       "跨话题私聊 %s→[%s]%s",
 	speakerCrossDMInFmt:        "跨话题私聊 [%s]%s→%s",
 	speakerSameDMFmt:           "私聊 %s→%s",
+	speakerDMOnlyFmt:           "私聊 %s",
 	speakerSelfReplySuffix:     "（你之前的发言）",
 	replySeqFmt:                "回复 #%d %s",
 	replyNoSeqFmt:              "回复 %s",
@@ -516,6 +518,7 @@ var enTurnCopy = turnPromptCopy{
 	speakerCrossDMOutFmt:       "Cross-topic DM %s→[%s]%s",
 	speakerCrossDMInFmt:        "Cross-topic DM [%s]%s→%s",
 	speakerSameDMFmt:           "DM %s→%s",
+	speakerDMOnlyFmt:           "DM %s",
 	speakerSelfReplySuffix:     " (your earlier reply)",
 	replySeqFmt:                "replying to #%d %s",
 	replyNoSeqFmt:              "replying to %s",

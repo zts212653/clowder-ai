@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -671,7 +672,9 @@ func actionTargetsInclude(act *store.ActionIntent, agentID string) bool {
 
 // mirrorQuietDMReply handles quiet DM turn completion: if the original peer is
 // still running and we haven't already called `peer send` to them, steer our
-// reply straight back (and mirror cross-topic replies into the origin topic).
+// reply straight back (or fall back to a one-way quiet DM queue entry when
+// Steer is unsupported or the turn closed mid-flight) and mirror cross-topic
+// replies into the origin topic.
 func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 	e := tr.e
 	task := tr.task
@@ -693,6 +696,7 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 	}
 
 	replyBody := strings.TrimSpace(msg.Content)
+	triggerMsg := msg
 	if isCrossReply {
 		backMsg, backErr := e.store.CreateMessage(context.Background(), store.Message{
 			TopicID:          replyTopicID,
@@ -708,40 +712,79 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 			Status:           store.StatusComplete,
 			HopDepth:         task.hopDepth,
 		})
-		if backErr == nil {
-			e.broker.Publish(replyTopicID, SSEEvent{Type: "message_created", Data: backMsg})
-			if e.isAgentActive(replyTopicID, task.replyToAgentID) {
-				var replySteer string
-				if i18n.IsEnglish(tr.turnLocale) {
-					replySteer = fmt.Sprintf(
-						"[Cross-topic DM Reply · from %s (@%s) in topic \"%s\" (%s)]\n%s",
-						tr.agent.DisplayName, tr.agent.ID, tr.tp.Title, task.topicID, replyBody,
-					)
-				} else {
-					replySteer = fmt.Sprintf(
-						"[跨话题私聊回复 · 来自话题「%s」(%s) 的 %s (@%s)]\n%s",
-						tr.tp.Title, task.topicID, tr.agent.DisplayName, tr.agent.ID, replyBody,
-					)
-				}
-				_, _ = e.trySteerActive(replyTopicID, task.replyToAgentID, replySteer, backMsg.ID, false)
-			}
+		if backErr != nil {
+			return
 		}
+		e.broker.Publish(replyTopicID, SSEEvent{Type: "message_created", Data: backMsg})
+		triggerMsg = backMsg
+	}
+
+	targetKey := slotKey{topicID: replyTopicID, agentID: task.replyToAgentID}
+	e.mu.Lock()
+	targetActive := (e.slots[targetKey] != nil && e.slots[targetKey].busy) || len(e.remoteSlots[targetKey]) > 0
+	targetStopEpoch := e.slotCoord.topicStopEpoch[replyTopicID]
+	e.mu.Unlock()
+	if !targetActive {
 		return
 	}
 
-	if e.isAgentActive(task.topicID, task.replyToAgentID) {
-		var replySteer string
-		if i18n.IsEnglish(tr.turnLocale) {
-			replySteer = fmt.Sprintf(
-				"[Peer DM Reply · from %s (@%s)]\n%s",
-				tr.agent.DisplayName, tr.agent.ID, replyBody,
-			)
-		} else {
-			replySteer = fmt.Sprintf(
-				"[同伴私聊回复 · 来自 %s (@%s)]\n%s",
-				tr.agent.DisplayName, tr.agent.ID, replyBody,
+	replySteer := formatQuietDMReplySteerText(tr.turnLocale, tr.agent, tr.tp, replyBody, isCrossReply)
+	if ok, _ := e.trySteerActive(replyTopicID, task.replyToAgentID, replySteer, triggerMsg.ID, false); ok {
+		return
+	}
+
+	e.mu.Lock()
+	drainingOrStopping := e.handover.draining || e.handover.shuttingDown || e.handover.resetPending
+	e.mu.Unlock()
+	if drainingOrStopping {
+		return
+	}
+
+	// Adapter does not support mid-turn Steer (e.g. ErrSteerUnsupported) or the
+	// active turn closed in the race window: enqueue a one-way quiet DM follow-up
+	// so the originator processes the reply immediately after its turn ends.
+	// Leave replyToAgentID/replyToTopicID empty so this mirrored follow-up never
+	// auto-mirrors back and ping-pongs between two DM turns; the originator can
+	// still explicitly call `peer send` (or `handoff` in its own topic) if needed.
+	if err := e.enqueue(queuedTask{
+		topicID:          replyTopicID,
+		agentID:          task.replyToAgentID,
+		trigger:          triggerMsg,
+		replyChannel:     store.ChannelDM,
+		hopDepth:         task.hopDepth + 1,
+		requireStopEpoch: true,
+		stopEpoch:        targetStopEpoch,
+	}); err != nil && !errors.Is(err, context.Canceled) {
+		applog.Warn("engine", "dm.mirror.enqueue_fail",
+			"topic", applog.ShortID(replyTopicID),
+			"agent", task.replyToAgentID,
+			"from", tr.agent.ID,
+			"err", err,
+		)
+	}
+}
+
+func formatQuietDMReplySteerText(loc i18n.Locale, fromAgent store.Agent, fromTopic store.Topic, replyBody string, isCrossReply bool) string {
+	if isCrossReply {
+		if i18n.IsEnglish(loc) {
+			return fmt.Sprintf(
+				"[Cross-topic DM Reply · from %s (@%s) in topic \"%s\" (%s)]\n%s",
+				fromAgent.DisplayName, fromAgent.ID, fromTopic.Title, fromTopic.ID, replyBody,
 			)
 		}
-		_, _ = e.trySteerActive(task.topicID, task.replyToAgentID, replySteer, msg.ID, false)
+		return fmt.Sprintf(
+			"[跨话题私聊回复 · 来自话题「%s」(%s) 的 %s (@%s)]\n%s",
+			fromTopic.Title, fromTopic.ID, fromAgent.DisplayName, fromAgent.ID, replyBody,
+		)
 	}
+	if i18n.IsEnglish(loc) {
+		return fmt.Sprintf(
+			"[Peer DM Reply · from %s (@%s)]\n%s",
+			fromAgent.DisplayName, fromAgent.ID, replyBody,
+		)
+	}
+	return fmt.Sprintf(
+		"[同伴私聊回复 · 来自 %s (@%s)]\n%s",
+		fromAgent.DisplayName, fromAgent.ID, replyBody,
+	)
 }
