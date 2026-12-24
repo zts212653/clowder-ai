@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type SetStateAction } from "react";
 import {
   api,
   type Agent,
@@ -21,6 +21,7 @@ import {
   type LibraryNotice,
   type RunLibraryMutation,
 } from "./helpers";
+import { updateFieldOverride } from "./libraryDrafts";
 
 function toWebSearchDraft(st: WebSearchStatus | null): WebSearchConfig {
   if (st?.config) {
@@ -46,7 +47,7 @@ function toWebSearchDraft(st: WebSearchStatus | null): WebSearchConfig {
 interface CommonBuiltinHookArgs {
   setBusy: (busy: boolean) => void;
   setNotice: (notice: LibraryNotice | null) => void;
-  applyView: (v: LibraryViewData, resetDrafts?: boolean) => void;
+  applyView: (v: LibraryViewData) => void;
 }
 
 function useGuideClipboard() {
@@ -66,24 +67,51 @@ function useGuideClipboard() {
   return { guideCopiedKey, copyGuideText };
 }
 
+function serverIdleMin(st: BrowserStatus | null): string {
+  return String(Math.round((st?.config?.idleTimeoutSec ?? 180) / 60));
+}
+
+function serverMaxTabs(st: BrowserStatus | null): string {
+  return String(st?.config?.maxTabsPerSession ?? 6);
+}
+
 function useBrowserStatusPolling(browserGuideOpen: boolean) {
   const cachedBrowserStatus = getCached<BrowserStatus>(VIEW_CACHE_KEYS.browserStatus) ?? null;
   const [browserStatus, setBrowserStatus] = useState<BrowserStatus | null>(cachedBrowserStatus);
-  const [idleMinDraft, setIdleMinDraft] = useState(() =>
-    String(Math.round((cachedBrowserStatus?.config?.idleTimeoutSec ?? 180) / 60)),
-  );
-  const [maxTabsDraft, setMaxTabsDraft] = useState(() =>
-    String(cachedBrowserStatus?.config?.maxTabsPerSession ?? 6),
+  const [idleMinOverride, setIdleMinOverride] = useState<string | null>(null);
+  const [maxTabsOverride, setMaxTabsOverride] = useState<string | null>(null);
+
+  const baseIdleMin = serverIdleMin(browserStatus);
+  const baseMaxTabs = serverMaxTabs(browserStatus);
+  const idleMinDraft = idleMinOverride ?? baseIdleMin;
+  const maxTabsDraft = maxTabsOverride ?? baseMaxTabs;
+
+  const setIdleMinDraft = useCallback(
+    (next: SetStateAction<string>) => {
+      setIdleMinOverride((prev) => updateFieldOverride(baseIdleMin, prev, next));
+    },
+    [baseIdleMin],
   );
 
-  const refreshBrowserStatus = useCallback(async (syncDrafts = false) => {
+  const setMaxTabsDraft = useCallback(
+    (next: SetStateAction<string>) => {
+      setMaxTabsOverride((prev) => updateFieldOverride(baseMaxTabs, prev, next));
+    },
+    [baseMaxTabs],
+  );
+
+  useEffect(() => {
+    setIdleMinOverride((prev) => (prev === baseIdleMin ? null : prev));
+  }, [baseIdleMin]);
+
+  useEffect(() => {
+    setMaxTabsOverride((prev) => (prev === baseMaxTabs ? null : prev));
+  }, [baseMaxTabs]);
+
+  const refreshBrowserStatus = useCallback(async () => {
     try {
       const st = await fetchCached(VIEW_CACHE_KEYS.browserStatus, () => api.getBrowserStatus());
       setBrowserStatus(st);
-      if (syncDrafts) {
-        setIdleMinDraft(String(Math.round((st.config?.idleTimeoutSec ?? 180) / 60)));
-        setMaxTabsDraft(String(st.config?.maxTabsPerSession ?? 6));
-      }
     } catch {
       // ignore transient status poll error
     }
@@ -94,8 +122,8 @@ function useBrowserStatusPolling(browserGuideOpen: boolean) {
   }, [browserStatus]);
 
   useEffect(() => {
-    void refreshBrowserStatus(!browserStatus);
-    const id = window.setInterval(() => void refreshBrowserStatus(false), browserGuideOpen ? 1500 : 5000);
+    void refreshBrowserStatus();
+    const id = window.setInterval(() => void refreshBrowserStatus(), browserGuideOpen ? 1500 : 5000);
     return () => window.clearInterval(id);
   }, [browserGuideOpen, refreshBrowserStatus]);
 
@@ -226,16 +254,14 @@ export function useWebSearchMcpState({ setBusy, setNotice, applyView }: CommonBu
   const cachedWebSearchStatus = getCached<WebSearchStatus>(VIEW_CACHE_KEYS.webSearchStatus) ?? null;
   const [webSearchStatus, setWebSearchStatus] = useState<WebSearchStatus | null>(cachedWebSearchStatus);
   const [webSearchOpen, setWebSearchOpen] = useState(false);
-  const [webSearchDraft, setWebSearchDraft] = useState<WebSearchConfig>(() =>
-    toWebSearchDraft(cachedWebSearchStatus),
-  );
+  const [optimisticDraft, setOptimisticDraft] = useState<WebSearchConfig | null>(null);
   const [webSearchSaving, setWebSearchSaving] = useState(false);
+  const webSearchDraft = optimisticDraft ?? toWebSearchDraft(webSearchStatus);
 
-  const refreshWebSearchStatus = useCallback(async (syncDraft = false) => {
+  const refreshWebSearchStatus = useCallback(async () => {
     try {
       const st = await fetchCached(VIEW_CACHE_KEYS.webSearchStatus, () => api.getWebSearchStatus());
       setWebSearchStatus(st);
-      if (syncDraft && st.config) setWebSearchDraft(toWebSearchDraft(st));
     } catch {
       // ignore transient status poll error
     }
@@ -246,7 +272,7 @@ export function useWebSearchMcpState({ setBusy, setNotice, applyView }: CommonBu
   }, [webSearchStatus]);
 
   useEffect(() => {
-    void refreshWebSearchStatus(!webSearchStatus);
+    void refreshWebSearchStatus();
   }, [refreshWebSearchStatus]);
 
   const handleEnableBuiltInWebSearch = async () => {
@@ -293,17 +319,15 @@ export function useWebSearchMcpState({ setBusy, setNotice, applyView }: CommonBu
   };
 
   const handleSaveWebSearchConfig = async (next: WebSearchConfig) => {
-    const prev = webSearchDraft;
-    setWebSearchDraft(next);
+    setOptimisticDraft(next);
     setWebSearchSaving(true);
     try {
       const st = await api.updateWebSearchConfig(next);
       setWebSearchStatus(st);
-      if (st.config) setWebSearchDraft(toWebSearchDraft(st));
     } catch (e) {
-      setWebSearchDraft(prev);
       setNotice({ kind: "err", text: e instanceof Error ? e.message : String(e) });
     } finally {
+      setOptimisticDraft(null);
       setWebSearchSaving(false);
     }
   };

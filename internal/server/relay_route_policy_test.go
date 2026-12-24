@@ -275,6 +275,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	// --- Deliverables, Commons, Schedules & Library ---
 	"GET /api/v1/works":                                      relayPolicyAllowed,
 	"POST /api/v1/works":                                     relayPolicyAllowed,
+	"POST /api/v1/works/from-local":                          relayPolicyLocalOnly,
 	"GET /api/v1/works/{id}":                                 relayPolicyAllowed,
 	"POST /api/v1/works/{id}/open":                           relayPolicyLocalOnly,
 	"POST /api/v1/works/{id}/share":                          relayPolicyLocalOnly,

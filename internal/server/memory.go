@@ -198,6 +198,12 @@ func (s *Server) completeMemory(ctx context.Context, agentID, systemPrompt, user
 	if err != nil {
 		return "", fmt.Errorf("load memory agent: %w", err)
 	}
+	// Request light reasoning effort for background memory calls so extraction/dreaming do not
+	// inherit high/xhigh/persistent from the conversational agent. Actual handling stays in the
+	// shared runtime layer (no hardcoded CLI list here): 5 builtin specs statically declare "low",
+	// 4 negotiate via ACP (warning and keeping the current value when unsupported), and Gemini CLI
+	// currently does not forward ReasoningEffort.
+	agent.ReasoningEffort = "low"
 	return s.isolatedCompletion(ctx, agent, systemPrompt, userPrompt, nil)
 }
 

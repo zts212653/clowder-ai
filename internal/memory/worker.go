@@ -6,12 +6,120 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
 
 const (
 	maxEventFieldRunes        = 16000
 	defaultWorkerTickInterval = 30 * time.Second
+	defaultExtractIdleWindow  = 10 * time.Minute
+	defaultExtractMaxChars    = 2000
+	defaultExtractMaxItems    = 12
 )
+
+type extractEntry struct {
+	text  string
+	runes int
+}
+
+type extractBucket struct {
+	items      []extractEntry
+	fullIndex  map[string]int
+	plainIndex map[string]int
+	chars      int
+	lastAt     time.Time
+}
+
+func normalizeSpaces(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func stripLeadingMentions(s string) string {
+	s = strings.TrimSpace(s)
+	for strings.HasPrefix(s, "@") {
+		idx := strings.IndexFunc(s, unicode.IsSpace)
+		token := s
+		if idx >= 0 {
+			token = s[:idx]
+		}
+		// Never treat scoped packages like @scope/pkg as a resend mention prefix.
+		if strings.ContainsRune(token, '/') {
+			break
+		}
+		if idx < 0 {
+			return ""
+		}
+		s = strings.TrimSpace(s[idx:])
+	}
+	return s
+}
+
+func (b *extractBucket) mergeInto(idx int, original string, runes int, now time.Time) {
+	if runes > b.items[idx].runes {
+		b.chars += runes - b.items[idx].runes
+		b.items[idx].text = original
+		b.items[idx].runes = runes
+	}
+	b.lastAt = now
+}
+
+func (b *extractBucket) add(raw string, now time.Time) {
+	original := strings.TrimSpace(raw)
+	if original == "" {
+		return
+	}
+	if b.fullIndex == nil {
+		b.fullIndex = make(map[string]int)
+	}
+	// Regular dedup identity is the full whitespace-normalized original text (including any @prefix).
+	fullKey := normalizeSpaces(original)
+	runes := len([]rune(original))
+	if idx, ok := b.fullIndex[fullKey]; ok {
+		b.mergeInto(idx, original, runes, now)
+		return
+	}
+	// Only allow a resend that prepends a plain @mention to merge into an existing unprefixed entry.
+	// Two distinct @prefixes (e.g. "@alice ..." vs "@bob ...") must never be merged by body alone.
+	stripped := stripLeadingMentions(original)
+	bodyKey := normalizeSpaces(stripped)
+	hasMention := bodyKey != "" && bodyKey != fullKey
+	if hasMention {
+		if idx, ok := b.plainIndex[bodyKey]; ok {
+			delete(b.plainIndex, bodyKey)
+			b.fullIndex[fullKey] = idx
+			b.mergeInto(idx, original, runes, now)
+			return
+		}
+	}
+	idx := len(b.items)
+	b.fullIndex[fullKey] = idx
+	if !hasMention {
+		if b.plainIndex == nil {
+			b.plainIndex = make(map[string]int)
+		}
+		b.plainIndex[fullKey] = idx
+	}
+	b.items = append(b.items, extractEntry{
+		text:  original,
+		runes: runes,
+	})
+	b.chars += runes
+	b.lastAt = now
+}
+
+func (b *extractBucket) messages() []string {
+	out := make([]string, 0, len(b.items))
+	for _, it := range b.items {
+		out = append(out, it.text)
+	}
+	return out
+}
+
+func (b *extractBucket) shouldFlushImmediate() bool {
+	return len(b.items) >= defaultExtractMaxItems || b.chars >= defaultExtractMaxChars
+}
 
 func sanitizeEvent(ev Event) Event {
 	ev.TopicID, ev.MessageID = strings.TrimSpace(ev.TopicID), strings.TrimSpace(ev.MessageID)
@@ -28,6 +136,43 @@ func sanitizeEvent(ev Event) Event {
 	ev.UserText = string(r)
 	return ev
 }
+func prepareTurnEvent(ctx context.Context, st *Store, comp Completer, ev Event) (Config, Actor, Event, bool, error) {
+	if ev.Kind != "turn" {
+		return Config{}, Actor{}, Event{}, false, nil
+	}
+	cfg, err := st.config(ctx)
+	if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil || strings.EqualFold(strings.TrimSpace(ev.Channel), "dm") || strings.TrimSpace(ev.UserText) == "" {
+		return Config{}, Actor{}, Event{}, false, nil
+	}
+	actor, err := normalizeActor(Actor{Agent: ev.AgentID, Project: ev.Project})
+	if err != nil {
+		return Config{}, Actor{}, Event{}, false, err
+	}
+	// A local user public message in a topic with no bound project (or an event without an
+	// agent) arrives with both fields empty. Attribute it to the memory organizer agent
+	// instead of silently dropping it; project-bound events keep their existing project owner.
+	if actor.Project == "" && actor.Agent == "" {
+		actor.Agent = cfg.AgentID
+	}
+	ev = sanitizeEvent(ev)
+	if ev.UserText == "" {
+		return Config{}, Actor{}, Event{}, false, nil
+	}
+	return cfg, actor, ev, true, nil
+}
+func extractFailureReason(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, ErrInvalid):
+		return "invalid"
+	default:
+		return "extract_failed"
+	}
+}
+
 func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, events <-chan Event, comp Completer, nowFn func() time.Time, tickInterval time.Duration) {
 	defer close(done)
 	if tickInterval <= 0 {
@@ -36,6 +181,27 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
 	lastDream := nowFn()
+	buckets := make(map[Actor]*extractBucket)
+	flushBucket := func(actor Actor) {
+		b := buckets[actor]
+		if b == nil || len(b.items) == 0 {
+			delete(buckets, actor)
+			return
+		}
+		msgs := b.messages()
+		delete(buckets, actor)
+		cfg, err := st.config(ctx)
+		if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil {
+			return
+		}
+		if err := s.extractBatch(ctx, st, comp, cfg, actor, msgs); err != nil {
+			applog.Warn("memory", "extract.batch_failed",
+				"count", len(msgs),
+				"agent", applog.ShortID(actor.Agent),
+				"reason", extractFailureReason(err),
+			)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -45,11 +211,29 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 				events = nil
 				continue
 			}
-			if ev.Kind == "turn" {
-				_ = s.handleTurn(ctx, st, comp, ev)
+			_, actor, ev, ready, err := prepareTurnEvent(ctx, st, comp, ev)
+			if err != nil || !ready {
+				continue
+			}
+			b := buckets[actor]
+			if b == nil {
+				b = &extractBucket{}
+				buckets[actor] = b
+			}
+			b.add(ev.UserText, nowFn())
+			if b.shouldFlushImmediate() {
+				flushBucket(actor)
 			}
 		case <-ticker.C:
 			now := nowFn()
+			for actor, b := range buckets {
+				if ctx.Err() != nil {
+					return
+				}
+				if now.Sub(b.lastAt) >= defaultExtractIdleWindow {
+					flushBucket(actor)
+				}
+			}
 			cfg, err := st.config(ctx)
 			if err != nil || !cfg.DreamEnabled || cfg.AgentID == "" || now.Sub(lastDream) < time.Duration(cfg.DreamIntervalMinutes)*time.Minute {
 				continue
@@ -60,25 +244,20 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 	}
 }
 func (s *Service) handleTurn(ctx context.Context, st *Store, comp Completer, ev Event) error {
-	cfg, err := st.config(ctx)
-	if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil || strings.EqualFold(strings.TrimSpace(ev.Channel), "dm") || strings.TrimSpace(ev.UserText) == "" {
-		return nil
-	}
-	actor, err := normalizeActor(Actor{Agent: ev.AgentID, Project: ev.Project})
-	if err != nil {
+	cfg, actor, ev, ready, err := prepareTurnEvent(ctx, st, comp, ev)
+	if err != nil || !ready {
 		return err
 	}
-	// A local user public message in a topic with no bound project (or an event without an
-	// agent) arrives with both fields empty. Attribute it to the memory organizer agent
-	// instead of silently dropping it; project-bound events keep their existing project owner.
-	if actor.Project == "" && actor.Agent == "" {
-		actor.Agent = cfg.AgentID
+	return s.extractBatch(ctx, st, comp, cfg, actor, []string{ev.UserText})
+}
+func (s *Service) extractBatch(ctx context.Context, st *Store, comp Completer, cfg Config, actor Actor, messages []string) error {
+	if len(messages) == 0 {
+		return nil
 	}
-	ev = sanitizeEvent(ev)
 	extractCtx, cancel := withBudget(ctx, s.extractTimeout)
 	defer cancel()
 	loc := s.resolvedLocale(ctx)
-	analysis, err := extractWith(extractCtx, comp, cfg.AgentID, loc, ev)
+	analysis, err := extractWith(extractCtx, comp, cfg.AgentID, loc, messages)
 	if err != nil {
 		return err
 	}

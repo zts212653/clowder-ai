@@ -247,6 +247,7 @@ func (s *Server) registerDeliverableAndLibraryRoutes() {
 	// Works (global versioned deliverable library)
 	s.mux.HandleFunc("GET /api/v1/works", s.handleListWorks)
 	s.mux.HandleFunc("POST /api/v1/works", s.handlePublishWork)
+	s.mux.HandleFunc("POST /api/v1/works/from-local", s.handlePublishWorkFromLocal)
 	s.mux.HandleFunc("GET /api/v1/works/{id}", s.handleGetWork)
 	s.mux.HandleFunc("POST /api/v1/works/{id}/open", s.handleOpenWork)
 	s.mux.HandleFunc("POST /api/v1/works/{id}/share", s.handleShareWork)

@@ -92,20 +92,21 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 	downloadURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&download=1", url.PathEscape(topicID), url.QueryEscape(resolved))
 	if isPreviewMedia {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"path":        resolved,
-			"relPath":     relPath,
-			"name":        displayName,
-			"size":        info.Size(),
-			"isImage":     isImage,
-			"isBinary":    !isImage,
-			"previewKind": mediaKind,
-			"mimeType":    mediaMIME,
-			"rawUrl":      rawURL,
-			"downloadUrl": downloadURL,
+			"path":            resolved,
+			"relPath":         relPath,
+			"name":            displayName,
+			"size":            info.Size(),
+			"isImage":         isImage,
+			"isBinary":        !isImage,
+			"previewKind":     mediaKind,
+			"mimeType":        mediaMIME,
+			"rawUrl":          rawURL,
+			"downloadUrl":     downloadURL,
+			"canPublishLocal": isLocal,
 		})
 		return
 	}
-	serveTopicTextPreview(w, cleanPath, resolved, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, isHTML)
+	serveTopicTextPreview(w, cleanPath, resolved, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, isHTML, isLocal)
 }
 
 func (s *Server) resolveAndStatTopicFile(
@@ -338,7 +339,7 @@ func serveTopicTextPreview(
 	cleanPath, resolved, relPath, displayName, rawURL, downloadURL string,
 	info os.FileInfo,
 	startLine, endLine int,
-	isHTML bool,
+	isHTML, isLocal bool,
 ) {
 	f, err := os.Open(resolved)
 	if err != nil {
@@ -363,13 +364,14 @@ func serveTopicTextPreview(
 	}
 	if bytes.IndexByte(data[:sampleLen], 0) >= 0 {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"path":        resolved,
-			"relPath":     relPath,
-			"name":        displayName,
-			"size":        info.Size(),
-			"isBinary":    true,
-			"previewKind": "binary",
-			"downloadUrl": downloadURL,
+			"path":            resolved,
+			"relPath":         relPath,
+			"name":            displayName,
+			"size":            info.Size(),
+			"isBinary":        true,
+			"previewKind":     "binary",
+			"downloadUrl":     downloadURL,
+			"canPublishLocal": isLocal,
 		})
 		return
 	}
@@ -382,21 +384,22 @@ func serveTopicTextPreview(
 	content := strings.Join(lines[sliceStart-1:sliceEnd], "\n")
 	previewKind := "text"
 	resp := map[string]any{
-		"path":        resolved,
-		"relPath":     relPath,
-		"name":        displayName,
-		"size":        info.Size(),
-		"language":    detectLanguage(resolved),
-		"totalLines":  totalLines,
-		"startLine":   sliceStart,
-		"endLine":     sliceEnd,
-		"focusStart":  startLine,
-		"focusEnd":    endLine,
-		"content":     content,
-		"truncated":   lineTruncated,
-		"isImage":     false,
-		"isBinary":    false,
-		"downloadUrl": downloadURL,
+		"path":            resolved,
+		"relPath":         relPath,
+		"name":            displayName,
+		"size":            info.Size(),
+		"language":        detectLanguage(resolved),
+		"totalLines":      totalLines,
+		"startLine":       sliceStart,
+		"endLine":         sliceEnd,
+		"focusStart":      startLine,
+		"focusEnd":        endLine,
+		"content":         content,
+		"truncated":       lineTruncated,
+		"isImage":         false,
+		"isBinary":        false,
+		"downloadUrl":     downloadURL,
+		"canPublishLocal": isLocal,
 	}
 	if isHTML && info.Size() <= maxHTMLFilePreviewBytes {
 		previewKind = "html"

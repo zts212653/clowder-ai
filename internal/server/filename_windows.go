@@ -20,3 +20,8 @@ func isOSInvalidFileNameErr(err error) bool {
 		errors.Is(err, syscall.ENAMETOOLONG) ||
 		errors.Is(err, os.ErrInvalid)
 }
+
+func isOSNoSpaceErr(err error) bool {
+	return errors.Is(err, windows.ERROR_DISK_FULL) ||
+		errors.Is(err, windows.ERROR_HANDLE_DISK_FULL)
+}
