@@ -730,6 +730,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   height: 20px;
   min-width: 22px;
   padding: 0 5.5px;
@@ -750,6 +751,11 @@
   font-size: 0.71429rem;
 }
 
+.runtime-effort-kbd.is-rerouted {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
 .runtime-effort-kbd.is-overridden::after {
   content: "";
   position: absolute;
@@ -760,6 +766,10 @@
   border-radius: 99px;
   background: var(--blue);
   box-shadow: 0 0 0 1.5px var(--elevated);
+}
+
+.runtime-effort-kbd.is-rerouted.is-overridden::after {
+  background: var(--amber);
 }
 
 /* Compact quiet vertical scrollbar with stable width (avoids WebKit scrollbar-gutter 17px jump). */

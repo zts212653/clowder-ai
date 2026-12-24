@@ -57,6 +57,7 @@ type Event struct {
 	Model             string
 	FromModel         string
 	ReasoningEffort   string
+	FromEffort        string
 	ServiceTier       *string // nil for notifications without a thread response
 	Text              string
 	ToolUseID         string

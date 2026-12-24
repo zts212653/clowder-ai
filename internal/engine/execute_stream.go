@@ -175,8 +175,14 @@ func (tr *turnRunner) handleModelUpdate(st *attemptStreamState, ev runtime.Event
 	if m := strings.TrimSpace(ev.Model); m != "" {
 		tr.observedModel = m
 	}
+	if fe := strings.TrimSpace(ev.FromEffort); fe != "" && tr.reroutedFromEffort == "" {
+		tr.reroutedFromEffort = fe
+	}
 	if eff := strings.TrimSpace(ev.ReasoningEffort); eff != "" {
 		tr.observedEffort = eff
+		if tr.reroutedFromEffort == "" && tr.effectiveEffort != "" && tr.effortSource != "" && tr.effortSource != "default" && !strings.EqualFold(tr.effectiveEffort, eff) {
+			tr.reroutedFromEffort = tr.effectiveEffort
+		}
 	}
 	tr.e.mu.Lock()
 	tr.slot.lastEventAt = now
@@ -561,6 +567,14 @@ func (tr *turnRunner) mergeUsage(src *store.Usage) {
 	}
 }
 
+func (tr *turnRunner) resolvedRequestedEffort(finalEffort string) string {
+	reqEffort := strings.TrimSpace(tr.reroutedFromEffort)
+	if reqEffort == "" || finalEffort == "" || strings.EqualFold(reqEffort, finalEffort) {
+		return ""
+	}
+	return reqEffort
+}
+
 func (tr *turnRunner) publishLiveUsage(liveAttempt *store.Usage) {
 	liveModel := strings.TrimSpace(tr.observedModel)
 	if liveModel == "" {
@@ -574,6 +588,7 @@ func (tr *turnRunner) publishLiveUsage(liveAttempt *store.Usage) {
 	if liveEffort == "" {
 		liveEffort = strings.TrimSpace(tr.effectiveEffort)
 	}
+	liveRequestedEffort := tr.resolvedRequestedEffort(liveEffort)
 	liveEffortSource := tr.effortSource
 	if liveEffort != "" && liveEffortSource == "" {
 		liveEffortSource = "default"
@@ -584,6 +599,7 @@ func (tr *turnRunner) publishLiveUsage(liveAttempt *store.Usage) {
 		Model:            liveModel,
 		RequestedModel:   liveRequested,
 		ReasoningEffort:  liveEffort,
+		RequestedEffort:  liveRequestedEffort,
 		EffortSource:     liveEffortSource,
 		InputTokens:      tr.accUsage.InputTokens,
 		OutputTokens:     tr.accUsage.OutputTokens,

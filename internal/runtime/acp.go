@@ -379,6 +379,7 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 		sess.emit(Event{
 			Kind:            EventModelUpdate,
 			ReasoningEffort: sess.resolvedEffort,
+			FromEffort:      sess.requestedEffort,
 		})
 	}
 

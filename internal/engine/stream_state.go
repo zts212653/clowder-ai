@@ -198,7 +198,7 @@ func runtimeMetaUsage(src *store.Usage) *store.Usage {
 	if src == nil {
 		return nil
 	}
-	if src.Adapter == "" && src.Account == "" && src.Model == "" && src.RequestedModel == "" && src.ReasoningEffort == "" && src.EffortSource == "" {
+	if src.Adapter == "" && src.Account == "" && src.Model == "" && src.RequestedModel == "" && src.ReasoningEffort == "" && src.RequestedEffort == "" && src.EffortSource == "" {
 		return nil
 	}
 	return &store.Usage{
@@ -207,6 +207,7 @@ func runtimeMetaUsage(src *store.Usage) *store.Usage {
 		Model:           src.Model,
 		RequestedModel:  src.RequestedModel,
 		ReasoningEffort: src.ReasoningEffort,
+		RequestedEffort: src.RequestedEffort,
 		EffortSource:    src.EffortSource,
 	}
 }

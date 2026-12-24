@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Agent, DetectedHarness } from "../src/lib/api.ts";
+import { getActiveLocale, setActiveLocale } from "../src/lib/i18n.ts";
 import {
   areSameModelId,
   computeNextAgentEfforts,
   formatAgentRuntimeParts,
+  formatDrawerModelLine,
   formatEffortBadge,
   formatEffortDefaultTag,
   formatEffortTooltip,
@@ -628,4 +630,99 @@ test("resolveModelOption and runtime display match prefixed and bare model IDs w
   );
   assert.equal(dispExactBare.modelLabel, "Alpha Pro (Bare)");
   assert.equal(dispExactBare.effort, "low");
+});
+
+test("resolveMessageRuntimeMeta surfaces requestedEffort fallback tooltip in zh and en", () => {
+  const prevLocale = getActiveLocale();
+  try {
+    setActiveLocale("zh-CN");
+    const zh = resolveMessageRuntimeMeta({
+      usage: {
+        adapter: "antigravity",
+        model: "glm-5.4",
+        reasoningEffort: "max",
+        requestedEffort: "xhigh",
+        effortSource: "topic",
+      },
+      harnesses: [],
+      harnessLabel: "Antigravity",
+    });
+    assert.equal(zh.isEffortFallback, true);
+    assert.equal(zh.effortBadge, "最大");
+    assert.equal(zh.requestedEffort, "xhigh");
+    assert.equal(zh.requestedEffortLabel, "极高");
+    assert.equal(zh.effortTitle, "原请求 极高，实际 最大");
+    assert.ok(zh.modelDetails.includes("思考档位：原请求 极高，实际 最大"));
+    assert.equal(formatDrawerModelLine(zh), "Antigravity × glm-5.4 · 最大（原请求 极高）");
+
+    // Combined model reroute + effort fallback formats both requested values cleanly.
+    const bothZh = resolveMessageRuntimeMeta({
+      usage: {
+        adapter: "codex",
+        model: "gpt-6-luna",
+        requestedModel: "gpt-6.3-astra",
+        reasoningEffort: "high",
+        requestedEffort: "xhigh",
+        effortSource: "topic",
+      },
+      harnesses: [],
+      harnessLabel: "Codex",
+    });
+    assert.equal(formatDrawerModelLine(bothZh), "Codex × gpt-6-luna · 高（原请求 gpt-6.3-astra · 极高）");
+
+    // Fallback down to off/none still keeps a visible effort badge so tooltip remains accessible.
+    const offZh = resolveMessageRuntimeMeta({
+      usage: {
+        adapter: "antigravity",
+        model: "glm-5.4",
+        reasoningEffort: "off",
+        requestedEffort: "high",
+        effortSource: "topic",
+      },
+      harnesses: [],
+      harnessLabel: "Antigravity",
+    });
+    assert.equal(offZh.isEffortFallback, true);
+    assert.equal(offZh.effortBadge, "关闭");
+    assert.equal(offZh.effortTitle, "原请求 高，实际 关闭");
+
+    // Compatible effort (omitted or equal requestedEffort) must not flag fallback.
+    const clean = resolveMessageRuntimeMeta({
+      usage: {
+        adapter: "antigravity",
+        model: "glm-5.4",
+        reasoningEffort: "max",
+        requestedEffort: "MAX",
+        effortSource: "topic",
+      },
+      harnesses: [],
+      harnessLabel: "Antigravity",
+    });
+    assert.equal(clean.isEffortFallback, false);
+    assert.equal(clean.requestedEffort, "");
+    assert.equal(clean.effortTitle, "");
+    assert.equal(formatDrawerModelLine(clean), "Antigravity × glm-5.4 · 最大");
+
+    // English i18n parity.
+    setActiveLocale("en");
+    const en = resolveMessageRuntimeMeta({
+      usage: {
+        adapter: "antigravity",
+        model: "glm-5.4",
+        reasoningEffort: "max",
+        requestedEffort: "xhigh",
+        effortSource: "topic",
+      },
+      harnesses: [],
+      harnessLabel: "Antigravity",
+    });
+    assert.equal(en.isEffortFallback, true);
+    assert.equal(en.effortBadge, "Max");
+    assert.equal(en.requestedEffortLabel, "XHigh");
+    assert.equal(en.effortTitle, "Requested XHigh, actual Max");
+    assert.ok(en.modelDetails.includes("Effort: Requested XHigh, actual Max"));
+    assert.equal(formatDrawerModelLine(en), "Antigravity × glm-5.4 · Max (requested XHigh)");
+  } finally {
+    setActiveLocale(prevLocale);
+  }
 });
