@@ -285,7 +285,14 @@ function McpTabMainContent({
         onCloseSubpage={onCloseRouterSubpage} runMutation={runMutation}
       />
 
-      <McpObservationPanel observations={data.mcpObservations} />
+      <McpObservationPanel
+        observations={data.mcpObservations}
+        targets={data.targets}
+        busy={busy}
+        setBusy={setBusy}
+        setNotice={setNotice}
+        applyView={applyView}
+      />
 
       <McpLibraryServersSection
         data={data} routerEnabled={summary.routerEnabled} routerRefreshing={routerRefreshing}

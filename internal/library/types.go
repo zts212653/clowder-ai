@@ -490,15 +490,47 @@ func (s MCPServer) Remote() bool {
 	return s.Transport == "http" || s.Transport == "sse"
 }
 
+// MCPObservationSource describes a single client config group (primary + twins,
+// plus secondary profile files such as DSH cordis.patch.yml) where an MCP
+// server entry was observed on disk.
+type MCPObservationSource struct {
+	AgentID         string   `json:"agentId"`
+	Agents          []string `json:"agents"`
+	ConfigPaths     []string `json:"configPaths"`
+	Fingerprint     string   `json:"fingerprint"`
+	ParseIncomplete bool     `json:"parseIncomplete,omitempty"`
+	Different       bool     `json:"different,omitempty"`
+}
+
 // MCPObservation reports configuration evidence, never runtime availability.
 type MCPObservation struct {
-	Name            string   `json:"name"`
-	InLibrary       bool     `json:"inLibrary"`
-	Disabled        bool     `json:"disabled"`
-	Local           bool     `json:"local,omitempty"`
-	States          []string `json:"states"`
-	Agents          []string `json:"agents,omitempty"`
-	LibraryHash     string   `json:"libraryHash,omitempty"`
-	ConfigPath      string   `json:"configPath,omitempty"`
-	ParseIncomplete bool     `json:"parseIncomplete,omitempty"`
+	Name            string                 `json:"name"`
+	InLibrary       bool                   `json:"inLibrary"`
+	Disabled        bool                   `json:"disabled"`
+	Local           bool                   `json:"local,omitempty"`
+	States          []string               `json:"states"`
+	Agents          []string               `json:"agents,omitempty"`
+	LibraryHash     string                 `json:"libraryHash,omitempty"`
+	ConfigPath      string                 `json:"configPath,omitempty"`
+	ParseIncomplete bool                   `json:"parseIncomplete,omitempty"`
+	Sources         []MCPObservationSource `json:"sources,omitempty"`
+}
+
+// MCPDisableVerify records the post-removal disk readback for one config file.
+type MCPDisableVerify struct {
+	Agent         string `json:"agent"`
+	Kind          string `json:"kind"`
+	Path          string `json:"path"`
+	ObservedAfter bool   `json:"observedAfter"`
+}
+
+// MCPDisableResult reports the outcome of an explicit external MCP disable/takeover action.
+type MCPDisableResult struct {
+	Name              string             `json:"name"`
+	Agents            []string           `json:"agents,omitempty"`
+	Failed            map[string]string  `json:"failed,omitempty"`
+	BackupPaths       []string           `json:"backupPaths,omitempty"`
+	Verifications     []MCPDisableVerify `json:"verifications,omitempty"`
+	ConfigFingerprint string             `json:"configFingerprint,omitempty"`
+	Sync              SyncResult         `json:"sync"`
 }

@@ -297,6 +297,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"DELETE /api/v1/library/mcp/{name}":                      relayPolicyLocalOnly,
 	"POST /api/v1/library/mcp/discovered/{name}/takeover":    relayPolicyLocalOnly,
 	"POST /api/v1/library/mcp/residuals/{name}/cleanup":      relayPolicyLocalOnly,
+	"POST /api/v1/library/mcp/external/{name}/disable":       relayPolicyLocalOnly,
 	"POST /api/v1/mcp/router":                                relayPolicyLocalOnly,
 	"POST /api/v1/mcp/router/{agent}":                        relayPolicyLocalOnly,
 	"POST /api/v1/library/skills/import":                     relayPolicyLocalOnly,

@@ -137,9 +137,12 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 		}
 		routed := lib.MCPRouter && EffectiveAgentRouterMode(lib, t.ID, ids...) != AgentRouterModeDirect
 		obs.expectDirect(ids, routed, libByName)
-		allPaths := append([]string{t.MCPPath}, t.MCPAlso...)
+		allPaths := dedupeConfigPaths(append([]string{t.MCPPath}, t.MCPAlso...))
+		entriesByPath := make(map[string][]parsedMCPServer, len(allPaths))
+		seenNames := map[string]bool{}
 		for _, p := range allPaths {
 			found := m.readAgentMCPServersCached(p, t.MCPFormat)
+			entriesByPath[procutil.PathKey(p)] = found
 			for _, item := range found {
 				srv := m.bindContextBuiltin(item.Server)
 				if strings.EqualFold(srv.Name, RouterEntryName) {
@@ -149,7 +152,8 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 					continue
 				}
 
-				o, diff := obs.record(srv, item.ParseIncomplete, ids, p, routed && libByName[srv.Name].EffectiveRouteMode() == RouteModeRouter)
+				seenNames[srv.Name] = true
+				o, diff := obs.record(srv, item.ParseIncomplete, ids, p, routed && libByName[srv.Name].EffectiveRouteMode() == RouteModeRouter, t.ID, allPaths)
 				if o.InLibrary {
 					if diff {
 						libDiffByName[srv.Name] = append(libDiffByName[srv.Name], discoveredEntry{
@@ -205,6 +209,10 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 					ParseIncomplete: item.ParseIncomplete,
 				})
 			}
+		}
+		for name := range seenNames {
+			fp, _, _ := computeMCPSourceFingerprint(name, allPaths, entriesByPath, m.bindContextBuiltin)
+			obs.setSourceFingerprint(name, t.ID, fp)
 		}
 	}
 

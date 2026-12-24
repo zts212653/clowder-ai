@@ -494,6 +494,10 @@ func removeTOMLMCPServerEntry(path, name string) (bool, error) {
 }
 
 func (m *Manager) removeDshBuiltinEntry(path, name string) (bool, error) {
+	return m.removeDshEntry(path, name, m.isBuiltinMCPResidual)
+}
+
+func (m *Manager) removeDshEntry(path, name string, match func(MCPServer) bool) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -523,7 +527,7 @@ func (m *Manager) removeDshBuiltinEntry(path, name string) (bool, error) {
 		}
 		keptPlugins := make([]*yaml.Node, 0, len(insertNode.Content))
 		for _, plugin := range insertNode.Content {
-			if parsed, ok := parseDshPluginNode(plugin); ok && parsed.Server.Name == name && m.isBuiltinMCPResidual(parsed.Server) {
+			if parsed, ok := parseDshPluginNode(plugin); ok && parsed.Server.Name == name && (match == nil || match(parsed.Server)) {
 				removed = true
 				continue
 			}

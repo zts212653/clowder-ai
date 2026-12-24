@@ -291,6 +291,23 @@ export interface LibraryMCPTakeoverResult {
   sync: LibrarySyncResult;
 }
 
+export interface LibraryMCPDisableVerify {
+  agent: string;
+  kind: string;
+  path: string;
+  observedAfter: boolean;
+}
+
+export interface LibraryMCPDisableResult {
+  name: string;
+  agents?: string[];
+  failed?: Record<string, string>;
+  backupPaths?: string[];
+  verifications?: LibraryMCPDisableVerify[];
+  configFingerprint?: string;
+  sync: LibrarySyncResult;
+}
+
 export interface LibrarySkill {
   allAgents?: boolean;
   name: string;
@@ -394,6 +411,15 @@ export interface LibrarySyncResult {
   problems?: LibraryProblem[];
 }
 
+export interface LibraryMcpObservationSource {
+  agentId: string;
+  agents: string[];
+  configPaths: string[];
+  fingerprint: string;
+  parseIncomplete?: boolean;
+  different?: boolean;
+}
+
 export interface LibraryMcpObservation {
   name: string;
   inLibrary: boolean;
@@ -404,6 +430,7 @@ export interface LibraryMcpObservation {
   libraryHash?: string;
   configPath?: string;
   parseIncomplete?: boolean;
+  sources?: LibraryMcpObservationSource[];
 }
 
 export interface LibraryViewData {
@@ -513,6 +540,14 @@ export const libraryApi = {
       {
         method: "POST",
         body: JSON.stringify({ sourceAgentId, variantId: variantId ?? "", agents }),
+      },
+    ),
+  disableExternalMCP: (name: string, agentId: string, fingerprint: string) =>
+    req<LibraryMutationResponse & { result: LibraryMCPDisableResult }>(
+      `/api/v1/library/mcp/external/${encodeURIComponent(name)}/disable`,
+      {
+        method: "POST",
+        body: JSON.stringify({ agentId, fingerprint }),
       },
     ),
   setLibraryMCPRouter: (enabled: boolean) =>
