@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"os"
 
 	"github.com/meow-club/clowder-ai-air/internal/library"
 )
@@ -19,11 +20,18 @@ func (s *Server) handleDisableExternalMCP(w http.ResponseWriter, r *http.Request
 	}
 	res, err := s.libMgr().DisableExternalMCP(name, body.AgentID, body.Fingerprint)
 	if err != nil {
+		var pathErr *os.PathError
 		switch {
-		case errors.Is(err, library.ErrExternalConflict), errors.Is(err, library.ErrExternalParseIncomplete):
-			writeLibError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, library.ErrExternalConflict):
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "external_conflict"})
+		case errors.Is(err, library.ErrExternalParseIncomplete):
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "external_parse_incomplete"})
 		case errors.Is(err, library.ErrExternalBackupFailed):
-			writeLibError(w, http.StatusInternalServerError, err.Error())
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "external_backup_failed", "result": res})
+		case errors.Is(err, library.ErrExternalRemoveFailed):
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "external_remove_failed", "result": res})
+		case errors.As(err, &pathErr):
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "external_io_error"})
 		default:
 			writeLibError(w, http.StatusBadRequest, err.Error())
 		}

@@ -1,5 +1,9 @@
 import type { LibraryMcpObservation } from "../../lib/api/library";
 
+export function canDisableObservationRow(row: LibraryMcpObservation): boolean {
+  return Boolean(row.inLibrary && row.disabled && !row.builtin);
+}
+
 export function sourceStateTags(row: LibraryMcpObservation, L: (zh: string, en: string) => string) {
   const has = (state: string) => row.states.includes(state);
   const tags: { label: string; warn: boolean }[] = [];

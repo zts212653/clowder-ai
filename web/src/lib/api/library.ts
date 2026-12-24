@@ -423,6 +423,7 @@ export interface LibraryMcpObservationSource {
 export interface LibraryMcpObservation {
   name: string;
   inLibrary: boolean;
+  builtin?: boolean;
   disabled: boolean;
   local?: boolean;
   states: string[];

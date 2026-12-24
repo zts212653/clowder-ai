@@ -143,6 +143,122 @@ func TestDisableExternalMCPBackupAndVerify(t *testing.T) {
 	}
 }
 
+func TestDisableExternalMCPParseIncompleteZeroWrite(t *testing.T) {
+	home, m := setupDisabledLibraryMCP(t, MCPServer{
+		Name:      "foo-memory",
+		Disabled:  true,
+		Transport: "stdio",
+		Command:   "node",
+	})
+	codexPath := filepath.Join(home, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(codexPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := []byte("[mcp_servers.foo-memory]\ncommand = \"node\"\nargs = [1]\n")
+	if err := os.WriteFile(codexPath, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := m.DisableExternalMCP("foo-memory", "codex", "s_0000000000000000")
+	if !errors.Is(err, ErrExternalParseIncomplete) {
+		t.Fatalf("expected ErrExternalParseIncomplete, got %v", err)
+	}
+	after, err := os.ReadFile(codexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(orig, after) {
+		t.Fatalf("file was modified on parse incomplete error")
+	}
+}
+
+func TestDisableExternalMCPPhase1BackupFailureZeroWrite(t *testing.T) {
+	home, m := setupDisabledLibraryMCP(t, MCPServer{
+		Name:      "foo-memory",
+		Disabled:  true,
+		Transport: "stdio",
+		Command:   "node",
+	})
+	profiles := []string{"acp", "desktop"}
+	dshYAML := `- insert:
+    - id: external-foo-memory
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        serverName: "foo-memory"
+        transport: "stdio"
+        command: "node"
+        args: ["foo.js"]
+`
+	var paths []string
+	for _, prof := range profiles {
+		p := filepath.Join(home, ".dsh", "profiles", prof, "cordis.patch.yml")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(dshYAML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	view, err := m.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := findObsSource(t, view, "foo-memory", "dsh")
+
+	// Force Phase 1 backup failure on the 2nd DSH profile.
+	calls := 0
+	res, err := m.disableExternalMCP("foo-memory", "dsh", src.Fingerprint, func(root, agentID, p string) (string, error) {
+		calls++
+		if calls == 2 {
+			return "", errors.New("simulated disk full")
+		}
+		return backupConfigFileInto(root, agentID, p)
+	})
+	if !errors.Is(err, ErrExternalBackupFailed) {
+		t.Fatalf("expected ErrExternalBackupFailed, got %v", err)
+	}
+	if len(res.BackupPaths) != 1 || len(res.Verifications) != 0 {
+		t.Fatalf("expected 1 backup and 0 removals on Phase 1 failure, got %+v", res)
+	}
+	for _, p := range paths {
+		after, rerr := os.ReadFile(p)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if string(after) != dshYAML {
+			t.Fatalf("Phase 1 backup failure must leave %s untouched", p)
+		}
+	}
+}
+
+func TestMCPObservationMarksBuiltinFlag(t *testing.T) {
+	home, m := setupDisabledLibraryMCP(t, MCPServer{
+		Name:      "clowder-memory",
+		Disabled:  true,
+		Transport: "stdio",
+		Command:   filepath.Join(t.TempDir(), "clowder.exe"),
+		Args:      []string{"mcp", "memory"},
+	})
+	_ = home
+	view, err := m.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, o := range view.McpObservations {
+		if o.Name == "clowder-memory" {
+			found = true
+			if !o.Builtin {
+				t.Fatalf("expected clowder-memory observation to have Builtin=true, got %+v", o)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("clowder-memory observation missing from %+v", view.McpObservations)
+	}
+}
+
 func TestDisableExternalMCPHashConflict409(t *testing.T) {
 	home, m := setupDisabledLibraryMCP(t, MCPServer{
 		Name:      "bar-artifacts",

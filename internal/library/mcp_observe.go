@@ -141,6 +141,7 @@ func buildMCPObservations(obs mcpObservations) []MCPObservation {
 	out := make([]MCPObservation, 0, len(obs))
 	for _, e := range obs {
 		o := e.MCPObservation
+		o.Builtin = isBuiltinMCPName(o.Name)
 		add := func(ok bool, state string) {
 			if ok {
 				o.States = append(o.States, state)

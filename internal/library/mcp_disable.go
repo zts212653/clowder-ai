@@ -19,17 +19,27 @@ var (
 	// ErrExternalParseIncomplete reports that the external config could not be
 	// completely parsed, so removal was aborted without writing.
 	ErrExternalParseIncomplete = errors.New("external MCP config parse incomplete; nothing was modified")
-	// ErrExternalBackupFailed reports that backing up an external config file
-	// failed before any modification occurred.
+	// ErrExternalBackupFailed reports that backing up one of the target files
+	// failed before any config file was modified.
 	ErrExternalBackupFailed = errors.New("failed to back up external MCP config; nothing was modified")
+	// ErrExternalRemoveFailed reports that removal failed after backups completed;
+	// earlier target files may already have been modified (see result details).
+	ErrExternalRemoveFailed = errors.New("failed to remove external MCP entry after backup")
 )
 
 // DisableExternalMCP explicitly backs up and removes a single disabled
 // library MCP server's entries from one client config group on disk.
 // Built-in Clowder MCP names are rejected (use CleanupBuiltinMCPResidual).
-// The library record stays disabled:true; unrelated servers, env vars, and
-// credentials in the same config file are preserved verbatim.
+// All target files are backed up before any file is modified so a backup
+// failure leaves every config untouched.
 func (m *Manager) DisableExternalMCP(name, agentID, expectedFingerprint string) (MCPDisableResult, error) {
+	return m.disableExternalMCP(name, agentID, expectedFingerprint, backupConfigFileInto)
+}
+
+func (m *Manager) disableExternalMCP(
+	name, agentID, expectedFingerprint string,
+	backupFn func(backupRoot, agentID, path string) (string, error),
+) (MCPDisableResult, error) {
 	name = strings.TrimSpace(name)
 	agentID = strings.TrimSpace(agentID)
 	expectedFingerprint = strings.TrimSpace(expectedFingerprint)
@@ -105,23 +115,32 @@ func (m *Manager) DisableExternalMCP(name, agentID, expectedFingerprint string) 
 	}
 	backupRoot := m.backupRootDir()
 	touchedScopes := map[string]bool{t.ID: true}
-	var firstErr error
-	removedAny := false
 
+	// Phase 1: Back up ALL target files before modifying any of them.
 	for _, p := range targetPaths {
-		bpath, berr := backupConfigFileInto(backupRoot, t.ID, p)
+		bpath, berr := backupFn(backupRoot, t.ID, p)
 		if berr != nil {
-			firstErr = fmt.Errorf("%w: %v", ErrExternalBackupFailed, berr)
-			break
+			err := fmt.Errorf("%w: %w", ErrExternalBackupFailed, berr)
+			sort.Strings(res.BackupPaths)
+			return m.recordDisableFailure(res, t, name, touchedScopes, err), err
 		}
 		if bpath != "" && !slices.Contains(res.BackupPaths, bpath) {
 			res.BackupPaths = append(res.BackupPaths, bpath)
 		}
+	}
+	sort.Strings(res.BackupPaths)
 
+	// Phase 2: Remove entries and read back each file; report partial progress honestly.
+	removedAny := false
+	for _, p := range targetPaths {
 		changed, rerr := m.removeExternalEntry(p, t.MCPFormat, name, t.ID == "claude")
 		if rerr != nil {
-			firstErr = rerr
-			break
+			err := fmt.Errorf("%w: %w", ErrExternalRemoveFailed, rerr)
+			if removedAny {
+				res.Agents = []string{t.ID}
+				res.Sync.Changed++
+			}
+			return m.recordDisableFailure(res, t, name, touchedScopes, err), err
 		}
 		if changed {
 			removedAny = true
@@ -138,21 +157,6 @@ func (m *Manager) DisableExternalMCP(name, agentID, expectedFingerprint string) 
 		})
 	}
 
-	sort.Strings(res.BackupPaths)
-	if firstErr != nil {
-		res.Failed = map[string]string{t.ID: firstErr.Error()}
-		res.Sync.Problems = append(res.Sync.Problems, Problem{
-			Scope: t.ID,
-			Kind:  "mcp",
-			Item:  name,
-			Path:  t.MCPPath,
-			Error: firstErr.Error(),
-		})
-		m.problems = mergeScopedProblems(m.problems, touchedScopes, "mcp", name, res.Sync.Problems)
-		m.writeSeq++
-		return res, firstErr
-	}
-
 	if removedAny {
 		res.Agents = []string{t.ID}
 		res.Sync.Changed++
@@ -160,6 +164,20 @@ func (m *Manager) DisableExternalMCP(name, agentID, expectedFingerprint string) 
 	m.problems = mergeScopedProblems(m.problems, touchedScopes, "mcp", name, nil)
 	m.writeSeq++
 	return res, nil
+}
+
+func (m *Manager) recordDisableFailure(res MCPDisableResult, t *Target, name string, touchedScopes map[string]bool, err error) MCPDisableResult {
+	res.Failed = map[string]string{t.ID: err.Error()}
+	res.Sync.Problems = append(res.Sync.Problems, Problem{
+		Scope: t.ID,
+		Kind:  "mcp",
+		Item:  name,
+		Path:  t.MCPPath,
+		Error: err.Error(),
+	})
+	m.problems = mergeScopedProblems(m.problems, touchedScopes, "mcp", name, res.Sync.Problems)
+	m.writeSeq++
+	return res
 }
 
 func (m *Manager) removeExternalEntry(path string, format mcpFormat, name string, useClaudeLock bool) (bool, error) {

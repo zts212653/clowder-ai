@@ -506,6 +506,7 @@ type MCPObservationSource struct {
 type MCPObservation struct {
 	Name            string                 `json:"name"`
 	InLibrary       bool                   `json:"inLibrary"`
+	Builtin         bool                   `json:"builtin,omitempty"`
 	Disabled        bool                   `json:"disabled"`
 	Local           bool                   `json:"local,omitempty"`
 	States          []string               `json:"states"`
