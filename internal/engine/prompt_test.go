@@ -411,6 +411,43 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 	}
 }
 
+func TestTeammateProfileVisibility(t *testing.T) {
+	t.Parallel()
+	for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+		for _, tc := range []struct {
+			self, lead        string
+			disabled, details bool
+		}{
+			{"pm", "pm", false, true}, {"rd", "pm", false, false}, {"se", "pm", false, false},
+			{"rsi-astra", "pm", false, false}, {"rd", "", false, true}, {"rd", "missing", false, true},
+			{"rd", "pm", true, true},
+		} {
+			self := store.Agent{ID: tc.self, Available: true, Profile: store.AgentProfile{Summary: "own-summary", Strengths: "own-strength", Cautions: "own-caution", Personality: "own-personality", Moments: "own-memory"}}
+			agents := []store.Agent{self, {ID: "peer", DisplayName: "Peer", Available: true, Adapter: "codex", Model: "model-x", Profile: store.AgentProfile{Summary: "peer-summary", Strengths: "peer-strength", Cautions: "peer-caution", Moments: "peer-memory"}}}
+			if tc.self != "pm" {
+				agents = append(agents, store.Agent{ID: "pm", DisplayName: "Planner", Available: true, RuntimeUnavailable: tc.disabled})
+			}
+			got := buildSystemPromptForOSLocale(self, store.Topic{LeadAgentID: tc.lead}, agents, true, nil, "", TopicLineageContext{}, "windows", loc)
+			for _, want := range []string{"own-summary", "own-strength", "own-caution", "own-personality", "own-memory", "peer-summary", "codex × model-x", "handoff"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%v %+v missing %q", loc, tc, want)
+				}
+			}
+			for _, detail := range []string{"peer-strength", "peer-caution"} {
+				if strings.Contains(got, detail) != tc.details {
+					t.Errorf("%v %+v unexpected visibility of %q", loc, tc, detail)
+				}
+			}
+			if strings.Contains(got, "peer-memory") {
+				t.Error("shared private teammate memory")
+			}
+			if !tc.details && !strings.Contains(got, "Planner（统筹）") && !strings.Contains(got, "Planner (Lead)") {
+				t.Errorf("%v %+v missing lead marker", loc, tc)
+			}
+		}
+	}
+}
+
 func TestFormatTurnIdentityAnchorForLocale(t *testing.T) {
 	t.Parallel()
 	leadTopic := store.Topic{ID: "t1", LeadAgentID: "antigravity"}

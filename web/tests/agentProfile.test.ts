@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getActiveLocale, setActiveLocale } from "../src/lib/i18n.ts";
 import test from "node:test";
 import {
   formatAgentProfilePromptPreview,
@@ -52,11 +53,26 @@ test("formatAgentProfilePromptPreview matches backend self and teammate injectio
   assert.match(populated, /- 你的性格与口吻：嘴硬心软、熟了会接梗/);
   assert.match(populated, /  - 管额度叫猫粮/);
   assert.match(populated, /  - 抓到边界 bug 最开心/);
-  assert.match(populated, /【队友名册可见】/);
+  assert.match(populated, /所有队友的名册/);
+  assert.match(populated, /自己和话题统筹可见.*没有可调用的统筹.*clowder agent list/);
   assert.match(populated, /\| `codex` \| 砚砚 \| `codex × gpt-6\.3-astra \(low\)` \| 审校\\\|把关手 \|/);
   assert.match(populated, /- \*\*砚砚\*\*（`codex`）：/);
   assert.match(populated, /  - 擅长：擅长边界审查 实验解读/);
   assert.match(populated, /  - 注意：防过度设计/);
+});
+
+test("English preview separates private, roster and lead-only details even without private fields", (t) => {
+  const locale = getActiveLocale();
+  t.after(() => setActiveLocale(locale));
+  setActiveLocale("en");
+  const agent = { id: "rd", displayName: "RD", adapter: "codex", model: "" };
+  const profile = { summary: "Coding", strengths: "Testing", cautions: "Review" };
+  for (const personality of ["", "Friendly"]) {
+    const text = formatAgentProfilePromptPreview(agent, normalizeAgentProfile({ ...profile, personality }));
+    assert.equal(text.includes("[Self-only]"), Boolean(personality));
+    assert.match(text, /all teammates.*rosters[\s\S]*Coding/);
+    assert.match(text, /Self and topic lead.*no lead is available.*clowder agent list[\s\S]*Testing[\s\S]*Review/);
+  }
 });
 
 test("formatAgentProfileUpdatedAt formats empty, invalid, same-day, yesterday, and older timestamps", () => {

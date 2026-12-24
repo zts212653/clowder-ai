@@ -158,15 +158,17 @@ export function formatAgentProfilePromptPreview(
   }
 
   if (summary || strengths || cautions) {
-    if (lines.length > 0) {
-      lines.push("");
-      lines.push(tr("【队友名册可见】", "[Visible to teammates]"));
-    }
+    if (lines.length > 0) lines.push("");
+    lines.push(tr("【自己可见，也列入所有队友的名册】", "[Shown to self and in all teammates’ rosters]"));
     lines.push(
       `| \`${agent.id}\` | ${agent.displayName} | \`${spec}\` | ${summary ? summary.replace(/\|/g, "\\|") : "—"} |`,
     );
     if (strengths || cautions) {
       lines.push("");
+      lines.push(tr(
+        "【自己和话题统筹可见】没有可调用的统筹时，所有队友都能看到。其他成员可用 clowder agent list 查询。",
+        "[Self and topic lead] All teammates receive details when no lead is available. Others can use clowder agent list.",
+      ));
       lines.push(tr(`- **${agent.displayName}**（\`${agent.id}\`）：`, `- **${agent.displayName}** (\`${agent.id}\`):`));
       if (strengths) lines.push(tr(`  - 擅长：${strengths}`, `  - Strengths: ${strengths}`));
       if (cautions) lines.push(tr(`  - 注意：${cautions}`, `  - Watch-outs: ${cautions}`));
