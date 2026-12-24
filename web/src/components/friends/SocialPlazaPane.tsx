@@ -1,0 +1,473 @@
+import { Plus, RefreshCw, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  api,
+  type CommunityCircle,
+  type CommunityPost,
+  type CommunityProfile,
+  type FriendView,
+  type SocialReportTargetType,
+  type SocialStateView,
+} from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
+import { buildCatScoutPrompt } from "../../lib/socialPlaza";
+import {
+  SocialMemberCard,
+  SocialPostCard,
+  usePostCommentsMap,
+} from "./SocialPlazaCards";
+
+export interface MemberPeekTarget {
+  deviceId: string;
+  signPub?: string;
+  displayName: string;
+  bio?: string;
+  nowText?: string;
+  lookingFor?: string;
+  tags?: string[];
+  gateMode?: string;
+  updatedAt?: string;
+}
+
+export interface SocialPlazaPaneProps {
+  socialState: SocialStateView;
+  circles: CommunityCircle[];
+  activeCircle: CommunityCircle | null;
+  searchQuery: string;
+  myDeviceId: string;
+  friends: FriendView[];
+  refreshTick: number;
+  onSocialStateChange: (next: SocialStateView) => void;
+  onOpenCompose: () => void;
+  onPeekMember: (target: MemberPeekTarget) => void;
+  onOpenReport: (targetType: SocialReportTargetType, targetId: string, label: string) => void;
+  onOpenFriend: (deviceId: string) => void;
+  onGoToMe: () => void;
+  onScoutInCompanion?: (promptText: string) => void | Promise<void>;
+  onFlashNotice: (text: string, isError?: boolean) => void;
+}
+
+type PlazaSubTab = "feed" | "people";
+
+function useSocialPlazaFeed({
+  socialState,
+  activeCircle,
+  searchQuery,
+  refreshTick,
+  onSocialStateChange,
+  onFlashNotice,
+}: {
+  socialState: SocialStateView;
+  activeCircle: CommunityCircle | null;
+  searchQuery: string;
+  refreshTick: number;
+  onSocialStateChange: (next: SocialStateView) => void;
+  onFlashNotice: (text: string, isError?: boolean) => void;
+}) {
+  const { L } = useI18n();
+  const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [members, setMembers] = useState<CommunityProfile[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
+  const [joiningCircle, setJoiningCircle] = useState(false);
+  const reqSeqRef = useRef(0);
+
+  const circleId = activeCircle?.id ?? "";
+  const joinedCircles = socialState.config.joinedCircles ?? [];
+  const isJoined = activeCircle ? joinedCircles.includes(activeCircle.id) : false;
+
+  const loadData = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
+    setLoadError(null);
+    const params = { circle: circleId || undefined, q: searchQuery.trim() || undefined, limit: 40 };
+    try {
+      const [nextPosts, nextMembers] = await Promise.all([
+        api.listSocialFeed(params),
+        api.listSocialMembers(params),
+      ]);
+      if (seq !== reqSeqRef.current) return;
+      setPosts(nextPosts);
+      setMembers(nextMembers);
+    } catch (err) {
+      if (seq !== reqSeqRef.current) return;
+      setLoadError(err instanceof Error ? err.message : L("加载广场失败", "Failed to load plaza"));
+    } finally {
+      if (seq === reqSeqRef.current) setLoading(false);
+    }
+  }, [circleId, searchQuery, L]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, searchQuery.trim() ? 220 : 0);
+    return () => window.clearTimeout(timer);
+  }, [loadData, refreshTick, searchQuery]);
+
+  const adjustCommentCount = useCallback((postId: string, delta: number) => {
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, commentsCount: Math.max(0, p.commentsCount + delta) } : p)),
+    );
+  }, []);
+
+  const comments = usePostCommentsMap(adjustCommentCount, onFlashNotice);
+
+  const handleToggleJoin = async () => {
+    if (!activeCircle || joiningCircle) return;
+    setJoiningCircle(true);
+    try {
+      const next = isJoined
+        ? joinedCircles.filter((id) => id !== activeCircle.id)
+        : [...joinedCircles, activeCircle.id];
+      const res = await api.updateSocialConfig({ joinedCircles: next });
+      onSocialStateChange({ ...socialState, config: res.config });
+      onFlashNotice(
+        isJoined
+          ? L(`已退出「${activeCircle.name}」`, `Left ${activeCircle.name}`)
+          : L(`已加入「${activeCircle.name}」`, `Joined ${activeCircle.name}`),
+      );
+    } catch (err) {
+      onFlashNotice(err instanceof Error ? err.message : L("操作失败", "Action failed"), true);
+    } finally {
+      setJoiningCircle(false);
+    }
+  };
+
+  const handleToggleLike = async (post: CommunityPost) => {
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === post.id
+          ? { ...p, likedByMe: !p.likedByMe, likesCount: Math.max(0, p.likesCount + (p.likedByMe ? -1 : 1)) }
+          : p,
+      ),
+    );
+    try {
+      const res = await api.toggleSocialLike(post.id);
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, likedByMe: res.liked, likesCount: res.likesCount } : p)),
+      );
+    } catch (err) {
+      setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
+      onFlashNotice(err instanceof Error ? err.message : L("操作失败", "Action failed"), true);
+    }
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    if (confirmDeletePostId !== postId) {
+      setConfirmDeletePostId(postId);
+      return;
+    }
+    try {
+      await api.deleteSocialPost(postId);
+      setConfirmDeletePostId(null);
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      onFlashNotice(L("动态已删除", "Post deleted"));
+    } catch (err) {
+      onFlashNotice(err instanceof Error ? err.message : L("删除失败", "Delete failed"), true);
+    }
+  };
+
+  const handleBlockAuthor = async (post: CommunityPost) => {
+    try {
+      const res = await api.updateSocialConfig({ blockDeviceId: post.deviceId });
+      onSocialStateChange({ ...socialState, config: res.config });
+      setPosts((prev) => prev.filter((p) => p.deviceId !== post.deviceId));
+      setMembers((prev) => prev.filter((m) => m.deviceId !== post.deviceId));
+      onFlashNotice(L(`已在本机屏蔽「${post.authorName}」`, `Blocked ${post.authorName} locally`));
+    } catch (err) {
+      onFlashNotice(err instanceof Error ? err.message : L("拉黑失败", "Block failed"), true);
+    }
+  };
+
+  return {
+    posts,
+    members,
+    loading,
+    loadError,
+    confirmDeletePostId,
+    joiningCircle,
+    joinedCircles,
+    isJoined,
+    comments,
+    loadData,
+    handleToggleJoin,
+    handleToggleLike,
+    handleDeletePost,
+    handleBlockAuthor,
+  };
+}
+
+function SocialPlazaHeader({
+  activeCircle,
+  joinedCount,
+  totalActive7d,
+  subTab,
+  loading,
+  joiningCircle,
+  isJoined,
+  onSelectSubTab,
+  onRefresh,
+  onToggleJoin,
+  onOpenCompose,
+  onScout,
+}: {
+  activeCircle: CommunityCircle | null;
+  joinedCount: number;
+  totalActive7d: number;
+  subTab: PlazaSubTab;
+  loading: boolean;
+  joiningCircle: boolean;
+  isJoined: boolean;
+  onSelectSubTab: (tab: PlazaSubTab) => void;
+  onRefresh: () => void;
+  onToggleJoin: () => void;
+  onOpenCompose: () => void;
+  onScout?: () => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <>
+      <div className="social-page-head">
+        <div>
+          <div className="social-page-title-row">
+            <h2 className="social-page-title">
+              {activeCircle ? activeCircle.name : L("全部动态", "All Posts")}
+            </h2>
+            <span className="social-page-meta">
+              {activeCircle
+                ? L(`近 7 天 ${activeCircle.active7d} 人活跃`, `${activeCircle.active7d} active in 7d`)
+                : L(
+                    `已加入 ${joinedCount} 个圈子${totalActive7d > 0 ? ` · 近 7 天 ${totalActive7d} 活跃` : ""}`,
+                    `${joinedCount} circles joined${totalActive7d > 0 ? ` · ${totalActive7d} active (7d)` : ""}`,
+                  )}
+            </span>
+          </div>
+          {activeCircle && <p className="social-page-desc">{activeCircle.description}</p>}
+        </div>
+
+        <div className="social-page-actions">
+          {onScout && (
+            <button
+              type="button"
+              className="btn ghost btn-sm"
+              onClick={onScout}
+              title={L("切到主猫日常并预填巡逻指令", "Open Main Cat with a plaza scout prompt")}
+            >
+              <Sparkles size={13} strokeWidth={1.9} />
+              <span>{L("让猫逛", "Cat Scout")}</span>
+            </button>
+          )}
+          <button type="button" className="btn primary btn-sm" onClick={onOpenCompose}>
+            <Plus size={13} strokeWidth={2} />
+            <span>{L("发动态", "New Post")}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="social-u-tabs">
+        <div className="social-u-tabs-left" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "feed"}
+            className={`social-u-tab${subTab === "feed" ? " is-active" : ""}`}
+            onClick={() => onSelectSubTab("feed")}
+          >
+            {L("动态", "Posts")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "people"}
+            className={`social-u-tab${subTab === "people" ? " is-active" : ""}`}
+            onClick={() => onSelectSubTab("people")}
+          >
+            {L("人", "People")}
+          </button>
+        </div>
+
+        <div className="social-inline-acts">
+          <button
+            type="button"
+            className="btn ghost btn-sm"
+            onClick={onRefresh}
+            disabled={loading}
+            title={L("刷新广场", "Refresh plaza")}
+          >
+            <RefreshCw size={12.5} strokeWidth={1.9} />
+          </button>
+          {activeCircle && (
+            <button
+              type="button"
+              className="btn ghost btn-sm"
+              disabled={joiningCircle}
+              onClick={onToggleJoin}
+            >
+              {isJoined ? L("已加入", "Joined") : L("+ 加入", "+ Join")}
+            </button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function SocialPlazaPane({
+  socialState,
+  circles,
+  activeCircle,
+  searchQuery,
+  myDeviceId,
+  friends,
+  refreshTick,
+  onSocialStateChange,
+  onOpenCompose,
+  onPeekMember,
+  onOpenReport,
+  onOpenFriend,
+  onGoToMe,
+  onScoutInCompanion,
+  onFlashNotice,
+}: SocialPlazaPaneProps) {
+  const { L, resolvedLocale } = useI18n();
+  const [subTab, setSubTab] = useState<PlazaSubTab>("feed");
+  const st = useSocialPlazaFeed({
+    socialState,
+    activeCircle,
+    searchQuery,
+    refreshTick,
+    onSocialStateChange,
+    onFlashNotice,
+  });
+
+  const circleNameById = new Map(circles.map((c) => [c.id, c.name]));
+  const friendIds = new Set(friends.map((f) => f.deviceId));
+  const memberByDeviceId = new Map(st.members.map((m) => [m.deviceId, m]));
+  const totalActive7d = circles.reduce((sum, c) => sum + (c.active7d || 0), 0);
+
+  function handlePeekPostAuthor(post: CommunityPost) {
+    if (myDeviceId && post.deviceId === myDeviceId) {
+      onGoToMe();
+      return;
+    }
+    const known = memberByDeviceId.get(post.deviceId);
+    onPeekMember({
+      deviceId: post.deviceId,
+      signPub: known?.signPub || post.authorSignPub,
+      displayName: known?.displayName || post.authorName,
+      bio: known?.bio,
+      nowText: known?.nowText,
+      lookingFor: known?.lookingFor,
+      tags: known?.tags,
+      gateMode: known?.gateMode || post.authorGate,
+      updatedAt: known?.nowUpdatedAt || known?.updatedAt,
+    });
+  }
+
+  return (
+    <div className="social-col">
+      <SocialPlazaHeader
+        activeCircle={activeCircle}
+        joinedCount={st.joinedCircles.length}
+        totalActive7d={totalActive7d}
+        subTab={subTab}
+        loading={st.loading}
+        joiningCircle={st.joiningCircle}
+        isJoined={st.isJoined}
+        onSelectSubTab={setSubTab}
+        onRefresh={() => void st.loadData()}
+        onToggleJoin={() => void st.handleToggleJoin()}
+        onOpenCompose={onOpenCompose}
+        onScout={
+          onScoutInCompanion
+            ? () => void onScoutInCompanion(buildCatScoutPrompt(activeCircle, resolvedLocale))
+            : undefined
+        }
+      />
+
+      {st.loadError ? (
+        <div className="social-empty-card">
+          <div>{st.loadError}</div>
+          <button type="button" className="btn btn-sm" onClick={() => void st.loadData()}>
+            {L("重试", "Retry")}
+          </button>
+        </div>
+      ) : st.loading && st.posts.length === 0 && st.members.length === 0 ? (
+        <div className="social-empty-card">{L("正在同步广场内容…", "Loading plaza…")}</div>
+      ) : subTab === "feed" ? (
+        st.posts.length === 0 ? (
+          <div className="social-empty-card">
+            <div>
+              {searchQuery.trim()
+                ? L("没有搜到相关动态", "No matching posts found")
+                : L("这个圈子还没有动态，发第一条分享你最近在啃的问题吧。", "No posts yet. Share what you are working on.")}
+            </div>
+            <button type="button" className="btn primary btn-sm" onClick={onOpenCompose}>
+              <Plus size={13} strokeWidth={2} />
+              <span>{L("发第一条动态", "Post First Card")}</span>
+            </button>
+          </div>
+        ) : (
+          st.posts.map((post) => (
+            <SocialPostCard
+              key={post.id}
+              post={post}
+              circleName={circleNameById.get(post.circleId) ?? post.circleId}
+              showCircleTag={!activeCircle}
+              myDeviceId={myDeviceId}
+              commentState={st.comments.commentsByPost[post.id]}
+              confirmDelete={st.confirmDeletePostId === post.id}
+              onToggleLike={() => void st.handleToggleLike(post)}
+              onToggleComments={() => void st.comments.handleToggleComments(post.id)}
+              onCommentDraftChange={(v) => st.comments.setCommentDraft(post.id, v)}
+              onSubmitComment={() => void st.comments.handleSubmitComment(post.id)}
+              onDeleteComment={(cid) => void st.comments.handleDeleteComment(post.id, cid)}
+              onDeletePost={() => void st.handleDeletePost(post.id)}
+              onPeekAuthor={() => handlePeekPostAuthor(post)}
+              onReport={() => onOpenReport("post", post.id, post.title)}
+              onBlock={() => void st.handleBlockAuthor(post)}
+            />
+          ))
+        )
+      ) : st.members.length === 0 ? (
+        <div className="social-empty-card">
+          <div>
+            {searchQuery.trim()
+              ? L("没有搜到相关名片", "No matching profiles found")
+              : L("这个圈子还没有公开名片，去「我的名片」发布第一张吧。", "No public cards here yet.")}
+          </div>
+          <button type="button" className="btn btn-sm" onClick={onGoToMe}>
+            {L("去看我的名片", "Open My Card")}
+          </button>
+        </div>
+      ) : (
+        <div className="social-member-grid">
+          {st.members.map((member) => (
+            <SocialMemberCard
+              key={member.deviceId}
+              member={member}
+              myDeviceId={myDeviceId}
+              isFriend={friendIds.has(member.deviceId)}
+              onPeek={() =>
+                onPeekMember({
+                  deviceId: member.deviceId,
+                  signPub: member.signPub,
+                  displayName: member.displayName,
+                  bio: member.bio,
+                  nowText: member.nowText,
+                  lookingFor: member.lookingFor,
+                  tags: member.tags,
+                  gateMode: member.gateMode,
+                  updatedAt: member.nowUpdatedAt || member.updatedAt,
+                })
+              }
+              onOpenFriend={() => onOpenFriend(member.deviceId)}
+              onGoToMe={onGoToMe}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
