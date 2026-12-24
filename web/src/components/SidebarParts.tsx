@@ -329,6 +329,8 @@ export function SidebarTopicListArea({
               pinnedItems={state.pinnedItems}
               urgentStyle={false}
               enableDrag={canDragGlobalPinned}
+              collapsed={state.sectionCollapsed.pinned}
+              onToggleCollapsed={() => state.toggleSectionCollapsed("pinned")}
               sectionRef={pinnedSectionRef}
               rowCtx={rowCtx}
             />

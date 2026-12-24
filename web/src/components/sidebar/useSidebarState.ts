@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isFriendTopic, isGroupTopic, type Agent, type Project, type Topic } from "../../lib/api";
 import {
+  readSidebarSectionCollapsed,
+  writeSidebarSectionCollapsed,
+  type SidebarCollapsibleSection,
+  type SidebarSectionCollapsedState,
+} from "../../lib/sidebarCatGroups";
+import {
   buildSidebarProjectGroups,
   canDragProjectGroups,
   clearFolderDisplayLimitsForKey,
@@ -171,6 +177,9 @@ function useSidebarPrefs() {
       return {};
     }
   });
+  const [sectionCollapsed, setSectionCollapsed] = useState<SidebarSectionCollapsedState>(() =>
+    readSidebarSectionCollapsed(),
+  );
 
   const handleChangeGroupBy = useCallback((groupBy: TopicGroupBy) => {
     setViewPrefs((prev) => {
@@ -235,6 +244,23 @@ function useSidebarPrefs() {
     });
   }, []);
 
+  const toggleSectionCollapsed = useCallback((section: SidebarCollapsibleSection) => {
+    setSectionCollapsed((prev) => {
+      const next = { ...prev, [section]: !prev[section] };
+      writeSidebarSectionCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  const expandSection = useCallback((section: SidebarCollapsibleSection) => {
+    setSectionCollapsed((prev) => {
+      if (!prev[section]) return prev;
+      const next = { ...prev, [section]: false };
+      writeSidebarSectionCollapsed(next);
+      return next;
+    });
+  }, []);
+
   const resetProjectOrder = useCallback(() => {
     setProjectOrder([]);
     writeSidebarProjectOrder([]);
@@ -252,6 +278,9 @@ function useSidebarPrefs() {
     setFolderDisplayLimits,
     collapsedParentIds,
     setCollapsedParentIds,
+    sectionCollapsed,
+    toggleSectionCollapsed,
+    expandSection,
     handleChangeGroupBy,
     handleChangeSortBy,
     toggleProjectCollapsed,
@@ -547,6 +576,9 @@ export function useSidebarState({
     collapsedProjectIds: prefs.collapsedProjectIds,
     folderDisplayLimits: prefs.folderDisplayLimits,
     collapsedParentIds: prefs.collapsedParentIds,
+    sectionCollapsed: prefs.sectionCollapsed,
+    toggleSectionCollapsed: prefs.toggleSectionCollapsed,
+    expandSection: prefs.expandSection,
     handleChangeGroupBy: prefs.handleChangeGroupBy,
     handleChangeSortBy: prefs.handleChangeSortBy,
     toggleProjectCollapsed: prefs.toggleProjectCollapsed,

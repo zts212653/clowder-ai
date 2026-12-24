@@ -1,14 +1,16 @@
-import { Folder } from "lucide-react";
+import { ChevronRight, Folder } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { summarizePinnedSection, type SidebarSectionSummary } from "../../lib/sidebarCatGroups";
 import {
   collectDuplicatePinnedTitleIds,
   formatPinnedOriginInfo,
 } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import type { SidebarTopUnit } from "../../lib/topicTree";
+import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { SidebarTopicRow, type SidebarRowContext } from "./SidebarTopicRows";
 
 interface PinnedHoverPreview {
@@ -21,12 +23,84 @@ interface PinnedHoverPreview {
 const HOVER_DELAY_MS = 160;
 const POPOVER_MAX_WIDTH = 260;
 
+function SidebarPinnedHeader({
+  count,
+  canCollapse,
+  isCollapsed,
+  summary,
+  onToggleCollapsed,
+  L,
+}: {
+  count: number;
+  canCollapse: boolean;
+  isCollapsed: boolean;
+  summary: SidebarSectionSummary;
+  onToggleCollapsed?: () => void;
+  L: (zh: string, en: string) => string;
+}) {
+  const unreadText = summary.totalUnread > 99 ? "99+" : String(summary.totalUnread);
+  const showSummary =
+    isCollapsed && (summary.hasWorking || summary.hasAttention || summary.totalUnread > 0);
+  return (
+    <div
+      className={`sb-section-head sb-pinned-head${isCollapsed ? " is-collapsed" : ""}${isCollapsed && summary.hasActive ? " has-active-collapsed" : ""}${isCollapsed && (summary.totalUnread > 0 || summary.hasAttention) ? " has-unread-collapsed" : ""}`}
+    >
+      {canCollapse ? (
+        <button
+          type="button"
+          className="sb-section-toggle"
+          aria-expanded={!isCollapsed}
+          title={isCollapsed ? L("展开置顶", "Expand Pinned") : L("折叠置顶", "Collapse Pinned")}
+          onClick={onToggleCollapsed}
+        >
+          <span className={`sb-section-chevron${isCollapsed ? "" : " is-open"}`} aria-hidden="true">
+            <ChevronRight size={11} />
+          </span>
+          <span className="sb-section-head-title">{L("置顶", "Pinned")}</span>
+          <span className="sb-count">{count}</span>
+          {showSummary && (
+            <span className="sb-section-summary">
+              {summary.hasWorking && <WorkingIndicator size={11} />}
+              {summary.hasError ? (
+                <span className="sb-group-unread is-error">
+                  {summary.totalUnread > 0 ? unreadText : "!"}
+                </span>
+              ) : summary.hasNeedsReply ? (
+                <span className="sb-group-unread is-attention">
+                  {summary.totalUnread > 0 ? `@ ${unreadText}` : "@"}
+                </span>
+              ) : summary.pendingApprovals > 0 ? (
+                <span className="sb-group-unread is-attention">
+                  {summary.totalUnread > 0 ? unreadText : summary.pendingApprovals}
+                </span>
+              ) : summary.totalUnread > 0 ? (
+                <span className="sb-group-unread">{unreadText}</span>
+              ) : null}
+            </span>
+          )}
+        </button>
+      ) : (
+        <span className="sb-section-head-left">
+          <span className="sb-section-head-primary">
+            <span className="sb-section-head-title" title={L("置顶", "Pinned")}>
+              {L("置顶", "Pinned")}
+            </span>
+            <span className="sb-count">{count}</span>
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function SidebarPinnedSection({
   pinnedItems,
   urgentStyle,
   enableDrag,
   inFilter = false,
   hideHeader = false,
+  collapsed = false,
+  onToggleCollapsed,
   sectionRef,
   rowCtx,
 }: {
@@ -35,6 +109,8 @@ export function SidebarPinnedSection({
   enableDrag: boolean;
   inFilter?: boolean;
   hideHeader?: boolean;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   sectionRef?: RefObject<HTMLDivElement | null>;
   rowCtx: SidebarRowContext;
 }) {
@@ -115,7 +191,21 @@ export function SidebarPinnedSection({
     [pinnedItems],
   );
 
+  const summary = useMemo(
+    () =>
+      summarizePinnedSection({
+        pinnedItems,
+        activeTopicId: rowCtx.activeTopicId,
+        isTopicSelectionAllowed: rowCtx.isTopicSelectionAllowed,
+        topicPendingCounts: rowCtx.topicPendingCounts,
+      }),
+    [pinnedItems, rowCtx.activeTopicId, rowCtx.isTopicSelectionAllowed, rowCtx.topicPendingCounts],
+  );
+
   if (pinnedItems.length === 0) return null;
+
+  const canCollapseSection = !hideHeader && !inFilter && Boolean(onToggleCollapsed);
+  const isCollapsed = canCollapseSection && collapsed;
 
   const list = (
     <div className="sb-unit-list">
@@ -179,18 +269,16 @@ export function SidebarPinnedSection({
       className={inFilter ? "sb-pinned-section sb-pinned-in-filter" : "sb-section sb-pinned-section"}
       ref={sectionRef}
     >
-      <div className="sb-section-head sb-pinned-head">
-        <span className="sb-section-head-left">
-          <span className="sb-section-head-primary">
-            <span className="sb-section-head-title" title={L("置顶", "Pinned")}>
-              {L("置顶", "Pinned")}
-            </span>
-            <span className="sb-count">{pinnedItems.length}</span>
-          </span>
-        </span>
-      </div>
-      {list}
-      {popoverNode}
+      <SidebarPinnedHeader
+        count={pinnedItems.length}
+        canCollapse={canCollapseSection}
+        isCollapsed={isCollapsed}
+        summary={summary}
+        onToggleCollapsed={onToggleCollapsed}
+        L={L}
+      />
+      {!isCollapsed && list}
+      {!isCollapsed && popoverNode}
     </div>
   );
 }

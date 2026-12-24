@@ -57,6 +57,12 @@
   font-weight: 500;
 }
 
+.sb-group-pin-ico {
+  color: var(--ink-3);
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
 .sb-group-unread {
   min-width: 18px;
   height: 17px;
@@ -83,3 +89,42 @@
   color: var(--danger);
 }
 
+.sb-social-more-row {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  margin-top: 1px;
+}
+
+.sb-social-more-btn {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+  text-align: left;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-social-more-btn:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.sb-social-more-ico {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.sb-social-more-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

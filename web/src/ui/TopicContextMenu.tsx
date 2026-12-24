@@ -323,7 +323,9 @@ export function TopicContextPrimaryActions({
   scheduleCloseSub,
 }: TopicContextPrimaryActionsProps) {
   const { L } = useI18n();
-  const activeLocalTopic = !topic.archived && !isFriendTopic(topic) && !isGroupTopic(topic);
+  const isSocialTopic = isFriendTopic(topic) || isGroupTopic(topic);
+  const activeLocalTopic = !topic.archived && !isSocialTopic;
+  const canPinTopic = !topic.archived && !isCompanionDailyTopic(topic);
   const busy = topic.status === "working";
   return (
     <div className="topic-ctx-group">
@@ -346,7 +348,7 @@ export function TopicContextPrimaryActions({
           <span className="topic-ctx-label">{label}</span>
         </button>
       ))}
-      {activeLocalTopic && (
+      {canPinTopic && (
         <button
           type="button"
           role="menuitem"
@@ -360,17 +362,19 @@ export function TopicContextPrimaryActions({
           </span>
         </button>
       )}
-      <button
-        type="button"
-        role="menuitem"
-        className="topic-ctx-item"
-        onMouseEnter={scheduleCloseSub}
-        onClick={() => { onClose(); onStartRename(topic); }}
-      >
-        <Pencil size={14} className="topic-ctx-ico" />
-        <span className="topic-ctx-label">{L("重命名", "Rename")}</span>
-      </button>
-      {!topic.archived && !isCompanionDailyTopic(topic) && onSpawnSubtopic && (
+      {!isSocialTopic && (
+        <button
+          type="button"
+          role="menuitem"
+          className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub}
+          onClick={() => { onClose(); onStartRename(topic); }}
+        >
+          <Pencil size={14} className="topic-ctx-ico" />
+          <span className="topic-ctx-label">{L("重命名", "Rename")}</span>
+        </button>
+      )}
+      {!topic.archived && !isCompanionDailyTopic(topic) && !isSocialTopic && onSpawnSubtopic && (
         <button
           type="button"
           role="menuitem"
@@ -432,6 +436,7 @@ function TopicContextLifecycleActions({
   scheduleCloseSub,
 }: TopicContextLifecycleActionsProps) {
   const { L } = useI18n();
+  const groupTopic = isGroupTopic(topic);
   return (
     <div className="topic-ctx-group">
       {!topic.archived && (isUnread ? onMarkTopicRead : onMarkTopicUnread) && (
@@ -457,32 +462,33 @@ function TopicContextLifecycleActions({
           </span>
         </button>
       )}
-      {topic.archived ? (
-        onUnarchiveTopic && (
+      {!groupTopic &&
+        (topic.archived ? (
+          onUnarchiveTopic && (
+            <button
+              type="button"
+              role="menuitem"
+              className="topic-ctx-item"
+              onMouseEnter={scheduleCloseSub}
+              onClick={() => { onClose(); onUnarchiveTopic(topic); }}
+            >
+              <ArchiveRestore size={14} className="topic-ctx-ico" />
+              <span className="topic-ctx-label">{L("恢复到活跃话题", "Restore topic")}</span>
+            </button>
+          )
+        ) : (
           <button
             type="button"
             role="menuitem"
             className="topic-ctx-item"
             onMouseEnter={scheduleCloseSub}
-            onClick={() => { onClose(); onUnarchiveTopic(topic); }}
+            onClick={() => { onClose(); onArchiveTopic(topic); }}
           >
-            <ArchiveRestore size={14} className="topic-ctx-ico" />
-            <span className="topic-ctx-label">{L("恢复到活跃话题", "Restore topic")}</span>
+            <Archive size={14} className="topic-ctx-ico" />
+            <span className="topic-ctx-label">{L("归档话题", "Archive topic")}</span>
           </button>
-        )
-      ) : (
-        <button
-          type="button"
-          role="menuitem"
-          className="topic-ctx-item"
-          onMouseEnter={scheduleCloseSub}
-          onClick={() => { onClose(); onArchiveTopic(topic); }}
-        >
-          <Archive size={14} className="topic-ctx-ico" />
-          <span className="topic-ctx-label">{L("归档话题", "Archive topic")}</span>
-        </button>
-      )}
-      {!isCompanionDailyTopic(topic) && onDeleteTopic && (
+        ))}
+      {!groupTopic && !isCompanionDailyTopic(topic) && onDeleteTopic && (
         <>
           <button
             type="button"
