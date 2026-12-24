@@ -25,7 +25,7 @@ type RegistryFile struct {
 type RegistryEntry struct {
 	ID               string `json:"id"`
 	Enabled          bool   `json:"enabled"`
-	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual"
+	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual" | "bundled"
 	Source           string `json:"source,omitempty"`
 	Subpath          string `json:"subpath,omitempty"`
 	Ref              string `json:"ref,omitempty"`
