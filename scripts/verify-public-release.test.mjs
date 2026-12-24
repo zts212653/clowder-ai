@@ -118,7 +118,6 @@ test("isolated env clears CLOWDER_* / tokens and redirects HOME/TEMP/XDG into te
     const env = buildIsolatedEnv(root, {
       PATH: "C:\\Windows\\System32",
       KEEP_ME: "1",
-      CLOWDER_HOST_HOME: "/real/home",
       clowder_data_path: "/real/db",
       CLOWDER_API_URL: "http://127.0.0.1:3030",
       CLOWDER_TOPIC_ID: "topic-1",

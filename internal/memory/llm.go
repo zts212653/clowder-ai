@@ -48,9 +48,6 @@ func eventInput(ev Event) string {
 	if v := strings.TrimSpace(ev.UserText); v != "" {
 		m["userMessage"] = redactText(v)
 	}
-	if v := strings.TrimSpace(ev.AssistantText); v != "" {
-		m["assistantMessage"] = redactText(v)
-	}
 	b, _ := json.Marshal(m)
 	return string(b)
 }

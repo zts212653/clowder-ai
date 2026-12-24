@@ -218,16 +218,7 @@ func TestFriendsEndToEndRelayLANOfflineRevocationAndHops(t *testing.T) {
 		t.Fatalf("expected fallback to ViaRelay, res=%+v err=%v", resFallback, err)
 	}
 
-	// 5) High hop counts are no longer blocked so friend cats can chat freely.
-	if resHighHop, err := fmA.SendMessage(ctx, SendRequest{
-		FriendQuery: "泽丰",
-		Text:        "high hop allowed",
-		Hop:         20,
-	}); err != nil || !resHighHop.Delivered {
-		t.Fatalf("expected high hop send to succeed, res=%+v err=%v", resHighHop, err)
-	}
-
-	// 6) Disconnect B completely -> synchronous ErrFriendOffline.
+	// 5) Disconnect B completely -> synchronous ErrFriendOffline.
 	rmB.Close()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -865,14 +856,13 @@ func TestSendMessageDirectHumanAndThreadHopReset(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 3) Continued human direct-send on a thread with legacy high LastHop still succeeds cleanly.
+	// 3) Continued human direct-send on an existing thread still succeeds cleanly.
 	_ = fmA.store.saveThread(ThreadRoute{
 		ThreadID:       res1.ThreadID,
 		FriendDeviceID: rmB.Identity().DeviceID(),
 		LocalTopicID:   "topic-a",
 		Origin:         false,
 		DirectHuman:    true,
-		LastHop:        20,
 	})
 	res2, err := fmA.SendMessage(ctx, SendRequest{
 		FriendQuery:   "泽丰",

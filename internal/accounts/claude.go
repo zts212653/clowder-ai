@@ -56,7 +56,7 @@ func defaultClaudeProfilePath(claudeDir string) string {
 	if v := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); v != "" {
 		return filepath.Join(v, ".claude.json")
 	}
-	home := clowderruntime.ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	if home == "" {
 		return filepath.Join(claudeDir, ".claude.json")
 	}

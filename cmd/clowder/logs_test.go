@@ -6,7 +6,29 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
+
+func TestExtractLineLevelBoundary(t *testing.T) {
+	t.Parallel()
+	// Exactly 27 bytes with line[23] == ' ': must not panic accessing line[27].
+	line27 := "2026-12-17 11:20:01.000 ERR"
+	if len(line27) != 27 {
+		t.Fatalf("expected 27-byte test input, got %d", len(line27))
+	}
+	if lv, ok := extractLineLevel(line27); !ok || lv != applog.LevelInfo {
+		t.Fatalf("extractLineLevel(%q) = (%v, %v), want (INF, true)", line27, lv, ok)
+	}
+
+	line28 := "2026-12-17 11:20:01.000 ERR "
+	if len(line28) != 28 {
+		t.Fatalf("expected 28-byte test input, got %d", len(line28))
+	}
+	if lv, ok := extractLineLevel(line28); !ok || lv != applog.LevelError {
+		t.Fatalf("extractLineLevel(%q) = (%v, %v), want (ERR, true)", line28, lv, ok)
+	}
+}
 
 func TestRunLogsCLIFiltersLevelAndGrep(t *testing.T) {
 	t.Parallel()

@@ -185,9 +185,10 @@ func TestStartLeavesTeamEmptyWhenNoLocalCLIsDetected(t *testing.T) {
 }
 
 func TestPlannedRestartEndpointAndStartupQueueResumeVsCrashPause(t *testing.T) {
+	home := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLOWDER_HOST_HOME", t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	dbPath := filepath.Join(t.TempDir(), "planned.db")
 	ctx := context.Background()
@@ -411,9 +412,10 @@ func TestStartDoesNotSeedCwdProjectByDefault(t *testing.T) {
 }
 
 func TestLocalServerClearPlannedRestartEndpoint(t *testing.T) {
+	home := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLOWDER_HOST_HOME", t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "clear-planned.db")

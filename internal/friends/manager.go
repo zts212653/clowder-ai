@@ -687,7 +687,6 @@ func buildFriendViews(friends []Friend, liveCopy map[string]LivePeerState) []Fri
 			LANAddrs:       lanAddrs,
 			ManualLANAddrs: manualAddrs,
 			Cats:           cats,
-			TopicID:        f.TopicID,
 			AddedAt:        f.AddedAt,
 			LastContactAt:  f.LastContactAt,
 			ReplyPolicy:    EffectiveReplyPolicy(f),
@@ -720,15 +719,6 @@ func (m *Manager) GetFriend(deviceID string) (Friend, bool) {
 	return m.store.getFriend(deviceID)
 }
 
-// BindFriendTopic stores the dedicated friend topic ID on the friend record.
-func (m *Manager) BindFriendTopic(deviceID, topicID string) error {
-	_, _, err := m.store.updateFriendMeta(deviceID, nil, nil, &topicID, nil, nil, nil)
-	if err == nil {
-		m.notifyUpdated()
-	}
-	return err
-}
-
 func (m *Manager) resolveSendFriend(req SendRequest) (Friend, error) {
 	if req.FriendDeviceID != "" {
 		f, ok := m.store.getFriend(req.FriendDeviceID)
@@ -755,7 +745,7 @@ func (m *Manager) ResolveOutgoingThread(req SendRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	threadID, _, _, err := m.resolveOutgoingThread(f.DeviceID, req)
+	threadID, _, err := m.resolveOutgoingThread(f.DeviceID, req)
 	if err != nil {
 		return "", err
 	}

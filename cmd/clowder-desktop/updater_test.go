@@ -141,9 +141,10 @@ func TestDesktopUpdateChannelSelection(t *testing.T) {
 }
 
 func TestDesktopTryRestartNowPreparesPlannedRestartBeforeRelaunchAndClearsOnFailure(t *testing.T) {
+	home := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLOWDER_HOST_HOME", t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	inst, err := localserver.Start(context.Background(), localserver.Options{
 		Addr:             "127.0.0.1:0",

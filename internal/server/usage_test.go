@@ -386,7 +386,6 @@ func TestQuotaSnapshotIncludesSecondaryAccountsAcrossHarnesses(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 	t.Setenv("USERPROFILE", tmp)
-	t.Setenv("CLOWDER_HOST_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, ".config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, ".local", "share"))
 	t.Setenv("CODEX_HOME", filepath.Join(tmp, ".codex"))
@@ -520,7 +519,7 @@ func TestQuotaHistorySSEAndDefaults(t *testing.T) {
 
 func TestAccountQuotaSharedAcrossEndpoints(t *testing.T) {
 	tmp := t.TempDir()
-	for _, key := range []string{"HOME", "USERPROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLOWDER_HOST_HOME"} {
+	for _, key := range []string{"HOME", "USERPROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
 		t.Setenv(key, tmp)
 	}
 	ctx := context.Background()

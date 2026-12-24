@@ -14,9 +14,10 @@ import (
 )
 
 func TestStopRunningServerClearsPlannedRestartOnStopFailure(t *testing.T) {
+	home := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLOWDER_HOST_HOME", t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "daemon-rollback.db")

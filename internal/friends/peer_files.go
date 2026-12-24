@@ -312,7 +312,6 @@ func (m *Manager) sendMessageWithFiles(
 	myCats []FriendCat,
 	req SendRequest,
 	text, threadID string,
-	hop int,
 	origin bool,
 	sendFailure func(error) (SendResult, error),
 ) (SendResult, error) {
@@ -354,13 +353,13 @@ func (m *Manager) sendMessageWithFiles(
 				ref.Transport = PeerFileTransportLAN
 				lanRefs[i] = ref
 			}
-			lanPacket, serr := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, lanRefs, threadID, hop)
+			lanPacket, serr := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, lanRefs, threadID)
 			if serr != nil {
 				return SendResult{}, serr
 			}
 			_, dur, activeAddr, lerr := tryLANBundleAddrs(ctx, filtered, lanPacket, prepared, verifyResp)
 			if lerr == nil {
-				res := m.finalizeOutgoingSend(f, req, threadID, hop, origin, verifiedAck, ViaLAN, dur, activeAddr)
+				res := m.finalizeOutgoingSend(f, req, threadID, origin, verifiedAck, ViaLAN, dur, activeAddr)
 				for _, file := range lanRefs {
 					res.Files = append(res.Files, SentFile{FileID: file.FileID, Name: file.Name, Size: file.Size, Transport: file.Transport})
 				}
@@ -417,7 +416,7 @@ func (m *Manager) sendMessageWithFiles(
 		relayRefs = append(relayRefs, ref)
 	}
 
-	relayPacket, err := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, relayRefs, threadID, hop)
+	relayPacket, err := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, relayRefs, threadID)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -431,7 +430,7 @@ func (m *Manager) sendMessageWithFiles(
 	if err != nil {
 		return sendFailure(err)
 	}
-	res := m.finalizeOutgoingSend(f, req, threadID, hop, origin, verifiedAck, via, latency, activeAddr)
+	res := m.finalizeOutgoingSend(f, req, threadID, origin, verifiedAck, via, latency, activeAddr)
 	for _, file := range relayRefs {
 		res.Files = append(res.Files, SentFile{FileID: file.FileID, Name: file.Name, Size: file.Size, Transport: file.Transport})
 	}

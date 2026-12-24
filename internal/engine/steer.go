@@ -14,11 +14,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-type steerContext struct {
-	senderName string
-	preview    string
-}
-
 func summarizeSteerPreview(content string, attachments []store.Attachment) string {
 	collapsed := strings.Join(strings.Fields(strings.TrimSpace(content)), " ")
 	if collapsed != "" {
@@ -37,18 +32,18 @@ func summarizeSteerPreview(content string, attachments []store.Attachment) strin
 // trySteerActive attempts a live mid-turn Steer() on an active agent run (local or
 // draining remotely in a predecessor instance) without holding e.mu across I/O.
 // On success, it marks ONLY the steered message ID as seen so concurrent peer messages are never skipped.
-func (e *Engine) trySteerActive(topicID, agentID, steerText, seenMsgID string, steerMeta *steerContext, attachments ...runtime.Attachment) (bool, error) {
+func (e *Engine) trySteerActive(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
 	if e.hasRemoteSlot(topicID, agentID) {
-		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, steerMeta, attachments...)
+		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, splitSegment, attachments...)
 	}
-	return e.trySteerLocal(topicID, agentID, steerText, seenMsgID, steerMeta, attachments...)
+	return e.trySteerLocal(topicID, agentID, steerText, seenMsgID, splitSegment, attachments...)
 }
 
-func (e *Engine) trySteerLocal(topicID, agentID, steerText, seenMsgID string, steerMeta *steerContext, attachments ...runtime.Attachment) (bool, error) {
-	return e.trySteerLocalWithGuard(topicID, agentID, steerText, seenMsgID, steerMeta, nil, attachments...)
+func (e *Engine) trySteerLocal(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
+	return e.trySteerLocalWithGuard(topicID, agentID, steerText, seenMsgID, splitSegment, nil, attachments...)
 }
 
-func (e *Engine) trySteerLocalWithGuard(topicID, agentID, steerText, seenMsgID string, steerMeta *steerContext, allowLocked func(*agentSlot) bool, attachments ...runtime.Attachment) (bool, error) {
+func (e *Engine) trySteerLocalWithGuard(topicID, agentID, steerText, seenMsgID string, splitSegment bool, allowLocked func(*agentSlot) bool, attachments ...runtime.Attachment) (bool, error) {
 	key := slotKey{topicID: topicID, agentID: agentID}
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(time.Now().UTC())
@@ -102,7 +97,7 @@ func (e *Engine) trySteerLocalWithGuard(topicID, agentID, steerText, seenMsgID s
 	}
 
 	var steerTok uint64
-	if steerMeta != nil && seg != nil {
+	if splitSegment && seg != nil {
 		steerTok = seg.beginSteer(seenMsgID)
 	}
 	steerCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -122,7 +117,7 @@ func (e *Engine) trySteerLocalWithGuard(topicID, agentID, steerText, seenMsgID s
 	if strings.TrimSpace(seenMsgID) != "" {
 		_ = e.store.MarkMessagesSeen(context.Background(), topicID, agentID, []string{seenMsgID})
 	}
-	if steerMeta != nil && seg != nil {
+	if splitSegment && seg != nil {
 		seg.commitSteer(steerTok, seenMsgID)
 	}
 	return true, nil

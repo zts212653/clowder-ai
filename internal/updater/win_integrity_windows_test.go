@@ -31,8 +31,8 @@ func TestEnsureWindowsInstallIntegrityRepairsLowMandatoryLabel(t *testing.T) {
 		}
 	}
 
-	if low, err := isLowMandatoryIntegrity(dir); err != nil || low {
-		t.Fatalf("fresh temp dir should not be low integrity: low=%v err=%v", low, err)
+	if capping, err := hasCappingMandatoryIntegrity(dir); err != nil || capping {
+		t.Fatalf("fresh temp dir should not have capping integrity: capping=%v err=%v", capping, err)
 	}
 	if err := EnsureWindowsInstallIntegrity(desktop, cli); err != nil {
 		t.Fatalf("healthy dir should pass without error: %v", err)
@@ -42,12 +42,12 @@ func TestEnsureWindowsInstallIntegrityRepairsLowMandatoryLabel(t *testing.T) {
 	runIcacls(t, desktop, "/setintegritylevel", "L")
 
 	for _, p := range []string{dir, desktop, cli} {
-		low, err := isLowMandatoryIntegrity(p)
+		capping, err := hasCappingMandatoryIntegrity(p)
 		if err != nil {
-			t.Fatalf("isLowMandatoryIntegrity(%s): %v", p, err)
+			t.Fatalf("hasCappingMandatoryIntegrity(%s): %v", p, err)
 		}
-		if !low {
-			t.Fatalf("expected %s to report low mandatory integrity", p)
+		if !capping {
+			t.Fatalf("expected %s to report capping mandatory integrity", p)
 		}
 	}
 
@@ -56,13 +56,6 @@ func TestEnsureWindowsInstallIntegrityRepairsLowMandatoryLabel(t *testing.T) {
 	}
 
 	for _, p := range []string{dir, desktop, cli} {
-		low, err := isLowMandatoryIntegrity(p)
-		if err != nil {
-			t.Fatalf("isLowMandatoryIntegrity(%s) after repair: %v", p, err)
-		}
-		if low {
-			t.Fatalf("expected %s low mandatory integrity to be cleared", p)
-		}
 		capping, err := hasCappingMandatoryIntegrity(p)
 		if err != nil {
 			t.Fatalf("hasCappingMandatoryIntegrity(%s) after repair: %v", p, err)
@@ -136,12 +129,12 @@ func TestInstallDesktopFromZipRepairsLowIntegrityDir(t *testing.T) {
 
 	assertDir(t, dir, map[string]string{"clowder-desktop.exe": "new-desktop", "clowder.exe": "new-cli"})
 	for _, p := range []string{dir, desktop, cli} {
-		low, err := isLowMandatoryIntegrity(p)
+		capping, err := hasCappingMandatoryIntegrity(p)
 		if err != nil {
-			t.Fatalf("isLowMandatoryIntegrity(%s): %v", p, err)
+			t.Fatalf("hasCappingMandatoryIntegrity(%s): %v", p, err)
 		}
-		if low {
-			t.Fatalf("expected %s low mandatory integrity to be cleared after upgrade", p)
+		if capping {
+			t.Fatalf("expected %s capping mandatory integrity to be cleared after upgrade", p)
 		}
 	}
 }

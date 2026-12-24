@@ -85,7 +85,6 @@ func TestStorageEndpoints(t *testing.T) {
 	}
 	s.SetCommonsDataPath(db)
 
-	t.Setenv("CLOWDER_HOST_HOME", filepath.Dir(db))
 	t.Setenv("USERPROFILE", filepath.Dir(db))
 	t.Setenv("HOME", filepath.Dir(db))
 	if request("POST", "scan", "", local) != 202 {

@@ -16,7 +16,7 @@ import (
 func isolateStorageEnv(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
-	for _, key := range []string{"CLOWDER_HOST_HOME", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
 		t.Setenv(key, home)
 	}
 }

@@ -21,13 +21,11 @@ func sanitizeEvent(ev Event) Event {
 		}
 	}
 	ev.AgentID, ev.Project, ev.Channel = strings.TrimSpace(ev.AgentID), cleanProject(ev.Project), strings.ToLower(strings.TrimSpace(ev.Channel))
-	for _, p := range []*string{&ev.UserText, &ev.AssistantText} {
-		r := []rune(redactText(strings.TrimSpace(*p)))
-		if len(r) > maxEventFieldRunes {
-			r = r[:maxEventFieldRunes]
-		}
-		*p = string(r)
+	r := []rune(redactText(strings.TrimSpace(ev.UserText)))
+	if len(r) > maxEventFieldRunes {
+		r = r[:maxEventFieldRunes]
 	}
+	ev.UserText = string(r)
 	return ev
 }
 func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, events <-chan Event, comp Completer, nowFn func() time.Time, tickInterval time.Duration) {
@@ -63,7 +61,7 @@ func (s *Service) runWorker(ctx context.Context, done chan struct{}, st *Store, 
 }
 func (s *Service) handleTurn(ctx context.Context, st *Store, comp Completer, ev Event) error {
 	cfg, err := st.config(ctx)
-	if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil || strings.EqualFold(strings.TrimSpace(ev.Channel), "dm") || (strings.TrimSpace(ev.UserText) == "" && strings.TrimSpace(ev.AssistantText) == "") {
+	if err != nil || !cfg.Enabled || cfg.AgentID == "" || comp == nil || strings.EqualFold(strings.TrimSpace(ev.Channel), "dm") || strings.TrimSpace(ev.UserText) == "" {
 		return nil
 	}
 	actor, err := normalizeActor(Actor{Agent: ev.AgentID, Project: ev.Project})

@@ -250,14 +250,8 @@ func (h engineBridgeHandler) Steer(_ context.Context, req handoff.SteerRequest) 
 			Lines:    a.Lines,
 		})
 	}
-	var meta *steerContext
-	if strings.TrimSpace(req.SteerPreview) != "" || strings.TrimSpace(req.SteerSender) != "" {
-		meta = &steerContext{
-			senderName: req.SteerSender,
-			preview:    req.SteerPreview,
-		}
-	}
-	ok, err := h.eng.trySteerLocal(req.TopicID, req.AgentID, req.Text, req.SeenMsgID, meta, atts...)
+	splitSegment := req.SplitSegment || strings.TrimSpace(req.SteerPreview) != "" || strings.TrimSpace(req.SteerSender) != ""
+	ok, err := h.eng.trySteerLocal(req.TopicID, req.AgentID, req.Text, req.SeenMsgID, splitSegment, atts...)
 	if ok {
 		return handoff.SteerResponse{OK: true}
 	}

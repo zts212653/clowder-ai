@@ -122,7 +122,7 @@ func (p targetProbe) envDir(envKey, fallback string) string {
 // CLI Tools) and desktop-only apps probe real installed app bundles/executables rather than
 // stale config directories. When usePATH is false (isolated unit tests), host binary/app
 // probing is disabled and presence is inferred solely from synthetic directories in homeDir.
-// If homeDir is empty, procutil.HostHomeDir() is used (preferring CLOWDER_HOST_HOME).
+// If homeDir is empty, procutil.HostHomeDir() is used.
 func DetectTargets(homeDir string, usePATH bool) []*Target {
 	if homeDir == "" {
 		homeDir = procutil.HostHomeDir()

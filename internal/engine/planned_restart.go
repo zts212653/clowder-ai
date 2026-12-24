@@ -448,7 +448,7 @@ func (e *Engine) precheckPlannedRestartGroups(
 		if msg := completed[slotKey{topicID: turn.TopicID, agentID: turn.AgentID}]; msg != nil {
 			e.mu.Lock()
 			g := groups[turn.ParallelGroup]
-			e.finishLocked(queuedTask{agentID: turn.AgentID, parallel: g}, msg.Status, msg.PingReason != "" || (msg.Action != nil && msg.Action.Action != "done"))
+			e.finishLocked(queuedTask{agentID: turn.AgentID, parallel: g}, msg.Status, msg.PingReason != "" || msg.Action != nil)
 			if g.finalized {
 				delete(deferredEndless, g.topicID)
 			}

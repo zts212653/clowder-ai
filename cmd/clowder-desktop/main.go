@@ -18,7 +18,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
-	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/server"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
@@ -73,7 +72,6 @@ type desktopShell struct {
 }
 
 func main() {
-	procutil.RestoreHostHomeEnv()
 	initPlatformOverlayScrollbars()
 	netproxy.InstallDefaultTransport()
 

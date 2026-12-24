@@ -184,7 +184,7 @@ var extToLang = map[string]string{
 }
 
 // handleGetTopicVisual serves a single-file HTML visual or image written to the topic's
-// scratch visual directory ($CLOWDER_VISUAL_DIR / $ORCA_CHAT_SCRATCH_DIR).
+// scratch visual directory ($CLOWDER_VISUAL_DIR).
 func (s *Server) handleGetTopicVisual(w http.ResponseWriter, r *http.Request) {
 	topicID := strings.TrimSpace(r.PathValue("id"))
 	name := strings.TrimSpace(r.PathValue("name"))

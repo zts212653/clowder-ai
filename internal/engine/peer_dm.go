@@ -38,7 +38,7 @@ func (e *Engine) SendPeerDM(ctx context.Context, in PeerDMInput) (PeerDMResult, 
 	}
 	e.mu.Unlock()
 
-	return e.deliverPeerDM(ctx, fromTopic, toTopic, fromAgent, toAgent, content, 0, isCrossTopic)
+	return e.deliverPeerDM(ctx, fromTopic, toTopic, fromAgent, toAgent, content, isCrossTopic)
 }
 
 func (e *Engine) resolvePeerDMContext(
@@ -103,10 +103,9 @@ func (e *Engine) deliverPeerDM(
 	fromTopic, toTopic store.Topic,
 	fromAgent, toAgent store.Agent,
 	content string,
-	nextHop int,
 	isCrossTopic bool,
 ) (PeerDMResult, error) {
-	dmMsg, outMsg, err := e.persistPeerDMMessages(ctx, fromTopic, toTopic, fromAgent, toAgent, content, nextHop, isCrossTopic)
+	dmMsg, outMsg, err := e.persistPeerDMMessages(ctx, fromTopic, toTopic, fromAgent, toAgent, content, isCrossTopic)
 	if err != nil {
 		return PeerDMResult{}, err
 	}
@@ -123,7 +122,6 @@ func (e *Engine) deliverPeerDM(
 		topicID:           toTopic.ID,
 		agentID:           toAgent.ID,
 		trigger:           dmMsg,
-		hopDepth:          nextHop,
 		replyChannel:      store.ChannelDM,
 		replyToAgentID:    fromAgent.ID,
 		replyToTopicID:    replyToTopicID,
@@ -147,7 +145,6 @@ func (e *Engine) persistPeerDMMessages(
 	fromTopic, toTopic store.Topic,
 	fromAgent, toAgent store.Agent,
 	content string,
-	nextHop int,
 	isCrossTopic bool,
 ) (store.Message, *store.Message, error) {
 	var outMsg *store.Message
@@ -164,7 +161,6 @@ func (e *Engine) persistPeerDMMessages(
 			PeerDirection:    store.PeerDirOut,
 			Content:          content,
 			Status:           store.StatusComplete,
-			HopDepth:         nextHop,
 		})
 		if err != nil {
 			return store.Message{}, nil, err
@@ -182,7 +178,6 @@ func (e *Engine) persistPeerDMMessages(
 		RecipientAgentID: toAgent.ID,
 		Content:          content,
 		Status:           store.StatusComplete,
-		HopDepth:         nextHop,
 	}
 	if isCrossTopic {
 		inRecord.PeerTopicID = fromTopic.ID
@@ -199,7 +194,7 @@ func (e *Engine) persistPeerDMMessages(
 
 func (e *Engine) dispatchPeerDMTask(task queuedTask, steerText, dmMsgID string) (string, error) {
 	if e.isAgentActive(task.topicID, task.agentID) {
-		if ok, _ := e.trySteerActive(task.topicID, task.agentID, steerText, dmMsgID, nil); ok {
+		if ok, _ := e.trySteerActive(task.topicID, task.agentID, steerText, dmMsgID, false); ok {
 			return "steered", nil
 		}
 		// Adapter does not support Steer or turn just closed -> enqueue quiet DM follow-up.

@@ -80,7 +80,6 @@ type FriendView struct {
 	LANAddrs       []string     `json:"lanAddrs"`
 	ManualLANAddrs []string     `json:"manualLanAddrs"`
 	Cats           []FriendCat  `json:"cats"`
-	TopicID        string       `json:"topicId,omitempty"`
 	AddedAt        string       `json:"addedAt"`
 	LastContactAt  string       `json:"lastContactAt,omitempty"`
 	Status         TransportVia `json:"status"`
@@ -158,7 +157,6 @@ type SendRequest struct {
 	LocalCatName   string   `json:"catName,omitempty"`
 	IsFriendTopic  bool     `json:"isFriendTopic,omitempty"`
 	DirectHuman    bool     `json:"directHuman,omitempty"`
-	Hop            int      `json:"hop,omitempty"`
 }
 
 // SentFile deliberately omits private decryption material from CLI and approval receipts.

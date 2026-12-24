@@ -42,7 +42,7 @@ func (m *Manager) SendMessage(ctx context.Context, req SendRequest) (SendResult,
 		return SendResult{}, err
 	}
 
-	threadID, hop, origin, err := m.resolveOutgoingThread(f.DeviceID, req)
+	threadID, origin, err := m.resolveOutgoingThread(f.DeviceID, req)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -66,14 +66,14 @@ func (m *Manager) SendMessage(ctx context.Context, req SendRequest) (SendResult,
 	}
 	if len(filePaths) > 0 {
 		req.FilePaths = filePaths
-		return m.sendMessageWithFiles(ctx, id, f, peerPubRaw, myCats, req, text, threadID, hop, origin, sendFailure)
+		return m.sendMessageWithFiles(ctx, id, f, peerPubRaw, myCats, req, text, threadID, origin, sendFailure)
 	}
 
 	reqID, err := newReqID("fm_")
 	if err != nil {
 		return SendResult{}, err
 	}
-	packet, err := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, nil, threadID, hop)
+	packet, err := m.sealOutgoingMessagePacket(reqID, myCats, id, f.DeviceID, peerPubRaw, req, text, nil, threadID)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -92,13 +92,13 @@ func (m *Manager) SendMessage(ctx context.Context, req SendRequest) (SendResult,
 		return sendFailure(err)
 	}
 
-	return m.finalizeOutgoingSend(f, req, threadID, hop, origin, verifiedAck, via, latency, activeAddr), nil
+	return m.finalizeOutgoingSend(f, req, threadID, origin, verifiedAck, via, latency, activeAddr), nil
 }
 
-func (m *Manager) resolveOutgoingThread(friendDeviceID string, req SendRequest) (threadID string, hop int, origin bool, err error) {
+func (m *Manager) resolveOutgoingThread(friendDeviceID string, req SendRequest) (threadID string, origin bool, err error) {
 	threadID = strings.TrimSpace(req.ThreadID)
 	if threadID != "" && !IsSafeIdentifier(threadID) {
-		return "", 0, false, errors.New("无效的 threadId")
+		return "", false, errors.New("无效的 threadId")
 	}
 	origin = !req.IsFriendTopic
 	if threadID != "" {
@@ -114,14 +114,13 @@ func (m *Manager) resolveOutgoingThread(friendDeviceID string, req SendRequest) 
 	if threadID == "" {
 		threadID, err = newReqID("ft_")
 		if err != nil {
-			return "", 0, false, err
+			return "", false, err
 		}
 	}
 	if req.DirectHuman {
 		origin = false
 	}
-	// Friend chats no longer enforce a per-thread hop counter; keep wire hop=1 for older peers.
-	return threadID, 1, origin, nil
+	return threadID, origin, nil
 }
 
 func makeMessageAckVerifier(id *relay.IdentityKey, peerPubRaw []byte, reqID string, out *messageAckPayload) func([]byte) error {
@@ -149,7 +148,6 @@ func (m *Manager) sealOutgoingMessagePacket(
 	text string,
 	files []PeerFileRef,
 	threadID string,
-	hop int,
 ) ([]byte, error) {
 	st := m.store.snapshot()
 	fromCat := ""
@@ -159,7 +157,7 @@ func (m *Manager) sealOutgoingMessagePacket(
 	payloadBytes, err := json.Marshal(messagePayload{
 		ReqID:          reqID,
 		ThreadID:       threadID,
-		Hop:            hop,
+		Hop:            1, // Keep wire hop=1 for compatibility with older peers.
 		FromCatName:    sanitizeDisplayLabel(fromCat, 48),
 		FromHuman:      req.DirectHuman,
 		ToCatName:      sanitizeDisplayLabel(req.TargetCat, 48),
@@ -186,7 +184,6 @@ func (m *Manager) finalizeOutgoingSend(
 	f Friend,
 	req SendRequest,
 	threadID string,
-	hop int,
 	origin bool,
 	verifiedAck messageAckPayload,
 	via TransportVia,
@@ -211,7 +208,6 @@ func (m *Manager) finalizeOutgoingSend(
 			FriendCatName:  targetCat,
 			Origin:         origin,
 			DirectHuman:    req.DirectHuman,
-			LastHop:        hop,
 		})
 	}
 
@@ -680,7 +676,6 @@ func (m *Manager) processIncomingMessage(
 			FriendCatName:  fromCatClean,
 			Origin:         origin,
 			DirectHuman:    matchedDirectHuman,
-			LastHop:        effectiveHop,
 		})
 	}
 

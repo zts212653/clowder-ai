@@ -485,7 +485,6 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 				tr.runEnv = map[string]string{}
 			}
 			tr.runEnv["CLOWDER_VISUAL_DIR"] = visualDir
-			tr.runEnv["ORCA_CHAT_SCRATCH_DIR"] = visualDir
 		}
 	}
 	if attDir, aErr := TopicAttachmentsDir(dataPath, task.topicID); aErr == nil && attDir != "" {

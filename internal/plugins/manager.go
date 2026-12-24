@@ -468,23 +468,12 @@ func (m *Manager) ActiveFeedbackProvider() (ActiveFeedbackProvider, bool) {
 			continue
 		}
 		fb := *lp.Manifest.Host.Feedback
-		var siblings []string
-		if fbHost := effectiveAuthCookieHost(fb.Auth); fbHost != "" {
-			for _, src := range lp.Manifest.Host.PluginSources {
-				if effectiveAuthCookieHost(src.Auth) == fbHost {
-					if fp := PluginSourceAuthSessionPath(m.dir, lp.ID, src.ID); fp != "" {
-						siblings = append(siblings, fp)
-					}
-				}
-			}
-		}
 		return ActiveFeedbackProvider{
-			PluginID:         lp.ID,
-			PluginDir:        lp.Dir,
-			PluginsDir:       m.dir,
-			SiblingAuthPaths: siblings,
-			Spec:             fb,
-			Hook:             lp.Manifest.Hook,
+			PluginID:   lp.ID,
+			PluginDir:  lp.Dir,
+			PluginsDir: m.dir,
+			Spec:       fb,
+			Hook:       lp.Manifest.Hook,
 		}, true
 	}
 	return ActiveFeedbackProvider{}, false

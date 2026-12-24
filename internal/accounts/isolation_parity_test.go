@@ -393,25 +393,6 @@ func TestLinkOrCopyPreventsSelfRecursiveDirectoryCopy(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dstMissing, "marker.txt")); !os.IsNotExist(err) {
 		t.Fatalf("expected copyDirFallback to refuse self-overlapping src/dst, err=%v", err)
 	}
-
-	// Case C: non-overlapping directory with allowDirCopy=false must never copy on fallback or existing dir.
-	largeDir := filepath.Join(root, "go")
-	if err := os.MkdirAll(largeDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(largeDir, "pkg.bin"), []byte("big"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dstLarge := filepath.Join(root, "profile", "go")
-	if err := os.MkdirAll(dstLarge, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := linkOrCopyIfMissingWithMode(largeDir, dstLarge, failSymlink, false); err != nil {
-		t.Fatalf("linkOrCopyIfMissingWithMode(noDirCopy): %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dstLarge, "pkg.bin")); !os.IsNotExist(err) {
-		t.Fatalf("expected allowDirCopy=false not to copy directory contents, err=%v", err)
-	}
 }
 
 func TestAntigravityPrepareRuntimeMaterializesUnifiedAndLegacyLayouts(t *testing.T) {
@@ -658,7 +639,6 @@ func TestAntigravityPrepareRuntimeUsesGeminiDirWithoutOverridingHome(t *testing.
 	ctx := context.Background()
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)
-	t.Setenv("CLOWDER_HOST_HOME", "")
 	if runtime.GOOS == "windows" {
 		t.Setenv("USERPROFILE", fakeHome)
 	}
@@ -697,7 +677,7 @@ func TestAntigravityPrepareRuntimeUsesGeminiDirWithoutOverridingHome(t *testing.
 	if env[agyForceFileTokenStorageEnv] != "1" {
 		t.Fatalf("expected %s=1, got %+v", agyForceFileTokenStorageEnv, env)
 	}
-	for _, forbidden := range []string{"HOME", "USERPROFILE", "CLOWDER_HOST_HOME", "GOPATH", "GOCACHE", "PNPM_HOME"} {
+	for _, forbidden := range []string{"HOME", "USERPROFILE", "GOPATH", "GOCACHE", "PNPM_HOME"} {
 		if _, ok := env[forbidden]; ok {
 			t.Fatalf("PrepareRuntime must not override %s when using --gemini-dir, got %+v", forbidden, env)
 		}

@@ -32,7 +32,6 @@ func isolateAccountsTestEnv(t *testing.T) string {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	for _, k := range []string{
-		"CLOWDER_HOST_HOME",
 		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "KIMI_CODE_HOME", "KIMI_SHARE_DIR",
 		"GEMINI_CLI_HOME", "DSH_HOME", "PI_CODING_AGENT_DIR",
 	} {

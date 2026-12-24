@@ -110,12 +110,11 @@ type FeedbackStatusResult struct {
 
 // ActiveFeedbackProvider binds an enabled host extension's feedback spec and hook.
 type ActiveFeedbackProvider struct {
-	PluginID         string
-	PluginDir        string
-	PluginsDir       string
-	SiblingAuthPaths []string
-	Spec             HostFeedbackSpec
-	Hook             *HookSpec
+	PluginID   string
+	PluginDir  string
+	PluginsDir string
+	Spec       HostFeedbackSpec
+	Hook       *HookSpec
 }
 
 // HasStatusHook reports whether this provider supports probing local CLI or browser auth state.

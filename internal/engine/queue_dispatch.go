@@ -59,11 +59,11 @@ func (e *Engine) DispatchTopicQueueEntry(ctx context.Context, topicID, entryID s
 	}
 	loc := e.resolvedLocale(ctx)
 	refTopics := e.resolveReferencedTopicHints(ctx, topicID, entry.Content)
-	steerPayload, rtAttachments, steerMeta := buildSteerArgsForLocale(senderLabel, entry.Content, entry.Attachments, loc, refTopics...)
+	steerPayload, rtAttachments := buildSteerArgsForLocale(senderLabel, entry.Content, entry.Attachments, loc, refTopics...)
 
 	state := &queueDispatchState{}
 	for _, act := range actionTargets {
-		if err := e.dispatchSingleQueueTarget(ctx, topicID, entry, act, steerPayload, rtAttachments, steerMeta, state); err != nil {
+		if err := e.dispatchSingleQueueTarget(ctx, topicID, entry, act, steerPayload, rtAttachments, state); err != nil {
 			return DispatchQueueResult{}, err
 		}
 	}
@@ -145,7 +145,6 @@ func (e *Engine) dispatchSingleQueueTarget(
 	act DispatchTargetAction,
 	steerPayload string,
 	rtAttachments []runtime.Attachment,
-	steerMeta *steerContext,
 	state *queueDispatchState,
 ) error {
 	busy := e.isAgentActive(topicID, act.AgentID)
@@ -153,7 +152,7 @@ func (e *Engine) dispatchSingleQueueTarget(
 	if busy && (act.Mode == DispatchModeNow || act.Mode == DispatchModeSteer) {
 		// Probe live handle directly rather than short-circuiting on static adapter table,
 		// so mock runners and plugin adapters that implement Steer work seamlessly.
-		if ok, _ := e.trySteerActive(topicID, act.AgentID, steerPayload, "", steerMeta, rtAttachments...); ok {
+		if ok, _ := e.trySteerActive(topicID, act.AgentID, steerPayload, "", true, rtAttachments...); ok {
 			msg, mErr := e.ensureQueueMessageMaterialized(ctx, entry, state)
 			if mErr != nil {
 				return mErr

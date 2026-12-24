@@ -27,14 +27,6 @@ func readMandatoryLabelSDDL(path string) (string, error) {
 	return sd.String(), nil
 }
 
-func isLowMandatoryIntegrity(path string) (bool, error) {
-	sddl, err := readMandatoryLabelSDDL(path)
-	if err != nil {
-		return false, err
-	}
-	return hasLowMandatoryLabel(sddl), nil
-}
-
 func hasCappingMandatoryIntegrity(path string) (bool, error) {
 	sddl, err := readMandatoryLabelSDDL(path)
 	if err != nil {

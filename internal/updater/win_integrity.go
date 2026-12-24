@@ -6,16 +6,8 @@ import (
 )
 
 const (
-	mandatoryRIDLowMax    = 0x1FFF // strictly below Medium (0x2000)
 	mandatoryRIDMediumMax = 0x2000 // Medium (0x2000) or lower
 )
-
-// hasLowMandatoryLabel reports whether a Windows SDDL string carries a SACL
-// Mandatory Label (ML) ACE with an integrity level strictly below Medium (0x2000),
-// such as Low (LW / S-1-16-4096) or Untrusted (UN / S-1-16-0).
-func hasLowMandatoryLabel(sddl string) bool {
-	return hasMandatoryLabelAtMost(sddl, mandatoryRIDLowMax)
-}
 
 // hasCappingMandatoryLabel reports whether a Windows SDDL string carries a SACL
 // Mandatory Label (ML) ACE at or below Medium (0x2000), which caps process

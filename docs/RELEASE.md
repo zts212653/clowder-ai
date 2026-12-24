@@ -59,7 +59,7 @@ make verify-release                  # 省略 TAG 时按 GitHub /releases/latest
 node scripts/verify-public-release.mjs
 ```
 
-- 脚本全程清空 `CLOWDER_*`（含 `CLOWDER_HOST_HOME`）、`GH_TOKEN` / `GITHUB_TOKEN`，把 `HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`XDG_*`、`TEMP/TMP/TMPDIR` 与 `CURL_HOME`（避免 `install.sh` 的 `curl` 加载宿主 `.curlrc`）指向独立临时目录；不触碰本机运行中的猫咖与 `~/.clowder-l`。
+- 脚本全程清空 `CLOWDER_*`、`GH_TOKEN` / `GITHUB_TOKEN`，把 `HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`XDG_*`、`TEMP/TMP/TMPDIR` 与 `CURL_HOME`（避免 `install.sh` 的 `curl` 加载宿主 `.curlrc`）指向独立临时目录；不触碰本机运行中的猫咖与 `~/.clowder-l`。
 - 下载严格约束：Node 下载器仅接受 `https://`，拒绝 URL 内嵌凭据，重定向只允许 `github.com` / `api.github.com` / `*.githubusercontent.com` 且最多 5 跳，并同时限制单次空闲超时（180s）与整体期限（300s）；`scripts/install.sh` 的 `curl` 同样加了 `--proto '=https' --proto-redir '=https'` 禁止降级到明文 HTTP；不调用 `gh`，不注入任何下载凭据。
 - 回环烟测请求（`/api/v1/health`、`/`、`/assets/*`、`/api/v1/projects`）使用独立直连 HTTP Agent，不受 `HTTP_PROXY` / `HTTPS_PROXY` / `NODE_USE_ENV_PROXY=1` 环境变量接管；公网 HTTPS 下载仍保留系统代理能力，脚本不清空代理环境变量。
 - Windows 侧仅调用系统自带 `tar.exe`、.NET Framework `csc.exe`（运行时在临时目录编译无窗隐藏控制台/信号助手）与隐藏 `taskkill` 异常回收，无三方依赖，全程不弹安装向导或控制台窗口。

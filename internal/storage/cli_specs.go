@@ -38,7 +38,7 @@ func builtinDirs() map[string][]string {
 		"opencode":    {filepath.Dir(runtime.OpenCodeAuthPath())},
 		"antigravity": {filepath.Dir(runtime.AgyTokenPath())},
 	}
-	home := runtime.ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	dirs["kimi"] = append(dirs["kimi"], filepath.Join(home, ".kimi-code"), filepath.Join(home, ".kimi"))
 	dirs["devin"] = append(dirs["devin"], filepath.Join(home, ".config", "devin"))
 	if local := os.Getenv("LOCALAPPDATA"); local != "" {

@@ -218,7 +218,6 @@ func TestBrowserHTTPConfigOriginAndEnableMCP(t *testing.T) {
 
 func TestBrowserUninstallFolderBehavior(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("CLOWDER_HOST_HOME", home)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 

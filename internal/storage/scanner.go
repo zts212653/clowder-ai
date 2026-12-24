@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
 var rotated = regexp.MustCompile(`^server\.log\.[0-9]+$`)
@@ -81,7 +80,7 @@ func (s Sources) dataEntries(ctx context.Context) ([]Entry, error) {
 		}
 	}
 	add("backups", filepath.Join(dir, "library", "backups"), "library_backup")
-	home := runtime.ResolveHostHomeDir()
+	home := procutil.HostHomeDir()
 	add("sessions", filepath.Join(home, ".clowder", "pi-sessions"), "")
 	add("browser", filepath.Join(home, "Clowder Browser Extension"), "")
 	if goruntime.GOOS == "windows" {

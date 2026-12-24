@@ -26,7 +26,6 @@ type AgentTemplatesCatalog struct {
 	Locale   i18n.Locale    `json:"locale"`
 	Style    store.UIStyle  `json:"style"`
 	Roles    []RoleTemplate `json:"roles"`
-	Presets  []struct{}     `json:"presets"`
 	Adapters []string       `json:"adapters"`
 }
 
@@ -269,7 +268,6 @@ func buildAgentTemplatesCatalog(style store.UIStyle, loc i18n.Locale) AgentTempl
 		Locale:   loc,
 		Style:    style,
 		Roles:    roles,
-		Presets:  []struct{}{}, // Legacy clients read presets.length.
 		Adapters: adapters,
 	}
 }

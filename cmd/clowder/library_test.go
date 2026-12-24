@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -88,44 +87,5 @@ func TestLibraryCLIWorkflow(t *testing.T) {
 	restoreOut := run("", "instructions", "restore", library.UserProfileSetID)
 	if !strings.Contains(restoreOut, library.UserProfileSetID) {
 		t.Fatalf("unexpected restore output:\n%s", restoreOut)
-	}
-}
-
-func TestLibraryCLIUsesClowderHostHomeUnderIsolatedHome(t *testing.T) {
-	binDir := t.TempDir()
-	name, content := "codex", "#!/bin/sh\nexit 0\n"
-	if runtime.GOOS == "windows" {
-		name, content = "codex.cmd", "@echo off\r\nexit /b 0\r\n"
-	}
-	if err := os.WriteFile(filepath.Join(binDir, name), []byte(content), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir)
-
-	isoHome := filepath.Join(t.TempDir(), "isolated")
-	hostHome := filepath.Join(t.TempDir(), "host")
-	if err := os.MkdirAll(isoHome, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(hostHome, ".codex"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("HOME", isoHome)
-	t.Setenv("USERPROFILE", isoHome)
-	t.Setenv("CLOWDER_HOST_HOME", hostHome)
-	t.Setenv("CODEX_HOME", "")
-
-	dbPath := filepath.Join(hostHome, ".clowder-l", "clowder.db")
-	var out bytes.Buffer
-	if err := runLibraryCLI([]string{"targets"}, dbPath, strings.NewReader(""), &out); err != nil {
-		t.Fatalf("clowder library targets failed: %v\nout=%s", err, out.String())
-	}
-	wantCodexInstr := filepath.Join(hostHome, ".codex", "AGENTS.md")
-	if !strings.Contains(out.String(), wantCodexInstr) {
-		t.Fatalf("expected targets to point to host home %q, got:\n%s", wantCodexInstr, out.String())
-	}
-	if strings.Contains(out.String(), isoHome) {
-		t.Fatalf("targets leaked isolated HOME %q:\n%s", isoHome, out.String())
 	}
 }

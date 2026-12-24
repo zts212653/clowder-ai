@@ -97,7 +97,7 @@ type Instance struct {
 }
 
 // DefaultDBPath returns CLOWDER_DATA_PATH when set in the environment,
-// otherwise ~/.clowder-l/clowder.db (preferring CLOWDER_HOST_HOME when HOME is isolated).
+// otherwise ~/.clowder-l/clowder.db.
 func DefaultDBPath() string {
 	if v := strings.TrimSpace(os.Getenv("CLOWDER_DATA_PATH")); v != "" {
 		return v

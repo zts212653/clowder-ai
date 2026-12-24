@@ -190,15 +190,11 @@ func runBrowserInstallCLI(rest []string, defaultDB string, out io.Writer) error 
 func runBrowserUninstallCLI(rest []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("browser uninstall", flag.ContinueOnError)
 	removeFolder := fs.Bool("remove-folder", false, "Also delete ~/Clowder Browser Extension folder on disk")
-	keepFolder := fs.Bool("keep-folder", false, "Keep ~/Clowder Browser Extension folder on disk (default, kept for compatibility)")
 	openChrome := fs.Bool("open", false, "Open Chrome extension details page to remove it from Chrome")
 	apiURL := fs.String("api", "", "Clowder server base URL")
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
 	if err := fs.Parse(rest); err != nil {
 		return err
-	}
-	if *removeFolder && *keepFolder {
-		return fmt.Errorf("不能同时指定 --remove-folder 和 --keep-folder")
 	}
 	wantRemoveFolder := *removeFolder
 	base := resolveBrowserAPIURL(*apiURL, *dataPath)

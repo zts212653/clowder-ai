@@ -688,7 +688,7 @@ func (lf logLineFilter) matches(line string) bool {
 
 func extractLineLevel(line string) (applog.Level, bool) {
 	// Structured applog format: "2006-01-02 15:04:05.000 INF [comp] ..."
-	if len(line) >= 27 && line[23] == ' ' && line[27] == ' ' {
+	if len(line) >= 28 && line[23] == ' ' && line[27] == ' ' {
 		switch line[24:27] {
 		case "DBG":
 			return applog.LevelDebug, true

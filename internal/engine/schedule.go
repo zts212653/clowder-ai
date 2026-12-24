@@ -301,13 +301,6 @@ func (e *Engine) prepareScheduleTopicBeforeTrigger(ctx context.Context, sched st
 			_ = e.store.ClearAgentSession(ctx, tp.ID, aid)
 		}
 	}
-	if tp.DMCountUsed > 0 {
-		tp.DMCountUsed = 0
-		if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
-			tp = updated
-			e.publishTopicUpdated(tp)
-		}
-	}
 	return tp
 }
 
@@ -332,14 +325,10 @@ func (e *Engine) deliverScheduleMessage(
 	if attachedCheckOut != "" {
 		steerPayload += fmt.Sprintf("\n\n[%s]\n%s", i18n.Pick(loc, "前置检查输出", "Pre-check Output"), attachedCheckOut)
 	}
-	steerMeta := &steerContext{
-		senderName: schedPrefix + " · " + name,
-		preview:    summarizeSteerPreview(prompt, nil),
-	}
 	var steeredIDs, queuedIDs []string
 	for _, id := range targetIDs {
 		if e.isAgentActive(tp.ID, id) {
-			if ok, _ := e.trySteerActive(tp.ID, id, steerPayload, schedMsg.ID, steerMeta); ok {
+			if ok, _ := e.trySteerActive(tp.ID, id, steerPayload, schedMsg.ID, true); ok {
 				steeredIDs = append(steeredIDs, id)
 				continue
 			}

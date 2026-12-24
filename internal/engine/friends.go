@@ -544,12 +544,8 @@ func formatFriendRoutingNote(who string, isWorkReply, fromHuman bool, loc i18n.L
 
 func (e *Engine) steerOrEnqueueFriendMessage(topicID, agentID string, isFriendTopic bool, msg store.Message, hop int, steerPrompt, routingNote string) {
 	incomingFriendID, incomingThreadID := extractFriendTriggerContext(msg)
-	steerMeta := &steerContext{
-		senderName: msg.SenderName,
-		preview:    summarizeSteerPreview(msg.Content, msg.Attachments),
-	}
 	rtAtts := toRuntimeAttachments(msg.Attachments)
-	if e.trySteerFriendActive(topicID, agentID, isFriendTopic, incomingFriendID, incomingThreadID, steerPrompt, msg.ID, steerMeta, rtAtts...) {
+	if e.trySteerFriendActive(topicID, agentID, isFriendTopic, incomingFriendID, incomingThreadID, steerPrompt, msg.ID, rtAtts...) {
 		return
 	}
 	_ = e.enqueue(queuedTask{
@@ -561,14 +557,14 @@ func (e *Engine) steerOrEnqueueFriendMessage(topicID, agentID string, isFriendTo
 	})
 }
 
-func (e *Engine) trySteerFriendActive(topicID, agentID string, isFriendTopic bool, friendDeviceID, threadID, promptText, seenMsgID string, steerMeta *steerContext, attachments ...runtime.Attachment) bool {
+func (e *Engine) trySteerFriendActive(topicID, agentID string, isFriendTopic bool, friendDeviceID, threadID, promptText, seenMsgID string, attachments ...runtime.Attachment) bool {
 	if e.hasRemoteSlot(topicID, agentID) {
 		// In a dedicated friend topic we cannot verify the predecessor's active threadId,
 		// so enqueue locally and let waitForPredecessorSlots serialize after handover drains.
 		if isFriendTopic {
 			return false
 		}
-		ok, _ := e.trySteerRemote(topicID, agentID, promptText, seenMsgID, steerMeta, attachments...)
+		ok, _ := e.trySteerRemote(topicID, agentID, promptText, seenMsgID, true, attachments...)
 		return ok
 	}
 	allowLocked := func(s *agentSlot) bool {
@@ -580,7 +576,7 @@ func (e *Engine) trySteerFriendActive(topicID, agentID string, isFriendTopic boo
 		}
 		return threadID != "" && s.activeFriendThreadID == threadID && s.activeFriendDeviceID == friendDeviceID
 	}
-	ok, _ := e.trySteerLocalWithGuard(topicID, agentID, promptText, seenMsgID, steerMeta, allowLocked, attachments...)
+	ok, _ := e.trySteerLocalWithGuard(topicID, agentID, promptText, seenMsgID, true, allowLocked, attachments...)
 	return ok
 }
 
