@@ -172,8 +172,6 @@ func literalInText(text, lit string) bool {
 type searchHit struct {
 	rowid   int64
 	updated int64
-	text    string
-	key     string
 	full    bool
 	score   float64
 }
@@ -184,7 +182,9 @@ type searchHit struct {
 // match, so one coincidental bigram cannot pull in unrelated memories).
 func (p searchPlan) hit(text, key string) (bool, float64) {
 	lt, lk := strings.ToLower(text), strings.ToLower(key)
-	full := strings.Contains(lt, p.lowered) || (lk != "" && strings.Contains(lk, p.lowered))
+	// Whole-query weighting reuses the same ASCII word boundaries as segment
+	// matching, so GitHub project cannot claim a full hit for GitHub PR.
+	full := literalInText(lt, p.lowered) || (lk != "" && literalInText(lk, p.lowered))
 	score := 0.0
 	for _, seg := range p.segments {
 		if seg.han {
@@ -299,25 +299,32 @@ func searchFallbackClause(hanText, wordText, keyTerms []string) (string, []any) 
 }
 
 func (s *Store) searchByPlan(ctx context.Context, a Actor, q Query, plan searchPlan) ([]Memory, error) {
-	query, args := searchQuerySQL(a, q, plan)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer tx.Rollback()
+	query, args := searchQuerySQL(a, q, plan)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
 	hits := make([]searchHit, 0, 16)
 	for rows.Next() {
 		var h searchHit
-		if err := rows.Scan(&h.rowid, &h.text, &h.key, &h.updated); err != nil {
+		var text, key string
+		if err := rows.Scan(&h.rowid, &text, &key, &h.updated); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
-		h.full, h.score = plan.hit(h.text, h.key)
+		h.full, h.score = plan.hit(text, key)
 		if h.score <= 0 {
 			continue
 		}
 		hits = append(hits, h)
 	}
 	if err := rows.Err(); err != nil {
+		_ = rows.Close()
 		return nil, err
 	}
 	if err := rows.Close(); err != nil {
@@ -362,7 +369,7 @@ func (s *Store) searchByPlan(ctx context.Context, a Actor, q Query, plan searchP
 		marks[i] = "?"
 		idArgs[i] = h.rowid
 	}
-	prows, err := s.db.QueryContext(ctx, "SELECT rowid, payload FROM memories WHERE archived='' AND rowid IN ("+strings.Join(marks, ",")+")", idArgs...)
+	prows, err := tx.QueryContext(ctx, "SELECT rowid, payload FROM memories WHERE archived='' AND rowid IN ("+strings.Join(marks, ",")+")", idArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +426,18 @@ func (s *Store) Search(ctx context.Context, a Actor, q Query) ([]Memory, error) 
 	}
 	plan := parseSearchPlan(q.Query)
 	if len(plan.segments) == 0 {
-		return []Memory{}, nil
+		return s.searchExact(ctx, a, q)
 	}
 	return s.searchByPlan(ctx, a, q, plan)
+}
+
+// searchExact keeps the legacy exact-substring lookup for a non-empty query
+// with neither Han bigrams nor ASCII word segments (e.g. Japanese kana or
+// Korean text), so non-Han/non-ASCII phrasing does not regress to no results.
+func (s *Store) searchExact(ctx context.Context, a Actor, q Query) ([]Memory, error) {
+	cond, args := visibleCond(a, q)
+	lower := strings.ToLower(q.Query)
+	cond += " AND (instr(lower(m.text),?)>0 OR instr(lower(coalesce(json_extract(m.payload,'$.key'),'')),?)>0)"
+	args = append(args, lower, lower)
+	return queryMemories(ctx, s.db, "SELECT m.payload FROM memories m WHERE "+cond+" ORDER BY m.updated DESC,m.rowid DESC LIMIT ?", append(args, q.Limit)...)
 }

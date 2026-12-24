@@ -125,6 +125,40 @@ func TestSearchQueryOnlyVisibilityArchiveIsolation(t *testing.T) {
 	_ = projB
 }
 
+func TestSearchQueryOnlyFullHitUsesWordBoundaries(t *testing.T) {
+	t.Parallel()
+	svc := openSvc(t, t.TempDir())
+	actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "pa")}
+
+	// GitHub project must not claim a full "GitHub PR" hit; the real PR row wins.
+	save(t, svc, actor, Input{Text: "GitHub project 说明", Scope: ScopeProject})
+	goodPR := save(t, svc, actor, Input{Text: "GitHub 的 PR 记录", Scope: ScopeProject})
+	got := searchIDs(t, svc, actor, Query{Query: "GitHub PR", Limit: 1})
+	must(t, len(got) == 1 && got[0] == goodPR.ID, "GitHub PR full-hit boundary %v", got)
+
+	// 138602100 must not claim a full "Ruleset 13860210" hit.
+	save(t, svc, actor, Input{Text: "Ruleset 138602100 已授权", Scope: ScopeProject})
+	goodNum := save(t, svc, actor, Input{Text: "Ruleset 编号 13860210 已授权", Scope: ScopeProject})
+	got = searchIDs(t, svc, actor, Query{Query: "Ruleset 13860210", Limit: 1})
+	must(t, len(got) == 1 && got[0] == goodNum.ID, "Ruleset 13860210 full-hit boundary %v", got)
+}
+
+func TestSearchQueryOnlyNonASCIIExactFallback(t *testing.T) {
+	t.Parallel()
+	svc := openSvc(t, t.TempDir())
+	actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "pa")}
+
+	jp := save(t, svc, actor, Input{Text: "メモリ ルール の 記録", Scope: ScopeProject})
+	save(t, svc, actor, Input{Text: "メモリ 整理 記録", Scope: ScopeProject})
+	got := searchIDs(t, svc, actor, Query{Query: "メモリ ルール", Limit: 10})
+	must(t, len(got) == 1 && got[0] == jp.ID, "japanese kana exact fallback %v", got)
+
+	kr := save(t, svc, actor, Input{Text: "메모리 정리 규칙", Scope: ScopeProject})
+	save(t, svc, actor, Input{Text: "정리 규칙", Scope: ScopeProject})
+	got = searchIDs(t, svc, actor, Query{Query: "메모리 정리", Limit: 10})
+	must(t, len(got) == 1 && got[0] == kr.ID, "korean hangul exact fallback %v", got)
+}
+
 func TestSearchQueryOnlyLeavesDatabaseUntouched(t *testing.T) {
 	t.Parallel()
 	svc := openSvc(t, t.TempDir())
