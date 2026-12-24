@@ -234,6 +234,10 @@ func TestCompanionLoopAndMemoryRemoveCLIRespectsLockedMemory(t *testing.T) {
 	eng := engine.New(st, reg)
 	srv := server.New(st, eng, reg)
 	defer srv.Close()
+	// The companion endpoints lazily create a manager rooted at the default
+	// data directory when none is set; pin it to the temp dir so the test
+	// never writes into the real HOME.
+	srv.SetCompanionManager(companion.NewManager(filepath.Join(dir, "companion"), st, eng, reg))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
