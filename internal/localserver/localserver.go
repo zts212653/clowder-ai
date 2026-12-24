@@ -55,6 +55,7 @@ type Instance struct {
 	version          string
 	pid              int
 	managedByDesktop bool
+	startedAt        time.Time
 
 	dirLockMu sync.Mutex
 	dirLock   *handoff.ServerLock
@@ -253,24 +254,14 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 	srv.SetManagedByDesktop(opts.ManagedByDesktop)
 
 	pid := os.Getpid()
-	if err := WriteState(absData, State{
-		PID:              pid,
-		Addr:             actualAddr,
-		DataPath:         absData,
-		Version:          ver,
-		StartedAt:        startedAt.Format(time.RFC3339),
-		LogPath:          LogPath(absData),
-		ManagedByDesktop: opts.ManagedByDesktop,
-	}); err != nil {
-		log.Printf("warn: write server state: %v", err)
-	}
-
 	httpSrv := &http.Server{
 		Addr:              actualAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, opts.ManagedByDesktop, dirLock, ln, st, eng, srv, httpSrv, bridgeCancel, logCloser, opts.Handover, taken)
+	inst.startedAt = startedAt
+	inst.publishState()
 	if err := launchStartInstance(inst, taken, allTakenSlots, plannedManifest); err != nil {
 		return nil, err
 	}
@@ -597,6 +588,20 @@ func (inst *Instance) releaseServerLock() {
 	lock.Release()
 }
 
+func (inst *Instance) publishState() {
+	if err := WriteState(inst.dataPath, State{
+		PID:              inst.pid,
+		Addr:             inst.addr,
+		DataPath:         inst.dataPath,
+		Version:          inst.version,
+		StartedAt:        inst.startedAt.Format(time.RFC3339),
+		LogPath:          LogPath(inst.dataPath),
+		ManagedByDesktop: inst.managedByDesktop,
+	}); err != nil {
+		log.Printf("warn: write server state: %v", err)
+	}
+}
+
 func (inst *Instance) retakeServerLock() bool {
 	inst.dirLockMu.Lock()
 	if inst.dirLock != nil {
@@ -616,6 +621,8 @@ func (inst *Instance) retakeServerLock() bool {
 		lock.Release()
 	}
 	inst.dirLockMu.Unlock()
+	// An aborted successor may have replaced and removed server.json before returning the lock.
+	inst.publishState()
 	return true
 }
 

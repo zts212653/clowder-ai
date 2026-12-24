@@ -205,3 +205,66 @@ func itoa(v int) string {
 	}
 	return string(buf[i:])
 }
+
+func TestRollbackRestoresServerStateAfterSuccessorAborts(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "clowder.db")
+	done := make(chan error, 1)
+	hooks := &HandoverHooks{HandshakeTimeout: 3 * time.Second, LaunchSuccessor: func(_, _, _ string) error {
+		ptr := filepath.Join(dir, "handover.json")
+		raw, err := os.ReadFile(ptr)
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(ptr, []byte(replaceFirstPID(string(raw), os.Getpid(), os.Getppid())), 0600); err != nil {
+			return err
+		}
+		go func() {
+			done <- func() error {
+				pid := os.Getpid() + 100000
+				taken, err := handoff.Take(dir, db, handoff.Hello{PID: pid, Version: "new"}, 3*time.Second)
+				if err != nil {
+					return err
+				}
+				defer taken.Close()
+				defer taken.Listener.Close()
+				lock, err := handoff.AcquireServerLockWithWait(db, 2*time.Second)
+				if err != nil {
+					return err
+				}
+				defer lock.Release()
+				// A successor publishes its state before ACK and clears it on failed startup.
+				if err = handoff.WriteState(db, handoff.State{PID: pid, Addr: taken.Meta.Addr, DataPath: db}); err != nil {
+					return err
+				}
+				handoff.RemoveStateIfOwner(db, pid)
+				return nil
+			}()
+		}()
+		return nil
+	}}
+	old, err := Start(context.Background(), Options{Addr: "127.0.0.1:0", DataPath: db, Version: "old", ManagedByDesktop: true, Handover: hooks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close(context.Background())
+	before, err := handoff.ReadState(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = old.Handover(context.Background(), server.HandoverRequest{}); err == nil {
+		t.Fatal("expected failed handover")
+	}
+	select {
+	case err = <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("successor did not abort")
+	}
+	after, err := handoff.ReadState(db)
+	if err != nil || *after != *before || old.HandedOff() {
+		t.Fatalf("rollback did not restore predecessor: before=%+v after=%+v err=%v", before, after, err)
+	}
+}
