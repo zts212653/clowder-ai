@@ -21,39 +21,20 @@ import (
 
 // transcripts.go imports v1 session transcripts into the v2 store.
 //
-// v1 layout (census 2026-12-24, see the go-v2 migration evaluation doc 8.6 /
-// 9.4 / 9.5): threads/<threadId>/<adapter>/sessions/<uuid>/ contains an
-// invocations.v1.sqlite plus an append-only JSONL sidecar (events.live.jsonl
-// and/or events.jsonl). Each JSONL line is one self-contained event envelope:
-//
-//	{"v":1,"t":<ms>,"threadId","catId","sessionId","invocationId","eventNo","event":{...}}
-//
-// JSONL is the primary source: only there do request_generation_assembled
-// envelopes carry the user prompt (the message-channel body tail holds the
-// conversation-history block whose lines look like
-// [<msgId>] [<time> <speaker>] <text>, anchored by channel sourceRefs). The
-// canonical table is the fallback for sessions without JSONL events: its
-// projections carry assistant text but never the user prompt. Storage
-// generations handled:
-//
-//   - self-contained canonical projections (assistant side)
-//   - evidence-format canonical rows (projection empty; events read from the
-//     JSONL sidecar, so the JSONL path covers them)
-//   - live-only sessions (canonical empty, events.live.jsonl has the events)
-//
-// ETL rules:
-//   - one v1 thread becomes one v2 topic (sessions ordered by first event t)
-//   - one invocation becomes one turn: the assembled envelope yields the user
-//     message; text events fold into one assistant reply. textMode append
-//     concatenates, replace starts a new segment; segments join with newline
-//   - error events land in the assistant message error_text with status=error
-//   - tool_use / tool_result / system_info / done / session_init /
-//     request_generation_observed|terminal events produce no messages
-//
-// Import is idempotent per thread: a topic whose message count already
-// matches the plan is skipped; on mismatch the topic is rebuilt, so an
-// interrupted import heals on the next run. Directories named
-// storage-trash are skipped.
+// A v1 session directory holds an invocations.v1.sqlite and/or append-only
+// JSONL sidecars (events.live.jsonl / events.jsonl) whose lines are
+// self-contained event envelopes
+// ({"v":1,"t":...,"threadId","sessionId","invocationId","eventNo","event":{...}}).
+// JSONL is the primary source: only assembled envelopes there carry the user
+// prompt (message-channel body tail, anchored by channel sourceRefs);
+// canonical projections are an assistant-only fallback. One v1 thread becomes
+// one v2 topic (sessions ordered by first event time); one invocation becomes
+// one turn: the user message plus text events folded into a single assistant
+// reply (textMode append concatenates, replace starts a new segment, segments
+// join with newline); error events set error_text with status=error; tool and
+// lifecycle events produce no messages. Import is idempotent per thread via
+// message-count comparison with deterministic rebuild on mismatch, and
+// storage-trash directories are skipped.
 
 const (
 	v1InvocationDBName  = "invocations.v1.sqlite"
