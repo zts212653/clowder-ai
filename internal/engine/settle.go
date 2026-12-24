@@ -70,38 +70,28 @@ func (e *Engine) maybeReturnSingleHandoff(topicID string, speaker store.Agent, r
 	return true
 }
 
-// reportDeliveryFailure surfaces an asynchronous dispatch failure without claiming
-// success: logs the raw error, posts a visible system notice, and marks the topic
-// as TopicError only when no other member is still actively working there. While
-// another member is busy the running state is preserved and the notice carries the
-// error; excludeAgentID is the member whose turn produced this delivery failure.
-func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeAgentID string) {
-	if err == nil {
-		return
+func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeAgentID string, idleKnown ...bool) {
+	idle := len(idleKnown) > 0 && idleKnown[0]
+	if len(idleKnown) == 0 {
+		e.mu.Lock()
+		idle = !e.topicHasBusyLocked(topicID, excludeAgentID)
+		e.mu.Unlock()
 	}
 	applog.Error("engine", "delivery.failed", "topic", applog.ShortID(topicID), "what", what, "err", err)
 	text := fmt.Sprintf("%s：%v", what, err)
 	e.publishSystemNotice(topicID, text)
-	e.mu.Lock()
-	otherBusy := e.topicHasBusyLocked(topicID, excludeAgentID)
-	e.mu.Unlock()
-	if otherBusy {
-		return
+	if idle {
+		e.updateTopicStatus(topicID, store.TopicError, text)
 	}
-	e.updateTopicStatus(topicID, store.TopicError, text)
 }
 
-// dispatchHandoffReturn enqueues or dispatches the return handoff back to returnTo.
-// It returns the raw failure when the queue state cannot be read, the persistent
-// enqueue fails, or the direct dispatch is rejected; callers must surface it.
 func (e *Engine) dispatchHandoffReturn(topicID, returnTo, senderName, returnGoal string, reply store.Message, hop int) error {
-	ctx := context.Background()
-	paused, qErr := e.store.IsTopicQueuePaused(ctx, topicID)
+	paused, qErr := e.store.IsTopicQueuePaused(context.Background(), topicID)
 	if qErr != nil {
 		return fmt.Errorf("read topic queue state: %w", qErr)
 	}
 	if e.isAgentActive(topicID, returnTo) || paused {
-		if _, err := e.enqueuePersistentEntry(ctx, store.QueueEntry{
+		if _, err := e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
 			TopicID:         topicID,
 			SourceType:      store.QueueSourceHandoff,
 			SourceMessageID: reply.ID,
@@ -148,8 +138,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 			}
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", reply.Action.Targets[0], "mode", "handoff", "hop", reply.HopDepth+1)
 			handoffTarget := reply.Action.Targets[0]
-			qCtx := context.Background()
-			paused, qErr := e.store.IsTopicQueuePaused(qCtx, topicID)
+			paused, qErr := e.store.IsTopicQueuePaused(context.Background(), topicID)
 			if qErr != nil {
 				e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), fmt.Errorf("read topic queue state: %w", qErr), speaker.ID)
 				return
@@ -159,7 +148,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 				if summary == "" {
 					summary = summarizeSteerPreview(reply.Content, nil)
 				}
-				if _, err := e.enqueuePersistentEntry(qCtx, store.QueueEntry{
+				if _, err := e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
 					TopicID:         topicID,
 					SourceType:      store.QueueSourceHandoff,
 					SourceMessageID: reply.ID,

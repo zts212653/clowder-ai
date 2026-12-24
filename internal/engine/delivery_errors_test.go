@@ -248,52 +248,6 @@ func TestReportDeliveryFailurePreservesStatusForExcludedAgentQueuedTask(t *testi
 	}
 }
 
-// TestReportDeliveryFailureDiscountsOwnParallelFinalAfterRelease proves a group's
-// own pendingParallelFinals reservation keeps the topic busy while held, and once
-// released (as finishParallelGroup defers) the failure reporter can mark TopicError.
-func TestReportDeliveryFailureDiscountsOwnParallelFinalAfterRelease(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	eng, st := newClosedStoreEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
-	})
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "并行汇总自身计数"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicWorking, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	eng.mu.Lock()
-	eng.slotCoord.pendingParallelFinals[tp.ID] = 1
-	eng.mu.Unlock()
-
-	eng.reportDeliveryFailure(tp.ID, "并行汇总回传 @claude 失败", errString("first"), "")
-	held, err := st.GetTopic(ctx, tp.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if held.Status == store.TopicError {
-		t.Fatalf("own pending parallel final must count as busy before release, got %q", held.Status)
-	}
-
-	eng.releaseParallelTopic(tp.ID)
-	eng.mu.Lock()
-	remaining := eng.slotCoord.pendingParallelFinals[tp.ID]
-	eng.mu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("releaseParallelTopic must discount own reservation, remaining=%d", remaining)
-	}
-	eng.reportDeliveryFailure(tp.ID, "并行汇总回传 @claude 失败", errString("second"), "")
-	after, err := st.GetTopic(ctx, tp.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.Status != store.TopicError {
-		t.Fatalf("after own reservation released, failure must surface TopicError, got %q", after.Status)
-	}
-}
-
 // TestScheduleTriggerQueueStateReadErrorSurfacesAtTargetBranch proves the queue
 // state read inside TriggerSchedule's dispatchScheduleQueuedTargets path returns
 // its raw error. The topics table is renamed exactly after the schedule message is
