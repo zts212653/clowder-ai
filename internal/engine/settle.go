@@ -64,14 +64,34 @@ func (e *Engine) maybeReturnSingleHandoff(topicID string, speaker store.Agent, r
 	}
 	returnGoal := fmt.Sprintf("验收 %s 的产出，决定下一步推进或向人类统一汇报", speaker.DisplayName)
 	applog.Info("engine", "handoff.return", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", returnTo, "hop", reply.HopDepth+1)
-	e.dispatchHandoffReturn(topicID, returnTo, speaker.DisplayName, returnGoal, reply, reply.HopDepth+1)
+	if err := e.dispatchHandoffReturn(topicID, returnTo, speaker.DisplayName, returnGoal, reply, reply.HopDepth+1); err != nil {
+		e.reportDeliveryFailure(topicID, fmt.Sprintf("回传 @%s 失败", returnTo), err, speaker.ID)
+	}
 	return true
 }
 
-func (e *Engine) dispatchHandoffReturn(topicID, returnTo, senderName, returnGoal string, reply store.Message, hop int) {
-	qs, qErr := e.store.GetTopicQueueState(context.Background(), topicID)
-	if e.isAgentActive(topicID, returnTo) || (qErr == nil && qs.Paused) {
-		_, _ = e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
+func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeAgentID string, idleKnown ...bool) {
+	idle := len(idleKnown) > 0 && idleKnown[0]
+	if len(idleKnown) == 0 {
+		e.mu.Lock()
+		idle = !e.topicHasBusyLocked(topicID, excludeAgentID)
+		e.mu.Unlock()
+	}
+	applog.Error("engine", "delivery.failed", "topic", applog.ShortID(topicID), "what", what, "err", err)
+	text := fmt.Sprintf("%s：%v", what, err)
+	e.publishSystemNotice(topicID, text)
+	if idle {
+		e.updateTopicStatus(topicID, store.TopicError, text)
+	}
+}
+
+func (e *Engine) dispatchHandoffReturn(topicID, returnTo, senderName, returnGoal string, reply store.Message, hop int) error {
+	paused, qErr := e.store.IsTopicQueuePaused(context.Background(), topicID)
+	if qErr != nil {
+		return fmt.Errorf("read topic queue state: %w", qErr)
+	}
+	if e.isAgentActive(topicID, returnTo) || paused {
+		if _, err := e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
 			TopicID:         topicID,
 			SourceType:      store.QueueSourceHandoff,
 			SourceMessageID: reply.ID,
@@ -81,10 +101,15 @@ func (e *Engine) dispatchHandoffReturn(topicID, returnTo, senderName, returnGoal
 			Mode:            string(ModeExecute),
 			HandoffGoal:     returnGoal,
 			HopDepth:        hop,
-		})
-		return
+		}); err != nil {
+			return fmt.Errorf("enqueue handoff return to %s: %w", returnTo, err)
+		}
+		return nil
 	}
-	_ = e.dispatchTargets(topicID, []string{returnTo}, ModeExecute, reply, false, returnGoal, "", hop, "")
+	if err := e.dispatchTargets(topicID, []string{returnTo}, ModeExecute, reply, false, returnGoal, "", hop, ""); err != nil {
+		return fmt.Errorf("dispatch handoff return to %s: %w", returnTo, err)
+	}
+	return nil
 }
 
 func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, returnToAgentID string, suppressReturn bool) {
@@ -113,13 +138,17 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 			}
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", reply.Action.Targets[0], "mode", "handoff", "hop", reply.HopDepth+1)
 			handoffTarget := reply.Action.Targets[0]
-			qs, qErr := e.store.GetTopicQueueState(context.Background(), topicID)
-			if e.isAgentActive(topicID, handoffTarget) || (qErr == nil && qs.Paused) {
+			paused, qErr := e.store.IsTopicQueuePaused(context.Background(), topicID)
+			if qErr != nil {
+				e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), fmt.Errorf("read topic queue state: %w", qErr), speaker.ID)
+				return
+			}
+			if e.isAgentActive(topicID, handoffTarget) || paused {
 				summary := strings.TrimSpace(reply.Action.Goal)
 				if summary == "" {
 					summary = summarizeSteerPreview(reply.Content, nil)
 				}
-				_, _ = e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
+				if _, err := e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
 					TopicID:         topicID,
 					SourceType:      store.QueueSourceHandoff,
 					SourceMessageID: reply.ID,
@@ -129,10 +158,14 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 					Mode:            string(ModeExecute),
 					HandoffGoal:     reply.Action.Goal,
 					HopDepth:        reply.HopDepth + 1,
-				})
+				}); err != nil {
+					e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), fmt.Errorf("enqueue handoff to %s: %w", handoffTarget, err), speaker.ID)
+				}
 				return
 			}
-			_ = e.dispatchTargetsWithOptions(topicID, reply.Action.Targets[:1], ModeExecute, reply, false, reply.Action.Goal, reply.Action.Effort, "", reply.HopDepth+1, reply.Action.ThenNotify, nil)
+			if err := e.dispatchTargetsWithOptions(topicID, reply.Action.Targets[:1], ModeExecute, reply, false, reply.Action.Goal, reply.Action.Effort, "", reply.HopDepth+1, reply.Action.ThenNotify, nil); err != nil {
+				e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), err, speaker.ID)
+			}
 			return
 		case "parallel":
 			if len(reply.Action.Targets) == 0 {

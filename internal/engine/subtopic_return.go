@@ -41,7 +41,14 @@ func (e *Engine) canConsumeSpawnReturn(ctx context.Context, tp store.Topic, excl
 	if stillBusy {
 		return false
 	}
-	if qs, err := e.store.GetTopicQueueState(ctx, tp.ID); err == nil && len(qs.Items) > 0 {
+	qs, qErr := e.store.GetTopicQueueState(ctx, tp.ID)
+	if qErr != nil {
+		// Fail closed: without the queue state we cannot prove the subtopic has no
+		// pending work, so do not consume the one-shot return hook yet.
+		applog.Warn("engine", "subtopic.return_queue_state_failed", "subtopic", applog.ShortID(tp.ID), "err", qErr)
+		return false
+	}
+	if len(qs.Items) > 0 {
 		return false
 	}
 	if rem, err := e.store.CountPendingApprovalsByTopic(ctx, tp.ID); err == nil && rem > 0 {

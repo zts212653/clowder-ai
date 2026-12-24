@@ -213,7 +213,10 @@ func (e *Engine) tryDeferQueuedUserMessage(
 	routing RoutingDecision,
 ) (PostResult, bool, error) {
 	qs, qErr := e.store.GetTopicQueueState(ctx, in.TopicID)
-	shouldDefer := qErr == nil && qs.Paused
+	if qErr != nil {
+		return PostResult{}, true, fmt.Errorf("read topic queue state: %w", qErr)
+	}
+	shouldDefer := qs.Paused
 	if !shouldDefer {
 		for _, id := range routing.TargetAgentIDs {
 			if e.isAgentActive(in.TopicID, id) {
@@ -222,7 +225,7 @@ func (e *Engine) tryDeferQueuedUserMessage(
 			}
 		}
 	}
-	if !shouldDefer && qErr == nil && len(qs.Items) > 0 {
+	if !shouldDefer && len(qs.Items) > 0 {
 		queuedSet := map[string]bool{}
 		for _, it := range qs.Items {
 			for _, tid := range it.PendingTargets {
@@ -293,6 +296,7 @@ func (e *Engine) deliverUserMessageToTargets(
 	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing)
 
 	var queuedEntry *store.QueueEntry
+	var enqueueErr error
 	if len(plan.persistentQueueTargets) > 0 {
 		if entry, enqErr := e.enqueuePersistentEntry(ctx, store.QueueEntry{
 			TopicID:         in.TopicID,
@@ -307,6 +311,8 @@ func (e *Engine) deliverUserMessageToTargets(
 			Priority:        0,
 		}); enqErr == nil {
 			queuedEntry = &entry
+		} else {
+			enqueueErr = enqErr
 		}
 	}
 
@@ -315,6 +321,11 @@ func (e *Engine) deliverUserMessageToTargets(
 		if err := e.dispatchTargetsWithPriority(in.TopicID, plan.immediateTargets, routing.Mode, userMsg, routing.Critique, "", "", 0, "", plan.prioritizeTargets); err != nil {
 			return res, err
 		}
+	}
+	if enqueueErr != nil {
+		// The message is already persisted and any immediate targets were dispatched;
+		// return the raw enqueue error instead of claiming the batch succeeded.
+		return res, fmt.Errorf("enqueue user message targets: %w", enqueueErr)
 	}
 	if queuedEntry != nil {
 		if snap, err := e.buildQueueSnapshot(ctx, in.TopicID); err == nil {

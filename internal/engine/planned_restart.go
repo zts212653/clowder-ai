@@ -545,19 +545,19 @@ func (e *Engine) hasSlotBusyOrQueued(topicID, agentID string) bool {
 	return len(e.remoteSlots[key]) > 0
 }
 
-func (e *Engine) hasPendingQueueTarget(ctx context.Context, topicID, agentID string) bool {
+func (e *Engine) hasPendingQueueTarget(ctx context.Context, topicID, agentID string) (bool, error) {
 	qs, err := e.store.GetTopicQueueState(ctx, topicID)
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, item := range qs.Items {
 		for _, target := range item.PendingTargets {
 			if target == agentID {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 func isSupersedingAfterRestart(m store.Message, agentID string) bool {
@@ -658,7 +658,12 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 	if e.hasSlotBusyOrQueued(turn.TopicID, turn.AgentID) {
 		return false
 	}
-	if e.hasPendingQueueTarget(ctx, turn.TopicID, turn.AgentID) {
+	// Fail closed on queue-state read errors: without the queue state we cannot prove
+	// this restart candidate has no pending duplicate, so skip instead of double-running.
+	if pending, qErr := e.hasPendingQueueTarget(ctx, turn.TopicID, turn.AgentID); qErr != nil {
+		applog.Warn("engine", "planned_restart.queue_state_failed", "topic", applog.ShortID(turn.TopicID), "agent", turn.AgentID, "err", qErr)
+		return false
+	} else if pending {
 		return false
 	}
 

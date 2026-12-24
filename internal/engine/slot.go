@@ -382,13 +382,17 @@ func (e *Engine) finalizeParallelLocked(g *parallelGroup) {
 	go e.finishParallelGroup(g)
 }
 
-func (e *Engine) releaseParallelTopic(topicID string) {
-	e.mu.Lock()
-	e.slotCoord.pendingParallelFinals[topicID]--
-	if e.slotCoord.pendingParallelFinals[topicID] == 0 {
+func (e *Engine) releaseParallelFinalLocked(topicID string) bool {
+	if n := e.slotCoord.pendingParallelFinals[topicID]; n > 1 {
+		e.slotCoord.pendingParallelFinals[topicID] = n - 1
+	} else if n == 1 {
 		delete(e.slotCoord.pendingParallelFinals, topicID)
 	}
-	idle := !e.handover.draining && !e.handover.shuttingDown && !e.topicHasBusyLocked(topicID, "")
+	return !e.handover.draining && !e.handover.shuttingDown && !e.topicHasBusyLocked(topicID, "")
+}
+func (e *Engine) releaseParallelTopic(topicID string) {
+	e.mu.Lock()
+	idle := e.releaseParallelFinalLocked(topicID)
 	e.mu.Unlock()
 	if idle {
 		e.settleWorkingTopicIfIdle(topicID)
@@ -399,16 +403,34 @@ func (e *Engine) releaseParallelTopic(topicID string) {
 func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	defer e.wg.Done()
 	topicID := g.topicID
-	var parallelErrMsg *store.Message
+	ctx := context.Background()
+	var summaryMsg *store.Message
+	var returnTarget string
+	var returnErr error
 	defer func() {
-		if parallelErrMsg != nil {
-			if latest, gErr := e.store.GetTopic(context.Background(), topicID); gErr == nil && latest.Status == store.TopicError {
-				e.maybeNotifySpawnReturnOnError(context.Background(), topicID, "", *parallelErrMsg, latest.StatusNote)
+		e.mu.Lock()
+		idle := e.releaseParallelFinalLocked(topicID)
+		e.mu.Unlock()
+		if returnErr != nil {
+			e.reportDeliveryFailure(topicID, fmt.Sprintf("并行汇总回传 @%s 失败", returnTarget), returnErr, "", idle)
+		} else if idle {
+			e.settleWorkingTopicIfIdle(topicID)
+			e.tryDrainTopic(topicID)
+		}
+		if returnErr != nil && !idle {
+			return
+		}
+		if returnErr != nil || returnTarget == "" {
+			if summaryMsg != nil {
+				if latest, gErr := e.store.GetTopic(ctx, topicID); gErr == nil && latest.Status == store.TopicError {
+					e.maybeNotifySpawnReturnOnError(ctx, topicID, "", *summaryMsg, latest.StatusNote)
+				}
 			}
 		}
+		if returnErr != nil {
+			e.tryDrainTopic(topicID)
+		}
 	}()
-	defer e.releaseParallelTopic(topicID)
-	ctx := context.Background()
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil || tp.Archived {
 		return
@@ -475,12 +497,12 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		return
 	}
 	e.broker.Publish(topicID, SSEEvent{Type: "message_created", Data: msg})
+	summaryMsg = &msg
 	if target == "" {
-		m := msg
-		parallelErrMsg = &m
 		return
 	}
-	e.dispatchHandoffReturn(topicID, target, "", "汇总各方并行产出并给出结论", msg, hop)
+	returnTarget = target
+	returnErr = e.dispatchHandoffReturn(topicID, target, "", "汇总各方并行产出并给出结论", msg, hop)
 }
 
 func (e *Engine) enqueue(task queuedTask) error {
