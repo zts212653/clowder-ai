@@ -8,9 +8,14 @@ import {
 import {
   mergeRestoredDraft,
   registerDraftInlineInserter,
+  registerDraftQuoteInserter,
   type DraftAttachment,
   type TopicDraft,
 } from "../../lib/draftStore";
+import {
+  appendQuoteBlockToDraftText,
+  formatQuoteBlockAppendText,
+} from "../../lib/selectionQuote";
 import { useI18n } from "../../lib/i18n";
 import { extractPastedLoopLinks } from "../../lib/loopLink";
 import { fetchAttachmentsAsFiles, resolvePastedUserMessage } from "../../lib/messageCopy";
@@ -325,9 +330,33 @@ function useComposerTextInserters({
     [insertFormattedAtRange],
   );
 
+  const insertQuoteBlock = useCallback(
+    (quoteBlock: string) => {
+      if (!quoteBlock) return;
+      onSetSendError("");
+      onClearNotice?.();
+      const cur = draftRef.current.text;
+      const inserted = formatQuoteBlockAppendText(cur, quoteBlock);
+      if (!inserted) return;
+      if (editorRef.current) {
+        editorRef.current.insertTextAtSelection(inserted, { start: cur.length, end: cur.length });
+      } else {
+        onDraftChange((prev) => ({
+          ...prev,
+          text: appendQuoteBlockToDraftText(prev.text, quoteBlock),
+        }));
+      }
+    },
+    [draftRef, editorRef, onSetSendError, onClearNotice, onDraftChange],
+  );
+
   useEffect(() => {
     return registerDraftInlineInserter(draftKey, (tokens) => insertInlineTokensAtRange(tokens));
   }, [draftKey, insertInlineTokensAtRange]);
+
+  useEffect(() => {
+    return registerDraftQuoteInserter(draftKey, insertQuoteBlock);
+  }, [draftKey, insertQuoteBlock]);
 
   const handlePickFilesClick = useCallback(() => {
     if (pickingFilesRef.current) return;

@@ -1,6 +1,7 @@
 import {
   ArrowUpRight,
   Bell,
+  CornerUpLeft,
   FileCode2,
   FileText,
   Film,
@@ -125,7 +126,11 @@ export function renderPillInner(seg: HighlightSegment) {
   if (seg.kind === "topic" && seg.topicRef) {
     return (
       <>
-        <MessageCircle size={12.5} className="composer-pill-ico" />
+        {seg.topicRef.messageId ? (
+          <CornerUpLeft size={11.5} className="composer-pill-ico" />
+        ) : (
+          <MessageCircle size={12.5} className="composer-pill-ico" />
+        )}
         <span className="composer-pill-label">{seg.topicLabel ?? seg.topicRef.topicId}</span>
       </>
     );
@@ -168,6 +173,17 @@ export function pillTitle(seg: HighlightSegment): string {
         );
   }
   if (seg.kind === "topic" && seg.topicRef) {
+    if (seg.topicRef.messageId) {
+      return seg.topicLabel
+        ? tr(
+            `引用来源「${seg.topicLabel}」（Backspace 整颗删除）`,
+            `Quote source "${seg.topicLabel}" (Backspace to remove)`,
+          )
+        : tr(
+            `引用原消息（Backspace 整颗删除）`,
+            `Quoted message (Backspace to remove)`,
+          );
+    }
     return seg.topicLabel
       ? tr(
           `话题「${seg.topicLabel}」(${seg.topicRef.raw})（Backspace 整颗删除）`,

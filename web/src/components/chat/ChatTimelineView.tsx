@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { lazy, Suspense, useMemo, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useMemo, type RefObject } from "react";
 import {
   isAgentReady,
   type ActiveAgentState,
@@ -18,7 +18,12 @@ import {
 } from "../../lib/friendDm";
 import { useI18n } from "../../lib/i18n";
 import { isFirstUnreadView, type ReplyFoldMode } from "../../lib/messageFold";
-import { getStyleCopy, useUIStyle } from "../../lib/uiStyle";
+import {
+  resolveChatMessageSenderLabel,
+  type QuoteSource,
+} from "../../lib/selectionQuote";
+import { getStyleCopy, useUIStyle, useUserProfile } from "../../lib/uiStyle";
+import { SelectionQuotePopover } from "../../ui/SelectionQuotePopover";
 import {
   TimelineDmGroupRow,
   TimelineMessageRow,
@@ -84,6 +89,7 @@ interface ChatTimelineViewProps {
   onUserScrollIntent: () => void;
   onLoadEarlier: () => void;
   onJumpToBottom: () => void;
+  onQuoteSelection?: (quoteBlock: string) => void;
   timelineActions: TimelineActionsInput;
   onMigrationStarted?: (topic: Topic) => void;
   onOpenMemberSettings?: (tab?: "members" | "cli") => void;
@@ -247,8 +253,52 @@ function TimelineItemEntry({
   );
 }
 
+const CHAT_QUOTE_CHROME_SELECTOR =
+  ".msg-footer, .msg-user-ear, .msg-agent-head, .msg-reply-ref, .msg-spawned-links, .timeline-history-gate, .empty-state, .md-code-head, .msg-user-note, .dm-fold-summary";
+
+function closestAnchorEl(node: Node): HTMLElement | null {
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return el?.closest<HTMLElement>("[data-scroll-anchor]") ?? null;
+}
+
+function isInChatQuoteChrome(node: Node): boolean {
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return Boolean(el?.closest(CHAT_QUOTE_CHROME_SELECTOR));
+}
+
+function resolveChatQuoteSourceFromRange(
+  range: Range,
+  topicId: string,
+  messageById: ReadonlyMap<string, Message>,
+  agentMap: ReadonlyMap<string, Agent>,
+  selfName: string,
+): QuoteSource | null {
+  if (isInChatQuoteChrome(range.startContainer) || isInChatQuoteChrome(range.endContainer)) {
+    return null;
+  }
+  const startAnchor = closestAnchorEl(range.startContainer);
+  const endAnchor = closestAnchorEl(range.endContainer);
+  if (!startAnchor && !endAnchor) return null;
+  const startId = startAnchor?.dataset.scrollAnchor;
+  const endId = endAnchor?.dataset.scrollAnchor;
+  if (startId && startId === endId) {
+    const msg = messageById.get(startId);
+    if (msg) {
+      return {
+        kind: "message",
+        topicId,
+        messageId: msg.id,
+        senderLabel: resolveChatMessageSenderLabel(msg, agentMap, selfName),
+        seq: msg.seq,
+      };
+    }
+  }
+  return { kind: "plain" };
+}
+
 export function ChatTimelineView(props: ChatTimelineViewProps) {
   const { L } = useI18n();
+  const { userProfile } = useUserProfile();
   const transition = useTopicSwitchTransition({
     topicId: props.topic.id,
     messagesLoaded: props.messagesLoaded,
@@ -268,6 +318,18 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
   const canSelectTopic = Boolean(viewProps.timelineActions.onSelectTopic);
   const canContinueDirect = Boolean(viewProps.timelineActions.onContinueDirect);
   const canRelayViaLocalCat = Boolean(viewProps.timelineActions.onRelayViaLocalCat);
+
+  const resolveChatQuoteSource = useCallback(
+    (range: Range) =>
+      resolveChatQuoteSourceFromRange(
+        range,
+        viewProps.topic.id,
+        viewProps.messageById,
+        viewProps.agentMap,
+        userProfile.name,
+      ),
+    [viewProps.topic.id, viewProps.messageById, viewProps.agentMap, userProfile.name],
+  );
 
   const timelineEnv = useMemo<TimelineEnv>(
     () => ({
@@ -380,6 +442,14 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
           </ChatTimelineProvider>
         </div>
       </div>
+
+      {props.onQuoteSelection && (
+        <SelectionQuotePopover
+          containerRef={props.timelineInnerRef}
+          resolveSource={resolveChatQuoteSource}
+          onQuote={props.onQuoteSelection}
+        />
+      )}
 
       <ChatTurnRail
         topicId={viewProps.topic.id}

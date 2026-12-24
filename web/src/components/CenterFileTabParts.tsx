@@ -464,6 +464,7 @@ export function FileTabCodeView({
           <div
             key={lineNo}
             ref={isFocusTarget ? focusRowRef : undefined}
+            data-line-no={lineNo}
             className={`md-file-line${isSelected ? " is-focus" : ""}`}
           >
             <button
