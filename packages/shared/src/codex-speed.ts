@@ -37,6 +37,11 @@ export function isCodexSpeedValue(value: unknown): value is CodexSpeedValue {
  */
 export function supportsCodexFastModel(model: string | null | undefined): boolean {
   const slug = model?.trim().toLowerCase().split('/').at(-1) ?? '';
+  // Codex 0.171.0 model metadata (2026-12-08): exact 6.2 Sol/Astra slugs list Fast.
+  if (slug === 'gpt-6.2-sol' || slug === 'gpt-6.2-astra') return true;
+  // Codex 0.163.0 model metadata (2026-11-03): both exact 6.1 slugs list Fast.
+  // Do not infer support for other 6.1 variants or future model families.
+  if (slug === 'gpt-6.1-sol' || slug === 'gpt-6.1-terra') return true;
   return /^gpt-5\.(?:4|5|6)(?:$|[-.])/.test(slug);
 }
 

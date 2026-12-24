@@ -33,7 +33,19 @@ const GOOGLE_PRO_EFFORT_OPTIONS: readonly CliEffortPreset[] = ['low', 'high'];
 const OPENAI_MAX_EFFORT_OPTIONS: readonly CliEffortPreset[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const OPENAI_MAX_ULTRA_EFFORT_OPTIONS: readonly CliEffortPreset[] = [...OPENAI_MAX_EFFORT_OPTIONS, 'ultra'];
 const OPENAI_MAX_MODELS = new Set(['gpt-5.6-luna', 'gpt-6-luna']);
-const OPENAI_MAX_ULTRA_MODELS = new Set(['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra', 'gpt-6-sol']);
+const OPENAI_MAX_ULTRA_MODELS = new Set([
+  'gpt-5.6',
+  'gpt-5.6-sol',
+  'gpt-5.6-terra',
+  'gpt-6-astra',
+  'gpt-6-sol',
+  // Codex 0.163.0 model metadata (2026-11-03): 6.1 Sol and Terra both include ultra.
+  'gpt-6.1-sol',
+  'gpt-6.1-terra',
+  // Codex 0.171.0 model metadata (2026-12-08): exact 6.2 Sol/Astra slugs include ultra.
+  'gpt-6.2-sol',
+  'gpt-6.2-astra',
+]);
 
 const CLI_EFFORT_DEFAULT_BY_PROVIDER: Record<CliEffortProvider, CliEffortPreset> = {
   anthropic: 'max',
