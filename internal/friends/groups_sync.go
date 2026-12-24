@@ -626,3 +626,36 @@ func (m *GroupManager) lookupFileRef(topicID, fileID string) (GroupFileRef, bool
 	ref.FileID = strings.TrimSpace(ref.FileID)
 	return ref, true
 }
+
+func (m *GroupManager) reconcileRelayWatch(ctx context.Context) {
+	if m.relayMgr == nil || !m.HasHub() {
+		return
+	}
+	groups, err := m.store.ListCatGroups(ctx)
+	if err != nil {
+		return
+	}
+	myID := m.myDeviceID()
+	peerIDs := make([]string, 0)
+	for _, g := range groups {
+		members, err := m.store.ListCatGroupMembers(ctx, g.ID)
+		if err != nil {
+			continue
+		}
+		for _, mem := range members {
+			if mem.DeviceID != "" && mem.DeviceID != myID {
+				peerIDs = append(peerIDs, mem.DeviceID)
+			}
+		}
+	}
+	if len(groups) > 0 {
+		m.relayMgr.SetDemandPeerRelay(true)
+		m.mu.RLock()
+		onAct := m.onActivatedFn
+		m.mu.RUnlock()
+		if onAct != nil {
+			onAct()
+		}
+	}
+	m.relayMgr.WatchExtraPeers("groups", peerIDs)
+}

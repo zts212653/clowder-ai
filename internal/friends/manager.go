@@ -32,6 +32,7 @@ type Manager struct {
 	outgoingProbing map[string]struct{}
 	localRetryStop  chan struct{}
 	onUpdatedFn     func(SnapshotView)
+	hasGroupsFn     func() bool
 	closed          bool
 
 	mailboxMu      sync.Mutex
@@ -218,6 +219,7 @@ func (m *Manager) identity() (*relay.IdentityKey, error) {
 
 func (m *Manager) reconcileLANListener() {
 	st := m.store.snapshot()
+	active := m.isActivated(st)
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -225,7 +227,7 @@ func (m *Manager) reconcileLANListener() {
 	}
 	curSrv := m.lanSrv
 	curPort := m.lanPort
-	wantEnabled := st.Profile.LANEnabled
+	wantEnabled := active && st.Profile.LANEnabled
 	wantPort := st.Profile.LANPort
 	if wantPort < 0 || wantPort > 65535 {
 		wantPort = DefaultLANPort
@@ -374,7 +376,8 @@ func (m *Manager) reconcileRelayDemand() {
 		return
 	}
 	st := m.store.snapshot()
-	needRelay := len(st.Friends) > 0 || st.Profile.AcceptsRequests() || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0
+	hasGroups := m.hasGroups()
+	needRelay := hasGroups || (st.IsActivated() && (len(st.Friends) > 0 || st.Profile.AcceptsRequests() || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0))
 	m.relayMgr.SetDemandPeerRelay(needRelay)
 
 	seen := make(map[string]struct{}, len(st.Friends)+len(st.OutgoingRequests))
@@ -597,6 +600,7 @@ func (m *Manager) Snapshot(ctx context.Context) SnapshotView {
 	}
 
 	return SnapshotView{
+		Activated:           m.isActivated(st),
 		DeviceID:            devID,
 		FriendID:            FormatFriendID(devID),
 		Fingerprint:         fp,

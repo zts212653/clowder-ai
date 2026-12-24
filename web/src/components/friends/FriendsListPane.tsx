@@ -43,6 +43,7 @@ function FriendsMeCard({
     : snapshot?.relayConnected
       ? "is-relay"
       : "is-offline";
+  const isDormant = snapshot?.activated === false;
   const lanPort = snapshot?.profile.lanEnabled && snapshot.effectiveLanPort
     ? snapshot.effectiveLanPort
     : null;
@@ -64,10 +65,15 @@ function FriendsMeCard({
           {myName}
         </span>
         <span className="friends-me-sub" style={{ display: "block" }}>
-          {L(
-            `开放 ${localExposedAgents.length} 只猫 · 内网 ${lanPort ?? "关"}`,
-            `${localExposedAgents.length} exposed · LAN ${lanPort ?? "off"}`,
-          )}
+          {isDormant
+            ? L(
+                `开放 ${localExposedAgents.length} 只猫 · 按需待机`,
+                `${localExposedAgents.length} exposed · Standby`,
+              )
+            : L(
+                `开放 ${localExposedAgents.length} 只猫 · 内网 ${lanPort ?? "关"}`,
+                `${localExposedAgents.length} exposed · LAN ${lanPort ?? "off"}`,
+              )}
         </span>
       </span>
       <span className="friends-cat-stack">

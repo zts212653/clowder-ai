@@ -112,6 +112,7 @@ type AddFriendResult struct {
 
 // SnapshotView is the complete public snapshot returned by GET /api/v1/friends.
 type SnapshotView struct {
+	Activated           bool                `json:"activated"`
 	DeviceID            string              `json:"deviceId"`
 	FriendID            string              `json:"friendId"`
 	Fingerprint         string              `json:"fingerprint"`

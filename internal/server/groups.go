@@ -113,6 +113,7 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 	)
 
 	s.bindGroupFriendProviders(mgr)
+	s.wireFriendsGroupHooks()
 
 	mgr.SetObservers(
 		func(snap friends.GroupSnapshotView) {
@@ -200,6 +201,26 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 				}
 			},
 		)
+	}
+}
+
+func (s *Server) wireFriendsGroupHooks() {
+	s.remoteState.reservedPortsMu.Lock()
+	fm := s.remoteState.friends
+	gm := s.remoteState.groups
+	s.remoteState.reservedPortsMu.Unlock()
+	if fm != nil && s.store != nil {
+		fm.SetHasGroupsProvider(func() bool {
+			groups, err := s.store.ListCatGroups(context.Background())
+			return err == nil && len(groups) > 0
+		})
+	}
+	if gm != nil {
+		gm.SetActivatedHook(func() {
+			if s.remoteState.friends != nil {
+				_ = s.remoteState.friends.Activate()
+			}
+		})
 	}
 }
 
