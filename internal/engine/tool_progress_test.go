@@ -334,8 +334,8 @@ func TestEngineToolProgressPreviewLastEventAtAndCleanResult(t *testing.T) {
 func TestEngineToolEvents300LargeCallsBoundedInSQLite(t *testing.T) {
 	t.Parallel()
 	const totalCalls = 300
-	bigWriteContent := strings.Repeat("const payloadLine = '中文工具载荷防膨胀测试🚀';\n", 260) // ~13 KB per input
-	bigCmdOutput := "RUN_START\n" + strings.Repeat("step stdout line 中文诊断输出\n", 320) + "RUN_END"
+	bigIn := strings.Repeat("const payloadLine = '中文工具载荷防膨胀测试🚀';\n", 260)
+	bigOut := strings.Repeat("step stdout line 中文诊断输出\n", 320)
 	wantThinking := strings.Repeat("深度推理过程必须完整保留在 messages.thinking 列。", 80)
 	wantReply := "全部 300 次工具调用已完成并收口。"
 
@@ -345,59 +345,33 @@ func TestEngineToolEvents300LargeCallsBoundedInSQLite(t *testing.T) {
 		exit0 := 0
 		for i := 0; i < totalCalls; i++ {
 			id := fmt.Sprintf("call-%03d", i)
-			inBytes, _ := json.Marshal(map[string]any{
-				"Path":    fmt.Sprintf("/repo/src/mod_%03d.ts", i),
-				"Content": bigWriteContent,
-			})
-			emit(runtime.Event{
-				Kind:      runtime.EventToolUse,
-				ToolUseID: id,
-				ToolName:  "write_file",
-				ToolInput: string(inBytes),
-			})
-			emit(runtime.Event{
-				Kind:         runtime.EventToolResult,
-				ToolUseID:    id,
-				ToolName:     "write_file",
-				ToolOutput:   bigCmdOutput,
-				ToolStatus:   "ok",
-				ToolExitCode: &exit0,
-			})
+			inBytes, _ := json.Marshal(map[string]any{"Path": fmt.Sprintf("/repo/src/mod_%03d.ts", i), "Content": bigIn})
+			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: id, ToolName: "write_file", ToolInput: string(inBytes)})
+			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: id, ToolName: "write_file", ToolOutput: bigOut, ToolStatus: "ok", ToolExitCode: &exit0})
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: wantReply})
 	})
 
 	ctx := context.Background()
-	tp, err := st.CreateTopic(ctx, store.Topic{Title: "300次大输出工具调用免疫测试"}, nil)
-	if err != nil {
-		t.Fatalf("create topic: %v", err)
-	}
-	if _, err := eng.PostUserMessage(ctx, PostInput{
-		TopicID: tp.ID,
-		Content: "@claude 执行 300 步工具调用",
-	}); err != nil {
+	tp, _ := st.CreateTopic(ctx, store.Topic{Title: "300次大输出免疫测试"}, nil)
+	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 执行 300 步工具调用"}); err != nil {
 		t.Fatalf("PostUserMessage: %v", err)
 	}
 	eng.Wait()
 
-	msgs, err := st.ListMessages(ctx, tp.ID, 0)
-	if err != nil {
-		t.Fatalf("ListMessages: %v", err)
-	}
+	msgs, _ := st.ListMessages(ctx, tp.ID, 0)
 	var agentMsg store.Message
 	for _, m := range msgs {
 		if m.SenderType == store.SenderAgent {
 			agentMsg = m
 		}
 	}
-	if agentMsg.ID == "" {
-		t.Fatalf("expected persisted agent message")
+	if agentMsg.ID == "" || agentMsg.Content != wantReply || agentMsg.Thinking != wantThinking || len(agentMsg.ToolEvents) == 0 {
+		t.Fatalf("unexpected agent msg: id=%q content=%q thinkingLen=%d tools=%d", agentMsg.ID, agentMsg.Content, len(agentMsg.Thinking), len(agentMsg.ToolEvents))
 	}
-	if agentMsg.Content != wantReply {
-		t.Fatalf("content corrupted: got %q want %q", agentMsg.Content, wantReply)
-	}
-	if agentMsg.Thinking != wantThinking {
-		t.Fatalf("thinking corrupted: len=%d want=%d", len(agentMsg.Thinking), len(wantThinking))
+	last := agentMsg.ToolEvents[len(agentMsg.ToolEvents)-1]
+	if last.ID != fmt.Sprintf("call-%03d", totalCalls-1) || last.Type != "tool_result" {
+		t.Fatalf("expected final tool_result at tail, got %+v", last)
 	}
 
 	rawDB, err := sql.Open("sqlite", st.Path())
@@ -409,18 +383,7 @@ func TestEngineToolEvents300LargeCallsBoundedInSQLite(t *testing.T) {
 	if err := rawDB.QueryRowContext(ctx, `SELECT tool_events_json FROM messages WHERE id = ?`, agentMsg.ID).Scan(&rawToolEvents); err != nil {
 		t.Fatalf("query raw tool_events_json: %v", err)
 	}
-	if len(rawToolEvents) > store.MaxPersistedToolEventsBytes {
-		t.Fatalf("persisted tool_events_json exceeded budget: got %d bytes > %d bytes", len(rawToolEvents), store.MaxPersistedToolEventsBytes)
-	}
-	if !utf8.ValidString(rawToolEvents) {
-		t.Fatalf("persisted tool_events_json is not valid UTF-8")
-	}
-	if len(agentMsg.ToolEvents) == 0 {
-		t.Fatalf("expected non-empty compacted toolEvents")
-	}
-	// Verify latest tool call remains intact at the tail.
-	last := agentMsg.ToolEvents[len(agentMsg.ToolEvents)-1]
-	if last.ID != fmt.Sprintf("call-%03d", totalCalls-1) || last.Type != "tool_result" {
-		t.Fatalf("expected final tool_result preserved at tail, got %+v", last)
+	if len(rawToolEvents) > store.MaxPersistedToolEventsBytes || !utf8.ValidString(rawToolEvents) {
+		t.Fatalf("persisted tool_events_json invalid: len=%d cap=%d utf8=%v", len(rawToolEvents), store.MaxPersistedToolEventsBytes, utf8.ValidString(rawToolEvents))
 	}
 }

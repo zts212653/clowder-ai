@@ -140,21 +140,6 @@ func (s *Store) PruneQuotaSnapshots(ctx context.Context, before time.Time) (int6
 	return n, nil
 }
 
-func (s *Store) maybePruneQuotaSnapshots(ctx context.Context, now time.Time) {
-	if DefaultQuotaSnapshotRetention <= 0 {
-		return
-	}
-	nowUnix := now.Unix()
-	last := s.lastQuotaPruneUnix.Load()
-	if last > 0 && nowUnix-last < int64(quotaSnapshotPruneInterval/time.Second) {
-		return
-	}
-	if !s.lastQuotaPruneUnix.CompareAndSwap(last, nowUnix) {
-		return
-	}
-	_, _ = s.PruneQuotaSnapshots(ctx, now.Add(-DefaultQuotaSnapshotRetention))
-}
-
 // InsertQuotaSnapshot appends a quota window reading if it differs meaningfully from the
 // latest stored reading or if at least minInterval has elapsed.
 // It also periodically prunes snapshots older than DefaultQuotaSnapshotRetention.
@@ -197,7 +182,9 @@ func (s *Store) InsertQuotaSnapshot(ctx context.Context, snap QuotaSnapshot, min
 	if err != nil {
 		return err
 	}
-	s.maybePruneQuotaSnapshots(ctx, snap.RecordedAt)
+	if shouldRunPeriodicPrune(&s.lastQuotaPruneUnix, snap.RecordedAt, quotaSnapshotPruneInterval) {
+		_, _ = s.PruneQuotaSnapshots(ctx, snap.RecordedAt.Add(-DefaultQuotaSnapshotRetention))
+	}
 	return nil
 }
 

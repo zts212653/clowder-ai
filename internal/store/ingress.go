@@ -275,21 +275,6 @@ func (s *Store) PruneEventReceipts(ctx context.Context, before time.Time) (int64
 	return n, nil
 }
 
-func (s *Store) maybePruneEventReceipts(ctx context.Context, now time.Time) {
-	if DefaultEventReceiptRetention <= 0 {
-		return
-	}
-	nowUnix := now.Unix()
-	last := s.lastReceiptPruneUnix.Load()
-	if last > 0 && nowUnix-last < int64(eventReceiptPruneInterval/time.Second) {
-		return
-	}
-	if !s.lastReceiptPruneUnix.CompareAndSwap(last, nowUnix) {
-		return
-	}
-	_, _ = s.PruneEventReceipts(ctx, now.Add(-DefaultEventReceiptRetention))
-}
-
 // ClaimEventReceipt atomically reserves (sourceID, idempotencyKey) to prevent concurrent webhook
 // retries from bypassing deduplication. If already present, it returns the existing receipt and claimed=false.
 func (s *Store) ClaimEventReceipt(ctx context.Context, sourceID, idempotencyKey string) (*EventReceipt, bool, error) {
@@ -308,7 +293,9 @@ func (s *Store) ClaimEventReceipt(ctx context.Context, sourceID, idempotencyKey 
 	}
 	n, _ := res.RowsAffected()
 	if n == 1 {
-		s.maybePruneEventReceipts(ctx, nowTime)
+		if shouldRunPeriodicPrune(&s.lastReceiptPruneUnix, nowTime, eventReceiptPruneInterval) {
+			_, _ = s.PruneEventReceipts(ctx, nowTime.Add(-DefaultEventReceiptRetention))
+		}
 		return nil, true, nil
 	}
 	existing, err := s.GetEventReceipt(ctx, sourceID, idempotencyKey)

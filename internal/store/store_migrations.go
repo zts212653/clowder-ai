@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -144,17 +145,53 @@ const settingToolEventsCompactedV1 = "maintenance_tool_events_compacted_v1"
 
 // migrateCompactOversizedToolEvents performs a one-time idempotent compaction of historical
 // completed messages whose tool_events_json exceeded MaxPersistedToolEventsBytes.
-// Message content, thinking, and FTS indexes are left strictly untouched.
 func (s *Store) migrateCompactOversizedToolEvents(ctx context.Context) error {
 	val, err := s.GetSetting(ctx, settingToolEventsCompactedV1)
+	if err != nil || val == "1" {
+		return err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, tool_events_json FROM messages WHERE status != ? AND length(CAST(tool_events_json AS BLOB)) > ? ORDER BY rowid ASC`,
+		string(StatusStreaming), MaxPersistedToolEventsBytes,
+	)
+	if err != nil {
+		return fmt.Errorf("query oversized tool_events_json: %w", err)
+	}
+	type item struct{ id, raw string }
+	var batch []item
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var evs []ToolEvent
+		if json.Unmarshal([]byte(raw), &evs) != nil {
+			continue
+		}
+		if _, next := compactToolEventsWithBudget(evs, MaxPersistedToolEventsBytes); len(next) < len(raw) {
+			batch = append(batch, item{id: id, raw: string(next)})
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
 	if err != nil {
 		return err
 	}
-	if val == "1" {
-		return nil
-	}
-	if _, _, err := s.CompactOversizedToolEvents(ctx, MaxPersistedToolEventsBytes); err != nil {
-		return err
+	if len(batch) > 0 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, it := range batch {
+			if _, err := tx.ExecContext(ctx, `UPDATE messages SET tool_events_json = ? WHERE id = ? AND status != ?`, it.raw, it.id, string(StatusStreaming)); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return s.SetSetting(ctx, settingToolEventsCompactedV1, "1")
 }

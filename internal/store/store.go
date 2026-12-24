@@ -36,6 +36,15 @@ type Store struct {
 	publicMaxSeq         map[string]int64
 }
 
+func shouldRunPeriodicPrune(last *atomic.Int64, now time.Time, interval time.Duration) bool {
+	nowUnix := now.Unix()
+	prev := last.Load()
+	if prev > 0 && nowUnix-prev < int64(interval/time.Second) {
+		return false
+	}
+	return last.CompareAndSwap(prev, nowUnix)
+}
+
 func (s *Store) projectPathKey(p string) string {
 	if s != nil && s.pathKeyFn != nil {
 		return s.pathKeyFn(p)
