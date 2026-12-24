@@ -96,6 +96,8 @@ func openImportTestStore(t *testing.T) *store.Store {
 }
 
 func TestImportTranscriptsMapsV1EventsToMessages(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	writeV1SessionDB(t, root, "thr-main", "mcode", "s-1", []string{
 		v1EventJSON(t, 1000, "thr-main", "sess-main", "inv-1", "text", "你好", "", nil),
@@ -173,6 +175,8 @@ func TestImportTranscriptsMapsV1EventsToMessages(t *testing.T) {
 }
 
 func TestImportTranscriptsIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	writeV1SessionDB(t, root, "thr-main", "mcode", "s-1", []string{
 		v1EventJSON(t, 1000, "thr-main", "sess-main", "inv-1", "text", "你好", "", nil),
@@ -201,6 +205,8 @@ func TestImportTranscriptsIsIdempotent(t *testing.T) {
 }
 
 func TestImportTranscriptsRecordsInvocationError(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	writeV1SessionDB(t, root, "thr-main", "mcode", "s-1", []string{
 		v1EventJSON(t, 1000, "thr-main", "sess-main", "inv-1", "text", "问题", "", nil),

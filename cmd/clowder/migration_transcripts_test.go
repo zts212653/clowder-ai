@@ -14,6 +14,8 @@ import (
 )
 
 func TestMigrateImportTranscriptsCLI(t *testing.T) {
+	t.Parallel()
+
 	var out bytes.Buffer
 	if err := runMigrateCLI([]string{"import-transcripts", "-h"}, "", &out); err != nil {
 		t.Fatal(err)
