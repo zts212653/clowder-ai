@@ -2,7 +2,7 @@ import { ApiError } from "../src/lib/api/client.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  draftForCreatedTopic, getDraftSend, mergeRestoredDraft, recoverFailedSend, reportTopicRefreshFailure, sendDraft,
+  draftForCreatedTopic, formatDraftSummary, getDraftSend, mergeRestoredDraft, recoverFailedSend, reportTopicRefreshFailure, sendDraft,
   DRAFTS_STORAGE_KEY,
   EMPTY_DRAFT,
   NEW_TOPIC_DRAFT_KEY,
@@ -464,6 +464,61 @@ test("automatic restoration reports recovery and keeps the rejection reason", as
   assert.deepEqual(getTopicDraft("a"), original);
   const feedback = getDraftSend("a").recovery!;
   assert.equal(feedback.draft, undefined);
+  assert.equal(feedback.kind, "fail");
+  assert.deepEqual(feedback.summaryDraft, original);
   assert.match(feedback.message, /恢复|restored/i);
   assert.ok(feedback.message.includes(denied.message));
+});
+
+test("pending draft summary supports text, attachment-only, and combined drafts", () => {
+  assert.equal(formatDraftSummary(null), "");
+  assert.equal(formatDraftSummary({ text: "  hello\n  world  ", attachments: [] }), "hello world");
+  assert.equal(formatDraftSummary({ text: "", attachments: [photo] }), "photo.png");
+  assert.equal(formatDraftSummary(original), "first · photo.png");
+});
+
+test("pendingDraft tracks active send, clears on completion, and preserveCurrentDraft keeps new input on retry", async () => {
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  const gate = Promise.withResolvers<void>();
+  const pending = sendDraft("a", original, () => gate.promise);
+  assert.deepEqual(getDraftSend("a").pendingDraft, original);
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
+  updateTopicDraft("a", next);
+  gate.resolve();
+  await pending;
+  assert.equal(getDraftSend("a").sending, false);
+  assert.equal(getDraftSend("a").pendingDraft, null);
+  assert.deepEqual(getTopicDraft("a"), next);
+
+  const retryGate = Promise.withResolvers<void>();
+  const retrying = sendDraft("a", original, () => retryGate.promise, { preserveCurrentDraft: true });
+  assert.deepEqual(getDraftSend("a").pendingDraft, original);
+  assert.deepEqual(getTopicDraft("a"), next);
+  retryGate.resolve();
+  await retrying;
+  assert.equal(getDraftSend("a").pendingDraft, null);
+  assert.deepEqual(getTopicDraft("a"), next);
+});
+
+test("recovery kinds distinguish fail, unknown, and saved-not-accepted without auto-resend", async () => {
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft("a", original, async () => {
+    updateTopicDraft("a", next);
+    throw denied;
+  });
+  assert.equal(getDraftSend("a").recovery?.kind, "fail");
+  assert.deepEqual(getTopicDraft("a"), next);
+
+  resetDraftStoreForTest();
+  await sendDraft("a", original, async () => { throw new Error("Failed to fetch"); });
+  assert.equal(getDraftSend("a").recovery?.kind, "unknown");
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
+
+  resetDraftStoreForTest();
+  recoverFailedSend("a", original, new ApiError(429, "busy", undefined, undefined, undefined, { messageSaved: true }));
+  assert.equal(getDraftSend("a").recovery?.kind, "saved");
+  assert.equal(getDraftSend("a").recovery?.draft, undefined);
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
 });

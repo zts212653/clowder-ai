@@ -1,0 +1,261 @@
+import { Clock, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  formatDraftSummary,
+  type SendRecoveryKind,
+  type SendRecoveryState,
+  type TopicDraft,
+} from "../../lib/draftStore";
+import { useI18n } from "../../lib/i18n";
+
+interface ComposerSendTrayProps {
+  sending: boolean;
+  pendingDraft: TopicDraft | null;
+  recovery: SendRecoveryState | null;
+  hasCurrentDraft: boolean;
+  onRestore: () => void;
+  onRetry?: (draft: TopicDraft) => void;
+  onDismiss: () => void;
+}
+
+function SendStatusSummaryButton({
+  summary,
+  expanded,
+  onToggle,
+}: {
+  summary: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  if (!summary) return <span className="composer-send-spacer" />;
+  return (
+    <button
+      type="button"
+      className="composer-send-summary"
+      title={summary}
+      aria-expanded={expanded}
+      onClick={onToggle}
+    >
+      {summary}
+    </button>
+  );
+}
+
+function SendRecoveryActions({
+  canRetry,
+  hasCurrentDraft,
+  recoveryDraft,
+  copyLabel,
+  onRetry,
+  onRestore,
+  onCopy,
+  onDismiss,
+}: {
+  canRetry: boolean;
+  hasCurrentDraft: boolean;
+  recoveryDraft: TopicDraft;
+  copyLabel: "idle" | "ok" | "fallback";
+  onRetry?: (draft: TopicDraft) => void;
+  onRestore: () => void;
+  onCopy: () => void;
+  onDismiss: () => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <div className="composer-send-strip is-actions">
+      {canRetry && (
+        <button type="button" className="composer-send-act" onClick={() => onRetry?.(recoveryDraft)}>
+          {L("重试", "Retry")}
+        </button>
+      )}
+      <button type="button" className="composer-send-act" onClick={onRestore}>
+        {hasCurrentDraft ? L("追加上条草稿", "Append previous draft") : L("恢复草稿", "Restore draft")}
+      </button>
+      {recoveryDraft.text && (
+        <button type="button" className="composer-send-act" onClick={onCopy}>
+          {copyLabel === "ok"
+            ? L("已复制", "Copied")
+            : copyLabel === "fallback"
+              ? L("请手动复制", "Select to copy")
+              : L("复制", "Copy")}
+        </button>
+      )}
+      <button type="button" className="composer-send-act" onClick={onDismiss}>
+        {L("关闭", "Close")}
+      </button>
+    </div>
+  );
+}
+
+function SendRecoveryPrimaryStrip({
+  kind,
+  recovery,
+  recoverySummary,
+  recoveryDraft,
+  expanded,
+  onToggleExpand,
+  onCheckUnknown,
+  onDismiss,
+}: {
+  kind: SendRecoveryKind | undefined;
+  recovery: SendRecoveryState;
+  recoverySummary: string;
+  recoveryDraft: TopicDraft | undefined;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onCheckUnknown: () => void;
+  onDismiss: () => void;
+}) {
+  const { L } = useI18n();
+  if (kind === "saved") {
+    return (
+      <div className="composer-send-strip">
+        <b className="composer-send-label is-warn composer-send-grow" title={recovery.message}>
+          {L("消息已保存，成员未接单。无需重发", "Message saved, member didn't accept. No need to resend")}
+        </b>
+        <button type="button" className="composer-send-act" onClick={onDismiss}>
+          {L("知道了", "Got it")}
+        </button>
+      </div>
+    );
+  }
+  if (kind === "unknown") {
+    return (
+      <div className="composer-send-strip">
+        <b className="composer-send-label is-warn">{L("待确认，先别重发", "Unconfirmed — don't resend")}</b>
+        <SendStatusSummaryButton summary={recoverySummary} expanded={expanded} onToggle={onToggleExpand} />
+        <button type="button" className="composer-send-act" onClick={onCheckUnknown}>
+          {L("核对消息和队列", "Check messages & queue")}
+        </button>
+      </div>
+    );
+  }
+  if (kind === "notice") {
+    return (
+      <div className="composer-send-strip">
+        <span className="composer-send-summary is-static" title={recovery.message}>
+          {recovery.message}
+        </span>
+        <button type="button" className="composer-send-close" aria-label={L("关闭", "Dismiss")} onClick={onDismiss}>
+          <X size={13} />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="composer-send-strip">
+      <b className="composer-send-label is-bad">{L("发送失败", "Send failed")}</b>
+      {recoverySummary ? (
+        <SendStatusSummaryButton summary={recoverySummary} expanded={expanded} onToggle={onToggleExpand} />
+      ) : (
+        <span className="composer-send-spacer" title={recovery.message}>
+          {recovery.message}
+        </span>
+      )}
+      {!recoveryDraft && (
+        <>
+          <span className="composer-send-hint">{L("已恢复草稿", "Draft restored")}</span>
+          <button type="button" className="composer-send-close" aria-label={L("关闭", "Dismiss")} onClick={onDismiss}>
+            <X size={13} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ComposerSendTray({
+  sending,
+  pendingDraft,
+  recovery,
+  hasCurrentDraft,
+  onRestore,
+  onRetry,
+  onDismiss,
+}: ComposerSendTrayProps) {
+  const { L } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const [checkedUnknown, setCheckedUnknown] = useState(false);
+  const [copyLabel, setCopyLabel] = useState<"idle" | "ok" | "fallback">("idle");
+
+  const recoveryKey = recovery ? `${recovery.kind ?? ""}:${recovery.message}` : "";
+  useEffect(() => {
+    setExpanded(false);
+    setCheckedUnknown(false);
+    setCopyLabel("idle");
+  }, [sending, recoveryKey]);
+
+  if (!sending && !recovery) return null;
+
+  const pendingSummary = sending ? formatDraftSummary(pendingDraft) : "";
+  const recoveryDraft = recovery?.draft;
+  const recoverySummary = formatDraftSummary(recovery?.summaryDraft ?? recoveryDraft);
+  const kind = recovery?.kind ?? (recovery ? "fail" : undefined);
+  const canRetry = Boolean(
+    !sending &&
+      recoveryDraft &&
+      kind === "fail" &&
+      onRetry &&
+      (recoveryDraft.text.trim().length > 0 ||
+        recoveryDraft.attachments.some((a) => a.status === "ready" && a.server?.id)),
+  );
+  const handleCopy = async () => {
+    const text = recoveryDraft?.text ?? "";
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyLabel("ok");
+    } catch {
+      setCopyLabel("fallback");
+      setExpanded(true);
+    }
+  };
+  const showActions = !sending && recovery && recoveryDraft && (kind === "fail" || (kind === "unknown" && checkedUnknown));
+
+  return (
+    <div className="composer-send-tray" role="status" aria-live="polite">
+      {sending && (
+        <div className="composer-send-strip">
+          <Clock size={14} className="composer-send-ico is-sending" aria-hidden="true" />
+          <b className="composer-send-label is-sending">{L("正在发送", "Sending")}</b>
+          <SendStatusSummaryButton summary={pendingSummary} expanded={expanded} onToggle={() => setExpanded((v) => !v)} />
+        </div>
+      )}
+      {!sending && recovery && (
+        <SendRecoveryPrimaryStrip
+          kind={kind}
+          recovery={recovery}
+          recoverySummary={recoverySummary}
+          recoveryDraft={recoveryDraft}
+          expanded={expanded}
+          onToggleExpand={() => setExpanded((v) => !v)}
+          onCheckUnknown={() => setCheckedUnknown(true)}
+          onDismiss={onDismiss}
+        />
+      )}
+      {expanded && (pendingSummary || recoverySummary) && (
+        <div className="composer-send-detail">{sending ? pendingSummary : recoverySummary}</div>
+      )}
+      {!sending && recovery && kind === "unknown" && checkedUnknown && (
+        <div className="composer-send-detail">
+          {L(
+            "最近消息和队列里若暂未看到这条，可能仍在送达，请先核对后再决定是否恢复。",
+            "If it isn't in recent messages or the queue yet, it may still be arriving. Check before restoring.",
+          )}
+        </div>
+      )}
+      {showActions && (
+        <SendRecoveryActions
+          canRetry={canRetry}
+          hasCurrentDraft={hasCurrentDraft}
+          recoveryDraft={recoveryDraft}
+          copyLabel={copyLabel}
+          onRetry={onRetry}
+          onRestore={onRestore}
+          onCopy={() => void handleCopy()}
+          onDismiss={onDismiss}
+        />
+      )}
+    </div>
+  );
+}

@@ -476,13 +476,30 @@ export function resetDraftStoreForTest(): void {
   quoteInsertersByKey.clear();
 }
 
-interface SendState {
-  sending: boolean;
-  recovery: { message: string; draft?: TopicDraft } | null;
+export type SendRecoveryKind = "fail" | "unknown" | "saved" | "notice";
+
+export interface SendRecoveryState {
+  message: string;
+  draft?: TopicDraft;
+  kind?: SendRecoveryKind;
+  summaryDraft?: TopicDraft;
 }
 
-const idle: SendState = { sending: false, recovery: null };
+interface SendState {
+  sending: boolean;
+  pendingDraft: TopicDraft | null;
+  recovery: SendRecoveryState | null;
+}
+
+const idle: SendState = { sending: false, pendingDraft: null, recovery: null };
 const sends = new Map<string, SendState>();
+
+export function formatDraftSummary(draft: TopicDraft | null | undefined): string {
+  if (!draft) return "";
+  const text = draft.text.replace(/\s+/g, " ").trim();
+  const files = draft.attachments.map((a) => a.name).filter(Boolean).join(" · ");
+  return [text, files].filter(Boolean).join(" · ");
+}
 
 export function getDraftSend(key: string): SendState {
   return sends.get(key) ?? idle;
@@ -498,7 +515,7 @@ export function useDraftSend(key: string) {
 
 function setSend(key: string, state: SendState) {
   if (!key) return;
-  if (state.sending || state.recovery) sends.set(key, state);
+  if (state.sending || state.pendingDraft || state.recovery) sends.set(key, state);
   else sends.delete(key);
   notifyKey(key);
 }
@@ -508,12 +525,14 @@ export function reportTopicRefreshFailure(key: string, error: unknown) {
   if (state.recovery) return;
   const detail = error instanceof Error ? error.message : String(error);
   setSend(key, { ...state, recovery: {
+    kind: "notice",
     message: tr("话题列表刷新失败：", "Topic list refresh failed: ") + detail,
   } });
 }
 
 export function dismissRecovery(key: string) {
-  setSend(key, { sending: getDraftSend(key).sending, recovery: null });
+  const state = getDraftSend(key);
+  setSend(key, { sending: state.sending, pendingDraft: state.pendingDraft, recovery: null });
 }
 
 export function mergeRestoredDraft(current: TopicDraft, restored: TopicDraft): TopicDraft {
@@ -532,42 +551,65 @@ export function recoverFailedSend(key: string, draft: TopicDraft, error: unknown
   const apiError = error instanceof ApiError ? error : undefined;
   const saved = apiError?.data?.messageSaved;
   // A status-only result must not displace an earlier draft awaiting manual recovery.
-  function showNotice(notice: string) {
+  function showNotice(notice: string, kind: SendRecoveryKind, summaryDraft?: TopicDraft) {
     const previous = state.recovery?.draft;
     const hint = previous
       ? tr("（可恢复的是此前的草稿，请先核对消息和队列。）", " Check messages and the queue before restoring the earlier draft.")
       : "";
-    setSend(key, { ...state, recovery: { draft: previous, message: notice + hint } });
+    setSend(key, {
+      ...state,
+      pendingDraft: null,
+      recovery: { draft: previous, kind, summaryDraft: summaryDraft ?? state.recovery?.summaryDraft, message: notice + hint },
+    });
   }
   if (saved === true) {
-    showNotice(tr("本次消息已发出，但成员未能接单。", "Message saved, but delivery failed. ") + message);
+    showNotice(tr("本次消息已发出，但成员未能接单。", "Message saved, but delivery failed. ") + message, "saved");
     return;
   }
   if (saved !== false && (isBackendReachabilityError(error) || isUncertainSendError(message) ||
       apiError?.status === 429 || (apiError?.status ?? 0) >= 500)) {
     const attachments = draft.attachments.map(a => ({ ...a, preserveOnRemove: true }));
-    setSend(key, { ...state, recovery: {
-      message: tr("发送结果未知，请先核对消息和队列。", "Check messages and the queue before retrying."), draft: { ...draft, attachments },
-    } });
+    const protectedDraft = { ...draft, attachments };
+    setSend(key, {
+      ...state,
+      pendingDraft: null,
+      recovery: {
+        kind: "unknown",
+        message: tr("发送结果未知，请先核对消息和队列。", "Check messages and the queue before retrying."),
+        draft: protectedDraft,
+        summaryDraft: protectedDraft,
+      },
+    });
   } else if (getTopicDraft(key) === EMPTY_DRAFT) {
     updateTopicDraft(key, draft);
-    showNotice(tr("发送失败，已恢复草稿：", "Send failed. Draft restored: ") + message);
+    showNotice(tr("发送失败，已恢复草稿：", "Send failed. Draft restored: ") + message, "fail", draft);
   } else {
-    setSend(key, { ...state, recovery: { message, draft } });
+    setSend(key, { ...state, pendingDraft: null, recovery: { kind: "fail", message, draft, summaryDraft: draft } });
   }
 }
 
-export async function sendDraft(key: string, draft: TopicDraft, send: () => Promise<void>) {
+export async function sendDraft(
+  key: string,
+  draft: TopicDraft,
+  send: () => Promise<void>,
+  opts?: { preserveCurrentDraft?: boolean },
+) {
   const state = getDraftSend(key);
   if (state.sending) return;
-  setSend(key, { sending: true, recovery: state.recovery?.draft ? state.recovery : null });
-  updateTopicDraft(key, EMPTY_DRAFT);
+  setSend(key, {
+    sending: true,
+    pendingDraft: draft,
+    recovery: state.recovery?.draft ? state.recovery : null,
+  });
+  if (!opts?.preserveCurrentDraft) {
+    updateTopicDraft(key, EMPTY_DRAFT);
+  }
   try {
     await send();
   } catch (error) {
     if (getDraftSend(key).sending) recoverFailedSend(key, draft, error);
   } finally {
-    setSend(key, { ...getDraftSend(key), sending: false });
+    setSend(key, { ...getDraftSend(key), sending: false, pendingDraft: null });
   }
 }
 
