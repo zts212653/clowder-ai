@@ -249,6 +249,7 @@ export interface Usage {
   model?: string;
   requestedModel?: string;
   reasoningEffort?: string;
+  requestedEffort?: string;
   effortSource?: "turn" | "topic" | "agent" | "default" | string;
   adapter?: string;
   account?: string;

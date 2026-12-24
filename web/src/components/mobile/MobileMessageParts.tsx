@@ -18,6 +18,7 @@ import { humanizeCron } from "../../lib/scheduleCron";
 import { getUserPrimaryCopyMode } from "../../lib/messageCopy";
 import { isLocalGroupFile } from "../../lib/mobileSheet";
 import { buildMessageTimeline } from "../../lib/messageTimeline";
+import { formatDrawerModelLine } from "../../lib/topicEffort";
 import type { EffortTier } from "../../lib/topicEffort";
 import { collectMessageWorkRefs } from "../../lib/works";
 import {
@@ -711,7 +712,7 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
       )}
       <MobileAgentTimelineBlocks
         msg={msg} timelineBlocks={timelineBlocks} topicId={topicId} agents={agents}
-        worksList={worksList} modelLine={msgRuntime.line} silentHint={silentHint}
+        worksList={worksList} modelLine={formatDrawerModelLine(msgRuntime)} silentHint={silentHint}
         openWork={openWork} onOpenFile={onOpenFile} onFillComposer={onFillComposer}
         onOpenLightbox={onOpenLightbox}
       />

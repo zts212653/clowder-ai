@@ -203,9 +203,10 @@ func isOnlyLineBreaks(s string) bool {
 }
 
 type acpAppliedOptions struct {
-	model          string
-	effort         string
-	effortMismatch bool
+	model           string
+	effort          string
+	requestedEffort string
+	effortMismatch  bool
 }
 
 func refreshACPConfigOptions(meta *acpSessionMeta, raw json.RawMessage) bool {
@@ -275,10 +276,15 @@ func applyACPSessionOptions(ctx context.Context, conn *jsonrpcConn, meta *acpSes
 		}
 	}
 	actualEffort, effortMismatch := applyACPEffortOption(ctx, conn, meta, effectiveModel, effort)
+	var requestedEffort string
+	if effortMismatch {
+		requestedEffort = effort
+	}
 	return acpAppliedOptions{
-		model:          model,
-		effort:         actualEffort,
-		effortMismatch: effortMismatch,
+		model:           model,
+		effort:          actualEffort,
+		requestedEffort: requestedEffort,
+		effortMismatch:  effortMismatch,
 	}, nil
 }
 

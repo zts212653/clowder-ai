@@ -456,6 +456,28 @@ export interface ResolvedMessageRuntimeMeta {
   effortBadge: string;
   effortTier: EffortTier | null;
   effortOverridden: boolean;
+  requestedEffort: string;
+  isEffortFallback: boolean;
+  requestedEffortLabel: string;
+  effortTitle: string;
+}
+
+export function formatDrawerModelLine(
+  meta: Pick<
+    ResolvedMessageRuntimeMeta,
+    "line" | "isRerouted" | "requestedModelLabel" | "isEffortFallback" | "requestedEffortLabel"
+  >,
+): string {
+  const requestedParts: string[] = [];
+  if (meta.isRerouted && meta.requestedModelLabel) {
+    requestedParts.push(meta.requestedModelLabel);
+  }
+  if (meta.isEffortFallback && meta.requestedEffortLabel) {
+    requestedParts.push(meta.requestedEffortLabel);
+  }
+  if (requestedParts.length === 0) return meta.line;
+  const req = requestedParts.join(" · ");
+  return tr(`${meta.line}（原请求 ${req}）`, `${meta.line} (requested ${req})`);
 }
 
 function buildModelDetailsLines(params: {
@@ -540,21 +562,39 @@ export function resolveMessageRuntimeMeta(params: {
   const requestedModelLabel = requestedResolved ? requestedResolved.shortLabel || requestedModelId : "";
 
   const messageEffort = (usage?.reasoningEffort ?? "").trim();
+  const rawRequestedEffort = (usage?.requestedEffort ?? "").trim();
   const hasMessageEffort = messageEffort !== "";
+  const isEffortFallback = Boolean(
+    hasMessageEffort &&
+      rawRequestedEffort &&
+      rawRequestedEffort.toLowerCase() !== messageEffort.toLowerCase(),
+  );
+  const requestedEffort = isEffortFallback ? rawRequestedEffort : "";
+  const requestedEffortLabel = isEffortFallback ? formatEffortShort(requestedEffort) : "";
   let effortBadge = fallback?.effortBadge ?? "";
   let effortDetail = effortBadge;
+  let effortTitle = "";
   let effortTier = fallback?.effortTier ?? null;
   let effortOverridden = Boolean(fallback?.effortOverridden);
 
   if (hasMessageEffort) {
     const optForEffort = resolveModelOptionById(worker ? requestedModelId : actualModelId || requestedModelId, harness);
     const availableEfforts = optForEffort?.effortLevels?.length ? optForEffort.effortLevels : harness?.defaultEffortLevels;
-    effortBadge = formatEffortBadge(messageEffort);
+    effortBadge = formatEffortBadge(messageEffort) || (isEffortFallback ? formatEffortShort(messageEffort) : "");
     effortTier = resolveEffortTier(messageEffort, availableEfforts);
     const src = (usage?.effortSource ?? "").trim().toLowerCase();
-    effortDetail = src === "default" && isOffEffort(messageEffort)
-      ? tr("默认（关闭）", "Default (Off)")
-      : formatEffortShort(messageEffort);
+    const actualEffortLabel = formatEffortShort(messageEffort);
+    if (isEffortFallback) {
+      effortTitle = tr(
+        `原请求 ${requestedEffortLabel}，实际 ${actualEffortLabel}`,
+        `Requested ${requestedEffortLabel}, actual ${actualEffortLabel}`,
+      );
+      effortDetail = effortTitle;
+    } else {
+      effortDetail = src === "default" && isOffEffort(messageEffort)
+        ? tr("默认（关闭）", "Default (Off)")
+        : actualEffortLabel;
+    }
     effortOverridden = src === "topic" || src === "turn";
   }
 
@@ -579,6 +619,7 @@ export function resolveMessageRuntimeMeta(params: {
     line, modelBadge, modelTitle, modelDetails, modelProvider, requestedModelId,
     actualModelId, isRerouted, requestedModelLabel, actualModelLabel: modelBadge,
     effortBadge, effortTier, effortOverridden,
+    requestedEffort, isEffortFallback, requestedEffortLabel, effortTitle,
   };
 }
 

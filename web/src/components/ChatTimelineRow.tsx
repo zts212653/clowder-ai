@@ -19,6 +19,7 @@ import {
   type TimelineItem,
 } from "../lib/messagePresentation";
 import { buildMessageTimeline } from "../lib/messageTimeline";
+import { formatDrawerModelLine } from "../lib/topicEffort";
 import { useAgentSilenceHint } from "../lib/useAgentSilenceHint";
 import {
   AVATAR_SIZE,
@@ -233,12 +234,7 @@ function resolveAgentMessageDisplay(
       meta?.effortTier !== undefined ? meta.effortTier : (fallbackRuntime?.effortTier ?? null),
     effortOverridden: Boolean(meta?.effortOverridden),
   });
-  const drawerModelLine = msgRuntime.isRerouted
-    ? L(
-        `${msgRuntime.line}（原请求 ${msgRuntime.requestedModelLabel}）`,
-        `${msgRuntime.line} (requested ${msgRuntime.requestedModelLabel})`,
-      )
-    : msgRuntime.line;
+  const drawerModelLine = formatDrawerModelLine(msgRuntime);
   const { showReplyRef, replyRefLabel } = resolveReplyRefInfo(
     m,
     props.triggerMsg,

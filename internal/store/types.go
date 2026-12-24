@@ -446,6 +446,7 @@ type Usage struct {
 	Model            string  `json:"model,omitempty"`
 	RequestedModel   string  `json:"requestedModel,omitempty"`
 	ReasoningEffort  string  `json:"reasoningEffort,omitempty"`
+	RequestedEffort  string  `json:"requestedEffort,omitempty"`
 	EffortSource     string  `json:"effortSource,omitempty"`
 	Adapter          string  `json:"adapter,omitempty"`
 	Account          string  `json:"account,omitempty"`

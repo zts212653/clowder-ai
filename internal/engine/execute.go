@@ -78,6 +78,7 @@ type turnRunner struct {
 	modelRerouted         bool
 	observedModel         string
 	observedEffort        string
+	reroutedFromEffort    string
 	effectiveEffort       string
 	effortSource          string
 	lastPublishedUsage    store.Usage
@@ -616,6 +617,8 @@ func (tr *turnRunner) runAttempts() {
 			break
 		}
 		tr.errText = ""
+		tr.observedEffort = ""
+		tr.reroutedFromEffort = ""
 		tr.seg.resetActiveThinking()
 		runReqSessID := tr.requestedSessID
 		var runEffort string
