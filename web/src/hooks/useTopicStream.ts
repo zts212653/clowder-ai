@@ -31,19 +31,19 @@ import {
   createTopicStreamBatcher,
   type StreamAgentTouch,
 } from "../lib/topicStreamBatcher";
+import {
+  applySentMessageResult,
+  buildCachedTopicSnapshot,
+  refreshTopicMessagesAndQueue,
+  type CachedTopicData,
+  type TopicMessagesState,
+} from "./topicStreamEcho";
 import { VIEW_CACHE_KEYS, getCached, setCached } from "../lib/viewCache";
 
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_STRING_LIST: string[] = [];
 const EMPTY_ACTIVE_AGENT_STATES: Record<string, ActiveAgentState> = {};
 const TOPIC_CACHE_MAX_ENTRIES = 5;
-const TOPIC_CACHE_MAX_ITEMS = 60;
-
-function trimCachedTopicItems(items: Message[]): Message[] {
-  return items.length > TOPIC_CACHE_MAX_ITEMS
-    ? items.slice(items.length - TOPIC_CACHE_MAX_ITEMS)
-    : items;
-}
 
 function makeWatchClientId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -70,44 +70,10 @@ export interface UseTopicStreamOptions {
   removeKnownTopic: (topicId: string) => void;
 }
 
-interface CachedTopicData {
-  items: Message[];
-  activeAgents: string[];
-  activeAgentStates?: Record<string, ActiveAgentState>;
-  hasMore?: boolean;
-  oldestSeq?: number;
-}
-
 interface TopicActiveState {
   topicId: string | null;
   agents: string[];
   states: Record<string, ActiveAgentState>;
-}
-
-interface TopicMessagesState {
-  topicId: string | null;
-  items: Message[];
-  loaded: boolean;
-  hasMore: boolean;
-  oldestSeq: number;
-  loadingOlder: boolean;
-}
-
-function buildCachedTopicSnapshot(
-  items: Message[],
-  hasMore: boolean,
-  activeAgents: string[],
-  activeAgentStates?: Record<string, ActiveAgentState>,
-): CachedTopicData {
-  const trimmed = trimCachedTopicItems(items);
-  const trimmedHasMore = hasMore || trimmed.length < items.length;
-  return {
-    items: trimmed,
-    activeAgents,
-    activeAgentStates,
-    hasMore: trimmedHasMore,
-    oldestSeq: trimmed[0]?.seq ?? 0,
-  };
 }
 
 function applyAgentStatusChange(
@@ -626,6 +592,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
 
   const promptedAuthMsgIdsRef = useRef<Set<string>>(new Set());
   const fsTreeListenerRef = useRef<((listing: TreeListing) => void) | null>(null);
+  const syncMessagesSnapshotRef = useRef<(() => Promise<boolean>) | null>(null);
   const watchClientId = useMemo(() => (activeTopicId ? makeWatchClientId() : ""), [activeTopicId]);
 
   const subscribeFSTree = useCallback((listener: (listing: TreeListing) => void) => {
@@ -719,6 +686,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
       topicId, topicCacheKey, isCancelled: () => cancelled, activeTopicIdRef,
       setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
     });
+    syncMessagesSnapshotRef.current = syncMessagesSnapshot;
     const fetchAndMarkRead = () => {
       void syncMessagesSnapshot().then((ok) => {
         if (!cancelled && ok && !creatingNewTopicRef.current) markReadIfVisible(topicId);
@@ -741,6 +709,9 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     fetchAndMarkRead();
     return () => {
       cancelled = true;
+      if (syncMessagesSnapshotRef.current === syncMessagesSnapshot) {
+        syncMessagesSnapshotRef.current = null;
+      }
       disposeStream();
       unsub();
     };
@@ -766,8 +737,32 @@ export function useTopicStream(options: UseTopicStreamOptions) {
     markReadIfVisible(activeViewedTopicId);
   }, [activeViewedTopicId, activeViewedTopicNeedsReadSync, markReadIfVisible]);
 
+  const applySentResult = useCallback(
+    (topicId: string, res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot }) =>
+      applySentMessageResult({
+        topicId,
+        res,
+        activeTopicId: activeTopicIdRef.current,
+        setTopicQueue,
+        setTopicMessages,
+      }),
+    [activeTopicIdRef],
+  );
+
+  const refreshTopicSnapshot = useCallback(
+    (topicId: string) =>
+      refreshTopicMessagesAndQueue({
+        topicId,
+        pageLimit: DESKTOP_MESSAGES_PAGE_LIMIT,
+        activeTopicIdRef,
+        syncActiveMessages: syncMessagesSnapshotRef.current,
+        setTopicQueue,
+      }),
+    [activeTopicIdRef],
+  );
+
   return {
-    topicQueue, setTopicQueue, topicApprovals, fsReconnectTick, watchClientId, subscribeFSTree,
+    topicQueue, setTopicQueue, applySentResult, refreshTopicSnapshot, topicApprovals, fsReconnectTick, watchClientId, subscribeFSTree,
     loadOlderMessages, ensureAllMessagesLoaded,
     ...resolveTopicStreamView(activeTopic, topicMessages, topicActive),
   };

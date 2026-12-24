@@ -4,7 +4,9 @@ import { inspectDraftMentions } from "../../lib/mentionDraft";
 import {
   computeDraftRoutingPreview,
   computeTopicRoutingPreview,
+  createRoutingPreviewScheduler,
   sameRoutingDecision,
+  type RoutingPreviewScheduler,
 } from "../../lib/routingPreview";
 import { useUIStyle } from "../../lib/uiStyle";
 import { getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
@@ -50,12 +52,14 @@ function resolveActiveAgentItems(activeAgents: string[], agents: Agent[]): Agent
 function useRemoteRoutingPreview({
   variant,
   topicId,
+  isCatGroup,
   draftText,
   leadAgentId,
   routingRefreshKey,
 }: {
   variant: "chat" | "draft";
   topicId?: string;
+  isCatGroup: boolean;
   draftText: string;
   leadAgentId: string;
   routingRefreshKey: string;
@@ -63,60 +67,47 @@ function useRemoteRoutingPreview({
   const [remoteRoutingPreview, setRemoteRoutingPreview] = useState<RemoteRoutingSnapshot | null>(
     null,
   );
-  const previewSeqRef = useRef(0);
-  const lastPreviewTopicRef = useRef<string | undefined>(undefined);
-  const lastPreviewRefreshKeyRef = useRef<string>("");
+  const schedulerRef = useRef<RoutingPreviewScheduler | null>(null);
+  if (schedulerRef.current === null) {
+    schedulerRef.current = createRoutingPreviewScheduler();
+  }
+  const scheduler = schedulerRef.current;
 
   useEffect(() => {
-    if (variant !== "chat" || !topicId) {
-      lastPreviewTopicRef.current = undefined;
-      setRemoteRoutingPreview(null);
-      return;
-    }
-    const topicChanged = lastPreviewTopicRef.current !== topicId;
-    const keyChanged = lastPreviewRefreshKeyRef.current !== routingRefreshKey;
-    lastPreviewTopicRef.current = topicId;
-    lastPreviewRefreshKeyRef.current = routingRefreshKey;
-
-    const seq = ++previewSeqRef.current;
-    const draftSnapshot = draftText;
-    const refreshSnapshot = routingRefreshKey;
-    const delayMs = topicChanged || keyChanged || draftSnapshot.trim() === "" ? 0 : 150;
-    const timer = window.setTimeout(() => {
-      void api
-        .previewRouting(topicId, draftSnapshot)
-        .then((res) => {
-          if (previewSeqRef.current !== seq) return;
-          setCached(
-            `${VIEW_CACHE_KEYS.topicRoutingPreviewPrefix}${topicId}`,
-            { draftText: draftSnapshot, leadAgentId, decision: res },
-            { bucketPrefix: VIEW_CACHE_KEYS.topicRoutingPreviewPrefix, maxBucketEntries: 24 },
-          );
-          setRemoteRoutingPreview((prev) => {
-            if (
-              prev &&
-              prev.topicId === topicId &&
-              prev.draftText === draftSnapshot &&
-              prev.refreshKey === refreshSnapshot &&
-              sameRoutingDecision(prev.decision, res)
-            ) {
-              return prev;
-            }
-            return {
-              topicId,
-              draftText: draftSnapshot,
-              refreshKey: refreshSnapshot,
-              decision: res,
-            };
-          });
-        })
-        .catch(() => {});
-    }, delayMs);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [variant, topicId, draftText, leadAgentId, routingRefreshKey]);
+    return scheduler.run({
+      variant,
+      topicId,
+      isCatGroup,
+      draftText,
+      refreshKey: routingRefreshKey,
+      fetchPreview: (tid, content, signal) => api.previewRouting(tid, content, signal),
+      onDecision: ({ topicId: snapshotTopicId, draftText: snapshotDraft, refreshKey: snapshotRefreshKey }, res) => {
+        setCached(
+          `${VIEW_CACHE_KEYS.topicRoutingPreviewPrefix}${snapshotTopicId}`,
+          { draftText: snapshotDraft, leadAgentId, decision: res },
+          { bucketPrefix: VIEW_CACHE_KEYS.topicRoutingPreviewPrefix, maxBucketEntries: 24 },
+        );
+        setRemoteRoutingPreview((prev) => {
+          if (
+            prev &&
+            prev.topicId === snapshotTopicId &&
+            prev.draftText === snapshotDraft &&
+            prev.refreshKey === snapshotRefreshKey &&
+            sameRoutingDecision(prev.decision, res)
+          ) {
+            return prev;
+          }
+          return {
+            topicId: snapshotTopicId,
+            draftText: snapshotDraft,
+            refreshKey: snapshotRefreshKey,
+            decision: res,
+          };
+        });
+      },
+      onSkip: () => setRemoteRoutingPreview(null),
+    });
+  }, [scheduler, variant, topicId, isCatGroup, draftText, leadAgentId, routingRefreshKey]);
 
   return remoteRoutingPreview;
 }
@@ -200,7 +191,7 @@ export function useComposerRoutingPreview({
     [activeAgents, agents],
   );
   const remoteRoutingPreview = useRemoteRoutingPreview({
-    variant, topicId, draftText, leadAgentId, routingRefreshKey,
+    variant, topicId, isCatGroup, draftText, leadAgentId, routingRefreshKey,
   });
 
   const draftRoutingPreview = useMemo(

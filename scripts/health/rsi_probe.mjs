@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { classifyFile, countLines } from "./analyzer.mjs";
+import { classifyFile, countLines, extractHttpRoutes } from "./analyzer.mjs";
 import { DEFAULT_LIMITS, buildHotspotReport, evaluateRatchet, scanWorkspace } from "./check.mjs";
 import { hasCoreGoMeasurement, loadNormalizedBenchHistory } from "./collect.mjs";
 import { churnLogArgs, recentBusinessChurn } from "./churn.mjs";
@@ -17,16 +17,38 @@ export const CI_GO_MEDIAN_WARN_SEC = 150;
 export const CI_TOTAL_MEDIAN_WARN_SEC = 240;
 export const CI_DURATION_MIN_SAMPLES = 3;
 const CI_DURATION_WINDOW = 5;
+export const RUNTIME_WINDOW_MS = 24 * 3600 * 1000;
+export const RUNTIME_BURST_MS = 5 * 60 * 1000;
+export const RUNTIME_SINGLE_ROUTE_MIN = 5;
+export const RUNTIME_CONGESTION_ROUTES_MIN = 3;
+export const RUNTIME_CONGESTION_TOTAL_MIN = 10;
+export const RUNTIME_SUSTAINED_HOURS_MIN = 2;
+export const RUNTIME_COVERAGE_WARN_MS = 20 * 3600 * 1000;
+const RUNTIME_MAX_LOG_BYTES = 16 * 1024 * 1024;
+const RUNTIME_MAX_LOG_BACKUPS = 5;
+const RUNTIME_FUTURE_SKEW_MS = 5 * 60 * 1000;
+const LOG_TS_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/;
+const VERSION_LINE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,3})? INF \[desktop\] start version=([A-Za-z0-9._+-]+)(?:\s|$)/;
+const SLOW_LINE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,3})? WRN \[http\] request\.slow(?:\s|$)/;
+const SLOW_KV_RE = /(?:^|\s)(method|path|status|dur)=([^\s]+)/g;
+const DURATION_PART_RE = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)/g;
+const DURATION_UNITS_MS = { ns: 1e-6, us: 1e-3, "µs": 1e-3, "μs": 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 };
 
 // Signal layers, highest priority first. Same-layer order is natural domain strength, never insertion order.
 const LAYER = {
   "ratchet-violation": 0,
+  "runtime-slow": 1,
   "bench-mem-regression": 1,
   "ci-duration-regression": 1,
   "monitor-stale": 2,
   "collection-integrity": 2,
   "rework-hotspot": 3,
   "ratchet-tighten": 4,
+};
+const LAYER_PRIORITY = {
+  "runtime-slow": 0,
+  "bench-mem-regression": 1,
+  "ci-duration-regression": 2,
 };
 
 function medianOf(nums) {
@@ -146,7 +168,289 @@ function isDeteriorated(kind, previous, hit) {
     const prevReasons = new Set(prev.reasons || []);
     return (cur.reasons || []).some((r) => !prevReasons.has(r));
   }
+  if (kind === "runtime-slow") {
+    const prevTotal = Number(prev.totalSlow) || 0;
+    const curTotal = Number(cur.totalSlow) || 0;
+    if (curTotal >= Math.max(prevTotal + 5, Math.ceil(prevTotal * 1.5))) return true;
+    const prevTop = new Set(prev.topRoutes || []);
+    if ((cur.topRoutes || []).some((r) => !prevTop.has(r))) return true;
+    const prevMax = Number(prev.maxDurMs) || 0;
+    const curMax = Number(cur.maxDurMs) || 0;
+    return curMax >= Math.max(prevMax + 5000, prevMax * 1.5);
+  }
   return false;
+}
+
+export function parseGoDurationMs(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  if (raw === "0") return 0;
+  let total = 0;
+  let matched = 0;
+  DURATION_PART_RE.lastIndex = 0;
+  let m;
+  while ((m = DURATION_PART_RE.exec(raw)) !== null) {
+    if (m.index !== matched) return null;
+    matched += m[0].length;
+    total += Number(m[1]) * DURATION_UNITS_MS[m[2]];
+  }
+  return matched === raw.length && Number.isFinite(total) ? total : null;
+}
+
+export function parseLocalLogTs(line) {
+  const m = LOG_TS_RE.exec(line);
+  if (!m) return null;
+  const ms = m[7] ? Number(m[7].padEnd(3, "0")) : 0;
+  const ts = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]), ms).getTime();
+  return Number.isFinite(ts) ? ts : null;
+}
+
+export function loadServerRoutes(root) {
+  const dir = path.join(root, "internal", "server");
+  if (!fs.existsSync(dir)) return [];
+  const routes = new Set();
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".go") || name.endsWith("_test.go")) continue;
+    const full = path.join(dir, name);
+    if (!fs.statSync(full).isFile()) continue;
+    for (const r of extractHttpRoutes(fs.readFileSync(full, "utf8"))) routes.add(r);
+  }
+  return [...routes].sort();
+}
+
+export function compileRouteMatcher(routes) {
+  const byMethod = new Map();
+  for (const route of routes || []) {
+    const sp = route.indexOf(" ");
+    if (sp <= 0) continue;
+    const method = route.slice(0, sp);
+    const pattern = route.slice(sp + 1);
+    const segments = pattern.split("/").filter(Boolean);
+    const hasRest = segments.some((s) => s.startsWith("{") && s.endsWith("...}"));
+    const literalCount = segments.filter((s) => !(s.startsWith("{") && s.endsWith("}"))).length;
+    if (!byMethod.has(method)) byMethod.set(method, []);
+    byMethod.get(method).push({ template: route, segments, literalCount, hasRest });
+  }
+  for (const list of byMethod.values()) {
+    list.sort((a, b) =>
+      b.literalCount - a.literalCount ||
+      Number(a.hasRest) - Number(b.hasRest) ||
+      b.segments.length - a.segments.length ||
+      a.template.localeCompare(b.template));
+  }
+  return (method, rawPath) => {
+    const list = byMethod.get(method);
+    if (!list || !rawPath) return null;
+    const clean = rawPath.split(/[?#]/, 1)[0];
+    const parts = clean.split("/").filter(Boolean);
+    for (const entry of list) {
+      const segs = entry.segments;
+      if (!entry.hasRest && parts.length !== segs.length) continue;
+      if (entry.hasRest && parts.length < segs.length - 1) continue;
+      let ok = true;
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        if (seg.startsWith("{") && seg.endsWith("...}")) break;
+        if (seg.startsWith("{") && seg.endsWith("}")) {
+          if (!parts[i]) { ok = false; break; }
+          continue;
+        }
+        if (parts[i] !== seg) { ok = false; break; }
+      }
+      if (ok) return entry.template;
+    }
+    return null;
+  };
+}
+
+function readFileTailUtf8(filePath, maxBytes = RUNTIME_MAX_LOG_BYTES) {
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) return "";
+  if (stat.size <= maxBytes) return fs.readFileSync(filePath, "utf8");
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, stat.size - maxBytes);
+    const text = buf.subarray(0, bytesRead).toString("utf8");
+    const nl = text.indexOf("\n");
+    return nl >= 0 ? text.slice(nl + 1) : "";
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function readServerLogFiles(logPath, maxBytes = RUNTIME_MAX_LOG_BYTES) {
+  const candidates = [];
+  for (let i = RUNTIME_MAX_LOG_BACKUPS; i >= 1; i--) candidates.push(`${logPath}.${i}`);
+  candidates.push(logPath);
+  const existing = [];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isFile()) existing.push(p);
+    } catch {
+      throw Error("Failed to read --server-log");
+    }
+  }
+  if (!existing.length) throw Error("Invalid --server-log");
+  try {
+    return existing.map((p) => readFileTailUtf8(p, maxBytes)).join("\n");
+  } catch {
+    throw Error("Failed to read --server-log");
+  }
+}
+
+export function parseServerLogText(text, matchRoute, { now = Date.now(), windowMs = RUNTIME_WINDOW_MS } = {}) {
+  const cutoff = now - windowMs;
+  const maxAllowed = now + RUNTIME_FUTURE_SKEW_MS;
+  const events = [];
+  let latestVersion = "";
+  let latestVersionTs = -Infinity;
+  let minTs = Infinity;
+  let maxTs = -Infinity;
+  let unmatchedCount = 0;
+  let cancelledCount = 0;
+
+  for (const line of String(text || "").split(/\r?\n/)) {
+    if (!line) continue;
+    const ts = parseLocalLogTs(line);
+    if (ts !== null && ts >= cutoff && ts <= maxAllowed) {
+      if (ts < minTs) minTs = ts;
+      if (ts > maxTs) maxTs = ts;
+    }
+    const vm = VERSION_LINE_RE.exec(line);
+    if (vm) {
+      const vts = ts ?? 0;
+      if (vts >= latestVersionTs) {
+        latestVersionTs = vts;
+        latestVersion = vm[1];
+      }
+      continue;
+    }
+    const sm = SLOW_LINE_RE.exec(line);
+    if (ts === null || ts < cutoff || ts > maxAllowed || !sm) continue;
+    const kv = {};
+    SLOW_KV_RE.lastIndex = 0;
+    const rest = line.slice(sm[0].length);
+    let m;
+    while ((m = SLOW_KV_RE.exec(rest)) !== null) kv[m[1]] = m[2];
+    const status = Number(kv.status);
+    const durMs = parseGoDurationMs(kv.dur);
+    if (!kv.method || !kv.path || !Number.isInteger(status) || durMs === null) continue;
+    const route = matchRoute(kv.method, kv.path);
+    if (!route) { unmatchedCount++; continue; }
+    if (status === 499) { cancelledCount++; continue; }
+    events.push({ ts, route, status, durMs });
+  }
+  events.sort((a, b) => a.ts - b.ts);
+  return {
+    events,
+    latestVersion: latestVersion || undefined,
+    minTs: Number.isFinite(minTs) ? minTs : null,
+    maxTs: Number.isFinite(maxTs) ? maxTs : null,
+    unmatchedCount,
+    cancelledCount,
+  };
+}
+
+function localHourKey(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+}
+
+export function evaluateRuntimeSlow(parsed) {
+  const events = parsed?.events || [];
+  if (!events.length) return null;
+  const hitRoutes = new Set();
+  const triggers = new Set();
+  let maxBurstSingle = 0;
+  let maxCongestionTotal = 0;
+  let maxCongestionRoutes = 0;
+
+  // Criterion A: sliding 5m window burst or cross-route congestion.
+  const winCounts = new Map();
+  let l = 0;
+  for (let r = 0; r < events.length; r++) {
+    const ev = events[r];
+    winCounts.set(ev.route, (winCounts.get(ev.route) || 0) + 1);
+    while (ev.ts - events[l].ts > RUNTIME_BURST_MS) {
+      const lr = events[l].route;
+      const next = (winCounts.get(lr) || 0) - 1;
+      if (next <= 0) winCounts.delete(lr);
+      else winCounts.set(lr, next);
+      l++;
+    }
+    const curSingle = winCounts.get(ev.route) || 0;
+    if (curSingle >= RUNTIME_SINGLE_ROUTE_MIN) {
+      triggers.add("5m爆发");
+      hitRoutes.add(ev.route);
+      if (curSingle > maxBurstSingle) maxBurstSingle = curSingle;
+    }
+    const winTotal = r - l + 1;
+    if (winCounts.size >= RUNTIME_CONGESTION_ROUTES_MIN && winTotal >= RUNTIME_CONGESTION_TOTAL_MIN) {
+      triggers.add("跨接口拥堵");
+      for (const route of winCounts.keys()) hitRoutes.add(route);
+      if (winTotal > maxCongestionTotal) {
+        maxCongestionTotal = winTotal;
+        maxCongestionRoutes = winCounts.size;
+      }
+    }
+  }
+
+  // Criterion B: 24h sustained slow route (>=5 hits across >=2 distinct clock hours).
+  const byRoute = new Map();
+  for (const ev of events) {
+    let bucket = byRoute.get(ev.route);
+    if (!bucket) { bucket = { durs: [], hours: new Set() }; byRoute.set(ev.route, bucket); }
+    bucket.durs.push(ev.durMs);
+    bucket.hours.add(localHourKey(ev.ts));
+  }
+  for (const [route, bucket] of byRoute) {
+    if (bucket.durs.length >= RUNTIME_SINGLE_ROUTE_MIN && bucket.hours.size >= RUNTIME_SUSTAINED_HOURS_MIN) {
+      triggers.add("24h持续");
+      hitRoutes.add(route);
+    }
+  }
+  if (!triggers.size) return null;
+
+  const maxOf = (nums) => {
+    let max = -Infinity;
+    for (const v of nums) if (v > max) max = v;
+    return max;
+  };
+  const topRoutes = [...hitRoutes]
+    .map((route) => {
+      const durs = byRoute.get(route).durs;
+      return { route, count: durs.length, medianDurMs: medianOf(durs), maxDurMs: maxOf(durs) };
+    })
+    .sort((a, b) => b.count - a.count || b.maxDurMs - a.maxDurMs || a.route.localeCompare(b.route))
+    .slice(0, 5);
+  let maxDurMs = 0;
+  for (const ev of events) if (ev.durMs > maxDurMs) maxDurMs = ev.durMs;
+  const coverageMs = parsed.minTs !== null && parsed.maxTs !== null ? Math.max(0, parsed.maxTs - parsed.minTs) : 0;
+  const triggerList = ["5m爆发", "跨接口拥堵", "24h持续"].filter((t) => triggers.has(t));
+  const fmtSec = (ms) => `${(ms / 1000).toFixed(1)}s`;
+  const evidence = [
+    `触发：${triggerList.join(" + ")} · 近 24h 非 499 慢请求 ${events.length} 次 · 命中 ${hitRoutes.size} 条注册路由` +
+      (maxCongestionTotal ? `（5m 拥堵峰值 ${maxCongestionRoutes} 路由/${maxCongestionTotal} 次）` : "") +
+      (maxBurstSingle ? `（5m 单路由峰值 ${maxBurstSingle} 次）` : ""),
+    ...topRoutes.map((r) => `${r.route}: ${r.count} 次（中位 ${fmtSec(r.medianDurMs)} / 最大 ${fmtSec(r.maxDurMs)}）`),
+  ];
+  if (parsed.cancelledCount > 0) evidence.push(`辅助计数：499 客户端取消 ${parsed.cancelledCount} 次（未计入触发）`);
+  if (parsed.latestVersion) evidence.push(`运行版本：${parsed.latestVersion}`);
+  if (coverageMs < RUNTIME_COVERAGE_WARN_MS) {
+    evidence.push(`日志覆盖仅 ${(coverageMs / 3600000).toFixed(1)}h（不足 20h，不能当作全天健康）`);
+  }
+  return {
+    reason: `近 24h 检测到服务端慢请求（${triggerList.join("/")}，共 ${events.length} 次，峰值 ${fmtSec(maxDurMs)}）`,
+    evidence,
+    facts: {
+      totalSlow: events.length,
+      maxDurMs: Math.round(maxDurMs),
+      hitRouteCount: hitRoutes.size,
+      topRoutes: topRoutes.map((r) => r.route),
+      triggers: triggerList,
+      ...(parsed.latestVersion ? { runningVersion: parsed.latestVersion } : {}),
+    },
+  };
 }
 
 /** Tolerate v1 `{reported:{fp:ms}}` (bare number) alongside v2 `{reported:{fp:{at,kind,key,facts}}}`. */
@@ -175,7 +479,7 @@ const baseline = "scripts/health/ratchet.json";
 export function evaluateRsiProbe({
   head, cache = {}, benchHistory = [], files, ratchet, result, churn,
   hotspots = new Set(), maxHeadroom = 15, now = Date.now(),
-  benchMeta = null, ciMeta = null, state = {}, cooldown = 0,
+  benchMeta = null, ciMeta = null, runtimeSlow = null, state = {}, cooldown = 0,
 }) {
   const candidates = [];
   const violations = new Map();
@@ -201,6 +505,15 @@ export function evaluateRsiProbe({
     hit.evidence.push(v.message);
     hit.facts.rules.push(v.rule);
     hit.facts.count++;
+  }
+
+  // 1b. Local runtime slow-request / congestion signal (zero-token, sanitized route templates only).
+  if (runtimeSlow) {
+    add("runtime-slow", "internal/server/http_log.go",
+      runtimeSlow.reason, runtimeSlow.evidence,
+      "定位慢路由根因并补充查询计划/回归测试，升级后观察 24h 确认消除",
+      "runtime-slow", runtimeSlow.facts,
+      ["node scripts/health/check.mjs"]);
   }
 
   // 2. Core benchmark memory regressions.
@@ -297,6 +610,7 @@ export function evaluateRsiProbe({
   const strength = (c) => {
     if (c.kind === "rework-hotspot") return [c.facts.reworkCount || 0, c.facts.fixCount || 0, (c.facts.merged || []).length];
     if (c.kind === "ratchet-violation") return [c.facts.count || 0, 0];
+    if (c.kind === "runtime-slow") return [c.facts.totalSlow || 0, c.facts.maxDurMs || 0];
     if (c.kind === "bench-mem-regression") return [c.facts.deltaPct || 0, 0];
     if (c.kind === "ci-duration-regression") {
       return [
@@ -312,6 +626,9 @@ export function evaluateRsiProbe({
   };
   candidates.sort((a, b) => {
     if (a.layer !== b.layer) return a.layer - b.layer;
+    const pa = LAYER_PRIORITY[a.kind] ?? 9;
+    const pb = LAYER_PRIORITY[b.kind] ?? 9;
+    if (pa !== pb) return pa - pb;
     const sa = strength(a);
     const sb = strength(b);
     for (let i = 0; i < sa.length; i++) {
@@ -425,7 +742,8 @@ export function runProbe(root, defaultRatchet, args) {
   const string = { type: "string" };
   const { values: opts } = parseArgs({ args, options: {
     "rsi-probe": { type: "boolean" }, "ratchet-file": string, "ci-cache": string, "bench-history": string,
-    state: string, "cooldown-days": string, "max-bytes": string, "max-headroom": string,
+    "server-log": string, state: string, "state-out": string, "cooldown-days": string,
+    "max-bytes": string, "max-headroom": string,
   } });
   function number(key, fallback, min = 0, max = Number.MAX_SAFE_INTEGER) {
     const n = Number(opts[key] ?? fallback);
@@ -435,7 +753,7 @@ export function runProbe(root, defaultRatchet, args) {
   const cooldown = number("cooldown-days", 14) * 86400000;
   const limit = number("max-bytes", 4096, 256, 4096);
   const maxHeadroom = number("max-headroom", 15);
-  for (const key of ["state", "ci-cache", "bench-history", "ratchet-file"]) {
+  for (const key of ["state", "state-out", "ci-cache", "bench-history", "ratchet-file", "server-log"]) {
     if (opts[key] === "") throw Error("Invalid --" + key);
   }
   const ratchet = read(opts["ratchet-file"] ?? defaultRatchet);
@@ -465,20 +783,29 @@ export function runProbe(root, defaultRatchet, args) {
     }
   }
 
+  const now = Date.now();
+  const runtimeSlow = opts["server-log"]
+    ? evaluateRuntimeSlow(parseServerLogText(
+      readServerLogFiles(opts["server-log"]),
+      compileRouteMatcher(loadServerRoutes(root)),
+      { now },
+    ))
+    : null;
   const evaluated = evaluateRsiProbe({
     head: git(root, "rev-parse", "--short", "HEAD").trim(),
     cache, benchHistory, files, ratchet, result: evaluateRatchet(scan, ratchet), churn, maxHeadroom,
     hotspots: new Set(buildHotspotReport(scan).hotspots.map((h) => h.path)),
-    now: Date.now(), benchMeta, ciMeta, state, cooldown,
+    now, benchMeta, ciMeta, runtimeSlow, state, cooldown,
   });
   if (!evaluated) return 1;
   const output = compactReport(evaluated.report, limit);
-  if (opts.state) {
-    fs.mkdirSync(path.dirname(opts.state), { recursive: true });
-    const temp = opts.state + "." + process.pid + ".tmp";
+  const stateOut = opts["state-out"] ?? opts.state;
+  if (stateOut) {
+    fs.mkdirSync(path.dirname(stateOut), { recursive: true });
+    const temp = stateOut + "." + process.pid + ".tmp";
     try {
       fs.writeFileSync(temp, JSON.stringify(evaluated.nextState));
-      fs.renameSync(temp, opts.state);
+      fs.renameSync(temp, stateOut);
     } finally {
       fs.rmSync(temp, { force: true });
     }

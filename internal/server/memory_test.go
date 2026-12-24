@@ -32,6 +32,39 @@ func memTestMust(t *testing.T, ok bool, f string, a ...any) {
 		t.Fatalf(f, a...)
 	}
 }
+func mockServerDreamProposals(prompt string, markers ...string) string {
+	var rows []struct {
+		ID   string `json:"id"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(prompt), &rows); err != nil {
+		return `{"proposals":[]}`
+	}
+	type prop struct {
+		Older  string `json:"older"`
+		Newer  string `json:"newer"`
+		Reason string `json:"reason"`
+	}
+	out := []prop{}
+	for _, marker := range markers {
+		var matched []int
+		for i, r := range rows {
+			if strings.Contains(r.Text, marker) {
+				matched = append(matched, i)
+			}
+		}
+		if len(matched) >= 2 {
+			out = append(out, prop{
+				Older:  rows[matched[len(matched)-1]].ID,
+				Newer:  rows[matched[0]].ID,
+				Reason: "duplicate",
+			})
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"proposals": out})
+	return string(b)
+}
+
 func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T) {
 	root, ctx := t.TempDir(), context.Background()
 	st, err := store.Open(filepath.Join(root, "clowder.db"))
@@ -75,7 +108,7 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"facts":[{"text":"`})
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `公开结论已记住","kind":"fact"}]}`})
 		} else if strings.Contains(req.SystemPrompt, "consolidation") {
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"proposals":[]}`})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: mockServerDreamProposals(req.Prompt, "Redis")})
 		} else {
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "聊天回复"})
 		}
@@ -766,10 +799,10 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	// 1) Slow success: slower than extract budget (120ms > 60ms) but within dream budget (300ms).
 	_, _ = svc.Save(ctx, memory.Actor{Project: projA.Path}, memory.Input{Text: "慢成功记忆项 Alpha", Scope: memory.ScopeProject})
 	_, _ = svc.Save(ctx, memory.Actor{Project: projA.Path}, memory.Input{Text: "慢成功记忆项Alpha。", Scope: memory.ScopeProject})
-	mock.Handler = func(runCtx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+	mock.Handler = func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		select {
 		case <-time.After(120 * time.Millisecond):
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"proposals":[]}`})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: mockServerDreamProposals(req.Prompt, "慢成功记忆项")})
 		case <-runCtx.Done():
 			emit(runtime.Event{Kind: runtime.EventError, Err: "aborted: " + runCtx.Err().Error()})
 		}
@@ -809,7 +842,7 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 		if isA {
 			select {
 			case <-time.After(20 * time.Millisecond):
-				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: `{"proposals":[]}`})
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: mockServerDreamProposals(req.Prompt, secretMemA)})
 			case <-runCtx.Done():
 			}
 			return

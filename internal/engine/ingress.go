@@ -414,7 +414,7 @@ func (e *Engine) dispatchWakeEvent(
 		finalizeReceipt("recorded", false)
 		return EventResult{}, err
 	}
-	history, err := e.store.ListMessages(ctx, tp.ID, 0)
+	history, err := e.store.ListRoutingHistory(ctx, tp.ID)
 	if err != nil {
 		finalizeReceipt("recorded", false)
 		return EventResult{}, err
@@ -669,7 +669,7 @@ func (e *Engine) resolveEventProjectIDs(ctx context.Context, in EventInput) ([]s
 func (e *Engine) resolveEventTargets(
 	tp store.Topic,
 	agents []store.Agent,
-	history []store.Message,
+	history []store.RoutingHistoryMessage,
 	eventMsg store.Message,
 	in EventInput,
 ) (targets []string, mode RoutingMode, routingNote string, reason string) {
@@ -683,7 +683,7 @@ func (e *Engine) resolveEventTargets(
 	}
 
 	// Check explicit @mentions inside the event body without falling back to arbitrary agents.
-	dec := ResolveExplicitOrFallback(eventMsg.Content, tp, agents, history, false)
+	dec := ResolveExplicitOrFallbackRouting(eventMsg.Content, tp, agents, history, false)
 	if dec.Explicit && len(dec.TargetAgentIDs) > 0 {
 		return dec.TargetAgentIDs, dec.Mode, "", "按正文显式 @ 唤醒"
 	}
@@ -693,7 +693,7 @@ func (e *Engine) resolveEventTargets(
 		return active, ModeIdeate, "", "注入当前干活中的成员"
 	}
 	if in.Local {
-		fb := ResolveExplicitOrFallback(eventMsg.Content, tp, agents, history, true)
+		fb := ResolveExplicitOrFallbackRouting(eventMsg.Content, tp, agents, history, true)
 		if len(fb.TargetAgentIDs) > 0 {
 			return fb.TargetAgentIDs, fb.Mode, "", "按话题默认成员唤醒"
 		}

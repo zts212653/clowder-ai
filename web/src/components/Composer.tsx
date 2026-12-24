@@ -33,7 +33,7 @@ import {
 } from "../lib/composerHighlight";
 import {
   EMPTY_DRAFT,
-  useTopicDraft, updateTopicDraft, useDraftSend, sendDraft, mergeRestoredDraft, dismissRecovery,
+  useTopicDraft, updateTopicDraft, useDraftSend, sendDraft, retryRecoveryDraft, mergeRestoredDraft, dismissRecovery,
   type DraftAttachment,
   type TopicDraft,
 } from "../lib/draftStore";
@@ -49,6 +49,7 @@ import { getStyleCopy, useUIStyle, type StyleCopy } from "../lib/uiStyle";
 import { ComposerActionBar } from "./composer/ComposerActionBar";
 import { ComposerAttachmentsStrip } from "./composer/ComposerAttachmentsStrip";
 import { ComposerCompletionPopover } from "./composer/ComposerCompletionPopover";
+import { ComposerSendTray } from "./composer/ComposerSendTray";
 import {
   queueModifierLabel,
   queueShortcutLabel,
@@ -97,6 +98,7 @@ interface ComposerProps {
   onQueueChange?: (next: TopicQueueSnapshot) => void;
   onSend: (content: string, attachmentIds: string[], delivery: DeliveryMode, snapshot: TopicDraft) => Promise<void>;
   onDirectSend?: (target: FriendDirectTarget, text: string, snapshot: TopicDraft) => Promise<void>;
+  onCheckDeliveryStatus?: () => Promise<boolean>;
   onCancel?: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   leftSlot?: ReactNode;
   autoFocus?: boolean;
@@ -547,17 +549,23 @@ function useComposerSubmitState({
     setSelection({ start: 0, end: 0 });
     editorRef.current?.clearHistory();
     if (activeDirectTarget && onDirectSend) {
-      await sendDraft(props.draftKey, draft, () =>
-        onDirectSend(activeDirectTarget, directInspection.outboundText, draft),
+      const target = activeDirectTarget;
+      const outboundText = directInspection.outboundText;
+      await sendDraft(
+        props.draftKey,
+        draft,
+        () => onDirectSend(target, outboundText, draft),
+        { retryMeta: { mode: "direct", target, outboundText } },
       );
       return;
     }
-    await sendDraft(props.draftKey, draft, () => onSend(
-      draft.text.trim(),
-      readyAttachments.map((a) => a.server!.id),
-      explicitDelivery ?? "auto",
+    const delivery = explicitDelivery ?? "auto";
+    await sendDraft(
+      props.draftKey,
       draft,
-    ));
+      () => onSend(draft.text.trim(), readyAttachments.map((a) => a.server!.id), delivery, draft),
+      { retryMeta: { mode: "topic", delivery } },
+    );
   };
 
   const presentation = resolveComposerPresentation({
@@ -580,7 +588,7 @@ function useComposerSubmitState({
 
 function useComposerEditorState(draftKey: string, topicId?: string) {
   const [draft, onDraftChange] = useTopicDraft(draftKey);
-  const { sending, recovery } = useDraftSend(draftKey);
+  const { sending, pendingDraft, recovery } = useDraftSend(draftKey);
   const [sendError, setSendError] = useState("");
   const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const [isFocused, setIsFocused] = useState(false);
@@ -612,7 +620,7 @@ function useComposerEditorState(draftKey: string, topicId?: string) {
   }, []);
 
   return {
-    draft, onDraftChange, sending, recovery, sendError, setSendError, clearSendError,
+    draft, onDraftChange, sending, pendingDraft, recovery, sendError, setSendError, clearSendError,
     selection, setSelection, isFocused, setIsFocused, lightboxImg, setLightboxImg,
     editorRef, fileInputRef, draftRef, isFocusedRef, composingRef, justEndedCompositionRef,
     setText, handleSelectionChange,
@@ -661,7 +669,7 @@ function useComposerController(props: ComposerProps) {
     draft: ed.draft, draftRef: ed.draftRef, availAgents, presets, effectiveTopicTitles, loopTitles: topicLinkCtx.loopTitles,
     editorRef: ed.editorRef, fileInputRef: ed.fileInputRef, composingRef: ed.composingRef,
     justEndedCompositionRef: ed.justEndedCompositionRef, attachments, completion,
-    activeAgentItems, effectiveRoutingPreview, sending: ed.sending, recovery: ed.recovery, sendError: ed.sendError,
+    activeAgentItems, effectiveRoutingPreview, sending: ed.sending, pendingDraft: ed.pendingDraft, recovery: ed.recovery, sendError: ed.sendError,
     setSendError: ed.setSendError, lightboxImg: ed.lightboxImg, setLightboxImg: ed.setLightboxImg,
     setText: ed.setText, handleSelectionChange: ed.handleSelectionChange,
     setIsFocused: ed.setIsFocused, ...submitState,
@@ -695,6 +703,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     dismissRecovery(props.draftKey);
     ctrl.editorRef.current?.setSelectionRange(next.text.length, next.text.length, { focus: true });
   };
+  const retrySavedDraft = (target: TopicDraft) => {
+    void retryRecoveryDraft({
+      draftKey: props.draftKey,
+      target,
+      recovery: ctrl.recovery,
+      onSend: props.onSend,
+      onDirectSend: props.onDirectSend,
+    });
+  };
+  const isDraftVariant = variant === "draft";
   const inner = (
     <ComposerBoxContent
       props={props}
@@ -716,8 +734,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       canSend={ctrl.canSend}
       sending={ctrl.sending}
       hasUploading={ctrl.hasUploading}
-      sendError={ctrl.sendError || ctrl.recovery?.message || ""}
-      recoveryAction={!ctrl.sendError && restored && (
+      sendError={isDraftVariant ? (ctrl.sendError || ctrl.recovery?.message || "") : ctrl.sendError}
+      recoveryAction={isDraftVariant && !ctrl.sendError && restored && (
         <button type="button" className="btn ghost" onClick={restore}>
           {ctrl.draft === EMPTY_DRAFT ? L("恢复草稿", "Restore draft") : L("追加上条草稿", "Append draft")}
         </button>
@@ -738,7 +756,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     />
   );
 
-  if (variant === "draft") return inner;
+  if (isDraftVariant) return inner;
   return (
     <div className="composer-wrap">
       <div className="composer-stack">
@@ -753,6 +771,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onError={ctrl.setSendError}
           />
         )}
+        <ComposerSendTray
+          sending={ctrl.sending}
+          pendingDraft={ctrl.pendingDraft}
+          recovery={ctrl.recovery}
+          hasCurrentDraft={ctrl.draft !== EMPTY_DRAFT && (Boolean(ctrl.draft.text) || ctrl.draft.attachments.length > 0)}
+          hasOnDirectSend={Boolean(props.onDirectSend)}
+          onRestore={restore}
+          onRetry={retrySavedDraft}
+          onCheckUnknown={props.onCheckDeliveryStatus}
+          onDismiss={() => dismissRecovery(props.draftKey)}
+        />
         {inner}
       </div>
     </div>

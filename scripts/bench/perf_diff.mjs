@@ -312,7 +312,22 @@ function samplePackages(cwd, packages, opts) {
   return samples;
 }
 
-function listChangedFiles(rootDir, baseRef) {
+// A PR merge ref can include newer main commits than the event base.
+export function resolvePerfBase(rootDir, baseRef) {
+  const options = { cwd: rootDir, encoding: "utf8", windowsHide: true };
+  const parents = execFileSync("git", ["show", "-s", "--format=%P", "HEAD"], options).trim().split(" ");
+  if (parents.length === 2) {
+    const check = spawnSync("git", ["merge-base", "--is-ancestor", baseRef, parents[0]], options);
+    if (check.status === 0) return { sha: parents[0], source: "HEAD^1 (merge parent)" };
+  }
+  const result = spawnSync("git", ["merge-base", baseRef, "HEAD"], options);
+  if (result.error) throw result.error;
+  if (result.status === 1) return { sha: "", source: "merge-base unavailable" };
+  if (result.status !== 0) throw new Error(result.stderr);
+  return { sha: result.stdout.trim(), source: "merge-base" };
+}
+
+export function listChangedFiles(rootDir, baseRef) {
   const out = execFileSync("git", ["diff", "--name-only", `${baseRef}...HEAD`], {
     cwd: rootDir,
     encoding: "utf8",

@@ -352,6 +352,9 @@ func formatMessageSpeakerForLocale(m store.Message, selfID string, agentNames ma
 		case store.PeerDirIn:
 			return fmt.Sprintf(c.speakerCrossDMInFmt, peerLabel, fromName, toName)
 		default:
+			if toName == "" {
+				return fmt.Sprintf(c.speakerDMOnlyFmt, fromName)
+			}
 			return fmt.Sprintf(c.speakerSameDMFmt, fromName, toName)
 		}
 	}

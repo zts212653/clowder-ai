@@ -7,8 +7,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { buildInitialRatchet, evaluateRatchet, scanWorkspace } from "./check.mjs";
 import {
-  benchLagFromGit, collectRecentFixChurn, compactReport, evaluateRsiProbe, monitorStaleReasons,
+  benchLagFromGit, collectRecentFixChurn, compactReport, compileRouteMatcher,
+  evaluateRsiProbe, evaluateRuntimeSlow, monitorStaleReasons, parseGoDurationMs,
+  parseServerLogText, readServerLogFiles,
 } from "./rsi_probe.mjs";
+import { extractHttpRoutes } from "./analyzer.mjs";
 import { isFixCommitSubject, summarizeRecentChurn } from "./churn.mjs";
 
 const row = { runId: 50610216706, goSec: 171, webSec: 0, totalSec: 171, at: new Date().toISOString() };
@@ -502,4 +505,241 @@ test("ci-duration-regression triggers on sustained median bloat, ignores single 
   const reopened = probe({ cache: worseCache, state: hit.nextState, now: NOW + 86400000 });
   assert.ok(reopened);
   assert.equal(reopened.report.candidate.kind, "ci-duration-regression");
+});
+
+const fmtLocalTs = (ms) => {
+  const d = new Date(ms);
+  const pad = (n, w = 2) => String(n).padStart(w, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+};
+
+test("runtime-slow parses Go durations and real request.slow lines with runningVersion", () => {
+  assert.equal(parseGoDurationMs("0"), 0);
+  assert.equal(parseGoDurationMs("5200ms"), 5200);
+  assert.equal(parseGoDurationMs("6.2s"), 6200);
+  assert.equal(parseGoDurationMs("1m2.3s"), 62300);
+  assert.equal(parseGoDurationMs("1h2m3s"), 3723000);
+  assert.equal(parseGoDurationMs("bad"), null);
+
+  const routes = extractHttpRoutes(`
+    mux.HandleFunc("GET /api/v1/topics/{id}/worktrees", h1)
+    mux.HandleFunc("GET /api/v1/search", h2)
+    mux.HandleFunc("GET /api/v1/works/{id}/versions/{ver}", h3)
+  `);
+  const matcher = compileRouteMatcher(routes);
+  const baseTs = NOW - 2 * 3600 * 1000;
+  const log = [
+    `${fmtLocalTs(baseTs - 20 * 3600 * 1000)} INF [desktop] start version=v2.0.50 pid=100 takingOver=false quietHidden=false`,
+    `${fmtLocalTs(baseTs - 10 * 60 * 1000)} INF [desktop] start version=v2.1.0 pid=200 takingOver=false quietHidden=false`,
+    `${fmtLocalTs(baseTs)} WRN [http] request.slow method=GET path=/api/v1/topics/11111111-2222-3333-4444-555555555555/worktrees status=200 dur=6.2s`,
+    `${fmtLocalTs(baseTs + 1000)} WRN [http] request.slow method=GET path=/api/v1/topics/11111111-2222-3333-4444-555555555555/worktrees status=499 dur=1m2.3s`,
+    `${fmtLocalTs(baseTs + 2000)} WRN [http] request.slow method=GET path=/api/v1/secret/99999999-aaaa-bbbb-cccc-dddddddddddd?token=TOPSECRET status=200 dur=9.1s`,
+    `${fmtLocalTs(baseTs + 3000)} WRN [http] request.slow method=GET path=/api/v1/search?q=supersecret status=200 dur=5400ms`,
+  ].join("\n");
+
+  const parsed = parseServerLogText(log, matcher, { now: NOW });
+  assert.equal(parsed.latestVersion, "v2.1.0");
+  assert.equal(parsed.events.length, 2);
+  assert.equal(parsed.cancelledCount, 1);
+  assert.equal(parsed.unmatchedCount, 1);
+  assert.equal(parsed.events[0].route, "GET /api/v1/topics/{id}/worktrees");
+  assert.equal(parsed.events[0].durMs, 6200);
+  assert.equal(parsed.events[1].route, "GET /api/v1/search");
+  assert.equal(parsed.events[1].durMs, 5400);
+  const serialized = JSON.stringify(parsed);
+  assert.doesNotMatch(serialized, /11111111|99999999|TOPSECRET|supersecret|\/secret\//);
+});
+
+test("runtime-slow swap-test: burst, cross-route congestion, 24h sustained, and anti-noise counterexamples", () => {
+  const routes = extractHttpRoutes(`
+    mux.HandleFunc("GET /api/v1/search", h1)
+    mux.HandleFunc("GET /api/v1/works", h2)
+    mux.HandleFunc("GET /api/v1/plugins", h3)
+    mux.HandleFunc("GET /api/v1/friends", h4)
+    mux.HandleFunc("GET /api/v1/storage", h5)
+  `);
+  const matcher = compileRouteMatcher(routes);
+  const line = (ts, pathStr, status = 200, dur = "6.5s") =>
+    `${fmtLocalTs(ts)} WRN [http] request.slow method=GET path=${pathStr} status=${status} dur=${dur}`;
+
+  // Counterexample 1: fewer than 5 non-499 slow requests in 5m stays silent.
+  const quiet = parseServerLogText(
+    [0, 1000, 2000, 3000].map((d) => line(NOW - 60000 + d, "/api/v1/search")).join("\n"),
+    matcher, { now: NOW },
+  );
+  assert.equal(evaluateRuntimeSlow(quiet), null);
+
+  // Counterexample 2: pure 499 burst never triggers.
+  const only499 = parseServerLogText(
+    [0, 1, 2, 3, 4, 5, 6].map((i) => line(NOW - 60000 + i * 1000, "/api/v1/search", 499, "12s")).join("\n"),
+    matcher, { now: NOW },
+  );
+  assert.equal(evaluateRuntimeSlow(only499), null);
+
+  // Swap-Test 1: 5m cross-route congestion across >=3 non-hardcoded routes with >=10 total hits.
+  const congLines = [
+    line(NOW - 22 * 3600 * 1000, "/api/v1/health-marker", 200, "1s"),
+    ...Array.from({ length: 4 }, (_, i) => line(NOW - 120000 + i * 1000, "/api/v1/search")),
+    ...Array.from({ length: 3 }, (_, i) => line(NOW - 110000 + i * 1000, "/api/v1/works")),
+    ...Array.from({ length: 3 }, (_, i) => line(NOW - 100000 + i * 1000, "/api/v1/plugins")),
+    line(NOW - 95000, "/api/v1/search", 499, "8s"),
+  ];
+  const congHit = evaluateRuntimeSlow(parseServerLogText(congLines.join("\n"), matcher, { now: NOW }));
+  assert.ok(congHit);
+  assert.ok(congHit.facts.triggers.includes("跨接口拥堵"));
+  assert.match(congHit.evidence.join("\n"), /499 客户端取消 1 次/);
+  assert.doesNotMatch(congHit.evidence.join("\n"), /日志覆盖仅/);
+
+  // Swap-Test 2: 24h sustained (>=5 hits across >=2 distinct hours) without 5m burst.
+  const sustainedLines = [
+    line(NOW - 5 * 3600 * 1000, "/api/v1/friends"),
+    line(NOW - 4 * 3600 * 1000, "/api/v1/friends"),
+    line(NOW - 3 * 3600 * 1000, "/api/v1/friends"),
+    line(NOW - 2 * 3600 * 1000, "/api/v1/friends"),
+    line(NOW - 1 * 3600 * 1000, "/api/v1/friends", 200, "15s"),
+  ];
+  const susHit = evaluateRuntimeSlow(parseServerLogText(sustainedLines.join("\n"), matcher, { now: NOW }));
+  assert.ok(susHit);
+  assert.deepEqual(susHit.facts.triggers, ["24h持续"]);
+  assert.match(susHit.evidence.join("\n"), /日志覆盖仅/);
+});
+
+test("runtime-slow outranks bench/ci/stale inside layer 1 and supports cooldown deterioration", () => {
+  const runtimeSlow = {
+    reason: "近 24h 检测到服务端慢请求（5m爆发，共 6 次，峰值 8.0s）",
+    evidence: ["GET /api/v1/search: 6 次（中位 6.5s / 最大 8.0s）"],
+    facts: { totalSlow: 6, maxDurMs: 8000, hitRouteCount: 1, topRoutes: ["GET /api/v1/search"], triggers: ["5m爆发"] },
+  };
+  const base = {
+    head: "abc1234",
+    files: new Map([["a.go", { loc: 500 }]]),
+    ratchet: { limits: { fileBuffer: 50 }, files: { "a.go": 450 } },
+    churn: new Map([["a.go", { fixCount: 5, reworkCount: 2, totalCount: 8 }]]),
+    result: { violations: [], improvements: [] },
+    benchHistory: [{ memRegressions: [{ key: "ListTopics300", deltaPct: 30, baseBytes: 1, curBytes: 2, ratio: 2 }] }],
+    benchMeta: { status: "missing" },
+    now: NOW, cooldown: 7 * 86400000,
+  };
+  const first = evaluateRsiProbe({ ...base, runtimeSlow });
+  assert.equal(first.report.candidate.kind, "runtime-slow");
+
+  // Unchanged during cooldown falls through to bench-mem-regression.
+  const cooled = evaluateRsiProbe({ ...base, runtimeSlow, state: first.nextState });
+  assert.equal(cooled.report.candidate.kind, "bench-mem-regression");
+
+  // New top route reopens runtime-slow during cooldown.
+  const newRoute = {
+    ...runtimeSlow,
+    facts: { ...runtimeSlow.facts, topRoutes: ["GET /api/v1/search", "GET /api/v1/works"] },
+  };
+  assert.equal(evaluateRsiProbe({ ...base, runtimeSlow: newRoute, state: first.nextState }).report.candidate.kind, "runtime-slow");
+
+  // Count climb reopens runtime-slow during cooldown.
+  const moreHits = { ...runtimeSlow, facts: { ...runtimeSlow.facts, totalSlow: 12 } };
+  assert.equal(evaluateRsiProbe({ ...base, runtimeSlow: moreHits, state: first.nextState }).report.candidate.kind, "runtime-slow");
+
+  // Max duration jump reopens runtime-slow during cooldown.
+  const slowerMax = { ...runtimeSlow, facts: { ...runtimeSlow.facts, maxDurMs: 15000 } };
+  assert.equal(evaluateRsiProbe({ ...base, runtimeSlow: slowerMax, state: first.nextState }).report.candidate.kind, "runtime-slow");
+});
+
+test("CLI: --server-log reads rotated logs, hides unmatched paths/secrets, and --state-out keeps --state untouched", t => {
+  const { cwd, commit } = repo(t);
+  const dir = path.join(cwd, "scripts/health");
+  const srv = path.join(cwd, "internal/server");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(srv, { recursive: true });
+  for (const file of ["check.mjs", "collect.mjs", "review_warn.mjs", "analyzer.mjs", "ts_scan.mjs", "rsi_probe.mjs", "churn.mjs", "scan.go"]) {
+    fs.copyFileSync(new URL(file, import.meta.url), path.join(dir, file));
+  }
+  fs.writeFileSync(path.join(cwd, "go.mod"), "module example.com/test\n\ngo 1.22\n");
+  fs.writeFileSync(path.join(srv, "routes.go"), `package server\nfunc r() { _ = "GET /api/v1/topics/{id}/worktrees" }\n`);
+  fs.writeFileSync(path.join(dir, "ratchet.json"), JSON.stringify(buildInitialRatchet(scanWorkspace(cwd))));
+  commit("initial");
+
+  const logPath = path.join(cwd, "server.log");
+  const now = Date.now();
+  const hit = (offsetMs, p = "/api/v1/topics/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/worktrees?secret=LEAKME") =>
+    `${fmtLocalTs(now - offsetMs)} WRN [http] request.slow method=GET path=${p} status=200 dur=7.1s`;
+  // Put 3 hits in rotated .1 backup and 3 in active log => 6 total in 5m window.
+  fs.writeFileSync(`${logPath}.1`, [hit(180000), hit(170000), hit(160000)].join("\n") + "\n");
+  fs.writeFileSync(logPath, [
+    `${fmtLocalTs(now - 200000)} INF [desktop] start version=v2.1.0 pid=123 takingOver=false quietHidden=false`,
+    hit(150000), hit(140000), hit(130000),
+    hit(120000, "/api/v1/private/99999999-0000-1111-2222-333333333333?token=MYSECRET"),
+  ].join("\n") + "\n");
+
+  const stateIn = path.join(cwd, "state-in.json");
+  const stateOut = path.join(cwd, "out", "state-out.json");
+  fs.writeFileSync(stateIn, JSON.stringify({ schemaVersion: 2, reported: {} }));
+
+  const res = spawnSync(process.execPath, [
+    "scripts/health/check.mjs", "--rsi-probe",
+    "--server-log", logPath, "--state", stateIn, "--state-out", stateOut,
+  ], { cwd, windowsHide: true, encoding: "utf8" });
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stdout + res.stderr, /aaaaaaaa|99999999|LEAKME|MYSECRET|\/private\//);
+  const parsed = JSON.parse(res.stdout);
+  assert.equal(parsed.candidate.kind, "runtime-slow");
+  assert.match(parsed.candidate.evidence.join("\n"), /GET \/api\/v1\/topics\/\{id\}\/worktrees: 6 次/);
+  assert.match(parsed.candidate.evidence.join("\n"), /v2\.1\.0/);
+  // Original --state is completely untouched while --state-out receives the updated state.
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateIn, "utf8")).reported, {});
+  const savedOut = JSON.parse(fs.readFileSync(stateOut, "utf8"));
+  assert.equal(Object.keys(savedOut.reported).length, 1);
+
+  // Missing --server-log fails cleanly without leaking content.
+  const bad = spawnSync(process.execPath, [
+    "scripts/health/check.mjs", "--rsi-probe", "--server-log", path.join(cwd, "missing.log"),
+  ], { cwd, windowsHide: true, encoding: "utf8" });
+  assert.equal(bad.status, 2);
+  assert.equal(bad.stdout, "");
+  assert.match(bad.stderr, /Invalid --server-log/);
+});
+
+test("runtime-slow rejects spoofed start/slow headers in error bodies and handles truncated tails + 150k events", t => {
+  const routes = extractHttpRoutes(`mux.HandleFunc("GET /api/v1/search", h1)`);
+  const matcher = compileRouteMatcher(routes);
+  const ts = fmtLocalTs(NOW - 60000);
+  const spoofedLog = [
+    `${ts} INF [desktop] start version=v2.1.0 pid=100 takingOver=false quietHidden=false`,
+    `${ts} ERR [http] request.5xx method=GET path=/api/v1/search status=500 dur=500ms err="[desktop] start version=PRIVATE_MARKER"`,
+    `${ts} ERR [http] request.5xx method=GET path=/api/v1/search status=500 dur=500ms err="WRN [http] request.slow method=GET path=/api/v1/search status=200 dur=9.9s"`,
+    `${ts} INF [http] request.slow method=GET path=/api/v1/search status=200 dur=9.9s`,
+    ...Array.from({ length: 5 }, (_, i) =>
+      `${fmtLocalTs(NOW - 50000 + i * 1000)} WRN [http] request.slow method=GET path=/api/v1/search status=200 dur=6.0s`),
+  ].join("\n");
+
+  const parsed = parseServerLogText(spoofedLog, matcher, { now: NOW });
+  assert.equal(parsed.latestVersion, "v2.1.0");
+  assert.equal(parsed.events.length, 5);
+  const hit = evaluateRuntimeSlow(parsed);
+  assert.ok(hit);
+  assert.equal(hit.facts.runningVersion, "v2.1.0");
+  assert.doesNotMatch(JSON.stringify(hit), /PRIVATE_MARKER|9\.9s/);
+
+  // Truncated tail with no newline must discard the incomplete fragment and return "".
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-tail-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const longFile = path.join(tmpDir, "no-nl.log");
+  fs.writeFileSync(longFile, `${ts} WRN [http] request.slow method=GET path=/api/v1/search status=200 dur=7.0s`);
+  assert.equal(readServerLogFiles(longFile, 32), "");
+
+  // Large sample (>=150k events) must not overflow the call stack.
+  const largeEvents = Array.from({ length: 150000 }, (_, i) => ({
+    ts: NOW - 60000 + (i % 1000),
+    route: "GET /api/v1/search",
+    status: 200,
+    durMs: i === 123456 ? 19500 : 5500,
+  }));
+  const largeHit = evaluateRuntimeSlow({
+    events: largeEvents,
+    minTs: NOW - 24 * 3600 * 1000,
+    maxTs: NOW,
+    cancelledCount: 0,
+    latestVersion: "v2.1.0",
+  });
+  assert.ok(largeHit);
+  assert.equal(largeHit.facts.totalSlow, 150000);
+  assert.equal(largeHit.facts.maxDurMs, 19500);
 });

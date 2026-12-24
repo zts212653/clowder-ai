@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -301,11 +302,15 @@ func (s *Service) autoDream(ctx context.Context, st *Store, cfg Config, comp Com
 		if dreamCtx.Err() != nil {
 			return nil
 		}
-		last, err := st.lastDreamAt(dreamCtx, g.Scope, g.Owner)
-		if err != nil || g.Updated <= last {
+		curCfg, err := st.config(dreamCtx)
+		if err != nil || !curCfg.DreamEnabled || curCfg.AgentID != cfg.AgentID {
+			return nil
+		}
+		cur, err := loadDreamCursor(dreamCtx, st.db, g.Scope, g.Owner)
+		if err != nil || g.Updated < cur.Updated || (g.Updated == cur.Updated && cur.Rowid == math.MaxInt64) {
 			continue
 		}
-		if _, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "idle"); err != nil && dreamCtx.Err() != nil {
+		if _, _, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "idle"); err != nil && dreamCtx.Err() != nil {
 			return nil
 		}
 	}
