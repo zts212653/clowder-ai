@@ -1335,6 +1335,7 @@ func TestStandaloneAndUnmistakableQuotaDoNotRetry(t *testing.T) {
 const overflowSample = "[400001] Input tokens (732581) plus max_tokens (382738) total 1115319, which exceeds the model context limit 1048576. Please shorten the input messages or reduce max_tokens. (HTTP 400, invalid_request_error)"
 
 func TestContextOverflowClassification(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
 		"This model's maximum context length is 65536 tokens. However, you requested 70000 tokens.",
@@ -1353,6 +1354,7 @@ func TestContextOverflowClassification(t *testing.T) {
 }
 
 func TestContextOverflowRecovery(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		fresh, start, tool bool
