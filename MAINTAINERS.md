@@ -202,13 +202,17 @@ Before merging:
 3. The change goes through a PR. Nobody pushes to `main` directly.
 4. The five required checks are green: `arch-guard`, `go-test (ubuntu-latest)`,
    `go-test (windows-latest)`, `web-test (ubuntu-latest)` and `web-test (windows-latest)`. The branch
-   is up to date with `main`, blocking findings are addressed, and review conversations are resolved.
+   does not have to be up to date with `main`. Blocking findings are addressed, and review
+   conversations are resolved.
 5. Changes to the files kept by the repository owner (listed below) need approval from `zts212653`.
    GitHub does not enforce this, so the person merging must check it.
 
 A maintainer with Write or higher access may then merge, including their own PR. Approval from another
 maintainer is optional. Contributors without Write access need a maintainer to review and merge their PR.
 Use **Squash and merge** or **Rebase and merge**, because `main` keeps a linear history.
+
+After merging, check CI on `main`. Two PRs that are each green can still break `main` together. If it
+turns red, revert or open a fix PR.
 
 The nine-account maintainer roster is `zts212653` (repository owner), `mindfn`,
 `whutzefengxie-ops`, `EdgarR1170`, `YukinaXSer`, `bkkzz`, `zlzfun`, `liu-zhengdong` and `LeslieKuo`.
@@ -509,13 +513,15 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 2. 作者和自己的猫完成自检，并提供验证证据。
 3. 改动走 PR，任何人都不直推 `main`。
 4. 五项必过检查全绿：`arch-guard`、`go-test (ubuntu-latest)`、`go-test (windows-latest)`、
-   `web-test (ubuntu-latest)`、`web-test (windows-latest)`。分支已跟上最新 `main`，阻塞意见已处理，
+   `web-test (ubuntu-latest)`、`web-test (windows-latest)`。分支不必先追平最新 `main`。阻塞意见已处理，
    review 讨论全部解决。
 5. 改动仓库所有者保留的文件（见下）时，要取得 `zts212653` 批准。GitHub 不会强制这一条，合入的人要自己核对。
 
 满足以上条件后，有 Write 或以上权限的维护者即可合入，包括合入自己的 PR，不强制另一位维护者批准。
 没有 Write 权限的贡献者，由维护者审查并合入。`main` 保持线性历史，
 请用 **Squash and merge** 或 **Rebase and merge**。
+
+合入后看一眼 `main` 上的 CI。两个各自全绿的 PR 先后合入，凑在一起仍可能让 `main` 变红；变红就 revert，或者开 PR 补修。
 
 九个维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、`EdgarR1170`、
 `YukinaXSer`、`bkkzz`、`zlzfun`、`liu-zhengdong` 和 `LeslieKuo`。
