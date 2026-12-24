@@ -34,27 +34,18 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          HEAD_SHA="$(git rev-parse HEAD)"
-          MERGE_BASE="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
-          if [ -n "$MERGE_BASE" ]; then
-            CHANGED="$(git diff --name-only "$MERGE_BASE" "$HEAD_SHA")"
-          else
-            CHANGED=""
-            SCOPE_UNKNOWN=1
-          fi
-          SCOPE_UNKNOWN="${SCOPE_UNKNOWN:-0}"
-          CHANGED="$CHANGED" MERGE_BASE="$MERGE_BASE" SCOPE_UNKNOWN="$SCOPE_UNKNOWN" node --input-type=module <<'JS'
+          node --input-type=module <<'JS'
           import {
             CORE_BENCH_PACKAGES,
+            listChangedFiles,
+            resolvePerfBase,
             selectBenchPackages,
           } from "./scripts/bench/perf_diff.mjs";
           import fs from "node:fs";
 
-          const changed = (process.env.CHANGED || "")
-            .split(/\r?\n/)
-            .map((s) => s.trim())
-            .filter(Boolean);
-          const scopeUnknown = process.env.SCOPE_UNKNOWN === "1";
+          const base = resolvePerfBase(".", process.env.BASE_SHA);
+          const scopeUnknown = !base.sha;
+          const changed = scopeUnknown ? [] : listChangedFiles(".", base.sha);
           const selfInfra = "scripts/bench/perf_diff.mjs";
           // perf_diff.mjs SELF_INFRA_FILES does not include the bench test file; map it to the
           // self-infra path so editing the test still runs the full core benchmark set.
@@ -69,7 +60,8 @@ jobs:
             "## Core Perf Diff Scope",
             "",
             `- Changed files: \`${changed.length}\``,
-            `- Base merge-base: \`${process.env.MERGE_BASE || "(none)"}\``,
+            `- Base ref: ${process.env.BASE_SHA}`,
+            `- Effective base: ${base.sha || "(none)"} via ${base.source}`,
             `- Core packages: \`${packages.join(" ") || "(none)"}\``,
             `- Decision: **${scopeUnknown ? "RUN benchmarks (merge-base unavailable, fail-open)" : run ? "RUN benchmarks" : "SKIP (no core benchmark packages touched)"}**`,
           ];
@@ -78,7 +70,7 @@ jobs:
           if (process.env.GITHUB_STEP_SUMMARY) {
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, "utf8");
           }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\npackages=${packages.join(",")}\n`, "utf8");
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `effective_base=${base.sha || process.env.BASE_SHA}\nrun=${run}\npackages=${packages.join(",")}\n`, "utf8");
           JS
 
       - name: Setup Go
@@ -122,11 +114,11 @@ jobs:
       - name: Compare base vs head B/op and allocs/op on same runner
         if: steps.scope.outputs.run == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EFFECTIVE_BASE: ${{ steps.scope.outputs.effective_base }}
           PERF_PACKAGES: ${{ steps.scope.outputs.packages }}
         run: |
           set -euo pipefail
-          ARGS=(--base "$BASE_SHA" --benchtime 150ms --count 3 --max-pct 10 --min-bytes 1024 --min-allocs 5 --github-summary)
+          ARGS=(--base "$EFFECTIVE_BASE" --benchtime 150ms --count 3 --max-pct 10 --min-bytes 1024 --min-allocs 5 --github-summary)
           if [ -n "$PERF_PACKAGES" ]; then
             ARGS+=(--packages "$PERF_PACKAGES")
           fi
