@@ -261,17 +261,14 @@ function buildMobileHostGlobalHandlers(
         if (activeSync) activeSync.agents = next;
         setAgents(next);
       }
-      void api
-        .listHarnesses(false)
-        .then((res) => {
-          if (!isCurrentHost()) return;
-          stream.changed();
-          if (res && res.length > 0) {
-            syncDetectedHarnesses(res);
-            setHarnesses(res);
-          }
-        })
-        .catch(() => {});
+    },
+    onHarnessesChanged: ({ harnesses: next }) => {
+      if (!isCurrentHost()) return;
+      stream.changed();
+      if (Array.isArray(next) && next.length > 0) {
+        syncDetectedHarnesses(next);
+        setHarnesses(next);
+      }
     },
     onUIStyleChanged: (styleSnap) => {
       if (!isCurrentHost()) return;

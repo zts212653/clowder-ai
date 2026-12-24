@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -123,6 +124,72 @@ func TestDetectLocalHarnessesSyntheticPath(t *testing.T) {
 	// Synthetic binaries don't speak real probe protocol, so models must fall back cleanly.
 	if claude.ModelsSource != "fallback" || len(claude.ModelOptions) == 0 {
 		t.Fatalf("expected fallback model options for synthetic claude, got %+v", claude)
+	}
+}
+
+func TestDetectLocalHarnessesProgressiveReportsFastBeforeSlow(t *testing.T) {
+	sleepBin := "/bin/sleep"
+	if goruntime.GOOS != "windows" {
+		if p, err := exec.LookPath("sleep"); err == nil && p != "" {
+			sleepBin = p
+		}
+	}
+	binDir := t.TempDir()
+	ext := ""
+	fastClaude := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.9.9 (Claude Code)\"; exit 0; fi\nexit 1\n"
+	slowDevin := "#!/bin/sh\nexec \"" + sleepBin + "\" 10\n"
+	if goruntime.GOOS == "windows" {
+		ext = ".cmd"
+		fastClaude = "@echo off\r\nif \"%1\"==\"--version\" (echo 2.9.9 ^(Claude Code^) & exit /b 0)\r\nexit /b 1\r\n"
+		slowDevin = "@echo off\r\n%SystemRoot%\\System32\\ping.exe -n 11 127.0.0.1 >nul\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "claude"+ext), []byte(fastClaude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "devin"+ext), []byte(slowDevin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", binDir)
+	isolateDetectHomeEnv(t, t.TempDir())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	t0 := time.Now()
+	var sawSkeleton, sawFastClaude bool
+	var fastDur time.Duration
+	DetectLocalHarnessesProgressive(ctx, func(snap []DetectedHarness) {
+		var claude, devin DetectedHarness
+		for _, h := range snap {
+			if h.ID == "claude" {
+				claude = h
+			}
+			if h.ID == "devin" {
+				devin = h
+			}
+		}
+		if claude.Installed && devin.Installed {
+			sawSkeleton = true
+		}
+		if claude.Installed && claude.Version == "v2.9.9" && !sawFastClaude {
+			sawFastClaude = true
+			fastDur = time.Since(t0)
+			cancel()
+		}
+	})
+	if !sawSkeleton {
+		t.Fatal("expected initial skeleton update with installed binaries")
+	}
+	if !sawFastClaude {
+		t.Fatal("expected fast claude version update before slow devin finished")
+	}
+	maxDur := 1500 * time.Millisecond
+	if goruntime.GOOS == "windows" {
+		maxDur = 2500 * time.Millisecond
+	}
+	if fastDur >= maxDur {
+		t.Fatalf("fast CLI update took %v while slow CLI was running (want <%v)", fastDur, maxDur)
 	}
 }
 

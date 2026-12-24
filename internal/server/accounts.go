@@ -30,9 +30,7 @@ func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
 		if s.store != nil {
 			_ = s.store.ClearUnboundAdapterSessions(context.Background(), adapter)
 		}
-		s.harnessState.mu.Lock()
-		s.harnessState.cache = nil
-		s.harnessState.mu.Unlock()
+		s.invalidateHarnessesCache()
 		if s.quotas != nil {
 			s.quotas.InvalidateProvider(adapter)
 			s.quotas.TriggerBackgroundRefresh(adapter, true)

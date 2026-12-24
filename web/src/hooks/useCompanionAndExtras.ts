@@ -9,7 +9,7 @@ import {
   type GroupWorkingEvent,
   type Topic,
 } from "../lib/api";
-import { VIEW_CACHE_KEYS, fetchCached } from "../lib/viewCache";
+import { VIEW_CACHE_KEYS, fetchCached, setCached, subscribeCached } from "../lib/viewCache";
 
 export interface UseCompanionAndExtrasOptions {
   activeTopicIdRef: React.RefObject<string | null>;
@@ -31,6 +31,13 @@ function useHarnessesAndCommons() {
   const commonsCountReqSeqRef = useRef(0);
   const harnessesReqSeqRef = useRef(0);
 
+  const applyHarnesses = useCallback((list: DetectedHarness[]) => {
+    setCached<DetectedHarness[]>(VIEW_CACHE_KEYS.harnesses, list);
+    syncDetectedHarnesses(list);
+    setHarnesses(list);
+    setHarnessesError("");
+  }, []);
+
   const refreshHarnesses = useCallback(async (force = true): Promise<DetectedHarness[] | null> => {
     const seq = ++harnessesReqSeqRef.current;
     try {
@@ -46,6 +53,14 @@ function useHarnessesAndCommons() {
       }
       return null;
     }
+  }, []);
+
+  useEffect(() => {
+    return subscribeCached<DetectedHarness[]>(VIEW_CACHE_KEYS.harnesses, (next) => {
+      syncDetectedHarnesses(next);
+      setHarnesses(next);
+      setHarnessesError("");
+    });
   }, []);
 
   useEffect(() => {
@@ -91,6 +106,7 @@ function useHarnessesAndCommons() {
   return {
     harnesses,
     setHarnesses,
+    applyHarnesses,
     harnessesError,
     refreshHarnesses,
     harnessesRefreshTick,

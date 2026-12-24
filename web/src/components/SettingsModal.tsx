@@ -172,6 +172,14 @@ function useSettingsModalData(
   );
 
   useEffect(() => {
+    return subscribeCached<DetectedHarness[]>(VIEW_CACHE_KEYS.harnesses, (next) => {
+      syncDetectedHarnesses(next);
+      setHarnesses(next);
+      onHarnessesLoaded?.(next);
+    });
+  }, [onHarnessesLoaded]);
+
+  useEffect(() => {
     return subscribeCached<AccountsSnapshot>(VIEW_CACHE_KEYS.accounts, (next) => {
       setAccountsSnap(next);
     });
@@ -198,16 +206,20 @@ function useSettingsModalData(
   }, []);
 
   useEffect(() => {
-    void loadHarnesses(false);
+    const cached = getCached<DetectedHarness[]>(VIEW_CACHE_KEYS.harnesses);
+    if (!cached || cached.length === 0) {
+      void loadHarnesses(false);
+    }
     void loadAccountsSnap(false);
   }, [loadHarnesses, loadAccountsSnap]);
 
   useEffect(() => {
     if (harnessesRefreshTick > 0) {
-      void loadHarnesses(true);
+      // Harnesses refresh for harnessesRefreshTick is issued once by useCompanionAndExtras
+      // and broadcast here via VIEW_CACHE_KEYS.harnesses, preventing duplicate force requests.
       void loadAccountsSnap(true);
     }
-  }, [harnessesRefreshTick, loadHarnesses, loadAccountsSnap]);
+  }, [harnessesRefreshTick, loadAccountsSnap]);
 
   return {
     harnesses,

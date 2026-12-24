@@ -66,6 +66,26 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+const defaultHarnessFastWait = 400 * time.Millisecond
+
+func (s *Server) harnessFastWait() time.Duration {
+	s.harnessState.mu.Lock()
+	d := s.harnessState.fastWait
+	s.harnessState.mu.Unlock()
+	if d > 0 {
+		return d
+	}
+	return defaultHarnessFastWait
+}
+
+func (s *Server) invalidateHarnessesCache() {
+	s.harnessState.mu.Lock()
+	s.harnessState.cache = nil
+	s.harnessState.cachePartial = false
+	s.harnessState.generation++
+	s.harnessState.mu.Unlock()
+}
+
 // triggerAsyncHarnessRefresh schedules a tracked background harness refresh that is
 // cancelled and reaped when Server.Close() runs.
 func (s *Server) triggerAsyncHarnessRefresh(refresh bool, timeout time.Duration) {
@@ -112,75 +132,217 @@ func (s *Server) WarmHarnesses(ctx context.Context) {
 	}()
 }
 
-func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.DetectedHarness, error) {
-	for {
-		s.harnessState.mu.Lock()
-		if !refresh && len(s.harnessState.cache) > 0 {
-			cached := s.harnessState.cache
-			s.harnessState.mu.Unlock()
-			return cached, nil
-		}
-		if ch := s.harnessState.inFlight; ch != nil {
-			s.harnessState.mu.Unlock()
-			select {
-			case <-ch:
-				// Another caller finished probing; re-check cache.
-				refresh = false
-				continue
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		ch := make(chan struct{})
-		s.harnessState.inFlight = ch
+// ensureHarnessProbe returns an already-complete cached snapshot when available,
+// or joins/starts the single in-flight background probe for the current cache generation.
+func (s *Server) ensureHarnessProbe(refresh bool) ([]runtime.DetectedHarness, *harnessProbeRun, error) {
+	s.harnessState.mu.Lock()
+	if !refresh && len(s.harnessState.cache) > 0 && !s.harnessState.cachePartial {
+		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
+		return cached, nil, nil
+	}
+	if run := s.harnessState.inFlight; run != nil && run.gen == s.harnessState.generation {
+		s.harnessState.mu.Unlock()
+		return nil, run, nil
+	}
+	s.harnessState.mu.Unlock()
 
-		return s.probeAndCacheHarnesses(refresh, ch)
+	// Acquire lifecycle.mu outside harnessState.mu to avoid lock nesting.
+	s.lifecycle.mu.Lock()
+	if s.lifecycle.closed {
+		s.lifecycle.mu.Unlock()
+		return nil, nil, context.Canceled
 	}
-}
-
-func (s *Server) probeAndCacheHarnesses(refresh bool, inFlightCh chan struct{}) ([]runtime.DetectedHarness, error) {
-	finishInFlight := func() {
-		s.harnessState.inFlight = nil
-		close(inFlightCh)
-	}
-	if refresh {
-		runtime.HydrateProcessPATH(true)
-		if s.accounts != nil {
-			s.accounts.InvalidateCache()
-		}
-	}
-	// Use a server-scoped bounded context so one cancelled HTTP tab does not abort shared warmup,
-	// while Server.Close() cancels and reaps in-flight CLI probe subprocesses promptly.
 	baseCtx := s.lifecycle.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
 	if err := baseCtx.Err(); err != nil {
-		s.harnessState.mu.Lock()
-		finishInFlight()
+		s.lifecycle.mu.Unlock()
+		return nil, nil, err
+	}
+	s.lifecycle.bgWG.Add(1)
+	s.lifecycle.mu.Unlock()
+
+	s.harnessState.mu.Lock()
+	if !refresh && len(s.harnessState.cache) > 0 && !s.harnessState.cachePartial {
+		cached := s.harnessState.cache
 		s.harnessState.mu.Unlock()
+		s.lifecycle.bgWG.Done()
+		return cached, nil, nil
+	}
+	if run := s.harnessState.inFlight; run != nil && run.gen == s.harnessState.generation {
+		s.harnessState.mu.Unlock()
+		s.lifecycle.bgWG.Done()
+		return nil, run, nil
+	}
+	run := &harnessProbeRun{
+		done:      make(chan struct{}),
+		startedAt: time.Now(),
+		gen:       s.harnessState.generation,
+		refresh:   refresh,
+		baseCache: s.harnessState.cache,
+	}
+	s.harnessState.inFlight = run
+	s.harnessState.mu.Unlock()
+
+	go s.runHarnessProbe(baseCtx, run)
+	return nil, run, nil
+}
+
+func (s *Server) getHarnesses(ctx context.Context, refresh bool) ([]runtime.DetectedHarness, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cached, run, err := s.ensureHarnessProbe(refresh)
+		if err != nil {
+			return nil, err
+		}
+		if run == nil {
+			return cached, nil
+		}
+		select {
+		case <-run.done:
+			if s.lifecycle.ctx != nil {
+				if err := s.lifecycle.ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			s.harnessState.mu.Lock()
+			cached = s.harnessState.cache
+			partial := s.harnessState.cachePartial
+			s.harnessState.mu.Unlock()
+			if len(cached) > 0 && !partial {
+				return cached, nil
+			}
+			refresh = false
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// getHarnessesFast serves HTTP callers within a short bounded fast window while
+// letting slow CLI probes finish asynchronously in the background.
+func (s *Server) getHarnessesFast(ctx context.Context, refresh bool) ([]runtime.DetectedHarness, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	probeCtx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
-	detect := runtime.DetectLocalHarnesses
-	if s.harnessState.detectFn != nil {
-		detect = s.harnessState.detectFn
-	}
-	detected := detect(probeCtx)
-	cancel()
-	if err := baseCtx.Err(); err != nil {
-		s.harnessState.mu.Lock()
-		finishInFlight()
-		s.harnessState.mu.Unlock()
+	cached, run, err := s.ensureHarnessProbe(refresh)
+	if err != nil {
 		return nil, err
+	}
+	if run == nil {
+		return cached, nil
+	}
+
+	remaining := s.harnessFastWait() - time.Since(run.startedAt)
+	if remaining > 0 {
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		select {
+		case <-run.done:
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if s.lifecycle.ctx != nil {
+		if err := s.lifecycle.ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	s.harnessState.mu.Lock()
-	preserveCachedLiveModels(detected, s.harnessState.cache)
-	s.harnessState.cache = detected
-	finishInFlight()
+	snap := s.harnessState.cache
 	s.harnessState.mu.Unlock()
+	if len(snap) > 0 {
+		return snap, nil
+	}
+	return runtime.BuildLocalHarnessSkeletons(), nil
+}
+
+func (s *Server) runHarnessProbe(baseCtx context.Context, run *harnessProbeRun) {
+	defer s.lifecycle.bgWG.Done()
+	doneClosed := false
+	closeRun := func() {
+		if !doneClosed {
+			doneClosed = true
+			close(run.done)
+		}
+	}
+	defer func() {
+		s.harnessState.mu.Lock()
+		if s.harnessState.inFlight == run {
+			s.harnessState.inFlight = nil
+		}
+		s.harnessState.mu.Unlock()
+		closeRun()
+	}()
+
+	if run.refresh {
+		runtime.HydrateProcessPATH(true)
+		if s.accounts != nil {
+			s.accounts.InvalidateCache()
+		}
+	}
+	if baseCtx.Err() != nil {
+		return
+	}
+
+	probeCtx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+	defer cancel()
+
+	s.harnessState.mu.Lock()
+	detectFn := s.harnessState.detectFn
+	s.harnessState.mu.Unlock()
+
+	var detected []runtime.DetectedHarness
+	if detectFn != nil {
+		detected = detectFn(probeCtx)
+	} else {
+		detected = runtime.DetectLocalHarnessesProgressive(probeCtx, func(partial []runtime.DetectedHarness) {
+			if baseCtx.Err() != nil {
+				return
+			}
+			preserveCachedHarnessFields(partial, run.baseCache)
+			s.harnessState.mu.Lock()
+			if s.harnessState.generation == run.gen {
+				s.harnessState.cache = partial
+				s.harnessState.cachePartial = true
+			}
+			s.harnessState.mu.Unlock()
+		})
+	}
+	if baseCtx.Err() != nil {
+		return
+	}
+
+	preserveCachedLiveModels(detected, run.baseCache)
+
+	s.harnessState.mu.Lock()
+	current := s.harnessState.generation == run.gen
+	if current {
+		s.harnessState.cache = detected
+		s.harnessState.cachePartial = false
+	}
+	if s.harnessState.inFlight == run {
+		s.harnessState.inFlight = nil
+	}
+	s.harnessState.mu.Unlock()
+
+	if !current {
+		closeRun()
+		return
+	}
+
 	// A CLI probe verifies only the default identity, not bound accounts or per-member providers.
 	s.harnessState.authFailureMu.Lock()
 	for _, h := range detected {
@@ -189,10 +351,62 @@ func (s *Server) probeAndCacheHarnesses(refresh bool, inFlightCh chan struct{}) 
 		}
 	}
 	s.harnessState.authFailureMu.Unlock()
+
+	// Unblock callers waiting on the probe result as soon as cache & auth readiness are updated.
+	closeRun()
+
 	s.syncNewLibraryTargets()
 	s.maybeAutoProvisionAgents(baseCtx, readyAdaptersFromHarnesses(detected))
 	s.publishAgentsChanged(context.Background(), nil)
-	return detected, nil
+	s.publishHarnessesChanged(detected)
+}
+
+func (s *Server) publishHarnessesChanged(harnesses []runtime.DetectedHarness) {
+	if s == nil || s.engine == nil || len(harnesses) == 0 {
+		return
+	}
+	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
+		Type: "harnesses_changed",
+		Data: map[string]any{"harnesses": harnesses},
+	})
+}
+
+func preserveCachedHarnessFields(partial, cached []runtime.DetectedHarness) {
+	if len(cached) == 0 {
+		return
+	}
+	prevByID := make(map[string]runtime.DetectedHarness, len(cached))
+	for _, prev := range cached {
+		prevByID[prev.ID] = prev
+	}
+	for i := range partial {
+		cur := partial[i]
+		if !cur.Installed {
+			continue
+		}
+		prev, ok := prevByID[cur.ID]
+		if !ok || !prev.Installed {
+			continue
+		}
+		if cur.Version == "" && prev.Version != "" {
+			partial[i].Version = prev.Version
+		}
+		if cur.AuthStatus == "" && prev.AuthStatus != "" {
+			partial[i].AuthStatus = prev.AuthStatus
+			partial[i].AuthAccount = prev.AuthAccount
+			partial[i].AuthDetail = prev.AuthDetail
+			partial[i].AuthProvider = prev.AuthProvider
+		}
+		if cur.ModelsSource != "live" && prev.ModelsSource == "live" {
+			partial[i].Models = prev.Models
+			partial[i].ModelOptions = prev.ModelOptions
+			partial[i].ModelsSource = prev.ModelsSource
+			partial[i].DefaultModel = prev.DefaultModel
+			partial[i].DefaultModelLabel = prev.DefaultModelLabel
+			partial[i].DefaultEffortLevels = prev.DefaultEffortLevels
+			partial[i].DefaultEffort = prev.DefaultEffort
+		}
+	}
 }
 
 func (s *Server) lifeCtxOrBg() context.Context {
@@ -323,7 +537,7 @@ func preserveCachedLiveModels(detected, cached []runtime.DetectedHarness) {
 func (s *Server) handleListHarnesses(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
 
-	detected, err := s.getHarnesses(r.Context(), refresh)
+	detected, err := s.getHarnessesFast(r.Context(), refresh)
 	if err != nil {
 		writeErr(w, http.StatusRequestTimeout, err)
 		return
