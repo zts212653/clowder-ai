@@ -189,8 +189,6 @@ func runImportTranscriptsCLI(args []string, db string, out io.Writer, usage stri
 			return nil
 		}
 		switch args[i] {
-		case "--json":
-			continue
 		case "--from", "-from":
 			if i+1 >= len(args) || dir != "" {
 				return fmt.Errorf("usage: %s", usage)

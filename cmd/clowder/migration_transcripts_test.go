@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"os"
@@ -15,7 +14,6 @@ import (
 
 func TestMigrateImportTranscriptsCLI(t *testing.T) {
 	t.Parallel()
-
 	var out bytes.Buffer
 	if err := runMigrateCLI([]string{"import-transcripts", "-h"}, "", &out); err != nil {
 		t.Fatal(err)
@@ -27,24 +25,49 @@ func TestMigrateImportTranscriptsCLI(t *testing.T) {
 		t.Fatal("expected error when source dir is missing")
 	}
 
-	// Fixture: one v1 session database with a single two-field text event.
+	// Fixture: one v1 session directory with a JSONL sidecar carrying a real-
+	// shaped assembled envelope and one text event.
 	root := t.TempDir()
 	dir := filepath.Join(root, "threads", "thr-cli", "mcode", "sessions", "s-1")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	v1, err := sql.Open("sqlite", filepath.Join(dir, "invocations.v1.sqlite"))
+	if err := os.WriteFile(filepath.Join(dir, "invocations.v1.sqlite"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := "[对话历史增量 - 智能窗口: 0 条已摘要, 1 条详细]\n" +
+		"[0001792935051653-000054-cfbdc53b] [2026-10-25 13:30 UTC 测试员] 帮我看看\n" +
+		"[/对话历史]"
+	assembled, err := json.Marshal(map[string]any{
+		"v": 1, "t": 1000, "threadId": "thr-cli", "sessionId": "s-1",
+		"invocationId": "inv-1", "eventNo": 1000,
+		"event": map[string]any{
+			"type": "request_generation_assembled",
+			"envelope": map[string]any{
+				"channels": []any{map[string]any{
+					"channel": "message", "accuracy": "exact",
+					"sourceRefs": []any{map[string]any{"owner": "message", "ref": "thr-cli:0001792935051653-000054-cfbdc53b"}},
+					"body":       body,
+				}},
+			},
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v1.Exec(`CREATE TABLE canonical (logical_no INTEGER PRIMARY KEY, projection TEXT NOT NULL)`); err != nil {
+	text, err := json.Marshal(map[string]any{
+		"v": 1, "t": 1001, "threadId": "thr-cli", "sessionId": "s-1",
+		"invocationId": "inv-1", "eventNo": 1001,
+		"event": map[string]any{
+			"type": "text", "content": "好的，我来",
+			"outputMessage": map[string]any{"textMode": "replace"},
+		},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	projection := `{"v":1,"t":1000,"threadId":"thr-cli","sessionId":"sess-cli","invocationId":"inv-1","event":{"type":"text","content":"hi","assistantOutputFragment":"yo"}}`
-	if _, err := v1.Exec(`INSERT INTO canonical (logical_no, projection) VALUES (1, ?)`, projection); err != nil {
-		t.Fatal(err)
-	}
-	if err := v1.Close(); err != nil {
+	lines := []string{string(assembled), string(text)}
+	if err := os.WriteFile(filepath.Join(dir, "events.live.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -85,8 +108,10 @@ func TestMigrateImportTranscriptsCLI(t *testing.T) {
 }
 
 type importCLIResult struct {
-	Sessions         int `json:"sessions"`
-	TopicsImported   int `json:"topicsImported"`
-	TopicsSkipped    int `json:"topicsSkipped"`
-	MessagesImported int `json:"messagesImported"`
+	Sessions              int `json:"sessions"`
+	TopicsImported        int `json:"topicsImported"`
+	TopicsSkipped         int `json:"topicsSkipped"`
+	MessagesImported      int `json:"messagesImported"`
+	AssistantOnlySessions int `json:"assistantOnlySessions"`
+	EmptySessions         int `json:"emptySessions"`
 }
