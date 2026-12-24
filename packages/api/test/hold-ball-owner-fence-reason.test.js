@@ -2,10 +2,12 @@
  * F167 PR-A — the hold route's `503 HOLD_OWNER_FENCE_UNAVAILABLE` says which of its five causes it fell on.
  *
  * `resolveHoldWaitOwnerFence` reads the calling invocation's PARENT record and refuses (fails closed) unless it
- * exists in the same thread and tenant and lists the calling cat. Five different causes used to collapse into one
+ * exists in the same thread and tenant. Four different causes used to collapse into one
  * opaque 503, so a cat that hit it could not tell a missing parent from a thread mismatch from a failed read.
  * The response now carries one reason code, and only the code: no thread, tenant or record data. The route still
- * refuses, releases the quota reservation it took, and creates no task.
+ * refuses, releases the quota reservation it took, and creates no task. Custody legitimacy for a cross-cat @
+ * handoff is decided at invocation creation by the router, so the parent's targetCats (which name the passing
+ * hop) are not re-checked here.
  */
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
@@ -71,7 +73,7 @@ describe('F167 hold owner fence 503 carries a reason code', () => {
     };
   }
 
-  async function holdFrom(deps, threadId) {
+  async function holdFrom(deps, threadId, receiverCat = 'codex') {
     const { callbacksRoutes } = await import('../dist/routes/callbacks.js');
     const app = Fastify();
     await app.register(callbacksRoutes, {
@@ -93,7 +95,7 @@ describe('F167 hold owner fence 503 carries a reason code', () => {
       reflectionService: { async run() {} },
       holdBallDeps: deps,
     });
-    const { invocationId, callbackToken } = await registry.create('user-1', 'codex', threadId, PARENT);
+    const { invocationId, callbackToken } = await registry.create('user-1', receiverCat, threadId, PARENT);
     const response = await app.inject({
       method: 'POST',
       url: '/api/callbacks/hold-ball',
@@ -126,7 +128,6 @@ describe('F167 hold owner fence 503 carries a reason code', () => {
     parent_missing: () => async () => null,
     thread_mismatch: (thread) => async () => record(thread, { threadId: 'thread-elsewhere' }),
     user_mismatch: (thread) => async () => record(thread, { userId: 'user-2' }),
-    target_cat_missing: (thread) => async () => record(thread, { targetCats: ['opus'] }),
     store_read_failed: () => async () => {
       throw new Error('record store unavailable');
     },
@@ -151,12 +152,26 @@ describe('F167 hold owner fence 503 carries a reason code', () => {
     });
   }
 
-  test('control: a parent in the same thread and tenant listing the cat is admitted (the guard is unchanged)', async () => {
+  test('control: a parent in the same thread and tenant is admitted', async () => {
     const thread = await threadStore.create('user-1', 'fence');
     const deps = stubDeps(async () => record(thread));
 
     const response = await holdFrom(deps, thread.id);
 
     assert.equal(response.statusCode, 200, response.body);
+  });
+
+  test('a cross-cat @ handoff — parent targetCats name the passer, never the receiver — is admitted', async () => {
+    const thread = await threadStore.create('user-1', 'fence');
+    // The parent round belongs to the PASSING cat: its targetCats name the previous hop, not
+    // the child the ball was handed to. Custody legitimacy is decided by the router at
+    // invocation creation; requiring the receiver here failed every legitimate handoff.
+    const deps = stubDeps(async () => record(thread, { targetCats: ['passer-cat'] }));
+
+    const response = await holdFrom(deps, thread.id, 'receiver-cat');
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(deps._inserted.length, 1, 'the hold task is created');
+    assert.equal(deps._released.length, 0, 'the quota reservation is kept');
   });
 });

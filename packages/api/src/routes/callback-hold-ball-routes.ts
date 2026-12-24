@@ -407,7 +407,6 @@ export type HoldOwnerFenceUnavailableReason =
   | 'parent_missing'
   | 'thread_mismatch'
   | 'user_mismatch'
-  | 'target_cat_missing'
   | 'store_read_failed';
 
 export class HoldOwnerFenceUnavailableError extends Error {
@@ -442,7 +441,13 @@ export async function resolveHoldWaitOwnerFence(
   if (!stored) throw new HoldOwnerFenceUnavailableError('parent_missing');
   if (stored.threadId !== record.threadId) throw new HoldOwnerFenceUnavailableError('thread_mismatch');
   if (stored.userId !== record.userId) throw new HoldOwnerFenceUnavailableError('user_mismatch');
-  if (!stored.targetCats.includes(record.catId)) throw new HoldOwnerFenceUnavailableError('target_cat_missing');
+  // Custody legitimacy ("the ball was passed to me") is decided at invocation creation by the
+  // router: `stored.targetCats` names the cats that TRIGGERED the parent round (the previous
+  // hop, i.e. the passer) — never the cat the parent's output handed the ball to (the calling
+  // child here). Requiring the child inside targetCats failed every legitimate cross-cat @
+  // handoff (the most common pass form) while degenerate self-chains passed, so it provided no
+  // custody protection. This fence keeps conversation scoping only: same thread and user;
+  // lease inheritance still requires the parent's explicit actionLeaseCarrier below.
   if (stored.actionLeaseCarrier.kind === 'none') return containingTaskFence;
   return Object.freeze({
     kind: 'action_successor',

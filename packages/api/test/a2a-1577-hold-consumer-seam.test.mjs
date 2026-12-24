@@ -186,7 +186,6 @@ for (const [reason, parentRead] of Object.entries({
   parent_missing: () => null,
   thread_mismatch: () => ({ threadId: 'elsewhere' }),
   user_mismatch: () => ({ threadId: 'sandbox-thread', userId: 'elsewhere' }),
-  target_cat_missing: () => ({ threadId: 'sandbox-thread', userId: 'sandbox-user', targetCats: ['opus'] }),
   store_read_failed: () => {
     throw new Error('sandbox record read unavailable');
   },
