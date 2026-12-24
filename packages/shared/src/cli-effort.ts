@@ -35,6 +35,37 @@ const OPENAI_MAX_ULTRA_EFFORT_OPTIONS: readonly CliEffortPreset[] = [...OPENAI_M
 const OPENAI_MAX_MODELS = new Set(['gpt-5.6-luna', 'gpt-6-luna']);
 const OPENAI_MAX_ULTRA_MODELS = new Set(['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra', 'gpt-6-sol']);
 
+/** How a member's ACP client is launched, as the Host spawns it (the member's raw `acp` section). */
+export interface AcpClientLaunch {
+  command?: string | null;
+  startupArgs?: readonly string[] | null;
+}
+
+// MiniMax Code's ACP server advertises a "Thinking effort" session option only for models whose
+// mcode config declares thinking.effortOptions — 0.8.8 ships five tiers plus its own `default`
+// sentinel for exactly these two models. Other ACP clients (Trae, CodeBuddy, …) run the same models
+// without that option, so a member has the tiers only when it launches MiniMax Code itself. The
+// agent stays the authority: a tier the live session does not advertise is never written to it.
+const MCODE_EFFORT_TIERS: readonly CliEffortPreset[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+const MCODE_EFFORT_MODELS = new Set(['minimax-m4', 'minimax-m3.1-flash']);
+
+/** True when the launch runs MiniMax Code: its `mcode` binary or the packaged `@minimax-ai/code` cli. */
+function isMcodeAcpLaunch(launch: AcpClientLaunch | null | undefined): boolean {
+  if (!launch) return false;
+  return [launch.command ?? '', ...(launch.startupArgs ?? [])].some((token) => {
+    if (typeof token !== 'string') return false;
+    const piece = token.trim().replaceAll('\\', '/');
+    const file = piece.slice(piece.lastIndexOf('/') + 1);
+    return /^mcode(\.(cmd|exe|js|cjs|mjs))?$/.test(file) || piece.includes('@minimax-ai/code');
+  });
+}
+
+function getMcodeEffortTiers(model: string | null | undefined): readonly CliEffortPreset[] | null {
+  // A `#variant` suffix (e.g. `MiniMax-M3#none-thinking`) selects a thinking mode, not another model.
+  const modelId = normalizeModelSlug(model)?.split('#')[0];
+  return modelId && MCODE_EFFORT_MODELS.has(modelId) ? MCODE_EFFORT_TIERS : null;
+}
+
 const CLI_EFFORT_DEFAULT_BY_PROVIDER: Record<CliEffortProvider, CliEffortPreset> = {
   anthropic: 'max',
   openai: 'xhigh',
@@ -114,7 +145,10 @@ function isKimiEffortCapableModel(model: string | null | undefined): boolean {
 export function getCliEffortOptionsForProvider(
   provider: CatProvider | string,
   model?: string | null,
+  acpLaunch?: AcpClientLaunch | null,
 ): readonly CliEffortPreset[] | null {
+  // An ACP member's capability depends on which client it launches; an unknown launch offers nothing.
+  if (provider === 'acp') return isMcodeAcpLaunch(acpLaunch) ? getMcodeEffortTiers(model) : null;
   if (!isCliEffortProvider(provider)) return null;
   if (provider === 'openai') return getOpenAiEffortOptions(model);
   if (provider === 'kimi') return isKimiEffortCapableModel(model) ? CLI_EFFORT_OPTIONS_BY_PROVIDER.kimi : null;
@@ -141,7 +175,9 @@ export function isValidCliEffortForProvider(
   model?: string | null,
 ): effort is CliEffortPreset {
   if (!effort) return false;
-  const options = getCliEffortOptionsForProvider(provider, model);
+  // Value legality is a per-model fact: it judges overrides a member already carries. Whether a member
+  // offers the option at all additionally depends on its launch (see getCliEffortOptionsForProvider).
+  const options = provider === 'acp' ? getMcodeEffortTiers(model) : getCliEffortOptionsForProvider(provider, model);
   return options ? options.includes(effort as CliEffortPreset) : false;
 }
 

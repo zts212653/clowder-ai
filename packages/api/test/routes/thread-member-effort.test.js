@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
@@ -36,6 +39,45 @@ for (const [catId, model] of [
       ? { agyProfile: { enabled: true, carrier: 'native', profileId: catId, model, autoApprove: true } }
       : {}),
   });
+}
+
+// Configured ACP members: which client a member launches and which model it runs decide the tiers.
+// The launch is read from the member's runtime template, the same source the Host launches from.
+const MCODE_LAUNCH = {
+  command: 'node',
+  startupArgs: ['/opt/homebrew/lib/node_modules/@minimax-ai/code/cli.js', 'acp'],
+};
+const TRAE_LAUNCH = { command: 'traecli', startupArgs: ['acp', 'serve'] };
+const MCODE_M4 = 'mcode-m4-effort-test';
+const ACP_MEMBERS = [
+  ['mcode-m4-effort-test', 'minimax/MiniMax-M4', MCODE_LAUNCH],
+  ['mcode-glm-effort-test', 'custom_provider:zhipu-ai-coding-plan/glm-5.4', MCODE_LAUNCH],
+  ['trae-minimax-m4-effort-test', 'MiniMax-M4', TRAE_LAUNCH],
+];
+const acpTemplatePath = join(mkdtempSync(join(tmpdir(), 'thread-member-effort-')), 'cat-template.json');
+writeFileSync(
+  acpTemplatePath,
+  JSON.stringify({
+    version: 2,
+    breeds: ACP_MEMBERS.map(([catId, , acp]) => ({ catId, variants: [{ catId, acp }] })),
+  }),
+);
+for (const [catId, defaultModel] of ACP_MEMBERS) {
+  if (catRegistry.has(catId)) continue;
+  const { cli: _cli, agentProvider: _agentProvider, ...base } = catRegistry.getOrThrow('codex').config;
+  catRegistry.register(
+    catId,
+    {
+      ...base,
+      id: createCatId(catId),
+      clientId: 'acp',
+      carrier: 'acp',
+      displayName: catId,
+      defaultModel,
+      cli: { command: 'acp', outputFormat: 'json' },
+    },
+    { configurationTemplatePath: acpTemplatePath },
+  );
 }
 
 function createMockThreadStore() {
@@ -284,5 +326,93 @@ describe('F262 thread member effort routes', () => {
 
     const unauth = await app.inject({ method: 'GET', url: `/api/threads/${THREAD_ID}/members/effort` });
     assert.equal(unauth.statusCode, 401);
+  });
+});
+
+describe('F262 configured ACP (MiniMax Code) members', () => {
+  const MCODE_GLM = 'mcode-glm-effort-test';
+  const TRAE_M4 = 'trae-minimax-m4-effort-test';
+  let app;
+  let threadStore;
+
+  beforeEach(() => {
+    threadStore = createMockThreadStore();
+    threadStore._addThread(THREAD_ID, 'test-user', [MCODE_M4, MCODE_GLM, TRAE_M4]);
+    app = buildApp(threadStore);
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('lists and accepts the mcode tiers for a model that declares them', async () => {
+    const list = await app.inject({
+      method: 'GET',
+      url: `/api/threads/${THREAD_ID}/members/effort`,
+      headers: HEADERS,
+    });
+    assert.equal(list.statusCode, 200);
+    const members = list.json().members;
+    const m4 = members.find((row) => row.catId === MCODE_M4);
+    assert.ok(m4);
+    assert.deepEqual(m4.options, ['low', 'medium', 'high', 'xhigh', 'max']);
+    assert.equal(m4.isParticipant, true);
+    assert.equal(
+      members.some((row) => row.catId === MCODE_GLM),
+      false,
+    );
+
+    const set = await app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${THREAD_ID}/members/${MCODE_M4}/effort`,
+      headers: HEADERS,
+      payload: { effort: 'high' },
+    });
+    assert.equal(set.statusCode, 200);
+    assert.equal(set.json().effective, 'high');
+    assert.equal(set.json().source, 'thread_override');
+    assert.equal(threadStore.getMemberEffort(THREAD_ID, MCODE_M4), 'high');
+
+    const ultra = await app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${THREAD_ID}/members/${MCODE_M4}/effort`,
+      headers: HEADERS,
+      payload: { effort: 'ultra' },
+    });
+    assert.equal(ultra.statusCode, 400);
+    assert.equal(threadStore.getMemberEffort(THREAD_ID, MCODE_M4), 'high');
+  });
+
+  it('rejects writes for an ACP member whose model declares no tiers', async () => {
+    const set = await app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${THREAD_ID}/members/${MCODE_GLM}/effort`,
+      headers: HEADERS,
+      payload: { effort: 'high' },
+    });
+    assert.equal(set.statusCode, 400);
+    assert.equal(set.json().error, 'Cat does not support effort overrides');
+  });
+
+  it('keeps another ACP client off the list even when it runs the same model', async () => {
+    const list = await app.inject({
+      method: 'GET',
+      url: `/api/threads/${THREAD_ID}/members/effort`,
+      headers: HEADERS,
+    });
+    assert.equal(list.statusCode, 200);
+    const catIds = list.json().members.map((row) => row.catId);
+    assert.equal(catIds.includes(TRAE_M4), false);
+    assert.equal(catIds.includes(MCODE_M4), true);
+
+    const set = await app.inject({
+      method: 'PATCH',
+      url: `/api/threads/${THREAD_ID}/members/${TRAE_M4}/effort`,
+      headers: HEADERS,
+      payload: { effort: 'high' },
+    });
+    assert.equal(set.statusCode, 400);
+    assert.equal(set.json().error, 'Cat does not support effort overrides');
+    assert.equal(threadStore.getMemberEffort(THREAD_ID, TRAE_M4) ?? null, null);
   });
 });

@@ -11,10 +11,11 @@ import {
 } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { getCatEffort, isCatAvailable } from '../config/cat-config-loader.js';
+import { getCatEffort, getRegisteredAcpConfig, isCatAvailable } from '../config/cat-config-loader.js';
 import { getCatModel } from '../config/cat-models.js';
 import type { IThreadStore, Thread } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import { canAccessThread, isSharedDefaultThread } from '../domains/guides/guide-state-access.js';
+import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 
 const effortPatchSchema = z.object({
@@ -49,7 +50,14 @@ function buildEffortRow(
   if (!config || !isCatAvailable(catId)) return null;
 
   const effectiveModel = resolveEffectiveModelForEffort(catId);
-  const options = getCliEffortOptionsForProvider(config.clientId, effectiveModel);
+  // An ACP member's sessions can only offer what its client advertises, so the capability is judged
+  // against the launch the Host will really use (MiniMax Code offers thinking effort; Trae or
+  // CodeBuddy running the same model does not).
+  const acpLaunch =
+    config.clientId === 'acp'
+      ? getRegisteredAcpConfig(catId, resolveActiveProjectRoot(), { persistMigrations: false })
+      : undefined;
+  const options = getCliEffortOptionsForProvider(config.clientId, effectiveModel, acpLaunch);
   if (!options) return null;
 
   const rawInherited = getCatEffort(catId, undefined, config.clientId, effectiveModel);
