@@ -549,6 +549,8 @@ func suggestionError(err error) (string, string, string) {
 	switch k {
 	case engine.ErrorKindAuth, engine.ErrorKindQuotaExhausted, engine.ErrorKindRateLimit:
 		return "auth_or_quota", "Check account access and quota", detail
+	case engine.ErrorKindContextOverflow:
+		return "context_overflow", "Grouping input exceeds the model context limit", detail
 	case engine.ErrorKindInvalidModel, engine.ErrorKindPermission:
 		return "agent_unavailable", "Member or model unavailable", detail
 	case engine.ErrorKindTransient:

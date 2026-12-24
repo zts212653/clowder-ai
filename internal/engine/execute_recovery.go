@@ -17,18 +17,7 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 		return false
 	}
 	cls := ClassifyRuntimeError(runErr, "")
-	if runReqSessID != "" && !tr.retriedFresh && !tr.hasModelProgress && cls.SessionExpired {
-		_ = tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
-		tr.requestedSessID = ""
-		tr.newSessID = ""
-		tr.persistedSessID = ""
-		tr.sessLastEffort = ""
-		tr.retriedFresh = true
-		tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-		tr.currentPrompt = tr.promptRes.Prompt
-		tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
-		tr.recordRecoveryStep("session-rebuild-1", "会话重建", "历史会话不可恢复，已自动用完整上下文重建", runErr.Error(), 0)
-		applog.Warn("engine", "session.rebuild", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "phase", "start", "err", runErr)
+	if tr.trySessionRebuild(runReqSessID, cls, "start", runErr.Error()) {
 		return true
 	}
 	resumeMidTurn := tr.hasModelProgress && tr.newSessID != ""
@@ -166,22 +155,21 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 	return true
 }
 
-// tryStreamSessionRebuild handles async resume failure fallback (e.g. stale
-// `--resume <id>` exiting with error before emitting output) by rebuilding once.
-func (tr *turnRunner) tryStreamSessionRebuild(runReqSessID string, cls ClassifiedError) bool {
-	if runReqSessID == "" || tr.retriedFresh || tr.hasModelProgress || !cls.SessionExpired {
+func (tr *turnRunner) trySessionRebuild(runReqSessID string, cls ClassifiedError, phase, detail string) bool {
+	if runReqSessID == "" || tr.retriedFresh || tr.hasModelProgress || (!cls.SessionExpired && cls.Kind != ErrorKindContextOverflow) {
 		return false
 	}
-	_ = tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
+	tr.clearSessionBinding()
 	tr.requestedSessID = ""
 	tr.newSessID = ""
 	tr.persistedSessID = ""
+	tr.sessLastEffort = ""
 	tr.retriedFresh = true
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
 	tr.currentPrompt = tr.promptRes.Prompt
 	tr.currentAttachments = append([]runtime.Attachment(nil), tr.baseTriggerAttachments...)
-	tr.recordRecoveryStep("session-rebuild-1", "会话重建", "历史会话不可恢复，已自动用完整上下文重建", tr.errText, 0)
-	applog.Warn("engine", "session.rebuild", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "phase", "stream", "err", tr.errText)
+	tr.recordRecoveryStep("session-rebuild-1", "会话重建", "历史会话不可恢复，已使用有限的话题历史重建", detail, 0)
+	applog.Warn("engine", "session.rebuild", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "phase", phase, "err", detail)
 	return true
 }
 
@@ -472,4 +460,10 @@ func formatRetryCountdown(stepInput string, remaining time.Duration) string {
 		ms = 1
 	}
 	return fmt.Sprintf("等待退避中，剩余 %dms 后自动%s…", ms, action)
+}
+
+func (tr *turnRunner) clearSessionBinding() {
+	if err := tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID); err != nil {
+		applog.Warn("engine", "session.clear_failed", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "err", err)
+	}
 }

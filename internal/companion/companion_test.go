@@ -2261,3 +2261,12 @@ func TestPostProactiveMessageResolvesInternalCueIDs(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestOrganizerContextOverflow(t *testing.T) {
+	for loc, term := range map[i18n.Locale]string{i18n.LocaleEn: "context", i18n.LocaleZhCN: "上下文"} {
+		msg, _ := formatOrganizeFailure(loc, errors.New("context_length_exceeded"))
+		if !strings.Contains(msg, term) {
+			t.Errorf("%s: %s", loc, msg)
+		}
+	}
+}

@@ -110,6 +110,7 @@ func isEndlessFatalStatusNote(note string) bool {
 	for _, prefix := range []string{
 		"登录或鉴权失效",
 		"模型配置或上下文受限",
+		"上下文已超模型上限",
 		"CLI 不可用或权限受限",
 		"配额或额度已用尽",
 		"账号准备失败",

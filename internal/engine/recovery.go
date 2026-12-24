@@ -16,14 +16,15 @@ import (
 type RuntimeErrorKind string
 
 const (
-	ErrorKindUnknown        RuntimeErrorKind = "unknown"
-	ErrorKindSessionExpired RuntimeErrorKind = "session_expired"
-	ErrorKindTransient      RuntimeErrorKind = "transient"
-	ErrorKindRateLimit      RuntimeErrorKind = "rate_limit"
-	ErrorKindQuotaExhausted RuntimeErrorKind = "quota_exhausted"
-	ErrorKindAuth           RuntimeErrorKind = "auth"
-	ErrorKindInvalidModel   RuntimeErrorKind = "invalid_model"
-	ErrorKindPermission     RuntimeErrorKind = "permission"
+	ErrorKindUnknown         RuntimeErrorKind = "unknown"
+	ErrorKindSessionExpired  RuntimeErrorKind = "session_expired"
+	ErrorKindTransient       RuntimeErrorKind = "transient"
+	ErrorKindRateLimit       RuntimeErrorKind = "rate_limit"
+	ErrorKindQuotaExhausted  RuntimeErrorKind = "quota_exhausted"
+	ErrorKindAuth            RuntimeErrorKind = "auth"
+	ErrorKindContextOverflow RuntimeErrorKind = "context_overflow"
+	ErrorKindInvalidModel    RuntimeErrorKind = "invalid_model"
+	ErrorKindPermission      RuntimeErrorKind = "permission"
 )
 
 type ClassifiedError struct {
@@ -74,10 +75,16 @@ var (
 
 	contextOverflowPatterns = []string{
 		"context_length_exceeded",
-		"context window",
+		"context_window_exceeded",
+		"context window exceeded",
+		"exceeds the context window",
+		"exceeds the model context limit",
+		"input length and max_tokens exceed context limit",
 		"prompt is too long",
 		"input is too long",
-		"maximum context length",
+		"maximum context length exceeded",
+		"exceeds maximum context length",
+		"exceeds the model's maximum context length",
 	}
 
 	modelLookupErrorPatterns = []string{
@@ -307,15 +314,6 @@ var (
 // normalized classification. Fatal categories are checked before transient ones so
 // permanent errors (auth, billing/quota, invalid model, CLI missing) never retry.
 func ClassifyRuntimeError(err error, errText string) ClassifiedError {
-	if err != nil && errors.Is(err, runtime.ErrSessionExpired) {
-		return ClassifiedError{
-			Kind:           ErrorKindSessionExpired,
-			SessionExpired: true,
-			Summary:        "会话已过期",
-			Hint:           "将自动重建完整上下文会话",
-		}
-	}
-
 	raw := strings.TrimSpace(errText)
 	if raw == "" && err != nil {
 		raw = strings.TrimSpace(err.Error())
@@ -330,7 +328,10 @@ func ClassifyRuntimeError(err error, errText string) ClassifiedError {
 	}
 	lower := strings.ToLower(raw)
 
-	if isSessionResumeError(raw) {
+	if containsAny(lower, contextOverflowPatterns...) {
+		return ClassifiedError{Kind: ErrorKindContextOverflow, Summary: "上下文已超模型上限", Hint: "清理旧会话绑定后，下次将用新会话续接，仅保留部分历史。续跑前请核对已有文件、进程和任务进度"}
+	}
+	if errors.Is(err, runtime.ErrSessionExpired) || isSessionResumeError(raw) {
 		return ClassifiedError{
 			Kind:           ErrorKindSessionExpired,
 			SessionExpired: true,
@@ -366,10 +367,9 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 		}, true
 	}
 
-	// Fatal: invalid/unavailable model or context window overflow.
-	isContextOverflow := containsAny(lower, contextOverflowPatterns...)
+	// Fatal: invalid/unavailable model.
 	isModelLookupError := !isModelCatalogFetchFailure && (geminiModelNotFoundRe.MatchString(raw) || containsAny(lower, modelLookupErrorPatterns...))
-	if isContextOverflow || isModelLookupError {
+	if isModelLookupError {
 		return ClassifiedError{
 			Kind:    ErrorKindInvalidModel,
 			Summary: "模型配置或上下文受限",

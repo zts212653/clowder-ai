@@ -40,6 +40,8 @@ func historyErrorKindLabel(kind RuntimeErrorKind, loc i18n.Locale) string {
 			return "quota exhausted"
 		case ErrorKindAuth:
 			return "authentication"
+		case ErrorKindContextOverflow:
+			return "context limit exceeded"
 		case ErrorKindInvalidModel:
 			return "model configuration or context limit"
 		case ErrorKindPermission:
@@ -58,6 +60,8 @@ func historyErrorKindLabel(kind RuntimeErrorKind, loc i18n.Locale) string {
 		return "配额或额度已用尽"
 	case ErrorKindAuth:
 		return "登录或鉴权失效"
+	case ErrorKindContextOverflow:
+		return "上下文超限"
 	case ErrorKindInvalidModel:
 		return "模型配置或上下文受限"
 	case ErrorKindPermission:
