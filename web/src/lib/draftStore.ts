@@ -563,7 +563,8 @@ export function recoverFailedSend(
   const saved = apiError?.data?.messageSaved;
   // A status-only result must not displace an earlier draft awaiting manual recovery.
   function showNotice(notice: string, kind: SendRecoveryKind, summaryDraft?: TopicDraft) {
-    const previous = state.recovery?.draft;
+    const previous =
+      state.recovery?.draft && state.recovery.draft !== draft ? state.recovery.draft : undefined;
     const hint = previous
       ? tr("（可恢复的是此前的草稿，请先核对消息和队列。）", " Check messages and the queue before restoring the earlier draft.")
       : "";

@@ -36,7 +36,7 @@
   flex-direction: column;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+  overflow-x: clip;
 }
 
 .qdock-tray + .composer-send-tray {

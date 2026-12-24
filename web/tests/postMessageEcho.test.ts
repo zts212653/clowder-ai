@@ -63,6 +63,13 @@ async function loadEchoModule(t: TestContext) {
       setTopicQueue: (value: TopicQueueSnapshot | null | ((prev: TopicQueueSnapshot | null) => TopicQueueSnapshot | null)) => void;
       setTopicMessages: (value: TopicMessagesState | ((prev: TopicMessagesState) => TopicMessagesState)) => void;
     }) => void,
+    refreshTopicMessagesAndQueue: mod.refreshTopicMessagesAndQueue as (params: {
+      topicId: string;
+      pageLimit: number;
+      activeTopicIdRef: { current: string | null };
+      syncActiveMessages: (() => Promise<boolean>) | null;
+      setTopicQueue: (value: TopicQueueSnapshot | null | ((prev: TopicQueueSnapshot | null) => TopicQueueSnapshot | null)) => void;
+    }) => Promise<boolean>,
   };
 }
 
@@ -197,4 +204,85 @@ test("applySentMessageResult handles active/loaded/inactive cache writes and que
     setTopicMessages: (v) => { state = typeof v === "function" ? v(state) : v; },
   });
   assert.deepEqual(state.items.map((m) => m.id), ["m-1", "m-2", "m-3"]);
+});
+
+test("refreshTopicMessagesAndQueue handles success, queue failure, and inactive topic isolation", async (t) => {
+  const { refreshTopicMessagesAndQueue } = await loadEchoModule(t);
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const queueSnap = { topicId: "topic-a", revision: 3, paused: false, items: [] } as unknown as TopicQueueSnapshot;
+  let lastQueue: TopicQueueSnapshot | null = null;
+  let synced = 0;
+  const requestedUrls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requestedUrls.push(url);
+    if (url.includes("/queue")) {
+      return new Response(JSON.stringify(queueSnap), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ messages: [], hasMore: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  // Active success: syncs active messages and updates queue.
+  const ok = await refreshTopicMessagesAndQueue({
+    topicId: "topic-a",
+    pageLimit: 50,
+    activeTopicIdRef: { current: "topic-a" },
+    syncActiveMessages: async () => {
+      synced += 1;
+      return true;
+    },
+    setTopicQueue: (v) => { lastQueue = typeof v === "function" ? v(lastQueue) : v; },
+  });
+  assert.equal(ok, true);
+  assert.equal(synced, 1);
+  assert.deepEqual(lastQueue, queueSnap);
+
+  // Inactive topic: does not call active sync or overwrite active queue.
+  lastQueue = null;
+  requestedUrls.length = 0;
+  const inactiveOk = await refreshTopicMessagesAndQueue({
+    topicId: "topic-b",
+    pageLimit: 50,
+    activeTopicIdRef: { current: "topic-a" },
+    syncActiveMessages: async () => {
+      synced += 1;
+      return true;
+    },
+    setTopicQueue: (v) => { lastQueue = typeof v === "function" ? v(lastQueue) : v; },
+  });
+  assert.equal(inactiveOk, true);
+  assert.equal(synced, 1);
+  assert.equal(lastQueue, null);
+  assert.ok(requestedUrls.some((u) => u.includes("/topics/topic-b/messages")));
+
+  // Queue failure returns false even when messages refresh succeeds.
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/queue")) {
+      return new Response(JSON.stringify({ error: "boom" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ messages: [], hasMore: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  const failOk = await refreshTopicMessagesAndQueue({
+    topicId: "topic-a",
+    pageLimit: 50,
+    activeTopicIdRef: { current: "topic-a" },
+    syncActiveMessages: async () => true,
+    setTopicQueue: (v) => { lastQueue = typeof v === "function" ? v(lastQueue) : v; },
+  });
+  assert.equal(failOk, false);
 });

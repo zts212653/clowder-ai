@@ -643,3 +643,64 @@ test("saved delivery failure preserves earlier failed draft retryMeta while disa
   assert.deepEqual(recovery.retryMeta, { mode: "topic", delivery: "queue" });
   assert.equal(canRetryRecovery(recovery, { sending: false, hasOnDirectSend: false }), false);
 });
+
+test("retrying same draft after clearing new input never duplicates draft or retryMeta on fail or saved", async () => {
+  // Case 1: send with new draft -> fail -> clear new draft -> retry fails again.
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "topic", delivery: "queue" } },
+  );
+  const firstRecovery = getDraftSend("a").recovery!;
+  assert.deepEqual(firstRecovery.draft, original);
+  updateTopicDraft("a", EMPTY_DRAFT);
+  await retryRecoveryDraft({
+    draftKey: "a",
+    target: firstRecovery.draft!,
+    recovery: firstRecovery,
+    onSend: async () => {
+      throw denied;
+    },
+  });
+  assert.deepEqual(getTopicDraft("a"), original);
+  const secondRecovery = getDraftSend("a").recovery!;
+  assert.equal(secondRecovery.kind, "fail");
+  assert.equal(secondRecovery.draft, undefined);
+  assert.equal(secondRecovery.retryMeta, undefined);
+  assert.equal(canRetryRecovery(secondRecovery, { sending: false, hasOnDirectSend: true }), false);
+
+  // Case 2: same path encounters saved === true.
+  resetDraftStoreForTest();
+  updateTopicDraft("a", original);
+  await sendDraft(
+    "a",
+    original,
+    async () => {
+      updateTopicDraft("a", next);
+      throw denied;
+    },
+    { retryMeta: { mode: "topic", delivery: "queue" } },
+  );
+  const savedStartRecovery = getDraftSend("a").recovery!;
+  updateTopicDraft("a", EMPTY_DRAFT);
+  await retryRecoveryDraft({
+    draftKey: "a",
+    target: savedStartRecovery.draft!,
+    recovery: savedStartRecovery,
+    onSend: async () => {
+      throw new ApiError(429, "busy", undefined, undefined, undefined, { messageSaved: true });
+    },
+  });
+  assert.equal(getTopicDraft("a"), EMPTY_DRAFT);
+  const savedRecovery = getDraftSend("a").recovery!;
+  assert.equal(savedRecovery.kind, "saved");
+  assert.equal(savedRecovery.draft, undefined);
+  assert.equal(savedRecovery.retryMeta, undefined);
+  assert.equal(canRetryRecovery(savedRecovery, { sending: false, hasOnDirectSend: true }), false);
+});
