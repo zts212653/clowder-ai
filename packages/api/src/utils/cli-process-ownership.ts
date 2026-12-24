@@ -21,6 +21,7 @@ import { CLI_PROCESS_OWNER_ENV, processTableEnvironment } from './cli-process-en
 import {
   isCLocaleProcessStart,
   legacyProcessStartOf,
+  sameChineseBsdProcessStart,
   withLegacyProcessStarts,
   withLegacyProcessStartsSync,
 } from './cli-process-legacy-start.js';
@@ -470,13 +471,15 @@ export function readUnixProcessSnapshot(
 }
 
 /**
- * Exact PID/start identity. A start recorded before the #2025 locale fix is compared only with the same
- * process read the way that build read it, so the format change alone never makes a live owner look gone.
+ * Compare a legacy start with the reproduced process read when available. An inherited locale change can
+ * leave only the canonical read, so recognize the known Chinese BSD encoding in that case.
  */
 export function sameUnixProcess(expected: ProcessStartIdentity, actual: ProcessStartIdentity | undefined): boolean {
   if (!actual) return false;
   if (actual.startedAt === expected.startedAt) return true;
-  return !isCLocaleProcessStart(expected.startedAt) && legacyProcessStartOf(actual) === expected.startedAt;
+  const legacy = legacyProcessStartOf(actual);
+  if (legacy !== undefined && !isCLocaleProcessStart(expected.startedAt)) return legacy === expected.startedAt;
+  return sameChineseBsdProcessStart(expected.startedAt, actual.startedAt);
 }
 
 function containsOwnerToken(text: string | undefined, ownerId: string): boolean {

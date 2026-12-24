@@ -6,19 +6,32 @@ import { execFile, spawnSync } from 'node:child_process';
  * Current readers record `ps -o lstart` in the C locale (`Thu Nov 26 18:10:51 2026`). Builds before the fix
  * recorded it in the caller's locale, and under a non-C locale the text could also absorb the first word of
  * the command (`四 11月/26 18:10:51 2026 /usr/bin/node`). Such a legacy value can never equal a C-locale read,
- * so treating that inequality as "the process is gone" would signal or discard a live owner after an
- * upgrade. Instead, a legacy value is compared only against a read reproduced exactly as the old build made
- * it, which keeps its identity checks byte-for-byte as before: a live owner still matches, and an absent or
- * reused PID still does not.
+ * so treating that inequality as "the process is gone" would discard a live owner after an upgrade. Match
+ * the old read byte-for-byte when available. If the locale has changed, the known Chinese BSD layout can
+ * still be compared to the canonical timestamp.
  */
 
 const C_LOCALE_LSTART = /^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/u;
+const CHINESE_BSD_LSTART = /^([日一二三四五六])\s+(\d{1,2})月\/(\d{1,2})\s+(\d{2}:\d{2}:\d{2})\s+(\d{4})(?:\s+\S+)?$/u;
+const PS_WEEKDAYS = { 日: 'Sun', 一: 'Mon', 二: 'Tue', 三: 'Wed', 四: 'Thu', 五: 'Fri', 六: 'Sat' } as const;
+const PS_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const LEGACY_READ_TIMEOUT_MS = 2_000;
 const LEGACY_READ_MAX_BUFFER = 32 * 1024 * 1024;
 const legacyStartedAtByEntry = new WeakMap<object, string>();
 
 export function isCLocaleProcessStart(startedAt: string): boolean {
   return C_LOCALE_LSTART.test(startedAt);
+}
+
+export function sameChineseBsdProcessStart(left: string, right: string): boolean {
+  const [canonical, localized] = isCLocaleProcessStart(left) ? [left, right] : [right, left];
+  const match = CHINESE_BSD_LSTART.exec(localized);
+  if (!match || !isCLocaleProcessStart(canonical)) return false;
+  const weekday = PS_WEEKDAYS[match[1] as keyof typeof PS_WEEKDAYS];
+  const month = PS_MONTHS[Number(match[2]) - 1];
+  const day = Number(match[3]);
+  if (!month || day < 1 || day > 31) return false;
+  return `${weekday} ${month} ${day} ${match[4]} ${match[5]}` === canonical;
 }
 
 /** True when the inherited locale may format `lstart` differently from C, so legacy records can exist. */
