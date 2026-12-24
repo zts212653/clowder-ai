@@ -8,6 +8,7 @@ import (
 )
 
 func TestMCPObservationSources(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	m := NewManager(filepath.Join(home, "library"), Options{HomeDir: home, DisablePATH: true})
 	path := filepath.Join(home, "config.toml")

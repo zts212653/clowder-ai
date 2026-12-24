@@ -15,6 +15,7 @@ import (
 )
 
 func TestHandoverTimeoutAbortsPredecessorWhenSuccessorKeepsLock(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 
@@ -100,6 +101,7 @@ func TestHandoverTimeoutAbortsPredecessorWhenSuccessorKeepsLock(t *testing.T) {
 }
 
 func TestSuccessorAbortsStartupWhenPredecessorClosesHandoverBeforeAck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 
@@ -207,6 +209,7 @@ func itoa(v int) string {
 }
 
 func TestRollbackRestoresServerStateAfterSuccessorAborts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "clowder.db")
 	done := make(chan error, 1)

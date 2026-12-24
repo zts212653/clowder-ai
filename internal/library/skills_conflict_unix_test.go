@@ -11,6 +11,7 @@ import (
 )
 
 func TestTakeoverSkillSymlinkDetachesWithoutTouchingExternalTarget(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 	src := filepath.Join(home, "src-sym")
 	if err := os.MkdirAll(src, 0o755); err != nil {

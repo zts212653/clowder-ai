@@ -478,3 +478,28 @@ test("line-numbered function violations and file churn share one cooldown", t =>
   assert.match(report.candidate.evidence.join(" "), /修复 4 次/);
   assert.equal(probe({ ...input, state: nextState, now: NOW + 86400000 }), null);
 });
+
+test("ci-duration-regression triggers on sustained median bloat, ignores single spikes, and reopens on worsening", () => {
+  const mkCache = (pairs) => Object.fromEntries(pairs.map(([goSec, webSec], i) => [
+    `sha${i}`,
+    { runId: 1000 + i, goSec, webSec, totalSec: goSec + webSec, conclusion: "success", at: new Date(NOW - (pairs.length - i) * 60000).toISOString() },
+  ]));
+
+  // Single spike among healthy runs stays quiet (median Go=90s, Total=150s).
+  const singleSpike = probe({ cache: mkCache([[85, 60], [90, 60], [260, 95], [88, 60], [92, 60]]) });
+  assert.equal(singleSpike, null);
+
+  // Sustained regression (median Go=180s > 150s, Total=260s > 240s) emits ci-duration-regression.
+  const slowCache = mkCache([[175, 80], [180, 80], [190, 85], [170, 78], [185, 82]]);
+  const hit = probe({ cache: slowCache });
+  assert.ok(hit);
+  assert.equal(hit.report.candidate.kind, "ci-duration-regression");
+  assert.match(hit.report.candidate.reason, /Go 180s/);
+  assert.equal(probe({ cache: slowCache, state: hit.nextState, now: NOW + 86400000 }), null);
+
+  // Further worsening (+20s Go median) reopens during cooldown.
+  const worseCache = mkCache([[200, 85], [205, 85], [210, 90], [198, 82], [202, 85]]);
+  const reopened = probe({ cache: worseCache, state: hit.nextState, now: NOW + 86400000 });
+  assert.ok(reopened);
+  assert.equal(reopened.report.candidate.kind, "ci-duration-regression");
+});

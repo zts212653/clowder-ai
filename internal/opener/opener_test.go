@@ -10,6 +10,7 @@ import (
 )
 
 func TestValidateURL(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"https://example.org/a%20b?x=1&y=2#top", "http://127.0.0.1:8080/", "mailto:hi@example.org", "tel:+8612345"} {
 		got, err := ValidateURL(" " + target + " ")
 		if err != nil || got != target {
@@ -32,6 +33,7 @@ func TestValidateURL(t *testing.T) {
 }
 
 func TestFileSafety(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	blockedExts := []string{
 		".exe", ".bat", ".cmd", ".com", ".msi", ".msp", ".mst", ".msu",
@@ -188,6 +190,7 @@ func TestFileSafety(t *testing.T) {
 }
 
 func TestPOSIXCommands(t *testing.T) {
+	t.Parallel()
 	const file = "/home/我的文档/a b,#.pdf"
 	const address = "https://example.org/?q=x&y=2#top"
 	for _, tc := range []struct{ got, want []string }{
@@ -210,6 +213,7 @@ func TestPOSIXCommands(t *testing.T) {
 }
 
 func TestOpenerRejectsUNCAndDevicePathsBeforeStat(t *testing.T) {
+	t.Parallel()
 	badPaths := []string{
 		`\\192.0.2.1\share\doc.txt`,
 		`//192.0.2.1/share/doc.txt`,

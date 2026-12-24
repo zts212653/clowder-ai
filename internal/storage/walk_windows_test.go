@@ -8,6 +8,7 @@ import (
 )
 
 func TestJunction(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	file(t, filepath.Join(root, "file"))
 	alias := filepath.Join(root, "link")

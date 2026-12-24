@@ -17,6 +17,7 @@ import (
 )
 
 func TestCodexSearchParsingAndFallback(t *testing.T) {
+	t.Parallel()
 	// 1. Mock Codex alpha/search endpoint
 	codexFail := false
 	codexSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +91,7 @@ func TestCodexSearchParsingAndFallback(t *testing.T) {
 }
 
 func TestFetchHTMLMarkdownPaginationAndSSRF(t *testing.T) {
+	t.Parallel()
 	pageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<html><head><title>Demo Page</title><style>body{color:red}</style></head>
@@ -124,6 +126,7 @@ func TestFetchHTMLMarkdownPaginationAndSSRF(t *testing.T) {
 }
 
 func TestMCPStdioAndHTTPEndToEnd(t *testing.T) {
+	t.Parallel()
 	ctxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"results": []map[string]any{
@@ -165,6 +168,7 @@ func TestMCPStdioAndHTTPEndToEnd(t *testing.T) {
 }
 
 func TestCustomPriorityOrderAndSingleSourceTest(t *testing.T) {
+	t.Parallel()
 	ctxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"results": []map[string]any{
@@ -247,6 +251,7 @@ func TestCustomPriorityOrderAndSingleSourceTest(t *testing.T) {
 }
 
 func TestIsNonPublicAddrAndPrivateIP(t *testing.T) {
+	t.Parallel()
 	blocked := []string{
 		// IPv4 reserved / private / metadata ranges
 		"0.0.0.0",
@@ -339,6 +344,7 @@ func TestIsNonPublicAddrAndPrivateIP(t *testing.T) {
 }
 
 func TestFetchSSRFBlocksReservedIPsAndMetadataHosts(t *testing.T) {
+	t.Parallel()
 	var dialCount atomic.Int32
 	svc := NewService()
 	svc.fetchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
@@ -412,6 +418,7 @@ func TestFetchSSRFBlocksReservedIPsAndMetadataHosts(t *testing.T) {
 }
 
 func TestFetchSSRFBlocksRedirectsToPrivateTargets(t *testing.T) {
+	t.Parallel()
 	var redirectTarget atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -575,6 +582,7 @@ func TestFetchSSRFIgnoresHTTPProxyAndBlocksBypass(t *testing.T) {
 }
 
 func TestMCPWebFetchBlocksAlibabaMetadata(t *testing.T) {
+	t.Parallel()
 	svc := NewService()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/web-search/mcp", svc.ServeMCP)
@@ -605,6 +613,7 @@ func TestMCPWebFetchBlocksAlibabaMetadata(t *testing.T) {
 }
 
 func TestSearchValidationSentinelErrors(t *testing.T) {
+	t.Parallel()
 	svc := NewService()
 	svc.SetConfig(Config{
 		CodexEnabled:      false,

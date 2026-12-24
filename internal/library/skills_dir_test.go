@@ -46,6 +46,7 @@ func makeDirReadOnly(t *testing.T, dir string) {
 }
 
 func TestSyncSkillsDetachesUnwritableParentSymlink(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	// Prepare a read-only target directory with an existing file that must remain intact.
@@ -102,6 +103,7 @@ func TestSyncSkillsDetachesUnwritableParentSymlink(t *testing.T) {
 }
 
 func TestSyncSkillsDetachesDanglingParentSymlink(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	missingTarget := filepath.Join(t.TempDir(), "does-not-exist")
@@ -132,6 +134,7 @@ func TestSyncSkillsDetachesDanglingParentSymlink(t *testing.T) {
 }
 
 func TestSyncSkillsPreservesWritableUserSymlink(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	writableTarget := filepath.Join(t.TempDir(), "my-writable-skills")

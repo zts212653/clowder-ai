@@ -10,6 +10,7 @@ import (
 )
 
 func TestFactoryResetAdmission(t *testing.T) {
+	t.Parallel()
 	started, release := make(chan struct{}), make(chan struct{})
 	e, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
 		close(started)

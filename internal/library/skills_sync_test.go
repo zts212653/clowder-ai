@@ -14,6 +14,7 @@ import (
 )
 
 func TestUnrelatedMutationLeavesMixedSkillsAlone(t *testing.T) {
+	t.Parallel()
 	m, home := setupTestEnv(t)
 	src := filepath.Join(t.TempDir(), "demo")
 	writeTestSkillDir(t, src, "---\nname: demo\ndescription: test\n---\n", map[string]string{"run": "original"})
@@ -92,6 +93,7 @@ func TestUnrelatedMutationLeavesMixedSkillsAlone(t *testing.T) {
 	}
 }
 func TestCompleteCopyHash(t *testing.T) {
+	t.Parallel()
 	m, _ := setupTestEnv(t)
 	src := m.skillPath("demo")
 	dst := filepath.Join(t.TempDir(), "demo")
@@ -160,6 +162,7 @@ func TestCompleteCopyHash(t *testing.T) {
 	}
 }
 func TestCopyHashLinkedContent(t *testing.T) {
+	t.Parallel()
 	m, _ := setupTestEnv(t)
 	root := t.TempDir()
 	target := t.TempDir()
@@ -201,6 +204,7 @@ func TestCopyHashLinkedContent(t *testing.T) {
 }
 
 func TestManualSyncRevalidatesPreservedTimestamps(t *testing.T) {
+	t.Parallel()
 	m, home := setupTestEnv(t)
 	src := filepath.Join(t.TempDir(), "demo")
 	writeTestSkillDir(t, src, "---\nname: demo\ndescription: test\n---\n", map[string]string{"run": "one"})

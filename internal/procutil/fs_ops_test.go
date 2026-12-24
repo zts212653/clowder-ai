@@ -8,6 +8,7 @@ import (
 )
 
 func TestWriteFileAtomicConcurrentAndOverwrite(t *testing.T) {
+	t.Parallel()
 	target := filepath.Join(t.TempDir(), "nested", "state.json")
 	if err := WriteFileAtomic(target, []byte("init"), 0o600); err != nil {
 		t.Fatalf("WriteFileAtomic init: %v", err)
@@ -35,6 +36,7 @@ func TestWriteFileAtomicConcurrentAndOverwrite(t *testing.T) {
 }
 
 func TestRemoveAllDetachesTopLevelLinkWithoutTouchingTarget(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := filepath.Join(root, "real-dir")
 	if err := os.MkdirAll(src, 0o755); err != nil {
@@ -60,6 +62,7 @@ func TestRemoveAllDetachesTopLevelLinkWithoutTouchingTarget(t *testing.T) {
 }
 
 func TestRemoveNonExistentPreservesErrNotExist(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	err := Remove(missing)
 	if !os.IsNotExist(err) {

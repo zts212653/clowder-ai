@@ -212,6 +212,7 @@ func TestWorktreeMixedRemovalRechecksActivity(t *testing.T) {
 }
 
 func TestClosedWorktreeBranchFact(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/worktree_closed.json")
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +224,7 @@ func TestClosedWorktreeBranchFact(t *testing.T) {
 	}
 }
 func TestStorageRemoteAncestorAndIgnored(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	mustRunGit(t, repo, "init", "-b", "main")
 	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")

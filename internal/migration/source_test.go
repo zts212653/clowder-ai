@@ -20,6 +20,7 @@ func put(t *testing.T, path, data string) {
 }
 
 func TestActiveEpoch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	j := filepath.Join
 	ptr := j(root, "storage-epoch.json")
@@ -57,6 +58,7 @@ func TestActiveEpoch(t *testing.T) {
 }
 
 func TestLegacyFamilies(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	put(t, filepath.Join(dir, "provider-profiles.json"), `{"providers":{"openai":{"profiles":[{"id":"demo","mode":"api_key","clientId":"openai","baseUrl":"http://localhost:8000"}]}}}`)
 	put(t, filepath.Join(dir, "provider-profiles.secrets.local.json"), `{"providers":{"openai":{"demo":{"apiKey":"legacy"}}}}`)
@@ -106,6 +108,7 @@ func TestUserStateUnpackAndMultiUserGuard(t *testing.T) {
 }
 
 func TestExternalMCPsAndEmptyCapabilities(t *testing.T) {
+	t.Parallel()
 	// Empty capabilities.json and {} mcp-resolved.json must not trigger false detection.
 	empty := t.TempDir()
 	put(t, filepath.Join(empty, ".cat-cafe", "capabilities.json"), `{"version":2,"capabilities":[]}`)
@@ -142,6 +145,7 @@ func TestExternalMCPsAndEmptyCapabilities(t *testing.T) {
 }
 
 func TestInspectProvidersCompatibilityAndSkips(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cafe := filepath.Join(root, ".cat-cafe")
 	put(t, filepath.Join(cafe, "accounts.json"), `{

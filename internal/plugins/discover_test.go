@@ -694,6 +694,7 @@ func TestDiscoverCustomSourceTimeoutCapDoesNotBlockGitHub(t *testing.T) {
 }
 
 func TestPluginSourcesFingerprintReflectsSharedPrimaryAuthChanges(t *testing.T) {
+	t.Parallel()
 	pluginsDir := t.TempDir()
 	src := ActivePluginSource{
 		PluginID:   "corp-ext",

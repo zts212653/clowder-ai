@@ -303,6 +303,7 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 }
 
 func TestFriendAttachmentSnapshotNameAndImage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "c9f129d2-181c-4c22-b99d-a51ecbab0063__review__v2.png")
 	if err := os.WriteFile(path, []byte("<svg></svg>"), 0600); err != nil {

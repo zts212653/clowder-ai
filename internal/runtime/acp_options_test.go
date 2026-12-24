@@ -398,6 +398,7 @@ func findSetConfigCalls(records []acpOptionsTestRecord, configID string) []strin
 	return values
 }
 
+// serial: runACPOptionsScenario redirects global applog output
 func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	t.Run("applies new-model-only effort xhigh after model switch refreshes configOptions", func(t *testing.T) {
 		records, events, logs := runACPOptionsScenario(t, "model_switch_refreshes_config", "", RunRequest{
@@ -512,6 +513,7 @@ func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	})
 }
 
+// serial: runACPOptionsScenario redirects global applog output
 func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 	t.Run("warns and reports actual effort when set_config_option returns RPC error", func(t *testing.T) {
 		records, events, logs := runACPOptionsScenario(t, "effort_set_rpc_error", "", RunRequest{

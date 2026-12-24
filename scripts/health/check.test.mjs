@@ -1401,7 +1401,7 @@ test("scanCompatSunsets enforces calendar retirement dates and warns within 14 d
       "func BadDate() {}",
       `const ignoredLiteral = "compat(sunset: 2020-01-01)"`,
     ].join("\n"),
-    "internal/store/legacy_test.go": "// compat(sunset: 2020-01-01): test files must be ignored\n",
+    "internal/store/legacy_test.go": "package store\n// compat(sunset: 2020-01-01): test files must be ignored\n",
     "scripts/deploy.sh": "# compat(sunset: 2026-12-22): due today is still warning not failure\n",
   });
   t.after(repo.cleanup);
@@ -2019,4 +2019,49 @@ test("semantic review compares pinned commits and reports missing history withou
   const md = fs.readFileSync(summary, "utf8");
   assert.match(md, /docs\/ADR.md/);
   assert.match(md, /未能比较/);
+});
+
+test("go-serial-tests ratchet blocks new unparallelized isolated tests and respects env/serial opt-outs", (t) => {
+  const repo = makeTempRepo({
+    "internal/a/a_test.go": [
+      "package a",
+      'import ("os"; "testing")',
+      "func TestParallelOK(t *testing.T) { t.Parallel() }",
+      "func TestSetenvOK(t *testing.T) { t.Setenv(\"X\", \"1\") }",
+      "func TestChdirOK(t *testing.T) { _ = os.Chdir(\".\") }",
+      "// serial: mutates global hook",
+      "func TestExplicitSerialOK(t *testing.T) { _ = t }",
+      "func TestHelperProcess(t *testing.T) { _ = t }",
+      "func TestLegacySerial(t *testing.T) { _ = t }",
+      "",
+    ].join("\n"),
+  });
+  t.after(repo.cleanup);
+  const baseScan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
+  assert.equal(baseScan.summary.goSerialTests, 1);
+  assert.deepEqual(baseScan.goSerialTests.map((x) => x.name), ["TestLegacySerial"]);
+
+  const ratchet = buildInitialRatchet(baseScan, DEFAULT_LIMITS);
+  assert.equal(ratchet.limits.maxGoSerialTests, 1);
+  assert.equal(evaluateRatchet(baseScan, ratchet).passed, true);
+
+  // Adding a new unparallelized isolated test must fail the gate.
+  fs.appendFileSync(
+    path.join(repo.dir, "internal/a/a_test.go"),
+    "func TestNewUnparallelized(t *testing.T) { _ = t }\n",
+  );
+  const grown = evaluateRatchet(scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" }), ratchet);
+  assert.equal(grown.passed, false);
+  assert.ok(grown.violations.some((v) => v.rule === "go-serial-tests"));
+
+  // Adding t.Parallel() to both tightens strictly downward via computeRatcheted.
+  fs.writeFileSync(
+    path.join(repo.dir, "internal/a/a_test.go"),
+    "package a\nimport \"testing\"\nfunc TestLegacySerial(t *testing.T) { t.Parallel() }\n",
+  );
+  const slimScan = scanWorkspace(repo.dir, { files: repo.files, reviewBase: "none" });
+  assert.equal(slimScan.summary.goSerialTests, 0);
+  const { next, tightened } = computeRatcheted(slimScan, ratchet);
+  assert.equal(next.limits.maxGoSerialTests, 0);
+  assert.ok(tightened >= 1);
 });

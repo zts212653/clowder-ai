@@ -24,6 +24,7 @@ func withMockDesktopStateOps(t *testing.T) {
 }
 
 func TestDesktopStateRoundTripAndOwnerRemove(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 
 	if err := WriteDesktopState(dbPath, 4242, "v2.1.1"); err != nil {
@@ -51,6 +52,7 @@ func TestDesktopStateRoundTripAndOwnerRemove(t *testing.T) {
 }
 
 func TestKeepBackendOnQuitMarkerLifecycleAndExpiry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	if IsKeepBackendOnQuitActive(dir) || TakeKeepBackendOnQuit(dir) {
@@ -93,6 +95,7 @@ func TestKeepBackendOnQuitMarkerLifecycleAndExpiry(t *testing.T) {
 	}
 }
 
+// serial: mutates package-level desktop lifecycle hooks via withMockDesktopStateOps
 func TestStopRunningDesktopForDataTargetsExactPIDAndNeverCallsGlobalPkill(t *testing.T) {
 	withMockDesktopStateOps(t)
 
@@ -137,6 +140,7 @@ func TestStopRunningDesktopForDataTargetsExactPIDAndNeverCallsGlobalPkill(t *tes
 	}
 }
 
+// serial: mutates package-level desktop lifecycle hooks via withMockDesktopStateOps
 func TestStopRunningDesktopForDataLegacyLockFallbackProtectsDrainingPredecessors(t *testing.T) {
 	withMockDesktopStateOps(t)
 
@@ -179,6 +183,7 @@ func TestStopRunningDesktopForDataLegacyLockFallbackProtectsDrainingPredecessors
 	}
 }
 
+// serial: mutates package-level desktop lifecycle hooks via withMockDesktopStateOps
 func TestRestartDesktopAppWithOptionsKeepBackendMarkerAndNewPIDVerification(t *testing.T) {
 	withMockDesktopStateOps(t)
 

@@ -97,6 +97,7 @@ func (f *fakeDarwinBrowserNative) ReloadIfFocused() bool {
 func (f *fakeDarwinBrowserNative) Close() {}
 
 func TestDarwinContentFrame(t *testing.T) {
+	t.Parallel()
 	r := [4]int32{600, 80, 1180, 790}
 	// Standard AppKit (bottom-left origin): y = hostHeight - bottom = 800 - 790 = 10.
 	x, y, w, h := darwinContentFrame(r, 0, 0, 800, false)
@@ -111,6 +112,7 @@ func TestDarwinContentFrame(t *testing.T) {
 }
 
 func TestFormatDarwinNavigationError(t *testing.T) {
+	t.Parallel()
 	if got := formatDarwinNavigationError("NSURLErrorDomain", -999); got != "" {
 		t.Fatalf("cancelled should be empty, got %q", got)
 	}
@@ -302,6 +304,7 @@ func (f *fakeDarwinBrowserNative) ConsoleLogs(tab string) (string, bool) {
 }
 
 func TestDarwinConsoleReadsNativeStore(t *testing.T) {
+	t.Parallel()
 	fn := newFakeDarwinBrowserNative()
 	fn.consoleLogs = map[string]string{
 		"a": `[{"type":"log","text":"hello"},{"type":"error","text":"err1"}]`,
@@ -470,6 +473,7 @@ func TestDarwinOneShotFrontAndKeepLimitDoNotDivergeOnSameRev(t *testing.T) {
 }
 
 func TestDarwinUserDialogDuringCollabHoldGoesToNativeSheet(t *testing.T) {
+	t.Parallel()
 	fn := newFakeDarwinBrowserNative()
 	h := &browserHost{native: fn, tabs: map[string]*browserTab{}}
 	tab := &browserTab{host: h, browserState: browserState{TabID: "a", URL: "https://example.org/"}}
@@ -490,6 +494,7 @@ func TestDarwinUserDialogDuringCollabHoldGoesToNativeSheet(t *testing.T) {
 }
 
 func TestDarwinAgentDialogExpiresAtCollabHoldEnd(t *testing.T) {
+	t.Parallel()
 	fn := newFakeDarwinBrowserNative()
 	h := &browserHost{native: fn, tabs: map[string]*browserTab{}}
 	tab := &browserTab{host: h, browserState: browserState{TabID: "a", URL: "https://example.org/"}}

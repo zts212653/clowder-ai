@@ -11,6 +11,7 @@ import (
 )
 
 func TestFactoryResetSymlink(t *testing.T) {
+	t.Parallel()
 	dir, ext := t.TempDir(), t.TempDir()
 	file(t, filepath.Join(ext, "sentinel"))
 	db := filepath.Join(dir, "data.db")

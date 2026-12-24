@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,47 +70,16 @@ var allowedDynamicExecFuncs = map[string]bool{
 // procutil.HideWindow / configureProcessGroup / configureDetachedServer in the
 // same function, so GUI desktop builds never flash console black windows.
 func TestWindowsCompatSubprocessHideAudit(t *testing.T) {
-	root := repoRootDir(t)
-	fset := token.NewFileSet()
-
-	for _, top := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
+	t.Parallel()
+	walkCrossPlatformGoFiles(t, func(rel string, fset *token.FileSet, file *ast.File) {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
 			}
-			if d.IsDir() {
-				if d.Name() == "webdist" || d.Name() == "node_modules" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			rel := filepath.ToSlash(mustRel(t, root, path))
-			if strings.HasPrefix(rel, "internal/procutil/") || isUnixOnlyGoFile(path) {
-				return nil
-			}
-
-			file, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				t.Errorf("parse %s: %v", rel, err)
-				return nil
-			}
-
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				auditFuncExecCalls(t, fset, rel, fn.Name.Name, fn.Body)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", top, err)
+			auditFuncExecCalls(t, fset, rel, fn.Name.Name, fn.Body)
 		}
-	}
+	})
 }
 
 func auditFuncExecCalls(t *testing.T, fset *token.FileSet, rel, funcName string, body *ast.BlockStmt) {
@@ -296,6 +264,7 @@ func recordExecBinding(pending map[string]token.Pos, lhs ast.Expr, call *ast.Cal
 }
 
 func TestFindUnhiddenExecCalls(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		src     string
@@ -561,24 +530,17 @@ func bad() {
 // TestWindowsCompatNoFilepathOnStaticURLAudit prevents regressing the Windows
 // white-screen bug where filepath.Clean converted URL '/' into '\' before fs.Stat.
 func TestWindowsCompatNoFilepathOnStaticURLAudit(t *testing.T) {
-	root := repoRootDir(t)
-	fset := token.NewFileSet()
-	serverDir := filepath.Join(root, "internal", "server")
-
-	entries, err := os.ReadDir(serverDir)
-	if err != nil {
-		t.Fatalf("readdir %s: %v", serverDir, err)
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+	t.Parallel()
+	fset, files := loadRepoGoASTs(t)
+	for _, entry := range files {
+		if !strings.HasPrefix(entry.rel, "internal/server/") {
 			continue
 		}
-		full := filepath.Join(serverDir, e.Name())
-		file, err := parser.ParseFile(fset, full, nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", e.Name(), err)
+		rest := strings.TrimPrefix(entry.rel, "internal/server/")
+		if strings.Contains(rest, "/") {
+			continue
 		}
-		for _, decl := range file.Decls {
+		for _, decl := range entry.file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
 				continue
@@ -608,8 +570,8 @@ func TestWindowsCompatNoFilepathOnStaticURLAudit(t *testing.T) {
 			})
 			if usesFSStat && usesURLPath && len(badFilepathPos) > 0 {
 				pos := fset.Position(badFilepathPos[0])
-				t.Errorf("internal/server/%s:%d (%s): do not use filepath.Clean/Join on r.URL.Path before fs.Stat (use path.Clean so Windows does not turn '/' into '\\')",
-					e.Name(), pos.Line, fn.Name.Name)
+				t.Errorf("%s:%d (%s): do not use filepath.Clean/Join on r.URL.Path before fs.Stat (use path.Clean so Windows does not turn '/' into '\\')",
+					entry.rel, pos.Line, fn.Name.Name)
 			}
 		}
 	}
@@ -619,57 +581,35 @@ func TestWindowsCompatNoFilepathOnStaticURLAudit(t *testing.T) {
 // cross-platform code; Windows without Developer Mode fails symlinks and must
 // handle the error (e.g. fall back to copy).
 func TestWindowsCompatNoIgnoredSymlinkAudit(t *testing.T) {
-	root := repoRootDir(t)
-	fset := token.NewFileSet()
-
-	for _, top := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				if d.Name() == "webdist" || d.Name() == "node_modules" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || isUnixOnlyGoFile(path) {
-				return nil
-			}
-			rel := filepath.ToSlash(mustRel(t, root, path))
-			file, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				t.Errorf("parse %s: %v", rel, err)
-				return nil
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				assign, ok := n.(*ast.AssignStmt)
-				if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-					return true
-				}
-				lhs, ok := assign.Lhs[0].(*ast.Ident)
-				if !ok || lhs.Name != "_" {
-					return true
-				}
-				call, ok := assign.Rhs[0].(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "os" && sel.Sel.Name == "Symlink" {
-					pos := fset.Position(call.Pos())
-					t.Errorf("%s:%d: ignoring os.Symlink error breaks Windows without Developer Mode; check error and fall back to copy", rel, pos.Line)
-				}
-				return true
-			})
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", top, err)
+	t.Parallel()
+	fset, files := loadRepoGoASTs(t)
+	for _, entry := range files {
+		if entry.unixOnly {
+			continue
 		}
+		ast.Inspect(entry.file, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+				return true
+			}
+			lhs, ok := assign.Lhs[0].(*ast.Ident)
+			if !ok || lhs.Name != "_" {
+				return true
+			}
+			call, ok := assign.Rhs[0].(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "os" && sel.Sel.Name == "Symlink" {
+				pos := fset.Position(call.Pos())
+				t.Errorf("%s:%d: ignoring os.Symlink error breaks Windows without Developer Mode; check error and fall back to copy", entry.rel, pos.Line)
+			}
+			return true
+		})
 	}
 }
 
@@ -678,37 +618,12 @@ func TestWindowsCompatNoIgnoredSymlinkAudit(t *testing.T) {
 // numbers must use named constants (syscall.WSAECONNRESET, windows.WSAEADDRINUSE, etc.)
 // isolated in *_windows.go / *_unix.go files.
 func TestWindowsCompatNoRawSyscallErrnoAudit(t *testing.T) {
-	root := repoRootDir(t)
-	fset := token.NewFileSet()
-
-	for _, top := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				if d.Name() == "webdist" || d.Name() == "node_modules" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			rel := filepath.ToSlash(mustRel(t, root, path))
-			file, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				t.Errorf("parse %s: %v", rel, err)
-				return nil
-			}
-			for _, pos := range findRawSyscallErrnoLiterals(file) {
-				p := fset.Position(pos)
-				t.Errorf("%s:%d: do not hardcode numeric syscall.Errno(...); use named platform constants in *_windows.go / *_unix.go files", rel, p.Line)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", top, err)
+	t.Parallel()
+	fset, files := loadRepoGoASTs(t)
+	for _, entry := range files {
+		for _, pos := range findRawSyscallErrnoLiterals(entry.file) {
+			p := fset.Position(pos)
+			t.Errorf("%s:%d: do not hardcode numeric syscall.Errno(...); use named platform constants in *_windows.go / *_unix.go files", entry.rel, p.Line)
 		}
 	}
 }
@@ -737,6 +652,7 @@ func findRawSyscallErrnoLiterals(file *ast.File) []token.Pos {
 }
 
 func TestFindRawSyscallErrnoLiteralsDetectsMagicNumbers(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	src := `package sample
 import (

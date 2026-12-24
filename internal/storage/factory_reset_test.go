@@ -43,6 +43,7 @@ func resetFixture(t *testing.T, db string, created time.Time) string {
 }
 
 func TestFactoryResetScope(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "custom.db")
 	keep := []string{"server.log.bak", "other.db", "EBWebView/token", "QuickBrowser/site", "project/.git/config"}
@@ -115,6 +116,7 @@ func TestFactoryResetRejects(t *testing.T) {
 }
 
 func TestFactoryResetRetryExpiry(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "custom.db")
 	file(t, db)
 	nonce := resetFixture(t, db, time.Now().Add(-time.Hour))
@@ -148,6 +150,7 @@ func TestFactoryResetRetryExpiry(t *testing.T) {
 }
 
 func TestFactoryResetRefusesDeletionWhileServerLockHeld(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "locked.db")
 	file(t, db)
 	// Use a short remaining TTL so AcquireServerLockWithWait fails quickly without waiting 5s.

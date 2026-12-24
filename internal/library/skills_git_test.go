@@ -45,6 +45,7 @@ func TestNewSkillGitCloneCmdNonInteractiveAndProcessTree(t *testing.T) {
 }
 
 func TestGitCloneSkillRepoLocalRepo(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	srcRepo := filepath.Join(tmp, "src")
 	if err := os.MkdirAll(srcRepo, 0o755); err != nil {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestDefaultFastScanSkipsCLIAndKeepsUnmeasuredInventory(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	dataPath := filepath.Join(dataDir, "clowder.db")
 	if err := os.WriteFile(dataPath, []byte("db"), 0o600); err != nil {
@@ -40,6 +41,7 @@ func TestDefaultFastScanSkipsCLIAndKeepsUnmeasuredInventory(t *testing.T) {
 }
 
 func TestScopedScanIncrementalMergeAndCrossGroupRevocation(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	wtPath := filepath.Join(dir, "wt-a")
@@ -105,6 +107,7 @@ func TestScopedScanIncrementalMergeAndCrossGroupRevocation(t *testing.T) {
 }
 
 func TestWalkerTruncatedReasonFileLimitAndTimeoutAndCancel(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for i := 0; i < 5; i++ {
 		if err := os.WriteFile(filepath.Join(dir, string(rune('a'+i))), []byte("x"), 0o600); err != nil {
@@ -141,6 +144,7 @@ func TestWalkerTruncatedReasonFileLimitAndTimeoutAndCancel(t *testing.T) {
 }
 
 func TestClassifyUntrackedStructures(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// Empty directory
@@ -178,6 +182,7 @@ func TestClassifyUntrackedStructures(t *testing.T) {
 }
 
 func TestScopedScanZeroEntriesResetsTruncatedAndCachedMeta(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 22, 16, 0, 0, 0, time.UTC)
 	prev := Snapshot{
 		Status:          "done",
@@ -210,6 +215,7 @@ func TestScopedScanZeroEntriesResetsTruncatedAndCachedMeta(t *testing.T) {
 }
 
 func TestClassifyUntrackedCtxRespectsCancel(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	empty := filepath.Join(root, "empty")
 	if err := os.Mkdir(empty, 0o755); err != nil {
@@ -224,6 +230,7 @@ func TestClassifyUntrackedCtxRespectsCancel(t *testing.T) {
 }
 
 func TestClassifyUntrackedReadErrorStaysReadOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	empty := filepath.Join(root, "vanished")
 	if err := os.Mkdir(empty, 0o755); err != nil {

@@ -6,6 +6,7 @@ import (
 )
 
 func TestBrowserStateZeroValueSerialization(t *testing.T) {
+	t.Parallel()
 	raw, err := json.Marshal(browserState{Tabs: []browserState{}})
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +47,7 @@ func TestBrowserBounds(t *testing.T) {
 }
 
 func TestBrowserNavigation(t *testing.T) {
+	t.Parallel()
 	s := browserState{NavigationID: 2, Loading: true}
 	if s.complete(1, false, 0, 9) || !s.Loading || s.Error != "" {
 		t.Fatal("late abort changed state")

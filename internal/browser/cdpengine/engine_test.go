@@ -15,6 +15,7 @@ func (f send) SendCDP(c context.Context, m string, p any) (json.RawMessage, erro
 
 // Chrome Page.getFrameTree and Accessibility.getFullAXTree on a button, input and srcdoc iframe.
 func TestFrameSnapshot(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/ax.json")
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +69,7 @@ func TestFrameSnapshot(t *testing.T) {
 	}
 }
 func TestClearMetricsOnCaptureFailure(t *testing.T) {
+	t.Parallel()
 	active := false
 	failure := errors.New("capture failed")
 	e := Engine{Transport: send(func(_ context.Context, m string, p any) (json.RawMessage, error) {
@@ -87,6 +89,7 @@ func TestClearMetricsOnCaptureFailure(t *testing.T) {
 	}
 }
 func TestTarget(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"http://127.0.0.2.:3030", "http://127.0.0.1.:3030", "http://0.0.0.0:3030", "http://[::]:3030", "file:///a", "https://u:p@host", "http://[::1]:3030", "http://localhost.:3030", "http://127.1:3030", "http://127.0.0.1:03030", "http://2130706433:3030"} {
 		if _, err := ValidateTargetURL(raw, []string{"http://127.0.0.1:3030"}); err == nil {
 			t.Error(raw)
@@ -98,6 +101,7 @@ func TestTarget(t *testing.T) {
 }
 
 func TestNavigationWaitAndLongPage(t *testing.T) {
+	t.Parallel()
 	navigating := true
 	e := Engine{Transport: send(func(_ context.Context, m string, p any) (json.RawMessage, error) {
 		switch m {

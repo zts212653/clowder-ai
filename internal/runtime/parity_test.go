@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,16 +22,39 @@ func TestAllBuiltinHarnessesRuntimeParity(t *testing.T) {
 			t.Fatal(s.ID)
 		}
 		t.Run(s.ID, func(t *testing.T) {
+			t.Parallel()
 			r := s.NewRunner()
-			bin, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if s.ID == "deepseek" {
-				bin = mockDSHBinary(t)
+			dir := t.TempDir()
+			var bin string
+			if goruntime.GOOS != "windows" && s.ID != "pi" {
+				// Lightweight POSIX argv recorder avoids launching the ~50MB -race test binary 9 times.
+				script := "#!/bin/sh\nprintf '%s' \"$0${1:+ $*}\" > \"$PARITY_FILE\"\n"
+				if s.ID == "deepseek" {
+					lib := filepath.Join(dir, "node_modules", "@deepseek-ai", "dsh-acp", "lib")
+					if err := os.MkdirAll(lib, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(lib, "index.js"), nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+					bin = filepath.Join(dir, "dsh")
+				} else {
+					bin = filepath.Join(dir, "argv-helper")
+				}
+				if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var err error
+				bin, err = os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if s.ID == "deepseek" {
+					bin = mockDSHBinary(t)
+				}
 			}
 			reflect.ValueOf(r).Elem().FieldByName("Binary").SetString(bin)
-			dir := t.TempDir()
 			path := filepath.Join(dir, "args")
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()

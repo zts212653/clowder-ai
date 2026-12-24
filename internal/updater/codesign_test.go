@@ -3,6 +3,7 @@ package updater
 import "testing"
 
 func TestParseSecurityFindIdentityOutput(t *testing.T) {
+	t.Parallel()
 	sample := `
 Policy: Code Signing
   Matching identities
@@ -33,6 +34,7 @@ Policy: Code Signing
 }
 
 func TestResolveMacCodesignIdentity(t *testing.T) {
+	t.Parallel()
 	entries := []codesignIdentityEntry{
 		{Hash: "1111111111111111111111111111111111111111", Name: DefaultMacCodesignIdentity, Status: "CSSMERR_TP_CERT_EXPIRED"},
 		{Hash: "2222222222222222222222222222222222222222", Name: DefaultMacCodesignIdentity, Status: "CSSMERR_TP_NOT_TRUSTED"},
@@ -79,6 +81,7 @@ func TestResolveMacCodesignIdentity(t *testing.T) {
 }
 
 func TestIsAdHocCodesignOutput(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		raw  string

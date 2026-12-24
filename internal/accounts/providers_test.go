@@ -34,6 +34,7 @@ func newIsolatedProviderManager(t *testing.T) (*Manager, string) {
 }
 
 func TestAPIProviderHostDiscoveryNonDestructive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _ := newIsolatedProviderManager(t)
 
@@ -72,6 +73,7 @@ func TestAPIProviderHostDiscoveryNonDestructive(t *testing.T) {
 }
 
 func TestAPIProviderSyncIncrementalAndCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _ := newIsolatedProviderManager(t)
 
@@ -185,6 +187,7 @@ func TestAPIProviderSyncIncrementalAndCleanup(t *testing.T) {
 }
 
 func TestAPIProviderProbeBalanceAndConnectivity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _ := newIsolatedProviderManager(t)
 
@@ -239,6 +242,7 @@ func TestAPIProviderProbeBalanceAndConnectivity(t *testing.T) {
 }
 
 func TestAPIProviderValidationRejectsNewlineAndControlChars(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _ := newIsolatedProviderManager(t)
 	envPath := filepath.Join(m.dshHomeFn(), ".env")
@@ -339,6 +343,7 @@ func TestAPIProviderValidationRejectsNewlineAndControlChars(t *testing.T) {
 }
 
 func TestDeepSeekAddTokenAndEnvDefensiveWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, _ := newIsolatedProviderManager(t)
 	envPath := filepath.Join(m.dshHomeFn(), ".env")
@@ -407,6 +412,7 @@ func TestDeepSeekAddTokenAndEnvDefensiveWrite(t *testing.T) {
 }
 
 func TestDSHSettingsYAMLBlockInjectionDefense(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, "settings.yaml")
 	const original = "llm-pi-ai:\n  providers:\n    magpie:\n      displayName: Magpie\n      baseURL: http://127.0.0.1:3425/v1\n"

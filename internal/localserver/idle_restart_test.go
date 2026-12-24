@@ -10,6 +10,7 @@ import (
 )
 
 func TestLocalDeferRestartArmsAndFiresWhenIdle(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	inst, err := Start(context.Background(), Options{
 		Addr:             "127.0.0.1:0",

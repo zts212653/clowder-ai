@@ -53,6 +53,7 @@ func cancelSnapshot(mgr *Manager, id string) <-chan Snapshot {
 }
 
 func TestManagerCancelDuringNativeDownloadReleasesLockAndRetries(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{}, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -126,6 +127,7 @@ func TestManagerCancelDuringNativeDownloadReleasesLockAndRetries(t *testing.T) {
 }
 
 func TestManagerCancelDuringInstallPlanResolution(t *testing.T) {
+	t.Parallel()
 	planStarted := make(chan struct{}, 1)
 	mgr := NewManager(Options{Specs: []Spec{{
 		ID: "demo", Label: "Demo", Binary: "demo-missing-bin", NPM: []string{"demo-pkg"}, InstallHint: "demo",
@@ -176,6 +178,7 @@ func TestManagerCancelDuringInstallPlanResolution(t *testing.T) {
 }
 
 func TestManagerCancelWhileWaitingForSharedLock(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	binA, binB := filepath.Join(dir, "alpha-bin"), filepath.Join(dir, "beta-bin")
 	verA, verB := filepath.Join(dir, "alpha.version"), filepath.Join(dir, "beta.version")
@@ -301,6 +304,7 @@ func TestManagerCancelWhileWaitingForSharedLock(t *testing.T) {
 }
 
 func TestManagerCancelUpgradeKeepsVersionOrLandedChange(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	bin, verFile := filepath.Join(dir, "demo-missing-bin"), filepath.Join(dir, "version.txt")
 	mustWriteFile(t, bin, "bin")
@@ -373,6 +377,7 @@ func TestManagerCancelUpgradeKeepsVersionOrLandedChange(t *testing.T) {
 }
 
 func TestManagerCancelUpgradeDuringVerifyingAndNPMOptionalDepMend(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "demo-missing-bin")
 	mustWriteFile(t, bin, "bin")
@@ -465,6 +470,7 @@ func TestManagerCancelUpgradeDuringVerifyingAndNPMOptionalDepMend(t *testing.T) 
 }
 
 func TestManagerCancelReturnsWhenCallerDisconnects(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager(Options{Specs: []Spec{{ID: "demo", Binary: "demo-missing-bin"}}})
 	started, release := make(chan struct{}), make(chan struct{})
 	mgr.resolveBinFn = func(Spec) (string, bool) {
@@ -497,6 +503,7 @@ func TestManagerCancelReturnsWhenCallerDisconnects(t *testing.T) {
 }
 
 func TestManagerUpgradeCanceledBeforeBinaryDetection(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager(Options{Specs: []Spec{{
 		ID: "demo", Label: "Demo", Binary: "demo-missing-bin", InstallHint: "demo",
 	}}})

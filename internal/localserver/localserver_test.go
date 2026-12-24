@@ -300,6 +300,7 @@ func TestPlannedRestartEndpointAndStartupQueueResumeVsCrashPause(t *testing.T) {
 }
 
 func TestLocalServerRejectsFriendsLANPortMatchingMainHTTPPort(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")

@@ -10,6 +10,7 @@ import (
 )
 
 func TestQuietRestartMarkerRoundTripAndExpiry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	if quiet, hidden := TakeQuietRestart(dir); quiet || hidden {
@@ -42,6 +43,7 @@ func TestQuietRestartMarkerRoundTripAndExpiry(t *testing.T) {
 }
 
 func TestLatestRetiredWindowsBinaryAndRelaunchRollbackScript(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "clowder-desktop.exe")
 	retireDir := filepath.Join(dir, retiredDirName)

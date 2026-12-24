@@ -17,6 +17,8 @@ import {
   setCached,
   VIEW_CACHE_KEYS,
 } from "../../lib/viewCache";
+import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../../lib/fileRef";
+import { relayClient } from "../../lib/relayClient";
 import { resolveWorkFileKind, resolveWorkVersionKind } from "../../lib/workFileKind";
 import { buildWorkSyncKey, resolveWorkLiveSyncState } from "../../lib/workPreviewSync";
 import { useContentProvider } from "../../ui/PluginViewFrame";
@@ -315,8 +317,22 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
     [work, activeVer],
   );
 
+  const isVideoVersion = Boolean(
+    activeVer &&
+      (activeVer.mimeType.startsWith("video/") ||
+        /\.(mp4|webm|mov|m4v|ogv)$/i.test(activeVer.fileName)),
+  );
+  const remoteVideoBlocked = Boolean(
+    activeVer &&
+      isVideoVersion &&
+      relayClient.isRemoteMode() &&
+      activeVer.sizeBytes > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+  );
   const mediaUrl =
-    work && activeVer && (activeVer.itemCount ?? activeVer.items?.length ?? 0) <= 1
+    work &&
+    activeVer &&
+    !remoteVideoBlocked &&
+    (activeVer.itemCount ?? activeVer.items?.length ?? 0) <= 1
       ? activeKind === "html" && htmlMode === "preview"
         ? workHTMLPreviewUrl(work.id, activeVer.version)
         : workVersionRawUrl(work.id, activeVer.version)
@@ -352,7 +368,7 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
     triggerRetry: () => setRetry((n) => n + 1),
     selectedVersion: detail.selectedVersion, setSelectedVersion: detail.setSelectedVersion,
     versions, activeVer, activeKind, titleDraft: detail.titleDraft, setTitleDraft: detail.setTitleDraft,
-    commitTitle, deleteCurrentWork, media, hostId,
+    commitTitle, deleteCurrentWork, media, remoteVideoBlocked, hostId,
     provider, docKind, shouldProbeHtml, textContent, textLoading,
   };
 }

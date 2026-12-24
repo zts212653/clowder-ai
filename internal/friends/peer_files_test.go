@@ -489,6 +489,7 @@ func TestFriendSendFilesSecurityCounterexamples(t *testing.T) {
 }
 
 func TestFriendConcurrentRetryAfterBrokenStream(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m := &Manager{inFlight: make(map[string]*dedupFlight), recentReplies: make(map[string]dedupEntry)}
 		release := make(chan struct{})

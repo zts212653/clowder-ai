@@ -13,6 +13,7 @@ import (
 )
 
 func TestCopyHashWindowsJunction(t *testing.T) {
+	t.Parallel()
 	m, _ := setupTestEnv(t)
 	root, target := t.TempDir(), t.TempDir()
 	link := filepath.Join(root, "nested")
@@ -68,6 +69,7 @@ func TestCopyHashWindowsJunction(t *testing.T) {
 }
 
 func TestRetryLockedSkillRemoval(t *testing.T) {
+	t.Parallel()
 	m, home := setupTestEnv(t)
 	src := filepath.Join(t.TempDir(), "demo")
 	writeTestSkillDir(t, src, "---\nname: demo\ndescription: demo\n---\n", nil)
@@ -136,6 +138,7 @@ func lockSkillScript(t *testing.T, dst string) *os.File {
 }
 
 func TestReenableInterruptedSkillCopy(t *testing.T) {
+	t.Parallel()
 	m, home := interruptedCopyFixture(t)
 	dst := filepath.Join(home, ".claude", "skills", "demo")
 	h, err := hashDir(m.skillPath("demo"))
@@ -213,6 +216,7 @@ func interruptedProjectRemoval(t *testing.T) (*Manager, string, func(bool)) {
 }
 
 func TestRetryProjectSkillRemoval(t *testing.T) {
+	t.Parallel()
 	m, dst, check := interruptedProjectRemoval(t)
 	r, err := m.Sync()
 	if err != nil || len(r.Problems) != 0 {
@@ -225,6 +229,7 @@ func TestRetryProjectSkillRemoval(t *testing.T) {
 }
 
 func TestProjectRemovalRetryPreservesUserReplacement(t *testing.T) {
+	t.Parallel()
 	m, dst, check := interruptedProjectRemoval(t)
 	if err := os.RemoveAll(dst); err != nil {
 		t.Fatal(err)

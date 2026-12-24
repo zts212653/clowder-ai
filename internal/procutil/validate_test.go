@@ -10,6 +10,7 @@ import (
 )
 
 func TestValidateLocalDirStrictSecurityOrder(t *testing.T) {
+	t.Parallel()
 	var statCalls []string
 	statSpy := func(name string) (os.FileInfo, error) {
 		statCalls = append(statCalls, name)

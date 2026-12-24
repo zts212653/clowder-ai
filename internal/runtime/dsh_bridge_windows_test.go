@@ -8,6 +8,7 @@ import (
 )
 
 func TestDSHWindowsPermissionConflict(t *testing.T) {
+	t.Parallel()
 
 	env := map[string]string{"dsh_permission_MODE": "workspace-write"}
 	_, err := (&DeepSeekRunner{Binary: "unused"}).Run(t.Context(), RunRequest{Env: env})

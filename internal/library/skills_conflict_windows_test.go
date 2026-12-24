@@ -11,6 +11,7 @@ import (
 )
 
 func TestTakeoverSkillJunctionDetachesWithoutTouchingExternalTarget(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 	src := filepath.Join(home, "src-junc")
 	if err := os.MkdirAll(src, 0o755); err != nil {

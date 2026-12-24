@@ -30,6 +30,7 @@ func occupyRandomLoopbackPort(t *testing.T) (net.Listener, string, int) {
 }
 
 func TestListenLocalPortFallbackKeepsActualAddress(t *testing.T) {
+	t.Parallel()
 	if goruntime.GOOS != "windows" {
 		t.Skip("Windows loopback port fallback")
 	}
@@ -48,6 +49,7 @@ func TestListenLocalPortFallbackKeepsActualAddress(t *testing.T) {
 }
 
 func TestListenLocalPortZeroAndErrorPolicy(t *testing.T) {
+	t.Parallel()
 	ln, addr, err := listenLocal("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

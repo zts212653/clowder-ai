@@ -14,6 +14,7 @@ import (
 )
 
 func TestRunRelayTelemetryCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ts, err := relay.OpenTelemetryStore(dir)
 	if err != nil {

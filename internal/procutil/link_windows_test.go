@@ -13,6 +13,7 @@ import (
 )
 
 func TestWindowsJunctionUnprivilegedFallbackAndUnicodePaths(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "测试 空间", "源 目录")
 	srcDir := filepath.Join(root, "技能 中心")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
@@ -68,6 +69,7 @@ func TestWindowsJunctionUnprivilegedFallbackAndUnicodePaths(t *testing.T) {
 }
 
 func TestWindowsHardlinkUnprivilegedFallback(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "测试 文件")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -117,6 +119,7 @@ func TestWindowsHardlinkUnprivilegedFallback(t *testing.T) {
 }
 
 func TestWindowsDanglingJunctionDetectedAndRemovedSafely(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	src := filepath.Join(base, "ephemeral target")
 	link := filepath.Join(base, "dangling link")
@@ -143,6 +146,7 @@ func TestWindowsDanglingJunctionDetectedAndRemovedSafely(t *testing.T) {
 }
 
 func TestWindowsJunctionRejectsNonLocalAndNonDirTargets(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	regFile := filepath.Join(base, "file.txt")
 	if err := os.WriteFile(regFile, []byte("x"), 0o644); err != nil {
@@ -166,6 +170,7 @@ func TestWindowsJunctionRejectsNonLocalAndNonDirTargets(t *testing.T) {
 }
 
 func TestIsWindowsSymlinkPrivilegeErr(t *testing.T) {
+	t.Parallel()
 	privErr := &os.LinkError{Op: "symlink", Old: "a", New: "b", Err: windows.ERROR_PRIVILEGE_NOT_HELD}
 	if !IsWindowsSymlinkPrivilegeErr(privErr) {
 		t.Fatalf("expected IsWindowsSymlinkPrivilegeErr=true for ERROR_PRIVILEGE_NOT_HELD")

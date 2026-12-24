@@ -15,6 +15,7 @@ import (
 )
 
 func TestWindowsRemoveAllClearsReadOnlyGitStyleTreeAndPreservesJunctionTarget(t *testing.T) {
+	t.Parallel()
 	base := filepath.Join(t.TempDir(), "只读 树 清理")
 	tree := filepath.Join(base, "repo")
 	objDir := filepath.Join(tree, ".git", "objects", "ab")
@@ -54,6 +55,7 @@ func TestWindowsRemoveAllClearsReadOnlyGitStyleTreeAndPreservesJunctionTarget(t 
 }
 
 func TestWindowsRemoveClearsReadOnlyAndRetriesTransientLock(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "单文件 删除")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -94,6 +96,7 @@ func TestWindowsRemoveClearsReadOnlyAndRetriesTransientLock(t *testing.T) {
 }
 
 func TestWindowsRemoveAllRetriesTransientLock(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "目录 占用锁")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -120,6 +123,7 @@ func TestWindowsRemoveAllRetriesTransientLock(t *testing.T) {
 }
 
 func TestWindowsWriteFileAtomicConcurrentUnderContention(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "并发 原子写")
 	target := filepath.Join(dir, "config.json")
 	if err := WriteFileAtomic(target, []byte(`{"round":0}`), 0o600); err != nil {

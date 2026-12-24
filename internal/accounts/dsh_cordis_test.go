@@ -9,6 +9,7 @@ import (
 )
 
 func TestDSHCordisSync(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "cordis.patch.yml")
 	const original = "# keep\n- id: user-plugin\n  config: {enabled: true}\n"
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
@@ -42,6 +43,7 @@ func TestDSHCordisSync(t *testing.T) {
 }
 
 func TestDSHCordisPreservesUserEntries(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []string{"", "[]\n", "# keep\n", "# keep\n[]\n", "[{id: user-plugin}]\n", dshYAMLBeginMarker + "\n- id: user-plugin\n", "not: an-array\n"} {
 		t.Run(initial, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "cordis.patch.yml")
@@ -93,6 +95,7 @@ func TestDSHCordisPreservesUserEntries(t *testing.T) {
 }
 
 func TestDSHFreshHomeUsesCordis(t *testing.T) {
+	t.Parallel()
 	m, _ := newIsolatedProviderManager(t)
 	_, err := m.CreateProvider(t.Context(), CreateAPIProviderRequest{Preset: "custom", Name: "Local", Protocol: ProviderProtocolOpenAI, BaseURL: "http://127.0.0.1:1/v1", Models: []string{"model-a"}, APIKey: "fixture-key", Targets: map[string]bool{AdapterDeepSeek: true}})
 	if err != nil {

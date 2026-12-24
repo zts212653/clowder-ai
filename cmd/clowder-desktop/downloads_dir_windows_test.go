@@ -10,6 +10,7 @@ import (
 )
 
 func TestResolveDesktopDownloadsDirWindows(t *testing.T) {
+	t.Parallel()
 	knownDir := t.TempDir()
 	fallbackDir := t.TempDir()
 	missingDir := filepath.Join(t.TempDir(), "does-not-exist")

@@ -12,6 +12,7 @@ import (
 )
 
 func TestBuildNativeNotificationOptionsWindows(t *testing.T) {
+	t.Parallel()
 	req := notifySendRequest{
 		ID:          "clowder:topic:abc-123",
 		Title:       "已完成 · 🚀 发布计划",
@@ -58,6 +59,7 @@ func TestBuildNativeNotificationOptionsWindows(t *testing.T) {
 }
 
 func TestBuildNativeNotificationOptionsWindowsEmojiOnlyTitleFallback(t *testing.T) {
+	t.Parallel()
 	opts, err := buildNativeNotificationOptions(notifySendRequest{
 		Title: "🚀🎉",
 		Body:  "完成",
@@ -72,6 +74,7 @@ func TestBuildNativeNotificationOptionsWindowsEmojiOnlyTitleFallback(t *testing.
 }
 
 func TestBuildNativeNotificationOptionsWindowsLaunchPayloadUnderLimit(t *testing.T) {
+	t.Parallel()
 	longTitle := strings.Repeat("长标题测试", 60) // 300 Chinese runes
 	longBody := strings.Repeat("这是一段非常长的通知正文内容用于压测", 30)
 
@@ -113,6 +116,7 @@ func TestBuildNativeNotificationOptionsWindowsLaunchPayloadUnderLimit(t *testing
 }
 
 func TestBuildNativeNotificationOptionsNonWindowsPreservesThreadIDAndEmoji(t *testing.T) {
+	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
 		opts, err := buildNativeNotificationOptions(notifySendRequest{
 			Title:   "已完成 · 🚀 发布计划",

@@ -16,6 +16,7 @@ import (
 // markers are excluded everywhere, while a regular file that happens to share one of those names
 // is still not mistaken for the ignored directory.
 func TestSkillsIgnoreListConsistentAcrossDiscoveryHashAndCopy(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -133,6 +134,7 @@ func TestSkillsIgnoreListConsistentAcrossDiscoveryHashAndCopy(t *testing.T) {
 }
 
 func TestSkillsSyncDoesNotRecopyNodeModulesSkill(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -181,6 +183,7 @@ func TestSkillsSyncDoesNotRecopyNodeModulesSkill(t *testing.T) {
 }
 
 func TestSkillsStampCachesLegalSymlinkAndOversizedSkills(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -278,6 +281,7 @@ func TestSkillsStampCachesLegalSymlinkAndOversizedSkills(t *testing.T) {
 }
 
 func TestTakeoverDiscoveredSkillPreservesUnrelatedGlobalProblems(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -401,6 +405,7 @@ func TestTakeoverDiscoveredSkillPreservesUnrelatedGlobalProblems(t *testing.T) {
 }
 
 func TestMergeSkillTakeoverProblemsReplacesScopedAndAppendsFreshFailures(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	mgr := NewManager(filepath.Join(home, "lib"), Options{HomeDir: home, DisablePATH: true})
 	mgr.problems = []Problem{
@@ -444,6 +449,7 @@ func TestMergeSkillTakeoverProblemsReplacesScopedAndAppendsFreshFailures(t *test
 }
 
 func TestSkillsRootNamedNodeModulesCopied(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	src := filepath.Join(home, "node_modules")
 	writeTestSkillDir(t, src, "---\nname: node_modules\ndescription: root named node_modules\n---\nbody\n", map[string]string{
@@ -479,6 +485,7 @@ func TestSkillsRootNamedNodeModulesCopied(t *testing.T) {
 }
 
 func TestSkillsDigestSkipsCacheOnIncompleteStamp(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	skillDir := filepath.Join(home, "broken-link-skill")

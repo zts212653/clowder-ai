@@ -19,6 +19,7 @@ import (
 )
 
 func TestPingLoopToleratesSingleTimeoutAndCancelsOnConsecutiveMisses(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -83,6 +84,7 @@ func TestPingLoopToleratesSingleTimeoutAndCancelsOnConsecutiveMisses(t *testing.
 }
 
 func TestHubOfflineGraceSuppressesBriefReconnectFlap(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("", nil, "test-1.0")
 	hub.SetOfflineGrace(1200 * time.Millisecond)
 	defer hub.Close()
@@ -198,6 +200,7 @@ verifyRealOffline:
 }
 
 func TestOversizedHTTPResponseReturns413WithoutDroppingTunnel(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("", nil, "test-1.0")
 	hub.SetOfflineGrace(0)
 	defer hub.Close()
@@ -296,6 +299,7 @@ func TestOversizedHTTPResponseReturns413WithoutDroppingTunnel(t *testing.T) {
 }
 
 func TestHubHealthAndPeerSendWriteFailure(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("", nil, "test-2.0")
 	defer hub.Close()
 	hubSrv := httptest.NewServer(hub.Handler())

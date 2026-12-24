@@ -640,6 +640,32 @@ func (s *Server) handleGetWorkVersionRaw(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	targetExt := strings.ToLower(filepath.Ext(target.Name))
+	targetMIME := strings.TrimSpace(target.Mime)
+	if targetMIME == "" {
+		if m, ok := deterministicAttachmentMIME(targetExt); ok {
+			targetMIME = m
+		} else if byExt := mime.TypeByExtension(targetExt); byExt != "" {
+			targetMIME = byExt
+		} else {
+			targetMIME = "application/octet-stream"
+		}
+	}
+	targetSize := target.Size
+	if targetSize <= 0 && len(ver.Items) == 0 {
+		targetSize = ver.SizeBytes
+	}
+	targetMediaType := parseBaseMediaType(targetMIME)
+	isVideoTarget := strings.HasPrefix(targetMediaType, "video/") || safeVideoMIMEs[targetExt] != ""
+	isRemoteTunnel := relay.IsRemoteTunnel(r.Context())
+	if isVideoTarget && isRemoteTunnel && targetSize > relay.MaxTunnelRawMediaBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+			"error": "video too large for remote tunnel",
+			"code":  "remote_video_too_large",
+		})
+		return
+	}
+
 	f, err := os.Open(resolved)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -656,21 +682,19 @@ func (s *Server) handleGetWorkVersionRaw(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, errors.New("snapshot file unavailable"))
 		return
 	}
+	if isVideoTarget && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+			"error": "video too large for remote tunnel",
+			"code":  "remote_video_too_large",
+		})
+		return
+	}
 
 	// Security headers are derived strictly from the requested immutable member's own file
 	// extension and MIME type—never from the mutable work-level Kind of the latest version.
-	ext := strings.ToLower(filepath.Ext(target.Name))
-	contentType := strings.TrimSpace(target.Mime)
-	if contentType == "" {
-		if m, ok := deterministicAttachmentMIME(ext); ok {
-			contentType = m
-		} else if byExt := mime.TypeByExtension(ext); byExt != "" {
-			contentType = byExt
-		} else {
-			contentType = "application/octet-stream"
-		}
-	}
-	mediaType := parseBaseMediaType(contentType)
+	ext := targetExt
+	contentType := targetMIME
+	mediaType := targetMediaType
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")

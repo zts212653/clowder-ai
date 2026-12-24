@@ -67,6 +67,7 @@ func setupTestEnv(t *testing.T) (*Manager, string) {
 }
 
 func TestInstructionsMultiSetSafeWriteAndMagpieTakeover(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	// Pre-populate ~/.codex/AGENTS.md with user text + legacy Magpie block
@@ -162,6 +163,7 @@ func TestInstructionsMultiSetSafeWriteAndMagpieTakeover(t *testing.T) {
 }
 
 func TestMCPSyncAllFormatsAndSurgicalPreservation(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	// Pre-populate Codex config.toml with comments and a user-owned MCP server
@@ -299,6 +301,7 @@ theme = "quiet"
 }
 
 func TestSkillsSyncConflictProtectionAndImport(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 
 	// Create a local skill folder to import
@@ -386,6 +389,7 @@ func TestSkillsSyncConflictProtectionAndImport(t *testing.T) {
 }
 
 func TestProjectOverridesAndGitInfoExclude(t *testing.T) {
+	t.Parallel()
 	mgr, _ := setupTestEnv(t)
 
 	// Import one skill and add one MCP server to library
@@ -478,6 +482,7 @@ func TestProjectOverridesAndGitInfoExclude(t *testing.T) {
 }
 
 func TestImportFromMagpieAndTakeover(t *testing.T) {
+	t.Parallel()
 	mgr, home := setupTestEnv(t)
 	magpieDir := filepath.Join(home, ".config", "magpie")
 	magpieLib := filepath.Join(magpieDir, "library")
@@ -548,6 +553,7 @@ func TestImportFromMagpieAndTakeover(t *testing.T) {
 }
 
 func TestViewJSONNeverEmitsNullSlices(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	mgr := NewManager(libDir, Options{
@@ -739,6 +745,7 @@ func TestFollowInstalledTargets(t *testing.T) {
 }
 
 func TestFollowSkipsUnsupportedMCPAndPreservesSkillConflict(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	dir := filepath.Join(home, "library")
 	mgr := NewManager(dir, Options{HomeDir: home, DisablePATH: true})
@@ -800,6 +807,7 @@ func TestFollowSkipsUnsupportedMCPAndPreservesSkillConflict(t *testing.T) {
 }
 
 func TestUpsertMCPValidation(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	mgr := NewManager(filepath.Join(home, ".clowder-l", "library"), Options{
 		HomeDir:     home,

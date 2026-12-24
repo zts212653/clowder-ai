@@ -35,6 +35,7 @@ func makeMinimalVP8LWebP(payloadExtra int) []byte {
 }
 
 func TestTemplateOnlyHasZeroUserCats(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cafe := filepath.Join(root, "project", ".cat-cafe")
 	put(t, filepath.Join(root, "project", "cat-template.json"), `{"breeds":[{"id":"ragdoll","displayName":"布偶猫","variants":[{"id":"v1","catId":"c1"}]}]}`)
@@ -50,6 +51,7 @@ func TestTemplateOnlyHasZeroUserCats(t *testing.T) {
 }
 
 func TestCatDeltaMergeTopLevelRosterDesktopProfilesAndFieldProjection(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	active := root
 	cafe := filepath.Join(active, "project", ".cat-cafe")
@@ -197,6 +199,7 @@ func TestCatDeltaMergeTopLevelRosterDesktopProfilesAndFieldProjection(t *testing
 }
 
 func TestImplicitAliasBlocksTemplateBackfill(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cafe := filepath.Join(root, "project", ".cat-cafe")
 	put(t, filepath.Join(root, "project", "cat-template.json"), `{
@@ -232,6 +235,7 @@ func TestImplicitAliasBlocksTemplateBackfill(t *testing.T) {
 }
 
 func TestLegacyBuiltinAvatarsAndAirFamilyWhitelist(t *testing.T) {
+	t.Parallel()
 	if len(LegacyBuiltinAvatars) != 25 {
 		t.Fatalf("expected 25 legacy builtin avatar mappings, got %d", len(LegacyBuiltinAvatars))
 	}
@@ -264,6 +268,7 @@ func TestLegacyBuiltinAvatarsAndAirFamilyWhitelist(t *testing.T) {
 }
 
 func TestSkillClassification57ExactCounts(t *testing.T) {
+	t.Parallel()
 	total := len(officialSkillsOptional) + len(officialSkillsLegacy) + len(officialSkillsBlocked)
 	if len(officialSkillsOptional) != 20 || len(officialSkillsLegacy) != 15 || len(officialSkillsBlocked) != 22 || total != 57 {
 		t.Fatalf("unexpected bucket sizes: opt=%d legacy=%d blocked=%d total=%d",
@@ -311,6 +316,7 @@ func TestSkillClassification57ExactCounts(t *testing.T) {
 }
 
 func TestMCPAntiResurrectionUnresolvedAndOverlap(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cafe := filepath.Join(root, "project", ".cat-cafe")
 	put(t, filepath.Join(cafe, "capabilities.json"), `{
@@ -352,6 +358,7 @@ func TestMCPAntiResurrectionUnresolvedAndOverlap(t *testing.T) {
 }
 
 func TestPrepareCatAvatarResizeWebPAndCanon(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cafe := filepath.Join(root, "project", ".cat-cafe")
 	uploads := filepath.Join(root, "uploads")
@@ -444,6 +451,7 @@ func TestPrepareCatAvatarResizeWebPAndCanon(t *testing.T) {
 }
 
 func TestRedactDataURLs(t *testing.T) {
+	t.Parallel()
 	raw := `{"id":"a1","avatar":"data:image/png;base64,` + strings.Repeat("A", 120) + `"}`
 	out := RedactDataURLs(raw)
 	if strings.Contains(out, strings.Repeat("A", 120)) || !strings.Contains(out, "[data-image-redacted:") {

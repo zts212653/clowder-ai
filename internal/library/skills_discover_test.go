@@ -82,6 +82,7 @@ func TestSkillsDiscoverIdenticalDiffAndNonNilJSON(t *testing.T) {
 }
 
 func TestSkillsDiscoverPreviewTruncationAndSafety(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -212,6 +213,7 @@ func TestSkillsDiscoverPartialTakeoverBackupAndLibraryReadOnlyDiff(t *testing.T)
 }
 
 func TestSkillsDiscoverCompareIncompleteBlocksTakeover(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -241,6 +243,7 @@ func TestSkillsDiscoverCompareIncompleteBlocksTakeover(t *testing.T) {
 }
 
 func TestSkillsDiscoverSymlinkSamePhysicalDirFastPath(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -318,6 +321,7 @@ func TestSkillsDiscoverHelperFileEditInvalidatesFingerprint(t *testing.T) {
 }
 
 func TestSkillsDiscoverTargetScopeValidation(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -391,6 +395,7 @@ func TestSkillsDiscoverTargetScopeValidation(t *testing.T) {
 }
 
 func TestSkillsDiscoverSaveFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")

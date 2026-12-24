@@ -7,6 +7,7 @@ import (
 )
 
 func TestSortAndSelectBrowsers(t *testing.T) {
+	t.Parallel()
 	raw := []BrowserInfo{
 		{ID: "chrome", Name: "Google Chrome", ExtensionsURL: "chrome://extensions", Running: false, IsDefault: false},
 		{ID: "edge", Name: "Microsoft Edge", ExtensionsURL: "edge://extensions", Running: true, IsDefault: false},
@@ -47,6 +48,7 @@ func TestSortAndSelectBrowsers(t *testing.T) {
 }
 
 func TestExtensionsURLFor(t *testing.T) {
+	t.Parallel()
 	if got := ExtensionsURLFor("brave://extensions/", ""); got != "brave://extensions" {
 		t.Fatalf("got %q", got)
 	}
@@ -59,6 +61,7 @@ func TestExtensionsURLFor(t *testing.T) {
 }
 
 func TestParseDarwinDefaultBundleID(t *testing.T) {
+	t.Parallel()
 	sample := `(
     {
         LSHandlerRoleAll = "com.apple.safari";
@@ -79,6 +82,7 @@ func TestParseDarwinDefaultBundleID(t *testing.T) {
 }
 
 func TestParseDarwinRunningApps(t *testing.T) {
+	t.Parallel()
 	sample := `COMM
 /Applications/Brave Browser.app/Contents/MacOS/Brave Browser
 /Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Versions/159/Helpers/Brave Browser Helper.app/Contents/MacOS/Brave Browser Helper
@@ -117,6 +121,7 @@ HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\
 }
 
 func TestRemoveExtensionDirSemantics(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 
 	// 1. Non-existent folder is a clean no-op.

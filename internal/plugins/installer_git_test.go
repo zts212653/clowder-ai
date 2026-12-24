@@ -128,6 +128,7 @@ func TestFetchPluginSourceDirRejectsUNCAndDeviceLocalPaths(t *testing.T) {
 }
 
 func TestDiscoverPluginsByConventionRejectsEscapingLink(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	other := t.TempDir()
 	outsidePlugin := filepath.Join(other, "sample")

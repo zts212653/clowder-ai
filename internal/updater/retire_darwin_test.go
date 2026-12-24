@@ -11,6 +11,7 @@ import (
 )
 
 func TestMacAppBundleInUseChecksCompanionResourcesBin(t *testing.T) {
+	t.Parallel()
 	bundle := filepath.Join(t.TempDir(), "Clowder AI.app")
 	resBinDir := filepath.Join(bundle, "Contents", "Resources", "bin")
 	if err := os.MkdirAll(resBinDir, 0o755); err != nil {

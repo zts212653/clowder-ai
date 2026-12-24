@@ -21,6 +21,7 @@ import (
 // still calls the read-only trial path: the script observes CLOWDER_SCHEDULE_DRY_RUN=1
 // and no CLOWDER_CHECK_PENDING, a saved schedule's trial receives the store-derived
 // CLOWDER_CHECK_STATE path (draft has none), and no state file is written.
+// serial: spawns PowerShell check script with wall-clock timeout on Windows
 func TestServerTestScheduleCheckIsReadOnlyTrial(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")

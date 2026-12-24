@@ -18,6 +18,7 @@ import (
 // This prevents future CLI adapters from bypassing the test guard and polluting or
 // prompting the developer's host macOS Keychain during `go test`.
 func TestKeychainCommandCallsAreGated(t *testing.T) {
+	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)

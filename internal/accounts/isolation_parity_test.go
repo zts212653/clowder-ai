@@ -16,6 +16,7 @@ import (
 )
 
 func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 
@@ -231,6 +232,7 @@ func TestAllIsolatedRuntimesPreserveLibraryAndProviderOverrides(t *testing.T) {
 }
 
 func TestConcurrentProfileTurnsPreserveRotatedTokenAndRespectManualSwitch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	hostCodex := filepath.Join(tmp, "host-codex")
@@ -297,6 +299,7 @@ func TestConcurrentProfileTurnsPreserveRotatedTokenAndRespectManualSwitch(t *tes
 }
 
 func TestClaudeIsolatedImportReadsAndDeletesHashedMacOSKeychain(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS Keychain test")
 	}
@@ -335,6 +338,7 @@ func TestClaudeIsolatedImportReadsAndDeletesHashedMacOSKeychain(t *testing.T) {
 }
 
 func TestLinkOrCopyFallbackRefreshesUpdatedFile(t *testing.T) {
+	t.Parallel()
 	srcDir := t.TempDir()
 	dstDir := t.TempDir()
 	srcFile := filepath.Join(srcDir, "AGENTS.md")
@@ -360,6 +364,7 @@ func TestLinkOrCopyFallbackRefreshesUpdatedFile(t *testing.T) {
 }
 
 func TestLinkOrCopyPreventsSelfRecursiveDirectoryCopy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	srcDir := filepath.Join(root, ".clowder-l")
 	if err := os.MkdirAll(srcDir, 0o700); err != nil {
@@ -538,6 +543,7 @@ func (d slowTestDriver) PrepareRuntime(_ context.Context, _ *Manager, _ Account,
 	return map[string]string{"SLOW_HOME": profileDir}, nil, nil, nil
 }
 
+// serial: asserts tight 1s wall-clock m.List latency while probing drivers on disk
 func TestPrepareAccountRuntimeDoesNotBlockGlobalManagerLock(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -717,6 +723,7 @@ func (d slowReadLiveDriver) ReadLive(context.Context, *Manager) ([]Account, stri
 	return nil, ""
 }
 
+// serial: asserts tight 500ms/2s wall-clock ListFresh latency while probing drivers on disk
 func TestLiveProbeDoesNotBlockGlobalManagerLock(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()

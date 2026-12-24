@@ -106,6 +106,7 @@ func toStr(v any) string {
 }
 
 func TestRouterEndToEndStdioAndHTTP(t *testing.T) {
+	t.Parallel()
 	// 1. Start a fake Streamable HTTP MCP server
 	remoteSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

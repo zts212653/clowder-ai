@@ -17,6 +17,7 @@ import (
 )
 
 func TestHostExtensionManifestValidation(t *testing.T) {
+	t.Parallel()
 	valid := Manifest{
 		SchemaVersion: ExtensionSchemaVer,
 		ID:            "intranet-ext",

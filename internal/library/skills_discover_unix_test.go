@@ -9,6 +9,7 @@ import (
 )
 
 func TestSkillsDiscoverPreviewBlocksSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")

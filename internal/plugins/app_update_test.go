@@ -12,6 +12,7 @@ import (
 )
 
 func TestValidateHostAppUpdateSpec(t *testing.T) {
+	t.Parallel()
 	good := &Manifest{
 		SchemaVersion: ExtensionSchemaVer,
 		ID:            "corp-update",
@@ -85,6 +86,7 @@ func TestValidateHostAppUpdateSpec(t *testing.T) {
 }
 
 func TestAppUpdateAuthSessionPersistence(t *testing.T) {
+	t.Parallel()
 	pluginsDir := filepath.Join(t.TempDir(), "plugins")
 	want := &AppUpdateAuthSession{
 		Cookies: []AppUpdateCookie{
@@ -350,6 +352,7 @@ func findNodeForAppUpdateTest(t *testing.T) string {
 }
 
 func TestAppUpdateReleaseAcceptsNumericAndStringIDs(t *testing.T) {
+	t.Parallel()
 	var rel AppUpdateRelease
 	raw := []byte(`{"id": 42001, "tag_name": "v2.0.46", "assets": [{"id": 99002, "name": "pkg.zip"}]}`)
 	if err := json.Unmarshal(raw, &rel); err != nil {

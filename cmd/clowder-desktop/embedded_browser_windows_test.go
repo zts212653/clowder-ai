@@ -370,6 +370,7 @@ func TestEmbeddedBrowserCapacityProtectsBusyTabs(t *testing.T) {
 }
 
 func TestEmbeddedBrowserEvictionPrefersOwningSession(t *testing.T) {
+	t.Parallel()
 	h := &browserHost{tabs: map[string]*browserTab{}, starting: true, bridge: &desktopBridge{}}
 	now := time.Now()
 	add := func(id, owner string, ageSeconds int) {

@@ -17,6 +17,7 @@ import (
 )
 
 func TestExtensionIDMatchesManifestKey(t *testing.T) {
+	t.Parallel()
 	got, err := ExtensionIDFromManifest()
 	if err != nil {
 		t.Fatalf("ExtensionIDFromManifest: %v", err)
@@ -30,6 +31,7 @@ func TestExtensionIDMatchesManifestKey(t *testing.T) {
 }
 
 func TestWriteExtensionIdempotent(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "Clowder Browser Extension")
 	if err := Write(dir, "http://127.0.0.1:4567"); err != nil {
 		t.Fatalf("Write: %v", err)
@@ -62,6 +64,7 @@ func TestWriteExtensionIdempotent(t *testing.T) {
 }
 
 func TestDiffSnapshots(t *testing.T) {
+	t.Parallel()
 	prev := "- heading \"Inbox\"\n- button \"Compose\" [ref=e1]\n- text \"Unread: 3\""
 	curr := "- heading \"Inbox\"\n- button \"Compose\" [ref=e1]\n- text \"Unread: 2\""
 	out, isDiff := diffSnapshots(prev, curr)
@@ -296,6 +299,7 @@ func TestDefaultDirUsesUserHomeDir(t *testing.T) {
 }
 
 func TestDesktopAndExtension(t *testing.T) {
+	t.Parallel()
 	r := NewRelay()
 	t.Cleanup(r.Close)
 	srv := httptest.NewServer(http.HandlerFunc(r.ServeWS))
@@ -439,6 +443,7 @@ func TestDesktopAndExtension(t *testing.T) {
 }
 
 func TestDesktopConnectInvokesEmbeddedCallback(t *testing.T) {
+	t.Parallel()
 	r := NewRelay()
 	defer r.Close()
 	r.SetDesktopToken("test")
@@ -479,6 +484,7 @@ func TestDesktopConnectInvokesEmbeddedCallback(t *testing.T) {
 }
 
 func TestHTTPBrowserSession(t *testing.T) {
+	t.Parallel()
 	r := NewRelay()
 	defer r.Close()
 	srv := httptest.NewServer(http.HandlerFunc(r.ServeWS))

@@ -97,6 +97,7 @@ func cliGifBytes(tag string) []byte {
 }
 
 func TestNaturalLessOrdersDigitsNumerically(t *testing.T) {
+	t.Parallel()
 	names := []string{"10.png", "2.png", "1.png", "1a.png", "001.png", "b.png"}
 	sort.SliceStable(names, func(i, j int) bool { return naturalLess(names[i], names[j]) })
 	want := []string{"001.png", "1.png", "1a.png", "2.png", "10.png", "b.png"}
@@ -111,6 +112,7 @@ func TestNaturalLessOrdersDigitsNumerically(t *testing.T) {
 }
 
 func TestResolveWorkGalleryPaths(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, name := range []string{"10.png", "2.png", "1.gif", "cover.jpeg", "anim.webp", "notes.txt", "sub.png.txt"} {
 		if err := os.WriteFile(filepath.Join(dir, name), cliPngBytes("x"), 0o644); err != nil {
@@ -195,6 +197,7 @@ func TestResolveWorkGalleryPaths(t *testing.T) {
 // TestWriteGalleryMultipartFileRejectsSymlink proves the upload writer refuses a symlinked
 // member before opening it, matching resolveWorkGalleryPaths' rejection.
 func TestWriteGalleryMultipartFileRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	realFile := filepath.Join(dir, "real.png")
 	if err := os.WriteFile(realFile, cliPngBytes("real"), 0o644); err != nil {

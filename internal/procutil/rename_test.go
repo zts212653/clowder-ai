@@ -7,6 +7,7 @@ import (
 )
 
 func TestRenameWithRetryOverwritesExistingTarget(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "new.tmp")
 	dst := filepath.Join(dir, "target.json")

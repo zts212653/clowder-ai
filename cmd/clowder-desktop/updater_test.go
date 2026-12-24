@@ -65,6 +65,7 @@ func TestDesktopAutoCheck(t *testing.T) {
 }
 
 func TestDesktopQuitForRelaunchWatchdogForcesExitOnStall(t *testing.T) {
+	t.Parallel()
 	var quitting atomic.Bool
 	var quitCalled atomic.Bool
 	forced := make(chan int, 1)
@@ -140,6 +141,7 @@ func TestDesktopUpdateChannelSelection(t *testing.T) {
 }
 
 func TestDesktopTryRestartNowPreparesPlannedRestartBeforeRelaunchAndClearsOnFailure(t *testing.T) {
+	t.Parallel()
 	// Case 1: Successful cold relaunch prepares planned restart BEFORE scheduling relaunch and quit.
 	var mu sync.Mutex
 	var order []string
@@ -271,6 +273,7 @@ func TestDesktopIdleAutoRestartTriggersOnceAllTopicsSettle(t *testing.T) {
 }
 
 func TestDesktopUpdateRuntimeErrorFailSafeWaitingIdleAndManualOverride(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 
 	var quitting atomic.Bool

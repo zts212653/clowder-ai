@@ -15,6 +15,7 @@ import (
 )
 
 func TestOpenCodeGoUsage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Now()
 	status := 200
@@ -65,6 +66,7 @@ func TestOpenCodeGoUsage(t *testing.T) {
 }
 
 func TestOpenCodeGoCredentialOrder(t *testing.T) {
+	t.Parallel()
 	qs := NewQuotaService(nil)
 	dir := t.TempDir()
 	pi, oc := filepath.Join(dir, "auth.json"), filepath.Join(dir, "oc.json")

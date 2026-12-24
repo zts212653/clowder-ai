@@ -20,6 +20,7 @@ import (
 )
 
 func TestTopicFilePreviewResolvesBareFilenameFromTopicContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "clowder.db")

@@ -16,6 +16,7 @@ import (
 // unless internal/library defines a full Target (instructions, MCP format, skills,
 // TargetOrder, and project-level skills directory) for it.
 func TestAllBuiltinHarnessesLibraryParity(t *testing.T) {
+	t.Parallel()
 	specs := runtime.BuiltinSpecs()
 	if len(specs) == 0 {
 		t.Fatal("runtime.BuiltinSpecs() returned empty list")
@@ -108,6 +109,7 @@ func TestAllBuiltinHarnessesLibraryParity(t *testing.T) {
 
 // TestKimiLibrarySyncRoundTrip verifies end-to-end instructions, MCP (fmtKimi), and skills sync for Kimi Code.
 func TestKimiLibrarySyncRoundTrip(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	kimiDir := filepath.Join(home, ".kimi-code")
 	if err := os.MkdirAll(kimiDir, 0o755); err != nil {

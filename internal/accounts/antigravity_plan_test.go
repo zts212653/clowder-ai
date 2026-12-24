@@ -16,6 +16,7 @@ import (
 )
 
 func TestActiveAntigravityAuthRawChainedPriority(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	m := NewManager(filepath.Join(tmp, "accounts.json"))

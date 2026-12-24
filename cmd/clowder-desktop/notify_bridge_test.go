@@ -226,6 +226,7 @@ func TestDesktopBridgeWindowURLAndAuth(t *testing.T) {
 }
 
 func TestClickEventFromUserInfoAndSafeServiceWithoutStartup(t *testing.T) {
+	t.Parallel()
 	ev := clickEventFromUserInfo(map[string]any{
 		"kind":        "work",
 		"topicId":     "t-1",

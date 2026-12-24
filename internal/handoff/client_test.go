@@ -14,6 +14,7 @@ import (
 )
 
 func TestStateReadWriteAndRemoveIfOwner(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	want := State{
 		PID:              4242,
@@ -44,6 +45,7 @@ func TestStateReadWriteAndRemoveIfOwner(t *testing.T) {
 }
 
 func TestRequestShutdownAndFactoryResetClientRoundTrip(t *testing.T) {
+	t.Parallel()
 	var gotShutdownReason string
 	var gotResetDataPath string
 	var resumed bool
@@ -88,6 +90,7 @@ func TestRequestShutdownAndFactoryResetClientRoundTrip(t *testing.T) {
 }
 
 func TestSpawnServeValidatesMissingBinary(t *testing.T) {
+	t.Parallel()
 	_, err := SpawnServe(context.Background(), SpawnOptions{
 		CLIBinPath:   filepath.Join(t.TempDir(), "missing-clowder"),
 		DataPath:     filepath.Join(t.TempDir(), "clowder.db"),
@@ -99,6 +102,7 @@ func TestSpawnServeValidatesMissingBinary(t *testing.T) {
 }
 
 func TestServerLockExclusivityAndRelease(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	lock1, err := AcquireServerLock(dbPath)
 	if err != nil {

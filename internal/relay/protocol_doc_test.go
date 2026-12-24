@@ -13,6 +13,7 @@ import (
 var reTemplatePlaceholder = regexp.MustCompile(`\{\{[A-Z0-9_]+\}\}`)
 
 func TestHubProtocolDocContentNegotiationAndRoutes(t *testing.T) {
+	t.Parallel()
 	webFS := fstest.MapFS{
 		"index.html":    &fstest.MapFile{Data: []byte("<!doctype html><html><body>PWA</body></html>")},
 		"assets/app.js": &fstest.MapFile{Data: []byte("console.log('pwa');")},
@@ -159,6 +160,7 @@ func TestHubProtocolDocContentNegotiationAndRoutes(t *testing.T) {
 }
 
 func TestHubProtocolDocHeadlessAndHostSafety(t *testing.T) {
+	t.Parallel()
 	hub := NewHub("", nil, "test-headless")
 	defer hub.Close()
 	handler := hub.Handler()

@@ -66,6 +66,7 @@ func (f *fakeBadgeController) SetCount(count int) error {
 }
 
 func TestFormatBadgeLabelAndTooltip(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		count   int
 		label   string
@@ -159,6 +160,7 @@ func TestWailsBadgeControllerDarwinAndWindowsBehavior(t *testing.T) {
 }
 
 func TestBadgeRetryAfterFailure(t *testing.T) {
+	t.Parallel()
 	p := &fakePlatformDockBadge{err: errors.New("unavailable")}
 	c := &wailsBadgeController{goos: "windows", platform: p}
 	for range 2 {
@@ -173,6 +175,7 @@ func TestBadgeRetryAfterFailure(t *testing.T) {
 }
 
 func TestBadgeClearAndRestore(t *testing.T) {
+	t.Parallel()
 	p := &fakePlatformDockBadge{}
 	c := &wailsBadgeController{goos: "windows", platform: p}
 	for _, n := range []int{8, 0, 11} {

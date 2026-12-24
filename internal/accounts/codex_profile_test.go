@@ -13,6 +13,7 @@ import (
 )
 
 func TestPrepareCodexProfileSyncsRelativeRefsAndHooks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	hostHome := filepath.Join(tmp, "host-codex")
@@ -126,6 +127,7 @@ func TestPrepareCodexProfileSyncsRelativeRefsAndHooks(t *testing.T) {
 }
 
 func TestPrepareCodexProfileCopyFallbackRefreshesAndCleansDeletedHostFiles(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	hostHome := filepath.Join(tmp, "host-codex")
 	profileDir := filepath.Join(tmp, "profile-codex")
@@ -228,6 +230,7 @@ func TestPrepareCodexProfileCopyFallbackRefreshesAndCleansDeletedHostFiles(t *te
 }
 
 func TestPrepareCodexProfilePreservesIsolationAndBlocksSymlinkEscapes(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	hostHome := filepath.Join(tmp, "host-codex")
 	profileDir := filepath.Join(tmp, "profile-codex")
@@ -310,6 +313,7 @@ func TestPrepareCodexProfilePreservesIsolationAndBlocksSymlinkEscapes(t *testing
 }
 
 func TestPrepareCodexProfileRetargetsSymlinkWhenHostHomeSwitches(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	hostA := filepath.Join(tmp, "host-a")
 	hostB := filepath.Join(tmp, "host-b")
@@ -347,6 +351,7 @@ func TestPrepareCodexProfileRetargetsSymlinkWhenHostHomeSwitches(t *testing.T) {
 }
 
 func TestPrepareCodexProfileAncestorSymlinkNoSelfClobber(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	hostHome := filepath.Join(tmp, "host-codex")
 	profileDir := filepath.Join(tmp, "profile-codex")
@@ -371,6 +376,7 @@ func TestPrepareCodexProfileAncestorSymlinkNoSelfClobber(t *testing.T) {
 }
 
 func TestPrepareCodexProfileRealCodexCLI(t *testing.T) {
+	t.Parallel()
 	codexBin, err := exec.LookPath("codex")
 	if err != nil {
 		t.Log("codex CLI not installed in PATH; live CLI check not applicable")
