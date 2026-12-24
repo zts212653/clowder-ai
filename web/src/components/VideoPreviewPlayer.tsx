@@ -24,64 +24,33 @@ export interface VideoPreviewPlayerProps {
   onRetry?: () => void;
 }
 
-function buildActionHint(
-  caps: { hasOpenInDefaultApp: boolean; hasDownload: boolean },
-  L: ReturnType<typeof useI18n>["L"],
-): { zh: string; en: string } {
-  if (caps.hasOpenInDefaultApp && caps.hasDownload) {
-    return {
-      zh: "你可以重试，或下载 / 用默认应用打开。",
-      en: "Retry, download, or open it in your default app.",
-    };
-  }
-  if (caps.hasOpenInDefaultApp) {
-    return {
-      zh: "你可以重试，或用默认应用打开。",
-      en: "Retry or open it in your default app.",
-    };
-  }
-  if (caps.hasDownload) {
-    return {
-      zh: "你可以重试，或下载后本地查看。",
-      en: "Retry or download it to view locally.",
-    };
-  }
-  void L;
-  return {
-    zh: "你可以点击重试重新加载。",
-    en: "Click Retry to try loading again.",
-  };
-}
-
 function describeMediaError(
   code: number | undefined,
-  caps: { hasOpenInDefaultApp: boolean; hasDownload: boolean },
   L: ReturnType<typeof useI18n>["L"],
 ): VideoErrorState {
-  const hint = buildActionHint(caps, L);
   switch (code) {
     case 1:
       return {
         title: L("视频加载已中断", "Video loading aborted"),
         subtitle: L(
-          "播放请求在完成前被取消，你可以重试加载。",
-          "The request was aborted before finishing. Try again to reload.",
+          "播放请求在完成前被取消。",
+          "The request was aborted before finishing.",
         ),
       };
     case 2:
       return {
         title: L("视频加载失败", "Failed to load video"),
         subtitle: L(
-          `读取视频流时发生网络或连接错误，${hint.zh}`,
-          `A network error interrupted video loading. ${hint.en}`,
+          "读取视频流时发生网络或连接错误。",
+          "A network error interrupted video loading.",
         ),
       };
     case 3:
       return {
         title: L("视频解码失败", "Failed to decode video"),
         subtitle: L(
-          `文件可能已损坏，或当前播放器不支持该视频编码。${hint.zh}`,
-          `The file may be damaged or its codec may not be supported here. ${hint.en}`,
+          "文件可能已损坏，或当前播放器不支持该视频编码。",
+          "The file may be damaged or its codec may not be supported here.",
         ),
       };
     case 4:
@@ -91,8 +60,8 @@ function describeMediaError(
       return {
         title: L("暂时无法播放该视频", "Unable to play this video"),
         subtitle: L(
-          `视频请求失败或当前环境不支持该编码，${hint.zh}`,
-          `The video request failed or the format is not supported here. ${hint.en}`,
+          "视频请求失败或当前环境不支持该编码。",
+          "The video request failed or the format is not supported here.",
         ),
       };
   }
@@ -263,16 +232,7 @@ export function VideoPreviewPlayer({
         onError={(e) => {
           const code = e.currentTarget.error?.code;
           releaseMediaElement(e.currentTarget);
-          setErrorState(
-            describeMediaError(
-              code,
-              {
-                hasOpenInDefaultApp: Boolean(onOpenInDefaultApp),
-                hasDownload: Boolean(downloadHref),
-              },
-              L,
-            ),
-          );
+          setErrorState(describeMediaError(code, L));
           setPhase("error");
         }}
       />
