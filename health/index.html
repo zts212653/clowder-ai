@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>猫咖防腐化监控 · clowder-ai</title>
+<meta name="description" content="猫咖（clowder-ai）工程防腐化监控：实时追踪 AI 认知税、代码规模、测试防线、CI 耗时与结构瘦身趋势。" />
+<meta name="theme-color" content="#1b1917" id="themeColorMeta" />
+<meta property="og:title" content="猫咖防腐化监控 · clowder-ai" />
+<meta property="og:description" content="实时追踪 AI 认知税、代码总量、测试总数、CI 实测耗时与结构病灶的工程防腐化监控台。" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="./icon-192.png" />
+<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+<link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
+<link rel="icon" href="./favicon.ico" sizes="any" />
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+<link rel="stylesheet" href="./health.css" />
+</head>
+<body>
+
+<div class="page-shell">
+<div class="bg-layer" aria-hidden="true"></div>
+
+<header class="hero-banner">
+  <div class="hero-art" aria-hidden="true">
+    <svg width="100%" height="100%" viewBox="0 0 1440 220" preserveAspectRatio="none" fill="none">
+      <defs>
+        <radialGradient id="heroGlow1" cx="12%" cy="10%" r="55%">
+          <stop offset="0%" stop-color="#d4845a" stop-opacity="0.22" />
+          <stop offset="100%" stop-color="#d4845a" stop-opacity="0" />
+        </radialGradient>
+        <radialGradient id="heroGlow2" cx="84%" cy="18%" r="48%">
+          <stop offset="0%" stop-color="#4dab9a" stop-opacity="0.18" />
+          <stop offset="100%" stop-color="#4dab9a" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="1440" height="220" fill="url(#heroGlow1)" />
+      <rect width="1440" height="220" fill="url(#heroGlow2)" />
+      <path d="M-40 165 C 210 110, 420 195, 710 132 C 980 74, 1210 156, 1490 96" stroke="#e4a474" stroke-opacity="0.16" stroke-width="1.2" />
+      <path d="M-40 190 C 260 132, 470 212, 740 156 C 1010 100, 1220 174, 1490 124" stroke="#e4a474" stroke-opacity="0.11" stroke-width="1" />
+      <path d="M-40 134 C 190 88, 390 164, 690 104 C 960 50, 1180 128, 1490 66" stroke="#68c9b8" stroke-opacity="0.13" stroke-width="1" stroke-dasharray="4 5" />
+      <path d="M-40 96 C 240 52, 450 126, 750 72 C 1020 24, 1230 92, 1490 38" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1" />
+    </svg>
+    <img class="hero-watermark" src="./icon-192.png" alt="" onerror="this.remove()" />
+  </div>
+
+  <div class="hero-inner">
+    <div class="brand">
+      <div class="brand-emblem">
+        <div class="brand-emblem-in">
+          <img src="./icon-192.png" alt="猫咖三猫守望圆章" onerror="this.src='./favicon.svg';this.onerror=null;" />
+        </div>
+      </div>
+      <div>
+        <div class="brand-title-row">
+          <span class="brand-title">猫咖防腐化监控</span>
+          <span class="health-chip" id="healthChip"></span>
+          <div class="seg seg-cabin" id="cabinSeg" role="tablist" aria-label="监控视角">
+            <button class="seg-btn is-active" data-cabin="struct" role="tab" aria-selected="true">工程结构</button>
+            <button class="seg-btn" data-cabin="perf" role="tab" aria-selected="false">性能基准</button>
+            <button class="seg-btn" data-cabin="evo" role="tab" aria-selected="false">进化闭环</button>
+          </div>
+        </div>
+        <div class="brand-meta mono" id="brandMeta"></div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="seg" role="group" aria-label="横轴模式">
+        <button class="seg-btn is-active" data-axis="commit">Commit 序</button>
+        <button class="seg-btn" data-axis="time">时间轴</button>
+      </div>
+      <div class="seg" id="rangeSeg" role="group" aria-label="显示范围">
+        <button class="seg-btn" data-range="60">近 60</button>
+        <button class="seg-btn is-active" data-range="180">近 180</button>
+        <button class="seg-btn" data-range="all">全量</button>
+      </div>
+      <div class="avatar-group" id="globalAuthors" title="点击头像筛选或高亮提交人"></div>
+      <a class="icon-btn" id="repoLinkBtn" target="_blank" rel="noopener" title="前往 GitHub 仓库" aria-label="前往 GitHub 仓库">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+      </a>
+      <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色主题" aria-label="切换主题"></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="structCabin">
+  <div class="kpi-strip" id="kpiStrip"></div>
+
+  <div class="card chart-card">
+    <div class="chart-toolbar">
+      <div class="chart-title-wrap">
+        <span class="chart-title" id="chartTitle">系统复杂度</span>
+        <span class="chart-subtitle" id="chartSub"></span>
+      </div>
+      <div class="chart-controls">
+        <span id="chartLegend" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"></span>
+        <button class="pill-btn is-on" id="toggleAvatars" title="按换人分段在每批收尾显示头像与累计变化，撞车时自动缩为纯头像圆点">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+          节点头像
+        </button>
+        <button class="pill-btn" id="toggleCompare">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+          叠加对比
+        </button>
+      </div>
+    </div>
+
+    <div class="factor-bar" id="factorBar"></div>
+
+    <div class="chart-stage" id="chartStage">
+      <svg id="heroSvg" class="chart-svg" height="328"></svg>
+      <div class="tooltip" id="tooltip"></div>
+    </div>
+
+    <div class="inspector-bar" id="inspector"></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card card-pad">
+      <div class="section-head">
+        <div class="seg seg-sm" id="leftListTabs" role="tablist">
+          <button class="seg-btn is-active" data-ltab="hotspots" role="tab">复杂度病灶</button>
+          <button class="seg-btn" data-ltab="subsystems" role="tab">子系统增速</button>
+          <button class="seg-btn" data-ltab="bigfiles" role="tab">巨石文件</button>
+          <button class="seg-btn" data-ltab="duplicates" role="tab">相似结构</button>
+        </div>
+        <span class="section-sub num" id="leftListSub"></span>
+      </div>
+      <div class="clean-list" id="leftListBody"></div>
+    </div>
+
+    <div class="card card-pad">
+      <div class="section-head">
+        <span class="section-title">提交人健康账本（当前窗口）</span>
+        <span class="section-sub">点击行高亮该提交人</span>
+      </div>
+      <div class="clean-list" id="authorLedger"></div>
+    </div>
+  </div>
+  </div>
+
+  <div id="perfCabin" style="display:none"></div>
+  <div id="evoCabin" style="display:none"></div>
+
+  <footer class="site-footer" id="siteFooter"></footer>
+</main>
+</div>
+
+<script>const INLINE_DATA = null;</script>
+<script src="./health.js" defer></script>
+</body>
+</html>
